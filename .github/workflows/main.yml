@@ -45,6 +45,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - run: >
           nix develop .#ci --command just pre-commit
       - name: Check service protocol revision
@@ -76,6 +78,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run unit tests with coverage
         run: >
           nix develop .#ci --command just test-coverage
@@ -290,6 +294,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run operator unit tests
         run: >
           nix develop .#ci --command just operator-test
@@ -315,6 +321,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run Business E2E tests with coverage
         env:
           GO_TEST_GINKGO: TestBusiness
@@ -344,6 +352,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run Cluster E2E tests with coverage
         env:
           GO_TEST_GINKGO: TestCluster
@@ -373,6 +383,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run scenario tests with coverage
         run: >
           nix develop .#ci --command just test-scenarios-coverage
@@ -400,6 +412,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run deterministic model workload tests with race detection
         run: >
           nix develop .#ci --command just test-antithesis-workload
@@ -425,6 +439,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run in-memory model checker (3-node cluster, rolling restarts)
         run: >
           nix develop .#ci --command just test-model-cluster 180
@@ -482,6 +498,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Download all coverage profiles
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -535,6 +553,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - run: >
           nix develop .#ci --command go build ./...
       - name: Cross-compile ledgerctl for Windows
@@ -557,6 +577,8 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
+        with:
+          go-remote-cache: 'true'
       - name: Run Schemathesis API conformity tests
         run: >
           nix develop .#ci --command bash -c "MAX_EXAMPLES=10 SCHEMATHESIS_WORKERS=1 just test-schemathesis"
