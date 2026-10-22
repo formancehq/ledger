@@ -9,9 +9,9 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
@@ -37,11 +37,11 @@ type compileCtx struct {
 	kb           *dal.KeyBuilder
 	pebbleReader dal.PebbleReader
 	indexReader  dal.PebbleReader
-	target       commonpb.QueryTarget
+	target       ledgerpb.QueryTarget
 	ledgerName   string
-	params       map[string]*commonpb.ParameterValue
-	schema       map[string]*commonpb.MetadataFieldSchema
-	info         *commonpb.LedgerInfo
+	params       map[string]*ledgerpb.ParameterValue
+	schema       map[string]*ledgerpb.MetadataFieldSchema
+	info         *ledgerpb.LedgerInfo
 	// indexRegistry resolves the bucket-scoped Index registry for checkIndexed.
 	// Callers wire a Pebble-backed reader (see indexes.NewPebbleReader); a nil
 	// reader is treated as "no indexes registered" — every index-bound filter
@@ -129,7 +129,7 @@ func compile[D readstore.Direction](ctx *compileCtx, filter *commonpb.QueryFilte
 	// compiler. This replaces the per-compiler / per-arm target guards that used
 	// to be scattered across this switch and the individual compilers
 	// (reverted → TX, accountHasAsset → ACCOUNTS, builtin uint → TX, log
-	// fields → LOGS). The verdict comes from commonpb.targetConditionValidity,
+	// fields → LOGS). The verdict comes from ledgerpb.targetConditionValidity,
 	// which the REST decode layer also consults, so the two layers cannot drift.
 	// A ConditionKindUnknown (nil / unmapped arm) is never valid and is caught
 	// here loudly (invariant #7: never silently admit or drop a condition).
@@ -168,18 +168,18 @@ func compile[D readstore.Direction](ctx *compileCtx, filter *commonpb.QueryFilte
 }
 
 // rejectInvalidCondition validates a single QueryFilter node against the
-// authoritative per-target validity table (commonpb.targetConditionValidity),
+// authoritative per-target validity table (ledgerpb.targetConditionValidity),
 // returning a uniform, actionable error when the condition is not valid on the
 // target, then against domain.ValidateFilterLeaf, the shape rules prepared
 // queries are also validated with at write time. Combinators are always valid;
 // recursion into their children is handled by the compile* combinators, each of
 // which re-enters compile() and thus re-runs this check per child.
-func rejectInvalidCondition(target commonpb.QueryTarget, filter *commonpb.QueryFilter) error {
-	kind := commonpb.ConditionKindOf(filter)
-	if !commonpb.ConditionValidForTarget(target, kind) {
+func rejectInvalidCondition(target ledgerpb.QueryTarget, filter *ledgerpb.QueryFilter) error {
+	kind := ledgerpb.ConditionKindOf(filter)
+	if !ledgerpb.ConditionValidForTarget(target, kind) {
 		return domain.NewFilterCompilationError(
 			"condition %q is not valid on target %s",
-			kind.String(), commonpb.TargetHumanName(target))
+			kind.String(), ledgerpb.TargetHumanName(target))
 	}
 
 	if err := domain.ValidateFilterLeaf(filter); err != nil {
@@ -480,7 +480,7 @@ func resolveFieldMetadataCtx(ctx *compileCtx, fc *commonpb.FieldCondition) (*com
 		// declared-type keyspace.
 		return nil, nil, &domain.BusinessError{Err: &domain.ErrIndexNotFound{Index: fmt.Sprintf("metadata[%q] on %s", metaKey, targetName)}}
 	default:
-		fieldSchema = &commonpb.MetadataFieldSchema{Type: resolved.Type}
+		fieldSchema = &ledgerpb.MetadataFieldSchema{Type: resolved.Type}
 	}
 
 	fc, err = validateAndCoerceCondition(fc, fieldSchema)
@@ -637,8 +637,8 @@ func (b *resolvedIntBounds) setMax(v int64, exclusive bool) {
 // not depend on the other bound's value.
 func resolveNumericBounds[T int64 | uint64](
 	literalMin, literalMax *T, paramMin, paramMax string, minExclusive, maxExclusive bool,
-	params map[string]*commonpb.ParameterValue,
-	resolveParam func(map[string]*commonpb.ParameterValue, string) (T, error),
+	params map[string]*ledgerpb.ParameterValue,
+	resolveParam func(map[string]*ledgerpb.ParameterValue, string) (T, error),
 	setMin, setMax func(T, bool),
 ) error {
 	if paramMin != "" {
@@ -666,7 +666,7 @@ func resolveNumericBounds[T int64 | uint64](
 	return nil
 }
 
-func resolveIntBounds(cond *commonpb.IntCondition, params map[string]*commonpb.ParameterValue) (resolvedIntBounds, error) {
+func resolveIntBounds(cond *ledgerpb.IntCondition, params map[string]*ledgerpb.ParameterValue) (resolvedIntBounds, error) {
 	var b resolvedIntBounds
 	if err := resolveNumericBounds(cond.Min, cond.Max, cond.GetParamMin(), cond.GetParamMax(),
 		cond.GetMinExclusive(), cond.GetMaxExclusive(), params, resolveParamInt64, b.setMin, b.setMax); err != nil {
@@ -815,7 +815,7 @@ func (b *resolvedUintBounds) setMax(v uint64, exclusive bool) {
 //
 // See resolveIntBounds: every referenced parameter is resolved before the
 // range is reported empty.
-func resolveUintBounds(cond *commonpb.UintCondition, params map[string]*commonpb.ParameterValue) (resolvedUintBounds, error) {
+func resolveUintBounds(cond *ledgerpb.UintCondition, params map[string]*ledgerpb.ParameterValue) (resolvedUintBounds, error) {
 	var b resolvedUintBounds
 	if err := resolveNumericBounds(cond.Min, cond.Max, cond.GetParamMin(), cond.GetParamMax(),
 		cond.GetMinExclusive(), cond.GetMaxExclusive(), params, resolveParamUint64, b.setMin, b.setMax); err != nil {
@@ -964,11 +964,11 @@ func compileExistsCondition[D readstore.Direction](ctx *compileCtx, mc *metadata
 }
 
 // addressRolePrefix returns the Pebble key prefix byte for the given address role.
-func addressRolePrefix(role commonpb.AddressRole) byte {
+func addressRolePrefix(role ledgerpb.AddressRole) byte {
 	switch role {
-	case commonpb.AddressRole_ADDRESS_ROLE_SOURCE:
+	case ledgerpb.AddressRole_ADDRESS_ROLE_SOURCE:
 		return readstore.PrefixSourceAccountTx
-	case commonpb.AddressRole_ADDRESS_ROLE_DESTINATION:
+	case ledgerpb.AddressRole_ADDRESS_ROLE_DESTINATION:
 		return readstore.PrefixDestinationAccountTx
 	default:
 		return readstore.PrefixAccountTx
@@ -976,11 +976,11 @@ func addressRolePrefix(role commonpb.AddressRole) byte {
 }
 
 // addressRoleBucketLabel returns the display label for the given address role bucket.
-func addressRoleBucketLabel(role commonpb.AddressRole) string {
+func addressRoleBucketLabel(role ledgerpb.AddressRole) string {
 	switch role {
-	case commonpb.AddressRole_ADDRESS_ROLE_SOURCE:
+	case ledgerpb.AddressRole_ADDRESS_ROLE_SOURCE:
 		return "satx"
-	case commonpb.AddressRole_ADDRESS_ROLE_DESTINATION:
+	case ledgerpb.AddressRole_ADDRESS_ROLE_DESTINATION:
 		return "datx"
 	default:
 		return "atxm"
@@ -1196,7 +1196,7 @@ type timestampArm struct {
 
 // resolveTxTimestampArm gates the index and resolves the arm for a
 // timestamp-keyed transaction builtin.
-func resolveTxTimestampArm(ctx *compileCtx, field commonpb.TransactionBuiltinIndex) (timestampArm, error) {
+func resolveTxTimestampArm(ctx *compileCtx, field ledgerpb.TransactionBuiltinIndex) (timestampArm, error) {
 	var (
 		label       string
 		buildPrefix func() []byte
@@ -1205,15 +1205,15 @@ func resolveTxTimestampArm(ctx *compileCtx, field commonpb.TransactionBuiltinInd
 	)
 
 	switch field {
-	case commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP:
+	case ledgerpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP:
 		label, bucket = "timestamp", "tstmp"
 		buildPrefix = func() []byte { return readstore.TransactionTimestampRangePrefix(ctx.kb, ctx.ledgerName) }
 
-	case commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_INSERTED_AT:
+	case ledgerpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_INSERTED_AT:
 		label, bucket = "inserted_at", "txiat"
 		buildPrefix = func() []byte { return readstore.TransactionInsertedAtRangePrefix(ctx.kb, ctx.ledgerName) }
 
-	case commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REVERTED_AT:
+	case ledgerpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REVERTED_AT:
 		label, bucket = "reverted_at", "rvat"
 		buildPrefix = func() []byte { return readstore.TransactionRevertedAtRangePrefix(ctx.kb, ctx.ledgerName) }
 		// reverted_at is the one transaction builtin written AFTER the
@@ -1242,7 +1242,7 @@ func resolveTxTimestampArm(ctx *compileCtx, field commonpb.TransactionBuiltinInd
 func resolveLogDateArm(ctx *compileCtx) (timestampArm, error) {
 	// Gate before building the prefix — see resolveTxTimestampArm.
 	if _, err := requireIndexReady(ctx,
-		indexes.LogBuiltinID(commonpb.LogBuiltinIndex_LOG_BUILTIN_INDEX_DATE),
+		indexes.LogBuiltinID(ledgerpb.LogBuiltinIndex_LOG_BUILTIN_INDEX_DATE),
 		"log date"); err != nil {
 		return timestampArm{}, err
 	}
@@ -1261,7 +1261,7 @@ func resolveLogDateArm(ctx *compileCtx) (timestampArm, error) {
 // horizon trim already excludes members past the main handle.
 func compileTimestampRangeCondition[D readstore.Direction](
 	ctx *compileCtx,
-	cond *commonpb.UintCondition,
+	cond *ledgerpb.UintCondition,
 	ledgerPrefix []byte,
 	bucketLabel string,
 	stampPin uint64,
@@ -1383,7 +1383,7 @@ func compileLogIdCondition[D readstore.Direction](ctx *compileCtx, cond *commonp
 // Per-replica readiness is signalled by IndexVersionState (EN-1323) —
 // see requireIndexReady for the combined declaration + local-readiness
 // gate every indexed read should use.
-func checkIndexed(ctx *compileCtx, id *commonpb.IndexID, label string) error {
+func checkIndexed(ctx *compileCtx, id *ledgerpb.IndexID, label string) error {
 	idx, err := indexes.Find(ctx.indexRegistry, ctx.info.GetName(), id)
 	if err != nil {
 		return fmt.Errorf("looking up index %q: %w", label, err)
@@ -1419,7 +1419,7 @@ func checkIndexed(ctx *compileCtx, id *commonpb.IndexID, label string) error {
 // tracker (readstore.Store.PinnedVersionResolver), which serves the
 // version a promotion replaced while that promotion is committed but not
 // yet flushed, and refuses when nothing is retained.
-func requireIndexReady(ctx *compileCtx, id *commonpb.IndexID, label string) (readstore.ResolvedIndexVersion, error) {
+func requireIndexReady(ctx *compileCtx, id *ledgerpb.IndexID, label string) (readstore.ResolvedIndexVersion, error) {
 	if err := checkIndexed(ctx, id, label); err != nil {
 		return readstore.ResolvedIndexVersion{}, err
 	}
@@ -1458,14 +1458,14 @@ func requireIndexReady(ctx *compileCtx, id *commonpb.IndexID, label string) (rea
 // TARGET_TYPE_LEDGER for query targets without a corresponding metadata
 // namespace; callers must not invoke this helper outside the metadata
 // condition path.
-func targetTypeForQueryTarget(t commonpb.QueryTarget) commonpb.TargetType {
+func targetTypeForQueryTarget(t ledgerpb.QueryTarget) ledgerpb.TargetType {
 	switch t {
-	case commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS:
-		return commonpb.TargetType_TARGET_TYPE_ACCOUNT
-	case commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS:
-		return commonpb.TargetType_TARGET_TYPE_TRANSACTION
+	case ledgerpb.QueryTarget_QUERY_TARGET_ACCOUNTS:
+		return ledgerpb.TargetType_TARGET_TYPE_ACCOUNT
+	case ledgerpb.QueryTarget_QUERY_TARGET_TRANSACTIONS:
+		return ledgerpb.TargetType_TARGET_TYPE_TRANSACTION
 	default:
-		return commonpb.TargetType_TARGET_TYPE_LEDGER
+		return ledgerpb.TargetType_TARGET_TYPE_LEDGER
 	}
 }
 
@@ -1591,11 +1591,11 @@ func track[D readstore.Direction](iter readstore.Iterator[D], profile *QueryProf
 // the given target. Kept as an explicit allow-list (not "!= 0") so a newly
 // added QueryTarget enum value is rejected until its iteration + enrichment
 // paths are wired, rather than silently falling through to an empty result.
-func isSupportedTarget(target commonpb.QueryTarget) bool {
+func isSupportedTarget(target ledgerpb.QueryTarget) bool {
 	switch target {
-	case commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
-		commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS,
-		commonpb.QueryTarget_QUERY_TARGET_LOGS:
+	case ledgerpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
+		ledgerpb.QueryTarget_QUERY_TARGET_TRANSACTIONS,
+		ledgerpb.QueryTarget_QUERY_TARGET_LOGS:
 		return true
 	default:
 		return false
@@ -1603,56 +1603,56 @@ func isSupportedTarget(target commonpb.QueryTarget) bool {
 }
 
 // targetHumanName returns a human-readable name for a query target. It
-// delegates to commonpb.TargetHumanName so the compile layer and the shared
+// delegates to ledgerpb.TargetHumanName so the compile layer and the shared
 // validity table produce identical target labels.
-func targetHumanName(target commonpb.QueryTarget) string {
-	return commonpb.TargetHumanName(target)
+func targetHumanName(target ledgerpb.QueryTarget) string {
+	return ledgerpb.TargetHumanName(target)
 }
 
 // targetNamespace returns the read-index namespace for a query target.
-func targetNamespace(target commonpb.QueryTarget) string {
+func targetNamespace(target ledgerpb.QueryTarget) string {
 	switch target {
-	case commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS:
+	case ledgerpb.QueryTarget_QUERY_TARGET_TRANSACTIONS:
 		return readstore.NamespaceTransaction
-	case commonpb.QueryTarget_QUERY_TARGET_LOGS:
+	case ledgerpb.QueryTarget_QUERY_TARGET_LOGS:
 		return readstore.NamespaceLog
 	default:
 		return readstore.NamespaceAccount
 	}
 }
 
-func resolveString(cond *commonpb.StringCondition, params map[string]*commonpb.ParameterValue) (string, error) {
+func resolveString(cond *ledgerpb.StringCondition, params map[string]*ledgerpb.ParameterValue) (string, error) {
 	switch v := cond.GetValue().(type) {
-	case *commonpb.StringCondition_Hardcoded:
+	case *ledgerpb.StringCondition_Hardcoded:
 		return v.Hardcoded, nil
-	case *commonpb.StringCondition_Param:
+	case *ledgerpb.StringCondition_Param:
 		return extractString(params, v.Param)
 	default:
 		return "", domain.NewFilterCompilationError("string condition has no value")
 	}
 }
 
-func resolveBool(cond *commonpb.BoolCondition, params map[string]*commonpb.ParameterValue) (bool, error) {
+func resolveBool(cond *ledgerpb.BoolCondition, params map[string]*ledgerpb.ParameterValue) (bool, error) {
 	switch v := cond.GetValue().(type) {
-	case *commonpb.BoolCondition_Hardcoded:
+	case *ledgerpb.BoolCondition_Hardcoded:
 		return v.Hardcoded, nil
-	case *commonpb.BoolCondition_Param:
+	case *ledgerpb.BoolCondition_Param:
 		return extractBool(params, v.Param)
 	default:
 		return false, domain.NewFilterCompilationError("bool condition has no value")
 	}
 }
 
-func resolveParamInt64(params map[string]*commonpb.ParameterValue, name string) (int64, error) {
+func resolveParamInt64(params map[string]*ledgerpb.ParameterValue, name string) (int64, error) {
 	return extractInt64(params, name)
 }
 
-func resolveParamUint64(params map[string]*commonpb.ParameterValue, name string) (uint64, error) {
+func resolveParamUint64(params map[string]*ledgerpb.ParameterValue, name string) (uint64, error) {
 	return extractUint64(params, name)
 }
 
 // extractString extracts a string parameter, returning a clear error on type mismatch or nil value.
-func extractString(params map[string]*commonpb.ParameterValue, name string) (string, error) {
+func extractString(params map[string]*ledgerpb.ParameterValue, name string) (string, error) {
 	val, ok := params[name]
 	if !ok {
 		return "", domain.NewFilterCompilationError("parameter %q not provided", name)
@@ -1663,7 +1663,7 @@ func extractString(params map[string]*commonpb.ParameterValue, name string) (str
 	}
 
 	switch v := val.GetValue().(type) {
-	case *commonpb.ParameterValue_StringValue:
+	case *ledgerpb.ParameterValue_StringValue:
 		return v.StringValue, nil
 	default:
 		return "", domain.NewFilterCompilationError("parameter %q: expected string value, got %s", name, paramTypeName(val))
@@ -1674,7 +1674,7 @@ func extractString(params map[string]*commonpb.ParameterValue, name string) (str
 // It also accepts string values that strconv.ParseBool recognises ("true",
 // "false", "1", "0", etc.), so a client that doesn't know the target type
 // can pass through the safe default of sending strings — see #249.
-func extractBool(params map[string]*commonpb.ParameterValue, name string) (bool, error) {
+func extractBool(params map[string]*ledgerpb.ParameterValue, name string) (bool, error) {
 	val, ok := params[name]
 	if !ok {
 		return false, domain.NewFilterCompilationError("parameter %q not provided", name)
@@ -1685,9 +1685,9 @@ func extractBool(params map[string]*commonpb.ParameterValue, name string) (bool,
 	}
 
 	switch v := val.GetValue().(type) {
-	case *commonpb.ParameterValue_BoolValue:
+	case *ledgerpb.ParameterValue_BoolValue:
 		return v.BoolValue, nil
-	case *commonpb.ParameterValue_StringValue:
+	case *ledgerpb.ParameterValue_StringValue:
 		b, err := strconv.ParseBool(v.StringValue)
 		if err != nil {
 			return false, domain.NewFilterCompilationError("parameter %q: cannot parse %q as bool: %v", name, v.StringValue, err)
@@ -1703,7 +1703,7 @@ func extractBool(params map[string]*commonpb.ParameterValue, name string) (bool,
 // that fit in int64, and string values that parse cleanly as int64 (so a
 // client that doesn't know the target type can pass through the safe
 // default of sending strings — see #249).
-func extractInt64(params map[string]*commonpb.ParameterValue, name string) (int64, error) {
+func extractInt64(params map[string]*ledgerpb.ParameterValue, name string) (int64, error) {
 	val, ok := params[name]
 	if !ok {
 		return 0, domain.NewFilterCompilationError("parameter %q not provided", name)
@@ -1714,15 +1714,15 @@ func extractInt64(params map[string]*commonpb.ParameterValue, name string) (int6
 	}
 
 	switch v := val.GetValue().(type) {
-	case *commonpb.ParameterValue_Int64Value:
+	case *ledgerpb.ParameterValue_Int64Value:
 		return v.Int64Value, nil
-	case *commonpb.ParameterValue_Uint64Value:
+	case *ledgerpb.ParameterValue_Uint64Value:
 		if v.Uint64Value > math.MaxInt64 {
 			return 0, domain.NewFilterCompilationError("parameter %q: uint64 value %d overflows int64", name, v.Uint64Value)
 		}
 
 		return int64(v.Uint64Value), nil
-	case *commonpb.ParameterValue_StringValue:
+	case *ledgerpb.ParameterValue_StringValue:
 		n, err := strconv.ParseInt(v.StringValue, 10, 64)
 		if err != nil {
 			return 0, domain.NewFilterCompilationError("parameter %q: cannot parse %q as int64: %v", name, v.StringValue, err)
@@ -1738,7 +1738,7 @@ func extractInt64(params map[string]*commonpb.ParameterValue, name string) (int6
 // int64 values and string values that parse cleanly as uint64 (so a client
 // that doesn't know the target type can pass through the safe default of
 // sending strings — see #249).
-func extractUint64(params map[string]*commonpb.ParameterValue, name string) (uint64, error) {
+func extractUint64(params map[string]*ledgerpb.ParameterValue, name string) (uint64, error) {
 	val, ok := params[name]
 	if !ok {
 		return 0, domain.NewFilterCompilationError("parameter %q not provided", name)
@@ -1749,15 +1749,15 @@ func extractUint64(params map[string]*commonpb.ParameterValue, name string) (uin
 	}
 
 	switch v := val.GetValue().(type) {
-	case *commonpb.ParameterValue_Uint64Value:
+	case *ledgerpb.ParameterValue_Uint64Value:
 		return v.Uint64Value, nil
-	case *commonpb.ParameterValue_Int64Value:
+	case *ledgerpb.ParameterValue_Int64Value:
 		if v.Int64Value < 0 {
 			return 0, domain.NewFilterCompilationError("parameter %q: negative int64 value %d cannot be used as uint64", name, v.Int64Value)
 		}
 
 		return uint64(v.Int64Value), nil
-	case *commonpb.ParameterValue_StringValue:
+	case *ledgerpb.ParameterValue_StringValue:
 		n, err := strconv.ParseUint(v.StringValue, 10, 64)
 		if err != nil {
 			return 0, domain.NewFilterCompilationError("parameter %q: cannot parse %q as uint64: %v", name, v.StringValue, err)
@@ -1770,15 +1770,15 @@ func extractUint64(params map[string]*commonpb.ParameterValue, name string) (uin
 }
 
 // paramTypeName returns a human-readable name for the type of a ParameterValue.
-func paramTypeName(pv *commonpb.ParameterValue) string {
+func paramTypeName(pv *ledgerpb.ParameterValue) string {
 	switch pv.GetValue().(type) {
-	case *commonpb.ParameterValue_StringValue:
+	case *ledgerpb.ParameterValue_StringValue:
 		return "string"
-	case *commonpb.ParameterValue_Int64Value:
+	case *ledgerpb.ParameterValue_Int64Value:
 		return "int64"
-	case *commonpb.ParameterValue_Uint64Value:
+	case *ledgerpb.ParameterValue_Uint64Value:
 		return "uint64"
-	case *commonpb.ParameterValue_BoolValue:
+	case *ledgerpb.ParameterValue_BoolValue:
 		return "bool"
 	default:
 		return "unknown"
@@ -1936,25 +1936,25 @@ func closeAll[D readstore.Direction](iters []readstore.Iterator[D]) {
 
 // txAddressIndexID maps an AddressRole to the IndexID covering it on the
 // transactions target, along with a human-readable label for error messages.
-func txAddressIndexID(role commonpb.AddressRole) (*commonpb.IndexID, string) {
+func txAddressIndexID(role ledgerpb.AddressRole) (*ledgerpb.IndexID, string) {
 	switch role {
-	case commonpb.AddressRole_ADDRESS_ROLE_SOURCE:
-		return indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_SOURCE_ADDRESS), "source"
-	case commonpb.AddressRole_ADDRESS_ROLE_DESTINATION:
-		return indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_DESTINATION_ADDRESS), "destination"
+	case ledgerpb.AddressRole_ADDRESS_ROLE_SOURCE:
+		return indexes.TxBuiltinID(ledgerpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_SOURCE_ADDRESS), "source"
+	case ledgerpb.AddressRole_ADDRESS_ROLE_DESTINATION:
+		return indexes.TxBuiltinID(ledgerpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_DESTINATION_ADDRESS), "destination"
 	default:
-		return indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ADDRESS), "address"
+		return indexes.TxBuiltinID(ledgerpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ADDRESS), "address"
 	}
 }
 
 // SchemaFieldsForTarget extracts the relevant metadata fields map from a schema
 // based on the query target. Returns nil if schema is nil.
-func SchemaFieldsForTarget(schema *commonpb.MetadataSchema, target commonpb.QueryTarget) map[string]*commonpb.MetadataFieldSchema {
+func SchemaFieldsForTarget(schema *ledgerpb.MetadataSchema, target ledgerpb.QueryTarget) map[string]*ledgerpb.MetadataFieldSchema {
 	if schema == nil {
 		return nil
 	}
 
-	if target == commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS {
+	if target == ledgerpb.QueryTarget_QUERY_TARGET_TRANSACTIONS {
 		return schema.GetTransactionFields()
 	}
 
@@ -1964,44 +1964,44 @@ func SchemaFieldsForTarget(schema *commonpb.MetadataSchema, target commonpb.Quer
 // validateAndCoerceCondition validates a field condition against the declared schema type.
 // It returns the (possibly coerced) condition or an error for incompatible types.
 // ExistsCondition is always valid regardless of schema type.
-func validateAndCoerceCondition(fc *commonpb.FieldCondition, fieldSchema *commonpb.MetadataFieldSchema) (*commonpb.FieldCondition, error) {
+func validateAndCoerceCondition(fc *ledgerpb.FieldCondition, fieldSchema *ledgerpb.MetadataFieldSchema) (*ledgerpb.FieldCondition, error) {
 	fieldName := fc.GetField().GetMetadata()
 	schemaType := fieldSchema.GetType()
 
 	switch fc.GetCondition().(type) {
-	case *commonpb.FieldCondition_ExistsCond:
+	case *ledgerpb.FieldCondition_ExistsCond:
 		return fc, nil
 
-	case *commonpb.FieldCondition_IntCond:
+	case *ledgerpb.FieldCondition_IntCond:
 		// Datetime is stored as signed int64 micros, so it accepts integer
 		// bounds verbatim like any signed field (compileIntCondition uses the
 		// order-preserving EncodeInt64 path, matching the index encoding).
-		if commonpb.IsSignedType(schemaType) || commonpb.IsDatetimeType(schemaType) {
+		if ledgerpb.IsSignedType(schemaType) || ledgerpb.IsDatetimeType(schemaType) {
 			return fc, nil
 		}
 
-		if commonpb.IsUnsignedType(schemaType) {
+		if ledgerpb.IsUnsignedType(schemaType) {
 			return coerceIntToUint(fc)
 		}
 
 		return nil, domain.NewFilterCompilationError("field %q is declared as %s, cannot use integer condition", fieldName, schemaType)
 
-	case *commonpb.FieldCondition_UintCond:
-		if commonpb.IsUnsignedType(schemaType) {
+	case *ledgerpb.FieldCondition_UintCond:
+		if ledgerpb.IsUnsignedType(schemaType) {
 			return fc, nil
 		}
 
 		return nil, domain.NewFilterCompilationError("field %q is declared as %s, cannot use unsigned integer condition", fieldName, schemaType)
 
-	case *commonpb.FieldCondition_StringCond:
-		if schemaType == commonpb.MetadataType_METADATA_TYPE_STRING {
+	case *ledgerpb.FieldCondition_StringCond:
+		if schemaType == ledgerpb.MetadataType_METADATA_TYPE_STRING {
 			return fc, nil
 		}
 
 		return nil, domain.NewFilterCompilationError("field %q is declared as %s, cannot use string condition", fieldName, schemaType)
 
-	case *commonpb.FieldCondition_BoolCond:
-		if schemaType == commonpb.MetadataType_METADATA_TYPE_BOOL {
+	case *ledgerpb.FieldCondition_BoolCond:
+		if schemaType == ledgerpb.MetadataType_METADATA_TYPE_BOOL {
 			return fc, nil
 		}
 
@@ -2014,11 +2014,11 @@ func validateAndCoerceCondition(fc *commonpb.FieldCondition, fieldSchema *common
 
 // coerceIntToUint converts an IntCondition to a UintCondition for unsigned schema fields.
 // Returns an error if any bound is negative.
-func coerceIntToUint(fc *commonpb.FieldCondition) (*commonpb.FieldCondition, error) {
+func coerceIntToUint(fc *ledgerpb.FieldCondition) (*ledgerpb.FieldCondition, error) {
 	fieldName := fc.GetField().GetMetadata()
 	intCond := fc.GetIntCond()
 
-	uintCond := &commonpb.UintCondition{
+	uintCond := &ledgerpb.UintCondition{
 		MinExclusive: intCond.GetMinExclusive(),
 		MaxExclusive: intCond.GetMaxExclusive(),
 		ParamMin:     intCond.GetParamMin(),
@@ -2045,8 +2045,8 @@ func coerceIntToUint(fc *commonpb.FieldCondition) (*commonpb.FieldCondition, err
 		uintCond.Max = &uv
 	}
 
-	return &commonpb.FieldCondition{
+	return &ledgerpb.FieldCondition{
 		Field:     fc.GetField(),
-		Condition: &commonpb.FieldCondition_UintCond{UintCond: uintCond},
+		Condition: &ledgerpb.FieldCondition_UintCond{UintCond: uintCond},
 	}, nil
 }

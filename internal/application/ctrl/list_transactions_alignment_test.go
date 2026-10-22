@@ -2,6 +2,7 @@ package ctrl
 
 import (
 	"context"
+	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"math"
 	"testing"
 	"time"
@@ -11,12 +12,12 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
@@ -41,11 +42,11 @@ func TestListTransactions_AlignsComplementWithPrimaryHorizon(t *testing.T) {
 	store := newCtrlTestStore(t)
 	attrs := attributes.New()
 
-	seedCreatedTransaction(t, store, attrs, ledger, txID, logSeq, &commonpb.Transaction{Id: txID})
+	seedCreatedTransaction(t, store, attrs, ledger, txID, logSeq, &ledgerpb.Transaction{Id: txID})
 
-	timestampID := indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP)
+	timestampID := indexes.TxBuiltinID(ledgerpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP)
 	mainBatch := store.OpenWriteSession()
-	_, err := attrs.Index.Set(mainBatch, indexes.KeyFor(ledger, timestampID).Bytes(), &commonpb.Index{
+	_, err := attrs.Index.Set(mainBatch, indexes.KeyFor(ledger, timestampID).Bytes(), &ledgerpb.Index{
 		Id:                     timestampID,
 		Ledger:                 ledger,
 		ForwardEncodingVersion: 1,
@@ -152,23 +153,23 @@ func seedCreatedTransaction(
 	attrs *attributes.Attributes,
 	ledger string,
 	txID, logSeq uint64,
-	tx *commonpb.Transaction,
+	tx *ledgerpb.Transaction,
 ) {
 	t.Helper()
 
 	batch := store.OpenWriteSession()
-	require.NoError(t, state.SaveLedger(batch, ledger, &commonpb.LedgerInfo{Name: ledger}))
+	require.NoError(t, state.SaveLedger(batch, ledger, &ledgerpb.LedgerInfo{Name: ledger}))
 
 	txKey := domain.TransactionKey{LedgerName: ledger, ID: txID}
 	_, err := attrs.Transaction.Set(batch, txKey.Bytes(), &commonpb.TransactionState{CreatedByLog: logSeq})
 	require.NoError(t, err)
 
-	require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{{
+	require.NoError(t, state.AppendLogs(batch, []*ledgerpb.Log{{
 		Sequence: logSeq,
-		Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{
+		Payload: &ledgerpb.LogPayload{Type: &ledgerpb.LogPayload_Apply{Apply: &ledgerpb.ApplyLedgerLog{
 			LedgerName: ledger,
-			Log: &commonpb.LedgerLog{Data: &commonpb.LedgerLogPayload{
-				Payload: &commonpb.LedgerLogPayload_CreatedTransaction{CreatedTransaction: &commonpb.CreatedTransaction{Transaction: tx}},
+			Log: &ledgerpb.LedgerLog{Data: &ledgerpb.LedgerLogPayload{
+				Payload: &ledgerpb.LedgerLogPayload_CreatedTransaction{CreatedTransaction: &ledgerpb.CreatedTransaction{Transaction: tx}},
 			}},
 		}}},
 	}}))

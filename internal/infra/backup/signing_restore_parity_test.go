@@ -11,12 +11,12 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	"github.com/formancehq/ledger/v3/internal/application/check"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
@@ -95,8 +95,8 @@ func TestBackup_UncommittedRejectionKeepsHLCParityAfterSecondCheckpoint(t *testi
 
 		return &raftcmdpb.Proposal{
 			Id: id, Orders: []*raftcmdpb.Order{order},
-			Date:           &commonpb.Timestamp{Data: auditedTimestamp + 1_000_000},
-			Idempotency:    &commonpb.Idempotency{Key: key},
+			Date:           &ledgerpb.Timestamp{Data: auditedTimestamp + 1_000_000},
+			Idempotency:    &ledgerpb.Idempotency{Key: key},
 			ExecutionPlan:  &raftcmdpb.ExecutionPlan{},
 			CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterConfig),
 		}

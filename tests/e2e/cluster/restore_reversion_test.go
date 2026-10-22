@@ -14,9 +14,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
+	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
@@ -220,7 +220,7 @@ var _ = Describe("Restore reversion bitset", Ordered, func() {
 
 			// tx 1: the transaction that gets reverted.
 			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
-				actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{
+				actions.CreateTransactionAction(ledgerName, []*ledgerpb.Posting{
 					actions.NewPosting("world", account, big.NewInt(100), "USD"),
 				}, nil, nil),
 			))
@@ -229,7 +229,7 @@ var _ = Describe("Restore reversion bitset", Ordered, func() {
 			// tx 2: independent funding, so the account stays solvent after
 			// the revert and a double revert would not trip the balance check.
 			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
-				actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{
+				actions.CreateTransactionAction(ledgerName, []*ledgerpb.Posting{
 					actions.NewPosting("world", account, big.NewInt(500), "USD"),
 				}, nil, nil),
 			))
