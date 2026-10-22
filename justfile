@@ -145,7 +145,7 @@ lint:
     exit "$status"
 
 # Go modules kept tidy by `just tidy` (and checked by the Dirty CI job).
-tidy_modules := ". scripts misc/operator tests/antithesis/workload tests/perf"
+tidy_modules := ". scripts misc/operator tests/antithesis/workload tests/perf pkg/client/v3 pkg/proto/v3"
 
 tidy-root:
     @echo "==> go mod tidy (.)"
@@ -167,7 +167,13 @@ tidy-perf:
     @echo "==> go mod tidy (tests/perf)"
     go -C tests/perf mod tidy
 
-tidy: tidy-root tidy-scripts tidy-operator tidy-workload tidy-perf
+tidy-client:
+    go -C pkg/client/v3 mod tidy
+
+tidy-proto:
+    go -C pkg/proto/v3 mod tidy
+
+tidy: tidy-root tidy-scripts tidy-operator tidy-workload tidy-perf tidy-client tidy-proto
 
 # Download every Go module CI needs, plus the pinned controller-gen, into
 # GOMODCACHE without modifying any file. CI runs this in Setup Env so every job
