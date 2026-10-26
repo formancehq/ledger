@@ -743,6 +743,9 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	if err != nil {
 		return nil, fmt.Errorf("converting requests to orders: %w", err)
 	}
+	if err := a.checkMirrorPromotions(ctx, orders, batch.key); err != nil {
+		return nil, err
+	}
 	prepared := &preparedBatchOrders{orders: orders}
 
 	// Step 1: Extract preload needs and capabilities in one order traversal.
