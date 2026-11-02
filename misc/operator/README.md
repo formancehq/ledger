@@ -28,6 +28,11 @@ Numscript input validation: no RC.6 voter may coexist with an RC.7 voter.
 The RC.7 procedure starts the new cluster on fresh data and WAL volumes.
 Retain the RC.6 volumes for rollback.
 
+Changes to immutable volume claim templates also require a canonical pinned
+Ledger image tag. The operator rejects moving tags such as `latest` before
+deleting the StatefulSet, so an interrupted recreation cannot pull a different
+Ledger version onto retained volumes.
+
 ## Overview
 
 The Ledger Operator manages `Cluster` and `EventSink` custom resources to automate the lifecycle of distributed ledger clusters and event delivery on Kubernetes. It handles:
