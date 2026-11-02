@@ -122,7 +122,7 @@ func VerifyResponseLog(log *commonpb.Log, publicKey []byte) error {
 		return err
 	}
 
-	var authenticated commonpb.Log
+	var authenticated ledgerpb.Log
 	if err := authenticated.UnmarshalVT(log.GetResponseSignature().GetPayload()); err != nil {
 		return fmt.Errorf("decode signed response log: %w", err)
 	}

@@ -115,7 +115,7 @@ changed_script_packages=()
 append_package() {
     local package=$1
     local existing
-    for existing in ${changed_packages[@]+"${changed_packages[@]}"}; do
+    for existing in "${changed_packages[@]+"${changed_packages[@]}"}"; do
         [[ "$existing" == "$package" ]] && return
     done
     changed_packages+=("$package")
