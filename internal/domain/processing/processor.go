@@ -47,6 +47,10 @@ type Context struct {
 	// auditReplay executes recorded business intent without operational quotas.
 	auditReplay bool
 
+	// MirrorPromotionProgress reads the FSM's committed source observation plus
+	// technical updates staged earlier in this proposal. Nil for legacy orders
+	// and audit replay, which do not re-run the eligibility decision.
+	MirrorPromotionProgress func(string) (uint64, bool)
 	// Metadata budget is shared by all orders in one atomic proposal.
 	metadataBudget *commandMetadataBudget
 
@@ -239,8 +243,8 @@ func (r *OrdersResult) recordCreatedLog(log *commonpb.Log) bool {
 // structural: order N's scope cannot read keys declared by order M.
 // requiredCapabilities is the declaration persisted on the proposal; nil
 // retains historical unmarked behavior.
-func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
-	return p.processOrders(orders, scopeFactory, sink, false, requiredCapabilities)
+func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32, mirrorProgress ...func(string) (uint64, bool)) (*OrdersResult, domain.Describable) {
+	return p.processOrders(orders, scopeFactory, sink, false, requiredCapabilities, mirrorProgress...)
 }
 
 // ProcessAuditedOrders replays recorded business effects under their persisted
@@ -249,7 +253,7 @@ func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scope
 	return p.processOrders(orders, scopeFactory, sink, true, requiredCapabilities)
 }
 
-func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
+func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool, requiredCapabilities []uint32, mirrorProgress ...func(string) (uint64, bool)) (*OrdersResult, domain.Describable) {
 	clear(p.compiledTypesCache)
 	clear(p.assetCache)
 
@@ -264,6 +268,9 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		CompiledTypes:        p.compiledTypesCache,
 		AssetCache:           p.assetCache,
 		batchInitialNextTxID: make(map[string]uint64),
+	}
+	if len(mirrorProgress) != 0 {
+		ctx.MirrorPromotionProgress = mirrorProgress[0]
 	}
 
 	ctx.metadataBudget = &commandMetadataBudget{}
@@ -604,7 +611,7 @@ func processLedgerScoped(ls *raftcmdpb.LedgerScopedOrder, ctx *Context) (*common
 	case *raftcmdpb.LedgerScopedOrder_MirrorIngest:
 		return processMirrorIngest(ledger, payload.MirrorIngest, ctx)
 	case *raftcmdpb.LedgerScopedOrder_PromoteLedger:
-		return processPromoteLedger(ledger, ctx)
+		return processPromoteLedger(ledger, payload.PromoteLedger, ctx)
 	case *raftcmdpb.LedgerScopedOrder_SaveLedgerMetadata:
 		return processAddLedgerMetadata(ledger, payload.SaveLedgerMetadata, ctx)
 	case *raftcmdpb.LedgerScopedOrder_DeleteLedgerMetadata:
