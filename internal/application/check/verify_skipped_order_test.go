@@ -1560,6 +1560,44 @@ func TestReconcileMetadataOnlyChainBound_SortsReplayMutationsBySequence(t *testi
 	require.Empty(t, events, "the second delete legitimately skips after the replayed delete")
 }
 
+// TestReconcileChainBound_RecordsScriptDeletedAccountMetadata pins that keys a
+// Numscript program deleted enter the metadata timeline as absent, from both
+// logs that carry them. The order scan cannot know them: they exist only in
+// the replayed log.
+func TestReconcileChainBound_RecordsScriptDeletedAccountMetadata(t *testing.T) {
+	t.Parallel()
+
+	execution := func(logSeq uint64) *auditpb.AuditItem {
+		return buildAuditItem(t, logSeq, &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
+			LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "L", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+				Data: &raftcmdpb.LedgerApplyOrder_ExecuteNumscript{ExecuteNumscript: &raftcmdpb.ExecuteNumscriptOrder{}},
+			}}},
+		}})
+	}
+	items := []*auditpb.AuditItem{buildCreateLedgerItem(t, "L", 10), execution(20), execution(30)}
+	orders := make([]*raftcmdpb.Order, len(items))
+	for i, item := range items {
+		orders[i] = mustOrder(t, item)
+	}
+
+	chainBound := newChainBoundState()
+	requireCollectExpectedSkippable(t, items, 1, ^uint64(0), map[uint64]*expectedSkippableOrder{}, chainBound)
+	reconcileReplayedChainBound(items, orders, []*commonpb.Log{
+		applyLog(20, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_CreatedTransaction{CreatedTransaction: &commonpb.CreatedTransaction{
+			Transaction:            &commonpb.Transaction{Id: 1},
+			DeletedAccountMetadata: map[string]*commonpb.MetadataKeys{"users:alice": {Keys: []string{"tier"}}},
+		}}}),
+		applyLog(30, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{
+			AccountMetadata:        map[string]*commonpb.MetadataMap{"users:alice": {Values: map[string]*commonpb.MetadataValue{"tier": commonpb.NewStringValue("gold")}}},
+			DeletedAccountMetadata: map[string]*commonpb.MetadataKeys{"users:alice": {Keys: []string{"role"}}},
+		}}}),
+	}, chainBound)
+
+	timeline := chainBound.metadata["L"][metadataTimelineTarget(false, "users:alice")]
+	require.Equal(t, []chainBoundMutation{{seq: 20, exists: false}, {seq: 30, exists: true}}, timeline["tier"])
+	require.Equal(t, []chainBoundMutation{{seq: 30, exists: false}}, timeline["role"])
+}
+
 func TestReconcileMetadataOnlyChainBound_UsesReplayedRevertTransactionID(t *testing.T) {
 	t.Parallel()
 

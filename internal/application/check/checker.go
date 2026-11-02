@@ -2522,6 +2522,9 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 			if execution := order.GetLedgerScoped().GetApply().GetExecuteNumscript(); execution != nil && execution.GetReference() != "" {
 				rememberReferenceClaim(chainBound.references, ledger, execution.GetReference(), items[i].GetLogSequence())
 			}
+			// Script deletions exist only in the replayed log: the order scan
+			// cannot know them.
+			appendDeletedAccountMetadata(chainBound.metadata, ledger, log.GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetDeletedAccountMetadata(), items[i].GetLogSequence())
 			if _, anchored := chainBound.ledgerCreationSeen[ledger]; anchored {
 				rememberReferenceTxID(chainBound.referenceTxIDs, ledger, tx.GetReference(), tx.GetId())
 
@@ -2556,6 +2559,23 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 			for key := range metadata.GetValues() {
 				appendMetadataMutation(chainBound.metadata, ledger, metadataTimelineTarget(false, account), key, items[i].GetLogSequence(), true)
 			}
+		}
+		appendDeletedAccountMetadata(chainBound.metadata, ledger, payload.GetDeletedAccountMetadata(), items[i].GetLogSequence())
+	}
+}
+
+// appendDeletedAccountMetadata records the account-metadata keys a Numscript
+// program deleted as absent from logSeq. A log never lists a key it also
+// sets, so the order relative to the same log's writes does not matter.
+func appendDeletedAccountMetadata(
+	metadata map[string]map[string]map[string][]chainBoundMutation,
+	ledger string,
+	deleted map[string]*commonpb.MetadataKeys,
+	logSeq uint64,
+) {
+	for account, keys := range deleted {
+		for _, key := range keys.GetKeys() {
+			appendMetadataMutation(metadata, ledger, metadataTimelineTarget(false, account), key, logSeq, false)
 		}
 	}
 }

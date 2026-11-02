@@ -39,7 +39,8 @@ import (
 // hashes stale and is rejected forever. NetBalanceDeltas is keyed by
 // (ledger, account, asset, color) and holds (input−output) deltas — the same
 // quantity balance() returns for that color bucket. MetadataWrites holds the raw
-// values set_account_meta wrote.
+// values set_account_meta wrote; MetadataDeletes holds the keys
+// delete_account_metadata removed.
 type DiscoveryResult struct {
 	ReadVolumes   map[domain.VolumeKey]struct{}
 	WriteVolumes  map[domain.VolumeKey]struct{}
@@ -49,6 +50,7 @@ type DiscoveryResult struct {
 
 	NetBalanceDeltas map[domain.VolumeKey]*big.Int
 	MetadataWrites   map[domain.MetadataKey]string
+	MetadataDeletes  map[domain.MetadataKey]struct{}
 }
 
 // DiscoverNumscriptDependencies statically resolves the accounts, assets and
@@ -210,7 +212,27 @@ func DiscoverNumscriptDependencies(
 		}
 	}
 
+	result.MetadataDeletes = metadataDeletes(ledgerName, AccountMetadataDeletions(execResult))
+
 	return result, nil
+}
+
+// metadataDeletes keys a script's account-metadata deletions for the
+// intra-batch overlay. It returns nil when the script deleted nothing.
+func metadataDeletes(ledgerName string, deletions []AccountMetadataDeletion) map[domain.MetadataKey]struct{} {
+	if len(deletions) == 0 {
+		return nil
+	}
+
+	deleted := make(map[domain.MetadataKey]struct{}, len(deletions))
+	for _, deletion := range deletions {
+		deleted[domain.MetadataKey{
+			AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: deletion.Account},
+			Key:        deletion.Key,
+		}] = struct{}{}
+	}
+
+	return deleted
 }
 
 // addBalanceDelta accumulates delta into m[key], allocating a fresh big.Int the
