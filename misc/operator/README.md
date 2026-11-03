@@ -17,6 +17,16 @@ for preflight, recovery and rollback limits. Other adjacent data-preserving RC
 upgrades roll. The same guide names the transitions that also need a maintenance
 barrier.
 
+If RC.7 uses the [fresh-storage cutover](../../docs/ops/upgrades.md#one-time-compatibility-break-in-rc7),
+stop the RC.6 cluster and start RC.7 on fresh volumes through that procedure.
+Before release, verify that an ordinary image upgrade cannot start RC.7 on
+the retained RC.6 volumes.
+
+RC.3 to RC.4 crosses a mandatory boundary because RC.3 cannot execute native
+proposal payloads, encodes mirror asset mappings differently, and has a
+different mirror promotion FSM result. Upgrade the operator before changing
+the Ledger image; the drain barrier is available from RC.3.
+
 RC.4 to RC.5 is a second mandatory stopped boundary for the schema-3 control
 state migration and new native configuration/capability proposals. Keep the PVCs
 and existing server flags. Activation is automatic after all members advertise
