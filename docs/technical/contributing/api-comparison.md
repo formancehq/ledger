@@ -472,6 +472,7 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | Delete transaction metadata | ✅ | ✅ | |
 | Save ledger metadata | ✅ | ✅ | V2 uses PUT; v3 uses POST |
 | Delete ledger metadata | ✅ | ✅ | |
+| Ledger KV Get/Put/Delete | ✅ | ❌ | Per-ledger opaque bytes; HTTP uses `application/octet-stream`, gRPC uses `BucketService.GetKV` and `Apply` requests. |
 | **Bulk** |
 | Bulk CREATE_TRANSACTION | ✅ | ✅ | |
 | Bulk ADD_METADATA | ✅ | ✅ | |

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"maps"
 	"slices"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
@@ -45,6 +46,7 @@ type clusterPolicyUpdate struct {
 }
 
 type WriteSet struct {
+	pendingKV           map[string]kvMutation
 	fsm                 *Machine
 	attrs               *attributes.Attributes
 	Date                *commonpb.Timestamp
@@ -106,6 +108,25 @@ type WriteSet struct {
 	transactionStates     *rawAccessor[domain.TransactionKey, *commonpb.TransactionState, commonpb.TransactionStateReader]
 	preparedQueries       *rawAccessor[domain.PreparedQueryKey, *commonpb.PreparedQuery, commonpb.PreparedQueryReader]
 	indexes               *rawAccessor[domain.IndexKey, *commonpb.Index, commonpb.IndexReader]
+}
+
+type kvMutation struct {
+	value  []byte
+	delete bool
+}
+
+func (b *WriteSet) PutKV(ledger, key string, value []byte) {
+	if b.pendingKV == nil {
+		b.pendingKV = make(map[string]kvMutation)
+	}
+	b.pendingKV[string(dal.LedgerKVKey(ledger, key))] = kvMutation{value: append([]byte(nil), value...)}
+}
+
+func (b *WriteSet) DeleteKV(ledger, key string) {
+	if b.pendingKV == nil {
+		b.pendingKV = make(map[string]kvMutation)
+	}
+	b.pendingKV[string(dal.LedgerKVKey(ledger, key))] = kvMutation{delete: true}
 }
 
 // MirrorSyncWrite captures one queued mirror-sync update. applyMirrorSyncUpdate
@@ -187,6 +208,16 @@ func (b *WriteSet) merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 
 	if err := b.flushPerLedger(batch, dirtyWords); err != nil {
 		return err
+	}
+	for _, key := range slices.Sorted(maps.Keys(b.pendingKV)) {
+		mutation := b.pendingKV[key]
+		if mutation.delete {
+			if err := batch.DeleteKey([]byte(key)); err != nil {
+				return fmt.Errorf("deleting ledger KV: %w", err)
+			}
+		} else if err := batch.SetBytes([]byte(key), mutation.value); err != nil {
+			return fmt.Errorf("putting ledger KV: %w", err)
+		}
 	}
 	// History logs precede the later history rows written by applyProposal.
 	if err := appendLogRows(batch, createdLogs, digest); err != nil {
