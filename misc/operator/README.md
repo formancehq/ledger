@@ -21,6 +21,10 @@ cannot perform this cutover. Keep the RC.6 binary and volumes if its data must
 remain accessible; RC.6 cannot run on volumes written by RC.7. Before release,
 verify that the operator blocks attempts to start RC.7 on retained RC.6 claims.
 
+RC.3 cannot execute native proposal payloads or Ledger KV orders and encodes
+mirror asset mappings differently. The RC.3 drain barrier permits the stopped
+upgrade to RC.4.
+
 RC.4 to RC.5 is a second mandatory stopped boundary for the schema-3 control
 state migration and new native configuration/capability proposals. Keep the PVCs
 and existing server flags. Activation is automatic after all members advertise
