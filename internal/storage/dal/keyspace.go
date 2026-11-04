@@ -65,7 +65,8 @@ const (
 	SubPLPreparedQuery    byte = 0x02
 	SubPLMirrorSourceHead byte = 0x03
 	SubPLMirrorStatus     byte = 0x04
-	SubPLKV               byte = 0x05
+	// 0x05 identifies retired mirror cursor rows.
+	SubPLKV byte = 0x06
 )
 
 // History sub-prefixes (zone 0x04).
