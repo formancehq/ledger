@@ -943,7 +943,7 @@ ledgerctl transactions get <transaction-id> --ledger <ledger-name>
 
 ### 8. Mirror Ledgers
 
-Mirror mode enables one-way synchronization from an existing v2 ledger into a v3 ledger. Clients cannot write business data to a mirror ledger until it is promoted to normal mode.
+Mirror mode enables one-way synchronization from an existing v2 ledger into a v3 ledger. Mirrored transactions and metadata are read-only until promotion to normal mode. Ledger-local KV entries can be written while the ledger is in mirror mode; they are not imported from the v2 source.
 
 **Create a mirror ledger:** `POST /v3/{ledgerName}`
 
@@ -1006,7 +1006,7 @@ recreate it with the needed `assetMappings` or `drop` rewrite rules.
 
 Converts the mirror ledger to normal mode. After promotion:
 - The mirror worker is stopped
-- The ledger accepts direct writes
+- The ledger accepts direct transaction and metadata writes
 - The `mode` changes from `MIRROR` to `NORMAL`
 - The `mirrorSource` configuration is cleared
 
