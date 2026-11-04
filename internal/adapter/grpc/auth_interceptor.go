@@ -363,6 +363,10 @@ func authScope(scope commonpb.AuthScope) (internalauth.Scope, error) {
 		return internalauth.ScopeIndexesRead, nil
 	case commonpb.AuthScope_AUTH_SCOPE_INDEXES_WRITE:
 		return internalauth.ScopeIndexesWrite, nil
+	case commonpb.AuthScope_AUTH_SCOPE_KV_READ:
+		return internalauth.ScopeKVRead, nil
+	case commonpb.AuthScope_AUTH_SCOPE_KV_WRITE:
+		return internalauth.ScopeKVWrite, nil
 	default:
 		return "", status.Errorf(codes.Internal, "unknown RPC authentication scope %s", scope)
 	}

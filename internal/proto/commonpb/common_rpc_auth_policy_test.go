@@ -100,7 +100,7 @@ func expectedFixedRPCAuthPolicies() map[string]commonpb.AuthScope {
 		"/ledger.BucketService/GetIndex":                     commonpb.AuthScope_AUTH_SCOPE_INDEXES_READ,
 		"/ledger.BucketService/GetIndexEntryStatus":          commonpb.AuthScope_AUTH_SCOPE_INDEXES_READ,
 		"/ledger.BucketService/GetLedger":                    commonpb.AuthScope_AUTH_SCOPE_LEDGER_READ,
-		"/ledger.BucketService/GetKV":                        commonpb.AuthScope_AUTH_SCOPE_LEDGER_READ,
+		"/ledger.BucketService/GetKV":                        commonpb.AuthScope_AUTH_SCOPE_KV_READ,
 		"/ledger.BucketService/GetLedgerStats":               commonpb.AuthScope_AUTH_SCOPE_LEDGER_READ,
 		"/ledger.BucketService/ListIndexes":                  commonpb.AuthScope_AUTH_SCOPE_INDEXES_READ,
 		"/ledger.BucketService/GetLog":                       commonpb.AuthScope_AUTH_SCOPE_OPS_READ,
