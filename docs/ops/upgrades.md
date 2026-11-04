@@ -103,6 +103,20 @@ formats RC.7 can restore, the operator procedure, and the rollback boundary.
 After a fresh-storage cutover, rollback to RC.6 requires retained RC.6 volumes
 and RC.6 binaries.
 
+### Ledger KV rollout
+
+The first release containing ledger KV uses a coordinated full-cluster stop.
+Stop writes, wait for the committed index to persist on every voter, stop all
+voters, replace every binary, then restart the cluster before permitting KV
+requests. Do not perform a rolling rollout for this release: an earlier binary
+cannot apply the new PutKV/DeleteKV Raft orders. Once the first KV order is
+committed, do not restart an earlier binary against that WAL or snapshot; use
+the new binary and forward recovery. Existing primary-store data needs no
+backfill, and the new KV keyspace starts empty. Record the source/target build,
+the stopped-voter evidence, and a replay plus CheckStore result in release
+validation. Operator-managed deployment must provide a stopped upgrade boundary
+before releasing this feature.
+
 ### Account-by-asset index after RC.5
 
 `has asset` lists the accounts that hold a volume cell of the asset, in any
