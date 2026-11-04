@@ -48,6 +48,8 @@ const (
 	AuthScope_AUTH_SCOPE_EXECUTE_NUMSCRIPT AuthScope = 15
 	AuthScope_AUTH_SCOPE_INDEXES_READ      AuthScope = 16
 	AuthScope_AUTH_SCOPE_INDEXES_WRITE     AuthScope = 17
+	AuthScope_AUTH_SCOPE_KV_READ           AuthScope = 18
+	AuthScope_AUTH_SCOPE_KV_WRITE          AuthScope = 19
 )
 
 // Enum value maps for AuthScope.
@@ -71,6 +73,8 @@ var (
 		15: "AUTH_SCOPE_EXECUTE_NUMSCRIPT",
 		16: "AUTH_SCOPE_INDEXES_READ",
 		17: "AUTH_SCOPE_INDEXES_WRITE",
+		18: "AUTH_SCOPE_KV_READ",
+		19: "AUTH_SCOPE_KV_WRITE",
 	}
 	AuthScope_value = map[string]int32{
 		"AUTH_SCOPE_UNSPECIFIED":       0,
@@ -91,6 +95,8 @@ var (
 		"AUTH_SCOPE_EXECUTE_NUMSCRIPT": 15,
 		"AUTH_SCOPE_INDEXES_READ":      16,
 		"AUTH_SCOPE_INDEXES_WRITE":     17,
+		"AUTH_SCOPE_KV_READ":           18,
+		"AUTH_SCOPE_KV_WRITE":          19,
 	}
 )
 
@@ -24342,7 +24348,7 @@ const file_common_proto_rawDesc = "" +
 	"\x05value\x18\x03 \x01(\fR\x05value\"7\n" +
 	"\vDeleteKVLog\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x10\n" +
-	"\x03key\x18\x02 \x01(\tR\x03key*\x98\x04\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key*\xc9\x04\n" +
 	"\tAuthScope\x12\x1a\n" +
 	"\x16AUTH_SCOPE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16AUTH_SCOPE_LEDGER_READ\x10\x01\x12\x1b\n" +
@@ -24362,7 +24368,9 @@ const file_common_proto_rawDesc = "" +
 	"\x18AUTH_SCOPE_CLUSTER_WRITE\x10\x0e\x12 \n" +
 	"\x1cAUTH_SCOPE_EXECUTE_NUMSCRIPT\x10\x0f\x12\x1b\n" +
 	"\x17AUTH_SCOPE_INDEXES_READ\x10\x10\x12\x1c\n" +
-	"\x18AUTH_SCOPE_INDEXES_WRITE\x10\x11*]\n" +
+	"\x18AUTH_SCOPE_INDEXES_WRITE\x10\x11\x12\x16\n" +
+	"\x12AUTH_SCOPE_KV_READ\x10\x12\x12\x17\n" +
+	"\x13AUTH_SCOPE_KV_WRITE\x10\x13*]\n" +
 	"\x13DynamicAuthResolver\x12%\n" +
 	"!DYNAMIC_AUTH_RESOLVER_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bDYNAMIC_AUTH_RESOLVER_APPLY\x10\x01*Z\n" +
