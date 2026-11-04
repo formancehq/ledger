@@ -19,6 +19,10 @@ stop the RC.6 cluster and start RC.7 on fresh volumes through that procedure.
 Before release, verify that an ordinary image upgrade cannot start RC.7 on
 the retained RC.6 volumes.
 
+RC.3 cannot execute native proposal payloads or Ledger KV orders and encodes
+mirror asset mappings differently. The RC.3 drain barrier permits the stopped
+upgrade to RC.4.
+
 RC.4 to RC.5 is a second mandatory stopped boundary for the schema-3 control
 state migration and new native configuration/capability proposals. Keep the PVCs
 and existing server flags. Activation is automatic after all members advertise
