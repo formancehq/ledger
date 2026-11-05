@@ -38,6 +38,12 @@ Numscript input validation: no RC.6 voter may coexist with an RC.7 voter.
 The RC.7 procedure starts the new cluster on fresh data and WAL volumes.
 Retain the RC.6 volumes for rollback.
 
+The Kind/Chainsaw `rc-upgrade` scenario takes source and target image tags and
+an expected `rolling` or `stopped` mode. The operator E2E recipe runs it for
+the published rc.2→rc.3 rolling transition, rc.3→local rc.4 stopped transition,
+and rc.4→local rc.5 stopped transition, verifying workload identity, PVC
+retention, and nonempty business history after each upgrade.
+
 Changes to immutable volume claim templates also require a canonical pinned
 Ledger image tag. The operator rejects moving tags such as `latest` before
 deleting the StatefulSet, so an interrupted recreation cannot pull a different
