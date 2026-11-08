@@ -335,14 +335,23 @@ WAL/data size or profile claim-template change, the interim image rollout must
 retain the old Pod storage volumes and mounts as well as the old claim templates.
 Only after the RC rollout converges may orphan/recreate install the requested
 storage layout. Test that both hostPath-to-PVC and PVC-to-hostPath edits are
-rejected, including when combined with an adjacent RC image update or active
-drain.
+rejected against a Kubernetes API server, including when combined with an
+adjacent RC image update or active drain; a fake client does not validate the
+interim Pod template. Reconstruct an interrupted rollout with a fresh
+reconciler and inspect retained Pods or PVCs when the StatefulSet is absent so
+source verification cannot be skipped.
 CRD admission rejects backend edits after Cluster creation. During an older
 CRD rollout, the runtime guard compares the desired backend with an existing
 owned StatefulSet. If a legacy orphan deletion has already removed that
 StatefulSet, the guard cannot establish the prior backend. Inspect interrupted
 recreation before continuing the operator rollout; do not claim automatic
 rejection from surviving Pods or PVCs.
+Before deleting a StatefulSet to recreate immutable claim templates, require a
+canonical pinned image tag. A moving tag must fail before deletion, leaving the
+StatefulSet, Pods and PVCs intact. If deletion already happened before a lost
+response or operator restart, retained Pods/PVCs must not let a moving tag
+bypass source verification; pin the tag and resume safely with the same claims
+and data.
 
 ## Completed backup result observation
 
