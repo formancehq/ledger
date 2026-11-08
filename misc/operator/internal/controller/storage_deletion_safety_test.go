@@ -26,6 +26,7 @@ func TestStorageLayoutDeletionRequiresCurrentOwnedIdentity(t *testing.T) {
 			cluster := newMinimalCluster()
 			cluster.UID = "cluster"
 			applyDefaults(cluster)
+			cluster.Spec.Image.Tag = "v3.0.0"
 			old := cluster.DeepCopy()
 			hash := computeSpecHash(&old.Spec)
 			source := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
