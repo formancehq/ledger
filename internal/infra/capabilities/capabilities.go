@@ -61,6 +61,7 @@ func IsActiveReader(policy commonpb.ClusterPolicyReader, id CapabilityID) bool {
 			return activation.GetActive()
 		}
 	}
+
 	return false
 }
 
@@ -159,6 +160,7 @@ func TouchesAccounts(proposal *raftcmdpb.Proposal) bool {
 			return true
 		}
 	}
+
 	return false
 }
 
