@@ -13,6 +13,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // CapabilityID is the stable numeric identity of a consensus capability.
@@ -20,9 +21,11 @@ import (
 type CapabilityID uint32
 
 const (
-	StrictAccountTypes        CapabilityID = 1
-	StrictSigningKeyCreate    CapabilityID = 2
-	RevertReversePostingOrder CapabilityID = 3
+	StrictAccountTypes                  CapabilityID = 1
+	StrictSigningKeyCreate              CapabilityID = 2
+	RevertReversePostingOrder           CapabilityID = 3
+	AccountIncarnationWritesV1          CapabilityID = 4
+	AccountIncarnationHistoryCompleteV1 CapabilityID = 5
 )
 
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
@@ -37,7 +40,28 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, AccountIncarnationWritesV1, AccountIncarnationHistoryCompleteV1}
+}
+
+// AutomaticallyActivatedIDs require every member to advertise local migration completion.
+func AutomaticallyActivatedIDs() []CapabilityID {
+	return []CapabilityID{AccountIncarnationWritesV1, AccountIncarnationHistoryCompleteV1}
+}
+
+func IsActive(policy *commonpb.ClusterPolicy, id CapabilityID) bool {
+	return IsActiveReader(policy.AsReader(), id)
+}
+
+func IsActiveReader(policy commonpb.ClusterPolicyReader, id CapabilityID) bool {
+	if policy == nil {
+		return false
+	}
+	for _, activation := range policy.GetCapabilityActivations().Range {
+		if activation != nil && activation.GetId() == uint32(id) {
+			return activation.GetActive()
+		}
+	}
+	return false
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
@@ -127,6 +151,17 @@ func RequiresRevertReversePostingOrder(order *raftcmdpb.Order) bool {
 	return order.GetLedgerScoped().GetApply().GetRevertTransaction() != nil
 }
 
+// TouchesAccounts identifies a proposal that writes account state.
+func TouchesAccounts(proposal *raftcmdpb.Proposal) bool {
+	for _, attr := range proposal.GetExecutionPlan().GetAttributes() {
+		switch attr.GetAttrCode() {
+		case uint32(dal.SubAttrVolume), uint32(dal.SubAttrMetadata):
+			return true
+		}
+	}
+	return false
+}
+
 // PrepareProposal stamps all semantic dependencies, regardless of activation.
 // It is used by tests that construct a committed proposal directly.
 func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
@@ -143,6 +178,12 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	}
 	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresRevertReversePostingOrder) {
 		required = append(required, RevertReversePostingOrder)
+	}
+	for _, attr := range proposal.GetExecutionPlan().GetAttributes() {
+		if attr.GetAttrCode() == uint32(dal.SubAttrAccountIncarnation) {
+			required = append(required, AccountIncarnationWritesV1)
+			break
+		}
 	}
 	proposal.RequiredCapabilities = IDsAsUint32(required)
 

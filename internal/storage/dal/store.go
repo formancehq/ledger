@@ -340,6 +340,8 @@ const (
 	// SubGlobForceRemoveIntent stores the leader-local recovery intent before
 	// an unlogged force removal mutates Raft membership.
 	SubGlobForceRemoveIntent byte = 0x19
+	// SubGlobAccountIncarnationMigration is the local backfill cursor and completion marker.
+	SubGlobAccountIncarnationMigration byte = 0x1a
 )
 
 // ClusterTransient sub-prefixes (zone 0x07).

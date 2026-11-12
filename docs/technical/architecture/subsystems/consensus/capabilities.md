@@ -6,6 +6,11 @@ client-facing gRPC protocol revision. Before activation commits, producers
 submit unmarked orders with the previous semantics while old and new voters
 coexist.
 
+Account incarnation history uses a mandatory stopped upgrade. Each replacement
+member completes its local audit backfill before joining Raft; the leader
+activates its write and history capabilities only after every member advertises
+completion. Mixed-version activation remains unsupported.
+
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
 It is synced before the live Raft mutation. On startup, it selects repair for
@@ -326,8 +331,10 @@ For capability ID 3, upgrade RC.5 to RC.6 one member at a time. The leader
 activates ID 3 only after every current member advertises support; marked
 reverts wait for that activation. Follow the [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
 Other incompatible features may require a stopped upgrade as listed in the
-runbook. An old leader cannot be made safe by upgrading only the other nodes
-when a stopped boundary is required. Restart, snapshot
+runbook. The account-incarnation migration uses capability IDs 4 and 5 and
+one-at-a-time member restarts behind a mandatory stopped boundary. An old
+leader cannot be made safe by upgrading only the other nodes when a stopped
+boundary is required. Restart, snapshot
 install, restore, and downgrade code must preserve the policy. Membership
 changes are not used as a rolling activation mechanism. `Node.Propose` evaluates the authoritative
 policy while holding the proposal and index-tracker guards, before reserving a

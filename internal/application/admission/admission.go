@@ -774,6 +774,17 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	if err := a.resolveScriptsAndEnrichNeeds(ctx, orders, overlay, prepared.needs, prepared.perOrder, batch.key != ""); err != nil {
 		return prepared, err
 	}
+	if slices.Contains(capabilities.ActiveIDs(policy), uint32(capabilities.AccountIncarnationWritesV1)) {
+		if _, touched := prepared.needs.Attributes[dal.SubAttrAccountIncarnation]; touched {
+			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.AccountIncarnationWritesV1))
+			slices.Sort(prepared.requiredCapabilities)
+		}
+	} else {
+		delete(prepared.needs.Attributes, dal.SubAttrAccountIncarnation)
+		for _, perOrder := range prepared.perOrder {
+			delete(perOrder.Attributes, dal.SubAttrAccountIncarnation)
+		}
+	}
 	stopScripts()
 
 	return prepared, nil
