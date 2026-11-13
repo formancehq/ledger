@@ -65,7 +65,7 @@ type Admission struct {
 	attrs                 *attributes.Attributes
 	numscriptCache        *numscript.NumscriptCache
 	waitLeaderReady       func(context.Context) error
-	committedPolicy       func() (*commonpb.ClusterPolicy, error)
+	committedPolicy       func() (commonpb.ClusterPolicyReader, error)
 	// auditProjectionState is node-local admission state. It may reject a
 	// checkpoint proposal before Raft, but never affects deterministic apply.
 	auditProjectionState func() (disabled, rebuilding bool)
@@ -140,12 +140,6 @@ func WithAuditProjectionState(state func() (disabled, rebuilding bool)) func(*Ad
 	}
 }
 
-// WithCommittedPolicy supplies the FSM's post-commit policy snapshot. Production
-// admission uses it so coverage extraction never reads Pebble on each batch.
-func WithCommittedPolicy(policy func() (*commonpb.ClusterPolicy, error)) func(*Admission) {
-	return func(a *Admission) { a.committedPolicy = policy }
-}
-
 func NewAdmission(
 	store *dal.Store,
 	logger logging.Logger,
@@ -159,8 +153,12 @@ func NewAdmission(
 	attrs *attributes.Attributes,
 	numscriptCache *numscript.NumscriptCache,
 	waitLeaderReady func(context.Context) error,
+	committedPolicy func() (commonpb.ClusterPolicyReader, error),
 	opts ...func(*Admission),
 ) *Admission {
+	if committedPolicy == nil {
+		panic("admission requires a committed policy source")
+	}
 	a := &Admission{
 		store:                 store,
 		logger:                logger,
@@ -173,13 +171,10 @@ func NewAdmission(
 		attrs:                 attrs,
 		numscriptCache:        numscriptCache,
 		waitLeaderReady:       waitLeaderReady,
+		committedPolicy:       committedPolicy,
 	}
 	for _, opt := range opts {
 		opt(a)
-	}
-	if a.committedPolicy == nil {
-		// Isolated admission tests can use a store without a running FSM.
-		a.committedPolicy = func() (*commonpb.ClusterPolicy, error) { return query.ReadClusterPolicy(store) }
 	}
 
 	// Use noop meter when metrics are disabled to eliminate contention
@@ -758,7 +753,7 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	prepared := &preparedBatchOrders{orders: orders}
 
 	// Step 1: Extract preload needs and capabilities in one order traversal.
-	a.collectPreloadNeeds(prepared, overlay, capabilities.ActiveIDs(policy))
+	a.collectPreloadNeeds(prepared, overlay, capabilities.ActiveIDsReader(policy))
 
 	// The batch idempotency key is preloaded once for the whole proposal. It
 	// rides on the first order's needs — idempotency keys are not coverage-gated
@@ -786,7 +781,7 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	if err := a.resolveScriptsAndEnrichNeeds(ctx, orders, overlay, prepared.needs, prepared.perOrder, batch.key != ""); err != nil {
 		return prepared, err
 	}
-	if slices.Contains(capabilities.ActiveIDs(policy), uint32(capabilities.AccountIncarnationWritesV1)) {
+	if slices.Contains(capabilities.ActiveIDsReader(policy), uint32(capabilities.AccountIncarnationWritesV1)) {
 		if _, touched := prepared.needs.Attributes[dal.SubAttrAccountIncarnation]; touched {
 			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.AccountIncarnationWritesV1))
 			slices.Sort(prepared.requiredCapabilities)
