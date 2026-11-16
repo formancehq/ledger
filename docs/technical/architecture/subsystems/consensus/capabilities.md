@@ -151,11 +151,12 @@ proposal marker for replay semantics.
 2. The proposal declares the capability that selects the behavior during FSM
    apply and audit replay.
 
-The serialized proposal carries `required_capabilities` at proposal scope. ID 1
-selects the account-metadata rule for applicable orders, while ID 3 selects the
-posting sequence for reverts. A mixed batch can declare both. A future change
-whose orders need different versions of the same semantic rule must add a
-persisted per-order marker or reject that mixed batch.
+The serialized proposal carries `required_capabilities` at proposal scope. A
+batch can declare ID 1 for the account-metadata rule and ID 3 for the posting
+sequence of reverts. A proposal-level marker also works for mirror promotion
+because every promotion in the proposal uses the same rule; unrelated orders
+ignore it. A future change whose orders need different versions of the same
+semantic rule must add a persisted per-order marker or reject that mixed batch.
 The conceptual marker for a homogeneous proposal is:
 
 ```text
@@ -166,6 +167,12 @@ new proposal:  required_capabilities = [MirrorIngestRejectInvalidAssetV2]
 The FSM must use the persisted declaration to select the behavior. It must not
 infer the behavior from the current policy alone. An old order can be replayed
 after the capability becomes active, and it must keep its old semantics.
+
+Capability ID `1`, `MirrorPromotionCatchUp`, marks every newly produced mirror
+promotion proposal. The FSM applies the source-head, cursor, and sync-error
+precondition only to marked proposals. Unmarked promotions committed by RC.4
+retain their original apply result during Raft replay. Audit replay uses its
+recorded result and does not perform the live progress check.
 
 If a producer cannot mark the new orders, the change must remain backward
 compatible or add an explicit semantic version to the order. A capability by
@@ -430,3 +437,9 @@ the coordinated restart. A future feature must register a stable activation ID,
 stamp its final persisted proposals, and provide deterministic replay semantics.
 The generic pending-admission fence already covers all audited order batches;
 features must not add a separate activation switch.
+
+`MirrorPromotionCatchUp` is the first registered ID. It activates automatically
+after all members advertise support. New promotions require ID `1`; admission
+holds audited batches while activation is pending, then applies the catch-up
+rule only to marked proposals. Historical unmarked promotions retain their
+original FSM behavior.
