@@ -577,6 +577,13 @@ func TestConvertToGRPCError_MirrorNotCaughtUp(t *testing.T) {
 	require.Equal(t, codes.FailedPrecondition, status.Code(forwarded))
 }
 
+func TestConvertToGRPCError_InactiveCapability(t *testing.T) {
+	t.Parallel()
+	st := status.Convert(convertToGRPCError(fmt.Errorf("mirror promotion: %w", capabilities.ErrCapabilityUnsupported), testLogger()))
+	require.Equal(t, codes.FailedPrecondition, st.Code())
+	require.Contains(t, st.Message(), "capability is unsupported")
+}
+
 // TestConvertToGRPCError_UnknownErrorIsSanitized pins the fix for #326.
 // Unmapped errors used to be returned verbatim, leaking internal error
 // strings (Pebble messages, file paths, invariant text) to API clients.
