@@ -15,6 +15,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
 	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -32,6 +33,11 @@ type HandlerOption func(*handlerOptions)
 
 type handlerOptions struct {
 	redactor *sensitive.Service
+	responseSigner *signing.ResponseSigner
+}
+
+func WithResponseSigner(signer *signing.ResponseSigner) HandlerOption {
+	return func(options *handlerOptions) { options.responseSigner = signer }
 }
 
 // WithRedactor enables public response redaction for this handler.
@@ -100,6 +106,7 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 
 	// Create server instance for handlers
 	server := NewServer(logger, backend, authCfg, defaultBulkMaxSize, options.redactor)
+	server.responseSigner = options.responseSigner
 
 	// Ops routes: not versioned (K8s probes, monitoring, profiling).
 	// /health, /livez, /readyz, /_info are also exempted from auth in

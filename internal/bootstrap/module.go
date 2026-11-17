@@ -659,8 +659,8 @@ func Module() fx.Option {
 				// projection when a primary restore leaves the usage cursor ahead.
 				return usagebuilder.NewBuilder(store, us, notifications, logger, meterProvider.Meter("usage.builder"), 0)
 			}, fx.ParamTags(``, ``, `name:"usage"`, ``, ``, ``)),
-			func(cfg Config, logger logging.Logger, backend httpcompat.Backend, authCfg internalauth.AuthConfig, info version.Info, applyService servicepb.BucketServiceServer, redactor *sensitive.Service) http.Handler {
-				return httpcompat.NewHandler(logger, backend, authCfg, info, applyService, httpcompat.WithRedactor(redactor))
+			func(cfg Config, logger logging.Logger, backend httpcompat.Backend, authCfg internalauth.AuthConfig, info version.Info, applyService servicepb.BucketServiceServer, redactor *sensitive.Service, responseSigner *signing.ResponseSigner) http.Handler {
+				return httpcompat.NewHandler(logger, backend, authCfg, info, applyService, httpcompat.WithRedactor(redactor), httpcompat.WithResponseSigner(responseSigner))
 			},
 			func(node *node.Node, ctrl ctrl.Controller) httpcompat.Backend {
 				return httpcompat.NewDefaultBackend(node, ctrl)
@@ -2106,7 +2106,7 @@ func sameClusterPolicyConfiguration(a, b *commonpb.ClusterPolicy) bool {
 	return left.EqualVT(right)
 }
 
-// buildResponseSigner returns the Ed25519 response signer for the gRPC
+// buildResponseSigner returns the Ed25519 response signer for gRPC and HTTP
 // service plane.
 //
 //   - If --response-signing-key is not set, returns (nil, nil) — response
