@@ -695,6 +695,13 @@ func classifyGRPCError(ctx context.Context, err error, logger logging.Logger) er
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 
+	// A capability-dependent proposal is refused until the replicated policy
+	// activates it and every member advertises support. This is an operator
+	// precondition, not an unexpected server failure.
+	if errors.Is(err, capabilities.ErrCapabilityUnsupported) {
+		return status.Error(codes.FailedPrecondition, err.Error())
+	}
+
 	// Convert ErrNodeRemoved to FailedPrecondition (EN-1045 blacklist).
 	if errors.Is(err, node.ErrNodeRemoved) {
 		return status.Error(codes.FailedPrecondition, err.Error())
