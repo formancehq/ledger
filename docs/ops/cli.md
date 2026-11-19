@@ -2278,7 +2278,7 @@ ledgerctl s cp
 
 #### store backup
 
-Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader because SST file numbering is node-local.
+Back up the primary Pebble store and the leader’s read index to S3 or Azure Blob Storage. The request is forwarded to the cluster leader because SST file numbering is node-local.
 
 Both `store backup` and `store incremental-backup` accept static S3 credentials
 through `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, the existing environment
@@ -2383,6 +2383,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/d
 | `--bucket-id` | `default` | Namespace prefix for backup files (default: uses cluster-id from config) |
 | `--data-dir` | | Target data directory (required, must be fresh) |
 | `--validate` | `false` | Run integrity checks after download |
+| `--max-manifest-bytes` | `33554432` (32 MiB) | Raise the byte limit for a trusted oversized backup |
 | `-y, --yes` | `false` | Skip confirmation prompt |
 
 **Behavior:**
@@ -2407,7 +2408,9 @@ checkpoint. A successful finalization places the checkpoint before
 writing the `RESTORED` commit marker, then removes staging. A marked restore
 cannot be overwritten by retrying this command.
 
-After bootstrap, start the server with `--bootstrap` to use the restored data.
+After bootstrap, start the server with `--bootstrap` and a fresh
+`--read-index-dir` (default `<data-dir>/read-indexes`). The first boot installs
+the prepared read index. See [read availability after restore](backup-restore.md#read-availability-after-restore).
 
 **Example:**
 
@@ -3943,7 +3946,7 @@ In restore mode:
 - No Raft, WAL, or other production services are started
 - Requires a fresh data directory (no existing checkpoints)
 - The restore RPCs are **not authenticated**. The gRPC and HTTP listeners default to `127.0.0.1` so they are reachable only from the local host; see `--restore-listen` below to expose remotely.
-- The backup manifest is read with a 32 MiB byte cap and a 100 000 file-entry cap. File names in the manifest are validated and rejected if they are absolute or contain `..` parent-directory traversals.
+- The backup manifest is read with a 32 MiB byte cap and a 100 000 file-entry cap per checkpoint inventory. File names in the manifest are validated and rejected if they are absolute or contain `..` parent-directory traversals.
 
 After finalizing, restart without `--restore`:
 

@@ -3,7 +3,8 @@
 ## Overview
 
 Each backup publishes a complete, content-deduplicated Pebble checkpoint to S3
-or Azure Blob Storage. The leader flushes the Pebble memtables, creates a
+or Azure Blob Storage. The leader captures its read index first, then flushes
+the primary Pebble memtables and creates a
 checkpoint with `WithFlushedWAL`, hashes every file in its directory, uploads
 missing content-addressed objects, publishes one manifest, and then prunes
 objects no longer referenced by that manifest. This includes any Pebble WAL
@@ -244,7 +245,8 @@ The `store backup` command calls the `ClusterService.Backup` gRPC RPC (unary). I
 
 #### Step 1: Direct Pebble Checkpoint
 
-The leader flushes memtables, then creates a **temporary Pebble checkpoint** — a point-in-time filesystem snapshot using hardlinks. Because boundaries (nextTransactionId, nextLogId per ledger) are written to Pebble on every committed entry, the checkpoint is immediately consistent without requiring Raft consensus or FSM gating. Backup does not block writes.
+The leader flushes and checkpoints its read index. It then flushes the primary
+memtables and creates a **temporary primary Pebble checkpoint** — a point-in-time filesystem snapshot using hardlinks. Because boundaries (nextTransactionId, nextLogId per ledger) are written to Pebble on every committed entry, the checkpoint is immediately consistent without requiring Raft consensus or FSM gating. Backup does not block writes.
 
 #### Step 2: Diff Against Previous Manifest
 
@@ -256,13 +258,14 @@ SSTs are immutable, but files such as Pebble MANIFEST can grow under the same na
 
 #### Step 3: Upload and Manifest
 
-New files are uploaded to the storage backend. A manifest JSON file is written last (for atomicity).
+New files from both inventories are uploaded to the storage backend before the
+manifest is published. Pruning keeps every object referenced by either inventory.
 
 **File**: `internal/infra/backup/manager.go` — `RunBackup()`
 
 #### Cleanup
 
-The temporary checkpoint is removed from the leader's filesystem after the backup completes.
+The temporary checkpoints are removed from the leader's filesystem after the backup completes.
 
 ### Backup Preparation on Restore
 
@@ -319,7 +322,8 @@ sequenceDiagram
     Client->>Follower: Backup RPC
     Follower->>Leader: Forward to leader
 
-    Leader->>Pebble: Flush memtables and create a temporary checkpoint
+    Leader->>Pebble: Flush and checkpoint the read index
+    Leader->>Pebble: Flush and checkpoint the primary store
     Leader->>Storage: Read previous manifest
     Leader->>Leader: Hash all checkpoint files and find missing object keys
     Leader->>Storage: Upload missing content-addressed files
@@ -413,7 +417,9 @@ The server-side job:
    sha256 embedded in its object key. A mismatch fails the job
    (`DOWNLOAD_STATE_FAILED`) with an error that names the file, and the
    staging directory is wiped.
-4. Opens the complete checkpoint in staging. Per-replica read indexes are rebuilt by each node from the restored primary-store registry; see [Restore Lifecycle](../technical/architecture/subsystems/indexer/indexes.md#restore-lifecycle).
+4. Opens the primary checkpoint in staging and prepares its matching read-index
+   checkpoint in a separate directory. It verifies the index cursors against the
+   primary and clears the source cluster’s read certificates.
 5. On success, marks the staging as ready.
 
 If the job fails or is cancelled, the staging directory is wiped so the
@@ -515,11 +521,12 @@ Finalization performs these steps:
 3. Closes the staging Pebble handle, creates `{dataDir}/checkpoints/`, and removes any existing `checkpoints/0` path.
 4. Hard-links staging into a temporary checkpoint directory, then renames it to `{dataDir}/checkpoints/0`.
 5. Writes the **RESTORED marker** JSON file to `{dataDir}/RESTORED`. The marker is the commit point and is written only after checkpoint placement.
-6. Removes the staging directory. A cleanup failure is logged after success; the published checkpoint and marker remain valid.
+6. Removes primary staging. The read-index generation stays staged until first
+   startup installs it. A primary staging cleanup failure is logged after success.
 
 One finalization owns the staged generation from preparation through publication and cleanup. A concurrent call fails with `FailedPrecondition` without changing the owner's staging or checkpoint. A repeated call after success also fails because the staging handle is gone; it does not return success again. Shutdown waits for an admitted finalizer before closing restore resources.
 
-If preparation fails, the staging handle remains open and the marker is absent; the staged bytes may already have changed if Pebble committed before reporting an error. If publication fails after the handle closes, staging files remain but cannot be finalized again in the same server process. A marker-write failure removes the newly placed checkpoint; if that rollback fails, remove the leftover checkpoint manually. Restart restore mode with a fresh target and repeat download and validation before retrying. Never treat a failed finalization as a committed restore.
+If preparation fails, the staging handle remains open and the marker is absent; the staged bytes may already have changed if Pebble committed before reporting an error. If publication fails after the handle closes, staging files remain but cannot be finalized again in the same server process. If writing the marker fails before rename, the server attempts to remove the newly placed checkpoint. If rollback fails, remove the leftover checkpoint before retrying. If renaming succeeds but syncing the parent fails, the server reports an error and retains the marker, checkpoint and seed because their durability is uncertain. Check the target state before restarting or repeating restore.
 
 On next startup, `ScanLatestCheckpointID()` scans the `checkpoints/` directory for the highest numbered subdirectory to find the active checkpoint.
 
@@ -588,6 +595,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-
 | `--bucket-id` | | Namespace prefix for backup files (default: uses cluster-id from config) |
 | `--data-dir` | | Target data directory (required, must be fresh) |
 | `--validate` | `false` | Run Checker after checkpoint download and before finalization; abort on validation failure |
+| `--max-manifest-bytes` | | Manifest byte limit (default 32 MiB). Increase only for a trusted oversized backup. |
 | `-y, --yes` | `false` | Skip confirmation prompt |
 
 ### How It Works
@@ -597,9 +605,9 @@ ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-
 3. **Preview**: Opens the staging as a read-only Pebble database, reads metadata (last applied index, timestamp, ledger list), and displays a summary table.
 4. **Validate** (optional): If `--validate` is set, runs the full integrity checker (`check.Checker`) -- the same checker used by `store check` and `restore validate`. Execution failures or reported integrity errors abort bootstrap before confirmation, preparation, and finalization. Without this flag, bootstrap skips Checker entirely.
 5. **Confirm**: Unless `--yes` is set, prompts for user confirmation.
-6. **Prepare**: Clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index back as the destination genesis boundary (the restored genesis' WAL-snapshot index). Global business and governance state and the attribute zone remain intact.
-7. **Finalize**: After closing the prepared store and rereading its metadata, hard-links staging into a temporary checkpoint directory and renames it to `{data-dir}/checkpoints/0`. Only then writes the atomic `RESTORED` commit marker. A marker-write failure attempts to remove the placed checkpoint; remove it manually if rollback fails.
-8. **Cleanup**: Removes the staging directory. A cleanup error is reported as a warning after the restore has committed.
+6. **Prepare**: Stages and verifies the read-index checkpoint, then clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index back as the destination genesis boundary (the restored genesis' WAL-snapshot index). Global business and governance state and the attribute zone remain intact.
+7. **Finalize**: After closing the prepared store and rereading its metadata, hard-links staging into a temporary checkpoint directory and renames it to `{data-dir}/checkpoints/0`. Only then writes the atomic `RESTORED` commit marker. A marker-write failure before rename attempts checkpoint rollback. After rename, a parent sync failure preserves the marker, checkpoint and read-index seed and returns an error.
+8. **Cleanup**: Removes primary staging and retains the prepared read-index generation. A cleanup error is reported as a warning after the restore has committed.
 
 Use the target directory exclusively while this offline command runs. Every
 attempt discards prior staging before downloading checkpoint files, including
@@ -650,6 +658,25 @@ ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootst
 
 ---
 
+### Read availability after restore
+
+The first restored node starts indexing from the read index's saved cursors.
+It folds the history between those cursors and the primary checkpoint, then
+certifies destination-cluster progress. With no index or an unknown index
+format, the node starts the rebuild from the beginning of primary history.
+A corrupt checkpoint in a supported index format stops restore.
+
+Start the first node with a fresh `--read-index-dir` (default
+`<data-dir>/read-indexes`). It can be on a separate volume. The first boot may
+need time to copy and sync the seed before opening storage. Use a startup probe
+that allows for the expected copy time. An unrelated existing read store is
+refused. Replicas that join through Raft build their own read indexes. The usage
+database and historical query-checkpoint directories are excluded.
+
+Measure backup duration, bytes transferred, and time to the first successful
+indexed read on representative hardware. A lagging read index increases replay
+after restore. Capturing and transferring the read index adds backup I/O.
+
 ## Post-Restore Bootstrap
 
 After finalize (either via `restore finalize` or `store bootstrap`), restart the server in normal mode:
@@ -658,7 +685,10 @@ After finalize (either via `restore finalize` or `store bootstrap`), restart the
 ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./data --bootstrap --wal-dir ./wal --grpc-port 8888
 ```
 
-On startup, the node detects the `RESTORED` marker in `NewNode()`:
+Before opening either database, startup validates the configured read-index
+location and installs the generation from `RESTORED`. A marker produced by an
+older release can omit the generation. The node then handles the marker in
+`NewNode()`:
 
 1. WAL is empty (first start) AND `RESTORED` marker exists:
    - Calls `fsm.RecoverState()` to recover in-memory FSM counters from Pebble:
@@ -681,12 +711,15 @@ The `RESTORED` file is a JSON file written to the data directory during `Finaliz
 ```json
 {
   "lastAppliedIndex": 8500,
-  "lastAppliedTimestamp": 1700000000000000
+  "lastAppliedTimestamp": 1700000000000000,
+  "readIndexGeneration": "10f5c74a-bf6f-4e3f-be15-21b87366a999"
 }
 ```
 
 - `lastAppliedIndex`: The Raft index the restored genesis occupies in the new log — the checkpoint's applied index preserved by backup preparation (1 for a genesis checkpoint, never 0). The restored bootstrap creates its WAL snapshot at this index. It labels the restored checkpoint in the destination log.
 - `lastAppliedTimestamp`: The HLC timestamp (microseconds) of the last applied entry.
+- `readIndexGeneration`: The prepared read-index generation, including an empty
+  seed for a cold rebuild. Legacy markers can omit this field.
 
 **File**: `internal/infra/node/restored_marker.go`
 

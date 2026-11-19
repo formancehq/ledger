@@ -56,6 +56,17 @@ them. Compare source and restored values after non-empty post-first-checkpoint
 work, including later update/delete/recreate paths as relevant. Check future
 admission or query behavior when a wrong restored value could remain latent.
 
+## Optional physical read index
+
+For both restore entry points, compare seeded and primary-only restores of the
+same checkpoint. Take it after a meaningful mutation following the first backup.
+Use an index that lags the paired primary and verify both its starting cursor
+and exact indexed results after catch-up. Swap the index inventory for one
+from an unrelated primary, and check that a failed upload or manifest write
+leaves both prior inventories restorable. Interrupt cleanup after detaching the
+staging tree and verify that startup can retry without touching a foreign index.
+See [read-index recovery](../architecture/subsystems/backup/README.md#read-index-recovery).
+
 ## Dynamic checks and ownership
 
 The manifest lists required adversarial questions and dynamic checks. Prefer

@@ -11,6 +11,8 @@
     "internal/application/ctrl/snapshot_fetcher*.go",
     "internal/adapter/grpc/server_restore*.go",
     "internal/infra/backup/manifest.go",
+    "internal/infra/backup/read_index*.go",
+    "internal/application/restoreseed/**",
     "cmd/ledgerctl/store/bootstrap*.go",
     "internal/infra/backup/storage.go",
     "internal/pkg/tarutil/**",
@@ -33,6 +35,7 @@
     "docs/ops/cli.md"
   ],
   "invariants": [
+    "Primary and read-index checkpoint inventories belong to distinct restore roots even when filenames match. Verify ownership before moving the staging tree into its cleanup container. The container's separate tag survives interrupted deletion of the detached tree; never delete from an unowned cleanup directory.",
     "Each hypothesis must establish a reachable production entry, external name provenance, effective server/build mode and caller guard, selected filesystem root, all transformations and the final operation. A dangerous helper or missing test alone is not a product finding. ExtractTar currently has only test callers; require a newly established production caller before treating archive extraction as exposed.",
     "External paths must satisfy lexical locality and remain confined by a root-scoped filesystem capability at the final open/create/remove/rename, as required by AGENTS.md and follower-sync.md. Join, Clean and Rel are string operations, not symlink or validation/use containment. Establish ownership of the root itself and any parent creation; a rooted final open does not prove earlier mutations safe.",
     "Snapshot serving must not read outside its prepared checkpoint through a request path or symlink. Follower parent creation, temporary creation, cleanup and rename must remain inside the selected staging root. Prove concrete namespace influence and timing assumptions rather than assuming an attacker can modify arbitrary host directories.",

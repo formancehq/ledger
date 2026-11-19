@@ -48,10 +48,11 @@ import (
 // and by a clean CheckStore pass.
 var _ = Describe("Restore index registry", Ordered, func() {
 	const (
-		ledgerName  = "idxreg-ledger"
-		emptyLedger = "idxreg-empty-ledger"
-		s3Bucket    = "restore-index-registry"
-		clusterID   = "idxreg-cluster"
+		ledgerName      = "idxreg-ledger"
+		emptyLedger     = "idxreg-empty-ledger"
+		s3Bucket        = "restore-index-registry"
+		sourceCluster   = "idxreg-source"
+		restoredCluster = "idxreg-restored"
 
 		// retypedKey's index is seeded before the first checkpoint and then
 		// version-bumped; removedKey's index is later cascade-deleted;
@@ -81,6 +82,7 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		restoreWalDir  string
 		restoreDataDir string
 		minioEndpoint  string
+		indexedPrefix  uint64
 
 		// sourceRows carries the source node's complete registry rows (keyed
 		// by metadata field key) from Phase 1 into the Phase 3 comparison.
@@ -188,7 +190,7 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		BeforeAll(func() {
 			instruments := testserver.DefaultTestInstruments(testserver.TestNodeConfig{
 				NodeID:    1,
-				ClusterID: clusterID,
+				ClusterID: sourceCluster,
 				Ports:     ports,
 				WalDir:    GinkgoT().TempDir(),
 				DataDir:   GinkgoT().TempDir(),
@@ -241,8 +243,14 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(err).To(Succeed())
 
 			createAttributed(client, ownedCheckpointKey)
+			Expect(actions.WaitForMetadataIndexReady(ctx, client, ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, ownedCheckpointKey)).To(Succeed())
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.SaveAccountMetadataAction(ledgerName, "unchanged", map[string]string{ownedCheckpointKey: "before-checkpoint"}),
+				actions.SaveAccountMetadataAction(ledgerName, "updated", map[string]string{ownedCheckpointKey: "before-checkpoint"})))
+			Expect(err).To(Succeed())
+			indexedPrefix = caughtUpReadIndexSequence(ctx, client)
 
-			// The full checkpoint carries both rows; everything after this
+			// The first checkpoint carries both rows; everything after this
 			// backup reaches the restored store through the later checkpoint.
 			backupResp, err := clusterClient.Backup(ctx, &clusterpb.BackupRequest{Storage: storage()})
 			Expect(err).To(Succeed())
@@ -251,13 +259,17 @@ var _ = Describe("Restore index registry", Ordered, func() {
 
 		It("mutates the registry before the later checkpoint", func() {
 			createAttributed(client, ownedDeltaKey)
-			// Retype: the later checkpoint must include a version bump on the row.
 			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.SaveAccountMetadataAction(ledgerName, "updated", map[string]string{ownedCheckpointKey: "after-checkpoint"})))
+			Expect(err).To(Succeed())
+
+			// Retype: the later checkpoint must include a version bump on the row.
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
 				actions.SetMetadataFieldTypeAction(ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, retypedKey, commonpb.MetadataType_METADATA_TYPE_UINT64),
 			))
 			Expect(err).To(Succeed())
 
-			// Delta-created row.
+			// Create a row that was absent from the first checkpoint.
 			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
 				actions.SetMetadataFieldTypeAction(ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, deltaKey, commonpb.MetadataType_METADATA_TYPE_INT64),
 				&servicepb.Request{
@@ -319,10 +331,9 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		})
 
 		It("publishes the later checkpoint and captures the source registry", func() {
-			incResp, err := clusterClient.Backup(ctx, &clusterpb.BackupRequest{Storage: storage()})
+			laterResp, err := clusterClient.Backup(ctx, &clusterpb.BackupRequest{Storage: storage()})
 			Expect(err).To(Succeed())
-			Expect(incResp.GetTotalFiles()).To(BeNumerically(">", 0))
-			Expect(incResp.GetTotalFiles()).To(BeNumerically(">", 0), "later checkpoint must include the failed duplicate creations")
+			Expect(laterResp.GetTotalFiles()).To(BeNumerically(">", 0))
 
 			sourceRows = map[string]*commonpb.Index{
 				retypedKey:         registryRow(client, ledgerName, retypedKey),
@@ -363,7 +374,7 @@ var _ = Describe("Restore index registry", Ordered, func() {
 					testservice.DebugInstrumentation(testutil.Debug),
 					testservice.OutputInstrumentation(GinkgoWriter),
 					testserver.WithNodeID(1),
-					testserver.WithClusterID(clusterID),
+					testserver.WithClusterID(restoredCluster),
 					testserver.WithHTTPPort(ports.HTTP()),
 					testserver.WithWalDir(restoreWalDir),
 					testserver.WithDataDir(restoreDataDir),
@@ -387,7 +398,7 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		})
 
 		It("downloads and finalizes the backup", func() {
-			startResp, err := restoreClient.StartDownloadBackup(ctx, &restorepb.StartDownloadBackupRequest{Storage: storage()})
+			startResp, err := restoreClient.StartDownloadBackup(ctx, &restorepb.StartDownloadBackupRequest{BucketId: sourceCluster, Storage: storage()})
 			Expect(err).To(Succeed())
 
 			Eventually(func() restorepb.DownloadState {
@@ -413,14 +424,14 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		BeforeAll(func() {
 			instruments := testserver.DefaultTestInstruments(testserver.TestNodeConfig{
 				NodeID:    1,
-				ClusterID: clusterID,
+				ClusterID: restoredCluster,
 				Ports:     ports,
 				WalDir:    restoreWalDir,
 				DataDir:   restoreDataDir,
 				Debug:     testutil.Debug,
 				Output:    GinkgoWriter,
 			})
-			instruments = append(instruments, testserver.WithBootstrap())
+			instruments = append(instruments, testserver.WithBootstrap(), testservice.AppendArgsInstrumentation("--otel-metrics-keep-in-memory"))
 
 			server = lease.NewService(cmdserver.NewRunCommandWithBindings, testservice.WithInstruments(instruments...))
 			Expect(server.Start(ctx)).To(Succeed())
@@ -446,6 +457,18 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			_ = os.RemoveAll(restoreDataDir)
 		})
 
+		It("resumes the captured physical index with the latest checkpoint state", func() {
+			expectIndexResumedFromBackup(ctx, client, ports.HTTP(), indexedPrefix)
+			// The second backup must preserve the untouched row and reflect the
+			// intervening update, whether captured in the index or folded on boot.
+			for value, address := range map[string]string{"before-checkpoint": "unchanged", "after-checkpoint": "updated"} {
+				rows, err := actions.ListAccountsFiltered(ctx, client, ledgerName, 0, "", actions.StringMetadataFilter(ownedCheckpointKey, value))
+				Expect(err).To(Succeed())
+				Expect(rows).To(HaveLen(1))
+				Expect(rows[0].GetAddress()).To(Equal(address))
+			}
+		})
+
 		It("restores the complete registry rows", func() {
 			// expectSameRow compares the full logical row, not just presence:
 			// identity, scope, forward-encoding version, build status and
@@ -469,9 +492,8 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(registryRow(client, ledgerName, removedKey)).To(BeNil(), "the cascade-deleted checkpoint row must not resurrect")
 		})
 
-		It("reconstructs EMPTY and NON_EMPTY index readiness from the later checkpoint", func() {
-			// The restored node owns a fresh readstore. Replaying the checkpoint
-			// later checkpoint must reproduce the source's history fold:
+		It("restores EMPTY and NON_EMPTY index readiness from the later checkpoint", func() {
+			// The restored readstore must reproduce the source's history fold:
 			// historyKey backfills a pre-checkpoint row, while emptyKey is promoted
 			// on an empty ledger and indexes the later write live.
 			Expect(actions.WaitForMetadataIndexReady(ctx, client, ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, historyKey)).To(Succeed())

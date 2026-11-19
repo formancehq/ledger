@@ -72,6 +72,7 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 		bootstrapWalDir  string
 		bootstrapDataDir string
 		minioEndpoint    string
+		indexedPrefix    uint64
 	)
 
 	BeforeAll(func() {
@@ -222,6 +223,8 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 			}, nil, nil)))
 			Expect(err).To(Succeed())
 
+			indexedPrefix = caughtUpReadIndexSequence(ctx, client)
+
 			secondResp, err := clusterClient.Backup(ctx, &clusterpb.BackupRequest{
 				Storage: testutil.S3BackupStorage(&commonpb.S3StorageConfig{
 					Bucket:   bootstrapS3Bucket,
@@ -307,7 +310,7 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 				Debug:     testutil.Debug,
 				Output:    GinkgoWriter,
 			})
-			instruments = append(instruments, testserver.WithBootstrap())
+			instruments = append(instruments, testserver.WithBootstrap(), testservice.AppendArgsInstrumentation("--otel-metrics-keep-in-memory"))
 
 			server = lease.NewService(cmdserver.NewRunCommandWithBindings,
 				testservice.WithInstruments(instruments...),
@@ -331,6 +334,10 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 			stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			Expect(server.Stop(stopCtx)).To(Succeed())
+		})
+
+		It("resumes the prebuilt read index after offline bootstrap", func() {
+			expectIndexResumedFromBackup(ctx, client, ports.HTTP(), indexedPrefix)
 		})
 
 		It("should have consumed the RESTORED marker", func() {
@@ -362,7 +369,7 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 			Expect(commonpb.MetadataToGoMap(aliceResp.Metadata)).To(HaveKeyWithValue("role", "customer"))
 		})
 
-		It("should have the data added after the first backup (via second full backup)", func() {
+		It("should have the data added after the first backup (via the second checkpoint)", func() {
 			eveResp, err := client.GetAccount(ctx, &servicepb.GetAccountRequest{Ledger: ledgerName, Address: "eve"})
 			Expect(err).To(Succeed())
 			Expect(eveResp.FindVolume("USD", "").GetInput().DecimalString()).To(Equal(strconv.Itoa(eveTransfer)))

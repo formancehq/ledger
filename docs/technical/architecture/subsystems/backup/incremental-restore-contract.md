@@ -68,6 +68,13 @@ E2E must exercise a second checkpoint and verify a post-first-checkpoint
 sentinel after restore. Each Antithesis restore cycle captures a quiesced
 committed state in a complete checkpoint and verifies it after restore.
 
+The optional [read-index checkpoint](README.md#read-index-recovery) accelerates
+the destination's index fold. Use a second checkpoint after a meaningful
+mutation. Assert the native cursor used at startup, then compare indexed
+results with independent expected values before and after the restore. A
+correct final result alone cannot distinguish resume from a replay from zero.
+Both source Raft certificates must be cleared before destination reads.
+
 ## Code and test map
 
 | Concern | Location |

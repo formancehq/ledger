@@ -338,10 +338,11 @@ never fall back to a full audit-zone predicate scan.
 `AuditEntry.idempotency.key`. The expiring main-store deduplication row is not
 an index source: after its TTL expires, a later proposal may legitimately reuse
 the same key, and every matching audit sequence remains searchable. Rebuild
-drops the local index and replays the authoritative audit zone, including after
-checkpoint restore. Until that rebuild reaches and
-certifies the fixed main-store horizon, dependent reads fail explicitly rather
-than reporting a false absence.
+drops the local index and replays the authoritative audit zone. A restore with
+a [physical read index](../backup/README.md#read-index-recovery) resumes from
+the saved audit cursor and clears the source Raft certificate. Until that fold
+reaches and certifies the fixed main-store horizon, dependent reads fail
+explicitly rather than reporting a false absence.
 
 ## Backfill — Atomic Switch
 
