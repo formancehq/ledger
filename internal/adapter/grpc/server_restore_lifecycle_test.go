@@ -508,16 +508,22 @@ func TestRestoreRestartAllowsNewDownload(t *testing.T) {
 	}
 	first := newServer()
 	download(first)
+	firstGeneration := first.readIndexGeneration
+	require.NotEmpty(t, firstGeneration)
 	_, err = first.StartDownloadBackup(t.Context(), &restorepb.StartDownloadBackupRequest{})
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	first.Shutdown()
 	second := newServer()
 	download(second)
+	require.NotEmpty(t, second.readIndexGeneration)
+	require.NotEqual(t, firstGeneration, second.readIndexGeneration)
 	_, err = second.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
 	require.NoError(t, err)
 	marker, err := node.ReadRestoredMarker(dataDir)
 	require.NoError(t, err)
 	require.NotNil(t, marker)
+	require.Equal(t, dal.CurrentStorageSchemaVersion, marker.StorageSchemaVersion)
+	require.Equal(t, second.readIndexGeneration, marker.ReadIndexGeneration)
 }
 
 func restoreCheckpointFixture(t *testing.T) (*backup.Manifest, map[string][]byte) {

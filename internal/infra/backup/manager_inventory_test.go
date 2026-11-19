@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -25,7 +26,7 @@ func TestListCheckpointFilesWithInventoryReusesOnlyImmutableSST(t *testing.T) {
 	sum := sha256.Sum256(sst)
 	old := CheckpointFile{Size: int64(len(sst)), Key: CheckpointFileKey("old-destination", "000010.sst", hex.EncodeToString(sum[:]))}
 	known := map[string]CheckpointFile{"000010.sst": old, "MANIFEST-000001": {Size: int64(len(manifest)), Key: old.Key}}
-	files, reused, prehashed, err := listCheckpointFilesWithInventory("new-destination", dir, known, nil)
+	files, reused, prehashed, err := listCheckpointFilesWithInventory(t.Context(), "new-destination", dir, known, nil)
 	require.NoError(t, err)
 	require.Empty(t, prehashed)
 	require.Equal(t, CheckpointFileKey("new-destination", "000010.sst", hex.EncodeToString(sum[:])), files["000010.sst"].Key)
@@ -43,7 +44,7 @@ func TestMissingCachedSSTObjectIsRehashedBeforeUpload(t *testing.T) {
 	oldSum := sha256.Sum256([]byte("old"))
 	files := map[string]CheckpointFile{name: {Size: 3, Key: CheckpointFileKey("bucket", name, hex.EncodeToString(oldSum[:]))}}
 	cached := map[string]struct{}{name: {}}
-	bytesHashed, err := rehashMissingCachedFiles("bucket", dir, files, cached, map[string]struct{}{})
+	bytesHashed, err := rehashMissingCachedFiles(t.Context(), "bucket", dir, files, cached, map[string]struct{}{})
 	require.NoError(t, err)
 	require.Equal(t, int64(3), bytesHashed)
 	require.Empty(t, cached)
@@ -60,7 +61,7 @@ func TestPrehashedNewSSTCanBeUploadedWithoutRehash(t *testing.T) {
 	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:])
 	lookupCalled := false
-	files, published, prehashed, err := listCheckpointFilesWithInventory("bucket", dir, nil, func(candidate string, info os.FileInfo) (string, bool) {
+	files, published, prehashed, err := listCheckpointFilesWithInventory(t.Context(), "bucket", dir, nil, func(candidate string, info os.FileInfo) (string, bool) {
 		lookupCalled = true
 		require.Equal(t, name, candidate)
 		require.Equal(t, int64(len(data)), info.Size())
@@ -75,7 +76,7 @@ func TestPrehashedNewSSTCanBeUploadedWithoutRehash(t *testing.T) {
 
 	// An absent object is expected for a newly created SST. Only a published
 	// inventory hit needs the defensive rehash before upload.
-	bytesHashed, err := rehashMissingCachedFiles("bucket", dir, files, published, map[string]struct{}{})
+	bytesHashed, err := rehashMissingCachedFiles(t.Context(), "bucket", dir, files, published, map[string]struct{}{})
 	require.NoError(t, err)
 	require.Zero(t, bytesHashed)
 	require.Equal(t, CheckpointFileKey("bucket", name, hash), files[name].Key)
@@ -130,4 +131,23 @@ func TestBackupUsesPrehashAfterFirstRun(t *testing.T) {
 	require.NoError(t, reader.Close())
 	sum := sha256.Sum256(data)
 	require.Equal(t, CheckpointFileKey("bucket", prehashedName, hex.EncodeToString(sum[:])), file.Key)
+}
+
+func TestInventoryStopsBetweenSSTsOnCancellation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, name := range []string{"000001.sst", "000002.sst"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("sst"), 0o600))
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var visited []string
+	_, _, _, err := listCheckpointFilesWithInventory(ctx, "bucket", dir, nil, func(name string, _ os.FileInfo) (string, bool) {
+		visited = append(visited, name)
+		cancel()
+
+		return "", false
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, []string{"000001.sst"}, visited)
 }

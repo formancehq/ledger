@@ -49,6 +49,14 @@ does not identify the checkpoint schema, and an unmarked seed checkpoint cannot
 be adopted. Use the original release to boot the older restore, or finalize a
 schema-5 backup into a fresh directory for RC.7.
 
+RC.7 checkpoint manifests still use version 2. Updated restore tools accept
+both primary-only and paired checkpoints. RC.7 development builds with a strict
+decoder predating the optional `readIndex` field reject paired manifests.
+Update all backup executors, coordinators and restore tools together. Keep a
+separate primary-only restore point if an earlier RC.7 build must read it.
+Use a fresh read-index directory on the destination. See
+[read availability after restore](backup-restore.md#read-availability-after-restore).
+
 The Operator-managed procedure below requires PVC-backed WAL and data storage.
 Check that `spec.persistence.retentionPolicy.whenScaled` and `whenDeleted` are
 `Retain` or omitted (the `Retain` default), and that the StatefulSet has
@@ -1528,9 +1536,12 @@ race a manual drop/create against reconciliation. See
 Existing frozen query checkpoints keep their original physical read-index
 copies. Repairing live indexes does not add omitted historical mappings to those
 copies. Create fresh query checkpoints after repair when complete historical
-address search is required. A main-store backup restore into a fresh read store
-instead replays retained history with the installed builder; address mappings are
-rebuildable local projections, not additional audit-bound business state.
+address search is required. Restoring an older primary-only backup into a
+fresh read store replays retained history with the installed builder. A checkpoint
+backup that also contains a physical read index preserves its existing
+mappings. Restoring that index does not fix historical omissions in its
+already-indexed prefix: use the explicit drop/create procedure above and verify
+the affected roles on every serving replica.
 
 ## Connector URL input policy
 

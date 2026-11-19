@@ -251,5 +251,13 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		for _, file := range manifest.Checkpoint.Files {
 			Expect(backupS3ObjectExists(ctx, s3Client, file.Key)).To(BeTrue())
 		}
+		seed := manifest.Checkpoint.ReadIndex
+		Expect(seed).NotTo(BeNil())
+		Expect(seed.Version).To(Equal(uint32(backup.ReadIndexVersion)))
+		Expect(seed.Files).NotTo(BeEmpty())
+		for _, file := range seed.Files {
+			Expect(backupS3ObjectExists(ctx, s3Client, file.Key)).To(BeTrue(),
+				"read-index object %s must survive checkpoint replacement", file.Key)
+		}
 	})
 })

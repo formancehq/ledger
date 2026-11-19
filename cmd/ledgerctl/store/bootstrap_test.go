@@ -391,3 +391,15 @@ func TestDownloadBootstrapCheckpointDownloadFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestReadBootstrapManifestBudget(t *testing.T) {
+	t.Parallel()
+	const current = `{"formatVersion":2,"checkpoint":{"files":{}}}`
+	input := strings.NewReader(current)
+	_, err := readBootstrapManifest(input, 12)
+	require.ErrorContains(t, err, "manifest exceeds 12 bytes")
+	require.Equal(t, len(current)-13, input.Len())
+	manifest, err := readBootstrapManifest(strings.NewReader(current), int64(len(current)))
+	require.NoError(t, err)
+	require.NotNil(t, manifest.Checkpoint)
+}

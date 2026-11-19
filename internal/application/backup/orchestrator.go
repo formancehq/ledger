@@ -36,6 +36,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
 // TerminalProposeTimeout caps the time the orchestrator spends pushing
@@ -246,6 +247,7 @@ func (r *ExecutorRegistry) IsAliveJob(job *raftcmdpb.BackupJob) bool {
 type Orchestrator struct {
 	proposer         Proposer
 	store            *dal.Store
+	readIndex        *readstore.Store
 	logger           logging.Logger
 	nodeID           uint64
 	registry         *ExecutorRegistry
@@ -278,13 +280,14 @@ type Orchestrator struct {
 // cancellation error. Bootstrap calls OnLeadershipChange on startup
 // (and on every transition thereafter) so the orchestrator's state
 // tracks the node's actual leadership.
-func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger, nodeID uint64, registry *ExecutorRegistry, jobs BackupJobState, memberIDs func() []uint64, credentialCipher ...*CredentialCipher) *Orchestrator {
+func NewOrchestrator(proposer Proposer, store *dal.Store, readIndex *readstore.Store, logger logging.Logger, nodeID uint64, registry *ExecutorRegistry, jobs BackupJobState, memberIDs func() []uint64, credentialCipher ...*CredentialCipher) *Orchestrator {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 
 	o := &Orchestrator{
 		proposer:     proposer,
 		store:        store,
+		readIndex:    readIndex,
 		logger:       logger.WithField("cmp", "backup-orchestrator"),
 		nodeID:       nodeID,
 		registry:     registry,
@@ -706,7 +709,7 @@ func (o *Orchestrator) runBackupOnceWithStart(ctx context.Context, generation co
 		var inventory map[string]backup.CheckpointFile
 		incarnation, inventory, runErr = nodeInventory(runCtx, o.store, storage, dst, o.jobs, o.nodeID)
 		if runErr == nil {
-			manifest, result, runErr = backup.PrepareBackup(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName, incarnation, inventory)
+			manifest, result, runErr = prepareCheckpoint(runCtx, o.logger, o.store, o.readIndex, storage, dst.GetBucketId(), checkpointName, incarnation, inventory)
 		}
 		if runErr == nil {
 			job := o.jobs.ActiveByDestination(dst)
@@ -731,7 +734,7 @@ func (o *Orchestrator) runBackupOnceWithStart(ctx context.Context, generation co
 			}
 		}
 	default:
-		result, runErr = backup.RunBackup(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName)
+		result, runErr = o.uploadCheckpoint(runCtx, storage, dst.GetBucketId(), checkpointName)
 	}
 	if runErr != nil {
 		if publicationPending {
@@ -765,6 +768,31 @@ func (o *Orchestrator) runBackupOnceWithStart(ctx context.Context, generation co
 	o.logger.WithFields(map[string]any{"jobID": jobID, "executorNodeID": executor, "filesUploaded": result.FilesUploaded, "totalFiles": result.TotalFiles}).Infof("backup completed")
 
 	return result, nil
+}
+
+// Both the leader and a remote executor freeze their own read index first.
+// Its durable cursors can lag the later primary checkpoint, never lead it.
+func prepareCheckpoint(ctx context.Context, logger logging.Logger, store *dal.Store, readIndex *readstore.Store, storage backup.Storage, bucketID, checkpointName, incarnation string, inventory map[string]backup.CheckpointFile) (*backup.Manifest, *backup.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	path, release, err := readIndex.CaptureBackupCheckpoint()
+	if err != nil {
+		return nil, nil, fmt.Errorf("capturing read index for backup: %w", err)
+	}
+	defer release()
+
+	return backup.PrepareBackupWithReadIndex(ctx, logger, store, storage, bucketID, checkpointName, incarnation, inventory, path)
+}
+
+func (o *Orchestrator) uploadCheckpoint(ctx context.Context, storage backup.Storage, bucketID, checkpointName string) (*backup.Result, error) {
+	path, release, err := o.readIndex.CaptureBackupCheckpoint()
+	if err != nil {
+		return nil, fmt.Errorf("capturing read index for backup: %w", err)
+	}
+	defer release()
+
+	return backup.RunBackupWithReadIndex(ctx, o.logger, o.store, storage, bucketID, checkpointName, path)
 }
 
 // publishWithIntent closes the S3/Raft gap by committing enough information

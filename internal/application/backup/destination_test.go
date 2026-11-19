@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -90,7 +92,7 @@ func TestRunBackup_EndpointReservationBeforeStart(t *testing.T) {
 
 		return startErr
 	})
-	orchestrator := newOrchestrator(proposer, nil)
+	orchestrator := newOrchestrator(t, proposer, nil)
 	first := testDestination()
 	first.GetS3().Endpoint = "http://localhost:9000"
 	second := first.CloneVT()
@@ -421,7 +423,7 @@ func TestRunBackup_EndpointCaseDestinationExclusion(t *testing.T) {
 					return nil
 				}
 			})
-			orchestrator := newOrchestrator(proposer, store)
+			orchestrator := newOrchestrator(t, proposer, store)
 			orchestrator.jobs = jobs
 			first := testDestination()
 			if test.driver == "azure" {
@@ -474,7 +476,10 @@ func TestRunBackup_EndpointCaseDestinationExclusion(t *testing.T) {
 			manifest, err := backupinfra.ReadManifest(t.Context(), secondStorage, backupinfra.ManifestKey(first.GetBucketId()))
 			require.NoError(t, err)
 			missing := 0
-			for _, file := range manifest.Checkpoint.Files {
+			require.NotNil(t, manifest.Checkpoint.ReadIndex)
+			require.NotEmpty(t, manifest.Checkpoint.ReadIndex.Files)
+			files := slices.Collect(maps.Values(manifest.Checkpoint.Files))
+			for _, file := range slices.AppendSeq(files, maps.Values(manifest.Checkpoint.ReadIndex.Files)) {
 				reader, readErr := secondStorage.GetFile(t.Context(), file.Key)
 				if readErr != nil {
 					missing++

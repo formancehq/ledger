@@ -17,6 +17,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -37,18 +38,11 @@ const (
 	minDownloadParallelism = 1
 	maxDownloadParallelism = 64
 
-	// maxRestoreManifestBytes caps how much of the manifest we read from
-	// S3 into memory. A real Pebble backup manifest is JSON describing
-	// one entry per file; even a 1 TB / 16 k SST backup is well under
-	// a megabyte of JSON. 32 MiB keeps a huge margin without risking
-	// OOM on a malicious or runaway upload.
-	maxRestoreManifestBytes = 32 * 1024 * 1024
+	// The publisher and restore readers share a single manifest byte budget.
+	maxRestoreManifestBytes = backup.MaxRestoreManifestBytes
 
-	// maxRestoreManifestFiles caps the number of file entries inside the
-	// manifest. 100 k is generous (a 6 TB backup at 64 MiB/SST is ~100 k
-	// files); larger uploads should be flagged at backup-time, not blindly
-	// trusted in restore mode.
-	maxRestoreManifestFiles = 100_000
+	// Each store has its own file limit inside the combined byte budget.
+	maxRestoreManifestFiles = backup.MaxRestoreManifestFiles
 )
 
 // safeStagingName normalizes a manifest filename for use with the staging
@@ -132,15 +126,16 @@ type RestoreServiceServerImpl struct {
 	job *downloadJob
 
 	// stagingStore is the read-write Pebble handle on the staging directory,
-	// opened by the download job once the data is in place and the export
-	// segments have been applied, and kept alive for the rest of the restore
+	// opened by the download job once the primary checkpoint is in place,
+	// and kept alive for the rest of the restore
 	// lifecycle. PreviewRestore and FinalizeRestore
 	// reuse it instead of re-opening the staging Pebble in the same process
 	// — Pebble v2 forbids that (vfs/file_lock_unix.go: "lock held by current
 	// process"), and even if it did not, repeatedly warming up the table
 	// metadata for thousands of SSTs on a 1+ TB staging directory would be
 	// gratuitously slow.
-	stagingStore *dal.Store
+	stagingStore        *dal.Store
+	readIndexGeneration string
 
 	// storageFactory builds the backup.Storage used by a download job.
 	// Production code leaves this nil (defaults to S3); tests inject a fake
@@ -362,6 +357,7 @@ func (s *RestoreServiceServerImpl) FinalizeRestore(ctx context.Context, _ *resto
 	downloaded := s.downloaded
 	store := s.stagingStore
 	sourceConfigChecked := s.sourceConfigChecked
+	generation := s.readIndexGeneration
 	if !downloaded || store == nil {
 		s.mu.Unlock()
 
@@ -457,6 +453,7 @@ func (s *RestoreServiceServerImpl) FinalizeRestore(ctx context.Context, _ *resto
 	if published, err := node.WriteRestoredMarker(s.dataDir, node.RestoredMarker{
 		LastAppliedIndex:     lastAppliedIndex,
 		LastAppliedTimestamp: lastAppliedTimestamp,
+		ReadIndexGeneration:  generation,
 		StorageSchemaVersion: dal.CurrentStorageSchemaVersion,
 	}); err != nil {
 		// A failure before rename leaves an unpublished checkpoint. If the

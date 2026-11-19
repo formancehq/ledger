@@ -16,7 +16,8 @@ objects remain available to their matching older binary.
 
 ## Current contract
 
-A backup is one complete Pebble checkpoint, published to S3 or Azure Blob Storage
+A backup includes a complete primary Pebble checkpoint and can carry a separate
+physical read-index checkpoint. It is published to S3 or Azure Blob Storage
 under a destination namespace (`bucket-id`). Each successful backup replaces the
 current manifest. A destination has one current restore point; Kubernetes
 `BackupRun` retention does not retain object-store history.
@@ -244,7 +245,9 @@ committed writes in SSTs before capture. Concurrent writes may still be carried
 by Pebble WAL files in the checkpoint. The backup walks **every** file in the
 completed checkpoint directory; neither SST-only selection nor filename-only
 comparison is valid. Pebble's `MANIFEST-NNNNNN` can grow without changing its
-name. Every file is stored under a content-addressed key. The executor reuses a SHA-256 only for a same-named,
+name. Every file is stored under a content-addressed key. The executor hashes
+every read-index file on each capture. It uses the Raft inventory and background
+prehashes only for primary SSTs. The executor reuses a Raft SHA-256 only for a same-named,
 same-size `.sst` from its own current store incarnation. If that object is
 missing on S3, the executor rehashes the local file before uploading. Mutable
 files, including Pebble MANIFEST and WAL files, are hashed on every backup.
@@ -301,11 +304,12 @@ capture point. The Raft WAL is not uploaded.
 
 For filesystem destinations, `internal/infra/backup/manager.go` enforces this order:
 
-1. Finish the local Pebble checkpoint and enumerate/hash its files.
+1. Capture the executor’s read index when available, then finish the primary checkpoint.
+   Enumerate and hash both file inventories.
 2. Read the previous manifest and list destination objects.
 3. Upload every object the new manifest needs but storage lacks.
 4. Publish the new manifest.
-5. Prune checkpoint objects no longer referenced. Old export objects are left
+5. Prune checkpoint objects outside the union of both inventories. Old export objects are left
    untouched; RC.7 never writes or manages them.
 
 No deletion precedes step 4. If upload or manifest publication fails, the
@@ -318,7 +322,7 @@ should nevertheless use disjoint namespaces.
 
 For S3 and Azure, the worker uploads immutable objects and returns
 the prepared manifest. Before committing the publication intent, the leader
-checks each referenced object once by exact key with an S3 HEAD request (or
+checks each referenced object from both inventories once by exact key with an S3 HEAD request (or
 Azure blob properties request), without listing historical objects. It also
 rejects a checkpoint that regresses the prior applied/log/audit positions.
 The post-intent manifest write does not repeat those checks; it performs an
@@ -384,7 +388,50 @@ and refuses to persist a new configuration if a previous boot copied the
 seed checkpoint to the live directory but left neither a marker nor a
 persisted configuration.
 Joiners therefore receive checkpoint sync instead of replaying source-domain
-entries onto an empty store. The per-replica read store is rebuilt locally.
+entries onto an empty store. Joining replicas build their own read stores.
+
+### Read-index recovery
+
+The selected executor (leader or follower) flushes and checkpoints its
+WAL-less read store before flushing and
+checkpointing the primary. The shared projection worker may lag the primary.
+Taking the read-store checkpoint first ensures it describes a prefix of source
+history. Each new backup captures a new pair. Pebble pins SSTs with hard links
+on the read-index volume. The backup releases them after the attempt. After a
+crash, opening the read store reclaims abandoned links under the Pebble lock.
+A terminal projection worker failure aborts capture before manifest publication.
+
+The optional v1 `readIndex` inventory includes file names, sizes and
+content-addressed keys. Its `inventorySHA256` binds it to the primary inventory.
+A backup with a v1 seed must fit 100,000 files per inventory and 32 MiB for
+the entire manifest. Restore checks the binding before downloading index files and checks each file
+against its size and object hash. These checks detect a mismatched inventory
+or corrupted transfer. They do not authenticate the manifest or verify source
+index rows against the audit chain.
+
+Both restore paths stage the read index separately and verify the log watermark
+and shared audit cursor against records in the primary checkpoint. When the
+last folded audit entry produced logs, its final log must match the watermark. Restore clears
+both source Raft certificates in one batch and flushes before committing the
+generation. The first boot installs the generation named in `RESTORED` before
+opening either database. The worker folds the remaining history and certifies
+progress for the destination cluster before serving dependent reads.
+
+Version-2 backups without the extension and backups with an unknown read-index format use
+a fresh read store. Damage to a supported seed fails restore. See the
+[RC.7 decoder compatibility limits](../../../../ops/upgrades.md#signing-schema-4-boundary-next-rc). This adds no primary-store format, Raft entry or service wire change.
+The separate usage store and physical query-checkpoint directories are excluded.
+
+The restored seed stays staged until startup moves it to the configured read
+store. Startup syncs the configured path before moving the staged seed. On a
+separate volume it syncs each copied file before publishing
+the directory, and retries reuse completed files of the same generation. Once
+the installed generation is durable, startup renames the owned staging tree
+into an owned cleanup container and syncs both parents before deleting the
+tree. If deletion stops partway through, the active staging name is free and
+the next retry can remove the remaining tree using the container's separate
+ownership tag. An unrelated installed read store or unowned staging/cleanup
+directory is left untouched.
 
 ### Global key lifetimes
 

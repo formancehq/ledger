@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
 // Result contains statistics from a backup run.
@@ -53,7 +55,18 @@ func RunBackup(
 	bucketID string,
 	checkpointName string,
 ) (*Result, error) {
-	result, _, err := runBackup(ctx, logger, store, storage, bucketID, checkpointName, false)
+	return RunBackupWithReadIndex(ctx, logger, store, storage, bucketID, checkpointName, "")
+}
+
+// RunBackupWithReadIndex publishes a primary checkpoint with an optional physical
+// read-index seed. The caller owns the immutable read checkpoint. It must take
+// that checkpoint first, so every row the indexer consumed belongs to the
+// primary checkpoint captured here (or an earlier prefix of it).
+func RunBackupWithReadIndex(
+	ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage,
+	bucketID, checkpointName, readIndexCheckpointPath string,
+) (*Result, error) {
+	result, _, err := runBackupWithInventory(ctx, logger, store, storage, bucketID, checkpointName, false, "", nil, readIndexCheckpointPath)
 
 	return result, err
 }
@@ -66,16 +79,18 @@ func RunBackup(
 // from Raft. Pebble compaction emits new numbered SSTs and Checkpoint links or
 // copies immutable source bytes; a database replacement rotates the incarnation.
 func PrepareBackup(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName, incarnation string, inventory map[string]CheckpointFile) (*Manifest, *Result, error) {
-	result, manifest, err := runBackupWithInventory(ctx, logger, store, storage, bucketID, checkpointName, true, incarnation, inventory)
+	return PrepareBackupWithReadIndex(ctx, logger, store, storage, bucketID, checkpointName, incarnation, inventory, "")
+}
+
+// PrepareBackupWithReadIndex prepares both stores for conditional publication.
+// The inventory and incarnation belong exclusively to the primary store.
+func PrepareBackupWithReadIndex(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName, incarnation string, inventory map[string]CheckpointFile, readIndexCheckpointPath string) (*Manifest, *Result, error) {
+	result, manifest, err := runBackupWithInventory(ctx, logger, store, storage, bucketID, checkpointName, true, incarnation, inventory, readIndexCheckpointPath)
 
 	return manifest, result, err
 }
 
-func runBackup(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName string, prepareOnly bool) (*Result, *Manifest, error) {
-	return runBackupWithInventory(ctx, logger, store, storage, bucketID, checkpointName, prepareOnly, "", nil)
-}
-
-func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName string, prepareOnly bool, incarnation string, inventory map[string]CheckpointFile) (*Result, *Manifest, error) {
+func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName string, prepareOnly bool, incarnation string, inventory map[string]CheckpointFile, readIndexCheckpointPath string) (*Result, *Manifest, error) {
 	start := time.Now()
 	key, err := query.ReadAuditKey(store)
 	if err != nil {
@@ -121,10 +136,34 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 		}
 	}
 
+	checkpoint, err := inspectBackupCheckpoint(logger, checkpointPath, readIndexCheckpointPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	inspected := time.Now()
+	var indexFiles map[string]CheckpointFile
+	if readIndexCheckpointPath != "" {
+		// A rebuilt index can reuse an SST name and size without changing the primary's incarnation.
+		// Hash the immutable index files independently, then deduplicate by content.
+		if _, err := checkpointNames(ctx, checkpointPath, false, MaxRestoreManifestFiles); err != nil {
+			return nil, nil, err
+		}
+		if _, err := checkpointNames(ctx, readIndexCheckpointPath, true, MaxRestoreManifestFiles); err != nil {
+			return nil, nil, err
+		}
+		indexFiles, _, _, err = listCheckpointFilesWithInventory(ctx, bucketID, readIndexCheckpointPath, nil, nil)
+		if err != nil {
+			return nil, nil, fmt.Errorf("listing read index checkpoint files: %w", err)
+		}
+		if len(indexFiles) == 0 {
+			return nil, nil, errors.New("empty read index checkpoint")
+		}
+	}
+
 	// 2. List every checkpoint file and obtain a content hash from the published
 	// inventory, a matching physical prehash, or a fresh read of the file.
 	// The hash makes the object key immutable per content.
-	checkpointFiles, cached, prehashed, err := listCheckpointFilesWithInventory(bucketID, checkpointPath, inventory, store.LookupPrehashedSST)
+	checkpointFiles, cached, prehashed, err := listCheckpointFilesWithInventory(ctx, bucketID, checkpointPath, inventory, store.LookupPrehashedSST)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing checkpoint files: %w", err)
 	}
@@ -184,7 +223,7 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	// Rehash the local file first: an unexpected replacement must not be given
 	// the old object's key, even if its filename and size happen to match.
 	rehashMissingStart := time.Now()
-	rehashedBytes, err := rehashMissingCachedFiles(bucketID, checkpointPath, checkpointFiles, cached, existingKeys)
+	rehashedBytes, err := rehashMissingCachedFiles(ctx, bucketID, checkpointPath, checkpointFiles, cached, existingKeys)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -193,31 +232,42 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	logger.WithFields(map[string]any{"sstHashesReused": len(cached), "sstPrehashHits": len(prehashed)}).Infof("Backup SST hash inventory applied")
 	storageListDone := time.Now()
 
-	var toUpload []string
+	type upload struct{ dir, name, key string }
+	var toUpload []upload
+	totalFiles := len(checkpointFiles) + len(indexFiles)
 	var uploadedBytes int64
 	var totalBytes, sstBytes, sstUploadedBytes int64
 	var sstFiles, sstFilesUploaded int
 
-	for filename, cf := range checkpointFiles {
-		totalBytes += cf.Size
-		isSST := strings.HasSuffix(filename, ".sst")
-		if isSST {
-			sstFiles++
-			sstBytes += cf.Size
-		}
-		if _, exists := existingKeys[cf.Key]; !exists {
-			toUpload = append(toUpload, filename)
-			uploadedBytes += cf.Size
+	for _, source := range []struct {
+		dir   string
+		files map[string]CheckpointFile
+	}{{checkpointPath, checkpointFiles}, {readIndexCheckpointPath, indexFiles}} {
+		for filename, cf := range source.files {
+			if source.dir == readIndexCheckpointPath {
+				hashedBytes += cf.Size
+			}
+			totalBytes += cf.Size
+			isSST := strings.HasSuffix(filename, ".sst")
 			if isSST {
-				sstFilesUploaded++
-				sstUploadedBytes += cf.Size
+				sstFiles++
+				sstBytes += cf.Size
+			}
+			if _, exists := existingKeys[cf.Key]; !exists {
+				toUpload = append(toUpload, upload{source.dir, filename, cf.Key})
+				existingKeys[cf.Key] = struct{}{}
+				uploadedBytes += cf.Size
+				if isSST {
+					sstFilesUploaded++
+					sstUploadedBytes += cf.Size
+				}
 			}
 		}
 	}
 	diffDone := time.Now()
 
 	logger.WithFields(map[string]any{
-		"totalFiles": len(checkpointFiles),
+		"totalFiles": totalFiles,
 		"toUpload":   len(toUpload),
 	}).Infof("Backup diff computed")
 
@@ -234,65 +284,26 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	// manifest fully restorable, and a crash after it leaves the new one
 	// restorable — there is never a window where the current manifest points at
 	// a half-written or deleted object.
-	for _, filename := range toUpload {
-		if err := uploadFile(ctx, storage, checkpointPath, checkpointFiles[filename].Key, filename); err != nil {
+	for _, file := range toUpload {
+		if err := uploadFile(ctx, storage, file.dir, file.key, file.name); err != nil {
 			return nil, nil, err
 		}
 	}
 	uploadDone := time.Now()
 
-	// 6. Read sequences from the checkpoint to record in manifest
-	checkpointStore, err := dal.OpenReadOnly(checkpointPath, logger)
-	if err != nil {
-		return nil, nil, fmt.Errorf("opening checkpoint for reading sequences: %w", err)
+	checkpoint.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
+	checkpoint.Files = checkpointFiles
+	if indexFiles != nil {
+		checkpoint.ReadIndex = &ReadIndexManifest{Version: ReadIndexVersion, Files: indexFiles, InventorySHA256: readIndexBinding(checkpointFiles, indexFiles)}
 	}
-
-	defer func() { _ = checkpointStore.Close() }()
-
-	readHandle, handleErr := checkpointStore.NewDirectReadHandle()
-	if handleErr != nil {
-		return nil, nil, fmt.Errorf("creating read handle: %w", handleErr)
-	}
-
-	defer func() { _ = readHandle.Close() }()
-
-	lastAppliedIndex, err := query.ReadLastAppliedIndex(readHandle)
-	if err != nil {
-		return nil, nil, fmt.Errorf("reading last applied index from checkpoint: %w", err)
-	}
-
-	lastLog, err := query.ReadLastLog(readHandle)
-	if err != nil {
-		return nil, nil, fmt.Errorf("reading last log from checkpoint: %w", err)
-	}
-
-	var lastLogSeq uint64
-	if lastLog != nil {
-		lastLogSeq = lastLog.GetSequence()
-	}
-
-	lastAuditSeq, err := query.ReadLastAuditSequence(readHandle)
-	if err != nil {
-		return nil, nil, fmt.Errorf("reading last audit sequence from checkpoint: %w", err)
-	}
-
-	// 7. Write updated manifest with the new checkpoint.
-	newManifest := &Manifest{
-		FormatVersion: CurrentManifestFormatVersion,
-		Checkpoint: &CheckpointManifest{
-			Timestamp:         time.Now().UTC().Format(time.RFC3339Nano),
-			LastAppliedIndex:  lastAppliedIndex,
-			LastLogSequence:   lastLogSeq,
-			LastAuditSequence: lastAuditSeq,
-			Files:             checkpointFiles,
-		},
-	}
+	newManifest := &Manifest{FormatVersion: CurrentManifestFormatVersion, Checkpoint: checkpoint}
+	lastLogSeq, lastAuditSeq, lastAppliedIndex := checkpoint.LastLogSequence, checkpoint.LastAuditSequence, checkpoint.LastAppliedIndex
 	preparationDone := time.Now()
 	logger.WithFields(map[string]any{
 		"preflightMs":      preflightDone.Sub(start).Milliseconds(),
 		"flushMs":          flushDone.Sub(preflightDone).Milliseconds(),
 		"checkpointMs":     checkpointDone.Sub(flushDone).Milliseconds(),
-		"hashMs":           hashDone.Sub(checkpointDone).Milliseconds(),
+		"hashMs":           hashDone.Sub(inspected).Milliseconds(),
 		"rehashMissingMs":  rehashMissingDone.Sub(rehashMissingStart).Milliseconds(),
 		"sstHashesReused":  len(cached),
 		"sstPrehashHits":   len(prehashed),
@@ -301,9 +312,9 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 		"storageListMs":    storageListDone.Sub(manifestReadDone).Milliseconds(),
 		"diffMs":           diffDone.Sub(rehashMissingDone).Milliseconds(),
 		"uploadMs":         uploadDone.Sub(diffDone).Milliseconds(),
-		"checkpointReadMs": preparationDone.Sub(uploadDone).Milliseconds(),
+		"checkpointReadMs": inspected.Sub(checkpointDone).Milliseconds(),
 		"preparationMs":    preparationDone.Sub(start).Milliseconds(),
-		"filesHashed":      len(checkpointFiles) - len(cached) - len(prehashed),
+		"filesHashed":      totalFiles - len(cached) - len(prehashed),
 		"bytesHashed":      hashedBytes,
 		"filesUploaded":    len(toUpload),
 		"bytesUploaded":    uploadedBytes,
@@ -311,7 +322,7 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	if prepareOnly {
 		return &Result{
 			FilesUploaded:     len(toUpload),
-			TotalFiles:        len(checkpointFiles),
+			TotalFiles:        totalFiles,
 			TotalBytes:        totalBytes,
 			BytesUploaded:     uploadedBytes,
 			SSTFiles:          sstFiles,
@@ -340,10 +351,7 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	// earlier runs that crashed before writing a manifest. Export objects under
 	// exports/ are left untouched. Running the prune strictly after WriteManifest
 	// keeps the cycle crash-safe: no still-referenced checkpoint object is deleted.
-	expectedKeys := make(map[string]struct{}, len(checkpointFiles))
-	for _, cf := range checkpointFiles {
-		expectedKeys[cf.Key] = struct{}{}
-	}
+	expectedKeys := checkpointKeySet(newManifest)
 
 	deletedCheckpointKeys := pruneOrphans(ctx, logger, storage, checkpointKeyspace(bucketID), expectedKeys)
 
@@ -370,7 +378,7 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 		"uploaded":          len(toUpload),
 		"filesDeleted":      filesDeleted,
 		"orphansDeleted":    orphansDeleted,
-		"total":             len(checkpointFiles),
+		"total":             totalFiles,
 		"lastLogSequence":   lastLogSeq,
 		"lastAuditSequence": lastAuditSeq,
 		"lastAppliedIndex":  lastAppliedIndex,
@@ -384,7 +392,7 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 		// crashed before writing a manifest.
 		FilesDeleted:      filesDeleted,
 		OrphansDeleted:    orphansDeleted,
-		TotalFiles:        len(checkpointFiles),
+		TotalFiles:        totalFiles,
 		TotalBytes:        totalBytes,
 		BytesUploaded:     uploadedBytes,
 		SSTFiles:          sstFiles,
@@ -491,6 +499,12 @@ func checkpointKeySet(manifest *Manifest) map[string]struct{} {
 		keys[cf.Key] = struct{}{}
 	}
 
+	if seed := manifest.Checkpoint.ReadIndex; seed != nil {
+		for _, cf := range seed.Files {
+			keys[cf.Key] = struct{}{}
+		}
+	}
+
 	return keys
 }
 
@@ -540,7 +554,7 @@ func uploadFile(ctx context.Context, storage Storage, checkpointPath, key, filen
 // listCheckpointFilesWithInventory walks the checkpoint directory, hashing
 // mutable files and returning published and precomputed SST hits separately.
 // Only published hits need rehashing when their expected object is missing.
-func listCheckpointFilesWithInventory(bucketID, dir string, inventory map[string]CheckpointFile, lookupPrehash func(string, os.FileInfo) (string, bool)) (map[string]CheckpointFile, map[string]struct{}, map[string]struct{}, error) {
+func listCheckpointFilesWithInventory(ctx context.Context, bucketID, dir string, inventory map[string]CheckpointFile, lookupPrehash func(string, os.FileInfo) (string, bool)) (map[string]CheckpointFile, map[string]struct{}, map[string]struct{}, error) {
 	files := make(map[string]CheckpointFile)
 	cached := make(map[string]struct{})
 	prehashed := make(map[string]struct{})
@@ -550,6 +564,9 @@ func listCheckpointFilesWithInventory(bucketID, dir string, inventory map[string
 			return err
 		}
 
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if info.IsDir() {
 			return nil
 		}
@@ -596,9 +613,12 @@ func listCheckpointFilesWithInventory(bucketID, dir string, inventory map[string
 	return files, cached, prehashed, err
 }
 
-func rehashMissingCachedFiles(bucketID, dir string, files map[string]CheckpointFile, cached map[string]struct{}, existing map[string]struct{}) (int64, error) {
+func rehashMissingCachedFiles(ctx context.Context, bucketID, dir string, files map[string]CheckpointFile, cached map[string]struct{}, existing map[string]struct{}) (int64, error) {
 	var rehashedBytes int64
 	for name := range cached {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		if _, exists := existing[files[name].Key]; exists {
 			continue
 		}
@@ -632,4 +652,82 @@ func hashFile(path string) (string, error) {
 	}
 
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// inspectBackupCheckpoint releases its two Pebble handles before the backup's
+// potentially long upload. The two directories remain frozen throughout.
+func inspectBackupCheckpoint(logger logging.Logger, checkpointPath, readIndexCheckpointPath string) (_ *CheckpointManifest, retErr error) {
+	checkpointStore, err := dal.OpenReadOnly(checkpointPath, logger)
+	if err != nil {
+		return nil, fmt.Errorf("opening checkpoint for reading sequences: %w", err)
+	}
+
+	defer func() { retErr = errors.Join(retErr, checkpointStore.Close()) }()
+
+	readHandle, handleErr := checkpointStore.NewDirectReadHandle()
+	if handleErr != nil {
+		return nil, fmt.Errorf("creating read handle: %w", handleErr)
+	}
+
+	defer func() { retErr = errors.Join(retErr, readHandle.Close()) }()
+
+	lastAppliedIndex, err := query.ReadLastAppliedIndex(readHandle)
+	if err != nil {
+		return nil, fmt.Errorf("reading last applied index from checkpoint: %w", err)
+	}
+
+	lastLog, err := query.ReadLastLog(readHandle)
+	if err != nil {
+		return nil, fmt.Errorf("reading last log from checkpoint: %w", err)
+	}
+
+	var lastLogSeq uint64
+	if lastLog != nil {
+		lastLogSeq = lastLog.GetSequence()
+	}
+
+	lastAuditSeq, err := query.ReadLastAuditSequence(readHandle)
+	if err != nil {
+		return nil, fmt.Errorf("reading last audit sequence from checkpoint: %w", err)
+	}
+
+	// Validate the captured read progress against the frozen primary before any
+	// remote upload. A failed capture never replaces the previous backup.
+	if readIndexCheckpointPath != "" {
+		if err := readstore.ValidateBackupSeed(readIndexCheckpointPath, logger, readHandle, lastLogSeq, lastAuditSeq); err != nil {
+			return nil, fmt.Errorf("validating read index checkpoint: %w", err)
+		}
+	}
+
+	return &CheckpointManifest{
+		LastAppliedIndex:  lastAppliedIndex,
+		LastLogSequence:   lastLogSeq,
+		LastAuditSequence: lastAuditSeq,
+	}, nil
+}
+
+func checkpointNames(ctx context.Context, dir string, readIndex bool, limit int) ([]string, error) {
+	var names []string
+	err := fs.WalkDir(os.DirFS(dir), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if !entry.Type().IsRegular() || (readIndex && !validReadIndexFilename(name)) {
+			return fmt.Errorf("invalid checkpoint file %q", name)
+		}
+		if limit > 0 && len(names) == limit {
+			return fmt.Errorf("checkpoint exceeds restore limit of %d files per store", limit)
+		}
+		names = append(names, name)
+
+		return nil
+	})
+
+	return names, err
 }

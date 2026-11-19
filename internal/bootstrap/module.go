@@ -140,6 +140,7 @@ func Module() fx.Option {
 		transport.Module(),
 		attributes.Module(),
 		fx.Provide(
+			prepareRestoredReadIndex,
 			fx.Annotate(func(
 				cfg Config,
 				logger logging.Logger,
@@ -158,12 +159,7 @@ func Module() fx.Option {
 					cfg.PeerServiceAdvertiseAddr(),
 				)
 			}, fx.ParamTags(``, ``, `name:"raft"`, ``)),
-			func(cfg Config, meterProvider metric.MeterProvider, logger logging.Logger) (*dal.Store, error) {
-				if !cfg.Restore {
-					if err := validateRestoredStorageSchema(cfg.DataDir); err != nil {
-						return nil, fmt.Errorf("configuration safety check failed: %w", err)
-					}
-				}
+			func(cfg Config, meterProvider metric.MeterProvider, logger logging.Logger, _ restoredReadIndexReady) (*dal.Store, error) {
 				store, err := dal.NewStore(
 					cfg.DataDir,
 					logger,
@@ -516,17 +512,17 @@ func Module() fx.Option {
 			func(cfg Config) (*backupapp.CredentialCipher, error) {
 				return backupapp.NewCredentialCipher(cfg.BackupCredentialsKey)
 			},
-			func(builder *plan.Builder, n *node.Node, store *dal.Store, fsm *state.Machine, cfg Config, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Orchestrator {
+			func(builder *plan.Builder, n *node.Node, store *dal.Store, rs *readstore.Store, fsm *state.Machine, cfg Config, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Orchestrator {
 				orchestrator := backupapp.NewOrchestrator(
-					newBackupProposer(builder, n), store, logger, n.GetNodeID(),
+					newBackupProposer(builder, n), store, rs, logger, n.GetNodeID(),
 					backupapp.NewExecutorRegistry(), fsm.Registry.BackupJobs, n.MemberIDs, credentialCipher,
 				)
 				orchestrator.SetLeaderReadyWaiter(n.WaitLeaderReady)
 
 				return orchestrator
 			},
-			func(n *node.Node, fsm *state.Machine, store *dal.Store, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Worker {
-				return backupapp.NewWorker(fsm.Registry.BackupJobs, n, fsm, store, logger, n.GetNodeID(), credentialCipher)
+			func(n *node.Node, fsm *state.Machine, store *dal.Store, rs *readstore.Store, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Worker {
+				return backupapp.NewWorker(fsm.Registry.BackupJobs, n, fsm, store, rs, logger, n.GetNodeID(), credentialCipher)
 			},
 			func(builder *plan.Builder, n *node.Node, fsm *state.Machine, orchestrator *backupapp.Orchestrator, logger logging.Logger, credentialCipher *backupapp.CredentialCipher) *backupapp.Cleanup {
 				return backupapp.NewCleanup(fsm.Registry.BackupJobs, newBackupProposer(builder, n), n, orchestrator.Registry(), logger, backupapp.WithCredentialCipher(credentialCipher))
@@ -575,13 +571,8 @@ func Module() fx.Option {
 				return n
 			},
 			// Read index store (Pebble) — always enabled
-			func(cfg Config, logger logging.Logger) (*readstore.Store, error) {
-				dir := cfg.ReadIndexConfig.Dir
-				if dir == "" {
-					dir = filepath.Join(cfg.DataDir, "read-indexes")
-				}
-
-				return readstore.New(dir, logger, cfg.ReadIndexConfig.PebbleConfig)
+			func(cfg Config, logger logging.Logger, _ restoredReadIndexReady) (*readstore.Store, error) {
+				return readstore.New(cfg.readIndexDir(), logger, cfg.ReadIndexConfig.PebbleConfig)
 			},
 			// One builder folds business and audit search indexes together.
 			func(store *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, logger logging.Logger, meterProvider metric.MeterProvider, cfg Config) *indexbuilder.Builder {

@@ -18,6 +18,7 @@ import (
 
 	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
 type remoteStorage struct {
@@ -228,7 +229,7 @@ func TestCoordinatorRetriesTransientRemoteReads(t *testing.T) {
 				registry := NewExecutorRegistry()
 				require.True(t, registry.tryRegister(token.JobID))
 				require.True(t, registry.PromoteRemote(token, remoteLeaseTimeout))
-				o := NewOrchestrator(nil, nil, logging.Testing(), 1, registry, nil, nil)
+				o := NewOrchestrator(nil, nil, nil, logging.Testing(), 1, registry, nil, nil)
 				got, err := o.awaitRemote(t.Context(), storage, "bucket-test", token)
 				require.NoError(t, err)
 				require.Equal(t, report.Result.LastAppliedIndex, got.Result.LastAppliedIndex)
@@ -267,7 +268,7 @@ func TestCoordinatorRejectsMalformedWrongGenerationAndInvalidReferenceResults(t 
 			registry := NewExecutorRegistry()
 			require.True(t, registry.tryRegister(token.JobID))
 			require.True(t, registry.PromoteRemote(token, remoteLeaseTimeout))
-			o := NewOrchestrator(nil, nil, logging.Testing(), 1, registry, nil, nil)
+			o := NewOrchestrator(nil, nil, nil, logging.Testing(), 1, registry, nil, nil)
 			_, err := o.awaitRemote(t.Context(), storage, "bucket-test", token)
 			require.ErrorIs(t, err, errInvalidRemoteResult)
 		})
@@ -282,7 +283,7 @@ func TestCoordinatorTransientReadsStopAtLeaseExpiry(t *testing.T) {
 		registry := NewExecutorRegistry()
 		require.True(t, registry.tryRegister(token.JobID))
 		require.True(t, registry.PromoteRemote(token, remoteLeaseTimeout))
-		o := NewOrchestrator(nil, nil, logging.Testing(), 1, registry, nil, nil)
+		o := NewOrchestrator(nil, nil, nil, logging.Testing(), 1, registry, nil, nil)
 		start := time.Now()
 		_, err := o.awaitRemote(t.Context(), storage, "bucket-test", token)
 		require.ErrorContains(t, err, "heartbeat timed out after storage read failure")
@@ -317,7 +318,7 @@ func TestRemoteWorkerWaitsForDurableStart(t *testing.T) {
 	storage := newRemoteStorage()
 	token := ExecutorLease{JobID: 42, StartIndex: 7, ExecutorNode: 2}
 	waiter := &blockedAppliedWaiter{entered: make(chan uint64, 1), release: make(chan struct{})}
-	worker := NewWorker(nil, nil, waiter, newTempStore(t), logging.Testing(), 2)
+	worker := NewWorker(nil, nil, waiter, newTempStore(t), newTempReadIndex(t), logging.Testing(), 2)
 	job := &raftcmdpb.BackupJob{JobId: token.JobID, Destination: dst, RemoteExecution: true}
 	done := make(chan struct{})
 	go func() {
@@ -335,6 +336,32 @@ func TestRemoteWorkerWaitsForDurableStart(t *testing.T) {
 	result, err = readRemoteResult(t.Context(), storage, dst.GetBucketId(), token)
 	require.NoError(t, err)
 	require.NotNil(t, result)
+	require.Empty(t, result.Error)
+	require.NotNil(t, result.Manifest)
+	require.NotNil(t, result.Manifest.Checkpoint.ReadIndex)
+	require.NotEmpty(t, result.Manifest.Checkpoint.ReadIndex.Files)
+}
+
+func TestRemoteWorkerReportsFailedReadProjectionWithoutPreparedManifest(t *testing.T) {
+	t.Parallel()
+	dst := testDestination()
+	storage := newRemoteStorage()
+	token := ExecutorLease{JobID: 42, StartIndex: 7, ExecutorNode: 2}
+	waiter := &blockedAppliedWaiter{entered: make(chan uint64, 1), release: make(chan struct{})}
+	close(waiter.release)
+	rs := newTempReadIndex(t)
+	rs.SetReadProjectionFailed()
+	worker := NewWorker(nil, nil, waiter, newTempStore(t), rs, logging.Testing(), 2)
+	job := &raftcmdpb.BackupJob{JobId: token.JobID, Destination: dst, RemoteExecution: true}
+	worker.executeWithStorage(t.Context(), job, token, storage)
+
+	report, err := readRemoteResult(t.Context(), storage, dst.GetBucketId(), token)
+	require.NoError(t, err)
+	require.NotNil(t, report)
+	require.Contains(t, report.Error, readstore.ErrReadProjectionFailed.Error())
+	require.Empty(t, report.ManifestKey)
+	require.Nil(t, report.Manifest)
+	require.Nil(t, report.Result)
 }
 
 func TestFollowerOnlyStartsExplicitRemoteJob(t *testing.T) {
@@ -401,7 +428,7 @@ func TestRemoteWorkerReadinessTimeoutReportsFailureWithoutHeartbeat(t *testing.T
 	storage := newRemoteStorage()
 	token := ExecutorLease{JobID: 43, StartIndex: 8, ExecutorNode: 2}
 	waiter := &blockedAppliedWaiter{entered: make(chan uint64, 1), release: make(chan struct{})}
-	worker := NewWorker(nil, nil, waiter, newTempStore(t), logging.Testing(), 2)
+	worker := NewWorker(nil, nil, waiter, newTempStore(t), newTempReadIndex(t), logging.Testing(), 2)
 	worker.readinessTimeout = 20 * time.Millisecond
 	job := &raftcmdpb.BackupJob{JobId: token.JobID, Destination: dst, RemoteExecution: true}
 	done := make(chan struct{})
@@ -499,7 +526,7 @@ func TestRemoteFailureRecordsFailureWithoutRetry(t *testing.T) {
 	require.NoError(t, backupinfra.WriteManifest(context.Background(), storage, backupinfra.ManifestKey(dst.GetBucketId()), previous))
 	state := &remoteJobState{}
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), remoteError: "executor failed"}
-	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry(), state, func() []uint64 { return []uint64{1, 2} }, testCredentialCipher(t))
+	o := NewOrchestrator(proposer, newTempStore(t), newTempReadIndex(t), logging.Testing(), 1, NewExecutorRegistry(), state, func() []uint64 { return []uint64{1, 2} }, testCredentialCipher(t))
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "key", SecretAccessKey: "secret"}}}
 	result, err := o.RunBackup(context.Background(), dst, storage, credentials)
@@ -527,7 +554,7 @@ func TestStartFullSurvivesCallerCancellationUntilLeadershipLoss(t *testing.T) {
 	state := &remoteJobState{}
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), onStart: func(*raftcmdpb.BackupOrderStart) {}}
 	registry := NewExecutorRegistry()
-	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, registry, state, func() []uint64 { return []uint64{1, 2} })
+	o := NewOrchestrator(proposer, newTempStore(t), newTempReadIndex(t), logging.Testing(), 1, registry, state, func() []uint64 { return []uint64{1, 2} })
 	o.OnLeadershipChange(true)
 	t.Cleanup(func() { o.OnLeadershipChange(false) })
 	ctx, cancel := context.WithCancel(t.Context())
@@ -551,7 +578,7 @@ func TestStartFullContinuesWhenCallerDisconnectsDuringStart(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), onStart: func(*raftcmdpb.BackupOrderStart) { cancel() }}
 	registry := NewExecutorRegistry()
-	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, registry, state, func() []uint64 { return []uint64{1, 2} })
+	o := NewOrchestrator(proposer, newTempStore(t), newTempReadIndex(t), logging.Testing(), 1, registry, state, func() []uint64 { return []uint64{1, 2} })
 	o.OnLeadershipChange(true)
 	t.Cleanup(func() { o.OnLeadershipChange(false) })
 	_, _ = o.StartBackup(ctx, dst, storage, nil) // The response can race with the caller's cancellation.
@@ -565,7 +592,7 @@ func TestStartFullContinuesWhenCallerDisconnectsDuringStart(t *testing.T) {
 func TestRemoteBackupWithoutCredentialKeyFailsBeforeRaft(t *testing.T) {
 	t.Parallel()
 	proposer := &remoteProposer{}
-	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry(), nil, nil)
+	o := NewOrchestrator(proposer, nil, nil, logging.Testing(), 1, NewExecutorRegistry(), nil, nil)
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "canary", SecretAccessKey: "secret"}}}
 	_, err := o.runBackupOnce(t.Context(), testDestination(), nil, nil, nil, "", 2, credentials)
@@ -580,7 +607,7 @@ func TestRemovedBackupExecutorSelectsLeader(t *testing.T) {
 	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()), &backupinfra.Manifest{ExecutorNodeID: 2}))
 	state := &remoteJobState{}
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), remoteError: "removed executor must not start"}
-	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry(), state, func() []uint64 { return []uint64{1} })
+	o := NewOrchestrator(proposer, newTempStore(t), newTempReadIndex(t), logging.Testing(), 1, NewExecutorRegistry(), state, func() []uint64 { return []uint64{1} })
 	o.OnLeadershipChange(true)
 	result, err := o.RunBackup(t.Context(), dst, storage, nil)
 	require.NoError(t, err)
@@ -590,6 +617,8 @@ func TestRemovedBackupExecutorSelectsLeader(t *testing.T) {
 	manifest, err := backupinfra.ReadManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()))
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), manifest.ExecutorNodeID)
+	require.NotNil(t, manifest.Checkpoint.ReadIndex)
+	require.NotEmpty(t, manifest.Checkpoint.ReadIndex.Files)
 }
 
 func TestStalledRemoteStartRecordsFailureWithoutClientDeadline(t *testing.T) {
@@ -598,7 +627,7 @@ func TestStalledRemoteStartRecordsFailureWithoutClientDeadline(t *testing.T) {
 	storage := newRemoteStorage()
 	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()), &backupinfra.Manifest{ExecutorNodeID: 2}))
 	waiter := &blockedAppliedWaiter{entered: make(chan uint64, 1), release: make(chan struct{})}
-	worker := NewWorker(nil, nil, waiter, newTempStore(t), logging.Testing(), 2)
+	worker := NewWorker(nil, nil, waiter, newTempStore(t), newTempReadIndex(t), logging.Testing(), 2)
 	worker.readinessTimeout = 20 * time.Millisecond
 	workerDone := make(chan struct{})
 	state := &remoteJobState{}
@@ -611,7 +640,7 @@ func TestStalledRemoteStartRecordsFailureWithoutClientDeadline(t *testing.T) {
 			worker.executeWithStorage(t.Context(), job, token, storage)
 		}()
 	}
-	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry(), state, nil)
+	o := NewOrchestrator(proposer, newTempStore(t), newTempReadIndex(t), logging.Testing(), 1, NewExecutorRegistry(), state, nil)
 	o.OnLeadershipChange(true)
 	result, err := o.RunBackup(t.Context(), dst, storage, nil)
 	require.Error(t, err)
@@ -633,7 +662,7 @@ func TestRemoteBackupPublishesAfterFollowerResult(t *testing.T) {
 	result := &backupinfra.Result{LastAppliedIndex: 7, TotalFiles: 1}
 	state := &remoteJobState{}
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), manifest: manifest, result: result, storeIncarnation: "incarnation"}
-	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry(), state, nil, testCredentialCipher(t))
+	o := NewOrchestrator(proposer, nil, nil, logging.Testing(), 1, NewExecutorRegistry(), state, nil, testCredentialCipher(t))
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "key", SecretAccessKey: "secret"}}}
 	got, err := o.runBackupOnce(context.Background(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, credentials)
@@ -679,7 +708,7 @@ func TestCoordinatorOwnsLeaseDuringSlowPreparedManifestRead(t *testing.T) {
 			require.True(t, registry.IsAliveJob(job), "coordinator must own the job after the follower lease expires")
 		}
 		proposer := &remoteProposer{state: state, storage: base, bucketID: dst.GetBucketId(), manifest: manifest, result: result, storeIncarnation: "incarnation"}
-		o := NewOrchestrator(proposer, nil, logging.Testing(), 1, registry, state, nil)
+		o := NewOrchestrator(proposer, nil, nil, logging.Testing(), 1, registry, state, nil)
 		o.OnLeadershipChange(true)
 		got, err := o.runBackupOnce(t.Context(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, nil)
 		require.NoError(t, err)
@@ -705,7 +734,7 @@ func TestCoordinatorPublishesAfterTransientPreparedManifestRead(t *testing.T) {
 		registry := NewExecutorRegistry()
 		storage := &flakyPreparedReads{remoteStorage: base, failGet: true}
 		proposer := &remoteProposer{state: state, storage: base, bucketID: dst.GetBucketId(), manifest: manifest, result: result, storeIncarnation: "incarnation"}
-		o := NewOrchestrator(proposer, nil, logging.Testing(), 1, registry, state, nil)
+		o := NewOrchestrator(proposer, nil, nil, logging.Testing(), 1, registry, state, nil)
 		o.OnLeadershipChange(true)
 		got, err := o.runBackupOnce(t.Context(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, nil)
 		require.NoError(t, err)
@@ -735,7 +764,7 @@ func TestAzureRemoteStartCarriesTypedCredentials(t *testing.T) {
 	state := &remoteJobState{}
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), manifest: manifest,
 		result: &backupinfra.Result{LastAppliedIndex: 7, TotalFiles: 1}, storeIncarnation: "incarnation"}
-	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry(), state, nil, testCredentialCipher(t))
+	o := NewOrchestrator(proposer, nil, nil, logging.Testing(), 1, NewExecutorRegistry(), state, nil, testCredentialCipher(t))
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{
 		Azure: &raftcmdpb.AzureBackupCredentials{AccountKey: "azure-key"},
@@ -758,7 +787,7 @@ func TestRemoteBackupRejectsCheckpointBeforeStart(t *testing.T) {
 		manifest: &backupinfra.Manifest{Checkpoint: &backupinfra.CheckpointManifest{LastAppliedIndex: 6}},
 		result:   &backupinfra.Result{LastAppliedIndex: 6},
 	}
-	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry(), state, nil)
+	o := NewOrchestrator(proposer, nil, nil, logging.Testing(), 1, NewExecutorRegistry(), state, nil)
 	o.OnLeadershipChange(true)
 	_, err := o.runBackupOnce(t.Context(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, nil)
 	require.ErrorContains(t, err, "does not cover durable Start index 7")

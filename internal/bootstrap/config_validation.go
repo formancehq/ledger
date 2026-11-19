@@ -28,32 +28,32 @@ const CurrentStorageSchemaVersion = dal.CurrentStorageSchemaVersion
 
 var errRestoreMarkerMissing = errors.New("restore checkpoint has no RESTORED marker; finalize a compatible backup before starting the server")
 
-// validateRestoredStorageSchema checks the marker before opening the store.
+// validatedRestoreMarker checks the marker before opening the store.
 // Restore preparation has already removed the source configuration.
-func validateRestoredStorageSchema(dataDir string) error {
+func validatedRestoreMarker(dataDir string) (*node.RestoredMarker, error) {
 	marker, err := node.ReadRestoredMarker(dataDir)
 	if err != nil {
-		return fmt.Errorf("reading restored marker: %w", err)
+		return nil, fmt.Errorf("reading restored marker: %w", err)
 	}
 	if marker == nil {
 		pending, err := dal.PendingRestoreCheckpoint(dataDir)
 		if err != nil {
-			return fmt.Errorf("checking for pending restore checkpoint: %w", err)
+			return nil, fmt.Errorf("checking for pending restore checkpoint: %w", err)
 		}
 		if pending {
-			return errRestoreMarkerMissing
+			return nil, errRestoreMarkerMissing
 		}
 
-		return nil
+		return marker, nil
 	}
 	if marker.StorageSchemaVersion == CurrentStorageSchemaVersion {
-		return nil
+		return marker, nil
 	}
 	if marker.StorageSchemaVersion == 0 {
-		return errors.New("RESTORED marker has no storage schema version; finalize a compatible backup into a fresh data directory")
+		return nil, errors.New("RESTORED marker has no storage schema version; finalize a compatible backup into a fresh data directory")
 	}
 
-	return fmt.Errorf("RESTORED marker: %w", &SchemaVersionError{
+	return nil, fmt.Errorf("RESTORED marker: %w", &SchemaVersionError{
 		Persisted: marker.StorageSchemaVersion,
 		Current:   CurrentStorageSchemaVersion,
 		Downgrade: marker.StorageSchemaVersion > CurrentStorageSchemaVersion,

@@ -23,6 +23,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
 // testDestination returns a small valid BackupDestination used across
@@ -106,8 +107,22 @@ func extractBackupOrder(p *raftcmdpb.Proposal) *raftcmdpb.BackupOrder {
 	return nil
 }
 
-func newOrchestrator(prop Proposer, store *dal.Store) *Orchestrator {
-	o := NewOrchestrator(prop, store, logging.Testing(), 1, NewExecutorRegistry(), state.NewBackupJobsState(), nil)
+func newTempReadIndex(t *testing.T) *readstore.Store {
+	t.Helper()
+	rs, err := readstore.New(t.TempDir(), logging.Testing(), readstore.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, rs.Close()) })
+
+	return rs
+}
+
+func newOrchestrator(t *testing.T, prop Proposer, store *dal.Store) *Orchestrator {
+	t.Helper()
+	var rs *readstore.Store
+	if store != nil {
+		rs = newTempReadIndex(t)
+	}
+	o := NewOrchestrator(prop, store, rs, logging.Testing(), 1, NewExecutorRegistry(), state.NewBackupJobsState(), nil)
 	o.OnLeadershipChange(true)
 
 	return o
@@ -136,7 +151,7 @@ func testRunFullCancellation(t *testing.T) {
 		},
 	)
 	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).After(firstStart.Call).Return(state.ErrBackupJobIDCollision)
-	o := newOrchestrator(proposer, nil)
+	o := newOrchestrator(t, proposer, nil)
 	first := testDestination()
 	first.GetS3().Endpoint = "http://localhost:9000"
 	storageController := gomock.NewController(t)
@@ -180,7 +195,7 @@ func TestRunBackup_RetainsUncertainStartReservationUntilNewLeaderGeneration(t *t
 			},
 		)
 		proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).After(firstStart.Call).Return(state.ErrBackupJobIDCollision)
-		o := newOrchestrator(proposer, nil)
+		o := newOrchestrator(t, proposer, nil)
 		first := testDestination()
 		first.GetS3().Endpoint = "http://localhost:9000"
 		alias := first.CloneVT()
@@ -206,7 +221,7 @@ func TestRunBackup_FailsStartAppliedAfterCallerCancellationWithoutUploading(t *t
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		proposer := NewMockProposer(gomock.NewController(t))
-		o := newOrchestrator(proposer, nil)
+		o := newOrchestrator(t, proposer, nil)
 		dst := testDestination()
 		ctrl := gomock.NewController(t)
 		storage := &destinationStorage{MockStorage: NewMockStorage(ctrl), conditional: NewMockConditionalManifestStorage(ctrl)}
@@ -261,7 +276,7 @@ func TestRunBackup_DoesNotReuseReadinessAcrossLeadershipGeneration(t *testing.T)
 			return ctx.Err()
 		},
 	)
-	o := newOrchestrator(proposer, nil)
+	o := newOrchestrator(t, proposer, nil)
 	ctrl := gomock.NewController(t)
 	storage := &destinationStorage{MockStorage: NewMockStorage(ctrl), conditional: NewMockConditionalManifestStorage(ctrl)}
 	storage.conditional.EXPECT().GetVersionedFile(gomock.Any(), gomock.Any()).Times(1).DoAndReturn(
@@ -279,7 +294,7 @@ func TestRunBackup_DoesNotReuseReadinessAcrossLeadershipGeneration(t *testing.T)
 
 func TestLeadershipCancellationDoesNotWaitForDestinationAdmission(t *testing.T) {
 	t.Parallel()
-	o := newOrchestrator(nil, nil)
+	o := newOrchestrator(t, nil, nil)
 	o.destinationMu.Lock()
 	defer o.destinationMu.Unlock()
 	done := make(chan struct{})
@@ -374,7 +389,7 @@ func TestProposeAndWait(t *testing.T) {
 
 		capture := &proposalCapture{}
 		prop := recordingProposer(t, capture, nil)
-		o := newOrchestrator(prop, nil)
+		o := newOrchestrator(t, prop, nil)
 
 		err := o.proposeAndWait(context.Background(), backupStart(7, testDestination(), 1))
 		require.NoError(t, err)
@@ -386,7 +401,7 @@ func TestProposeAndWait(t *testing.T) {
 
 		errBoom := errors.New("transport-level propose error")
 		prop := erroringProposer(t, errBoom)
-		o := newOrchestrator(prop, nil)
+		o := newOrchestrator(t, prop, nil)
 
 		err := o.proposeAndWait(context.Background(), backupStart(7, testDestination(), 1))
 		require.ErrorIs(t, err, errBoom)
@@ -397,7 +412,7 @@ func TestProposeAndWait(t *testing.T) {
 
 		capture := &proposalCapture{}
 		prop := recordingProposer(t, capture, state.ErrBackupInProgress)
-		o := newOrchestrator(prop, nil)
+		o := newOrchestrator(t, prop, nil)
 
 		err := o.proposeAndWait(context.Background(), backupStart(7, testDestination(), 1))
 		require.ErrorIs(t, err, state.ErrBackupInProgress)
@@ -419,7 +434,7 @@ func TestOrchestrator_LeadershipChangeCancelsRunCtx(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		o := newOrchestrator(nil, nil)
+		o := newOrchestrator(t, nil, nil)
 		o.OnLeadershipChange(true)
 
 		runCtx, cancel, _ := o.runContext(context.Background())
@@ -445,7 +460,7 @@ func TestOrchestrator_NonLeaderRunCtxStartsCancelled(t *testing.T) {
 		// Construct the orchestrator directly (not via newOrchestrator,
 		// which would call OnLeadershipChange(true)) so leaderCtx is the
 		// constructor's already-cancelled context.
-		o := NewOrchestrator(nil, nil, logging.Testing(), 1, NewExecutorRegistry(), state.NewBackupJobsState(), nil)
+		o := NewOrchestrator(nil, nil, nil, logging.Testing(), 1, NewExecutorRegistry(), state.NewBackupJobsState(), nil)
 
 		runCtx, cancel, _ := o.runContext(context.Background())
 		defer cancel()
@@ -490,7 +505,7 @@ func TestProposeTerminal(t *testing.T) {
 		t.Parallel()
 		capture := &proposalCapture{}
 		prop := recordingProposer(t, capture, nil)
-		o := newOrchestrator(prop, nil)
+		o := newOrchestrator(t, prop, nil)
 		o.proposeTerminal(backupFail(7, "boom"), 7, "fail")
 		require.Len(t, capture.all(), 1)
 	})
@@ -498,7 +513,7 @@ func TestProposeTerminal(t *testing.T) {
 	t.Run("propose error is logged", func(t *testing.T) {
 		t.Parallel()
 		prop := erroringProposer(t, errors.New("down"))
-		o := newOrchestrator(prop, nil)
+		o := newOrchestrator(t, prop, nil)
 		o.proposeTerminal(backupFail(7, "boom"), 7, "fail") // must not panic
 	})
 }
@@ -564,7 +579,7 @@ func TestRunBackup_HappyPath(t *testing.T) {
 	capture := &proposalCapture{}
 	prop := recordingProposer(t, capture, nil)
 
-	o := newOrchestrator(prop, store)
+	o := newOrchestrator(t, prop, store)
 	dst := &raftcmdpb.BackupDestination{BucketId: bucketID}
 
 	res, err := o.RunBackup(context.Background(), dst, storage, nil)
@@ -602,7 +617,7 @@ func TestRunBackup_StartRejectionShortCircuits(t *testing.T) {
 	capture := &proposalCapture{}
 	prop := recordingProposer(t, capture, state.ErrBackupInProgress)
 
-	o := newOrchestrator(prop, newTempStore(t))
+	o := newOrchestrator(t, prop, newTempStore(t))
 	dst := &raftcmdpb.BackupDestination{BucketId: "busy-full"}
 	storage := &stubStorage{}
 
