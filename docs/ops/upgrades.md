@@ -187,6 +187,10 @@ historical audit replay keeps the pre-RC.5 creation rule only for unmarked
 entries. Marked entries use the strengthened validation, including when
 CreateLedger and a transaction share a batch. The ID activates only after all
 current members advertise support.
+Capability ID 2 controls reverse-order reverts. It activates independently
+after all current members advertise support; admission rejects marked reverts
+until that activation commits. Historical unmarked reverts retain their
+original posting order during apply and audit replay.
 
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Ordinary configuration keeps its own
