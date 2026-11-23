@@ -19,8 +19,11 @@ import (
 // The wire representation remains uint32 at protobuf and Raft JSON boundaries.
 type CapabilityID uint32
 
-const StrictAccountTypes CapabilityID = 1
-const StrictSigningKeyCreate CapabilityID = 2
+const (
+	StrictAccountTypes CapabilityID = 1
+	StrictSigningKeyCreate CapabilityID = 2
+	RevertReversePostingOrder CapabilityID = 3
+)
 
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
 type PreparedProposal struct {
@@ -34,7 +37,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
@@ -119,6 +122,11 @@ func RequiresStrictSigningKeyCreate(order *raftcmdpb.Order) bool {
 	return order.GetSystemScoped().GetRegisterSigningKey() != nil
 }
 
+// RequiresRevertReversePostingOrder identifies the persisted per-order marker.
+func RequiresRevertReversePostingOrder(order *raftcmdpb.Order) bool {
+	return order.GetLedgerScoped().GetApply().GetRevertTransaction().GetReversePostingOrder()
+}
+
 // PrepareProposal stamps all semantic dependencies, regardless of activation.
 // It is used by tests that construct a committed proposal directly.
 func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
@@ -133,9 +141,48 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictSigningKeyCreate) {
 		required = append(required, StrictSigningKeyCreate)
 	}
+	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresRevertReversePostingOrder) {
+		required = append(required, RevertReversePostingOrder)
+	}
 	proposal.RequiredCapabilities = IDsAsUint32(required)
 
 	return PreparedProposal{required: required}, nil
+}
+
+func idsFromWire(ids []uint32) []CapabilityID {
+	result := make([]CapabilityID, len(ids))
+	for i, id := range ids {
+		result[i] = CapabilityID(id)
+	}
+	return result
+}
+
+// ValidateFinalProposal checks that a marked revert declares its capability.
+// StrictAccountTypes remains optional until preparation observes activation.
+func ValidateFinalProposal(data []byte, declared []CapabilityID) error {
+	proposal := new(raftcmdpb.Proposal)
+	if err := proposal.UnmarshalVT(data); err != nil {
+		return fmt.Errorf("decode final proposal: %w", err)
+	}
+	wire, err := Normalize(idsFromWire(proposal.GetRequiredCapabilities()))
+	if err != nil {
+		return err
+	}
+	declared, err = Normalize(declared)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(wire, declared) {
+		return fmt.Errorf("%w: declaration does not match final payload", ErrInvalidDeclaration)
+	}
+	if slices.Contains(wire, StrictAccountTypes) && !slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
+		return fmt.Errorf("%w: strict account types declaration without transaction order", ErrInvalidDeclaration)
+	}
+	marked := slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresRevertReversePostingOrder)
+	if marked != slices.Contains(wire, RevertReversePostingOrder) {
+		return fmt.Errorf("%w: revert declaration does not match order marker", ErrInvalidDeclaration)
+	}
+	return nil
 }
 
 func (s State) Validate() error {

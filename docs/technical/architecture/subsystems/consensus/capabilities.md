@@ -123,6 +123,16 @@ marker before one marshal. The read is outside the shared proposal lock; the
 admission gate still reads current policy for its final membership and
 activation check. There is no second decode of the serialized proposal.
 
+Capability ID 2 (`RevertReversePostingOrder`) marks newly built revert orders
+with `RevertTransactionOrder.reverse_posting_order`. A final proposal declares
+ID 2 when any contained revert carries the marker, including a batch that also
+declares ID 1 for strict account types. Apply selects each revert's posting
+sequence from its persisted marker: marked orders swap directions and reverse
+the sequence; historical unmarked orders swap directions in their original
+sequence. Both forms remain replayable after activation. The marker is internal
+Raft and audit data; the client request and service protocol revision are
+unchanged. ID 1 remains exclusively assigned to `StrictAccountTypes`.
+
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.
 2. The order declares the capability that selects the behavior during FSM
