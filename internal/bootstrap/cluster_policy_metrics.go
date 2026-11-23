@@ -109,22 +109,6 @@ func desiredClusterPolicy(cfg Config, applied *commonpb.ClusterPolicy) *commonpb
 			}
 		}
 	}
-	if cfg.ActivateMirrorPromotionCatchUp {
-		found := false
-		for _, activation := range desired.GetCapabilityActivations() {
-			if activation.GetId() == uint32(capabilities.MirrorPromotionCatchUp) {
-				activation.Active = true
-				found = true
-
-				break
-			}
-		}
-		if !found {
-			desired.CapabilityActivations = append(desired.CapabilityActivations, &commonpb.CapabilityActivation{
-				Id: uint32(capabilities.MirrorPromotionCatchUp), Active: true,
-			})
-		}
-	}
 	// TODO(next RC): Remove this pre-activation omission only if the supported
 	// rolling-upgrade matrix no longer includes voters that cannot read the
 	// unified technical fields in a policy proposal.
