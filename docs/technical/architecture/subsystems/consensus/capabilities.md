@@ -332,7 +332,7 @@ activates ID 3 only after every current member advertises support; marked
 reverts wait for that activation. Follow the [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
 Other incompatible features may require a stopped upgrade as listed in the
 runbook. The account-incarnation migration uses capability IDs 4 and 5 and
-one-at-a-time member restarts behind a mandatory stopped boundary. An old
+one-at-a-time member restarts under the rc.4 to rc.5 stopped upgrade. An old
 leader cannot be made safe by upgrading only the other nodes when a stopped
 boundary is required. Restart, snapshot
 install, restore, and downgrade code must preserve the policy. Membership
