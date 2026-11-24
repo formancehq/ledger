@@ -192,9 +192,14 @@ RC.4 to RC.5 preserves ClusterPolicy at its original key and extracts only
 capability state into a separate record. Use the operator-required stopped restart:
 stop all RC.4 voters and learners before starting RC.5 on the retained volumes.
 Startup migrates schema 2 to 3 atomically, then synchronizes the WAL before
-recovery, workers or listeners start. No history scan or external reconstruction
-is required. Keep the ordinary `ledger run` flags; there is no activation flag.
-This release registers capability ID 1 for STRICT account-metadata validation
+recovery, workers or listeners start. That configuration conversion does not
+scan history. Separately, each RC.5 Pod resumes a local audit-history backfill
+of account incarnations under the applied drain before starting Raft. This work
+can extend the stopped-upgrade duration; it requires no external reconstruction.
+Keep the ordinary `ledger run` flags; there is no activation flag.
+The supported registry includes IDs 3 and 4 for account incarnations.
+
+This release also registers capability ID 1 for STRICT account-metadata validation
 in CreateTransaction and ExecuteNumscript. Proposals whose preparation observes
 committed activation carry ID 1. Pre-activation proposals, including those
 submitted after activation, remain unmarked and retain their original metadata
