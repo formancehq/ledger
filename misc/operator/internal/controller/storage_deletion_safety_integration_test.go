@@ -27,6 +27,7 @@ func TestStorageLayoutDeletionPreconditionsIntegration(t *testing.T) {
 			cluster := newCluster("layout", namespace)
 			cluster.UID = types.UID(namespace + "-cluster")
 			applyDefaults(cluster)
+			cluster.Spec.Image.Tag = "v3.0.0"
 			cluster.Spec.Persistence.DeletionProtection = new(false)
 			r := &ClusterReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
 			// A legacy extra claim template still requires a guarded StatefulSet
