@@ -156,6 +156,28 @@ Do not add a capability for a bug fix that restores the intended behavior when
 the old behavior was invalid. Add one when valid historical orders need to keep
 their old behavior while new orders use a different rule.
 
+EN-2915 strengthens initial account-type validation in `CreateLedger` without
+registering a capability. RC.4 accepted invalid constraints and conflicting
+patterns; those successful creations remain committed business history. The
+operator-required RC.4-to-RC.5 stopped upgrade drains every member and waits
+for its durable FSM cursor to pass the admission cutoff, so RC.4 business
+entries finish applying under RC.4 before RC.5 starts. RC.5 applies the
+strengthened rule to new orders. Audit replay explicitly uses the historical
+creation rule to reproduce successful old orders; successful new creations
+satisfy both rules and yield the same logs. The proposal payload and capability
+registry remain unchanged. A mixed-version rollout across this boundary is
+unsupported.
+
+Forwarded preload gaps also change apply at the same boundary without a
+capability. RC.4 rejects a keyed batch carrying an order marked
+`OrderTechnical.preload_unavailable` with the uncommitted `PRELOAD_UNAVAILABLE`
+before executing any order. RC.5 executes the batch in sequence and fails the
+marked order at its own position, so an earlier definitive rejection is
+audited and frozen. RC.4 audited no such batch, so audit replay meets only
+RC.5 outcomes. The same stopped-upgrade drain applies every RC.4 entry under
+RC.4 before RC.5 starts. The proposal payload and capability registry remain
+unchanged.
+
 A change confined to read paths needs no capability either, even when it
 touches a file the capability-contract gate watches. `common.proto` also
 defines service response types that no order carries, and `internal/infra/plan`

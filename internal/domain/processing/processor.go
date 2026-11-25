@@ -43,6 +43,9 @@ type RequestProcessor struct {
 type Context struct {
 	// auditReplay executes recorded business intent without operational quotas.
 	auditReplay bool
+	// strictCreateLedgerAccountTypes enables strict initial type validation for
+	// new orders. Audit replay retains the historical creation semantics.
+	strictCreateLedgerAccountTypes bool
 
 	// Metadata budget is shared by all orders in one atomic proposal.
 	metadataBudget *commandMetadataBudget
@@ -236,17 +239,20 @@ func (r *OrdersResult) recordCreatedLog(log *commonpb.Log) bool {
 // Successive calls return independent scopes — the previous scope's
 // coverage map is never mutated. Per-order isolation is therefore
 // structural: order N's scope cannot read keys declared by order M.
-func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.SerializableError) {
-	return p.processOrders(orders, scopeFactory, sink, false)
+func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.Describable) {
+	return p.processOrders(orders, scopeFactory, sink, false, true)
 }
 
 // ProcessAuditedOrders verifies recorded business effects. Operational quotas
-// are live admission/apply concerns, not historical business invariants.
-func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.SerializableError) {
-	return p.processOrders(orders, scopeFactory, sink, true)
+// are live admission/apply concerns, not historical business invariants. Audit
+// items contain orders, and historical creations may contain initial account
+// types that the stricter new-order validation would reject. Successful new
+// creations satisfy the legacy validation and reconstruct the same log.
+func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.Describable) {
+	return p.processOrders(orders, scopeFactory, sink, true, false)
 }
 
-func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool) (*OrdersResult, domain.SerializableError) {
+func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool, strictCreateLedgerAccountTypes bool) (*OrdersResult, domain.Describable) {
 	clear(p.compiledTypesCache)
 	clear(p.assetCache)
 
@@ -255,11 +261,12 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	// per-apply fields (Boundaries, LedgerInfo) are populated by the apply
 	// orchestrators.
 	ctx := &Context{
-		auditReplay:          auditReplay,
-		NumscriptCache:       p.numscriptCache,
-		CompiledTypes:        p.compiledTypesCache,
-		AssetCache:           p.assetCache,
-		batchInitialNextTxID: make(map[string]uint64),
+		auditReplay:                    auditReplay,
+		strictCreateLedgerAccountTypes: strictCreateLedgerAccountTypes,
+		NumscriptCache:                 p.numscriptCache,
+		CompiledTypes:                  p.compiledTypesCache,
+		AssetCache:                     p.assetCache,
+		batchInitialNextTxID:           make(map[string]uint64),
 	}
 
 	ctx.metadataBudget = &commandMetadataBudget{}
@@ -274,6 +281,18 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	stagedTransactions := 0
 
 	for i, order := range orders {
+		// Admission forwarded this order without a preload only so the FSM
+		// dedup gate could replay an earlier outcome under the batch's key.
+		// Reaching it means every earlier order applied and there is nothing
+		// to replay: fail here, in sequence, so an earlier order's definitive
+		// rejection wins over this preparation gap. The marker sits before the
+		// skip matcher on purpose: a skippable_reasons whitelist cannot turn a
+		// never-prepared order into a skip. The flag is part of the committed
+		// order bytes, so every voter reaches the same verdict.
+		if order.GetTechnical().GetPreloadUnavailable() {
+			return nil, domain.ErrPreloadUnavailable
+		}
+
 		orderScope, scopeErr := scopeFactory.NewOrderScope(i, order.GetTechnical().GetCoverageBits())
 		if scopeErr != nil {
 			// Invariant violation surfaced by the FSM: the execution plan

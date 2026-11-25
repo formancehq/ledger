@@ -69,6 +69,14 @@ when target-specific gates project it back to the main pin:
 - folded account membership retains the documented purged-address exception;
 - schema and `IndexVersionState` come from their owning pinned views.
 
+The read store may be ahead of the main store after a crash: both commit
+without fsync and lose unsynced writes independently. Boot derives replay
+obligations from the main registry only once the main log head reaches the
+read-store cursor; an older main view would turn a ledger or index the read
+store already saw deleted into an obligation no later log can resolve. See
+`TestWorkerBootsAfterLeaderSyncRestoresMainStoreBehindReadStore` in
+`internal/application/indexbuilder/resync_boot_test.go`.
+
 For account-asset first-touch rows, test the overlap between live folding and
 historical backfill. Seed an independently known first touch at sequence 5,
 create the index on a non-empty ledger, and fold a later live touch at sequence
@@ -248,7 +256,7 @@ query-semantic-equivalence owns exact-versus-prefix predicate selection once
 index population and the query horizon are established. See the operational
 repair procedure in `docs/ops/upgrades.md`.
 
-The nonempty checkpoint-plus-purge-delta fixture in
+The nonempty second-checkpoint-after-purge fixture in
 `internal/infra/backup/historical_address_restore_test.go` also checks fresh
 read-store reconstruction against independently expected historical role IDs.
 Persistence-restore-replay owns the primary restore and retained-history evidence.
