@@ -23,9 +23,9 @@ Before release, verify that an ordinary image upgrade cannot start RC.7 on
 the retained RC.6 volumes.
 
 RC.3 to RC.4 crosses a mandatory boundary because RC.3 cannot execute native
-proposal payloads, encodes mirror asset mappings differently, and has a
-different mirror promotion FSM result. Upgrade the operator before changing
-the Ledger image; the drain barrier is available from RC.3.
+proposal payloads and encodes mirror asset mappings differently. Upgrade the
+operator before changing the Ledger image; the drain barrier is available from
+RC.3.
 
 RC.4 to RC.5 is a second mandatory stopped boundary for the schema-3 control
 state migration and new native configuration/capability proposals. Keep the PVCs
