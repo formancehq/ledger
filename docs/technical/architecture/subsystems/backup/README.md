@@ -19,7 +19,7 @@ leadership loss. A successor reconciles any publication intent before releasing
 the destination slot; jobs without an intent can be failed immediately.
 The FSM records lifecycle orders without blocking on object upload.
 
-### Destination identity at admission (EN-2947)
+### Destination identity at admission
 
 Before reading or writing object storage or proposing Start, the leader reserves
 a normalized physical-destination identity and checks it against its other local
