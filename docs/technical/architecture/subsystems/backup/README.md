@@ -21,15 +21,22 @@ The FSM records lifecycle orders without blocking on object upload.
 
 ### Destination identity at admission
 
-Before reading or writing object storage or proposing Start, the leader reserves
-a normalized physical-destination identity and checks it against its other local
-reservations and active FSM jobs, including jobs restored from older binaries.
-The reservation lasts through the terminal proposal. Matching endpoint schemes
-and host names are compared without case; paths, user information and IPv6 zone
-identifiers retain case. Existing AWS/default-endpoint, region and reserved
-`base_path` equivalences still apply. DNS aliases and IP-versus-hostname
-equivalence are not resolved. A match is rejected with
-`ErrBackupInProgress`; unrelated destinations remain independent.
+The leader's singleton backup orchestrator reserves the physical destination
+before proposing Start and retains that reservation until the attempt returns,
+including its terminal proposal. The admission identity lower-cases URL schemes
+and host names for S3 and Azure, as well as Azure account names. URL paths,
+user information and IPv6 interface zone identifiers retain their case.
+Existing AWS/default-endpoint, region and reserved `base_path` equivalences
+still apply. DNS aliases and IP-versus-hostname equivalence are not resolved.
+
+Admission also compares this identity against every active FSM job, including
+jobs restored from older binaries and legacy incremental jobs. It rejects a
+matching destination with `ErrBackupInProgress` before any object-store access.
+The short mutex protects only the check and local reservation; it is not held
+while waiting for Raft, uploading, publishing or pruning. Unrelated destinations
+remain independent. A rejected or failed attempt releases its own local
+reservation. If Start committed but a terminal proposal did not, the durable
+RUNNING job still blocks retries until cleanup commits Fail.
 
 The persisted `CanonicalDestinationKey`, destination payloads, job/history rows
 and FSM lifecycle application remain unchanged. Protocol revision stays at 40;
