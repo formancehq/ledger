@@ -158,17 +158,23 @@ order acquires new apply semantics. An older leader can still accept and run an
 impossible schedule during a mixed-version upgrade; remove such schedules before
 rolling, or upgrade every potential leader.
 
-EN-2915 strengthens initial account-type validation in `CreateLedger` without
-registering a capability. RC.4 accepted invalid constraints and conflicting
-patterns; those successful creations remain committed business history. The
-operator-required RC.4-to-RC.5 stopped upgrade drains every member and waits
-for its durable FSM cursor to pass the admission cutoff, so RC.4 business
-entries finish applying under RC.4 before RC.5 starts. RC.5 applies the
-strengthened rule to new orders. Audit replay explicitly uses the historical
-creation rule to reproduce successful old orders; successful new creations
-satisfy both rules and yield the same logs. The proposal payload and capability
-registry remain unchanged. A mixed-version rollout across this boundary is
-unsupported.
+EN-2915 strengthens initial account-type validation in `CreateLedger`.
+RC.4 accepted invalid constraints and conflicting patterns; those successful
+creations remain committed business history. The operator-required RC.4-to-RC.5
+stopped upgrade drains every member and waits for its durable FSM cursor to
+pass the admission cutoff, so RC.4 business entries finish applying under RC.4
+before RC.5 starts. A mixed-version rollout across this boundary is unsupported.
+
+Capability ID 2 (`StrictCreateLedgerAccountTypes`) marks new `CreateLedger`
+proposals after activation. The processor validates segment constraints and
+conflicting initial patterns only when the persisted proposal carries ID 2.
+Earlier successful creations without the marker retain their historical
+validation during Raft recovery and audit replay. A batch containing both a
+ledger creation and a transaction declares both IDs in ascending order.
+Admission waits for both IDs to activate and every member to advertise them
+before accepting that batch. This changes no existing protobuf field or
+service revision. The marker makes the apply rule explicit for future replay
+and mixed-version admission after the stopped upgrade.
 
 Forwarded preload gaps also change apply at the same boundary without a
 capability. RC.4 rejects a keyed batch carrying an order marked
