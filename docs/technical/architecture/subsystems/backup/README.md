@@ -19,6 +19,26 @@ leadership loss. A successor reconciles any publication intent before releasing
 the destination slot; jobs without an intent can be failed immediately.
 The FSM records lifecycle orders without blocking on object upload.
 
+### Destination identity at admission (EN-2947)
+
+Before reading or writing object storage or proposing Start, the leader reserves
+a normalized physical-destination identity and checks it against its other local
+reservations and active FSM jobs, including jobs restored from older binaries.
+The reservation lasts through the terminal proposal. Matching endpoint schemes
+and host names are compared without case; paths, user information and IPv6 zone
+identifiers retain case. Existing AWS/default-endpoint, region and reserved
+`base_path` equivalences still apply. DNS aliases and IP-versus-hostname
+equivalence are not resolved. A match is rejected with
+`ErrBackupInProgress`; unrelated destinations remain independent.
+
+The persisted `CanonicalDestinationKey`, destination payloads, job/history rows
+and FSM lifecycle application remain unchanged. Protocol revision stays at 40;
+no storage or API migration is required. During a rolling deployment, the
+protection applies when the leader is upgraded. Pause backups while an older
+leader can admit them; rollback likewise requires backups to remain paused until
+the protection is restored. This change cannot repair objects already deleted
+by competing writers.
+
 A manifest records the executor node as an optional hint. The next leader prefers
 that node if it is a follower and the request uses explicit credentials or the
 nodes' ambient provider credential chain. The follower observes the applied

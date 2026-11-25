@@ -7,11 +7,9 @@
 // open a job, running the inner driver, then proposing Complete / Fail
 // at the end.
 //
-// Mutual exclusion lives in the FSM (see internal/infra/state/
-// backup_jobs.go) — when two callers race a Start against the same
-// destination, the second propose comes back with ErrBackupInProgress
-// and the RPC handler returns to the client. No in-process mutex,
-// no lease primitive, no clock-skew window.
+// The FSM reserves the persisted destination slot. Leader admission also
+// reserves a case-folded destination identity and checks inherited jobs,
+// without changing how old and new voters apply committed Start orders.
 //
 // Liveness — "is the executor goroutine still alive?" — is observed
 // in-memory through the ExecutorRegistry below. The cleanup loop reads
@@ -34,6 +32,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -248,6 +247,10 @@ type Orchestrator struct {
 	jobs             BackupJobState
 	memberIDs        func() []uint64
 	credentialCipher *CredentialCipher
+	destinations     map[string]struct{}
+
+	// destinationMu guards local destination admission independently from leadership callbacks.
+	destinationMu sync.Mutex
 
 	// mu guards leaderCtx / leaderCancel. RunFull reads
 	// leaderCtx once and derive a child context for the run; the read
@@ -281,6 +284,7 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 		registry:     registry,
 		jobs:         jobs,
 		memberIDs:    memberIDs,
+		destinations: make(map[string]struct{}),
 		leaderCtx:    cancelled,
 		leaderCancel: cancel,
 	}
@@ -289,6 +293,34 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 	}
 
 	return o
+}
+
+func (o *Orchestrator) reserveDestination(dst *raftcmdpb.BackupDestination) (string, error) {
+	key := admissionDestinationKey(dst)
+	o.destinationMu.Lock()
+	defer o.destinationMu.Unlock()
+
+	if _, exists := o.destinations[key]; exists {
+		return "", state.ErrBackupInProgress
+	}
+	busy := false
+	o.jobs.ForEachActive(func(job *raftcmdpb.BackupJob) {
+		if admissionDestinationKey(job.GetDestination()) == key {
+			busy = true
+		}
+	})
+	if busy {
+		return "", state.ErrBackupInProgress
+	}
+	o.destinations[key] = struct{}{}
+
+	return key, nil
+}
+
+func (o *Orchestrator) releaseDestination(key string) {
+	o.destinationMu.Lock()
+	defer o.destinationMu.Unlock()
+	delete(o.destinations, key)
 }
 
 // Registry exposes the in-memory executor registry. The cleanup loop
@@ -389,6 +421,12 @@ func (o *Orchestrator) StartFull(ctx context.Context, dst *raftcmdpb.BackupDesti
 }
 
 func (o *Orchestrator) runFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials, onStarted func(*raftcmdpb.BackupJob)) (*backup.Result, error) {
+	destinationKey, admissionErr := o.reserveDestination(dst)
+	if admissionErr != nil {
+		return nil, fmt.Errorf("admit backup destination: %w", admissionErr)
+	}
+	defer o.releaseDestination(destinationKey)
+
 	var previous *backup.Manifest
 	var version string
 	var conditional backup.ConditionalManifestStorage
