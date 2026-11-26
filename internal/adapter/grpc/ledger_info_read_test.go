@@ -8,8 +8,6 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
-
 	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/application/events"
 	"github.com/formancehq/ledger/v3/internal/application/mirror"
@@ -23,24 +21,24 @@ import (
 )
 
 func TestLedgerInfoGRPCReadCredentialsCurrentAndCheckpoint(t *testing.T) {
-	for index, source := range []*ledgerpb.MirrorSourceConfig{
-		{LedgerName: "source", Type: &ledgerpb.MirrorSourceConfig_Http{Http: &ledgerpb.HttpMirrorSourceConfig{
-			BaseUrl: "https://reader:base-canary@source.example/prefix", Oauth2ClientCredentials: &ledgerpb.OAuth2ClientCredentials{ClientId: "client", ClientSecret: "oauth-canary", TokenEndpoint: "https://client:token-canary@auth.example/token"},
+	for index, source := range []*commonpb.MirrorSourceConfig{
+		{LedgerName: "source", Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{
+			BaseUrl: "https://reader:base-canary@source.example/prefix", Oauth2ClientCredentials: &commonpb.OAuth2ClientCredentials{ClientId: "client", ClientSecret: "oauth-canary", TokenEndpoint: "https://client:token-canary@auth.example/token"},
 		}}},
-		{LedgerName: "source", Type: &ledgerpb.MirrorSourceConfig_Http{Http: &ledgerpb.HttpMirrorSourceConfig{
+		{LedgerName: "source", Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{
 			BaseUrl:                 "http://base-token-canary@source.example:8080/prefix?region=eu&access_token=query-canary",
-			Oauth2ClientCredentials: &ledgerpb.OAuth2ClientCredentials{ClientId: "client", TokenEndpoint: "http://oauth-token-canary@auth.example/token"},
+			Oauth2ClientCredentials: &commonpb.OAuth2ClientCredentials{ClientId: "client", TokenEndpoint: "http://oauth-token-canary@auth.example/token"},
 		}}},
-		{LedgerName: "source", Type: &ledgerpb.MirrorSourceConfig_Http{Http: &ledgerpb.HttpMirrorSourceConfig{
+		{LedgerName: "source", Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{
 			BaseUrl:                 "https://base-token-canary@source.example:8080/prefix?region=eu&access_token=query-canary",
-			Oauth2ClientCredentials: &ledgerpb.OAuth2ClientCredentials{ClientId: "client", TokenEndpoint: "https://oauth-token-canary@auth.example/token"},
+			Oauth2ClientCredentials: &commonpb.OAuth2ClientCredentials{ClientId: "client", TokenEndpoint: "https://oauth-token-canary@auth.example/token"},
 		}}},
-		{LedgerName: "source", Type: &ledgerpb.MirrorSourceConfig_Postgres{Postgres: &ledgerpb.PostgresMirrorSourceConfig{
+		{LedgerName: "source", Type: &commonpb.MirrorSourceConfig_Postgres{Postgres: &commonpb.PostgresMirrorSourceConfig{
 			Dsn: "host=db.example user=reader password=postgres-canary dbname=ledger",
 		}}},
 	} {
 		t.Run(fmt.Sprintf("source-%d", index), func(t *testing.T) {
-			ledger := &ledgerpb.LedgerInfo{Name: "mirror", Mode: ledgerpb.LedgerMode_LEDGER_MODE_MIRROR, MirrorSource: source}
+			ledger := &commonpb.LedgerInfo{Name: "mirror", Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR, MirrorSource: source}
 			impl := newCheckpointGateFixture(t, func(store *dal.Store) {
 				batch := store.OpenWriteSession()
 				require.NoError(t, state.SaveLedger(batch, "mirror", ledger))
@@ -51,7 +49,7 @@ func TestLedgerInfoGRPCReadCredentialsCurrentAndCheckpoint(t *testing.T) {
 			impl.ctrl = impl.localCtrl
 			for _, checkpoint := range []uint64{0, gateCheckpointID} {
 				t.Run(fmt.Sprintf("checkpoint-%d", checkpoint), func(t *testing.T) {
-					read := &ledgerpb.ReadOptions{CheckpointId: checkpoint}
+					read := &commonpb.ReadOptions{CheckpointId: checkpoint}
 					got, err := impl.GetLedger(t.Context(), &servicepb.GetLedgerRequest{Ledger: "mirror", Read: read})
 					require.NoError(t, err)
 					assertSafeLedgerRead(t, got)
@@ -79,7 +77,7 @@ func TestLedgerInfoGRPCReadCredentialsCurrentAndCheckpoint(t *testing.T) {
 	}
 }
 
-func assertSafeLedgerRead(t *testing.T, ledger *ledgerpb.LedgerInfo) {
+func assertSafeLedgerRead(t *testing.T, ledger *commonpb.LedgerInfo) {
 	t.Helper()
 	data, err := proto.Marshal(ledger)
 	require.NoError(t, err)
@@ -93,7 +91,7 @@ func TestLedgerInfoListProgressUsesListingSnapshot(t *testing.T) {
 	impl := newCheckpointGateFixture(t, func(store *dal.Store) {
 		batch := store.OpenWriteSession()
 		for _, name := range []string{"a", "b"} {
-			require.NoError(t, state.SaveLedger(batch, name, &ledgerpb.LedgerInfo{Name: name, Mode: ledgerpb.LedgerMode_LEDGER_MODE_MIRROR}))
+			require.NoError(t, state.SaveLedger(batch, name, &commonpb.LedgerInfo{Name: name, Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR}))
 			require.NoError(t, state.SetMirrorSourceHead(batch, name, 10))
 		}
 		require.NoError(t, batch.Commit())

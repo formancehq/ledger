@@ -18,10 +18,9 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
-
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
@@ -130,8 +129,8 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		clusterClient = node.ClusterClient
 	})
 
-	s3Storage := func() *ledgerpb.BackupStorage {
-		return testutil.S3BackupStorage(&ledgerpb.S3StorageConfig{
+	s3Storage := func() *commonpb.BackupStorage {
+		return testutil.S3BackupStorage(&commonpb.S3StorageConfig{
 			Bucket:   backupS3Bucket,
 			Region:   backupS3Region,
 			Endpoint: minioEndpoint,
@@ -158,7 +157,7 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		Expect(err).To(Succeed())
 
 		_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateForceTransactionAction("s3-backup-test",
-			[]*ledgerpb.Posting{
+			[]*commonpb.Posting{
 				actions.NewPosting("world", "users:alice", big.NewInt(1000), "USD"),
 			},
 			nil,
@@ -205,7 +204,7 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		// Add more data
 		for i := range 5 {
 			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateForceTransactionAction("s3-backup-test",
-				[]*ledgerpb.Posting{
+				[]*commonpb.Posting{
 					actions.NewPosting("world", "users:bob", big.NewInt(int64(100*(i+1))), "EUR"),
 				},
 				nil,
@@ -244,11 +243,7 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		beforeAudit := manifestBefore.Checkpoint.LastAuditSequence
 
 		_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateForceTransactionAction("s3-backup-test",
-			[]*ledgerpb.Posting{
-				actions.NewPosting("world", "users:charlie", big.NewInt(500), "GBP"),
-			},
-			nil,
-		)))
+			[]*commonpb.Posting{actions.NewPosting("world", "users:charlie", big.NewInt(500), "GBP")}, nil)))
 		Expect(err).To(Succeed())
 		response, err := clusterClient.IncrementalBackup(ctx, incrementalBackupRequest())
 		Expect(err).To(Succeed())

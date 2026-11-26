@@ -14,7 +14,7 @@ import (
 func TestCompileRevertedCondition_RejectsNonTransactionTarget(t *testing.T) {
 	t.Parallel()
 
-	ctx := &compileCtx{target: ledgerpb.QueryTarget_QUERY_TARGET_ACCOUNTS}
+	ctx := &compileCtx{target: commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS}
 
 	_, err := compile[readstore.Asc](ctx, &commonpb.QueryFilter{
 		Filter: &commonpb.QueryFilter_Reverted{

@@ -75,9 +75,9 @@ func (x *CreateLedgerRequest) MarshalJSON() ([]byte, error) {
 		}(),
 		Mode: func() any {
 			switch x.Mode {
-			case commonpb.LedgerMode_LEDGER_MODE_NORMAL:
+			case LedgerMode_LEDGER_MODE_NORMAL:
 				return "LEDGER_MODE_NORMAL"
-			case commonpb.LedgerMode_LEDGER_MODE_MIRROR:
+			case LedgerMode_LEDGER_MODE_MIRROR:
 				return "LEDGER_MODE_MIRROR"
 			default:
 				return int32(x.Mode)
@@ -92,9 +92,9 @@ func (x *CreateLedgerRequest) MarshalJSON() ([]byte, error) {
 		}(),
 		DefaultEnforcementMode: func() any {
 			switch x.DefaultEnforcementMode {
-			case commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT:
+			case ChartEnforcementMode_CHART_ENFORCEMENT_STRICT:
 				return "CHART_ENFORCEMENT_STRICT"
-			case commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT:
+			case ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT:
 				return "CHART_ENFORCEMENT_AUDIT"
 			default:
 				return int32(x.DefaultEnforcementMode)
@@ -538,11 +538,11 @@ func (x *SetMetadataFieldTypeRequest) MarshalJSON() ([]byte, error) {
 		Ledger: x.Ledger,
 		TargetType: func() any {
 			switch x.TargetType {
-			case commonpb.TargetType_TARGET_TYPE_ACCOUNT:
+			case TargetType_TARGET_TYPE_ACCOUNT:
 				return "TARGET_TYPE_ACCOUNT"
-			case commonpb.TargetType_TARGET_TYPE_TRANSACTION:
+			case TargetType_TARGET_TYPE_TRANSACTION:
 				return "TARGET_TYPE_TRANSACTION"
-			case commonpb.TargetType_TARGET_TYPE_LEDGER:
+			case TargetType_TARGET_TYPE_LEDGER:
 				return "TARGET_TYPE_LEDGER"
 			default:
 				return int32(x.TargetType)
@@ -551,27 +551,27 @@ func (x *SetMetadataFieldTypeRequest) MarshalJSON() ([]byte, error) {
 		Key: x.Key,
 		Type: func() any {
 			switch x.Type {
-			case commonpb.MetadataType_METADATA_TYPE_STRING:
+			case MetadataType_METADATA_TYPE_STRING:
 				return "METADATA_TYPE_STRING"
-			case commonpb.MetadataType_METADATA_TYPE_INT64:
+			case MetadataType_METADATA_TYPE_INT64:
 				return "METADATA_TYPE_INT64"
-			case commonpb.MetadataType_METADATA_TYPE_BOOL:
+			case MetadataType_METADATA_TYPE_BOOL:
 				return "METADATA_TYPE_BOOL"
-			case commonpb.MetadataType_METADATA_TYPE_UINT64:
+			case MetadataType_METADATA_TYPE_UINT64:
 				return "METADATA_TYPE_UINT64"
-			case commonpb.MetadataType_METADATA_TYPE_INT8:
+			case MetadataType_METADATA_TYPE_INT8:
 				return "METADATA_TYPE_INT8"
-			case commonpb.MetadataType_METADATA_TYPE_INT16:
+			case MetadataType_METADATA_TYPE_INT16:
 				return "METADATA_TYPE_INT16"
-			case commonpb.MetadataType_METADATA_TYPE_INT32:
+			case MetadataType_METADATA_TYPE_INT32:
 				return "METADATA_TYPE_INT32"
-			case commonpb.MetadataType_METADATA_TYPE_UINT8:
+			case MetadataType_METADATA_TYPE_UINT8:
 				return "METADATA_TYPE_UINT8"
-			case commonpb.MetadataType_METADATA_TYPE_UINT16:
+			case MetadataType_METADATA_TYPE_UINT16:
 				return "METADATA_TYPE_UINT16"
-			case commonpb.MetadataType_METADATA_TYPE_UINT32:
+			case MetadataType_METADATA_TYPE_UINT32:
 				return "METADATA_TYPE_UINT32"
-			case commonpb.MetadataType_METADATA_TYPE_DATETIME:
+			case MetadataType_METADATA_TYPE_DATETIME:
 				return "METADATA_TYPE_DATETIME"
 			default:
 				return int32(x.Type)
@@ -589,11 +589,11 @@ func (x *RemoveMetadataFieldTypeRequest) MarshalJSON() ([]byte, error) {
 		Ledger: x.Ledger,
 		TargetType: func() any {
 			switch x.TargetType {
-			case commonpb.TargetType_TARGET_TYPE_ACCOUNT:
+			case TargetType_TARGET_TYPE_ACCOUNT:
 				return "TARGET_TYPE_ACCOUNT"
-			case commonpb.TargetType_TARGET_TYPE_TRANSACTION:
+			case TargetType_TARGET_TYPE_TRANSACTION:
 				return "TARGET_TYPE_TRANSACTION"
-			case commonpb.TargetType_TARGET_TYPE_LEDGER:
+			case TargetType_TARGET_TYPE_LEDGER:
 				return "TARGET_TYPE_LEDGER"
 			default:
 				return int32(x.TargetType)
@@ -934,151 +934,151 @@ func (x *LedgerApplyRequest) MarshalJSON() ([]byte, error) {
 			for i := range x.SkippableReasons {
 				out[i] = func() any {
 					switch x.SkippableReasons[i] {
-					case commonpb.ErrorReason_ERROR_REASON_UNSPECIFIED:
+					case ErrorReason_ERROR_REASON_UNSPECIFIED:
 						return "ERROR_REASON_UNSPECIFIED"
-					case commonpb.ErrorReason_ERROR_REASON_LEDGER_ALREADY_EXISTS:
+					case ErrorReason_ERROR_REASON_LEDGER_ALREADY_EXISTS:
 						return "ERROR_REASON_LEDGER_ALREADY_EXISTS"
-					case commonpb.ErrorReason_ERROR_REASON_LEDGER_NOT_FOUND:
+					case ErrorReason_ERROR_REASON_LEDGER_NOT_FOUND:
 						return "ERROR_REASON_LEDGER_NOT_FOUND"
-					case commonpb.ErrorReason_ERROR_REASON_LEDGER_DELETED:
+					case ErrorReason_ERROR_REASON_LEDGER_DELETED:
 						return "ERROR_REASON_LEDGER_DELETED"
-					case commonpb.ErrorReason_ERROR_REASON_IDEMPOTENCY_KEY_CONFLICT:
+					case ErrorReason_ERROR_REASON_IDEMPOTENCY_KEY_CONFLICT:
 						return "ERROR_REASON_IDEMPOTENCY_KEY_CONFLICT"
-					case commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT:
+					case ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT:
 						return "ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT"
-					case commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_NOT_FOUND:
+					case ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_NOT_FOUND:
 						return "ERROR_REASON_TRANSACTION_REFERENCE_NOT_FOUND"
-					case commonpb.ErrorReason_ERROR_REASON_TRANSACTION_NOT_FOUND:
+					case ErrorReason_ERROR_REASON_TRANSACTION_NOT_FOUND:
 						return "ERROR_REASON_TRANSACTION_NOT_FOUND"
-					case commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED:
+					case ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED:
 						return "ERROR_REASON_TRANSACTION_ALREADY_REVERTED"
-					case commonpb.ErrorReason_ERROR_REASON_INSUFFICIENT_FUNDS:
+					case ErrorReason_ERROR_REASON_INSUFFICIENT_FUNDS:
 						return "ERROR_REASON_INSUFFICIENT_FUNDS"
-					case commonpb.ErrorReason_ERROR_REASON_VOLUME_OVERFLOW:
+					case ErrorReason_ERROR_REASON_VOLUME_OVERFLOW:
 						return "ERROR_REASON_VOLUME_OVERFLOW"
-					case commonpb.ErrorReason_ERROR_REASON_BALANCE_NOT_PRELOADED:
+					case ErrorReason_ERROR_REASON_BALANCE_NOT_PRELOADED:
 						return "ERROR_REASON_BALANCE_NOT_PRELOADED"
-					case commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_PARSE_ERROR:
+					case ErrorReason_ERROR_REASON_NUMSCRIPT_PARSE_ERROR:
 						return "ERROR_REASON_NUMSCRIPT_PARSE_ERROR"
-					case commonpb.ErrorReason_ERROR_REASON_VALIDATION:
+					case ErrorReason_ERROR_REASON_VALIDATION:
 						return "ERROR_REASON_VALIDATION"
-					case commonpb.ErrorReason_ERROR_REASON_AUDIT_DISABLED:
+					case ErrorReason_ERROR_REASON_AUDIT_DISABLED:
 						return "ERROR_REASON_AUDIT_DISABLED"
-					case commonpb.ErrorReason_ERROR_REASON_SINK_ALREADY_EXISTS:
+					case ErrorReason_ERROR_REASON_SINK_ALREADY_EXISTS:
 						return "ERROR_REASON_SINK_ALREADY_EXISTS"
-					case commonpb.ErrorReason_ERROR_REASON_SINK_NOT_FOUND:
+					case ErrorReason_ERROR_REASON_SINK_NOT_FOUND:
 						return "ERROR_REASON_SINK_NOT_FOUND"
-					case commonpb.ErrorReason_ERROR_REASON_SINK_BATCH_SIZE_TOO_LARGE:
+					case ErrorReason_ERROR_REASON_SINK_BATCH_SIZE_TOO_LARGE:
 						return "ERROR_REASON_SINK_BATCH_SIZE_TOO_LARGE"
-					case commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND:
+					case ErrorReason_ERROR_REASON_METADATA_NOT_FOUND:
 						return "ERROR_REASON_METADATA_NOT_FOUND"
-					case commonpb.ErrorReason_ERROR_REASON_MAINTENANCE_MODE:
+					case ErrorReason_ERROR_REASON_MAINTENANCE_MODE:
 						return "ERROR_REASON_MAINTENANCE_MODE"
-					case commonpb.ErrorReason_ERROR_REASON_STALE_PROPOSAL:
+					case ErrorReason_ERROR_REASON_STALE_PROPOSAL:
 						return "ERROR_REASON_STALE_PROPOSAL"
-					case commonpb.ErrorReason_ERROR_REASON_INVALID_CRON_EXPRESSION:
+					case ErrorReason_ERROR_REASON_INVALID_CRON_EXPRESSION:
 						return "ERROR_REASON_INVALID_CRON_EXPRESSION"
-					case commonpb.ErrorReason_ERROR_REASON_LEDGER_IN_MIRROR_MODE:
+					case ErrorReason_ERROR_REASON_LEDGER_IN_MIRROR_MODE:
 						return "ERROR_REASON_LEDGER_IN_MIRROR_MODE"
-					case commonpb.ErrorReason_ERROR_REASON_LEDGER_NOT_IN_MIRROR_MODE:
+					case ErrorReason_ERROR_REASON_LEDGER_NOT_IN_MIRROR_MODE:
 						return "ERROR_REASON_LEDGER_NOT_IN_MIRROR_MODE"
-					case commonpb.ErrorReason_ERROR_REASON_PREPARED_QUERY_ALREADY_EXISTS:
+					case ErrorReason_ERROR_REASON_PREPARED_QUERY_ALREADY_EXISTS:
 						return "ERROR_REASON_PREPARED_QUERY_ALREADY_EXISTS"
-					case commonpb.ErrorReason_ERROR_REASON_PREPARED_QUERY_NOT_FOUND:
+					case ErrorReason_ERROR_REASON_PREPARED_QUERY_NOT_FOUND:
 						return "ERROR_REASON_PREPARED_QUERY_NOT_FOUND"
-					case commonpb.ErrorReason_ERROR_REASON_INDEX_NOT_FOUND:
+					case ErrorReason_ERROR_REASON_INDEX_NOT_FOUND:
 						return "ERROR_REASON_INDEX_NOT_FOUND"
-					case commonpb.ErrorReason_ERROR_REASON_INDEX_BUILDING:
+					case ErrorReason_ERROR_REASON_INDEX_BUILDING:
 						return "ERROR_REASON_INDEX_BUILDING"
-					case commonpb.ErrorReason_ERROR_REASON_INDEX_INCONSISTENT:
+					case ErrorReason_ERROR_REASON_INDEX_INCONSISTENT:
 						return "ERROR_REASON_INDEX_INCONSISTENT"
-					case commonpb.ErrorReason_ERROR_REASON_METADATA_FIELD_NOT_IN_SCHEMA:
+					case ErrorReason_ERROR_REASON_METADATA_FIELD_NOT_IN_SCHEMA:
 						return "ERROR_REASON_METADATA_FIELD_NOT_IN_SCHEMA"
-					case commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_NOT_FOUND:
+					case ErrorReason_ERROR_REASON_NUMSCRIPT_NOT_FOUND:
 						return "ERROR_REASON_NUMSCRIPT_NOT_FOUND"
-					case commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_VERSION_ALREADY_EXISTS:
+					case ErrorReason_ERROR_REASON_NUMSCRIPT_VERSION_ALREADY_EXISTS:
 						return "ERROR_REASON_NUMSCRIPT_VERSION_ALREADY_EXISTS"
-					case commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_INVALID_VERSION:
+					case ErrorReason_ERROR_REASON_NUMSCRIPT_INVALID_VERSION:
 						return "ERROR_REASON_NUMSCRIPT_INVALID_VERSION"
-					case commonpb.ErrorReason_ERROR_REASON_ACCOUNT_NOT_MATCHING_TYPE:
+					case ErrorReason_ERROR_REASON_ACCOUNT_NOT_MATCHING_TYPE:
 						return "ERROR_REASON_ACCOUNT_NOT_MATCHING_TYPE"
-					case commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_NOT_FOUND:
+					case ErrorReason_ERROR_REASON_ACCOUNT_TYPE_NOT_FOUND:
 						return "ERROR_REASON_ACCOUNT_TYPE_NOT_FOUND"
-					case commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS:
+					case ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS:
 						return "ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS"
-					case commonpb.ErrorReason_ERROR_REASON_INVALID_PATTERN:
+					case ErrorReason_ERROR_REASON_INVALID_PATTERN:
 						return "ERROR_REASON_INVALID_PATTERN"
-					case commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_HAS_ACCOUNTS:
+					case ErrorReason_ERROR_REASON_ACCOUNT_TYPE_HAS_ACCOUNTS:
 						return "ERROR_REASON_ACCOUNT_TYPE_HAS_ACCOUNTS"
-					case commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_CONFLICT:
+					case ErrorReason_ERROR_REASON_ACCOUNT_TYPE_CONFLICT:
 						return "ERROR_REASON_ACCOUNT_TYPE_CONFLICT"
-					case commonpb.ErrorReason_ERROR_REASON_TRANSIENT_ACCOUNT_NON_ZERO:
+					case ErrorReason_ERROR_REASON_TRANSIENT_ACCOUNT_NON_ZERO:
 						return "ERROR_REASON_TRANSIENT_ACCOUNT_NON_ZERO"
-					case commonpb.ErrorReason_ERROR_REASON_FILTER_COMPILATION_ERROR:
+					case ErrorReason_ERROR_REASON_FILTER_COMPILATION_ERROR:
 						return "ERROR_REASON_FILTER_COMPILATION_ERROR"
-					case commonpb.ErrorReason_ERROR_REASON_INVALID_ORDER_TYPE:
+					case ErrorReason_ERROR_REASON_INVALID_ORDER_TYPE:
 						return "ERROR_REASON_INVALID_ORDER_TYPE"
-					case commonpb.ErrorReason_ERROR_REASON_INVALID_APPLY_TYPE:
+					case ErrorReason_ERROR_REASON_INVALID_APPLY_TYPE:
 						return "ERROR_REASON_INVALID_APPLY_TYPE"
-					case commonpb.ErrorReason_ERROR_REASON_INVALID_EXECUTION_PLAN:
+					case ErrorReason_ERROR_REASON_INVALID_EXECUTION_PLAN:
 						return "ERROR_REASON_INVALID_EXECUTION_PLAN"
-					case commonpb.ErrorReason_ERROR_REASON_EXECUTION_PLAN_TOO_LARGE:
+					case ErrorReason_ERROR_REASON_EXECUTION_PLAN_TOO_LARGE:
 						return "ERROR_REASON_EXECUTION_PLAN_TOO_LARGE"
-					case commonpb.ErrorReason_ERROR_REASON_COVERAGE_MISS:
+					case ErrorReason_ERROR_REASON_COVERAGE_MISS:
 						return "ERROR_REASON_COVERAGE_MISS"
-					case commonpb.ErrorReason_ERROR_REASON_IDEMPOTENCY_CHECK_FAILED:
+					case ErrorReason_ERROR_REASON_IDEMPOTENCY_CHECK_FAILED:
 						return "ERROR_REASON_IDEMPOTENCY_CHECK_FAILED"
-					case commonpb.ErrorReason_ERROR_REASON_STORAGE_OPERATION_FAILED:
+					case ErrorReason_ERROR_REASON_STORAGE_OPERATION_FAILED:
 						return "ERROR_REASON_STORAGE_OPERATION_FAILED"
-					case commonpb.ErrorReason_ERROR_REASON_TRANSACTION_STATE_INCONSISTENT:
+					case ErrorReason_ERROR_REASON_TRANSACTION_STATE_INCONSISTENT:
 						return "ERROR_REASON_TRANSACTION_STATE_INCONSISTENT"
-					case commonpb.ErrorReason_ERROR_REASON_CHECKPOINT_ID_REQUIRED:
+					case ErrorReason_ERROR_REASON_CHECKPOINT_ID_REQUIRED:
 						return "ERROR_REASON_CHECKPOINT_ID_REQUIRED"
-					case commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_RUNTIME:
+					case ErrorReason_ERROR_REASON_NUMSCRIPT_RUNTIME:
 						return "ERROR_REASON_NUMSCRIPT_RUNTIME"
-					case commonpb.ErrorReason_ERROR_REASON_VOLUME_NOT_MATERIALIZED:
+					case ErrorReason_ERROR_REASON_VOLUME_NOT_MATERIALIZED:
 						return "ERROR_REASON_VOLUME_NOT_MATERIALIZED"
-					case commonpb.ErrorReason_ERROR_REASON_CLUSTER_UNHEALTHY:
+					case ErrorReason_ERROR_REASON_CLUSTER_UNHEALTHY:
 						return "ERROR_REASON_CLUSTER_UNHEALTHY"
-					case commonpb.ErrorReason_ERROR_REASON_WRITES_BLOCKED_DISK_FULL:
+					case ErrorReason_ERROR_REASON_WRITES_BLOCKED_DISK_FULL:
 						return "ERROR_REASON_WRITES_BLOCKED_DISK_FULL"
-					case commonpb.ErrorReason_ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW:
+					case ErrorReason_ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW:
 						return "ERROR_REASON_WRITES_BLOCKED_CLOCK_SKEW"
-					case commonpb.ErrorReason_ERROR_REASON_CHECKPOINT_NOT_READY:
+					case ErrorReason_ERROR_REASON_CHECKPOINT_NOT_READY:
 						return "ERROR_REASON_CHECKPOINT_NOT_READY"
-					case commonpb.ErrorReason_ERROR_REASON_MIRROR_V2_LOG_ID_GAP:
+					case ErrorReason_ERROR_REASON_MIRROR_V2_LOG_ID_GAP:
 						return "ERROR_REASON_MIRROR_V2_LOG_ID_GAP"
-					case commonpb.ErrorReason_ERROR_REASON_MIRROR_V2_LOG_ID_INVALID:
+					case ErrorReason_ERROR_REASON_MIRROR_V2_LOG_ID_INVALID:
 						return "ERROR_REASON_MIRROR_V2_LOG_ID_INVALID"
-					case commonpb.ErrorReason_ERROR_REASON_STALE_INPUTS_RESOLUTION:
+					case ErrorReason_ERROR_REASON_STALE_INPUTS_RESOLUTION:
 						return "ERROR_REASON_STALE_INPUTS_RESOLUTION"
-					case commonpb.ErrorReason_ERROR_REASON_PRELOAD_UNAVAILABLE:
+					case ErrorReason_ERROR_REASON_PRELOAD_UNAVAILABLE:
 						return "ERROR_REASON_PRELOAD_UNAVAILABLE"
-					case commonpb.ErrorReason_ERROR_REASON_BALANCE_NOT_FOUND:
+					case ErrorReason_ERROR_REASON_BALANCE_NOT_FOUND:
 						return "ERROR_REASON_BALANCE_NOT_FOUND"
-					case commonpb.ErrorReason_ERROR_REASON_STALE_CLUSTER_POLICY:
+					case ErrorReason_ERROR_REASON_STALE_CLUSTER_POLICY:
 						return "ERROR_REASON_STALE_CLUSTER_POLICY"
-					case commonpb.ErrorReason_ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT:
+					case ErrorReason_ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT:
 						return "ERROR_REASON_CLUSTER_POLICY_REVISION_CONFLICT"
-					case commonpb.ErrorReason_ERROR_REASON_CLUSTER_POLICY_INVALID:
+					case ErrorReason_ERROR_REASON_CLUSTER_POLICY_INVALID:
 						return "ERROR_REASON_CLUSTER_POLICY_INVALID"
-					case commonpb.ErrorReason_ERROR_REASON_CHECKPOINT_LIMIT_REACHED:
+					case ErrorReason_ERROR_REASON_CHECKPOINT_LIMIT_REACHED:
 						return "ERROR_REASON_CHECKPOINT_LIMIT_REACHED"
-					case commonpb.ErrorReason_ERROR_REASON_CHECKPOINT_NOT_FOUND:
+					case ErrorReason_ERROR_REASON_CHECKPOINT_NOT_FOUND:
 						return "ERROR_REASON_CHECKPOINT_NOT_FOUND"
-					case commonpb.ErrorReason_ERROR_REASON_SEQUENCE_EXHAUSTED:
+					case ErrorReason_ERROR_REASON_SEQUENCE_EXHAUSTED:
 						return "ERROR_REASON_SEQUENCE_EXHAUSTED"
-					case commonpb.ErrorReason_ERROR_REASON_INDEX_ALREADY_EXISTS:
+					case ErrorReason_ERROR_REASON_INDEX_ALREADY_EXISTS:
 						return "ERROR_REASON_INDEX_ALREADY_EXISTS"
-					case commonpb.ErrorReason_ERROR_REASON_METADATA_LIMIT_EXCEEDED:
+					case ErrorReason_ERROR_REASON_METADATA_LIMIT_EXCEEDED:
 						return "ERROR_REASON_METADATA_LIMIT_EXCEEDED"
-					case commonpb.ErrorReason_ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH:
+					case ErrorReason_ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH:
 						return "ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH"
-					case commonpb.ErrorReason_ERROR_REASON_SINK_CONTROLLER_MISMATCH:
+					case ErrorReason_ERROR_REASON_SINK_CONTROLLER_MISMATCH:
 						return "ERROR_REASON_SINK_CONTROLLER_MISMATCH"
-					case commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_COMPILE_ERROR:
+					case ErrorReason_ERROR_REASON_NUMSCRIPT_COMPILE_ERROR:
 						return "ERROR_REASON_NUMSCRIPT_COMPILE_ERROR"
-					case commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR:
+					case ErrorReason_ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR:
 						return "ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR"
 					case commonpb.ErrorReason_ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS:
 						return "ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS"
@@ -1114,9 +1114,9 @@ func (x *SetDefaultEnforcementModeRequest) MarshalJSON() ([]byte, error) {
 	}{
 		EnforcementMode: func() any {
 			switch x.EnforcementMode {
-			case commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT:
+			case ChartEnforcementMode_CHART_ENFORCEMENT_STRICT:
 				return "CHART_ENFORCEMENT_STRICT"
-			case commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT:
+			case ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT:
 				return "CHART_ENFORCEMENT_AUDIT"
 			default:
 				return int32(x.EnforcementMode)
@@ -1133,9 +1133,9 @@ func (x *SetDefaultEnforcementModeLedgerRequest) MarshalJSON() ([]byte, error) {
 		Ledger: x.Ledger,
 		EnforcementMode: func() any {
 			switch x.EnforcementMode {
-			case commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT:
+			case ChartEnforcementMode_CHART_ENFORCEMENT_STRICT:
 				return "CHART_ENFORCEMENT_STRICT"
-			case commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT:
+			case ChartEnforcementMode_CHART_ENFORCEMENT_AUDIT:
 				return "CHART_ENFORCEMENT_AUDIT"
 			default:
 				return int32(x.EnforcementMode)
@@ -1637,27 +1637,27 @@ func (x *MetadataFieldStatus) MarshalJSON() ([]byte, error) {
 	}{
 		DeclaredType: func() any {
 			switch x.DeclaredType {
-			case commonpb.MetadataType_METADATA_TYPE_STRING:
+			case MetadataType_METADATA_TYPE_STRING:
 				return "METADATA_TYPE_STRING"
-			case commonpb.MetadataType_METADATA_TYPE_INT64:
+			case MetadataType_METADATA_TYPE_INT64:
 				return "METADATA_TYPE_INT64"
-			case commonpb.MetadataType_METADATA_TYPE_BOOL:
+			case MetadataType_METADATA_TYPE_BOOL:
 				return "METADATA_TYPE_BOOL"
-			case commonpb.MetadataType_METADATA_TYPE_UINT64:
+			case MetadataType_METADATA_TYPE_UINT64:
 				return "METADATA_TYPE_UINT64"
-			case commonpb.MetadataType_METADATA_TYPE_INT8:
+			case MetadataType_METADATA_TYPE_INT8:
 				return "METADATA_TYPE_INT8"
-			case commonpb.MetadataType_METADATA_TYPE_INT16:
+			case MetadataType_METADATA_TYPE_INT16:
 				return "METADATA_TYPE_INT16"
-			case commonpb.MetadataType_METADATA_TYPE_INT32:
+			case MetadataType_METADATA_TYPE_INT32:
 				return "METADATA_TYPE_INT32"
-			case commonpb.MetadataType_METADATA_TYPE_UINT8:
+			case MetadataType_METADATA_TYPE_UINT8:
 				return "METADATA_TYPE_UINT8"
-			case commonpb.MetadataType_METADATA_TYPE_UINT16:
+			case MetadataType_METADATA_TYPE_UINT16:
 				return "METADATA_TYPE_UINT16"
-			case commonpb.MetadataType_METADATA_TYPE_UINT32:
+			case MetadataType_METADATA_TYPE_UINT32:
 				return "METADATA_TYPE_UINT32"
-			case commonpb.MetadataType_METADATA_TYPE_DATETIME:
+			case MetadataType_METADATA_TYPE_DATETIME:
 				return "METADATA_TYPE_DATETIME"
 			default:
 				return int32(x.DeclaredType)
@@ -1969,13 +1969,13 @@ func (x *UpdatePreparedQueryRequest) MarshalJSON() ([]byte, error) {
 				return nil
 			}
 			switch *x.Target {
-			case commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS:
+			case QueryTarget_QUERY_TARGET_ACCOUNTS:
 				return "QUERY_TARGET_ACCOUNTS"
-			case commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS:
+			case QueryTarget_QUERY_TARGET_TRANSACTIONS:
 				return "QUERY_TARGET_TRANSACTIONS"
-			case commonpb.QueryTarget_QUERY_TARGET_LOGS:
+			case QueryTarget_QUERY_TARGET_LOGS:
 				return "QUERY_TARGET_LOGS"
-			case commonpb.QueryTarget_QUERY_TARGET_AUDIT:
+			case QueryTarget_QUERY_TARGET_AUDIT:
 				return "QUERY_TARGET_AUDIT"
 			default:
 				return int32(*x.Target)
@@ -2037,9 +2037,9 @@ func (x *ExecutePreparedQueryRequest) MarshalJSON() ([]byte, error) {
 		Cursor:   x.Cursor,
 		Mode: func() any {
 			switch x.Mode {
-			case commonpb.QueryMode_QUERY_MODE_LIST:
+			case QueryMode_QUERY_MODE_LIST:
 				return "QUERY_MODE_LIST"
-			case commonpb.QueryMode_QUERY_MODE_AGGREGATE_VOLUMES:
+			case QueryMode_QUERY_MODE_AGGREGATE_VOLUMES:
 				return "QUERY_MODE_AGGREGATE_VOLUMES"
 			default:
 				return int32(x.Mode)
@@ -2268,11 +2268,11 @@ func (x *InspectIndexRequest) MarshalJSON() ([]byte, error) {
 		Ledger: x.Ledger,
 		TargetType: func() any {
 			switch x.TargetType {
-			case commonpb.TargetType_TARGET_TYPE_ACCOUNT:
+			case TargetType_TARGET_TYPE_ACCOUNT:
 				return "TARGET_TYPE_ACCOUNT"
-			case commonpb.TargetType_TARGET_TYPE_TRANSACTION:
+			case TargetType_TARGET_TYPE_TRANSACTION:
 				return "TARGET_TYPE_TRANSACTION"
-			case commonpb.TargetType_TARGET_TYPE_LEDGER:
+			case TargetType_TARGET_TYPE_LEDGER:
 				return "TARGET_TYPE_LEDGER"
 			default:
 				return int32(x.TargetType)

@@ -89,7 +89,7 @@ func ReadSigningKeys(reader dal.PebbleReader) (map[string]SigningKeyEntry, []Mal
 
 // ReadSigningKeysCursor returns a cursor over all registered signing keys.
 // The number of keys is always small, so we load them all and use a slice cursor.
-func ReadSigningKeysCursor(ctx context.Context, reader dal.PebbleReader) (cursor.Cursor[*ledgerpb.SigningKey], error) {
+func ReadSigningKeysCursor(ctx context.Context, reader dal.PebbleReader) (cursor.Cursor[*commonpb.SigningKey], error) {
 	_, span := queryTracer.Start(ctx, "query.list_signing_keys")
 	defer span.End()
 
@@ -101,7 +101,7 @@ func ReadSigningKeysCursor(ctx context.Context, reader dal.PebbleReader) (cursor
 		return nil, err
 	}
 
-	items := make([]*ledgerpb.SigningKey, 0, len(keys))
+	items := make([]*commonpb.SigningKey, 0, len(keys))
 	for keyID, entry := range keys {
 		items = append(items, &commonpb.SigningKey{
 			Algorithm:   entry.Algorithm,

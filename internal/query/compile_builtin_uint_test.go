@@ -15,9 +15,9 @@ import (
 func TestCompileBuiltinUintCondition_RejectsNonTransactionTarget(t *testing.T) {
 	t.Parallel()
 
-	for _, target := range []ledgerpb.QueryTarget{
-		ledgerpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
-		ledgerpb.QueryTarget_QUERY_TARGET_LOGS,
+	for _, target := range []commonpb.QueryTarget{
+		commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
+		commonpb.QueryTarget_QUERY_TARGET_LOGS,
 	} {
 		ctx := &compileCtx{target: target}
 

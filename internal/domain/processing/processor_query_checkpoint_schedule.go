@@ -6,9 +6,8 @@ import (
 
 	"github.com/robfig/cron/v3"
 
-	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
-
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
@@ -43,7 +42,7 @@ func NonPositiveCronInterval(expression string) bool {
 // processSetQueryCheckpointSchedule handles the SetQueryCheckpointSchedule order.
 // It validates the cron expression; the schedule-set signal is derived
 // from the produced log by deriveSignals.
-func processSetQueryCheckpointSchedule(order *raftcmdpb.SetQueryCheckpointScheduleOrder, _ *Context) (*ledgerpb.LogPayload, domain.SerializableError) {
+func processSetQueryCheckpointSchedule(order *raftcmdpb.SetQueryCheckpointScheduleOrder, _ *Context) (*commonpb.LogPayload, domain.Describable) {
 	if _, err := CronParser.Parse(order.GetCron()); err != nil {
 		return nil, &domain.ErrInvalidCronExpression{
 			Expression: order.GetCron(),
@@ -51,9 +50,9 @@ func processSetQueryCheckpointSchedule(order *raftcmdpb.SetQueryCheckpointSchedu
 		}
 	}
 
-	return &ledgerpb.LogPayload{
-		Type: &ledgerpb.LogPayload_SetQueryCheckpointSchedule{
-			SetQueryCheckpointSchedule: &ledgerpb.SetQueryCheckpointScheduleLog{
+	return &commonpb.LogPayload{
+		Type: &commonpb.LogPayload_SetQueryCheckpointSchedule{
+			SetQueryCheckpointSchedule: &commonpb.SetQueryCheckpointScheduleLog{
 				Cron: order.GetCron(),
 			},
 		},
@@ -62,10 +61,10 @@ func processSetQueryCheckpointSchedule(order *raftcmdpb.SetQueryCheckpointSchedu
 
 // processDeleteQueryCheckpointSchedule handles the DeleteQueryCheckpointSchedule order.
 // The framework derives the schedule-deleted signal from the log.
-func processDeleteQueryCheckpointSchedule(_ *Context) (*ledgerpb.LogPayload, domain.SerializableError) {
-	return &ledgerpb.LogPayload{
-		Type: &ledgerpb.LogPayload_DeleteQueryCheckpointSchedule{
-			DeleteQueryCheckpointSchedule: &ledgerpb.DeletedQueryCheckpointScheduleLog{},
+func processDeleteQueryCheckpointSchedule(_ *Context) (*commonpb.LogPayload, domain.Describable) {
+	return &commonpb.LogPayload{
+		Type: &commonpb.LogPayload_DeleteQueryCheckpointSchedule{
+			DeleteQueryCheckpointSchedule: &commonpb.DeletedQueryCheckpointScheduleLog{},
 		},
 	}, nil
 }

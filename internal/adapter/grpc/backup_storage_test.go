@@ -7,7 +7,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 func TestBackupCredentialsOnlyCarriesExplicitProviderSecrets(t *testing.T) {
@@ -27,9 +27,9 @@ func TestBackupCredentialsOnlyCarriesExplicitProviderSecrets(t *testing.T) {
 func TestStorageConfigFromProto_S3(t *testing.T) {
 	t.Parallel()
 
-	in := &ledgerpb.BackupStorage{
-		Provider: &ledgerpb.BackupStorage_S3{
-			S3: &ledgerpb.S3StorageConfig{
+	in := &commonpb.BackupStorage{
+		Provider: &commonpb.BackupStorage_S3{
+			S3: &commonpb.S3StorageConfig{
 				Bucket:          "my-bucket",
 				Region:          "eu-west-1",
 				Endpoint:        "https://s3.example.com",
@@ -54,9 +54,9 @@ func TestStorageConfigFromProto_S3(t *testing.T) {
 func TestStorageConfigFromProto_Azure(t *testing.T) {
 	t.Parallel()
 
-	in := &ledgerpb.BackupStorage{
-		Provider: &ledgerpb.BackupStorage_Azure{
-			Azure: &ledgerpb.AzureStorageConfig{
+	in := &commonpb.BackupStorage{
+		Provider: &commonpb.BackupStorage_Azure{
+			Azure: &commonpb.AzureStorageConfig{
 				AccountName: "myaccount",
 				AccountKey:  "key",
 				Container:   "backups",
@@ -81,7 +81,7 @@ func TestStorageConfigFromProto_Azure(t *testing.T) {
 func TestStorageConfigFromProto_UnsetProviderInvalidArgument(t *testing.T) {
 	t.Parallel()
 
-	_, err := storageConfigFromProto(&ledgerpb.BackupStorage{})
+	_, err := storageConfigFromProto(&commonpb.BackupStorage{})
 	require.Error(t, err)
 
 	st, ok := status.FromError(err)

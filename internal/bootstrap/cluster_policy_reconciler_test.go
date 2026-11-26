@@ -10,10 +10,10 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
-	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -34,7 +34,7 @@ func (f *fakeAdmission) Admit(_ context.Context, _ *servicepb.ApplyRequest) (*do
 	return nil, f.err
 }
 
-func (f *fakeAdmission) AdmitClusterPolicy(_ context.Context, _ *ledgerpb.ClusterPolicy) (*domain.ApplyResult, error) {
+func (f *fakeAdmission) AdmitClusterPolicy(_ context.Context, policy *commonpb.ClusterPolicy) (*domain.ApplyResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -96,7 +96,7 @@ func TestReconcileClusterPolicy(t *testing.T) {
 		cfg := validBaseConfig()
 
 		batch := store.OpenWriteSession()
-		require.NoError(t, state.SaveClusterPolicy(batch, &ledgerpb.ClusterPolicy{
+		require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{
 			Revision:             cfg.ClusterPolicyRevision,
 			IdempotencyTtlMicros: uint64(cfg.IdempotencyTTL.Microseconds()),
 			QueryCheckpointLimit: cfg.QueryCheckpointLimit,
@@ -116,7 +116,7 @@ func TestReconcileClusterPolicy(t *testing.T) {
 		cfg := validBaseConfig()
 
 		batch := store.OpenWriteSession()
-		require.NoError(t, state.SaveClusterPolicy(batch, &ledgerpb.ClusterPolicy{
+		require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{
 			Revision:             cfg.ClusterPolicyRevision,
 			QueryCheckpointLimit: cfg.QueryCheckpointLimit + 1,
 		}))
@@ -135,9 +135,15 @@ func TestReconcileClusterPolicy(t *testing.T) {
 		cfg := validBaseConfig()
 
 		batch := store.OpenWriteSession()
-		require.NoError(t, state.SaveClusterPolicy(batch, &ledgerpb.ClusterPolicy{
-			Revision:             cfg.ClusterPolicyRevision + 1,
-			QueryCheckpointLimit: cfg.QueryCheckpointLimit,
+		require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{
+			Revision:                    cfg.ClusterPolicyRevision + 1,
+			IdempotencyTtlMicros:        uint64(cfg.IdempotencyTTL.Microseconds()),
+			QueryCheckpointLimit:        cfg.QueryCheckpointLimit,
+			MetadataMaxEntriesPerEntity: cfg.MetadataMaxEntriesPerEntity,
+			MetadataMaxKeyBytes:         cfg.MetadataMaxKeyBytes,
+			MetadataMaxValueBytes:       cfg.MetadataMaxValueBytes,
+			MetadataMaxEntityBytes:      cfg.MetadataMaxEntityBytes,
+			MetadataMaxCommandBytes:     cfg.MetadataMaxCommandBytes,
 		}))
 		require.NoError(t, batch.Commit())
 

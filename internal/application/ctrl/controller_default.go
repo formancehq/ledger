@@ -18,7 +18,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
-	"github.com/formancehq/ledger/pkg/proto/v3/ledgerpb"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/analysis"
@@ -27,7 +26,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
-	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -105,7 +104,7 @@ var (
 //go:generate mockgen -write_source_comment=false -write_package_comment=false -source controller_default.go -destination controller_default_generated_test.go -package ctrl . Admission
 type Admission interface {
 	Admit(ctx context.Context, req *servicepb.ApplyRequest) (*domain.ApplyResult, error)
-	AdmitClusterPolicy(ctx context.Context, policy *ledgerpb.ClusterPolicy) (*domain.ApplyResult, error)
+	AdmitClusterPolicy(ctx context.Context, policy *commonpb.ClusterPolicy) (*domain.ApplyResult, error)
 	Barrier(ctx context.Context) (uint64, error)
 }
 
@@ -168,7 +167,7 @@ func NewDefaultController(
 }
 
 // ListLedgers returns a cursor over all active (non-deleted) ledgers.
-func (ctrl *DefaultController) ListLedgers(ctx context.Context) (cursor.Cursor[*ledgerpb.LedgerInfo], error) {
+func (ctrl *DefaultController) ListLedgers(ctx context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error) {
 	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
@@ -181,7 +180,7 @@ func (ctrl *DefaultController) ListLedgers(ctx context.Context) (cursor.Cursor[*
 		return nil, err
 	}
 	// Filter out soft-deleted ledgers, enrich with metadata, close handle when cursor closes
-	filtered := cursor.NewFilteredCursor(c, func(ledger *ledgerpb.LedgerInfo) bool {
+	filtered := cursor.NewFilteredCursor(c, func(ledger *commonpb.LedgerInfo) bool {
 		if ledger.GetDeletedAt() != nil {
 			return false
 		}
@@ -195,7 +194,7 @@ func (ctrl *DefaultController) ListLedgers(ctx context.Context) (cursor.Cursor[*
 	return &ledgerInfoCursor{Cursor: cursor.NewClosingCursor(filtered, handle), ctx: ctx, handle: handle, attrs: ctrl.attrs}, nil
 }
 
-func (ctrl *DefaultController) GetTransaction(ctx context.Context, ledgerName string, transactionID uint64) (*ledgerpb.Transaction, error) {
+func (ctrl *DefaultController) GetTransaction(ctx context.Context, ledgerName string, transactionID uint64) (*commonpb.Transaction, error) {
 	return ctrl.GetTransactionFrom(ctx, ctrl.store, ledgerName, transactionID)
 }
 
@@ -215,7 +214,7 @@ func (ctrl *DefaultController) WithStores(store *dal.Store, readStore *readstore
 }
 
 // GetTransactionFrom reads a transaction using the provided store (live or checkpoint).
-func (ctrl *DefaultController) GetTransactionFrom(ctx context.Context, store *dal.Store, ledgerName string, transactionID uint64) (*ledgerpb.Transaction, error) {
+func (ctrl *DefaultController) GetTransactionFrom(ctx context.Context, store *dal.Store, ledgerName string, transactionID uint64) (*commonpb.Transaction, error) {
 	_, span := tracer.Start(ctx, "ctrl.get_transaction",
 		trace.WithAttributes(
 			attribute.String("ledger", ledgerName),
@@ -233,7 +232,7 @@ func (ctrl *DefaultController) GetTransactionFrom(ctx context.Context, store *da
 	ledgerInfo, err := query.GetLedgerByName(ctx, handle, ledgerName)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ledgerpb.NewNotFoundError("ledger %s not found", ledgerName)
+			return nil, commonpb.NewNotFoundError("ledger %s not found", ledgerName)
 		}
 
 		return nil, err
@@ -243,14 +242,14 @@ func (ctrl *DefaultController) GetTransactionFrom(ctx context.Context, store *da
 }
 
 // buildTransaction builds a transaction from its stored state and creation log.
-func (ctrl *DefaultController) buildTransaction(ctx context.Context, reader dal.PebbleReader, ledgerName string, transactionID uint64) (*ledgerpb.Transaction, error) {
+func (ctrl *DefaultController) buildTransaction(ctx context.Context, reader dal.PebbleReader, ledgerName string, transactionID uint64) (*commonpb.Transaction, error) {
 	state, err := query.ReadTransactionState(ctx, reader, ctrl.attrs.Transaction, ledgerName, transactionID)
 	if err != nil {
 		return nil, fmt.Errorf("reading transaction state for %d: %w", transactionID, err)
 	}
 
 	if state == nil || state.GetCreatedByLog() == 0 {
-		return nil, ledgerpb.NewNotFoundError("transaction %d not found", transactionID)
+		return nil, commonpb.NewNotFoundError("transaction %d not found", transactionID)
 	}
 
 	return assembleTransactionFromState(ctx, reader, transactionID, state)
@@ -259,7 +258,7 @@ func (ctrl *DefaultController) buildTransaction(ctx context.Context, reader dal.
 // assembleTransactionFromState builds a transaction from its TransactionState and the creation log.
 // Metadata values are returned verbatim — declared_type is an index hint, not
 // an API contract, so reads do not coerce.
-func assembleTransactionFromState(ctx context.Context, reader dal.PebbleReader, transactionID uint64, state *commonpb.TransactionState) (*ledgerpb.Transaction, error) {
+func assembleTransactionFromState(ctx context.Context, reader dal.PebbleReader, transactionID uint64, state *commonpb.TransactionState) (*commonpb.Transaction, error) {
 	log, err := query.ReadLogBySequence(ctx, reader, state.GetCreatedByLog())
 	if err != nil {
 		return nil, fmt.Errorf("getting system log %d: %w", state.GetCreatedByLog(), err)
@@ -271,23 +270,23 @@ func assembleTransactionFromState(ctx context.Context, reader dal.PebbleReader, 
 		return nil, fmt.Errorf("invariant: transaction %d has state but its creation log %d is missing", transactionID, state.GetCreatedByLog())
 	}
 
-	applyLog, ok := log.GetPayload().GetType().(*ledgerpb.LogPayload_Apply)
+	applyLog, ok := log.GetPayload().GetType().(*commonpb.LogPayload_Apply)
 	if !ok || applyLog.Apply == nil || applyLog.Apply.GetLog() == nil {
 		return nil, fmt.Errorf("log %d does not contain an apply log", state.GetCreatedByLog())
 	}
 
 	ledgerLog := applyLog.Apply.GetLog()
 
-	var tx *ledgerpb.Transaction
+	var tx *commonpb.Transaction
 
 	switch payload := ledgerLog.GetData().GetPayload().(type) {
-	case *ledgerpb.LedgerLogPayload_CreatedTransaction:
+	case *commonpb.LedgerLogPayload_CreatedTransaction:
 		if payload.CreatedTransaction == nil || payload.CreatedTransaction.GetTransaction() == nil {
 			return nil, errors.New("invalid log payload: missing transaction")
 		}
 
 		tx = payload.CreatedTransaction.GetTransaction()
-	case *ledgerpb.LedgerLogPayload_RevertedTransaction:
+	case *commonpb.LedgerLogPayload_RevertedTransaction:
 		if payload.RevertedTransaction == nil || payload.RevertedTransaction.GetRevertTransaction() == nil {
 			return nil, errors.New("invalid log payload: missing revert transaction")
 		}
@@ -323,12 +322,12 @@ func assembleTransactionFromState(ctx context.Context, reader dal.PebbleReader, 
 // ListTransactions returns a cursor over transactions for a ledger.
 // API convention: reverse=false means newest-first (descending), reverse=true means oldest-first.
 // Internally listEntities uses reverse=true for descending, so we invert the flag here.
-func (ctrl *DefaultController) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID uint64, filter *ledgerpb.QueryFilter, reverse bool) (cursor.Cursor[*ledgerpb.Transaction], error) {
+func (ctrl *DefaultController) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
 	return ctrl.ListTransactionsFrom(ctx, ctrl.store, ctrl.readStore, ledgerName, pageSize, afterTxID, filter, reverse)
 }
 
 // ListTransactionsFrom returns a cursor over transactions using the provided stores (live or checkpoint).
-func (ctrl *DefaultController) ListTransactionsFrom(ctx context.Context, store *dal.Store, rs *readstore.Store, ledgerName string, pageSize uint32, afterTxID uint64, filter *ledgerpb.QueryFilter, reverse bool) (cursor.Cursor[*ledgerpb.Transaction], error) {
+func (ctrl *DefaultController) ListTransactionsFrom(ctx context.Context, store *dal.Store, rs *readstore.Store, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
 	ctx, span := tracer.Start(ctx, "ctrl.list_transactions",
 		trace.WithAttributes(
 			attribute.String("ledger", ledgerName),
@@ -341,7 +340,7 @@ func (ctrl *DefaultController) ListTransactionsFrom(ctx context.Context, store *
 
 	// Create a Pebble snapshot first so that GetLedgerByName and the listing
 	// read from the same consistent point-in-time view.
-	handle, releaseHold, err := query.OpenQueryHandle(ctrl.readStore, store, filter, ledgerpb.QueryTarget_QUERY_TARGET_TRANSACTIONS)
+	handle, releaseHold, err := query.OpenQueryHandle(ctrl.readStore, store, filter, commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS)
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
 	}
@@ -352,7 +351,7 @@ func (ctrl *DefaultController) ListTransactionsFrom(ctx context.Context, store *
 		_ = handle.Close()
 
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ledgerpb.NewNotFoundError("ledger %s not found", ledgerName)
+			return nil, commonpb.NewNotFoundError("ledger %s not found", ledgerName)
 		}
 
 		return nil, err
@@ -364,12 +363,12 @@ func (ctrl *DefaultController) ListTransactionsFrom(ctx context.Context, store *
 	// unbounded slice.
 	pageSize = ClampFetchSize(pageSize)
 
-	schemaFields := query.SchemaFieldsForTarget(ledgerInfo.GetMetadataSchema(), ledgerpb.QueryTarget_QUERY_TARGET_TRANSACTIONS)
+	schemaFields := query.SchemaFieldsForTarget(ledgerInfo.GetMetadataSchema(), commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS)
 
 	indexStart := time.Now()
 
 	result, err := listEntities(ctx, rs, entityListParams[uint64]{
-		target:        ledgerpb.QueryTarget_QUERY_TARGET_TRANSACTIONS,
+		target:        commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS,
 		ledgerName:    ledgerInfo.GetName(),
 		pageSize:      pageSize,
 		after:         valueOrZero(afterTxID),
@@ -426,7 +425,7 @@ func (ctrl *DefaultController) ListTransactionsFrom(ctx context.Context, store *
 // ListAccounts returns a cursor over accounts for a ledger.
 // Default order (reverse=false) is ascending (A→Z); reverse=true gives reverse-alphabetical (Z→A).
 // Uses the Pebble read index for entity discovery and Pebble for enrichment.
-func (ctrl *DefaultController) ListAccounts(ctx context.Context, ledgerName string, pageSize uint32, afterAddress string, filter *ledgerpb.QueryFilter, reverse bool) (cursor.Cursor[*ledgerpb.Account], error) {
+func (ctrl *DefaultController) ListAccounts(ctx context.Context, ledgerName string, pageSize uint32, afterAddress string, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Account], error) {
 	ctx, span := tracer.Start(ctx, "ctrl.list_accounts",
 		trace.WithAttributes(
 			attribute.String("ledger", ledgerName),
@@ -439,7 +438,7 @@ func (ctrl *DefaultController) ListAccounts(ctx context.Context, ledgerName stri
 
 	// Create a Pebble snapshot first so that GetLedgerByName and the listing
 	// read from the same consistent point-in-time view.
-	handle, releaseHold, err := query.OpenQueryHandle(ctrl.readStore, ctrl.store, filter, ledgerpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
+	handle, releaseHold, err := query.OpenQueryHandle(ctrl.readStore, ctrl.store, filter, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
 	}
@@ -450,7 +449,7 @@ func (ctrl *DefaultController) ListAccounts(ctx context.Context, ledgerName stri
 		_ = handle.Close()
 
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ledgerpb.NewNotFoundError("ledger %s not found", ledgerName)
+			return nil, commonpb.NewNotFoundError("ledger %s not found", ledgerName)
 		}
 
 		return nil, err
@@ -459,12 +458,12 @@ func (ctrl *DefaultController) ListAccounts(ctx context.Context, ledgerName stri
 	// Defense in depth — see ListTransactionsFrom for rationale.
 	pageSize = ClampFetchSize(pageSize)
 
-	schemaFields := query.SchemaFieldsForTarget(ledgerInfo.GetMetadataSchema(), ledgerpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
+	schemaFields := query.SchemaFieldsForTarget(ledgerInfo.GetMetadataSchema(), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
 
 	indexStart := time.Now()
 
 	result, err := listEntities(ctx, ctrl.readStore, entityListParams[string]{
-		target:        ledgerpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
+		target:        commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
 		ledgerName:    ledgerInfo.GetName(),
 		pageSize:      pageSize,
 		after:         afterAddress,
@@ -515,7 +514,7 @@ func (ctrl *DefaultController) ListAccounts(ctx context.Context, ledgerName stri
 	return cursor.NewClosingCursor(cursor.NewSliceCursor(accounts), releasingCloser{handle: handle, release: releaseHold}), nil
 }
 
-func (ctrl *DefaultController) GetAccount(ctx context.Context, ledgerName string, address string, opts GetAccountOptions) (*ledgerpb.Account, error) {
+func (ctrl *DefaultController) GetAccount(ctx context.Context, ledgerName string, address string, opts GetAccountOptions) (*commonpb.Account, error) {
 	_, span := tracer.Start(ctx, "ctrl.get_account",
 		trace.WithAttributes(
 			attribute.String("ledger", ledgerName),
@@ -535,7 +534,7 @@ func (ctrl *DefaultController) GetAccount(ctx context.Context, ledgerName string
 	ledgerInfo, err := query.GetLedgerByName(ctx, handle, ledgerName)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ledgerpb.NewNotFoundError("ledger %s not found", ledgerName)
+			return nil, commonpb.NewNotFoundError("ledger %s not found", ledgerName)
 		}
 
 		return nil, err
@@ -558,7 +557,7 @@ func (ctrl *DefaultController) GetAccount(ctx context.Context, ledgerName string
 // longer injects old metadata values, so the FSM-side counter could no
 // longer distinguish "new key" from "overwrite". It is disabled until it
 // comes back on a sound foundation (open question, no ticket yet).
-func (ctrl *DefaultController) GetLedgerStats(ctx context.Context, ledgerName string) (*ledgerpb.LedgerStats, error) {
+func (ctrl *DefaultController) GetLedgerStats(ctx context.Context, ledgerName string) (*commonpb.LedgerStats, error) {
 	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
@@ -579,7 +578,7 @@ func (ctrl *DefaultController) GetLedgerStats(ctx context.Context, ledgerName st
 		return nil, fmt.Errorf("reading boundaries for stats: %w", err)
 	}
 
-	var stats ledgerpb.LedgerStats
+	var stats commonpb.LedgerStats
 	if boundaries != nil {
 		if nextTxID := boundaries.GetNextTransactionId(); nextTxID > 0 {
 			stats.TransactionCount = nextTxID - 1
@@ -642,7 +641,7 @@ func (ctrl *DefaultController) GetLedgerStats(ctx context.Context, ledgerName st
 	return &stats, nil
 }
 
-func (ctrl *DefaultController) GetLedgerByName(ctx context.Context, name string) (*ledgerpb.LedgerInfo, error) {
+func (ctrl *DefaultController) GetLedgerByName(ctx context.Context, name string) (*commonpb.LedgerInfo, error) {
 	_, span := tracer.Start(ctx, "ctrl.get_ledger",
 		trace.WithAttributes(attribute.String("ledger", name)))
 	defer span.End()
@@ -659,13 +658,13 @@ func (ctrl *DefaultController) GetLedgerByName(ctx context.Context, name string)
 	ledgerInfo, err := query.GetLedgerByName(ctx, handle, name)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ledgerpb.NewNotFoundError("ledger %s not found", name)
+			return nil, commonpb.NewNotFoundError("ledger %s not found", name)
 		}
 
 		return nil, err
 	}
 
-	if ledgerInfo.GetMode() == ledgerpb.LedgerMode_LEDGER_MODE_MIRROR {
+	if ledgerInfo.GetMode() == commonpb.LedgerMode_LEDGER_MODE_MIRROR {
 		progress, err := query.ReadMirrorSyncProgress(ctx, handle, ctrl.attrs.Boundary, name)
 		if err != nil {
 			return nil, fmt.Errorf("reading mirror sync progress: %w", err)
@@ -686,7 +685,7 @@ func (ctrl *DefaultController) GetMetadataSchemaStatus(ctx context.Context, ledg
 	ledgerInfo, err := query.GetLedgerByName(ctx, ctrl.store, ledgerName)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ledgerpb.NewNotFoundError("ledger %s not found", ledgerName)
+			return nil, commonpb.NewNotFoundError("ledger %s not found", ledgerName)
 		}
 
 		return nil, err
@@ -729,7 +728,7 @@ func (ctrl *DefaultController) AnalyzeAccounts(ctx context.Context, ledgerName s
 	ledgerInfo, err := query.GetLedgerByName(ctx, handle, ledgerName)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ledgerpb.NewNotFoundError("ledger %s not found", ledgerName)
+			return nil, commonpb.NewNotFoundError("ledger %s not found", ledgerName)
 		}
 
 		return nil, fmt.Errorf("validating ledger for analysis: %w", err)
@@ -758,7 +757,7 @@ func (ctrl *DefaultController) AnalyzeTransactions(ctx context.Context, ledgerNa
 
 	if _, err := query.GetLedgerByName(ctx, handle, ledgerName); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ledgerpb.NewNotFoundError("ledger %s not found", ledgerName)
+			return nil, commonpb.NewNotFoundError("ledger %s not found", ledgerName)
 		}
 
 		return nil, fmt.Errorf("validating ledger for analysis: %w", err)
@@ -773,7 +772,7 @@ func (ctrl *DefaultController) AnalyzeTransactions(ctx context.Context, ledgerNa
 
 	makeStreamIter := func() (func() (analysis.CompactTransaction, error), func()) {
 		var (
-			cursor cursor.Cursor[*ledgerpb.Log]
+			cursor cursor.Cursor[*commonpb.Log]
 			done   bool
 		)
 
@@ -876,14 +875,14 @@ func nextAnalysisTransaction(ctx context.Context, logs cursor.Cursor[*commonpb.L
 }
 
 // AggregateVolumes returns per-asset aggregated volumes for filtered accounts.
-func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName string, filter *ledgerpb.QueryFilter, opts query.AggregateOptions) (*ledgerpb.AggregateResult, error) {
+func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, opts query.AggregateOptions) (*commonpb.AggregateResult, error) {
 	ctx, span := tracer.Start(ctx, "ctrl.aggregate_volumes",
 		trace.WithAttributes(attribute.String("ledger", ledgerName)))
 	defer span.End()
 
 	profile := query.ProfileFromContext(ctx)
 
-	handle, releaseHold, err := query.OpenQueryHandle(ctrl.readStore, ctrl.store, filter, ledgerpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
+	handle, releaseHold, err := query.OpenQueryHandle(ctrl.readStore, ctrl.store, filter, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
 	}
@@ -893,7 +892,7 @@ func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName 
 	ledgerInfo, err := query.GetLedgerByName(ctx, handle, ledgerName)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ledgerpb.NewNotFoundError("ledger %s not found", ledgerName)
+			return nil, commonpb.NewNotFoundError("ledger %s not found", ledgerName)
 		}
 
 		return nil, err
@@ -916,7 +915,7 @@ func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName 
 		return result, nil
 	}
 
-	schemaFields := query.SchemaFieldsForTarget(ledgerInfo.GetMetadataSchema(), ledgerpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
+	schemaFields := query.SchemaFieldsForTarget(ledgerInfo.GetMetadataSchema(), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
 
 	var (
 		indexReader     dal.PebbleReader
@@ -925,7 +924,7 @@ func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName 
 		horizonKeep     func([]byte) (bool, error)
 	)
 
-	if query.AlignmentOwed(filter, ledgerpb.QueryTarget_QUERY_TARGET_ACCOUNTS) {
+	if query.AlignmentOwed(filter, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS) {
 		snap, alignedMainSeq, releaseLease, alignErr := query.AlignedIndexSnapshot(ctx, ctrl.readStore, handle, ledgerInfo.GetName(), releaseHold)
 		if alignErr != nil {
 			return nil, alignErr
@@ -937,7 +936,7 @@ func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName 
 		indexReader = snap
 		mainSeq = alignedMainSeq
 		indexVersionFor = ctrl.readStore.PinnedVersionResolver(snap, ledgerInfo.GetName(), mainSeq)
-		horizonKeep = query.MainHorizonKeep(ledgerpb.QueryTarget_QUERY_TARGET_ACCOUNTS, handle, snap, ledgerInfo.GetName(), mainSeq)
+		horizonKeep = query.MainHorizonKeep(commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, handle, snap, ledgerInfo.GetName(), mainSeq)
 	} else {
 		// Main-store-only filters still go through Compile for validation and
 		// boolean semantics, but must not wait for or lease the read projection.
@@ -1017,19 +1016,19 @@ func (ctrl *DefaultController) InspectIndex(ctx context.Context, req *servicepb.
 	ledgerInfo, err := query.GetLedgerByName(ctx, handleForIndex, req.GetLedger())
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ledgerpb.NewNotFoundError("ledger %s not found", req.GetLedger())
+			return nil, commonpb.NewNotFoundError("ledger %s not found", req.GetLedger())
 		}
 
 		return nil, err
 	}
 
 	var (
-		fields    map[string]*ledgerpb.MetadataFieldSchema
+		fields    map[string]*commonpb.MetadataFieldSchema
 		namespace string
 	)
 
 	switch req.GetTargetType() {
-	case ledgerpb.TargetType_TARGET_TYPE_TRANSACTION:
+	case commonpb.TargetType_TARGET_TYPE_TRANSACTION:
 		fields = ledgerInfo.GetMetadataSchema().GetTransactionFields()
 		namespace = readstore.NamespaceTransaction
 	default:
@@ -1374,7 +1373,7 @@ func (ctrl *DefaultController) GetIndexStatus(ctx context.Context, req *servicep
 // Ledger existence is checked upfront for ledger-scoped queries so
 // callers can distinguish "no such ledger" from "index not registered
 // on this ledger". Bucket-scoped queries (empty ledger) skip that check.
-func (ctrl *DefaultController) GetIndex(ctx context.Context, req *servicepb.GetIndexRequest) (*ledgerpb.Index, error) {
+func (ctrl *DefaultController) GetIndex(ctx context.Context, req *servicepb.GetIndexRequest) (*commonpb.Index, error) {
 	if req.GetId() == nil {
 		return nil, domain.NewValidationSentinel("ID_REQUIRED", "id is required")
 	}
@@ -1388,7 +1387,7 @@ func (ctrl *DefaultController) GetIndex(ctx context.Context, req *servicepb.GetI
 	if ledger := req.GetLedger(); ledger != "" {
 		if _, err := query.GetLedgerByName(ctx, handle, ledger); err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
-				return nil, ledgerpb.NewNotFoundError("ledger %s not found", ledger)
+				return nil, commonpb.NewNotFoundError("ledger %s not found", ledger)
 			}
 
 			return nil, fmt.Errorf("checking ledger %q: %w", ledger, err)
@@ -1403,7 +1402,7 @@ func (ctrl *DefaultController) GetIndex(ctx context.Context, req *servicepb.GetI
 	}
 
 	if idx == nil {
-		return nil, ledgerpb.NewNotFoundError("index %s not found on ledger %q", indexes.Canonical(req.GetId()), req.GetLedger())
+		return nil, commonpb.NewNotFoundError("index %s not found on ledger %q", indexes.Canonical(req.GetId()), req.GetLedger())
 	}
 
 	return idx.Mutate(), nil
@@ -1427,7 +1426,7 @@ func (ctrl *DefaultController) GetIndexEntryStatus(ctx context.Context, req *ser
 	if ledger := req.GetLedger(); ledger != "" {
 		if _, err := query.GetLedgerByName(ctx, handle, ledger); err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
-				return nil, ledgerpb.NewNotFoundError("ledger %s not found", ledger)
+				return nil, commonpb.NewNotFoundError("ledger %s not found", ledger)
 			}
 
 			return nil, fmt.Errorf("checking ledger %q: %w", ledger, err)
@@ -1442,7 +1441,7 @@ func (ctrl *DefaultController) GetIndexEntryStatus(ctx context.Context, req *ser
 	}
 
 	if idx == nil {
-		return nil, ledgerpb.NewNotFoundError("index %s not found on ledger %q", indexes.Canonical(req.GetId()), req.GetLedger())
+		return nil, commonpb.NewNotFoundError("index %s not found on ledger %q", indexes.Canonical(req.GetId()), req.GetLedger())
 	}
 
 	canonical := indexes.Canonical(req.GetId())
@@ -1497,7 +1496,7 @@ func (ctrl *DefaultController) GetIndexEntryStatus(ctx context.Context, req *ser
 // with empty Ledger (audit-style bucket indexes), SCOPE_LEDGER keeps only
 // entries owned by req.Ledger. SCOPE_LEDGER on an unknown ledger returns
 // a NotFound error (the caller has to distinguish "empty" from "bad name").
-func (ctrl *DefaultController) ListIndexes(ctx context.Context, req *servicepb.ListIndexesRequest) (cursor.Cursor[*ledgerpb.Index], error) {
+func (ctrl *DefaultController) ListIndexes(ctx context.Context, req *servicepb.ListIndexesRequest) (cursor.Cursor[*commonpb.Index], error) {
 	if req.GetScope() == servicepb.ListIndexesRequest_SCOPE_LEDGER && req.GetLedger() == "" {
 		return nil, domain.ErrLedgerNameRequired
 	}
@@ -1514,7 +1513,7 @@ func (ctrl *DefaultController) ListIndexes(ctx context.Context, req *servicepb.L
 			_ = handle.Close()
 
 			if errors.Is(err, domain.ErrNotFound) {
-				return nil, ledgerpb.NewNotFoundError("ledger %s not found", req.GetLedger())
+				return nil, commonpb.NewNotFoundError("ledger %s not found", req.GetLedger())
 			}
 
 			return nil, fmt.Errorf("checking ledger %q: %w", req.GetLedger(), err)
@@ -1548,12 +1547,12 @@ func (ctrl *DefaultController) ListIndexes(ctx context.Context, req *servicepb.L
 type listIndexesCursor struct {
 	ctx          context.Context
 	req          *servicepb.ListIndexesRequest
-	iter         *attributes.StreamingIter[*ledgerpb.Index]
+	iter         *attributes.StreamingIter[*commonpb.Index]
 	handle       *dal.ReadHandle
 	activeLedger map[string]bool
 }
 
-func (c *listIndexesCursor) Next() (*ledgerpb.Index, error) {
+func (c *listIndexesCursor) Next() (*commonpb.Index, error) {
 	for c.iter.Next() {
 		idx := c.iter.Entry().Value
 		if idx == nil || idx.GetId() == nil {
@@ -1611,19 +1610,19 @@ func (c *listIndexesCursor) Close() error {
 
 // indexIDFromBackfillEntry rebuilds the IndexID associated with a persisted
 // backfill cursor, given the BB-key encoding used by the indexbuilder.
-func indexIDFromBackfillEntry(e readstore.BackfillEntry) *ledgerpb.IndexID {
+func indexIDFromBackfillEntry(e readstore.BackfillEntry) *commonpb.IndexID {
 	switch e.Kind {
 	case readstore.BackfillKindTxBuiltin:
 		if len(e.Details) < 1 {
 			return nil
 		}
 
-		return &ledgerpb.IndexID{Kind: &ledgerpb.IndexID_TxBuiltin{
-			TxBuiltin: ledgerpb.TransactionBuiltinIndex(e.Details[0]),
+		return &commonpb.IndexID{Kind: &commonpb.IndexID_TxBuiltin{
+			TxBuiltin: commonpb.TransactionBuiltinIndex(e.Details[0]),
 		}}
 	case readstore.BackfillKindTxMetadata:
-		return &ledgerpb.IndexID{Kind: &ledgerpb.IndexID_Metadata{Metadata: &ledgerpb.MetadataIndexID{
-			Target: ledgerpb.TargetType_TARGET_TYPE_TRANSACTION,
+		return &commonpb.IndexID{Kind: &commonpb.IndexID_Metadata{Metadata: &commonpb.MetadataIndexID{
+			Target: commonpb.TargetType_TARGET_TYPE_TRANSACTION,
 			Key:    string(e.Details),
 		}}}
 	case readstore.BackfillKindAcctBuiltin:
@@ -1631,12 +1630,12 @@ func indexIDFromBackfillEntry(e readstore.BackfillEntry) *ledgerpb.IndexID {
 			return nil
 		}
 
-		return &ledgerpb.IndexID{Kind: &ledgerpb.IndexID_AccountBuiltin{
-			AccountBuiltin: ledgerpb.AccountBuiltinIndex(e.Details[0]),
+		return &commonpb.IndexID{Kind: &commonpb.IndexID_AccountBuiltin{
+			AccountBuiltin: commonpb.AccountBuiltinIndex(e.Details[0]),
 		}}
 	case readstore.BackfillKindAcctMetadata:
-		return &ledgerpb.IndexID{Kind: &ledgerpb.IndexID_Metadata{Metadata: &ledgerpb.MetadataIndexID{
-			Target: ledgerpb.TargetType_TARGET_TYPE_ACCOUNT,
+		return &commonpb.IndexID{Kind: &commonpb.IndexID_Metadata{Metadata: &commonpb.MetadataIndexID{
+			Target: commonpb.TargetType_TARGET_TYPE_ACCOUNT,
 			Key:    string(e.Details),
 		}}}
 	case readstore.BackfillKindLogBuiltin:
@@ -1644,8 +1643,8 @@ func indexIDFromBackfillEntry(e readstore.BackfillEntry) *ledgerpb.IndexID {
 			return nil
 		}
 
-		return &ledgerpb.IndexID{Kind: &ledgerpb.IndexID_LogBuiltin{
-			LogBuiltin: ledgerpb.LogBuiltinIndex(e.Details[0]),
+		return &commonpb.IndexID{Kind: &commonpb.IndexID_LogBuiltin{
+			LogBuiltin: commonpb.LogBuiltinIndex(e.Details[0]),
 		}}
 	}
 
@@ -1657,8 +1656,8 @@ func indexIDFromBackfillEntry(e readstore.BackfillEntry) *ledgerpb.IndexID {
 // in either order. The per-ledger log index is unconditionally maintained by
 // the indexbuilder, so every read uses the Compile framework — boolean
 // filters and date ranges are honored on the single code path.
-func (ctrl *DefaultController) ListLogs(ctx context.Context, ledgerName string, afterSequence uint64, pageSize uint32, filter *ledgerpb.QueryFilter, reverse bool) (cursor.Cursor[*ledgerpb.Log], error) {
-	handle, releaseHold, err := query.OpenQueryHandle(ctrl.readStore, ctrl.store, filter, ledgerpb.QueryTarget_QUERY_TARGET_LOGS)
+func (ctrl *DefaultController) ListLogs(ctx context.Context, ledgerName string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
+	handle, releaseHold, err := query.OpenQueryHandle(ctrl.readStore, ctrl.store, filter, commonpb.QueryTarget_QUERY_TARGET_LOGS)
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
 	}
@@ -1669,7 +1668,7 @@ func (ctrl *DefaultController) ListLogs(ctx context.Context, ledgerName string, 
 		_ = handle.Close()
 
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ledgerpb.NewNotFoundError("ledger %s not found", ledgerName)
+			return nil, commonpb.NewNotFoundError("ledger %s not found", ledgerName)
 		}
 
 		return nil, err
@@ -1715,7 +1714,7 @@ func (ctrl *DefaultController) ListLogs(ctx context.Context, ledgerName string, 
 // The position is a paginator seek, so the read stays bounded by the page
 // whatever the filter compiles to, and the client's filter keeps its whole
 // MaxFilterDepth budget.
-func (ctrl *DefaultController) paginateLogIDs(handle *dal.ReadHandle, snap *pebble.Snapshot, mainSeq uint64, ledgerInfo *ledgerpb.LedgerInfo, filter *ledgerpb.QueryFilter, afterSequence uint64, pageSize uint32, reverse bool) ([][]byte, error) {
+func (ctrl *DefaultController) paginateLogIDs(handle *dal.ReadHandle, snap *pebble.Snapshot, mainSeq uint64, ledgerInfo *commonpb.LedgerInfo, filter *commonpb.QueryFilter, afterSequence uint64, pageSize uint32, reverse bool) ([][]byte, error) {
 	var after []byte
 	if afterSequence > 0 {
 		after = binary.BigEndian.AppendUint64(nil, afterSequence)
@@ -1724,7 +1723,7 @@ func (ctrl *DefaultController) paginateLogIDs(handle *dal.ReadHandle, snap *pebb
 	kb := dal.NewKeyBuilder()
 	indexReader := query.NewPebbleIndexReader(ctrl.attrs.Index, handle)
 	versionFor := ctrl.readStore.PinnedVersionResolver(snap, ledgerInfo.GetName(), mainSeq)
-	keep := query.MainHorizonKeep(ledgerpb.QueryTarget_QUERY_TARGET_LOGS, handle, snap, ledgerInfo.GetName(), mainSeq)
+	keep := query.MainHorizonKeep(commonpb.QueryTarget_QUERY_TARGET_LOGS, handle, snap, ledgerInfo.GetName(), mainSeq)
 
 	compileOptions := query.CompileOptions{
 		IndexReader:     snap,
@@ -1782,7 +1781,7 @@ func (ctrl *DefaultController) paginateLogIDs(handle *dal.ReadHandle, snap *pebb
 // iterates ascending by sequence (oldest first) — this is the audit trail's
 // natural read order and is preserved from the pre-ListOptions behavior.
 // reverse=true iterates descending (newest first).
-func (ctrl *DefaultController) ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *ledgerpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntry], error) {
+func (ctrl *DefaultController) ListAuditEntries(ctx context.Context, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntry], error) {
 	return ctrl.ListAuditEntriesFrom(ctx, ctrl.store, ctrl.readStore, pageSize, afterSequence, filter, reverse)
 }
 
@@ -1792,7 +1791,7 @@ func (ctrl *DefaultController) ListAuditEntries(ctx context.Context, pageSize ui
 // readstore snapshot (EN-1339), then trim candidates to the main snapshot's
 // audit horizon. There is no scan-time predicate fallback for unsupported
 // expressions; they are rejected with InvalidArgument.
-func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *dal.Store, rs *readstore.Store, pageSize uint32, afterSequence uint64, filter *ledgerpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntry], error) {
+func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *dal.Store, rs *readstore.Store, pageSize uint32, afterSequence uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*auditpb.AuditEntry], error) {
 	ctx, span := tracer.Start(ctx, "ctrl.list_audit_entries",
 		trace.WithAttributes(
 			attribute.Int("page_size", int(pageSize)),
@@ -1931,7 +1930,7 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 }
 
 // GetLog returns a single system log by sequence number.
-func (ctrl *DefaultController) GetLog(ctx context.Context, sequence uint64) (*ledgerpb.Log, error) {
+func (ctrl *DefaultController) GetLog(ctx context.Context, sequence uint64) (*commonpb.Log, error) {
 	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
@@ -1945,7 +1944,7 @@ func (ctrl *DefaultController) GetLog(ctx context.Context, sequence uint64) (*le
 	}
 
 	if log == nil {
-		return nil, ledgerpb.NewNotFoundError("log %d not found", sequence)
+		return nil, commonpb.NewNotFoundError("log %d not found", sequence)
 	}
 
 	return projectHistoricalLog(ctrl.redactor, log)
@@ -1963,7 +1962,7 @@ func (ctrl *DefaultController) GetAuditEntry(ctx context.Context, sequence uint6
 	entry, err := query.ReadAuditEntry(ctx, handle, sequence)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return nil, ledgerpb.NewNotFoundError("audit entry %d not found", sequence)
+			return nil, commonpb.NewNotFoundError("audit entry %d not found", sequence)
 		}
 
 		return nil, fmt.Errorf("getting audit entry %d: %w", sequence, err)
@@ -1980,7 +1979,7 @@ func (ctrl *DefaultController) GetAuditEntry(ctx context.Context, sequence uint6
 }
 
 // ListSigningKeys returns a cursor over all registered signing keys.
-func (ctrl *DefaultController) ListSigningKeys(ctx context.Context) (cursor.Cursor[*ledgerpb.SigningKey], error) {
+func (ctrl *DefaultController) ListSigningKeys(ctx context.Context) (cursor.Cursor[*commonpb.SigningKey], error) {
 	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
@@ -2009,7 +2008,7 @@ func (ctrl *DefaultController) GetSigningConfig(_ context.Context) (bool, error)
 }
 
 // ListPreparedQueries returns all prepared queries for a ledger.
-func (ctrl *DefaultController) ListPreparedQueries(ctx context.Context, ledger string) ([]*ledgerpb.PreparedQuery, error) {
+func (ctrl *DefaultController) ListPreparedQueries(ctx context.Context, ledger string) ([]*commonpb.PreparedQuery, error) {
 	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
@@ -2032,14 +2031,14 @@ func (ctrl *DefaultController) ListPreparedQueries(ctx context.Context, ledger s
 // and transaction assembly logic to hydrate raw entity IDs into full objects.
 func (ctrl *DefaultController) entityEnricher() *query.EntityEnricher {
 	return &query.EntityEnricher{
-		EnrichAccount: func(reader dal.PebbleReader, ledgerName string, address string) (*ledgerpb.Account, error) {
+		EnrichAccount: func(reader dal.PebbleReader, ledgerName string, address string) (*commonpb.Account, error) {
 			// List-style enrichment paths do not surface a per-call collapse
 			// flag; entries are returned color-segregated and the caller can
 			// collapse client-side if needed. Per-account GetAccount honors
 			// the flag through the GetAccountOptions path.
 			return scanAccount(reader, ctrl.attrs, ledgerName, address, false, ctrl.logger)
 		},
-		EnrichTransaction: func(ctx context.Context, reader dal.PebbleReader, ledgerName string, txID uint64) (*ledgerpb.Transaction, error) {
+		EnrichTransaction: func(ctx context.Context, reader dal.PebbleReader, ledgerName string, txID uint64) (*commonpb.Transaction, error) {
 			return ctrl.buildTransaction(ctx, reader, ledgerName, txID)
 		},
 	}
@@ -2053,7 +2052,7 @@ func (ctrl *DefaultController) ExecutePreparedQuery(ctx context.Context, req *se
 }
 
 // GetNumscript returns a numscript by ledger, name and optional version ("" = latest).
-func (ctrl *DefaultController) GetNumscript(ctx context.Context, ledger, name string, version string) (*ledgerpb.NumscriptInfo, error) {
+func (ctrl *DefaultController) GetNumscript(ctx context.Context, ledger, name string, version string) (*commonpb.NumscriptInfo, error) {
 	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
@@ -2076,7 +2075,7 @@ func (ctrl *DefaultController) GetNumscript(ctx context.Context, ledger, name st
 	}
 
 	if info == nil {
-		return nil, ledgerpb.NewNotFoundError("numscript %q not found", name)
+		return nil, commonpb.NewNotFoundError("numscript %q not found", name)
 	}
 
 	return info, nil
@@ -2093,7 +2092,7 @@ func (ctrl *DefaultController) GetNumscript(ctx context.Context, ledger, name st
 // surfaces the typed LEDGER_NOT_FOUND business error (HTTP 404) rather than a
 // zero-valued 200 — the same missing-ledger contract as GetLedgerStats,
 // GetNumscript, and ListNumscripts.
-func (ctrl *DefaultController) GetTemplateUsage(ctx context.Context, ledger, name string) (*ledgerpb.TemplateUsage, error) {
+func (ctrl *DefaultController) GetTemplateUsage(ctx context.Context, ledger, name string) (*commonpb.TemplateUsage, error) {
 	if _, err := query.GetLedgerByName(ctx, ctrl.store, ledger); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return nil, &domain.ErrLedgerNotFound{Name: ledger}
@@ -2108,14 +2107,14 @@ func (ctrl *DefaultController) GetTemplateUsage(ctx context.Context, ledger, nam
 	}
 
 	if usage == nil {
-		return &ledgerpb.TemplateUsage{}, nil
+		return &commonpb.TemplateUsage{}, nil
 	}
 
 	return usage, nil
 }
 
 // ListNumscripts returns the greatest version of every numscript for a ledger.
-func (ctrl *DefaultController) ListNumscripts(ctx context.Context, ledger string) ([]*ledgerpb.NumscriptInfo, error) {
+func (ctrl *DefaultController) ListNumscripts(ctx context.Context, ledger string) ([]*commonpb.NumscriptInfo, error) {
 	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
@@ -2137,7 +2136,7 @@ func (ctrl *DefaultController) ListNumscripts(ctx context.Context, ledger string
 
 // ListNumscriptVersions returns a numscript's current latest (greatest stored
 // semver) and every stored version.
-func (ctrl *DefaultController) ListNumscriptVersions(ctx context.Context, ledger, name string) (string, []*ledgerpb.NumscriptVersionEntry, error) {
+func (ctrl *DefaultController) ListNumscriptVersions(ctx context.Context, ledger, name string) (string, []*commonpb.NumscriptVersionEntry, error) {
 	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return "", nil, fmt.Errorf("creating read handle: %w", err)
@@ -2157,7 +2156,7 @@ func (ctrl *DefaultController) ListNumscriptVersions(ctx context.Context, ledger
 	return query.ReadAllNumscriptVersions(ctrl.attrs.NumscriptVersion, ctrl.attrs.NumscriptContent, handle, ledgerInfo.GetName(), name)
 }
 
-func (ctrl *DefaultController) GetEventsSinks(_ context.Context) ([]*ledgerpb.SinkConfig, []*ledgerpb.SinkStatus, error) {
+func (ctrl *DefaultController) GetEventsSinks(_ context.Context) ([]*commonpb.SinkConfig, []*commonpb.SinkStatus, error) {
 	handle, err := ctrl.store.NewReadHandle()
 	if err != nil {
 		return nil, nil, fmt.Errorf("creating read handle: %w", err)

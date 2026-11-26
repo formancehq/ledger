@@ -27,8 +27,8 @@ func (s *Server) handleListAllLedgers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name := func(l *ledgerpb.LedgerInfo) string { return l.GetName() }
-	slices.SortFunc(ledgers, func(a, b *ledgerpb.LedgerInfo) int { return strings.Compare(name(a), name(b)) })
+	name := func(l *commonpb.LedgerInfo) string { return l.GetName() }
+	slices.SortFunc(ledgers, func(a, b *commonpb.LedgerInfo) int { return strings.Compare(name(a), name(b)) })
 
 	ledgers, links := pageSorted(page, ledgers, name)
 	for i, ledger := range ledgers {
