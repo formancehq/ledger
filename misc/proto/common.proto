@@ -584,6 +584,9 @@ message ClusterPolicy {
   BloomTypeConfig bloom_ledger_metadata = 26;
   BloomTypeConfig bloom_prepared_queries = 27;
   BloomTypeConfig bloom_indexes = 28;
+  // Maximum UTF-8 key bytes and opaque value bytes for ledger KV writes.
+  fixed64 kv_max_key_bytes = 29;
+  fixed64 kv_max_value_bytes = 30;
 }
 
 // CreatedPreparedQueryLog records the creation of a prepared query.
