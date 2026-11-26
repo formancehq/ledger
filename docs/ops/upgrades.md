@@ -207,6 +207,8 @@ Startup migrates schema 2 to 3 atomically, then synchronizes the WAL before
 recovery, workers or listeners start. No history scan or external reconstruction
 is required. Keep the ordinary `ledger run` flags; there is no activation flag.
 This release registers capability ID 1 for STRICT account-metadata validation
+and ID 2 for mirror promotion catch-up. ID 2 activates automatically after all
+current members advertise support; marked promotions use the FSM catch-up gate.
 in CreateTransaction and ExecuteNumscript. Proposals whose preparation observes
 committed activation carry ID 1. Pre-activation proposals, including those
 submitted after activation, remain unmarked and retain their original metadata
