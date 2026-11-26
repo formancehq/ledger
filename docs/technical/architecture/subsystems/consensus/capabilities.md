@@ -297,14 +297,14 @@ proposal admission on the receiving server, so an older server may reject a
 new index-only token during a rolling upgrade, but mixed voters execute any
 accepted order identically. No capability ID or persisted migration is needed.
 
-The `common.required_for_input` field option on `Posting.amount` and
-`UpdatePreparedQueryRequest.target` changes descriptor metadata and adds Go
-`ValidateInput` methods without changing field numbers, wire types, or
-serialized message bytes. Admission invokes these methods for new input and
-maps missing fields to the existing validation errors. Raft apply and
-historical replay do not invoke them. Old and new voters therefore apply every
-committed order identically, including historical postings with nil amounts.
-No capability, migration, or stopped-upgrade boundary is needed.
+The `common.required_for_input` and `common.non_zero_for_input` field options
+change descriptor metadata and add Go `ValidateInput` methods without changing
+field numbers, wire types, or serialized message bytes. Admission invokes the
+annotated checks for new input and maps failures to the existing validation
+errors. Raft apply and historical replay do not invoke them. Old and new voters
+therefore apply every committed order identically, including historical
+postings with nil amounts. No capability, migration, or stopped-upgrade
+boundary is needed.
 
 Removing `FailureDetails()` from uncommitted failures changes only Go types in
 order processing. Every committed entry applies identically on old and new
