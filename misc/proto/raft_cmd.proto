@@ -134,21 +134,21 @@ message SystemScopedOrder {
 }
 
 message CreatePreparedQueryOrder {
-  common.PreparedQuery query = 1;
+  common.PreparedQuery query = 1 [(common.required_for_input) = true];
 }
 
 message UpdatePreparedQueryOrder {
-  string name = 1;
+  string name = 1 [(common.non_zero_for_input) = true];
   common.QueryFilter filter = 2;
   common.QueryTarget target = 3;
 }
 
 message DeletePreparedQueryOrder {
-  string name = 1;
+  string name = 1 [(common.non_zero_for_input) = true];
 }
 
 message AddEventsSinkOrder {
-  common.SinkConfig config = 1;
+  common.SinkConfig config = 1 [(common.required_for_input) = true];
 }
 
 message RemoveEventsSinkOrder {
