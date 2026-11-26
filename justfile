@@ -1,6 +1,6 @@
 set dotenv-load
 
-pre-commit: check-markdown-links doc-issue-keys-check test-go-test-results test-e2e-cluster-runner fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
+pre-commit: check-markdown-links doc-issue-keys-check test-go-test-results test-e2e-cluster-runner fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-ledger-validate-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
 pc: pre-commit
 
 # Check local Markdown links and heading anchors without network access.
@@ -623,6 +623,9 @@ test-rpcauth-generator:
 
 test-reader-generator:
     go -C tools/protoc-gen-reader test -race ./...
+
+test-ledger-validate-generator:
+    go -C tools/protoc-gen-ledger-validate test -race ./...
 
 # Initial-layout conventions for new protobuf types via the buf check plugin
 # in tools/buf-plugin-ledger; existing types retain their published numbers.
