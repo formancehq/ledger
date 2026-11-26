@@ -297,6 +297,13 @@ proposal admission on the receiving server, so an older server may reject a
 new index-only token during a rolling upgrade, but mixed voters execute any
 accepted order identically. No capability ID or persisted migration is needed.
 
+The `common.required_for_input` field option on `Posting.amount` changes only
+the protobuf descriptor and adds a Go `ValidateInput` method. The option does
+not change the Posting field number, wire type, or serialized message bytes.
+No runtime path invokes the method yet. Old and new voters therefore apply
+every committed posting identically, including historical nil amounts. No
+capability, migration, or stopped-upgrade boundary is needed for this stage.
+
 Removing `FailureDetails()` from uncommitted failures changes only Go types in
 order processing. Every committed entry applies identically on old and new
 voters: the same order fails with the same reason, an uncommitted failure still
