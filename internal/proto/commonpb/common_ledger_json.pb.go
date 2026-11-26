@@ -386,6 +386,8 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		BloomPreparedQueries        any    `json:"bloomPreparedQueries,omitempty,omitzero"`
 		BloomIndexes                any    `json:"bloomIndexes,omitempty,omitzero"`
 		BackupHistoryLimit          uint64 `json:"backupHistoryLimit"`
+		KvMaxKeyBytes               uint64 `json:"kvMaxKeyBytes"`
+		KvMaxValueBytes             uint64 `json:"kvMaxValueBytes"`
 	}{
 		Revision:                    x.Revision,
 		IdempotencyTtlMicros:        x.IdempotencyTtlMicros,
@@ -420,6 +422,8 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		BloomPreparedQueries: x.BloomPreparedQueries,
 		BloomIndexes:         x.BloomIndexes,
 		BackupHistoryLimit:   x.BackupHistoryLimit,
+		KvMaxKeyBytes:        x.KvMaxKeyBytes,
+		KvMaxValueBytes:      x.KvMaxValueBytes,
 	})
 }
 

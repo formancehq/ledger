@@ -578,6 +578,9 @@ message ClusterPolicy {
   // Maximum retained terminal backup jobs. Zero selects the deterministic
   // default before the first configured policy is committed.
   fixed64 backup_history_limit = 24;
+  // Maximum UTF-8 key bytes and opaque value bytes for ledger KV writes.
+  fixed64 kv_max_key_bytes = 29;
+  fixed64 kv_max_value_bytes = 30;
 }
 
 // CreatedPreparedQueryLog records the creation of a prepared query.

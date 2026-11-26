@@ -4479,8 +4479,11 @@ type ClusterPolicy struct {
 	// Maximum retained terminal backup jobs. Zero selects the deterministic
 	// default before the first configured policy is committed.
 	BackupHistoryLimit uint64 `protobuf:"fixed64,24,opt,name=backup_history_limit,json=backupHistoryLimit,proto3" json:"backup_history_limit,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Maximum UTF-8 key bytes and opaque value bytes for ledger KV writes.
+	KvMaxKeyBytes   uint64 `protobuf:"fixed64,29,opt,name=kv_max_key_bytes,json=kvMaxKeyBytes,proto3" json:"kv_max_key_bytes,omitempty"`
+	KvMaxValueBytes uint64 `protobuf:"fixed64,30,opt,name=kv_max_value_bytes,json=kvMaxValueBytes,proto3" json:"kv_max_value_bytes,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ClusterPolicy) Reset() {
@@ -4677,6 +4680,20 @@ func (x *ClusterPolicy) GetBloomIndexes() *BloomTypeConfig {
 func (x *ClusterPolicy) GetBackupHistoryLimit() uint64 {
 	if x != nil {
 		return x.BackupHistoryLimit
+	}
+	return 0
+}
+
+func (x *ClusterPolicy) GetKvMaxKeyBytes() uint64 {
+	if x != nil {
+		return x.KvMaxKeyBytes
+	}
+	return 0
+}
+
+func (x *ClusterPolicy) GetKvMaxValueBytes() uint64 {
+	if x != nil {
+		return x.KvMaxValueBytes
 	}
 	return 0
 }
@@ -23056,7 +23073,7 @@ const file_common_proto_rawDesc = "" +
 	"\x15PersistedClusterState\x12-\n" +
 	"\x06config\x18\x01 \x01(\v2\x15.common.ClusterConfigR\x06config\x12\x1f\n" +
 	"\vcache_epoch\x18\x02 \x01(\x06R\n" +
-	"cacheEpoch\"\xf5\v\n" +
+	"cacheEpoch\"\xcb\f\n" +
 	"\rClusterPolicy\x12\x1a\n" +
 	"\brevision\x18\x01 \x01(\x06R\brevision\x124\n" +
 	"\x16idempotency_ttl_micros\x18\x02 \x01(\x06R\x14idempotencyTtlMicros\x124\n" +
@@ -23082,7 +23099,9 @@ const file_common_proto_rawDesc = "" +
 	"\x15bloom_ledger_metadata\x18\x15 \x01(\v2\x17.common.BloomTypeConfigR\x13bloomLedgerMetadata\x12M\n" +
 	"\x16bloom_prepared_queries\x18\x16 \x01(\v2\x17.common.BloomTypeConfigR\x14bloomPreparedQueries\x12<\n" +
 	"\rbloom_indexes\x18\x17 \x01(\v2\x17.common.BloomTypeConfigR\fbloomIndexes\x120\n" +
-	"\x14backup_history_limit\x18\x18 \x01(\x06R\x12backupHistoryLimit:\x04\xd8\xd5\"\x01\"d\n" +
+	"\x14backup_history_limit\x18\x18 \x01(\x06R\x12backupHistoryLimit\x12'\n" +
+	"\x10kv_max_key_bytes\x18\x1d \x01(\x06R\rkvMaxKeyBytes\x12+\n" +
+	"\x12kv_max_value_bytes\x18\x1e \x01(\x06R\x0fkvMaxValueBytes:\x04\xd8\xd5\"\x01\"d\n" +
 	"\x17CreatedPreparedQueryLog\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12+\n" +
 	"\x05query\x18\x02 \x01(\v2\x15.common.PreparedQueryR\x05query:\x04\xd8\xd5\"\x01\"\xdc\x02\n" +

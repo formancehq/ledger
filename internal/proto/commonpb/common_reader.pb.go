@@ -4065,6 +4065,8 @@ type ClusterPolicyReader interface {
 	GetBloomPreparedQueries() BloomTypeConfigReader
 	GetBloomIndexes() BloomTypeConfigReader
 	GetBackupHistoryLimit() uint64
+	GetKvMaxKeyBytes() uint64
+	GetKvMaxValueBytes() uint64
 	Mutate() *ClusterPolicy
 }
 
@@ -4212,6 +4214,14 @@ func (r *clusterPolicyReadonly) GetBloomIndexes() BloomTypeConfigReader {
 
 func (r *clusterPolicyReadonly) GetBackupHistoryLimit() uint64 {
 	return (*ClusterPolicy)(r).GetBackupHistoryLimit()
+}
+
+func (r *clusterPolicyReadonly) GetKvMaxKeyBytes() uint64 {
+	return (*ClusterPolicy)(r).GetKvMaxKeyBytes()
+}
+
+func (r *clusterPolicyReadonly) GetKvMaxValueBytes() uint64 {
+	return (*ClusterPolicy)(r).GetKvMaxValueBytes()
 }
 
 func (r *clusterPolicyReadonly) Mutate() *ClusterPolicy {

@@ -99,6 +99,8 @@ func desiredClusterPolicy(cfg Config, _ *commonpb.ClusterPolicy) *commonpb.Clust
 		MetadataMaxValueBytes:       cfg.MetadataMaxValueBytes,
 		MetadataMaxEntityBytes:      cfg.MetadataMaxEntityBytes,
 		MetadataMaxCommandBytes:     cfg.MetadataMaxCommandBytes,
+		KvMaxKeyBytes:               cfg.KVMaxKeyBytes,
+		KvMaxValueBytes:             cfg.KVMaxValueBytes,
 	}
 	cfg.RaftConfig.SetDefaults()
 	technical := cfg.BloomConfig.CloneVT()

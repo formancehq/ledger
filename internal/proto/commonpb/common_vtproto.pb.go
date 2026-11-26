@@ -1306,6 +1306,8 @@ func (m *ClusterPolicy) CloneVT() *ClusterPolicy {
 	r.BloomPreparedQueries = m.BloomPreparedQueries.CloneVT()
 	r.BloomIndexes = m.BloomIndexes.CloneVT()
 	r.BackupHistoryLimit = m.BackupHistoryLimit
+	r.KvMaxKeyBytes = m.KvMaxKeyBytes
+	r.KvMaxValueBytes = m.KvMaxValueBytes
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -11417,6 +11419,12 @@ func (this *ClusterPolicy) EqualVT(that *ClusterPolicy) bool {
 		return false
 	}
 	if this.BackupHistoryLimit != that.BackupHistoryLimit {
+		return false
+	}
+	if this.KvMaxKeyBytes != that.KvMaxKeyBytes {
+		return false
+	}
+	if this.KvMaxValueBytes != that.KvMaxValueBytes {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -27006,6 +27014,22 @@ func (m *ClusterPolicy) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.KvMaxValueBytes != 0 {
+		i -= 8
+		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.KvMaxValueBytes))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xf1
+	}
+	if m.KvMaxKeyBytes != 0 {
+		i -= 8
+		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.KvMaxKeyBytes))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xe9
 	}
 	if m.BackupHistoryLimit != 0 {
 		i -= 8
@@ -46240,6 +46264,12 @@ func (m *ClusterPolicy) SizeVT() (n int) {
 	if m.BackupHistoryLimit != 0 {
 		n += 10
 	}
+	if m.KvMaxKeyBytes != 0 {
+		n += 10
+	}
+	if m.KvMaxValueBytes != 0 {
+		n += 10
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -61648,6 +61678,26 @@ func (m *ClusterPolicy) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			m.BackupHistoryLimit = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
+			iNdEx += 8
+		case 29:
+			if wireType != 1 {
+				return fmt.Errorf("proto: wrong wireType = %d for field KvMaxKeyBytes", wireType)
+			}
+			m.KvMaxKeyBytes = 0
+			if (iNdEx + 8) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.KvMaxKeyBytes = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
+			iNdEx += 8
+		case 30:
+			if wireType != 1 {
+				return fmt.Errorf("proto: wrong wireType = %d for field KvMaxValueBytes", wireType)
+			}
+			m.KvMaxValueBytes = 0
+			if (iNdEx + 8) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.KvMaxValueBytes = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
 		default:
 			iNdEx = preIndex
