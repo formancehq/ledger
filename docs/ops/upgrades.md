@@ -429,6 +429,8 @@ original posting order during apply and audit replay.
 This target binary also registers `UnifiedClusterConfig`. Its
 activation gates the later move of technical settings into flat `ClusterPolicy` fields;
 keep those flags unchanged during the binary rollout.
+`MirrorPromotionCatchUp` activates automatically after all current members
+advertise support; marked promotions use the FSM catch-up gate.
 
 `TransactionUpdatedAt` stamps a transaction's `updatedAt` on later metadata saves,
 metadata deletes and reverts; unmarked historical changes keep the insertion

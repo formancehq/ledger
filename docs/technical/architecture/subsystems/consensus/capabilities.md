@@ -214,6 +214,11 @@ re-derives the stamp from the chain-bound order of each marked audit entry.
 own committed activation: a proposal carrying both a transaction create and a
 transaction update declares each one only when that one is active.
 
+Capability ID 5 (`MirrorPromotionCatchUp`) marks promotion proposals. After
+every member advertises support, the leader activates it automatically. The
+FSM applies the catch-up precondition to marked promotions and retains the
+historical rule for unmarked replay.
+
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.
 2. The proposal declares the capability that selects the behavior during FSM
