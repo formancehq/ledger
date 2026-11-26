@@ -22,6 +22,14 @@ context, lets the controller close its cursors and read handle, and returns the
 send error. No result event is sent after that failure. This changes only the
 failure path; successful events and the protobuf contract are unchanged.
 
+Read RPCs that previously checked `ledger == ""` now call the generated
+`ValidateInput` method on their request at the same point. An empty ledger
+still returns `ErrLedgerNameRequired`; requests without an existing ledger-name
+guard are unaffected. This input check does not run during Raft apply or replay.
+The cluster drain RPCs also use generated validation for an empty epoch, while
+retaining the existing 128-byte limit and error. Leadership transfer uses it
+for a zero transferee ID; zero in cluster-state requests remains meaningful.
+
 ### Restore-mode service lifetime
 
 `RestoreService.StartDownloadBackup` deliberately detaches the transfer from
