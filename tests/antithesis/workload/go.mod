@@ -14,7 +14,6 @@ require (
 	github.com/antithesishq/antithesis-sdk-go v0.8.0-default-no-op
 	github.com/formancehq/go-libs/v5 v5.14.0
 	github.com/formancehq/invariants v0.11.0
-	github.com/formancehq/ledger/pkg/proto/v3 v3.0.0
 	github.com/formancehq/ledger/v3 v3.0.0-00010101000000-000000000000
 	github.com/holiman/uint256 v1.3.2
 	github.com/stretchr/testify v1.12.1
@@ -28,8 +27,6 @@ require (
 	k8s.io/apimachinery v0.36.1
 	k8s.io/client-go v0.36.1
 )
-
-replace github.com/formancehq/ledger/pkg/proto/v3 => ../../../pkg/proto/v3
 
 require (
 	cel.dev/expr v0.25.2 // indirect
@@ -299,3 +296,5 @@ require (
 replace github.com/antithesishq/antithesis-sdk-go => github.com/formancehq/antithesis-sdk-go v0.0.0-20260915065804-1c9afdaf8204
 
 replace github.com/cockroachdb/pebble/v2 => github.com/formancehq/pebble/v2 v2.1.7
+
+replace github.com/formancehq/ledger/pkg/proto/v3 => ../../../pkg/proto/v3
