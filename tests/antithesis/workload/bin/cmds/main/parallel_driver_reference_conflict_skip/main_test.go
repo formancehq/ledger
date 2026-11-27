@@ -215,12 +215,14 @@ func captureAssertions(t *testing.T, testName, childEnv string) []assertionEvent
 	outputPath := filepath.Join(t.TempDir(), "assertions.jsonl")
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+testName+"$", "-test.v")
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^"+testName+"$", "-test.v") // #nosec G204 -- invokes the current test binary with test-selected flags.
 	cmd.Env = append(os.Environ(), childEnv, "ANTITHESIS_SDK_LOCAL_OUTPUT="+outputPath)
 	output, err := cmd.CombinedOutput()
 	t.Logf("%s", output)
 	require.NoError(t, err)
-	data, err := os.ReadFile(outputPath)
+	data, err := os.ReadFile(outputPath) // #nosec G304 -- reads a result in the temporary directory created by the parent test.
 	require.NoError(t, err)
 	var events []assertionEvent
 	for line := range bytes.SplitSeq(data, []byte("\n")) {

@@ -348,7 +348,8 @@ unowned runs also reconcile their referenced parent.
 
 Backup schedules preserve their completion cursors in `Backup.status` before
 pruning run history. Zero retention therefore preserves scheduling across
-operator restarts. See the [scheduling contract](../../docs/technical/architecture/subsystems/backup/operator-scheduling.md)
+operator restarts. If either history limit is negative, pruning reports an
+error before deleting any runs. See the [scheduling contract](../../docs/technical/architecture/subsystems/backup/operator-scheduling.md)
 and [backup operations guide](../../docs/ops/backup-restore.md#scheduling-with-the-kubernetes-operator).
 
 Static S3 credentials use `spec.destination.s3AccessKeyIdFrom` and
@@ -1483,7 +1484,9 @@ Use `just e2e-cluster-down` to remove it.
 
 ### JSON Schema
 
-`just generate` also writes standalone JSON Schema files under `config/crd/schemas/`:
+`just generate` also writes standalone JSON Schema files under `config/crd/schemas/`.
+The generator only accepts filenames with no directory component and confines
+its reads and writes to the configured CRD and schema directories.
 
 | File pattern | Contents |
 |--------------|----------|

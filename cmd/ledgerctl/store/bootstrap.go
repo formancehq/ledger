@@ -239,7 +239,7 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 
 	// Create checkpoint 0 via hard-link
 	checkpointsDir := filepath.Join(dataDir, "checkpoints")
-	if err := os.MkdirAll(checkpointsDir, 0o755); err != nil {
+	if err := os.MkdirAll(checkpointsDir, 0o750); err != nil {
 		return fmt.Errorf("creating checkpoints directory: %w", err)
 	}
 
@@ -319,7 +319,7 @@ func printBootstrapPreview(lastAppliedIndex, lastAppliedTimestamp uint64, ledger
 	var timestampStr string
 
 	if lastAppliedTimestamp > 0 {
-		t := time.UnixMicro(int64(lastAppliedTimestamp))
+		t := time.UnixMicro(int64(lastAppliedTimestamp)) // #nosec G115 -- The checkpoint timestamp is a persisted Unix microsecond value from the signed time.Time range.
 		timestampStr = t.Format(time.RFC3339)
 	} else {
 		timestampStr = "N/A"
@@ -407,7 +407,7 @@ func runBootstrapValidation(ctx context.Context, stagingDir string, logger loggi
 // use its pathname. Failed attempts may leave staging; the next attempt resets it.
 func downloadBootstrapCheckpoint(ctx context.Context, storage backup.Storage, dataDir string, files map[string]backup.CheckpointFile) (_ uint64, retErr error) {
 	// dataDir is selected by the local operator, not by the backup manifest.
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return 0, fmt.Errorf("creating data directory: %w", err)
 	}
 	dataRoot, err := os.OpenRoot(dataDir)
@@ -476,7 +476,7 @@ func downloadBootstrapCheckpoint(ctx context.Context, storage backup.Storage, da
 		if err != nil {
 			return 0, fmt.Errorf("writing file %s: %w", filename, err)
 		}
-		totalBytes += uint64(n)
+		totalBytes += uint64(n) // #nosec G115 -- The byte count returned by io.Copy is nonnegative.
 	}
 
 	return totalBytes, nil

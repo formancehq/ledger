@@ -845,7 +845,7 @@ func (b *Builder) registerMetrics() error {
 
 	reg, err := b.meter.RegisterCallback(
 		func(_ context.Context, o metric.Observer) error {
-			o.ObserveInt64(logsIndexedCounter, int64(b.logsIndexed.Load()))
+			o.ObserveInt64(logsIndexedCounter, int64(b.logsIndexed.Load())) // #nosec G115 -- This is a diagnostic OpenTelemetry counter; the applied cursor stays unsigned.
 
 			return nil
 		},
@@ -908,7 +908,7 @@ func (b *Builder) loop(ctx context.Context) {
 	b.logger.WithFields(map[string]any{
 		"cursor":     cursor,
 		"pebbleLast": pebbleLast,
-		"gap":        int64(pebbleLast) - int64(cursor),
+		"gap":        int64(pebbleLast) - int64(cursor), // #nosec G115 -- This signed diagnostic gap is not used to advance either cursor.
 		"backfills":  len(b.backfillTasks),
 	}).Infof("Index builder started")
 

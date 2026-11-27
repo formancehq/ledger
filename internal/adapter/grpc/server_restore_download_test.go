@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -287,10 +289,33 @@ func TestDownloadCheckpointFiles_RespectsParallelism(t *testing.T) {
 	manifest := &backup.Manifest{Checkpoint: &backup.CheckpointManifest{Files: checkpointFilesFor(fileCount)}}
 	job := &downloadJob{}
 
-	err := s.downloadCheckpointFiles(context.Background(), job, mock, manifest, s.stagingDir())
+	require.NoError(t, os.Mkdir(s.stagingDir(), 0o750))
+	err := s.downloadCheckpointFiles(t.Context(), job, mock, manifest, s.stagingDir())
 	require.NoError(t, err)
 	require.EqualValues(t, fileCount, job.filesDownloaded.Load())
 	require.Equal(t, int32(parallelism), maxInflight.Load(), "max concurrent fetches must equal configured parallelism")
+	for name := range manifest.Checkpoint.Files {
+		data, err := os.ReadFile(filepath.Join(s.stagingDir(), name))
+		require.NoError(t, err)
+		require.Equal(t, checkpointPayload, string(data))
+	}
+}
+
+func TestDownloadCheckpointFiles_RejectsDuplicateStagingNamesBeforeFetching(t *testing.T) {
+	t.Parallel()
+
+	manifest := &backup.Manifest{
+		Checkpoint: &backup.CheckpointManifest{
+			Files: map[string]backup.CheckpointFile{"file.sst": {}, "./file.sst": {}},
+		},
+	}
+	s := NewRestoreServiceServer(t.TempDir(), "test-cluster", 4, noopLogger{})
+	require.NoError(t, os.Mkdir(s.stagingDir(), 0o750))
+	mock := NewMockStorage(gomock.NewController(t)) // No checkpoint object should be fetched.
+
+	err := s.downloadCheckpointFiles(t.Context(), &downloadJob{}, mock, manifest, s.stagingDir())
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+	require.ErrorContains(t, err, "have the same staging name")
 }
 
 // TestDownloadCheckpointFiles_ErrorAbortsOthers verifies a single failure
@@ -317,7 +342,8 @@ func TestDownloadCheckpointFiles_ErrorAbortsOthers(t *testing.T) {
 
 	manifest := &backup.Manifest{Checkpoint: &backup.CheckpointManifest{Files: checkpointFilesFor(100)}}
 
-	err := s.downloadCheckpointFiles(context.Background(), &downloadJob{}, mock, manifest, s.stagingDir())
+	require.NoError(t, os.Mkdir(s.stagingDir(), 0o750))
+	err := s.downloadCheckpointFiles(t.Context(), &downloadJob{}, mock, manifest, s.stagingDir())
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "boom")
 	require.Less(t, int(calls.Load()), 100, "errgroup should short-circuit before every worker runs")
@@ -352,12 +378,14 @@ func TestDownloadCheckpointFiles_ContextCancel(t *testing.T) {
 
 	manifest := &backup.Manifest{Checkpoint: &backup.CheckpointManifest{Files: checkpointFilesFor(20)}}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	go func() {
 		<-entered
 		cancel()
 	}()
 
+	require.NoError(t, os.Mkdir(s.stagingDir(), 0o750))
 	err := s.downloadCheckpointFiles(ctx, &downloadJob{}, mock, manifest, s.stagingDir())
 	require.ErrorIs(t, err, errCanceled)
 }
@@ -389,6 +417,9 @@ func checkpointFilesFor(n int) map[string]backup.CheckpointFile {
 	files := make(map[string]backup.CheckpointFile, n)
 	for i := range n {
 		name := uniqueName(i)
+		if i%2 != 0 {
+			name = "nested/" + name
+		}
 		files[name] = backup.CheckpointFile{Size: int64(len(checkpointPayload)), Key: backup.CheckpointFileKey("prefix", name, hash)}
 	}
 

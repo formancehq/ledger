@@ -72,7 +72,7 @@ func TestRaftTickIntervalStartup(t *testing.T) {
 			args := []string{"-test.run=^TestRaftTickIntervalStartup$", "--", "run",
 				"--node-id=1", "--cluster-id=raft-tick-interval-test", "--health-wal-resume-threshold=0"}
 			args = append(args, tt.flags...)
-			command := exec.CommandContext(ctx, os.Args[0], args...)
+			command := exec.CommandContext(ctx, os.Args[0], args...) // #nosec G702 -- The test re-executes its own binary with test-owned arguments.
 			// Isolate the selected flags from ambient server configuration.
 			command.Env = []string{helperEnv + "=1", "RAFT_TICK_INTERVAL=" + tt.tickEnv,
 				"RAFT_PROCESSING_TICK_INTERVAL=" + tt.processingEnv}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -242,10 +243,10 @@ func (hc *HealthChecker) check(stop <-chan struct{}) {
 	now := time.Now()
 	localWAL := hc.collector.WALVolume.Load()
 	localData := hc.collector.DataVolume.Load()
-	localWalUsed := uint64(localWAL.UsedBytes)
-	localWalTotal := uint64(localWAL.TotalBytes)
-	localDataUsed := uint64(localData.UsedBytes)
-	localDataTotal := uint64(localData.TotalBytes)
+	localWalUsed := uint64(localWAL.UsedBytes)     // #nosec G115 -- The disk collector supplies a count of used bytes.
+	localWalTotal := uint64(localWAL.TotalBytes)   // #nosec G115 -- The disk collector supplies a count of total bytes.
+	localDataUsed := uint64(localData.UsedBytes)   // #nosec G115 -- The disk collector supplies a count of used bytes.
+	localDataTotal := uint64(localData.TotalBytes) // #nosec G115 -- The disk collector supplies a count of total bytes.
 	localWalValid := localWAL.Usable(now)
 	localDataValid := localData.Usable(now)
 
@@ -357,13 +358,13 @@ func (hc *HealthChecker) check(stop <-chan struct{}) {
 				walTotal:    walTotal,
 				walPercent:  safePercent(walUsed, walTotal),
 				walValid:    walValid,
-				walAge:      time.Duration(walVolume.GetSampleAgeMs()) * time.Millisecond,
+				walAge:      volumeSampleAge(walVolume.GetSampleAgeMs()),
 				walError:    walError,
 				dataUsed:    dataUsed,
 				dataTotal:   dataTotal,
 				dataPercent: safePercent(dataUsed, dataTotal),
 				dataValid:   dataValid,
-				dataAge:     time.Duration(dataVolume.GetSampleAgeMs()) * time.Millisecond,
+				dataAge:     volumeSampleAge(dataVolume.GetSampleAgeMs()),
 				dataError:   dataError,
 			})
 		}
@@ -478,7 +479,16 @@ func remoteObservedAt(sentAt time.Time, volume *clusterpb.VolumeUsage, valid boo
 		return time.Time{}
 	}
 
-	return sentAt.Add(-time.Duration(volume.GetSampleAgeMs()) * time.Millisecond)
+	return sentAt.Add(-time.Duration(volume.GetSampleAgeMs()) * time.Millisecond) // #nosec G115 -- Validity was checked against the maximum accepted sample age before entering this function.
+}
+
+// volumeSampleAge is used for diagnostic display, including invalid samples.
+func volumeSampleAge(milliseconds uint64) time.Duration {
+	if milliseconds > uint64(math.MaxInt64/int64(time.Millisecond)) {
+		return time.Duration(math.MaxInt64)
+	}
+
+	return time.Duration(milliseconds) * time.Millisecond // #nosec G115 -- The check also bounds the product in nanoseconds.
 }
 
 func remoteVolumeValidity(volume *clusterpb.VolumeUsage) (bool, string) {
@@ -607,12 +617,15 @@ func (hc *HealthChecker) exceedsClockSkew(baseCtx context.Context, client cluste
 
 	// Use the midpoint of the request as the local reference time to account for network RTT
 	localTime := beforeCall.Add(rtt / 2)
-	remoteTime := time.UnixMicro(int64(resp.GetTimestampUs()))
+	timestamp := resp.GetTimestampUs()
+	if timestamp > math.MaxInt64 {
+		hc.logger.WithFields(map[string]any{"node_id": nodeID}).Errorf("Peer clock timestamp exceeds the Unix microsecond range")
 
-	skew := localTime.Sub(remoteTime)
-	if skew < 0 {
-		skew = -skew
+		return true
 	}
+	remoteTime := time.UnixMicro(int64(timestamp))
+
+	skew := max(localTime.Sub(remoteTime), remoteTime.Sub(localTime))
 
 	if skew > hc.clockSkewThreshold {
 		hc.logger.WithFields(map[string]any{

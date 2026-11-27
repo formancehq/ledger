@@ -106,13 +106,14 @@ func TestLedgerctlCommandUsesManagedCredentialScopes(t *testing.T) {
 func TestLedgerctlCommandUsesRC4TokenOnlyWithoutManagedCredential(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	// #nosec G306 -- The stub ledgerctl must be executable by the test process.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ledgerctl"), []byte(`#!/bin/sh
 if [ "$1" = auth ]; then
   printf '%s' managed-token
 else
   printf '%s\n' "$@"
 fi
-`), 0o755))
+`), 0o700))
 
 	for _, tc := range []struct {
 		name string
@@ -126,6 +127,7 @@ fi
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cmd := ledgerctlCommand("addr:8888", tlsModeDisabled, "cluster", "status")
+			// #nosec G204 -- The test executes its own command against a stub ledgerctl.
 			run := exec.Command(cmd[0], cmd[1:]...)
 			run.Dir = dir
 			run.Env = append([]string{}, tc.env...)
@@ -153,9 +155,11 @@ func TestLedgerctlCommand_TerminatorKeepsConnectionFlagsParsed(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "ledgerctl"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o755))
+	// #nosec G306 -- The stub ledgerctl must be executable by the test process.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ledgerctl"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700))
 
 	cmd := ledgerctlCommand("addr:8888", tlsModeDisabled, "ledgers", "create", "--index", "reference", "--", "--help")
+	// #nosec G204 -- The test executes its own command against a stub ledgerctl.
 	run := exec.Command(cmd[0], cmd[1:]...)
 	run.Dir = dir
 	run.Env = []string{}

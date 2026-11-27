@@ -170,6 +170,12 @@ also serves non-FSM reads. For example, the exact aggregate totals change
 stored-asset inventory also reads through `plan.Builder.AggregateVolumes`. No
 order, proposal, or apply rule changes.
 
+The gosec annotations in order processing, plan coverage, and node read-index
+tracing preserve the existing conversions. The restore marker keeps the same
+bytes and atomic rename, with owner-only permissions for newly created files.
+These changes leave committed apply, replay, and capability declarations
+unchanged; mixed-version voters use the same Raft and audit encodings.
+
 Removing `FailureDetails()` from uncommitted failures changes only Go types in
 order processing. Every committed entry applies identically on old and new
 voters: the same order fails with the same reason, an uncommitted failure still

@@ -155,8 +155,8 @@ func TestDecideVolumeExpansion(t *testing.T) {
 	measurement := func(used, total string) podVolumeMeasurement {
 		return podVolumeMeasurement{
 			Pod:        "ledger-test-0",
-			UsedBytes:  uint64(testQuantityValue(used)),
-			TotalBytes: uint64(testQuantityValue(total)),
+			UsedBytes:  testUnsignedQuantityValue(used),
+			TotalBytes: testUnsignedQuantityValue(total),
 		}
 	}
 
@@ -213,8 +213,8 @@ func TestDecideVolumeExpansionHonorsCooldown(t *testing.T) {
 
 	decision := decideVolumeExpansion(policy, []volumePVCState{pvc}, []podVolumeMeasurement{{
 		Pod:        "ledger-test-0",
-		UsedBytes:  uint64(testQuantityValue("80Gi")),
-		TotalBytes: uint64(testQuantityValue("100Gi")),
+		UsedBytes:  testUnsignedQuantityValue("80Gi"),
+		TotalBytes: testUnsignedQuantityValue("100Gi"),
 	}}, now)
 	assert.Equal(t, volumeExpansionDecisionCooldown, decision.Kind)
 }
@@ -267,4 +267,13 @@ func testQuantityValue(value string) int64 {
 	quantity := resource.MustParse(value)
 
 	return quantity.Value()
+}
+
+func testUnsignedQuantityValue(value string) uint64 {
+	bytes := testQuantityValue(value)
+	if bytes < 0 {
+		panic("disk usage test quantities must be non-negative")
+	}
+
+	return uint64(bytes)
 }

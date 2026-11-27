@@ -694,7 +694,7 @@ func TestPersistencePendingFloorDoesNotBlockAutomaticExpansion(t *testing.T) {
 	r := &VolumeExpansionReconciler{Client: c, APIReader: c, ReadDiskUsage: func(context.Context, *ledgerv1alpha1.Cluster, string, string) (podDiskUsage, error) {
 		calls++
 
-		return podDiskUsage{Data: freshMeasuredVolume(uint64(testQuantityValue("80Gi")), uint64(testQuantityValue("100Gi")), time.Now())}, nil
+		return podDiskUsage{Data: freshMeasuredVolume(testUnsignedQuantityValue("80Gi"), testUnsignedQuantityValue("100Gi"), time.Now())}, nil
 	}}
 	_, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(ledger)})
 	require.NoError(t, err)
@@ -937,7 +937,7 @@ func TestAutomaticExpansionRevalidatesSameUIDOwnershipAndRecovers(t *testing.T) 
 					}
 				}
 
-				return podDiskUsage{Data: freshMeasuredVolume(uint64(testQuantityValue("80Gi")), uint64(testQuantityValue("100Gi")), time.Now())}, nil
+				return podDiskUsage{Data: freshMeasuredVolume(testUnsignedQuantityValue("80Gi"), testUnsignedQuantityValue("100Gi"), time.Now())}, nil
 			}
 			r := &VolumeExpansionReconciler{Client: patches, APIReader: c, ReadDiskUsage: read}
 			_, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(ledger)})

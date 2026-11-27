@@ -17,7 +17,7 @@ func TestSinkErrorSanitizer(t *testing.T) {
 		credentials []string
 		diagnostic  string
 	}{
-		{name: "HTTP", urls: []string{"https://alice:password-value@example.com/events?api_key=query-secret"}, diagnostic: "Post https://alice:password-value@example.com/events?api_key=query-secret: connection refused"},
+		{name: "HTTP", urls: []string{"https://alice:password-value@example.com/events?api_key=query-secret"}, diagnostic: "Post https://alice:password-value@example.com/events?api_key=query-secret: connection refused"}, // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 		{name: "NATS token", urls: []string{"nats://token-secret@example.com"}, diagnostic: "example.com authentication failed for token-secret: connection refused"},
 		{name: "Kafka", credentials: []string{"sasl-secret"}, diagnostic: "broker example.com rejected sasl-secret: connection refused"},
 		{name: "ClickHouse", urls: []string{"clickhouse://alice:password-value@example.com/default?password=query-secret"}, diagnostic: "example.com rejected password-value and query-secret: connection refused"},
@@ -56,7 +56,7 @@ func TestSinkErrorSanitizerURLStructureAndOverlappingSecrets(t *testing.T) {
 
 func TestSinkErrorSanitizerMalformedURL(t *testing.T) {
 	t.Parallel()
-	raw := "https://alice:password@example.com/%zz?api_key=secret"
+	raw := "https://alice:password@example.com/%zz?api_key=secret" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 	err := newSinkErrorSanitizer([]string{raw}).sanitize(fmt.Errorf("parsing %q: invalid URL escape", raw))
 	require.Equal(t, `parsing "[redacted connection URL]": invalid URL escape`, err.Error())
 }

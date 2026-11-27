@@ -76,7 +76,9 @@ func TestAuditDriverStream(t *testing.T) {
 			outputPath := filepath.Join(t.TempDir(), "assertions.jsonl")
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAuditDriverChild$")
+			executable, err := os.Executable()
+			require.NoError(t, err)
+			cmd := exec.CommandContext(ctx, executable, "-test.run=^TestAuditDriverChild$") // #nosec G204 -- invokes the current test binary with test-selected flags.
 			for _, env := range os.Environ() {
 				if strings.HasPrefix(env, "LEDGER_") || strings.HasPrefix(env, "ANTITHESIS_") {
 					continue
@@ -216,7 +218,7 @@ type auditAssertion struct {
 
 func readAuditAssertions(t *testing.T, path string) map[string][]auditAssertion {
 	t.Helper()
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- reads a result in the temporary directory created by the parent test.
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, file.Close()) })
 	events := make(map[string][]auditAssertion)

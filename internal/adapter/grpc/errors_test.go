@@ -553,7 +553,7 @@ func TestConvertToGRPCError_BusinessError(t *testing.T) {
 func TestConvertToGRPCError_UnknownErrorIsSanitized(t *testing.T) {
 	t.Parallel()
 
-	const secretInternalDetail = "pebble: block /var/lib/ledger/db/000123.sst checksum mismatch"
+	const secretInternalDetail = "pebble: block /var/lib/ledger/db/000123.sst checksum mismatch" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 	err := errors.New(secretInternalDetail)
 
 	grpcErr := convertToGRPCError(err, testLogger())

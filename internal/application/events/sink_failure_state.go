@@ -117,7 +117,7 @@ func nextBackoff(consecutiveFails int) time.Duration {
 	}
 
 	// Jitter: ±25% of d. rand.Float64() ∈ [0, 1), so (2*r - 1) ∈ [-1, 1).
-	jitterFactor := (rand.Float64()*2 - 1) * 0.25
+	jitterFactor := (rand.Float64()*2 - 1) * 0.25 // #nosec G404 -- Retry jitter is not used for security decisions.
 
 	return d + time.Duration(float64(d)*jitterFactor)
 }

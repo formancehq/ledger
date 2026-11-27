@@ -2358,6 +2358,9 @@ creates a checkpoint `BackupRun`. The former `--type` flag is removed; set
 
 Build a data directory from a backup without starting a server. This is a purely offline operation useful for scripted disaster recovery or bootstrapping from backups. Supports S3 (default) and Azure Blob Storage backends.
 
+New data and checkpoint directories grant access to the owner and group only.
+If a different user runs the server, grant that user access to the restored directory.
+
 ```bash
 ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/data [flags]
 ```

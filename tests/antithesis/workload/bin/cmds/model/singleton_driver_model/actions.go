@@ -912,7 +912,7 @@ func generateAddTxMetadata(src *generation.Source, ledger string, ls oracle.Ledg
 				Action: &servicepb.LedgerAction{
 					Data: &servicepb.LedgerAction_AddMetadata{
 						AddMetadata: &commonpb.SaveMetadataCommand{
-							Target:   txTarget(uint64(id)),
+							Target:   txTarget(modelCount(id)),
 							Metadata: randomMetaMap(src),
 						},
 					},
@@ -959,7 +959,7 @@ func generateDeleteTxMetadata(src *generation.Source, ledger string, ls oracle.L
 					Action: &servicepb.LedgerAction{
 						Data: &servicepb.LedgerAction_DeleteMetadata{
 							DeleteMetadata: &commonpb.DeleteMetadataCommand{
-								Target: txTarget(uint64(id)),
+								Target: txTarget(modelCount(id)),
 								Key:    key,
 							},
 						},
@@ -991,7 +991,7 @@ func generateRevert(src *generation.Source, ledger string, ls oracle.LedgerState
 	}
 
 	payload := &servicepb.RevertTransactionPayload{
-		TransactionId: uint64(id),
+		TransactionId: modelCount(id),
 		Force:         generation.Choice(src, []uint8{0, 1}) == 0,
 		// nominally half at the original's effective date: the revert inherits the
 		// original's timestamp instead of the server's current date.

@@ -3,6 +3,7 @@ package tailworker
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync/atomic"
 
 	"go.opentelemetry.io/otel/metric"
@@ -11,7 +12,16 @@ import (
 // computeLag returns how far indexed trails sourceLast, clamped at 0 so a
 // momentarily-ahead indexed cursor never reports a negative lag.
 func computeLag(indexed, sourceLast uint64) int64 {
-	return max(int64(sourceLast)-int64(indexed), 0)
+	if sourceLast <= indexed {
+		return 0
+	}
+
+	lag := sourceLast - indexed
+	if lag > math.MaxInt64 {
+		return math.MaxInt64
+	}
+
+	return int64(lag)
 }
 
 // RegisterTailGauges registers the standard tail-worker progress gauges under
@@ -46,8 +56,8 @@ func RegisterTailGauges(meter metric.Meter, ns, source string, indexed, sourceLa
 	return meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
 		idx := indexed.Load()
 		src := sourceLast.Load()
-		o.ObserveInt64(indexedGauge, int64(idx))
-		o.ObserveInt64(sourceGauge, int64(src))
+		o.ObserveInt64(indexedGauge, int64(idx)) // #nosec G115 -- The signed conversion is for an OpenTelemetry gauge; the worker cursor remains unsigned.
+		o.ObserveInt64(sourceGauge, int64(src))  // #nosec G115 -- The signed conversion is for an OpenTelemetry gauge; the worker cursor remains unsigned.
 		o.ObserveInt64(lagGauge, computeLag(idx, src))
 
 		return nil

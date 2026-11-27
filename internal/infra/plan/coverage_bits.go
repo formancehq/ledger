@@ -100,7 +100,7 @@ func buildPlanIndex(plans []*raftcmdpb.AttributeCoverage) map[planLookupKey]uint
 // plan. attr_code lives on the AttributeCoverage itself, so the kind is
 // read uniformly regardless of intent — no oneof dispatch needed.
 func planAttrCode(plan *raftcmdpb.AttributeCoverage) byte {
-	return byte(plan.GetAttrCode())
+	return byte(plan.GetAttrCode()) // #nosec G115 -- The proposal producer encodes dal subattribute codes from a one-byte key discriminator.
 }
 
 // setIDInBitset walks every (attrCode, id) pair in needs and sets the

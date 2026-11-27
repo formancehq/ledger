@@ -153,7 +153,7 @@ func mutateScript(src *generation.Source, script *commonpb.Script) {
 	switch generation.Choice(src, indexPool(3)) {
 	case 0:
 		if plain := script.GetPlain(); len(plain) > 1 {
-			script.Plain = plain[:1+scriptRand(src).Uint64()%uint64(len(plain)-1)]
+			script.Plain = plain[:1+scriptRand(src).Uint64()%uint64(len(plain)-1)] // #nosec G115 -- the branch guarantees len(plain) > 1.
 		}
 	case 1:
 		if len(names) > 0 {

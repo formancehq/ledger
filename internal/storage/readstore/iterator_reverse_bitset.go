@@ -29,7 +29,7 @@ func NewReverseBitsetIterator(bs *bitset.Bitset) *ReverseBitsetIterator {
 
 // emit yields the HIGHEST remaining set bit of the current word.
 func (it *ReverseBitsetIterator) emit() bool {
-	pos := uint64(63 - bits.LeadingZeros64(it.remaining))
+	pos := uint64(63 - bits.LeadingZeros64(it.remaining)) // #nosec G115 -- advance only emits from a nonzero word; the highest bit is in [0, 63].
 	it.remaining &^= uint64(1) << pos
 	it.current = EncodeTxID(nil, it.wordIdx*64+pos)
 

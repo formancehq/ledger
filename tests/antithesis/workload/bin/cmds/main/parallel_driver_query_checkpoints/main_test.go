@@ -81,7 +81,9 @@ func runCheckpointDriver(t *testing.T, address string, extraEnv ...string) []sdk
 	outputPath := filepath.Join(t.TempDir(), "sdk.jsonl")
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestQueryCheckpointDriverProcess$")
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestQueryCheckpointDriverProcess$") // #nosec G204 -- invokes the current test binary with test-selected flags.
 	for _, env := range os.Environ() {
 		name, _, _ := strings.Cut(env, "=")
 		switch name {
@@ -94,7 +96,7 @@ func runCheckpointDriver(t *testing.T, address string, extraEnv ...string) []sdk
 	cmd.Env = append(cmd.Env, extraEnv...)
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "driver output: %s", output)
-	data, err := os.ReadFile(outputPath)
+	data, err := os.ReadFile(outputPath) // #nosec G304 -- reads a result in the temporary directory created by the parent test.
 	require.NoError(t, err)
 	t.Logf("driver SDK output:\n%s", data)
 	var assertions []sdkAssertion

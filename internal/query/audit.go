@@ -159,7 +159,7 @@ func readAuditPageFromSeqSet(
 
 		entries = append(entries, entry)
 
-		if pageSize > 0 && uint32(len(entries)) >= pageSize {
+		if pageSize > 0 && uint64(len(entries)) >= uint64(pageSize) {
 			break
 		}
 	}
@@ -243,7 +243,7 @@ func readAuditPageFromZone(
 		}
 
 		entries = append(entries, entry)
-		if pageSize > 0 && uint32(len(entries)) >= pageSize {
+		if pageSize > 0 && uint64(len(entries)) >= uint64(pageSize) {
 			break
 		}
 
@@ -265,7 +265,7 @@ func readAuditPageFromZone(
 // Items are returned sorted by order_index (natural Pebble key order).
 func ReadAuditItems(ctx context.Context, reader dal.PebbleReader, auditSequence uint64) ([]*auditpb.AuditItem, error) {
 	_, span := queryTracer.Start(ctx, "query.read_audit_items",
-		trace.WithAttributes(attribute.Int64("audit_sequence", int64(auditSequence))))
+		trace.WithAttributes(attribute.Int64("audit_sequence", int64(auditSequence)))) // #nosec G115 -- The signed conversion is for the trace attribute only; the sequence remains unsigned.
 	defer span.End()
 
 	kb := dal.NewKeyBuilder()
@@ -316,7 +316,7 @@ func ReadAuditItems(ctx context.Context, reader dal.PebbleReader, auditSequence 
 // Returns domain.ErrNotFound if the entry does not exist.
 func ReadAuditEntry(ctx context.Context, reader dal.PebbleGetter, sequence uint64) (*auditpb.AuditEntry, error) {
 	_, span := queryTracer.Start(ctx, "query.get_audit_entry",
-		trace.WithAttributes(attribute.Int64("sequence", int64(sequence))))
+		trace.WithAttributes(attribute.Int64("sequence", int64(sequence)))) // #nosec G115 -- The signed conversion is for the trace attribute only; the sequence remains unsigned.
 	defer span.End()
 
 	kb := dal.NewKeyBuilder()

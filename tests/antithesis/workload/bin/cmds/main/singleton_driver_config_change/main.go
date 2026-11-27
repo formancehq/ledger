@@ -20,6 +20,7 @@ package main
 import (
 	"context"
 	"log"
+	"math"
 	"time"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
@@ -149,6 +150,11 @@ func runRound(ctx context.Context, lsClient dynamic.ResourceInterface, clientset
 
 		return
 	}
+	if currentReplicas < 0 || currentReplicas > math.MaxInt32 {
+		log.Printf("config-change: replica count %d is outside the supported range", currentReplicas)
+
+		return
+	}
 	ready := internal.WaitForStatefulSetReady(ctx, clientset, internal.LedgerStatefulSetName(), int32(currentReplicas), ccStsReadyWait)
 	assert.Sometimes(ready, "StatefulSet should reach Ready after a config patch", details)
 	if !ready {
@@ -192,7 +198,7 @@ func pickChange(src *generation.Source) configChange {
 				return internal.PatchCacheRotationThreshold(ctx, lsClient, internal.ClusterName, v)
 			},
 			predicate: func(cfg *commonpb.ClusterConfig) bool {
-				return cfg.GetRotationThreshold() == uint64(v)
+				return cfg.GetRotationThreshold() == uint64(v) // #nosec G115 -- rotationOptions lists positive thresholds.
 			},
 		}
 	case 1:
@@ -206,7 +212,7 @@ func pickChange(src *generation.Source) configChange {
 			apply: func(ctx context.Context, lsClient dynamic.ResourceInterface) error {
 				return internal.PatchBloomExpectedKeys(ctx, lsClient, internal.ClusterName, cat, v)
 			},
-			predicate: bloomKeysPredicate(cat, uint64(v)),
+			predicate: bloomKeysPredicate(cat, uint64(v)), // #nosec G115 -- keysOptions lists positive counts.
 		}
 	default:
 		cat := generation.Choice(src, bloomCategories)

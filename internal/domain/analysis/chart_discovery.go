@@ -267,10 +267,10 @@ func extractPatterns(node *trieNode, pathParts []string, pathSegments []*service
 		return
 	}
 
-	position := uint32(len(pathParts))
+	position := uint32(len(pathParts)) // #nosec G115 -- The count is bounded by the number of inputs to this discovery query.
 
 	// Effective distinct children = stored + overflowed distinct values.
-	effectiveCount := uint32(node.distinctChildren())
+	effectiveCount := uint32(node.distinctChildren()) // #nosec G115 -- The count is bounded by the number of inputs to this discovery query.
 
 	if effectiveCount <= threshold {
 		// All children are fixed

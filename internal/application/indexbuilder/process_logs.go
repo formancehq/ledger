@@ -122,8 +122,8 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 		// target so later commits visible through a newly-opened continuation
 		// snapshot cannot pull the target forward between deadline-driven calls.
 		batchLimit := b.batchSize
-		if remaining := targetSequence - unpersistedCursor; remaining < uint64(batchLimit) {
-			batchLimit = int(remaining)
+		if remaining := targetSequence - unpersistedCursor; remaining < uint64(batchLimit) { // #nosec G115 -- The configured positive batch limit is normalized before the loop.
+			batchLimit = int(remaining) // #nosec G115 -- The remaining count is smaller than the positive int batch limit above.
 		}
 
 		if carried != nil {
@@ -521,7 +521,7 @@ func purgeSpeculativeLogDates(batch *dal.WriteSession, ledgerName string) error 
 func (b *Builder) advanceCursors(lastSeq, appliedProposalSeq uint64, indexed int) {
 	b.lastAppliedProposalSeq = appliedProposalSeq
 	b.lastIndexedSeq.Store(lastSeq)
-	b.logsIndexed.Add(uint64(indexed))
+	b.logsIndexed.Add(uint64(indexed)) // #nosec G115 -- The caller adds the number of records it just indexed, which cannot be negative.
 	b.readStore.NotifyProgress()
 }
 

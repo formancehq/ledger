@@ -82,7 +82,7 @@ func TestSIGTERMShutdownDeadline(t *testing.T) {
 			output, err := os.Create(filepath.Join(t.TempDir(), "server.log"))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, output.Close()) })
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSIGTERMShutdownDeadline$")
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSIGTERMShutdownDeadline$") // #nosec G702 -- The test re-executes its own binary with a fixed test selector.
 			cmd.Env = []string{shutdownHelperProcess + "=1", "LEDGER_SHUTDOWN_DATA=" + t.TempDir()}
 			cmd.ExtraFiles = []*os.File{readyWriter}
 			cmd.Stdout, cmd.Stderr = output, output

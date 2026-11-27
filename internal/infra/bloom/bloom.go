@@ -207,7 +207,7 @@ func (f *Filter) dirtyBlocks() iter.Seq2[uint64, block] {
 			for word != 0 {
 				bit := word & (^word + 1) // isolate lowest set bit
 				bitIdx := bits.TrailingZeros64(word)
-				blockIdx := uint64(wi)*64 + uint64(bitIdx)
+				blockIdx := uint64(wi)*64 + uint64(bitIdx) // #nosec G115 -- The word index and bit offset are nonnegative.
 
 				if blockIdx >= f.filter.BlockCount() {
 					return

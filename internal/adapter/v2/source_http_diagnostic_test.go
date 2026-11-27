@@ -45,7 +45,7 @@ func (r rejectingMirrorTransport) RoundTrip(*http.Request) (*http.Response, erro
 
 func TestHTTPSource_MalformedURLDiagnostics(t *testing.T) {
 	t.Parallel()
-	const password = "AUDIT_MIRROR_PASS_52c91"
+	const password = "AUDIT_MIRROR_PASS_52c91" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 	for name, baseURL := range map[string]string{
 		"escaped path":      "https://audit-user:" + password + "@localhost/%zz",
 		"control character": "https://audit-user:" + password + "\n@localhost",

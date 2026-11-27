@@ -235,7 +235,7 @@ func (b *Builder) boot(ctx context.Context) error {
 	b.logger.WithFields(map[string]any{
 		"cursor":     cursor,
 		"pebbleLast": pebbleLast,
-		"gap":        int64(pebbleLast) - int64(cursor),
+		"gap":        int64(pebbleLast) - int64(cursor), // #nosec G115 -- This signed diagnostic gap is not used to advance either cursor.
 	}).Infof("Usage builder started")
 
 	// Initial catch-up — time-bounded slices so the Pebble snapshot is
