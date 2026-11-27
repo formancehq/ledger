@@ -863,6 +863,18 @@ A worker that finds assets v3 cannot represent among a mirror's stored volumes
 stops ingesting that mirror after the upgrade. Delete the mirror ledger and
 recreate it with the needed mappings.
 
+### Numscript version selectors
+
+`GetNumscript` resolves only canonical version selectors. Servers before this
+change read a selector with a leading zero as the version it parses to:
+`01.0.0` returned `1.0.0`, and `01` or `1.02` resolved like `1` or `1.2`. Such
+a selector now returns `404 NOT_FOUND` (gRPC `NotFound`), the same answer as a
+selector that is not a version. Saving a version and referencing one from a
+transaction already rejected these spellings. Clients that read with a leading
+zero must send the canonical form. This is a read-path change only; no
+persisted state, Raft entry or audit record changes, and no stopped upgrade is
+needed.
+
 ## Repairing historical transaction address indexes
 
 A builder fix can preserve transaction-address history for purged EPHEMERAL

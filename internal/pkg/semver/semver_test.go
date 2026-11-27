@@ -64,6 +64,12 @@ func TestParsePartial(t *testing.T) {
 		{"1.2.3.4", 0, 0, 0, 0, true},
 		{"a", 0, 0, 0, 0, true},
 		{"1.b", 0, 0, 0, 0, true},
+		{"0.0", 0, 0, 0, 2, false},
+		{"01", 0, 0, 0, 0, true},
+		{"1.02", 0, 0, 0, 0, true},
+		{"01.0.0", 0, 0, 0, 0, true},
+		{"1.0.00", 0, 0, 0, 0, true},
+		{"+1", 0, 0, 0, 0, true},
 	}
 
 	for _, tc := range tests {

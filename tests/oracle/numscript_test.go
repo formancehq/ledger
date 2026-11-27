@@ -208,6 +208,43 @@ func TestScript_LibraryVersions(t *testing.T) {
 	require.Equal(t, "other", sameBulk.State.Ledger("L").txs.Get(0).template)
 }
 
+// TestScript_NumscriptSelect pins the read-side selector table, including that
+// a non-canonical spelling of a stored version resolves nothing.
+func TestScript_NumscriptSelect(t *testing.T) {
+	t.Parallel()
+
+	saved := NewGlobalState().Apply(bulkOf(
+		saveReq("L", "ns", "1.2.0", sendTen),
+		saveReq("L", "ns", "1.10.0", sendTen),
+		saveReq("L", "ns", "1.3.0", sendTen),
+	))
+	require.True(t, saved.OK)
+
+	lib := saved.State.Ledger("L")
+
+	for selector, want := range map[string]string{
+		"":       "1.10.0",
+		"latest": "1.10.0",
+		"1":      "1.10.0",
+		"1.2":    "1.2.0",
+		"1.10":   "1.10.0",
+		"1.3.0":  "1.3.0",
+	} {
+		version, content, ok := lib.NumscriptSelect("ns", selector)
+		require.True(t, ok, "selector %q", selector)
+		require.Equal(t, want, version, "selector %q", selector)
+		require.Equal(t, sendTen, content, "selector %q", selector)
+	}
+
+	for _, selector := range []string{"1.1", "2", "9.9.9", "01.3.0", "1.03.0", "1.3.00", "01", "1.02", "x", "1.", "1.3.0.0"} {
+		_, _, ok := lib.NumscriptSelect("ns", selector)
+		require.False(t, ok, "selector %q", selector)
+	}
+
+	_, _, ok := lib.NumscriptSelect("missing", "1")
+	require.False(t, ok)
+}
+
 func TestScript_TemplateLastUsed(t *testing.T) {
 	t.Parallel()
 

@@ -858,9 +858,12 @@ func isErrorType[T error](err error) bool {
 	return errors.As(err, &target)
 }
 
-// NumscriptSelect resolves a read-side version selector the way GetNumscript
-// does: "" or "latest" is the greatest stored version, a full version is that
-// version, and a partial one ("1", "1.2") the greatest stored version under it.
+// NumscriptSelect resolves a read-side version selector per the documented
+// resolution table: "" or "latest" is the greatest stored version, a full
+// version is a lookup on that exact key, and a partial one ("1", "1.2") the
+// greatest stored version in its range. Stored keys are canonical semver, so a
+// range is the keys prefixed by the selector and a dot; a selector that is not
+// canonical ("01.0.0", "1.02") or not a version ("x") matches no key.
 func (s LedgerState) NumscriptSelect(name, selector string) (version, content string, ok bool) {
 	if selector == "" || selector == "latest" {
 		version = s.NumscriptLatest(name)
@@ -869,16 +872,13 @@ func (s LedgerState) NumscriptSelect(name, selector string) (version, content st
 		return version, content, ok
 	}
 
-	major, minor, patch, depth, err := semver.ParsePartial(selector)
-	if err != nil {
+	switch dots := strings.Count(selector, "."); {
+	case dots == 2:
+		content, ok = s.NumscriptContent(name, selector)
+
+		return selector, content, ok
+	case dots > 2:
 		return "", "", false
-	}
-
-	if depth == 3 {
-		version = semver.Version{Major: major, Minor: minor, Patch: patch}.String()
-		content, ok = s.NumscriptContent(name, version)
-
-		return version, content, ok
 	}
 
 	var best semver.Version
@@ -887,9 +887,13 @@ func (s LedgerState) NumscriptSelect(name, selector string) (version, content st
 			break
 		}
 
-		v, err := semver.Parse(k.Version)
-		if err != nil || v.Major != major || (depth == 2 && v.Minor != minor) {
+		if !strings.HasPrefix(k.Version, selector+".") {
 			continue
+		}
+
+		v, err := semver.Parse(k.Version)
+		if err != nil {
+			panic(fmt.Sprintf("oracle: stored numscript version %q is not canonical semver: %v", k.Version, err))
 		}
 
 		if !ok || v.Compare(best) > 0 {

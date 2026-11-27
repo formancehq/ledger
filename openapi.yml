@@ -2152,7 +2152,10 @@ paths:
           schema:
             type: string
           description: |
-            Semver version to retrieve (e.g. "1.0.0"). If omitted or empty, the latest version is returned.
+            Version selector. A full semver (e.g. "1.0.0") returns that exact version. A partial selector
+            ("1" or "1.2") returns the greatest stored version in that range. If omitted, empty, or "latest",
+            the greatest stored version is returned. Components must be canonical decimal: a selector with a
+            leading zero ("01.0.0", "1.02") or that is not a version returns 404.
       responses:
         '200':
           description: Numscript retrieved successfully
