@@ -70,6 +70,19 @@ func TestHandleError(t *testing.T) {
 			checkRetry:     true,
 		},
 		{
+			name:           "unsupported capability wrapped by admission",
+			err:            fmt.Errorf("mirror promotion: %w", capabilities.ErrCapabilityUnsupported),
+			expectedStatus: http.StatusBadRequest,
+			expectedCode:   "CAPABILITY_UNSUPPORTED",
+		},
+		{
+			name:           "capability activation pending wrapped by admission",
+			err:            fmt.Errorf("mirror promotion: %w", capabilities.ErrActivationPending),
+			expectedStatus: http.StatusServiceUnavailable,
+			expectedCode:   "CAPABILITY_ACTIVATION_PENDING",
+			checkRetry:     true,
+		},
+		{
 			name:           "not found error",
 			err:            commonpb.NewNotFoundError("item %d", 1),
 			expectedStatus: http.StatusNotFound,
