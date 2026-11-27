@@ -124,7 +124,7 @@ func RequiresStrictSigningKeyCreate(order *raftcmdpb.Order) bool {
 
 // RequiresRevertReversePostingOrder identifies the persisted per-order marker.
 func RequiresRevertReversePostingOrder(order *raftcmdpb.Order) bool {
-	return order.GetLedgerScoped().GetApply().GetRevertTransaction().GetReversePostingOrder()
+	return order.GetLedgerScoped().GetApply().GetRevertTransaction() != nil
 }
 
 // PrepareProposal stamps all semantic dependencies, regardless of activation.
@@ -157,7 +157,7 @@ func idsFromWire(ids []uint32) []CapabilityID {
 	return result
 }
 
-// ValidateFinalProposal checks that a marked revert declares its capability.
+// ValidateFinalProposal checks that a revert declares its capability.
 // StrictAccountTypes remains optional until preparation observes activation.
 func ValidateFinalProposal(data []byte, declared []CapabilityID) error {
 	proposal := new(raftcmdpb.Proposal)
@@ -178,8 +178,8 @@ func ValidateFinalProposal(data []byte, declared []CapabilityID) error {
 	if slices.Contains(wire, StrictAccountTypes) && !slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
 		return fmt.Errorf("%w: strict account types declaration without transaction order", ErrInvalidDeclaration)
 	}
-	marked := slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresRevertReversePostingOrder)
-	if marked != slices.Contains(wire, RevertReversePostingOrder) {
+	hasRevert := slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresRevertReversePostingOrder)
+	if hasRevert != slices.Contains(wire, RevertReversePostingOrder) {
 		return fmt.Errorf("%w: revert declaration does not match order marker", ErrInvalidDeclaration)
 	}
 	return nil

@@ -115,13 +115,13 @@ port and Membership address migration first ship after the published `rc.4`.
 Reverse-order reverts use capability ID 2, distinct from ID 1 for STRICT
 account-metadata validation. Keep the original PVCs and committed history.
 After every member runs a binary that advertises ID 2, its replicated
-activation must commit before new revert proposals can carry the reverse-order
-marker. Until activation, new reverts are rejected at admission and may be
+activation must commit before new revert proposals can declare ID 2.
+Until activation, new reverts are rejected at admission and may be
 retried. Historical unmarked reverts replay with their original posting order,
-including their recorded audit result; the marker does not rewrite stored
+including their recorded audit result; the declaration does not rewrite stored
 transaction states, snapshots, backups, or audit entries. A rollback to RC.4
-after the first marked revert is unsafe because RC.4 does not recognize the
-marker or apply the new semantics.
+after the first ID 2 revert is unsafe because RC.4 does not apply the new
+semantics.
 Every explicit-target `UpdatePreparedQuery` order must wait until the stopped
 `rc.3` to `rc.4` upgrade completes. Even when the target value is unchanged,
 the new processor records target fields in the audit log, so old and new voters
