@@ -19,7 +19,10 @@ import (
 // The wire representation remains uint32 at protobuf and Raft JSON boundaries.
 type CapabilityID uint32
 
-const StrictAccountTypes CapabilityID = 1
+const (
+	StrictAccountTypes   CapabilityID = 1
+	TransactionUpdatedAt CapabilityID = 2
+)
 
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
 type PreparedProposal struct {
@@ -33,7 +36,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes}
+	return []CapabilityID{StrictAccountTypes, TransactionUpdatedAt}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
@@ -113,18 +116,62 @@ func RequiresStrictAccountTypes(order *raftcmdpb.Order) bool {
 	return apply.GetCreateTransaction() != nil || apply.GetExecuteNumscript() != nil
 }
 
+// UpdatesExistingTransaction identifies orders that rewrite the state of a
+// transaction created by an earlier order.
+func UpdatesExistingTransaction(order *raftcmdpb.Order) bool {
+	ledgerScoped := order.GetLedgerScoped()
+	apply := ledgerScoped.GetApply()
+	if apply.GetRevertTransaction() != nil ||
+		targetsTransaction(apply.GetAddMetadata().GetTarget()) ||
+		targetsTransaction(apply.GetDeleteMetadata().GetTarget()) {
+		return true
+	}
+	entry := ledgerScoped.GetMirrorIngest().GetEntry()
+
+	return entry.GetRevertedTransaction() != nil ||
+		targetsTransaction(entry.GetSavedMetadata().GetTarget()) ||
+		targetsTransaction(entry.GetDeletedMetadata().GetTarget())
+}
+
+func targetsTransaction(target *commonpb.Target) bool {
+	_, ok := target.GetTarget().(*commonpb.Target_TransactionId)
+
+	return ok
+}
+
+// Requires reports whether order may need the marked apply rule of id.
+func Requires(id CapabilityID, order *raftcmdpb.Order) bool {
+	switch id {
+	case StrictAccountTypes:
+		return RequiresStrictAccountTypes(order)
+	case TransactionUpdatedAt:
+		return UpdatesExistingTransaction(order)
+	default:
+		return false
+	}
+}
+
+// Select returns, in ascending order, the capabilities among candidates that
+// one of orders requires.
+func Select(orders []*raftcmdpb.Order, candidates []CapabilityID) []uint32 {
+	candidates = slices.Sorted(slices.Values(candidates))
+	var selected []uint32
+	for _, id := range candidates {
+		if slices.ContainsFunc(orders, func(order *raftcmdpb.Order) bool { return Requires(id, order) }) {
+			selected = append(selected, uint32(id))
+		}
+	}
+
+	return selected
+}
+
 // SelectForPolicy stamps a constructed proposal from a committed policy.
-// Production admission collects the same marker during preload discovery.
+// Production admission collects the same markers during preload discovery.
 func SelectForPolicy(proposal *raftcmdpb.Proposal, policy *commonpb.ClusterPolicy) error {
 	if proposal == nil {
 		return fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
 	}
-	proposal.RequiredCapabilities = nil
-	if FromPolicy(policy).Activations[StrictAccountTypes] {
-		if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
-			proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
-		}
-	}
+	proposal.RequiredCapabilities = Select(proposals.BatchOrders(proposal), Active(policy))
 
 	return nil
 }
@@ -135,14 +182,13 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	if proposal == nil {
 		return PreparedProposal{}, fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
 	}
-	proposal.RequiredCapabilities = nil
-	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
-		proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
-
-		return PreparedProposal{required: []CapabilityID{StrictAccountTypes}}, nil
+	proposal.RequiredCapabilities = Select(proposals.BatchOrders(proposal), SupportedIDs())
+	var required []CapabilityID
+	for _, id := range proposal.GetRequiredCapabilities() {
+		required = append(required, CapabilityID(id))
 	}
 
-	return PreparedProposal{}, nil
+	return PreparedProposal{required: required}, nil
 }
 
 func (s State) Validate() error {
@@ -178,6 +224,18 @@ func ActiveIDs(policy *commonpb.ClusterPolicy) []uint32 {
 		}
 	}
 	slices.Sort(active)
+
+	return active
+}
+
+// Active returns the typed active capability IDs from a committed policy in
+// ascending order.
+func Active(policy *commonpb.ClusterPolicy) []CapabilityID {
+	ids := ActiveIDs(policy)
+	active := make([]CapabilityID, len(ids))
+	for i, id := range ids {
+		active[i] = CapabilityID(id)
+	}
 
 	return active
 }

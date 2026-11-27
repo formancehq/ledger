@@ -19,6 +19,11 @@ Numscript produced the metadata. The unmarked historical proposal must keep
 its accepted result during checker replay after activation. AUDIT mode keeps
 accepting the same metadata.
 
+For capability 2, apply the same transaction metadata save, metadata delete
+and revert with and without the marker. Only the marked orders may write
+`TransactionState.updated_at`, and the checker must re-derive the same value
+from the audit chain.
+
 ## Equivalence oracle
 
 Evaluate one transition as a tuple:

@@ -105,6 +105,22 @@ func (ctx *Context) hasCapability(id capabilities.CapabilityID) bool {
 	return slices.Contains(ctx.requiredCapabilities, uint32(id))
 }
 
+// stampTransactionUpdate records the scope date as the last update of an
+// existing transaction when the order carries capability TransactionUpdatedAt.
+func (ctx *Context) stampTransactionUpdate(state *commonpb.TransactionState) {
+	if ctx.hasCapability(capabilities.TransactionUpdatedAt) {
+		state.UpdatedAt = ctx.Scope.GetDate().Mutate()
+	}
+}
+
+// stampTransactionUpdateAt is stampTransactionUpdate with the source date of
+// a mirror ingest.
+func (ctx *Context) stampTransactionUpdateAt(state *commonpb.TransactionState, sourceDate *commonpb.Timestamp) {
+	if ctx.hasCapability(capabilities.TransactionUpdatedAt) {
+		state.UpdatedAt = sourceDate.CloneVT()
+	}
+}
+
 // NewRequestProcessor creates a new RequestProcessor with the given meter.
 // If meter is nil, a noop meter is used. numscriptCacheSize controls the
 // maximum number of parsed scripts kept in the LRU cache (0 = default 1024).

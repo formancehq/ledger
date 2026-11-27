@@ -414,7 +414,10 @@ A short list, because it matters for the threat model:
   certify the entire LedgerInfo value.
 - **Transaction `inserted_at` / `updated_at` in ledger-log payloads**: the
   transaction pass verifies `TransactionState`, which deliberately does not
-  contain these read-model fields. For mirror ingests the source date is
+  contain the creation values of these read-model fields. It does verify
+  `TransactionState.updated_at`, the later-change stamp written by orders
+  marked with capability 2, against the chain-bound order. When the audit fold
+  is incomplete, that field is excluded from the comparison on both sides. For mirror ingests the source date is
   hash-bound in `MirrorLogEntry`, but no checker pass currently re-derives the
   two persisted `Transaction` fields from that order and compares them with the
   ledger log. This is an existing primary-store projection gap; EN-1854 changes

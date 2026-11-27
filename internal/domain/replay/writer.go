@@ -21,8 +21,11 @@ type Writer interface {
 	CreateTransaction(canonicalKey []byte, seq uint64, timestamp *commonpb.Timestamp, metadata map[string]*commonpb.MetadataValue, postings []*commonpb.Posting, revertsTransaction uint64) error
 	SetTransactionReference(ledgerName, reference string, txID uint64) error
 	SetRevertedBy(canonicalKey []byte, revertTxID uint64, revertedAt *commonpb.Timestamp) error
-	SaveTxMetadata(canonicalKey []byte, metadata map[string]*commonpb.MetadataValue) error
-	DeleteTxMetadata(canonicalKey []byte, key string) error
+	// A non-nil updatedAt is stamped only when the save adds a key or changes
+	// a value, and only when the delete removes an existing key.
+	SaveTxMetadata(canonicalKey []byte, metadata map[string]*commonpb.MetadataValue, updatedAt *commonpb.Timestamp) error
+	DeleteTxMetadata(canonicalKey []byte, key string, updatedAt *commonpb.Timestamp) error
+	SetTxUpdatedAt(canonicalKey []byte, updatedAt *commonpb.Timestamp) error
 	// Schema declarations are keyed by ledger (they live on LedgerInfo), not by
 	// a canonical attribute key.
 	SetMetadataFieldType(ledger string, target commonpb.TargetType, key string, fieldType commonpb.MetadataType) error

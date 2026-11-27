@@ -17,6 +17,11 @@ entries use the strengthened validation. The RC.5 to RC.6 boundary requires
 the published-RC rolling validation below before RC.6 can be released. Do not
 activate the capability on a partially upgraded cluster.
 
+Capability 2 makes a transaction's `updatedAt` follow later metadata saves,
+metadata deletes and reverts. It activates under the same rule. Changes
+committed before activation stay unmarked and leave `updatedAt` at the
+transaction's insertion date; existing transactions are not rewritten.
+
 `v3.0.0-rc.1` is the first supported v3 persisted-state baseline. Every later
 v3 release, including another RC and the stable release, must provide a tested
 forward upgrade from the preceding released version. Preserve committed
@@ -143,6 +148,9 @@ historical audit replay keeps the pre-RC.5 creation rule only for unmarked
 entries. Marked entries use the strengthened validation, including when
 CreateLedger and a transaction share a batch. The ID activates only after all
 current members advertise support.
+It also registers capability ID 2, which stamps a transaction's `updatedAt` on
+later metadata saves, metadata deletes and reverts; unmarked historical
+changes keep the insertion date.
 
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Ordinary configuration keeps its own

@@ -837,6 +837,14 @@ errors and pagination. No v2 EPHEMERAL lifecycle equivalence is implied. Existin
 omitted v3 mappings need the explicit repair described in
 [Upgrades](../../ops/upgrades.md); restarting alone does not reconstruct them.
 
+**`updatedAt`.** A transaction's `updatedAt` starts at its insertion date and
+moves to the date of each later metadata save, metadata delete or revert of
+that transaction. Changes committed before capability 2 activated leave the
+insertion date in place (see
+[capabilities](../architecture/subsystems/consensus/capabilities.md)). As in
+`release/v2.4` (`internal/storage/ledger/transactions.go`), a save that only
+rewrites current values succeeds but does not move `updatedAt`.
+
 **Endpoint:** `GET /v3/{ledgerName}/transactions/{transactionId}`
 
 **Features:**

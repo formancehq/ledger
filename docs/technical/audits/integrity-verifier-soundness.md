@@ -18,6 +18,12 @@ semantic validation; otherwise a healthy committed operation can fail replay
 against an empty or later policy. Pair a clean store with controlled metadata
 tampering and inspect both callback findings and the terminal error.
 
+For a transaction metadata save, metadata delete or revert in an audit entry
+marked with capability 2, the checker derives the expected
+`TransactionState.updated_at` from the chain-bound order: the entry date for a
+native order and the `MirrorLogEntry` date for a mirror ingest. Pair a clean
+store with a tampered stamp and expect a transaction-state mismatch.
+
 For referenced, conflict-skippable `ExecuteNumscript` orders, a suppressed
 replay leaves the order-derived caller account metadata uncertain: the
 execution may have written it or skipped on a reference conflict. The checker

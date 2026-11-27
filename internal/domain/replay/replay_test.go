@@ -44,10 +44,11 @@ func (w *writerStub) SetTransactionReference(string, string, uint64) error { ret
 func (w *writerStub) SetRevertedBy([]byte, uint64, *commonpb.Timestamp) error {
 	return nil
 }
-func (w *writerStub) SaveTxMetadata([]byte, map[string]*commonpb.MetadataValue) error {
+func (w *writerStub) SaveTxMetadata([]byte, map[string]*commonpb.MetadataValue, *commonpb.Timestamp) error {
 	return nil
 }
-func (w *writerStub) DeleteTxMetadata([]byte, string) error { return nil }
+func (w *writerStub) DeleteTxMetadata([]byte, string, *commonpb.Timestamp) error { return nil }
+func (w *writerStub) SetTxUpdatedAt([]byte, *commonpb.Timestamp) error           { return nil }
 func (w *writerStub) SetMetadataFieldType(string, commonpb.TargetType, string, commonpb.MetadataType) error {
 	return nil
 }
@@ -94,7 +95,7 @@ func metaIndexID(key string) *commonpb.IndexID {
 func replayOne(t *testing.T, w replay.Writer, date *commonpb.Timestamp, payload *commonpb.LedgerLogPayload) error {
 	t.Helper()
 
-	return replay.ReplayLedgerLog("ledger", 1, payload, date, w,
+	return replay.ReplayLedgerLog("ledger", 1, payload, date, nil, w,
 		map[string]map[string]*commonpb.AccountType{},
 		map[string][]accounttype.CompiledType{}, nil)
 }

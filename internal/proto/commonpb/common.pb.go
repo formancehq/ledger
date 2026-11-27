@@ -1981,8 +1981,11 @@ type Transaction struct {
 	Id         uint64                    `protobuf:"fixed64,5,opt,name=id,proto3" json:"id,omitempty"`
 	Reverted   bool                      `protobuf:"varint,6,opt,name=reverted,proto3" json:"reverted,omitempty"`
 	InsertedAt *Timestamp                `protobuf:"bytes,7,opt,name=inserted_at,json=insertedAt,proto3" json:"inserted_at,omitempty"`
-	UpdatedAt  *Timestamp                `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	RevertedAt *Timestamp                `protobuf:"bytes,9,opt,name=reverted_at,json=revertedAt,proto3" json:"reverted_at,omitempty"`
+	// Date of the last change: the insertion, a metadata save or delete that
+	// changes the metadata, or being reverted. Changes committed before capability TransactionUpdatedAt
+	// activated leave the insertion date.
+	UpdatedAt  *Timestamp `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	RevertedAt *Timestamp `protobuf:"bytes,9,opt,name=reverted_at,json=revertedAt,proto3" json:"reverted_at,omitempty"`
 	// Id of the transaction that reverted this one. 0 = not reverted.
 	RevertedByTransaction uint64 `protobuf:"fixed64,10,opt,name=reverted_by_transaction,json=revertedByTransaction,proto3" json:"reverted_by_transaction,omitempty"`
 	// Id of the original transaction this transaction reverts. 0 = not a revert.
@@ -18793,8 +18796,14 @@ type TransactionState struct {
 	// On a compensating transaction, the id of the transaction it reverts.
 	// 0 = this transaction is not a revert.
 	RevertsTransaction uint64 `protobuf:"fixed64,7,opt,name=reverts_transaction,json=revertsTransaction,proto3" json:"reverts_transaction,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Date of the last committed change to this transaction after its
+	// creation: a metadata save or delete that changes its metadata, or being
+	// reverted. Written only by
+	// orders marked with capability TransactionUpdatedAt; nil means the
+	// transaction's creation stamp is still its last update.
+	UpdatedAt     *Timestamp `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TransactionState) Reset() {
@@ -18874,6 +18883,13 @@ func (x *TransactionState) GetRevertsTransaction() uint64 {
 		return x.RevertsTransaction
 	}
 	return 0
+}
+
+func (x *TransactionState) GetUpdatedAt() *Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
 }
 
 // IdempotencyKeyValue stores the outcome associated with a proposal's
@@ -23979,7 +23995,7 @@ const file_common_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\"Q\n" +
 	"\x15DeleteMetadataCommand\x12&\n" +
 	"\x06target\x18\x01 \x01(\v2\x0e.common.TargetR\x06target\x12\x10\n" +
-	"\x03key\x18\x02 \x01(\tR\x03key\"\xcb\x03\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\"\xfd\x03\n" +
 	"\x10TransactionState\x12$\n" +
 	"\x0ecreated_by_log\x18\x01 \x01(\x06R\fcreatedByLog\x126\n" +
 	"\x17reverted_by_transaction\x18\x02 \x01(\x06R\x15revertedByTransaction\x12B\n" +
@@ -23988,7 +24004,9 @@ const file_common_proto_rawDesc = "" +
 	"\bpostings\x18\x05 \x03(\v2\x0f.common.PostingR\bpostings\x122\n" +
 	"\vreverted_at\x18\x06 \x01(\v2\x11.common.TimestampR\n" +
 	"revertedAt\x12/\n" +
-	"\x13reverts_transaction\x18\a \x01(\x06R\x12revertsTransaction\x1aR\n" +
+	"\x13reverts_transaction\x18\a \x01(\x06R\x12revertsTransaction\x120\n" +
+	"\n" +
+	"updated_at\x18\b \x01(\v2\x11.common.TimestampR\tupdatedAt\x1aR\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12+\n" +
 	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\"\x8b\x02\n" +
@@ -25146,105 +25164,106 @@ var file_common_proto_depIdxs = []int32{
 	19,  // 349: common.TransactionState.timestamp:type_name -> common.Timestamp
 	25,  // 350: common.TransactionState.postings:type_name -> common.Posting
 	19,  // 351: common.TransactionState.reverted_at:type_name -> common.Timestamp
-	285, // 352: common.IdempotencyKeyValue.failure:type_name -> common.IdempotencyFailure
-	89,  // 353: common.IdempotencyFailure.details:type_name -> common.FailureDetails
-	289, // 354: common.SegmentType.uuid:type_name -> common.UUIDConstraint
-	290, // 355: common.SegmentType.uint64:type_name -> common.Uint64Constraint
-	291, // 356: common.SegmentType.bytes:type_name -> common.BytesConstraint
-	13,  // 357: common.AccountType.persistence:type_name -> common.AccountTypePersistence
-	354, // 358: common.AccountType.segment_types:type_name -> common.AccountType.SegmentTypesEntry
-	292, // 359: common.AddedAccountTypeLog.account_type:type_name -> common.AccountType
-	12,  // 360: common.UpdatedDefaultEnforcementModeLog.enforcement_mode:type_name -> common.ChartEnforcementMode
-	309, // 361: common.QueryFilter.field:type_name -> common.FieldCondition
-	315, // 362: common.QueryFilter.address:type_name -> common.AddressMatch
-	305, // 363: common.QueryFilter.and:type_name -> common.AndFilter
-	306, // 364: common.QueryFilter.or:type_name -> common.OrFilter
-	307, // 365: common.QueryFilter.not:type_name -> common.NotFilter
-	297, // 366: common.QueryFilter.reference:type_name -> common.ReferenceCondition
-	302, // 367: common.QueryFilter.builtin_uint:type_name -> common.BuiltinUintCondition
-	300, // 368: common.QueryFilter.ledger:type_name -> common.LedgerCondition
-	301, // 369: common.QueryFilter.log_id:type_name -> common.LogIdCondition
-	303, // 370: common.QueryFilter.log_builtin_uint:type_name -> common.LogBuiltinUintCondition
-	304, // 371: common.QueryFilter.account_has_asset:type_name -> common.AccountHasAssetCondition
-	298, // 372: common.QueryFilter.reverted:type_name -> common.RevertedCondition
-	299, // 373: common.QueryFilter.audit:type_name -> common.AuditCondition
-	310, // 374: common.ReferenceCondition.cond:type_name -> common.StringCondition
-	14,  // 375: common.AuditCondition.field:type_name -> common.AuditField
-	310, // 376: common.AuditCondition.string_cond:type_name -> common.StringCondition
-	312, // 377: common.AuditCondition.uint_cond:type_name -> common.UintCondition
-	310, // 378: common.LedgerCondition.cond:type_name -> common.StringCondition
-	312, // 379: common.LogIdCondition.cond:type_name -> common.UintCondition
-	4,   // 380: common.BuiltinUintCondition.field:type_name -> common.TransactionBuiltinIndex
-	312, // 381: common.BuiltinUintCondition.cond:type_name -> common.UintCondition
-	6,   // 382: common.LogBuiltinUintCondition.field:type_name -> common.LogBuiltinIndex
-	312, // 383: common.LogBuiltinUintCondition.cond:type_name -> common.UintCondition
-	296, // 384: common.AndFilter.filters:type_name -> common.QueryFilter
-	296, // 385: common.OrFilter.filters:type_name -> common.QueryFilter
-	296, // 386: common.NotFilter.filter:type_name -> common.QueryFilter
-	308, // 387: common.FieldCondition.field:type_name -> common.FieldRef
-	310, // 388: common.FieldCondition.string_cond:type_name -> common.StringCondition
-	311, // 389: common.FieldCondition.int_cond:type_name -> common.IntCondition
-	312, // 390: common.FieldCondition.uint_cond:type_name -> common.UintCondition
-	313, // 391: common.FieldCondition.bool_cond:type_name -> common.BoolCondition
-	314, // 392: common.FieldCondition.exists_cond:type_name -> common.ExistsCondition
-	15,  // 393: common.AddressMatch.role:type_name -> common.AddressRole
-	296, // 394: common.PreparedQuery.filter:type_name -> common.QueryFilter
-	16,  // 395: common.PreparedQuery.target:type_name -> common.QueryTarget
-	28,  // 396: common.AggregatedVolume.input:type_name -> common.BigUint
-	28,  // 397: common.AggregatedVolume.output:type_name -> common.BigUint
-	317, // 398: common.AggregateResult.volumes:type_name -> common.AggregatedVolume
-	319, // 399: common.AggregateResult.groups:type_name -> common.GroupedAggregateResult
-	317, // 400: common.GroupedAggregateResult.volumes:type_name -> common.AggregatedVolume
-	36,  // 401: common.PreparedQueryCursor.account_data:type_name -> common.Account
-	26,  // 402: common.PreparedQueryCursor.transaction_data:type_name -> common.Transaction
-	46,  // 403: common.PreparedQueryCursor.log_data:type_name -> common.Log
-	323, // 404: common.AuthenticatedCaller.identity:type_name -> common.CallerIdentity
-	324, // 405: common.CallerSnapshot.authenticated:type_name -> common.AuthenticatedCaller
-	325, // 406: common.CallerSnapshot.anonymous:type_name -> common.AnonymousCaller
-	326, // 407: common.CallerSnapshot.system:type_name -> common.SystemCaller
-	327, // 408: common.CallerSnapshot.auth_disabled:type_name -> common.AuthDisabledCaller
-	329, // 409: common.BackupStorage.s3:type_name -> common.S3StorageConfig
-	330, // 410: common.BackupStorage.azure:type_name -> common.AzureStorageConfig
-	332, // 411: common.ListOptions.read:type_name -> common.ReadOptions
-	296, // 412: common.ListOptions.filter:type_name -> common.QueryFilter
-	335, // 413: common.CapabilityState.activations:type_name -> common.CapabilityActivation
-	355, // 414: common.AccountMetadataUpdated.account_metadata:type_name -> common.AccountMetadataUpdated.AccountMetadataEntry
-	21,  // 415: common.MetadataMap.ValuesEntry.value:type_name -> common.MetadataValue
-	21,  // 416: common.Transaction.MetadataEntry.value:type_name -> common.MetadataValue
-	32,  // 417: common.PostCommitVolumes.VolumesByAccountEntry.value:type_name -> common.VolumesByAssets
-	21,  // 418: common.Account.MetadataEntry.value:type_name -> common.MetadataValue
-	39,  // 419: common.MetadataSchema.AccountFieldsEntry.value:type_name -> common.MetadataFieldSchema
-	39,  // 420: common.MetadataSchema.TransactionFieldsEntry.value:type_name -> common.MetadataFieldSchema
-	39,  // 421: common.MetadataSchema.LedgerFieldsEntry.value:type_name -> common.MetadataFieldSchema
-	21,  // 422: common.SavedLedgerMetadataLog.MetadataEntry.value:type_name -> common.MetadataValue
-	292, // 423: common.CreatedLedgerLog.AccountTypesEntry.value:type_name -> common.AccountType
-	21,  // 424: common.CreatedLedgerLog.MetadataEntry.value:type_name -> common.MetadataValue
-	22,  // 425: common.CreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	21,  // 426: common.SavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
-	292, // 427: common.LedgerInfo.AccountTypesEntry.value:type_name -> common.AccountType
-	21,  // 428: common.LedgerInfo.MetadataEntry.value:type_name -> common.MetadataValue
-	21,  // 429: common.SaveMetadataCommand.MetadataEntry.value:type_name -> common.MetadataValue
-	21,  // 430: common.TransactionState.MetadataEntry.value:type_name -> common.MetadataValue
-	288, // 431: common.AccountType.SegmentTypesEntry.value:type_name -> common.SegmentType
-	22,  // 432: common.AccountMetadataUpdated.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	357, // 433: common.auth_policy:extendee -> google.protobuf.MethodOptions
-	358, // 434: common.ledger_json:extendee -> google.protobuf.MessageOptions
-	359, // 435: common.ledger_json_default:extendee -> google.protobuf.FileOptions
-	358, // 436: common.ledger_json_manual:extendee -> google.protobuf.MessageOptions
-	360, // 437: common.allowed_query_targets:extendee -> google.protobuf.FieldOptions
-	360, // 438: common.valid_on_no_query_target:extendee -> google.protobuf.FieldOptions
-	360, // 439: common.ledger_log_is_history:extendee -> google.protobuf.FieldOptions
-	360, // 440: common.sensitive:extendee -> google.protobuf.FieldOptions
-	360, // 441: common.sensitive_url:extendee -> google.protobuf.FieldOptions
-	360, // 442: common.failure_reason:extendee -> google.protobuf.FieldOptions
-	18,  // 443: common.auth_policy:type_name -> common.MethodAuthPolicy
-	16,  // 444: common.allowed_query_targets:type_name -> common.QueryTarget
-	11,  // 445: common.failure_reason:type_name -> common.ErrorReason
-	446, // [446:446] is the sub-list for method output_type
-	446, // [446:446] is the sub-list for method input_type
-	443, // [443:446] is the sub-list for extension type_name
-	433, // [433:443] is the sub-list for extension extendee
-	0,   // [0:433] is the sub-list for field type_name
+	19,  // 352: common.TransactionState.updated_at:type_name -> common.Timestamp
+	285, // 353: common.IdempotencyKeyValue.failure:type_name -> common.IdempotencyFailure
+	89,  // 354: common.IdempotencyFailure.details:type_name -> common.FailureDetails
+	289, // 355: common.SegmentType.uuid:type_name -> common.UUIDConstraint
+	290, // 356: common.SegmentType.uint64:type_name -> common.Uint64Constraint
+	291, // 357: common.SegmentType.bytes:type_name -> common.BytesConstraint
+	13,  // 358: common.AccountType.persistence:type_name -> common.AccountTypePersistence
+	354, // 359: common.AccountType.segment_types:type_name -> common.AccountType.SegmentTypesEntry
+	292, // 360: common.AddedAccountTypeLog.account_type:type_name -> common.AccountType
+	12,  // 361: common.UpdatedDefaultEnforcementModeLog.enforcement_mode:type_name -> common.ChartEnforcementMode
+	309, // 362: common.QueryFilter.field:type_name -> common.FieldCondition
+	315, // 363: common.QueryFilter.address:type_name -> common.AddressMatch
+	305, // 364: common.QueryFilter.and:type_name -> common.AndFilter
+	306, // 365: common.QueryFilter.or:type_name -> common.OrFilter
+	307, // 366: common.QueryFilter.not:type_name -> common.NotFilter
+	297, // 367: common.QueryFilter.reference:type_name -> common.ReferenceCondition
+	302, // 368: common.QueryFilter.builtin_uint:type_name -> common.BuiltinUintCondition
+	300, // 369: common.QueryFilter.ledger:type_name -> common.LedgerCondition
+	301, // 370: common.QueryFilter.log_id:type_name -> common.LogIdCondition
+	303, // 371: common.QueryFilter.log_builtin_uint:type_name -> common.LogBuiltinUintCondition
+	304, // 372: common.QueryFilter.account_has_asset:type_name -> common.AccountHasAssetCondition
+	298, // 373: common.QueryFilter.reverted:type_name -> common.RevertedCondition
+	299, // 374: common.QueryFilter.audit:type_name -> common.AuditCondition
+	310, // 375: common.ReferenceCondition.cond:type_name -> common.StringCondition
+	14,  // 376: common.AuditCondition.field:type_name -> common.AuditField
+	310, // 377: common.AuditCondition.string_cond:type_name -> common.StringCondition
+	312, // 378: common.AuditCondition.uint_cond:type_name -> common.UintCondition
+	310, // 379: common.LedgerCondition.cond:type_name -> common.StringCondition
+	312, // 380: common.LogIdCondition.cond:type_name -> common.UintCondition
+	4,   // 381: common.BuiltinUintCondition.field:type_name -> common.TransactionBuiltinIndex
+	312, // 382: common.BuiltinUintCondition.cond:type_name -> common.UintCondition
+	6,   // 383: common.LogBuiltinUintCondition.field:type_name -> common.LogBuiltinIndex
+	312, // 384: common.LogBuiltinUintCondition.cond:type_name -> common.UintCondition
+	296, // 385: common.AndFilter.filters:type_name -> common.QueryFilter
+	296, // 386: common.OrFilter.filters:type_name -> common.QueryFilter
+	296, // 387: common.NotFilter.filter:type_name -> common.QueryFilter
+	308, // 388: common.FieldCondition.field:type_name -> common.FieldRef
+	310, // 389: common.FieldCondition.string_cond:type_name -> common.StringCondition
+	311, // 390: common.FieldCondition.int_cond:type_name -> common.IntCondition
+	312, // 391: common.FieldCondition.uint_cond:type_name -> common.UintCondition
+	313, // 392: common.FieldCondition.bool_cond:type_name -> common.BoolCondition
+	314, // 393: common.FieldCondition.exists_cond:type_name -> common.ExistsCondition
+	15,  // 394: common.AddressMatch.role:type_name -> common.AddressRole
+	296, // 395: common.PreparedQuery.filter:type_name -> common.QueryFilter
+	16,  // 396: common.PreparedQuery.target:type_name -> common.QueryTarget
+	28,  // 397: common.AggregatedVolume.input:type_name -> common.BigUint
+	28,  // 398: common.AggregatedVolume.output:type_name -> common.BigUint
+	317, // 399: common.AggregateResult.volumes:type_name -> common.AggregatedVolume
+	319, // 400: common.AggregateResult.groups:type_name -> common.GroupedAggregateResult
+	317, // 401: common.GroupedAggregateResult.volumes:type_name -> common.AggregatedVolume
+	36,  // 402: common.PreparedQueryCursor.account_data:type_name -> common.Account
+	26,  // 403: common.PreparedQueryCursor.transaction_data:type_name -> common.Transaction
+	46,  // 404: common.PreparedQueryCursor.log_data:type_name -> common.Log
+	323, // 405: common.AuthenticatedCaller.identity:type_name -> common.CallerIdentity
+	324, // 406: common.CallerSnapshot.authenticated:type_name -> common.AuthenticatedCaller
+	325, // 407: common.CallerSnapshot.anonymous:type_name -> common.AnonymousCaller
+	326, // 408: common.CallerSnapshot.system:type_name -> common.SystemCaller
+	327, // 409: common.CallerSnapshot.auth_disabled:type_name -> common.AuthDisabledCaller
+	329, // 410: common.BackupStorage.s3:type_name -> common.S3StorageConfig
+	330, // 411: common.BackupStorage.azure:type_name -> common.AzureStorageConfig
+	332, // 412: common.ListOptions.read:type_name -> common.ReadOptions
+	296, // 413: common.ListOptions.filter:type_name -> common.QueryFilter
+	335, // 414: common.CapabilityState.activations:type_name -> common.CapabilityActivation
+	355, // 415: common.AccountMetadataUpdated.account_metadata:type_name -> common.AccountMetadataUpdated.AccountMetadataEntry
+	21,  // 416: common.MetadataMap.ValuesEntry.value:type_name -> common.MetadataValue
+	21,  // 417: common.Transaction.MetadataEntry.value:type_name -> common.MetadataValue
+	32,  // 418: common.PostCommitVolumes.VolumesByAccountEntry.value:type_name -> common.VolumesByAssets
+	21,  // 419: common.Account.MetadataEntry.value:type_name -> common.MetadataValue
+	39,  // 420: common.MetadataSchema.AccountFieldsEntry.value:type_name -> common.MetadataFieldSchema
+	39,  // 421: common.MetadataSchema.TransactionFieldsEntry.value:type_name -> common.MetadataFieldSchema
+	39,  // 422: common.MetadataSchema.LedgerFieldsEntry.value:type_name -> common.MetadataFieldSchema
+	21,  // 423: common.SavedLedgerMetadataLog.MetadataEntry.value:type_name -> common.MetadataValue
+	292, // 424: common.CreatedLedgerLog.AccountTypesEntry.value:type_name -> common.AccountType
+	21,  // 425: common.CreatedLedgerLog.MetadataEntry.value:type_name -> common.MetadataValue
+	22,  // 426: common.CreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	21,  // 427: common.SavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
+	292, // 428: common.LedgerInfo.AccountTypesEntry.value:type_name -> common.AccountType
+	21,  // 429: common.LedgerInfo.MetadataEntry.value:type_name -> common.MetadataValue
+	21,  // 430: common.SaveMetadataCommand.MetadataEntry.value:type_name -> common.MetadataValue
+	21,  // 431: common.TransactionState.MetadataEntry.value:type_name -> common.MetadataValue
+	288, // 432: common.AccountType.SegmentTypesEntry.value:type_name -> common.SegmentType
+	22,  // 433: common.AccountMetadataUpdated.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	357, // 434: common.auth_policy:extendee -> google.protobuf.MethodOptions
+	358, // 435: common.ledger_json:extendee -> google.protobuf.MessageOptions
+	359, // 436: common.ledger_json_default:extendee -> google.protobuf.FileOptions
+	358, // 437: common.ledger_json_manual:extendee -> google.protobuf.MessageOptions
+	360, // 438: common.allowed_query_targets:extendee -> google.protobuf.FieldOptions
+	360, // 439: common.valid_on_no_query_target:extendee -> google.protobuf.FieldOptions
+	360, // 440: common.ledger_log_is_history:extendee -> google.protobuf.FieldOptions
+	360, // 441: common.sensitive:extendee -> google.protobuf.FieldOptions
+	360, // 442: common.sensitive_url:extendee -> google.protobuf.FieldOptions
+	360, // 443: common.failure_reason:extendee -> google.protobuf.FieldOptions
+	18,  // 444: common.auth_policy:type_name -> common.MethodAuthPolicy
+	16,  // 445: common.allowed_query_targets:type_name -> common.QueryTarget
+	11,  // 446: common.failure_reason:type_name -> common.ErrorReason
+	447, // [447:447] is the sub-list for method output_type
+	447, // [447:447] is the sub-list for method input_type
+	444, // [444:447] is the sub-list for extension type_name
+	434, // [434:444] is the sub-list for extension extendee
+	0,   // [0:434] is the sub-list for field type_name
 }
 
 func init() { file_common_proto_init() }

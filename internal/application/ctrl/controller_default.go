@@ -301,6 +301,12 @@ func assembleTransactionFromState(ctx context.Context, reader dal.PebbleReader, 
 	tx.RevertedAt = state.GetRevertedAt()
 	tx.RevertsTransaction = state.GetRevertsTransaction()
 
+	// Absent when nothing changed the transaction after its creation, or when
+	// every change predates capability TransactionUpdatedAt.
+	if updatedAt := state.GetUpdatedAt(); updatedAt != nil {
+		tx.UpdatedAt = updatedAt
+	}
+
 	// The state carries the current metadata (the create-time snapshot plus
 	// every applied add/delete) and is authoritative even when empty; the
 	// create log only holds the create-time snapshot.

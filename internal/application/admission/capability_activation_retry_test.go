@@ -123,3 +123,45 @@ func TestCapabilityActivationDoesNotRetryAfterSubmission(t *testing.T) {
 	_, err := admission.Admit(attributedTestContext(t.Context()), businessWrite("activation-submitted"))
 	require.ErrorIs(t, err, capabilities.ErrActivationPending)
 }
+
+func TestAdmissionMarksEachCapabilityFromItsOwnActivation(t *testing.T) {
+	t.Parallel()
+	store := createTestStore(t)
+	policy, err := query.ReadClusterPolicy(store)
+	require.NoError(t, err)
+	policy.CapabilityActivations = []*commonpb.CapabilityActivation{{Id: uint32(capabilities.TransactionUpdatedAt), Active: true}}
+	batch := store.OpenWriteSession()
+	require.NoError(t, state.SaveClusterPolicy(batch, policy))
+	require.NoError(t, batch.Commit())
+
+	var marked [][]uint32
+	proposer := NewMockProposer(gomock.NewController(t))
+	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, proposal *node.Proposal) (*futures.Future[state.ApplyResult], error) {
+		decoded := &raftcmdpb.Proposal{}
+		require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
+		marked = append(marked, decoded.GetRequiredCapabilities())
+		proposal.Resolve(nil, nil)
+		future := futures.New[state.ApplyResult]()
+		future.Resolve(state.ApplyResult{AppliedIndex: uint64(len(marked))}, nil)
+
+		return future, nil
+	}).Times(2)
+	admission, _ := createTestAdmissionWithReader(t, store, proposer)
+	for _, action := range []*servicepb.LedgerAction{
+		{Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: &servicepb.CreateTransactionPayload{
+			Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}},
+		}}},
+		{Data: &servicepb.LedgerAction_AddMetadata{AddMetadata: &commonpb.SaveMetadataCommand{
+			Target:   &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: 0}},
+			Metadata: map[string]*commonpb.MetadataValue{"k": commonpb.NewStringValue("v")},
+		}}},
+	} {
+		request := servicepb.UnsignedApplyRequest("", &servicepb.Request{Type: &servicepb.Request_Apply{
+			Apply: &servicepb.LedgerApplyRequest{Ledger: testLedgerName, Action: action},
+		}})
+		_, err := admission.Admit(attributedTestContext(t.Context()), request)
+		require.NoError(t, err)
+	}
+	require.Equal(t, [][]uint32{nil, {uint32(capabilities.TransactionUpdatedAt)}}, marked,
+		"a transaction create stays unmarked while only TransactionUpdatedAt is active")
+}

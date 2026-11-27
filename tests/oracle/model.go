@@ -455,6 +455,7 @@ func txTerm(idx int, tx *txRecord) Digest {
 	t.u64(tx.insertedAt.GetData())
 	t.boolean(tx.revertedAt != nil)
 	t.u64(tx.revertedAt.GetData())
+	t.boolean(tx.changed)
 
 	// The snapshot is frozen at the transaction's own sequence, so two states
 	// agreeing on current balances can still disagree on it.
@@ -775,6 +776,10 @@ type txRecord struct {
 	revertedBy         uint64
 	revertedAt         *commonpb.Timestamp
 	revertsTransaction uint64
+	// changed marks a transaction changed after its creation: a metadata save
+	// that adds a key or changes a value, a metadata delete, or being reverted. Only a changed
+	// transaction may serve an updatedAt later than its insertedAt.
+	changed bool
 	// scripted marks a create that ran a script, inline or by reference, and
 	// template names the library script a reference ran ("" otherwise): the
 	// usage counters derive from them.
@@ -1750,6 +1755,7 @@ func (s *LedgerState) applyRevert(
 	reverted.reverted = true
 	reverted.revertedBy = revertID
 	reverted.revertedAt = revertTS
+	reverted.changed = true
 	s.txs = s.txs.Set(int(id-1), &reverted)
 
 	s.txs = s.txs.Append(&txRecord{
@@ -2012,6 +2018,11 @@ func (s *LedgerState) applyAddTxMetadata(id uint64, md map[string]*commonpb.Meta
 	// value copy carries every field, including the revert relationships.
 	updated := *old
 	updated.metadata = meta
+	for key, value := range md {
+		if prev, ok := old.metadata[key]; !ok || !prev.EqualVT(value) {
+			updated.changed = true
+		}
+	}
 	s.txs = s.txs.Set(int(id-1), &updated)
 
 	return OrderResult{OK: true, Meta: &metaEffect{saved: md}}
@@ -2049,6 +2060,7 @@ func (s *LedgerState) applyDeleteMetadata(cmd *commonpb.DeleteMetadataCommand) O
 		// value copy carries every field, including the revert relationships.
 		updated := *old
 		updated.metadata = meta
+		updated.changed = true
 		s.txs = s.txs.Set(int(id-1), &updated)
 
 		return OrderResult{OK: true}

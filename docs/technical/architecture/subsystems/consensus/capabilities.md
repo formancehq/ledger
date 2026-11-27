@@ -110,6 +110,26 @@ marker before one marshal. The read is outside the shared proposal lock; the
 admission gate still reads current policy for its final membership and
 activation check. There is no second decode of the serialized proposal.
 
+Capability ID 2 (`TransactionUpdatedAt`) marks proposals that change an
+existing transaction: a transaction-target SaveMetadata or DeleteMetadata, a
+RevertTransaction, and the mirror SavedMetadata, DeletedMetadata and
+RevertedTransaction entries. A marked order stamps
+`TransactionState.updated_at` on the changed transaction with the proposal's
+effective date, or with the source v2 log date for a mirror entry. As in v2,
+only a change stamps: a save must add a key or change a value, and a mirror
+delete must remove an existing key. A marked mirror metadata entry on a
+transaction without a source date is rejected. Reads serve the stamp as the
+transaction's `updatedAt` and fall back to the creation log value when it is
+absent. Unmarked orders never stamp, so a change committed before activation
+leaves `updatedAt` at the creation stamp; existing data is not backfilled.
+The capability exists because binaries without it do not write the field: an
+unmarked proposal applies identically on old and new voters. The checker
+re-derives the stamp from the chain-bound order of each marked audit entry.
+
+Each capability is selected from its own committed activation: a proposal
+carrying both a transaction create and a transaction update declares ID 1
+only when ID 1 is active and ID 2 only when ID 2 is active.
+
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.
 2. The order declares the capability that selects the behavior during FSM

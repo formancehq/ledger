@@ -158,8 +158,10 @@ Created/reverted entries preserve source log date separately from business
 timestamp. Their resulting transaction `insertedAt` and `updatedAt` use the
 source date; the enclosing v3 ledger log still uses its apply scope date.
 Business timestamp fallback has its own implementation in the transaction
-handlers. Metadata updates and fields absent from a particular variant require
-their own contract; this domain does not assert lossless copying of every v2
+handlers. Under capability 2 the source date also stamps `updatedAt` on a
+transaction whose metadata an entry changes or that a revert targets. Other
+metadata updates and fields absent from a particular variant require their own
+contract; this domain does not assert lossless copying of every v2
 field into every v3 record.
 
 The worker initially reads both `LastMirrorV2LogId` and `NextTransactionId` from

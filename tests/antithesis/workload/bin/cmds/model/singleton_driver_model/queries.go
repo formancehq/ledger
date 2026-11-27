@@ -945,6 +945,7 @@ type txRecordView interface {
 	InsertedAt() *commonpb.Timestamp
 	RevertedBy() uint64
 	RevertedAt() *commonpb.Timestamp
+	Changed() bool
 	RevertsTransaction() uint64
 	IndexedAddrs() map[string]uint8
 	PostCommitVolumes() map[oracle.VolumeKey]oracle.VolumePair
@@ -974,13 +975,15 @@ func txRecordMatches(rec txRecordView, serverTx *commonpb.Transaction) bool {
 		raOK = serverTx.GetRevertedAt() == nil
 	}
 
-	// updated_at is stamped once, from the same proposal date as inserted_at
-	// (processor_transaction.go, processor_revert_transaction.go), and nothing
-	// bumps it afterwards — not a metadata save, not being reverted. So the
-	// two must agree on every served row, whether or not the model learned the
-	// value.
-	if serverTx.GetUpdatedAt().GetData() != serverTx.GetInsertedAt().GetData() ||
-		(serverTx.GetUpdatedAt() == nil) != (serverTx.GetInsertedAt() == nil) {
+	// updatedAt is the insertion stamp until a later change (metadata save or
+	// delete, being reverted) moves it to that change's date; changes committed
+	// before capability TransactionUpdatedAt activated leave it in place
+	// (openapi.yml, TransactionResponse.updatedAt). The model knows neither the
+	// change dates nor the activation point, so a changed row is bounded below
+	// by insertedAt and an unchanged row must still serve insertedAt.
+	updated, inserted := serverTx.GetUpdatedAt(), serverTx.GetInsertedAt()
+	if (updated == nil) != (inserted == nil) || updated.GetData() < inserted.GetData() ||
+		(!rec.Changed() && updated.GetData() != inserted.GetData()) {
 		return false
 	}
 

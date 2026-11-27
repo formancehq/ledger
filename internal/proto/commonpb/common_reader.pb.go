@@ -22580,6 +22580,7 @@ type TransactionStateReader interface {
 	GetPostings() PostingListReader
 	GetRevertedAt() TimestampReader
 	GetRevertsTransaction() uint64
+	GetUpdatedAt() TimestampReader
 	Mutate() *TransactionState
 }
 
@@ -22619,6 +22620,14 @@ func (r *transactionStateReadonly) GetRevertedAt() TimestampReader {
 
 func (r *transactionStateReadonly) GetRevertsTransaction() uint64 {
 	return (*TransactionState)(r).GetRevertsTransaction()
+}
+
+func (r *transactionStateReadonly) GetUpdatedAt() TimestampReader {
+	v := (*TransactionState)(r).GetUpdatedAt()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
 }
 
 func (r *transactionStateReadonly) Mutate() *TransactionState {

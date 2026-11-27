@@ -349,12 +349,11 @@ func serverTxFromRec(rec txRecordView) *commonpb.Transaction {
 		RevertsTransaction:    rec.RevertsTransaction(),
 		Timestamp:             rec.Timestamp(),
 		InsertedAt:            rec.InsertedAt(),
-		// Stamped from the same proposal date as inserted_at and never bumped.
-		UpdatedAt:         rec.InsertedAt(),
-		RevertedAt:        rec.RevertedAt(),
-		Postings:          rec.Postings(),
-		Metadata:          rec.Metadata(),
-		PostCommitVolumes: serverPCVFromRec(rec),
+		UpdatedAt:             rec.InsertedAt(),
+		RevertedAt:            rec.RevertedAt(),
+		Postings:              rec.Postings(),
+		Metadata:              rec.Metadata(),
+		PostCommitVolumes:     serverPCVFromRec(rec),
 	}
 }
 
@@ -735,25 +734,51 @@ func TestTxRecordMatches_LearnedInsertedAt(t *testing.T) {
 		"an unlearned inserted_at stays server-dated and unchecked")
 }
 
-// updated_at is stamped from the same proposal date as inserted_at and nothing
-// bumps it afterwards, so a row where the two disagree is corrupt regardless of
-// what the model learned.
-func TestTxRecordMatches_UpdatedAtTracksInsertedAt(t *testing.T) {
+// An unchanged transaction serves its insertion stamp as updatedAt; a changed
+// one may serve a later change date, never an earlier one, and never none.
+func TestTxRecordMatches_UpdatedAt(t *testing.T) {
 	t.Parallel()
 
 	gs := buildGlobal(t, oracletest.TxReqL("L", "world", "acc:1", "USD", 5))
 	gs.LearnTxStamps("L", 1, stamp(100), stamp(110), nil)
 
 	rec := gs.Ledger("L").Txs().Get(0)
+	require.False(t, rec.Changed())
 	require.True(t, txRecordMatches(rec, serverTxFromRec(rec)))
 
 	drifted := serverTxFromRec(rec)
 	drifted.UpdatedAt = stamp(111)
-	require.False(t, txRecordMatches(rec, drifted), "a bumped updated_at is a finding")
+	require.False(t, txRecordMatches(rec, drifted), "an unchanged transaction must not move updated_at")
 
 	missing := serverTxFromRec(rec)
 	missing.UpdatedAt = nil
-	require.False(t, txRecordMatches(rec, missing), "so is dropping it")
+	require.False(t, txRecordMatches(rec, missing), "dropping updated_at is a finding")
+
+	withMeta := oracletest.TxReqL("L", "world", "acc:1", "USD", 5)
+	withMeta.GetApply().GetAction().GetCreateTransaction().Metadata = map[string]*commonpb.MetadataValue{"k": commonpb.NewStringValue("v")}
+	same := buildGlobalSeparateBulks(t, withMeta,
+		oracletest.AddTxMetaReq(1, map[string]*commonpb.MetadataValue{"k": commonpb.NewStringValue("v")}))
+	require.False(t, same.Ledger("L").Txs().Get(0).Changed(), "saving the current value changes nothing")
+
+	for name, change := range map[string]*servicepb.Request{
+		"metadata save": oracletest.AddTxMetaReq(1, map[string]*commonpb.MetadataValue{"k": commonpb.NewStringValue("v")}),
+		"revert":        oracletest.RevertReqL("L", 1, true),
+	} {
+		changed := buildGlobalSeparateBulks(t, oracletest.TxReqL("L", "world", "acc:1", "USD", 5), change)
+		changed.LearnTxStamps("L", 1, stamp(100), stamp(110), nil)
+		rec := changed.Ledger("L").Txs().Get(0)
+		require.True(t, rec.Changed(), name)
+
+		row := serverTxFromRec(rec)
+		row.RevertedAt = nil
+		require.True(t, txRecordMatches(rec, row), "%s: a change committed before activation keeps the insertion stamp", name)
+		row.UpdatedAt = stamp(111)
+		require.True(t, txRecordMatches(rec, row), "%s: a later change date is valid", name)
+		row.UpdatedAt = stamp(109)
+		require.False(t, txRecordMatches(rec, row), "%s: updated_at before inserted_at is a finding", name)
+		row.UpdatedAt = nil
+		require.False(t, txRecordMatches(rec, row), "%s: dropping updated_at is a finding", name)
+	}
 }
 
 // The post-commit snapshot is frozen at the transaction's own sequence, so a

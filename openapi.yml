@@ -7646,7 +7646,11 @@ components:
         updatedAt:
           type: string
           format: date-time
-          description: Last update timestamp
+          description: >-
+            Date of the last change to the transaction: its insertion, a
+            metadata save or delete that changes its metadata, or its revert.
+            Changes committed before the cluster activated transaction update
+            tracking leave the insertion date in place.
         revertedAt:
           type: string
           format: date-time

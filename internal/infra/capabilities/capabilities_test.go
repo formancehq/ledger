@@ -212,3 +212,82 @@ func TestReadyIgnoresUnsupportedAdvertisedIDs(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{1}, ready)
 }
+
+func ledgerScopedOrder(payload *raftcmdpb.LedgerScopedOrder) *raftcmdpb.Order {
+	return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: payload}}
+}
+
+func applyOrder(apply *raftcmdpb.LedgerApplyOrder) *raftcmdpb.Order {
+	return ledgerScopedOrder(&raftcmdpb.LedgerScopedOrder{Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: apply}})
+}
+
+func mirrorOrder(entry *raftcmdpb.MirrorLogEntry) *raftcmdpb.Order {
+	return ledgerScopedOrder(&raftcmdpb.LedgerScopedOrder{Payload: &raftcmdpb.LedgerScopedOrder_MirrorIngest{MirrorIngest: &raftcmdpb.MirrorIngestOrder{Entry: entry}}})
+}
+
+func TestSelectMarksTransactionUpdates(t *testing.T) {
+	t.Parallel()
+	txTarget := &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: 1}}
+	accountTarget := &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "alice"}}}
+	create := applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}}})
+	saveTx := applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{AddMetadata: &raftcmdpb.SaveMetadataOrder{Target: txTarget}}})
+
+	for _, tc := range []struct {
+		name   string
+		orders []*raftcmdpb.Order
+		want   []uint32
+	}{
+		{name: "transaction metadata save", orders: []*raftcmdpb.Order{saveTx}, want: []uint32{uint32(TransactionUpdatedAt)}},
+		{name: "transaction metadata delete", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &raftcmdpb.DeleteMetadataOrder{Target: txTarget}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
+		{name: "revert", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: &raftcmdpb.RevertTransactionOrder{}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
+		{name: "account metadata", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{AddMetadata: &raftcmdpb.SaveMetadataOrder{Target: accountTarget}}})}},
+		{name: "mirror transaction metadata save", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_SavedMetadata{SavedMetadata: &raftcmdpb.MirrorSavedMetadata{Target: txTarget}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
+		{name: "mirror transaction metadata delete", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_DeletedMetadata{DeletedMetadata: &raftcmdpb.MirrorDeletedMetadata{Target: txTarget}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
+		{name: "mirror revert", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_RevertedTransaction{RevertedTransaction: &raftcmdpb.MirrorRevertedTransaction{}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
+		{name: "mirror account metadata", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_SavedMetadata{SavedMetadata: &raftcmdpb.MirrorSavedMetadata{Target: accountTarget}}})}},
+		{name: "mirror created transaction", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_CreatedTransaction{CreatedTransaction: &raftcmdpb.MirrorCreatedTransaction{}}})}},
+		{name: "mixed batch", orders: []*raftcmdpb.Order{saveTx, create}, want: []uint32{uint32(StrictAccountTypes), uint32(TransactionUpdatedAt)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, Select(tc.orders, SupportedIDs()))
+		})
+	}
+}
+
+func TestSelectForPolicySelectsEachCapabilityFromItsOwnActivation(t *testing.T) {
+	t.Parallel()
+	txTarget := &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: 1}}
+	orders := []*raftcmdpb.Order{
+		applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{AddMetadata: &raftcmdpb.SaveMetadataOrder{Target: txTarget}}}),
+		applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}}}),
+	}
+	for _, tc := range []struct {
+		active []CapabilityID
+		want   []uint32
+	}{
+		{},
+		{active: []CapabilityID{StrictAccountTypes}, want: []uint32{uint32(StrictAccountTypes)}},
+		{active: []CapabilityID{TransactionUpdatedAt}, want: []uint32{uint32(TransactionUpdatedAt)}},
+		{active: []CapabilityID{TransactionUpdatedAt, StrictAccountTypes}, want: []uint32{uint32(StrictAccountTypes), uint32(TransactionUpdatedAt)}},
+	} {
+		policy := &commonpb.ClusterPolicy{}
+		for _, id := range tc.active {
+			policy.CapabilityActivations = append(policy.CapabilityActivations, &commonpb.CapabilityActivation{Id: uint32(id), Active: true})
+		}
+		proposal := &raftcmdpb.Proposal{Orders: orders, RequiredCapabilities: []uint32{99}}
+		require.NoError(t, SelectForPolicy(proposal, policy))
+		require.Equal(t, tc.want, proposal.GetRequiredCapabilities(), "active %v", tc.active)
+	}
+}
+
+func TestTransactionUpdatedAtActivation(t *testing.T) {
+	t.Parallel()
+	member := Member{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()}
+	state := capabilityState()
+	require.False(t, Evaluate(state, []CapabilityID{TransactionUpdatedAt}, true, []Member{member}).Allowed)
+	state.Activations[TransactionUpdatedAt] = true
+	require.True(t, Evaluate(state, []CapabilityID{TransactionUpdatedAt}, true, []Member{member}).Allowed)
+	member.Capabilities = []CapabilityID{StrictAccountTypes}
+	require.False(t, Evaluate(state, []CapabilityID{TransactionUpdatedAt}, true, []Member{member}).Allowed)
+}
