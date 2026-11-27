@@ -37,163 +37,36 @@ while waiting for Raft, uploading, publishing or pruning. Unrelated destinations
 remain independent. A rejected or failed attempt releases its own local
 reservation. If Start committed but a terminal proposal did not, the durable
 RUNNING job still blocks retries until cleanup commits Fail.
+The destination mutex is separate from the leadership-context mutex, so the
+synchronous leadership-loss callback can cancel uploads during a scan. The FSM
+registry lock is held only while copying immutable active destination pointers;
+normalization and hashing run after that lock is released. A miss scans every
+active job, O(jobs × destination size); a match exits early. The representative
+`BenchmarkActiveDestinationIdentity` measures 0, 10 and 100 active jobs.
 
-The persisted `CanonicalDestinationKey`, destination payloads, job/history rows
-and FSM lifecycle application remain unchanged. Protocol revision stays at 40;
-no storage or API migration is required. During a rolling deployment, the
-protection applies when the leader is upgraded. Pause backups while an older
-leader can admit them; rollback likewise requires backups to remain paused until
-the protection is restored. This change cannot repair objects already deleted
-by competing writers.
+The persisted `CanonicalDestinationKey`, destination payloads and job/history
+rows remain unchanged. Capability 2 selects physical-destination exclusion for
+new backup `Start` proposals. An unmarked historical `Start` keeps the released
+FSM rule during replay. A marked `Start` compares its normalized physical
+identity with every active job, including unmarked jobs, before storing a job
+under the released key. Complete and Fail retain their existing behavior.
+No persisted job migration or checkpoint, snapshot, audit or business format
+change is required.
+Protocol revision remains 40. Both published backup RPCs use this admission path.
 
-A manifest records the executor node as an optional hint. The next leader prefers
-that node if it is a follower and the request uses explicit credentials or the
-nodes' ambient provider credential chain. The follower observes the applied
-`BackupOrder.Start` with `remote_execution=true`, waits for durable local
-application of that Start index, then prepares the checkpoint and writes its
-result to object storage. An absent or false mode is leader-local, so a former
-leader cannot restart its own job when it becomes a follower. Observing the
-active job alone is insufficient because the FSM exposes it while its Pebble
-batch is still pending. The leader rejects a remote checkpoint below that index
-before publishing its manifest.
-This readiness wait is limited to 30 seconds. Heartbeats begin only after it
-succeeds; on timeout the follower reports failure and the leader records a
-failed job. If the failure report cannot be written, the unrenewed
-45-second lease expires instead.
-The follower retries object-store client initialization up to three times,
-one second apart. If all attempts fail, it sends no heartbeat or result;
-the leader's 45-second lease expires and the leader fails the job.
-The leader alone validates that result and conditionally publishes the manifest
-using the previous ETag. Before committing the publication intent, it checks
-every referenced object key with at most 16 concurrent existence requests; a
-missing object or failed check prevents publication. It then proposes
-`BackupOrder.Complete`. After the follower reports its result, the coordinator
-checks the result token and prepared-manifest reference, takes over the remote
-lease, then downloads and verifies the manifest while it owns the liveness
-marker. A slow manifest download cannot expire the follower lease. The
-coordinator retries transient manifest GET and body-read failures for up to
-45 seconds after the first failed read, while invalid references, hash mismatches, and
-malformed manifests fail immediately. It remains live until publication and
-terminal apply finish. A stale
-orphan `Fail` submitted after `PublishIntent` is a proposal rejection, not an
-FSM failure. Transient result or heartbeat read errors, including errors while
-streaming the result body, are retried while the
-45-second lease is live; malformed and wrong-generation results fail
-immediately. A follower never publishes the manifest or deletes
-objects. If the selected node cannot start, loses its heartbeat, or fails, the
-leader proposes Fail and returns the
-error. An unreachable member remains the preferred executor, so its next
-attempt also fails visibly. Once Raft removes that member, the leader selects
-itself for the next backup; successful publication then records the leader as
-the new preferred executor. Azure uses the same path. Explicit S3 or Azure credentials
-are sealed with AES-256-GCM before Start is proposed. Raft, active transient
-state and checkpoint backups carry only ciphertext. Every node needs the same
-32-byte key through `--backup-credentials-key` (64 hex characters) or
-`BACKUP_CREDENTIALS_KEY`; the key is never committed to Raft. A missing key
-fails a backup that needs to carry credentials. A wrong key on the selected
-follower prevents it from opening storage and the coordinator fails the job
-after its lease expires. The operator creates a dedicated Kubernetes Secret
-and injects it in every pod regardless of TLS mode. Preserve that Secret when
-replacing the operator: losing it prevents recovery of in-flight jobs.
-Key rotation is not supported in this version; replacing the key while a
-sealed job is active makes that job unreadable.
-The published RC has no credential field in its Raft Start.
-
-`ClusterService.StartBackup` performs admission and waits only until the Start
-order is applied. Its response uses that applied index as a stable backup ID.
-The coordinator then runs under the leader lifecycle context, independent of
-the initiating RPC. A leadership loss cancels that execution; the successor
-reconciles the active job by the existing lease and publication protocol.
-If the connection drops while Start is being committed, the client can lose
-the response even though the backup proceeds. The Start index is not known to
-that client in this case; the terminal job later appears in retained history.
-`ClusterService.GetBackupStatus` routes to the leader. A Raft read
-barrier confirms quorum and waits for local apply before reading the active job
-or retained terminal history by Start index. A leadership or sync transition
-that prevents the barrier returns `Unavailable` so clients can retry. It exposes `running`,
-`publishing`, `complete`, or `failed`, with counters on completion. It does not
-expose partial upload counters or a percentage. A pruned terminal record is no
-longer addressable by this API. `ledgerctl store backup` is asynchronous by
-default; `--sync` polls this status API, and a CLI timeout or disconnect does
-not cancel an already started job. The operator uses `--sync` so its Kubernetes
-Job completes only when the backup reaches a terminal state.
-During terminal Raft apply, the active job leaves the FSM map before its
-history write commits. A redacted, in-memory running projection remains
-visible to status readers until the Pebble commit succeeds; the committed
-history then supplies the terminal result. This avoids a transient `NotFound`
-without reporting an uncommitted success or failure.
-
-`BackupOrder.Start` and its active
-`BackupJob` carry a `BackupCredentials` oneof. Starts use its sealed arm.
-The FSM clones the sealed envelope when it stores the
-active job and clears it from terminal history. This adds fields to internal
-Raft messages without changing existing field numbers or the public gRPC
-backup request. The manifest now carries a required format version.
-
-Raft holds a bounded
-reference to the last published manifest and its ETag per destination, plus
-the last manifest reference per executor node. The referenced object is stored
-under a content-addressed key in the destination before its reference is
-committed. Each read checks the key, exact size, and SHA-256; a missing or
-corrupt object fails the backup rather than trusting an unverified inventory.
-Ordinary backups fetch this object to select the previous checkpoint and to
-reuse the executor's SST hashes. The destination retains one publication reference. Its SST inventory is used only
-for the same destination; another destination may need different credentials,
-so its executor falls back to local prehashes or hashing the checkpoint.
-A node's inventory is usable only when its local
-`STORE_INCARNATION` sidecar matches the incarnation recorded with the backup.
-The sidecar survives process restarts and rotates before a checkpoint replaces
-`live/`. Node IDs and Pebble SST numbers alone do not identify bytes:
-`000010.sst` on two nodes can contain unrelated data. The inventory records a
-physical file namespace, not a cross-node content index.
-
-Both local and follower executors write the prepared manifest to a
-content-addressed object and a small job-specific result containing its
-reference. The coordinator commits `PublishIntent` with this key, exact size,
-SHA-256, expected ETag and store incarnation before its conditional manifest
-write. The prepared object is retained because both a pending intent and the
-last published Raft record can refer to it; this version has no object pruning.
-Prepared manifests have a 1 GiB decode limit; the result rendezvous object
-remains below its 64 MiB limit because it carries only the reference and
-upload counters. The successor verifies the prepared bytes before deciding
-whether to complete or fence a pending publication. If the object is missing
-or corrupt, it leaves the destination occupied for a later recovery attempt.
-After publication it reads back the manifest and ETag, then commits `Complete`,
-updating the destination record and executor inventory in the same FSM batch as
-job termination. A crash after publication but before `Complete` leaves the
-intent active. The successor compares storage with that intent and commits
-`Complete` if it matches. If storage still holds the old manifest, the successor
-conditionally writes a `publicationFence` field to change its ETag before
-committing a fenced `Fail` with only the new manifest version. The next backup
-reloads the fenced manifest from object storage; the Raft order remains bounded
-even when the manifest contains many SSTs. The old writer's conditional `PutObject` then
-fails. A failed S3 read or fence leaves the slot occupied for a later cleanup
-retry. On a chain with no prior restore point the fence is a manifest without
-checkpoint files, which restore rejects until the next successful backup
-replaces it. Local object-store jobs also keep sealed explicit credentials in
-their active Raft job so a successor can reconcile after leader failure;
-terminal history removes them.
-
-Terminal jobs are retained under `SubTransientBackupJobHistory`, ordered by
-completed Raft index and destination key. The committed `ClusterPolicy` limit
-prunes the oldest keys in the same apply batch as completion or failure, and a
-policy decrease prunes them at policy apply. Recovery rebuilds the ordered key
-index before apply resumes; the hot path never scans Pebble. The
-`ClusterService.ListBackupHistory` read returns bounded records from a local
-replica, newest first. It exposes counters and failure messages, but no
-credentials or publication manifests. Cross-cluster restore clears the history.
-`limit=0` returns every entry actually retained, including entries written
-before the current retention policy was applied.
-
-The leader's remote lease is identified by the existing
-`(job_id, started_at_applied_index, executor_node_id)` tuple. The heartbeat
-renews a 45-second in-memory liveness observation, with a five-second writer
-cadence. It is not permission to publish; the conditional manifest write is
-the object-store fence. Leadership changes clear the observation. A new leader
-reconciles an inherited publication intent or fails a job without one; the
-client may retry after the slot is free. An old leader's late upload cannot
-overwrite a fenced or newer manifest. The Start mode prevents an old leader
-that has become a follower from restarting its former local job.
+During rolling deployment an upgraded leader still uses local destination
+admission before capability 2 activates. It waits for its current leadership
+generation to catch up before scanning inherited jobs. New `Start` proposals
+remain unmarked until the committed cluster policy activates capability 2 after
+every member advertises support; proposals prepared after activation carry the
+marker. A proposal prepared before activation retains its unmarked semantics
+even if submission or apply occurs afterward. An old
+leader retains the original vulnerability, so pause scheduled/manual backups
+while one can accept them, drain current jobs, and resume after leadership is
+upgraded. After activation, a binary without capability 2 cannot safely replay
+new marked entries or boot against the active policy. Rollback requires a
+capability-aware binary retaining the new apply branch. This change cannot
+repair objects already deleted by competing writers.
 
 `RunBackup` requires the committed audit key. It calls `Store.Flush` before
 `Store.CreateTemporaryCheckpoint`, which calls

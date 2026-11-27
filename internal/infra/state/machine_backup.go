@@ -23,14 +23,14 @@ import (
 // proposals were removed: liveness is observed in-memory on the leader
 // (see internal/application/backup/cleanup.go), not from progress
 // staleness on the FSM side.
-func (fsm *Machine) applyBackupOrder(
-	batch *dal.WriteSession,
-	raftIndex uint64,
-	order *raftcmdpb.BackupOrder,
-) error {
+func (fsm *Machine) applyBackupOrder(batch *dal.WriteSession, raftIndex uint64, order *raftcmdpb.BackupOrder) error {
+	return fsm.applyBackupOrderWithPhysicalExclusion(batch, raftIndex, raftcmdpb.BackupKind_BACKUP_KIND_FULL, order, false)
+}
+
+func (fsm *Machine) applyBackupOrderWithPhysicalExclusion(batch *dal.WriteSession, raftIndex uint64, kind raftcmdpb.BackupKind, order *raftcmdpb.BackupOrder, physicalExclusion bool) error {
 	switch op := order.GetOp().(type) {
 	case *raftcmdpb.BackupOrder_Start:
-		return fsm.dispatchBackupStart(batch, raftIndex, raftcmdpb.BackupKind_BACKUP_KIND_FULL, op.Start)
+		return fsm.dispatchBackupStart(batch, raftIndex, kind, op.Start, physicalExclusion)
 	case *raftcmdpb.BackupOrder_Complete:
 		return fsm.dispatchBackupComplete(batch, raftIndex, op.Complete)
 	case *raftcmdpb.BackupOrder_PublishIntent:
@@ -51,8 +51,8 @@ func (fsm *Machine) applyBackupOrder(
 	}
 }
 
-func (fsm *Machine) dispatchBackupStart(batch *dal.WriteSession, raftIndex uint64, kind raftcmdpb.BackupKind, start *raftcmdpb.BackupOrderStart) error {
-	_, ok, err := fsm.Registry.BackupJobs.Start(batch, raftIndex, kind, start)
+func (fsm *Machine) dispatchBackupStart(batch *dal.WriteSession, raftIndex uint64, kind raftcmdpb.BackupKind, start *raftcmdpb.BackupOrderStart, physicalExclusion bool) error {
+	_, ok, err := fsm.Registry.BackupJobs.StartWithPhysicalExclusion(batch, raftIndex, kind, start, physicalExclusion)
 	if err != nil {
 		// Destination-busy or job_id-collision: business rejections,
 		// passed through verbatim. Other errors (Pebble write,

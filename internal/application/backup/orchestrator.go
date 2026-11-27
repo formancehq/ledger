@@ -247,6 +247,7 @@ type Orchestrator struct {
 	jobs             BackupJobState
 	memberIDs        func() []uint64
 	credentialCipher *CredentialCipher
+	waitLeaderReady func(context.Context) error
 	destinations     map[string]struct{}
 
 	// destinationMu guards local destination admission independently from leadership callbacks.
@@ -295,6 +296,11 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 	return o
 }
 
+// SetLeaderReadyWaiter installs the node readiness check before the orchestrator is shared.
+func (o *Orchestrator) SetLeaderReadyWaiter(wait func(context.Context) error) {
+	o.waitLeaderReady = wait
+}
+
 func (o *Orchestrator) reserveDestination(dst *raftcmdpb.BackupDestination) (string, error) {
 	key := admissionDestinationKey(dst)
 	o.destinationMu.Lock()
@@ -303,14 +309,12 @@ func (o *Orchestrator) reserveDestination(dst *raftcmdpb.BackupDestination) (str
 	if _, exists := o.destinations[key]; exists {
 		return "", state.ErrBackupInProgress
 	}
-	busy := false
-	o.jobs.ForEachActive(func(job *raftcmdpb.BackupJob) {
-		if admissionDestinationKey(job.GetDestination()) == key {
-			busy = true
+	if o.jobs != nil {
+		for _, destination := range o.jobs.ActiveDestinations() {
+			if admissionDestinationKey(destination) == key {
+				return "", state.ErrBackupInProgress
+			}
 		}
-	})
-	if busy {
-		return "", state.ErrBackupInProgress
 	}
 	o.destinations[key] = struct{}{}
 
@@ -360,7 +364,7 @@ func (o *Orchestrator) OnLeadershipChange(isLeader bool) {
 // caller's ctx ends OR leadership is lost. The returned cancel must
 // be called by the caller (deferred) to release the watcher goroutine
 // even on the happy path.
-func (o *Orchestrator) runContext(ctx context.Context) (context.Context, context.CancelFunc) {
+func (o *Orchestrator) runContext(ctx context.Context) (context.Context, context.CancelFunc, context.Context) {
 	o.mu.Lock()
 	leaderCtx := o.leaderCtx
 	o.mu.Unlock()
@@ -375,7 +379,22 @@ func (o *Orchestrator) runContext(ctx context.Context) (context.Context, context
 		}
 	}()
 
-	return runCtx, cancel
+	return runCtx, cancel, leaderCtx
+}
+
+func (o *Orchestrator) waitForLeaderReady(ctx context.Context, generation context.Context) error {
+	if o.waitLeaderReady != nil {
+		if err := o.waitLeaderReady(ctx); err != nil {
+			return err
+		}
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.leaderCtx != generation || generation.Err() != nil {
+		return context.Canceled
+	}
+
+	return ctx.Err()
 }
 
 // RunFull proposes a full BackupOrder.Start, drives backup.RunBackup
@@ -421,6 +440,12 @@ func (o *Orchestrator) StartFull(ctx context.Context, dst *raftcmdpb.BackupDesti
 }
 
 func (o *Orchestrator) runFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials, onStarted func(*raftcmdpb.BackupJob)) (*backup.Result, error) {
+	o.mu.Lock()
+	generation := o.leaderCtx
+	o.mu.Unlock()
+	if err := o.waitForLeaderReady(ctx, generation); err != nil {
+		return nil, fmt.Errorf("waiting for leader readiness: %w", err)
+	}
 	destinationKey, admissionErr := o.reserveDestination(dst)
 	if admissionErr != nil {
 		return nil, fmt.Errorf("admit backup destination: %w", admissionErr)
@@ -489,7 +514,7 @@ func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, dst *raftcmdpb.
 	// mid-flight — the S3 SDK respects ctx and aborts in-flight
 	// requests, so the second-writer race after a leadership transfer
 	// closes deterministically.
-	runCtx, cancelRun := o.runContext(ctx)
+	runCtx, cancelRun, _ := o.runContext(ctx)
 	defer func() { cancelRun() }()
 
 	// Register BEFORE proposing Start so the cleanup tick — which can
@@ -540,7 +565,7 @@ func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, dst *raftcmdpb.
 		// A disconnected client may lose its response, but the committed job
 		// still runs and remains subject to leadership cancellation.
 		cancelRun()
-		runCtx, cancelRun = o.runContext(context.Background())
+		runCtx, cancelRun, _ = o.runContext(context.Background())
 	}
 	if err := o.proposeAndWait(runCtx, start); err != nil {
 		return nil, &backupStartFailure{cause: err}
