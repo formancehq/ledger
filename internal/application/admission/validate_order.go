@@ -91,6 +91,10 @@ func validateOrder(order *raftcmdpb.Order) error {
 		}
 	}
 
+	if err := validateOrderQueryCheckpointSchedule(order); err != nil {
+		return &domain.BusinessError{Err: err}
+	}
+
 	return nil
 }
 
