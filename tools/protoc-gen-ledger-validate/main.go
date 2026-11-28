@@ -66,7 +66,16 @@ func generate(gen *protogen.Plugin) error {
 	}
 	resolver := &protoregistry.Types{}
 	codes := make(map[string]string)
-	typeNames := make(map[string]string)
+	// These declarations share the Go package that receives generated error
+	// types. Reject their names during generation, before emitting invalid Go.
+	typeNames := map[string]string{
+		"FieldError":      "internal/proto/input_validation.go",
+		"ValidationError": "internal/proto/input_validation.go",
+		"ErrorKind":       "internal/proto/error_kind.go",
+	}
+	for _, kind := range []string{"Validation", "NotFound", "AlreadyExists", "Conflict", "Precondition", "Unavailable", "Unauthenticated", "PermissionDenied", "Internal", "ResourceExhausted"} {
+		typeNames["Kind"+kind] = "internal/proto/error_kind.go"
+	}
 	if err := resolver.RegisterExtension(dynamicpb.NewExtensionType(requiredExtension)); err != nil {
 		return fmt.Errorf("register extension: %w", err)
 	}
@@ -166,7 +175,7 @@ func generate(gen *protogen.Plugin) error {
 				}
 				codes[errorCode] = errorMessage
 				if previous, exists := typeNames[errorTypeName(errorCode)]; exists && previous != errorCode {
-					return fmt.Errorf("%s: input_error_code collides with generated type for %s", field.Desc.FullName(), previous)
+					return fmt.Errorf("%s: input_error_code %s collides with Go name %s (%s)", field.Desc.FullName(), errorCode, errorTypeName(errorCode), previous)
 				}
 				typeNames[errorTypeName(errorCode)] = errorCode
 				fields = append(fields, fieldRule{field: field, nonZero: nonZeroPresent, maxBytes: maxBytes, exactBytes: exactBytes, errorMessage: errorMessage, errorCode: errorCode})

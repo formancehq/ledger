@@ -44,6 +44,10 @@ message Sample { FIELD }
 		{"missing public message", `string value = 1 [(common.non_zero_for_input) = true];`, "requires a non-empty input_error_message"},
 		{"missing error code", `string value = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "value is required"];`, "requires a non-empty input_error_code"},
 		{"invalid error code", `string value = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "value is required", (common.input_error_code) = "bad_code"];`, "UPPER_SNAKE_CASE"},
+		{"shared field error name", `string value = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "value is required", (common.input_error_code) = "FIELD_ERROR"];`, "collides with Go name FieldError"},
+		{"shared validation error name", `string value = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "value is required", (common.input_error_code) = "VALIDATION_ERROR"];`, "collides with Go name ValidationError"},
+		{"shared error kind name", `string value = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "value is required", (common.input_error_code) = "ERROR_KIND"];`, "collides with Go name ErrorKind"},
+		{"shared validation kind name", `string value = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "value is required", (common.input_error_code) = "KIND_VALIDATION"];`, "collides with Go name KindValidation"},
 		{"orphan public message", `string value = 1 [(common.input_error_message) = "invalid", (common.input_error_code) = "INVALID"];`, "requires an input validation rule"},
 		{"orphan error code", `string value = 1 [(common.input_error_code) = "INVALID"];`, "requires an input validation rule"},
 	} {
