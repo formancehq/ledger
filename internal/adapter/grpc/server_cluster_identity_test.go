@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	ggrpc "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -137,6 +138,33 @@ func TestTransferLeadershipRejectsZeroAndUnknownLeader(t *testing.T) {
 	response, err = impl.TransferLeadership(context.Background(), &clusterpb.TransferLeadershipRequest{Transferee: 1<<32 + 1})
 	require.Nil(t, response)
 	require.ErrorIs(t, err, commonpb.ErrNoLeader)
+}
+
+func TestTransferLeadershipZeroReturnsValidationStatus(t *testing.T) {
+	t.Parallel()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := ggrpc.NewServer(ggrpc.UnaryInterceptor(errorConversionInterceptor(testLogger())))
+	clusterpb.RegisterClusterServiceServer(server, &ClusterServiceServerImpl{})
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		server.Stop()
+		require.NoError(t, <-done)
+	})
+	conn, err := ggrpc.NewClient(listener.Addr().String(), ggrpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+
+	_, err = clusterpb.NewClusterServiceClient(conn).TransferLeadership(t.Context(), &clusterpb.TransferLeadershipRequest{})
+	require.Error(t, err)
+	st := status.Convert(err)
+	require.Equal(t, codes.InvalidArgument, st.Code())
+	require.Equal(t, "transferee node ID must be non-zero", st.Message())
+	require.Len(t, st.Details(), 1)
+	info, ok := st.Details()[0].(*errdetails.ErrorInfo)
+	require.True(t, ok)
+	require.Equal(t, "VALIDATION", info.GetReason())
 }
 
 func TestDrainRejectsMissingAndOversizedEpoch(t *testing.T) {

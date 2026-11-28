@@ -8,8 +8,9 @@ Admission invokes generated `ValidateInput` checks for ledger-scoped order
 names, explicit posting amounts, addresses and assets, prepared-query update targets, query presence and names,
 sink configuration presence and names, mirror IAM regions, transaction reference
 lengths, account-type removal names, and signing public-key lengths before proposing
-new orders. It maps
-failures through a generic adapter that retains the existing public validation errors. Validators on order messages
+new orders. Admission returns the generated semantic errors directly; their
+`proto.FieldError` supplies classification, public presentation, and stable
+code-based matching with existing validation sentinels. Validators on order messages
 run only in admission; the FSM does not invoke them, so historical orders retain
 their replay semantics. The FSM continues to validate postings produced by
 Numscript and historical orders after resolution.

@@ -67,8 +67,12 @@ declarations. Rules with the same code share one generated Go error type and
 must have the same public message. The root `internal/proto` package owns the
 lightweight error kind so generated errors implement the existing domain
 classification interface directly. Existing domain validation sentinels expose
-their stable code for `errors.Is` compatibility. HTTP and cluster RPCs retain
-their existing transport status handling. Generated validation still runs only
+their stable code for `errors.Is` compatibility. HTTP event-sink validation
+retains its `INVALID_REQUEST` response, and the drain RPCs retain
+`InvalidArgument`. A zero-transferee `TransferLeadership` request previously
+reached the unclassified gRPC fallback (`Unknown` with a sanitized message and
+correlation ID); its generated error now returns `InvalidArgument` with reason
+`VALIDATION` and the existing validation message. Generated validation still runs only
 on new input, never during Raft apply or replay. Changing a public message or
 code can affect existing clients and Go callers; review it as an API change.
 
