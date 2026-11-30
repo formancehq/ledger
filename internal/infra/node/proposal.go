@@ -56,6 +56,9 @@ func newProposal(commandID uint64, data []byte, required []capabilities.Capabili
 // NewProposal serializes the producer's prepared command and its capability
 // marker. The producer selects the marker from a committed policy snapshot.
 func NewProposal(commandID uint64, command *raftcmdpb.Proposal) (*Proposal, error) {
+	if err := capabilities.ValidateTechnicalDeclaration(command); err != nil {
+		return nil, err
+	}
 	selected := make([]capabilities.CapabilityID, len(command.GetRequiredCapabilities()))
 	for i, id := range command.GetRequiredCapabilities() {
 		selected[i] = capabilities.CapabilityID(id)

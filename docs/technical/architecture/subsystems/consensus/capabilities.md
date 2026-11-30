@@ -10,7 +10,9 @@ Capability ID 2 (`ForgetRemovedMemberV1`) marks the exceptional technical
 update that deletes one removed-member identity. Its producer stamps the
 marker before serializing the proposal. Unlike the business-order selection
 for ID 1, this operation must wait for activation rather than fall back to an
-unmarked form. The FSM uses only the committed tuple to derive the key.
+unmarked form. The proposal factory rejects a typed recovery update without
+ID 2 before serialization. The FSM uses only the committed tuple to derive the
+key.
 
 ## Wire contract
 

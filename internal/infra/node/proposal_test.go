@@ -25,6 +25,21 @@ func TestNewProposalBindsCapabilitiesToSerializedCommand(t *testing.T) {
 	require.NotEqual(t, data, proposal.Data())
 }
 
+func TestNewProposalRejectsUnmarkedForgetRemoved(t *testing.T) {
+	t.Parallel()
+	command := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{
+		TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_ForgetRemovedMember{
+			ForgetRemovedMember: &raftcmdpb.ForgetRemovedMember{NodeId: 3, InstanceId: []byte("removed-instance")},
+		}}},
+	}}}
+	_, err := NewProposal(1, command)
+	require.ErrorIs(t, err, capabilities.ErrMissingCapability)
+	_, err = capabilities.PrepareProposal(command)
+	require.NoError(t, err)
+	_, err = NewProposal(1, command)
+	require.NoError(t, err)
+}
+
 func TestProposalSetPredictedIndexPatchesSerializedPayload(t *testing.T) {
 	command := &raftcmdpb.Proposal{Id: 1}
 	proposal, err := NewProposal(1, command)

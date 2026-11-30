@@ -20,7 +20,7 @@ import (
 type CapabilityID uint32
 
 const (
-	StrictAccountTypes CapabilityID = 1
+	StrictAccountTypes    CapabilityID = 1
 	ForgetRemovedMemberV1 CapabilityID = 2
 )
 
@@ -104,9 +104,22 @@ func ValidateMembers(members []Member) error {
 var (
 	ErrInvalidState          = errors.New("invalid capability state")
 	ErrInvalidDeclaration    = errors.New("invalid capability declaration")
+	ErrMissingCapability     = errors.New("proposal is missing a required capability declaration")
 	ErrActivationPending     = errors.New("capability activation is pending")
 	ErrCapabilityUnsupported = errors.New("capability is unsupported by a cluster member")
 )
+
+// ValidateTechnicalDeclaration checks the typed command before serialization.
+// The recovery update has no safe unmarked form while older voters coexist.
+func ValidateTechnicalDeclaration(proposal *raftcmdpb.Proposal) error {
+	for _, update := range proposals.TechnicalUpdates(proposal) {
+		if _, ok := update.GetKind().(*raftcmdpb.TechnicalUpdate_ForgetRemovedMember); ok &&
+			!slices.Contains(proposal.GetRequiredCapabilities(), uint32(ForgetRemovedMemberV1)) {
+			return fmt.Errorf("%w: forget-removed requires capability %d", ErrMissingCapability, ForgetRemovedMemberV1)
+		}
+	}
+	return nil
+}
 
 // RequiresStrictAccountTypes identifies orders whose metadata may need the
 // marked validation rule. It depends only on the replicated order shape.
