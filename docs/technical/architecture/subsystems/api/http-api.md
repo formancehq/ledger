@@ -1043,6 +1043,11 @@ response signing key returns 503. The response is buffered up to 16 MiB before
 signing. Encoding, overflow, signing, delivery or verification failure after
 Apply may leave a committed batch without a usable proof; retry only under the
 existing idempotency contract. Legacy mutation routes do not support the header.
+During a rolling upgrade, enable receipt negotiation only after every node that
+can receive `/v3/_/apply` supports the header. An older node may apply the batch
+and return 200 without a receipt because it ignores the new header. Treat a
+missing receipt during rollout as an ambiguous write outcome and use the
+existing idempotency contract before retrying.
 
 An unskipped business failure discards all staged business mutations in this
 batch. Explicit allowed `skippableReasons` retain the existing gRPC semantics:

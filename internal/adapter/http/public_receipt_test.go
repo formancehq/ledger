@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -48,6 +49,26 @@ func TestAtomicApplyPublicProofAuthenticatesRedactedOutcome(t *testing.T) {
 	tampered[0] ^= 1
 	_, err = httpreceipt.Verify(response.Header().Get(httpreceipt.Header), signer.PublicKey(), http.MethodPost, "/v3/_/apply", response.Code, tampered)
 	require.Error(t, err)
+}
+
+func TestAtomicApplyPublicProofRejectsOversizedResponseAfterApply(t *testing.T) {
+	t.Parallel()
+	signer := signing.NewResponseSigner(make([]byte, ed25519.SeedSize))
+	var calls atomic.Int32
+	service := atomicApplyTestService{apply: func(*servicepb.ApplyRequest) (*servicepb.ApplyResponse, error) {
+		calls.Add(1)
+
+		return &servicepb.ApplyResponse{Logs: []*commonpb.Log{{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{CreateLedger: &commonpb.CreatedLedgerLog{Name: strings.Repeat("x", publicReceiptBodyLimit)}}}}}}, nil
+	}}
+	handler := NewHandler(logging.Testing(), NewMockBackend(gomock.NewController(t)), internalauth.AuthConfig{}, version.Info{}, service, signer)
+	request := httptest.NewRequest(http.MethodPost, "/v3/_/apply", strings.NewReader(`{"requests":[{"createLedger":{"name":"one"}}]}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set(httpreceipt.Header, httpreceipt.Version)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	require.Equal(t, int32(1), calls.Load())
+	require.Equal(t, http.StatusInternalServerError, response.Code, response.Body.String())
+	require.Empty(t, response.Header().Get(httpreceipt.Header))
 }
 
 func TestAtomicApplyProofRequiresSignerBeforeDispatch(t *testing.T) {
