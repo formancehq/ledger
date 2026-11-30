@@ -50,6 +50,39 @@ func TestSuspensionPreflightRejectsUnsafeStorageAndUnfinishedChanges(t *testing.
 	require.NoError(t, suspensionPreflight(cluster, sts), "stable TLSRollout status must not block suspension")
 }
 
+func TestSuspensionRejectsLiveStatefulSetOwnedByAnotherCluster(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	scheme := runtime.NewScheme()
+	require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
+	require.NoError(t, appsv1.AddToScheme(scheme))
+	replicas := int32(3)
+	cluster := &ledgerv1alpha1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default", UID: "current-cluster"},
+		Spec:       ledgerv1alpha1.ClusterSpec{Disabled: true, Replicas: &replicas},
+	}
+	owned := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: resourceName(cluster.Name), Namespace: cluster.Namespace, UID: "old-sts",
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "ledger.formance.com/v1alpha1", Kind: "Cluster", Name: cluster.Name, UID: cluster.UID, Controller: new(true)}}},
+		Spec: appsv1.StatefulSetSpec{Replicas: &replicas},
+	}
+	replacement := owned.DeepCopy()
+	replacement.UID = "replacement-sts"
+	replacement.OwnerReferences[0].UID = "other-cluster"
+	cached := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, owned).Build()
+	live := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(replacement).Build()
+	r := &ClusterReconciler{Client: cached, APIReader: live, Config: &rest.Config{}, Clientset: fake.NewSimpleClientset()}
+	result, err := r.reconcileSuspension(ctx, cluster, nil)
+	require.NoError(t, err)
+	require.Positive(t, result.RequeueAfter)
+	require.Nil(t, cluster.Status.Suspension, "a foreign StatefulSet must never be pinned as the original workload")
+	require.Equal(t, "SuspensionBlocked", cluster.Status.Phase)
+	require.Contains(t, cluster.Status.Conditions[0].Message, "not Cluster")
+	actual := &appsv1.StatefulSet{}
+	require.NoError(t, live.Get(ctx, types.NamespacedName{Name: replacement.Name, Namespace: replacement.Namespace}, actual))
+	require.Equal(t, replicas, *actual.Spec.Replicas, "the foreign StatefulSet must remain running")
+}
+
 func TestSuspensionMembershipRequiresTheOriginalVoters(t *testing.T) {
 	t.Parallel()
 	var status suspensionStatusJSON
@@ -127,7 +160,8 @@ func TestSuspensionResumeRevokesKeysBeforeStartingPods(t *testing.T) {
 		PVCUIDs: map[string]string{wal.Name: string(wal.UID), data.Name: string(data.UID)},
 		PVUIDs:  map[string]string{wal.Name: string(boundSuspensionPV(wal).UID), data.Name: string(boundSuspensionPV(data).UID)},
 	}
-	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "ledger-test", Namespace: "default", UID: "sts-original"},
+	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "ledger-test", Namespace: "default", UID: "sts-original",
+		OwnerReferences: []metav1.OwnerReference{{APIVersion: "ledger.formance.com/v1alpha1", Kind: "Cluster", Name: cluster.Name, UID: cluster.UID, Controller: new(true)}}},
 		Spec: appsv1.StatefulSetSpec{Replicas: &zero,
 			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{annotationSpecHash: computeSpecHash(&cluster.Spec)}},
 				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "ledger", Image: "ledger:pinned", Env: []corev1.EnvVar{{Name: "TLS_MODE", Value: tlsModeRequired}, {Name: "AUTH_ED25519_KEYS", Value: "/auth-keys/auth-keys.json"}}}}}},
@@ -199,7 +233,8 @@ func runSuspensionCycle(t *testing.T, cancelPhase string) {
 		Spec:       ledgerv1alpha1.ClusterSpec{Disabled: true, Replicas: &replicas, ClusterID: "original-id", Image: ledgerv1alpha1.ImageSpec{Repository: "ledger", Tag: "pinned"}},
 	}
 	sts := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "ledger-test", Namespace: "default", UID: "sts-original", Generation: 1},
+		ObjectMeta: metav1.ObjectMeta{Name: "ledger-test", Namespace: "default", UID: "sts-original", Generation: 1,
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "ledger.formance.com/v1alpha1", Kind: "Cluster", Name: cluster.Name, UID: cluster.UID, Controller: new(true)}}},
 		Spec: appsv1.StatefulSetSpec{
 			Replicas:             &replicas,
 			Template:             corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{annotationSpecHash: computeSpecHash(&cluster.Spec)}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "ledger", Image: "ledger:pinned", Env: []corev1.EnvVar{{Name: "TLS_MODE", Value: tlsModeDisabled}}}}}},

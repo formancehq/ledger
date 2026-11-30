@@ -53,6 +53,11 @@ func (r *ClusterReconciler) reconcileSuspension(ctx context.Context, ledger *led
 
 		return retry, nil
 	}
+	if notControlledBy(sts, ledger) {
+		r.suspensionBlocked(ledger, describeOwnership("StatefulSet", sts, ledger))
+
+		return retry, nil
+	}
 	if sts.Spec.Replicas == nil || r.Config == nil || r.Clientset == nil {
 		r.suspensionBlocked(ledger, "StatefulSet replicas and pod execution are required")
 
