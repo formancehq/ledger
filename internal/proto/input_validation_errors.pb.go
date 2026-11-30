@@ -21,6 +21,10 @@ type LedgerNameRequired struct{ FieldError }
 
 func (e *LedgerNameRequired) Unwrap() error { return &e.FieldError }
 
+type MetadataKeyRequired struct{ FieldError }
+
+func (e *MetadataKeyRequired) Unwrap() error { return &e.FieldError }
+
 type MirrorIamRegionRequired struct{ FieldError }
 
 func (e *MirrorIamRegionRequired) Unwrap() error { return &e.FieldError }

@@ -22,10 +22,6 @@ func validateOrderSinkConfig(order *raftcmdpb.Order) domain.Describable {
 	if err := cfg.ValidateInput(); err != nil {
 		return err
 	}
-	if cfg.GetType() == nil {
-		return ErrSinkConfigIncomplete
-	}
-
 	if nats := cfg.GetNats(); nats != nil {
 		for server := range strings.SplitSeq(nats.GetUrl(), ",") {
 			if _, ok := connectionurl.Parse(strings.TrimSpace(server), true, "nats", "tls", "ws", "wss"); !ok {
