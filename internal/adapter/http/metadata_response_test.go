@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -24,7 +25,7 @@ func TestAccountMetadataExplicitResponseOptIn(t *testing.T) {
 		{""},
 		{typedMetadataMediaType},
 	} {
-		request := httptest.NewRequest("GET", "/v3/test/accounts/a", nil)
+		request := httptest.NewRequest(http.MethodGet, "/v3/test/accounts/a", nil)
 		if test.accept != "" {
 			request.Header.Set("Accept", test.accept)
 		}
@@ -53,10 +54,10 @@ func TestExplicitMetadataHTTPGRPCRoundTrip(t *testing.T) {
 	var action servicepb.BulkElement
 	require.NoError(t, jsonPkg.Unmarshal([]byte(`{"action":"CREATE_TRANSACTION","data":{"metadata":{"date":{"type":"datetime","value":"2020-01-01T00:00:00Z"},"signed":{"type":"int64","value":"1"},"null":{"type":"null","original":"bad"},"omit":null}}}`), &action))
 	values := action.Action.GetCreateTransaction().GetMetadata()
-	require.IsType(t, &commonpb.MetadataValue_DatetimeValue{}, values["date"].Type)
-	require.IsType(t, &commonpb.MetadataValue_IntValue{}, values["signed"].Type)
+	require.IsType(t, &commonpb.MetadataValue_DatetimeValue{}, values["date"].GetType())
+	require.IsType(t, &commonpb.MetadataValue_IntValue{}, values["signed"].GetType())
 	require.NotContains(t, values, "omit")
-	request := httptest.NewRequest("GET", "/v3/test", nil)
+	request := httptest.NewRequest(http.MethodGet, "/v3/test", nil)
 	request.Header.Set("Accept", typedMetadataMediaType)
 	response := httptest.NewRecorder()
 	writeOK(response, request, &commonpb.Transaction{Metadata: values})
@@ -88,7 +89,7 @@ func TestExplicitMetadataAcrossResponseProjections(t *testing.T) {
 		{"saved metadata log", &commonpb.SavedMetadata{Target: &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "users:a"}}}, Metadata: values}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			request := httptest.NewRequest("GET", "/v3/test", nil)
+			request := httptest.NewRequest(http.MethodGet, "/v3/test", nil)
 			request.Header.Set("Accept", typedMetadataMediaType)
 			response := httptest.NewRecorder()
 			writeOK(response, request, test.data)
@@ -101,7 +102,7 @@ func TestExplicitMetadataAcrossResponseProjections(t *testing.T) {
 
 func TestExplicitMetadataPagedResponse(t *testing.T) {
 	t.Parallel()
-	request := httptest.NewRequest("GET", "/v3/test/accounts", nil)
+	request := httptest.NewRequest(http.MethodGet, "/v3/test/accounts", nil)
 	request.Header.Set("Accept", typedMetadataMediaType)
 	response := httptest.NewRecorder()
 	writePageOK(response, request, []*commonpb.Account{{Metadata: map[string]*commonpb.MetadataValue{"signed": commonpb.NewIntValue(1)}}}, pageLinks{})

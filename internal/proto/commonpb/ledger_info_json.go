@@ -17,6 +17,7 @@ func (x *LedgerInfo) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	return json.Marshal(value)
 }
 
@@ -25,6 +26,7 @@ func (x *LedgerInfo) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if err != nil {
 		return err
 	}
+
 	return json.MarshalEncode(enc, value)
 }
 

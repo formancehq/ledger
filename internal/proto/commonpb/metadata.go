@@ -3,6 +3,7 @@ package commonpb
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -120,7 +121,7 @@ type HTTPMetadataValue struct{ Value *MetadataValue }
 // variant. Decimal strings avoid JavaScript's 53-bit integer limit.
 func MetadataValueToTypedAny(v *MetadataValue) (any, error) {
 	if v == nil {
-		return nil, fmt.Errorf("missing metadata value")
+		return nil, errors.New("missing metadata value")
 	}
 	switch value := v.GetType().(type) {
 	case *MetadataValue_StringValue:
@@ -138,6 +139,7 @@ func MetadataValueToTypedAny(v *MetadataValue) (any, error) {
 		if value.NullValue != nil {
 			original = value.NullValue.GetOriginal()
 		}
+
 		return map[string]any{"type": "null", "original": original}, nil
 	default:
 		return nil, fmt.Errorf("unsupported metadata value variant %T", v.GetType())
@@ -160,6 +162,7 @@ func MetadataToHTTPMap(m map[string]*MetadataValue) map[string]any {
 			result[key] = HTTPMetadataValue{Value: value}
 		}
 	}
+
 	return result
 }
 
@@ -171,6 +174,7 @@ func AccountMetadataToHTTPMap(m map[string]*MetadataMap) map[string]map[string]a
 	for key, value := range m {
 		result[key] = MetadataToHTTPMap(value.GetValues())
 	}
+
 	return result
 }
 
@@ -250,67 +254,73 @@ func MetadataValueFromAny(v any) (*MetadataValue, error) {
 func metadataValueFromEnvelope(m map[string]any) (*MetadataValue, error) {
 	typeName, ok := m["type"].(string)
 	if !ok {
-		return nil, fmt.Errorf("metadata object requires a string type")
+		return nil, errors.New("metadata object requires a string type")
 	}
 	if typeName == "null" {
 		if len(m) != 2 {
-			return nil, fmt.Errorf("null metadata requires exactly type and original")
+			return nil, errors.New("null metadata requires exactly type and original")
 		}
 		original, ok := m["original"].(string)
 		if !ok {
-			return nil, fmt.Errorf("null metadata original must be a string")
+			return nil, errors.New("null metadata original must be a string")
 		}
+
 		return NewNullValue(original), nil
 	}
 	if len(m) != 2 {
-		return nil, fmt.Errorf("typed metadata requires exactly type and value")
+		return nil, errors.New("typed metadata requires exactly type and value")
 	}
 	value, exists := m["value"]
 	if !exists || value == nil {
-		return nil, fmt.Errorf("typed metadata value is required")
+		return nil, errors.New("typed metadata value is required")
 	}
 	switch typeName {
 	case "string":
 		s, ok := value.(string)
 		if !ok {
-			return nil, fmt.Errorf("string metadata value must be a string")
+			return nil, errors.New("string metadata value must be a string")
 		}
+
 		return NewStringValue(s), nil
 	case "bool":
 		b, ok := value.(bool)
 		if !ok {
-			return nil, fmt.Errorf("bool metadata value must be a boolean")
+			return nil, errors.New("bool metadata value must be a boolean")
 		}
+
 		return NewBoolValue(b), nil
 	case "int64":
 		s, ok := value.(string)
 		if !ok {
-			return nil, fmt.Errorf("int64 metadata value must be a decimal string")
+			return nil, errors.New("int64 metadata value must be a decimal string")
 		}
 		n, err := strconv.ParseInt(s, 10, 64)
 		if err != nil {
 			return nil, fmt.Errorf("invalid int64 metadata value: %w", err)
 		}
+
 		return NewIntValue(n), nil
 	case "uint64":
 		s, ok := value.(string)
 		if !ok {
-			return nil, fmt.Errorf("uint64 metadata value must be a decimal string")
+			return nil, errors.New("uint64 metadata value must be a decimal string")
 		}
 		n, err := strconv.ParseUint(s, 10, 64)
 		if err != nil {
 			return nil, fmt.Errorf("invalid uint64 metadata value: %w", err)
 		}
+
 		return NewUintValue(n), nil
 	case "datetime":
 		s, ok := value.(string)
 		if !ok {
-			return nil, fmt.Errorf("datetime metadata value must be an RFC3339 string")
+			return nil, errors.New("datetime metadata value must be an RFC3339 string")
 		}
 		micros, ok := ParseDatetimeMicros(s)
 		if !ok {
 			return nil, fmt.Errorf("invalid datetime metadata value %q", s)
 		}
+
 		return NewDatetimeValue(micros), nil
 	default:
 		return nil, fmt.Errorf("unsupported metadata type %q", typeName)
@@ -452,6 +462,7 @@ func (mm *MetadataMap) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if m == nil {
 		m = map[string]any{}
 	}
+
 	return jsonPkg.MarshalEncode(enc, m)
 }
 

@@ -512,6 +512,7 @@ func (x *SavedMetadata) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	return json.Marshal(value)
 }
 
@@ -520,6 +521,7 @@ func (x *SavedMetadata) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if err != nil {
 		return err
 	}
+
 	return json.MarshalEncode(enc, value)
 }
 

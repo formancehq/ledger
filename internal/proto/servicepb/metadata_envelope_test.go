@@ -26,7 +26,7 @@ func TestExplicitMetadataBulkDecodersPreserveGRPCType(t *testing.T) {
 			case "REVERT_TRANSACTION":
 				values = element.Action.GetRevertTransaction().GetMetadata()
 			}
-			require.IsType(t, &commonpb.MetadataValue_IntValue{}, values["signed"].Type)
+			require.IsType(t, &commonpb.MetadataValue_IntValue{}, values["signed"].GetType())
 			require.Equal(t, "bad", values["null"].GetNullValue().GetOriginal())
 			require.NotContains(t, values, "omit")
 		})

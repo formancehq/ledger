@@ -126,6 +126,7 @@ func pageSorted[T any](q pageQuery, rows []T, keyOf func(T) string) ([]T, pageLi
 func writePageOK(w http.ResponseWriter, r *http.Request, data any, links pageLinks) {
 	writeCheckedJSONResponse(w, r, pagedResponse{Data: data, Next: links.Next, Previous: links.Previous, HasMore: links.HasMore}, func(value any) ([]byte, error) {
 		options := append([]jsonv2.Options{bigIntegerEncoding(r)}, metadataResponseOptions(r)...)
+
 		return json.MarshalWithOptions(value, options...)
 	})
 }

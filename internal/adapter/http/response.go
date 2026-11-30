@@ -24,11 +24,13 @@ func metadataResponseOptions(r *http.Request) []jsonv2.Options {
 	if r == nil || r.Header.Get("Accept") != typedMetadataMediaType {
 		return nil
 	}
+
 	return []jsonv2.Options{jsonv2.WithMarshalers(jsonv2.MarshalToFunc(func(enc *jsontext.Encoder, value commonpb.HTTPMetadataValue) error {
 		typed, err := commonpb.MetadataValueToTypedAny(value.Value)
 		if err != nil {
 			return err
 		}
+
 		return json.MarshalEncode(enc, typed)
 	}))}
 }
@@ -37,6 +39,7 @@ func metadataResponseContentType(r *http.Request) string {
 	if r != nil && r.Header.Get("Accept") == typedMetadataMediaType {
 		return typedMetadataMediaType
 	}
+
 	return "application/json"
 }
 
@@ -114,6 +117,7 @@ func writeCreated(w http.ResponseWriter, r *http.Request, data any) {
 func writeOKChecked(w http.ResponseWriter, r *http.Request, data any) {
 	writeOKCheckedEncoded(w, r, data, func(value any) ([]byte, error) {
 		options := append([]jsonv2.Options{bigIntegerEncoding(r)}, metadataResponseOptions(r)...)
+
 		return json.MarshalWithOptions(value, options...)
 	})
 }
