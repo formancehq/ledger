@@ -135,3 +135,60 @@ func TestMirrorIngestTransactionUpdatedAt(t *testing.T) {
 		})
 	}
 }
+
+// A marked mirror revert stamps the original transaction with the source v2
+// log date; an unmarked one leaves its stamp absent.
+func TestMirrorRevertTransactionUpdatedAt(t *testing.T) {
+	t.Parallel()
+
+	sourceDate := &commonpb.Timestamp{Data: 1200000000}
+	for _, marked := range []bool{true, false} {
+		t.Run(map[bool]string{true: "marked", false: "unmarked"}[marked], func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			mockStore := NewMockScope(ctrl)
+			expectDefaultMetadataLimits(mockStore)
+			processor, err := NewRequestProcessor(nil, 0)
+			require.NoError(t, err)
+
+			ledgerKey := domain.LedgerKey{Name: "mirror-ledger"}
+			expectGetLedger(mockStore, ledgerKey, (&commonpb.LedgerInfo{Name: "mirror-ledger", Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR}).AsReader(), nil).AnyTimes()
+			expectGetBoundaries(mockStore, ledgerKey, (&raftcmdpb.LedgerBoundaries{NextTransactionId: 10, NextLogId: 1, LastMirrorV2LogId: 1}).AsReader(), nil)
+			mockStore.EXPECT().GetDate().Return((&commonpb.Timestamp{Data: 1300000000}).AsReader()).AnyTimes()
+			mockStore.EXPECT().GetNextSequenceID().Return(uint64(1)).AnyTimes()
+			mockStore.EXPECT().IncrementNextSequenceID().Return(uint64(1), nil).AnyTimes()
+
+			origKey := domain.TransactionKey{LedgerName: "mirror-ledger", ID: 5}
+			mockStore.EXPECT().PutReverted(origKey, true)
+			expectGetTransactionState(mockStore, origKey, (&commonpb.TransactionState{CreatedByLog: 1}).AsReader(), nil)
+			var orig *commonpb.TransactionState
+			expectPutTransactionState(t, mockStore, origKey, nil, func(_ domain.TransactionKey, st *commonpb.TransactionState) { orig = st })
+			expectPutTransactionState(t, mockStore, domain.TransactionKey{LedgerName: "mirror-ledger", ID: 42}, nil, func(domain.TransactionKey, *commonpb.TransactionState) {})
+			expectPutBoundaries(t, mockStore, ledgerKey, nil)
+
+			order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Ledger: "mirror-ledger",
+				Payload: &raftcmdpb.LedgerScopedOrder_MirrorIngest{MirrorIngest: &raftcmdpb.MirrorIngestOrder{Entry: &raftcmdpb.MirrorLogEntry{
+					V2LogId: 2,
+					Date:    sourceDate,
+					Data: &raftcmdpb.MirrorLogEntry_RevertedTransaction{RevertedTransaction: &raftcmdpb.MirrorRevertedTransaction{
+						RevertedTransactionId: 5,
+						NewTransactionId:      42,
+					}},
+				}}},
+			}}}
+			var marker []uint32
+			if marked {
+				marker = []uint32{uint32(capabilities.TransactionUpdatedAt)}
+			}
+			_, processErr := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{}, marker)
+			require.Nil(t, processErr)
+			require.NotNil(t, orig)
+			if marked {
+				require.True(t, sourceDate.EqualVT(orig.GetUpdatedAt()))
+			} else {
+				require.Nil(t, orig.GetUpdatedAt())
+			}
+		})
+	}
+}
