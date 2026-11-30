@@ -35,8 +35,10 @@ paths:
         Applies an ordered nonempty batch across ledgers and configuration
         operations through the existing service Apply handler. Always atomic;
         no query parameters are accepted. Every request's required granular
-        scope is checked before dispatch. Ledger/index/numscript operations
-        require ledger:WriteLedger; transactions ledger:WriteTransaction;
+        scope is checked before dispatch. Ledger lifecycle and saved Numscript
+        operations require ledger:WriteLedger; index create/drop require
+        ledger:WriteIndexes (legacy ledger:WriteLedger is also accepted);
+        transactions require ledger:WriteTransaction;
         Numscript execution requires ledger:ExecuteNumscript;
         metadata/schema/account types ledger:WriteMetadata; prepared queries
         ledger:WriteQuery; signing/events/maintenance ledger:WriteOps; query
