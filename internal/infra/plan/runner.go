@@ -202,10 +202,6 @@ func (p *Builder) Run(
 
 		return nil, fmt.Errorf("%w: %w", ErrMarshalProposal, err)
 	}
-	if p.afterPrepare != nil {
-		p.afterPrepare()
-	}
-
 	guardStart := time.Now()
 
 	updatedPreloads, guard, err := p.AcquireProposalGuard(build)
@@ -376,10 +372,6 @@ func (p *Builder) runWithoutPreload(
 
 		return nil, fmt.Errorf("%w: %w", ErrMarshalProposal, err)
 	}
-	if p.afterPrepare != nil {
-		p.afterPrepare()
-	}
-
 	guard := &ProposalGuard{p: p, token: build.token}
 
 	lockStart := time.Now()

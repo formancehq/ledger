@@ -70,47 +70,34 @@ func TestRunnerPreservesPreparedCapabilityAcrossPolicyActivation(t *testing.T) {
 	builder := newSubmitTestBuilder(t, tracker)
 	proposer := &recordingProposer{tracker: tracker}
 
-	proposeTransaction := func() error {
+	prepareTransaction := func() (*raftcmdpb.Proposal, *BuildResult) {
 		cmd := commands.NewCommand(&raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
 				Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
 			}},
 		}}})
-		build := &BuildResult{aggregate: NewCoverage(), token: &preload.CleanupToken{}}
 		policy, err := query.ReadClusterPolicy(builder.store)
-		if err != nil {
-			return err
-		}
-		if err := capabilities.SelectForPolicy(cmd, policy); err != nil {
-			return err
-		}
+		require.NoError(t, err)
+		require.NoError(t, capabilities.SelectForPolicy(cmd, policy))
+
+		return cmd, &BuildResult{aggregate: NewCoverage(), token: &preload.CleanupToken{}}
+	}
+	runTransaction := func(cmd *raftcmdpb.Proposal, build *BuildResult) {
 		result, err := builder.Run(t.Context(), cmd, build, func(*raftcmdpb.Proposal) error { return nil }, proposer)
-		if err != nil {
-			return err
-		}
+		require.NoError(t, err)
 		result.Guard.ReleaseLoaders()
-
-		return nil
 	}
 
-	prepared := make(chan struct{})
-	resume := make(chan struct{})
-	builder.afterPrepare = func() {
-		close(prepared)
-		<-resume
-	}
-	firstResult := make(chan error, 1)
-	go func() { firstResult <- proposeTransaction() }()
-	<-prepared
+	first, firstBuild := prepareTransaction()
+	require.Empty(t, first.GetRequiredCapabilities(), "the first command was prepared before activation")
 	batch := builder.store.OpenWriteSession()
 	require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{
 		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 1, Active: true}},
 	}))
 	require.NoError(t, batch.Commit())
-	close(resume)
-	require.NoError(t, <-firstResult)
-	builder.afterPrepare = nil
-	require.NoError(t, proposeTransaction())
+	runTransaction(first, firstBuild)
+	second, secondBuild := prepareTransaction()
+	runTransaction(second, secondBuild)
 
 	proposals := proposer.capturedProposals(t)
 	require.Len(t, proposals, 2)
