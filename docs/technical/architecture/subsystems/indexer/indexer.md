@@ -435,6 +435,26 @@ overlay: an exact lookup after the purge observes deletion instead of falling
 through to committed Pebble state, while a later exact write supersedes the
 range in the same order Pebble applies the batch. A missing write batch remains
 a hard error (invariant #7), since a silent skip would strand all three limbs.
+
+A live `DeleteLedger` purges the ledger's reverse-map range through the same
+overlay (`WriteBatch.DeleteLedgerIndexes`). This is defensive: the service
+keeps a deleted ledger's `LedgerInfo` and `CreateLedger` rejects its name with
+`ErrLedgerDeleted`, so no supported sequence recreates a ledger under a deleted
+name. The fold must still stay correct if a `CreatedLedger` log ever followed a
+`DeletedLedger` log for the same name. The recreated index could then reuse the
+deleted incarnation's version. Without the recorded range, a reverse-map lookup
+later in the batch would fall through to committed Pebble state, which cannot
+see the uncommitted tombstone, and return the deleted incarnation's value.
+Re-setting an equal value would skip its write, and the tombstone would remove
+the old row at commit.
+
+The other ledger-scoped prefixes are deleted with plain range tombstones. No
+fold path reads them through committed state after the purge in the same batch:
+the forward metadata and entity-exists events follow the reverse-map lookup,
+and account-by-asset deduplication skips its committed-state read for a ledger
+deleted in the batch. Every range delete counts as a batch write, so a batch
+whose only writes are a repeated `DeleteLedger` commits instead of being
+cancelled as empty.
 The main-store checker does not scan `0x03`; readstore corruption detection and repair remain index-builder work (EN-1514 / EN-1323).
 
 ### Recovery and observability
