@@ -15,7 +15,7 @@ func TestMetadataMapExplicitValues(t *testing.T) {
 	require.NoError(t, err)
 	require.IsType(t, &MetadataValue_DatetimeValue{}, metadata.Values["date"].Type)
 	require.IsType(t, &MetadataValue_IntValue{}, metadata.Values["signed"].Type)
-	require.Equal(t, uint64(^uint64(0)), metadata.Values["unsigned"].GetUintValue())
+	require.Equal(t, ^uint64(0), metadata.Values["unsigned"].GetUintValue())
 	require.IsType(t, &MetadataValue_StringValue{}, metadata.Values["text"].Type)
 	require.Equal(t, "not-a-date", metadata.Values["invalid"].GetNullValue().GetOriginal())
 	require.NotContains(t, metadata.Values, "omitted")
