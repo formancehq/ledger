@@ -3641,7 +3641,7 @@ ledgerctl numscripts get <name> --ledger <ledger-name> [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--version` | | Version selector (exact semver, or empty/`latest` for the greatest stored semver) |
+| `--version` | | Version selector: exact semver, partial `1` or `1.2` for the greatest stored version in that range, or empty/`latest` for the greatest stored semver. A selector with a leading zero (`01.0.0`) is not found |
 | `--timeout` | `10s` | Request timeout |
 
 **Example:**
