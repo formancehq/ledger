@@ -1,6 +1,7 @@
 package check
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
 	"slices"
@@ -66,6 +67,11 @@ func (v *ledgerMetadataVerifier) compare(reader dal.PebbleReader, attrs *attribu
 		var key domain.LedgerMetadataKey
 		if err := key.Unmarshal(row.CanonicalKey); err != nil {
 			return fmt.Errorf("decoding ledger metadata key: %w", err)
+		}
+		if !bytes.Equal(row.CanonicalKey, key.Bytes()) {
+			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
+				fmt.Sprintf("ledger metadata has noncanonical physical key %x", row.CanonicalKey), 0, key.LedgerName, "", key.Key))
+			continue
 		}
 		expected, exists := remaining[key]
 		if !exists || !expected.EqualVT(row.Value) {

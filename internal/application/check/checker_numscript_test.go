@@ -77,6 +77,40 @@ func TestCheckerNumscript_CleanProjectionPasses(t *testing.T) {
 	require.Empty(t, numscriptMismatches(collectCheckErrors(t, e.store, e.attrs)))
 }
 
+func TestCheckerNumscript_PaddingAliasesCannotProveProjection(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"content", "latest"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEngine(t)
+			e.processAndCommit(createLedgerOrder("main"))
+			e.processAndCommit(saveNumscriptOrder("main", "pay", numscriptTestContent, "1.0.0"))
+			batch := e.store.OpenWriteSession()
+			if kind == "content" {
+				key := domain.NumscriptEntryKey{LedgerName: "main", Name: "pay", Version: "1.0.0"}.Bytes()
+				info, err := e.attrs.NumscriptContent.Get(e.store, key)
+				require.NoError(t, err)
+				require.NotNil(t, info)
+				require.NoError(t, e.attrs.NumscriptContent.Delete(batch, key))
+				key[5] = 'x'
+				_, err = e.attrs.NumscriptContent.Set(batch, key, info)
+				require.NoError(t, err)
+			} else {
+				key := domain.NumscriptVersionKey{LedgerName: "main", Name: "pay"}.Bytes()
+				require.NoError(t, e.attrs.NumscriptVersion.Delete(batch, key))
+				key[5] = 'x'
+				_, err := e.attrs.NumscriptVersion.Set(batch, key, &commonpb.NumscriptVersionValue{Version: "1.0.0"})
+				require.NoError(t, err)
+			}
+			require.NoError(t, batch.Commit())
+			errs := numscriptMismatches(collectCheckErrors(t, e.store, e.attrs))
+			require.Len(t, errs, 2)
+			require.Contains(t, errs[0].GetMessage(), "noncanonical physical key")
+			require.Contains(t, errs[1].GetMessage(), "no matching entry")
+		})
+	}
+}
+
 // TestCheckerNumscript_ContentTamperDetected: altered stored content diverges
 // from the audit-derived content.
 func TestCheckerNumscript_ContentTamperDetected(t *testing.T) {
