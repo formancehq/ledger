@@ -82,14 +82,20 @@ before activation commits.
 
 The membership coordinator fences membership changes through apply, and the
 serialized Node.Propose gate rechecks member evidence before index allocation.
-The same gate pauses all audited order batches whenever all current members
-support a locally implemented but inactive capability. The capability remains
-inactive in the committed view until activation applies, and membership is
-locked through apply, so this barrier covers the entire in-flight interval.
+The same gate pauses all audited order batches when all current members
+acknowledge an inactive, automatically activated capability and its activation
+prerequisites are met. `AccountIncarnationWritesV1` also requires every member
+to advertise `AccountIncarnationHistoryCompleteV1`, which requires a completed
+local migration marker. A restored legacy checkpoint without that marker keeps
+accepting legacy business writes even if every member supports incarnation
+writes. Once the prerequisites are met, the capability remains inactive in the
+committed view until activation applies, and membership is locked through
+apply, so the barrier covers the entire in-flight interval.
 This includes operational orders such as maintenance-mode changes and query
-checkpoints. Native configuration and capability controls bypass this barrier. This
-conservative MVP avoids feature-specific admission predicates and closes the
-drain-release interval for every future capability. Admission retries only a
+checkpoints. Native configuration and capability controls bypass this barrier.
+The shared readiness check keeps the reconciler and business admission aligned
+on this prerequisite.
+Admission retries only a
 pre-submission activation-pending rejection, after releasing preparation guards.
 New membership announcements must support active IDs. Before activation is
 submitted, an incompatible membership change may win serialization; the final
