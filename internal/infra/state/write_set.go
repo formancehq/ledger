@@ -1351,7 +1351,6 @@ func (b *WriteSet) RemoveSigningKey(keyID string) {
 // HasSigningKey observes the ordered proposal overlay before committed state.
 func (b *WriteSet) HasSigningKey(keyID string) bool {
 	for _, update := range slices.Backward(b.pendingSigningKeyUpdates) {
-
 		if update.keyID == keyID {
 			return !update.remove
 		}
