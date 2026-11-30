@@ -62,7 +62,12 @@ func readForceRemoveMarker(dir string) (*forceRemoveMarker, error) {
 	if dir == "" {
 		return nil, nil
 	}
-	data, err := os.ReadFile(filepath.Join(dir, forceRemoveMarkerName))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	data, err := root.ReadFile(forceRemoveMarkerName)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -92,7 +97,12 @@ func clearForceRemoveMarker(dir string) error {
 }
 
 func syncForceRemoveMarkerDir(dir string) error {
-	file, err := os.Open(dir)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	file, err := root.Open(".")
 	if err != nil {
 		return err
 	}

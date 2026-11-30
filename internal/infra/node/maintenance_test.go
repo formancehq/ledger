@@ -67,6 +67,33 @@ func TestDoMaintenanceSerializesSnapshotWithForceRemoval(t *testing.T) {
 	require.Equal(t, map[uint64]struct{}{1: {}, 2: {}}, restartedVoters)
 }
 
+func TestDoMaintenanceRetriesWhenMembershipChangeHoldsLock(t *testing.T) {
+	t.Parallel()
+	h := newForceRemoveHarness(t, []uint64{1, 2, 3}, forceRemoveNoFailure, nil, false)
+	entry, _ := makeCreateLedgerEntry(t, 1, "maintenance-lock-retry")
+	h.setup.applyEntry(t, logging.TestingContext(), entry)
+
+	h.n.confChangeMu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- h.n.doMaintenance() }()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		h.n.confChangeMu.Unlock()
+		t.Fatal("maintenance blocked behind a membership operation")
+	}
+	h.n.confChangeMu.Unlock()
+
+	snapshot, err := h.durableWAL.Snapshot()
+	require.NoError(t, err)
+	require.Less(t, snapshot.GetMetadata().GetIndex(), uint64(1))
+	require.NoError(t, h.n.doMaintenance())
+	snapshot, err = h.durableWAL.Snapshot()
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), snapshot.GetMetadata().GetIndex())
+}
+
 // newTestMaintenanceNode builds a minimal *Node sufficient to exercise
 // doMaintenance in isolation. The applier is not started — only its
 // Store() and CompactionMargin() accessors are used by doMaintenance.

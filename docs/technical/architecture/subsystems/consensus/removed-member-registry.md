@@ -209,7 +209,9 @@ through its ConfState update and tombstone batch. This prevents a maintenance
 tick that began earlier from publishing the old membership at a later snapshot
 index after the force-removal WAL update. The snapshot race is covered by a
 test that blocks publication and checks that a configuration change cannot
-pass the blocked write.
+pass the blocked write. If another operation holds the lock, maintenance skips
+that tick and retries later. It cannot wait for a force-removal operation that
+itself needs the orchestrator while shutdown joins the maintenance task.
 
 A failure of the following Pebble batch is also terminal: durable ConfState
 may exclude the peer while its tombstone is absent. The force-removal marker is

@@ -1041,7 +1041,12 @@ func (node *Node) doMaintenance() error {
 	// Force removal publishes ConfState outside the Raft log. Keep its
 	// ConfState update and this snapshot publication in the same critical
 	// section so an older value cannot overwrite the removed membership.
-	node.confChangeMu.Lock()
+	// A membership operation may be waiting on the orchestrator while Run
+	// joins maintenance during shutdown. Retry on the next tick instead of
+	// blocking task shutdown behind that operation.
+	if !node.confChangeMu.TryLock() {
+		return nil
+	}
 	err = node.wal.CreateSnapshot(capturedIndex, node.confState.Load(), nil)
 	node.confChangeMu.Unlock()
 	if err != nil {
