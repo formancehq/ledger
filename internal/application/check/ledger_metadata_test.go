@@ -65,13 +65,14 @@ func TestLedgerMetadataVerifier_LifecycleAndCorruption(t *testing.T) {
 			v.liveTruncated = scenario == "truncated"
 			var events []*servicepb.CheckStoreError
 			require.NoError(t, v.compare(handle, attrs, func(e *servicepb.CheckStoreEvent) { events = append(events, e.GetError()) }))
-			if scenario == "healthy" || scenario == "truncated" {
+			switch scenario {
+			case "healthy", "truncated":
 				require.Empty(t, events)
-			} else if scenario == "padding-alias" {
+			case "padding-alias":
 				require.Len(t, events, 2)
 				require.Contains(t, events[0].GetMessage(), "noncanonical physical key")
 				require.Contains(t, events[1].GetMessage(), "is missing")
-			} else {
+			default:
 				require.Len(t, events, 1)
 				require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH, events[0].GetErrorType())
 			}
