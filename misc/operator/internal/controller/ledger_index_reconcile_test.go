@@ -60,7 +60,7 @@ func TestReconcileIndexes_CreateConflictDoesNotAdopt(t *testing.T) {
 			synced, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 				commands = append(commands, args)
 				if args[0] == "audit" {
-					require.Equal(t, []string{"audit", "list", "--filter", "outcome == success and idempotency_key ^= \"operator-ledger-create:resource-uid:\"", "--all", "--expand", "--decode-orders", "--json"}, args)
+					require.Equal(t, []string{"audit", "list", "--filter", "idempotency_key ^= \"operator-ledger-create:resource-uid:\"", "--all", "--expand", "--decode-orders", "--json"}, args)
 
 					return "[]", nil
 				}
@@ -94,6 +94,45 @@ func TestReconcileIndexesRequiresUID(t *testing.T) {
 		return "", nil
 	})
 	require.EqualError(t, err, "index reconciliation requires a persisted Ledger UID")
+}
+
+func TestReconcileIndexesOldAuditCLI(t *testing.T) {
+	t.Parallel()
+	for _, auditErr := range []string{"unknown flag: --all", "unknown flag: --decode-orders", "audit unavailable"} {
+		t.Run(auditErr, func(t *testing.T) {
+			t.Parallel()
+			ledger := &ledgerv1alpha1.Ledger{}
+			ledger.UID = "resource-uid"
+			ledger.Spec.Name = "L"
+			ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
+			var commands [][]string
+			synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+				commands = append(commands, args)
+				if args[0] == "audit" {
+					return "", errors.New("ledgerctl audit: exec failed (stderr: Error: " + auditErr + ")")
+				}
+				if slices.Contains(args, "--creation-key-prefix") {
+					return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L"}]`, nil
+				}
+				if args[1] == "list" {
+					return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"},{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
+				}
+
+				return "", nil
+			})
+			if auditErr == "audit unavailable" {
+				require.ErrorContains(t, err, auditErr)
+				require.Len(t, commands, 3, "a genuine audit error must stop before a drop")
+
+				return
+			}
+			require.NoError(t, err)
+			require.False(t, synced)
+			require.Len(t, commands, 4, "only the singleton-owned index may be dropped")
+			require.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "reference"}, commands[3])
+			require.Empty(t, ledger.Status.AppliedIndexes)
+		})
+	}
 }
 
 func TestReconcileIndexesAuditFailureDoesNotUseStaleStatus(t *testing.T) {
