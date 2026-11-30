@@ -144,6 +144,12 @@ entries. Marked entries use the strengthened validation, including when
 CreateLedger and a transaction share a batch. The ID activates only after all
 current members advertise support.
 
+Capability ID 2 gates the `forget-removed` technical update. The command is
+unavailable until every voter and learner has advertised support and the
+cluster has applied activation. Once the prerequisite capability foundation
+and ID 1 behavior are deployed, the ID 2 binary rollout may be rolling; no
+old member can apply the new entry during that interval.
+
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Ordinary configuration keeps its own
 revision and proceeds independently. All audited order batches wait during activation,
@@ -534,9 +540,10 @@ validation passes. For RC.1 to RC.2, follow the
 For an upgrade that crosses a listed boundary, use the [operator-required stopped restart](#operator-required-stopped-restart).
 
 Capability metadata is the prerequisite for any future incompatible Raft entry,
-execution-plan, replay, or snapshot format. This release does not support
-mixed-version activation: stop every Ledger node, deploy the barrier-aware
-binary everywhere, and restart the complete cluster. Once every voter and
+execution-plan, replay, or snapshot format. The first barrier-aware release
+requires its documented stopped upgrade. Later capabilities, including ID 2,
+can be deployed with a rolling binary upgrade once that foundation is present.
+Once every voter and
 learner has committed support evidence, the leader automatically requests and
 activates each supported capability. There is no activation flag or extra
 operator setting. See the [capability contract](../technical/architecture/subsystems/consensus/capabilities.md).

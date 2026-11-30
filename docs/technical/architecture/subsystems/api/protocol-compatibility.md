@@ -1,5 +1,14 @@
 # Service gRPC protocol compatibility
 
+`ClusterService.ForgetRemoved` adds one ClusterWrite method and two new message
+types during the RC phase. It preserves every published service method, field
+number and wire type; the service protocol revision remains 40. Old clients
+continue to use existing methods. The new CLI command requires a server that
+implements the method; an older server returns `Unimplemented`. The operation
+stays unavailable until capability 1 is active after every current member
+has committed support evidence, so a rolling binary upgrade cannot put its
+new Raft entry on an old voter.
+
 ## Requirement and decision (EN-1851)
 
 [EN-1851](https://formance-team.atlassian.net/browse/EN-1851) requires detecting

@@ -2,6 +2,7 @@ package membership
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -14,11 +15,14 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	inframembership "github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
+	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/spool"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
@@ -29,12 +33,12 @@ import (
 // only the existing voter contributes to the registration's commit quorum.
 func newMembershipServiceNode(t *testing.T) *Service {
 	t.Helper()
-	s, _ := newMembershipServiceNodeWithPool(t)
+	s, _, _ := newMembershipServiceNodeWithPool(t, nil)
 
 	return s
 }
 
-func newMembershipServiceNodeWithPool(t *testing.T) (*Service, *transport.ConnectionPool) {
+func newMembershipServiceNodeWithPool(t *testing.T, gate node.ProposalAdmission) (*Service, *transport.ConnectionPool, *dal.Store) {
 	t.Helper()
 	require.Equal(t, wal.InstanceIDLen, inframembership.InstanceIDLen, "WAL and membership must agree on persisted identity length")
 
@@ -77,7 +81,8 @@ func newMembershipServiceNodeWithPool(t *testing.T) (*Service, *transport.Connec
 
 	c, err := cache.New(1000, nil)
 	require.NoError(t, err)
-	registry := state.NewStateRegistry(c, attributes.New())
+	attrs := attributes.New()
+	registry := state.NewStateRegistry(c, attrs)
 	fsm, err := state.NewMachine(logger, registry, state.NewCacheSnapshotter(logger, registry, nil),
 		store, dal.NewSentinelFactory(store, false), meters, nil, state.NewSharedState(),
 		signal.NewNotifications(), nil, "membership-service-test", 0,
@@ -91,6 +96,10 @@ func newMembershipServiceNodeWithPool(t *testing.T) (*Service, *transport.Connec
 	applier, err := node.NewApplier(fsm, recovery, synchronizer, sp, store, w, logger, meter,
 		0, 1000, nil, m, responses)
 	require.NoError(t, err)
+	var nodeOptions []node.NodeOption
+	if gate != nil {
+		nodeOptions = append(nodeOptions, node.WithProposalAdmission(gate))
+	}
 	n, err := node.NewNode(node.NodeConfig{
 		NodeID: 1, AdvertiseAddr: "self:7777", ServiceAdvertiseAddr: "self:8888",
 		// Keep the ConfChange retry window above its 500ms floor. The tests
@@ -98,7 +107,7 @@ func newMembershipServiceNodeWithPool(t *testing.T) (*Service, *transport.Connec
 		InstanceID: []byte("self-instance-id"), TickInterval: 100 * time.Millisecond,
 		ElectionTick: 15, HeartbeatTick: 10,
 		ProcessingTickInterval: time.Millisecond, MaintenanceInterval: time.Hour,
-	}, raftTransport, applier, logger, meter, w, fsm, recovery, synchronizer, m, responses)
+	}, raftTransport, applier, logger, meter, w, fsm, recovery, synchronizer, m, responses, nodeOptions...)
 	require.NoError(t, err)
 
 	ready := make(chan struct{})
@@ -131,7 +140,49 @@ func newMembershipServiceNodeWithPool(t *testing.T) (*Service, *transport.Connec
 	defer cancel()
 	require.NoError(t, n.WaitLeaderReady(ctx))
 
-	return NewService(n, m, logger, "public-self:7777", "public-self:8888"), pool
+	builder := plan.NewBuilder(n.IndexTracker(), c, attrs, store, nil, logger, 0)
+	return NewService(n, m, builder, logger, "public-self:7777", "public-self:8888"), pool, store
+}
+
+func TestForgetRemoved_RealRaftEntryIsCapabilityGatedAndExact(t *testing.T) {
+	t.Parallel()
+	var active atomic.Bool
+	gate := func(_ context.Context, proposal *node.Proposal) error {
+		decision := capabilities.Evaluate(
+			capabilities.State{Activations: map[capabilities.CapabilityID]bool{capabilities.ForgetRemovedMemberV1: active.Load()}},
+			proposal.RequiredCapabilities(), false,
+			[]capabilities.Member{{NodeID: 1, Role: capabilities.Voter, Reachable: true, Capabilities: capabilities.SupportedIDs()}},
+		)
+		if !decision.Allowed {
+			return capabilities.ErrActivationPending
+		}
+		return nil
+	}
+	s, _, store := newMembershipServiceNodeWithPool(t, gate)
+	first := []byte("removed-instance")
+	second := []byte("another-instance")
+	seed := store.OpenWriteSession()
+	require.NoError(t, s.infraMembership.PeerStore().MarkRemoved(seed, &raftcmdpb.RemovedMemberEntry{NodeId: 3, InstanceId: first, Reason: "consensus"}))
+	require.NoError(t, s.infraMembership.PeerStore().MarkRemoved(seed, &raftcmdpb.RemovedMemberEntry{NodeId: 3, InstanceId: second, Reason: "consensus"}))
+	require.NoError(t, seed.Commit())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.ErrorContains(t, s.ForgetRemoved(ctx, 1, []byte("self-instance-id")), "still a cluster member")
+	require.ErrorIs(t, s.ForgetRemoved(ctx, 3, []byte("unknown-instance")), ErrRemovedIdentityNotFound)
+	require.ErrorContains(t, s.ForgetRemoved(ctx, 0, first), "non-zero")
+	require.ErrorContains(t, s.ForgetRemoved(ctx, 3, first[:15]), "16 bytes")
+	require.ErrorIs(t, s.ForgetRemoved(ctx, 3, first), capabilities.ErrActivationPending)
+	blocked, err := s.IsRemoved(3, first)
+	require.NoError(t, err)
+	require.True(t, blocked)
+	active.Store(true)
+	require.NoError(t, s.ForgetRemoved(ctx, 3, first))
+	blocked, err = s.IsRemoved(3, first)
+	require.NoError(t, err)
+	require.False(t, blocked)
+	blocked, err = s.IsRemoved(3, second)
+	require.NoError(t, err)
+	require.True(t, blocked)
 }
 
 func TestService_LearnerRegistrationCommitsAndPreservesCallerIntent(t *testing.T) {

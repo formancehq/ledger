@@ -4772,6 +4772,7 @@ type TechnicalUpdateReader interface {
 	GetAuditKey() []byte
 	GetDrainMarker() DrainMarkerReader
 	GetDrainRelease() DrainReleaseReader
+	GetForgetRemovedMember() ForgetRemovedMemberReader
 	WhichKind() TechnicalUpdate_KindReaderCase
 	Mutate() *TechnicalUpdate
 }
@@ -4854,6 +4855,14 @@ func (r *technicalUpdateReadonly) GetDrainRelease() DrainReleaseReader {
 	return v.DrainRelease.AsReader()
 }
 
+func (r *technicalUpdateReadonly) GetForgetRemovedMember() ForgetRemovedMemberReader {
+	v, ok := (*TechnicalUpdate)(r).GetKind().(*TechnicalUpdate_ForgetRemovedMember)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.ForgetRemovedMember.AsReader()
+}
+
 // TechnicalUpdate_KindReaderCase identifies a selected oneof arm by its protobuf field number.
 type TechnicalUpdate_KindReaderCase int32
 
@@ -4868,6 +4877,7 @@ const (
 	TechnicalUpdate_KindReaderCase_AuditKey               TechnicalUpdate_KindReaderCase = 8
 	TechnicalUpdate_KindReaderCase_DrainMarker            TechnicalUpdate_KindReaderCase = 9
 	TechnicalUpdate_KindReaderCase_DrainRelease           TechnicalUpdate_KindReaderCase = 10
+	TechnicalUpdate_KindReaderCase_ForgetRemovedMember    TechnicalUpdate_KindReaderCase = 11
 )
 
 func (r *technicalUpdateReadonly) WhichKind() TechnicalUpdate_KindReaderCase {
@@ -4890,6 +4900,8 @@ func (r *technicalUpdateReadonly) WhichKind() TechnicalUpdate_KindReaderCase {
 		return TechnicalUpdate_KindReaderCase_DrainMarker
 	case *TechnicalUpdate_DrainRelease:
 		return TechnicalUpdate_KindReaderCase_DrainRelease
+	case *TechnicalUpdate_ForgetRemovedMember:
+		return TechnicalUpdate_KindReaderCase_ForgetRemovedMember
 	default:
 		return TechnicalUpdate_KindReaderCase_Unset
 	}
@@ -4947,6 +4959,78 @@ func (l technicalUpdateListReadonly) Range(yield func(int, TechnicalUpdateReader
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewTechnicalUpdateListReader(s []*TechnicalUpdate) TechnicalUpdateListReader {
 	return technicalUpdateListReadonly(s)
+}
+
+// ForgetRemovedMemberReader provides read-only access to ForgetRemovedMember.
+// Call Mutate() to obtain a mutable clone.
+type ForgetRemovedMemberReader interface {
+	GetNodeId() uint64
+	GetInstanceId() []byte
+	Mutate() *ForgetRemovedMember
+}
+
+type forgetRemovedMemberReadonly ForgetRemovedMember
+
+func (r *forgetRemovedMemberReadonly) GetNodeId() uint64 {
+	return (*ForgetRemovedMember)(r).GetNodeId()
+}
+
+func (r *forgetRemovedMemberReadonly) GetInstanceId() []byte {
+	return bytes.Clone((*ForgetRemovedMember)(r).GetInstanceId())
+}
+
+func (r *forgetRemovedMemberReadonly) Mutate() *ForgetRemovedMember {
+	return (*ForgetRemovedMember)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this ForgetRemovedMember.
+func (m *ForgetRemovedMember) AsReader() ForgetRemovedMemberReader {
+	if m == nil {
+		return nil
+	}
+	return (*forgetRemovedMemberReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this ForgetRemovedMember.
+func (m *ForgetRemovedMember) Mutate() *ForgetRemovedMember {
+	return m.CloneVT()
+}
+
+// ForgetRemovedMemberListReader provides read-only iteration over []*ForgetRemovedMember.
+type ForgetRemovedMemberListReader interface {
+	Len() int
+	Get(i int) ForgetRemovedMemberReader
+	Range(yield func(int, ForgetRemovedMemberReader) bool)
+}
+
+type forgetRemovedMemberListReadonly []*ForgetRemovedMember
+
+func (l forgetRemovedMemberListReadonly) Len() int { return len(l) }
+
+func (l forgetRemovedMemberListReadonly) Get(i int) ForgetRemovedMemberReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l forgetRemovedMemberListReadonly) Range(yield func(int, ForgetRemovedMemberReader) bool) {
+	for i, v := range l {
+		var r ForgetRemovedMemberReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewForgetRemovedMemberListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewForgetRemovedMemberListReader(s []*ForgetRemovedMember) ForgetRemovedMemberListReader {
+	return forgetRemovedMemberListReadonly(s)
 }
 
 // DrainMarkerReader provides read-only access to DrainMarker.

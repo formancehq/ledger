@@ -29,6 +29,7 @@ const (
 	ClusterService_AddLearner_FullMethodName                 = "/cluster.ClusterService/AddLearner"
 	ClusterService_PromoteLearner_FullMethodName             = "/cluster.ClusterService/PromoteLearner"
 	ClusterService_RemoveNode_FullMethodName                 = "/cluster.ClusterService/RemoveNode"
+	ClusterService_ForgetRemoved_FullMethodName              = "/cluster.ClusterService/ForgetRemoved"
 	ClusterService_CompactPrimary_FullMethodName             = "/cluster.ClusterService/CompactPrimary"
 	ClusterService_CompactSecondary_FullMethodName           = "/cluster.ClusterService/CompactSecondary"
 	ClusterService_CreateCheckpoint_FullMethodName           = "/cluster.ClusterService/CreateCheckpoint"
@@ -71,6 +72,8 @@ type ClusterServiceClient interface {
 	// RemoveNode removes a node (voter or learner) from the Raft cluster.
 	// The request is forwarded to the leader. Cannot remove the leader itself.
 	RemoveNode(ctx context.Context, in *RemoveNodeRequest, opts ...grpc.CallOption) (*RemoveNodeResponse, error)
+	// ForgetRemoved clears one removed identity after capability activation.
+	ForgetRemoved(ctx context.Context, in *ForgetRemovedRequest, opts ...grpc.CallOption) (*ForgetRemovedResponse, error)
 	// CompactPrimary triggers a synchronous prefix-by-prefix compaction of the
 	// primary Pebble store. Node-local operation (not forwarded to leader).
 	CompactPrimary(ctx context.Context, in *CompactPrimaryRequest, opts ...grpc.CallOption) (*CompactPrimaryResponse, error)
@@ -206,6 +209,16 @@ func (c *clusterServiceClient) RemoveNode(ctx context.Context, in *RemoveNodeReq
 	return out, nil
 }
 
+func (c *clusterServiceClient) ForgetRemoved(ctx context.Context, in *ForgetRemovedRequest, opts ...grpc.CallOption) (*ForgetRemovedResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ForgetRemovedResponse)
+	err := c.cc.Invoke(ctx, ClusterService_ForgetRemoved_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *clusterServiceClient) CompactPrimary(ctx context.Context, in *CompactPrimaryRequest, opts ...grpc.CallOption) (*CompactPrimaryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CompactPrimaryResponse)
@@ -318,6 +331,8 @@ type ClusterServiceServer interface {
 	// RemoveNode removes a node (voter or learner) from the Raft cluster.
 	// The request is forwarded to the leader. Cannot remove the leader itself.
 	RemoveNode(context.Context, *RemoveNodeRequest) (*RemoveNodeResponse, error)
+	// ForgetRemoved clears one removed identity after capability activation.
+	ForgetRemoved(context.Context, *ForgetRemovedRequest) (*ForgetRemovedResponse, error)
 	// CompactPrimary triggers a synchronous prefix-by-prefix compaction of the
 	// primary Pebble store. Node-local operation (not forwarded to leader).
 	CompactPrimary(context.Context, *CompactPrimaryRequest) (*CompactPrimaryResponse, error)
@@ -382,6 +397,9 @@ func (UnimplementedClusterServiceServer) PromoteLearner(context.Context, *Promot
 }
 func (UnimplementedClusterServiceServer) RemoveNode(context.Context, *RemoveNodeRequest) (*RemoveNodeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RemoveNode not implemented")
+}
+func (UnimplementedClusterServiceServer) ForgetRemoved(context.Context, *ForgetRemovedRequest) (*ForgetRemovedResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ForgetRemoved not implemented")
 }
 func (UnimplementedClusterServiceServer) CompactPrimary(context.Context, *CompactPrimaryRequest) (*CompactPrimaryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CompactPrimary not implemented")
@@ -608,6 +626,24 @@ func _ClusterService_RemoveNode_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ClusterService_ForgetRemoved_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ForgetRemovedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClusterServiceServer).ForgetRemoved(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClusterService_ForgetRemoved_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClusterServiceServer).ForgetRemoved(ctx, req.(*ForgetRemovedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ClusterService_CompactPrimary_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CompactPrimaryRequest)
 	if err := dec(in); err != nil {
@@ -798,6 +834,10 @@ var ClusterService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RemoveNode",
 			Handler:    _ClusterService_RemoveNode_Handler,
+		},
+		{
+			MethodName: "ForgetRemoved",
+			Handler:    _ClusterService_ForgetRemoved_Handler,
 		},
 		{
 			MethodName: "CompactPrimary",

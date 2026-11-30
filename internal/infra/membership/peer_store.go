@@ -9,6 +9,7 @@ import (
 
 	"github.com/cockroachdb/pebble/v2"
 
+	"github.com/formancehq/ledger/v3/internal/infra/membership/keys"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -357,16 +358,10 @@ const (
 // catch before reaching here (instanceID is the identity we blacklist on,
 // silently truncating or padding would produce wrong keys).
 func removedMemberKey(nodeID uint64, instanceID []byte) []byte {
-	if err := ValidateInstanceID(instanceID); err != nil {
+	key, err := keys.RemovedMember(nodeID, instanceID)
+	if err != nil {
 		panic(fmt.Sprintf("removedMemberKey: %v", err))
 	}
-
-	key := make([]byte, removedMemberKeyLen)
-	key[0] = dal.ZoneClusterPersistent
-	key[1] = dal.SubGlobRemovedMembers
-	binary.BigEndian.PutUint64(key[2:10], nodeID)
-	copy(key[10:], instanceID)
-
 	return key
 }
 
@@ -522,15 +517,14 @@ func (p *PeerStore) AnyRemovedForNodeID(nodeID uint64) (bool, error) {
 }
 
 // DeleteRemovedInSession removes a single (nodeID, instanceID) tombstone
-// through the caller's WriteSession. Used by the `ledgerctl cluster
-// forget-removed` admin path, which packages the delete as a technical
-// FSM proposal so every node applies it deterministically.
+// through the caller's WriteSession. The FSM uses the same key builder for
+// the replicated forget-removed technical update.
 func (p *PeerStore) DeleteRemovedInSession(session *dal.WriteSession, nodeID uint64, instanceID []byte) error {
-	if err := ValidateInstanceID(instanceID); err != nil {
+	key, err := keys.RemovedMember(nodeID, instanceID)
+	if err != nil {
 		return fmt.Errorf("DeleteRemovedInSession: %w", err)
 	}
-
-	if err := session.DeleteKey(removedMemberKey(nodeID, instanceID)); err != nil {
+	if err := session.DeleteKey(key); err != nil {
 		return fmt.Errorf("deleting removed-member for node %d: %w", nodeID, err)
 	}
 

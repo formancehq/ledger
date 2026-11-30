@@ -26,6 +26,11 @@ membership already changed. Success still requires local durable FSM apply;
 distinct calls keep their existing admission and cancellation semantics. This
 correction changes no route, message, field, status schema or protocol revision.
 
+`ClusterService.ForgetRemoved` is an additive ClusterWrite recovery RPC. It
+clears only the requested `(node_id, instance_id)` tombstone after capability
+1 activates cluster-wide; older clients do not invoke it. Existing methods,
+field numbers and the frozen service protocol revision remain unchanged.
+
 The additive `ClusterService.BeginDrain`, `EndDrain`, and local `GetDrainStatus` RPCs support
 an operator-controlled shutdown barrier. They have no v2 business endpoint
 equivalent. `BeginDrain` and `EndDrain` require `ledger:WriteCluster` and become effective

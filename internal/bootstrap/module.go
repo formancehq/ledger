@@ -556,9 +556,9 @@ func Module() fx.Option {
 					meterProvider.Meter("storage"),
 				)
 			},
-			func(n *node.Node, infraMembership *raftmembership.Membership, cfg Config, logger logging.Logger) *membership.Service {
+			func(n *node.Node, infraMembership *raftmembership.Membership, builder *plan.Builder, cfg Config, logger logging.Logger) *membership.Service {
 				return membership.NewService(
-					n, infraMembership, logger,
+					n, infraMembership, builder, logger,
 					cfg.RaftConfig.AdvertiseAddr,
 					cfg.PeerServiceAdvertiseAddr(),
 				)

@@ -37,6 +37,28 @@ type recordingProposer struct {
 	holdFSM     bool // resolve Raft acceptance but leave FSM apply unresolved
 }
 
+func TestSubmitTechnicalOnceWithApplyFutureExposesPendingApplyAfterCancellation(t *testing.T) {
+	t.Parallel()
+	tracker := node.NewIndexTracker(1)
+	builder := newSubmitTestBuilder(t, tracker)
+	proposer := &recordingProposer{tracker: tracker, holdFSM: true}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	submitted := make(chan *futures.Future[state.ApplyResult], 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- SubmitTechnicalOnceWithApplyFuture(ctx, builder, proposer, &raftcmdpb.Proposal{}, nil, "test", func(f *futures.Future[state.ApplyResult]) {
+			submitted <- f
+		})
+	}()
+	future := <-submitted
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
+	future.Resolve(state.ApplyResult{}, nil)
+	_, err := future.Wait(t.Context())
+	require.NoError(t, err)
+}
+
 func (p *recordingProposer) Propose(_ context.Context, proposal *node.Proposal) (*futures.Future[state.ApplyResult], error) {
 	p.mu.Lock()
 	p.proposals = append(p.proposals, proposal)

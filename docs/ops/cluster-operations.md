@@ -534,6 +534,25 @@ ledgerctl cluster status
 - Removing a voter reduces the cluster quorum size; ensure the remaining cluster can still form a majority
 - For a 3-node cluster, removing one voter leaves a 2-node cluster where both nodes must be available for writes
 
+### Intentionally Readmit a Removed Identity
+
+Use `forget-removed` only when the exact removed `(node ID, instance ID)` is
+intended to rejoin. Keep that process stopped, confirm its node ID is absent
+from `cluster status`, and copy the 32-character hexadecimal instance ID from
+its rejected join error. After the rolling binary upgrade has reached every
+voter and learner and capability 2 has activated, run:
+
+```bash
+ledgerctl cluster forget-removed <node-id> <instance-id-hex>
+```
+
+The leader checks that the node ID is absent and the exact tombstone exists,
+then commits and applies its deletion through Raft. Other removed identities
+remain blocked. Restart the stopped process only after success. A timeout can
+occur after Raft acceptance; retry the exact tuple and treat `NotFound` as
+evidence that the tombstone is absent, then verify the intended cluster state
+before restarting.
+
 ### Example: Scale Down from 3 to 2 Nodes
 
 ```bash

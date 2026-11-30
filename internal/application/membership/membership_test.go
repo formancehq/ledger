@@ -52,7 +52,7 @@ func TestService_AddLearner_RejectionPreservesServiceRouting(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		s, servicePool := newMembershipServiceNodeWithPool(t)
+		s, servicePool, _ := newMembershipServiceNodeWithPool(t, nil)
 		const committedAddr = "self:8888"
 		require.NoError(t, servicePool.AddPeer(1, committedAddr))
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

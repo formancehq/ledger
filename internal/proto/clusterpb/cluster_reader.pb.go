@@ -2065,6 +2065,140 @@ func NewRemoveNodeResponseListReader(s []*RemoveNodeResponse) RemoveNodeResponse
 	return removeNodeResponseListReadonly(s)
 }
 
+// ForgetRemovedRequestReader provides read-only access to ForgetRemovedRequest.
+// Call Mutate() to obtain a mutable clone.
+type ForgetRemovedRequestReader interface {
+	GetNodeId() uint64
+	GetInstanceId() []byte
+	Mutate() *ForgetRemovedRequest
+}
+
+type forgetRemovedRequestReadonly ForgetRemovedRequest
+
+func (r *forgetRemovedRequestReadonly) GetNodeId() uint64 {
+	return (*ForgetRemovedRequest)(r).GetNodeId()
+}
+
+func (r *forgetRemovedRequestReadonly) GetInstanceId() []byte {
+	return bytes.Clone((*ForgetRemovedRequest)(r).GetInstanceId())
+}
+
+func (r *forgetRemovedRequestReadonly) Mutate() *ForgetRemovedRequest {
+	return (*ForgetRemovedRequest)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this ForgetRemovedRequest.
+func (m *ForgetRemovedRequest) AsReader() ForgetRemovedRequestReader {
+	if m == nil {
+		return nil
+	}
+	return (*forgetRemovedRequestReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this ForgetRemovedRequest.
+func (m *ForgetRemovedRequest) Mutate() *ForgetRemovedRequest {
+	return m.CloneVT()
+}
+
+// ForgetRemovedRequestListReader provides read-only iteration over []*ForgetRemovedRequest.
+type ForgetRemovedRequestListReader interface {
+	Len() int
+	Get(i int) ForgetRemovedRequestReader
+	Range(yield func(int, ForgetRemovedRequestReader) bool)
+}
+
+type forgetRemovedRequestListReadonly []*ForgetRemovedRequest
+
+func (l forgetRemovedRequestListReadonly) Len() int { return len(l) }
+
+func (l forgetRemovedRequestListReadonly) Get(i int) ForgetRemovedRequestReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l forgetRemovedRequestListReadonly) Range(yield func(int, ForgetRemovedRequestReader) bool) {
+	for i, v := range l {
+		var r ForgetRemovedRequestReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewForgetRemovedRequestListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewForgetRemovedRequestListReader(s []*ForgetRemovedRequest) ForgetRemovedRequestListReader {
+	return forgetRemovedRequestListReadonly(s)
+}
+
+// ForgetRemovedResponseReader provides read-only access to ForgetRemovedResponse.
+// Call Mutate() to obtain a mutable clone.
+type ForgetRemovedResponseReader interface {
+	Mutate() *ForgetRemovedResponse
+}
+
+type forgetRemovedResponseReadonly ForgetRemovedResponse
+
+func (r *forgetRemovedResponseReadonly) Mutate() *ForgetRemovedResponse {
+	return (*ForgetRemovedResponse)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this ForgetRemovedResponse.
+func (m *ForgetRemovedResponse) AsReader() ForgetRemovedResponseReader {
+	if m == nil {
+		return nil
+	}
+	return (*forgetRemovedResponseReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this ForgetRemovedResponse.
+func (m *ForgetRemovedResponse) Mutate() *ForgetRemovedResponse {
+	return m.CloneVT()
+}
+
+// ForgetRemovedResponseListReader provides read-only iteration over []*ForgetRemovedResponse.
+type ForgetRemovedResponseListReader interface {
+	Len() int
+	Get(i int) ForgetRemovedResponseReader
+	Range(yield func(int, ForgetRemovedResponseReader) bool)
+}
+
+type forgetRemovedResponseListReadonly []*ForgetRemovedResponse
+
+func (l forgetRemovedResponseListReadonly) Len() int { return len(l) }
+
+func (l forgetRemovedResponseListReadonly) Get(i int) ForgetRemovedResponseReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l forgetRemovedResponseListReadonly) Range(yield func(int, ForgetRemovedResponseReader) bool) {
+	for i, v := range l {
+		var r ForgetRemovedResponseReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewForgetRemovedResponseListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewForgetRemovedResponseListReader(s []*ForgetRemovedResponse) ForgetRemovedResponseListReader {
+	return forgetRemovedResponseListReadonly(s)
+}
+
 // BackupRequestReader provides read-only access to BackupRequest.
 // Call Mutate() to obtain a mutable clone.
 type BackupRequestReader interface {

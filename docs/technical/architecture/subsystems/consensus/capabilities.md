@@ -6,6 +6,12 @@ client-facing gRPC protocol revision. Before activation commits, producers
 submit unmarked orders with the previous semantics while old and new voters
 coexist.
 
+Capability ID 2 (`ForgetRemovedMemberV1`) marks the exceptional technical
+update that deletes one removed-member identity. Its producer stamps the
+marker before serializing the proposal. Unlike the business-order selection
+for ID 1, this operation must wait for activation rather than fall back to an
+unmarked form. The FSM uses only the committed tuple to derive the key.
+
 ## Wire contract
 
 `common.ClusterPolicy` carries the replicated activation state.

@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
@@ -53,7 +55,7 @@ func SubmitTechnical(
 	var lastErr error
 
 	for range maxTechnicalStaleRetries {
-		err := submitTechnicalOnce(ctx, builder, proposer, cmd, operations, identity)
+		err := submitTechnicalOnce(ctx, builder, proposer, cmd, operations, identity, nil)
 		if err == nil {
 			return nil
 		}
@@ -68,7 +70,15 @@ func SubmitTechnical(
 	return fmt.Errorf("%s: giving up after %d stale retries: %w", identity, maxTechnicalStaleRetries, lastErr)
 }
 
-func submitTechnicalOnce(ctx context.Context, builder *Builder, proposer Proposer, cmd *raftcmdpb.Proposal, operations []WriteOperation, identity string) error {
+// SubmitTechnicalOnceWithApplyFuture lets a caller retain an external safety
+// lock through durable apply, including when its request context is cancelled.
+// The callback runs only after successful Raft queue submission. The caller
+// must release its lock itself when this function returns before that point.
+func SubmitTechnicalOnceWithApplyFuture(ctx context.Context, builder *Builder, proposer Proposer, cmd *raftcmdpb.Proposal, operations []WriteOperation, identity string, submitted func(*futures.Future[state.ApplyResult])) error {
+	return submitTechnicalOnce(ctx, builder, proposer, cmd, operations, identity, submitted)
+}
+
+func submitTechnicalOnce(ctx context.Context, builder *Builder, proposer Proposer, cmd *raftcmdpb.Proposal, operations []WriteOperation, identity string, submitted func(*futures.Future[state.ApplyResult])) error {
 	// Reset the per-attempt fields so Run assigns a fresh ID and
 	// PredictedIndex on each retry (the previous stale rejection left
 	// them populated). The caller-supplied technical updates, caller
@@ -104,6 +114,9 @@ func submitTechnicalOnce(ctx context.Context, builder *Builder, proposer Propose
 	}
 
 	result.Guard.ReleaseLoaders()
+	if submitted != nil {
+		submitted(result.FSMFuture)
+	}
 
 	return waitTechnical(ctx, result, identity)
 }

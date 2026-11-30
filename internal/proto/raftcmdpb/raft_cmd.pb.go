@@ -3748,6 +3748,7 @@ type TechnicalUpdate struct {
 	//	*TechnicalUpdate_AuditKey
 	//	*TechnicalUpdate_DrainMarker
 	//	*TechnicalUpdate_DrainRelease
+	//	*TechnicalUpdate_ForgetRemovedMember
 	Kind          isTechnicalUpdate_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3878,6 +3879,15 @@ func (x *TechnicalUpdate) GetDrainRelease() *DrainRelease {
 	return nil
 }
 
+func (x *TechnicalUpdate) GetForgetRemovedMember() *ForgetRemovedMember {
+	if x != nil {
+		if x, ok := x.Kind.(*TechnicalUpdate_ForgetRemovedMember); ok {
+			return x.ForgetRemovedMember
+		}
+	}
+	return nil
+}
+
 type isTechnicalUpdate_Kind interface {
 	isTechnicalUpdate_Kind()
 }
@@ -3918,6 +3928,10 @@ type TechnicalUpdate_DrainRelease struct {
 	DrainRelease *DrainRelease `protobuf:"bytes,10,opt,name=drain_release,json=drainRelease,proto3,oneof"` // Operator-initiated, Raft-ordered return to admission.
 }
 
+type TechnicalUpdate_ForgetRemovedMember struct {
+	ForgetRemovedMember *ForgetRemovedMember `protobuf:"bytes,11,opt,name=forget_removed_member,json=forgetRemovedMember,proto3,oneof"` // Exceptional, capability-gated member recovery.
+}
+
 func (*TechnicalUpdate_MirrorSync) isTechnicalUpdate_Kind() {}
 
 func (*TechnicalUpdate_EventsSink) isTechnicalUpdate_Kind() {}
@@ -3936,6 +3950,60 @@ func (*TechnicalUpdate_DrainMarker) isTechnicalUpdate_Kind() {}
 
 func (*TechnicalUpdate_DrainRelease) isTechnicalUpdate_Kind() {}
 
+func (*TechnicalUpdate_ForgetRemovedMember) isTechnicalUpdate_Kind() {}
+
+type ForgetRemovedMember struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        uint64                 `protobuf:"varint,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	InstanceId    []byte                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"` // Exact 16-byte identity to readmit.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForgetRemovedMember) Reset() {
+	*x = ForgetRemovedMember{}
+	mi := &file_raft_cmd_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgetRemovedMember) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgetRemovedMember) ProtoMessage() {}
+
+func (x *ForgetRemovedMember) ProtoReflect() protoreflect.Message {
+	mi := &file_raft_cmd_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgetRemovedMember.ProtoReflect.Descriptor instead.
+func (*ForgetRemovedMember) Descriptor() ([]byte, []int) {
+	return file_raft_cmd_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *ForgetRemovedMember) GetNodeId() uint64 {
+	if x != nil {
+		return x.NodeId
+	}
+	return 0
+}
+
+func (x *ForgetRemovedMember) GetInstanceId() []byte {
+	if x != nil {
+		return x.InstanceId
+	}
+	return nil
+}
+
 // DrainMarker is an idempotent, Raft-ordered shutdown barrier. The first
 // applied marker fixes both its epoch and the entry's Raft index; a replay of
 // the same epoch keeps that original index.
@@ -3949,7 +4017,7 @@ type DrainMarker struct {
 
 func (x *DrainMarker) Reset() {
 	*x = DrainMarker{}
-	mi := &file_raft_cmd_proto_msgTypes[50]
+	mi := &file_raft_cmd_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3961,7 +4029,7 @@ func (x *DrainMarker) String() string {
 func (*DrainMarker) ProtoMessage() {}
 
 func (x *DrainMarker) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[50]
+	mi := &file_raft_cmd_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3974,7 +4042,7 @@ func (x *DrainMarker) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrainMarker.ProtoReflect.Descriptor instead.
 func (*DrainMarker) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{50}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *DrainMarker) GetEpoch() string {
@@ -4001,7 +4069,7 @@ type DrainRelease struct {
 
 func (x *DrainRelease) Reset() {
 	*x = DrainRelease{}
-	mi := &file_raft_cmd_proto_msgTypes[51]
+	mi := &file_raft_cmd_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4013,7 +4081,7 @@ func (x *DrainRelease) String() string {
 func (*DrainRelease) ProtoMessage() {}
 
 func (x *DrainRelease) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[51]
+	mi := &file_raft_cmd_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4026,7 +4094,7 @@ func (x *DrainRelease) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrainRelease.ProtoReflect.Descriptor instead.
 func (*DrainRelease) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{51}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *DrainRelease) GetEpoch() string {
@@ -4053,7 +4121,7 @@ type DrainState struct {
 
 func (x *DrainState) Reset() {
 	*x = DrainState{}
-	mi := &file_raft_cmd_proto_msgTypes[52]
+	mi := &file_raft_cmd_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4065,7 +4133,7 @@ func (x *DrainState) String() string {
 func (*DrainState) ProtoMessage() {}
 
 func (x *DrainState) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[52]
+	mi := &file_raft_cmd_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4078,7 +4146,7 @@ func (x *DrainState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrainState.ProtoReflect.Descriptor instead.
 func (*DrainState) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{52}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *DrainState) GetEpoch() string {
@@ -4145,7 +4213,7 @@ type BackupDestination struct {
 
 func (x *BackupDestination) Reset() {
 	*x = BackupDestination{}
-	mi := &file_raft_cmd_proto_msgTypes[53]
+	mi := &file_raft_cmd_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4157,7 +4225,7 @@ func (x *BackupDestination) String() string {
 func (*BackupDestination) ProtoMessage() {}
 
 func (x *BackupDestination) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[53]
+	mi := &file_raft_cmd_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4170,7 +4238,7 @@ func (x *BackupDestination) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupDestination.ProtoReflect.Descriptor instead.
 func (*BackupDestination) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{53}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *BackupDestination) GetBasePath() string {
@@ -4239,7 +4307,7 @@ type S3BackupTarget struct {
 
 func (x *S3BackupTarget) Reset() {
 	*x = S3BackupTarget{}
-	mi := &file_raft_cmd_proto_msgTypes[54]
+	mi := &file_raft_cmd_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4251,7 +4319,7 @@ func (x *S3BackupTarget) String() string {
 func (*S3BackupTarget) ProtoMessage() {}
 
 func (x *S3BackupTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[54]
+	mi := &file_raft_cmd_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4264,7 +4332,7 @@ func (x *S3BackupTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use S3BackupTarget.ProtoReflect.Descriptor instead.
 func (*S3BackupTarget) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{54}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *S3BackupTarget) GetBucket() string {
@@ -4299,7 +4367,7 @@ type AzureBackupTarget struct {
 
 func (x *AzureBackupTarget) Reset() {
 	*x = AzureBackupTarget{}
-	mi := &file_raft_cmd_proto_msgTypes[55]
+	mi := &file_raft_cmd_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4311,7 +4379,7 @@ func (x *AzureBackupTarget) String() string {
 func (*AzureBackupTarget) ProtoMessage() {}
 
 func (x *AzureBackupTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[55]
+	mi := &file_raft_cmd_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4324,7 +4392,7 @@ func (x *AzureBackupTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AzureBackupTarget.ProtoReflect.Descriptor instead.
 func (*AzureBackupTarget) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{55}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *AzureBackupTarget) GetAccountName() string {
@@ -4399,7 +4467,7 @@ type BackupJob struct {
 
 func (x *BackupJob) Reset() {
 	*x = BackupJob{}
-	mi := &file_raft_cmd_proto_msgTypes[56]
+	mi := &file_raft_cmd_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4411,7 +4479,7 @@ func (x *BackupJob) String() string {
 func (*BackupJob) ProtoMessage() {}
 
 func (x *BackupJob) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[56]
+	mi := &file_raft_cmd_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4424,7 +4492,7 @@ func (x *BackupJob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupJob.ProtoReflect.Descriptor instead.
 func (*BackupJob) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{56}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *BackupJob) GetJobId() uint64 {
@@ -4544,7 +4612,7 @@ type BackupOrder struct {
 
 func (x *BackupOrder) Reset() {
 	*x = BackupOrder{}
-	mi := &file_raft_cmd_proto_msgTypes[57]
+	mi := &file_raft_cmd_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4556,7 +4624,7 @@ func (x *BackupOrder) String() string {
 func (*BackupOrder) ProtoMessage() {}
 
 func (x *BackupOrder) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[57]
+	mi := &file_raft_cmd_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4569,7 +4637,7 @@ func (x *BackupOrder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupOrder.ProtoReflect.Descriptor instead.
 func (*BackupOrder) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{57}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *BackupOrder) GetOp() isBackupOrder_Op {
@@ -4646,7 +4714,7 @@ type IncrementalBackupOrder struct {
 
 func (x *IncrementalBackupOrder) Reset() {
 	*x = IncrementalBackupOrder{}
-	mi := &file_raft_cmd_proto_msgTypes[58]
+	mi := &file_raft_cmd_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4658,7 +4726,7 @@ func (x *IncrementalBackupOrder) String() string {
 func (*IncrementalBackupOrder) ProtoMessage() {}
 
 func (x *IncrementalBackupOrder) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[58]
+	mi := &file_raft_cmd_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4671,7 +4739,7 @@ func (x *IncrementalBackupOrder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IncrementalBackupOrder.ProtoReflect.Descriptor instead.
 func (*IncrementalBackupOrder) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{58}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *IncrementalBackupOrder) GetOp() isIncrementalBackupOrder_Op {
@@ -4745,7 +4813,7 @@ type BackupOrderStart struct {
 
 func (x *BackupOrderStart) Reset() {
 	*x = BackupOrderStart{}
-	mi := &file_raft_cmd_proto_msgTypes[59]
+	mi := &file_raft_cmd_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4757,7 +4825,7 @@ func (x *BackupOrderStart) String() string {
 func (*BackupOrderStart) ProtoMessage() {}
 
 func (x *BackupOrderStart) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[59]
+	mi := &file_raft_cmd_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4770,7 +4838,7 @@ func (x *BackupOrderStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupOrderStart.ProtoReflect.Descriptor instead.
 func (*BackupOrderStart) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{59}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *BackupOrderStart) GetJobId() uint64 {
@@ -4813,7 +4881,7 @@ type BackupOrderComplete struct {
 
 func (x *BackupOrderComplete) Reset() {
 	*x = BackupOrderComplete{}
-	mi := &file_raft_cmd_proto_msgTypes[60]
+	mi := &file_raft_cmd_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4825,7 +4893,7 @@ func (x *BackupOrderComplete) String() string {
 func (*BackupOrderComplete) ProtoMessage() {}
 
 func (x *BackupOrderComplete) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[60]
+	mi := &file_raft_cmd_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4838,7 +4906,7 @@ func (x *BackupOrderComplete) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupOrderComplete.ProtoReflect.Descriptor instead.
 func (*BackupOrderComplete) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{60}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *BackupOrderComplete) GetJobId() uint64 {
@@ -4895,7 +4963,7 @@ type BackupOrderFail struct {
 
 func (x *BackupOrderFail) Reset() {
 	*x = BackupOrderFail{}
-	mi := &file_raft_cmd_proto_msgTypes[61]
+	mi := &file_raft_cmd_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4907,7 +4975,7 @@ func (x *BackupOrderFail) String() string {
 func (*BackupOrderFail) ProtoMessage() {}
 
 func (x *BackupOrderFail) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[61]
+	mi := &file_raft_cmd_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4920,7 +4988,7 @@ func (x *BackupOrderFail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupOrderFail.ProtoReflect.Descriptor instead.
 func (*BackupOrderFail) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{61}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *BackupOrderFail) GetJobId() uint64 {
@@ -4958,7 +5026,7 @@ type IdempotencyEviction struct {
 
 func (x *IdempotencyEviction) Reset() {
 	*x = IdempotencyEviction{}
-	mi := &file_raft_cmd_proto_msgTypes[62]
+	mi := &file_raft_cmd_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4970,7 +5038,7 @@ func (x *IdempotencyEviction) String() string {
 func (*IdempotencyEviction) ProtoMessage() {}
 
 func (x *IdempotencyEviction) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[62]
+	mi := &file_raft_cmd_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4983,7 +5051,7 @@ func (x *IdempotencyEviction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IdempotencyEviction.ProtoReflect.Descriptor instead.
 func (*IdempotencyEviction) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{62}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *IdempotencyEviction) GetCutoffMicros() uint64 {
@@ -5023,7 +5091,7 @@ type MirrorSyncUpdate struct {
 
 func (x *MirrorSyncUpdate) Reset() {
 	*x = MirrorSyncUpdate{}
-	mi := &file_raft_cmd_proto_msgTypes[63]
+	mi := &file_raft_cmd_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5035,7 +5103,7 @@ func (x *MirrorSyncUpdate) String() string {
 func (*MirrorSyncUpdate) ProtoMessage() {}
 
 func (x *MirrorSyncUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[63]
+	mi := &file_raft_cmd_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5048,7 +5116,7 @@ func (x *MirrorSyncUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MirrorSyncUpdate.ProtoReflect.Descriptor instead.
 func (*MirrorSyncUpdate) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{63}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *MirrorSyncUpdate) GetLedgerName() string {
@@ -5092,7 +5160,7 @@ type EventsSinkUpdate struct {
 
 func (x *EventsSinkUpdate) Reset() {
 	*x = EventsSinkUpdate{}
-	mi := &file_raft_cmd_proto_msgTypes[64]
+	mi := &file_raft_cmd_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5104,7 +5172,7 @@ func (x *EventsSinkUpdate) String() string {
 func (*EventsSinkUpdate) ProtoMessage() {}
 
 func (x *EventsSinkUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[64]
+	mi := &file_raft_cmd_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5117,7 +5185,7 @@ func (x *EventsSinkUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventsSinkUpdate.ProtoReflect.Descriptor instead.
 func (*EventsSinkUpdate) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{64}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *EventsSinkUpdate) GetSinkName() string {
@@ -5161,7 +5229,7 @@ type CreatedLogOrReference struct {
 
 func (x *CreatedLogOrReference) Reset() {
 	*x = CreatedLogOrReference{}
-	mi := &file_raft_cmd_proto_msgTypes[65]
+	mi := &file_raft_cmd_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5173,7 +5241,7 @@ func (x *CreatedLogOrReference) String() string {
 func (*CreatedLogOrReference) ProtoMessage() {}
 
 func (x *CreatedLogOrReference) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[65]
+	mi := &file_raft_cmd_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5186,7 +5254,7 @@ func (x *CreatedLogOrReference) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatedLogOrReference.ProtoReflect.Descriptor instead.
 func (*CreatedLogOrReference) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{65}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *CreatedLogOrReference) GetType() isCreatedLogOrReference_Type {
@@ -5248,7 +5316,7 @@ type LedgerBoundaries struct {
 
 func (x *LedgerBoundaries) Reset() {
 	*x = LedgerBoundaries{}
-	mi := &file_raft_cmd_proto_msgTypes[66]
+	mi := &file_raft_cmd_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5260,7 +5328,7 @@ func (x *LedgerBoundaries) String() string {
 func (*LedgerBoundaries) ProtoMessage() {}
 
 func (x *LedgerBoundaries) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[66]
+	mi := &file_raft_cmd_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5273,7 +5341,7 @@ func (x *LedgerBoundaries) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LedgerBoundaries.ProtoReflect.Descriptor instead.
 func (*LedgerBoundaries) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{66}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *LedgerBoundaries) GetNextTransactionId() uint64 {
@@ -5307,7 +5375,7 @@ type VolumePair struct {
 
 func (x *VolumePair) Reset() {
 	*x = VolumePair{}
-	mi := &file_raft_cmd_proto_msgTypes[67]
+	mi := &file_raft_cmd_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5319,7 +5387,7 @@ func (x *VolumePair) String() string {
 func (*VolumePair) ProtoMessage() {}
 
 func (x *VolumePair) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[67]
+	mi := &file_raft_cmd_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5332,7 +5400,7 @@ func (x *VolumePair) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VolumePair.ProtoReflect.Descriptor instead.
 func (*VolumePair) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{67}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *VolumePair) GetInput() *commonpb.Uint256 {
@@ -5381,7 +5449,7 @@ type ExecutionPlan struct {
 
 func (x *ExecutionPlan) Reset() {
 	*x = ExecutionPlan{}
-	mi := &file_raft_cmd_proto_msgTypes[68]
+	mi := &file_raft_cmd_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5393,7 +5461,7 @@ func (x *ExecutionPlan) String() string {
 func (*ExecutionPlan) ProtoMessage() {}
 
 func (x *ExecutionPlan) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[68]
+	mi := &file_raft_cmd_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5406,7 +5474,7 @@ func (x *ExecutionPlan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecutionPlan.ProtoReflect.Descriptor instead.
 func (*ExecutionPlan) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{68}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ExecutionPlan) GetLastPersistedIndex() uint64 {
@@ -5457,7 +5525,7 @@ type AttributeCoverage struct {
 
 func (x *AttributeCoverage) Reset() {
 	*x = AttributeCoverage{}
-	mi := &file_raft_cmd_proto_msgTypes[69]
+	mi := &file_raft_cmd_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5469,7 +5537,7 @@ func (x *AttributeCoverage) String() string {
 func (*AttributeCoverage) ProtoMessage() {}
 
 func (x *AttributeCoverage) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[69]
+	mi := &file_raft_cmd_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5482,7 +5550,7 @@ func (x *AttributeCoverage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttributeCoverage.ProtoReflect.Descriptor instead.
 func (*AttributeCoverage) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{69}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *AttributeCoverage) GetId() *AttributeID {
@@ -5520,7 +5588,7 @@ type AttributeValue struct {
 
 func (x *AttributeValue) Reset() {
 	*x = AttributeValue{}
-	mi := &file_raft_cmd_proto_msgTypes[70]
+	mi := &file_raft_cmd_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5532,7 +5600,7 @@ func (x *AttributeValue) String() string {
 func (*AttributeValue) ProtoMessage() {}
 
 func (x *AttributeValue) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[70]
+	mi := &file_raft_cmd_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5545,7 +5613,7 @@ func (x *AttributeValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttributeValue.ProtoReflect.Descriptor instead.
 func (*AttributeValue) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{70}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *AttributeValue) GetRawValue() []byte {
@@ -5570,7 +5638,7 @@ type ReloadIdempotencyKey struct {
 
 func (x *ReloadIdempotencyKey) Reset() {
 	*x = ReloadIdempotencyKey{}
-	mi := &file_raft_cmd_proto_msgTypes[71]
+	mi := &file_raft_cmd_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5582,7 +5650,7 @@ func (x *ReloadIdempotencyKey) String() string {
 func (*ReloadIdempotencyKey) ProtoMessage() {}
 
 func (x *ReloadIdempotencyKey) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[71]
+	mi := &file_raft_cmd_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5595,7 +5663,7 @@ func (x *ReloadIdempotencyKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReloadIdempotencyKey.ProtoReflect.Descriptor instead.
 func (*ReloadIdempotencyKey) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{71}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *ReloadIdempotencyKey) GetKey() string {
@@ -5622,7 +5690,7 @@ type CacheGenerationMeta struct {
 
 func (x *CacheGenerationMeta) Reset() {
 	*x = CacheGenerationMeta{}
-	mi := &file_raft_cmd_proto_msgTypes[72]
+	mi := &file_raft_cmd_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5634,7 +5702,7 @@ func (x *CacheGenerationMeta) String() string {
 func (*CacheGenerationMeta) ProtoMessage() {}
 
 func (x *CacheGenerationMeta) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[72]
+	mi := &file_raft_cmd_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5647,7 +5715,7 @@ func (x *CacheGenerationMeta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CacheGenerationMeta.ProtoReflect.Descriptor instead.
 func (*CacheGenerationMeta) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{72}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *CacheGenerationMeta) GetBaseIndex() uint64 {
@@ -5667,7 +5735,7 @@ type CacheSnapshotMeta struct {
 
 func (x *CacheSnapshotMeta) Reset() {
 	*x = CacheSnapshotMeta{}
-	mi := &file_raft_cmd_proto_msgTypes[73]
+	mi := &file_raft_cmd_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5679,7 +5747,7 @@ func (x *CacheSnapshotMeta) String() string {
 func (*CacheSnapshotMeta) ProtoMessage() {}
 
 func (x *CacheSnapshotMeta) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[73]
+	mi := &file_raft_cmd_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5692,7 +5760,7 @@ func (x *CacheSnapshotMeta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CacheSnapshotMeta.ProtoReflect.Descriptor instead.
 func (*CacheSnapshotMeta) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{73}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *CacheSnapshotMeta) GetCurrentGeneration() uint64 {
@@ -5726,7 +5794,7 @@ type PeerAddress struct {
 
 func (x *PeerAddress) Reset() {
 	*x = PeerAddress{}
-	mi := &file_raft_cmd_proto_msgTypes[74]
+	mi := &file_raft_cmd_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5738,7 +5806,7 @@ func (x *PeerAddress) String() string {
 func (*PeerAddress) ProtoMessage() {}
 
 func (x *PeerAddress) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[74]
+	mi := &file_raft_cmd_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5751,7 +5819,7 @@ func (x *PeerAddress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeerAddress.ProtoReflect.Descriptor instead.
 func (*PeerAddress) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{74}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *PeerAddress) GetNodeId() uint64 {
@@ -5806,7 +5874,7 @@ type RemovedMemberEntry struct {
 
 func (x *RemovedMemberEntry) Reset() {
 	*x = RemovedMemberEntry{}
-	mi := &file_raft_cmd_proto_msgTypes[75]
+	mi := &file_raft_cmd_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5818,7 +5886,7 @@ func (x *RemovedMemberEntry) String() string {
 func (*RemovedMemberEntry) ProtoMessage() {}
 
 func (x *RemovedMemberEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[75]
+	mi := &file_raft_cmd_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5831,7 +5899,7 @@ func (x *RemovedMemberEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovedMemberEntry.ProtoReflect.Descriptor instead.
 func (*RemovedMemberEntry) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{75}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *RemovedMemberEntry) GetNodeId() uint64 {
@@ -5872,7 +5940,7 @@ type AttributeID struct {
 
 func (x *AttributeID) Reset() {
 	*x = AttributeID{}
-	mi := &file_raft_cmd_proto_msgTypes[76]
+	mi := &file_raft_cmd_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5884,7 +5952,7 @@ func (x *AttributeID) String() string {
 func (*AttributeID) ProtoMessage() {}
 
 func (x *AttributeID) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_cmd_proto_msgTypes[76]
+	mi := &file_raft_cmd_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5897,7 +5965,7 @@ func (x *AttributeID) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttributeID.ProtoReflect.Descriptor instead.
 func (*AttributeID) Descriptor() ([]byte, []int) {
-	return file_raft_cmd_proto_rawDescGZIP(), []int{76}
+	return file_raft_cmd_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *AttributeID) GetId() []byte {
@@ -6179,7 +6247,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x05batch\x18\v \x01(\v2\x14.raft.ExecutionBatchH\x00R\x05batch\x12N\n" +
 	"\x12set_cluster_policy\x18\f \x01(\v2\x1e.raft.SetClusterPolicyProposalH\x00R\x10setClusterPolicy\x12S\n" +
 	"\x15capability_activation\x18\r \x01(\v2\x1c.common.CapabilityActivationH\x00R\x14capabilityActivationB\t\n" +
-	"\apayload\"\xe8\x04\n" +
+	"\apayload\"\xb9\x05\n" +
 	"\x0fTechnicalUpdate\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x129\n" +
 	"\vmirror_sync\x18\x02 \x01(\v2\x16.raft.MirrorSyncUpdateH\x00R\n" +
@@ -6193,8 +6261,13 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\taudit_key\x18\b \x01(\fH\x00R\bauditKey\x126\n" +
 	"\fdrain_marker\x18\t \x01(\v2\x11.raft.DrainMarkerH\x00R\vdrainMarker\x129\n" +
 	"\rdrain_release\x18\n" +
-	" \x01(\v2\x12.raft.DrainReleaseH\x00R\fdrainReleaseB\x06\n" +
-	"\x04kind\"=\n" +
+	" \x01(\v2\x12.raft.DrainReleaseH\x00R\fdrainRelease\x12O\n" +
+	"\x15forget_removed_member\x18\v \x01(\v2\x19.raft.ForgetRemovedMemberH\x00R\x13forgetRemovedMemberB\x06\n" +
+	"\x04kind\"O\n" +
+	"\x13ForgetRemovedMember\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\x04R\x06nodeId\x12\x1f\n" +
+	"\vinstance_id\x18\x02 \x01(\fR\n" +
+	"instanceId\"=\n" +
 	"\vDrainMarker\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\tR\x05epoch\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\x04R\amembers\"$\n" +
@@ -6354,7 +6427,7 @@ func file_raft_cmd_proto_rawDescGZIP() []byte {
 }
 
 var file_raft_cmd_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_raft_cmd_proto_msgTypes = make([]protoimpl.MessageInfo, 91)
+var file_raft_cmd_proto_msgTypes = make([]protoimpl.MessageInfo, 92)
 var file_raft_cmd_proto_goTypes = []any{
 	(BackupKind)(0),                              // 0: raft.BackupKind
 	(BackupJobStatus)(0),                         // 1: raft.BackupJobStatus
@@ -6408,77 +6481,78 @@ var file_raft_cmd_proto_goTypes = []any{
 	(*SetClusterPolicyProposal)(nil),             // 49: raft.SetClusterPolicyProposal
 	(*Proposal)(nil),                             // 50: raft.Proposal
 	(*TechnicalUpdate)(nil),                      // 51: raft.TechnicalUpdate
-	(*DrainMarker)(nil),                          // 52: raft.DrainMarker
-	(*DrainRelease)(nil),                         // 53: raft.DrainRelease
-	(*DrainState)(nil),                           // 54: raft.DrainState
-	(*BackupDestination)(nil),                    // 55: raft.BackupDestination
-	(*S3BackupTarget)(nil),                       // 56: raft.S3BackupTarget
-	(*AzureBackupTarget)(nil),                    // 57: raft.AzureBackupTarget
-	(*BackupJob)(nil),                            // 58: raft.BackupJob
-	(*BackupOrder)(nil),                          // 59: raft.BackupOrder
-	(*IncrementalBackupOrder)(nil),               // 60: raft.IncrementalBackupOrder
-	(*BackupOrderStart)(nil),                     // 61: raft.BackupOrderStart
-	(*BackupOrderComplete)(nil),                  // 62: raft.BackupOrderComplete
-	(*BackupOrderFail)(nil),                      // 63: raft.BackupOrderFail
-	(*IdempotencyEviction)(nil),                  // 64: raft.IdempotencyEviction
-	(*MirrorSyncUpdate)(nil),                     // 65: raft.MirrorSyncUpdate
-	(*EventsSinkUpdate)(nil),                     // 66: raft.EventsSinkUpdate
-	(*CreatedLogOrReference)(nil),                // 67: raft.CreatedLogOrReference
-	(*LedgerBoundaries)(nil),                     // 68: raft.LedgerBoundaries
-	(*VolumePair)(nil),                           // 69: raft.VolumePair
-	(*ExecutionPlan)(nil),                        // 70: raft.ExecutionPlan
-	(*AttributeCoverage)(nil),                    // 71: raft.AttributeCoverage
-	(*AttributeValue)(nil),                       // 72: raft.AttributeValue
-	(*ReloadIdempotencyKey)(nil),                 // 73: raft.ReloadIdempotencyKey
-	(*CacheGenerationMeta)(nil),                  // 74: raft.CacheGenerationMeta
-	(*CacheSnapshotMeta)(nil),                    // 75: raft.CacheSnapshotMeta
-	(*PeerAddress)(nil),                          // 76: raft.PeerAddress
-	(*RemovedMemberEntry)(nil),                   // 77: raft.RemovedMemberEntry
-	(*AttributeID)(nil),                          // 78: raft.AttributeID
-	nil,                                          // 79: raft.CreateLedgerOrder.AccountTypesEntry
-	nil,                                          // 80: raft.CreateLedgerOrder.MetadataEntry
-	nil,                                          // 81: raft.MirrorCreatedTransaction.MetadataEntry
-	nil,                                          // 82: raft.MirrorCreatedTransaction.AccountMetadataEntry
-	nil,                                          // 83: raft.MirrorSavedMetadata.MetadataEntry
-	nil,                                          // 84: raft.MirrorRevertedTransaction.MetadataEntry
-	nil,                                          // 85: raft.CreateTransactionOrder.MetadataEntry
-	nil,                                          // 86: raft.CreateTransactionOrder.AccountMetadataEntry
-	nil,                                          // 87: raft.ExecuteNumscriptOrder.MetadataEntry
-	nil,                                          // 88: raft.ExecuteNumscriptOrder.AccountMetadataEntry
-	nil,                                          // 89: raft.NumscriptReference.VarsEntry
-	nil,                                          // 90: raft.SaveMetadataOrder.MetadataEntry
-	nil,                                          // 91: raft.RevertTransactionOrder.MetadataEntry
-	nil,                                          // 92: raft.SaveLedgerMetadataOrder.MetadataEntry
-	(*commonpb.PreparedQuery)(nil),               // 93: common.PreparedQuery
-	(*commonpb.QueryFilter)(nil),                 // 94: common.QueryFilter
-	(commonpb.QueryTarget)(0),                    // 95: common.QueryTarget
-	(*commonpb.SinkConfig)(nil),                  // 96: common.SinkConfig
-	(*commonpb.ClusterPolicy)(nil),               // 97: common.ClusterPolicy
-	(*commonpb.Timestamp)(nil),                   // 98: common.Timestamp
-	(*commonpb.SetMetadataFieldTypeCommand)(nil), // 99: common.SetMetadataFieldTypeCommand
-	(commonpb.LedgerMode)(0),                     // 100: common.LedgerMode
-	(*commonpb.MirrorSourceConfig)(nil),          // 101: common.MirrorSourceConfig
-	(commonpb.ChartEnforcementMode)(0),           // 102: common.ChartEnforcementMode
-	(*commonpb.Posting)(nil),                     // 103: common.Posting
-	(*commonpb.Target)(nil),                      // 104: common.Target
-	(commonpb.ErrorReason)(0),                    // 105: common.ErrorReason
-	(*commonpb.IndexID)(nil),                     // 106: common.IndexID
-	(*commonpb.AccountType)(nil),                 // 107: common.AccountType
-	(commonpb.TargetType)(0),                     // 108: common.TargetType
-	(commonpb.MetadataType)(0),                   // 109: common.MetadataType
-	(*commonpb.Script)(nil),                      // 110: common.Script
-	(*commonpb.CallerSnapshot)(nil),              // 111: common.CallerSnapshot
-	(*commonpb.Idempotency)(nil),                 // 112: common.Idempotency
-	(*signaturepb.SignedApplyBatch)(nil),         // 113: signature.SignedApplyBatch
-	(*commonpb.CapabilityActivation)(nil),        // 114: common.CapabilityActivation
-	(*commonpb.ClusterConfig)(nil),               // 115: common.ClusterConfig
-	(*commonpb.MirrorSyncError)(nil),             // 116: common.MirrorSyncError
-	(*commonpb.SinkError)(nil),                   // 117: common.SinkError
-	(*commonpb.Log)(nil),                         // 118: common.Log
-	(*commonpb.Uint256)(nil),                     // 119: common.Uint256
-	(*commonpb.IdempotencyKeyValue)(nil),         // 120: common.IdempotencyKeyValue
-	(*commonpb.MetadataValue)(nil),               // 121: common.MetadataValue
-	(*commonpb.MetadataMap)(nil),                 // 122: common.MetadataMap
+	(*ForgetRemovedMember)(nil),                  // 52: raft.ForgetRemovedMember
+	(*DrainMarker)(nil),                          // 53: raft.DrainMarker
+	(*DrainRelease)(nil),                         // 54: raft.DrainRelease
+	(*DrainState)(nil),                           // 55: raft.DrainState
+	(*BackupDestination)(nil),                    // 56: raft.BackupDestination
+	(*S3BackupTarget)(nil),                       // 57: raft.S3BackupTarget
+	(*AzureBackupTarget)(nil),                    // 58: raft.AzureBackupTarget
+	(*BackupJob)(nil),                            // 59: raft.BackupJob
+	(*BackupOrder)(nil),                          // 60: raft.BackupOrder
+	(*IncrementalBackupOrder)(nil),               // 61: raft.IncrementalBackupOrder
+	(*BackupOrderStart)(nil),                     // 62: raft.BackupOrderStart
+	(*BackupOrderComplete)(nil),                  // 63: raft.BackupOrderComplete
+	(*BackupOrderFail)(nil),                      // 64: raft.BackupOrderFail
+	(*IdempotencyEviction)(nil),                  // 65: raft.IdempotencyEviction
+	(*MirrorSyncUpdate)(nil),                     // 66: raft.MirrorSyncUpdate
+	(*EventsSinkUpdate)(nil),                     // 67: raft.EventsSinkUpdate
+	(*CreatedLogOrReference)(nil),                // 68: raft.CreatedLogOrReference
+	(*LedgerBoundaries)(nil),                     // 69: raft.LedgerBoundaries
+	(*VolumePair)(nil),                           // 70: raft.VolumePair
+	(*ExecutionPlan)(nil),                        // 71: raft.ExecutionPlan
+	(*AttributeCoverage)(nil),                    // 72: raft.AttributeCoverage
+	(*AttributeValue)(nil),                       // 73: raft.AttributeValue
+	(*ReloadIdempotencyKey)(nil),                 // 74: raft.ReloadIdempotencyKey
+	(*CacheGenerationMeta)(nil),                  // 75: raft.CacheGenerationMeta
+	(*CacheSnapshotMeta)(nil),                    // 76: raft.CacheSnapshotMeta
+	(*PeerAddress)(nil),                          // 77: raft.PeerAddress
+	(*RemovedMemberEntry)(nil),                   // 78: raft.RemovedMemberEntry
+	(*AttributeID)(nil),                          // 79: raft.AttributeID
+	nil,                                          // 80: raft.CreateLedgerOrder.AccountTypesEntry
+	nil,                                          // 81: raft.CreateLedgerOrder.MetadataEntry
+	nil,                                          // 82: raft.MirrorCreatedTransaction.MetadataEntry
+	nil,                                          // 83: raft.MirrorCreatedTransaction.AccountMetadataEntry
+	nil,                                          // 84: raft.MirrorSavedMetadata.MetadataEntry
+	nil,                                          // 85: raft.MirrorRevertedTransaction.MetadataEntry
+	nil,                                          // 86: raft.CreateTransactionOrder.MetadataEntry
+	nil,                                          // 87: raft.CreateTransactionOrder.AccountMetadataEntry
+	nil,                                          // 88: raft.ExecuteNumscriptOrder.MetadataEntry
+	nil,                                          // 89: raft.ExecuteNumscriptOrder.AccountMetadataEntry
+	nil,                                          // 90: raft.NumscriptReference.VarsEntry
+	nil,                                          // 91: raft.SaveMetadataOrder.MetadataEntry
+	nil,                                          // 92: raft.RevertTransactionOrder.MetadataEntry
+	nil,                                          // 93: raft.SaveLedgerMetadataOrder.MetadataEntry
+	(*commonpb.PreparedQuery)(nil),               // 94: common.PreparedQuery
+	(*commonpb.QueryFilter)(nil),                 // 95: common.QueryFilter
+	(commonpb.QueryTarget)(0),                    // 96: common.QueryTarget
+	(*commonpb.SinkConfig)(nil),                  // 97: common.SinkConfig
+	(*commonpb.ClusterPolicy)(nil),               // 98: common.ClusterPolicy
+	(*commonpb.Timestamp)(nil),                   // 99: common.Timestamp
+	(*commonpb.SetMetadataFieldTypeCommand)(nil), // 100: common.SetMetadataFieldTypeCommand
+	(commonpb.LedgerMode)(0),                     // 101: common.LedgerMode
+	(*commonpb.MirrorSourceConfig)(nil),          // 102: common.MirrorSourceConfig
+	(commonpb.ChartEnforcementMode)(0),           // 103: common.ChartEnforcementMode
+	(*commonpb.Posting)(nil),                     // 104: common.Posting
+	(*commonpb.Target)(nil),                      // 105: common.Target
+	(commonpb.ErrorReason)(0),                    // 106: common.ErrorReason
+	(*commonpb.IndexID)(nil),                     // 107: common.IndexID
+	(*commonpb.AccountType)(nil),                 // 108: common.AccountType
+	(commonpb.TargetType)(0),                     // 109: common.TargetType
+	(commonpb.MetadataType)(0),                   // 110: common.MetadataType
+	(*commonpb.Script)(nil),                      // 111: common.Script
+	(*commonpb.CallerSnapshot)(nil),              // 112: common.CallerSnapshot
+	(*commonpb.Idempotency)(nil),                 // 113: common.Idempotency
+	(*signaturepb.SignedApplyBatch)(nil),         // 114: signature.SignedApplyBatch
+	(*commonpb.CapabilityActivation)(nil),        // 115: common.CapabilityActivation
+	(*commonpb.ClusterConfig)(nil),               // 116: common.ClusterConfig
+	(*commonpb.MirrorSyncError)(nil),             // 117: common.MirrorSyncError
+	(*commonpb.SinkError)(nil),                   // 118: common.SinkError
+	(*commonpb.Log)(nil),                         // 119: common.Log
+	(*commonpb.Uint256)(nil),                     // 120: common.Uint256
+	(*commonpb.IdempotencyKeyValue)(nil),         // 121: common.IdempotencyKeyValue
+	(*commonpb.MetadataValue)(nil),               // 122: common.MetadataValue
+	(*commonpb.MetadataMap)(nil),                 // 123: common.MetadataMap
 }
 var file_raft_cmd_proto_depIdxs = []int32{
 	4,   // 0: raft.Order.ledger_scoped:type_name -> raft.LedgerScopedOrder
@@ -6506,35 +6580,35 @@ var file_raft_cmd_proto_depIdxs = []int32{
 	20,  // 22: raft.SystemScopedOrder.set_query_checkpoint_schedule:type_name -> raft.SetQueryCheckpointScheduleOrder
 	21,  // 23: raft.SystemScopedOrder.delete_query_checkpoint_schedule:type_name -> raft.DeleteQueryCheckpointScheduleOrder
 	15,  // 24: raft.SystemScopedOrder.set_cluster_policy:type_name -> raft.SetClusterPolicyOrder
-	93,  // 25: raft.CreatePreparedQueryOrder.query:type_name -> common.PreparedQuery
-	94,  // 26: raft.UpdatePreparedQueryOrder.filter:type_name -> common.QueryFilter
-	95,  // 27: raft.UpdatePreparedQueryOrder.target:type_name -> common.QueryTarget
-	96,  // 28: raft.AddEventsSinkOrder.config:type_name -> common.SinkConfig
-	97,  // 29: raft.SetClusterPolicyOrder.policy:type_name -> common.ClusterPolicy
-	98,  // 30: raft.QueryCheckpointState.created_at:type_name -> common.Timestamp
-	99,  // 31: raft.CreateLedgerOrder.initial_schema:type_name -> common.SetMetadataFieldTypeCommand
-	100, // 32: raft.CreateLedgerOrder.mode:type_name -> common.LedgerMode
-	101, // 33: raft.CreateLedgerOrder.mirror_source:type_name -> common.MirrorSourceConfig
-	79,  // 34: raft.CreateLedgerOrder.account_types:type_name -> raft.CreateLedgerOrder.AccountTypesEntry
-	102, // 35: raft.CreateLedgerOrder.default_enforcement_mode:type_name -> common.ChartEnforcementMode
-	80,  // 36: raft.CreateLedgerOrder.metadata:type_name -> raft.CreateLedgerOrder.MetadataEntry
+	94,  // 25: raft.CreatePreparedQueryOrder.query:type_name -> common.PreparedQuery
+	95,  // 26: raft.UpdatePreparedQueryOrder.filter:type_name -> common.QueryFilter
+	96,  // 27: raft.UpdatePreparedQueryOrder.target:type_name -> common.QueryTarget
+	97,  // 28: raft.AddEventsSinkOrder.config:type_name -> common.SinkConfig
+	98,  // 29: raft.SetClusterPolicyOrder.policy:type_name -> common.ClusterPolicy
+	99,  // 30: raft.QueryCheckpointState.created_at:type_name -> common.Timestamp
+	100, // 31: raft.CreateLedgerOrder.initial_schema:type_name -> common.SetMetadataFieldTypeCommand
+	101, // 32: raft.CreateLedgerOrder.mode:type_name -> common.LedgerMode
+	102, // 33: raft.CreateLedgerOrder.mirror_source:type_name -> common.MirrorSourceConfig
+	80,  // 34: raft.CreateLedgerOrder.account_types:type_name -> raft.CreateLedgerOrder.AccountTypesEntry
+	103, // 35: raft.CreateLedgerOrder.default_enforcement_mode:type_name -> common.ChartEnforcementMode
+	81,  // 36: raft.CreateLedgerOrder.metadata:type_name -> raft.CreateLedgerOrder.MetadataEntry
 	24,  // 37: raft.MirrorIngestOrder.entry:type_name -> raft.MirrorLogEntry
-	98,  // 38: raft.MirrorLogEntry.date:type_name -> common.Timestamp
+	99,  // 38: raft.MirrorLogEntry.date:type_name -> common.Timestamp
 	26,  // 39: raft.MirrorLogEntry.created_transaction:type_name -> raft.MirrorCreatedTransaction
 	27,  // 40: raft.MirrorLogEntry.saved_metadata:type_name -> raft.MirrorSavedMetadata
 	28,  // 41: raft.MirrorLogEntry.reverted_transaction:type_name -> raft.MirrorRevertedTransaction
 	29,  // 42: raft.MirrorLogEntry.deleted_metadata:type_name -> raft.MirrorDeletedMetadata
 	25,  // 43: raft.MirrorLogEntry.fill_gap:type_name -> raft.MirrorFillGap
-	103, // 44: raft.MirrorCreatedTransaction.postings:type_name -> common.Posting
-	81,  // 45: raft.MirrorCreatedTransaction.metadata:type_name -> raft.MirrorCreatedTransaction.MetadataEntry
-	98,  // 46: raft.MirrorCreatedTransaction.timestamp:type_name -> common.Timestamp
-	82,  // 47: raft.MirrorCreatedTransaction.account_metadata:type_name -> raft.MirrorCreatedTransaction.AccountMetadataEntry
-	104, // 48: raft.MirrorSavedMetadata.target:type_name -> common.Target
-	83,  // 49: raft.MirrorSavedMetadata.metadata:type_name -> raft.MirrorSavedMetadata.MetadataEntry
-	103, // 50: raft.MirrorRevertedTransaction.reverse_postings:type_name -> common.Posting
-	84,  // 51: raft.MirrorRevertedTransaction.metadata:type_name -> raft.MirrorRevertedTransaction.MetadataEntry
-	98,  // 52: raft.MirrorRevertedTransaction.timestamp:type_name -> common.Timestamp
-	104, // 53: raft.MirrorDeletedMetadata.target:type_name -> common.Target
+	104, // 44: raft.MirrorCreatedTransaction.postings:type_name -> common.Posting
+	82,  // 45: raft.MirrorCreatedTransaction.metadata:type_name -> raft.MirrorCreatedTransaction.MetadataEntry
+	99,  // 46: raft.MirrorCreatedTransaction.timestamp:type_name -> common.Timestamp
+	83,  // 47: raft.MirrorCreatedTransaction.account_metadata:type_name -> raft.MirrorCreatedTransaction.AccountMetadataEntry
+	105, // 48: raft.MirrorSavedMetadata.target:type_name -> common.Target
+	84,  // 49: raft.MirrorSavedMetadata.metadata:type_name -> raft.MirrorSavedMetadata.MetadataEntry
+	104, // 50: raft.MirrorRevertedTransaction.reverse_postings:type_name -> common.Posting
+	85,  // 51: raft.MirrorRevertedTransaction.metadata:type_name -> raft.MirrorRevertedTransaction.MetadataEntry
+	99,  // 52: raft.MirrorRevertedTransaction.timestamp:type_name -> common.Timestamp
+	105, // 53: raft.MirrorDeletedMetadata.target:type_name -> common.Target
 	40,  // 54: raft.LedgerApplyOrder.create_transaction:type_name -> raft.CreateTransactionOrder
 	43,  // 55: raft.LedgerApplyOrder.add_metadata:type_name -> raft.SaveMetadataOrder
 	44,  // 56: raft.LedgerApplyOrder.revert_transaction:type_name -> raft.RevertTransactionOrder
@@ -6547,92 +6621,93 @@ var file_raft_cmd_proto_depIdxs = []int32{
 	36,  // 63: raft.LedgerApplyOrder.remove_account_type:type_name -> raft.RemoveAccountTypeOrder
 	37,  // 64: raft.LedgerApplyOrder.update_default_enforcement_mode:type_name -> raft.UpdateDefaultEnforcementModeOrder
 	41,  // 65: raft.LedgerApplyOrder.execute_numscript:type_name -> raft.ExecuteNumscriptOrder
-	105, // 66: raft.LedgerApplyOrder.skippable_reasons:type_name -> common.ErrorReason
-	106, // 67: raft.CreateIndexOrder.id:type_name -> common.IndexID
-	106, // 68: raft.DropIndexOrder.id:type_name -> common.IndexID
-	107, // 69: raft.AddAccountTypeOrder.account_type:type_name -> common.AccountType
-	102, // 70: raft.UpdateDefaultEnforcementModeOrder.enforcement_mode:type_name -> common.ChartEnforcementMode
-	108, // 71: raft.SetMetadataFieldTypeOrder.target_type:type_name -> common.TargetType
-	109, // 72: raft.SetMetadataFieldTypeOrder.type:type_name -> common.MetadataType
-	108, // 73: raft.RemoveMetadataFieldTypeOrder.target_type:type_name -> common.TargetType
-	103, // 74: raft.CreateTransactionOrder.postings:type_name -> common.Posting
-	110, // 75: raft.CreateTransactionOrder.script:type_name -> common.Script
-	98,  // 76: raft.CreateTransactionOrder.timestamp:type_name -> common.Timestamp
-	85,  // 77: raft.CreateTransactionOrder.metadata:type_name -> raft.CreateTransactionOrder.MetadataEntry
-	86,  // 78: raft.CreateTransactionOrder.account_metadata:type_name -> raft.CreateTransactionOrder.AccountMetadataEntry
+	106, // 66: raft.LedgerApplyOrder.skippable_reasons:type_name -> common.ErrorReason
+	107, // 67: raft.CreateIndexOrder.id:type_name -> common.IndexID
+	107, // 68: raft.DropIndexOrder.id:type_name -> common.IndexID
+	108, // 69: raft.AddAccountTypeOrder.account_type:type_name -> common.AccountType
+	103, // 70: raft.UpdateDefaultEnforcementModeOrder.enforcement_mode:type_name -> common.ChartEnforcementMode
+	109, // 71: raft.SetMetadataFieldTypeOrder.target_type:type_name -> common.TargetType
+	110, // 72: raft.SetMetadataFieldTypeOrder.type:type_name -> common.MetadataType
+	109, // 73: raft.RemoveMetadataFieldTypeOrder.target_type:type_name -> common.TargetType
+	104, // 74: raft.CreateTransactionOrder.postings:type_name -> common.Posting
+	111, // 75: raft.CreateTransactionOrder.script:type_name -> common.Script
+	99,  // 76: raft.CreateTransactionOrder.timestamp:type_name -> common.Timestamp
+	86,  // 77: raft.CreateTransactionOrder.metadata:type_name -> raft.CreateTransactionOrder.MetadataEntry
+	87,  // 78: raft.CreateTransactionOrder.account_metadata:type_name -> raft.CreateTransactionOrder.AccountMetadataEntry
 	42,  // 79: raft.CreateTransactionOrder.numscript_reference:type_name -> raft.NumscriptReference
-	110, // 80: raft.ExecuteNumscriptOrder.script:type_name -> common.Script
+	111, // 80: raft.ExecuteNumscriptOrder.script:type_name -> common.Script
 	42,  // 81: raft.ExecuteNumscriptOrder.numscript_reference:type_name -> raft.NumscriptReference
-	98,  // 82: raft.ExecuteNumscriptOrder.timestamp:type_name -> common.Timestamp
-	87,  // 83: raft.ExecuteNumscriptOrder.metadata:type_name -> raft.ExecuteNumscriptOrder.MetadataEntry
-	88,  // 84: raft.ExecuteNumscriptOrder.account_metadata:type_name -> raft.ExecuteNumscriptOrder.AccountMetadataEntry
-	89,  // 85: raft.NumscriptReference.vars:type_name -> raft.NumscriptReference.VarsEntry
-	104, // 86: raft.SaveMetadataOrder.target:type_name -> common.Target
-	90,  // 87: raft.SaveMetadataOrder.metadata:type_name -> raft.SaveMetadataOrder.MetadataEntry
-	91,  // 88: raft.RevertTransactionOrder.metadata:type_name -> raft.RevertTransactionOrder.MetadataEntry
-	104, // 89: raft.DeleteMetadataOrder.target:type_name -> common.Target
-	92,  // 90: raft.SaveLedgerMetadataOrder.metadata:type_name -> raft.SaveLedgerMetadataOrder.MetadataEntry
+	99,  // 82: raft.ExecuteNumscriptOrder.timestamp:type_name -> common.Timestamp
+	88,  // 83: raft.ExecuteNumscriptOrder.metadata:type_name -> raft.ExecuteNumscriptOrder.MetadataEntry
+	89,  // 84: raft.ExecuteNumscriptOrder.account_metadata:type_name -> raft.ExecuteNumscriptOrder.AccountMetadataEntry
+	90,  // 85: raft.NumscriptReference.vars:type_name -> raft.NumscriptReference.VarsEntry
+	105, // 86: raft.SaveMetadataOrder.target:type_name -> common.Target
+	91,  // 87: raft.SaveMetadataOrder.metadata:type_name -> raft.SaveMetadataOrder.MetadataEntry
+	92,  // 88: raft.RevertTransactionOrder.metadata:type_name -> raft.RevertTransactionOrder.MetadataEntry
+	105, // 89: raft.DeleteMetadataOrder.target:type_name -> common.Target
+	93,  // 90: raft.SaveLedgerMetadataOrder.metadata:type_name -> raft.SaveLedgerMetadataOrder.MetadataEntry
 	2,   // 91: raft.ExecutionBatch.orders:type_name -> raft.Order
 	51,  // 92: raft.ExecutionBatch.technical_updates:type_name -> raft.TechnicalUpdate
-	97,  // 93: raft.SetClusterPolicyProposal.policy:type_name -> common.ClusterPolicy
+	98,  // 93: raft.SetClusterPolicyProposal.policy:type_name -> common.ClusterPolicy
 	2,   // 94: raft.Proposal.orders:type_name -> raft.Order
-	98,  // 95: raft.Proposal.date:type_name -> common.Timestamp
-	70,  // 96: raft.Proposal.execution_plan:type_name -> raft.ExecutionPlan
-	111, // 97: raft.Proposal.caller_snapshot:type_name -> common.CallerSnapshot
-	112, // 98: raft.Proposal.idempotency:type_name -> common.Idempotency
-	113, // 99: raft.Proposal.signature:type_name -> signature.SignedApplyBatch
+	99,  // 95: raft.Proposal.date:type_name -> common.Timestamp
+	71,  // 96: raft.Proposal.execution_plan:type_name -> raft.ExecutionPlan
+	112, // 97: raft.Proposal.caller_snapshot:type_name -> common.CallerSnapshot
+	113, // 98: raft.Proposal.idempotency:type_name -> common.Idempotency
+	114, // 99: raft.Proposal.signature:type_name -> signature.SignedApplyBatch
 	51,  // 100: raft.Proposal.technical_updates:type_name -> raft.TechnicalUpdate
 	48,  // 101: raft.Proposal.batch:type_name -> raft.ExecutionBatch
 	49,  // 102: raft.Proposal.set_cluster_policy:type_name -> raft.SetClusterPolicyProposal
-	114, // 103: raft.Proposal.capability_activation:type_name -> common.CapabilityActivation
-	65,  // 104: raft.TechnicalUpdate.mirror_sync:type_name -> raft.MirrorSyncUpdate
-	66,  // 105: raft.TechnicalUpdate.events_sink:type_name -> raft.EventsSinkUpdate
-	64,  // 106: raft.TechnicalUpdate.idempotency_eviction:type_name -> raft.IdempotencyEviction
-	115, // 107: raft.TechnicalUpdate.cluster_config:type_name -> common.ClusterConfig
-	59,  // 108: raft.TechnicalUpdate.backup_order:type_name -> raft.BackupOrder
-	60,  // 109: raft.TechnicalUpdate.incremental_backup_order:type_name -> raft.IncrementalBackupOrder
-	52,  // 110: raft.TechnicalUpdate.drain_marker:type_name -> raft.DrainMarker
-	53,  // 111: raft.TechnicalUpdate.drain_release:type_name -> raft.DrainRelease
-	56,  // 112: raft.BackupDestination.s3:type_name -> raft.S3BackupTarget
-	57,  // 113: raft.BackupDestination.azure:type_name -> raft.AzureBackupTarget
-	0,   // 114: raft.BackupJob.kind:type_name -> raft.BackupKind
-	1,   // 115: raft.BackupJob.status:type_name -> raft.BackupJobStatus
-	55,  // 116: raft.BackupJob.destination:type_name -> raft.BackupDestination
-	61,  // 117: raft.BackupOrder.start:type_name -> raft.BackupOrderStart
-	62,  // 118: raft.BackupOrder.complete:type_name -> raft.BackupOrderComplete
-	63,  // 119: raft.BackupOrder.fail:type_name -> raft.BackupOrderFail
-	61,  // 120: raft.IncrementalBackupOrder.start:type_name -> raft.BackupOrderStart
-	62,  // 121: raft.IncrementalBackupOrder.complete:type_name -> raft.BackupOrderComplete
-	63,  // 122: raft.IncrementalBackupOrder.fail:type_name -> raft.BackupOrderFail
-	55,  // 123: raft.BackupOrderStart.destination:type_name -> raft.BackupDestination
-	116, // 124: raft.MirrorSyncUpdate.error:type_name -> common.MirrorSyncError
-	117, // 125: raft.EventsSinkUpdate.error:type_name -> common.SinkError
-	118, // 126: raft.CreatedLogOrReference.created_log:type_name -> common.Log
-	119, // 127: raft.VolumePair.input:type_name -> common.Uint256
-	119, // 128: raft.VolumePair.output:type_name -> common.Uint256
-	71,  // 129: raft.ExecutionPlan.attributes:type_name -> raft.AttributeCoverage
-	73,  // 130: raft.ExecutionPlan.idempotency_keys:type_name -> raft.ReloadIdempotencyKey
-	78,  // 131: raft.AttributeCoverage.id:type_name -> raft.AttributeID
-	72,  // 132: raft.AttributeCoverage.value:type_name -> raft.AttributeValue
-	120, // 133: raft.ReloadIdempotencyKey.value:type_name -> common.IdempotencyKeyValue
-	107, // 134: raft.CreateLedgerOrder.AccountTypesEntry.value:type_name -> common.AccountType
-	121, // 135: raft.CreateLedgerOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	121, // 136: raft.MirrorCreatedTransaction.MetadataEntry.value:type_name -> common.MetadataValue
-	122, // 137: raft.MirrorCreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	121, // 138: raft.MirrorSavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
-	121, // 139: raft.MirrorRevertedTransaction.MetadataEntry.value:type_name -> common.MetadataValue
-	121, // 140: raft.CreateTransactionOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	122, // 141: raft.CreateTransactionOrder.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	121, // 142: raft.ExecuteNumscriptOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	122, // 143: raft.ExecuteNumscriptOrder.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	121, // 144: raft.SaveMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	121, // 145: raft.RevertTransactionOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	121, // 146: raft.SaveLedgerMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	147, // [147:147] is the sub-list for method output_type
-	147, // [147:147] is the sub-list for method input_type
-	147, // [147:147] is the sub-list for extension type_name
-	147, // [147:147] is the sub-list for extension extendee
-	0,   // [0:147] is the sub-list for field type_name
+	115, // 103: raft.Proposal.capability_activation:type_name -> common.CapabilityActivation
+	66,  // 104: raft.TechnicalUpdate.mirror_sync:type_name -> raft.MirrorSyncUpdate
+	67,  // 105: raft.TechnicalUpdate.events_sink:type_name -> raft.EventsSinkUpdate
+	65,  // 106: raft.TechnicalUpdate.idempotency_eviction:type_name -> raft.IdempotencyEviction
+	116, // 107: raft.TechnicalUpdate.cluster_config:type_name -> common.ClusterConfig
+	60,  // 108: raft.TechnicalUpdate.backup_order:type_name -> raft.BackupOrder
+	61,  // 109: raft.TechnicalUpdate.incremental_backup_order:type_name -> raft.IncrementalBackupOrder
+	53,  // 110: raft.TechnicalUpdate.drain_marker:type_name -> raft.DrainMarker
+	54,  // 111: raft.TechnicalUpdate.drain_release:type_name -> raft.DrainRelease
+	52,  // 112: raft.TechnicalUpdate.forget_removed_member:type_name -> raft.ForgetRemovedMember
+	57,  // 113: raft.BackupDestination.s3:type_name -> raft.S3BackupTarget
+	58,  // 114: raft.BackupDestination.azure:type_name -> raft.AzureBackupTarget
+	0,   // 115: raft.BackupJob.kind:type_name -> raft.BackupKind
+	1,   // 116: raft.BackupJob.status:type_name -> raft.BackupJobStatus
+	56,  // 117: raft.BackupJob.destination:type_name -> raft.BackupDestination
+	62,  // 118: raft.BackupOrder.start:type_name -> raft.BackupOrderStart
+	63,  // 119: raft.BackupOrder.complete:type_name -> raft.BackupOrderComplete
+	64,  // 120: raft.BackupOrder.fail:type_name -> raft.BackupOrderFail
+	62,  // 121: raft.IncrementalBackupOrder.start:type_name -> raft.BackupOrderStart
+	63,  // 122: raft.IncrementalBackupOrder.complete:type_name -> raft.BackupOrderComplete
+	64,  // 123: raft.IncrementalBackupOrder.fail:type_name -> raft.BackupOrderFail
+	56,  // 124: raft.BackupOrderStart.destination:type_name -> raft.BackupDestination
+	117, // 125: raft.MirrorSyncUpdate.error:type_name -> common.MirrorSyncError
+	118, // 126: raft.EventsSinkUpdate.error:type_name -> common.SinkError
+	119, // 127: raft.CreatedLogOrReference.created_log:type_name -> common.Log
+	120, // 128: raft.VolumePair.input:type_name -> common.Uint256
+	120, // 129: raft.VolumePair.output:type_name -> common.Uint256
+	72,  // 130: raft.ExecutionPlan.attributes:type_name -> raft.AttributeCoverage
+	74,  // 131: raft.ExecutionPlan.idempotency_keys:type_name -> raft.ReloadIdempotencyKey
+	79,  // 132: raft.AttributeCoverage.id:type_name -> raft.AttributeID
+	73,  // 133: raft.AttributeCoverage.value:type_name -> raft.AttributeValue
+	121, // 134: raft.ReloadIdempotencyKey.value:type_name -> common.IdempotencyKeyValue
+	108, // 135: raft.CreateLedgerOrder.AccountTypesEntry.value:type_name -> common.AccountType
+	122, // 136: raft.CreateLedgerOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	122, // 137: raft.MirrorCreatedTransaction.MetadataEntry.value:type_name -> common.MetadataValue
+	123, // 138: raft.MirrorCreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	122, // 139: raft.MirrorSavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
+	122, // 140: raft.MirrorRevertedTransaction.MetadataEntry.value:type_name -> common.MetadataValue
+	122, // 141: raft.CreateTransactionOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	123, // 142: raft.CreateTransactionOrder.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	122, // 143: raft.ExecuteNumscriptOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	123, // 144: raft.ExecuteNumscriptOrder.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	122, // 145: raft.SaveMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	122, // 146: raft.RevertTransactionOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	122, // 147: raft.SaveLedgerMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	148, // [148:148] is the sub-list for method output_type
+	148, // [148:148] is the sub-list for method input_type
+	148, // [148:148] is the sub-list for extension type_name
+	148, // [148:148] is the sub-list for extension extendee
+	0,   // [0:148] is the sub-list for field type_name
 }
 
 func init() { file_raft_cmd_proto_init() }
@@ -6707,22 +6782,23 @@ func file_raft_cmd_proto_init() {
 		(*TechnicalUpdate_AuditKey)(nil),
 		(*TechnicalUpdate_DrainMarker)(nil),
 		(*TechnicalUpdate_DrainRelease)(nil),
+		(*TechnicalUpdate_ForgetRemovedMember)(nil),
 	}
-	file_raft_cmd_proto_msgTypes[53].OneofWrappers = []any{
+	file_raft_cmd_proto_msgTypes[54].OneofWrappers = []any{
 		(*BackupDestination_S3)(nil),
 		(*BackupDestination_Azure)(nil),
 	}
-	file_raft_cmd_proto_msgTypes[57].OneofWrappers = []any{
+	file_raft_cmd_proto_msgTypes[58].OneofWrappers = []any{
 		(*BackupOrder_Start)(nil),
 		(*BackupOrder_Complete)(nil),
 		(*BackupOrder_Fail)(nil),
 	}
-	file_raft_cmd_proto_msgTypes[58].OneofWrappers = []any{
+	file_raft_cmd_proto_msgTypes[59].OneofWrappers = []any{
 		(*IncrementalBackupOrder_Start)(nil),
 		(*IncrementalBackupOrder_Complete)(nil),
 		(*IncrementalBackupOrder_Fail)(nil),
 	}
-	file_raft_cmd_proto_msgTypes[65].OneofWrappers = []any{
+	file_raft_cmd_proto_msgTypes[66].OneofWrappers = []any{
 		(*CreatedLogOrReference_CreatedLog)(nil),
 		(*CreatedLogOrReference_ReferenceSequence)(nil),
 	}
@@ -6732,7 +6808,7 @@ func file_raft_cmd_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_raft_cmd_proto_rawDesc), len(file_raft_cmd_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   91,
+			NumMessages:   92,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

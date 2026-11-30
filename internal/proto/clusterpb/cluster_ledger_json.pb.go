@@ -334,6 +334,21 @@ func (x *RemoveNodeResponse) MarshalJSON() ([]byte, error) {
 	}{})
 }
 
+func (x *ForgetRemovedRequest) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		NodeId     uint64 `json:"nodeId"`
+		InstanceId []byte `json:"instanceId"`
+	}{
+		NodeId:     x.NodeId,
+		InstanceId: x.InstanceId,
+	})
+}
+
+func (x *ForgetRemovedResponse) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+	}{})
+}
+
 func (x *BackupRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		BasePath string `json:"basePath"`

@@ -134,6 +134,13 @@ success. Cancellation must release the caller without resolving a different
 operation or reporting premature success.
 
 For removal, every member carries a mandatory 16-byte instance_id (enforced at every admission, persistence, and promotion boundary). The replicated tombstone guarantee applies to every removal; identity-less phantom learners are no longer a supported member state. Distinguish a removal with a normal committed ConfChange from a force removal, which bypasses Raft consensus and relies on operator preconditions instead of quorum safety.
+For exceptional ForgetRemoved recovery, follow the public RPC through final
+capability declaration, Raft acceptance and durable FSM apply. During a rolling
+binary upgrade, the new update must remain inadmissible until every voter and
+learner has committed capability-2 evidence and activation. Hold membership
+stable from the active-member/tombstone preflight through apply even if the
+request is cancelled; otherwise a fresh incarnation can join before a late
+delete clears the old incarnation's tombstone. Assert exact-tuple isolation.
 Prove rejoin and promotion behavior through every production entry rather than
 assuming that one admission check covers direct add, auto-promotion, discovery,
 or leadership change.

@@ -158,7 +158,8 @@ func newJoinRecoveryNode(t *testing.T, id uint64, addr string, peers []node.Peer
 	require.NoError(t, err)
 	server := grpc.NewServer()
 	tr.RegisterRaftService(server)
-	grpcadp.RegisterClusterBootstrapService(server, grpcadp.NewClusterBootstrapServiceServer(n, tr, membershipapp.NewService(n, member, logger, addr, addr), logger, "join-recovery"))
+	grpcadp.RegisterSnapshotService(server, grpcadp.NewSnapshotServiceServer(logger, store, time.Minute, applier))
+	grpcadp.RegisterClusterBootstrapService(server, grpcadp.NewClusterBootstrapServiceServer(n, tr, membershipapp.NewService(n, member, nil, logger, addr, addr), logger, "join-recovery"))
 	t.Cleanup(server.Stop)
 
 	return &joinRecoveryNode{node: n, member: member, transport: tr, pool: pool, server: server, wal: w, store: store, config: cfg, addr: addr, instanceID: instanceID}

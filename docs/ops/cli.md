@@ -2921,6 +2921,24 @@ ledgerctl cluster remove-node 4 --timeout 30s
 ledgerctl cluster remove-node 3 --force
 ```
 
+#### cluster forget-removed
+
+Allow one previously removed `(node ID, instance ID)` to rejoin. This is an
+exceptional recovery action. Stop the removed node first, verify its node ID
+is absent with `cluster status`, and use the 32-character hexadecimal instance
+ID printed in the rejected join error. Then run:
+
+```bash
+ledgerctl cluster forget-removed 3 00112233445566778899aabbccddeeff
+```
+
+The command requires ClusterWrite authorization, forwards to the leader, and
+waits for the replicated delete to apply. It is rejected until capability 2
+has activated after all cluster members advertise support. Only the exact
+identity is cleared; other removed identities remain blocked. If the command
+times out, retry the exact tuple before restarting the peer. `--timeout`
+defaults to 10 seconds and bounds the request wait, not a committed delete.
+
 #### cluster disk-usage
 
 Display filesystem usage and measurement freshness for the WAL and data

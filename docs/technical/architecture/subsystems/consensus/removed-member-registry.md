@@ -337,12 +337,25 @@ sequenceDiagram
 
 ## `ledgerctl` Additions
 
-Two new subcommands under `ledgerctl cluster`:
+`forget-removed <nodeID> <instanceID>` is an exceptional recovery command.
+The operator first stops the removed member and verifies that its node ID is
+absent from the current Raft configuration. The ClusterWrite RPC forwards to
+the leader, checks the exact tombstone, and proposes one
+`ForgetRemovedMember` technical update. Capability 2 gates that proposal until
+every voter and learner has committed support evidence and the replicated
+activation has applied. The FSM derives the exact Pebble key from the committed
+tuple and deletes it in its apply batch; no local-only delete or cache mutation
+occurs. The durable applied index advances after that batch commits. A failed
+or cancelled wait does not prove the entry was absent; inspect the registry or
+retry the exact tuple before restarting the peer. A different instance ID stays
+blocked. Cross-cluster restore already discards the source membership and its
+tombstones, so this operation creates no new restore state.
 
-- **`list-removed`** — dumps the registry for auditing. Output: `nodeID  instanceID  removedAt  reason`.
-- **`forget-removed <nodeID> <instanceID>`** — proposes a `RemovedMemberEntryDelete` FSM entry that removes the given tuple from the registry. Intended for exceptional operator recovery (e.g., a WAL was accidentally wiped and the peer needs to rejoin under the same identity). Requires the same auth as `remove-node`.
-
-Both commands are documented in `docs/ops/cli.md`.
+The binary rollout may be rolling: the new operation remains unavailable while
+old members coexist. The activation worker enables capability 2 only after all
+current members have committed support evidence. Historical proposals without
+the update replay unchanged; the update's persisted payload selects its apply
+behavior independently of the current activation policy.
 
 ## Testing
 

@@ -69,6 +69,11 @@ service ClusterService {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_WRITE };
   }
 
+  // ForgetRemoved clears one removed identity after capability activation.
+  rpc ForgetRemoved(ForgetRemovedRequest) returns (ForgetRemovedResponse) {
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_WRITE };
+  }
+
   // CompactPrimary triggers a synchronous prefix-by-prefix compaction of the
   // primary Pebble store. Node-local operation (not forwarded to leader).
   rpc CompactPrimary(CompactPrimaryRequest) returns (CompactPrimaryResponse) {
@@ -312,6 +317,13 @@ message RemoveNodeRequest {
 }
 
 message RemoveNodeResponse {}
+
+message ForgetRemovedRequest {
+  uint64 node_id = 1;
+  bytes instance_id = 2;
+}
+
+message ForgetRemovedResponse {}
 
 // ============================================================================
 // Backup Messages

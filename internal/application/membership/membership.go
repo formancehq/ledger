@@ -34,7 +34,13 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
+	"github.com/formancehq/ledger/v3/internal/infra/plan"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/pkg/commands"
+	"github.com/formancehq/ledger/v3/internal/pkg/futures"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 // InstanceIDLen is re-exported for transport adapters so every membership
@@ -57,24 +63,94 @@ type Peer struct {
 type Service struct {
 	node             *node.Node
 	infraMembership  *membership.Membership
+	proposalBuilder  *plan.Builder
 	logger           logging.Logger
 	localRaftAddr    string
 	localServiceAddr string
 }
 
+var (
+	ErrMemberStillPresent      = errors.New("node is still a cluster member")
+	ErrRemovedIdentityNotFound = errors.New("removed identity not found")
+)
+
 func NewService(
 	n *node.Node,
 	infraMembership *membership.Membership,
+	builder *plan.Builder,
 	logger logging.Logger,
 	localRaftAddr, localServiceAddr string,
 ) *Service {
 	return &Service{
 		node:             n,
 		infraMembership:  infraMembership,
+		proposalBuilder:  builder,
 		logger:           logger.WithField("component", "cluster-membership"),
 		localRaftAddr:    localRaftAddr,
 		localServiceAddr: localServiceAddr,
 	}
+}
+
+// ForgetRemoved clears only the specified removed incarnation through Raft.
+// An active node ID cannot be readmitted by this recovery operation.
+func (s *Service) ForgetRemoved(ctx context.Context, nodeID uint64, instanceID []byte) error {
+	if nodeID == 0 {
+		return errors.New("node_id must be non-zero")
+	}
+	if err := membership.ValidateInstanceID(instanceID); err != nil {
+		return fmt.Errorf("invalid instance_id: %w", err)
+	}
+	if err := s.node.WaitLeaderReady(ctx); err != nil {
+		return err
+	}
+	// Serialize the absence/tombstone preflight with ConfChanges. If the
+	// caller cancels after submission, releaseAfter retains this fence until
+	// the actual FSM future resolves, so a fresh identity cannot join first.
+	release, err := s.node.MembershipCoordinator().AcquireClusterPolicy(ctx)
+	if err != nil {
+		return err
+	}
+	submitted := false
+	defer func() {
+		if !submitted {
+			release(nil)
+		}
+	}()
+	cluster, err := s.node.GetClusterState(ctx)
+	if err != nil {
+		return fmt.Errorf("reading cluster membership: %w", err)
+	}
+	for _, member := range cluster.GetNodes() {
+		if member.GetId() == nodeID {
+			return fmt.Errorf("%w: node %d", ErrMemberStillPresent, nodeID)
+		}
+	}
+	removed, err := s.infraMembership.IsRemoved(nodeID, instanceID)
+	if err != nil {
+		return fmt.Errorf("reading removed-member registry: %w", err)
+	}
+	if !removed {
+		return fmt.Errorf("%w: node %d with specified instance ID", ErrRemovedIdentityNotFound, nodeID)
+	}
+	command := commands.NewCommand()
+	command.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterPeer)
+	command.Payload = &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{
+		TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
+			Kind: &raftcmdpb.TechnicalUpdate_ForgetRemovedMember{ForgetRemovedMember: &raftcmdpb.ForgetRemovedMember{
+				NodeId: nodeID, InstanceId: append([]byte(nil), instanceID...),
+			}},
+		}},
+	}}
+	if _, err := capabilities.PrepareProposal(command); err != nil {
+		return fmt.Errorf("preparing forget-removed capability: %w", err)
+	}
+	if err := plan.SubmitTechnicalOnceWithApplyFuture(ctx, s.proposalBuilder, s.node, command, []plan.WriteOperation{{}}, "forget-removed", func(future *futures.Future[state.ApplyResult]) {
+		submitted = true
+		release(future)
+	}); err != nil {
+		return fmt.Errorf("forgetting removed member: %w", err)
+	}
+	return nil
 }
 
 // IsRemoved reports whether the (nodeID, instanceID) tuple is blacklisted

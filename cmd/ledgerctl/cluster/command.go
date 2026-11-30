@@ -16,6 +16,7 @@ func NewCommand() *cobra.Command {
 	cmd.AddCommand(NewDiskUsageCommand())
 	cmd.AddCommand(NewTransferLeaderCommand())
 	cmd.AddCommand(NewRemoveNodeCommand())
+	cmd.AddCommand(NewForgetRemovedCommand())
 	cmd.AddCommand(NewMaintenanceCommand())
 	cmd.AddCommand(NewBeginDrainCommand())
 	cmd.AddCommand(NewEndDrainCommand())

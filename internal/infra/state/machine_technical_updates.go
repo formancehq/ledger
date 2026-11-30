@@ -8,6 +8,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
+	"github.com/formancehq/ledger/v3/internal/infra/membership/keys"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -41,6 +42,17 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 		}
 
 		switch kind := tu.GetKind().(type) {
+		case *raftcmdpb.TechnicalUpdate_ForgetRemovedMember:
+			if kind.ForgetRemovedMember == nil {
+				return fmt.Errorf("technical_updates[%d]: missing forget-removed identity", i)
+			}
+			key, err := keys.RemovedMember(kind.ForgetRemovedMember.GetNodeId(), kind.ForgetRemovedMember.GetInstanceId())
+			if err != nil {
+				return fmt.Errorf("technical_updates[%d]: %w", i, err)
+			}
+			if err := batch.DeleteKey(key); err != nil {
+				return fmt.Errorf("applying technical_updates[%d] forget-removed: %w", i, err)
+			}
 		case *raftcmdpb.TechnicalUpdate_AuditKey:
 			if len(kind.AuditKey) != 32 {
 				return fmt.Errorf("technical_updates[%d]: invalid audit key length %d", i, len(kind.AuditKey))

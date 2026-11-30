@@ -219,7 +219,7 @@ func (impl *ClusterBootstrapServiceServerImpl) JoinAsLearner(ctx context.Context
 
 		return nil, status.Errorf(codes.FailedPrecondition,
 			"node %d (instance %x) was previously removed from this cluster; "+
-				"if this is intentional, run: ledgerctl cluster forget-removed %d %x",
+			"stop the removed node; if its return is intentional, wait for cluster capability activation, then run: ledgerctl cluster forget-removed %d %x",
 			req.GetNodeId(), req.GetInstanceId(),
 			req.GetNodeId(), req.GetInstanceId())
 	}

@@ -13,6 +13,45 @@ func capabilityState() State {
 	return State{Activations: map[CapabilityID]bool{}}
 }
 
+func TestForgetRemovedCapabilityIsDerivedFromCommittedPayload(t *testing.T) {
+	t.Parallel()
+	update := &raftcmdpb.TechnicalUpdate{Kind: &raftcmdpb.TechnicalUpdate_ForgetRemovedMember{
+		ForgetRemovedMember: &raftcmdpb.ForgetRemovedMember{NodeId: 3, InstanceId: []byte("removed-instance")},
+	}}
+	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{update}}}}
+	prepared, err := PrepareProposal(proposal)
+	require.NoError(t, err)
+	require.Equal(t, []CapabilityID{ForgetRemovedMemberV1}, prepared.RequiredCapabilities())
+	require.Equal(t, []uint32{uint32(ForgetRemovedMemberV1)}, proposal.GetRequiredCapabilities())
+	encoded, err := proposal.MarshalVT()
+	require.NoError(t, err)
+	decoded := new(raftcmdpb.Proposal)
+	require.NoError(t, decoded.UnmarshalVT(encoded))
+	require.Equal(t, proposal.GetRequiredCapabilities(), decoded.GetRequiredCapabilities())
+}
+
+func TestForgetRemovedActivationWaitsForLastRollingMember(t *testing.T) {
+	t.Parallel()
+	members := []Member{
+		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()},
+		{NodeID: 2, Role: Voter, Reachable: true},
+		{NodeID: 3, Role: Learner, Reachable: true, Capabilities: SupportedIDs()},
+	}
+	ready, err := Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Empty(t, ready)
+	decision := Evaluate(State{Activations: map[CapabilityID]bool{}}, []CapabilityID{ForgetRemovedMemberV1}, false, members)
+	require.False(t, decision.Allowed)
+	members[1].Capabilities = SupportedIDs()
+	ready, err = Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Contains(t, ready, ForgetRemovedMemberV1)
+	decision = Evaluate(State{Activations: map[CapabilityID]bool{}}, []CapabilityID{ForgetRemovedMemberV1}, false, members)
+	require.False(t, decision.Allowed, "support evidence alone must not open admission")
+	decision = Evaluate(State{Activations: map[CapabilityID]bool{ForgetRemovedMemberV1: true}}, []CapabilityID{ForgetRemovedMemberV1}, false, members)
+	require.True(t, decision.Allowed)
+}
+
 func TestMembershipRequiredIDsIncludesOnlyActive(t *testing.T) {
 	t.Parallel()
 	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{

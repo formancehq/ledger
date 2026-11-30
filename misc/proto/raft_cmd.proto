@@ -498,7 +498,13 @@ message TechnicalUpdate {
     bytes audit_key = 8;  // One-time replicated audit key initialization.
     DrainMarker drain_marker = 9; // Operator-initiated write-admission cutoff.
     DrainRelease drain_release = 10; // Operator-initiated, Raft-ordered return to admission.
+    ForgetRemovedMember forget_removed_member = 11; // Exceptional, capability-gated member recovery.
   }
+}
+
+message ForgetRemovedMember {
+  uint64 node_id = 1;
+  bytes instance_id = 2; // Exact 16-byte identity to readmit.
 }
 
 // DrainMarker is an idempotent, Raft-ordered shutdown barrier. The first

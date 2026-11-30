@@ -19,7 +19,10 @@ import (
 // The wire representation remains uint32 at protobuf and Raft JSON boundaries.
 type CapabilityID uint32
 
-const StrictAccountTypes CapabilityID = 1
+const (
+	StrictAccountTypes CapabilityID = 1
+	ForgetRemovedMemberV1 CapabilityID = 2
+)
 
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
 type PreparedProposal struct {
@@ -33,7 +36,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes}
+	return []CapabilityID{StrictAccountTypes, ForgetRemovedMemberV1}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
@@ -136,6 +139,13 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 		return PreparedProposal{}, fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
 	}
 	proposal.RequiredCapabilities = nil
+	if slices.ContainsFunc(proposals.TechnicalUpdates(proposal), func(update *raftcmdpb.TechnicalUpdate) bool {
+		_, ok := update.GetKind().(*raftcmdpb.TechnicalUpdate_ForgetRemovedMember)
+		return ok
+	}) {
+		proposal.RequiredCapabilities = []uint32{uint32(ForgetRemovedMemberV1)}
+		return PreparedProposal{required: []CapabilityID{ForgetRemovedMemberV1}}, nil
+	}
 	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
 		proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
 

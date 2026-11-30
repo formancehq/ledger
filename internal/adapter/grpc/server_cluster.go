@@ -18,6 +18,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/application/membership"
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	raftmembership "github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/infra/monitoring/diskusage"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
@@ -546,6 +547,32 @@ func (impl *ClusterServiceServerImpl) RemoveNode(ctx context.Context, req *clust
 	}
 
 	return &clusterpb.RemoveNodeResponse{}, nil
+}
+
+func (impl *ClusterServiceServerImpl) ForgetRemoved(ctx context.Context, req *clusterpb.ForgetRemovedRequest) (*clusterpb.ForgetRemovedResponse, error) {
+	if req.GetNodeId() == 0 || len(req.GetInstanceId()) != membership.InstanceIDLen {
+		return nil, status.Error(codes.InvalidArgument, "forget-removed requires a non-zero node ID and a 16-byte instance ID")
+	}
+	if !impl.node.IsLeader() {
+		client, err := impl.leaderClient()
+		if err != nil {
+			return nil, err
+		}
+		return client.ForgetRemoved(ctx, req)
+	}
+	if err := impl.membership.ForgetRemoved(ctx, req.GetNodeId(), req.GetInstanceId()); err != nil {
+		if errors.Is(err, capabilities.ErrActivationPending) || errors.Is(err, capabilities.ErrCapabilityUnsupported) {
+			return nil, status.Error(codes.FailedPrecondition, "forget-removed is unavailable until every member supports capability 2 and cluster activation completes")
+		}
+		if errors.Is(err, membership.ErrMemberStillPresent) {
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		}
+		if errors.Is(err, membership.ErrRemovedIdentityNotFound) {
+			return nil, status.Error(codes.NotFound, err.Error())
+		}
+		return nil, err
+	}
+	return &clusterpb.ForgetRemovedResponse{}, nil
 }
 
 func (impl *ClusterServiceServerImpl) CompactPrimary(ctx context.Context, _ *clusterpb.CompactPrimaryRequest) (*clusterpb.CompactPrimaryResponse, error) {

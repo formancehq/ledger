@@ -401,11 +401,13 @@ func attributionConstructorAllowed(path string) bool {
 }
 
 func systemProducerAllowed(path string) bool {
-	// node/drain.go is reached only through the authenticated ClusterService
-	// BeginDrain RPC; it submits the operator's internal Raft marker.
+	// node/drain.go and application/membership/membership.go are reached only
+	// through authenticated ClusterService recovery/control RPCs; they submit
+	// operator-authorized technical Raft updates.
 	switch path {
 	case "internal/application/backup/cleanup.go",
 		"internal/application/backup/orchestrator.go",
+		"internal/application/membership/membership.go",
 		"internal/application/events/emitter.go",
 		"internal/application/mirror/worker.go",
 		"internal/adapter/auth/caller_snapshot.go",
