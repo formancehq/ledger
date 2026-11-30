@@ -193,12 +193,14 @@ no capability ID or stopped-upgrade boundary is needed. During a rolling
 upgrade, the leader's admission version determines whether a fresh request
 without an amount is accepted.
 
-The query checkpoint schedule time zone check (EN-3428) is admission-only. A
-new server rejects a cron whose `TZ=` or `CRON_TZ=` prefix names any zone other
-than `UTC` before proposing it. Apply still parses every committed schedule
-exactly as an older voter does, so the proposal format, FSM behavior, and
-capability registry are unchanged and no capability ID or stopped-upgrade
-boundary is needed. Entries an older leader admits keep their node-local tzdata
+The query checkpoint schedule time zone check (EN-3428) needs no capability
+ID or stopped-upgrade boundary. A new server rejects a cron whose `TZ=` or
+`CRON_TZ=` prefix names any zone other than `UTC` before proposing it. Apply
+also rejects a prefix with no following space, on which an older voter's
+parser panics. An older voter never completes such an entry, so no replica
+stores a different result for it. Apply parses every other committed schedule
+exactly as an older voter does, and the proposal format and capability
+registry are unchanged. Entries an older leader admits keep their node-local tzdata
 dependency; the [upgrade guide](../../../../ops/upgrades.md#query-checkpoint-schedule-time-zones)
 documents that accepted residual.
 

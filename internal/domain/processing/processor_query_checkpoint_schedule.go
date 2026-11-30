@@ -1,6 +1,8 @@
 package processing
 
 import (
+	"strings"
+
 	"github.com/robfig/cron/v3"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -17,6 +19,12 @@ var CronParser = cron.NewParser(cron.SecondOptional | cron.Minute | cron.Hour | 
 // It validates the cron expression; the schedule-set signal is derived
 // from the produced log by deriveSignals.
 func processSetQueryCheckpointSchedule(order *raftcmdpb.SetQueryCheckpointScheduleOrder, _ *Context) (*commonpb.LogPayload, domain.Describable) {
+	if cronTZWithoutSchedule(order.GetCron()) {
+		return nil, &domain.ErrInvalidCronExpression{
+			Expression: order.GetCron(),
+			Details:    "a time zone prefix must be followed by a space and a schedule",
+		}
+	}
 	if _, err := CronParser.Parse(order.GetCron()); err != nil {
 		return nil, &domain.ErrInvalidCronExpression{
 			Expression: order.GetCron(),
@@ -31,6 +39,13 @@ func processSetQueryCheckpointSchedule(order *raftcmdpb.SetQueryCheckpointSchedu
 			},
 		},
 	}, nil
+}
+
+// cronTZWithoutSchedule reports a time zone prefix with no space after it,
+// which makes the cron parser panic.
+func cronTZWithoutSchedule(spec string) bool {
+	return (strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=")) &&
+		!strings.Contains(spec, " ")
 }
 
 // processDeleteQueryCheckpointSchedule handles the DeleteQueryCheckpointSchedule order.

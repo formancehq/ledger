@@ -869,8 +869,9 @@ No persisted-state migration or stopped upgrade is needed. Admission rejects a
 `SetQueryCheckpointSchedule` cron that starts with a `TZ=` or `CRON_TZ=` prefix
 other than `UTC` followed by a space. The client receives
 `INVALID_CRON_EXPRESSION` before proposal, and no audit entry is written.
-Unprefixed expressions and the `UTC` prefix are unaffected. Apply is unchanged,
-and committed schedules stay stored and readable.
+Unprefixed expressions and the `UTC` prefix are unaffected. Apply also rejects
+a prefix with no following space, such as `TZ=UTC`, before parsing it.
+Committed schedules stay stored and readable.
 
 Apply still resolves the zone of a committed entry from each node's tzdata and
 `ZONEINFO`. These residual cases are accepted because the prefix was never
@@ -880,8 +881,11 @@ documented:
    admits any prefix.
 2. A node that replays a committed entry with another zone after restarting on
    an image with different tzdata can reach a different outcome than its peers.
-3. A prefix with no following space, such as `TZ=UTC`, makes the cron parser
-   panic during apply. Each node that applies or replays the entry stops.
+3. A prefix with no following space, such as `TZ=UTC`, makes the previous
+   release's cron parser panic during apply. Each node still running that
+   release stops when it applies or replays the entry. The new release records
+   an `INVALID_CRON_EXPRESSION` failure for the entry, so a node stopped by it
+   recovers once it runs the new release.
 
 Before upgrading, run `ledgerctl query-checkpoint get-schedule`. If the schedule
 has a time zone prefix other than `UTC`, replace it with an unprefixed or `UTC`
