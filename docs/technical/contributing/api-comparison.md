@@ -1568,14 +1568,13 @@ address as the `account` execution parameter. For inline interpolation, translat
 `{"$match":{"address":{"$param":"address"}}}`. Construct the `address`
 parameter as `"banks:" + iban` in the client before execution.
 
-Check whether the old address filter matched exactly or by prefix. A trailing
-`:` on a hardcoded v3 address match denotes a prefix, but a parameterized
-address match is exact through the REST JSON form. A v2 template with a
-dynamic prefix, such as `"banks:${iban}:"`, cannot be migrated to a single
-REST prepared query with an address parameter while preserving prefix matches.
-Construct a concrete prefix filter in the client for each distinct prefix and
-use a query surface that accepts that filter. Do not convert it to a
-parameterized exact match.
+Check whether the old address filter matched exactly or by prefix. In the
+structured JSON form, a parameterized address match is exact; a trailing `:`
+denotes a prefix only for a hardcoded value. For a dynamic prefix such as
+`"banks:${iban}:"`, create one REST prepared query with the textual filter
+`address ^= $prefix`. At execution, construct the complete `prefix` parameter
+as `"banks:" + iban + ":"` in the client. The textual `^=` operator retains
+prefix matching without changing the prepared query for each value.
 
 Review every v2 string value containing `${...}` before migrating a template,
 including metadata, address, source, destination and reference conditions.
