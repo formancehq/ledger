@@ -329,8 +329,9 @@ resumes reconciliation. This validation runs during reconciliation, so the CR
 may be accepted by Kubernetes and its generated cluster identity may already
 have been persisted before validation fails.
 
-`spec.extraEnv` retains its override precedence. The server validates the final
-selected interval at startup, including values supplied through that override.
+`spec.extraEnv` may set `HEALTH_CHECK_INTERVAL` when `spec.health.interval` is
+unset. If the typed interval is set, the Operator rejects the duplicate name
+through `ConfigValid=False` before changing the workload.
 
 ## Backup scheduling
 

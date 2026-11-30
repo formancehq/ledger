@@ -1,0 +1,44 @@
+package controller
+
+import (
+	"testing"
+
+	ledgerv1alpha1 "github.com/formancehq/ledger/misc/operator/api/v1alpha1"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+)
+
+func TestValidateExtraEnv(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		env   []corev1.EnvVar
+		setup func(*testing.T, *ledgerv1alpha1.Cluster)
+		want  string
+	}{
+		{name: "core", env: []corev1.EnvVar{{Name: "DEBUG"}}, want: "DEBUG"},
+		{name: "policy", env: []corev1.EnvVar{{Name: "IDEMPOTENCY_TTL"}}, setup: func(t *testing.T, c *ledgerv1alpha1.Cluster) { c.Spec.IdempotencyTTL = "1h" }, want: "IDEMPOTENCY_TTL"},
+		{name: "revision", env: []corev1.EnvVar{{Name: "CLUSTER_POLICY_REVISION"}}, setup: func(t *testing.T, c *ledgerv1alpha1.Cluster) { v := int64(2); c.Spec.ClusterPolicyRevision = &v }, want: "CLUSTER_POLICY_REVISION"},
+		{name: "optional absent", env: []corev1.EnvVar{{Name: "CLUSTER_POLICY_REVISION"}}},
+		{name: "monitoring", env: []corev1.EnvVar{{Name: "OTEL_RESOURCE_ATTRIBUTES"}}, want: "OTEL_RESOURCE_ATTRIBUTES"},
+		{name: "tls transition", env: []corev1.EnvVar{{Name: "LEDGERCTL_INSECURE"}}, want: "LEDGERCTL_INSECURE"},
+		{name: "future credentials", env: []corev1.EnvVar{{Name: "AUTH_ED25519_KEYS"}}, want: "AUTH_ED25519_KEYS"},
+		{name: "duplicate custom", env: []corev1.EnvVar{{Name: "CUSTOM"}, {Name: "CUSTOM"}}, want: "duplicate name"},
+		{name: "custom", env: []corev1.EnvVar{{Name: "CUSTOM"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cluster := newMinimalCluster()
+			if tc.setup != nil {
+				tc.setup(t, cluster)
+			}
+			cluster.Spec.ExtraEnv = tc.env
+			err := validateSpec(cluster)
+			if tc.want == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.want)
+			}
+		})
+	}
+}

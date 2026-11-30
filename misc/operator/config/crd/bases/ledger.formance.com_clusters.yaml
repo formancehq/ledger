@@ -1310,8 +1310,10 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               extraEnv:
-                description: ExtraEnv is a list of additional environment variables
-                  to inject into ledger containers.
+                description: |-
+                  ExtraEnv is a list of additional environment variables to inject into ledger containers.
+                  Names must be unique and must not collide with environment variables generated
+                  by the operator from this Cluster's typed configuration.
                 items:
                   description: EnvVar represents an environment variable present in
                     a Container.

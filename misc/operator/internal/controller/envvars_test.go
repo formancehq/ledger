@@ -641,21 +641,15 @@ func TestBuildEnvVars_ExtraEnv(t *testing.T) {
 		assertEnv(t, envs, "ANOTHER", "val")
 	})
 
-	t.Run("can override standard vars", func(t *testing.T) {
+	t.Run("collision is rejected by validation", func(t *testing.T) {
 		t.Parallel()
 		ls := newMinimalCluster()
 		ls.Spec.ExtraEnv = []corev1.EnvVar{
 			{Name: "DEBUG", Value: "true"},
 		}
 		envs := buildEnvVars(ls, "disabled", nil)
-		// ExtraEnv is appended last, so the last DEBUG wins in container spec
-		var debugCount int
-		for _, e := range envs {
-			if e.Name == "DEBUG" {
-				debugCount++
-			}
-		}
-		assert.GreaterOrEqual(t, debugCount, 2, "DEBUG should appear from both standard and extra")
+		assert.NotEmpty(t, envs)
+		require.ErrorContains(t, validateSpec(ls), "DEBUG")
 	})
 
 	t.Run("empty list", func(t *testing.T) {

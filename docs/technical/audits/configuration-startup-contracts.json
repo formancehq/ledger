@@ -28,6 +28,7 @@
     "misc/operator/internal/controller/cluster_controller.go",
     "misc/operator/internal/controller/build_command_test.go",
     "misc/operator/internal/controller/envvars*.go",
+    "misc/operator/internal/controller/extra_env_validation*.go",
     "misc/operator/internal/controller/validate_cluster_config_test.go",
     "misc/operator/internal/controller/reconcile_health_interval_test.go",
     "misc/operator/internal/controller/reconcile_statefulset*.go",
@@ -57,6 +58,7 @@
     "docs/technical/architecture/subsystems/admission/idempotency.md",
     "docs/technical/architecture/subsystems/read-path/query-checkpoints.md",
     "docs/ops/deployment.md",
+    "docs/technical/architecture/subsystems/operator/README.md",
     "docs/ops/cli.md",
     "docs/ops/disk-space.md",
     "misc/operator/README.md",
@@ -116,7 +118,7 @@
     "Run TestBuildAuthConfig_DuplicateEd25519KeyIDs with valid synthetic public-key files and assert the exact wrapped duplicate-ID error plus nil KeySet, Ed25519AllowedScopes and Ed25519SuperuserKeys. Inspect LoadEd25519KeySet duplicate cases for error ordering and zero result. This constructor regression proves propagation and no static auth publication, not production binder, TLS validation, process exit or listener/readiness behavior.",
     "Run go test ./cmd/server ./internal/bootstrap -run '^(TestLoadConfigBloomRates|TestConfigValidateBloom)$' and go -C misc/operator test ./internal/controller -run '^TestValidateClusterConfig_(RejectsInvalidFPRate|AcceptsValidFPRate)$'. Exercise all server filter types with negative, one, above-one, NaN and infinite rates, preserving CLI zero defaulting and disabled-filter semantics; invalid enabled rates must fail validation before constructor use (EN-2923).",
     "Run TestLoadConfigRotationThreshold, TestProposeClusterConfig_DefaultThreshold, TestProposeClusterConfig_ZeroMatchesCommittedDefault and TestZeroRotationThresholdServerRestart. Follow zero, omitted 1000 and positive custom inputs through validation, constructor/cache and the actual serialized proposal into FSM application; assert effective 1000 for zero/default, custom preservation, shared-config immutability, persisted threshold and no redundant proposal against committed 1000. The bounded server subprocess must observe full persisted ClusterConfig before restart on the same storage, not the RPC cache-only fallback. This is prevention evidence only: historical committed-zero replay recovery requires a separately approved RC compatibility design; keep old leaders configured positively during rollout.",
-    "Inspect TestServerTraceSamplerSDK and TestServerTraceSamplerValidation in cmd/server for actual Fx provider recording/export, typed environment/CLI precedence, raw missing-ratio fallback, unsampled/sampled parents and deterministic fractional trace IDs. In the Operator module, TestTraceSampling validation/rendering tests cover typed policy/argument and all raw/typed extraEnv aliases; integration-tagged TestTraceSamplingAdmission and TestTraceSamplingReconcileConflictThenFix require envtest to prove real API admission and conflict correction through the StatefulSet environment. These do not prove collector tail retention or end-to-end telemetry performance.",
+    "Inspect TestServerTraceSamplerSDK and TestServerTraceSamplerValidation in cmd/server for actual Fx provider recording/export, typed environment/CLI precedence, raw missing-ratio fallback, unsampled/sampled parents and deterministic fractional trace IDs. In the Operator module, TestTraceSampling validation/rendering tests cover typed policy/argument and all raw/typed extraEnv aliases; integration-tagged TestTraceSamplingAdmission and TestTraceSamplingReconcileConflictThenFix require envtest to prove real API admission and conflict correction through the StatefulSet environment. TestValidateExtraEnv and TestExtraEnvConflictCreateAndUpdate cover generated-name collisions, duplicate names, optional typed fields, ConfigValid status and correction. These do not prove collector tail retention or end-to-end telemetry performance.",
     "Run node.TestNodeConfigTickIntervals and node.TestOrchestrateProcessingIntervalAfterReady plus server.TestRaftTickIntervalStartup. Prove rejection before constructor WAL access, zero/default and 1ns/9ns/10ns boundaries, negative/maximum durations, positive overrides, real binder precedence and fractional-zero semantics. The subprocess accepted cases stop at a later health validation error, not healthy startup. The synctest timer case completes a real message-only Ready and measures initial/rearmed cadence for defaults and both shorter/longer overrides; it does not establish real-network or general Raft recovery behavior."
   ]
 }
