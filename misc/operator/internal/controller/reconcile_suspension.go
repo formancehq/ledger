@@ -543,7 +543,7 @@ func suspensionMembershipComplete(status suspensionStatusJSON, replicas int32) b
 	}
 	seen := make(map[uint32]bool, replicas)
 	for _, node := range status.Nodes {
-		if node.ID < 1 || node.ID > uint32(replicas) || seen[node.ID] || !strings.EqualFold(node.Suffrage, "voter") {
+		if node.ID < 1 || int64(node.ID) > int64(replicas) || seen[node.ID] || !strings.EqualFold(node.Suffrage, "voter") {
 			return false
 		}
 		seen[node.ID] = true
@@ -635,10 +635,12 @@ func readSuspensionLeaderStatus(ctx context.Context, r *ClusterReconciler, ledge
 	if err != nil {
 		return suspensionStatusJSON{}, err
 	}
-	if first.Leader < 1 || first.Leader > uint32(replicas) {
+	if first.Leader < 1 || int64(first.Leader) > int64(replicas) {
 		return suspensionStatusJSON{}, errors.New("current Raft leader is outside the original voter set")
 	}
-	leader, err := r.readSuspensionStatus(ctx, ledger, podName(ledger.Name, int(first.Leader-1)), int32(first.Leader), tlsMode, exec)
+	// #nosec G115 -- the leader ID is positive and bounded by int32 replicas above.
+	leaderID := int32(first.Leader)
+	leader, err := r.readSuspensionStatus(ctx, ledger, podName(ledger.Name, int(first.Leader-1)), leaderID, tlsMode, exec)
 	if err != nil {
 		return suspensionStatusJSON{}, err
 	}
