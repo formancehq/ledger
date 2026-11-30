@@ -22,10 +22,13 @@ func (m *Posting) ValidateInput() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks declared direct-field input requirements.
+// ValidateInput checks declared input requirements on this message.
 func (m *SinkConfig) ValidateInput() proto.ValidationError {
 	if m == nil || m.Name == "" {
 		return &proto.SinkConfigIncomplete{FieldError: proto.FieldError{Message: "common.SinkConfig", Path: "name", Rule: "non_zero", PublicMessage: "sink name and one sink type are required", Code: "SINK_CONFIG_INCOMPLETE"}}
+	}
+	if m == nil || m.GetType() == nil {
+		return &proto.SinkConfigIncomplete{FieldError: proto.FieldError{Message: "common.SinkConfig", Path: "type", Rule: "required_oneof", PublicMessage: "sink name and one sink type are required", Code: "SINK_CONFIG_INCOMPLETE"}}
 	}
 	return nil
 }

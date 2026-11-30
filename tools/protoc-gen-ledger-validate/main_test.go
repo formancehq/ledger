@@ -21,6 +21,7 @@ package common;
 option go_package = "github.com/formancehq/ledger/v3/internal/proto/commonpb";
 import "google/protobuf/descriptor.proto";
 extend google.protobuf.FieldOptions { bool required_for_input = 71006; bool non_zero_for_input = 71007; uint32 max_bytes_for_input = 71008; uint32 exact_bytes_for_input = 71009; string input_error_message = 71010; string input_error_code = 71011; }
+extend google.protobuf.OneofOptions { bool required_oneof_for_input = 71012; string oneof_input_error_message = 71013; string oneof_input_error_code = 71014; }
 enum Mode { MODE_UNSPECIFIED = 0; MODE_ACTIVE = 1; }
 message Sample { FIELD }
 `
@@ -47,6 +48,11 @@ message Sample { FIELD }
 		{"shared validation kind name", `string value = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "value is required", (common.input_error_code) = "KIND_VALIDATION"];`, "collides with Go name KindValidation"},
 		{"orphan public message", `string value = 1 [(common.input_error_message) = "invalid", (common.input_error_code) = "INVALID"];`, "requires an input validation rule"},
 		{"orphan error code", `string value = 1 [(common.input_error_code) = "INVALID"];`, "requires an input validation rule"},
+		{"oneof false", `oneof choice { option (common.required_oneof_for_input) = false; option (common.oneof_input_error_message) = "choice required"; option (common.oneof_input_error_code) = "CHOICE_REQUIRED"; string value = 1; }`, "requires a real oneof and true value"},
+		{"oneof missing message", `oneof choice { option (common.required_oneof_for_input) = true; option (common.oneof_input_error_code) = "CHOICE_REQUIRED"; string value = 1; }`, "non-empty oneof_input_error_message"},
+		{"oneof missing code", `oneof choice { option (common.required_oneof_for_input) = true; option (common.oneof_input_error_message) = "choice required"; string value = 1; }`, "non-empty oneof_input_error_code"},
+		{"oneof orphan error", `oneof choice { option (common.oneof_input_error_message) = "choice required"; string value = 1; }`, "requires a required oneof rule"},
+		{"oneof invalid code", `oneof choice { option (common.required_oneof_for_input) = true; option (common.oneof_input_error_message) = "choice required"; option (common.oneof_input_error_code) = "bad_code"; string value = 1; }`, "UPPER_SNAKE_CASE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "_")+".proto")
@@ -78,6 +84,8 @@ optional Mode required_mode = 11 [(common.required_for_input) = true, (common.in
 string epoch = 12 [(common.non_zero_for_input) = true, (common.max_bytes_for_input) = 128, (common.input_error_message) = "invalid epoch", (common.input_error_code) = "EPOCH_INVALID"];
 optional string optional_name = 13 [(common.required_for_input) = true, (common.non_zero_for_input) = true, (common.max_bytes_for_input) = 8, (common.input_error_message) = "invalid optional name", (common.input_error_code) = "OPTIONAL_NAME_INVALID"];
 bytes digest = 14 [(common.non_zero_for_input) = true, (common.exact_bytes_for_input) = 32, (common.input_error_message) = "invalid digest", (common.input_error_code) = "DIGEST_INVALID"];`
+	fields += `
+oneof choice { option (common.required_oneof_for_input) = true; option (common.oneof_input_error_message) = "choice is required"; option (common.oneof_input_error_code) = "CHOICE_REQUIRED"; string text = 15; int32 number = 16; }`
 	if err := os.WriteFile(fixture, []byte(strings.Replace(definitions, "FIELD", fields, 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +97,7 @@ bytes digest = 14 [(common.non_zero_for_input) = true, (common.exact_bytes_for_i
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`} {
+	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`, `m.GetChoice() == nil`} {
 		if !strings.Contains(string(generated), check) {
 			t.Errorf("generated validator missing %q: %s", check, generated)
 		}
@@ -105,6 +113,7 @@ bytes digest = 14 [(common.non_zero_for_input) = true, (common.exact_bytes_for_i
 		`Message: "common.Sample", Path: "optional_name", Rule: "non_zero"`,
 		`Message: "common.Sample", Path: "optional_name", Rule: "max_bytes"`,
 		`Message: "common.Sample", Path: "digest", Rule: "exact_bytes"`,
+		`Message: "common.Sample", Path: "choice", Rule: "required_oneof"`,
 		`PublicMessage: "name is required"`,
 		`PublicMessage: "reference too long"`,
 	} {

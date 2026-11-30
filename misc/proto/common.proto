@@ -85,6 +85,13 @@ extend google.protobuf.FieldOptions {
   string input_error_code = 71011;
 }
 
+// Input-only oneof presence. A selected arm may still carry its zero value.
+extend google.protobuf.OneofOptions {
+  bool required_oneof_for_input = 71012;
+  string oneof_input_error_message = 71013;
+  string oneof_input_error_code = 71014;
+}
+
 // ============================================================================
 // Core Data Types
 // ============================================================================
@@ -728,8 +735,16 @@ message DeletedQueryCheckpointLog {
 // SinkConfig wraps a single sink configuration with per-sink settings.
 message SinkConfig {
 	option (ledger_json) = true;
-  string name = 1 [(non_zero_for_input) = true, (input_error_message) = "sink name and one sink type are required", (input_error_code) = "SINK_CONFIG_INCOMPLETE"];  // Stable identifier for per-sink cursor and status keys
+  // Stable identifier for per-sink cursor and status keys.
+  string name = 1 [
+    (non_zero_for_input) = true,
+    (input_error_message) = "sink name and one sink type are required",
+    (input_error_code) = "SINK_CONFIG_INCOMPLETE"
+  ];
   oneof type {
+    option (required_oneof_for_input) = true;
+    option (oneof_input_error_message) = "sink name and one sink type are required";
+    option (oneof_input_error_code) = "SINK_CONFIG_INCOMPLETE";
     NatsSinkConfig nats = 2;
     ClickHouseSinkConfig clickhouse = 3;
     KafkaSinkConfig kafka = 4;
