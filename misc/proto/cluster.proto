@@ -125,7 +125,13 @@ message GetClusterStateRequest {
 }
 
 message BeginDrainRequest {
-  string epoch = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "drain epoch must contain 1 to 128 bytes", (common.input_error_code) = "DRAIN_EPOCH_INVALID"]; // Stable operator-generated ID for retry after timeout.
+  // Stable operator-generated ID for retry after timeout.
+  string epoch = 1 [
+    (common.non_zero_for_input) = true,
+    (common.max_bytes_for_input) = 128,
+    (common.input_error_message) = "drain epoch must contain 1 to 128 bytes",
+    (common.input_error_code) = "DRAIN_EPOCH_INVALID"
+  ];
 }
 
 message BeginDrainResponse {
@@ -135,7 +141,13 @@ message BeginDrainResponse {
 }
 
 message EndDrainRequest {
-  string epoch = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "drain epoch must contain 1 to 128 bytes", (common.input_error_code) = "DRAIN_EPOCH_INVALID"]; // Must match the active drain epoch.
+  // Must match the active drain epoch.
+  string epoch = 1 [
+    (common.non_zero_for_input) = true,
+    (common.max_bytes_for_input) = 128,
+    (common.input_error_message) = "drain epoch must contain 1 to 128 bytes",
+    (common.input_error_code) = "DRAIN_EPOCH_INVALID"
+  ];
 }
 
 message EndDrainResponse {

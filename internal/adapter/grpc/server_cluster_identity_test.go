@@ -16,6 +16,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
+	validationproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
@@ -191,6 +192,54 @@ func TestDrainRejectsMissingAndOversizedEpoch(t *testing.T) {
 				err := tt.call(epoch)
 				require.Equal(t, codes.InvalidArgument, status.Code(err))
 				require.EqualError(t, err, "rpc error: code = InvalidArgument desc = drain epoch must contain 1 to 128 bytes")
+			}
+		})
+	}
+}
+
+func TestDrainEpochGeneratedValidationBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, message := range []struct {
+		name string
+		make func(string) interface {
+			ValidateInput() validationproto.ValidationError
+		}
+	}{
+		{"begin", func(epoch string) interface {
+			ValidateInput() validationproto.ValidationError
+		} {
+			return &clusterpb.BeginDrainRequest{Epoch: epoch}
+		}},
+		{"end", func(epoch string) interface {
+			ValidateInput() validationproto.ValidationError
+		} {
+			return &clusterpb.EndDrainRequest{Epoch: epoch}
+		}},
+	} {
+		t.Run(message.name, func(t *testing.T) {
+			t.Parallel()
+			for _, tc := range []struct {
+				epoch string
+				rule  string
+			}{
+				{"", "non_zero"},
+				{"e", ""},
+				{strings.Repeat("e", 128), ""},
+				{strings.Repeat("e", 129), "max_bytes"},
+				{strings.Repeat("é", 64), ""},
+				{strings.Repeat("é", 65), "max_bytes"},
+			} {
+				err := message.make(tc.epoch).ValidateInput()
+				if tc.rule == "" {
+					require.NoError(t, err)
+
+					continue
+				}
+				var fieldError *validationproto.FieldError
+				require.ErrorAs(t, err, &fieldError)
+				require.Equal(t, "epoch", fieldError.Path)
+				require.Equal(t, tc.rule, fieldError.Rule)
+				require.Equal(t, "DRAIN_EPOCH_INVALID", fieldError.Code)
 			}
 		})
 	}

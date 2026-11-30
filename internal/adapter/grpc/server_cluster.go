@@ -203,9 +203,6 @@ func (impl *ClusterServiceServerImpl) BeginDrain(ctx context.Context, req *clust
 	if err := req.ValidateInput(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	if len(req.GetEpoch()) > 128 {
-		return nil, status.Error(codes.InvalidArgument, "drain epoch must contain 1 to 128 bytes")
-	}
 	if !impl.node.IsLeader() {
 		leader, err := impl.leaderClient()
 		if err != nil {
@@ -251,9 +248,6 @@ func (impl *ClusterServiceServerImpl) BeginDrain(ctx context.Context, req *clust
 func (impl *ClusterServiceServerImpl) EndDrain(ctx context.Context, req *clusterpb.EndDrainRequest) (*clusterpb.EndDrainResponse, error) {
 	if err := req.ValidateInput(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
-	if len(req.GetEpoch()) > 128 {
-		return nil, status.Error(codes.InvalidArgument, "drain epoch must contain 1 to 128 bytes")
 	}
 	if !impl.node.IsLeader() {
 		leader, err := impl.leaderClient()
