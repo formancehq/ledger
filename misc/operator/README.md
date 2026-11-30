@@ -610,14 +610,10 @@ recreation.
 explicit GitOps capacity request. Keep the cap at least as large as live
 requests if automatic growth should remain available.
 
-The separate hostPath/PVC layout replacement path verifies the observed
-StatefulSet's Cluster owner and nonempty identity, rereads it directly from the
-API, and rejects a changed UID/resourceVersion, foreign owner or terminating
-source. Its orphan DELETE includes UID and resourceVersion preconditions, so a
-replacement or ownership update after that read is rejected by Kubernetes.
-A rejected delete leaves the current controller and its dependents in place;
-normal reconciliation retries from a fresh observation. This path does not use
-the size/profile recovery journal and does not certify a data migration.
+WAL/data PVC-to-hostPath and hostPath-to-PVC updates are rejected after Cluster
+creation; StatefulSet recreation does not migrate data. Supported claim-template
+recovery for size/profile alignment retains its durable journal and deletion
+preconditions. An orphan deletion is never permission to change the backend.
 
 ### Retained claims and retiring profiles
 

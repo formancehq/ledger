@@ -12,8 +12,8 @@ The requested contract preserves claims, bound volumes and Ledger data.
 request, including without automatic expansion, but cannot shrink a claim or
 lower an existing template floor. Nonempty `volumeAttributesClassName` changes
 request in-place CSI modification; clearing a nonempty class, StorageClass
-migration and access-mode migration are unsupported. The existing hostPath
-layout transition remains a separate mechanism.
+migration and access-mode migration are unsupported. WAL/data hostPath/PVC
+backend transitions are rejected after Cluster creation.
 
 Size/profile alignment copies the existing template's StorageClass and access
 modes unchanged even when the desired declaration differs. An omitted or empty
@@ -208,15 +208,11 @@ decision must use independently verified original identities. Finish or safely
 cancel pending cleanup before an Operator downgrade: an older binary can ignore
 the inventory and resume name-only cleanup.
 
-The separate hostPath/PVC layout recreation path also uses deletion fences.
-Before orphan deletion it requires a nonempty observed UID/resourceVersion and
-the current Cluster controller owner, then directly rereads the StatefulSet.
-A different UID or resourceVersion, foreign owner, or terminating source returns
-an error before deletion. The DELETE carries both UID and resourceVersion
-preconditions to reject changes between that read and the API operation.
-A conflict preserves the current StatefulSet; retry must observe it again.
-This adds one direct read only on the legacy layout-deletion path. It does not
-add a journal, change size/profile recovery, or prove hostPath/PVC data migration.
+The operator rejects WAL/data hostPath/PVC backend changes before workload
+mutation. The remaining claim-template replacement path covers supported
+size/profile alignment and retains its durable recovery journal and deletion
+fences. A missing StatefulSet with orphan Pods must not authorize a backend
+change merely because the Pod image matches the desired RC.
 
 ## Retained claims and class retirement
 

@@ -334,10 +334,10 @@ mutating the StatefulSet. When an adjacent RC change coincides with an immutable
 WAL/data claim-template change, the interim image rollout must retain the old
 Pod storage volumes and mounts as well as the old claim templates. Only after
 the RC rollout converges may orphan/recreate install the requested storage
-layout. Test both hostPath-to-PVC and PVC-to-hostPath against a Kubernetes API
-server: a fake client does not validate the interim Pod template. Reconstruct
-an interrupted rollout with a fresh reconciler, and inspect retained Pods or
-PVCs when the StatefulSet is absent so source verification cannot be skipped.
+layout. Test that both hostPath-to-PVC and PVC-to-hostPath edits are rejected,
+including when combined with an adjacent RC image update or active drain.
+When the StatefulSet is absent after a legacy orphan deletion, inspect surviving
+Pods and refuse an unverifiable installed backend before recreation.
 
 ## Completed backup result observation
 
@@ -739,7 +739,7 @@ a volume backup. A fresh process must resume it before current-spec validation
 or other workload mutations. Cover an absent StatefulSet, changed or invalid
 desired spec, and later scale/image/TLS edits; none may replace the saved
 workload mid-recovery. Do not generalize this size/profile snapshot guarantee
-to the historical hostPath/PVC layout-transition path.
+to prohibited hostPath/PVC backend transitions.
 
 A failed snapshot write must prevent the storage-recreation delete. A snapshot
 may coexist with the old StatefulSet after a failed/lost delete response, with
@@ -908,13 +908,12 @@ Also cover a source resourceVersion-only update. The final source read cannot
 fence an independent update after that read; no cross-object transaction or
 native-GC guarantee may be claimed.
 
-For direct hostPath/PVC layout recreation, require owned observed identity,
-a direct API reread and UID/resourceVersion delete preconditions. Cover foreign
-cached/live ownership, changed UID/version and terminating sources without a
-delete attempt. Against a real API server, change ownership/metadata or replace
-the same name after the final read; the DELETE must conflict and leave the
-current object intact. A fresh read can retry a benign metadata update. These
-fences supplement, rather than replace, the size/profile journal contract.
+For a requested hostPath/PVC backend transition, require rejection before any
+StatefulSet mutation in both directions for WAL and data. Cover a missing
+StatefulSet with matching-image orphan Pods and unknown installed storage;
+neither may authorize recreation with another backend. For supported
+claim-template replacement, retain owned observed identity, direct API reread,
+UID/resourceVersion delete preconditions and the size/profile recovery journal.
 
 ### Retained claim profile boundary
 
