@@ -66,7 +66,7 @@ The lack of cache is deliberate at this stage — JWKS lookups are local to the 
 
 ### Scopes
 
-`internal/adapter/auth/scopes.go` defines 17 granular scopes:
+`internal/adapter/auth/scopes.go` defines 18 granular scopes:
 
 ```
 ledger:ReadLedger       ledger:WriteLedger
@@ -78,9 +78,12 @@ ledger:ReadQuery        ledger:WriteQuery
 ledger:ReadCluster      ledger:WriteCluster
 ledger:ExecuteNumscript
 ledger:ReadIndexes      ledger:WriteIndexes
+ledger:ReadLogs
 ```
 
 `ReadIndexes` grants ledger-targeted and bucket-wide index registry and status reads. Metadata-index inspection still requires `ReadLedger` because it exposes indexed metadata values. `WriteIndexes` grants CreateIndex and DropIndex through HTTP and Apply. Neither scope grants other ledger or ops operations. `ReadLedger`, `ReadOps`, and `WriteLedger` no longer authorize index registry/status reads or index mutations. The default `ledger:read` and `ledger:write` virtual mappings include the new scopes; custom mappings must add them explicitly.
+
+The gRPC `ListLogs` and `SubscribeLogs` methods require `ledger:ReadLogs`. The HTTP ledger log route retains its existing `ReadLedger` policy. `SubscribeLogs` also requires a bearer JWT when authentication is enabled, even if the anonymous mapping grants `ReadLogs`. Its stream context expires at the validated JWT `exp`; a reconnect must present a fresh token. The peer listener remains an internal trust boundary and does not require a user JWT.
 
 Tokens may carry either **granular** scopes (used as-is) or **virtual** scopes (for example `ledger:read`, `ledger:write`, `ledger:admin`) that expand into a granular set via a configurable mapping. Numscript execution requires `ledger:ExecuteNumscript`, which the default `ledger:write` mapping includes. The mapping can be a JSON file, an environment variable, or a built-in default. Once expanded, only the granular form is consulted at authorization time. [RC.1 migration details](../../../../ops/authentication.md#migration-from-rc1-granular-labels) cover tokens, custom mappings, anonymous grants, and historical audit records.
 

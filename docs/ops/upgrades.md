@@ -1,5 +1,21 @@
 # Server Binary Upgrades
 
+## gRPC log read scope and subscription
+
+The gRPC `ListLogs` method now requires granular `ledger:ReadLogs` instead of
+`ledger:ReadLedger`. Add `ReadLogs` to affected granular JWTs, Ed25519 key
+allowlists, anonymous grants, and custom scope mappings before deploying the
+new server. The default `ledger:read` mapping includes it. The HTTP ledger
+log route still requires `ReadLedger`. During a rolling upgrade, clients with
+granular grants may need both scopes because older servers still check
+`ReadLedger`. No persisted, Raft, snapshot, backup, or audit format changes.
+
+The new gRPC `SubscribeLogs` method is additive relative to the published RC
+surface. It reads global committed logs after an exclusive sequence supplied
+by the client. Clients must retain the last processed sequence, reconnect to
+the leader after `Unavailable`, and refresh the bearer JWT when it expires.
+No server-side cursor or sink configuration is migrated.
+
 ## Granular index scopes
 
 New `ledger:ReadIndexes` grants ledger-targeted and bucket-wide index

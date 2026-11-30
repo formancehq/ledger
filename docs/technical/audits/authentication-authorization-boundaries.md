@@ -1,5 +1,13 @@
 # Authentication and authorization audit evidence contract
 
+The log-read boundary has two distinct public contracts. gRPC `ListLogs` and
+`SubscribeLogs` require `ReadLogs`; the HTTP ledger-log route keeps
+`ReadLedger`. `SubscribeLogs` reads global logs and requires a bearer JWT on
+the public listener when authentication is enabled, even if anonymous
+`ReadLogs` is configured. A validated JWT's `exp` ends the stream. Evidence
+must include the installed stream interceptor, first response or rejection,
+and terminal status after expiry; a policy lookup alone is insufficient.
+
 The [manifest](authentication-authorization-boundaries.json) defines a reusable
 inspection of who may enter each API operation and whose identity is captured
 when a mutation is admitted. The API boundary domain explicitly excludes auth

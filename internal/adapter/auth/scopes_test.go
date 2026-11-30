@@ -18,6 +18,7 @@ func TestDefaultMapping_DefaultService(t *testing.T) {
 	assert.Contains(t, m["ledger:read"], ScopeTransactionsRead)
 	assert.Contains(t, m["ledger:read"], ScopeAccountsRead)
 	assert.Contains(t, m["ledger:read"], ScopeIndexesRead)
+	assert.Contains(t, m["ledger:read"], ScopeLogsRead)
 	assert.Contains(t, m["ledger:write"], ScopeLedgersWrite)
 	assert.Contains(t, m["ledger:write"], ScopeTransactionsWrite)
 	assert.Contains(t, m["ledger:write"], ScopeExecuteNumscript)

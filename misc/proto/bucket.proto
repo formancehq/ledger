@@ -91,7 +91,12 @@ service BucketService {
   }
   // ListLogs streams system logs; when ledger is set, streams only logs for that ledger
   rpc ListLogs(ListLogsRequest) returns (stream common.Log) {
-    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_LEDGER_READ };
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_LOGS_READ };
+  }
+  // SubscribeLogs streams committed global logs after an exclusive sequence.
+  // The client retains its own resume cursor and reconnects to the leader.
+  rpc SubscribeLogs(SubscribeLogsRequest) returns (stream common.Log) {
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_LOGS_READ };
   }
   // GetLog returns a single system log by sequence number
   rpc GetLog(GetLogRequest) returns (common.Log) {
@@ -1079,6 +1084,11 @@ message ListLogsRequest {
   // ledger is the required ledger name to scope the log listing.
   string ledger = 1;
   common.ListOptions options = 2;
+}
+
+message SubscribeLogsRequest {
+  // Resume strictly after this global log sequence; zero starts at the beginning.
+  fixed64 after_sequence = 1;
 }
 
 message GetLogRequest {

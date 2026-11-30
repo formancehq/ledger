@@ -143,6 +143,16 @@ func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool) ggrpc.Str
 			if err := internalauth.AuthorizeGRPC(ctx, scope); err != nil {
 				return err
 			}
+			if info.FullMethod == servicepb.BucketService_SubscribeLogs_FullMethodName && cfg.Enabled && !peerOnly {
+				claims := internalauth.ClaimsFromContext(ctx)
+				if claims == nil {
+					return status.Error(codes.Unauthenticated, "SubscribeLogs requires a bearer token")
+				}
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithDeadline(ctx, claims.GetExpiration().Time)
+				defer cancel()
+				stream = &authServerStream{ServerStream: stream, ctx: ctx}
+			}
 		case *commonpb.MethodAuthPolicy_DynamicResolver:
 			return status.Errorf(codes.Internal, "dynamic resolver %s is not valid for a streaming RPC", typed.DynamicResolver)
 		default:
@@ -331,6 +341,8 @@ func authScope(scope commonpb.AuthScope) (internalauth.Scope, error) {
 	switch scope {
 	case commonpb.AuthScope_AUTH_SCOPE_LEDGER_READ:
 		return internalauth.ScopeLedgersRead, nil
+	case commonpb.AuthScope_AUTH_SCOPE_LOGS_READ:
+		return internalauth.ScopeLogsRead, nil
 	case commonpb.AuthScope_AUTH_SCOPE_LEDGER_WRITE:
 		return internalauth.ScopeLedgersWrite, nil
 	case commonpb.AuthScope_AUTH_SCOPE_TRANSACTION_READ:

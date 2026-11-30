@@ -632,11 +632,20 @@ func TestFixedPolicyValidTokenWithoutScopeReturnsPermissionDenied(t *testing.T) 
 
 func TestListLogsAndGetLogKeepDistinctFixedScopes(t *testing.T) {
 	t.Parallel()
+	t.Run("ledger read alone cannot list logs", func(t *testing.T) {
+		t.Parallel()
+		server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, anonymousAuthConfig(internalauth.ScopeLedgersRead))
+		stream, err := client.ListLogs(context.Background(), &servicepb.ListLogsRequest{})
+		require.NoError(t, err)
+		_, err = stream.Recv()
+		require.Equal(t, codes.Unauthenticated, status.Code(err))
+		require.Zero(t, server.listLogsCalls.Load())
+	})
 
-	t.Run("ledger read lists logs but cannot fetch a bucket log", func(t *testing.T) {
+	t.Run("logs read lists logs but cannot fetch a bucket log", func(t *testing.T) {
 		t.Parallel()
 
-		server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, anonymousAuthConfig(internalauth.ScopeLedgersRead))
+		server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, anonymousAuthConfig(internalauth.ScopeLogsRead))
 		stream, err := client.ListLogs(context.Background(), &servicepb.ListLogsRequest{})
 		require.NoError(t, err)
 		_, err = stream.Recv()
@@ -662,6 +671,42 @@ func TestListLogsAndGetLogKeepDistinctFixedScopes(t *testing.T) {
 		require.Equal(t, codes.Unauthenticated, status.Code(err))
 		require.Zero(t, server.listLogsCalls.Load())
 	})
+}
+
+func TestSubscribeLogsRequiresBearerEvenWithAnonymousReadLogs(t *testing.T) {
+	t.Parallel()
+	_, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, anonymousAuthConfig(internalauth.ScopeLogsRead))
+	stream, err := client.SubscribeLogs(context.Background(), &servicepb.SubscribeLogsRequest{})
+	require.NoError(t, err)
+	_, err = stream.Recv()
+	require.Equal(t, codes.Unauthenticated, status.Code(err))
+}
+
+type contextOnlyServerStream struct {
+	ggrpc.ServerStream
+	ctx context.Context
+}
+
+func (s contextOnlyServerStream) Context() context.Context { return s.ctx }
+
+func TestSubscribeLogsUsesValidatedJWTExpirationAsDeadline(t *testing.T) {
+	t.Parallel()
+	cfg, incoming := mutationAuthContext(t)
+	cfg.ScopeMapping[string(internalauth.ScopeClusterWrite)] = []internalauth.Scope{internalauth.ScopeLogsRead}
+	called := false
+	err := authStreamInterceptor(cfg, false)(nil, contextOnlyServerStream{ctx: incoming},
+		&ggrpc.StreamServerInfo{FullMethod: servicepb.BucketService_SubscribeLogs_FullMethodName, IsServerStream: true},
+		func(_ any, stream ggrpc.ServerStream) error {
+			called = true
+			claims := internalauth.ClaimsFromContext(stream.Context())
+			require.NotNil(t, claims)
+			deadline, ok := stream.Context().Deadline()
+			require.True(t, ok)
+			require.Equal(t, claims.GetExpiration().Time, deadline)
+			return nil
+		})
+	require.NoError(t, err)
+	require.True(t, called)
 }
 
 func TestApplyDynamicPolicyUsesEveryEmbeddedBusinessScope(t *testing.T) {
