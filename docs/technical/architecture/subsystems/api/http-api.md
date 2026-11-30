@@ -986,7 +986,7 @@ The `/_` path does not impose an unrelated read-ops or universal write scope.
 | Operations | Required scope |
 | --- | --- |
 | Ledger create/delete/promote, numscripts | `ledger:WriteLedger` |
-| Index create/drop | `ledger:WriteIndexes` or legacy `ledger:WriteLedger` |
+| Index create/drop | `ledger:WriteIndexes` |
 | Transaction create/revert | `ledger:WriteTransaction` |
 | Metadata/schema and account-type changes | `ledger:WriteMetadata` |
 | Prepared-query changes | `ledger:WriteQuery` |
@@ -1502,10 +1502,9 @@ Only an unknown ledger returns `404`.
 
 #### Bucket-wide index reads
 
-All index registry and status reads accept
-`ledger:ReadIndexes`. The prior `ReadLedger` grant still opens only
-ledger-targeted routes, while `ReadOps` still opens only bucket-wide routes.
-Create and drop accept `ledger:WriteIndexes` or legacy `WriteLedger`.
+All index registry and status reads require `ledger:ReadIndexes`, for both
+ledger-targeted and bucket-wide routes. `ReadLedger` and `ReadOps` alone do not
+open these routes. Create and drop require `ledger:WriteIndexes`.
 
 Cluster-wide observability (registry entries whose owning ledger is empty, aggregated indexer progress):
 

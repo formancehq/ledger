@@ -17,20 +17,6 @@ func RequiredScopeForRequest(req *servicepb.Request) Scope {
 	return scope
 }
 
-// HasRequiredScopeForRequest checks the declared request grant and the
-// historical WriteLedger grant for the two existing index mutations only.
-func HasRequiredScopeForRequest(effective map[Scope]struct{}, req *servicepb.Request) bool {
-	if HasScope(effective, RequiredScopeForRequest(req)) {
-		return true
-	}
-	switch req.GetType().(type) {
-	case *servicepb.Request_CreateIndex, *servicepb.Request_DropIndex:
-		return HasScope(effective, ScopeLedgersWrite)
-	default:
-		return false
-	}
-}
-
 // requiredScopeForRequest returns the scope for a Request and whether the
 // variant carries an explicit decision.
 //

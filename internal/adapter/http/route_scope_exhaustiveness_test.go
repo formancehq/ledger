@@ -785,16 +785,6 @@ func TestRouteScopes_GuardedRoutesRequireExactlyOneScope(t *testing.T) {
 			if foil == row.scope {
 				continue
 			}
-			// Legacy grants retain the index routes they still open.
-			if row.scope == internalauth.ScopeIndexesRead &&
-				((strings.HasPrefix(row.pattern, "/v3/_/indexes") && row.pattern != "/v3/_/indexes/status" && foil == internalauth.ScopeOpsRead) ||
-					(strings.HasPrefix(row.pattern, "/v3/{ledgerName}/indexes") && foil == internalauth.ScopeLedgersRead)) {
-				continue
-			}
-			if row.scope == internalauth.ScopeIndexesWrite && foil == internalauth.ScopeLedgersWrite {
-				continue
-			}
-
 			// reachesEndpoint stays false: the gate is expected to refuse this, and
 			// under a Route-mounted gate chi has not recorded the full pattern yet.
 			refused := probe(t, probeRequest{
@@ -818,7 +808,7 @@ func TestRouteScopes_GuardedRoutesRequireExactlyOneScope(t *testing.T) {
 		"no kindGuarded row left to probe — the scope contract went unverified")
 }
 
-func TestIndexRoutesRetainLegacyGrants(t *testing.T) {
+func TestIndexRoutesRejectLegacyGrants(t *testing.T) {
 	t.Parallel()
 	fixture := newScopeProbeFixture(t)
 	for _, row := range expectedRouteScopes() {
@@ -832,13 +822,8 @@ func TestIndexRoutesRetainLegacyGrants(t *testing.T) {
 				legacy = internalauth.ScopeOpsRead
 			}
 		}
-		status := probe(t, probeRequest{handler: fixture.handler, method: row.probeMethod(), pattern: row.pattern, token: fixture.tokens[legacy], body: probeBody, reachesEndpoint: row.pattern != "/v3/_/indexes/status"})
-		if row.pattern == "/v3/_/indexes/status" {
-			assert.Equal(t, http.StatusForbidden, status, "%s %s must reject legacy %s", row.method, row.pattern, legacy)
-
-			continue
-		}
-		assert.NotEqual(t, http.StatusForbidden, status, "%s %s must accept legacy %s", row.method, row.pattern, legacy)
+		status := probe(t, probeRequest{handler: fixture.handler, method: row.probeMethod(), pattern: row.pattern, token: fixture.tokens[legacy], body: probeBody})
+		assert.Equal(t, http.StatusForbidden, status, "%s %s must reject legacy %s", row.method, row.pattern, legacy)
 	}
 }
 

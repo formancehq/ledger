@@ -105,13 +105,12 @@ are not an inventory of the current executable surface.
 Index scopes refine contracts A, C and D. Probe `ReadIndexes` against both
 ledger-targeted and bucket-wide registry/status routes and RPCs, while proving
 that it cannot enter metadata-index inspection or unrelated ledger/ops reads.
-Check that legacy `ReadLedger` and `ReadOps` retain only their respective index
-registry views; `ReadOps` alone must fail GetIndexStatus on HTTP and gRPC.
-Probe `WriteIndexes` and legacy `WriteLedger` across direct HTTP,
+Check that `ReadLedger` and `ReadOps` alone cannot reach any index
+registry/status route or RPC. Probe `WriteIndexes` across direct HTTP,
 atomic HTTP Apply and gRPC Apply for both CreateIndex and DropIndex;
-`WriteOps` alone must fail. Keep generic `HasScope` and Ed25519 key allowlist
-checks strict: the old write grant is an operation-specific compatibility
-alternative, not an implication that can mint a new granular scope.
+`WriteLedger` and `WriteOps` alone must fail. Keep generic `HasScope` and
+Ed25519 key allowlist checks strict: old granular scopes do not imply the new
+index scopes.
 
 Paths in the manifest exist at preparation time. New policy/attribution packages
 or changed response types introduced by the pending PRs must be discovered and

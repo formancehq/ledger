@@ -84,7 +84,7 @@ func (s *Server) serveBulk(w http.ResponseWriter, r *http.Request) {
 			req := convertBulkElementToRequest(ledgerName, elem)
 
 			required := internalauth.RequiredScopeForRequest(req)
-			if internalauth.HasRequiredScopeForRequest(effective, req) {
+			if internalauth.HasScope(effective, required) {
 				continue
 			}
 

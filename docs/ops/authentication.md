@@ -86,7 +86,8 @@ For index-only delegation, grant `ledger:ReadIndexes` to read ledger-targeted
 and bucket-wide index definitions and status, or
 `ledger:WriteIndexes` to create and drop indexes. The new scopes do not grant
 general ledger reads/writes or ops access. Existing `ReadLedger`, `ReadOps`,
-and `WriteLedger` granular tokens retain their previous index access; see
+and `WriteLedger` granular tokens no longer grant index registry/status reads
+or index mutations; see
 [the upgrade notes](upgrades.md#granular-index-scopes) for rolling deployments
 and custom scope mappings.
 

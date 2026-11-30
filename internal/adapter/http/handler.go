@@ -33,10 +33,8 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 	// Granular scope-bound middleware helpers
 	requireLedgersRead := internalauth.RequireScope(authCfg, internalauth.ScopeLedgersRead)
 	requireLedgersWrite := internalauth.RequireScope(authCfg, internalauth.ScopeLedgersWrite)
-	requireLedgerIndexesRead := internalauth.RequireAnyScope(authCfg, internalauth.ScopeIndexesRead, internalauth.ScopeLedgersRead)
-	requireGlobalIndexesRead := internalauth.RequireAnyScope(authCfg, internalauth.ScopeIndexesRead, internalauth.ScopeOpsRead)
 	requireIndexesRead := internalauth.RequireScope(authCfg, internalauth.ScopeIndexesRead)
-	requireIndexesWrite := internalauth.RequireAnyScope(authCfg, internalauth.ScopeIndexesWrite, internalauth.ScopeLedgersWrite)
+	requireIndexesWrite := internalauth.RequireScope(authCfg, internalauth.ScopeIndexesWrite)
 	requireTransactionsRead := internalauth.RequireScope(authCfg, internalauth.ScopeTransactionsRead)
 	requireTransactionsWrite := internalauth.RequireScope(authCfg, internalauth.ScopeTransactionsWrite)
 	requireNumscriptExecute := internalauth.RequireScope(authCfg, internalauth.ScopeExecuteNumscript)
@@ -162,7 +160,7 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 				r.Get("/{ledgerName}/numscripts/{name}/versions", knownQuery(server.handleListNumscriptVersions))
 				r.Get("/{ledgerName}/indexes/{canonicalId}/inspect", knownQuery(server.handleInspectIndex, "mode", "pageSize", "cursor"))
 			})
-			r.With(requireLedgerIndexesRead).Group(func(r chi.Router) {
+			r.With(requireIndexesRead).Group(func(r chi.Router) {
 				r.Get("/{ledgerName}/indexes", knownQuery(server.handleListLedgerIndexes))
 				r.Get("/{ledgerName}/indexes/{canonicalId}", knownQuery(server.handleGetIndex))
 				r.Get("/{ledgerName}/indexes/{canonicalId}/status", knownQuery(server.handleGetIndexEntryStatus))
@@ -201,9 +199,9 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 				r.Get("/signing-keys", knownQuery(server.handleListSigningKeys, "pageSize", "cursor", "reverse"))
 				r.Get("/signing-config", knownQuery(server.handleGetSigningConfig))
 			})
-			r.With(requireIndexesRead).Get("/_/indexes/status", knownQuery(server.handleGetIndexStatus, "ledger"))
-			r.With(requireGlobalIndexesRead).Group(func(r chi.Router) {
+			r.With(requireIndexesRead).Group(func(r chi.Router) {
 				r.Get("/_/indexes", knownQuery(server.handleListBucketIndexes, "scope"))
+				r.Get("/_/indexes/status", knownQuery(server.handleGetIndexStatus, "ledger"))
 				r.Get("/_/indexes/{canonicalId}", knownQuery(server.handleGetBucketIndex))
 				r.Get("/_/indexes/{canonicalId}/status", knownQuery(server.handleGetBucketIndexEntryStatus))
 			})

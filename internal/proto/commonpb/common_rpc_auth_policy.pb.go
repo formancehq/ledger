@@ -105,11 +105,11 @@ func RPCAuthPolicyForMethod(fullMethod string) (*MethodAuthPolicy, error) {
 	case "/ledger.BucketService/GetIndexStatus":
 		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_INDEXES_READ}}, nil
 	case "/ledger.BucketService/GetIndex":
-		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_DynamicResolver{DynamicResolver: DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX}}, nil
+		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_INDEXES_READ}}, nil
 	case "/ledger.BucketService/GetIndexEntryStatus":
-		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_DynamicResolver{DynamicResolver: DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS}}, nil
+		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_INDEXES_READ}}, nil
 	case "/ledger.BucketService/ListIndexes":
-		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_DynamicResolver{DynamicResolver: DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_LIST_INDEXES}}, nil
+		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_INDEXES_READ}}, nil
 	case "/ledger.BucketService/GetLedgerStats":
 		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_LEDGER_READ}}, nil
 	case "/ledger.BucketService/AggregateVolumes":
@@ -178,9 +178,9 @@ func AllRPCAuthPolicies() map[string]*MethodAuthPolicy {
 		"/ledger.BucketService/ListPreparedQueries":          &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_QUERY_READ}},
 		"/ledger.BucketService/ExecutePreparedQuery":         &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_QUERY_READ}},
 		"/ledger.BucketService/GetIndexStatus":               &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_INDEXES_READ}},
-		"/ledger.BucketService/GetIndex":                     &MethodAuthPolicy{Policy: &MethodAuthPolicy_DynamicResolver{DynamicResolver: DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX}},
-		"/ledger.BucketService/GetIndexEntryStatus":          &MethodAuthPolicy{Policy: &MethodAuthPolicy_DynamicResolver{DynamicResolver: DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS}},
-		"/ledger.BucketService/ListIndexes":                  &MethodAuthPolicy{Policy: &MethodAuthPolicy_DynamicResolver{DynamicResolver: DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_LIST_INDEXES}},
+		"/ledger.BucketService/GetIndex":                     &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_INDEXES_READ}},
+		"/ledger.BucketService/GetIndexEntryStatus":          &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_INDEXES_READ}},
+		"/ledger.BucketService/ListIndexes":                  &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_INDEXES_READ}},
 		"/ledger.BucketService/GetLedgerStats":               &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_LEDGER_READ}},
 		"/ledger.BucketService/AggregateVolumes":             &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_ACCOUNT_READ}},
 		"/ledger.BucketService/GetNumscript":                 &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_QUERY_READ}},

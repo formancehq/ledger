@@ -50,17 +50,17 @@ func TestRequiredScopeForRequest_IndexManagement(t *testing.T) {
 	}
 }
 
-func TestIndexRequestCompatibilityIsLimitedToExistingMutations(t *testing.T) {
+func TestIndexRequestsRequireWriteIndexes(t *testing.T) {
 	t.Parallel()
-	legacy := map[Scope]struct{}{ScopeLedgersWrite: {}}
+	ledgerWrite := map[Scope]struct{}{ScopeLedgersWrite: {}}
+	indexWrite := map[Scope]struct{}{ScopeIndexesWrite: {}}
 	for _, req := range []*servicepb.Request{
 		{Type: &servicepb.Request_CreateIndex{}},
 		{Type: &servicepb.Request_DropIndex{}},
 	} {
-		assert.True(t, HasRequiredScopeForRequest(legacy, req))
+		assert.False(t, HasScope(ledgerWrite, RequiredScopeForRequest(req)))
+		assert.True(t, HasScope(indexWrite, RequiredScopeForRequest(req)))
 	}
-	assert.False(t, HasScope(legacy, ScopeIndexesWrite), "generic scope checks must not imply index writes")
-	assert.False(t, HasRequiredScopeForRequest(legacy, &servicepb.Request{Type: &servicepb.Request_AddEventsSink{}}))
 }
 
 func TestRequiredScopeForRequest_OpsWrite(t *testing.T) {

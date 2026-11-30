@@ -3,10 +3,10 @@
 Index authorization uses `ledger:ReadIndexes` for GetIndex,
 GetIndexEntryStatus, ListIndexes, and GetIndexStatus, and
 `ledger:WriteIndexes` for CreateIndex and DropIndex inside Apply.
-For RC compatibility, targeted reads still accept `ReadLedger`, global index
-registry reads still accept `ReadOps`, and index writes still accept
-`WriteLedger`. GetIndexStatus requires `ReadIndexes`; its former `ReadOps`
-grant is removed. These choices do not change service method names or messages.
+`ReadLedger`, `ReadOps`, and `WriteLedger` do not authorize these index RPCs.
+The four read RPCs use fixed `ReadIndexes` policies, independent of the
+request's ledger filter. These choices do not change service method names or
+messages.
 
 ## Overview
 

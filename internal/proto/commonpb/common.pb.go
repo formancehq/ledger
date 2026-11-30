@@ -126,8 +126,9 @@ func (AuthScope) EnumDescriptor() ([]byte, []int) {
 type DynamicAuthResolver int32
 
 const (
-	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_UNSPECIFIED            DynamicAuthResolver = 0
-	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_APPLY                  DynamicAuthResolver = 1
+	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_UNSPECIFIED DynamicAuthResolver = 0
+	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_APPLY       DynamicAuthResolver = 1
+	// Retained for enum-number and name stability; index RPCs use fixed scopes.
 	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX              DynamicAuthResolver = 2
 	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS DynamicAuthResolver = 3
 	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_LIST_INDEXES           DynamicAuthResolver = 4

@@ -132,8 +132,7 @@ func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool) ggrpc.Str
 		if err != nil {
 			return err
 		}
-		authStream := &authServerStream{ServerStream: stream, ctx: ctx}
-		stream = authStream
+		stream = &authServerStream{ServerStream: stream, ctx: ctx}
 
 		switch typed := policy.GetPolicy().(type) {
 		case *commonpb.MethodAuthPolicy_FixedScope:
@@ -145,10 +144,7 @@ func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool) ggrpc.Str
 				return err
 			}
 		case *commonpb.MethodAuthPolicy_DynamicResolver:
-			if typed.DynamicResolver != commonpb.DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_LIST_INDEXES {
-				return status.Errorf(codes.Internal, "dynamic resolver %s is not valid for a streaming RPC", typed.DynamicResolver)
-			}
-			stream = &listIndexesAuthServerStream{authServerStream: authStream}
+			return status.Errorf(codes.Internal, "dynamic resolver %s is not valid for a streaming RPC", typed.DynamicResolver)
 		default:
 			return status.Error(codes.Internal, "RPC authentication policy is missing")
 		}
@@ -301,32 +297,12 @@ func authorizeDynamicUnaryRPC(ctx context.Context, req any, resolver commonpb.Dy
 			return ctx, errEnvelopesRequired
 		}
 		for _, required := range distinctApplyScopes(batch.GetRequests()) {
-			var err error
-			if required.scope == internalauth.ScopeIndexesWrite {
-				err = internalauth.AuthorizeGRPCAny(ctx, internalauth.ScopeIndexesWrite, internalauth.ScopeLedgersWrite)
-			} else {
-				err = internalauth.AuthorizeGRPC(ctx, required.scope)
-			}
-			if err != nil {
+			if err := internalauth.AuthorizeGRPC(ctx, required.scope); err != nil {
 				return ctx, status.Errorf(status.Code(err), "request %d requires scope %s", required.index, required.scope)
 			}
 		}
 
 		return context.WithValue(ctx, applyBatchSizeKey{}, len(batch.GetRequests())), nil
-	case commonpb.DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX:
-		indexReq, ok := req.(*servicepb.GetIndexRequest)
-		if !ok {
-			return ctx, unexpectedAuthRequest(resolver, req)
-		}
-
-		return ctx, internalauth.AuthorizeGRPCAny(ctx, internalauth.ScopeIndexesRead, indexAuthScope(indexReq.GetLedger()))
-	case commonpb.DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS:
-		entryReq, ok := req.(*servicepb.GetIndexEntryStatusRequest)
-		if !ok {
-			return ctx, unexpectedAuthRequest(resolver, req)
-		}
-
-		return ctx, internalauth.AuthorizeGRPCAny(ctx, internalauth.ScopeIndexesRead, indexAuthScope(entryReq.GetLedger()))
 	default:
 		return ctx, status.Errorf(codes.Internal, "dynamic resolver %s is not valid for a unary RPC", resolver)
 	}
@@ -349,14 +325,6 @@ func distinctApplyScopes(requests []*servicepb.Request) []indexedScope {
 
 func unexpectedAuthRequest(resolver commonpb.DynamicAuthResolver, req any) error {
 	return status.Errorf(codes.Internal, "dynamic resolver %s received %T", resolver, req)
-}
-
-func indexAuthScope(ledger string) internalauth.Scope {
-	if ledger != "" {
-		return internalauth.ScopeLedgersRead
-	}
-
-	return internalauth.ScopeOpsRead
 }
 
 func authScope(scope commonpb.AuthScope) (internalauth.Scope, error) {
@@ -408,38 +376,4 @@ type authServerStream struct {
 
 func (s *authServerStream) Context() context.Context {
 	return s.ctx
-}
-
-type listIndexesAuthServerStream struct {
-	*authServerStream
-
-	authorized bool
-}
-
-func (s *listIndexesAuthServerStream) RecvMsg(message any) error {
-	if err := s.ServerStream.RecvMsg(message); err != nil {
-		return err
-	}
-	if s.authorized {
-		return nil
-	}
-
-	req, ok := message.(*servicepb.ListIndexesRequest)
-	if !ok {
-		return status.Errorf(codes.Internal, "ListIndexes authentication received %T", message)
-	}
-	if err := internalauth.AuthorizeGRPCAny(s.ctx, internalauth.ScopeIndexesRead, indexAuthScopeForList(req)); err != nil {
-		return err
-	}
-	s.authorized = true
-
-	return nil
-}
-
-func indexAuthScopeForList(req *servicepb.ListIndexesRequest) internalauth.Scope {
-	if req.GetScope() == servicepb.ListIndexesRequest_SCOPE_LEDGER {
-		return internalauth.ScopeLedgersRead
-	}
-
-	return internalauth.ScopeOpsRead
 }
