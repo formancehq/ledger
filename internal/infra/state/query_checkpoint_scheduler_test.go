@@ -52,6 +52,41 @@ func TestQueryCheckpointSchedulerLeaseProposal(t *testing.T) {
 	})
 }
 
+func TestQueryCheckpointSchedulerStopCancelsAdmission(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		leaseCtx := context.Background()
+		entered := make(chan struct{})
+		cancelled := make(chan struct{})
+		s := NewQueryCheckpointScheduler(logging.Testing(), func() bool { return true },
+			func() string { return "* * * * * *" }, func() error {
+				t.Fatal("legacy proposal called")
+
+				return nil
+			}, signal.New())
+		s.SetLeaseProposal(func() context.Context { return leaseCtx }, func(ctx context.Context) error {
+			close(entered)
+			<-ctx.Done()
+			close(cancelled)
+
+			return ctx.Err()
+		})
+		s.Start()
+		time.Sleep(time.Second)
+		<-entered
+		stopped := make(chan struct{})
+		go func() { s.Stop(); close(stopped) }()
+		<-stopped
+		select {
+		case <-cancelled:
+		default:
+			t.Fatal("admission was not cancelled")
+		}
+		require.NoError(t, leaseCtx.Err())
+	})
+}
+
 func TestQueryCheckpointSchedulerStartStop(t *testing.T) {
 	t.Parallel()
 

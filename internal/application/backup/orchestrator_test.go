@@ -233,25 +233,22 @@ func TestProposeAndWait(t *testing.T) {
 // the new leader's cleanup loop frees the destination slot while the
 // old executor keeps writing, opening a two-writer race.
 //
-// We do not run a real backup here — RunFull is mostly upstream of
-// the leaderCtx hook anyway. The test instead asserts the contract
-// directly: runContext returns a child ctx of leaderCtx, and
-// OnLeadershipChange(false) cancels the ctx within the watcher
-// goroutine's window.
+// The test asserts that runContext observes revocation of the exact
+// lease captured by the backup run.
 func TestOrchestrator_LeadershipChangeCancelsRunCtx(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		o := newOrchestrator(nil, nil)
-		o.OnLeadershipChange(true)
+		lease := newTestLeadershipLease()
+		o := NewOrchestrator(nil, nil, logging.Testing(), 1, NewExecutorRegistry(), &testLeaseProvider{lease: lease})
 
-		runCtx, cancel := o.runContext(context.Background(), o.leases.CurrentLeadershipLease())
+		runCtx, cancel := o.runContext(context.Background(), lease)
 		defer cancel()
 		require.NoError(t, runCtx.Err(), "runCtx must be live while we are leader")
 
-		o.OnLeadershipChange(false)
+		lease.cancel()
 
-		// Wait returns once the watcher goroutine has observed leaderCtx.
+		// Wait returns once the watcher has observed lease cancellation.
 		synctest.Wait()
 		require.ErrorIs(t, runCtx.Err(), context.Canceled, "runCtx must cancel when leadership is lost")
 	})
@@ -416,6 +413,22 @@ func TestRunFull_HappyPath(t *testing.T) {
 
 	// Registry deregistered post-Complete.
 	require.False(t, o.Registry().IsAlive(start.GetJobId()))
+}
+
+func TestRunFull_RevokedBeforeRegistration(t *testing.T) {
+	t.Parallel()
+
+	lease := newTestLeadershipLease()
+	lease.beforeAuthorize = lease.cancel
+	capture := &proposalCapture{}
+	o := NewOrchestrator(recordingProposer(t, capture, nil), newTempStore(t), logging.Testing(), 1,
+		NewExecutorRegistry(), &testLeaseProvider{lease: lease})
+
+	result, err := o.RunFull(context.Background(), testDestination(), &stubStorage{})
+	require.Nil(t, result)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Empty(t, capture.all())
+	require.Empty(t, o.Registry().jobs)
 }
 
 // TestRunFull_StartRejectionShortCircuits checks destination contention.

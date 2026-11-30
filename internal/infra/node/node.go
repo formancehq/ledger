@@ -346,19 +346,20 @@ type committedConfChangeFuture struct {
 
 // Node wraps raft.RawNode to provide an Apply() method similar to hashicorp/raft.
 type Node struct {
-	rawNode          *raft.RawNode
-	logger           logging.Logger
-	fsm              *state.Machine
-	recovery         *state.Recovery
-	synchronizer     *state.Synchronizer
-	wal              wal.WAL
-	transport        Transport
-	config           NodeConfig
-	proposeCh        chan *Proposal
-	proposalSpaceCh  chan struct{}
-	clusterCommandCh chan *clusterCommand
-	confState        atomic.Pointer[raftpb.ConfState]
-	lastSoftState    atomic.Pointer[raft.SoftState]
+	rawNode           *raft.RawNode
+	logger            logging.Logger
+	fsm               *state.Machine
+	recovery          *state.Recovery
+	synchronizer      *state.Synchronizer
+	wal               wal.WAL
+	transport         Transport
+	config            NodeConfig
+	proposeCh         chan *Proposal
+	proposalSpaceCh   chan struct{}
+	proposalQueueFull func() // test hook for the failed nonblocking enqueue boundary
+	clusterCommandCh  chan *clusterCommand
+	confState         atomic.Pointer[raftpb.ConfState]
+	lastSoftState     atomic.Pointer[raft.SoftState]
 	// lastObservedTerm holds the highest Raft term this node has seen via
 	// Ready (sourced from rd.HardState.Term, not rd.SoftState — SoftState has
 	// no Term field). It is initialized from wal.InitialState() and updated
@@ -1477,6 +1478,7 @@ func (node *Node) processReadyLeadership(ctx context.Context, stop chan struct{}
 				}
 
 				generation := newLeaderReadyGeneration(lease.Context())
+				generation.lease = lease
 				node.leaderReady.Store(generation)
 
 				node.applier.Drain(stop)
@@ -2206,8 +2208,7 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 
 				maybeCreateReady()
 			case p := <-node.proposeCh:
-				node.notifyProposalSpace()
-				node.handleProposal(p)
+				node.handleDequeuedProposal(p)
 			case cmd := <-node.clusterCommandCh:
 				if err := node.executeClusterCommand(cmd); err != nil {
 					return err
@@ -2289,8 +2290,7 @@ func (node *Node) orchestrate(ctx context.Context, stop chan struct{}) error {
 
 					maybeCreateReady()
 				case p := <-node.proposeCh:
-					node.notifyProposalSpace()
-					node.handleProposal(p)
+					node.handleDequeuedProposal(p)
 				case cmd := <-node.clusterCommandCh:
 					if err := node.executeClusterCommand(cmd); err != nil {
 						return err
@@ -2506,6 +2506,9 @@ func (node *Node) Propose(ctx context.Context, proposal *Proposal) (*futures.Fut
 		if queued {
 			return fsmFuture, nil
 		}
+		if node.proposalQueueFull != nil {
+			node.proposalQueueFull()
+		}
 		select {
 		case <-ctx.Done():
 			node.applier.DeleteFuture(proposal.commandID)
@@ -2518,6 +2521,11 @@ func (node *Node) Propose(ctx context.Context, proposal *Proposal) (*futures.Fut
 		case <-node.proposalSpaceCh:
 		}
 	}
+}
+
+func (node *Node) handleDequeuedProposal(p *Proposal) {
+	node.notifyProposalSpace()
+	node.handleProposal(p)
 }
 
 // notifyProposalSpace wakes a producer after the ready loop frees a queue slot.

@@ -94,6 +94,43 @@ func TestLeaderReadyGenerationCancellationAfterWaitDoesNotAuthorizeReadiness(t *
 	requireOpen(t, generation.ready)
 }
 
+func TestLeaderReadyGenerationRevocationWinsPublication(t *testing.T) {
+	t.Parallel()
+
+	lease := newLeadershipLease(context.Background(), 1, 1)
+	generation := newLeaderReadyGeneration(lease.Context())
+	generation.lease = lease
+	waitReturned := make(chan struct{})
+	emitted := make(chan struct{})
+	runErr := make(chan error, 1)
+	lease.mu.Lock()
+	go func() {
+		runErr <- generation.run(func(context.Context) error {
+			close(waitReturned)
+
+			return nil
+		}, func() { close(emitted) })
+	}()
+	<-waitReturned
+	require.Eventually(t, func() bool {
+		if generation.mu.TryLock() {
+			generation.mu.Unlock()
+
+			return false
+		}
+
+		return true
+	}, time.Second, time.Millisecond)
+	// The waiter passed its cancellation check and is blocked at Authorize.
+	// Perform the same state transition as revoke while holding its gate.
+	lease.active = false
+	lease.cancel()
+	lease.mu.Unlock()
+	require.ErrorIs(t, <-runErr, context.Canceled)
+	requireOpen(t, emitted)
+	requireOpen(t, generation.ready)
+}
+
 func TestLeaderReadyGenerationCancellationJoinsRunningCallback(t *testing.T) {
 	t.Parallel()
 

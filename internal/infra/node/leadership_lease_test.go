@@ -43,12 +43,15 @@ func TestFullProposalQueueRejectsRevokedLease(t *testing.T) {
 func TestFullProposalQueueWakesOnDequeue(t *testing.T) {
 	t.Parallel()
 	n, _ := newTestMaintenanceNode(t)
+	n.rawNode = newConfiguredPeersTestNode(t).rawNode
 	n.proposeCh = make(chan *Proposal, 1)
 	n.proposalSpaceCh = make(chan struct{}, 1)
 	n.proposeCh <- newProposal(1, []byte("occupies queue"), nil)
+	queueFull := make(chan struct{})
+	n.proposalQueueFull = func() { close(queueFull) }
 	n.indexTracker = NewIndexTracker(10)
 	n.leadershipEnabled = true
-	lease := n.gainLeadership(t.Context(), 1)
+	lease := n.gainLeadership(t.Context(), n.rawNode.BasicStatus().GetTerm())
 	proposal := newProposal(126, []byte("enqueue on dequeue"), nil)
 	result := make(chan error, 1)
 	go func() {
@@ -57,13 +60,10 @@ func TestFullProposalQueueWakesOnDequeue(t *testing.T) {
 		n.indexTracker.Unlock()
 		result <- err
 	}()
-	require.Eventually(t, func() bool {
-		_, registered := n.applier.futures.Load(proposal.commandID)
-
-		return registered
-	}, time.Second, time.Millisecond)
-	require.Equal(t, uint64(1), (<-n.proposeCh).commandID)
-	n.notifyProposalSpace()
+	<-queueFull
+	queued := <-n.proposeCh
+	require.Equal(t, uint64(1), queued.commandID)
+	n.handleDequeuedProposal(queued)
 	require.NoError(t, <-result)
 	require.Same(t, proposal, <-n.proposeCh)
 	require.Equal(t, uint64(11), n.indexTracker.Next())

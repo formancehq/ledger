@@ -291,13 +291,16 @@ this generation-specific gate to admission and to consensus-based membership cha
 start the event and mirror managers only after the same gate.
 
 Each acquisition owns a cancellable readiness generation. After the FSM
-wait succeeds, the waiter rechecks cancellation before emitting the event and
-releasing admission. Leadership loss cancels the generation and joins its
-waiter through `done` before publishing the loss event. Cancellation observed
-by the recheck prevents the old generation from emitting `LeaderReadyEvent`
-or releasing admission. Cancellation can also arrive after the recheck;
-in that case, the join ensures readiness publication and its synchronous
-observer callback finish before the loss transition is published. The join
+wait succeeds, the waiter rechecks cancellation and closes the admission
+readiness channel under the captured lease's authorization gate. If revocation
+wins that gate, neither readiness nor the event is published. The synchronous
+observer runs after the gate is released so revocation can cancel its context.
+Leadership loss cancels the generation and joins its waiter through `done`
+before publishing the loss event. Cancellation observed by the recheck or gate
+prevents the old generation from emitting `LeaderReadyEvent` or releasing
+admission. Cancellation can also arrive after publication; in that case, the
+join ensures the synchronous observer callback finishes before the loss
+transition is published. The join
 provides this ordering; `cancelAndWait` does not acquire the publication lock.
 The leadership-loss signal wakes requests already waiting on that generation
 with `ErrNotLeader`. A later acquisition always installs a new independent

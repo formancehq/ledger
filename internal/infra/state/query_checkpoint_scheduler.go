@@ -63,6 +63,7 @@ func (s *QueryCheckpointScheduler) Stop() {
 
 // loop is the main scheduler loop.
 func (s *QueryCheckpointScheduler) loop(stop <-chan struct{}) {
+	lifetimeCtx := worker.ContextFromStop(stop)
 	var timer *time.Timer
 
 	defer func() {
@@ -143,7 +144,11 @@ func (s *QueryCheckpointScheduler) loop(stop <-chan struct{}) {
 
 				var err error
 				if s.proposeWithContext != nil {
-					err = s.proposeWithContext(proposalCtx)
+					admissionCtx, cancelAdmission := context.WithCancel(proposalCtx)
+					stopAdmission := context.AfterFunc(lifetimeCtx, cancelAdmission)
+					err = s.proposeWithContext(admissionCtx)
+					stopAdmission()
+					cancelAdmission()
 				} else {
 					err = s.proposeFn()
 				}
