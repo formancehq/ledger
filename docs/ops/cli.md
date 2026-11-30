@@ -66,7 +66,7 @@ go build -o build/ledgerctl ./cmd/ledgerctl
 
 `ledgerctl pebble` exposes the Pebble tool's `db`, `find`, `lsm`, `manifest`,
 `remotecat`, `sstable`, `wal`, and `blob` commands. For example, run
-`ledgerctl pebble db lsm <data-directory>` to inspect an offline database.
+`ledgerctl pebble db lsm <data-directory>/live` to inspect the offline main database.
 For Ledger's secondary databases, use `<data-directory>/read-indexes/readindex`
 with the default read-index directory, or `<configured-read-index-dir>/readindex`
 when `--read-index-dir` is set. The usage database path is

@@ -320,4 +320,4 @@ require (
 
 replace github.com/antithesishq/antithesis-sdk-go => github.com/formancehq/antithesis-sdk-go v0.0.0-20260915065804-1c9afdaf8204
 
-replace github.com/cockroachdb/pebble/v2 => github.com/formancehq/pebble/v2 v2.1.8-0.20261127085605-61c774eb405e
+replace github.com/cockroachdb/pebble/v2 => github.com/formancehq/pebble/v2 v2.1.8-0.20261130154139-6003326e6680
