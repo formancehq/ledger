@@ -3550,7 +3550,7 @@ paths:
         counters (LastIndexedSequence, LastLogSequence, Lag, IndexFileSize).
         The optional `ledger` query parameter narrows the per-index entries to
         a single ledger; the aggregated counters always cover the bucket.
-        Requires `ledger:ReadIndexes` scope (legacy `ledger:ReadOps` is accepted).
+        Requires `ledger:ReadIndexes` scope.
       operationId: v3GetIndexStatus
       x-speakeasy-name-override: GetIndexStatus
       tags:

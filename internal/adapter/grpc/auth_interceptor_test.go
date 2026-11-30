@@ -393,7 +393,7 @@ func TestAuthInterceptorsEnforcePoliciesBeforeGeneratedHandlers(t *testing.T) {
 	require.EqualValues(t, 1, server.discoveryCalls.Load(), "public methods must bypass credential evaluation")
 }
 
-func TestIndexStatusAcceptsDedicatedAndLegacyOpsRead(t *testing.T) {
+func TestIndexStatusRequiresIndexesRead(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name  string
@@ -401,7 +401,7 @@ func TestIndexStatusAcceptsDedicatedAndLegacyOpsRead(t *testing.T) {
 		want  codes.Code
 	}{
 		{"index read", internalauth.ScopeIndexesRead, codes.Unimplemented},
-		{"legacy ops read", internalauth.ScopeOpsRead, codes.Unimplemented},
+		{"ops read is insufficient", internalauth.ScopeOpsRead, codes.Unauthenticated},
 		{"ledger read remains insufficient", internalauth.ScopeLedgersRead, codes.Unauthenticated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

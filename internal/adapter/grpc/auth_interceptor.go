@@ -327,12 +327,6 @@ func authorizeDynamicUnaryRPC(ctx context.Context, req any, resolver commonpb.Dy
 		}
 
 		return ctx, internalauth.AuthorizeGRPCAny(ctx, internalauth.ScopeIndexesRead, indexAuthScope(entryReq.GetLedger()))
-	case commonpb.DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX_STATUS:
-		if _, ok := req.(*servicepb.GetIndexStatusRequest); !ok {
-			return ctx, unexpectedAuthRequest(resolver, req)
-		}
-
-		return ctx, internalauth.AuthorizeGRPCAny(ctx, internalauth.ScopeIndexesRead, internalauth.ScopeOpsRead)
 	default:
 		return ctx, status.Errorf(codes.Internal, "dynamic resolver %s is not valid for a unary RPC", resolver)
 	}

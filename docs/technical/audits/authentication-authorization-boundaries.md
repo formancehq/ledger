@@ -106,7 +106,8 @@ Index scopes refine contracts A, C and D. Probe `ReadIndexes` against both
 ledger-targeted and bucket-wide registry/status routes and RPCs, while proving
 that it cannot enter metadata-index inspection or unrelated ledger/ops reads.
 Check that legacy `ReadLedger` and `ReadOps` retain only their respective index
-views. Probe `WriteIndexes` and legacy `WriteLedger` across direct HTTP,
+registry views; `ReadOps` alone must fail GetIndexStatus on HTTP and gRPC.
+Probe `WriteIndexes` and legacy `WriteLedger` across direct HTTP,
 atomic HTTP Apply and gRPC Apply for both CreateIndex and DropIndex;
 `WriteOps` alone must fail. Keep generic `HasScope` and Ed25519 key allowlist
 checks strict: the old write grant is an operation-specific compatibility

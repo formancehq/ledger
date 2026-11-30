@@ -35,6 +35,7 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 	requireLedgersWrite := internalauth.RequireScope(authCfg, internalauth.ScopeLedgersWrite)
 	requireLedgerIndexesRead := internalauth.RequireAnyScope(authCfg, internalauth.ScopeIndexesRead, internalauth.ScopeLedgersRead)
 	requireGlobalIndexesRead := internalauth.RequireAnyScope(authCfg, internalauth.ScopeIndexesRead, internalauth.ScopeOpsRead)
+	requireIndexesRead := internalauth.RequireScope(authCfg, internalauth.ScopeIndexesRead)
 	requireIndexesWrite := internalauth.RequireAnyScope(authCfg, internalauth.ScopeIndexesWrite, internalauth.ScopeLedgersWrite)
 	requireTransactionsRead := internalauth.RequireScope(authCfg, internalauth.ScopeTransactionsRead)
 	requireTransactionsWrite := internalauth.RequireScope(authCfg, internalauth.ScopeTransactionsWrite)
@@ -200,9 +201,9 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 				r.Get("/signing-keys", knownQuery(server.handleListSigningKeys, "pageSize", "cursor", "reverse"))
 				r.Get("/signing-config", knownQuery(server.handleGetSigningConfig))
 			})
+			r.With(requireIndexesRead).Get("/_/indexes/status", knownQuery(server.handleGetIndexStatus, "ledger"))
 			r.With(requireGlobalIndexesRead).Group(func(r chi.Router) {
 				r.Get("/_/indexes", knownQuery(server.handleListBucketIndexes, "scope"))
-				r.Get("/_/indexes/status", knownQuery(server.handleGetIndexStatus, "ledger"))
 				r.Get("/_/indexes/{canonicalId}", knownQuery(server.handleGetBucketIndex))
 				r.Get("/_/indexes/{canonicalId}/status", knownQuery(server.handleGetBucketIndexEntryStatus))
 			})

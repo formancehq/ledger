@@ -785,9 +785,9 @@ func TestRouteScopes_GuardedRoutesRequireExactlyOneScope(t *testing.T) {
 			if foil == row.scope {
 				continue
 			}
-			// Legacy grants retain only the index routes they previously opened.
+			// Legacy grants retain the index routes they still open.
 			if row.scope == internalauth.ScopeIndexesRead &&
-				((strings.HasPrefix(row.pattern, "/v3/_/indexes") && foil == internalauth.ScopeOpsRead) ||
+				((strings.HasPrefix(row.pattern, "/v3/_/indexes") && row.pattern != "/v3/_/indexes/status" && foil == internalauth.ScopeOpsRead) ||
 					(strings.HasPrefix(row.pattern, "/v3/{ledgerName}/indexes") && foil == internalauth.ScopeLedgersRead)) {
 				continue
 			}
@@ -832,7 +832,12 @@ func TestIndexRoutesRetainLegacyGrants(t *testing.T) {
 				legacy = internalauth.ScopeOpsRead
 			}
 		}
-		status := probe(t, probeRequest{handler: fixture.handler, method: row.probeMethod(), pattern: row.pattern, token: fixture.tokens[legacy], body: probeBody, reachesEndpoint: true})
+		status := probe(t, probeRequest{handler: fixture.handler, method: row.probeMethod(), pattern: row.pattern, token: fixture.tokens[legacy], body: probeBody, reachesEndpoint: row.pattern != "/v3/_/indexes/status"})
+		if row.pattern == "/v3/_/indexes/status" {
+			assert.Equal(t, http.StatusForbidden, status, "%s %s must reject legacy %s", row.method, row.pattern, legacy)
+
+			continue
+		}
 		assert.NotEqual(t, http.StatusForbidden, status, "%s %s must accept legacy %s", row.method, row.pattern, legacy)
 	}
 }
