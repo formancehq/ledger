@@ -498,6 +498,7 @@ func Verify(ctx context.Context, source dal.PebbleReader, logger logging.Logger)
 			if !hasGot || (hasWant && bytes.Compare(want.Key(), key) < 0) {
 				key = want.Key()
 			}
+
 			return &ProjectionMismatch{Key: bytes.Clone(key)}
 		}
 		compared++

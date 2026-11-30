@@ -186,11 +186,12 @@ func (c *Checker) Check(ctx context.Context, callback func(*servicepb.CheckStore
 	}
 
 	err = incarnationmigration.Verify(ctx, snap, c.logger)
-	var mismatch *incarnationmigration.ProjectionMismatch
-	if errors.As(err, &mismatch) {
+	if mismatch, ok := errors.AsType[*incarnationmigration.ProjectionMismatch](err); ok {
 		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, mismatch.Error(), 0, "", "", ""))
+
 		return nil
 	}
+
 	return err
 }
 
