@@ -34,6 +34,8 @@ func TestReconcileOperatorCredentialsCreatesScopedCredential(t *testing.T) {
 	require.Equal(t, operatorCredentialScopes, credentials.Spec.Scopes)
 	require.Contains(t, credentials.Spec.Scopes, "ledger:ReadAudit")
 	require.Contains(t, credentials.Spec.Scopes, "ledger:ReadAccount")
+	require.Contains(t, credentials.Spec.Scopes, "ledger:ReadIndexes")
+	require.Contains(t, credentials.Spec.Scopes, "ledger:WriteIndexes")
 	require.False(t, credentials.Spec.Superuser)
 	require.Equal(t, map[string]string{labelOperatorCredential: operatorCredentialsSelectorValue(cluster)}, credentials.Spec.Selector.MatchLabels)
 }
