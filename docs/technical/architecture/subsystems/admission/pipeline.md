@@ -29,8 +29,9 @@ sequenceDiagram
     A->>A: Resolve + validate caller capability
     A->>A: Health + maintenance check
     A->>A: Verify Ed25519 signature, unwrap batch
+    A->>A: Read committed policy snapshot
     A->>A: Convert requests → orders
-    A->>A: Extract preload Coverage
+    A->>A: Extract preload Coverage and select proposal capabilities
     A->>A: Resolve numscript + enrich Coverage
     A->>Pre: Build(aggregate, operations) → ExecutionPlan
     Pre->>Pre: Cache (gen0/gen1) → Pebble fallback
@@ -131,7 +132,18 @@ audit. See [the replay contract](idempotency.md#replay-after-metadata-limits-tig
 
 ### 5. Preload coverage extraction
 
-`extractPreloadNeeds()` — the function name kept the older word; the type it returns is `*plan.Coverage` — aggregates the per-order coverage declared by each order's converter, returning both the proposal-wide aggregate and the per-order slice the `coverage_bits` computation needs. **Each component owns its own declaration** (per [invariant #6](../../../../../AGENTS.md)): there is no central helper that introspects orders to compute what they read — the order's producer declares it upfront. Admission, the mirror worker, the events emitter and the idempotency-eviction scheduler each declare their own.
+`prepareBatchOrders()` reads a committed policy snapshot before converting
+requests to orders. It then calls `collectPreloadNeeds()` once for the batch.
+The collector fills `preparedBatchOrders.needs` with proposal-wide
+`plan.Coverage`, `perOrder` with the coverage used to compute `coverage_bits`,
+and `requiredCapabilities` with the selected proposal marker when the snapshot
+activates the capability and an order requires it. The selected marker is
+copied into the proposal before serialization.
+
+**Each component owns its own coverage declaration** (per
+[invariant #6](../../../../../AGENTS.md)): each order producer declares its
+read needs. Admission, the mirror worker, the events emitter and the
+idempotency-eviction scheduler each declare their own.
 
 ### 6. Numscript resolution + coverage enrichment
 
