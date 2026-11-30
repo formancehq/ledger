@@ -31,5 +31,6 @@ func validateExtraEnv(spec *ledgerv1alpha1.ClusterSpec) error {
 			return fmt.Errorf("spec.extraEnv name %q conflicts with an operator-generated environment variable: remove it and use the typed Cluster field when available", env.Name)
 		}
 	}
+
 	return nil
 }
