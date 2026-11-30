@@ -38,7 +38,7 @@ cannot establish attribution.
 
 Indexes included in the original ledger-create proposal use a different key:
 `operator-ledger-create:<Ledger CR UID>:<generation>`. The operator also queries
-`audit list --filter 'outcome == success and idempotency_key ^= "operator-ledger-create:<UID>:"' --all --expand --decode-orders --json` for that UID. The audit command returns generic decoded orders; the operator applies the ownership rule. It accepts
+`audit list --filter 'idempotency_key ^= "operator-ledger-create:<UID>:"' --all --expand --decode-orders --json` for that UID. The audit command returns generic decoded orders; the operator applies the ownership rule. The prefix is the sole server-side predicate so the query scans only this CR's attempts; the operator checks success after retrieval. It accepts
 only a successful, fresh batch whose first order creates the named ledger and
 whose remaining orders create supported indexes for that same ledger. The
 orders and log sequences must cover the whole successful batch in order. Each
@@ -47,6 +47,11 @@ prevents a recreated CR from claiming a previous CR's indexes; date matching
 excludes known replacements. A failed audit read prevents drops. Initial
 ownership is reconstructed even when Kubernetes status was lost and the spec
 is explicitly empty. An absent spec remains unmanaged.
+
+During an Operator-first upgrade, an older Ledger pod may reject `--all` or
+`--decode-orders`. The operator then continues singleton index attribution and
+defers initial-batch attribution until the Ledger pod is upgraded. Other audit
+errors still stop reconciliation before any index drop.
 
 The FSM's effective timestamp advances strictly between proposals. The dedicated
 creation batch matters because multiple orders in one proposal share a date.

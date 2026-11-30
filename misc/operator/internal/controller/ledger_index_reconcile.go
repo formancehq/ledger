@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 
 	"github.com/google/uuid"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -132,16 +133,21 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		return false, err
 	}
 	initialPrefix := "operator-ledger-create:" + string(ledger.UID) + ":"
-	initialOut, err := exec("audit", "list", "--filter", "outcome == success and idempotency_key ^= \""+initialPrefix+"\"", "--all", "--expand", "--decode-orders", "--json")
-	if err != nil {
+	initialOut, err := exec("audit", "list", "--filter", "idempotency_key ^= \""+initialPrefix+"\"", "--all", "--expand", "--decode-orders", "--json")
+	// During an Operator-first upgrade, the old pod's ledgerctl lacks these
+	// audit flags. Keep singleton attribution working until the Ledger rolls.
+	oldAuditCLI := err != nil && (strings.Contains(err.Error(), "unknown flag: --all") || strings.Contains(err.Error(), "unknown flag: --decode-orders"))
+	if err != nil && !oldAuditCLI {
 		return false, err
 	}
-	initial, err := initialIndexesFromAudit(initialOut, ledgerName, initialPrefix, currentDates)
-	if err != nil {
-		return false, err
-	}
-	for canonical := range initial {
-		attributed[canonical] = true
+	if !oldAuditCLI {
+		initial, err := initialIndexesFromAudit(initialOut, ledgerName, initialPrefix, currentDates)
+		if err != nil {
+			return false, err
+		}
+		for canonical := range initial {
+			attributed[canonical] = true
+		}
 	}
 	for canonical := range attributed {
 		applied = append(applied, canonical)
