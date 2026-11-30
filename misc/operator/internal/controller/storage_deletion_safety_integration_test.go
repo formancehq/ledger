@@ -64,6 +64,9 @@ func TestStorageLayoutDeletionPreconditionsIntegration(t *testing.T) {
 					live.OwnerReferences[0].UID = "foreign"
 					require.NoError(t, delegate.Update(ctx, live))
 				case "metadata update":
+					if live.Labels == nil {
+						live.Labels = map[string]string{}
+					}
 					live.Labels["concurrent-update"] = "preserved"
 					require.NoError(t, delegate.Update(ctx, live))
 				}
