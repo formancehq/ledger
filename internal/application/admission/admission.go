@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -745,7 +746,7 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	prepared := &preparedBatchOrders{orders: orders}
 
 	// Step 1: Extract preload needs and capabilities in one order traversal.
-	a.collectPreloadNeeds(prepared, overlay, capabilities.FromPolicy(policy).Activations[capabilities.StrictAccountTypes])
+	a.collectPreloadNeeds(prepared, overlay, capabilities.ActiveIDs(policy))
 
 	// The batch idempotency key is preloaded once for the whole proposal. It
 	// rides on the first order's needs — idempotency keys are not coverage-gated
@@ -1755,7 +1756,7 @@ func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder)
 }
 
 // collectPreloadNeeds records coverage and capability dependencies in one pass.
-func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *bulkOverlay, strictActive bool) {
+func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *bulkOverlay, activeCapabilities []uint32) {
 	orders := prepared.orders
 	aggregate := plan.NewCoverage()
 	perOrder := make([]*plan.Coverage, len(orders))
@@ -1769,7 +1770,7 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 		case *raftcmdpb.Order_SystemScoped:
 			extractSystemScopedNeeds(p, orderType.SystemScoped)
 		}
-		if strictActive && len(prepared.requiredCapabilities) == 0 && capabilities.RequiresStrictAccountTypes(order) {
+		if slices.Contains(activeCapabilities, uint32(capabilities.StrictAccountTypes)) && len(prepared.requiredCapabilities) == 0 && capabilities.RequiresStrictAccountTypes(order) {
 			prepared.requiredCapabilities = []uint32{uint32(capabilities.StrictAccountTypes)}
 		}
 
