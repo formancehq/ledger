@@ -4,7 +4,8 @@ Ledger's capability metadata is the protocol foundation for changing FSM
 semantics after every member supports the new rule. It is separate from the
 client-facing gRPC protocol revision. Before activation commits, producers
 submit unmarked orders with the previous semantics while old and new voters
-coexist.
+coexist. This applies to account metadata capability 1 and backup destination
+capability 2 independently.
 
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
@@ -27,9 +28,11 @@ IDs. The fields are optional and therefore backward-readable by binaries that
 predate this foundation. IDs are never reused; semantic dependencies must be
 declared even when they do not add bytes to a proposal.
 
-The producer reads committed activation state during order preparation and
-derives candidate capabilities from the prepared orders alongside preload
-needs. It writes the selected declaration into the command before serialization.
+The producer reads committed activation state during preparation and derives
+candidate capabilities from its final orders or technical updates. Business
+admission collects capability 1 alongside preload needs; the backup producer
+selects capability 2 for a Start before calling the shared runner. Each writes
+the selected declaration into the command before serialization.
 The shared runner preserves this marker when it rebuilds preloads; the proposal
 factory serializes the command once before the proposal guard and carries the
 same declaration to the admission gate.
@@ -123,6 +126,14 @@ marker before one marshal. The read is outside the shared proposal lock; the
 admission gate still reads current policy for its final membership and
 activation check. There is no second decode of the serialized proposal.
 
+Capability ID 3 (`BackupDestinationAlias`) marks full and legacy incremental
+backup Starts when preparation observes committed activation. The backup
+producer reads the policy once before the shared runner; terminal orders do not
+need a marker or that read. A marked Start excludes every active job at the
+same physical destination, including an unmarked job. An unmarked Start keeps
+the released destination-key rule during apply and replay. Neither ID can be
+removed from the supported registry while its activation may be persisted.
+
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.
 2. The order declares the capability that selects the behavior during FSM
@@ -163,7 +174,9 @@ when replayed after activation. The ordered write set tests committed key
 presence and prior additions/removals in the batch before staging a new key.
 Duplicate failure preserves the public key, parent, signing authority and
 success projection; the audit and idempotency failure record the typed reason.
-The signing-key row format and successful log format are unchanged.
+The signing-key row format and successful log format are unchanged. Backup
+destination exclusion is a separate capability (ID 3); a batch containing
+both contracts carries IDs 2 and 3.
 
 ### Workflow
 
@@ -174,9 +187,10 @@ binary versions.
    and the orders that use each behavior.
 2. Allocate a new capability ID. Never reuse an ID for a different contract.
 3. Add the capability to the binary registry. During producer-side preparation,
-   read committed policy once and select the capability while collecting preload
-   needs for orders that require it. Stamp the selected declaration on the
-   proposal before serialization.
+   read committed policy once and select the capability from the final prepared
+   orders or technical updates. Business admission can collect it alongside
+   preload needs; a technical producer selects it before the shared runner.
+   Stamp the declaration on the proposal before serialization.
 4. Ensure every order that needs the new behavior is covered by the persisted
    marker. The current marker is proposal-wide, so use it only when all marked
    orders in a batch share the same semantic contract. Do not infer behavior
@@ -313,9 +327,12 @@ No capability ID, migration, wire revision, or stopped upgrade is needed.
 
 ## Rollout and recovery
 
-Deploy the barrier-aware binary to every member, stop the cluster, and restart
-the complete cluster before enabling an incompatible feature. An old leader
-cannot be made safe by upgrading only the other nodes. Restart, snapshot
+Deploy a binary supporting both IDs to every member before either capability
+activates. During a rolling upgrade, new leaders emit unmarked proposals for
+an inactive ID; an old leader cannot use the new behavior. Pause backups while
+an older leader can serve them, then resume after leadership is upgraded.
+After activation, rollback requires a binary supporting every active ID.
+Restart, snapshot
 install, restore, and downgrade code must preserve the policy. Membership
 changes are not used as a rolling activation mechanism. `Node.Propose` evaluates the authoritative
 policy while holding the proposal and index-tracker guards, before reserving a

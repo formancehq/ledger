@@ -32,19 +32,18 @@ func TestBackupStartMarkerFollowsPreparationPolicy(t *testing.T) {
 			Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: 1}},
 		}},
 	}}}
-	_, err := NewProposal(1, command)
-	require.ErrorIs(t, err, capabilities.ErrInvalidDeclaration)
-
-	unmarked, err := NewProposalWithPolicy(1, command, &commonpb.ClusterPolicy{})
+	require.NoError(t, capabilities.SelectForPolicy(command, &commonpb.ClusterPolicy{}))
+	unmarked, err := NewProposal(1, command)
 	require.NoError(t, err)
 	require.Empty(t, unmarked.RequiredCapabilities())
 	decoded := new(raftcmdpb.Proposal)
 	require.NoError(t, decoded.UnmarshalVT(unmarked.Data()))
 	require.Empty(t, decoded.GetRequiredCapabilities())
 
-	marked, err := NewProposalWithPolicy(1, command, &commonpb.ClusterPolicy{
+	require.NoError(t, capabilities.SelectForPolicy(command, &commonpb.ClusterPolicy{
 		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.BackupDestinationAlias), Active: true}},
-	})
+	}))
+	marked, err := NewProposal(1, command)
 	require.NoError(t, err)
 	require.Equal(t, []capabilities.CapabilityID{capabilities.BackupDestinationAlias}, marked.RequiredCapabilities())
 	require.NoError(t, decoded.UnmarshalVT(marked.Data()))
