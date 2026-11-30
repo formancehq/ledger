@@ -19,6 +19,54 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
+type blockingMaintenanceSnapshotWAL struct {
+	wal.WAL
+
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (w *blockingMaintenanceSnapshotWAL) CreateSnapshot(index uint64, cs *raftpb.ConfState, data []byte) error {
+	close(w.entered)
+	<-w.release
+
+	return w.WAL.CreateSnapshot(index, cs, data)
+}
+
+func TestDoMaintenanceSerializesSnapshotWithForceRemoval(t *testing.T) {
+	t.Parallel()
+	h := newForceRemoveHarness(t, []uint64{1, 2, 3}, forceRemoveNoFailure, nil, false)
+	entry, _ := makeCreateLedgerEntry(t, 1, "snapshot-force-removal")
+	h.setup.applyEntry(t, logging.TestingContext(), entry)
+	w := &blockingMaintenanceSnapshotWAL{
+		WAL: h.injectedWAL, entered: make(chan struct{}), release: make(chan struct{}),
+	}
+	h.n.wal = w
+	done := make(chan error, 1)
+	go func() { done <- h.n.doMaintenance() }()
+	select {
+	case <-w.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("maintenance did not reach snapshot publication")
+	}
+	if h.n.confChangeMu.TryLock() {
+		h.n.confChangeMu.Unlock()
+		close(w.release)
+		t.Fatal("force removal could update ConfState while an older snapshot is pending")
+	}
+	forceDone := make(chan error, 1)
+	go func() { forceDone <- h.n.ForceRemoveNode(context.Background(), 3) }()
+	close(w.release)
+	require.NoError(t, <-done)
+	require.NoError(t, <-forceDone)
+	snapshot, err := h.durableWAL.Snapshot()
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), snapshot.GetMetadata().GetIndex())
+	require.Equal(t, []uint64{1, 2}, snapshot.GetMetadata().GetConfState().GetVoters())
+	_, restartedVoters := h.restartedState(t)
+	require.Equal(t, map[uint64]struct{}{1: {}, 2: {}}, restartedVoters)
+}
+
 // newTestMaintenanceNode builds a minimal *Node sufficient to exercise
 // doMaintenance in isolation. The applier is not started — only its
 // Store() and CompactionMargin() accessors are used by doMaintenance.

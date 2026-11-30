@@ -144,6 +144,7 @@ func (w *forceRemoveWAL) updateCount() int {
 
 type forceRemoveHarness struct {
 	n               *Node
+	setup           *testApplierSetup
 	rawNode         *raft.RawNode
 	durableWAL      wal.WAL
 	injectedWAL     *forceRemoveWAL
@@ -304,6 +305,7 @@ func newForceRemoveHarnessWithStoreFailures(
 
 	h := &forceRemoveHarness{
 		n:               n,
+		setup:           setup,
 		rawNode:         rawNode,
 		durableWAL:      setup.wal,
 		injectedWAL:     injectedWAL,
@@ -507,8 +509,14 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 			require.Equal(t, uint64(3), marker.nodeID)
 			require.Equal(t, []byte("0000000000000003"), marker.instanceID)
 
-			_, restartedVoters := h.restartedState(t)
-			require.Equal(t, map[uint64]struct{}{1: {}, 2: {}}, restartedVoters)
+			require.NoError(t, h.durableWAL.Close())
+			reopenedWAL, openErr := wal.New(h.walDir, logging.Testing(),
+				noop.NewMeterProvider().Meter("force-remove-restart"))
+			require.NoError(t, openErr)
+			t.Cleanup(func() { require.NoError(t, reopenedWAL.Close()) })
+			_, recoveredConfState, openErr := reopenedWAL.InitialState()
+			require.NoError(t, openErr)
+			require.Equal(t, []uint64{1, 2}, recoveredConfState.GetVoters())
 			require.NoError(t, h.membershipStore.Close())
 			store, openErr := dal.NewStore(h.membershipPath, logging.Testing(),
 				noop.NewMeterProvider().Meter("force-remove-restart"), dal.DefaultConfig())
@@ -520,10 +528,14 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 				logging.Testing(), membership.NoopClusterPolicyProvider,
 			)
 			require.NoError(t, openErr)
-			require.NoError(t, recoverForceRemoveMarker(h.walDir,
-				&raftpb.ConfState{Voters: []uint64{1, 2}}, restarted))
-			require.NoError(t, restarted.ReconcileAgainstConfState(
-				&raftpb.ConfState{Voters: []uint64{1, 2}}))
+			_, openErr = NewNode(NodeConfig{
+				NodeID: 1, WalDir: h.walDir, AdvertiseAddr: "self:7777",
+				ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id"),
+			}, newForceRemoveTransport(t), h.n.applier, logging.Testing(),
+				noop.NewMeterProvider().Meter("force-remove-restart"), reopenedWAL,
+				h.n.fsm, h.n.applier.recovery, h.n.applier.synchronizer,
+				restarted, make(LocalResponses, 16))
+			require.NoError(t, openErr)
 			require.NotContains(t, restarted.PeerAddresses(), uint64(3))
 			removed, lookupErr := restarted.IsRemoved(3, []byte("0000000000000003"))
 			require.NoError(t, lookupErr)
@@ -534,8 +546,6 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 			marker, markerErr = readForceRemoveMarker(h.walDir)
 			require.NoError(t, markerErr)
 			require.Nil(t, marker)
-			require.NoError(t, recoverForceRemoveMarker(h.walDir,
-				&raftpb.ConfState{Voters: []uint64{1, 2}}, restarted))
 		})
 	})
 

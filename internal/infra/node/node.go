@@ -1038,7 +1038,13 @@ func (node *Node) doMaintenance() error {
 
 	// 1. WAL snapshot + compact.
 	snapshotUsable := capturedIndex <= lastSnap.GetMetadata().GetIndex()
-	if err := node.wal.CreateSnapshot(capturedIndex, node.confState.Load(), nil); err != nil {
+	// Force removal publishes ConfState outside the Raft log. Keep its
+	// ConfState update and this snapshot publication in the same critical
+	// section so an older value cannot overwrite the removed membership.
+	node.confChangeMu.Lock()
+	err = node.wal.CreateSnapshot(capturedIndex, node.confState.Load(), nil)
+	node.confChangeMu.Unlock()
+	if err != nil {
 		// The WAL directory is gone: every later acknowledgement is unrecoverable,
 		// so the next tick has nothing to retry.
 		if errors.Is(err, wal.ErrWALDirectoryMissing) {

@@ -203,6 +203,14 @@ write reports an error. Restart makes that durable snapshot authoritative. The
 running node is terminated for either error outcome, so neither residual state
 can serve concurrently with a contradictory live tracker.
 
+Background maintenance takes the configuration-change lock while reading
+ConfState and publishing a WAL snapshot. Force removal holds that same lock
+through its ConfState update and tombstone batch. This prevents a maintenance
+tick that began earlier from publishing the old membership at a later snapshot
+index after the force-removal WAL update. The snapshot race is covered by a
+test that blocks publication and checks that a configuration change cannot
+pass the blocked write.
+
 A failure of the following Pebble batch is also terminal: durable ConfState
 may exclude the peer while its tombstone is absent. The force-removal marker is
 written and synced before the live Raft mutation. On restart, if durable
