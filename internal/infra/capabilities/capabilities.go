@@ -105,41 +105,30 @@ var (
 	ErrCapabilityUnsupported = errors.New("capability is unsupported by a cluster member")
 )
 
-// RequiredCapabilities derives semantic dependencies from prepared orders.
-// Predicates inspect only replicated order fields and return stable ID order.
-func RequiredCapabilities(proposal *raftcmdpb.Proposal) ([]CapabilityID, error) {
-	if proposal == nil {
-		return nil, fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
-	}
+// RequiresStrictAccountTypes identifies orders whose metadata may need the
+// marked validation rule. It depends only on the replicated order shape.
+func RequiresStrictAccountTypes(order *raftcmdpb.Order) bool {
+	apply := order.GetLedgerScoped().GetApply()
 
-	var required []CapabilityID
-	for _, order := range proposals.BatchOrders(proposal) {
-		ledgerScoped := order.GetLedgerScoped()
-		apply := ledgerScoped.GetApply()
-		if (apply.GetCreateTransaction() != nil || apply.GetExecuteNumscript() != nil) && !slices.Contains(required, StrictAccountTypes) {
-			required = append(required, StrictAccountTypes)
-		}
-	}
-	slices.Sort(required)
-
-	return required, nil
+	return apply.GetCreateTransaction() != nil || apply.GetExecuteNumscript() != nil
 }
 
-// SelectForPolicy freezes the committed activation snapshot into a prepared
-// proposal. Producers call this while preparing orders, before serialization.
+// SelectForPolicy stamps a constructed proposal from a committed policy.
+// Production admission collects the same marker during preload discovery.
 func SelectForPolicy(proposal *raftcmdpb.Proposal, policy *commonpb.ClusterPolicy) error {
-	required, err := RequiredCapabilities(proposal)
-	if err != nil {
-		return err
+	if proposal == nil {
+		return fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
 	}
-	active := FromPolicy(policy).Activations
-	selected := make([]uint32, 0, len(required))
-	for _, id := range required {
-		if active[id] {
-			selected = append(selected, uint32(id))
+	proposal.RequiredCapabilities = nil
+	if FromPolicy(policy).Activations[StrictAccountTypes] {
+		for _, order := range proposals.BatchOrders(proposal) {
+			if RequiresStrictAccountTypes(order) {
+				proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
+
+				break
+			}
 		}
 	}
-	proposal.RequiredCapabilities = selected
 
 	return nil
 }
@@ -147,16 +136,19 @@ func SelectForPolicy(proposal *raftcmdpb.Proposal, policy *commonpb.ClusterPolic
 // PrepareProposal stamps all semantic dependencies, regardless of activation.
 // It is used by tests that construct a committed proposal directly.
 func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
-	required, err := RequiredCapabilities(proposal)
-	if err != nil {
-		return PreparedProposal{}, err
+	if proposal == nil {
+		return PreparedProposal{}, fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
 	}
-	proposal.RequiredCapabilities = make([]uint32, len(required))
-	for i, id := range required {
-		proposal.RequiredCapabilities[i] = uint32(id)
+	proposal.RequiredCapabilities = nil
+	for _, order := range proposals.BatchOrders(proposal) {
+		if RequiresStrictAccountTypes(order) {
+			proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
+
+			return PreparedProposal{required: []CapabilityID{StrictAccountTypes}}, nil
+		}
 	}
 
-	return PreparedProposal{required: required}, nil
+	return PreparedProposal{}, nil
 }
 
 func (s State) Validate() error {

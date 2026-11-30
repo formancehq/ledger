@@ -30,8 +30,8 @@ sequenceDiagram
     A->>A: Health + maintenance check
     A->>A: Verify Ed25519 signature, unwrap batch
     A->>A: Read committed policy snapshot
-    A->>A: Convert requests → orders; select proposal capabilities
-    A->>A: Extract preload Coverage
+    A->>A: Convert requests → orders
+    A->>A: Extract preload Coverage and select proposal capabilities
     A->>A: Resolve numscript + enrich Coverage
     A->>Pre: Build(aggregate, operations) → ExecutionPlan
     Pre->>Pre: Cache (gen0/gen1) → Pebble fallback

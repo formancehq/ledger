@@ -15,7 +15,6 @@ import (
 
 	v2 "github.com/formancehq/ledger/v3/internal/adapter/v2"
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
@@ -495,10 +494,6 @@ func (w *Worker) processBatch(ctx context.Context) (bool, error) {
 	// Build proposal with orders and preloads for cache population
 	cmd := commands.NewCommand(orders...)
 	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentMirror)
-	if err := capabilities.SelectForPolicy(cmd, policy); err != nil {
-		return false, fmt.Errorf("selecting mirror capabilities: %w", err)
-	}
-
 	preloadStart := time.Now()
 
 	aggregate, perOrder := w.extractMirrorNeeds(cmd)
