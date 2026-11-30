@@ -62,11 +62,10 @@ The Cluster CRD fixes the WAL and data PVC/hostPath choice at creation. Its
 transition rules normalize omitted persistence fields to PVC, so removing and
 readding those fields cannot bypass the check. The reconciler compares desired
 backends with the existing StatefulSet before any recovery or workload mutation.
-If an older operator already removed the StatefulSet, surviving Pod volumes
-must agree with the desired backend; a previously running Cluster without a
-trustworthy storage source fails closed. An initial ClusterID/status update
-before first workload creation does not count as evidence of prior storage.
-This protects a rolling operator/CRD upgrade.
+If the StatefulSet is absent, the reconciler has no installed backend to
+compare; this runtime check does not cover a recreation after its deletion.
+Apply the CRD transition rules before upgrading the operator
+and inspect any already interrupted recreation during the rollout.
 An existing authenticated size/profile recovery journal continues its saved
 replacement before evaluating later desired changes. Neither admission nor the
 reconciler treats a drain as permission to change storage. Existing PVC and

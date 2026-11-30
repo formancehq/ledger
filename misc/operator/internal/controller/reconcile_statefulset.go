@@ -50,11 +50,6 @@ func (r *ClusterReconciler) reconcileStatefulSetWithExec(ctx context.Context, le
 	if client.IgnoreNotFound(err) != nil {
 		return ctrl.Result{}, err
 	}
-	if err != nil && ledger.Status.ClaimTemplateRecovery == nil {
-		if err := r.validateBackendWithoutStatefulSet(ctx, ledger); err != nil {
-			return ctrl.Result{}, err
-		}
-	}
 	if err == nil && metav1.IsControlledBy(current, ledger) {
 		for _, volume := range []string{"wal", "data"} {
 			wasPVC := slices.ContainsFunc(current.Spec.VolumeClaimTemplates, func(claim corev1.PersistentVolumeClaim) bool { return claim.Name == volume })
@@ -307,56 +302,6 @@ func (r *ClusterReconciler) reconcileStatefulSetWithExec(ctx context.Context, le
 	}
 
 	return ctrl.Result{}, nil
-}
-
-// validateBackendWithoutStatefulSet covers an old operator that already
-// orphan-deleted the StatefulSet before this binary and its CRD were installed.
-// Orphan Pods retain their actual mounted volume sources; a matching image is
-// insufficient evidence of matching storage. Without Pods, an established
-// Cluster cannot safely infer a former hostPath backend from missing PVCs.
-func (r *ClusterReconciler) validateBackendWithoutStatefulSet(ctx context.Context, ledger *ledgerv1alpha1.Cluster) error {
-	name := resourceName(ledger.Name)
-	pods := &corev1.PodList{}
-	if err := r.List(ctx, pods, client.InNamespace(ledger.Namespace)); err != nil {
-		return fmt.Errorf("listing Pods to verify storage backend: %w", err)
-	}
-	found := false
-	for _, pod := range pods.Items {
-		if !hasStatefulSetOrdinal(pod.Name, name) {
-			continue
-		}
-		found = true
-		for _, volume := range []string{"wal", "data"} {
-			i := slices.IndexFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == volume })
-			if i < 0 {
-				return fmt.Errorf("cannot verify %s storage backend from orphan Pod %q", volume, pod.Name)
-			}
-			installed := pod.Spec.Volumes[i]
-			wasPVC := installed.PersistentVolumeClaim != nil
-			if !wasPVC && installed.HostPath == nil {
-				return fmt.Errorf("cannot verify %s storage backend from orphan Pod %q", volume, pod.Name)
-			}
-			if wasPVC != slices.Contains(pvcVolumeNames(&ledger.Spec.Persistence), volume) {
-				return fmt.Errorf("%s storage backend is immutable after Cluster creation (orphan Pod %q)", volume, pod.Name)
-			}
-		}
-	}
-	if !found {
-		claims := &corev1.PersistentVolumeClaimList{}
-		if err := r.storageAPIReader().List(ctx, claims, client.InNamespace(ledger.Namespace)); err != nil {
-			return fmt.Errorf("listing PVCs to verify storage backend: %w", err)
-		}
-		for _, claim := range claims.Items {
-			if hasStatefulSetOrdinal(claim.Name, "wal-"+name) || hasStatefulSetOrdinal(claim.Name, "data-"+name) {
-				return fmt.Errorf("cannot verify WAL/data storage backend while StatefulSet is absent and PVC %q remains", claim.Name)
-			}
-		}
-		if ledger.Status.ReadyReplicas > 0 || ledger.Status.Phase == "Running" || ledger.Status.Phase == "Degraded" {
-			return errors.New("cannot verify WAL/data storage backend while StatefulSet is absent from an established Cluster")
-		}
-	}
-
-	return nil
 }
 
 // claimTemplatePreparationUncommitted fences a failed preparation with direct

@@ -225,10 +225,11 @@ volume may initially use either a PVC or `hostPath`, but changing between them
 in either direction is rejected by the Cluster CRD, including while a drain is
 active or alongside an image update. The operator also refuses to rewire an
 existing StatefulSet if an older CRD admitted such an update during rollout.
-When an old operator already deleted that StatefulSet, the new operator checks
-surviving Pod volumes and refuses an unverifiable backend when status proves
-the Cluster previously ran Pods. Initial bootstrap remains allowed after the
-operator writes the ClusterID and Pending status.
+The runtime check requires the existing StatefulSet as evidence of its
+installed backend. If the StatefulSet has already been removed, the operator
+cannot reconstruct a former hostPath backend from the Cluster status alone.
+Inspect the previous storage configuration before manually recreating an
+existing workload during a CRD/operator rollout.
 Recreating the StatefulSet with a different backend does not migrate its WAL or
 data and can leave committed data inaccessible. Use a separately planned data
 migration and a new Cluster for a backend change. PVC capacity expansion and
