@@ -1,0 +1,96 @@
+package bootstrap
+
+import (
+	"context"
+	"fmt"
+	"math"
+
+	"go.opentelemetry.io/otel/metric"
+	"go.uber.org/fx"
+
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/query"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
+)
+
+// Policy observations use every node's own configured intent and committed
+// local FSM view. They do not infer a policy revision from the Raft commit index:
+// an entry at that index may still be waiting for apply, or be another command.
+const (
+	policyMatched int64 = iota
+	policyPending
+	policyStale
+	policyConflict
+	policyAbsent
+	policyReadError
+)
+
+func clusterPolicyObservation(desired, applied *commonpb.ClusterPolicy, err error) int64 {
+	if err != nil {
+		return policyReadError
+	}
+	if applied == nil || applied.GetRevision() == 0 {
+		return policyAbsent
+	}
+	if desired.GetRevision() > applied.GetRevision() {
+		return policyPending
+	}
+	if desired.GetRevision() < applied.GetRevision() {
+		return policyStale
+	}
+	if !sameClusterPolicyConfiguration(desired, applied) {
+		return policyConflict
+	}
+	return policyMatched
+}
+
+func metricRevision(revision uint64) int64 {
+	if revision > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(revision)
+}
+
+func registerClusterPolicyMetricsLifecycle(lc fx.Lifecycle, store *dal.Store, cfg Config, provider metric.MeterProvider) {
+	registerMetricsLifecycle(lc, "cluster policy", func() (metric.Registration, error) {
+		return registerClusterPolicyMetrics(store, cfg, provider.Meter("cluster"))
+	})
+}
+
+func registerClusterPolicyMetrics(store *dal.Store, cfg Config, meter metric.Meter) (metric.Registration, error) {
+	desiredGauge, err := meter.Int64ObservableGauge("cluster.policy.desired_revision", metric.WithUnit("{revision}"))
+	if err != nil {
+		return nil, fmt.Errorf("creating desired policy revision gauge: %w", err)
+	}
+	appliedGauge, err := meter.Int64ObservableGauge("cluster.policy.applied_revision", metric.WithUnit("{revision}"))
+	if err != nil {
+		return nil, fmt.Errorf("creating applied policy revision gauge: %w", err)
+	}
+	statusGauge, err := meter.Int64ObservableGauge("cluster.policy.status")
+	if err != nil {
+		return nil, fmt.Errorf("creating policy status gauge: %w", err)
+	}
+	desired := desiredClusterPolicy(cfg)
+	return meter.RegisterCallback(func(_ context.Context, observer metric.Observer) error {
+		observer.ObserveInt64(desiredGauge, metricRevision(desired.GetRevision()))
+		applied, readErr := query.ReadClusterPolicy(store)
+		if readErr == nil && applied != nil {
+			observer.ObserveInt64(appliedGauge, metricRevision(applied.GetRevision()))
+		}
+		observer.ObserveInt64(statusGauge, clusterPolicyObservation(desired, applied, readErr))
+		return nil
+	}, desiredGauge, appliedGauge, statusGauge)
+}
+
+func desiredClusterPolicy(cfg Config) *commonpb.ClusterPolicy {
+	return &commonpb.ClusterPolicy{
+		Revision:                    cfg.ClusterPolicyRevision,
+		IdempotencyTtlMicros:        uint64(cfg.IdempotencyTTL.Microseconds()),
+		QueryCheckpointLimit:        cfg.QueryCheckpointLimit,
+		MetadataMaxEntriesPerEntity: cfg.MetadataMaxEntriesPerEntity,
+		MetadataMaxKeyBytes:         cfg.MetadataMaxKeyBytes,
+		MetadataMaxValueBytes:       cfg.MetadataMaxValueBytes,
+		MetadataMaxEntityBytes:      cfg.MetadataMaxEntityBytes,
+		MetadataMaxCommandBytes:     cfg.MetadataMaxCommandBytes,
+	}
+}
