@@ -109,6 +109,15 @@ func HTTPAuthMiddleware(cfg AuthConfig) func(http.Handler) http.Handler {
 //   - 403 Forbidden: a valid bearer token was presented but lacks the required
 //     scope. Re-authenticating with the same identity will not help.
 func RequireScope(cfg AuthConfig, scopes ...Scope) func(http.Handler) http.Handler {
+	return requireScopes(cfg, false, scopes...)
+}
+
+// RequireAnyScope grants a route to any one of the listed scopes.
+func RequireAnyScope(cfg AuthConfig, scopes ...Scope) func(http.Handler) http.Handler {
+	return requireScopes(cfg, true, scopes...)
+}
+
+func requireScopes(cfg AuthConfig, anyScope bool, scopes ...Scope) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !cfg.Enabled {
@@ -118,7 +127,7 @@ func RequireScope(cfg AuthConfig, scopes ...Scope) func(http.Handler) http.Handl
 			}
 
 			effective := ExpandedScopesFromContext(r.Context())
-			if HasScope(effective, scopes...) {
+			if (!anyScope && HasScope(effective, scopes...)) || (anyScope && HasAnyScope(effective, scopes...)) {
 				next.ServeHTTP(w, r)
 
 				return

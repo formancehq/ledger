@@ -1,5 +1,18 @@
 # Server Binary Upgrades
 
+## Granular index scopes
+
+New `ledger:ReadIndexes` grants ledger-targeted and bucket-wide index
+registry/status reads. New
+`ledger:WriteIndexes` grants CreateIndex and DropIndex. This changes
+authorization only; persisted, Raft, snapshot, backup, audit formats and
+gRPC protocol revision 40 are unchanged. Existing `ReadLedger`, `ReadOps`,
+and `WriteLedger` granular tokens retain their previous index access.
+The default `ledger:read` and `ledger:write` bundles include the new scopes.
+Update custom scope mappings and Ed25519 key allowlists before issuing new
+least-privilege index tokens. During a rolling deployment, keep legacy grants
+until every API server recognizes the new scopes.
+
 ## Release requirement from v3.0.0-rc.1
 
 `v3.0.0-rc.1` is the first supported v3 persisted-state baseline. Every later

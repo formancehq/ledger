@@ -46,6 +46,8 @@ const (
 	AuthScope_AUTH_SCOPE_CLUSTER_READ      AuthScope = 13
 	AuthScope_AUTH_SCOPE_CLUSTER_WRITE     AuthScope = 14
 	AuthScope_AUTH_SCOPE_EXECUTE_NUMSCRIPT AuthScope = 15
+	AuthScope_AUTH_SCOPE_INDEXES_READ      AuthScope = 16
+	AuthScope_AUTH_SCOPE_INDEXES_WRITE     AuthScope = 17
 )
 
 // Enum value maps for AuthScope.
@@ -67,6 +69,8 @@ var (
 		13: "AUTH_SCOPE_CLUSTER_READ",
 		14: "AUTH_SCOPE_CLUSTER_WRITE",
 		15: "AUTH_SCOPE_EXECUTE_NUMSCRIPT",
+		16: "AUTH_SCOPE_INDEXES_READ",
+		17: "AUTH_SCOPE_INDEXES_WRITE",
 	}
 	AuthScope_value = map[string]int32{
 		"AUTH_SCOPE_UNSPECIFIED":       0,
@@ -85,6 +89,8 @@ var (
 		"AUTH_SCOPE_CLUSTER_READ":      13,
 		"AUTH_SCOPE_CLUSTER_WRITE":     14,
 		"AUTH_SCOPE_EXECUTE_NUMSCRIPT": 15,
+		"AUTH_SCOPE_INDEXES_READ":      16,
+		"AUTH_SCOPE_INDEXES_WRITE":     17,
 	}
 )
 
@@ -125,6 +131,7 @@ const (
 	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX              DynamicAuthResolver = 2
 	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS DynamicAuthResolver = 3
 	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_LIST_INDEXES           DynamicAuthResolver = 4
+	DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX_STATUS       DynamicAuthResolver = 5
 )
 
 // Enum value maps for DynamicAuthResolver.
@@ -135,6 +142,7 @@ var (
 		2: "DYNAMIC_AUTH_RESOLVER_GET_INDEX",
 		3: "DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS",
 		4: "DYNAMIC_AUTH_RESOLVER_LIST_INDEXES",
+		5: "DYNAMIC_AUTH_RESOLVER_GET_INDEX_STATUS",
 	}
 	DynamicAuthResolver_value = map[string]int32{
 		"DYNAMIC_AUTH_RESOLVER_UNSPECIFIED":            0,
@@ -142,6 +150,7 @@ var (
 		"DYNAMIC_AUTH_RESOLVER_GET_INDEX":              2,
 		"DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS": 3,
 		"DYNAMIC_AUTH_RESOLVER_LIST_INDEXES":           4,
+		"DYNAMIC_AUTH_RESOLVER_GET_INDEX_STATUS":       5,
 	}
 )
 
@@ -24219,7 +24228,7 @@ const file_common_proto_rawDesc = "" +
 	"\x10account_metadata\x18\x01 \x03(\v23.common.AccountMetadataUpdated.AccountMetadataEntryR\x0faccountMetadata\x1aW\n" +
 	"\x14AccountMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12)\n" +
-	"\x05value\x18\x02 \x01(\v2\x13.common.MetadataMapR\x05value:\x028\x01*\xdd\x03\n" +
+	"\x05value\x18\x02 \x01(\v2\x13.common.MetadataMapR\x05value:\x028\x01*\x98\x04\n" +
 	"\tAuthScope\x12\x1a\n" +
 	"\x16AUTH_SCOPE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16AUTH_SCOPE_LEDGER_READ\x10\x01\x12\x1b\n" +
@@ -24237,13 +24246,16 @@ const file_common_proto_rawDesc = "" +
 	"\x16AUTH_SCOPE_QUERY_WRITE\x10\f\x12\x1b\n" +
 	"\x17AUTH_SCOPE_CLUSTER_READ\x10\r\x12\x1c\n" +
 	"\x18AUTH_SCOPE_CLUSTER_WRITE\x10\x0e\x12 \n" +
-	"\x1cAUTH_SCOPE_EXECUTE_NUMSCRIPT\x10\x0f*\xdc\x01\n" +
+	"\x1cAUTH_SCOPE_EXECUTE_NUMSCRIPT\x10\x0f\x12\x1b\n" +
+	"\x17AUTH_SCOPE_INDEXES_READ\x10\x10\x12\x1c\n" +
+	"\x18AUTH_SCOPE_INDEXES_WRITE\x10\x11*\x88\x02\n" +
 	"\x13DynamicAuthResolver\x12%\n" +
 	"!DYNAMIC_AUTH_RESOLVER_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bDYNAMIC_AUTH_RESOLVER_APPLY\x10\x01\x12#\n" +
 	"\x1fDYNAMIC_AUTH_RESOLVER_GET_INDEX\x10\x02\x120\n" +
 	",DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS\x10\x03\x12&\n" +
-	"\"DYNAMIC_AUTH_RESOLVER_LIST_INDEXES\x10\x04*Z\n" +
+	"\"DYNAMIC_AUTH_RESOLVER_LIST_INDEXES\x10\x04\x12*\n" +
+	"&DYNAMIC_AUTH_RESOLVER_GET_INDEX_STATUS\x10\x05*Z\n" +
 	"\n" +
 	"TargetType\x12\x17\n" +
 	"\x13TARGET_TYPE_ACCOUNT\x10\x00\x12\x1b\n" +

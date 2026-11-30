@@ -131,7 +131,7 @@ service BucketService {
   }
   // GetIndexStatus returns the current state of the read index builder
   rpc GetIndexStatus(GetIndexStatusRequest) returns (GetIndexStatusResponse) {
-    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_OPS_READ };
+    option (common.auth_policy) = { dynamic_resolver: DYNAMIC_AUTH_RESOLVER_GET_INDEX_STATUS };
   }
   // GetIndex returns a single Index registry entry by (ledger, id).
   rpc GetIndex(GetIndexRequest) returns (common.Index) {

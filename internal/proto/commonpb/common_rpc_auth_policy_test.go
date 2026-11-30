@@ -63,6 +63,7 @@ func TestRPCAuthPoliciesPinExceptionalMethods(t *testing.T) {
 	require.Equal(t, map[string]commonpb.DynamicAuthResolver{
 		"/ledger.BucketService/Apply":               commonpb.DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_APPLY,
 		"/ledger.BucketService/GetIndex":            commonpb.DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX,
+		"/ledger.BucketService/GetIndexStatus":      commonpb.DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX_STATUS,
 		"/ledger.BucketService/GetIndexEntryStatus": commonpb.DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS,
 		"/ledger.BucketService/ListIndexes":         commonpb.DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_LIST_INDEXES,
 	}, dynamicMethods)
@@ -99,7 +100,6 @@ func expectedFixedRPCAuthPolicies() map[string]commonpb.AuthScope {
 		"/ledger.BucketService/GetAccount":                   commonpb.AuthScope_AUTH_SCOPE_ACCOUNT_READ,
 		"/ledger.BucketService/GetAuditEntry":                commonpb.AuthScope_AUTH_SCOPE_AUDIT_READ,
 		"/ledger.BucketService/GetEventsSinks":               commonpb.AuthScope_AUTH_SCOPE_OPS_READ,
-		"/ledger.BucketService/GetIndexStatus":               commonpb.AuthScope_AUTH_SCOPE_OPS_READ,
 		"/ledger.BucketService/GetLedger":                    commonpb.AuthScope_AUTH_SCOPE_LEDGER_READ,
 		"/ledger.BucketService/GetLedgerStats":               commonpb.AuthScope_AUTH_SCOPE_LEDGER_READ,
 		"/ledger.BucketService/GetLog":                       commonpb.AuthScope_AUTH_SCOPE_OPS_READ,

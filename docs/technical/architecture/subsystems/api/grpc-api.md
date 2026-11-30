@@ -1,5 +1,12 @@
 # gRPC API
 
+Index authorization uses `ledger:ReadIndexes` for GetIndex,
+GetIndexEntryStatus, ListIndexes, and GetIndexStatus, and
+`ledger:WriteIndexes` for CreateIndex and DropIndex inside Apply.
+For RC compatibility, targeted reads still accept `ReadLedger`, global reads
+and GetIndexStatus still accept `ReadOps`, and index writes still accept
+`WriteLedger`. These choices do not change service method names or messages.
+
 ## Overview
 
 The gRPC API provides a programmatic interface for interacting with the ledger cluster. It is used for:

@@ -62,7 +62,7 @@ func (s *Server) serveAtomicApply(w http.ResponseWriter, r *http.Request, servic
 		effective := internalauth.ExpandedScopesFromContext(r.Context())
 		for i, request := range batch.GetRequests() {
 			required := internalauth.RequiredScopeForRequest(request)
-			if internalauth.HasScope(effective, required) {
+			if internalauth.HasRequiredScopeForRequest(effective, request) {
 				continue
 			}
 			if !internalauth.AuthPresentedFromContext(r.Context()) {

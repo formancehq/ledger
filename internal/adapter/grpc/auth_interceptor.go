@@ -301,7 +301,13 @@ func authorizeDynamicUnaryRPC(ctx context.Context, req any, resolver commonpb.Dy
 			return ctx, errEnvelopesRequired
 		}
 		for _, required := range distinctApplyScopes(batch.GetRequests()) {
-			if err := internalauth.AuthorizeGRPC(ctx, required.scope); err != nil {
+			var err error
+			if required.scope == internalauth.ScopeIndexesWrite {
+				err = internalauth.AuthorizeGRPCAny(ctx, internalauth.ScopeIndexesWrite, internalauth.ScopeLedgersWrite)
+			} else {
+				err = internalauth.AuthorizeGRPC(ctx, required.scope)
+			}
+			if err != nil {
 				return ctx, status.Errorf(status.Code(err), "request %d requires scope %s", required.index, required.scope)
 			}
 		}
@@ -313,14 +319,20 @@ func authorizeDynamicUnaryRPC(ctx context.Context, req any, resolver commonpb.Dy
 			return ctx, unexpectedAuthRequest(resolver, req)
 		}
 
-		return ctx, internalauth.AuthorizeGRPC(ctx, indexAuthScope(indexReq.GetLedger()))
+		return ctx, internalauth.AuthorizeGRPCAny(ctx, internalauth.ScopeIndexesRead, indexAuthScope(indexReq.GetLedger()))
 	case commonpb.DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS:
 		entryReq, ok := req.(*servicepb.GetIndexEntryStatusRequest)
 		if !ok {
 			return ctx, unexpectedAuthRequest(resolver, req)
 		}
 
-		return ctx, internalauth.AuthorizeGRPC(ctx, indexAuthScope(entryReq.GetLedger()))
+		return ctx, internalauth.AuthorizeGRPCAny(ctx, internalauth.ScopeIndexesRead, indexAuthScope(entryReq.GetLedger()))
+	case commonpb.DynamicAuthResolver_DYNAMIC_AUTH_RESOLVER_GET_INDEX_STATUS:
+		if _, ok := req.(*servicepb.GetIndexStatusRequest); !ok {
+			return ctx, unexpectedAuthRequest(resolver, req)
+		}
+
+		return ctx, internalauth.AuthorizeGRPCAny(ctx, internalauth.ScopeIndexesRead, internalauth.ScopeOpsRead)
 	default:
 		return ctx, status.Errorf(codes.Internal, "dynamic resolver %s is not valid for a unary RPC", resolver)
 	}
@@ -385,6 +397,10 @@ func authScope(scope commonpb.AuthScope) (internalauth.Scope, error) {
 		return internalauth.ScopeClusterWrite, nil
 	case commonpb.AuthScope_AUTH_SCOPE_EXECUTE_NUMSCRIPT:
 		return internalauth.ScopeExecuteNumscript, nil
+	case commonpb.AuthScope_AUTH_SCOPE_INDEXES_READ:
+		return internalauth.ScopeIndexesRead, nil
+	case commonpb.AuthScope_AUTH_SCOPE_INDEXES_WRITE:
+		return internalauth.ScopeIndexesWrite, nil
 	default:
 		return "", status.Errorf(codes.Internal, "unknown RPC authentication scope %s", scope)
 	}
@@ -418,7 +434,7 @@ func (s *listIndexesAuthServerStream) RecvMsg(message any) error {
 	if !ok {
 		return status.Errorf(codes.Internal, "ListIndexes authentication received %T", message)
 	}
-	if err := internalauth.AuthorizeGRPC(s.ctx, indexAuthScopeForList(req)); err != nil {
+	if err := internalauth.AuthorizeGRPCAny(s.ctx, internalauth.ScopeIndexesRead, indexAuthScopeForList(req)); err != nil {
 		return err
 	}
 	s.authorized = true

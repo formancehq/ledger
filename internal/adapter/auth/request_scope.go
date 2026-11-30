@@ -17,6 +17,20 @@ func RequiredScopeForRequest(req *servicepb.Request) Scope {
 	return scope
 }
 
+// HasRequiredScopeForRequest checks the declared request grant and the
+// historical WriteLedger grant for the two existing index mutations only.
+func HasRequiredScopeForRequest(effective map[Scope]struct{}, req *servicepb.Request) bool {
+	if HasScope(effective, RequiredScopeForRequest(req)) {
+		return true
+	}
+	switch req.GetType().(type) {
+	case *servicepb.Request_CreateIndex, *servicepb.Request_DropIndex:
+		return HasScope(effective, ScopeLedgersWrite)
+	default:
+		return false
+	}
+}
+
 // requiredScopeForRequest returns the scope for a Request and whether the
 // variant carries an explicit decision.
 //
@@ -38,14 +52,9 @@ func requiredScopeForRequest(req *servicepb.Request) (Scope, bool) {
 	case *servicepb.Request_PromoteLedger:
 		return ScopeLedgersWrite, true
 	case *servicepb.Request_CreateIndex:
-		// Index management is a per-ledger write; the HTTP routes
-		// (POST/DELETE /v3/{ledgerName}/indexes[/{canonicalId}]) sit under
-		// the ledger:WriteLedger group, so gRPC must agree — otherwise the
-		// same operation demands ledger:WriteOps over gRPC (default fallthrough)
-		// and ledger:WriteLedger over HTTP.
-		return ScopeLedgersWrite, true
+		return ScopeIndexesWrite, true
 	case *servicepb.Request_DropIndex:
-		return ScopeLedgersWrite, true
+		return ScopeIndexesWrite, true
 	case *servicepb.Request_SaveNumscript:
 		// PUT /v3/{ledgerName}/numscripts/{name} is in the requireLedgersWrite
 		// group (handler.go:176). Saving a numscript is a per-ledger library

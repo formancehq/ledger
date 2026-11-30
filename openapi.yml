@@ -1772,7 +1772,8 @@ paths:
         Scans a metadata index and returns distinct values, facets (value + count),
         or a summary (cardinality, min/max, existence counts). The index must be
         in READY state. Only metadata indexes are inspectable (builtin indexes
-        return 400). Requires `ledger:read` scope.
+        return 400). Requires `ledger:ReadLedger` because the result exposes
+        indexed metadata values; `ledger:ReadIndexes` alone does not grant it.
       operationId: v3InspectIndex
       x-speakeasy-name-override: InspectIndex
       tags:
@@ -3394,7 +3395,7 @@ paths:
         entries whose owning ledger no longer exists; `bucket` surfaces only
         bucket-scoped entries (empty ledger, e.g. audit indexes). Use
         `GET /v3/{ledgerName}/indexes` for the per-ledger view. Requires
-        `ledger:ReadOps` scope.
+        `ledger:ReadIndexes` scope (legacy `ledger:ReadOps` is accepted).
       operationId: v3ListBucketIndexes
       x-speakeasy-name-override: ListBucketIndexes
       tags:
@@ -3446,7 +3447,7 @@ paths:
         through `GET /v3/{ledgerName}/indexes/{canonicalId}` — the two
         keyspaces are distinct so a bucket-scoped lookup with the same
         canonical will NotFound if only the ledger-scoped entry exists.
-        Requires `ledger:ReadOps` scope.
+        Requires `ledger:ReadIndexes` scope (legacy `ledger:ReadOps` is accepted).
       operationId: v3GetBucketIndex
       x-speakeasy-name-override: GetBucketIndex
       tags:
@@ -3495,7 +3496,7 @@ paths:
       description: |
         Returns the `IndexEntry` (registry entry + backfill cursor +
         per-replica IndexVersionState) for a bucket-scoped index.
-        Requires `ledger:ReadOps` scope.
+        Requires `ledger:ReadIndexes` scope (legacy `ledger:ReadOps` is accepted).
       operationId: v3GetBucketIndexEntryStatus
       x-speakeasy-name-override: GetBucketIndexEntryStatus
       tags:
@@ -3547,7 +3548,7 @@ paths:
         counters (LastIndexedSequence, LastLogSequence, Lag, IndexFileSize).
         The optional `ledger` query parameter narrows the per-index entries to
         a single ledger; the aggregated counters always cover the bucket.
-        Requires `ledger:ReadOps` scope.
+        Requires `ledger:ReadIndexes` scope (legacy `ledger:ReadOps` is accepted).
       operationId: v3GetIndexStatus
       x-speakeasy-name-override: GetIndexStatus
       tags:
@@ -3591,7 +3592,7 @@ paths:
       summary: List indexes for a ledger
       description: |
         Streams the indexes registered on a specific ledger. Requires
-        `ledger:ReadLedger` scope.
+        `ledger:ReadIndexes` scope (legacy `ledger:ReadLedger` is accepted).
       operationId: v3ListLedgerIndexes
       x-speakeasy-name-override: ListLedgerIndexes
       tags:
@@ -3640,7 +3641,7 @@ paths:
         the original result. The indexbuilder processes the accepted creation.
         The request body carries the target `IndexID` in
         canonical form (see `DELETE /v3/{ledgerName}/indexes/{canonicalId}`
-        for the format). Requires `ledger:WriteLedger` scope.
+        for the format). Requires `ledger:WriteIndexes` scope (legacy `ledger:WriteLedger` is accepted).
       operationId: v3CreateIndex
       x-speakeasy-name-override: CreateIndex
       tags:
@@ -3716,7 +3717,7 @@ paths:
       description: |
         Returns the `Index` registry entry (id, ledger, createdAt,
         forwardEncodingVersion) for a single index, serialized in
-        protobuf-JSON camelCase. Requires `ledger:ReadLedger` scope.
+        protobuf-JSON camelCase. Requires `ledger:ReadIndexes` scope (legacy `ledger:ReadLedger` is accepted).
       operationId: v3GetIndex
       x-speakeasy-name-override: GetIndex
       tags:
@@ -3764,7 +3765,7 @@ paths:
       description: |
         Removes an index from a ledger. The path parameter carries the target
         `IndexID` in canonical form (e.g. `metadata:TARGET_TYPE_ACCOUNT:color`,
-        `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`). Requires `ledger:WriteLedger` scope.
+        `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`). Requires `ledger:WriteIndexes` scope (legacy `ledger:WriteLedger` is accepted).
 
         The drop is idempotent. An `IndexID` that has no registry entry on the
         ledger (never created, or already dropped) also answers `204`, and each
@@ -3825,7 +3826,7 @@ paths:
         joined with the backfill cursor and the per-replica
         IndexVersionState (current + pending version). Use this to poll
         for backfill completion after a `POST /v3/{ledgerName}/indexes`.
-        Requires `ledger:ReadLedger` scope.
+        Requires `ledger:ReadIndexes` scope (legacy `ledger:ReadLedger` is accepted).
       operationId: v3GetIndexEntryStatus
       x-speakeasy-name-override: GetIndexEntryStatus
       tags:

@@ -393,6 +393,42 @@ func TestAuthInterceptorsEnforcePoliciesBeforeGeneratedHandlers(t *testing.T) {
 	require.EqualValues(t, 1, server.discoveryCalls.Load(), "public methods must bypass credential evaluation")
 }
 
+func TestIndexStatusAcceptsDedicatedAndLegacyOpsRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		scope internalauth.Scope
+		want  codes.Code
+	}{
+		{"index read", internalauth.ScopeIndexesRead, codes.Unimplemented},
+		{"legacy ops read", internalauth.ScopeOpsRead, codes.Unimplemented},
+		{"ledger read remains insufficient", internalauth.ScopeLedgersRead, codes.Unauthenticated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, anonymousAuthConfig(tc.scope))
+			_, err := client.GetIndexStatus(context.Background(), &servicepb.GetIndexStatusRequest{})
+			require.Equal(t, tc.want, status.Code(err))
+		})
+	}
+}
+
+func TestReadIndexesCoversBothListIndexesViews(t *testing.T) {
+	t.Parallel()
+	server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, anonymousAuthConfig(internalauth.ScopeIndexesRead))
+	for _, req := range []*servicepb.ListIndexesRequest{
+		{Scope: servicepb.ListIndexesRequest_SCOPE_LEDGER, Ledger: "main"},
+		{Scope: servicepb.ListIndexesRequest_SCOPE_ALL},
+		{Scope: servicepb.ListIndexesRequest_SCOPE_BUCKET},
+	} {
+		stream, err := client.ListIndexes(context.Background(), req)
+		require.NoError(t, err)
+		_, err = stream.Recv()
+		require.ErrorIs(t, err, io.EOF)
+	}
+	require.EqualValues(t, 3, server.listIndexesCalls.Load())
+}
+
 func TestAuthInterceptorAllowsFixedScopeAndEnrichesContext(t *testing.T) {
 	t.Parallel()
 
@@ -613,6 +649,11 @@ func TestApplyDynamicPolicyUsesEveryEmbeddedBusinessScope(t *testing.T) {
 	}{
 		{"numscript save with LedgerWrite", &servicepb.Request{Type: &servicepb.Request_SaveNumscript{SaveNumscript: &servicepb.SaveNumscriptRequest{}}}, internalauth.ScopeLedgersWrite, codes.OK, ""},
 		{"numscript save with OpsWrite", &servicepb.Request{Type: &servicepb.Request_SaveNumscript{SaveNumscript: &servicepb.SaveNumscriptRequest{}}}, internalauth.ScopeOpsWrite, codes.Unauthenticated, internalauth.ScopeLedgersWrite},
+		{"create index with IndexesWrite", &servicepb.Request{Type: &servicepb.Request_CreateIndex{CreateIndex: &servicepb.CreateIndexRequest{}}}, internalauth.ScopeIndexesWrite, codes.OK, ""},
+		{"create index with legacy LedgerWrite", &servicepb.Request{Type: &servicepb.Request_CreateIndex{CreateIndex: &servicepb.CreateIndexRequest{}}}, internalauth.ScopeLedgersWrite, codes.OK, ""},
+		{"create index with OpsWrite", &servicepb.Request{Type: &servicepb.Request_CreateIndex{CreateIndex: &servicepb.CreateIndexRequest{}}}, internalauth.ScopeOpsWrite, codes.Unauthenticated, internalauth.ScopeIndexesWrite},
+		{"drop index with IndexesWrite", &servicepb.Request{Type: &servicepb.Request_DropIndex{DropIndex: &servicepb.DropIndexRequest{}}}, internalauth.ScopeIndexesWrite, codes.OK, ""},
+		{"drop index with legacy LedgerWrite", &servicepb.Request{Type: &servicepb.Request_DropIndex{DropIndex: &servicepb.DropIndexRequest{}}}, internalauth.ScopeLedgersWrite, codes.OK, ""},
 		{"add account type with MetadataWrite", &servicepb.Request{Type: &servicepb.Request_AddAccountType{AddAccountType: &servicepb.AddAccountTypeLedgerRequest{}}}, internalauth.ScopeMetadataWrite, codes.OK, ""},
 		{"add account type with OpsWrite", &servicepb.Request{Type: &servicepb.Request_AddAccountType{AddAccountType: &servicepb.AddAccountTypeLedgerRequest{}}}, internalauth.ScopeOpsWrite, codes.Unauthenticated, internalauth.ScopeMetadataWrite},
 		{"save ledger metadata with MetadataWrite", &servicepb.Request{Type: &servicepb.Request_SaveLedgerMetadata{SaveLedgerMetadata: &servicepb.SaveLedgerMetadataRequest{}}}, internalauth.ScopeMetadataWrite, codes.OK, ""},

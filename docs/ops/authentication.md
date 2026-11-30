@@ -79,7 +79,16 @@ ledger:ReadOps          ledger:WriteOps
 ledger:ReadQuery        ledger:WriteQuery
 ledger:ReadCluster      ledger:WriteCluster
 ledger:ExecuteNumscript
+ledger:ReadIndexes      ledger:WriteIndexes
 ```
+
+For index-only delegation, grant `ledger:ReadIndexes` to read ledger-targeted
+and bucket-wide index definitions and status, or
+`ledger:WriteIndexes` to create and drop indexes. The new scopes do not grant
+general ledger reads/writes or ops access. Existing `ReadLedger`, `ReadOps`,
+and `WriteLedger` granular tokens retain their previous index access; see
+[the upgrade notes](upgrades.md#granular-index-scopes) for rolling deployments
+and custom scope mappings.
 
 ### Migration from RC.1 granular labels
 

@@ -111,7 +111,7 @@ func TestProfiledReadRoutes_ClockPrecedesAuthPrecedesScopeGuard(t *testing.T) {
 		clockAt := indexOfMiddleware(chain, "startRequestClock")
 		authAt := indexOfMiddleware(chain, "HTTPAuthMiddleware")
 		profileAt := indexOfMiddleware(chain, "withQueryProfile")
-		scopeAt := indexOfMiddleware(chain, "RequireScope")
+		scopeAt := indexOfMiddleware(chain, "requireScopes")
 
 		require.GreaterOrEqual(t, clockAt, 0, "route %s does not stamp a request clock", key)
 		require.GreaterOrEqual(t, authAt, 0, "route %s does not authenticate", key)

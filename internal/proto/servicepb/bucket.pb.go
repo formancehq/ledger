@@ -10006,7 +10006,7 @@ const file_bucket_proto_rawDesc = "" +
 	"\x13AnalyzeTransactions\x12\".ledger.AnalyzeTransactionsRequest\x1a .ledger.AnalyzeTransactionsEvent\"\x06\xd2\xd5\"\x02\x10\x030\x01\x12f\n" +
 	"\x13ListPreparedQueries\x12\".ledger.ListPreparedQueriesRequest\x1a#.ledger.ListPreparedQueriesResponse\"\x06\xd2\xd5\"\x02\x10\v\x12i\n" +
 	"\x14ExecutePreparedQuery\x12#.ledger.ExecutePreparedQueryRequest\x1a$.ledger.ExecutePreparedQueryResponse\"\x06\xd2\xd5\"\x02\x10\v\x12W\n" +
-	"\x0eGetIndexStatus\x12\x1d.ledger.GetIndexStatusRequest\x1a\x1e.ledger.GetIndexStatusResponse\"\x06\xd2\xd5\"\x02\x10\t\x12:\n" +
+	"\x0eGetIndexStatus\x12\x1d.ledger.GetIndexStatusRequest\x1a\x1e.ledger.GetIndexStatusResponse\"\x06\xd2\xd5\"\x02\x18\x05\x12:\n" +
 	"\bGetIndex\x12\x17.ledger.GetIndexRequest\x1a\r.common.Index\"\x06\xd2\xd5\"\x02\x18\x02\x12U\n" +
 	"\x13GetIndexEntryStatus\x12\".ledger.GetIndexEntryStatusRequest\x1a\x12.ledger.IndexEntry\"\x06\xd2\xd5\"\x02\x18\x03\x12B\n" +
 	"\vListIndexes\x12\x1a.ledger.ListIndexesRequest\x1a\r.common.Index\"\x06\xd2\xd5\"\x02\x18\x040\x01\x12L\n" +

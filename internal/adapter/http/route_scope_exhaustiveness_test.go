@@ -142,9 +142,9 @@ func expectedRouteScopes() []routeScope {
 		{http.MethodGet, "/v3/{ledgerName}/numscripts/{name}", kindGuarded, internalauth.ScopeLedgersRead, false},
 		{http.MethodGet, "/v3/{ledgerName}/numscripts/{name}/usage", kindGuarded, internalauth.ScopeLedgersRead, false},
 		{http.MethodGet, "/v3/{ledgerName}/numscripts/{name}/versions", kindGuarded, internalauth.ScopeLedgersRead, false},
-		{http.MethodGet, "/v3/{ledgerName}/indexes", kindGuarded, internalauth.ScopeLedgersRead, false},
-		{http.MethodGet, "/v3/{ledgerName}/indexes/{canonicalId}", kindGuarded, internalauth.ScopeLedgersRead, false},
-		{http.MethodGet, "/v3/{ledgerName}/indexes/{canonicalId}/status", kindGuarded, internalauth.ScopeLedgersRead, false},
+		{http.MethodGet, "/v3/{ledgerName}/indexes", kindGuarded, internalauth.ScopeIndexesRead, false},
+		{http.MethodGet, "/v3/{ledgerName}/indexes/{canonicalId}", kindGuarded, internalauth.ScopeIndexesRead, false},
+		{http.MethodGet, "/v3/{ledgerName}/indexes/{canonicalId}/status", kindGuarded, internalauth.ScopeIndexesRead, false},
 		{http.MethodGet, "/v3/{ledgerName}/indexes/{canonicalId}/inspect", kindGuarded, internalauth.ScopeLedgersRead, false},
 
 		// --- Transactions read, requireTransactionsRead (handler.go:120-123) ---
@@ -162,10 +162,10 @@ func expectedRouteScopes() []routeScope {
 		{http.MethodDelete, "/v3/_/events-sinks/{sinkName}", kindGuarded, internalauth.ScopeOpsWrite, false},
 		{http.MethodGet, "/v3/_/signing-keys", kindGuarded, internalauth.ScopeOpsRead, false},
 		{http.MethodGet, "/v3/_/signing-config", kindGuarded, internalauth.ScopeOpsRead, false},
-		{http.MethodGet, "/v3/_/indexes", kindGuarded, internalauth.ScopeOpsRead, false},
-		{http.MethodGet, "/v3/_/indexes/status", kindGuarded, internalauth.ScopeOpsRead, false},
-		{http.MethodGet, "/v3/_/indexes/{canonicalId}", kindGuarded, internalauth.ScopeOpsRead, false},
-		{http.MethodGet, "/v3/_/indexes/{canonicalId}/status", kindGuarded, internalauth.ScopeOpsRead, false},
+		{http.MethodGet, "/v3/_/indexes", kindGuarded, internalauth.ScopeIndexesRead, false},
+		{http.MethodGet, "/v3/_/indexes/status", kindGuarded, internalauth.ScopeIndexesRead, false},
+		{http.MethodGet, "/v3/_/indexes/{canonicalId}", kindGuarded, internalauth.ScopeIndexesRead, false},
+		{http.MethodGet, "/v3/_/indexes/{canonicalId}/status", kindGuarded, internalauth.ScopeIndexesRead, false},
 
 		// --- Accounts read, requireAccountsRead (handler.go:160-169) ---
 		{http.MethodGet, "/v3/{ledgerName}/accounts", kindGuarded, internalauth.ScopeAccountsRead, false},
@@ -182,8 +182,8 @@ func expectedRouteScopes() []routeScope {
 		{http.MethodDelete, "/v3/{ledgerName}", kindGuarded, internalauth.ScopeLedgersWrite, false},
 		{http.MethodPost, "/v3/{ledgerName}/promote", kindGuarded, internalauth.ScopeLedgersWrite, false},
 		{http.MethodPut, "/v3/{ledgerName}/numscripts/{name}", kindGuarded, internalauth.ScopeLedgersWrite, false},
-		{http.MethodPost, "/v3/{ledgerName}/indexes", kindGuarded, internalauth.ScopeLedgersWrite, false},
-		{http.MethodDelete, "/v3/{ledgerName}/indexes/{canonicalId}", kindGuarded, internalauth.ScopeLedgersWrite, false},
+		{http.MethodPost, "/v3/{ledgerName}/indexes", kindGuarded, internalauth.ScopeIndexesWrite, false},
+		{http.MethodDelete, "/v3/{ledgerName}/indexes/{canonicalId}", kindGuarded, internalauth.ScopeIndexesWrite, false},
 
 		// --- Transactions write, requireTransactionsWrite (handler.go:182-185) ---
 		{http.MethodPost, "/v3/{ledgerName}/transactions", kindGuarded, internalauth.ScopeTransactionsWrite, false},
@@ -785,6 +785,15 @@ func TestRouteScopes_GuardedRoutesRequireExactlyOneScope(t *testing.T) {
 			if foil == row.scope {
 				continue
 			}
+			// Legacy grants retain only the index routes they previously opened.
+			if row.scope == internalauth.ScopeIndexesRead &&
+				((strings.HasPrefix(row.pattern, "/v3/_/indexes") && foil == internalauth.ScopeOpsRead) ||
+					(strings.HasPrefix(row.pattern, "/v3/{ledgerName}/indexes") && foil == internalauth.ScopeLedgersRead)) {
+				continue
+			}
+			if row.scope == internalauth.ScopeIndexesWrite && foil == internalauth.ScopeLedgersWrite {
+				continue
+			}
 
 			// reachesEndpoint stays false: the gate is expected to refuse this, and
 			// under a Route-mounted gate chi has not recorded the full pattern yet.
@@ -807,6 +816,25 @@ func TestRouteScopes_GuardedRoutesRequireExactlyOneScope(t *testing.T) {
 
 	require.NotZero(t, probed,
 		"no kindGuarded row left to probe — the scope contract went unverified")
+}
+
+func TestIndexRoutesRetainLegacyGrants(t *testing.T) {
+	t.Parallel()
+	fixture := newScopeProbeFixture(t)
+	for _, row := range expectedRouteScopes() {
+		if row.scope != internalauth.ScopeIndexesRead && row.scope != internalauth.ScopeIndexesWrite {
+			continue
+		}
+		legacy := internalauth.ScopeLedgersWrite
+		if row.scope == internalauth.ScopeIndexesRead {
+			legacy = internalauth.ScopeLedgersRead
+			if strings.HasPrefix(row.pattern, "/v3/_/indexes") {
+				legacy = internalauth.ScopeOpsRead
+			}
+		}
+		status := probe(t, probeRequest{handler: fixture.handler, method: row.probeMethod(), pattern: row.pattern, token: fixture.tokens[legacy], body: probeBody, reachesEndpoint: true})
+		assert.NotEqual(t, http.StatusForbidden, status, "%s %s must accept legacy %s", row.method, row.pattern, legacy)
+	}
 }
 
 // TestRouteScopes_PublicRoutesNeedNoToken checks the kindPublic rows are

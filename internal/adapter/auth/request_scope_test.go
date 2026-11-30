@@ -30,13 +30,7 @@ func TestRequiredScopeForRequest_PromoteLedger(t *testing.T) {
 	assert.Equal(t, ScopeLedgersWrite, RequiredScopeForRequest(req))
 }
 
-// TestRequiredScopeForRequest_IndexManagement pins index create/drop to
-// ledger:WriteLedger. This is the cross-transport parity guard: the HTTP routes
-// POST/DELETE /v3/{ledgerName}/indexes[/{canonicalId}] are mounted under the
-// ledger:WriteLedger group (see internal/adapter/http/handler.go), so the gRPC
-// Apply path must resolve to the same scope. Without the explicit cases these
-// requests fell through to the ledger:WriteOps default, letting an OpsWrite-only
-// token manage indexes over gRPC while HTTP required LedgerWrite.
+// Index writes use the same dedicated scope over HTTP and gRPC Apply.
 func TestRequiredScopeForRequest_IndexManagement(t *testing.T) {
 	t.Parallel()
 
@@ -51,9 +45,22 @@ func TestRequiredScopeForRequest_IndexManagement(t *testing.T) {
 	for _, tc := range indexRequests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, ScopeLedgersWrite, RequiredScopeForRequest(tc.req))
+			assert.Equal(t, ScopeIndexesWrite, RequiredScopeForRequest(tc.req))
 		})
 	}
+}
+
+func TestIndexRequestCompatibilityIsLimitedToExistingMutations(t *testing.T) {
+	t.Parallel()
+	legacy := map[Scope]struct{}{ScopeLedgersWrite: {}}
+	for _, req := range []*servicepb.Request{
+		{Type: &servicepb.Request_CreateIndex{}},
+		{Type: &servicepb.Request_DropIndex{}},
+	} {
+		assert.True(t, HasRequiredScopeForRequest(legacy, req))
+	}
+	assert.False(t, HasScope(legacy, ScopeIndexesWrite), "generic scope checks must not imply index writes")
+	assert.False(t, HasRequiredScopeForRequest(legacy, &servicepb.Request{Type: &servicepb.Request_AddEventsSink{}}))
 }
 
 func TestRequiredScopeForRequest_OpsWrite(t *testing.T) {
