@@ -204,7 +204,7 @@ func modelAggregate(ls oracle.LedgerState, filter *commonpb.QueryFilter, opts ag
 // modelAggregateGroups is the per-prefix prediction: one group per request
 // entry, in request order, each folding the accounts that entry claims. An
 // entry claiming no account still gets its (empty) group.
-func modelAggregateGroups(ls oracle.LedgerState, filter *ledgerpb.QueryFilter, opts aggOptions) []aggGroup {
+func modelAggregateGroups(ls oracle.LedgerState, filter *commonpb.QueryFilter, opts aggOptions) []aggGroup {
 	groups := make([]aggGroup, 0, len(opts.groupByPrefixes))
 
 	for i, prefix := range opts.groupByPrefixes {
