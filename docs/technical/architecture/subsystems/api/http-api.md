@@ -29,6 +29,35 @@ The endpoint retains its 10-second header read timeout and 120-second idle timeo
 
 ## HTTP REST API
 
+### Explicit metadata values
+
+HTTP metadata writes accept the existing scalar JSON values by default. A
+client that needs to retain the gRPC `MetadataValue` variant can supply an
+object for each value: `{"type":"string","value":"42"}`,
+`{"type":"int64","value":"42"}`,
+`{"type":"uint64","value":"42"}`,
+`{"type":"datetime","value":"2020-01-01T00:00:00Z"}`,
+`{"type":"bool","value":true}`, or
+`{"type":"null","original":"unparseable"}`. The two integer variants use
+decimal strings so clients can retain all 64 bits. Datetimes use RFC3339 and
+are stored at microsecond precision. The envelope must have exactly the
+documented keys; unknown variants and malformed values return 400.
+
+The same input form applies to ledger, account and transaction metadata saves,
+ledger creation, transaction creation and revert, and bulk actions. A plain
+JSON `null` retains the existing omission behavior on writes; an absent key is
+also omitted. A typed null is an actual metadata value carrying its `original`
+string. Explicit deletion still uses the dedicated DELETE operation.
+
+Responses remain scalar JSON unless the caller sends
+`Accept: application/vnd.formance.typed-metadata+json`. With that exact Accept
+value, metadata values in account, transaction, ledger, log and mutation
+responses use the explicit objects above. Other response fields retain their
+existing JSON shape. The response Content-Type echoes the selected media type.
+This changes only the HTTP adapter's JSON projection; gRPC, Raft, audit and
+persisted representations are unchanged, and the service protocol revision
+remains 40.
+
 `POST /v3/numscripts/analyze` accepts JSON `{ "source": "...", "version": "v1" }`
 under query-read authorization. A valid source returns its sorted external
 inputs; invalid source or version returns typed diagnostics in a 200 response.

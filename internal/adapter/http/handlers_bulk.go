@@ -321,7 +321,7 @@ func writeBulkResponse(w http.ResponseWriter, r *http.Request, elements []*servi
 					}
 				case *commonpb.LedgerLogPayload_AccountMetadataUpdated:
 					if !skipResponse {
-						data = commonpb.AccountMetadataToAnyMap(p.AccountMetadataUpdated.GetAccountMetadata())
+						data = commonpb.AccountMetadataToHTTPMap(p.AccountMetadataUpdated.GetAccountMetadata())
 					}
 				case *commonpb.LedgerLogPayload_OrderSkipped:
 					data = OrderSkippedResponse{

@@ -2,6 +2,8 @@ package http
 
 import (
 	"encoding/base64"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,8 +14,31 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/adapter/apitrace"
 	"github.com/formancehq/ledger/v3/internal/adapter/json"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 )
+
+const typedMetadataMediaType = "application/vnd.formance.typed-metadata+json"
+
+func metadataResponseOptions(r *http.Request) []jsonv2.Options {
+	if r == nil || r.Header.Get("Accept") != typedMetadataMediaType {
+		return nil
+	}
+	return []jsonv2.Options{jsonv2.WithMarshalers(jsonv2.MarshalToFunc(func(enc *jsontext.Encoder, value commonpb.HTTPMetadataValue) error {
+		typed, err := commonpb.MetadataValueToTypedAny(value.Value)
+		if err != nil {
+			return err
+		}
+		return json.MarshalEncode(enc, typed)
+	}))}
+}
+
+func metadataResponseContentType(r *http.Request) string {
+	if r != nil && r.Header.Get("Accept") == typedMetadataMediaType {
+		return typedMetadataMediaType
+	}
+	return "application/json"
+}
 
 // ErrorResponse represents an error response structure.
 type ErrorResponse struct {
@@ -30,10 +55,12 @@ type BaseResponse[T any] struct {
 // It streams JSON directly into the ResponseWriter with request-scoped
 // large-integer options, avoiding an intermediate byte buffer.
 func writeJSONResponse(w http.ResponseWriter, r *http.Request, statusCode int, data any) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Add("Vary", "Accept")
+	w.Header().Set("Content-Type", metadataResponseContentType(r))
 	w.WriteHeader(statusCode)
 
-	if err := json.MarshalWriteWithOptions(w, data, bigIntegerEncoding(r)); err != nil {
+	options := append([]jsonv2.Options{bigIntegerEncoding(r)}, metadataResponseOptions(r)...)
+	if err := json.MarshalWriteWithOptions(w, data, options...); err != nil {
 		// Headers already sent; log but can't change the status code.
 		_, _ = fmt.Fprintf(w, `{"errorCode":"INTERNAL_ERROR","errorMessage":"failed to marshal response: %s"}`, err.Error())
 	}
@@ -86,7 +113,8 @@ func writeCreated(w http.ResponseWriter, r *http.Request, data any) {
 // fail, so buffering would only add an allocation.
 func writeOKChecked(w http.ResponseWriter, r *http.Request, data any) {
 	writeOKCheckedEncoded(w, r, data, func(value any) ([]byte, error) {
-		return json.MarshalWithOptions(value, bigIntegerEncoding(r))
+		options := append([]jsonv2.Options{bigIntegerEncoding(r)}, metadataResponseOptions(r)...)
+		return json.MarshalWithOptions(value, options...)
 	})
 }
 
@@ -102,7 +130,8 @@ func writeCheckedJSONResponse(w http.ResponseWriter, r *http.Request, value any,
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Add("Vary", "Accept")
+	w.Header().Set("Content-Type", metadataResponseContentType(r))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }

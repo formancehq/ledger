@@ -1,6 +1,7 @@
 package http
 
 import (
+	jsonv2 "encoding/json/v2"
 	"net/http"
 	"slices"
 	"strings"
@@ -124,6 +125,7 @@ func pageSorted[T any](q pageQuery, rows []T, keyOf func(T) string) ([]T, pageLi
 // any header is written, so a marshal failure is a clean 500.
 func writePageOK(w http.ResponseWriter, r *http.Request, data any, links pageLinks) {
 	writeCheckedJSONResponse(w, r, pagedResponse{Data: data, Next: links.Next, Previous: links.Previous, HasMore: links.HasMore}, func(value any) ([]byte, error) {
-		return json.MarshalWithOptions(value, bigIntegerEncoding(r))
+		options := append([]jsonv2.Options{bigIntegerEncoding(r)}, metadataResponseOptions(r)...)
+		return json.MarshalWithOptions(value, options...)
 	})
 }

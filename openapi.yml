@@ -10,6 +10,11 @@ info:
     and nonempty. With neither header present, the ordinary unsigned REST body applies.
     Signing headers with a non-JSON or missing content type, or on other /v3
     operations, reject with HTTP 415 and an ErrorResponse JSON body.
+    Metadata fields accept explicit type/value objects alongside legacy scalar
+    values. Responses retain scalar metadata by default; request explicit
+    objects with Accept: application/vnd.formance.typed-metadata+json. That
+    response media type changes only metadata values, leaving the surrounding
+    response shape intact.
   version: 1.0.0
   contact:
     name: Formance
@@ -6511,7 +6516,11 @@ components:
 
     MetadataValue:
       description: >-
-        A typed metadata value (string, integer, boolean, or null). Integer
+        A metadata scalar or an explicit typed value object. The default HTTP
+        response uses scalars. Send Accept:
+        application/vnd.formance.typed-metadata+json to receive explicit
+        objects in metadata fields. A plain null is omitted on writes; an
+        explicit {type: null, original: ...} is a stored typed null. Integer
         numbers are decoded exactly, including int64 bounds and values beyond
         2^53. Integral decimal and exponent spellings are accepted; fractions
         and out-of-range values are rejected. String values must not contain
@@ -6533,6 +6542,36 @@ components:
           maximum: 18446744073709551615
           description: Negative values fit int64; nonnegative values fit uint64.
         - type: boolean
+        - $ref: '#/components/schemas/ExplicitMetadataValue'
+
+    ExplicitMetadataValue:
+      description: >-
+        Explicit HTTP metadata variant. int64 and uint64 values are decimal
+        strings; datetime values are RFC3339 strings. A null variant uses
+        original in place of value to preserve the source text.
+      oneOf:
+        - type: object
+          required: [type, original]
+          additionalProperties: false
+          properties:
+            type:
+              type: string
+              enum: ['null']
+            original:
+              type: string
+        - type: object
+          required: [type, value]
+          additionalProperties: false
+          properties:
+            type:
+              type: string
+              enum: [string, int64, uint64, datetime, bool]
+            value:
+              description: >-
+                String for string/int64/uint64/datetime; boolean for bool.
+              oneOf:
+                - type: string
+                - type: boolean
 
     MetadataFieldTypeCommand:
       type: object

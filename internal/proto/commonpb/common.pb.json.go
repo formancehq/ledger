@@ -423,7 +423,7 @@ func (x *Account) jsonValue() *accountJSON {
 	}
 
 	return &accountJSON{
-		Address: x.GetAddress(), Metadata: MetadataToAnyMap(x.GetMetadata()), Volumes: volumes,
+		Address: x.GetAddress(), Metadata: MetadataToHTTPMap(x.GetMetadata()), Volumes: volumes,
 		FirstUsage: x.GetFirstUsage(), InsertionDate: x.GetInsertionDate(), UpdatedAt: x.GetUpdatedAt(),
 	}
 }
@@ -434,12 +434,12 @@ func (x *Account) jsonValue() *accountJSON {
 // The LedgerLog type already identifies this payload, so a second
 // accountMetadata field would add an unnecessary envelope.
 func (x *AccountMetadataUpdated) MarshalJSON() ([]byte, error) {
-	return json.Marshal(AccountMetadataToAnyMap(x.GetAccountMetadata()))
+	return json.Marshal(AccountMetadataToHTTPMap(x.GetAccountMetadata()))
 }
 
 // MarshalJSONTo preserves the same projection with the request-scoped codec.
 func (x *AccountMetadataUpdated) MarshalJSONTo(enc *jsontext.Encoder) error {
-	return json.MarshalEncode(enc, AccountMetadataToAnyMap(x.GetAccountMetadata()))
+	return json.MarshalEncode(enc, AccountMetadataToHTTPMap(x.GetAccountMetadata()))
 }
 
 // MarshalJSON implements json.Marshaler for CreatedTransaction. Post-commit
@@ -470,7 +470,7 @@ func (x *CreatedTransaction) jsonValue() (any, error) {
 		AccountMetadata map[string]map[string]any `json:"accountMetadata,omitempty"`
 	}{
 		Transaction:     x.GetTransaction(),
-		AccountMetadata: AccountMetadataToAnyMap(x.GetAccountMetadata()),
+		AccountMetadata: AccountMetadataToHTTPMap(x.GetAccountMetadata()),
 	}, nil
 }
 
@@ -508,16 +508,32 @@ func (x *RevertedTransaction) jsonValue() (any, error) {
 
 // MarshalJSON emits the v2 targetType/targetId layout with v3 typed metadata.
 func (x *SavedMetadata) MarshalJSON() ([]byte, error) {
+	value, err := x.jsonValue()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(value)
+}
+
+func (x *SavedMetadata) MarshalJSONTo(enc *jsontext.Encoder) error {
+	value, err := x.jsonValue()
+	if err != nil {
+		return err
+	}
+	return json.MarshalEncode(enc, value)
+}
+
+func (x *SavedMetadata) jsonValue() (any, error) {
 	targetID, err := logMetadataTargetID(x.GetTarget())
 	if err != nil {
 		return nil, err
 	}
 
-	return json.Marshal(&struct {
+	return &struct {
 		TargetType string         `json:"targetType"`
 		TargetID   any            `json:"targetId"`
 		Metadata   map[string]any `json:"metadata,omitempty"`
-	}{TargetType: x.GetTarget().AsConst(), TargetID: targetID, Metadata: MetadataToAnyMap(x.GetMetadata())})
+	}{TargetType: x.GetTarget().AsConst(), TargetID: targetID, Metadata: MetadataToHTTPMap(x.GetMetadata())}, nil
 }
 
 // MarshalJSON emits the v2 targetType/targetId layout.

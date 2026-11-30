@@ -2,6 +2,7 @@ package commonpb
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"math"
 	"strconv"
@@ -111,6 +112,68 @@ func MetadataToAnyMap(m map[string]*MetadataValue) map[string]any {
 	return result
 }
 
+// HTTPMetadataValue preserves the protobuf variant until the HTTP encoder
+// selects either the legacy scalar or the opt-in explicit representation.
+type HTTPMetadataValue struct{ Value *MetadataValue }
+
+// MetadataValueToTypedAny emits one unambiguous JSON object per protobuf
+// variant. Decimal strings avoid JavaScript's 53-bit integer limit.
+func MetadataValueToTypedAny(v *MetadataValue) (any, error) {
+	if v == nil {
+		return nil, fmt.Errorf("missing metadata value")
+	}
+	switch value := v.GetType().(type) {
+	case *MetadataValue_StringValue:
+		return map[string]any{"type": "string", "value": value.StringValue}, nil
+	case *MetadataValue_IntValue:
+		return map[string]any{"type": "int64", "value": strconv.FormatInt(value.IntValue, 10)}, nil
+	case *MetadataValue_UintValue:
+		return map[string]any{"type": "uint64", "value": strconv.FormatUint(value.UintValue, 10)}, nil
+	case *MetadataValue_DatetimeValue:
+		return map[string]any{"type": "datetime", "value": time.UnixMicro(value.DatetimeValue).UTC().Format(time.RFC3339Nano)}, nil
+	case *MetadataValue_BoolValue:
+		return map[string]any{"type": "bool", "value": value.BoolValue}, nil
+	case *MetadataValue_NullValue:
+		original := ""
+		if value.NullValue != nil {
+			original = value.NullValue.GetOriginal()
+		}
+		return map[string]any{"type": "null", "original": original}, nil
+	default:
+		return nil, fmt.Errorf("unsupported metadata value variant %T", v.GetType())
+	}
+}
+
+func (v HTTPMetadataValue) MarshalJSON() ([]byte, error) {
+	return jsonPkg.Marshal(MetadataValueToAny(v.Value))
+}
+
+// MetadataToHTTPMap keeps metadata variants available to request-scoped JSON
+// marshalers. The default encoding remains the legacy scalar representation.
+func MetadataToHTTPMap(m map[string]*MetadataValue) map[string]any {
+	if m == nil {
+		return nil
+	}
+	result := make(map[string]any, len(m))
+	for key, value := range m {
+		if value != nil {
+			result[key] = HTTPMetadataValue{Value: value}
+		}
+	}
+	return result
+}
+
+func AccountMetadataToHTTPMap(m map[string]*MetadataMap) map[string]map[string]any {
+	if m == nil {
+		return nil
+	}
+	result := make(map[string]map[string]any, len(m))
+	for key, value := range m {
+		result[key] = MetadataToHTTPMap(value.GetValues())
+	}
+	return result
+}
+
 // MetadataMapToAnyMap converts a *MetadataMap to map[string]any with typed values.
 func MetadataMapToAnyMap(mm *MetadataMap) map[string]any {
 	if mm == nil {
@@ -129,7 +192,8 @@ func MetadataMapToAnyMap(mm *MetadataMap) map[string]any {
 //   - string → string_value
 //   - float with decimal → error (floats not supported)
 //   - nil → signals deletion (returned as nil)
-//   - object/array → error
+//   - explicit {type,value} or {type:null,original} object → specified variant
+//   - other object/array → error
 func MetadataValueFromAny(v any) (*MetadataValue, error) {
 	switch val := v.(type) {
 	case nil:
@@ -174,8 +238,82 @@ func MetadataValueFromAny(v any) (*MetadataValue, error) {
 		}
 
 		return NewUintValue(uint64(val)), nil
+	case map[string]any:
+		return metadataValueFromEnvelope(val)
 	default:
-		return nil, fmt.Errorf("unsupported metadata value type %T (objects and arrays are not supported)", v)
+		return nil, fmt.Errorf("unsupported metadata value type %T (only explicit typed objects are supported)", v)
+	}
+}
+
+// metadataValueFromEnvelope accepts an explicit HTTP value without inferring its
+// variant from the JSON scalar. Numbers use decimal strings to retain all 64 bits.
+func metadataValueFromEnvelope(m map[string]any) (*MetadataValue, error) {
+	typeName, ok := m["type"].(string)
+	if !ok {
+		return nil, fmt.Errorf("metadata object requires a string type")
+	}
+	if typeName == "null" {
+		if len(m) != 2 {
+			return nil, fmt.Errorf("null metadata requires exactly type and original")
+		}
+		original, ok := m["original"].(string)
+		if !ok {
+			return nil, fmt.Errorf("null metadata original must be a string")
+		}
+		return NewNullValue(original), nil
+	}
+	if len(m) != 2 {
+		return nil, fmt.Errorf("typed metadata requires exactly type and value")
+	}
+	value, exists := m["value"]
+	if !exists || value == nil {
+		return nil, fmt.Errorf("typed metadata value is required")
+	}
+	switch typeName {
+	case "string":
+		s, ok := value.(string)
+		if !ok {
+			return nil, fmt.Errorf("string metadata value must be a string")
+		}
+		return NewStringValue(s), nil
+	case "bool":
+		b, ok := value.(bool)
+		if !ok {
+			return nil, fmt.Errorf("bool metadata value must be a boolean")
+		}
+		return NewBoolValue(b), nil
+	case "int64":
+		s, ok := value.(string)
+		if !ok {
+			return nil, fmt.Errorf("int64 metadata value must be a decimal string")
+		}
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid int64 metadata value: %w", err)
+		}
+		return NewIntValue(n), nil
+	case "uint64":
+		s, ok := value.(string)
+		if !ok {
+			return nil, fmt.Errorf("uint64 metadata value must be a decimal string")
+		}
+		n, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid uint64 metadata value: %w", err)
+		}
+		return NewUintValue(n), nil
+	case "datetime":
+		s, ok := value.(string)
+		if !ok {
+			return nil, fmt.Errorf("datetime metadata value must be an RFC3339 string")
+		}
+		micros, ok := ParseDatetimeMicros(s)
+		if !ok {
+			return nil, fmt.Errorf("invalid datetime metadata value %q", s)
+		}
+		return NewDatetimeValue(micros), nil
+	default:
+		return nil, fmt.Errorf("unsupported metadata type %q", typeName)
 	}
 }
 
@@ -301,12 +439,20 @@ func AccountMetadataToAnyMap(m map[string]*MetadataMap) map[string]map[string]an
 // MarshalJSON implements json.Marshaler for MetadataMap.
 // Outputs a flat JSON object with typed values: {"key": "str", "count": 42, "active": true}.
 func (mm *MetadataMap) MarshalJSON() ([]byte, error) {
-	m := MetadataMapToAnyMap(mm)
+	m := MetadataToHTTPMap(mm.GetValues())
 	if m == nil {
 		m = make(map[string]any)
 	}
 
 	return jsonPkg.Marshal(m)
+}
+
+func (mm *MetadataMap) MarshalJSONTo(enc *jsontext.Encoder) error {
+	m := MetadataToHTTPMap(mm.GetValues())
+	if m == nil {
+		m = map[string]any{}
+	}
+	return jsonPkg.MarshalEncode(enc, m)
 }
 
 // UnmarshalJSON implements json.Unmarshaler for MetadataMap.

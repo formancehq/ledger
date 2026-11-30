@@ -1,6 +1,7 @@
 package commonpb
 
 import (
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"fmt"
 
@@ -12,6 +13,22 @@ import (
 // Secret removal belongs to the external response boundary, not this codec:
 // internal configuration and authoritative records must retain their contents.
 func (x *LedgerInfo) MarshalJSON() ([]byte, error) {
+	value, err := x.jsonValue()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(value)
+}
+
+func (x *LedgerInfo) MarshalJSONTo(enc *jsontext.Encoder) error {
+	value, err := x.jsonValue()
+	if err != nil {
+		return err
+	}
+	return json.MarshalEncode(enc, value)
+}
+
+func (x *LedgerInfo) jsonValue() (any, error) {
 	mode := "NORMAL"
 	switch x.GetMode() {
 	case LedgerMode_LEDGER_MODE_NORMAL:
@@ -92,7 +109,7 @@ func (x *LedgerInfo) MarshalJSON() ([]byte, error) {
 		}
 	}
 
-	return json.Marshal(&struct {
+	return &struct {
 		Name                   string                           `json:"name"`
 		CreatedAt              *Timestamp                       `json:"createdAt,omitempty"`
 		DeletedAt              *Timestamp                       `json:"deletedAt,omitempty"`
@@ -104,7 +121,7 @@ func (x *LedgerInfo) MarshalJSON() ([]byte, error) {
 		DefaultEnforcementMode string                           `json:"defaultEnforcementMode"`
 		Metadata               map[string]any                   `json:"metadata,omitempty"`
 	}{x.GetName(), x.GetCreatedAt(), x.GetDeletedAt(), schema, mode, source,
-		progress, accounts, enforcement, MetadataToAnyMap(x.GetMetadata())})
+		progress, accounts, enforcement, MetadataToHTTPMap(x.GetMetadata())}, nil
 }
 
 type ledgerMetadataSchemaJSON struct {
