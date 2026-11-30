@@ -1553,11 +1553,11 @@ existing v3 paged-list default/cap rather than introducing a rejection limit.
 
 #### Migrating v2.4 query-template variables
 
-V2.4 interpolated `${name}` within string filter values. V3 prepared queries
-bind a parameter to an entire value: in a structured filter use
+V2.4 interpolated both `$name` and `${name}` within string filter values. V3
+prepared queries bind a parameter to an entire value: in a structured filter use
 `{"$param":"name"}`, and in a textual filter use an unquoted `$name` operand.
-Quoted strings, including `"${name}"` and `"banks:${iban}:"`, are literal
-strings in v3. Copying an old template without translating its variables can
+Quoted strings, including `"$name"`, `"${name}"` and `"banks:${iban}:"`, are
+literal strings in v3. Copying an old template without translating its variables can
 therefore create a valid query that matches the wrong data.
 
 Keep interpolation in the client. For a whole-value reference, translate
@@ -1576,10 +1576,12 @@ denotes a prefix only for a hardcoded value. For a dynamic prefix such as
 as `"banks:" + iban + ":"` in the client. The textual `^=` operator retains
 prefix matching without changing the prepared query for each value.
 
-Review every v2 string value containing `${...}` before migrating a template,
-including metadata, address, source, destination and reference conditions.
+Review every v2 string value containing `$name` or `${name}` before migrating a
+template, including metadata, address, source, destination and reference conditions.
+An unquoted `$name` operand in a v3 textual filter is a parameter reference;
+`"$name"` in a quoted textual filter or JSON string is a literal.
 V3 does not expand inline placeholders or reject legacy-looking strings. Keep
-literal values containing `$` or `${...}` valid; a blanket rejection would
+literal values containing `$`, `$name` or `${name}` valid; a blanket rejection would
 change the meaning of legitimate filters. Migrate old templates explicitly
 instead of relying on server-side detection.
 
