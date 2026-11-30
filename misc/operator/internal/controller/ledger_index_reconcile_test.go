@@ -135,6 +135,29 @@ func TestReconcileIndexesOldAuditCLI(t *testing.T) {
 	}
 }
 
+func TestReconcileIndexesOldAuditCLIKeepsAttributionPending(t *testing.T) {
+	t.Parallel()
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.UID = "resource-uid"
+	ledger.Spec.Name = "L"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
+	var commands [][]string
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		commands = append(commands, args)
+		if args[0] == "audit" {
+			return "", errors.New("unknown flag: --all")
+		}
+		if slices.Contains(args, "--creation-key-prefix") {
+			return `[]`, nil
+		}
+
+		return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
+	})
+	require.NoError(t, err)
+	require.False(t, synced, "initial-batch attribution must be retried after the CLI upgrade")
+	require.Len(t, commands, 3, "no singleton index needs mutation")
+}
+
 func TestReconcileIndexesAuditFailureDoesNotUseStaleStatus(t *testing.T) {
 	t.Parallel()
 	for _, malformed := range []bool{false, true} {

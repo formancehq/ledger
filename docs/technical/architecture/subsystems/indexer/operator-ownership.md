@@ -44,14 +44,18 @@ whose remaining orders create supported indexes for that same ledger. The
 orders and log sequences must cover the whole successful batch in order. Each
 current index must retain the batch timestamp as its creation date. The UID
 prevents a recreated CR from claiming a previous CR's indexes; date matching
-excludes known replacements. A failed audit read prevents drops. Initial
+excludes known replacements. An audit read failure other than the old-CLI
+compatibility case prevents all drops. Initial
 ownership is reconstructed even when Kubernetes status was lost and the spec
 is explicitly empty. An absent spec remains unmanaged.
 
 During an Operator-first upgrade, an older Ledger pod may reject `--all` or
 `--decode-orders`. The operator then continues singleton index attribution and
-defers initial-batch attribution until the Ledger pod is upgraded. Other audit
-errors still stop reconciliation before any index drop.
+defers initial-batch attribution until the Ledger pod is upgraded. It keeps
+`IndexesSynced=False` and requeues after the usual delay even when singleton
+indexes need no changes. The compatibility case may still drop independently
+attributed singleton indexes. Other audit errors stop reconciliation before
+any index drop.
 
 The FSM's effective timestamp advances strictly between proposals. The dedicated
 creation batch matters because multiple orders in one proposal share a date.

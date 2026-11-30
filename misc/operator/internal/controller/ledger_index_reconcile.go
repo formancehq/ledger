@@ -47,7 +47,7 @@ func (r *LedgerReconciler) handleIndexReconcile(ctx context.Context, ledger *led
 			Type:               conditionIndexesSynced,
 			Status:             metav1.ConditionFalse,
 			Reason:             "InProgress",
-			Message:            "index set changed; awaiting convergence",
+			Message:            "index set changed or initial index attribution pending; awaiting convergence",
 			ObservedGeneration: ledger.Generation,
 		})
 
@@ -223,5 +223,7 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	// createdOK/droppedOK, so partial progress on an error path is still
 	// recorded. A desired index already present without matching creation audit
 	// evidence is not adopted. The next pass reconstructs attribution again.
-	return !changed, nil
+	// An older CLI cannot establish initial-batch ownership. Even if singleton
+	// reconciliation made no changes, retry until the upgraded pod can answer.
+	return !changed && !oldAuditCLI, nil
 }
