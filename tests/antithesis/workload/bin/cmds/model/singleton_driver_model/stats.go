@@ -136,7 +136,7 @@ func (c *Checker) validateLedgerStats(maxTicket uint64, ledger string, stats *co
 	if !c.matchesModel(maxTicket, "STATSBOUNDS", func(base oracle.GlobalState) bool {
 		ls := base.Ledger(ledger)
 
-		return txCount == uint64(ls.Txs().Len()) && logCount == uint64(len(ls.LogDates()))
+		return txCount == modelCount(ls.Txs().Len()) && logCount == uint64(len(ls.LogDates()))
 	}) {
 		assert.Unreachable("singleton_driver_model: ledger stats boundaries outside model", internal.Details{
 			"ledger":         ledger,

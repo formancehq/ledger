@@ -216,7 +216,7 @@ func (c *EditableConfig) WriteYAML(w io.Writer) error {
 
 // ReadConfigFile reads an EditableConfig from a JSON or YAML file.
 func ReadConfigFile(path string) (*EditableConfig, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- The local CLI caller explicitly selects the config file.
 	if err != nil {
 		return nil, fmt.Errorf("read config file: %w", err)
 	}

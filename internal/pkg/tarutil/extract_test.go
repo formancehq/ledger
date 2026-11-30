@@ -46,6 +46,49 @@ type tarEntry struct {
 	content  string
 }
 
+func TestExtractTar_ConfinesWritesToExtractionDirectory(t *testing.T) {
+	t.Parallel()
+
+	nameFor := map[string]func(string) (string, string){
+		"traversal": func(_ string) (string, string) {
+			return "../outside/new.txt", "is not local to the extraction directory"
+		},
+		"absolute": func(outside string) (string, string) {
+			return filepath.ToSlash(filepath.Join(outside, "new.txt")), "is not local to the extraction directory"
+		},
+		"symlinked parent": func(_ string) (string, string) {
+			return "linked/new.txt", "creating parent directory for"
+		},
+	}
+	for test, entry := range nameFor {
+		t.Run(test, func(t *testing.T) {
+			t.Parallel()
+
+			base := t.TempDir()
+			target := filepath.Join(base, "target")
+			outside := filepath.Join(base, "outside")
+			require.NoError(t, os.Mkdir(target, 0o700))
+			require.NoError(t, os.Mkdir(outside, 0o700))
+			require.NoError(t, os.Symlink(outside, filepath.Join(target, "linked")))
+			sentinel := filepath.Join(outside, "sentinel.txt")
+			require.NoError(t, os.WriteFile(sentinel, []byte("keep"), 0o600))
+
+			name, wantError := entry(outside)
+			archive := createTarArchive(t, []tarEntry{
+				{name: name, mode: 0o600, typeflag: tar.TypeReg, content: "fixture"},
+			})
+			require.ErrorContains(t, ExtractTar(archive, target), wantError)
+			entries, err := os.ReadDir(outside)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			require.Equal(t, "sentinel.txt", entries[0].Name())
+			content, err := os.ReadFile(sentinel)
+			require.NoError(t, err)
+			require.Equal(t, "keep", string(content))
+		})
+	}
+}
+
 func TestExtractTar_SingleFile(t *testing.T) {
 	t.Parallel()
 

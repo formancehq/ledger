@@ -25,7 +25,7 @@ func projectionProbes(t *testing.T) map[string]uint32 {
 		base, precision := projectionProbe(generation.NewSource(tc))
 		require.Contains(tc, []string{"USD", "EUR", "COIN"}, base)
 		require.LessOrEqual(tc, precision, uint32(domain.MaxHasAssetPrecision))
-		asset := invariants.FormatAsset(base, uint8(precision))
+		asset := invariants.FormatAsset(base, uint8(precision)) // #nosec G115 -- the assertion above bounds precision.
 		require.NoError(tc, domain.ValidateAsset(asset))
 		actualBase, actualPrecision := invariants.ParseAssetPrecision(asset)
 		require.Equal(tc, base, actualBase)

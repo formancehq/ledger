@@ -290,7 +290,7 @@ func raftNodePresent(ctx context.Context, cfg *rest.Config, clientset kubernetes
 	}
 
 	for _, member := range state.Nodes {
-		if member.ID == uint32(nodeID) {
+		if int64(member.ID) == int64(nodeID) {
 			return true, nil
 		}
 	}

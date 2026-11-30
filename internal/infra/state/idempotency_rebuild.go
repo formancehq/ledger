@@ -60,7 +60,7 @@ func IdempotencyValueFromAudit(entry *auditpb.AuditEntry, items []*auditpb.Audit
 		return &commonpb.IdempotencyKeyValue{
 			Hash:             recomputeProposalHash(items),
 			FirstLogSequence: minSeq,
-			LogCount:         uint32(maxSeq - minSeq + 1),
+			LogCount:         uint32(maxSeq - minSeq + 1), // #nosec G115 -- The chain-verified audit outcome supplies the log bounds of one keyed proposal.
 			CreatedAt:        entry.GetTimestamp().GetData(),
 			ExpiresAt:        entry.GetIdempotency().GetExpiresAt(),
 		}, true

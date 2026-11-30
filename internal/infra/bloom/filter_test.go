@@ -1,12 +1,24 @@
 package bloom
 
 import (
+	"math"
 	"math/rand/v2"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestBlockedFilterRejectsAnUnrepresentableBlockCount(t *testing.T) {
+	t.Parallel()
+
+	require.PanicsWithValue(t, "bloom: filter exceeds the uint32 block index range", func() {
+		newBlockedFilter(maxBits+1, 2)
+	})
+	require.PanicsWithValue(t, "bloom: filter exceeds the uint32 block index range", func() {
+		optimize(math.MaxUint64, 0.01)
+	})
+}
 
 // testRNG returns a deterministic RNG for reproducible tests.
 func testRNG(seed uint64) *rand.Rand {

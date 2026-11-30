@@ -390,11 +390,12 @@ func (c *Checker) modelTxDump(ledger string, id uint64) string {
 	defer c.mu.Unlock()
 
 	txs := c.modelState.Ledger(ledger).Txs()
-	if id == 0 || id > uint64(txs.Len()) {
+	index, ok := modelTxIndex(id, txs.Len())
+	if !ok {
 		return "<absent>"
 	}
 
-	tx := txs.Get(int(id - 1))
+	tx := txs.Get(index)
 	parts := make([]string, 0, len(tx.Metadata()))
 	for k, v := range tx.Metadata() {
 		parts = append(parts, k+"="+oracle.MetaValueString(v))
@@ -463,11 +464,12 @@ func (c *Checker) modelTxMetaDump(ledger string, id uint64) string {
 	defer c.mu.Unlock()
 
 	txs := c.modelState.Ledger(ledger).Txs()
-	if id == 0 || id > uint64(txs.Len()) {
+	index, ok := modelTxIndex(id, txs.Len())
+	if !ok {
 		return "<no such tx in model>"
 	}
 
-	meta := txs.Get(int(id - 1)).Metadata()
+	meta := txs.Get(index).Metadata()
 	if len(meta) == 0 {
 		return "<no metadata>"
 	}

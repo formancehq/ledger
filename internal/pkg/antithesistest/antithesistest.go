@@ -72,7 +72,7 @@ func Emitted(ctx context.Context, dir, run, property string, condition bool) (fo
 
 	output := filepath.Join(dir, "assertions.jsonl")
 	pattern := "^" + strings.ReplaceAll(regexp.QuoteMeta(run), "/", "$/^") + "$"
-	cmd := exec.CommandContext(ctx, executable, "-test.run="+pattern, "-test.count=1", "-test.v")
+	cmd := exec.CommandContext(ctx, executable, "-test.run="+pattern, "-test.count=1", "-test.v") // #nosec G204 -- The test helper re-executes the current test binary with a quoted test name.
 	cmd.Env = append(os.Environ(), "ANTITHESIS_SDK_LOCAL_OUTPUT="+output)
 
 	logs, err := cmd.CombinedOutput()
@@ -88,7 +88,7 @@ func Emitted(ctx context.Context, dir, run, property string, condition bool) (fo
 		)
 	}
 
-	file, err := os.Open(output)
+	file, err := os.Open(output) // #nosec G304 -- The test helper reads its own output in a test temporary directory.
 	if err != nil {
 		return false, fmt.Errorf("opening the assertion output of %s: %w", run, err)
 	}

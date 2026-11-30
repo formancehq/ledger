@@ -57,7 +57,7 @@ func TestAPIBoundaryManifestContract(t *testing.T) {
 				require.NoError(t, marshalErr)
 				payload = encoded
 			}
-			require.NoError(t, os.WriteFile(filepath.Join(fixture.checkout, manifestPath), payload, 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(fixture.checkout, manifestPath), payload, 0o600)) // #nosec G703 -- The test copies a repository manifest into its temporary checkout.
 
 			// Leave the copied manifest untracked: the real launcher validates
 			// its shape/id and stops at the clean-HEAD gate, before any provider.

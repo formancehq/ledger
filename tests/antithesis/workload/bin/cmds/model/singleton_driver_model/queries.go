@@ -67,7 +67,7 @@ const (
 func queryPageSize(src *generation.Source) (requested, effective int) {
 	switch {
 	case oneIn(src, 32):
-		requested = serverMaxPageSize + 1 + int(src.Uint64Range(0, 64-1))
+		requested = serverMaxPageSize + 1 + int(src.Uint64Range(0, 64-1)) // #nosec G115 -- the generator bounds the offset to 63.
 	case oneIn(src, 16):
 		requested = 0
 	default:
@@ -142,7 +142,7 @@ func runAccountQuery(src *generation.Source, ctx context.Context, client service
 	stream, err := client.ListAccounts(readCtx, &servicepb.ListAccountsRequest{
 		Ledger: ledger,
 		Options: &commonpb.ListOptions{
-			PageSize: uint32(requestedPageSize),
+			PageSize: modelWireSize(requestedPageSize),
 			Cursor:   pageToken(cursor),
 			Reverse:  reverse,
 			Filter:   filter,
@@ -301,7 +301,7 @@ func runTransactionQuery(src *generation.Source, ctx context.Context, client ser
 	stream, err := client.ListTransactions(readCtx, &servicepb.ListTransactionsRequest{
 		Ledger: ledger,
 		Options: &commonpb.ListOptions{
-			PageSize: uint32(requestedPageSize),
+			PageSize: modelWireSize(requestedPageSize),
 			Cursor:   cursor,
 			Reverse:  reverse,
 			Filter:   filter,
@@ -800,7 +800,7 @@ func txRowsMatch(ls oracle.LedgerState, rows []txWindowRow, pageSize int, server
 		}
 
 		if serverTxs[j].GetId() == row.id {
-			if !txRecordMatches(txs.Get(int(row.id-1)), serverTxs[j]) {
+			if !txRecordMatches(txs.Get(int(row.id-1)), serverTxs[j]) { // #nosec G115 -- row IDs come from this model transaction list.
 				return false
 			}
 

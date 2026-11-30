@@ -129,6 +129,13 @@ cache cleanup.
 
 ### golangci-lint cross-worktree safety
 
+`just lint` runs `gosec` through the shared golangci-lint configuration for the
+root module, the operator, and the Antithesis model workload.
+For a proven false positive, use a rule-specific `#nosec` annotation and explain
+the relevant bound or source of the data. The root module exempts selected
+rules for fixture permissions, paths, subprocesses, conversions, and random
+data. Checks for embedded credentials, array bounds, and tainted inputs still run on tests.
+
 The development shell provides upstream golangci-lint v2.15.0 through
 `flake.lock`, without a source patch. Identical packages
 share cache entries across worktrees; current-module issue positions are stored

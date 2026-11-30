@@ -52,7 +52,7 @@ func main() {
 			}
 			groups = append(groups, selected...)
 		}
-		log.Printf("composer: scenario_blocks: SCENARIO=%s → %d groups selected", scenarioEnv, len(groups))
+		log.Printf("composer: scenario_blocks: SCENARIO=%q → %d groups selected", scenarioEnv, len(groups)) // #nosec G706 -- quoting escapes control characters.
 	}
 
 	block.RunLoop(ctx, client, groups)

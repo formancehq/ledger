@@ -29,7 +29,8 @@ func tlsDisableFixture(t *testing.T) (client.WithWatch, *ledgerv1alpha1.Cluster)
 	require.NoError(t, corev1.AddToScheme(scheme))
 	cluster := &ledgerv1alpha1.Cluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "tls-disable", Namespace: "default", UID: "tls-disable-cluster"},
-		Spec:       ledgerv1alpha1.ClusterSpec{Replicas: new(int32(1)), TLS: &ledgerv1alpha1.TLSConfig{Enabled: true, SecretName: "existing-certs", CASecretKey: "custom-ca.pem"}},
+		// #nosec G101 -- This test uses synthetic Secret and key names.
+		Spec: ledgerv1alpha1.ClusterSpec{Replicas: new(int32(1)), TLS: &ledgerv1alpha1.TLSConfig{Enabled: true, SecretName: "existing-certs", CASecretKey: "custom-ca.pem"}},
 	}
 	applyDefaults(cluster)
 	cluster.Spec.Persistence.DeletionProtection = new(false)

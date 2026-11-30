@@ -163,7 +163,7 @@ func main() {
 	}
 
 	checker := NewChecker(names, schemas)
-	checker.modelState = checker.modelState.WithQueryCheckpointLimit(uint64(envInt("MODEL_QUERY_CHECKPOINT_LIMIT", defaultModelCheckpointLimit)))
+	checker.modelState = checker.modelState.WithQueryCheckpointLimit(modelCount(envInt("MODEL_QUERY_CHECKPOINT_LIMIT", defaultModelCheckpointLimit)))
 	dialCtx, cancelDial := context.WithTimeout(ctx, 5*time.Second)
 	checkpointNodes, _ := internal.DialPerNode(dialCtx)
 	cancelDial()
@@ -650,7 +650,7 @@ func envInt(key string, def int) int {
 
 	v, err := strconv.Atoi(raw)
 	if err != nil || v < 1 {
-		log.Printf("warning: invalid %s=%q, using default %d", key, raw, def)
+		log.Printf("warning: invalid %q=%q, using default %d", key, raw, def) // #nosec G706 -- quoting escapes control characters.
 
 		return def
 	}

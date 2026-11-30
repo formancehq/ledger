@@ -146,20 +146,22 @@ func intCondAsUint(cond *commonpb.IntCondition) (*commonpb.UintCondition, bool) 
 	}
 
 	if cond.Min != nil {
-		if cond.GetMin() < 0 {
+		bound := cond.GetMin()
+		if bound < 0 {
 			return nil, false
 		}
 
-		v := uint64(cond.GetMin())
+		v := uint64(bound)
 		uc.Min = &v
 	}
 
 	if cond.Max != nil {
-		if cond.GetMax() < 0 {
+		bound := cond.GetMax()
+		if bound < 0 {
 			return nil, false
 		}
 
-		v := uint64(cond.GetMax())
+		v := uint64(bound)
 		uc.Max = &v
 	}
 

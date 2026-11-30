@@ -203,6 +203,7 @@ func TestEnsureBackupJobUsesCurrentTLSReferences(t *testing.T) {
 			sts := &appsv1.StatefulSet{}
 			require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: run.Namespace, Name: resourceName(cluster.Name)}, sts))
 			rendered := cluster.DeepCopy()
+			// #nosec G101 -- This test uses synthetic Secret and key names.
 			rendered.Spec.TLS = &ledgerv1alpha1.TLSConfig{Enabled: true, SecretName: "retained-certs", CASecretKey: "retained-ca.pem"}
 			sts.Spec = backupTLSWorkload(rendered, mode).Spec
 			require.NoError(t, c.Update(ctx, sts))

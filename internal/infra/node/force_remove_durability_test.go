@@ -184,7 +184,7 @@ func newForceRemoveHarness(
 	for i := 1; i < quorum; i++ {
 		require.NoError(t, rawNode.Step(&raftpb.Message{
 			Type: new(raftpb.MsgVoteResp),
-			From: new(voters[i]),
+			From: new(voters[i]), // #nosec G602 -- The fixture uses a nonempty voter list and quorum is at most len(voters).
 			To:   proto.Uint64(1),
 			Term: new(rawNode.Status().GetTerm()),
 		}))
@@ -197,7 +197,7 @@ func newForceRemoveHarness(
 	for i := 1; i < quorum; i++ {
 		require.NoError(t, rawNode.Step(&raftpb.Message{
 			Type:  new(raftpb.MsgAppResp),
-			From:  new(voters[i]),
+			From:  new(voters[i]), // #nosec G602 -- The fixture uses a nonempty voter list and quorum is at most len(voters).
 			To:    proto.Uint64(1),
 			Term:  new(rawNode.Status().GetTerm()),
 			Index: new(leaderIndex),

@@ -127,7 +127,7 @@ func main() {
 func generatedSigningKey(src *generation.Source) ed25519.PrivateKey {
 	seed := make([]byte, ed25519.SeedSize)
 	for i := range seed {
-		seed[i] = byte(src.Intn(256))
+		seed[i] = byte(src.Intn(256)) // #nosec G115 -- Intn bounds each byte to 0 through 255.
 	}
 
 	return ed25519.NewKeyFromSeed(seed)

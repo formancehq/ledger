@@ -113,7 +113,7 @@ func pageSorted[T any](q pageQuery, rows []T, keyOf func(T) string) ([]T, pageLi
 		rows = rows[start:]
 	}
 
-	if uint32(len(rows)) > q.fetchSize() {
+	if uint64(len(rows)) > uint64(q.fetchSize()) {
 		rows = rows[:q.fetchSize()]
 	}
 

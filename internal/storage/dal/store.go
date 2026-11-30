@@ -575,16 +575,16 @@ func NewStore(
 		"duration":               time.Since(openStart).String(),
 		"l0FileCount":            m.Levels[0].TablesCount,
 		"l0Size":                 m.Levels[0].TablesSize,
-		"l0SizeHuman":            humanize.IBytes(uint64(m.Levels[0].TablesSize)),
+		"l0SizeHuman":            humanize.IBytes(uint64(max(m.Levels[0].TablesSize, 0))), // #nosec G115 -- Clamp bytes below by zero.
 		"l1FileCount":            m.Levels[1].TablesCount,
 		"l1Size":                 m.Levels[1].TablesSize,
-		"l1SizeHuman":            humanize.IBytes(uint64(m.Levels[1].TablesSize)),
+		"l1SizeHuman":            humanize.IBytes(uint64(max(m.Levels[1].TablesSize, 0))), // #nosec G115 -- Clamp bytes below by zero.
 		"memTableCount":          m.MemTable.Count,
 		"memTableSize":           m.MemTable.Size,
 		"memTableSizeHuman":      humanize.IBytes(m.MemTable.Size),
 		"compactionCount":        m.Compact.Count,
 		"compactionDebt":         m.Compact.InProgressBytes,
-		"compactionDebtHuman":    humanize.IBytes(uint64(m.Compact.InProgressBytes)),
+		"compactionDebtHuman":    humanize.IBytes(uint64(max(m.Compact.InProgressBytes, 0))), // #nosec G115 -- Clamp bytes below by zero.
 		"compactionEstDebt":      m.Compact.EstimatedDebt,
 		"compactionEstDebtHuman": humanize.IBytes(m.Compact.EstimatedDebt),
 		"walFilesCount":          m.WAL.Files,
@@ -597,8 +597,11 @@ func NewStore(
 	// Calculate the oldest checkpoint that should exist
 	// based on latest checkpoint and max checkpoints configuration
 	var oldestCheckpoint uint64
-	if latestCheckpointID >= uint64(cfg.MaxCheckpoints) {
-		oldestCheckpoint = latestCheckpointID - uint64(cfg.MaxCheckpoints) + 1
+	if cfg.MaxCheckpoints >= 0 {
+		keep := uint64(cfg.MaxCheckpoints)
+		if latestCheckpointID >= keep {
+			oldestCheckpoint = latestCheckpointID - keep + 1
+		}
 	}
 
 	store := &Store{
@@ -902,11 +905,16 @@ func (s *Store) cleanupOldCheckpoints() error {
 
 	// If we haven't reached maxCheckpoints yet there's nothing to keep
 	// below 0; skip the scan.
-	if newCheckpoint < uint64(s.maxCheckpoints) {
+	if s.maxCheckpoints < 0 {
+		// Preserve the existing no-pruning behavior for negative configuration.
+		return nil
+	}
+	keep := uint64(s.maxCheckpoints)
+	if newCheckpoint < keep {
 		return nil
 	}
 
-	oldestToKeep := newCheckpoint - uint64(s.maxCheckpoints) + 1
+	oldestToKeep := newCheckpoint - keep + 1
 	checkpointsPath := filepath.Join(s.dataDir, checkpointsDir)
 
 	// cleanupOldCheckpoints runs only after CreateSnapshot's db.Checkpoint()
@@ -971,7 +979,7 @@ func (s *Store) GetCurrentCheckpointID() uint64 {
 func (s *Store) CreateTemporaryCheckpoint(name string) (string, error) {
 	path := filepath.Join(s.dataDir, temporaryCheckpointsDir, name)
 
-	err := os.MkdirAll(filepath.Dir(path), 0755)
+	err := os.MkdirAll(filepath.Dir(path), 0o750)
 	if err != nil {
 		return "", fmt.Errorf("creating temporary checkpoint directory: %w", err)
 	}
@@ -1055,7 +1063,7 @@ func (s *Store) CreateQueryCheckpoint(id uint64) (_ string, err error) {
 		return dir, nil
 	}
 
-	if err := os.MkdirAll(base, 0755); err != nil {
+	if err := os.MkdirAll(base, 0o750); err != nil {
 		return "", fmt.Errorf("creating query checkpoint directory: %w", err)
 	}
 
@@ -1271,7 +1279,7 @@ func (s *Store) PrepareCheckpointRestore(checkpointID uint64) (string, error) {
 	}
 
 	// Create the directory
-	err = os.MkdirAll(checkpointDir, 0755)
+	err = os.MkdirAll(checkpointDir, 0o750)
 	if err != nil {
 		return "", fmt.Errorf("creating checkpoint directory: %w", err)
 	}
@@ -1291,7 +1299,7 @@ func (s *Store) PrepareIncomingRestore() (string, error) {
 		return "", fmt.Errorf("removing existing incoming directory: %w", err)
 	}
 
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", fmt.Errorf("creating incoming directory: %w", err)
 	}
 
@@ -1314,7 +1322,7 @@ func (s *Store) ActivateIncomingRestore() (uint64, error) {
 	// was created as a side effect of PrepareIncomingRestore; now staging
 	// lives elsewhere and the parent may not exist on a freshly initialised
 	// follower whose first checkpoint comes from the leader.
-	if err := os.MkdirAll(targetParent, 0755); err != nil {
+	if err := os.MkdirAll(targetParent, 0o750); err != nil {
 		return 0, fmt.Errorf("creating checkpoints directory: %w", err)
 	}
 
@@ -1958,12 +1966,10 @@ func HardLink(srcDir, dstDir string) error {
 			return fsyncDir(dstPath)
 
 		case info.Mode().Type() == 0: // regular file
-			err := os.Link(path, dstPath)
+			err := os.Link(path, dstPath) // #nosec G122 -- Both the source checkpoint and temporary destination are owned by the local store.
 			if err != nil {
 				return fmt.Errorf("hardlink %s -> %s: %w", path, dstPath, err)
 			}
-
-			_ = os.Chmod(dstPath, info.Mode().Perm())
 
 			return nil
 
@@ -1973,7 +1979,7 @@ func HardLink(srcDir, dstDir string) error {
 				return fmt.Errorf("readlink %s: %w", path, err)
 			}
 
-			if err := os.Symlink(target, dstPath); err != nil {
+			if err := os.Symlink(target, dstPath); err != nil { // #nosec G122 -- Copies a local store symlink without resolving its target.
 				return fmt.Errorf("symlink %s -> %s: %w", dstPath, target, err)
 			}
 
@@ -2008,7 +2014,7 @@ func fsyncDir(dir string) error {
 		return nil
 	}
 
-	f, err := os.Open(dir)
+	f, err := os.Open(dir) // #nosec G304 -- The caller supplies a local store directory for fsync.
 	if err != nil {
 		return fmt.Errorf("open dir for fsync %s: %w", dir, err)
 	}

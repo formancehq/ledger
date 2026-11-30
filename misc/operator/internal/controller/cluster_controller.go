@@ -598,11 +598,11 @@ func validatePeerPortImmutability(ledger *ledgerv1alpha1.Cluster, statefulSet *a
 		if env.Name != "GRPC_PEER_PORT" {
 			continue
 		}
-		persistedPort, err := strconv.Atoi(env.Value)
+		persistedPort, err := strconv.ParseInt(env.Value, 10, 32)
 		if err != nil {
 			return fmt.Errorf("existing StatefulSet has invalid GRPC_PEER_PORT %q: %w", env.Value, err)
 		}
-		if int32(persistedPort) != grpcPeerPort(ledger) {
+		if persistedPort != int64(grpcPeerPort(ledger)) {
 			return fmt.Errorf("grpcPeerPort is immutable after initialization: StatefulSet uses %d, requested %d", persistedPort, grpcPeerPort(ledger))
 		}
 

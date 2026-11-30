@@ -226,8 +226,8 @@ func (e *ErrSinkAlreadyExists) FailureDetails() *commonpb.FailureDetails {
 func (e *ErrSinkBatchSizeTooLarge) FailureDetails() *commonpb.FailureDetails {
 	return &commonpb.FailureDetails{Kind: &commonpb.FailureDetails_SinkBatchSizeTooLarge{SinkBatchSizeTooLarge: &commonpb.SinkBatchSizeTooLargeDetails{
 		Name:      new(e.Name),
-		BatchSize: new(uint64(e.BatchSize)),
-		Max:       new(uint64(e.Max)),
+		BatchSize: new(uint64(e.BatchSize)), // #nosec G115 -- BatchSize and Max are nonnegative order counts.
+		Max:       new(uint64(e.Max)),       // #nosec G115 -- BatchSize and Max are nonnegative order counts.
 	}}}
 }
 

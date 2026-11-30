@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -379,6 +380,18 @@ func (p *QueryProfile) WallDuration() time.Duration {
 	return p.ServerDuration + p.DeliverDuration
 }
 
+// profileCount preserves the published signed field without wrapping large counts.
+func profileCount(count int) int32 {
+	if count > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if count < 0 {
+		return 0
+	}
+
+	return int32(count)
+}
+
 // ToProto converts the profile to its protobuf representation.
 func (p *QueryProfile) ToProto() *servicepb.QueryProfile {
 	if p == nil {
@@ -388,10 +401,10 @@ func (p *QueryProfile) ToProto() *servicepb.QueryProfile {
 	pb := &servicepb.QueryProfile{
 		IndexDurationUs:      p.IndexDuration.Microseconds(),
 		EnrichmentDurationUs: p.EnrichmentDuration.Microseconds(),
-		ItemsCollected:       int32(p.ItemsCollected),
-		EnrichedCount:        int32(p.EnrichedCount),
-		MaterializedRanges:   int32(p.MaterializedRanges),
-		MaterializedItems:    int32(p.MaterializedItems),
+		ItemsCollected:       profileCount(p.ItemsCollected),
+		EnrichedCount:        profileCount(p.EnrichedCount),
+		MaterializedRanges:   profileCount(p.MaterializedRanges),
+		MaterializedItems:    profileCount(p.MaterializedItems),
 		ServerDurationUs:     p.ServerDuration.Microseconds(),
 		PrepareDurationUs:    p.PrepareDuration.Microseconds(),
 		ExecuteDurationUs:    p.ExecuteDuration.Microseconds(),
@@ -421,7 +434,7 @@ func (s *IteratorStats) ToProto() *servicepb.IteratorProfile {
 		SeekCalls:          s.SeekCalls,
 		DurationUs:         s.Duration.Microseconds(),
 		ItemsEmitted:       s.ItemsEmitted,
-		MaterializedRanges: int32(s.MaterializedRanges),
+		MaterializedRanges: profileCount(s.MaterializedRanges),
 		MaterializedItems:  int64(s.MaterializedItems),
 		ItemsSkipped:       s.ItemsSkipped,
 	}

@@ -279,7 +279,7 @@ func (o *Observer) comparePeerAtHead(ctx context.Context, id uint64, cursor *pee
 	}
 	advanceCursor(cursor, last)
 	cursor.lastMismatch = ""
-	o.checkedLogs.Add(ctx, int64(last-first+1), attrs)
+	o.checkedLogs.Add(ctx, int64(last-first+1), attrs) // #nosec G115 -- This diagnostic counter records the number of logs in the bounded scanned batch.
 	o.duration.Record(ctx, time.Since(started).Seconds(), attrs)
 }
 

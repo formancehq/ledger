@@ -6,5 +6,5 @@ import "time"
 type Config struct {
 	Enabled  bool
 	MinAge   time.Duration
-	MaxBytes int
+	MaxBytes uint64
 }

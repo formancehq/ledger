@@ -129,7 +129,7 @@ func TestAdmissionRejectsNonURLConnectionsBeforeProposal(t *testing.T) {
 			Name: "events", Type: &commonpb.SinkConfig_Nats{Nats: &commonpb.NatsSinkConfig{Url: "nats://alice:canary@:65536", Topic: "events"}},
 		}}}}, ErrSinkNATSURLInvalid},
 		{"NATS host port out of range", &servicepb.Request{Type: &servicepb.Request_AddEventsSink{AddEventsSink: &servicepb.AddEventsSinkRequest{Config: &commonpb.SinkConfig{
-			Name: "events", Type: &commonpb.SinkConfig_Nats{Nats: &commonpb.NatsSinkConfig{Url: "nats://alice:canary@one:65536", Topic: "events"}},
+			Name: "events", Type: &commonpb.SinkConfig_Nats{Nats: &commonpb.NatsSinkConfig{Url: "nats://alice:canary@one:65536", Topic: "events"}}, // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 		}}}}, ErrSinkNATSURLInvalid},
 		{"ClickHouse multi host port out of range", &servicepb.Request{Type: &servicepb.Request_AddEventsSink{AddEventsSink: &servicepb.AddEventsSinkRequest{Config: &commonpb.SinkConfig{
 			Name: "events", Type: &commonpb.SinkConfig_Clickhouse{Clickhouse: &commonpb.ClickHouseSinkConfig{Dsn: "clickhouse://alice:canary@one:65536,two:9000/ledger"}},

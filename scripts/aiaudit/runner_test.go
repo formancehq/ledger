@@ -323,7 +323,7 @@ func copyFile(t *testing.T, source, destination string) {
 	t.Helper()
 	contents, err := os.ReadFile(source)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(destination, contents, 0o600))
+	require.NoError(t, os.WriteFile(destination, contents, 0o600)) // #nosec G703 -- The test supplies the destination inside its temporary fixture checkout.
 }
 
 func requireJSONEqual(t *testing.T, expected map[string]any, path string) {
