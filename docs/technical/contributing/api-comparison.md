@@ -1551,6 +1551,39 @@ Prepared queries replace schema-defined v2 query templates, executed through
 cursor envelopes retain intentional v3 semantics. The LIST policy follows the
 existing v3 paged-list default/cap rather than introducing a rejection limit.
 
+#### Migrating v2.4 query-template variables
+
+V2.4 interpolated `${name}` within string filter values. V3 prepared queries
+bind a parameter to an entire value: in a structured filter use
+`{"$param":"name"}`, and in a textual filter use an unquoted `$name` operand.
+Quoted strings, including `"${name}"` and `"banks:${iban}:"`, are literal
+strings in v3. Copying an old template without translating its variables can
+therefore create a valid query that matches the wrong data.
+
+Keep interpolation in the client. For a whole-value reference, translate
+`{"$match":{"address":"${account}"}}` to
+`{"$match":{"address":{"$param":"account"}}}` and supply the complete
+address as the `account` execution parameter. For inline interpolation, translate
+`{"$match":{"address":"banks:${iban}"}}` to
+`{"$match":{"address":{"$param":"address"}}}`. Construct the `address`
+parameter as `"banks:" + iban` in the client before execution.
+
+Check whether the old address filter matched exactly or by prefix. A trailing
+`:` on a hardcoded v3 address match denotes a prefix, but a parameterized
+address match is exact through the REST JSON form. A v2 template with a
+dynamic prefix, such as `"banks:${iban}:"`, cannot be migrated to a single
+REST prepared query with an address parameter while preserving prefix matches.
+Construct a concrete prefix filter in the client for each distinct prefix and
+use a query surface that accepts that filter. Do not convert it to a
+parameterized exact match.
+
+Review every v2 string value containing `${...}` before migrating a template,
+including metadata, address, source, destination and reference conditions.
+V3 does not expand inline placeholders or reject legacy-looking strings. Keep
+literal values containing `$` or `${...}` valid; a blanket rejection would
+change the meaning of legitimate filters. Migrate old templates explicitly
+instead of relying on server-side detection.
+
 A page token is relative to the requested order, so every page of a walk
 repeats the same `reverse` and filter.
 
