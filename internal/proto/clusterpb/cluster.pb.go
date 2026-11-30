@@ -68,8 +68,9 @@ func (x *GetClusterStateRequest) GetNodeId() uint64 {
 }
 
 type BeginDrainRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Epoch         string                 `protobuf:"bytes,1,opt,name=epoch,proto3" json:"epoch,omitempty"` // Stable operator-generated ID for retry after timeout.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stable operator-generated ID for retry after timeout.
+	Epoch         string `protobuf:"bytes,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -164,8 +165,9 @@ func (x *BeginDrainResponse) GetMembers() []uint64 {
 }
 
 type EndDrainRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Epoch         string                 `protobuf:"bytes,1,opt,name=epoch,proto3" json:"epoch,omitempty"` // Must match the active drain epoch.
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Must match the active drain epoch.
+	Epoch         string `protobuf:"bytes,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3053,14 +3055,14 @@ const file_cluster_proto_rawDesc = "" +
 	"\n" +
 	"\rcluster.proto\x12\acluster\x1a\fcommon.proto\"1\n" +
 	"\x16GetClusterStateRequest\x12\x17\n" +
-	"\anode_id\x18\x01 \x01(\x04R\x06nodeId\"q\n" +
-	"\x11BeginDrainRequest\x12\\\n" +
-	"\x05epoch\x18\x01 \x01(\tBF\xf8\xd5\"\x01\x92\xd6\"'drain epoch must contain 1 to 128 bytes\x9a\xd6\"\x13DRAIN_EPOCH_INVALIDR\x05epoch\"W\n" +
+	"\anode_id\x18\x01 \x01(\x04R\x06nodeId\"v\n" +
+	"\x11BeginDrainRequest\x12a\n" +
+	"\x05epoch\x18\x01 \x01(\tBK\xf8\xd5\"\x01\x80\xd6\"\x80\x01\x92\xd6\"'drain epoch must contain 1 to 128 bytes\x9a\xd6\"\x13DRAIN_EPOCH_INVALIDR\x05epoch\"W\n" +
 	"\x12BeginDrainResponse\x12!\n" +
 	"\fcutoff_index\x18\x01 \x01(\x06R\vcutoffIndex\x12\x18\n" +
-	"\amembers\x18\x02 \x03(\x04R\amembers:\x04\xd8\xd5\"\x01\"o\n" +
-	"\x0fEndDrainRequest\x12\\\n" +
-	"\x05epoch\x18\x01 \x01(\tBF\xf8\xd5\"\x01\x92\xd6\"'drain epoch must contain 1 to 128 bytes\x9a\xd6\"\x13DRAIN_EPOCH_INVALIDR\x05epoch\"W\n" +
+	"\amembers\x18\x02 \x03(\x04R\amembers:\x04\xd8\xd5\"\x01\"t\n" +
+	"\x0fEndDrainRequest\x12a\n" +
+	"\x05epoch\x18\x01 \x01(\tBK\xf8\xd5\"\x01\x80\xd6\"\x80\x01\x92\xd6\"'drain epoch must contain 1 to 128 bytes\x9a\xd6\"\x13DRAIN_EPOCH_INVALIDR\x05epoch\"W\n" +
 	"\x10EndDrainResponse\x12#\n" +
 	"\rrelease_index\x18\x01 \x01(\x06R\freleaseIndex\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\x04R\amembers:\x04\xd8\xd5\"\x01\"\x17\n" +

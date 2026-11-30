@@ -26,8 +26,9 @@ Read RPCs that previously checked `ledger == ""` now call the generated
 `ValidateInput` method on their request at the same point. An empty ledger
 still returns `ErrLedgerNameRequired`; requests without an existing ledger-name
 guard are unaffected. This input check does not run during Raft apply or replay.
-The cluster drain RPCs also use generated validation for an empty epoch, while
-retaining the existing 128-byte limit and error. Leadership transfer uses it
+The cluster drain RPCs use generated validation for both an empty epoch and the
+128-byte maximum, retaining the existing `InvalidArgument` status and message.
+Leadership transfer uses generated validation
 for a zero transferee ID; zero in cluster-state requests remains meaningful.
 
 New explicit postings with an empty source, destination or asset, or with an
