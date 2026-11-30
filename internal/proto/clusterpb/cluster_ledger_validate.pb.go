@@ -10,6 +10,9 @@ func (m *BeginDrainRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Epoch == "" {
 		return &proto.DrainEpochInvalid{FieldError: proto.FieldError{Message: "cluster.BeginDrainRequest", Path: "epoch", Rule: "non_zero", PublicMessage: "drain epoch must contain 1 to 128 bytes", Code: "DRAIN_EPOCH_INVALID"}}
 	}
+	if m == nil || len(m.Epoch) > 128 {
+		return &proto.DrainEpochInvalid{FieldError: proto.FieldError{Message: "cluster.BeginDrainRequest", Path: "epoch", Rule: "max_bytes", PublicMessage: "drain epoch must contain 1 to 128 bytes", Code: "DRAIN_EPOCH_INVALID"}}
+	}
 	return nil
 }
 
@@ -17,6 +20,9 @@ func (m *BeginDrainRequest) ValidateInput() proto.ValidationError {
 func (m *EndDrainRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Epoch == "" {
 		return &proto.DrainEpochInvalid{FieldError: proto.FieldError{Message: "cluster.EndDrainRequest", Path: "epoch", Rule: "non_zero", PublicMessage: "drain epoch must contain 1 to 128 bytes", Code: "DRAIN_EPOCH_INVALID"}}
+	}
+	if m == nil || len(m.Epoch) > 128 {
+		return &proto.DrainEpochInvalid{FieldError: proto.FieldError{Message: "cluster.EndDrainRequest", Path: "epoch", Rule: "max_bytes", PublicMessage: "drain epoch must contain 1 to 128 bytes", Code: "DRAIN_EPOCH_INVALID"}}
 	}
 	return nil
 }

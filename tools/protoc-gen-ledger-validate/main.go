@@ -26,6 +26,7 @@ const (
 
 type fieldRule struct {
 	field        *protogen.Field
+	required     bool
 	nonZero      bool
 	maxBytes     uint64
 	exactBytes   uint64
@@ -129,9 +130,6 @@ func generate(gen *protogen.Plugin) error {
 				if nonZeroPresent && !nonZero {
 					return fmt.Errorf("%s: non_zero_for_input=false is invalid; remove the annotation", field.Desc.FullName())
 				}
-				if present && nonZeroPresent {
-					return fmt.Errorf("%s: required_for_input and non_zero_for_input cannot be combined", field.Desc.FullName())
-				}
 				if !present && !nonZeroPresent && !maxPresent && !exactPresent {
 					if messagePresent || codePresent {
 						return fmt.Errorf("%s: input error declaration requires an input validation rule", field.Desc.FullName())
@@ -143,9 +141,6 @@ func generate(gen *protogen.Plugin) error {
 				}
 				if maxPresent && exactPresent {
 					return fmt.Errorf("%s: max_bytes_for_input and exact_bytes_for_input cannot be combined", field.Desc.FullName())
-				}
-				if (maxPresent || exactPresent) && (present || nonZeroPresent) {
-					return fmt.Errorf("%s: byte limits cannot be combined with presence or non-zero rules", field.Desc.FullName())
 				}
 				if (maxPresent || exactPresent) && field.Desc.Kind() != protoreflect.StringKind && field.Desc.Kind() != protoreflect.BytesKind {
 					return fmt.Errorf("%s: byte limit requires a string or bytes field", field.Desc.FullName())
@@ -178,7 +173,7 @@ func generate(gen *protogen.Plugin) error {
 					return fmt.Errorf("%s: input_error_code %s collides with Go name %s (%s)", field.Desc.FullName(), errorCode, errorTypeName(errorCode), previous)
 				}
 				typeNames[errorTypeName(errorCode)] = errorCode
-				fields = append(fields, fieldRule{field: field, nonZero: nonZeroPresent, maxBytes: maxBytes, exactBytes: exactBytes, errorMessage: errorMessage, errorCode: errorCode})
+				fields = append(fields, fieldRule{field: field, required: present, nonZero: nonZeroPresent, maxBytes: maxBytes, exactBytes: exactBytes, errorMessage: errorMessage, errorCode: errorCode})
 			}
 			if len(fields) > 0 {
 				for _, field := range message.Fields {
@@ -211,28 +206,27 @@ func generate(gen *protogen.Plugin) error {
 			g.P("// ValidateInput checks declared direct-field input requirements.")
 			g.P("func (m *", item.message.GoIdent.GoName, ") ValidateInput() ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidationError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), " {")
 			for _, rule := range item.fields {
-				condition := ""
-				errorRule := "required"
+				emitCheck := func(condition, errorRule string) {
+					g.P("if m == nil || ", condition, " {")
+					g.P("return &", g.QualifiedGoIdent(protogen.GoIdent{GoName: errorTypeName(rule.errorCode), GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{FieldError: ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "FieldError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{Message: ", fmt.Sprintf("%q", item.message.Desc.FullName()), ", Path: ", fmt.Sprintf("%q", rule.field.Desc.Name()), ", Rule: ", fmt.Sprintf("%q", errorRule), ", PublicMessage: ", fmt.Sprintf("%q", rule.errorMessage), ", Code: ", fmt.Sprintf("%q", rule.errorCode), "}}")
+					g.P("}")
+				}
+				if rule.required {
+					emitCheck("m."+rule.field.GoName+" == nil", "required")
+				}
+				if rule.nonZero {
+					emitCheck(nonZeroCondition(rule.field), "non_zero")
+				}
 				lengthValue := "m." + rule.field.GoName
 				if rule.field.Desc.Kind() == protoreflect.StringKind && rule.field.Desc.HasPresence() {
 					lengthValue = "m.Get" + rule.field.GoName + "()"
 				}
-				switch {
-				case rule.nonZero:
-					condition = nonZeroCondition(rule.field)
-					errorRule = "non_zero"
-				case rule.maxBytes > 0:
-					condition = fmt.Sprintf("len(%s) > %d", lengthValue, rule.maxBytes)
-					errorRule = "max_bytes"
-				case rule.exactBytes > 0:
-					condition = fmt.Sprintf("len(%s) != %d", lengthValue, rule.exactBytes)
-					errorRule = "exact_bytes"
-				default:
-					condition = "m." + rule.field.GoName + " == nil"
+				if rule.maxBytes > 0 {
+					emitCheck(fmt.Sprintf("len(%s) > %d", lengthValue, rule.maxBytes), "max_bytes")
 				}
-				g.P("if m == nil || ", condition, " {")
-				g.P("return &", g.QualifiedGoIdent(protogen.GoIdent{GoName: errorTypeName(rule.errorCode), GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{FieldError: ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "FieldError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{Message: ", fmt.Sprintf("%q", item.message.Desc.FullName()), ", Path: ", fmt.Sprintf("%q", rule.field.Desc.Name()), ", Rule: ", fmt.Sprintf("%q", errorRule), ", PublicMessage: ", fmt.Sprintf("%q", rule.errorMessage), ", Code: ", fmt.Sprintf("%q", rule.errorCode), "}}")
-				g.P("}")
+				if rule.exactBytes > 0 {
+					emitCheck(fmt.Sprintf("len(%s) != %d", lengthValue, rule.exactBytes), "exact_bytes")
+				}
 			}
 			g.P("return nil")
 			g.P("}")

@@ -33,14 +33,11 @@ message Sample { FIELD }
 		{"nonzero message", `google.protobuf.FieldOptions value = 1 [(common.non_zero_for_input) = true];`, "requires a scalar field"},
 		{"nonzero repeated", `repeated string value = 1 [(common.non_zero_for_input) = true];`, "singular field"},
 		{"nonzero false", `string value = 1 [(common.non_zero_for_input) = false];`, "remove the annotation"},
-		{"conflicting rules", `optional string value = 1 [(common.required_for_input) = true, (common.non_zero_for_input) = true];`, "cannot be combined"},
 		{"zero max", `string value = 1 [(common.max_bytes_for_input) = 0];`, "must be positive"},
 		{"zero exact", `bytes value = 1 [(common.exact_bytes_for_input) = 0];`, "must be positive"},
 		{"numeric max", `uint64 value = 1 [(common.max_bytes_for_input) = 8];`, "string or bytes"},
 		{"numeric exact", `int32 value = 1 [(common.exact_bytes_for_input) = 8];`, "string or bytes"},
 		{"conflicting limits", `string value = 1 [(common.max_bytes_for_input) = 8, (common.exact_bytes_for_input) = 8];`, "cannot be combined"},
-		{"conflicting presence and limit", `optional string value = 1 [(common.required_for_input) = true, (common.max_bytes_for_input) = 8];`, "cannot be combined"},
-		{"conflicting nonzero and limit", `string value = 1 [(common.non_zero_for_input) = true, (common.max_bytes_for_input) = 8];`, "cannot be combined"},
 		{"missing public message", `string value = 1 [(common.non_zero_for_input) = true];`, "requires a non-empty input_error_message"},
 		{"missing error code", `string value = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "value is required"];`, "requires a non-empty input_error_code"},
 		{"invalid error code", `string value = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "value is required", (common.input_error_code) = "bad_code"];`, "UPPER_SNAKE_CASE"},
@@ -77,7 +74,10 @@ bytes public_key = 8 [(common.exact_bytes_for_input) = 32, (common.input_error_m
 	fields += `
 optional string optional_max = 9 [(common.max_bytes_for_input) = 4, (common.input_error_message) = "optional_max too long", (common.input_error_code) = "OPTIONAL_MAX_TOO_LONG"];
 optional string optional_exact = 10 [(common.exact_bytes_for_input) = 3, (common.input_error_message) = "invalid optional_exact length", (common.input_error_code) = "INVALID_OPTIONAL_EXACT_LENGTH"];
-optional Mode required_mode = 11 [(common.required_for_input) = true, (common.input_error_message) = "required_mode is required", (common.input_error_code) = "REQUIRED_MODE_IS_REQUIRED"];`
+optional Mode required_mode = 11 [(common.required_for_input) = true, (common.input_error_message) = "required_mode is required", (common.input_error_code) = "REQUIRED_MODE_IS_REQUIRED"];
+string epoch = 12 [(common.non_zero_for_input) = true, (common.max_bytes_for_input) = 128, (common.input_error_message) = "invalid epoch", (common.input_error_code) = "EPOCH_INVALID"];
+optional string optional_name = 13 [(common.required_for_input) = true, (common.non_zero_for_input) = true, (common.max_bytes_for_input) = 8, (common.input_error_message) = "invalid optional name", (common.input_error_code) = "OPTIONAL_NAME_INVALID"];
+bytes digest = 14 [(common.non_zero_for_input) = true, (common.exact_bytes_for_input) = 32, (common.input_error_message) = "invalid digest", (common.input_error_code) = "DIGEST_INVALID"];`
 	if err := os.WriteFile(fixture, []byte(strings.Replace(definitions, "FIELD", fields, 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ optional Mode required_mode = 11 [(common.required_for_input) = true, (common.in
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`} {
+	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`} {
 		if !strings.Contains(string(generated), check) {
 			t.Errorf("generated validator missing %q: %s", check, generated)
 		}
@@ -99,6 +99,12 @@ optional Mode required_mode = 11 [(common.required_for_input) = true, (common.in
 		`Message: "common.Sample", Path: "reference", Rule: "max_bytes"`,
 		`Message: "common.Sample", Path: "public_key", Rule: "exact_bytes"`,
 		`Message: "common.Sample", Path: "required_mode", Rule: "required"`,
+		`Message: "common.Sample", Path: "epoch", Rule: "non_zero"`,
+		`Message: "common.Sample", Path: "epoch", Rule: "max_bytes"`,
+		`Message: "common.Sample", Path: "optional_name", Rule: "required"`,
+		`Message: "common.Sample", Path: "optional_name", Rule: "non_zero"`,
+		`Message: "common.Sample", Path: "optional_name", Rule: "max_bytes"`,
+		`Message: "common.Sample", Path: "digest", Rule: "exact_bytes"`,
 		`PublicMessage: "name is required"`,
 		`PublicMessage: "reference too long"`,
 	} {
