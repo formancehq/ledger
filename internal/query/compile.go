@@ -9,8 +9,6 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/cockroachdb/pebble/v2"
-
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -1540,23 +1538,36 @@ func pebbleKeyExists(reader dal.PebbleReader, key []byte) (bool, error) {
 		return false, err
 	}
 
-	found := iter.First()
-	exact := found && bytes.Equal(iter.Key(), key)
-	err = errors.Join(iter.Error(), iter.Close())
-	if err != nil {
-		return false, err
-	}
-	return exact, nil
+	return boundedIterHasExactKey(iter, key)
+}
+
+type existenceIterator interface {
+	First() bool
+	Key() []byte
+	Error() error
+	Close() error
 }
 
 // boundedIterHasFirst distinguishes an empty range from positioning or close failures.
-func boundedIterHasFirst(iter *pebble.Iterator) (bool, error) {
+func boundedIterHasFirst(iter existenceIterator) (bool, error) {
 	found := iter.First()
 	err := errors.Join(iter.Error(), iter.Close())
 	if err != nil {
 		return false, err
 	}
+
 	return found, nil
+}
+
+func boundedIterHasExactKey(iter existenceIterator, key []byte) (bool, error) {
+	found := iter.First()
+	exact := found && bytes.Equal(iter.Key(), key)
+	err := errors.Join(iter.Error(), iter.Close())
+	if err != nil {
+		return false, err
+	}
+
+	return exact, nil
 }
 
 // trackIterator wraps an iterator with a TrackedIterator when profiling is active.

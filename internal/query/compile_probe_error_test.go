@@ -2,15 +2,51 @@ package query
 
 import (
 	"encoding/binary"
+	"errors"
 	"testing"
 
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/cockroachdb/pebble/v2/vfs/errorfs"
+	"github.com/stretchr/testify/require"
+
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
-	"github.com/stretchr/testify/require"
 )
+
+type closeFailingExistenceIter struct {
+	closeErr error
+	closed   int
+}
+
+func (*closeFailingExistenceIter) First() bool  { return true }
+func (*closeFailingExistenceIter) Key() []byte  { return []byte("key") }
+func (*closeFailingExistenceIter) Error() error { return nil }
+func (it *closeFailingExistenceIter) Close() error {
+	it.closed++
+	return it.closeErr
+}
+
+func TestPebbleExistenceProbesPropagateCloseOnlyError(t *testing.T) {
+	t.Parallel()
+	closeErr := errors.New("iterator close failed")
+	for _, tc := range []struct {
+		name  string
+		probe func(existenceIterator) (bool, error)
+	}{
+		{"prefix", boundedIterHasFirst},
+		{"exact key", func(it existenceIterator) (bool, error) { return boundedIterHasExactKey(it, []byte("key")) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			iter := &closeFailingExistenceIter{closeErr: closeErr}
+			found, err := tc.probe(iter)
+			require.False(t, found)
+			require.ErrorIs(t, err, closeErr)
+			require.Equal(t, 1, iter.closed)
+		})
+	}
+}
 
 // A flushed table makes First perform a filesystem read after NewIter succeeds.
 func TestPebbleExistenceProbesPropagatePositioningError(t *testing.T) {
