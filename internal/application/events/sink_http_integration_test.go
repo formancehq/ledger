@@ -351,6 +351,7 @@ func TestHTTPSinkIntegration_BatchSplitFailureReplaysBeforeCursorAdvance(t *test
 		if err != nil {
 			t.Errorf("read batch request: %v", err)
 			w.WriteHeader(http.StatusInternalServerError)
+
 			return
 		}
 		mu.Lock()
@@ -400,6 +401,7 @@ func TestHTTPSinkIntegration_BatchSplitFailureReplaysBeforeCursorAdvance(t *test
 	release.Do(func() { close(allowThird) })
 	require.Eventually(t, func() bool {
 		cursor, err := query.ReadSinkCursor(store, "batch-split-failure")
+
 		return err == nil && cursor == 2
 	}, 5*time.Second, 10*time.Millisecond)
 	emitter.Stop()
