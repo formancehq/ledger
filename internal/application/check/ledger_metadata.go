@@ -71,6 +71,7 @@ func (v *ledgerMetadataVerifier) compare(reader dal.PebbleReader, attrs *attribu
 		if !bytes.Equal(row.CanonicalKey, key.Bytes()) {
 			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
 				fmt.Sprintf("ledger metadata has noncanonical physical key %x", row.CanonicalKey), 0, key.LedgerName, "", key.Key))
+
 			continue
 		}
 		expected, exists := remaining[key]

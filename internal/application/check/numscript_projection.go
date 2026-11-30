@@ -103,6 +103,7 @@ func (p *numscriptProjection) compare(
 		}
 		if !bytes.Equal(entry.CanonicalKey, key.Bytes()) {
 			mismatch(fmt.Sprintf("stored numscript content has noncanonical physical key %x", entry.CanonicalKey), key.LedgerName)
+
 			continue
 		}
 
@@ -168,6 +169,7 @@ func (p *numscriptProjection) compare(
 		}
 		if !bytes.Equal(entry.CanonicalKey, key.Bytes()) {
 			mismatch(fmt.Sprintf("stored numscript version pointer has noncanonical physical key %x", entry.CanonicalKey), key.LedgerName)
+
 			continue
 		}
 
