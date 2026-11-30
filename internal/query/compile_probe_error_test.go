@@ -24,6 +24,7 @@ func (*closeFailingExistenceIter) Key() []byte  { return []byte("key") }
 func (*closeFailingExistenceIter) Error() error { return nil }
 func (it *closeFailingExistenceIter) Close() error {
 	it.closed++
+
 	return it.closeErr
 }
 
@@ -122,6 +123,7 @@ func accountProbeKey() []byte {
 	copy(key[2:], "ledger")
 	copy(key[2+dal.LedgerNameFixedSize:], "account")
 	key[len(key)-2] = dal.CanonicalKeySepVolume
+
 	return key
 }
 
@@ -131,5 +133,6 @@ func txProbeKey() []byte {
 	copy(key[2:], "ledger")
 	key[2+dal.LedgerNameFixedSize] = dal.CanonicalKeySepTransaction
 	binary.BigEndian.PutUint64(key[len(key)-8:], 1)
+
 	return key
 }
