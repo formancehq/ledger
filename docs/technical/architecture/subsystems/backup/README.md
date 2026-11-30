@@ -34,9 +34,13 @@ RUNNING job still blocks retries until cleanup commits Fail.
 The destination mutex is separate from the leadership-context mutex, so the
 synchronous leadership-loss callback can cancel uploads during a scan. The FSM
 registry lock is held only while copying immutable active destination pointers;
-normalization and hashing run after that lock is released. A miss scans every
-active job, O(jobs × destination size); a match exits early. The representative
-`BenchmarkActiveDestinationIdentity` measures 0, 10 and 100 active jobs.
+normalization and hashing run after that lock is released. Every miss in the
+local reservation map copies O(active jobs) destination pointers; the identity
+scan then hashes at most one destination per active job and stops at the first
+match. A full miss costs O(active jobs × destination size), with no storage or
+proposal work. `TestActiveDestinationScanCostShape` counts identity evaluations
+for 0, 10 and 100 jobs and early matches; `BenchmarkActiveDestinationIdentity`
+measures the same cardinalities with representative endpoints.
 
 The persisted `CanonicalDestinationKey`, destination payloads and job/history
 rows remain unchanged. Capability 2 selects physical-destination exclusion for

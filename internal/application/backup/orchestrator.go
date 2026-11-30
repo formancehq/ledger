@@ -192,14 +192,25 @@ func (o *Orchestrator) reserveDestination(dst *raftcmdpb.BackupDestination) (str
 	if _, exists := o.destinations[key]; exists {
 		return "", state.ErrBackupInProgress
 	}
-	for _, destination := range o.jobs.ActiveDestinations() {
-		if admissionDestinationKey(destination) == key {
-			return "", state.ErrBackupInProgress
-		}
+	if activeDestinationMatches(o.jobs.ActiveDestinations(), key, admissionDestinationKey) {
+		return "", state.ErrBackupInProgress
 	}
 	o.destinations[key] = struct{}{}
 
 	return key, nil
+}
+
+// activeDestinationMatches hashes at most one identity per active job and
+// stops at the first match. The caller snapshots the active jobs before this
+// scan, so no FSM registry lock is held while identities are computed.
+func activeDestinationMatches(destinations []*raftcmdpb.BackupDestination, key string, identity func(*raftcmdpb.BackupDestination) string) bool {
+	for _, destination := range destinations {
+		if identity(destination) == key {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (o *Orchestrator) releaseDestination(key string) {

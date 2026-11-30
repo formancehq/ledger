@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sync"
@@ -130,6 +131,36 @@ func TestLeadershipCancellationDoesNotWaitForDestinationAdmission(t *testing.T) 
 			return false
 		}
 	}, time.Second, time.Millisecond, "leadership callback waited for destination admission")
+}
+
+func TestActiveDestinationScanCostShape(t *testing.T) {
+	t.Parallel()
+	for _, count := range []int{0, 10, 100} {
+		matches := []int{-1}
+		if count > 0 {
+			matches = append(matches, 0, count/2, count-1)
+		}
+		for _, match := range matches {
+			t.Run(fmt.Sprintf("jobs-%d-match-%d", count, match), func(t *testing.T) {
+				destinations := make([]*raftcmdpb.BackupDestination, count)
+				for i := range destinations {
+					destinations[i] = &raftcmdpb.BackupDestination{BucketId: fmt.Sprintf("job-%d", i)}
+				}
+				calls := 0
+				found := activeDestinationMatches(destinations, fmt.Sprintf("job-%d", match), func(dst *raftcmdpb.BackupDestination) string {
+					calls++
+
+					return dst.GetBucketId()
+				})
+				require.Equal(t, match >= 0, found)
+				want := count
+				if match >= 0 {
+					want = match + 1
+				}
+				require.Equal(t, want, calls, "identity work must stop at the first match")
+			})
+		}
+	}
 }
 
 func TestProposalBuilders_Full(t *testing.T) {
