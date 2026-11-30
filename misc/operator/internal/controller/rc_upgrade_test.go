@@ -259,23 +259,3 @@ func TestRCVolumeClaimRecreationWaitsForRollout(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, apierrors.IsNotFound(c.Get(ctx, key, sts)))
 }
-
-func storageVolume(volumes []corev1.Volume, name string) *corev1.Volume {
-	for i := range volumes {
-		if volumes[i].Name == name {
-			return &volumes[i]
-		}
-	}
-
-	return nil
-}
-
-func storageMount(mounts []corev1.VolumeMount, name string) *corev1.VolumeMount {
-	for i := range mounts {
-		if mounts[i].Name == name {
-			return &mounts[i]
-		}
-	}
-
-	return nil
-}

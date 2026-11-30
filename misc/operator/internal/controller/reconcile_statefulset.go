@@ -351,7 +351,7 @@ func (r *ClusterReconciler) validateBackendWithoutStatefulSet(ctx context.Contex
 				return fmt.Errorf("cannot verify WAL/data storage backend while StatefulSet is absent and PVC %q remains", claim.Name)
 			}
 		}
-		if ledger.Status.ObservedGeneration > 0 || ledger.Generation > 1 {
+		if ledger.Status.ReadyReplicas > 0 || ledger.Status.Phase == "Running" || ledger.Status.Phase == "Degraded" {
 			return errors.New("cannot verify WAL/data storage backend while StatefulSet is absent from an established Cluster")
 		}
 	}

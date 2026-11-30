@@ -63,8 +63,10 @@ transition rules normalize omitted persistence fields to PVC, so removing and
 readding those fields cannot bypass the check. The reconciler compares desired
 backends with the existing StatefulSet before any recovery or workload mutation.
 If an older operator already removed the StatefulSet, surviving Pod volumes
-must agree with the desired backend; an established Cluster with no trustworthy
-storage source fails closed. This protects a rolling operator/CRD upgrade.
+must agree with the desired backend; a previously running Cluster without a
+trustworthy storage source fails closed. An initial ClusterID/status update
+before first workload creation does not count as evidence of prior storage.
+This protects a rolling operator/CRD upgrade.
 An existing authenticated size/profile recovery journal continues its saved
 replacement before evaluating later desired changes. Neither admission nor the
 reconciler treats a drain as permission to change storage. Existing PVC and
