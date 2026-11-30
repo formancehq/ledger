@@ -1,11 +1,16 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.uber.org/fx"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
@@ -46,6 +51,58 @@ func TestClusterPolicyObservation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			require.Equal(t, tc.want, clusterPolicyObservation(desired, tc.policy, tc.err))
+		})
+	}
+}
+
+func TestClusterPolicyMetricsLifecycleCollectsLocalState(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		delta  int64
+		status int64
+	}{
+		{"matching follower", 0, policyMatched},
+		{"stale desired follower", 1, policyStale},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := newReconcilerTestStore(t)
+			cfg := validBaseConfig()
+			cfg.ClusterPolicyRevision = 3
+			applied := desiredClusterPolicy(cfg)
+			applied.Revision = uint64(int64(applied.Revision) + tc.delta)
+			batch := store.OpenWriteSession()
+			require.NoError(t, state.SaveClusterPolicy(batch, applied))
+			require.NoError(t, batch.Commit())
+
+			reader := sdkmetric.NewManualReader()
+			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			app := fx.New(fx.NopLogger,
+				fx.Supply(store, cfg),
+				fx.Provide(func() metric.MeterProvider { return provider }),
+				fx.Invoke(registerClusterPolicyMetricsLifecycle),
+			)
+			require.NoError(t, app.Err())
+			require.NoError(t, app.Start(t.Context()))
+			t.Cleanup(func() { require.NoError(t, app.Stop(context.Background())) })
+
+			var collected metricdata.ResourceMetrics
+			require.NoError(t, reader.Collect(t.Context(), &collected))
+			values := make(map[string]int64)
+			for _, scope := range collected.ScopeMetrics {
+				for _, instrument := range scope.Metrics {
+					gauge, ok := instrument.Data.(metricdata.Gauge[int64])
+					require.True(t, ok, "metric %s must be an int64 gauge", instrument.Name)
+					require.Len(t, gauge.DataPoints, 1)
+					values[instrument.Name] = gauge.DataPoints[0].Value
+				}
+			}
+			require.Equal(t, map[string]int64{
+				"cluster.policy.desired_revision": 3,
+				"cluster.policy.applied_revision": int64(applied.Revision),
+				"cluster.policy.status":           tc.status,
+			}, values)
 		})
 	}
 }

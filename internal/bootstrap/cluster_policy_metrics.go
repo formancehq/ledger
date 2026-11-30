@@ -41,6 +41,7 @@ func clusterPolicyObservation(desired, applied *commonpb.ClusterPolicy, err erro
 	if !sameClusterPolicyConfiguration(desired, applied) {
 		return policyConflict
 	}
+
 	return policyMatched
 }
 
@@ -48,6 +49,7 @@ func metricRevision(revision uint64) int64 {
 	if revision > math.MaxInt64 {
 		return math.MaxInt64
 	}
+
 	return int64(revision)
 }
 
@@ -71,6 +73,7 @@ func registerClusterPolicyMetrics(store *dal.Store, cfg Config, meter metric.Met
 		return nil, fmt.Errorf("creating policy status gauge: %w", err)
 	}
 	desired := desiredClusterPolicy(cfg)
+
 	return meter.RegisterCallback(func(_ context.Context, observer metric.Observer) error {
 		observer.ObserveInt64(desiredGauge, metricRevision(desired.GetRevision()))
 		applied, readErr := query.ReadClusterPolicy(store)
@@ -78,6 +81,7 @@ func registerClusterPolicyMetrics(store *dal.Store, cfg Config, meter metric.Met
 			observer.ObserveInt64(appliedGauge, metricRevision(applied.GetRevision()))
 		}
 		observer.ObserveInt64(statusGauge, clusterPolicyObservation(desired, applied, readErr))
+
 		return nil
 	}, desiredGauge, appliedGauge, statusGauge)
 }
