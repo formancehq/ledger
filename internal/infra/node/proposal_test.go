@@ -37,7 +37,7 @@ func TestProposalSetPredictedIndexPatchesSerializedPayload(t *testing.T) {
 	require.Equal(t, uint64(42), decoded.GetPredictedIndex())
 }
 
-func TestProposalSelectsCommittedCapabilityAfterPredictedIndex(t *testing.T) {
+func TestProposalSerializesPreparedCapabilityAfterPredictedIndex(t *testing.T) {
 	t.Parallel()
 	command := &raftcmdpb.Proposal{Id: 1, Orders: []*raftcmdpb.Order{{
 		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
@@ -46,11 +46,10 @@ func TestProposalSelectsCommittedCapabilityAfterPredictedIndex(t *testing.T) {
 			}},
 		}},
 	}}}
-	_, err := NewProposal(1, command)
-	require.ErrorIs(t, err, capabilities.ErrInvalidDeclaration)
 	for _, active := range []bool{false, true, false} {
 		policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: active}}}
-		proposal, err := NewProposalWithPolicy(1, command, policy)
+		require.NoError(t, capabilities.SelectForPolicy(command, policy))
+		proposal, err := NewProposal(1, command)
 		require.NoError(t, err)
 		proposal.SetPredictedIndex(42)
 		decoded := new(raftcmdpb.Proposal)

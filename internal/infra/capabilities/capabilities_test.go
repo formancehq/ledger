@@ -114,15 +114,6 @@ func TestPrepareProposalMarksTransactionSemantics(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{StrictAccountTypes}, prepared.RequiredCapabilities())
 	require.Equal(t, []uint32{uint32(StrictAccountTypes)}, proposal.GetRequiredCapabilities())
-	data, err := proposal.MarshalVT()
-	require.NoError(t, err)
-	require.NoError(t, ValidateFinalProposal(data, prepared.RequiredCapabilities()))
-
-	proposal.RequiredCapabilities = nil
-	data, err = proposal.MarshalVT()
-	require.NoError(t, err)
-	require.ErrorIs(t, ValidateFinalProposal(data, prepared.RequiredCapabilities()), ErrMissingCapability)
-
 	order.GetLedgerScoped().GetApply().Data = &raftcmdpb.LedgerApplyOrder_ExecuteNumscript{ExecuteNumscript: &raftcmdpb.ExecuteNumscriptOrder{}}
 	prepared, err = PrepareProposal(proposal)
 	require.NoError(t, err)

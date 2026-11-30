@@ -535,13 +535,13 @@ func (a *Admission) prepareExecutionBatch(ctx context.Context, caller *commonpb.
 		return nil, err
 	}
 
-	orders, needs, perOrder, err := a.prepareBatchOrders(ctx, batch)
+	orders, needs, perOrder, selected, err := a.prepareBatchOrders(ctx, batch)
 	prepared := &preparedAdmission{orders: orders}
 	if err != nil {
 		return prepared, err
 	}
 
-	prepared.command, prepared.build, err = a.buildExecutionBatchPreload(ctx, caller, batch, orders, needs, perOrder)
+	prepared.command, prepared.build, err = a.buildExecutionBatchPreload(ctx, caller, batch, orders, needs, perOrder, selected)
 
 	return prepared, err
 }
@@ -712,8 +712,9 @@ func (a *Admission) checkAdmissionMaintenance(allowInMaintenance bool) error {
 	return nil
 }
 
-func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch) ([]*raftcmdpb.Order, *plan.Coverage, []*plan.Coverage, error) {
-	// Convert requests to orders. Idempotency and signature are batch-level now
+func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch) ([]*raftcmdpb.Order, *plan.Coverage, []*plan.Coverage, []uint32, error) {
+	// Fix the committed activation snapshot before converting requests to orders.
+	// Idempotency and signature are batch-level now
 	// (carried on the Proposal), so orders no longer hold either.
 	//
 	// stopOrdersPrep records on every exit from this phase (see
@@ -723,15 +724,24 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	stopOrdersPrep := a.recordPhaseOnExit(ctx, a.ordersPreparationDurationHistogram)
 	defer stopOrdersPrep()
 
+	policy, err := query.ReadClusterPolicy(a.store)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("reading committed capability policy: %w", err)
+	}
 	orders, overlay, err := a.requestsToOrders(ctx, batch.requests, batch.sig)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("converting requests to orders: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("converting requests to orders: %w", err)
 	}
+	capabilityProposal := &raftcmdpb.Proposal{Orders: orders}
+	if err := capabilities.SelectForPolicy(capabilityProposal, policy); err != nil {
+		return orders, nil, nil, nil, err
+	}
+	selected := capabilityProposal.GetRequiredCapabilities()
 
 	// Step 1: Extract preload needs from orders (excludes script-dependent needs)
 	needs, perOrder, err := a.extractPreloadNeeds(ctx, orders, overlay)
 	if err != nil {
-		return orders, nil, nil, err
+		return orders, nil, nil, nil, err
 	}
 
 	// The batch idempotency key is preloaded once for the whole proposal. It
@@ -758,16 +768,17 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	defer stopScripts()
 
 	if err := a.resolveScriptsAndEnrichNeeds(ctx, orders, overlay, needs, perOrder, batch.key != ""); err != nil {
-		return orders, nil, nil, err
+		return orders, nil, nil, nil, err
 	}
 	stopScripts()
 
-	return orders, needs, perOrder, nil
+	return orders, needs, perOrder, selected, nil
 }
 
-func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *commonpb.CallerSnapshot, batch verifiedBatch, orders []*raftcmdpb.Order, needs *plan.Coverage, perOrder []*plan.Coverage) (*raftcmdpb.Proposal, *plan.BuildResult, error) {
+func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *commonpb.CallerSnapshot, batch verifiedBatch, orders []*raftcmdpb.Order, needs *plan.Coverage, perOrder []*plan.Coverage, selected []uint32) (*raftcmdpb.Proposal, *plan.BuildResult, error) {
 	// Step 3-5: Build preloads via shared Builder (no lock)
 	cmd := commands.NewCommand(orders...)
+	cmd.RequiredCapabilities = selected
 	cmd.CallerSnapshot = caller
 	if batch.key != "" {
 		cmd.Idempotency = &commonpb.Idempotency{Key: batch.key}
@@ -1069,8 +1080,8 @@ func (a *Admission) Barrier(ctx context.Context) (uint64, error) {
 	}
 
 	cmd := commands.NewCommand() // no orders = no-op
-	// The proposal factory stamps the semantic capability declaration and
-	// serializes this final command atomically.
+	// A barrier has no capability-dependent orders; the factory only
+	// serializes the command.
 	a.commandSizeHistogram.Record(ctx, int64(cmd.SizeVT()))
 	proposal, err := node.NewProposal(cmd.GetId(), cmd)
 	if err != nil {

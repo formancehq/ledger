@@ -14,12 +14,12 @@ IDs. The fields are optional and therefore backward-readable by binaries that
 predate this foundation. IDs are never reused; semantic dependencies must be
 declared even when they do not add bytes to a proposal.
 
-The producer must rebuild its plan first and derive candidate capabilities from
-that final plan. The producer reads committed activation state, chooses the
-declaration, and serializes the final command once before the proposal guard.
-It passes the typed declaration alongside the bytes. A producer that observes
-active policy must declare the semantic dependency; the shared builder and
-proposal factory are the enforcement boundary for producers.
+The producer reads committed activation state during order preparation and
+derives candidate capabilities from the prepared orders alongside preload
+needs. It writes the selected declaration into the command before serialization.
+The shared runner preserves this marker when it rebuilds preloads; the proposal
+factory serializes the command once before the proposal guard and carries the
+same declaration to the admission gate.
 
 ## Admission and membership
 
@@ -96,24 +96,19 @@ The marker is proposal-wide: each marked transaction or Numscript order uses
 the account-metadata validation rule. A batch with either order declares ID 1
 once. Proposals prepared after activation is observed carry ID 1 even without
 account metadata, because Numscript can produce metadata during
-apply. The shared plan runner chooses the declaration from committed policy
-observed during preparation and serializes the command once before acquiring
+apply. The admission producer chooses the declaration from committed policy
+observed during order preparation. The shared plan runner serializes the command once before acquiring
 the proposal guard. The proposal gate checks the selected declaration and
 member evidence before reserving the Raft index. A proposal prepared before
 activation may remain unmarked if activation commits before it is submitted;
 its own marker still determines apply and audit replay semantics. If stale
-preloads require a rebuilt execution
-plan, `Runner.Run` serializes the rebuilt command after a fresh policy read.
+preloads require a rebuilt execution plan, `Runner.Run` serializes the rebuilt
+command with the same capability marker.
 
-For capability-dependent writes, preparation adds one committed-policy read
-before one marshal and final payload validation. Work is linear in proposal
-size and adds no WAL bytes or second serialized buffer. Commands without
-candidate capabilities skip that policy read. The read is outside the shared
-proposal lock; the admission gate still reads current policy for its final
-membership and activation check.
-`BenchmarkPrepareCapabilityProposal` measures the policy read, marshal, and
-validation at 1, 100, and 1,000 transaction orders: approximately 6, 36, and
-225 microseconds per proposal on Apple M5 Pro with Go 1.27.3 (100 iterations).
+Preparation reads committed policy once per audited batch and selects the
+marker before one marshal. The read is outside the shared proposal lock; the
+admission gate still reads current policy for its final membership and
+activation check. There is no second decode of the serialized proposal.
 
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.

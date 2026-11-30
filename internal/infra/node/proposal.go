@@ -1,15 +1,12 @@
 package node
 
 import (
-	"fmt"
-
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/pkg/protowireutil"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
@@ -56,45 +53,18 @@ func newProposal(commandID uint64, data []byte, required []capabilities.Capabili
 	}
 }
 
-// NewProposal constructs a proposal without semantic dependencies. Producers
-// of capability-dependent orders must choose from committed policy explicitly.
+// NewProposal serializes the producer's prepared command and its capability
+// marker. The producer selects the marker from a committed policy snapshot.
 func NewProposal(commandID uint64, command *raftcmdpb.Proposal) (*Proposal, error) {
-	required, err := capabilities.RequiredCapabilities(command)
-	if err != nil {
-		return nil, err
-	}
-	if len(required) != 0 {
-		return nil, fmt.Errorf("%w: capability-dependent order requires an activation snapshot", capabilities.ErrInvalidDeclaration)
-	}
-
-	return NewProposalWithPolicy(commandID, command, nil)
-}
-
-// NewProposalWithPolicy serializes the final command once, with a marker
-// selected from committed policy observed by the producer before this call.
-func NewProposalWithPolicy(commandID uint64, command *raftcmdpb.Proposal, policy *commonpb.ClusterPolicy) (*Proposal, error) {
-	candidate, err := capabilities.RequiredCapabilities(command)
-	if err != nil {
-		return nil, err
-	}
-	active := capabilities.FromPolicy(policy).Activations[capabilities.StrictAccountTypes]
-	var selected []capabilities.CapabilityID
-	command.RequiredCapabilities = nil
-	if active {
-		selected = candidate
-		command.RequiredCapabilities = make([]uint32, len(selected))
-		for i, id := range selected {
-			command.RequiredCapabilities[i] = uint32(id)
-		}
+	selected := make([]capabilities.CapabilityID, len(command.GetRequiredCapabilities()))
+	for i, id := range command.GetRequiredCapabilities() {
+		selected[i] = capabilities.CapabilityID(id)
 	}
 	data, err := command.MarshalVT()
 	if err != nil {
 		return nil, err
 	}
 	proposal := newProposal(commandID, data, selected)
-	if err := capabilities.ValidateFinalProposalForActivation(data, selected, active); err != nil {
-		return nil, err
-	}
 	proposal.hasBusinessOrders = len(proposals.BatchOrders(command)) != 0
 	if transition := command.GetCapabilityActivation(); transition != nil {
 		proposal.activePolicyCapabilities = append(proposal.activePolicyCapabilities, capabilities.CapabilityID(transition.GetId()))

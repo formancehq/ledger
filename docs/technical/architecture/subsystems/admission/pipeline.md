@@ -29,7 +29,8 @@ sequenceDiagram
     A->>A: Resolve + validate caller capability
     A->>A: Health + maintenance check
     A->>A: Verify Ed25519 signature, unwrap batch
-    A->>A: Convert requests → orders
+    A->>A: Read committed policy snapshot
+    A->>A: Convert requests → orders; select proposal capabilities
     A->>A: Extract preload Coverage
     A->>A: Resolve numscript + enrich Coverage
     A->>Pre: Build(aggregate, operations) → ExecutionPlan

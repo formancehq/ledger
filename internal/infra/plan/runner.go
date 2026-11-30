@@ -6,14 +6,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/query"
 )
 
 // Sentinel errors returned by Run to let callers distinguish which
@@ -90,23 +88,10 @@ type RunResult struct {
 	ProposeStartTime time.Time
 }
 
-// prepareProposal chooses semantic capabilities from committed policy before
-// serialization. Activation may commit after this read; the frozen proposal
-// marker, rather than policy at apply time, remains authoritative.
+// prepareProposal serializes the capability marker selected by the producer
+// during order preparation. A later activation cannot change this command.
 func (p *Builder) prepareProposal(cmd *raftcmdpb.Proposal) (*node.Proposal, error) {
-	required, err := capabilities.RequiredCapabilities(cmd)
-	if err != nil {
-		return nil, err
-	}
-	if len(required) == 0 {
-		return node.NewProposal(cmd.GetId(), cmd)
-	}
-	policy, err := query.ReadClusterPolicy(p.store)
-	if err != nil {
-		return nil, fmt.Errorf("reading committed capability policy: %w", err)
-	}
-
-	return node.NewProposalWithPolicy(cmd.GetId(), cmd, policy)
+	return node.NewProposal(cmd.GetId(), cmd)
 }
 
 // Run is the single canonical "attach preload + assign bits + propose"

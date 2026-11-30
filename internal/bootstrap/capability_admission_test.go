@@ -32,7 +32,9 @@ func TestValidateActiveAcceptsNoActivation(t *testing.T) {
 func TestProposalCapabilityAdmissionRecoversActiveWithoutIntent(t *testing.T) {
 	t.Parallel()
 	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}}}
-	proposal, err := node.NewProposalWithPolicy(1, &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{capabilityTransactionOrder("l")}}, policy)
+	command := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{capabilityTransactionOrder("l")}}
+	require.NoError(t, capabilities.SelectForPolicy(command, policy))
+	proposal, err := node.NewProposal(1, command)
 	require.NoError(t, err)
 	supported := []capabilities.CapabilityID{capabilities.StrictAccountTypes}
 	members := []capabilities.Member{{NodeID: 1, Role: capabilities.Voter, Reachable: true, Capabilities: supported}}
@@ -80,7 +82,8 @@ func TestCapabilityActivationBarrierUntilCommitAfterDrain(t *testing.T) {
 	}}}
 	supported := []capabilities.CapabilityID{capabilities.StrictAccountTypes}
 	for _, role := range []capabilities.MemberRole{capabilities.Voter, capabilities.Learner} {
-		proposal, err := node.NewProposalWithPolicy(1, command, nil)
+		require.NoError(t, capabilities.SelectForPolicy(command, nil))
+		proposal, err := node.NewProposal(1, command)
 		require.NoError(t, err)
 		members := []capabilities.Member{{NodeID: 1, Role: capabilities.Voter, Reachable: true, Capabilities: supported}, {NodeID: 2, Role: role, Reachable: true}}
 		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(&commonpb.ClusterPolicy{}, proposal, members, supported), "unmarked writes remain available during the rolling upgrade")
@@ -109,7 +112,8 @@ func TestCapabilityActivationBarrierUntilCommitAfterDrain(t *testing.T) {
 		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, supported), capabilities.ErrActivationPending, "submission does not release the barrier before commit")
 		inactive.CapabilityActivations[0].Active = true
 		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, supported), "a prepared unmarked proposal retains its selected semantics")
-		proposal, err = node.NewProposalWithPolicy(1, command, inactive)
+		require.NoError(t, capabilities.SelectForPolicy(command, inactive))
+		proposal, err = node.NewProposal(1, command)
 		require.NoError(t, err)
 		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, supported))
 		require.Equal(t, supported, proposal.RequiredCapabilities())

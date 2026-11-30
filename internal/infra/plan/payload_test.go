@@ -9,12 +9,14 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/preload"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -47,6 +49,13 @@ func BenchmarkPrepareCapabilityProposal(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				cmd := &raftcmdpb.Proposal{Id: 1, Orders: orders}
+				policy, err := query.ReadClusterPolicy(store)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if err := capabilities.SelectForPolicy(cmd, policy); err != nil {
+					b.Fatal(err)
+				}
 				if _, err := builder.prepareProposal(cmd); err != nil {
 					b.Fatal(err)
 				}
@@ -55,7 +64,7 @@ func BenchmarkPrepareCapabilityProposal(b *testing.B) {
 	}
 }
 
-func TestRunnerSelectsCapabilityFromCommittedPolicyBeforeSerialization(t *testing.T) {
+func TestRunnerPreservesPreparedCapabilityAcrossPolicyActivation(t *testing.T) {
 	t.Parallel()
 	tracker := node.NewIndexTracker(1)
 	builder := newSubmitTestBuilder(t, tracker)
@@ -68,6 +77,13 @@ func TestRunnerSelectsCapabilityFromCommittedPolicyBeforeSerialization(t *testin
 			}},
 		}}})
 		build := &BuildResult{aggregate: NewCoverage(), token: &preload.CleanupToken{}}
+		policy, err := query.ReadClusterPolicy(builder.store)
+		if err != nil {
+			return err
+		}
+		if err := capabilities.SelectForPolicy(cmd, policy); err != nil {
+			return err
+		}
 		result, err := builder.Run(t.Context(), cmd, build, func(*raftcmdpb.Proposal) error { return nil }, proposer)
 		if err != nil {
 			return err

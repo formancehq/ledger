@@ -21,10 +21,7 @@ type CapabilityID uint32
 
 const StrictAccountTypes CapabilityID = 1
 
-// PreparedProposal is the opaque capability metadata produced while preparing
-// a final proposal. Callers can inspect it through RequiredCapabilities, but
-// cannot construct the declaration by passing an arbitrary slice to the node
-// proposal factory.
+// PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
 type PreparedProposal struct {
 	required []CapabilityID
 }
@@ -104,36 +101,51 @@ func ValidateMembers(members []Member) error {
 var (
 	ErrInvalidState          = errors.New("invalid capability state")
 	ErrInvalidDeclaration    = errors.New("invalid capability declaration")
-	ErrMissingCapability     = errors.New("proposal is missing a required capability declaration")
 	ErrActivationPending     = errors.New("capability activation is pending")
 	ErrCapabilityUnsupported = errors.New("capability is unsupported by a cluster member")
 )
 
-// RequiredCapabilities derives semantic protocol dependencies from the final
-// proposal shape. The registry is deliberately colocated with the wire
-// contract so a producer cannot make a feature-specific payload appear safe by
-// omitting required_capabilities. Predicates inspect only replicated fields,
-// which makes the result deterministic on every member.
+// RequiredCapabilities derives semantic dependencies from prepared orders.
+// Predicates inspect only replicated order fields and return stable ID order.
 func RequiredCapabilities(proposal *raftcmdpb.Proposal) ([]CapabilityID, error) {
 	if proposal == nil {
 		return nil, fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
 	}
 
+	var required []CapabilityID
 	for _, order := range proposals.BatchOrders(proposal) {
 		ledgerScoped := order.GetLedgerScoped()
 		apply := ledgerScoped.GetApply()
-		if apply.GetCreateTransaction() != nil || apply.GetExecuteNumscript() != nil {
-			return []CapabilityID{StrictAccountTypes}, nil
+		if (apply.GetCreateTransaction() != nil || apply.GetExecuteNumscript() != nil) && !slices.Contains(required, StrictAccountTypes) {
+			required = append(required, StrictAccountTypes)
 		}
 	}
+	slices.Sort(required)
 
-	return nil, nil
+	return required, nil
 }
 
-// PrepareProposal derives and stamps the semantic capability declaration and
-// returns the typed result for the caller to pass alongside the serialized
-// proposal. Keeping the result avoids decoding the same proposal again during
-// admission.
+// SelectForPolicy freezes the committed activation snapshot into a prepared
+// proposal. Producers call this while preparing orders, before serialization.
+func SelectForPolicy(proposal *raftcmdpb.Proposal, policy *commonpb.ClusterPolicy) error {
+	required, err := RequiredCapabilities(proposal)
+	if err != nil {
+		return err
+	}
+	active := FromPolicy(policy).Activations
+	selected := make([]uint32, 0, len(required))
+	for _, id := range required {
+		if active[id] {
+			selected = append(selected, uint32(id))
+		}
+	}
+	proposal.RequiredCapabilities = selected
+
+	return nil
+}
+
+// PrepareProposal stamps all semantic dependencies, regardless of activation.
+// It is used by tests that construct a committed proposal directly.
 func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	required, err := RequiredCapabilities(proposal)
 	if err != nil {
@@ -145,50 +157,6 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	}
 
 	return PreparedProposal{required: required}, nil
-}
-
-// ValidateFinalProposal verifies that the declaration carried by the
-// serialized proposal matches both its semantic payload and the metadata
-// captured by the proposal factory. The factory runs this before queueing the
-// proposal, keeping full decoding off the Raft orchestrator.
-func ValidateFinalProposal(data []byte, declared []CapabilityID) error {
-	return ValidateFinalProposalForActivation(data, declared, true)
-}
-
-// ValidateFinalProposalForActivation accepts an unmarked semantic dependency
-// only when the producer observed an inactive committed capability policy.
-func ValidateFinalProposalForActivation(data []byte, declared []CapabilityID, active bool) error {
-	proposal := new(raftcmdpb.Proposal)
-	if err := proposal.UnmarshalVT(data); err != nil {
-		return fmt.Errorf("decode final proposal: %w", err)
-	}
-	expected, err := RequiredCapabilities(proposal)
-	if err != nil {
-		return err
-	}
-	if !active {
-		expected = nil
-	}
-	wire := make([]CapabilityID, len(proposal.GetRequiredCapabilities()))
-	for i, id := range proposal.GetRequiredCapabilities() {
-		wire[i] = CapabilityID(id)
-	}
-	wire, err = Normalize(wire)
-	if err != nil {
-		return err
-	}
-	declared, err = Normalize(declared)
-	if err != nil {
-		return err
-	}
-	if !slices.Equal(wire, expected) {
-		return fmt.Errorf("%w: wire declaration does not match semantic payload", ErrMissingCapability)
-	}
-	if !slices.Equal(wire, declared) {
-		return fmt.Errorf("%w: declaration does not match final payload", ErrMissingCapability)
-	}
-
-	return nil
 }
 
 func (s State) Validate() error {
