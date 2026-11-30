@@ -17,6 +17,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
@@ -1068,6 +1069,23 @@ func TestCheckerEmptyStore(t *testing.T) {
 
 	errors := collectCheckErrors(t, store, attrs)
 	require.Empty(t, errors, "empty store should have no errors")
+}
+
+func TestCheckerStreamsIncarnationMismatch(t *testing.T) {
+	store := createTestStore(t)
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, &commonpb.ClusterPolicy{
+		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.AccountIncarnationWritesV1), Active: true}, {Id: uint32(capabilities.AccountIncarnationHistoryCompleteV1), Active: true}},
+	}))
+	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAccountIncarnationMigration}, []byte{1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}))
+	_, err := attributes.New().AccountIncarnation.Set(batch, (domain.AccountKey{LedgerName: "ledger", Account: "orphan"}).Bytes(), &commonpb.AccountIncarnation{})
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
+
+	findings := collectCheckErrors(t, store, attributes.New())
+	require.Len(t, findings, 1)
+	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, findings[0].GetErrorType())
+	require.Contains(t, findings[len(findings)-1].GetMessage(), "differs from audited history")
 }
 
 func TestCheckerAuditKeyMissingCorruptOrMismatched(t *testing.T) {

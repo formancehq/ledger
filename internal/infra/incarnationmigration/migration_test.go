@@ -290,7 +290,9 @@ func TestVerifyComparesIncarnationsInBothDirections(t *testing.T) {
 	_, err = attributes.New().AccountIncarnation.Set(batch, (domain.AccountKey{LedgerName: "ledger", Account: "orphan"}).Bytes(), &commonpb.AccountIncarnation{InsertedAt: &commonpb.Timestamp{Data: 200}, UpdatedAt: &commonpb.Timestamp{Data: 200}})
 	require.NoError(t, err)
 	require.NoError(t, batch.Commit())
-	require.ErrorContains(t, check(), "differs from audited history")
+	var mismatch *ProjectionMismatch
+	require.ErrorAs(t, check(), &mismatch)
+	require.Equal(t, append([]byte{dal.ZoneAttributes, dal.SubAttrAccountIncarnation}, (domain.AccountKey{LedgerName: "ledger", Account: "orphan"}).Bytes()...), mismatch.Key)
 }
 
 func TestVerifyUnreadableActivationState(t *testing.T) {

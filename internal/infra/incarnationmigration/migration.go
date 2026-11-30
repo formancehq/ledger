@@ -31,6 +31,16 @@ const batchSize = 256
 
 var markerKey = []byte{dal.ZoneGlobal, dal.SubGlobAccountIncarnationMigration}
 
+// ProjectionMismatch identifies a durable incarnation row that differs from
+// the projection reconstructed from audited history.
+type ProjectionMismatch struct {
+	Key []byte
+}
+
+func (e *ProjectionMismatch) Error() string {
+	return fmt.Sprintf("account incarnation projection differs from audited history at key %x", e.Key)
+}
+
 // Marker describes the audit prefix reconstructed in this local Pebble store.
 // A complete marker is copied with checkpoints. Its applied index identifies
 // the exact frozen FSM state from which the local backfill was built.
@@ -478,7 +488,17 @@ func Verify(ctx context.Context, source dal.PebbleReader, logger logging.Logger)
 			}
 		}
 		if !hasWant || !hasGot || !bytes.Equal(want.Key(), got.Key()) || !bytes.Equal(want.Value(), got.Value()) {
-			return errors.New("account incarnation projection differs from audited history")
+			if err := want.Error(); err != nil {
+				return err
+			}
+			if err := got.Error(); err != nil {
+				return err
+			}
+			key := got.Key()
+			if !hasGot || (hasWant && bytes.Compare(want.Key(), key) < 0) {
+				key = want.Key()
+			}
+			return &ProjectionMismatch{Key: bytes.Clone(key)}
 		}
 		compared++
 	}

@@ -12,7 +12,10 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -35,6 +38,42 @@ func TestFinalizeRestoreRequiresSuccessfulValidation(t *testing.T) {
 	_, err = server.FinalizeRestore(context.Background(), &restorepb.FinalizeRestoreRequest{})
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	require.Contains(t, status.Convert(err).Message(), "has not passed validation")
+}
+
+func TestValidateRestoreStreamsIncarnationMismatch(t *testing.T) {
+	server := NewRestoreServiceServer(t.TempDir(), "target-cluster", 1, noopLogger{})
+	store, err := dal.OpenDirect(server.stagingDir(), noopLogger{})
+	require.NoError(t, err)
+	server.mu.Lock()
+	server.stagingStore = store
+	server.downloaded = true
+	server.mu.Unlock()
+	t.Cleanup(server.Shutdown)
+
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{ClusterId: "source-cluster"}))
+	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("01234567890123456789012345678901")))
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, &commonpb.ClusterPolicy{
+		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.AccountIncarnationWritesV1), Active: true}, {Id: uint32(capabilities.AccountIncarnationHistoryCompleteV1), Active: true}},
+	}))
+	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAccountIncarnationMigration}, []byte{1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}))
+	_, err = attributes.New().AccountIncarnation.Set(batch, (domain.AccountKey{LedgerName: "ledger", Account: "orphan"}).Bytes(), &commonpb.AccountIncarnation{})
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
+
+	stream := NewMockServerStreamingServer[restorepb.ValidateRestoreEvent](gomock.NewController(t))
+	stream.EXPECT().Context().Return(context.Background()).AnyTimes()
+	var messages []string
+	stream.EXPECT().Send(gomock.Any()).DoAndReturn(func(event *restorepb.ValidateRestoreEvent) error {
+		if event.GetError() != nil {
+			messages = append(messages, event.GetError().GetMessage())
+		}
+		return nil
+	}).AnyTimes()
+	require.NoError(t, server.ValidateRestore(&restorepb.ValidateRestoreRequest{}, stream))
+	require.Len(t, messages, 1)
+	require.Contains(t, messages[0], "account incarnation projection differs from audited history")
+	require.False(t, server.validated)
 }
 
 func TestCloseStagingStorePreservesInFlightState(t *testing.T) {
