@@ -270,8 +270,8 @@ func (ga *groupedAggregator) accumulate(entry attributes.ComputedEntry[*raftcmdp
 	return nil
 }
 
-func (ga *groupedAggregator) result() (*ledgerpb.AggregateResult, error) {
-	groups := make([]*ledgerpb.GroupedAggregateResult, 0, len(ga.prefixes))
+func (ga *groupedAggregator) result() (*commonpb.AggregateResult, error) {
+	groups := make([]*commonpb.GroupedAggregateResult, 0, len(ga.prefixes))
 	for i, p := range ga.prefixes {
 		res, err := ga.aggregators[i].result()
 		if err != nil {
