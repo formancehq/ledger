@@ -1022,6 +1022,7 @@ message FailureDetails {
     MirrorAssetMappingInvalidDetails mirror_asset_mapping_invalid = 149 [(failure_reason) = ERROR_REASON_VALIDATION];
     MetadataOnlyTransactionMetadataDetails metadata_only_transaction_metadata = 150 [(failure_reason) = ERROR_REASON_VALIDATION];
     MetadataOnlyReferenceDetails metadata_only_reference = 151 [(failure_reason) = ERROR_REASON_VALIDATION];
+    SigningKeyAlreadyExistsDetails signing_key_already_exists = 154 [(failure_reason) = ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS];
     NumscriptDescriptionTooLongDetails numscript_description_too_long = 152 [(failure_reason) = ERROR_REASON_VALIDATION];
     NumscriptDescriptionInvalidCharDetails numscript_description_invalid_char = 153 [(failure_reason) = ERROR_REASON_VALIDATION];
   }
@@ -1113,6 +1114,10 @@ message IdRequiredDetails {
 
 message IndexAlreadyExistsDetails {
   optional string index = 1;
+}
+
+message SigningKeyAlreadyExistsDetails {
+  optional string key_id = 1;
 }
 
 
@@ -2276,6 +2281,8 @@ enum ErrorReason {
   // meta(), so the same script may succeed against other state
   // (Kind=Precondition).
   ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR = 74;
+  // A fresh signing-key registration targets an existing ID.
+  ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS = 75;
 }
 
 // IdempotencyFailure captures a definitive business rejection so a retried key

@@ -20,6 +20,7 @@ import (
 type CapabilityID uint32
 
 const StrictAccountTypes CapabilityID = 1
+const StrictSigningKeyCreate CapabilityID = 2
 
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
 type PreparedProposal struct {
@@ -33,7 +34,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
@@ -113,6 +114,11 @@ func RequiresStrictAccountTypes(order *raftcmdpb.Order) bool {
 	return apply.GetCreateTransaction() != nil || apply.GetExecuteNumscript() != nil
 }
 
+// RequiresStrictSigningKeyCreate identifies signing-key registrations.
+func RequiresStrictSigningKeyCreate(order *raftcmdpb.Order) bool {
+	return order.GetSystemScoped().GetRegisterSigningKey() != nil
+}
+
 // SelectForPolicy stamps a constructed proposal from a committed policy.
 // Production admission collects the same marker during preload discovery.
 func SelectForPolicy(proposal *raftcmdpb.Proposal, policy *commonpb.ClusterPolicy) error {
@@ -125,6 +131,9 @@ func SelectForPolicy(proposal *raftcmdpb.Proposal, policy *commonpb.ClusterPolic
 			proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
 		}
 	}
+	if FromPolicy(policy).Activations[StrictSigningKeyCreate] && slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictSigningKeyCreate) {
+		proposal.RequiredCapabilities = append(proposal.RequiredCapabilities, uint32(StrictSigningKeyCreate))
+	}
 
 	return nil
 }
@@ -136,13 +145,16 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 		return PreparedProposal{}, fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
 	}
 	proposal.RequiredCapabilities = nil
+	var required []CapabilityID
 	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
-		proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
-
-		return PreparedProposal{required: []CapabilityID{StrictAccountTypes}}, nil
+		required = append(required, StrictAccountTypes)
 	}
+	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictSigningKeyCreate) {
+		required = append(required, StrictSigningKeyCreate)
+	}
+	proposal.RequiredCapabilities = IDsAsUint32(required)
 
-	return PreparedProposal{}, nil
+	return PreparedProposal{required: required}, nil
 }
 
 func (s State) Validate() error {

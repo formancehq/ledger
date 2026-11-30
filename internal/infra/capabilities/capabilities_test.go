@@ -13,6 +13,60 @@ func capabilityState() State {
 	return State{Activations: map[CapabilityID]bool{}}
 }
 
+func TestStrictSigningKeyCreateCapabilityDeclaration(t *testing.T) {
+	t.Parallel()
+	registration := func() *raftcmdpb.Order {
+		return &raftcmdpb.Order{
+			Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+				Payload: &raftcmdpb.SystemScopedOrder_RegisterSigningKey{RegisterSigningKey: &raftcmdpb.RegisterSigningKeyOrder{KeyId: "k"}},
+			}},
+		}
+	}
+	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{registration()}}}}
+	require.NoError(t, SelectForPolicy(proposal, nil))
+	require.Empty(t, proposal.GetRequiredCapabilities(), "old proposals stay unmarked before activation")
+	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(StrictSigningKeyCreate), Active: true}}}
+	require.NoError(t, SelectForPolicy(proposal, policy))
+	require.Equal(t, []uint32{uint32(StrictSigningKeyCreate)}, proposal.GetRequiredCapabilities())
+	prepared, err := PrepareProposal(proposal)
+	require.NoError(t, err)
+	require.Equal(t, []CapabilityID{StrictSigningKeyCreate}, prepared.RequiredCapabilities())
+	transaction := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
+		}},
+	}}}
+	proposal.GetBatch().Orders = append(proposal.GetBatch().Orders, transaction)
+	policy.CapabilityActivations = append(policy.CapabilityActivations, &commonpb.CapabilityActivation{Id: uint32(StrictAccountTypes), Active: true})
+	require.NoError(t, SelectForPolicy(proposal, policy))
+	require.Equal(t, []uint32{1, 2}, proposal.GetRequiredCapabilities(), "mixed batches declare both capabilities in stable order")
+	prepared, err = PrepareProposal(proposal)
+	require.NoError(t, err)
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}, prepared.RequiredCapabilities())
+}
+
+func TestStrictSigningKeyCreateWaitsForEveryMember(t *testing.T) {
+	t.Parallel()
+	members := []Member{
+		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictSigningKeyCreate}},
+		{NodeID: 2, Role: Voter, Reachable: true}, // old binary during rolling upgrade
+		{NodeID: 3, Role: Learner, Reachable: true, Capabilities: []CapabilityID{StrictSigningKeyCreate}},
+	}
+	ready, err := Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Empty(t, ready)
+	state := State{Activations: map[CapabilityID]bool{}}
+	require.False(t, Evaluate(state, []CapabilityID{StrictSigningKeyCreate}, true, members).Allowed)
+	// Old unmarked proposals remain admissible and keep their replay semantics.
+	require.True(t, Evaluate(state, nil, true, members).Allowed)
+	members[1].Capabilities = []CapabilityID{StrictSigningKeyCreate}
+	ready, err = Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Equal(t, []CapabilityID{StrictSigningKeyCreate}, ready)
+	state.Activations[StrictSigningKeyCreate] = true
+	require.True(t, Evaluate(state, []CapabilityID{StrictSigningKeyCreate}, true, members).Allowed)
+}
+
 func TestMembershipRequiredIDsIncludesOnlyActive(t *testing.T) {
 	t.Parallel()
 	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{

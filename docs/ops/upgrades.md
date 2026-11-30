@@ -567,13 +567,23 @@ validation passes. For RC.1 to RC.2, follow the
 [maintenance-barrier rolling procedure](#account-metadata-address-validation).
 For an upgrade that crosses a listed boundary, use the [operator-required stopped restart](#operator-required-stopped-restart).
 
-Capability metadata is the prerequisite for any future incompatible Raft entry,
-execution-plan, replay, or snapshot format. This release does not support
-mixed-version activation: stop every Ledger node, deploy the barrier-aware
-binary everywhere, and restart the complete cluster. Once every voter and
-learner has committed support evidence, the leader automatically requests and
-activates each supported capability. There is no activation flag or extra
-operator setting. See the [capability contract](../technical/architecture/subsystems/consensus/capabilities.md).
+Capability metadata is the prerequisite for incompatible Raft entry,
+execution-plan, replay, or snapshot changes. A feature without a replay-safe
+persisted semantic marker still needs its documented stopped boundary. EN-2012
+uses the existing proposal capability declaration. Once every voter and learner has committed
+support evidence, the leader automatically requests and activates each
+supported capability. There is no activation flag or extra operator setting.
+See the [capability contract](../technical/architecture/subsystems/consensus/capabilities.md).
+
+EN-2012 adds capability 2 for strict signing-key creation on top of capability
+1 from EN-2941. Before ID 2 activates, new leaders submit unmarked
+registration proposals with historical upsert semantics. Once all voters and
+learners advertise support, automatic activation commits; subsequently
+prepared registration proposals carry ID 2 and reject duplicate IDs. A
+proposal prepared before activation stays unmarked even if it commits later.
+Historical unmarked registrations continue to replay as upserts. No
+signing-key row migration is required. A downgraded binary cannot join after
+activation.
 
 Use this for RC updates after the mixed-version validation above passes:
 

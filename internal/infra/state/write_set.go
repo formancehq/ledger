@@ -1348,6 +1348,18 @@ func (b *WriteSet) RemoveSigningKey(keyID string) {
 	})
 }
 
+// HasSigningKey observes the ordered proposal overlay before committed state.
+func (b *WriteSet) HasSigningKey(keyID string) bool {
+	for _, update := range slices.Backward(b.pendingSigningKeyUpdates) {
+
+		if update.keyID == keyID {
+			return !update.remove
+		}
+	}
+
+	return b.fsm.keyStore.HasKey(keyID)
+}
+
 // effectiveSigningKey is one key ID's state after the proposal's pending updates
 // are folded: the parent it ends up under, or the fact that it ends up removed.
 type effectiveSigningKey struct {
@@ -1359,7 +1371,7 @@ type effectiveSigningKey struct {
 // entry for a key ID winning, so a caller sees the state Merge will produce.
 //
 // Order is the whole point. The slice mixes additions and removals, and a key ID
-// may appear several times in one proposal — registration is an upsert, so
+// may appear several times in a historical proposal — registration was an upsert, so
 // [remove C, save C under P] leaves C under P while the reverse leaves C gone.
 // Merge replays the slice top to bottom, so only a positional fold agrees with
 // what the proposal actually commits.

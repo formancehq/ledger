@@ -127,6 +127,16 @@ cannot be suppressed by `continueOnFailure`, and all processing outcomes remain 
 Forwarded signing failures use dedicated validated `ledger.signing` ErrorInfo
 details; bare/foreign gRPC auth failures retain the existing 500 contract.
 
+After signing-key strict-create capability 2 activates, a fresh
+`RegisterSigningKey` for an existing ID returns gRPC `AlreadyExists` with
+`SIGNING_KEY_ALREADY_EXISTS` (HTTP 409 through the public error mapping),
+including a duplicate later in one batch. It leaves the original public key,
+parent, and signing authority unchanged. A replay of an idempotent batch retains
+its frozen outcome; revocation followed by registration may reuse the ID.
+This is a behavior change under protocol revision 40. The proposal's existing
+capability declaration carries ID 2; the failure reason is an additive wire field. Existing service methods and fields
+retain their identities.
+
 The 4 MiB body budget includes the whole wrapper and base64, reducing usable
 signed capacity. Upgrade receiving HTTP nodes before clients opt in. No protobuf,
 protocol revision (40), proposal or persisted format changes, or migration are

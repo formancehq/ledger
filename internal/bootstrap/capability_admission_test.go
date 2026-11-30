@@ -23,6 +23,30 @@ func TestValidateActiveRejectsIncompleteMembership(t *testing.T) {
 	require.ErrorIs(t, err, capabilities.ErrCapabilityUnsupported)
 }
 
+func TestStrictSigningKeyCreateRollingAdmission(t *testing.T) {
+	t.Parallel()
+	command := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{{
+		Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{Payload: &raftcmdpb.SystemScopedOrder_RegisterSigningKey{
+			RegisterSigningKey: &raftcmdpb.RegisterSigningKeyOrder{KeyId: "k"},
+		}}},
+	}}}}}
+	_, err := capabilities.PrepareProposal(command)
+	require.NoError(t, err)
+	proposal, err := node.NewProposal(1, command)
+	require.NoError(t, err)
+	supported := capabilities.SupportedIDs()
+	preexisting := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}}}
+	members := []capabilities.Member{
+		{NodeID: 1, Role: capabilities.Voter, Reachable: true, Capabilities: supported},
+		{NodeID: 2, Role: capabilities.Voter, Reachable: true, Capabilities: []capabilities.CapabilityID{capabilities.StrictAccountTypes}},
+	}
+	require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(preexisting, proposal, members, supported), capabilities.ErrCapabilityUnsupported)
+	members[1].Capabilities = supported
+	require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(preexisting, proposal, members, supported), capabilities.ErrActivationPending)
+	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}, {Id: uint32(capabilities.StrictSigningKeyCreate), Active: true}}}
+	require.NoError(t, validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, supported))
+}
+
 func TestValidateActiveAcceptsNoActivation(t *testing.T) {
 	t.Parallel()
 

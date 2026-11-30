@@ -44,6 +44,11 @@ when upgrading affected releases. Existing stored audit failures are preserved.
 
 ## Documents
 
+Signing-key registration uses the committed key store plus the proposal's
+ordered pending signing-key updates. A strict, capability-marked registration
+rejects an existing ID before staging any mutation or emitting a success log;
+historical unmarked registrations retain their replay semantics.
+
 | Document | Description |
 |----------|-------------|
 | [deterministic-fsm.md](deterministic-fsm.md) | Deterministic FSM with generation-based caching, the applier's pre-eviction commit barrier, preloading, authoritative sequence-exhaustion rules, and deletion-aware post-commit accounting sentinels. |

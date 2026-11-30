@@ -378,6 +378,7 @@ func TestEveryDomainErrorImplementsDescribable(t *testing.T) {
 		"ErrPreparedQueryAlreadyExists":    &ErrPreparedQueryAlreadyExists{},
 		"ErrPreparedQueryNotFound":         &ErrPreparedQueryNotFound{},
 		"ErrIndexAlreadyExists":            &ErrIndexAlreadyExists{},
+		"ErrSigningKeyAlreadyExists":       &ErrSigningKeyAlreadyExists{},
 		"ErrIndexNotFound":                 &ErrIndexNotFound{},
 		"ErrMetadataFieldNotInSchema":      &ErrMetadataFieldNotInSchema{},
 		"ErrIndexBuilding":                 &ErrIndexBuilding{},
