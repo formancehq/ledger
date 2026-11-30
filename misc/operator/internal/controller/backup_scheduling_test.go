@@ -43,7 +43,7 @@ func newBackupSchedulingFixture(t *testing.T) *backupSchedulingFixture {
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).
 		WithIndex(&ledgerv1alpha1.BackupRun{}, backupRunParentField, backupRunParentIndex).
-		WithStatusSubresource(&ledgerv1alpha1.Backup{}, &ledgerv1alpha1.BackupRun{}).
+		WithStatusSubresource(&ledgerv1alpha1.Backup{}, &ledgerv1alpha1.BackupRun{}, &ledgerv1alpha1.Cluster{}).
 		WithObjects(backup, &ledgerv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "ledger", Namespace: "test"}}).Build()
 
 	return &backupSchedulingFixture{client: c, scheme: scheme, key: client.ObjectKeyFromObject(backup)}
@@ -81,6 +81,53 @@ func (f *backupSchedulingFixture) complete(t *testing.T, run ledgerv1alpha1.Back
 		run.Status.Result = &ledgerv1alpha1.BackupResult{Time: &completion, FilesUploaded: 7}
 	}
 	require.NoError(t, f.client.Status().Update(context.Background(), &run))
+}
+
+func TestBackupScheduling_PruneReclaimsReservationBeforeRunReconcile(t *testing.T) {
+	t.Parallel()
+	f := newBackupSchedulingFixture(t)
+	ctx := t.Context()
+	now := time.Date(2026, 9, 10, 2, 0, 0, 0, time.UTC)
+	f.reconcile(t, now)
+	runs := f.runs(t)
+	require.Len(t, runs, 1)
+	run := runs[0]
+	run.UID = "run-uid"
+	require.NoError(t, f.client.Update(ctx, &run))
+	cluster := &ledgerv1alpha1.Cluster{}
+	key := types.NamespacedName{Name: "ledger", Namespace: f.key.Namespace}
+	require.NoError(t, f.client.Get(ctx, key, cluster))
+	cluster.Status.BackupReservations = map[string]string{run.Name: string(run.UID)}
+	require.NoError(t, f.client.Status().Update(ctx, cluster))
+
+	// The Backup controller observes the terminal run and prunes it before the
+	// BackupRun controller gets a chance to release the reservation.
+	f.complete(t, run, ledgerv1alpha1.BackupRunPhaseSucceeded, now.Add(time.Minute))
+	f.reconcile(t, now.Add(2*time.Minute))
+	require.Empty(t, f.runs(t))
+	require.NoError(t, f.client.Get(ctx, key, cluster))
+	require.Empty(t, cluster.Status.BackupReservations)
+	cluster.Status.BackupReservations = map[string]string{"pruned-before-upgrade": "old-run-uid"}
+	require.NoError(t, f.client.Status().Update(ctx, cluster))
+	f.reconcile(t, now.Add(3*time.Minute))
+	require.NoError(t, f.client.Get(ctx, key, cluster))
+	require.Empty(t, cluster.Status.BackupReservations, "a previously orphaned reservation must also be reclaimed")
+
+	replacement := &ledgerv1alpha1.BackupRun{
+		ObjectMeta: metav1.ObjectMeta{Name: run.Name, Namespace: run.Namespace, UID: "replacement-uid"},
+		Spec:       ledgerv1alpha1.BackupRunSpec{BackupRef: f.key.Name},
+	}
+	require.NoError(t, f.client.Create(ctx, replacement))
+	cluster.Status.BackupReservations = map[string]string{run.Name: string(run.UID)}
+	require.NoError(t, f.client.Status().Update(ctx, cluster))
+	f.reconcile(t, now.Add(4*time.Minute))
+	require.NoError(t, f.client.Get(ctx, key, cluster))
+	require.Empty(t, cluster.Status.BackupReservations, "a replacement run must not keep the old UID's reservation")
+	cluster.Status.BackupReservations = map[string]string{run.Name: string(replacement.UID)}
+	require.NoError(t, f.client.Status().Update(ctx, cluster))
+	f.reconcile(t, now.Add(5*time.Minute))
+	require.NoError(t, f.client.Get(ctx, key, cluster))
+	require.Equal(t, string(replacement.UID), cluster.Status.BackupReservations[run.Name], "an active replacement must keep its own reservation")
 }
 
 func TestBackupScheduling_ZeroRetentionRestart(t *testing.T) {

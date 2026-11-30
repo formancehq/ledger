@@ -107,6 +107,9 @@ func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request, now 
 	// disabled. Successful summaries remain distinct from scheduling cursors.
 	r.refreshStatusSummaries(&backup, runs)
 	r.refreshCompletionCursors(&backup, runs)
+	if err := r.reclaimBackupReservations(ctx, &cluster); err != nil {
+		return ctrl.Result{}, fmt.Errorf("reclaiming BackupRun reservations: %w", err)
+	}
 	if suspensionActive(&cluster) {
 		backup.Status.Phase = ledgerv1alpha1.BackupPhasePending
 		backup.Status.Message = "waiting for Cluster suspension or resume to finish"
@@ -148,6 +151,38 @@ func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request, now 
 	}
 
 	return ctrl.Result{RequeueAfter: nextRequeue}, nil
+}
+
+// reclaimBackupReservations removes entries whose run is gone or terminal.
+// Read the Cluster before the runs so a concurrent admission status update
+// conflicts with this cleanup rather than losing the new reservation.
+func (r *BackupReconciler) reclaimBackupReservations(ctx context.Context, cluster *ledgerv1alpha1.Cluster) error {
+	if len(cluster.Status.BackupReservations) == 0 {
+		return nil
+	}
+	runs := &ledgerv1alpha1.BackupRunList{}
+	if err := r.APIReader.List(ctx, runs, client.InNamespace(cluster.Namespace)); err != nil {
+		return fmt.Errorf("listing BackupRuns: %w", err)
+	}
+	active := make(map[string]string, len(runs.Items))
+	for i := range runs.Items {
+		run := &runs.Items[i]
+		if !run.IsTerminal() {
+			active[run.Name] = string(run.UID)
+		}
+	}
+	changed := false
+	for name, uid := range cluster.Status.BackupReservations {
+		if active[name] != uid {
+			delete(cluster.Status.BackupReservations, name)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+
+	return r.Status().Update(ctx, cluster)
 }
 
 // scheduleRun creates a BackupRun if the schedule is due and no run is in flight.

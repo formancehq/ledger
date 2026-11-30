@@ -532,7 +532,7 @@ func (r *ClusterReconciler) suspensionInFlightBackups(ctx context.Context, clust
 		}
 	}
 	// A reservation for a deleted or terminal run is inert: it cannot create a
-	// new Job. The run controller removes it on its terminal reconciliation.
+	// new Job. The Backup controller reclaims it before pruning terminal runs.
 
 	return nil
 }
