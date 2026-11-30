@@ -499,7 +499,10 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 // purgeDeletedLedger keeps the read-index range deletion and optimistic
 // ledger-history/config mutation in the same fold batch and undo journal.
 func (b *Builder) purgeDeletedLedger(batch *dal.WriteSession, name string) error {
-	if err := readstore.DeleteLedgerIndexes(batch, name); err != nil {
+	if b.wb.Batch() != batch {
+		return fmt.Errorf("invariant: DeleteLedger for %q folded outside the bound readstore batch", name)
+	}
+	if err := b.wb.DeleteLedgerIndexes(name); err != nil {
 		return err
 	}
 	if err := b.observeDeletedLedger(name); err != nil {
