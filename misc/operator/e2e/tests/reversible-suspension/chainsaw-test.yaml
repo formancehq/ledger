@@ -37,13 +37,57 @@ spec:
               kubectl exec ledger-suspend-cycle-0 -n "$NAMESPACE" -c ledger -- \
                 /bin/sh -c './ledgerctl ledgers create suspend-e2e --server 127.0.0.1:8888 --insecure --auth-token "$CLUSTER_SECRET"'
             timeout: 120s
-    - name: Request suspension and restart operator
+    - name: Hold scale-to-zero after the durable stop checkpoint
       try:
         - script:
             content: |
+              kubectl label namespace "$NAMESPACE" ledger.formance.com/e2e-suspension-hold=enabled --overwrite
+            timeout: 15s
+        - apply:
+            file: hold-statefulset.yaml
+        - script:
+            content: |
+              set -eu
+              # Admission policies propagate asynchronously. Prove the hold is
+              # active with a dry run before allowing suspension to start.
+              ready=false
+              for i in $(seq 1 30); do
+                if output=$(kubectl patch statefulset ledger-suspend-cycle -n "$NAMESPACE" \
+                    --type merge -p '{"spec":{"replicas":0}}' --dry-run=server 2>&1); then
+                  sleep 1
+                  continue
+                fi
+                case "$output" in
+                  *"deliberate E2E hold"*) ready=true; break ;;
+                  *) echo "$output"; exit 1 ;;
+                esac
+              done
+              [ "$ready" = true ] || { echo "scale-to-zero admission hold did not become active"; exit 1; }
               kubectl patch cluster suspend-cycle -n "$NAMESPACE" --type merge -p '{"spec":{"disabled":true}}'
+              kubectl wait cluster/suspend-cycle -n "$NAMESPACE" \
+                --for=jsonpath='{.status.suspension.phase}'=Stopping --timeout=120s
+              [ "$(kubectl get statefulset ledger-suspend-cycle -n "$NAMESPACE" -o jsonpath='{.spec.replicas}')" = 3 ]
+              [ -n "$(kubectl get cluster suspend-cycle -n "$NAMESPACE" -o jsonpath='{.status.suspension.statefulSetUID}')" ]
+              [ -n "$(kubectl get cluster suspend-cycle -n "$NAMESPACE" -o jsonpath='{.status.suspension.barrierIndex}')" ]
+            timeout: 165s
+      cleanup:
+        - script:
+            content: |
+              kubectl delete validatingadmissionpolicybinding ledger-e2e-suspension-hold --ignore-not-found=true
+              kubectl delete validatingadmissionpolicy ledger-e2e-suspension-hold --ignore-not-found=true
+              kubectl label namespace "$NAMESPACE" ledger.formance.com/e2e-suspension-hold- --overwrite || true
+            timeout: 30s
+    - name: Restart operator while the checkpoint is persisted
+      try:
+        - script:
+            content: |
+              set -eu
               kubectl rollout restart deployment/ledger-operator -n default
               kubectl rollout status deployment/ledger-operator -n default --timeout=120s
+              [ "$(kubectl get cluster suspend-cycle -n "$NAMESPACE" -o jsonpath='{.status.suspension.phase}')" = Stopping ]
+              [ "$(kubectl get statefulset ledger-suspend-cycle -n "$NAMESPACE" -o jsonpath='{.spec.replicas}')" = 3 ]
+              kubectl delete validatingadmissionpolicybinding ledger-e2e-suspension-hold
+              kubectl delete validatingadmissionpolicy ledger-e2e-suspension-hold
             timeout: 150s
         - assert:
             resource:
@@ -119,6 +163,8 @@ spec:
               done
               kubectl exec ledger-suspend-cycle-0 -n "$NAMESPACE" -c ledger -- \
                 /bin/sh -c './ledgerctl ledgers list --json --server 127.0.0.1:8888 --insecure --auth-token "$CLUSTER_SECRET"' | grep suspend-e2e
+              kubectl exec ledger-suspend-cycle-0 -n "$NAMESPACE" -c ledger -- \
+                /bin/sh -c './ledgerctl ledgers create resumed-write-e2e --server 127.0.0.1:8888 --insecure --auth-token "$CLUSTER_SECRET"'
               kubectl exec ledger-suspend-cycle-0 -n "$NAMESPACE" -c ledger -- \
                 /bin/sh -c './ledgerctl cluster status --json --server 127.0.0.1:8888 --insecure --auth-token "$CLUSTER_SECRET"' | jq -e '[.nodes[] | select(.suffrage == "Voter")] | length == 3'
             timeout: 120s
