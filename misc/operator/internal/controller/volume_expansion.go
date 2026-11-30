@@ -801,23 +801,25 @@ type podDiskUsageVolumeJSON struct {
 }
 
 func measuredVolumeFromJSON(volume podDiskUsageVolumeJSON) (measuredVolume, error) {
-	if uint64(volume.ObservedAt) > math.MaxInt64 {
+	observedAtUs := uint64(volume.ObservedAt)
+	if observedAtUs > math.MaxInt64 {
 		return measuredVolume{}, errors.New("reported observedAtUs exceeds int64")
 	}
-	if uint64(volume.SampleAgeMS) > uint64(math.MaxInt64/int64(time.Millisecond)) {
+	sampleAgeMS := uint64(volume.SampleAgeMS)
+	if sampleAgeMS > uint64(math.MaxInt64/int64(time.Millisecond)) {
 		return measuredVolume{}, errors.New("reported sampleAgeMs exceeds time.Duration")
 	}
 
 	var observedAt time.Time
-	if volume.ObservedAt > 0 {
-		observedAt = time.UnixMicro(int64(volume.ObservedAt)).UTC()
+	if observedAtUs > 0 {
+		observedAt = time.UnixMicro(int64(observedAtUs)).UTC()
 	}
 
 	return measuredVolume{
 		UsedBytes:  uint64(volume.UsedBytes),
 		TotalBytes: uint64(volume.TotalBytes),
 		ObservedAt: observedAt,
-		SampleAge:  time.Duration(volume.SampleAgeMS) * time.Millisecond,
+		SampleAge:  time.Duration(sampleAgeMS) * time.Millisecond,
 		Valid:      volume.Valid,
 		Error:      volume.Error,
 	}, nil

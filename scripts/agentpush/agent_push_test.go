@@ -23,7 +23,7 @@ func TestAgentPushRequiresPassingCleanValidation(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(repo, "scripts"), 0o755))
 	pushScript, err := os.ReadFile(filepath.Join("..", "agent-push"))
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "scripts", "agent-push"), pushScript, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "scripts", "agent-push"), pushScript, 0o755)) // #nosec G703 -- The test copies the script to a fixed path in its temporary repository.
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "scripts", "agent-check-pr"), []byte(`#!/usr/bin/env bash
 set -euo pipefail
 case "${VALIDATOR_MODE:-pass}" in
@@ -141,7 +141,7 @@ func TestAgentPushFirstPublish(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(repo, "scripts"), 0o755))
 	pushScript, err := os.ReadFile(filepath.Join("..", "agent-push"))
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "scripts", "agent-push"), pushScript, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "scripts", "agent-push"), pushScript, 0o755)) // #nosec G703 -- The test copies the script to a fixed path in its temporary repository.
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "scripts", "agent-check-pr"), []byte(`#!/usr/bin/env bash
 set -euo pipefail
 case "${VALIDATOR_MODE:-pass}" in

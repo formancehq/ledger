@@ -71,7 +71,7 @@ func ReadAppliedProposals(ctx context.Context, reader dal.PebbleReader, afterSeq
 // leave gaps).
 func ReadAppliedProposal(ctx context.Context, reader dal.PebbleGetter, sequence uint64) (*proposalpb.AppliedProposal, error) {
 	_, span := queryTracer.Start(ctx, "query.get_applied_proposal",
-		trace.WithAttributes(attribute.Int64("sequence", int64(sequence))))
+		trace.WithAttributes(attribute.Int64("sequence", int64(sequence)))) // #nosec G115 -- The signed conversion is for the trace attribute only; the sequence remains unsigned.
 	defer span.End()
 
 	kb := dal.NewKeyBuilder()

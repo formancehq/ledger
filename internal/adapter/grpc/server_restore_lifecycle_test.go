@@ -468,6 +468,10 @@ func restoreCheckpointFixture(t *testing.T) (*backup.Manifest, map[string][]byte
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 
+	root, err := os.OpenRoot(sourceDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, root.Close()) })
+
 	files := map[string]backup.CheckpointFile{}
 	objects := map[string][]byte{}
 	err = filepath.WalkDir(sourceDir, func(path string, entry os.DirEntry, walkErr error) error {
@@ -483,7 +487,7 @@ func restoreCheckpointFixture(t *testing.T) (*backup.Manifest, map[string][]byte
 			return relErr
 		}
 		name := filepath.ToSlash(rel)
-		data, readErr := os.ReadFile(path)
+		data, readErr := root.ReadFile(rel)
 		if readErr != nil {
 			return readErr
 		}

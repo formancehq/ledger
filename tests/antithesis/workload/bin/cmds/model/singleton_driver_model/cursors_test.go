@@ -72,7 +72,7 @@ func TestEffectivePageSize_MirrorsTheServerClamp(t *testing.T) {
 	require.EqualValues(t, ctrl.MaxPageSize, serverMaxPageSize)
 
 	for _, requested := range []int{0, 1, 2, 50, 99, 100, 999, 1000, 1001, 5000} {
-		require.EqualValues(t, ctrl.ClampPageSize(uint32(requested)), effectivePageSize(requested),
+		require.EqualValues(t, ctrl.ClampPageSize(modelWireSize(requested)), effectivePageSize(requested),
 			"page size %d", requested)
 	}
 }
@@ -88,7 +88,7 @@ func TestQueryPageSize_RollsTheSubstitutedShapes(t *testing.T) {
 
 		for range 4096 {
 			requested, effective := queryPageSize(src)
-			require.EqualValues(t, ctrl.ClampPageSize(uint32(requested)), effective)
+			require.EqualValues(t, ctrl.ClampPageSize(modelWireSize(requested)), effective)
 
 			switch {
 			case requested == 0:

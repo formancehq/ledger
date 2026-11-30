@@ -114,7 +114,7 @@ func (f *oracleLifecycleFixture) apply(_ context.Context, req *servicepb.ApplyRe
 		if _, exists := f.witnesses[create.GetName()]; exists {
 			return nil, status.Error(codes.AlreadyExists, "witness name reused across attempts")
 		}
-		f.witnesses[create.GetName()] = oracleLifecycleWitness{id: uint32(100 + len(f.witnesses))}
+		f.witnesses[create.GetName()] = oracleLifecycleWitness{id: uint32(100 + len(f.witnesses))} // #nosec G115 -- only a small fixed set of witnesses is created in the fixture.
 		f.barriers = 0
 		f.index++
 
@@ -198,12 +198,13 @@ func (f *oracleLifecycleFixture) stats(ctx context.Context, req *servicepb.GetLe
 		if values := md.Get("x-consistency"); len(values) == 1 && values[0] == "stale" {
 			f.staleTargetReads.Add(1)
 		}
-		postings := uint64(f.targetLogs * (f.targetLogs + 1) / 2)
+		targetLogs := uint64(f.targetLogs) // #nosec G115 -- the fixture starts at one log and only increments.
+		postings := targetLogs * (targetLogs + 1) / 2
 		if f.incorrectUsage {
 			postings--
 		}
 
-		return &commonpb.LedgerStats{LogCount: uint64(f.targetLogs), TransactionCount: uint64(f.targetLogs), PostingCount: postings}, nil
+		return &commonpb.LedgerStats{LogCount: targetLogs, TransactionCount: targetLogs, PostingCount: postings}, nil
 	}
 	witness, exists := f.witnesses[req.GetLedger()]
 	if !exists {

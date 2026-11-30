@@ -1454,6 +1454,7 @@ func TestRaftPortFromBindAddr(t *testing.T) {
 		{"localhost", "127.0.0.1:9999", 9999},
 		{"empty falls back", "", 7777},
 		{"malformed falls back", "not-an-addr", 7777},
+		{"out of range falls back", "0.0.0.0:2147483648", 7777},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

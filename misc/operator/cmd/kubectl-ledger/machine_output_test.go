@@ -47,9 +47,11 @@ func TestReadCommandMachineOutput(t *testing.T) {
 				}
 				t.Run(fmt.Sprintf("%s/%s/failure=%t", scenario.name, format, fail), func(t *testing.T) {
 					outputPath := filepath.Join(t.TempDir(), "stdout")
+					// #nosec G304 -- The path is under this test's temporary directory.
 					output, err := os.Create(outputPath)
 					require.NoError(t, err)
 					errorPath := filepath.Join(t.TempDir(), "stderr")
+					// #nosec G304 -- The path is under this test's temporary directory.
 					errorOutput, err := os.Create(errorPath)
 					require.NoError(t, err)
 					stdout, stderr, infoWriter, errorWriter := os.Stdout, os.Stderr, pterm.Info.Writer, pterm.Error.Writer
@@ -130,8 +132,10 @@ func TestReadCommandMachineOutput(t *testing.T) {
 					} else {
 						require.Zero(t, resolutionCalls.Load())
 					}
+					// #nosec G304 -- The path is under this test's temporary directory.
 					data, readErr := os.ReadFile(outputPath)
 					require.NoError(t, readErr)
+					// #nosec G304 -- The path is under this test's temporary directory.
 					stderrData, readErr := os.ReadFile(errorPath)
 					require.NoError(t, readErr)
 					require.Empty(t, stderrData)

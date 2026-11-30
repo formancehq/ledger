@@ -25,7 +25,7 @@ func TestWrapperPinsJustfileAndUsesReviewedWorktree(t *testing.T) {
 
 	wrapper, err := os.ReadFile(wrapperPath(t))
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(toolRoot, "scripts", "agent-just"), wrapper, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(toolRoot, "scripts", "agent-just"), wrapper, 0o755)) // #nosec G703 -- The test copies the wrapper to a fixed path in its temporary fixture.
 	require.NoError(t, os.WriteFile(filepath.Join(toolRoot, "justfile"), []byte("trusted:\n    printf 'trusted\\n' > \"$TEST_RESULT\"\n    pwd > \"$TEST_WORKING_DIRECTORY\"\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(worktree, "justfile"), []byte("trusted:\n    printf 'target-controlled\\n' > \"$TEST_RESULT\"\n"), 0o644))
 	runGit(t, worktree, "init")
@@ -70,7 +70,7 @@ func TestWrapperPinsScriptBackedGatesToTrustedTools(t *testing.T) {
 
 	wrapper, err := os.ReadFile(wrapperPath(t))
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(toolRoot, "scripts", "agent-just"), wrapper, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(toolRoot, "scripts", "agent-just"), wrapper, 0o755)) // #nosec G703 -- The test copies the wrapper to a fixed path in its temporary fixture.
 	require.NoError(t, os.WriteFile(filepath.Join(toolRoot, "tests", "antithesis", "run_model_test.sh"), []byte(`#!/usr/bin/env bash
 printf 'trusted-model\n%s\n%s\n%s\n' "$REPO" "$MODEL_HARNESS_REPO" "$*" > "$TEST_RESULT"
 `), 0o755))

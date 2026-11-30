@@ -21,12 +21,12 @@ func TestOutboundEventRedactsCredentialBearingLogs(t *testing.T) {
 	}{
 		{
 			name:   "postgres mirror",
-			log:    &commonpb.Log{Sequence: 41, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{CreateLedger: &commonpb.CreatedLedgerLog{Name: "orders", MirrorSource: &commonpb.MirrorSourceConfig{LedgerName: "source", Type: &commonpb.MirrorSourceConfig_Postgres{Postgres: &commonpb.PostgresMirrorSourceConfig{Dsn: "postgres://user:pg-canary@db.example/ledger"}}}}}}},
+			log:    &commonpb.Log{Sequence: 41, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{CreateLedger: &commonpb.CreatedLedgerLog{Name: "orders", MirrorSource: &commonpb.MirrorSourceConfig{LedgerName: "source", Type: &commonpb.MirrorSourceConfig_Postgres{Postgres: &commonpb.PostgresMirrorSourceConfig{Dsn: "postgres://user:pg-canary@db.example/ledger"}}}}}}}, // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			secret: "pg-canary",
 		},
-		{
+		{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			name:   "http mirror",
-			log:    &commonpb.Log{Sequence: 42, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{CreateLedger: &commonpb.CreatedLedgerLog{Name: "orders", MirrorSource: &commonpb.MirrorSourceConfig{LedgerName: "source", Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{BaseUrl: "https://user:url-canary@source.example/v2", Oauth2ClientCredentials: &commonpb.OAuth2ClientCredentials{ClientId: "client", ClientSecret: "oauth-canary", TokenEndpoint: "https://user:token-canary@auth.example/token"}}}}}}}},
+			log:    &commonpb.Log{Sequence: 42, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{CreateLedger: &commonpb.CreatedLedgerLog{Name: "orders", MirrorSource: &commonpb.MirrorSourceConfig{LedgerName: "source", Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{BaseUrl: "https://user:url-canary@source.example/v2", Oauth2ClientCredentials: &commonpb.OAuth2ClientCredentials{ClientId: "client", ClientSecret: "oauth-canary", TokenEndpoint: "https://user:token-canary@auth.example/token"}}}}}}}}, // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			secret: "oauth-canary",
 		},
 	}

@@ -212,7 +212,7 @@ func genAccountAssetFilter(src *generation.Source) *commonpb.QueryFilter {
 	case oneIn(src, 16):
 		// A precision the index's one-byte cell cannot hold: rejected at
 		// compile time once the index is ready.
-		return filterHasAsset(a.base, math.MaxUint8+1+uint32(src.Uint64Range(0, 1000-1)))
+		return filterHasAsset(a.base, math.MaxUint8+1+uint32(src.Uint64Range(0, 1000-1))) // #nosec G115 -- the generator bounds the offset to 999.
 	case oneIn(src, 8):
 		// A cell nothing ever touched: a workload base under another precision,
 		// or a base the workload never posts.

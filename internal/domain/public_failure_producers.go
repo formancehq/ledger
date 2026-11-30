@@ -29,8 +29,8 @@ func (e *ErrClusterPolicyRevisionConflict) PublicFailureFacts() FailureFacts {
 
 func (e *ErrExecutionPlanTooLarge) PublicFailureFacts() FailureFacts {
 	return NewFailureFacts(ErrReasonExecutionPlanTooLarge, ErrReasonExecutionPlanTooLarge, map[string]string{
-		"size":  strconv.FormatUint(uint64(e.Size), 10),
-		"limit": strconv.FormatUint(uint64(e.Limit), 10),
+		"size":  strconv.FormatUint(uint64(e.Size), 10),  // #nosec G115 -- Size and limit are nonnegative byte counts in this error.
+		"limit": strconv.FormatUint(uint64(e.Limit), 10), // #nosec G115 -- Size and limit are nonnegative byte counts in this error.
 	})
 }
 

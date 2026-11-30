@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,16 +46,28 @@ func main() {
 }
 
 func run(crdDir, outDir string) error {
-	entries, err := os.ReadDir(crdDir)
+	crdsRoot, err := os.OpenRoot(crdDir)
+	if err != nil {
+		return fmt.Errorf("opening CRD directory %q: %w", crdDir, err)
+	}
+	defer func() { _ = crdsRoot.Close() }() // Closing a read-only directory handle does not affect generated files.
+
+	entries, err := fs.ReadDir(crdsRoot.FS(), ".")
 	if err != nil {
 		return fmt.Errorf("reading CRD directory %q: %w", crdDir, err)
 	}
 
+	// #nosec G301 -- generated schemas are public repository artifacts.
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return fmt.Errorf("creating output directory %q: %w", outDir, err)
 	}
+	schemasRoot, err := os.OpenRoot(outDir)
+	if err != nil {
+		return fmt.Errorf("opening output directory %q: %w", outDir, err)
+	}
+	defer func() { _ = schemasRoot.Close() }() // Closing the directory handle does not flush file contents.
 
-	if err := clearJSONFiles(outDir); err != nil {
+	if err := clearJSONFiles(schemasRoot); err != nil {
 		return fmt.Errorf("clearing output directory %q: %w", outDir, err)
 	}
 
@@ -65,10 +78,9 @@ func run(crdDir, outDir string) error {
 			continue
 		}
 
-		crdPath := filepath.Join(crdDir, entry.Name())
-		n, info, err := writeSchemasForCRD(crdPath, outDir)
+		n, info, err := writeSchemasForCRD(crdsRoot, entry.Name(), schemasRoot)
 		if err != nil {
-			return fmt.Errorf("%s: %w", crdPath, err)
+			return fmt.Errorf("%s: %w", filepath.Join(crdDir, entry.Name()), err)
 		}
 		written += n
 		crds = append(crds, info)
@@ -78,15 +90,15 @@ func run(crdDir, outDir string) error {
 		return fmt.Errorf("no JSON schemas written from %q", crdDir)
 	}
 
-	if err := writeDispatcherSchemas(crds, outDir); err != nil {
+	if err := writeDispatcherSchemas(crds, schemasRoot); err != nil {
 		return fmt.Errorf("writing dispatcher schemas: %w", err)
 	}
 
 	return nil
 }
 
-func clearJSONFiles(dir string) error {
-	entries, err := os.ReadDir(dir)
+func clearJSONFiles(root *os.Root) error {
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
 	}
@@ -95,7 +107,7 @@ func clearJSONFiles(dir string) error {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+		if err := root.Remove(entry.Name()); err != nil {
 			return err
 		}
 	}
@@ -103,8 +115,8 @@ func clearJSONFiles(dir string) error {
 	return nil
 }
 
-func writeSchemasForCRD(crdPath, outDir string) (int, crdInfo, error) {
-	data, err := os.ReadFile(crdPath)
+func writeSchemasForCRD(crdsRoot *os.Root, crdName string, schemasRoot *os.Root) (int, crdInfo, error) {
+	data, err := crdsRoot.ReadFile(crdName)
 	if err != nil {
 		return 0, crdInfo{}, fmt.Errorf("reading CRD: %w", err)
 	}
@@ -124,8 +136,7 @@ func writeSchemasForCRD(crdPath, outDir string) (int, crdInfo, error) {
 
 	apiVersion := fmt.Sprintf("%s/%s", crd.Spec.Group, version)
 
-	fullPath := filepath.Join(outDir, baseName+".json")
-	if err := writeSchemaFile(fullPath, schema, requireResourceIdentity(apiVersion, kind)); err != nil {
+	if err := writeSchemaFile(schemasRoot, baseName+".json", schema, requireResourceIdentity(apiVersion, kind)); err != nil {
 		return 0, crdInfo{}, fmt.Errorf("writing full schema: %w", err)
 	}
 
@@ -134,8 +145,7 @@ func writeSchemasForCRD(crdPath, outDir string) (int, crdInfo, error) {
 		return 0, crdInfo{}, fmt.Errorf("CRD %q has no spec property", crd.Name)
 	}
 
-	specPath := filepath.Join(outDir, baseName+".spec.json")
-	if err := writeSchemaFile(specPath, &specSchema, nil); err != nil {
+	if err := writeSchemaFile(schemasRoot, baseName+".spec.json", &specSchema, nil); err != nil {
 		return 0, crdInfo{}, fmt.Errorf("writing spec schema: %w", err)
 	}
 
@@ -146,7 +156,7 @@ func writeSchemasForCRD(crdPath, outDir string) (int, crdInfo, error) {
 // a manifest to the kind schema matching its apiVersion/kind via "if"/"then".
 // This lets a single $schema mapping cover a directory containing manifests
 // of several kinds instead of requiring one mapping per kind.
-func writeDispatcherSchemas(crds []crdInfo, outDir string) error {
+func writeDispatcherSchemas(crds []crdInfo, root *os.Root) error {
 	var groups []string
 	byGroup := map[string][]crdInfo{}
 	for _, c := range crds {
@@ -184,9 +194,8 @@ func writeDispatcherSchemas(crds []crdInfo, outDir string) error {
 		}
 		payload = append(payload, '\n')
 
-		path := filepath.Join(outDir, group+".json")
-		if err := os.WriteFile(path, payload, 0o644); err != nil {
-			return fmt.Errorf("writing %q: %w", path, err)
+		if err := writeGeneratedJSON(root, group+".json", payload); err != nil {
+			return err
 		}
 	}
 
@@ -220,7 +229,7 @@ func crdOpenAPISchema(crd *apiextv1.CustomResourceDefinition) (*apiextv1.JSONSch
 // writeSchemaFile writes schema as JSON Schema. mutate, when non-nil, can
 // further adjust the converted document (e.g. constraining resource
 // identity) before it is encoded.
-func writeSchemaFile(path string, schema *apiextv1.JSONSchemaProps, mutate func(doc map[string]any) error) error {
+func writeSchemaFile(root *os.Root, name string, schema *apiextv1.JSONSchemaProps, mutate func(doc map[string]any) error) error {
 	doc := withJSONSchemaMeta(schema)
 
 	if mutate != nil {
@@ -235,8 +244,16 @@ func writeSchemaFile(path string, schema *apiextv1.JSONSchemaProps, mutate func(
 	}
 	payload = append(payload, '\n')
 
-	if err := os.WriteFile(path, payload, 0o644); err != nil {
-		return fmt.Errorf("writing %q: %w", path, err)
+	return writeGeneratedJSON(root, name, payload)
+}
+
+func writeGeneratedJSON(root *os.Root, name string, payload []byte) error {
+	if !filepath.IsLocal(name) || filepath.Base(name) != name {
+		return fmt.Errorf("invalid generated schema filename %q", name)
+	}
+	// #nosec G306 -- generated schemas are public repository artifacts.
+	if err := root.WriteFile(name, payload, 0o644); err != nil {
+		return fmt.Errorf("writing %q: %w", name, err)
 	}
 
 	return nil

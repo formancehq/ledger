@@ -1,6 +1,7 @@
 package semver
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -59,6 +60,9 @@ func FuzzSemverParsePartial(f *testing.F) {
 	f.Add("-1")
 	f.Add("1.")
 	f.Add(".1")
+	f.Add("01")
+	f.Add("1.02")
+	f.Add("01.0.0")
 
 	f.Fuzz(func(t *testing.T, input string) {
 		major, minor, patch, depth, err := ParsePartial(input)
@@ -80,6 +84,12 @@ func FuzzSemverParsePartial(f *testing.F) {
 		if v.Major != major || v.Minor != minor || v.Patch != patch {
 			t.Fatalf("mismatch: input=%q depth=%d -> %d.%d.%d but re-parse gives %v",
 				input, depth, major, minor, patch, v)
+		}
+
+		// Canonical: the parsed components render back to the input.
+		rendered := strings.Join(strings.Split(v.String(), ".")[:depth], ".")
+		if rendered != input {
+			t.Fatalf("non-canonical input accepted: %q renders as %q", input, rendered)
 		}
 	})
 }

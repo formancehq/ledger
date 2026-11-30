@@ -117,6 +117,34 @@ func TestBackupScheduling_ZeroRetentionRestart(t *testing.T) {
 	}
 }
 
+func TestBackupScheduling_NegativeHistoryLimitPreservesRuns(t *testing.T) {
+	t.Parallel()
+
+	for _, phase := range []ledgerv1alpha1.BackupRunPhase{ledgerv1alpha1.BackupRunPhaseSucceeded, ledgerv1alpha1.BackupRunPhaseFailed} {
+		t.Run(string(phase), func(t *testing.T) {
+			t.Parallel()
+			f := newBackupSchedulingFixture(t)
+			now := time.Date(2026, 9, 10, 2, 0, 0, 0, time.UTC)
+			f.reconcile(t, now)
+			runs := f.runs(t)
+			require.Len(t, runs, 1)
+			f.complete(t, runs[0], phase, now.Add(time.Minute))
+			backup := f.backup(t)
+			if phase == ledgerv1alpha1.BackupRunPhaseSucceeded {
+				backup.Spec.SuccessfulRunsHistoryLimit = new(int32(-1))
+			} else {
+				backup.Spec.FailedRunsHistoryLimit = new(int32(-1))
+			}
+			require.NoError(t, f.client.Update(t.Context(), backup))
+
+			r := &BackupReconciler{Client: f.client, APIReader: f.client, Scheme: f.scheme}
+			_, err := r.reconcile(t.Context(), ctrl.Request{NamespacedName: f.key}, now.Add(2*time.Minute))
+			require.ErrorContains(t, err, "pruning runs: backup history limits must be non-negative")
+			require.Len(t, f.runs(t), 1)
+		})
+	}
+}
+
 func TestBackupScheduling_PersistBeforePruning(t *testing.T) {
 	t.Parallel()
 	for _, operation := range []string{"status", "delete"} {

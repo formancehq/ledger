@@ -214,7 +214,7 @@ func (ctrl *DefaultController) GetTransactionFrom(ctx context.Context, store *da
 	_, span := tracer.Start(ctx, "ctrl.get_transaction",
 		trace.WithAttributes(
 			attribute.String("ledger", ledgerName),
-			attribute.Int64("transaction_id", int64(transactionID)),
+			attribute.Int64("transaction_id", int64(transactionID)), // #nosec G115 -- The span uses a signed integer attribute for the transaction ID; no ledger operation uses that representation.
 		))
 	defer span.End()
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -313,7 +314,7 @@ func (s *Default) ReplayUntil(
 
 		path := segmentPath(s.cfg.Dir, segID)
 
-		f, err := os.Open(path)
+		f, err := os.Open(path) // #nosec G304 -- Segment paths are formatted from an integer ID under the configured local spool directory.
 		if err != nil {
 			return err
 		}
@@ -501,7 +502,7 @@ func (s *Default) Prune(lastApplied uint64) (PruneStats, error) {
 	for _, id := range ids {
 		path := segmentPath(s.cfg.Dir, id)
 
-		f, err := os.Open(path)
+		f, err := os.Open(path) // #nosec G304 -- Segment paths are formatted from an integer ID under the configured local spool directory.
 		if err != nil {
 			stats.SegmentsRemaining++
 			stats.SegmentsUnreadable++
@@ -697,11 +698,14 @@ func writeRecord(w io.Writer, e *raftpb.Entry) (int, error) {
 		return 0, err
 	}
 
+	if uint64(len(payload)) > math.MaxUint32 {
+		return 0, errors.New("spool record exceeds its 32-bit length field")
+	}
 	crc := crc32.ChecksumIEEE(payload)
 
 	h := make([]byte, recHdrLen)
 	binary.LittleEndian.PutUint32(h[0:4], recMagic)
-	binary.LittleEndian.PutUint32(h[4:8], uint32(len(payload)))
+	binary.LittleEndian.PutUint32(h[4:8], uint32(len(payload))) // #nosec G115 -- Payload length is nonnegative and checked above.
 	binary.LittleEndian.PutUint32(h[8:12], crc)
 
 	n1, err := w.Write(h)

@@ -158,6 +158,7 @@ func TestStorageReleasedHashWorkloadChangesWithoutProof(t *testing.T) {
 			prior.Spec.Image.Tag = "v3.0.0-rc.1"
 			oldTLSMode := tlsModeDisabled
 			if change == "disable TLS" {
+				// #nosec G101 -- This test uses synthetic Secret and key names.
 				prior.Spec.TLS = &ledgerv1alpha1.TLSConfig{Enabled: true, SecretName: "existing-certs", CASecretKey: "custom-ca.pem"}
 				oldTLSMode = tlsModeRequired
 			}
@@ -169,6 +170,7 @@ func TestStorageReleasedHashWorkloadChangesWithoutProof(t *testing.T) {
 			case "Pod annotation":
 				desired.Spec.PodAnnotations = map[string]string{"rollout": "requested"}
 			case "enable TLS":
+				// #nosec G101 -- This test uses synthetic Secret and key names.
 				desired.Spec.TLS = &ledgerv1alpha1.TLSConfig{Enabled: true, SecretName: "existing-certs", CASecretKey: "custom-ca.pem"}
 			case "disable TLS":
 				desired.Spec.TLS = nil

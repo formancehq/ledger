@@ -33,7 +33,7 @@ type transferFixture struct {
 	mu        sync.Mutex
 	scenario  string
 	leader    uint64
-	writes    int
+	writes    uint64
 	transfers int
 	reads     []uint64
 	data      map[uint64]*commonpb.Transaction
@@ -88,7 +88,7 @@ func (f *transferFixture) Apply(_ context.Context, request *servicepb.ApplyReque
 	if f.scenario == "prewrite unavailable" && f.writes == 1 || f.scenario == "postwrite unavailable" && f.writes == 2 {
 		return nil, status.Error(codes.Unavailable, "witness outcome unknown")
 	}
-	id := uint64(f.writes)
+	id := f.writes
 	tx := &commonpb.Transaction{Id: id, Reference: payload.GetReference(), Postings: payload.GetPostings(), Metadata: payload.GetMetadata()}
 	f.data[id] = proto.Clone(tx).(*commonpb.Transaction)
 
@@ -163,12 +163,12 @@ func TestTransferSentinelSDK(t *testing.T) {
 					require.Empty(t, fixture.reads)
 				case "transfer unavailable":
 					require.Equal(t, 1, fixture.transfers)
-					require.Equal(t, 1, fixture.writes)
+					require.Equal(t, uint64(1), fixture.writes)
 				case "postwrite unavailable":
 					require.Equal(t, []uint64{1}, fixture.reads)
 				default:
 					require.Equal(t, 1, fixture.transfers)
-					require.Equal(t, 2, fixture.writes)
+					require.Equal(t, uint64(2), fixture.writes)
 					require.Equal(t, []uint64{1, 2}, fixture.reads)
 				}
 			})

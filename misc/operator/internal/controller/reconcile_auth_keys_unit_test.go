@@ -550,7 +550,8 @@ func TestReconcileAuthKeys_Distributed_CreatesConfigMap(t *testing.T) {
 	const (
 		clusterName = "thierry"
 		namespace   = "ledger-v3"
-		secretName  = "thierry-cred-secret"
+		// #nosec G101 -- This is a test fixture Secret name, not a credential.
+		secretName = "thierry-cred-secret"
 	)
 	selector := map[string]string{"tier": "gold"}
 
@@ -599,7 +600,8 @@ func TestReconcileAuthKeys_FullyResolved_MalformedConfigMap_SelfHeals(t *testing
 	const (
 		clusterName = "thierry"
 		namespace   = "ledger-v3"
-		secretName  = "thierry-cred-secret"
+		// #nosec G101 -- This is a test fixture Secret name, not a credential.
+		secretName = "thierry-cred-secret"
 	)
 	selector := map[string]string{"tier": "gold"}
 
@@ -660,7 +662,8 @@ func TestReconcileAuthKeys_Partial_MalformedConfigMap_SelfHeals(t *testing.T) {
 	const (
 		clusterName = "thierry"
 		namespace   = "ledger-v3"
-		secretName  = "thierry-cred-a-secret"
+		// #nosec G101 -- This is a test fixture Secret name, not a credential.
+		secretName = "thierry-cred-a-secret"
 	)
 	selector := map[string]string{"tier": "gold"}
 
@@ -721,7 +724,8 @@ func TestReconcileAuthKeys_Partial_TransientReadError_DoesNotDropKey(t *testing.
 	const (
 		clusterName = "thierry"
 		namespace   = "ledger-v3"
-		secretName  = "thierry-cred-a-secret"
+		// #nosec G101 -- This is a test fixture Secret name, not a credential.
+		secretName = "thierry-cred-a-secret"
 	)
 	selector := map[string]string{"tier": "gold"}
 	cmName := authKeysConfigMapName(clusterName)
@@ -820,7 +824,8 @@ func TestReconcileAuthKeys_PartialNonDistribution_PreservesConfigMap(t *testing.
 	const (
 		clusterName = "thierry"
 		namespace   = "ledger-v3"
-		secretName  = "thierry-cred-a-secret"
+		// #nosec G101 -- This is a test fixture Secret name, not a credential.
+		secretName = "thierry-cred-a-secret"
 	)
 	selector := map[string]string{"tier": "gold"}
 
@@ -885,7 +890,8 @@ func TestReconcileAuthKeys_PartialResolution_BrokenCredentialDoesNotBlockRotatio
 	const (
 		clusterName = "thierry"
 		namespace   = "ledger-v3"
-		secretName  = "thierry-cred-a-secret"
+		// #nosec G101 -- This is a test fixture Secret name, not a credential.
+		secretName = "thierry-cred-a-secret"
 	)
 	selector := map[string]string{"tier": "gold"}
 
@@ -955,7 +961,8 @@ func TestReconcileAuthKeys_PartialResolution_NoPriorKey_Skips(t *testing.T) {
 	const (
 		clusterName = "thierry"
 		namespace   = "ledger-v3"
-		secretName  = "thierry-cred-a-secret"
+		// #nosec G101 -- This is a test fixture Secret name, not a credential.
+		secretName = "thierry-cred-a-secret"
 	)
 	selector := map[string]string{"tier": "gold"}
 

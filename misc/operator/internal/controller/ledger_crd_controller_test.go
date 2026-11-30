@@ -285,6 +285,7 @@ func TestBuildCreateArgs_MirrorHTTPWithOAuth2(t *testing.T) {
 	ledger.Spec.MirrorSource = &ledgerv1alpha1.MirrorSourceSpec{
 		HTTP: &ledgerv1alpha1.HTTPMirrorSource{
 			BaseURL: "https://source.example.com",
+			// #nosec G101 -- This OAuth2 configuration uses synthetic Secret references.
 			OAuth2: &ledgerv1alpha1.OAuth2ClientCredentials{
 				ClientID: "my-client-id",
 				ClientSecretFrom: ledgerv1alpha1.SecretKeyRef{
@@ -322,6 +323,7 @@ func TestBuildCreateArgs_MirrorHTTPOAuth2SecretMissing(t *testing.T) {
 	ledger.Spec.MirrorSource = &ledgerv1alpha1.MirrorSourceSpec{
 		HTTP: &ledgerv1alpha1.HTTPMirrorSource{
 			BaseURL: "https://source.example.com",
+			// #nosec G101 -- This OAuth2 configuration uses synthetic Secret references.
 			OAuth2: &ledgerv1alpha1.OAuth2ClientCredentials{
 				ClientID: "my-client-id",
 				ClientSecretFrom: ledgerv1alpha1.SecretKeyRef{
