@@ -237,22 +237,15 @@ func (r *OrdersResult) recordCreatedLog(log *commonpb.Log) bool {
 // Successive calls return independent scopes — the previous scope's
 // coverage map is never mutated. Per-order isolation is therefore
 // structural: order N's scope cannot read keys declared by order M.
-func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.Describable) {
-	return p.processOrders(orders, scopeFactory, sink, false, nil)
-}
-
-func (p *RequestProcessor) ProcessOrdersWithCapabilities(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
+// requiredCapabilities is the declaration persisted on the proposal; nil
+// retains historical unmarked behavior.
+func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
 	return p.processOrders(orders, scopeFactory, sink, false, requiredCapabilities)
 }
 
-// ProcessAuditedOrders replays unmarked historical business effects. Operational
-// quotas are live admission/apply concerns, not historical business invariants.
-// Marked audit entries use ProcessAuditedOrdersWithCapabilities instead.
-func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.Describable) {
-	return p.processOrders(orders, scopeFactory, sink, true, nil)
-}
-
-func (p *RequestProcessor) ProcessAuditedOrdersWithCapabilities(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
+// ProcessAuditedOrders replays recorded business effects under their persisted
+// capability declaration. Operational quotas are live apply concerns.
+func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
 	return p.processOrders(orders, scopeFactory, sink, true, requiredCapabilities)
 }
 

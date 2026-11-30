@@ -134,9 +134,9 @@ send [USD/2 100] (source = @world destination = @users:1)`
 			var result *OrdersResult
 			var processErr domain.Describable
 			if test.legacy {
-				result, processErr = processor.ProcessOrders(orders, mockFactory(scope), noopSink{})
+				result, processErr = processor.ProcessOrders(orders, mockFactory(scope), noopSink{}, nil)
 			} else {
-				result, processErr = processor.ProcessOrdersWithCapabilities(orders, mockFactory(scope), noopSink{}, []uint32{uint32(capabilities.StrictAccountTypes)})
+				result, processErr = processor.ProcessOrders(orders, mockFactory(scope), noopSink{}, []uint32{uint32(capabilities.StrictAccountTypes)})
 			}
 			if test.wantAddress == "" {
 				require.Nil(t, processErr)

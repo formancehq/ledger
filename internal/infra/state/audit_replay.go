@@ -206,7 +206,7 @@ func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order
 	scope := &auditReplayScope{WriteSet: buffer}
 	var result *processing.OrdersResult
 	var processErr domain.Describable
-	result, processErr = r.machine.processor.ProcessAuditedOrdersWithCapabilities(orders, auditReplayScopeFactory{scope: scope}, buffer, requiredCapabilities)
+	result, processErr = r.machine.processor.ProcessAuditedOrders(orders, auditReplayScopeFactory{scope: scope}, buffer, requiredCapabilities)
 	if processErr != nil {
 		return nil, fmt.Errorf("processing audited orders: %w", processErr)
 	}

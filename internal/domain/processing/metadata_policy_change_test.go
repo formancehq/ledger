@@ -100,7 +100,7 @@ func TestProcessOrdersMetadataPolicyTightenedAfterAdmission(t *testing.T) {
 				processor, err := NewRequestProcessor(nil, 0)
 				require.NoError(t, err)
 				// No sink or mutation expectations: rejection must occur before either.
-				result, processErr := processor.ProcessOrders(orders, mockFactory(scope), NewMockSignalSink(ctrl))
+				result, processErr := processor.ProcessOrders(orders, mockFactory(scope), NewMockSignalSink(ctrl), nil)
 				require.Nil(t, result)
 				var exceeded *domain.ErrMetadataLimitExceeded
 				require.ErrorAs(t, processErr, &exceeded)
@@ -142,7 +142,7 @@ func TestProcessOrdersSavedMetadataExactCommandBoundary(t *testing.T) {
 	require.NoError(t, err)
 	orders := []*raftcmdpb.Order{metadataPolicyChangeOrder("account"), metadataPolicyChangeOrder("account")}
 	before := HashOrders(orders)
-	result, processErr := processor.ProcessOrders(orders, mockFactory(scope), sink)
+	result, processErr := processor.ProcessOrders(orders, mockFactory(scope), sink, nil)
 	require.Nil(t, processErr)
 	require.Len(t, result.CreatedLogs, 2)
 	require.Equal(t, 2, writes)

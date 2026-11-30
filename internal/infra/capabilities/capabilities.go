@@ -121,12 +121,8 @@ func SelectForPolicy(proposal *raftcmdpb.Proposal, policy *commonpb.ClusterPolic
 	}
 	proposal.RequiredCapabilities = nil
 	if FromPolicy(policy).Activations[StrictAccountTypes] {
-		for _, order := range proposals.BatchOrders(proposal) {
-			if RequiresStrictAccountTypes(order) {
-				proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
-
-				break
-			}
+		if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
+			proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
 		}
 	}
 
@@ -140,12 +136,10 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 		return PreparedProposal{}, fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
 	}
 	proposal.RequiredCapabilities = nil
-	for _, order := range proposals.BatchOrders(proposal) {
-		if RequiresStrictAccountTypes(order) {
-			proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
+	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
+		proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
 
-			return PreparedProposal{required: []CapabilityID{StrictAccountTypes}}, nil
-		}
+		return PreparedProposal{required: []CapabilityID{StrictAccountTypes}}, nil
 	}
 
 	return PreparedProposal{}, nil
