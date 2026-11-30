@@ -129,6 +129,7 @@ func newClusterPolicyReconciler(admission ctrl.Admission, store *dal.Store, buil
 			return
 		}
 		reconcileClusterPolicy(ctx, admission, store, cfg, raftNode.IsLeader, logger)
+		proposeClusterConfigIfNeeded(ctx, raftNode, builder, store, cfg, logger)
 	}, clusterPolicyReconcileInterval)
 }
 
@@ -1929,9 +1930,24 @@ func generateAuditKey() ([]byte, error) {
 
 // proposeClusterConfigIfNeeded reads the persisted cluster state from Pebble
 // and proposes an update if the CLI-desired config differs. Called when the
-// node becomes leader and the FSM is caught up (LeaderReadyEvent).
+// node becomes leader and on each leader reconciliation tick until the unified
+// configuration capability is active. An activation fences in-flight updates.
 func proposeClusterConfigIfNeeded(parent context.Context, n plan.Proposer, builder *plan.Builder, store *dal.Store, cfg Config, logger logging.Logger) {
-	clusterState, _ := query.ReadClusterState(store)
+	policy, err := query.ReadClusterPolicy(store)
+	if err != nil {
+		logger.WithFields(map[string]any{"error": err}).Errorf("Reading cluster policy before legacy config reconciliation")
+
+		return
+	}
+	if capabilities.UnifiedClusterConfigActive(policy) {
+		return
+	}
+	clusterState, err := query.ReadClusterState(store)
+	if err != nil {
+		logger.WithFields(map[string]any{"error": err}).Errorf("Reading cluster config for reconciliation")
+
+		return
+	}
 
 	// Resolve local sentinels before replication, just as cache construction does.
 	cfg.RaftConfig.SetDefaults()
@@ -1955,7 +1971,7 @@ func proposeClusterConfigIfNeeded(parent context.Context, n plan.Proposer, build
 		}
 	}
 
-	logger.Infof("Proposing cluster config update on leadership acquisition")
+	logger.Infof("Proposing legacy cluster config update")
 
 	proposal := commands.NewTechnicalCommand()
 	proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
@@ -2022,6 +2038,11 @@ func reconcileClusterPolicy(ctx context.Context, admission ctrl.Admission, store
 				desired.CapabilityActivations = append(desired.CapabilityActivations, activation.CloneVT())
 			}
 		}
+	}
+	if capabilities.UnifiedClusterConfigActive(applied) {
+		cfg.RaftConfig.SetDefaults()
+		desired.Config = cfg.BloomConfig.CloneVT()
+		desired.Config.RotationThreshold = cfg.RaftConfig.RotationThreshold
 	}
 
 	// A stale leader must never overwrite newer configuration with local flags.

@@ -25,6 +25,39 @@ there is no per-field revision, generic settings store, or additional database.
 The FSM writes both rows in its existing atomic batch. Readers assemble them
 from one snapshot, including final proposal admission and backup capture.
 
+## Unified flag-derived configuration (EN-3340)
+
+`ClusterPolicy.config` now carries the cache rotation threshold, Bloom settings,
+and hash algorithm under the same operator revision as the original policy
+fields. Capability activation remains in the separate aggregate and does not
+consume that revision. The old `PersistedClusterState` row remains as the
+cache-epoch carrier and a derived copy of the technical settings; it is not a
+second source of desired configuration after activation.
+
+The new binary advertises capability `0x3340`. Until every voter and learner
+advertises it, policy proposals omit `config` and the legacy technical update
+retains its released apply semantics. The leader retries that update on its
+periodic reconciliation tick. Activation waits for a committed legacy config,
+then copies that exact applied value into `ClusterPolicy.config` in the same
+Raft apply batch without changing the policy revision. No node-local flag is
+consulted during the copy. A legacy config proposal ordered after activation
+is inert, including one admitted before the activation entry. New policy
+proposals carrying `config` declare the capability and can commit only after
+activation. The active capability prevents an old member from joining.
+
+A higher policy revision replaces all flag-derived settings together. The FSM
+first stages the policy row, then applies any changed technical settings and
+persists the derived cluster-state row in the same batch. Cache reset and Bloom
+rebuild run before the batch commits; a write failure is fail-stop because those
+in-memory effects cannot be rolled back. An equal revision with different
+settings conflicts, and a lower revision is stale. The policy and derived
+cluster-state rows survive checkpoints and restarts together. A new binary
+reading released data before activation still uses the legacy row. Capability
+activation requires no operator revision bump, but changing any technical
+setting after activation does. Recovery checks that the derived technical row
+equals the committed policy before replacing the running FSM state; a mismatch
+stops recovery instead of selecting either copy silently.
+
 ## Write semantics
 
 Configuration uses its own existing revision contract: lower is stale, equal

@@ -2,6 +2,7 @@ package node
 
 import (
 	"google.golang.org/protobuf/encoding/protowire"
+	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
@@ -56,6 +57,13 @@ func newProposal(commandID uint64, data []byte, required []capabilities.Capabili
 // NewProposal serializes the producer's prepared command and its capability
 // marker. The producer selects the marker from a committed policy snapshot.
 func NewProposal(commandID uint64, command *raftcmdpb.Proposal) (*Proposal, error) {
+	// Technical config in a policy control always requires the unified config
+	// capability. Business-order markers remain selected from committed policy.
+	if command.GetSetClusterPolicy().GetPolicy().GetConfig() != nil &&
+		!slices.Contains(command.RequiredCapabilities, uint32(capabilities.UnifiedClusterConfig)) {
+		command.RequiredCapabilities = append(command.RequiredCapabilities, uint32(capabilities.UnifiedClusterConfig))
+		slices.Sort(command.RequiredCapabilities)
+	}
 	selected := make([]capabilities.CapabilityID, len(command.GetRequiredCapabilities()))
 	for i, id := range command.GetRequiredCapabilities() {
 		selected[i] = capabilities.CapabilityID(id)

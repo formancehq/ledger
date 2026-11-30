@@ -23,6 +23,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
@@ -1416,7 +1417,14 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	case *raftcmdpb.Proposal_SetClusterPolicy:
 		controlErr = fsm.processor.ProcessClusterPolicy(control.SetClusterPolicy, scopeFactory)
 	case *raftcmdpb.Proposal_CapabilityActivation:
-		controlErr = fsm.processor.ProcessCapabilityTransition(control.CapabilityActivation, scopeFactory)
+		switch {
+		case control.CapabilityActivation.GetId() == uint32(capabilities.UnifiedClusterConfig) && fsm.State.ClusterPolicy.GetRevision() == 0:
+			controlErr = &domain.ErrClusterPolicyInvalid{Detail: "unified cluster configuration requires a committed policy"}
+		case control.CapabilityActivation.GetId() == uint32(capabilities.UnifiedClusterConfig) && fsm.State.LastClusterConfig == nil:
+			controlErr = &domain.ErrClusterPolicyInvalid{Detail: "unified cluster configuration requires a committed legacy config"}
+		default:
+			controlErr = fsm.processor.ProcessCapabilityTransition(control.CapabilityActivation, scopeFactory)
+		}
 	default:
 		isControl = false
 	}
@@ -1428,6 +1436,26 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		}
 		if err := buffer.Merge(batch, nil); err != nil {
 			return nil, fmt.Errorf("merging cluster policy: %w", err)
+		}
+		// Activation is ordered after the legacy configuration entry on every
+		// voter. Import that value into the existing policy revision, so the
+		// upgrade itself does not consume an operator revision.
+		if activation, ok := proposal.GetPayload().(*raftcmdpb.Proposal_CapabilityActivation); ok &&
+			activation.CapabilityActivation.GetId() == uint32(capabilities.UnifiedClusterConfig) &&
+			fsm.State.ClusterPolicy.GetConfig() == nil {
+			imported := fsm.State.ClusterPolicy.CloneVT()
+			imported.Config = fsm.State.LastClusterConfig.CloneVT()
+			if err := SaveClusterPolicy(batch, imported); err != nil {
+				return nil, fmt.Errorf("importing cluster config into policy: %w", err)
+			}
+			fsm.State.UpdateClusterPolicy(imported)
+		}
+		if control, ok := proposal.GetPayload().(*raftcmdpb.Proposal_SetClusterPolicy); ok &&
+			control.SetClusterPolicy.GetPolicy().GetConfig() != nil &&
+			!fsm.State.LastClusterConfig.EqualVT(fsm.State.ClusterPolicy.GetConfig()) {
+			if err := fsm.applyClusterConfig(batch, raftIndex, fsm.State.ClusterPolicy.GetConfig()); err != nil {
+				return nil, fmt.Errorf("applying unified cluster configuration: %w", err)
+			}
 		}
 
 		return result, nil

@@ -324,6 +324,7 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		MetadataMaxEntityBytes      uint64 `json:"metadataMaxEntityBytes"`
 		MetadataMaxCommandBytes     uint64 `json:"metadataMaxCommandBytes"`
 		CapabilityActivations       any    `json:"capabilityActivations"`
+		Config                      any    `json:"config,omitempty,omitzero"`
 	}{
 		Revision:                    x.Revision,
 		IdempotencyTtlMicros:        x.IdempotencyTtlMicros,
@@ -339,6 +340,7 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 			}
 			return x.CapabilityActivations
 		}(),
+		Config: x.Config,
 	})
 }
 

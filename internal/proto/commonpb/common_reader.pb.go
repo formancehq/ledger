@@ -4063,6 +4063,7 @@ type ClusterPolicyReader interface {
 	GetMetadataMaxEntityBytes() uint64
 	GetMetadataMaxCommandBytes() uint64
 	GetCapabilityActivations() CapabilityActivationListReader
+	GetConfig() ClusterConfigReader
 	Mutate() *ClusterPolicy
 }
 
@@ -4102,6 +4103,14 @@ func (r *clusterPolicyReadonly) GetMetadataMaxCommandBytes() uint64 {
 
 func (r *clusterPolicyReadonly) GetCapabilityActivations() CapabilityActivationListReader {
 	return NewCapabilityActivationListReader((*ClusterPolicy)(r).GetCapabilityActivations())
+}
+
+func (r *clusterPolicyReadonly) GetConfig() ClusterConfigReader {
+	v := (*ClusterPolicy)(r).GetConfig()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
 }
 
 func (r *clusterPolicyReadonly) Mutate() *ClusterPolicy {

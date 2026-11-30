@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -207,4 +209,73 @@ func TestReconcileClusterPolicy(t *testing.T) {
 		require.Equal(t, 1, admission.callCount())
 		require.Equal(t, []*commonpb.CapabilityActivation{{Id: 7, Active: true}}, admission.lastPolicy.GetCapabilityActivations())
 	})
+}
+
+func TestUnifiedClusterPolicyRetriesAndFencesStaleLeader(t *testing.T) {
+	t.Parallel()
+	store := newReconcilerTestStore(t)
+	cfg := validBaseConfig()
+	cfg.ClusterPolicyRevision = 3
+	cfg.BloomConfig = &commonpb.ClusterConfig{}
+	cfg.RaftConfig.RotationThreshold = 500
+	applied := &commonpb.ClusterPolicy{
+		Revision: 2, IdempotencyTtlMicros: uint64(cfg.IdempotencyTTL.Microseconds()),
+		QueryCheckpointLimit:  cfg.QueryCheckpointLimit,
+		Config:                &commonpb.ClusterConfig{RotationThreshold: 1000},
+		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}},
+	}
+	batch := store.OpenWriteSession()
+	require.NoError(t, state.SaveClusterPolicy(batch, applied))
+	require.NoError(t, batch.Commit())
+
+	admission := &fakeAdmission{err: errors.New("leadership changed")}
+	reconcileClusterPolicy(t.Context(), admission, store, cfg, func() bool { return true }, logging.Testing())
+	require.Equal(t, 1, admission.callCount())
+	require.Equal(t, uint64(500), admission.lastPolicy.GetConfig().GetRotationThreshold())
+	committed, err := query.ReadClusterPolicy(store)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), committed.GetRevision(), "failed proposal must leave the committed revision unchanged")
+
+	admission.err = nil
+	reconcileClusterPolicy(t.Context(), admission, store, cfg, func() bool { return true }, logging.Testing())
+	require.Equal(t, 2, admission.callCount(), "next tick retries after a lost proposal")
+	newPolicy := admission.lastPolicy.CloneVT()
+	batch = store.OpenWriteSession()
+	require.NoError(t, state.SaveClusterPolicy(batch, newPolicy))
+	require.NoError(t, batch.Commit())
+
+	stale := cfg
+	stale.ClusterPolicyRevision = 2
+	stale.RaftConfig.RotationThreshold = 1000
+	other := &fakeAdmission{}
+	reconcileClusterPolicy(t.Context(), other, store, stale, func() bool { return true }, logging.Testing())
+	require.Zero(t, other.callCount(), "old leader must not revert a newer committed revision")
+}
+
+func TestUnifiedClusterPolicyConcurrentReconciliationDoesNotMutateDesiredConfig(t *testing.T) {
+	t.Parallel()
+	store := newReconcilerTestStore(t)
+	cfg := validBaseConfig()
+	cfg.ClusterPolicyRevision = 2
+	cfg.BloomConfig = &commonpb.ClusterConfig{}
+	cfg.RaftConfig.RotationThreshold = 500
+	applied := &commonpb.ClusterPolicy{
+		Revision: 1, Config: &commonpb.ClusterConfig{RotationThreshold: 1000},
+		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}},
+	}
+	batch := store.OpenWriteSession()
+	require.NoError(t, state.SaveClusterPolicy(batch, applied))
+	require.NoError(t, batch.Commit())
+
+	admission := &fakeAdmission{}
+	var workers sync.WaitGroup
+	for range 12 {
+		workers.Go(func() {
+			reconcileClusterPolicy(t.Context(), admission, store, cfg, func() bool { return true }, logging.Testing())
+		})
+	}
+	workers.Wait()
+	require.Equal(t, 12, admission.callCount())
+	require.Equal(t, uint64(500), admission.lastPolicy.GetConfig().GetRotationThreshold())
+	require.Zero(t, cfg.BloomConfig.GetRotationThreshold(), "shared desired Bloom config must remain unchanged")
 }

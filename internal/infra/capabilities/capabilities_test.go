@@ -44,6 +44,22 @@ func TestMembershipRequiredIDsIncludesOnlyActive(t *testing.T) {
 	require.Equal(t, []uint32{4, 9}, ActiveIDs(policy))
 }
 
+func TestUnifiedClusterConfigRequiresActivatedCapability(t *testing.T) {
+	t.Parallel()
+	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_SetClusterPolicy{
+		SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: &commonpb.ClusterPolicy{
+			Revision: 2, Config: &commonpb.ClusterConfig{RotationThreshold: 500},
+		}},
+	}}
+	required, err := RequiredCapabilities(proposal)
+	require.NoError(t, err)
+	require.Equal(t, []CapabilityID{UnifiedClusterConfig}, required)
+	proposal.GetSetClusterPolicy().Policy.Config = nil
+	required, err = RequiredCapabilities(proposal)
+	require.NoError(t, err)
+	require.Empty(t, required, "released policy proposals remain valid before activation")
+}
+
 func TestValidateSupportedActiveRefusesDowngrade(t *testing.T) {
 	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
 		{Id: 7, Active: true},

@@ -77,10 +77,13 @@ question rather than inventing a membership guarantee.
 
 ### Capability evidence and policy activation
 
-Configuration and capability state use independent control payloads and
-revisions. ClusterPolicy remains the flag-derived aggregate at its original
-key; current field-12 controls set `configuration_only` and merge committed
-capabilities, while omitted-marker historical controls keep their replay meaning.
+Configuration and capability state use independent control payloads. The
+revision fences all flag-derived settings in ClusterPolicy, including the
+technical settings after unified configuration activation. Activation imports
+the preceding committed ClusterConfig into that policy at the same revision;
+an in-flight legacy update must then be inert. Current field-12 controls set
+`configuration_only` and preserve committed capabilities, while omitted-marker
+historical controls keep their replay meaning.
 Automatic discovery must check every voter and learner; final
 serialized admission must recheck activation against current membership.
 Activation uses one entry, without durable intermediate intent. Membership is

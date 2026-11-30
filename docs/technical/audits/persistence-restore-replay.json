@@ -69,7 +69,7 @@
     "Does a newly added durable cluster-local key inherit the whole-zone delete, or can it leak source identity or authority into the destination? Does a captured failed or successful business proposal leave the destination HLC behind the restored audit head?",
     "Is a candidate actually a restore/replay root cause, or only generic process re-exec, Raft snapshot transport/install ordering, checker blindness, read-index lag/rebuild, retry identity, configuration admission, or filesystem confinement already owned by a neighboring manifest?",
     "Can a follower-sync session retry, donor fallback, or abandoned attempt leave files the next manifest does not list (MANIFEST, WAL, marker, OPTIONS, SST) in the staging directory that is activated and opened? Which checkpoint does Pebble open when two sessions' marker files tie, and does the restored applied index then cover entries whose effects are absent?",
-    "Can a confirmed transaction or policy update before the capture point be omitted by the memtable flush or checkpoint file enumeration?",
+    "Can a confirmed transaction or policy update before the capture point be omitted by the memtable flush or checkpoint file enumeration? After unified configuration activation, does a second checkpoint restore the revisioned technical settings and their derived cluster-state row together, or can recovery silently select a divergent copy?",
     "Can object reuse, upload failure, manifest failure, or prune failure make the published manifest point to missing or corrupt content?",
     "Can either restore entry point accept a legacy export manifest or activate a partial second checkpoint?"
   ],

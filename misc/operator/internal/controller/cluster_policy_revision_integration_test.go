@@ -62,6 +62,32 @@ func TestClusterPolicyRevisionAdmission(t *testing.T) {
 			reject: bumpMessage,
 		},
 		{
+			name:   "hash algorithm change without bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) { s.HashAlgorithm = "xxh3" },
+			reject: "requires increasing clusterPolicyRevision",
+		},
+		{
+			name: "bloom change without bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Bloom = &ledgerv1alpha1.BloomConfig{Volumes: &ledgerv1alpha1.BloomFilterConfig{ExpectedKeys: ptr.To[int64](100)}}
+			},
+			reject: "requires increasing clusterPolicyRevision",
+		},
+		{
+			name: "cache rotation change without bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Cache = &ledgerv1alpha1.CacheConfig{RotationThreshold: ptr.To[int32](500)}
+			},
+			reject: "requires increasing clusterPolicyRevision",
+		},
+		{
+			name: "cache rotation change with bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.Cache = &ledgerv1alpha1.CacheConfig{RotationThreshold: ptr.To[int32](500)}
+				s.ClusterPolicyRevision = ptr.To[int64](2)
+			},
+		},
+		{
 			name:    "metadata limit change with bump",
 			initial: func(s *ledgerv1alpha1.ClusterSpec) { s.MetadataMaxKeyBytes = ptr.To[int64](256) },
 			mutate: func(s *ledgerv1alpha1.ClusterSpec) {

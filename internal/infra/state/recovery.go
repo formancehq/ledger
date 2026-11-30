@@ -1,8 +1,10 @@
 package state
 
 import (
+	"errors"
 	"fmt"
 
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -79,6 +81,12 @@ func (r *Recovery) RecoverState() error {
 	newState, err := LoadFSMStateFromStore(r.reader, handle)
 	if err != nil {
 		return err
+	}
+	if capabilities.UnifiedClusterConfigActive(newState.ClusterPolicy) {
+		committed := newState.ClusterPolicy.GetConfig()
+		if committed == nil || newState.LastClusterConfig == nil || !committed.EqualVT(newState.LastClusterConfig) {
+			return errors.New("recovering unified cluster configuration: policy and derived cluster state disagree")
+		}
 	}
 
 	// SnapshotIndex is in-memory only and must survive the swap (set by

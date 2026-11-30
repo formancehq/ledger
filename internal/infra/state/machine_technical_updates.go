@@ -8,6 +8,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -98,6 +99,12 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 				fsm.sharedState.SetDrainReleased(raftIndex)
 			}
 		case *raftcmdpb.TechnicalUpdate_ClusterConfig:
+			// A proposal admitted just before activation may be ordered after it.
+			// Once the unified policy owns configuration, this legacy update is
+			// inert so it cannot undo a later revision.
+			if capabilities.UnifiedClusterConfigActive(fsm.State.ClusterPolicy) {
+				continue
+			}
 			if err := fsm.applyClusterConfig(batch, raftIndex, kind.ClusterConfig); err != nil {
 				return fmt.Errorf("applying technical_updates[%d] cluster config: %w", i, err)
 			}

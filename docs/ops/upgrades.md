@@ -594,8 +594,16 @@ For an upgrade that crosses a listed boundary, use the [operator-required stoppe
 
 Capability metadata is the prerequisite for incompatible Raft entry,
 execution-plan, replay, or snapshot changes. A feature without a replay-safe
-persisted semantic marker still needs its documented stopped boundary. EN-2012
-uses the existing proposal capability declaration. Once every voter and learner has committed
+persisted semantic marker still needs its documented stopped boundary. RC.4 to
+RC.5 still requires the stopped boundary above to install the capability-aware
+baseline. From that baseline, a target carrying unified cluster configuration
+can roll only when the mixed-version validation for that release passes. Old
+and new members continue applying legacy config updates until every voter and
+learner has committed support evidence. The leader then activates the capability
+and imports the last committed legacy config into the existing policy revision.
+Keep technical config flags unchanged during the binary rollout; change them
+with a higher policy revision after activation. EN-2012 uses the existing
+proposal capability declaration. Once every voter and learner has committed
 support evidence, the leader automatically requests and activates each
 supported capability. There is no activation flag or extra operator setting.
 See the [capability contract](../technical/architecture/subsystems/consensus/capabilities.md).
