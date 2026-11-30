@@ -98,5 +98,8 @@ func (m *InspectIndexRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.InspectIndexRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
 	}
+	if m == nil || m.MetadataKey == "" {
+		return &proto.MetadataKeyRequired{FieldError: proto.FieldError{Message: "ledger.InspectIndexRequest", Path: "metadata_key", Rule: "non_zero", PublicMessage: "key is required", Code: "METADATA_KEY_REQUIRED"}}
+	}
 	return nil
 }

@@ -1214,10 +1214,6 @@ func (impl *BucketServiceServerImpl) InspectIndex(ctx context.Context, req *serv
 		return nil, err
 	}
 
-	if req.GetMetadataKey() == "" {
-		return nil, domain.ErrMetadataKeyRequired
-	}
-
 	c, cleanup, err := impl.readController(ctx, req.GetCheckpointId())
 	if err != nil {
 		return nil, err

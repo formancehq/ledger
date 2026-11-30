@@ -1579,9 +1579,17 @@ enum InspectIndexMode {
 }
 
 message InspectIndexRequest {
-  string ledger = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "ledger name is required", (common.input_error_code) = "LEDGER_NAME_REQUIRED"];
+  string ledger = 1 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "ledger name is required",
+    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+  ];
   common.TargetType target_type = 2;
-  string metadata_key = 3;
+  string metadata_key = 3 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "key is required",
+    (common.input_error_code) = "METADATA_KEY_REQUIRED"
+  ];
   InspectIndexMode mode = 4;
   // Values or facets per page. 0 selects 100; values above 10000 are capped
   // at 10000 and the response carries a next cursor.

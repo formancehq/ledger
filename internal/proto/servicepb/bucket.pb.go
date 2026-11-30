@@ -9888,12 +9888,12 @@ const file_bucket_proto_rawDesc = "" +
 	"\x13materialized_ranges\x18\t \x01(\x05R\x12materializedRanges\x12-\n" +
 	"\x12materialized_items\x18\n" +
 	" \x01(\x03R\x11materializedItems\x12#\n" +
-	"\ritems_skipped\x18\v \x01(\x03R\fitemsSkipped\"\xc6\x02\n" +
+	"\ritems_skipped\x18\v \x01(\x03R\fitemsSkipped\"\xf8\x02\n" +
 	"\x13InspectIndexRequest\x12O\n" +
 	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x123\n" +
 	"\vtarget_type\x18\x02 \x01(\x0e2\x12.common.TargetTypeR\n" +
-	"targetType\x12!\n" +
-	"\fmetadata_key\x18\x03 \x01(\tR\vmetadataKey\x12,\n" +
+	"targetType\x12S\n" +
+	"\fmetadata_key\x18\x03 \x01(\tB0\xf8\xd5\"\x01\x92\xd6\"\x0fkey is required\x9a\xd6\"\x15METADATA_KEY_REQUIREDR\vmetadataKey\x12,\n" +
 	"\x04mode\x18\x04 \x01(\x0e2\x18.ledger.InspectIndexModeR\x04mode\x12\x1b\n" +
 	"\tpage_size\x18\x05 \x01(\rR\bpageSize\x12\x16\n" +
 	"\x06cursor\x18\x06 \x01(\tR\x06cursor\x12#\n" +

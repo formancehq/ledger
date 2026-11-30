@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,9 +10,23 @@ import (
 	"google.golang.org/grpc/status"
 
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
+	"github.com/formancehq/ledger/v3/internal/domain"
+	validationproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
+
+func TestInspectIndexGeneratedMetadataKeyValidation(t *testing.T) {
+	t.Parallel()
+	req := &servicepb.InspectIndexRequest{Ledger: "ledger"}
+	_, err := (&BucketServiceServerImpl{}).InspectIndex(context.Background(), req)
+	var fieldErr *validationproto.FieldError
+	require.ErrorAs(t, err, &fieldErr)
+	require.Equal(t, "metadata_key", fieldErr.Path)
+	require.Equal(t, "non_zero", fieldErr.Rule)
+	require.Equal(t, "METADATA_KEY_REQUIRED", fieldErr.Code)
+	require.True(t, errors.Is(err, domain.ErrMetadataKeyRequired))
+}
 
 // TestAdoptForwardedSnapshotIfTrusted_TrustsClusterInternal verifies that
 // when the request authenticated via the cluster-secret (peer-to-peer trust

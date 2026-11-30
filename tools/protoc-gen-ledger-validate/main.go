@@ -16,12 +16,15 @@ import (
 )
 
 const (
-	requiredExtensionName     = "common.required_for_input"
-	nonZeroExtensionName      = "common.non_zero_for_input"
-	maxBytesExtensionName     = "common.max_bytes_for_input"
-	exactBytesExtensionName   = "common.exact_bytes_for_input"
-	errorMessageExtensionName = "common.input_error_message"
-	errorCodeExtensionName    = "common.input_error_code"
+	requiredExtensionName          = "common.required_for_input"
+	nonZeroExtensionName           = "common.non_zero_for_input"
+	maxBytesExtensionName          = "common.max_bytes_for_input"
+	exactBytesExtensionName        = "common.exact_bytes_for_input"
+	errorMessageExtensionName      = "common.input_error_message"
+	errorCodeExtensionName         = "common.input_error_code"
+	requiredOneofExtensionName     = "common.required_oneof_for_input"
+	oneofErrorMessageExtensionName = "common.oneof_input_error_message"
+	oneofErrorCodeExtensionName    = "common.oneof_input_error_code"
 )
 
 type fieldRule struct {
@@ -37,13 +40,20 @@ type fieldRule struct {
 type messageRules struct {
 	message *protogen.Message
 	fields  []fieldRule
+	oneofs  []oneofRule
+}
+
+type oneofRule struct {
+	oneof        *protogen.Oneof
+	errorMessage string
+	errorCode    string
 }
 
 func main() { protogen.Options{}.Run(generate) }
 
 func generate(gen *protogen.Plugin) error {
 	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
-	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension protoreflect.ExtensionDescriptor
+	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension protoreflect.ExtensionDescriptor
 	for _, file := range gen.Files {
 		for _, candidate := range file.Extensions {
 			switch string(candidate.Desc.FullName()) {
@@ -59,10 +69,16 @@ func generate(gen *protogen.Plugin) error {
 				errorMessageExtension = candidate.Desc
 			case errorCodeExtensionName:
 				errorCodeExtension = candidate.Desc
+			case requiredOneofExtensionName:
+				requiredOneofExtension = candidate.Desc
+			case oneofErrorMessageExtensionName:
+				oneofErrorMessageExtension = candidate.Desc
+			case oneofErrorCodeExtensionName:
+				oneofErrorCodeExtension = candidate.Desc
 			}
 		}
 	}
-	if requiredExtension == nil || nonZeroExtension == nil || maxBytesExtension == nil || exactBytesExtension == nil || errorMessageExtension == nil || errorCodeExtension == nil {
+	if requiredExtension == nil || nonZeroExtension == nil || maxBytesExtension == nil || exactBytesExtension == nil || errorMessageExtension == nil || errorCodeExtension == nil || requiredOneofExtension == nil || oneofErrorMessageExtension == nil || oneofErrorCodeExtension == nil {
 		return fmt.Errorf("input validation extensions not found")
 	}
 	resolver := &protoregistry.Types{}
@@ -83,7 +99,7 @@ func generate(gen *protogen.Plugin) error {
 	if err := resolver.RegisterExtension(dynamicpb.NewExtensionType(nonZeroExtension)); err != nil {
 		return fmt.Errorf("register extension: %w", err)
 	}
-	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension} {
+	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension} {
 		if err := resolver.RegisterExtension(dynamicpb.NewExtensionType(extension)); err != nil {
 			return fmt.Errorf("register extension: %w", err)
 		}
@@ -160,29 +176,53 @@ func generate(gen *protogen.Plugin) error {
 				if !codePresent || errorCode == "" {
 					return fmt.Errorf("%s: input validation requires a non-empty input_error_code", field.Desc.FullName())
 				}
-				for _, part := range strings.Split(errorCode, "_") {
-					if part == "" || part[0] < 'A' || part[0] > 'Z' || strings.Trim(part, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != "" {
-						return fmt.Errorf("%s: input_error_code must be UPPER_SNAKE_CASE", field.Desc.FullName())
-					}
+				if err := registerErrorCode(field.Desc.FullName(), errorCode, errorMessage, codes, typeNames); err != nil {
+					return err
 				}
-				if previous, exists := codes[errorCode]; exists && previous != errorMessage {
-					return fmt.Errorf("%s: input_error_code %s has conflicting public messages", field.Desc.FullName(), errorCode)
-				}
-				codes[errorCode] = errorMessage
-				if previous, exists := typeNames[errorTypeName(errorCode)]; exists && previous != errorCode {
-					return fmt.Errorf("%s: input_error_code %s collides with Go name %s (%s)", field.Desc.FullName(), errorCode, errorTypeName(errorCode), previous)
-				}
-				typeNames[errorTypeName(errorCode)] = errorCode
 				fields = append(fields, fieldRule{field: field, required: present, nonZero: nonZeroPresent, maxBytes: maxBytes, exactBytes: exactBytes, errorMessage: errorMessage, errorCode: errorCode})
 			}
-			if len(fields) > 0 {
+			var oneofs []oneofRule
+			for _, oneof := range message.Oneofs {
+				present, required, err := readBoolOption(oneof.Desc, requiredOneofExtension, resolver)
+				if err != nil {
+					return err
+				}
+				messagePresent, errorMessage, err := readStringOption(oneof.Desc, oneofErrorMessageExtension, resolver)
+				if err != nil {
+					return err
+				}
+				codePresent, errorCode, err := readStringOption(oneof.Desc, oneofErrorCodeExtension, resolver)
+				if err != nil {
+					return err
+				}
+				if !present {
+					if messagePresent || codePresent {
+						return fmt.Errorf("%s: oneof input error declaration requires a required oneof rule", oneof.Desc.FullName())
+					}
+					continue
+				}
+				if !required || oneof.Desc.IsSynthetic() {
+					return fmt.Errorf("%s: required_oneof_for_input requires a real oneof and true value", oneof.Desc.FullName())
+				}
+				if !messagePresent || errorMessage == "" {
+					return fmt.Errorf("%s: required oneof requires a non-empty oneof_input_error_message", oneof.Desc.FullName())
+				}
+				if !codePresent || errorCode == "" {
+					return fmt.Errorf("%s: required oneof requires a non-empty oneof_input_error_code", oneof.Desc.FullName())
+				}
+				if err := registerErrorCode(oneof.Desc.FullName(), errorCode, errorMessage, codes, typeNames); err != nil {
+					return err
+				}
+				oneofs = append(oneofs, oneofRule{oneof, errorMessage, errorCode})
+			}
+			if len(fields) > 0 || len(oneofs) > 0 {
 				for _, field := range message.Fields {
 					if field.GoName == "ValidateInput" {
 						return fmt.Errorf("%s: field name collides with generated ValidateInput method", field.Desc.FullName())
 					}
 				}
 				slices.SortFunc(fields, func(a, b fieldRule) int { return int(a.field.Desc.Number() - b.field.Desc.Number()) })
-				messages = append(messages, messageRules{message, fields})
+				messages = append(messages, messageRules{message, fields, oneofs})
 			}
 			for _, nested := range message.Messages {
 				if err := visit(nested); err != nil {
@@ -203,7 +243,11 @@ func generate(gen *protogen.Plugin) error {
 		g.P("// Code generated by protoc-gen-ledger-validate. DO NOT EDIT.")
 		g.P("package ", file.GoPackageName)
 		for _, item := range messages {
-			g.P("// ValidateInput checks declared direct-field input requirements.")
+			if len(item.oneofs) > 0 {
+				g.P("// ValidateInput checks declared input requirements on this message.")
+			} else {
+				g.P("// ValidateInput checks declared direct-field input requirements.")
+			}
 			g.P("func (m *", item.message.GoIdent.GoName, ") ValidateInput() ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidationError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), " {")
 			for _, rule := range item.fields {
 				emitCheck := func(condition, errorRule string) {
@@ -227,6 +271,11 @@ func generate(gen *protogen.Plugin) error {
 				if rule.exactBytes > 0 {
 					emitCheck(fmt.Sprintf("len(%s) != %d", lengthValue, rule.exactBytes), "exact_bytes")
 				}
+			}
+			for _, rule := range item.oneofs {
+				g.P("if m == nil || m.Get", rule.oneof.GoName, "() == nil {")
+				g.P("return &", g.QualifiedGoIdent(protogen.GoIdent{GoName: errorTypeName(rule.errorCode), GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{FieldError: ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "FieldError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{Message: ", fmt.Sprintf("%q", item.message.Desc.FullName()), ", Path: ", fmt.Sprintf("%q", rule.oneof.Desc.Name()), ", Rule: \"required_oneof\", PublicMessage: ", fmt.Sprintf("%q", rule.errorMessage), ", Code: ", fmt.Sprintf("%q", rule.errorCode), "}}")
+				g.P("}")
 			}
 			g.P("return nil")
 			g.P("}")
@@ -252,6 +301,23 @@ func errorTypeName(code string) string {
 		name.WriteString(strings.ToLower(part[1:]))
 	}
 	return name.String()
+}
+
+func registerErrorCode(name protoreflect.FullName, code, message string, codes, typeNames map[string]string) error {
+	for _, part := range strings.Split(code, "_") {
+		if part == "" || part[0] < 'A' || part[0] > 'Z' || strings.Trim(part, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != "" {
+			return fmt.Errorf("%s: input_error_code must be UPPER_SNAKE_CASE", name)
+		}
+	}
+	if previous, exists := codes[code]; exists && previous != message {
+		return fmt.Errorf("%s: input_error_code %s has conflicting public messages", name, code)
+	}
+	if previous, exists := typeNames[errorTypeName(code)]; exists && previous != code {
+		return fmt.Errorf("%s: input_error_code %s collides with Go name %s (%s)", name, code, errorTypeName(code), previous)
+	}
+	codes[code] = message
+	typeNames[errorTypeName(code)] = code
+	return nil
 }
 
 func nonZeroCondition(field *protogen.Field) string {
@@ -285,7 +351,11 @@ func nonZeroConditionValue(field *protogen.Field, value string) string {
 }
 
 func readRule(field *protogen.Field, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) (bool, bool, error) {
-	present, value, err := readExtension(field, extension, resolver)
+	return readBoolOption(field.Desc, extension, resolver)
+}
+
+func readBoolOption(desc protoreflect.Descriptor, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) (bool, bool, error) {
+	present, value, err := readOption(desc, extension, resolver)
 	if err != nil || !present {
 		return present, false, err
 	}
@@ -293,7 +363,7 @@ func readRule(field *protogen.Field, extension protoreflect.ExtensionDescriptor,
 }
 
 func readUintRule(field *protogen.Field, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) (bool, uint64, error) {
-	present, value, err := readExtension(field, extension, resolver)
+	present, value, err := readOption(field.Desc, extension, resolver)
 	if err != nil || !present {
 		return present, 0, err
 	}
@@ -301,25 +371,29 @@ func readUintRule(field *protogen.Field, extension protoreflect.ExtensionDescrip
 }
 
 func readStringRule(field *protogen.Field, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) (bool, string, error) {
-	present, value, err := readExtension(field, extension, resolver)
+	return readStringOption(field.Desc, extension, resolver)
+}
+
+func readStringOption(desc protoreflect.Descriptor, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) (bool, string, error) {
+	present, value, err := readOption(desc, extension, resolver)
 	if err != nil || !present {
 		return present, "", err
 	}
 	return present, value.String(), nil
 }
 
-func readExtension(field *protogen.Field, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) (bool, protoreflect.Value, error) {
-	opts := field.Desc.Options()
+func readOption(desc protoreflect.Descriptor, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) (bool, protoreflect.Value, error) {
+	opts := desc.Options()
 	if opts == nil {
 		return false, protoreflect.Value{}, nil
 	}
 	raw, err := proto.Marshal(opts)
 	if err != nil {
-		return false, protoreflect.Value{}, fmt.Errorf("%s: marshal options: %w", field.Desc.FullName(), err)
+		return false, protoreflect.Value{}, fmt.Errorf("%s: marshal options: %w", desc.FullName(), err)
 	}
 	resolved := dynamicpb.NewMessage(opts.ProtoReflect().Descriptor())
 	if err := (proto.UnmarshalOptions{Resolver: resolver}).Unmarshal(raw, resolved); err != nil {
-		return false, protoreflect.Value{}, fmt.Errorf("%s: parse options: %w", field.Desc.FullName(), err)
+		return false, protoreflect.Value{}, fmt.Errorf("%s: parse options: %w", desc.FullName(), err)
 	}
 	resolvedExtension := dynamicpb.NewExtensionType(extension).TypeDescriptor()
 	if !resolved.Has(resolvedExtension) {
