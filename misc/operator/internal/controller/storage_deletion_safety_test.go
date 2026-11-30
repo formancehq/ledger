@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -26,12 +27,12 @@ func TestStorageLayoutDeletionRequiresCurrentOwnedIdentity(t *testing.T) {
 			cluster.UID = "cluster"
 			applyDefaults(cluster)
 			old := cluster.DeepCopy()
-			old.Spec.Persistence.Data.HostPath = &ledgerv1alpha1.HostPathVolumeSpec{Path: "/data"}
 			hash := computeSpecHash(&old.Spec)
 			source := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
 				Name: resourceName(cluster.Name), Namespace: cluster.Namespace, UID: "source", ResourceVersion: "10", CreationTimestamp: metav1.Now(),
 				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(cluster, ledgerv1alpha1.GroupVersion.WithKind("Cluster"))},
 			}, Spec: buildStatefulSetSpec(old, hash, nil, tlsModeDisabled)}
+			source.Spec.VolumeClaimTemplates = append(source.Spec.VolumeClaimTemplates, corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "legacy"}})
 			recordPodConfigHash(source, hash)
 			if scenario == "foreign cached owner" {
 				source.OwnerReferences[0].UID = "foreign"

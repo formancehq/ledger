@@ -152,8 +152,13 @@ func TestTLSDisableResumesAfterStatefulSetRecreation(t *testing.T) {
 	t.Parallel()
 	c, cluster := tlsDisableFixture(t)
 	cluster.Spec.TLS = nil
-	cluster.Spec.Persistence.WAL = ledgerv1alpha1.VolumeSpec{HostPath: &ledgerv1alpha1.HostPathVolumeSpec{Path: "/mnt/wal"}}
 	require.NoError(t, c.Update(context.Background(), cluster))
+	// A stale legacy template still exercises StatefulSet recreation without
+	// crossing the now immutable WAL/data backend boundary.
+	stale := &appsv1.StatefulSet{}
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: resourceName(cluster.Name), Namespace: cluster.Namespace}, stale))
+	stale.Spec.VolumeClaimTemplates = append(stale.Spec.VolumeClaimTemplates, corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "legacy"}})
+	require.NoError(t, c.Update(context.Background(), stale))
 	key := client.ObjectKeyFromObject(cluster)
 	r := &ClusterReconciler{Client: c, Scheme: c.Scheme()}
 	_, err := r.reconcileStatefulSet(context.Background(), cluster, "storage-change-and-disable", nil)

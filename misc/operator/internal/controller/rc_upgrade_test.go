@@ -210,9 +210,9 @@ func TestRCVolumeClaimRecreationWaitsForRollout(t *testing.T) {
 	applyDefaults(cluster)
 	old := cluster.DeepCopy()
 	old.Spec.Image.Tag = "v3.0.0-rc.1"
-	old.Spec.Persistence.Data.HostPath = &ledgerv1alpha1.HostPathVolumeSpec{Path: "/mnt/data"}
 	sts := rcStatefulSet("ghcr.io/formancehq/ledger:v3.0.0-rc.1", true)
 	sts.Spec = buildStatefulSetSpec(old, "old", nil, "disabled")
+	sts.Spec.VolumeClaimTemplates = append(sts.Spec.VolumeClaimTemplates, corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "legacy"}})
 	sts.Name = resourceName(cluster.Name)
 	sts.Namespace = cluster.Namespace
 	sts.CreationTimestamp = metav1.Now()
@@ -232,10 +232,9 @@ func TestRCVolumeClaimRecreationWaitsForRollout(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, c.Get(ctx, key, sts))
 	require.Equal(t, "ghcr.io/formancehq/ledger:v3.0.0-rc.2", sts.Spec.Template.Spec.Containers[0].Image)
-	require.Len(t, sts.Spec.VolumeClaimTemplates, 1)
+	require.Len(t, sts.Spec.VolumeClaimTemplates, 3)
 	require.Equal(t, "wal", sts.Spec.VolumeClaimTemplates[0].Name)
-	require.NotNil(t, storageVolume(sts.Spec.Template.Spec.Volumes, "data"))
-	require.Equal(t, "$(POD_INDEX)", storageMount(sts.Spec.Template.Spec.Containers[0].VolumeMounts, "data").SubPathExpr)
+	require.Equal(t, "data", sts.Spec.VolumeClaimTemplates[1].Name)
 
 	// An interrupted mixed-image rollout must not delete the StatefulSet.
 	sts.Status.ObservedGeneration = sts.Generation

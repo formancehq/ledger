@@ -220,6 +220,17 @@ spec:
 
 The operator creates and manages all sub-resources: StatefulSet, Services, Ingresses, ServiceAccount, PDB, etc.
 
+The WAL and data storage backends are fixed when a `Cluster` is created. Each
+volume may initially use either a PVC or `hostPath`, but changing between them
+in either direction is rejected by the Cluster CRD, including while a drain is
+active or alongside an image update. The operator also refuses to rewire an
+existing StatefulSet if an older CRD admitted such an update during rollout.
+Recreating the StatefulSet with a different backend does not migrate its WAL or
+data and can leave committed data inaccessible. Use a separately planned data
+migration and a new Cluster for a backend change. PVC capacity expansion and
+ordinary configuration updates remain supported; a drain does not authorize a
+backend change.
+
 Each sub-resource is named after the Cluster (`ledger-<name>`,
 `ledger-<name>-headless`, `ledger-<name>-grpc`, ...) and owned through a
 controller reference to the Cluster UID. The operator never adopts, modifies,

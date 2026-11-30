@@ -4195,6 +4195,12 @@ spec:
                 ? oldSelf.cache.rotationThreshold : 0)) || (has(self.clusterPolicyRevision)
                 ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision)
                 ? oldSelf.clusterPolicyRevision : 1)'
+            - message: WAL storage backend is immutable after Cluster creation
+              rule: (has(self.persistence) && has(self.persistence.wal) && has(self.persistence.wal.hostPath))
+                == (has(oldSelf.persistence) && has(oldSelf.persistence.wal) && has(oldSelf.persistence.wal.hostPath))
+            - message: data storage backend is immutable after Cluster creation
+              rule: (has(self.persistence) && has(self.persistence.data) && has(self.persistence.data.hostPath))
+                == (has(oldSelf.persistence) && has(oldSelf.persistence.data) && has(oldSelf.persistence.data.hostPath))
           status:
             description: ClusterStatus defines the observed state of Cluster.
             properties:

@@ -4124,6 +4124,14 @@
         {
           "message": "changing hashAlgorithm, bloom, or cache.rotationThreshold requires increasing clusterPolicyRevision",
           "rule": "(has(self.hashAlgorithm) == has(oldSelf.hashAlgorithm) \u0026\u0026 (!has(self.hashAlgorithm) || self.hashAlgorithm == oldSelf.hashAlgorithm) \u0026\u0026 has(self.bloom) == has(oldSelf.bloom) \u0026\u0026 (!has(self.bloom) || self.bloom == oldSelf.bloom) \u0026\u0026 (has(self.cache) \u0026\u0026 has(self.cache.rotationThreshold) ? self.cache.rotationThreshold : 0) == (has(oldSelf.cache) \u0026\u0026 has(oldSelf.cache.rotationThreshold) ? oldSelf.cache.rotationThreshold : 0)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) \u003e (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)"
+        },
+        {
+          "message": "WAL storage backend is immutable after Cluster creation",
+          "rule": "(has(self.persistence) \u0026\u0026 has(self.persistence.wal) \u0026\u0026 has(self.persistence.wal.hostPath)) == (has(oldSelf.persistence) \u0026\u0026 has(oldSelf.persistence.wal) \u0026\u0026 has(oldSelf.persistence.wal.hostPath))"
+        },
+        {
+          "message": "data storage backend is immutable after Cluster creation",
+          "rule": "(has(self.persistence) \u0026\u0026 has(self.persistence.data) \u0026\u0026 has(self.persistence.data.hostPath)) == (has(oldSelf.persistence) \u0026\u0026 has(oldSelf.persistence.data) \u0026\u0026 has(oldSelf.persistence.data.hostPath))"
         }
       ]
     },
