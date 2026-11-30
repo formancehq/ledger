@@ -10,13 +10,25 @@ RPCs now require `ReadIndexes`, and both index mutations require
 `WriteLedger` lose their former index access. Metadata-index inspection still
 requires `ReadLedger` because it returns indexed metadata values.
 
-Before upgrading API servers, add the new granular scopes to affected tokens,
-anonymous grants, custom virtual-scope mappings, and Ed25519 key allowlists.
-The default `ledger:read` and `ledger:write` virtual bundles already include
-them. During a rolling deployment, clients may temporarily need both the old
-and new granular grants to work against old and new API servers; the new
-servers do not use the old grants for index operations. Persisted, Raft,
-snapshot, backup, and audit formats and gRPC protocol revision 40 are unchanged.
+For a rolling API-server upgrade, prepare affected tokens and Ed25519 key
+allowlists to carry the new granular grants. Clients using granular scopes may
+temporarily need both the old grants (`ReadLedger` or `ReadOps` for index reads,
+`WriteLedger` for index writes) and the new grants while old and new servers
+coexist. New servers use only `ReadIndexes` and `WriteIndexes` for those index
+operations. The default `ledger:read` and `ledger:write` virtual bundles on new
+servers already include the new grants.
+
+Keep each old server's custom virtual-scope mapping and anonymous grants on
+scopes that its binary recognizes. An old binary rejects `ReadIndexes` or
+`WriteIndexes` in `AUTH_SCOPE_MAPPING`, `--auth-scope-mapping-file`, or
+`--auth-anonymous-scopes` at startup. Supply the updated mapping and anonymous
+grants when starting each new server. If all servers share the same live
+configuration, stage separate old and new configurations for the rolling
+upgrade. If separate configurations are unavailable, change the shared
+configuration only after the last old server has stopped; index access through
+custom mappings or anonymous grants may be unavailable on new servers until
+that change. Persisted, Raft, snapshot, backup, and audit formats and gRPC
+protocol revision 40 are unchanged.
 
 ## Release requirement from v3.0.0-rc.1
 
