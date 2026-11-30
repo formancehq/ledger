@@ -52,7 +52,7 @@ Creating this manifest does not authorize running an audit or publishing Jira.
 | Envelope and payload | `misc/proto/events.proto`, `internal/proto/eventspb/event.go`, `internal/proto/commonpb/{log,log_payload,ledger_log,posting}.go`, `internal/adapter/json/`: compare the source to the JSON or Protobuf contract. The global sequence differs from ledger-local log and transaction IDs. |
 | Structured skipped outcome | For an `OrderSkipped` source log, derive `reason` and stable `code` from the selected typed `FailureDetails` arm, then compare these with rendered public `facts` through event conversion and each supported output representation. Capture the original audit-bound order and its skipped projection as evidence; `Error()` wording and the former `context` field are not outcome identifiers. |
 | Analytical projection | `internal/application/events/sink_data_common.go`, `sink_clickhouse.go`, `sink_databricks.go`: compare flattened fields, target types, exact amounts, colors, metadata strings and UTC timestamp precision to the receiving column representation. This projection is not a full protobuf or backup representation. |
-| Sink reachability | `internal/application/events/registry.go`, `manager.go`, `internal/domain/processing/processor_events_sink.go`: establish installed build tags, the name-keyed existence and batch-size guards, factory and emitter options. `internal/application/admission/validate_order.go` supplies source-business-input preconditions, not SinkConfig validation. These paths do not widen the domain to startup validation or lifecycle reconciliation. |
+| Sink reachability | `internal/application/events/registry.go`, `manager.go`, `internal/domain/processing/processor_events_sink.go`: establish installed build tags, the name-keyed existence and batch-size guards, factory and emitter options. For HTTP, trace the persisted `HttpSinkConfig.batch` value through sink creation: absent/false selects legacy delivery and true selects batch v1 only after the server rollout. `internal/application/admission/validate_order.go` supplies source-business-input preconditions, not SinkConfig validation. These paths do not widen the domain to startup validation or lifecycle reconciliation. |
 | Delivery to cursor | `internal/application/events/emitter.go`, `internal/infra/state/machine_technical_updates.go`, `internal/infra/state/batch.go`, `internal/query/sink.go`: trace publication, `EventsSinkUpdate` and named cursor/status writes and reads. Distinguish proposal acceptance from completed apply and durable state. |
 | Existing probes | `internal/application/events/*_test.go`, `tests/e2e/cluster/events_sinks*_test.go`: inspect the assertion actually reached and the chosen fixture, tags and dependencies. Emitter reopen within one process does not prove OS crash recovery. |
 
@@ -64,11 +64,17 @@ file contains other subsystems; only the event handoff belongs here.
 
 | Sink | Publication path and evidence required | Limits |
 | --- | --- | --- |
-| HTTP (default build) | `HTTPSink.Publish` serializes and POSTs each event; `post` accepts 2xx from the configured endpoint only; the client follows no redirect and reports every 3xx as a failure. Inspect every response and the matching body, event headers and configured endpoint. | An earlier POST may succeed before a later one fails; 2xx does not prove receiver business processing. Optional HMAC binds the transmitted body; credential storage, redaction and trust policy are excluded. |
+| HTTP legacy (default build, `http.batch` absent/false) | `HTTPSink.Publish` sends one Event per POST. Inspect its body, `X-Event-Type`, `X-Ledger`, `X-Log-Sequence`, configured endpoint and response. Only 2xx acknowledges the POST; redirects fail without being followed. | An earlier POST may succeed before a later one fails. A receiver's 2xx does not prove business processing. |
+| HTTP batch v1 (default build, `http.batch: true`) | `HTTPSink.Publish` sends ordered JSON Event arrays or four-byte big-endian length-prefixed Protobuf Events. Inspect `X-Ledger-Batch-Version: 1`, `X-Event-Count`, first/last global sequence headers, and absence of legacy per-event headers. The 1 MiB packing target splits an emitter batch into multiple POSTs; an oversized Event is sent alone in batch framing. Only 2xx from the configured endpoint acknowledges every Event in that POST; redirects fail without being followed. | A later split POST can fail after an earlier one succeeds. The whole emitter batch then remains unacknowledged by its Raft cursor and must replay in order; prior POSTs can duplicate. A receiver's 2xx does not prove atomic processing. |
 | NATS (`nats`) | `NATSSink.Publish` waits on JetStream `Publish` for each serialized event. Inspect the pinned client acknowledgement contract and `subject` routing. | A broker acknowledgement is not consumer acknowledgement. Do not require dedup headers or exactly-once delivery without a repository contract. |
 | Kafka (`kafka`) | `KafkaSink.Publish` submits through an async producer, then awaits each per-message delivery channel; `dispatchDeliveries` correlates Successes/Errors through message metadata. Inspect effective Sarama acknowledgement settings. | Input-channel acceptance alone is not success. A nil result does not promise downstream consumption or all-replica durability. Ledger keys do not impose global consumer order across partitions. |
 | ClickHouse (`clickhouse`) | `PrepareBatch`, per-event projection/`Append`, then `Send`. Inspect the pinned driver and effective settings before deciding what successful Send acknowledges. | Prepared/appended rows are not completion. `ReplacingMergeTree` deduplicates `(ledger, log_sequence)` eventually; use `FINAL` or grouping for exact counts. |
 | Databricks (`databricks`) | Build one parameterized multi-row INSERT of the analytical projection; await `ExecContext` through the pinned SQL Warehouse driver. | Do not assume transaction/rollback guarantees, ClickHouse replacement semantics or exactly-once inserts. Configuration-only tests cannot prove remote completion. |
+
+For both HTTP modes, optional HMAC-SHA256 in `X-Webhook-Signature` covers the
+exact transmitted body. Credential storage, redaction and trust policy remain
+outside this domain. In batch v1, the receiver must process each POST atomically
+before returning 2xx and deduplicate redeliveries by global log sequence.
 
 No finding may promote local enqueue, notification, error-status clearing or a
 cursor proposal into stronger acknowledgement than the selected transport
@@ -101,8 +107,11 @@ apply helper alone is not proof of durable commit.
 
 Record residual state at each failure point. If publication fails after an
 accepted prefix, those external effects may remain while the pending selected
-batch is unacknowledged by the cursor. If publication succeeds but the cursor
-outcome is failed or unknown, the external effects remain and later attempts can
+batch is unacknowledged by the cursor. In HTTP batch v1, test a split delivery
+whose first POST succeeds and second POST fails once: the persisted cursor must
+remain unchanged, and retry must send both POST bodies again in order before
+the cursor advances. If publication succeeds but the cursor outcome is failed
+or unknown, the external effects remain and later attempts can
 redeliver. Error reports are best-effort and deduplicated. Neither a stale error
 nor its absence certifies the cursor or the remote effect. Multiple ambiguous
 attempts may produce repeated duplicates: there is no unconditional one-batch
@@ -117,9 +126,8 @@ or sink-management payloads do not establish that the emitter selects them.
 `LogToEvent` sets the created ledger's name even though an envelope comment uses
 an empty-ledger example. The Kafka implementation uses an async producer with
 synchronous waiting for correlated results despite the specification's
-“synchronous producer” wording. HTTP publishes one POST per event despite a
-contradictory batch comment. These are cautions for interpreting evidence, not
-confirmed product findings or fixes in this scope.
+“synchronous producer” wording. These are cautions for interpreting evidence,
+not confirmed product findings or fixes in this scope.
 
 Output formats intentionally differ: JSON metadata can lose internal type
 distinctions, analytical metadata is string-valued, timestamps follow their
