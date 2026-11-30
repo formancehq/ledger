@@ -6565,13 +6565,51 @@ components:
           properties:
             type:
               type: string
-              enum: [string, int64, uint64, datetime, bool]
+              enum: [string]
             value:
-              description: >-
-                String for string/int64/uint64/datetime; boolean for bool.
-              oneOf:
-                - type: string
-                - type: boolean
+              type: string
+              pattern: '^[^\u0000]*$'
+        - type: object
+          required: [type, value]
+          additionalProperties: false
+          properties:
+            type:
+              type: string
+              enum: [int64]
+            value:
+              type: string
+              pattern: '^[+-]?[0-9]+$'
+              description: Decimal int64, range checked by the server.
+        - type: object
+          required: [type, value]
+          additionalProperties: false
+          properties:
+            type:
+              type: string
+              enum: [uint64]
+            value:
+              type: string
+              pattern: '^\+?[0-9]+$'
+              description: Decimal uint64, range checked by the server.
+        - type: object
+          required: [type, value]
+          additionalProperties: false
+          properties:
+            type:
+              type: string
+              enum: [datetime]
+            value:
+              type: string
+              format: date-time
+        - type: object
+          required: [type, value]
+          additionalProperties: false
+          properties:
+            type:
+              type: string
+              enum: [bool]
+            value:
+              type: boolean
 
     MetadataFieldTypeCommand:
       type: object
