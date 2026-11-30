@@ -318,6 +318,37 @@ func TestDownloadCheckpointFiles_RejectsDuplicateStagingNamesBeforeFetching(t *t
 	require.ErrorContains(t, err, "have the same staging name")
 }
 
+func TestDownloadCheckpointFiles_RejectsSymlinkedParentOutsideStaging(t *testing.T) {
+	t.Parallel()
+
+	s := NewRestoreServiceServer(t.TempDir(), "test-cluster", 1, noopLogger{})
+	staging := s.stagingDir()
+	outside := t.TempDir()
+	require.NoError(t, os.Mkdir(staging, 0o750))
+	require.NoError(t, os.Symlink(outside, filepath.Join(staging, "linked")))
+
+	const name = "linked/checkpoint.sst"
+	sum := sha256.Sum256([]byte(checkpointPayload))
+	file := backup.CheckpointFile{
+		Size: int64(len(checkpointPayload)),
+		Key:  backup.CheckpointFileKey("prefix", name, hex.EncodeToString(sum[:])),
+	}
+	manifest := &backup.Manifest{
+		Checkpoint: &backup.CheckpointManifest{Files: map[string]backup.CheckpointFile{name: file}},
+	}
+	storage := NewMockStorage(gomock.NewController(t))
+	storage.EXPECT().GetFile(gomock.Any(), file.Key).
+		Return(io.NopCloser(strings.NewReader(checkpointPayload)), nil).AnyTimes()
+
+	job := &downloadJob{}
+	err := s.downloadCheckpointFiles(t.Context(), job, storage, manifest, staging)
+	require.ErrorContains(t, err, "creating directory for "+name)
+	require.Zero(t, job.filesDownloaded.Load())
+	entries, err := os.ReadDir(outside)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
 // TestDownloadCheckpointFiles_ErrorAbortsOthers verifies a single failure
 // causes the errgroup to cancel and stop spawning more workers.
 func TestDownloadCheckpointFiles_ErrorAbortsOthers(t *testing.T) {
