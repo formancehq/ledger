@@ -7,6 +7,10 @@ the public listener when authentication is enabled, even if anonymous
 `ReadLogs` is configured. A validated JWT's `exp` ends the stream. Evidence
 must include the installed stream interceptor, first response or rejection,
 and terminal status after expiry; a policy lookup alone is insufficient.
+The stream's outgoing logs are detached redacted projections: include sink and
+mirror credentials, unknown fields and signature payloads in disclosure probes.
+The stored log must remain unchanged. `GetLog` retains its separate raw
+`ReadOps` contract.
 
 The [manifest](authentication-authorization-boundaries.json) defines a reusable
 inspection of who may enter each API operation and whose identity is captured

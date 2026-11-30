@@ -12,6 +12,13 @@ not a durable acknowledgement, so reconnecting with an older cursor can
 redeliver logs; clients must deduplicate by sequence. No sink configuration or
 server-side cursor is created.
 
+The stream sends a detached redacted projection of each committed log. Sink
+credentials, mirror-source credentials and unknown protobuf fields are removed
+from the outgoing copy; the committed record is unchanged. If redaction changes
+the log, the outgoing `response_signature` is omitted because its signed
+payload contains the original unredacted bytes. Clients must not treat such a
+projection as a byte-identical signed audit record.
+
 The stream and gRPC `ListLogs` require `ledger:ReadLogs`. `ListLogs` still uses
 ledger-local IDs for its pagination cursor; `SubscribeLogs` uses global
 `Log.sequence`. With authentication enabled, `SubscribeLogs` requires a bearer

@@ -9,9 +9,11 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -41,6 +43,56 @@ func TestReadLogSubscriptionPageUsesExclusiveGlobalSequence(t *testing.T) {
 	page, err = impl.readLogSubscriptionPage(context.Background(), 3)
 	require.NoError(t, err)
 	require.Empty(t, page)
+}
+
+type capturedLogStream struct {
+	servicepb.BucketService_SubscribeLogsServer
+	log *commonpb.Log
+}
+
+func (s *capturedLogStream) Send(log *commonpb.Log) error {
+	s.log = log
+	return nil
+}
+
+func TestSubscribeLogsRedactsCredentialsBeforeSend(t *testing.T) {
+	t.Parallel()
+	const secret = "synthetic-subscription-secret" // #nosec G101 -- Synthetic test credential.
+	tests := []struct {
+		name   string
+		log    *commonpb.Log
+		marker string
+	}{
+		{name: "sink configuration", marker: "[redacted]", log: &commonpb.Log{Sequence: 1, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_AddedEventsSink{AddedEventsSink: &commonpb.AddedEventsSinkLog{Config: &commonpb.SinkConfig{Type: &commonpb.SinkConfig_Http{Http: &commonpb.HttpSinkConfig{Secret: secret}}}}}}}},
+		{name: "mirror source", marker: "xxxxx", log: &commonpb.Log{Sequence: 2, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{CreateLedger: &commonpb.CreatedLedgerLog{MirrorSource: &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Postgres{Postgres: &commonpb.PostgresMirrorSourceConfig{Dsn: "postgres://user:" + secret + "@host/ledger"}}}}}}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.log.ResponseSignature = &signaturepb.SignedLog{Payload: []byte(secret)}
+			stream := &capturedLogStream{}
+			require.NoError(t, sendSubscribedLog(t.Context(), stream, tc.log))
+			require.NotNil(t, stream.log)
+			require.Nil(t, stream.log.GetResponseSignature())
+			encoded, err := proto.Marshal(stream.log)
+			require.NoError(t, err)
+			require.NotContains(t, string(encoded), secret)
+			wire, err := (vtFallbackCodec{}).Marshal(stream.log)
+			require.NoError(t, err)
+			require.NotContains(t, string(wire), secret)
+			require.Contains(t, string(encoded), tc.marker)
+			require.Equal(t, secret, string(tc.log.GetResponseSignature().GetPayload()), "source log must remain unchanged")
+		})
+	}
+}
+
+func TestSubscribeLogsRetainsSignatureOnUnchangedLog(t *testing.T) {
+	t.Parallel()
+	log := &commonpb.Log{Sequence: 3, ResponseSignature: &signaturepb.SignedLog{Payload: []byte("signed log")}}
+	stream := &capturedLogStream{}
+	require.NoError(t, sendSubscribedLog(t.Context(), stream, log))
+	require.NotSame(t, log, stream.log)
+	require.Equal(t, log.GetResponseSignature(), stream.log.GetResponseSignature())
 }
 
 func TestSubscribeLogsRejectsOverflowingCursor(t *testing.T) {

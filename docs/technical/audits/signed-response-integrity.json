@@ -5,6 +5,8 @@
   "paths": [
     "internal/domain/crypto/signing/**",
     "internal/adapter/grpc/server_bucket.go",
+    "internal/adapter/grpc/server_bucket_subscribe_logs.go",
+    "internal/adapter/grpc/server_bucket_subscribe_logs_test.go",
     "internal/adapter/http/handlers_atomic_apply.go",
     "internal/adapter/http/atomic_apply_response.go",
     "internal/adapter/http/atomic_apply_response_test.go",
@@ -25,9 +27,11 @@
     "docs/technical/architecture/subsystems/admission/signing.md",
     "docs/ops/cli.md",
     "docs/ops/signing.md",
-    "docs/technical/architecture/subsystems/api/http-api.md"
+    "docs/technical/architecture/subsystems/api/http-api.md",
+    "docs/technical/architecture/subsystems/api/grpc-api.md"
   ],
   "invariants": [
+    "SubscribeLogs sends a detached redacted projection of each global log. If sensitive or unknown fields change, omit response_signature because its payload contains unredacted bytes; do not mutate the committed log. Preserve the envelope only when the outgoing log is identical to the source.",
     "When response signing is configured, each log returned by a supported production response path must carry a signature over the intended committed log fields, with only the signature envelope excluded from the signed bytes. Establish the registered paths and exceptions before asserting coverage.",
     "The signature envelope, authenticated payload, and visible log must describe the same committed log. A valid signature on detached payload bytes alone does not authenticate a separately modified visible log; verify the binding required by the actual client contract.",
     "A verifier configured with a trusted response public key must reject missing, malformed, or invalid signatures and a mismatched key for every log it claims to verify. An unconfigured verifier is an intentional no-op, not evidence that signatures were checked.",
@@ -36,6 +40,7 @@
     "Atomic HTTP Apply preserves service response signatures for logs other than addEventsSink and mirror-ledger creation. An addEventsSink HTTP log or a created-ledger HTTP log with a mirror source must use a detached redacted configuration and omit its signature because the signed payload contains credentials; the committed service log remains unchanged. Authenticate exact SignedLog bytes for remaining logs and compare their public projection with the visible JSON. Post-commit signing/encoding failures do not roll back business effects."
   ],
   "adversarial_questions": [
+    "Can SubscribeLogs expose sink or mirror credentials through visible protobuf fields, unknown fields or SignedLog.payload after redaction? Does a projected log retain a signature that authenticates different bytes?",
     "Which registered response paths invoke responseSigner.SignLog, and can a path return a log after signing has been skipped or the log changed?",
     "Does verification decode the authenticated payload and compare it with the visible log after clearing only the envelope, or only verify the detached bytes in SignedLog? Which consumer relies on the result?",
     "Can a valid signature from one log or node be attached to a different visible log and accepted under the configured verification key?",
@@ -45,6 +50,7 @@
     "Can atomic HTTP Apply bypass the service signer, strip or alter an envelope outside the addEventsSink or mirror-ledger creation exceptions, expose sink or mirror credentials through visible JSON or a signed payload, or render other visible log fields different from the authenticated payload projection?"
   ],
   "dynamic_checks_to_consider": [
+    "Serialize SubscribeLogs output for sink and mirror credential logs with signature payloads, assert no credential survives, the source log remains unchanged, the signature is omitted on redaction, and unchanged logs retain their valid envelope.",
     "Use a committed non-empty log with known fields; sign it, mutate transaction identity, posting amount, sequence, and the envelope independently, and compare the actual client acceptance with the required binding.",
     "Exercise multiple returned logs and supported command paths with verification enabled and disabled, including a missing signature in the middle of a response.",
     "Compare the node's Discovery public key and key ID with an actual returned signature, then repeat across supported key configuration changes.",

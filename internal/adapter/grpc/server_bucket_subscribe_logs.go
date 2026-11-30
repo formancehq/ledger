@@ -9,7 +9,9 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -125,8 +127,14 @@ func (impl *BucketServiceServerImpl) readLogSubscriptionPage(ctx context.Context
 }
 
 func sendSubscribedLog(ctx context.Context, stream servicepb.BucketService_SubscribeLogsServer, log *commonpb.Log) error {
+	// Project only the outgoing copy. A signature envelope carries the original
+	// protobuf bytes, so it must not accompany a redacted or unknown-stripped log.
+	public := sensitive.Redact(log)
+	if !proto.Equal(public, log) {
+		public.ResponseSignature = nil
+	}
 	done := make(chan error, 1)
-	go func() { done <- stream.Send(log) }()
+	go func() { done <- stream.Send(public) }()
 	timer := time.NewTimer(logSubscriptionSendTimeout)
 	defer timer.Stop()
 	select {
