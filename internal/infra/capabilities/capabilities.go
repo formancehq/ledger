@@ -28,11 +28,12 @@ const (
 	// commonpb.UnifiedClusterConfigCapabilityID mirrors it for the domain layer.
 	UnifiedClusterConfig
 	TransactionUpdatedAt
+	BackupDestinationAlias
 )
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupDestinationAlias}
 }
 
 func IsActive(policy *commonpb.ClusterPolicy, id CapabilityID) bool {
