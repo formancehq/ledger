@@ -13,8 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
-
-	ledgerv1alpha1 "github.com/formancehq/ledger/misc/operator/api/v1alpha1"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 // Change the real API object after the authoritative read. The API server,
@@ -29,14 +28,20 @@ func TestStorageLayoutDeletionPreconditionsIntegration(t *testing.T) {
 			cluster.UID = types.UID(namespace + "-cluster")
 			applyDefaults(cluster)
 			cluster.Spec.Persistence.DeletionProtection = new(false)
-			cluster.Spec.Persistence.Data.HostPath = &ledgerv1alpha1.HostPathVolumeSpec{Path: "/data"}
 			r := &ClusterReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
-			_, err := r.reconcileStatefulSetWithExec(ctx, cluster, computeSpecHash(&cluster.Spec), nil, nil)
-			require.NoError(t, err)
+			// A legacy extra claim template still requires a guarded StatefulSet
+			// recreation. WAL and data keep their original PVC backends.
+			spec := buildStatefulSetSpec(cluster, computeSpecHash(&cluster.Spec), nil, tlsModeDisabled)
+			legacy := spec.VolumeClaimTemplates[0].DeepCopy()
+			legacy.Name = "legacy"
+			spec.VolumeClaimTemplates = append(spec.VolumeClaimTemplates, *legacy)
+			source := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+				Name: resourceName(cluster.Name), Namespace: namespace,
+			}, Spec: spec}
+			require.NoError(t, controllerutil.SetControllerReference(cluster, source, k8sClient.Scheme()))
+			require.NoError(t, k8sClient.Create(ctx, source))
 			key := client.ObjectKey{Namespace: namespace, Name: resourceName(cluster.Name)}
-			source := &appsv1.StatefulSet{}
 			require.NoError(t, k8sClient.Get(ctx, key, source))
-			cluster.Spec.Persistence.Data.HostPath = nil
 			attempts := 0
 			var changed *appsv1.StatefulSet
 			withWatch, err := client.NewWithWatch(testEnv.Config, client.Options{Scheme: k8sClient.Scheme()})

@@ -355,6 +355,7 @@ func (r *ClusterReconciler) validateBackendWithoutStatefulSet(ctx context.Contex
 			return errors.New("cannot verify WAL/data storage backend while StatefulSet is absent from an established Cluster")
 		}
 	}
+
 	return nil
 }
 

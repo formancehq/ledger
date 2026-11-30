@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	ledgerv1alpha1 "github.com/formancehq/ledger/misc/operator/api/v1alpha1"
@@ -22,24 +23,34 @@ func TestClusterAdmissionKeepsStorageBackendAcrossUpdates(t *testing.T) {
 				}
 				require.NoError(t, k8sClient.Create(ctx, cluster))
 				key := client.ObjectKeyFromObject(cluster)
-				updated := &ledgerv1alpha1.Cluster{}
-				require.NoError(t, k8sClient.Get(ctx, key, updated))
-				setHostPathVolume(updated, volume, fromPVC)
-				updated.Spec.Image.Tag = "v3.0.0-rc.2"
-				updated.Annotations = map[string]string{"ledger.formance.com/drain": "true"}
-				require.ErrorContains(t, k8sClient.Update(ctx, updated), "storage backend is immutable")
+				err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+					updated := &ledgerv1alpha1.Cluster{}
+					if err := k8sClient.Get(ctx, key, updated); err != nil {
+						return err
+					}
+					setHostPathVolume(updated, volume, fromPVC)
+					updated.Spec.Image.Tag = "v3.0.0-rc.2"
+					updated.Annotations = map[string]string{"ledger.formance.com/drain": "true"}
+					return k8sClient.Update(ctx, updated)
+				})
+				require.ErrorContains(t, err, "storage backend is immutable")
 
 				// A normal update, including a PVC capacity floor increase, remains valid.
-				require.NoError(t, k8sClient.Get(ctx, key, updated))
-				updated.Spec.Image.Tag = "v3.0.0-rc.2"
-				if fromPVC {
-					if volume == "wal" {
-						updated.Spec.Persistence.WAL.Size = resource.MustParse("20Gi")
-					} else {
-						updated.Spec.Persistence.Data.Size = resource.MustParse("20Gi")
+				require.NoError(t, retry.RetryOnConflict(retry.DefaultRetry, func() error {
+					updated := &ledgerv1alpha1.Cluster{}
+					if err := k8sClient.Get(ctx, key, updated); err != nil {
+						return err
 					}
-				}
-				require.NoError(t, k8sClient.Update(ctx, updated))
+					updated.Spec.Image.Tag = "v3.0.0-rc.2"
+					if fromPVC {
+						if volume == "wal" {
+							updated.Spec.Persistence.WAL.Size = resource.MustParse("20Gi")
+						} else {
+							updated.Spec.Persistence.Data.Size = resource.MustParse("20Gi")
+						}
+					}
+					return k8sClient.Update(ctx, updated)
+				}))
 			})
 		}
 	}
