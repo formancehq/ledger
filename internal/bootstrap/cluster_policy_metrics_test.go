@@ -71,7 +71,7 @@ func TestClusterPolicyMetricsLifecycleCollectsLocalState(t *testing.T) {
 			cfg := validBaseConfig()
 			cfg.ClusterPolicyRevision = 3
 			applied := desiredClusterPolicy(cfg)
-			applied.Revision = uint64(int64(applied.Revision) + tc.delta)
+			applied.Revision = uint64(int64(applied.GetRevision()) + tc.delta)
 			batch := store.OpenWriteSession()
 			require.NoError(t, state.SaveClusterPolicy(batch, applied))
 			require.NoError(t, batch.Commit())
@@ -100,7 +100,7 @@ func TestClusterPolicyMetricsLifecycleCollectsLocalState(t *testing.T) {
 			}
 			require.Equal(t, map[string]int64{
 				"cluster.policy.desired_revision": 3,
-				"cluster.policy.applied_revision": int64(applied.Revision),
+				"cluster.policy.applied_revision": int64(applied.GetRevision()),
 				"cluster.policy.status":           tc.status,
 			}, values)
 		})
