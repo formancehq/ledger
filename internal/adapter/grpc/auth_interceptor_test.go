@@ -59,6 +59,7 @@ type authInterceptorBucketServer struct {
 	getLogCalls        atomic.Int32
 	listLogsCalls      atomic.Int32
 	subscribeLogsCalls atomic.Int32
+	subscribeLogsPanic atomic.Bool
 	applyCalls         atomic.Int32
 	applyFn            func(context.Context, *servicepb.ApplyRequest) (*domain.ApplyResult, error)
 }
@@ -232,7 +233,7 @@ func TestPlaintextPeerRejectsForwardedAnonymousCaller(t *testing.T) {
 
 func TestPeerStreamTrustRequiresTLS(t *testing.T) {
 	cfg := internalauth.AuthConfig{Enabled: true, ClusterSecret: "cluster-secret"}
-	interceptor := authStreamInterceptor(cfg, true, defaultStreamAuthRegistry())
+	interceptor := authStreamInterceptor(cfg, true, defaultStreamAuthRegistry(), noopLogger{})
 	info := &ggrpc.StreamServerInfo{FullMethod: "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"}
 	for _, tc := range []struct {
 		name    string
@@ -277,7 +278,7 @@ func (s *authTestServerStream) SendMsg(any) error            { return nil }
 func (s *authTestServerStream) RecvMsg(any) error            { return nil }
 
 func TestAuthStreamInterceptorGuardsInfrastructureMethodsOnPeerListener(t *testing.T) {
-	interceptor := authStreamInterceptor(internalauth.AuthConfig{Enabled: true, ClusterSecret: "cluster-secret"}, true, defaultStreamAuthRegistry())
+	interceptor := authStreamInterceptor(internalauth.AuthConfig{Enabled: true, ClusterSecret: "cluster-secret"}, true, defaultStreamAuthRegistry(), noopLogger{})
 	info := &ggrpc.StreamServerInfo{FullMethod: "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"}
 	called := false
 	handler := func(any, ggrpc.ServerStream) error {
@@ -348,6 +349,9 @@ func (s *authInterceptorBucketServer) ListLogs(*servicepb.ListLogsRequest, servi
 
 func (s *authInterceptorBucketServer) SubscribeLogs(*servicepb.SubscribeLogsRequest, servicepb.BucketService_SubscribeLogsServer) error {
 	s.subscribeLogsCalls.Add(1)
+	if s.subscribeLogsPanic.Load() {
+		panic("sensitive subscription panic")
+	}
 
 	return nil
 }
@@ -724,6 +728,25 @@ func TestSubscribeLogsRequiresReadLogsFromValidBearer(t *testing.T) {
 	}
 }
 
+func TestSubscribeLogsHandlerPanicIsRecovered(t *testing.T) {
+	t.Parallel()
+	cfg, incoming := mutationAuthContext(t)
+	cfg.ScopeMapping[string(internalauth.ScopeClusterWrite)] = []internalauth.Scope{internalauth.ScopeLogsRead}
+	md, ok := metadata.FromIncomingContext(incoming)
+	require.True(t, ok)
+	ctx := metadata.NewOutgoingContext(t.Context(), md)
+	server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, cfg)
+	server.subscribeLogsPanic.Store(true)
+
+	stream, err := client.SubscribeLogs(ctx, &servicepb.SubscribeLogsRequest{})
+	require.NoError(t, err)
+	_, err = stream.Recv()
+	require.Equal(t, codes.Internal, status.Code(err))
+	require.ErrorContains(t, err, "internal server error (correlation ID:")
+	require.NotContains(t, err.Error(), "sensitive subscription panic")
+	require.EqualValues(t, 1, server.subscribeLogsCalls.Load())
+}
+
 type contextOnlyServerStream struct {
 	ggrpc.ServerStream
 
@@ -737,7 +760,7 @@ func TestSubscribeLogsUsesValidatedJWTExpirationAsDeadline(t *testing.T) {
 	cfg, incoming := mutationAuthContext(t)
 	cfg.ScopeMapping[string(internalauth.ScopeClusterWrite)] = []internalauth.Scope{internalauth.ScopeLogsRead}
 	called := false
-	err := authStreamInterceptor(cfg, false, defaultStreamAuthRegistry())(nil, contextOnlyServerStream{ctx: incoming},
+	err := authStreamInterceptor(cfg, false, defaultStreamAuthRegistry(), noopLogger{})(nil, contextOnlyServerStream{ctx: incoming},
 		&ggrpc.StreamServerInfo{FullMethod: servicepb.BucketService_SubscribeLogs_FullMethodName, IsServerStream: true},
 		func(_ any, stream ggrpc.ServerStream) error {
 			called = true
@@ -781,7 +804,7 @@ func TestSubscribeLogsJWTExpiryEndsBlockedInitialReceive(t *testing.T) {
 		result := make(chan error, 1)
 		go func() {
 			defer cancelTransport() // gRPC closes the transport when the interceptor returns.
-			result <- authStreamInterceptor(cfg, false, defaultStreamAuthRegistry())(nil, stream,
+			result <- authStreamInterceptor(cfg, false, defaultStreamAuthRegistry(), noopLogger{})(nil, stream,
 				&ggrpc.StreamServerInfo{FullMethod: servicepb.BucketService_SubscribeLogs_FullMethodName, IsServerStream: true},
 				func(_ any, authorized ggrpc.ServerStream) error {
 					return authorized.RecvMsg(&servicepb.SubscribeLogsRequest{})
@@ -811,7 +834,7 @@ func TestRegisteredStreamAuthHandlerRunsAndCleansUp(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	interceptor := authStreamInterceptor(anonymousAuthConfig(internalauth.ScopeLogsRead), false, registry)
+	interceptor := authStreamInterceptor(anonymousAuthConfig(internalauth.ScopeLogsRead), false, registry, noopLogger{})
 	err = interceptor(nil, &authTestServerStream{ctx: context.Background()},
 		&ggrpc.StreamServerInfo{FullMethod: servicepb.BucketService_ListLogs_FullMethodName, IsServerStream: true},
 		func(_ any, _ ggrpc.ServerStream) error {

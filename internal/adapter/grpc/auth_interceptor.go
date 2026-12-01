@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"crypto/subtle"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -106,7 +107,7 @@ func authUnaryInterceptor(cfg internalauth.AuthConfig, peerOnly bool) ggrpc.Unar
 	}
 }
 
-func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool, registry *streamAuthRegistry) ggrpc.StreamServerInterceptor {
+func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool, registry *streamAuthRegistry, logger logging.Logger) ggrpc.StreamServerInterceptor {
 	return func(srv any, stream ggrpc.ServerStream, info *ggrpc.StreamServerInfo, handler ggrpc.StreamHandler) error {
 		ctx := stream.Context()
 		if peerOnly {
@@ -141,7 +142,7 @@ func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool, registry 
 				defer cleanup()
 			}
 
-			return runAuthorizedStreamHandler(srv, authorized, handler)
+			return runAuthorizedStreamHandler(srv, authorized, handler, logger)
 		}
 		authorized, err := authorizeStreamRPC(stream, cfg, peerOnly, policy)
 		if err != nil {
@@ -154,15 +155,25 @@ func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool, registry 
 
 // A derived authorization deadline does not cancel gRPC's transport context.
 // Returning from the interceptor closes the transport stream, including a
-// generated handler blocked in its initial RecvMsg.
-func runAuthorizedStreamHandler(srv any, stream ggrpc.ServerStream, handler ggrpc.StreamHandler) error {
+// generated handler blocked in its initial RecvMsg. The handler runs outside
+// the outer recovery interceptor's goroutine, so recover its panics here.
+func runAuthorizedStreamHandler(srv any, stream ggrpc.ServerStream, handler ggrpc.StreamHandler, logger logging.Logger) error {
 	ctx := stream.Context()
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		return handler(srv, stream)
 	}
 
 	result := make(chan error, 1)
-	go func() { result <- handler(srv, stream) }()
+	go func() {
+		var err error
+		defer func() {
+			if r := recover(); r != nil {
+				err = handlePanic(ctx, logger, r, debug.Stack())
+			}
+			result <- err
+		}()
+		err = handler(srv, stream)
+	}()
 	select {
 	case err := <-result:
 		return err
