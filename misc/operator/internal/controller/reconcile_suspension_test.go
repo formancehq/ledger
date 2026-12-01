@@ -82,6 +82,7 @@ func TestSuspensionRejectsUnownedPodBeforeExec(t *testing.T) {
 			calls := 0
 			exec := func(context.Context, *rest.Config, kubernetes.Interface, string, string, string, []string) (*execResult, error) {
 				calls++
+
 				return &execResult{}, nil
 			}
 			_, err := r.reconcileSuspension(ctx, cluster, exec)
