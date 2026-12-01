@@ -6,6 +6,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -133,6 +135,56 @@ func (s *capturedLogStream) Send(log *commonpb.Log) error {
 	s.log = log
 
 	return nil
+}
+
+type blockedLogStream struct {
+	servicepb.BucketService_SubscribeLogsServer
+	entered chan struct{}
+	release chan struct{}
+	exited  chan struct{}
+}
+
+func (s *blockedLogStream) Send(*commonpb.Log) error {
+	close(s.entered)
+	<-s.release
+	close(s.exited)
+
+	return nil
+}
+
+func TestSendSubscribedLogTimesOutBlockedSubscriber(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stream := &blockedLogStream{
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+			exited:  make(chan struct{}),
+		}
+		defer func() {
+			close(stream.release)
+			synctest.Wait()
+			select {
+			case <-stream.exited:
+			default:
+				t.Error("blocked Send goroutine did not exit after release")
+			}
+		}()
+
+		result := make(chan error, 1)
+		go func() { result <- sendSubscribedLog(t.Context(), stream, &commonpb.Log{Sequence: 1}) }()
+		synctest.Wait()
+		select {
+		case <-stream.entered:
+		default:
+			t.Fatal("Send was not called")
+		}
+		select {
+		case err := <-result:
+			require.Equal(t, codes.DeadlineExceeded, status.Code(err))
+			require.ErrorContains(t, err, "log subscriber is too slow")
+		case <-time.After(logSubscriptionSendTimeout + time.Second):
+			t.Fatal("blocked Send did not time out")
+		}
+	})
 }
 
 func TestSubscribeLogsRedactsCredentialsBeforeSend(t *testing.T) {
