@@ -188,6 +188,9 @@ type Config struct {
 	// during an async restore. 0 means use the default (16). The server clamps
 	// the effective value to [1, 64].
 	RestoreDownloadParallelism int
+	// BackupNodeAffinity enables conditional S3 manifest publication and
+	// follower execution. Enable only after every voter runs this version.
+	BackupNodeAffinity bool
 	// SpoolSegmentMaxBytes caps the size of a spool segment before rotation
 	// (sealing). 0 means use the spool default (256Mi).
 	SpoolSegmentMaxBytes int64

@@ -46,13 +46,26 @@ func RunBackup(
 	bucketID string,
 	checkpointName string,
 ) (*Result, error) {
+	result, _, err := runBackup(ctx, logger, store, storage, bucketID, checkpointName, false)
+	return result, err
+}
+
+// PrepareBackup uploads immutable checkpoint objects and returns their complete
+// manifest without publishing it or deleting any object. A coordinator must
+// validate and publish the returned manifest while it owns the destination.
+func PrepareBackup(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName string) (*Manifest, *Result, error) {
+	result, manifest, err := runBackup(ctx, logger, store, storage, bucketID, checkpointName, true)
+	return manifest, result, err
+}
+
+func runBackup(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName string, prepareOnly bool) (*Result, *Manifest, error) {
 	start := time.Now()
 	key, err := query.ReadAuditKey(store)
 	if err != nil {
-		return nil, fmt.Errorf("reading audit key before full backup: %w", err)
+		return nil, nil, fmt.Errorf("reading audit key before full backup: %w", err)
 	}
 	if key == nil {
-		return nil, errors.New("full backup requires a committed audit key")
+		return nil, nil, errors.New("full backup requires a committed audit key")
 	}
 
 	manifestKey := ManifestKey(bucketID)
@@ -61,14 +74,14 @@ func RunBackup(
 	// temporary checkpoint. Follower sync also uses CreateTemporaryCheckpoint
 	// but does not require this extra flush.
 	if err := store.Flush(); err != nil {
-		return nil, fmt.Errorf("flushing store before backup checkpoint: %w", err)
+		return nil, nil, fmt.Errorf("flushing store before backup checkpoint: %w", err)
 	}
 	// Concurrent writes after the flush remain safe: WithFlushedWAL includes
 	// the Pebble WAL in the checkpoint when required, and the upload includes
 	// every checkpoint file.
 	checkpointPath, err := store.CreateTemporaryCheckpoint(checkpointName)
 	if err != nil {
-		return nil, fmt.Errorf("creating checkpoint: %w", err)
+		return nil, nil, fmt.Errorf("creating checkpoint: %w", err)
 	}
 
 	defer func() {
@@ -81,7 +94,7 @@ func RunBackup(
 	// already present under the same key.
 	checkpointFiles, err := listCheckpointFiles(bucketID, checkpointPath)
 	if err != nil {
-		return nil, fmt.Errorf("listing checkpoint files: %w", err)
+		return nil, nil, fmt.Errorf("listing checkpoint files: %w", err)
 	}
 
 	// 3. Read existing manifest. It is used for two things: logging the upload
@@ -93,7 +106,7 @@ func RunBackup(
 	// content-addressed key is the diff.
 	prevManifest, err := ReadManifestOrEmpty(ctx, logger, storage, manifestKey)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	prevCheckpointKeys := checkpointKeySet(prevManifest)
@@ -113,7 +126,7 @@ func RunBackup(
 	// against the returned set locally.
 	existingKeys, err := listKeySet(ctx, storage, CheckpointPrefix(bucketID))
 	if err != nil {
-		return nil, fmt.Errorf("listing existing checkpoint objects: %w", err)
+		return nil, nil, fmt.Errorf("listing existing checkpoint objects: %w", err)
 	}
 
 	var toUpload []string
@@ -144,33 +157,33 @@ func RunBackup(
 	// a half-written or deleted object.
 	for _, filename := range toUpload {
 		if err := uploadFile(ctx, storage, checkpointPath, checkpointFiles[filename].Key, filename); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
 	// 6. Read sequences from the checkpoint to record in manifest
 	checkpointStore, err := dal.OpenReadOnly(checkpointPath, logger)
 	if err != nil {
-		return nil, fmt.Errorf("opening checkpoint for reading sequences: %w", err)
+		return nil, nil, fmt.Errorf("opening checkpoint for reading sequences: %w", err)
 	}
 
 	defer func() { _ = checkpointStore.Close() }()
 
 	readHandle, handleErr := checkpointStore.NewDirectReadHandle()
 	if handleErr != nil {
-		return nil, fmt.Errorf("creating read handle: %w", handleErr)
+		return nil, nil, fmt.Errorf("creating read handle: %w", handleErr)
 	}
 
 	defer func() { _ = readHandle.Close() }()
 
 	lastAppliedIndex, err := query.ReadLastAppliedIndex(readHandle)
 	if err != nil {
-		return nil, fmt.Errorf("reading last applied index from checkpoint: %w", err)
+		return nil, nil, fmt.Errorf("reading last applied index from checkpoint: %w", err)
 	}
 
 	lastLog, err := query.ReadLastLog(readHandle)
 	if err != nil {
-		return nil, fmt.Errorf("reading last log from checkpoint: %w", err)
+		return nil, nil, fmt.Errorf("reading last log from checkpoint: %w", err)
 	}
 
 	var lastLogSeq uint64
@@ -180,7 +193,7 @@ func RunBackup(
 
 	lastAuditSeq, err := query.ReadLastAuditSequence(readHandle)
 	if err != nil {
-		return nil, fmt.Errorf("reading last audit sequence from checkpoint: %w", err)
+		return nil, nil, fmt.Errorf("reading last audit sequence from checkpoint: %w", err)
 	}
 
 	// 7. Write updated manifest with new checkpoint and empty exports
@@ -194,9 +207,19 @@ func RunBackup(
 		},
 		Exports: nil,
 	}
+	if prepareOnly {
+		return &Result{
+			FilesUploaded:     len(toUpload),
+			TotalFiles:        len(checkpointFiles),
+			LastLogSequence:   lastLogSeq,
+			LastAuditSequence: lastAuditSeq,
+			LastAppliedIndex:  lastAppliedIndex,
+			Duration:          time.Since(start),
+		}, newManifest, nil
+	}
 
 	if err := WriteManifest(ctx, storage, manifestKey, newManifest); err != nil {
-		return nil, fmt.Errorf("writing manifest: %w", err)
+		return nil, nil, fmt.Errorf("writing manifest: %w", err)
 	}
 
 	// 8. Prune orphans now that the new manifest is committed. The manifest is
@@ -271,7 +294,7 @@ func RunBackup(
 		LastAuditSequence: lastAuditSeq,
 		LastAppliedIndex:  lastAppliedIndex,
 		Duration:          duration,
-	}, nil
+	}, newManifest, nil
 }
 
 // keyspace is one object namespace a backup chain owns: the listing root, and

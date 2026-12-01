@@ -36,6 +36,32 @@ func destB() *raftcmdpb.BackupDestination {
 	}
 }
 
+func TestBackupJobCredentialsAreActiveOnly(t *testing.T) {
+	t.Parallel()
+	for _, terminal := range []string{"complete", "fail"} {
+		t.Run(terminal, func(t *testing.T) {
+			t.Parallel()
+			jobs := NewBackupJobsState()
+			job, _, err := jobs.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
+				JobId: 42, Destination: destA(), ExecutorNodeId: 2,
+				S3AccessKeyId: "access", S3SecretAccessKey: "secret",
+			})
+			require.NoError(t, err)
+			require.Equal(t, "access", job.GetS3AccessKeyId())
+			require.Equal(t, "secret", jobs.ActiveByDestination(destA()).GetS3SecretAccessKey())
+			if terminal == "complete" {
+				job, err = jobs.Complete(nil, 101, &raftcmdpb.BackupOrderComplete{JobId: 42})
+			} else {
+				job, err = jobs.Fail(nil, 101, &raftcmdpb.BackupOrderFail{JobId: 42})
+			}
+			require.NoError(t, err)
+			require.Empty(t, job.GetS3AccessKeyId())
+			require.Empty(t, job.GetS3SecretAccessKey())
+			require.Nil(t, jobs.ActiveByDestination(destA()))
+		})
+	}
+}
+
 func TestCanonicalDestinationKey_Determinism(t *testing.T) {
 	t.Parallel()
 
