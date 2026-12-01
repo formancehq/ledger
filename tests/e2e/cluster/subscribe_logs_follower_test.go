@@ -9,7 +9,9 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -76,5 +78,62 @@ var _ = Describe("SubscribeLogs on a follower", func() {
 			recvThrough(resume, second.GetSequence(), third.GetSequence())
 			cancel()
 		}
+	})
+
+	It("continues or resumes from the processed cursor when its leader becomes a follower", func() {
+		clusterCtx, servers, _, leaderID := testutil.SetupMultiNodeCluster(3)
+		DeferCleanup(func() { testutil.StopServers(clusterCtx, servers) })
+		ctx, cancel := context.WithTimeout(clusterCtx, 45*time.Second)
+		DeferCleanup(cancel)
+		oldLeader := servers[*leaderID-1]
+		newLeaderID := *leaderID%3 + 1
+		newLeader := servers[newLeaderID-1]
+
+		first, err := oldLeader.Client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+			actions.CreateLedgerAction("subscription-before-transfer", nil)))
+		Expect(err).To(Succeed())
+		Expect(first.GetLogs()).To(HaveLen(1))
+		cursor := first.GetLogs()[0].GetSequence() - 1
+		stream, err := oldLeader.Client.SubscribeLogs(ctx, &servicepb.SubscribeLogsRequest{AfterSequence: cursor})
+		Expect(err).To(Succeed())
+		log, err := stream.Recv()
+		Expect(err).To(Succeed())
+		Expect(log.GetSequence()).To(Equal(first.GetLogs()[0].GetSequence()))
+		cursor = log.GetSequence()
+
+		_, err = oldLeader.ClusterClient.TransferLeadership(ctx, &clusterpb.TransferLeadershipRequest{Transferee: newLeaderID})
+		Expect(err).To(Succeed())
+		Eventually(func(g Gomega) uint64 {
+			state, err := oldLeader.ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{NodeId: oldLeader.NodeID})
+			g.Expect(err).To(Succeed())
+			return state.GetLeader()
+		}).Within(10 * time.Second).Should(Equal(newLeaderID))
+
+		var second *servicepb.ApplyResponse
+		Eventually(func(g Gomega) {
+			var err error
+			second, err = newLeader.Client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.CreateLedgerAction("subscription-after-transfer", nil)))
+			g.Expect(err).To(Succeed())
+		}).Within(10 * time.Second).Should(Succeed())
+		Expect(second.GetLogs()).To(HaveLen(1))
+		target := second.GetLogs()[0].GetSequence()
+
+		resumed := false
+		for cursor < target {
+			log, err = stream.Recv()
+			if status.Code(err) == codes.Unavailable {
+				Expect(resumed).To(BeFalse(), "one reconnection should suffice after leadership transfer")
+				resumed = true
+				stream, err = newLeader.Client.SubscribeLogs(ctx, &servicepb.SubscribeLogsRequest{AfterSequence: cursor})
+				Expect(err).To(Succeed())
+				continue
+			}
+			Expect(err).To(Succeed())
+			Expect(log.GetSequence()).To(BeNumerically(">", cursor))
+			Expect(log.GetSequence()).To(BeNumerically("<=", target))
+			cursor = log.GetSequence()
+		}
+		Expect(cursor).To(Equal(target))
 	})
 })
