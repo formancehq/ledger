@@ -34,8 +34,8 @@ func (impl *BucketServiceServerImpl) SubscribeLogs(req *servicepb.SubscribeLogsR
 	if req.GetAfterSequence() == math.MaxUint64 {
 		return status.Error(codes.InvalidArgument, "after_sequence cannot exceed the global sequence range")
 	}
-	if impl.forwarder.node == nil || !impl.forwarder.node.IsLeader() {
-		return status.Error(codes.Unavailable, "connect to the current leader")
+	if impl.forwarder.node == nil {
+		return status.Error(codes.Unavailable, "log subscription node unavailable")
 	}
 	impl.subscribeMu.Lock()
 	if impl.activeSubscriptions >= maxLogSubscriptions {
@@ -59,8 +59,8 @@ func (impl *BucketServiceServerImpl) SubscribeLogs(req *servicepb.SubscribeLogsR
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !impl.forwarder.node.IsLeader() {
-			return status.Error(codes.Unavailable, "log subscription leader changed")
+		if err := impl.prepareLogSubscriptionRead(ctx); err != nil {
+			return err
 		}
 		logs, err := impl.readLogSubscriptionPage(ctx, sequence)
 		if err != nil {
@@ -69,9 +69,6 @@ func (impl *BucketServiceServerImpl) SubscribeLogs(req *servicepb.SubscribeLogsR
 		for _, log := range logs {
 			if err := ctx.Err(); err != nil {
 				return err
-			}
-			if !impl.forwarder.node.IsLeader() {
-				return status.Error(codes.Unavailable, "log subscription leader changed")
 			}
 			if log.GetSequence() <= sequence {
 				return status.Error(codes.Internal, "global log reader returned an unordered log")
@@ -91,6 +88,22 @@ func (impl *BucketServiceServerImpl) SubscribeLogs(req *servicepb.SubscribeLogsR
 			// Rescan from the last sent sequence after an empty read.
 		}
 	}
+}
+
+// Default subscriptions establish a fresh applied-state horizon before every
+// page read. Stale subscriptions use the receiving node's committed local store.
+func (impl *BucketServiceServerImpl) prepareLogSubscriptionRead(ctx context.Context) error {
+	if query.ConsistencyFromContext(ctx) == query.ConsistencyStale {
+		return nil
+	}
+	if _, err := impl.forwarder.node.ReadIndexAndWait(ctx); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return status.FromContextError(ctxErr).Err()
+		}
+		return status.Errorf(codes.Unavailable, "log subscription read barrier: %v", err)
+	}
+
+	return nil
 }
 
 func (impl *BucketServiceServerImpl) readLogSubscriptionPage(ctx context.Context, after uint64) ([]*commonpb.Log, error) {

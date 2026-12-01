@@ -22,7 +22,7 @@ until then. No persisted, Raft, snapshot, backup, or audit format changes.
 The new gRPC `SubscribeLogs` method is additive relative to the published RC
 surface. It reads global committed logs after an exclusive sequence supplied
 by the client. Clients must retain the last processed sequence, reconnect to
-the leader after `Unavailable`, and refresh the bearer JWT when it expires.
+an available node after `Unavailable`, and refresh the bearer JWT when it expires.
 No server-side cursor or sink configuration is migrated.
 
 ## Granular index scopes

@@ -5,9 +5,12 @@
 `BucketService.SubscribeLogs` accepts an exclusive `after_sequence` in the
 global committed log sequence space and streams the existing `common.Log`
 message in increasing order. Zero starts at the beginning. This is a
-leader-only, live read: after draining committed history, the server rescans
-for new commits. The client persists the last **processed** sequence and
-reconnects to the current leader with that value after a disconnect. A send is
+live read on the receiving node: after draining committed history, the server
+rescans for new commits. By default, each page read uses a `ReadIndex` barrier
+and waits for the local FSM to apply it; `x-consistency: stale` skips that
+barrier and reads the local committed store, as on other reads. The client
+persists the last **processed** sequence and reconnects to any available node
+with that value after a disconnect. A send is
 not a durable acknowledgement, so reconnecting with an older cursor can
 redeliver logs; clients must deduplicate by sequence. No sink configuration or
 server-side cursor is created.
@@ -24,8 +27,10 @@ ledger-local IDs for its pagination cursor; `SubscribeLogs` uses global
 `Log.sequence`. With authentication enabled, `SubscribeLogs` requires a bearer
 JWT even if anonymous read scopes are configured. The stream closes when that
 JWT expires. Clients can issue a longer-lived JWT and reconnect with a fresh
-token and their own cursor. Leader changes return `Unavailable`, so clients
-must rediscover the leader and reconnect. The server limits concurrent
+token and their own cursor. A failed read barrier returns `Unavailable`, so
+clients reconnect and retry from their cursor on an available node. A leader
+change does not close a healthy follower stream if its read barriers continue
+to succeed. The server limits concurrent
 subscriptions, reads bounded pages and disconnects receivers that block sends
 for too long.
 
