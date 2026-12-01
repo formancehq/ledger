@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,15 +42,24 @@ type raftBatchCaptureServer struct {
 	rafttransportpb.UnimplementedRaftTransportServiceServer
 
 	batches chan raftBatchObservation
+	pings   chan struct{}
+	streams atomic.Int32
 }
 
 func (s *raftBatchCaptureServer) StreamMessages(stream grpc.BidiStreamingServer[rafttransportpb.SendMessageRequest, rafttransportpb.SendMessageResponse]) error {
+	s.streams.Add(1)
 	for {
 		request, err := stream.Recv()
 		if err != nil {
 			return err
 		}
 		if ping := request.GetPing(); ping != nil {
+			if s.pings != nil {
+				select {
+				case s.pings <- struct{}{}:
+				default:
+				}
+			}
 			if err := stream.Send(&rafttransportpb.SendMessageResponse{Message: &rafttransportpb.SendMessageResponse_Pong{Pong: &rafttransportpb.PongResponse{SeqId: ping.GetSeqId()}}}); err != nil {
 				return err
 			}
@@ -71,6 +81,85 @@ func (s *raftBatchCaptureServer) StreamMessages(stream grpc.BidiStreamingServer[
 		if err := stream.Send(&rafttransportpb.SendMessageResponse{Message: &rafttransportpb.SendMessageResponse_Raft{Raft: &rafttransportpb.RaftResponseBatch{Messages: responses}}}); err != nil {
 			return err
 		}
+	}
+}
+
+func TestTransportProbesDuringOneLongMultiFlushReady(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := grpc.NewServer()
+	pace := time.NewTicker(15 * time.Millisecond)
+	defer pace.Stop()
+	capture := &raftBatchCaptureServer{
+		batches: make(chan raftBatchObservation, 512),
+		pings:   make(chan struct{}, 16),
+	}
+	rafttransportpb.RegisterRaftTransportServiceServer(server, capture)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+
+	pool := transportpkg.NewConnectionPool(transportpkg.TLSPolicy{}, transportpkg.PoolConfig{})
+	require.NoError(t, pool.AddPeer(2, listener.Addr().String()))
+	tr := NewTransport(logging.Testing(), pool, noop.NewMeterProvider(), 1,
+		TransportConfig{Reception: []int{8, 8, 8}, Send: []int{8, 8, 8}}, "test", 1024, "", "")
+	conn := newTestPeerConn(t, 2, func(uint64) bool { return true })
+	conn.connectionPool = pool
+	conn.stopCtx, conn.stopCancel = context.WithCancel(context.Background())
+	conn.loopDone = make(chan struct{})
+	conn.nodeID = 1
+	conn.clusterID = "test"
+	conn.bufferSize = 1024
+	conn.requestMaxBytes = 64 << 10
+	conn.afterBatchSent = func() {
+		select {
+		case <-pace.C:
+		case <-conn.stopCtx.Done():
+		}
+	}
+	conn.logger = tr.logger
+	conn.pingLatency, err = tr.meterProvider.Meter("test").Float64Histogram("ping")
+	require.NoError(t, err)
+	conn.pendingResponseCounter, err = tr.meterProvider.Meter("test").Int64UpDownCounter("pending")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		conn.stopCancel()
+		<-conn.loopDone
+		require.NoError(t, pool.Close())
+	})
+	go conn.loop()
+
+	const count = 500
+	messages := make([]*raftpb.Message, count)
+	for i := range messages {
+		messages[i] = &raftpb.Message{
+			From: proto.Uint64(1), To: proto.Uint64(2), Type: raftpb.MsgApp.Enum(), Index: new(uint64(i + 1)),
+			Entries: []*raftpb.Entry{{Data: make([]byte, 48<<10)}},
+		}
+	}
+	started := time.Now()
+	conn.lowPriorityCh <- messages // one Ready; the loop cannot return between flushes
+	deadline := time.NewTimer(20 * time.Second)
+	defer deadline.Stop()
+	var observed []uint64
+	probesDuringBatch := 0
+	for len(observed) < count {
+		select {
+		case batch := <-capture.batches:
+			require.LessOrEqual(t, batch.size, conn.requestMaxBytes)
+			observed = append(observed, batch.indices...)
+		case <-capture.pings:
+			if len(observed) > 0 {
+				probesDuringBatch++
+			}
+		case <-deadline.C:
+			t.Fatalf("received %d of %d Raft messages", len(observed), count)
+		}
+	}
+	require.Greater(t, time.Since(started), transportLivenessTimeout)
+	require.Positive(t, probesDuringBatch, "a due probe must run before the Ready completes")
+	require.Equal(t, int32(3), capture.streams.Load(), "healthy streams must not reconnect")
+	for i, index := range observed {
+		require.Equal(t, uint64(i+1), index)
 	}
 }
 

@@ -777,6 +777,8 @@ type peerConnection struct {
 	nodeID                 uint64
 	clusterID              string
 	bufferSize             int
+	requestMaxBytes        int
+	afterBatchSent         func() // test pacing of a single Ready across flushes
 	pendingResponseCounter metric.Int64UpDownCounter
 	pingLatency            metric.Float64Histogram
 	reconnected            chan struct{}
@@ -1056,6 +1058,7 @@ func (l *connectionLiveness) expired(now time.Time) bool {
 		// its own deadline; the peer loop probes again after the flush.
 		return now.Sub(l.sendAt) >= transportLivenessTimeout
 	}
+
 	return now.Sub(l.lastProbe) >= transportLivenessTimeout
 }
 
@@ -1276,6 +1279,10 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 		}
 
 		raftMessages := make([]*rafttransportpb.RaftRequestMessage, 0, len(msgs))
+		requestMaxBytes := conn.requestMaxBytes
+		if requestMaxBytes == 0 {
+			requestMaxBytes = transport.GRPCMaxMsgSize
+		}
 		// Keep the serialized request, including its protobuf envelope, below
 		// the gRPC limit. Raft's per-append and in-flight limits do not bound
 		// the aggregate Ready batch received here.
@@ -1325,6 +1332,10 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 			// response-bearing probe opportunity before the next flush.
 			err = sendDueProbe()
 			liveness.endSend()
+			if conn.afterBatchSent != nil {
+				conn.afterBatchSent()
+			}
+
 			return err
 		}
 
@@ -1353,23 +1364,23 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 				Id:      currentMessageID,
 			}
 			messageSize := raftRequestMessageWireSize(message)
-			if raftRequestWireSize(batchPayloadSize+messageSize) > transport.GRPCMaxMsgSize {
+			if raftRequestWireSize(batchPayloadSize+messageSize) > requestMaxBytes {
 				if len(raftMessages) == 0 {
 					if !conn.pushUnreachable(conn.peerID) {
 						conn.logger.Errorf("Unreachable channel full, dropping unreachable")
 					}
 
-					return fmt.Errorf("raft message %d exceeds gRPC limit of %d bytes", currentMessageID, transport.GRPCMaxMsgSize)
+					return fmt.Errorf("raft message %d exceeds gRPC limit of %d bytes", currentMessageID, requestMaxBytes)
 				}
 				if err := sendBatch(); err != nil {
 					return err
 				}
-				if raftRequestWireSize(messageSize) > transport.GRPCMaxMsgSize {
+				if raftRequestWireSize(messageSize) > requestMaxBytes {
 					if !conn.pushUnreachable(conn.peerID) {
 						conn.logger.Errorf("Unreachable channel full, dropping unreachable")
 					}
 
-					return fmt.Errorf("raft message %d exceeds gRPC limit of %d bytes", currentMessageID, transport.GRPCMaxMsgSize)
+					return fmt.Errorf("raft message %d exceeds gRPC limit of %d bytes", currentMessageID, requestMaxBytes)
 				}
 			}
 			raftMessages = append(raftMessages, message)
