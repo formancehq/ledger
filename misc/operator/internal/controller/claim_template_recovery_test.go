@@ -760,6 +760,7 @@ func TestClaimTemplateRecoveryPrecedesDesiredBackendGuardInStatefulSetHelper(t *
 					return conflict
 				}
 			}
+
 			return c.Delete(ctx, obj, opts...)
 		},
 	})
