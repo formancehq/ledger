@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -123,6 +124,8 @@ func TestRemoteWorkerWaitsForDurableStart(t *testing.T) {
 		worker.executeWithStorage(t.Context(), job, token, storage)
 	}()
 	require.Equal(t, token.StartIndex, <-waiter.entered)
+	_, err := storage.GetFile(t.Context(), remoteObjectKey(dst.GetBucketId(), token, "heartbeat"))
+	require.ErrorIs(t, err, backupinfra.ErrFileNotFound, "readiness must not renew the remote lease")
 	result, err := readRemoteResult(t.Context(), storage, dst.GetBucketId(), token)
 	require.NoError(t, err)
 	require.Nil(t, result, "checkpoint must not start while Start is uncommitted")
@@ -131,6 +134,31 @@ func TestRemoteWorkerWaitsForDurableStart(t *testing.T) {
 	result, err = readRemoteResult(t.Context(), storage, dst.GetBucketId(), token)
 	require.NoError(t, err)
 	require.NotNil(t, result)
+}
+
+func TestRemoteWorkerReadinessTimeoutReportsFailureWithoutHeartbeat(t *testing.T) {
+	t.Parallel()
+	dst := testDestination()
+	storage := newRemoteStorage()
+	token := ExecutorLease{JobID: 43, StartIndex: 8, ExecutorNode: 2}
+	require.NoError(t, writeRemoteAssignment(t.Context(), storage, dst.GetBucketId(), token))
+	waiter := &blockedAppliedWaiter{entered: make(chan uint64, 1), release: make(chan struct{})}
+	worker := NewWorker(nil, nil, waiter, newTempStore(t), logging.Testing(), 2)
+	worker.readinessTimeout = 20 * time.Millisecond
+	job := &raftcmdpb.BackupJob{JobId: token.JobID, Destination: dst}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		worker.executeWithStorage(t.Context(), job, token, storage)
+	}()
+	require.Equal(t, token.StartIndex, <-waiter.entered)
+	<-done
+	result, err := readRemoteResult(t.Context(), storage, dst.GetBucketId(), token)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Contains(t, result.Error, "waiting for durable backup Start: context deadline exceeded")
+	_, err = storage.GetFile(t.Context(), remoteObjectKey(dst.GetBucketId(), token, "heartbeat"))
+	require.ErrorIs(t, err, backupinfra.ErrFileNotFound)
 }
 
 func (s *remoteJobState) ActiveByDestination(*raftcmdpb.BackupDestination) *raftcmdpb.BackupJob {
@@ -159,6 +187,7 @@ type remoteProposer struct {
 	orders       []*raftcmdpb.BackupOrder
 	requirements [][]uint32
 	remoteError  string
+	onStart      func(*raftcmdpb.BackupOrderStart)
 }
 
 func (p *remoteProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) error {
@@ -171,6 +200,12 @@ func (p *remoteProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) e
 		p.state.mu.Unlock()
 		token := ExecutorLease{JobID: start.GetJobId(), StartIndex: 7, ExecutorNode: start.GetExecutorNodeId()}
 		if start.GetExecutorNodeId() != 1 {
+			if p.onStart != nil {
+				p.onStart(start)
+
+				return nil
+			}
+
 			return writeRemoteResult(ctx, p.storage, p.bucketID, remoteResult{Token: token, Manifest: p.manifest, Result: p.result, Error: p.remoteError})
 		}
 
@@ -210,6 +245,40 @@ func TestRemoteFailureFallsBackToLeaderJob(t *testing.T) {
 	manifest, err := backupinfra.ReadManifest(context.Background(), storage, backupinfra.ManifestKey(dst.GetBucketId()))
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), manifest.ExecutorNodeID)
+}
+
+func TestStalledRemoteStartFallsBackWithoutClientDeadline(t *testing.T) {
+	t.Parallel()
+	dst := testDestination()
+	storage := newRemoteStorage()
+	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()), &backupinfra.Manifest{ExecutorNodeID: 2}))
+	waiter := &blockedAppliedWaiter{entered: make(chan uint64, 1), release: make(chan struct{})}
+	worker := NewWorker(nil, nil, waiter, newTempStore(t), logging.Testing(), 2)
+	worker.readinessTimeout = 20 * time.Millisecond
+	workerDone := make(chan struct{})
+	state := &remoteJobState{}
+	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId()}
+	proposer.onStart = func(start *raftcmdpb.BackupOrderStart) {
+		token := ExecutorLease{JobID: start.GetJobId(), StartIndex: 7, ExecutorNode: 2}
+		job := &raftcmdpb.BackupJob{JobId: token.JobID, Destination: dst}
+		go func() {
+			defer close(workerDone)
+			worker.executeWithStorage(t.Context(), job, token, storage)
+		}()
+	}
+	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
+	o.SetJobState(state)
+	o.affinityActive = func() (bool, error) { return true, nil }
+	o.OnLeadershipChange(true)
+	result, err := o.RunFull(t.Context(), dst, storage)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	<-workerDone
+	require.Len(t, proposer.orders, 4)
+	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
+	require.NotNil(t, proposer.orders[1].GetFail())
+	require.Equal(t, uint64(1), proposer.orders[2].GetStart().GetExecutorNodeId())
+	require.NotNil(t, proposer.orders[3].GetComplete())
 }
 
 func TestBackupStopsWhenCapabilityStateCannotBeRead(t *testing.T) {
