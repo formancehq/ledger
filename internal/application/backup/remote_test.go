@@ -93,6 +93,46 @@ type remoteJobState struct {
 	job *raftcmdpb.BackupJob
 }
 
+type blockedAppliedWaiter struct {
+	entered chan uint64
+	release chan struct{}
+}
+
+func (w *blockedAppliedWaiter) WaitForApplied(ctx context.Context, index uint64) error {
+	w.entered <- index
+	select {
+	case <-w.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestRemoteWorkerWaitsForDurableStart(t *testing.T) {
+	t.Parallel()
+	dst := testDestination()
+	storage := newRemoteStorage()
+	token := ExecutorLease{JobID: 42, StartIndex: 7, ExecutorNode: 2}
+	require.NoError(t, writeRemoteAssignment(t.Context(), storage, dst.GetBucketId(), token))
+	waiter := &blockedAppliedWaiter{entered: make(chan uint64, 1), release: make(chan struct{})}
+	worker := NewWorker(nil, nil, waiter, newTempStore(t), logging.Testing(), 2)
+	job := &raftcmdpb.BackupJob{JobId: token.JobID, Destination: dst}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		worker.executeWithStorage(t.Context(), job, token, storage)
+	}()
+	require.Equal(t, token.StartIndex, <-waiter.entered)
+	result, err := readRemoteResult(t.Context(), storage, dst.GetBucketId(), token)
+	require.NoError(t, err)
+	require.Nil(t, result, "checkpoint must not start while Start is uncommitted")
+	close(waiter.release)
+	<-done
+	result, err = readRemoteResult(t.Context(), storage, dst.GetBucketId(), token)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+}
+
 func (s *remoteJobState) ActiveByDestination(*raftcmdpb.BackupDestination) *raftcmdpb.BackupJob {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -215,4 +255,25 @@ func TestRemoteBackupPublishesAfterFollowerResult(t *testing.T) {
 	keys, err := storage.ListFiles(context.Background(), dst.GetBucketId()+"/")
 	require.NoError(t, err)
 	require.True(t, slices.Contains(keys, key), "publishing must not prune checkpoint objects")
+}
+
+func TestRemoteBackupRejectsCheckpointBeforeStart(t *testing.T) {
+	t.Parallel()
+	dst := testDestination()
+	storage := newRemoteStorage()
+	state := &remoteJobState{}
+	proposer := &remoteProposer{
+		state: state, storage: storage, bucketID: dst.GetBucketId(),
+		manifest: &backupinfra.Manifest{Checkpoint: &backupinfra.CheckpointManifest{LastAppliedIndex: 6}},
+		result:   &backupinfra.Result{LastAppliedIndex: 6},
+	}
+	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry())
+	o.SetJobState(state)
+	o.OnLeadershipChange(true)
+	_, err := o.runFullOnce(t.Context(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, "", "")
+	require.ErrorContains(t, err, "does not cover durable Start index 7")
+	require.Len(t, proposer.orders, 2)
+	require.NotNil(t, proposer.orders[1].GetFail())
+	_, err = backupinfra.ReadManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()))
+	require.ErrorIs(t, err, backupinfra.ErrFileNotFound)
 }

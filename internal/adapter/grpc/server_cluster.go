@@ -788,7 +788,11 @@ func (impl *ClusterServiceServerImpl) IncrementalBackup(ctx context.Context, req
 
 	// Preserve the published RPC while making every new backup a checkpoint.
 	// The old response has no file counters; its export counters remain zero.
-	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage)
+	var accessKeyID, secretAccessKey string
+	if s3 := req.GetStorage().GetS3(); s3 != nil {
+		accessKeyID, secretAccessKey = s3.GetAccessKeyId(), s3.GetSecretAccessKey()
+	}
+	result, err := impl.backupOrchestra.RunFullWithCredentials(ctx, dst, storage, accessKeyID, secretAccessKey)
 	if err != nil {
 		if errors.Is(err, state.ErrBackupInProgress) {
 			return nil, fmt.Errorf("backup already in progress for this destination: %w", err)

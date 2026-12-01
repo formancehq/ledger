@@ -499,6 +499,9 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 				if runErr == nil && (report.Manifest == nil || report.Result == nil) {
 					runErr = errors.New("remote backup executor returned incomplete result")
 				}
+				if runErr == nil && (report.Manifest.Checkpoint == nil || report.Manifest.Checkpoint.LastAppliedIndex < token.StartIndex || report.Result.LastAppliedIndex != report.Manifest.Checkpoint.LastAppliedIndex) {
+					runErr = fmt.Errorf("remote checkpoint does not cover durable Start index %d", token.StartIndex)
+				}
 				if runErr == nil {
 					runErr = backup.PublishPreparedBackup(runCtx, storage, dst.GetBucketId(), previous, version, report.Manifest, executor)
 					result = report.Result

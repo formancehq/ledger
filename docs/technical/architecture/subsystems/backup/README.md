@@ -18,6 +18,10 @@ as an optional hint. The next leader prefers that node if it is a follower and
 the S3 request uses explicit credentials or the nodes' ambient AWS credential chain. The follower
 observes the applied `BackupOrder.Start`, waits for a generation-specific S3
 assignment marker, then prepares the checkpoint and writes its result to S3.
+Before checkpoint creation, the follower waits for the Start index to be
+durably committed locally; observing the active job alone is insufficient
+because the FSM exposes it while its Pebble batch is still pending. The leader
+rejects a remote checkpoint below that index before publishing its manifest.
 The leader alone validates that result and conditionally publishes the manifest
 using the previous ETag. It then proposes `BackupOrder.Complete`. A follower
 never publishes the manifest or deletes objects. If the selected node cannot
