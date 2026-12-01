@@ -141,7 +141,7 @@ func runAccountQuery(src *generation.Source, ctx context.Context, client service
 	stream, err := client.ListAccounts(readCtx, &servicepb.ListAccountsRequest{
 		Ledger: ledger,
 		Options: &commonpb.ListOptions{
-			PageSize: uint32(requestedPageSize),
+			PageSize: modelWireSize(requestedPageSize),
 			Cursor:   pageToken(cursor),
 			Reverse:  reverse,
 			Filter:   filter,
@@ -300,7 +300,7 @@ func runTransactionQuery(src *generation.Source, ctx context.Context, client ser
 	stream, err := client.ListTransactions(readCtx, &servicepb.ListTransactionsRequest{
 		Ledger: ledger,
 		Options: &commonpb.ListOptions{
-			PageSize: uint32(requestedPageSize),
+			PageSize: modelWireSize(requestedPageSize),
 			Cursor:   cursor,
 			Reverse:  reverse,
 			Filter:   filter,
