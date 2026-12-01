@@ -70,15 +70,6 @@ spec:
               [ -n "$(kubectl get cluster suspend-cycle -n "$NAMESPACE" -o jsonpath='{.status.suspension.statefulSetUID}')" ]
               [ -n "$(kubectl get cluster suspend-cycle -n "$NAMESPACE" -o jsonpath='{.status.suspension.barrierIndex}')" ]
             timeout: 165s
-      cleanup:
-        - script:
-            content: |
-              kubectl delete validatingadmissionpolicybinding ledger-e2e-suspension-hold --ignore-not-found=true
-              kubectl delete validatingadmissionpolicy ledger-e2e-suspension-hold --ignore-not-found=true
-              kubectl label namespace "$NAMESPACE" ledger.formance.com/e2e-suspension-hold- --overwrite || true
-            timeout: 30s
-    - name: Restart operator while the checkpoint is persisted
-      try:
         - script:
             content: |
               set -eu
@@ -89,6 +80,15 @@ spec:
               kubectl delete validatingadmissionpolicybinding ledger-e2e-suspension-hold
               kubectl delete validatingadmissionpolicy ledger-e2e-suspension-hold
             timeout: 150s
+      cleanup:
+        - script:
+            content: |
+              kubectl delete validatingadmissionpolicybinding ledger-e2e-suspension-hold --ignore-not-found=true
+              kubectl delete validatingadmissionpolicy ledger-e2e-suspension-hold --ignore-not-found=true
+              kubectl label namespace "$NAMESPACE" ledger.formance.com/e2e-suspension-hold- --overwrite || true
+            timeout: 30s
+    - name: Verify suspension after operator restart
+      try:
         - assert:
             resource:
               apiVersion: ledger.formance.com/v1alpha1
