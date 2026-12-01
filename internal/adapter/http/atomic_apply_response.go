@@ -45,7 +45,7 @@ func atomicApplyResponse(response *servicepb.ApplyResponse) any {
 				ID                     uint32                           `json:"id"`
 				Metadata               map[string]any                   `json:"metadata,omitempty"`
 			}{
-				Name: created.GetName(), CreatedAt: created.GetCreatedAt(), MetadataSchema: created.GetMetadataSchema(), Mode: created.GetMode(), MirrorSource: sensitive.Redact(created.GetMirrorSource()), AccountTypes: created.GetAccountTypes(), DefaultEnforcementMode: created.GetDefaultEnforcementMode(), ID: created.GetId(), Metadata: commonpb.MetadataToAnyMap(created.GetMetadata()),
+				Name: created.GetName(), CreatedAt: created.GetCreatedAt(), MetadataSchema: created.GetMetadataSchema(), Mode: created.GetMode(), MirrorSource: sensitive.Redact(created.GetMirrorSource()), AccountTypes: created.GetAccountTypes(), DefaultEnforcementMode: created.GetDefaultEnforcementMode(), ID: created.GetId(), Metadata: commonpb.MetadataToHTTPMap(created.GetMetadata()),
 			}}, ResponseSignature: func() *signaturepb.SignedLog {
 				if created.GetMirrorSource() != nil {
 					// The signed protobuf log contains the original mirror credentials.
