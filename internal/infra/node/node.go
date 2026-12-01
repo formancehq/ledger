@@ -2477,7 +2477,7 @@ func (node *Node) Propose(ctx context.Context, proposal *Proposal) (*futures.Fut
 		if proposal.ActivatesIncarnationWrites() {
 			node.pendingIncarnationActivations++
 			go func() {
-				_, _ = fsmFuture.Wait(context.Background())
+				_, _ = fsmFuture.Wait(context.WithoutCancel(ctx))
 				node.proposalAdmissionMu.Lock()
 				node.pendingIncarnationActivations--
 				node.proposalAdmissionMu.Unlock()

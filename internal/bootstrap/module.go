@@ -1659,6 +1659,7 @@ func joinIncarnationReadinessHook(cfg Config, membership *raftmembership.Members
 			cancel = stop
 			done = make(chan struct{})
 			go func() {
+				defer stop()
 				defer close(done)
 				ticker := time.NewTicker(time.Second)
 				defer ticker.Stop()
