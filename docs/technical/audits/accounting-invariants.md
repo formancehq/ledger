@@ -28,7 +28,7 @@ posting, replay, aggregate and model helpers. It must keep full transaction
 fingerprints: id, effective timestamp, ordered postings, metadata, reference,
 reversion links and outcome. A successful revert creates a new transaction whose
 postings exchange every source and destination of the immutable target while
-preserving amount, asset and color. A new proposal declaring capability ID 1 traverses the target
+preserving amount, asset and color. A new proposal declaring capability ID 2 traverses the target
 postings from last to first; a historical proposal without it retains the target
 sequence during replay. Check the source floor after each compensating posting,
 including a chained non-forced case and a spent-destination control. A skipped or rejected order contributes no

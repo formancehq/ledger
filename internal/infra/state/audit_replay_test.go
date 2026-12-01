@@ -24,7 +24,7 @@ func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
 		capability        bool
 	}{
 		{name: "historical proposal", firstSource: "A"},
-		{name: "capability one proposal", firstSource: "B", capability: true},
+		{name: "reverse posting order proposal", firstSource: "B", capability: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -44,7 +44,7 @@ func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
 			proposal := makeProposal(2, revert)
 			proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{initial.GetOrders()[1]})...)
 			if tc.capability {
-				proposal.RequiredCapabilities = []uint32{1}
+				proposal.RequiredCapabilities = []uint32{uint32(capabilities.RevertReversePostingOrder)}
 			}
 			result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal))
 			require.NoError(t, err)

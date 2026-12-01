@@ -46,11 +46,15 @@ var _ = Describe("Restore reversion bitset", Ordered, func() {
 		s3Bucket   = "restore-reversion-bitset"
 		clusterID  = "revbits-cluster"
 
-		account = "acc:1"
+		account          = "acc:1"
+		chainMiddle      = "chain:middle"
+		chainDestination = "chain:destination"
 		// revertedTxID is funded first (id 1) and reverted pre-backup; fundTxID
 		// (id 2) keeps the account solvent so a post-restore double revert
 		// would succeed rather than trip on the balance check.
-		revertedTxID = 1
+		revertedTxID    = 1
+		chainTxID       = 4
+		chainRevertTxID = 5
 	)
 
 	// The source node is stopped and comes back in restore mode on fresh
@@ -62,10 +66,11 @@ var _ = Describe("Restore reversion bitset", Ordered, func() {
 	ports := lease.Ports()
 
 	var (
-		ctx            context.Context
-		restoreWalDir  string
-		restoreDataDir string
-		minioEndpoint  string
+		ctx                  context.Context
+		restoreWalDir        string
+		restoreDataDir       string
+		minioEndpoint        string
+		sourceRevertPostings []*commonpb.Posting
 	)
 
 	// expectAlreadyReverted asserts a second revert of revertedTxID is
@@ -88,6 +93,17 @@ var _ = Describe("Restore reversion bitset", Ordered, func() {
 		Expect(vol).ToNot(BeNil(), "%s: %s USD volumes missing", phase, account)
 		Expect(vol.GetInput().DecimalString()).To(Equal("600"), "%s: %s USD input", phase, account)
 		Expect(vol.GetOutput().DecimalString()).To(Equal("100"), "%s: %s USD output", phase, account)
+	}
+
+	expectChainVolumes := func(client servicepb.BucketServiceClient, phase string) {
+		for _, address := range []string{chainMiddle, chainDestination} {
+			acct, err := actions.GetAccount(ctx, client, ledgerName, address)
+			Expect(err).To(Succeed())
+			vol := acct.FindVolume("USD", "")
+			Expect(vol).ToNot(BeNil(), "%s: %s USD volumes missing", phase, address)
+			Expect(vol.GetInput().DecimalString()).To(Equal("100"), "%s: %s USD input", phase, address)
+			Expect(vol.GetOutput().DecimalString()).To(Equal("100"), "%s: %s USD output", phase, address)
+		}
 	}
 
 	storage := func() *commonpb.BackupStorage {
@@ -230,6 +246,29 @@ var _ = Describe("Restore reversion bitset", Ordered, func() {
 			expectAccountVolumes(client, "live")
 		})
 
+		It("reverts a chain in reverse posting order before the later checkpoint", func() {
+			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{
+					actions.NewPosting("world", chainMiddle, big.NewInt(50), "USD"),
+					actions.NewPosting(chainMiddle, chainDestination, big.NewInt(50), "USD"),
+				}, nil, nil),
+			))
+			Expect(err).To(Succeed())
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.RevertTransactionAction(ledgerName, chainTxID, false, false, nil),
+			))
+			Expect(err).To(Succeed())
+			resp, err := actions.GetTransaction(ctx, client, ledgerName, chainRevertTxID)
+			Expect(err).To(Succeed())
+			sourceRevertPostings = resp.GetTransaction().GetPostings()
+			Expect(sourceRevertPostings).To(HaveLen(2))
+			Expect(sourceRevertPostings[0].GetSource()).To(Equal(chainDestination))
+			Expect(sourceRevertPostings[0].GetDestination()).To(Equal(chainMiddle))
+			Expect(sourceRevertPostings[1].GetSource()).To(Equal(chainMiddle))
+			Expect(sourceRevertPostings[1].GetDestination()).To(Equal("world"))
+			expectChainVolumes(client, "source")
+		})
+
 		It("publishes the later checkpoint", func() {
 			incResp, err := clusterClient.Backup(ctx, &clusterpb.BackupRequest{Storage: storage()})
 			Expect(err).To(Succeed())
@@ -350,6 +389,17 @@ var _ = Describe("Restore reversion bitset", Ordered, func() {
 			// A successful double revert would have moved another 100 out of
 			// the account; the volumes pin that no funds moved.
 			expectAccountVolumes(client, "restored")
+		})
+
+		It("preserves the chained revert and passes the integrity checker", func() {
+			resp, err := actions.GetTransaction(ctx, client, ledgerName, chainRevertTxID)
+			Expect(err).To(Succeed())
+			Expect(resp.GetTransaction().GetPostings()).To(Equal(sourceRevertPostings))
+			expectChainVolumes(client, "restored")
+			result, err := actions.CollectCheckStoreEvents(ctx, client)
+			Expect(err).To(Succeed())
+			Expect(result.Errors).To(BeEmpty())
+			Expect(result.Progress).ToNot(BeEmpty())
 		})
 	})
 })
