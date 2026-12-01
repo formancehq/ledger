@@ -1147,7 +1147,7 @@ func TestValidateOrder_MirrorIAMRegion(t *testing.T) {
 		{
 			name: "postgres mirror without IAM auth",
 			src: &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Postgres{
-				Postgres: &commonpb.PostgresMirrorSourceConfig{Dsn: "postgres://user:pass@host:5432/db"},
+				Postgres: &commonpb.PostgresMirrorSourceConfig{Dsn: "postgres://user:pass@host:5432/db"}, // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			}},
 		},
 		{
