@@ -155,6 +155,7 @@ func TestIndexScopesDoNotInheritLedgerGrants(t *testing.T) {
 	assert.NotContains(t, legacyRead, ScopeIndexesRead)
 	assert.False(t, HasScope(legacyRead, ScopeIndexesRead))
 	assert.False(t, HasScope(legacyRead, ScopeOpsRead))
+	assert.True(t, HasScope(legacyRead, ScopeLedgersRead))
 
 	indexOnly := mapping.ExpandScopes([]string{string(ScopeIndexesRead), string(ScopeIndexesWrite)})
 	assert.False(t, HasScope(indexOnly, ScopeLedgersRead))
