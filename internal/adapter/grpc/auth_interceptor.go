@@ -106,7 +106,7 @@ func authUnaryInterceptor(cfg internalauth.AuthConfig, peerOnly bool) ggrpc.Unar
 	}
 }
 
-func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool) ggrpc.StreamServerInterceptor {
+func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool, registry *streamAuthRegistry) ggrpc.StreamServerInterceptor {
 	return func(srv any, stream ggrpc.ServerStream, info *ggrpc.StreamServerInfo, handler ggrpc.StreamHandler) error {
 		ctx := stream.Context()
 		if peerOnly {
@@ -128,38 +128,50 @@ func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool) ggrpc.Str
 			return handler(srv, &authServerStream{ServerStream: stream, ctx: ctx})
 		}
 
-		ctx, err = evaluatePeerOrUserCredentials(ctx, cfg, peerOnly)
-		if err != nil {
-			return err
-		}
 		stream = &authServerStream{ServerStream: stream, ctx: ctx}
-
-		switch typed := policy.GetPolicy().(type) {
-		case *commonpb.MethodAuthPolicy_FixedScope:
-			scope, err := authScope(typed.FixedScope)
+		if custom, ok := registry.handler(info.FullMethod); ok {
+			authorized, cleanup, err := custom.Authorize(stream, cfg, peerOnly, policy)
 			if err != nil {
 				return err
 			}
-			if err := internalauth.AuthorizeGRPC(ctx, scope); err != nil {
-				return err
+			if authorized == nil {
+				return status.Error(codes.Internal, "streaming authentication handler returned no stream")
 			}
-			if info.FullMethod == servicepb.BucketService_SubscribeLogs_FullMethodName && cfg.Enabled && !peerOnly {
-				claims := internalauth.ClaimsFromContext(ctx)
-				if claims == nil {
-					return status.Error(codes.Unauthenticated, "SubscribeLogs requires a bearer token")
-				}
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithDeadline(ctx, claims.GetExpiration().Time)
-				defer cancel()
-				stream = &authServerStream{ServerStream: stream, ctx: ctx}
+			if cleanup != nil {
+				defer cleanup()
 			}
-		case *commonpb.MethodAuthPolicy_DynamicResolver:
-			return status.Errorf(codes.Internal, "dynamic resolver %s is not valid for a streaming RPC", typed.DynamicResolver)
-		default:
-			return status.Error(codes.Internal, "RPC authentication policy is missing")
+
+			return handler(srv, authorized)
+		}
+		authorized, err := authorizeStreamRPC(stream, cfg, peerOnly, policy)
+		if err != nil {
+			return err
 		}
 
-		return handler(srv, stream)
+		return handler(srv, authorized)
+	}
+}
+
+func authorizeStreamRPC(stream ggrpc.ServerStream, cfg internalauth.AuthConfig, peerOnly bool, policy *commonpb.MethodAuthPolicy) (ggrpc.ServerStream, error) {
+	ctx, err := evaluatePeerOrUserCredentials(stream.Context(), cfg, peerOnly)
+	if err != nil {
+		return nil, err
+	}
+	switch typed := policy.GetPolicy().(type) {
+	case *commonpb.MethodAuthPolicy_FixedScope:
+		scope, err := authScope(typed.FixedScope)
+		if err != nil {
+			return nil, err
+		}
+		if err := internalauth.AuthorizeGRPC(ctx, scope); err != nil {
+			return nil, err
+		}
+
+		return &authServerStream{ServerStream: stream, ctx: ctx}, nil
+	case *commonpb.MethodAuthPolicy_DynamicResolver:
+		return nil, status.Errorf(codes.Internal, "dynamic resolver %s is not valid for a streaming RPC", typed.DynamicResolver)
+	default:
+		return nil, status.Error(codes.Internal, "RPC authentication policy is missing")
 	}
 }
 

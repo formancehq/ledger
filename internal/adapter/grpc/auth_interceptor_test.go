@@ -230,7 +230,7 @@ func TestPlaintextPeerRejectsForwardedAnonymousCaller(t *testing.T) {
 
 func TestPeerStreamTrustRequiresTLS(t *testing.T) {
 	cfg := internalauth.AuthConfig{Enabled: true, ClusterSecret: "cluster-secret"}
-	interceptor := authStreamInterceptor(cfg, true)
+	interceptor := authStreamInterceptor(cfg, true, defaultStreamAuthRegistry())
 	info := &ggrpc.StreamServerInfo{FullMethod: "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"}
 	for _, tc := range []struct {
 		name    string
@@ -275,7 +275,7 @@ func (s *authTestServerStream) SendMsg(any) error            { return nil }
 func (s *authTestServerStream) RecvMsg(any) error            { return nil }
 
 func TestAuthStreamInterceptorGuardsInfrastructureMethodsOnPeerListener(t *testing.T) {
-	interceptor := authStreamInterceptor(internalauth.AuthConfig{Enabled: true, ClusterSecret: "cluster-secret"}, true)
+	interceptor := authStreamInterceptor(internalauth.AuthConfig{Enabled: true, ClusterSecret: "cluster-secret"}, true, defaultStreamAuthRegistry())
 	info := &ggrpc.StreamServerInfo{FullMethod: "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"}
 	called := false
 	handler := func(any, ggrpc.ServerStream) error {
@@ -695,7 +695,7 @@ func TestSubscribeLogsUsesValidatedJWTExpirationAsDeadline(t *testing.T) {
 	cfg, incoming := mutationAuthContext(t)
 	cfg.ScopeMapping[string(internalauth.ScopeClusterWrite)] = []internalauth.Scope{internalauth.ScopeLogsRead}
 	called := false
-	err := authStreamInterceptor(cfg, false)(nil, contextOnlyServerStream{ctx: incoming},
+	err := authStreamInterceptor(cfg, false, defaultStreamAuthRegistry())(nil, contextOnlyServerStream{ctx: incoming},
 		&ggrpc.StreamServerInfo{FullMethod: servicepb.BucketService_SubscribeLogs_FullMethodName, IsServerStream: true},
 		func(_ any, stream ggrpc.ServerStream) error {
 			called = true
@@ -709,6 +709,37 @@ func TestSubscribeLogsUsesValidatedJWTExpirationAsDeadline(t *testing.T) {
 		})
 	require.NoError(t, err)
 	require.True(t, called)
+}
+
+func TestRegisteredStreamAuthHandlerRunsAndCleansUp(t *testing.T) {
+	t.Parallel()
+	called, cleaned := false, false
+	registry, err := newStreamAuthRegistry(StreamAuthHandler{
+		FullMethod: servicepb.BucketService_ListLogs_FullMethodName,
+		Authorize: func(stream ggrpc.ServerStream, cfg internalauth.AuthConfig, peerOnly bool, policy *commonpb.MethodAuthPolicy) (ggrpc.ServerStream, func(), error) {
+			called = true
+			authorized, err := authorizeStreamRPC(stream, cfg, peerOnly, policy)
+			return authorized, func() { cleaned = true }, err
+		},
+	})
+	require.NoError(t, err)
+	interceptor := authStreamInterceptor(anonymousAuthConfig(internalauth.ScopeLogsRead), false, registry)
+	err = interceptor(nil, &authTestServerStream{ctx: context.Background()},
+		&ggrpc.StreamServerInfo{FullMethod: servicepb.BucketService_ListLogs_FullMethodName, IsServerStream: true},
+		func(_ any, _ ggrpc.ServerStream) error {
+			require.True(t, called)
+			require.False(t, cleaned)
+			return nil
+		})
+	require.NoError(t, err)
+	require.True(t, cleaned)
+}
+
+func TestDuplicateStreamAuthHandlerRegistrationFails(t *testing.T) {
+	t.Parallel()
+	_, err := NewServiceServer(ServiceAuthPolicyPublic, internalauth.AuthConfig{}, "", 0, noopLogger{}, false, time.Second, nil, true,
+		WithStreamAuthHandler(newSubscribeLogsStreamAuthHandler()))
+	require.ErrorContains(t, err, "duplicate streaming authentication handler")
 }
 
 func TestApplyDynamicPolicyUsesEveryEmbeddedBusinessScope(t *testing.T) {

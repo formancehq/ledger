@@ -116,6 +116,8 @@ type baseServer struct {
 	name   string
 
 	validatePublicRPCPolicies bool
+	streamAuthRegistry        *streamAuthRegistry
+	streamAuthRegistrationErr error
 }
 
 // multiRegistrar fans out RegisterService calls to every underlying gRPC
@@ -794,6 +796,22 @@ func WithListener(listener net.Listener) Option {
 	}
 }
 
+// WithStreamAuthHandler adds a method-specific streaming authentication handler
+// before the service server starts. The fixed protobuf policy remains the
+// default for methods without a registered handler.
+func WithStreamAuthHandler(handler StreamAuthHandler) Option {
+	return func(bs *baseServer) {
+		if bs.streamAuthRegistrationErr != nil {
+			return
+		}
+		if bs.streamAuthRegistry == nil {
+			bs.streamAuthRegistrationErr = fmt.Errorf("streaming authentication handler %q requires a service server", handler.FullMethod)
+			return
+		}
+		bs.streamAuthRegistrationErr = bs.streamAuthRegistry.register(handler)
+	}
+}
+
 var infrastructureRPCMethods = map[string]struct{}{
 	"/grpc.health.v1.Health/Check":                                   {},
 	"/grpc.health.v1.Health/List":                                    {},
@@ -958,6 +976,10 @@ func NewServiceServer(authPolicy ServiceAuthPolicy, authCfg internalauth.AuthCon
 	if authPolicy != ServiceAuthPolicyPublic && authPolicy != ServiceAuthPolicyPeer && authPolicy != ServiceAuthPolicyRestore {
 		return nil, fmt.Errorf("unknown service authentication policy %d", authPolicy)
 	}
+	var streamAuthRegistry *streamAuthRegistry
+	if authPolicy == ServiceAuthPolicyPublic || authPolicy == ServiceAuthPolicyPeer {
+		streamAuthRegistry = defaultStreamAuthRegistry()
+	}
 
 	// Recovery interceptor must be first (outermost) to catch panics from all handlers.
 	// Logging is placed before error conversion so that on the response path
@@ -984,7 +1006,7 @@ func NewServiceServer(authPolicy ServiceAuthPolicy, authCfg internalauth.AuthCon
 		// Stamp the query-profile clock before authentication so profiled reads
 		// measure the same preparation span as their HTTP counterparts.
 		unaryInterceptors = append(unaryInterceptors, queryProfileClockUnaryInterceptor(logger, slowThreshold), authUnaryInterceptor(authCfg, peerOnly))
-		streamInterceptors = append(streamInterceptors, queryProfileClockStreamInterceptor(logger, slowThreshold), authStreamInterceptor(authCfg, peerOnly))
+		streamInterceptors = append(streamInterceptors, queryProfileClockStreamInterceptor(logger, slowThreshold), authStreamInterceptor(authCfg, peerOnly, streamAuthRegistry))
 	}
 
 	serverOpts := []ggrpc.ServerOption{
@@ -1004,9 +1026,13 @@ func NewServiceServer(authPolicy ServiceAuthPolicy, authCfg internalauth.AuthCon
 	if err != nil {
 		return nil, err
 	}
+	bs.streamAuthRegistry = streamAuthRegistry
 
 	for _, opt := range opts {
 		opt(bs)
+	}
+	if bs.streamAuthRegistrationErr != nil {
+		return nil, bs.streamAuthRegistrationErr
 	}
 	bs.validatePublicRPCPolicies = authPolicy == ServiceAuthPolicyPublic || authPolicy == ServiceAuthPolicyPeer
 
