@@ -133,21 +133,21 @@ service BucketService {
   }
   // GetIndexStatus returns the current state of the read index builder
   rpc GetIndexStatus(GetIndexStatusRequest) returns (GetIndexStatusResponse) {
-    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_OPS_READ };
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_INDEXES_READ };
   }
   // GetIndex returns a single Index registry entry by (ledger, id).
   rpc GetIndex(GetIndexRequest) returns (common.Index) {
-    option (common.auth_policy) = { dynamic_resolver: DYNAMIC_AUTH_RESOLVER_GET_INDEX };
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_INDEXES_READ };
   }
   // GetIndexEntryStatus returns the per-index status view (registry entry +
   // backfill cursor + per-replica IndexVersionState) for a single index.
   rpc GetIndexEntryStatus(GetIndexEntryStatusRequest) returns (IndexEntry) {
-    option (common.auth_policy) = { dynamic_resolver: DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS };
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_INDEXES_READ };
   }
   // ListIndexes streams the bucket-scoped index registry, optionally filtered
   // to a single ledger (or to bucket-scoped indexes when ledger is empty).
   rpc ListIndexes(ListIndexesRequest) returns (stream common.Index) {
-    option (common.auth_policy) = { dynamic_resolver: DYNAMIC_AUTH_RESOLVER_LIST_INDEXES };
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_INDEXES_READ };
   }
   // GetLedgerStats returns aggregate statistics for a ledger
   rpc GetLedgerStats(GetLedgerStatsRequest) returns (common.LedgerStats) {
