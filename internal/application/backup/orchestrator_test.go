@@ -19,6 +19,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -119,7 +120,8 @@ func TestRunFull_KeepsDestinationReservedUntilStartOutcomeAfterCallerCancellatio
 	release := make(chan struct{})
 	proposer := NewMockProposer(gomock.NewController(t))
 	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).Times(1).DoAndReturn(
-		func(ctx context.Context, _ *raftcmdpb.Proposal) error {
+		func(ctx context.Context, cmd *raftcmdpb.Proposal) error {
+			require.Equal(t, []uint32{uint32(capabilities.BackupDestinationAlias)}, cmd.GetRequiredCapabilities())
 			close(entered)
 			<-release
 			require.NoError(t, ctx.Err(), "Start must outlive caller cancellation")

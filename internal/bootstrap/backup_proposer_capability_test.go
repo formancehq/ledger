@@ -50,6 +50,7 @@ func TestBackupProposerSelectsCapabilityFromCommittedPolicy(t *testing.T) {
 	producer := newBackupProposer(builder, capture, store)
 	start := func() *raftcmdpb.Proposal {
 		cmd := commands.NewTechnicalCommand()
+		cmd.RequiredCapabilities = []uint32{uint32(capabilities.BackupDestinationAlias)}
 		cmd.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
 			Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{
 				Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: 1}},
