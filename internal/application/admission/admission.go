@@ -1782,6 +1782,9 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 		if capabilities.RequiresRevertReversePostingOrder(order) && !slices.Contains(prepared.requiredCapabilities, uint32(capabilities.RevertReversePostingOrder)) {
 			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.RevertReversePostingOrder))
 		}
+		if order.GetLedgerScoped().GetPromoteLedger() != nil && !slices.Contains(prepared.requiredCapabilities, uint32(capabilities.MirrorPromotionCatchUp)) {
+			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.MirrorPromotionCatchUp))
+		}
 
 		perOrder[orderIdx] = p
 		aggregate.Merge(p)
