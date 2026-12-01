@@ -910,6 +910,9 @@ func validateClusterConfig(spec *ledgerv1alpha1.ClusterSpec) error {
 	if err := validateTraceSampling(spec); err != nil {
 		return err
 	}
+	if err := validateExtraEnv(spec); err != nil {
+		return err
+	}
 
 	if spec.GrpcPeerPort != 0 {
 		if spec.GrpcPeerPort < 1 || spec.GrpcPeerPort > 65535 {
