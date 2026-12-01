@@ -27,6 +27,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -426,13 +427,20 @@ func wrapFullBackupOrder(order *raftcmdpb.BackupOrder) func(*raftcmdpb.Proposal)
 }
 
 func fullStart(jobID uint64, dst *raftcmdpb.BackupDestination, executor uint64) func(*raftcmdpb.Proposal) {
-	return wrapFullBackupOrder(&raftcmdpb.BackupOrder{
+	populate := wrapFullBackupOrder(&raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
 			JobId:          jobID,
 			Destination:    dst,
 			ExecutorNodeId: executor,
 		}},
 	})
+
+	return func(p *raftcmdpb.Proposal) {
+		populate(p)
+		// The producer knows this is a Start; the proposer will retain this
+		// declaration only when the committed policy activates the capability.
+		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupDestinationAlias)}
+	}
 }
 
 func fullComplete(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal) {

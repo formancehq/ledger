@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
@@ -43,13 +44,13 @@ func newBackupProposer(builder *plan.Builder, proposer plan.Proposer, store *dal
 // the coverage_bits stay empty and the scope passed to the handler
 // admits nothing.
 func (b *backupProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) error {
-	if capabilities.RequiresBackupDestinationAlias(cmd) {
+	if slices.Contains(cmd.GetRequiredCapabilities(), uint32(capabilities.BackupDestinationAlias)) {
 		policy, err := query.ReadClusterPolicy(b.store)
 		if err != nil {
 			return err
 		}
-		if err := capabilities.SelectForPolicy(cmd, policy); err != nil {
-			return err
+		if !capabilities.FromPolicy(policy).Activations[capabilities.BackupDestinationAlias] {
+			cmd.RequiredCapabilities = nil
 		}
 	}
 
