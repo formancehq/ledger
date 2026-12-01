@@ -113,7 +113,7 @@ func TestAdmittedCheckpointScheduleParsesIndependentOfNodeTZData(t *testing.T) {
 func parseCronInChild(t *testing.T, cron, zoneinfo string) string {
 	t.Helper()
 
-	cmd := exec.Command(os.Args[0], "-test.run=^TestAdmittedCheckpointScheduleParsesIndependentOfNodeTZData$")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAdmittedCheckpointScheduleParsesIndependentOfNodeTZData$") // #nosec G702 -- The test re-executes the current test binary with a fixed test selector.
 	cmd.Env = append(os.Environ(), cronTZChildEnv+"="+cron, "ZONEINFO="+zoneinfo)
 	out, err := cmd.Output()
 	require.NoError(t, err)
