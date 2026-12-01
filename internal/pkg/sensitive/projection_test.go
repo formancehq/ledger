@@ -3,9 +3,10 @@ package sensitive
 import (
 	"testing"
 
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 func TestRegistryControlsAnnotatedScalar(t *testing.T) {
@@ -18,6 +19,7 @@ func TestRegistryControlsAnnotatedScalar(t *testing.T) {
 	view := Redact(source, Registry{"common.HttpSinkConfig.endpoint": func(raw string) string {
 		called = true
 		require.Equal(t, source.GetEndpoint(), raw)
+
 		return "safe"
 	}})
 	require.True(t, called)
