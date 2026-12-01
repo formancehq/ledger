@@ -90,6 +90,7 @@ func (r *ClusterReconciler) reconcileSuspension(ctx context.Context, ledger *led
 			Phase:                        suspensionPhaseQuiescing,
 			ExpectedReplicas:             *sts.Spec.Replicas,
 			PinnedSpecHash:               computeSpecHash(&ledger.Spec),
+			PinnedTemplateHash:           sts.Spec.Template.Annotations[annotationSpecHash],
 			PinnedImage:                  suspensionImage(ledger),
 			StatefulSetUID:               string(sts.UID),
 			PVCUIDs:                      pvcUIDs,
@@ -393,16 +394,37 @@ func suspensionPreflight(ledger *ledgerv1alpha1.Cluster, sts *appsv1.StatefulSet
 	if len(sts.Spec.Template.Spec.Containers) == 0 || sts.Spec.Template.Spec.Containers[0].Image != suspensionImage(ledger) {
 		return errors.New("image change must finish before suspension")
 	}
-	if sts.Spec.Template.Annotations[annotationSpecHash] != computeSpecHash(&ledger.Spec) {
+	if _, err := suspensionInstalledTemplateHash(ledger, sts); err != nil {
 		return errors.New("pod template update must finish before suspension")
 	}
 
 	return nil
 }
 
+// suspensionInstalledTemplateHash accepts an installed historical hash only
+// after normal storage reconciliation has recorded its canonical association.
+// Legacy proofs must first pass that reconciler's admitted-template check.
+func suspensionInstalledTemplateHash(ledger *ledgerv1alpha1.Cluster, sts *appsv1.StatefulSet) (string, error) {
+	installed := sts.Spec.Template.Annotations[annotationSpecHash]
+	canonical := computeSpecHash(&ledger.Spec)
+	if installed == "" {
+		return "", errors.New("installed Pod template has no spec hash")
+	}
+	if installed == canonical || hasPodConfigHashBinding(sts) && sts.Annotations[annotationPodConfigHash] == canonical {
+		return installed, nil
+	}
+	return "", errors.New("installed Pod template hash does not match the current canonical spec or its recorded association")
+}
+
 func suspensionTemplatePinned(sts *appsv1.StatefulSet, status *ledgerv1alpha1.SuspensionStatus) error {
+	pinnedTemplateHash := status.PinnedTemplateHash
+	if pinnedTemplateHash == "" {
+		// Checkpoints written before this field existed only admitted templates
+		// whose installed hash equaled the canonical spec hash.
+		pinnedTemplateHash = status.PinnedSpecHash
+	}
 	if len(sts.Spec.Template.Spec.Containers) == 0 || sts.Spec.Template.Spec.Containers[0].Image != status.PinnedImage ||
-		sts.Spec.Template.Annotations[annotationSpecHash] != status.PinnedSpecHash {
+		sts.Spec.Template.Annotations[annotationSpecHash] != pinnedTemplateHash {
 		return errors.New("original StatefulSet template changed during suspension")
 	}
 

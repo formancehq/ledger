@@ -32,6 +32,13 @@ func TestSuspensionPreflightRejectsUnsafeStorageAndUnfinishedChanges(t *testing.
 	}, Status: appsv1.StatefulSetStatus{ReadyReplicas: 3, UpdatedReplicas: 3, ObservedGeneration: 1}}
 	sts.Generation = 1
 	require.NoError(t, suspensionPreflight(cluster, sts))
+	sts.Spec.Template.Annotations[annotationSpecHash] = "historical-template-hash"
+	require.ErrorContains(t, suspensionPreflight(cluster, sts), "pod template update")
+	recordPodConfigHash(sts, computeSpecHash(&cluster.Spec))
+	require.NoError(t, suspensionPreflight(cluster, sts))
+	sts.Annotations[annotationPodConfigHash] = "different-canonical-hash"
+	require.ErrorContains(t, suspensionPreflight(cluster, sts), "pod template update")
+	sts.Spec.Template.Annotations[annotationSpecHash] = computeSpecHash(&cluster.Spec)
 
 	cluster.Spec.Persistence.WAL.HostPath = &ledgerv1alpha1.HostPathVolumeSpec{Path: "/data"}
 	require.ErrorContains(t, suspensionPreflight(cluster, sts), "hostPath")
@@ -207,20 +214,25 @@ func TestSuspensionResumeRevokesKeysBeforeStartingPods(t *testing.T) {
 
 func TestSuspensionCycleRetainsIdentityVolumesAndMembership(t *testing.T) {
 	t.Parallel()
-	runSuspensionCycle(t, "")
+	runSuspensionCycle(t, "", false)
+}
+
+func TestSuspensionCycleRetainsValidatedHistoricalTemplateHash(t *testing.T) {
+	t.Parallel()
+	runSuspensionCycle(t, "", true)
 }
 
 func TestSuspensionEarlyResumeAfterQuiescing(t *testing.T) {
 	t.Parallel()
-	runSuspensionCycle(t, suspensionPhaseBarrier)
+	runSuspensionCycle(t, suspensionPhaseBarrier, false)
 }
 
 func TestSuspensionEarlyResumeAfterStoppingCheckpoint(t *testing.T) {
 	t.Parallel()
-	runSuspensionCycle(t, suspensionPhaseStopping)
+	runSuspensionCycle(t, suspensionPhaseStopping, false)
 }
 
-func runSuspensionCycle(t *testing.T, cancelPhase string) {
+func runSuspensionCycle(t *testing.T, cancelPhase string, historicalHash bool) {
 	t.Helper()
 	ctx := t.Context()
 	scheme := runtime.NewScheme()
@@ -241,6 +253,11 @@ func runSuspensionCycle(t *testing.T, cancelPhase string) {
 			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{{ObjectMeta: metav1.ObjectMeta{Name: "wal"}}, {ObjectMeta: metav1.ObjectMeta{Name: "data"}}},
 		},
 		Status: appsv1.StatefulSetStatus{Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, ObservedGeneration: 1},
+	}
+	if historicalHash {
+		installed := "released-template-hash"
+		sts.Spec.Template.Annotations[annotationSpecHash] = installed
+		recordPodConfigHash(sts, computeSpecHash(&cluster.Spec))
 	}
 	wal := boundSuspensionPVC("wal-ledger-test-0")
 	data := boundSuspensionPVC("data-ledger-test-0")
@@ -314,6 +331,10 @@ func runSuspensionCycle(t *testing.T, cancelPhase string) {
 		require.False(t, stopped, "canceling disable before the barrier must not stop the StatefulSet")
 	}
 	require.Equal(t, "original-id", final.Spec.ClusterID)
+	if historicalHash {
+		require.Equal(t, "released-template-hash", final.Status.Suspension.PinnedTemplateHash)
+		require.Equal(t, computeSpecHash(&final.Spec), final.Status.Suspension.PinnedSpecHash)
+	}
 	require.False(t, maintenance)
 	require.Equal(t, 1, enableCalls, "lost response must be resolved by observing maintenance, not by repeating the command")
 	for _, name := range []string{wal.Name, data.Name} {

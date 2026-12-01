@@ -4308,6 +4308,10 @@
             "pinnedSpecHash": {
               "type": "string"
             },
+            "pinnedTemplateHash": {
+              "description": "PinnedTemplateHash may be a verified historical hash distinct from PinnedSpecHash.",
+              "type": "string"
+            },
             "pvUIDs": {
               "additionalProperties": {
                 "type": "string"

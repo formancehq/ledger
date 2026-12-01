@@ -1473,8 +1473,10 @@ type SuspensionStatus struct {
 	Phase            string `json:"phase,omitempty"`
 	ExpectedReplicas int32  `json:"expectedReplicas,omitempty"`
 	PinnedSpecHash   string `json:"pinnedSpecHash,omitempty"`
-	PinnedImage      string `json:"pinnedImage,omitempty"`
-	StatefulSetUID   string `json:"statefulSetUID,omitempty"`
+	// PinnedTemplateHash may be a verified historical hash distinct from PinnedSpecHash.
+	PinnedTemplateHash string `json:"pinnedTemplateHash,omitempty"`
+	PinnedImage        string `json:"pinnedImage,omitempty"`
+	StatefulSetUID     string `json:"statefulSetUID,omitempty"`
 	// PVCUIDs and PVUIDs pin the original backing volumes across stop/start.
 	PVCUIDs                      map[string]string `json:"pvcUIDs,omitempty"`
 	PVUIDs                       map[string]string `json:"pvUIDs,omitempty"`

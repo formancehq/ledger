@@ -40,7 +40,8 @@ while retaining any existing auth-key mount and volume. If keys appear, it
 restores the boot setting and adds the mount and volume if absent. This keeps
 OIDC-backed Pods bootable after the last key is removed and loads newly
 available keys at boot. Auth-enabled clusters without an OIDC issuer remain
-blocked until a key is available. The image, spec hash and original voter count
+blocked until a key is available. The image, canonical spec hash, authenticated
+installed Pod-template hash and original voter count
 stay pinned. `Verifying` waits for all replicas and the original voter set with
 an elected leader. It clears maintenance only if this suspension enabled it;
 `Opening` confirms every member has observed the reopened write gate before
