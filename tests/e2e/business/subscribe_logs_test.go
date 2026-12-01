@@ -17,7 +17,7 @@ import (
 )
 
 var _ = Describe("SubscribeLogs", func() {
-	It("delivers committed system and cross-ledger logs in global sequence order", func() {
+	It("delivers historical and new committed logs in global sequence order", func() {
 		const firstLedger = "subscribe-logs-first"
 		const secondLedger = "subscribe-logs-second"
 
@@ -71,6 +71,27 @@ var _ = Describe("SubscribeLogs", func() {
 		Expect(committed[1].GetPayload().GetCreateLedger()).NotTo(BeNil())
 		Expect(committed[2].GetPayload().GetApply().GetLedgerName()).To(Equal(firstLedger))
 		Expect(committed[3].GetPayload().GetApply().GetLedgerName()).To(Equal(secondLedger))
+
+		liveApplied, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("",
+			actions.CreateForceTransactionAction(firstLedger, []*commonpb.Posting{
+				actions.NewPosting("world", "carol", big.NewInt(2), "USD"),
+			}, nil)))
+		Expect(err).To(Succeed())
+		Expect(liveApplied.GetLogs()).To(HaveLen(1))
+		liveLog := liveApplied.GetLogs()[0]
+		Expect(liveLog.GetSequence()).To(BeNumerically(">", previousSequence))
+		for {
+			log, err := stream.Recv()
+			Expect(err).To(Succeed())
+			Expect(log.GetSequence()).To(BeNumerically(">", previousSequence))
+			previousSequence = log.GetSequence()
+			if log.GetSequence() == liveLog.GetSequence() {
+				Expect(log.GetPayload()).To(Equal(liveLog.GetPayload()))
+				break
+			}
+			// Other suite processes may commit while this subscription is open.
+			Expect(log.GetSequence()).To(BeNumerically("<", liveLog.GetSequence()))
+		}
 
 		cancel()
 		for {
