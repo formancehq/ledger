@@ -18,6 +18,24 @@ Filtered or internal logs can advance the cursor without external delivery;
 
 ## Reachability and proof
 
+For Credentials Secret identity, require the Secret UID recorded in prior
+Credentials status as well as the current controller reference. A controller
+reference alone is caller-supplied and cannot prove authorship. Legacy Secrets
+without recorded UIDs require prior status key identity, seed/public-key
+consistency, and an exact prior status reference for a replica. For a new key,
+check that the key ID and bootstrap marker reach status before the first seed
+write, and that a retry after partial distribution or a final status failure
+authenticates previously created Secrets before recording their UIDs. An
+ambiguous canonical Create result must not rotate the pending key identity if
+the next read is NotFound. Check canonical creation,
+replica update, no-target cleanup, finalizer deletion, same-name recreation,
+label repair on a current-UID owned Secret, and UID-preconditioned deletion
+separately. Prior status references may find owned replicas after label drift;
+verify them again before cleanup. A label or derived name is not
+ownership proof. Record whether an unverified Secret blocks distribution or is
+left alone outside desired namespaces; do not treat manual recovery as an
+automatic upgrade path.
+
 For each hypothesis, establish all of the following from the audited SHA:
 
 1. **Entry and identity:** an admitted CR, supported spec edit, deletion, child
@@ -98,15 +116,16 @@ decision and truthful status.
 
 ## RC upgrade boundary
 
-The `rc.2` to `rc.3` transition remains rolling; no stopped boundary may be
-selected for that adjacent pair. The hardcoded stopped boundary is `rc.3` to
-`rc.4`. Prove that the rc.4 Operator rejects a skipped RC and a target newer
-than itself before changing the workload. At the stopped boundary, preserve
-the same drain epoch, PVC/PV identities and old-Pod absence across controller
-restarts and failed API writes. A release-grade test uses data and audit history
-created by the published rc.3 binary, then verifies non-empty replay and
-post-upgrade writes on rc.4. A locally built rc.3 candidate is useful preflight
-evidence but does not replace the published-source upgrade test.
+The stopped boundaries are exactly the versions in the operator's
+`mandatoryStopVersions`; an adjacent pair that crosses none of them stays
+rolling, and no stopped boundary may be selected for it. Prove that the target
+Operator rejects a skipped RC and a target newer than itself before changing
+the workload. At every listed boundary, preserve the same drain epoch, PVC/PV
+identities and old-Pod absence across controller restarts and failed API
+writes. A release-grade test for each boundary uses data and audit history
+created by the published source binary, then verifies non-empty replay and
+post-upgrade writes on the target. A locally built source candidate is useful
+preflight evidence but does not replace the published-source upgrade test.
 
 ## Derived object ownership boundary
 
@@ -272,6 +291,22 @@ StatefulSet, removes claim owner references, and verifies that every original
 claim remains bound. After deleting the StatefulSet, it must wait for both its
 absence and every old ordinal Pod's absence before creating the target. Trace
 API errors, target edits, missing claims and a fresh reconciler at each phase.
+The upgrade-claims finalizer must be durable before claims are detached. A
+Cluster deleted while `status.upgrade` exists must apply the requested
+`whenDeleted` policy to every recorded claim with its recorded UID before the
+finalizer is released, without inferring the outcome from the workload's owner
+references: `Delete` deletes the claim, `Retain` removes the owner references
+of the StatefulSet and its Pods once the StatefulSet is absent, deleting, or
+has observed `Retain`. A same-name replacement claim is not a target, and
+another owner's reference is preserved and blocks deletion. Workload owners are
+identified by UID and API group: a live same-name StatefulSet or Pod that is
+not the Cluster's is another owner, and only a reference whose target no longer
+exists is treated as the workload's. Completion must not
+clear `status.upgrade` or release the finalizer while a recorded claim is
+missing, replaced, deleting or rebound, nor until the StatefulSet controller
+has observed the requested policy and claim ownership matches it: under
+`whenDeleted: Delete` the replacement StatefulSet owns every recorded claim,
+under `Retain` none. A claim already deleting cannot be retained.
 Fake clients establish ordering only; Kubernetes GC, retention-controller
 observation, Pod termination, volume reattachment and non-empty WAL replay need
 separate integration evidence.
@@ -298,7 +333,8 @@ or successful summary is certified before the result status write succeeds.
 
 Use the result-read and fallback-log recovery regressions as evidence oracles:
 verify actual fail-then-success acquisition, unchanged Job identity, final literal
-summary values, sibling exclusion and parent full-summary/incremental eligibility.
+summary values, sibling exclusion, parent `status.lastBackup` summary,
+`status.lastRunCompletionTime` cursor and `status.nextBackupTime` cadence.
 With zero history retention, the run must survive pending acquisition and can be
 pruned only after terminal accounting is recorded. These fake-client and HTTP
 fixtures do not prove Kubernetes garbage collection, kubelet execution or live
@@ -879,8 +915,8 @@ results. See the [operational boundary](../architecture/subsystems/operator/stor
 
 ## Manual backup parent association
 
-Use minimally admitted BackupRuns with only a name and same-namespace
-`spec.backupRef` (type defaults to Full), including missing and contradictory
+Use minimally admitted checkpoint BackupRuns with only a name and same-namespace
+`spec.backupRef`, including missing and contradictory
 association labels and absent parent owner references. Trace parent discovery,
 event routing, scheduling, result summaries, completion cursors, pruning and
 directional sibling exclusion through the spec reference. A label naming a
@@ -893,11 +929,12 @@ reject whole-spec removal by update, JSON Patch or merge patch and a subsequent
 attempt to re-add a different parent. Verify stored spec/status remain intact.
 A rejected edit after Job creation must preserve the original sibling reservation, Job UID and result attribution. Fake clients do
 not establish admission. Old/new parent event mapping remains defensive only.
-Before installing the rule, stop the operator and recover already stored
-retargeting, spec-less runs and affected parent accounting; recover original
-parent identity from execution evidence before restoring a missing spec. Freezing
-the current reference is not retrospective identity recovery. Follow the
-[upgrade procedure](../architecture/subsystems/backup/operator-scheduling.md#upgrading-parent-admission).
+The earlier parent-admission upgrade required recovery of stored retargeting
+and spec-less runs from original execution evidence before installing its rule;
+that procedure is now historical. For the current checkpoint-only CRD change,
+the old BackupRuns and Backups are deleted rather than repaired in place. Follow
+the [current resource replacement procedure](../../ops/backup-restore.md#crd-migration-for-checkpoint-only-scheduling)
+before installing the new CRDs.
 
 Exercise the API-server-backed manual execution path through a successful Job
 result and parent accounting before zero-retention pruning, then verify a labeled

@@ -163,7 +163,7 @@ func main() {
 	}
 
 	checker := NewChecker(names, schemas)
-	checker.modelState = checker.modelState.WithQueryCheckpointLimit(uint64(envInt("MODEL_QUERY_CHECKPOINT_LIMIT", defaultModelCheckpointLimit)))
+	checker.modelState = checker.modelState.WithQueryCheckpointLimit(modelCount(envInt("MODEL_QUERY_CHECKPOINT_LIMIT", defaultModelCheckpointLimit)))
 	dialCtx, cancelDial := context.WithTimeout(ctx, 5*time.Second)
 	checkpointNodes, _ := internal.DialPerNode(dialCtx)
 	cancelDial()
@@ -568,7 +568,7 @@ func bulkEnablesMaintenance(bulk oracle.Bulk) bool {
 // slot of the read mix, so the entity queries the coverage sondes depend on
 // keep their share of the worker's reads.
 func runSecondaryRead(src *generation.Source, ctx context.Context, client servicepb.BucketServiceClient, c *Checker) {
-	switch generation.Choice(src, []uint8{0, 1, 2, 3, 4, 5, 6, 7}) {
+	switch generation.Choice(src, []uint8{0, 1, 2, 3, 4, 5, 6, 7, 8}) {
 	case 0:
 		runAggregateQuery(src, ctx, client, c)
 	case 1:
@@ -585,6 +585,8 @@ func runSecondaryRead(src *generation.Source, ctx context.Context, client servic
 		runAuditEntryRead(src, ctx, client, c)
 	case 7:
 		runInspectIndex(src, ctx, client, c)
+	case 8:
+		runNumscriptRead(src, ctx, client, c)
 	default:
 		// Every slot the roll can produce has an arm; a fall-through means the
 		// two lists drifted and a read surface stopped being dispatched.
@@ -648,7 +650,7 @@ func envInt(key string, def int) int {
 
 	v, err := strconv.Atoi(raw)
 	if err != nil || v < 1 {
-		log.Printf("warning: invalid %s=%q, using default %d", key, raw, def)
+		log.Printf("warning: invalid %q=%q, using default %d", key, raw, def) // #nosec G706 -- quoting escapes control characters.
 
 		return def
 	}

@@ -33,8 +33,11 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 	// Granular scope-bound middleware helpers
 	requireLedgersRead := internalauth.RequireScope(authCfg, internalauth.ScopeLedgersRead)
 	requireLedgersWrite := internalauth.RequireScope(authCfg, internalauth.ScopeLedgersWrite)
+	requireIndexesRead := internalauth.RequireScope(authCfg, internalauth.ScopeIndexesRead)
+	requireIndexesWrite := internalauth.RequireScope(authCfg, internalauth.ScopeIndexesWrite)
 	requireTransactionsRead := internalauth.RequireScope(authCfg, internalauth.ScopeTransactionsRead)
 	requireTransactionsWrite := internalauth.RequireScope(authCfg, internalauth.ScopeTransactionsWrite)
+	requireNumscriptExecute := internalauth.RequireScope(authCfg, internalauth.ScopeExecuteNumscript)
 	requireAccountsRead := internalauth.RequireScope(authCfg, internalauth.ScopeAccountsRead)
 	requireAuditRead := internalauth.RequireScope(authCfg, internalauth.ScopeAuditRead)
 	requireMetadataWrite := internalauth.RequireScope(authCfg, internalauth.ScopeMetadataWrite)
@@ -155,10 +158,12 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 				r.Get("/{ledgerName}/numscripts/{name}", knownQuery(server.handleGetNumscript, "version"))
 				r.Get("/{ledgerName}/numscripts/{name}/usage", knownQuery(server.handleGetNumscriptUsage))
 				r.Get("/{ledgerName}/numscripts/{name}/versions", knownQuery(server.handleListNumscriptVersions))
+				r.Get("/{ledgerName}/indexes/{canonicalId}/inspect", knownQuery(server.handleInspectIndex, "mode", "pageSize", "cursor"))
+			})
+			r.With(requireIndexesRead).Group(func(r chi.Router) {
 				r.Get("/{ledgerName}/indexes", knownQuery(server.handleListLedgerIndexes))
 				r.Get("/{ledgerName}/indexes/{canonicalId}", knownQuery(server.handleGetIndex))
 				r.Get("/{ledgerName}/indexes/{canonicalId}/status", knownQuery(server.handleGetIndexEntryStatus))
-				r.Get("/{ledgerName}/indexes/{canonicalId}/inspect", knownQuery(server.handleInspectIndex, "mode", "pageSize", "cursor"))
 			})
 
 			// Transactions read scope
@@ -192,10 +197,13 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 				r.Get("/logs/{sequence}", knownQuery(server.handleGetLog))
 				r.Get("/events-sinks", knownQuery(server.handleGetEventsSinks))
 				r.Get("/signing-keys", knownQuery(server.handleListSigningKeys, "pageSize", "cursor", "reverse"))
-				r.Get("/indexes", knownQuery(server.handleListBucketIndexes, "scope"))
-				r.Get("/indexes/status", knownQuery(server.handleGetIndexStatus, "ledger"))
-				r.Get("/indexes/{canonicalId}", knownQuery(server.handleGetBucketIndex))
-				r.Get("/indexes/{canonicalId}/status", knownQuery(server.handleGetBucketIndexEntryStatus))
+				r.Get("/signing-config", knownQuery(server.handleGetSigningConfig))
+			})
+			r.With(requireIndexesRead).Group(func(r chi.Router) {
+				r.Get("/_/indexes", knownQuery(server.handleListBucketIndexes, "scope"))
+				r.Get("/_/indexes/status", knownQuery(server.handleGetIndexStatus, "ledger"))
+				r.Get("/_/indexes/{canonicalId}", knownQuery(server.handleGetBucketIndex))
+				r.Get("/_/indexes/{canonicalId}/status", knownQuery(server.handleGetBucketIndexEntryStatus))
 			})
 
 			// Ops mutations use the same scope as their gRPC Apply requests.
@@ -220,6 +228,8 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 				r.Delete("/{ledgerName}", knownQuery(server.handleDeleteLedger))
 				r.Post("/{ledgerName}/promote", knownMutationQuery(server.handlePromoteLedger))
 				r.Put("/{ledgerName}/numscripts/{name}", knownMutationQuery(server.handleSaveNumscript))
+			})
+			r.With(requireIndexesWrite).Group(func(r chi.Router) {
 				r.Post("/{ledgerName}/indexes", knownMutationQuery(server.handleCreateIndex))
 				r.Delete("/{ledgerName}/indexes/{canonicalId}", knownQuery(server.handleDropIndex))
 			})
@@ -229,6 +239,7 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 				r.Post("/{ledgerName}/transactions", signedRequest(knownMutationQuery(server.handleCreateTransaction)))
 				r.Post("/{ledgerName}/transactions/{transactionId}/revert", signedRequest(knownMutationQuery(server.handleRevertTransaction)))
 			})
+			r.With(requireNumscriptExecute).Post("/{ledgerName}/numscripts/execute", signedRequest(knownQuery(server.handleExecuteNumscript)))
 
 			// Metadata write scope
 			r.With(requireMetadataWrite).Group(func(r chi.Router) {

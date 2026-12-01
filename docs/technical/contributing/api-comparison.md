@@ -44,6 +44,21 @@ integer schema spans `-9223372036854775808` through `18446744073709551615`,
 matching signed negative and unsigned nonnegative metadata values. See
 [Metadata number decoding](../architecture/subsystems/api/http-api.md#metadata-number-decoding).
 
+## REST and gRPC input compatibility
+
+REST path parameters decode ledger names once before validation. On REST
+transaction and log lists, RFC3339 range bounds preserve the documented
+inclusive/exclusive semantics against stored microseconds. Textual metadata
+filters preserve quoted strings on every route that accepts them.
+
+Prepared-query mutation and execution routes reject trailing JSON before
+calling the controller. Execution preserves exact integral REST parameters
+and rejects null. New sink creation requires a name and sink type through
+either transport. `MIRROR` creation requires a source and `NORMAL` creation
+must omit it. Resubmit formerly accepted invalid shapes with valid inputs.
+This does not change
+existing persisted entries or the gRPC wire contract.
+
 ## Atomic HTTP Apply
 
 `POST /v3/_/apply` is an additive v3 operation for ordered cross-ledger and
@@ -102,8 +117,10 @@ signing does not provide HTTP response authenticity.
 
 Malformed signed wrappers, missing/empty/repeated signing headers, invalid
 base64 and invalid signature length return 400; HTTP-to-signed-batch mismatch
-and invalid, unknown or revoked signing keys return 403 `PERMISSION_DENIED`. Mandatory missing
-signatures on ordinary unsigned requests return 401 `UNAUTHENTICATED`.
+and invalid signatures return 403 `INVALID_SIGNATURE`, unknown or revoked signing
+keys 403 `UNKNOWN_KEY_ID`. Mandatory missing signatures on ordinary unsigned
+requests return 401 `MISSING_SIGNATURE`. These `errorCode` values are v3-only;
+JWT failures keep `UNAUTHENTICATED`/`PERMISSION_DENIED`.
 Unsupported routes return 415 for either signing header; either signing header
 with a non-JSON or missing content type also returns 415. Bulk 401/403
 cannot be suppressed by `continueOnFailure`, and all processing outcomes remain available. JWT authentication/scopes remain separate.
@@ -117,6 +134,18 @@ needed. Existing retained-key replay, unkeyed re-execution and expired-key rules
 are unchanged. See [HTTP request signing](../../ops/signing.md#http-request-signing).
 
 ## Transaction metadata address validation
+
+V3 transaction proposals prepared after the producer observes committed
+capability 1 activation carry its marker and enforce the ledger's STRICT
+account types for account metadata, including Numscript `set_account_meta`.
+An unmarked proposal prepared earlier retains legacy validation even if
+submitted or committed after activation; its persisted marker controls apply
+and replay.
+Unmatched addresses fail with the existing `ACCOUNT_NOT_MATCHING_TYPE` error.
+AUDIT mode and previously committed transactions keep their prior outcome.
+The v3 wire shape and service protocol revision 40 do not change; clients
+whose STRICT transaction metadata names untyped accounts must update those
+requests before preparing marked proposals.
 
 Transaction creation (including bulk) rejects malformed `accountMetadata`
 addresses at admission using the existing `VALIDATION` error contract. When
@@ -175,6 +204,11 @@ Cluster commands interrupted by local Raft shutdown now return gRPC
 node. This changes no HTTP route, request/response schema, or protocol revision.
 The v2 API has no equivalent Raft cluster-command lifecycle.
 
+Seven HTTP mutation routes now pass the optional `Idempotency-Key` header to
+Apply: account-type add/remove, metadata-field-type set/remove, default
+enforcement-mode set, and prepared-query update/delete. This matches the
+existing batch idempotency behavior of other v3 HTTP writes.
+
 ### LedgerInfo reads (EN-2780 / EN-1635)
 
 Get/list use camelCase LedgerInfo properties and typed metadata; mode, enforcement
@@ -209,6 +243,32 @@ from unchanged flat creation input. Read rewrite actions model protojson
 `value_expr` and their existing required fields. v2 has no mirror rewrite-rule
 configuration counterpart. gRPC revision 29 covers detached current and
 checkpoint projections. See [the contract](../architecture/subsystems/api/ledger-info.md).
+
+### Required posting amounts
+
+`POST /v3/{ledgerName}/transactions`, `POST /v3/_/apply`, and gRPC
+`BucketService.Apply` reject each explicit posting whose `amount` is absent.
+They return HTTP 400 or gRPC `InvalidArgument`, with the existing reason
+`VALIDATION` and message `posting amount is required`. The transaction endpoint
+also rejects JSON `null` through admission; atomic Apply rejects it at its
+strict JSON decoding boundary. Explicit zero remains valid, including HTTP
+`0`, HTTP `"0"`, and a present empty gRPC `Uint256` message.
+Earlier servers accepted missing amounts as zero. Clients must send an amount
+for each posting and must not retry an unchanged validation failure.
+Both posting schemas in OpenAPI require `amount`. No route or protobuf field
+changes.
+Service protocol revision remains 40 under the RC wire freeze. See
+[the rollout and rollback assessment](../architecture/subsystems/api/protocol-compatibility.md#required-posting-amounts).
+
+### Query-checkpoint schedule admission
+
+`Apply(set_query_checkpoint_schedule)` rejects a parsed cron with no next
+occurrence or a nonpositive `@every` interval with `INVALID_CRON_EXPRESSION`
+before proposal. Malformed syntax
+still produces its existing audited FSM failure. Revision stays 40; no wire
+or HTTP route changes. Already stored impossible schedules remain readable but
+upgraded schedulers leave them disarmed. Old leaders remain affected until
+upgraded. See [query checkpoints](../architecture/subsystems/read-path/query-checkpoints.md#automatic-checkpoint-creation-cron-scheduler).
 
 ### Prepared-query filter shape validation
 
@@ -305,7 +365,7 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | Create transaction with `force` | ✅ | ✅ | Bypasses balance checks |
 | **Transactions (Read)** |
 | Get transaction by ID | ✅ | ✅ | |
-| List transactions | ✅ | ✅ | HTTP `GET /v3/{ledgerName}/transactions` and gRPC stream: cursor pagination, `startDate`/`endDate` range, and the generic `filter` (`source`/`destination`/`address`, `reference`, exact/range `id`, metadata) |
+| List transactions | ✅ | ✅ | HTTP `GET /v3/{ledgerName}/transactions` and gRPC stream: cursor pagination (including exclusive key `"0"` for mirrored transaction ID zero), `startDate`/`endDate` range, and the generic `filter` (`source`/`destination`/`address`, `reference`, exact/range `id`, metadata) |
 | **Metadata** |
 | Save account metadata | ✅ | ✅ | |
 | Delete account metadata | ✅ | ✅ | |
@@ -352,7 +412,7 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | Skip-on-conflict opt-in | ✅ | ❌ | Per-entry `skippableReasons: ["TRANSACTION_REFERENCE_CONFLICT"]` on the bulk endpoint → the entry's `BulkResult.data` carries an `OrderSkippedResponse` shape instead of the normal Transaction. The unitary POST endpoint intentionally does NOT expose the opt-in (a single-tx caller can catch the 4xx directly); gRPC clients can set `LedgerApplyRequest.skippable_reasons` on any Apply. |
 | **Numscript Library** |
 | Save numscript (versioned) | ✅ | ❌ | Per-ledger, immutable append-only, explicit full semver (e.g. "1.0.0"). Re-saving a version returns `NUMSCRIPT_VERSION_ALREADY_EXISTS` |
-| Get numscript (by version) | ✅ | ❌ | Per-ledger, `?version=1.0.0`; empty/`latest` = greatest stored semver; partial selectors (`1`, `1.2`) allowed |
+| Get numscript (by version) | ✅ | ❌ | Per-ledger, `?version=1.0.0`; empty/`latest` = greatest stored semver; partial selectors (`1`, `1.2`) allowed; a non-canonical selector (`01.0.0`) returns 404 |
 | List numscripts | ✅ | ❌ | Per-ledger, greatest version of each |
 | List numscript versions | ✅ | ❌ | Per-ledger, `GET .../numscripts/{name}/versions`, current latest + every stored version |
 | **Audit Log** |
@@ -493,11 +553,16 @@ for the full discriminator list and the information retained in the projection.
 - ✅ Numscript variables support
 - ✅ Balance verification (insufficient funds)
 - ✅ `force` option (bypass balance checks)
+- ✅ Numscript transaction creation when the script emits postings; otherwise `EMPTY_TRANSACTION`
 - ✅ Transaction metadata
 - ✅ Account metadata in the same request
 - ✅ Transaction reference
 - ✅ Custom timestamp
 - ✅ Idempotency key
+
+`POST /v3/{ledgerName}/numscripts/execute` runs a Numscript independently of
+transaction creation. It returns a transaction when the script emits postings,
+or HTTP 204 when it updates account metadata without postings.
 
 **Numscript Experimental Features (available, require `#![feature(...)]` opt-in):**
 - ✅ Account interpolation (dynamic addresses like `@escrow:$order_id`)
@@ -683,6 +748,7 @@ to 8.
 
 **Supported actions:**
 - ✅ `CREATE_TRANSACTION`
+- ✅ `EXECUTE_NUMSCRIPT` (creates a transaction for postings or updates account metadata without postings)
 - ✅ `ADD_METADATA` (account and transaction)
 - ✅ `REVERT_TRANSACTION`
 - ✅ `DELETE_METADATA` (account and transaction)
@@ -799,6 +865,9 @@ Mirror mode enables one-way synchronization from an existing v2 ledger into a v3
 
 Request body includes `mode` (`"MIRROR"`) and a `mirrorSource` object specifying the source configuration. `mode` accepts only `"NORMAL"` (the default when omitted) or `"MIRROR"`, case-sensitive; any other value is rejected with HTTP 400 (`INVALID_REQUEST`) and no ledger is created.
 
+Omitting `mirrorSource` in `MIRROR` mode, or supplying it in `NORMAL` mode, is
+rejected before any ledger is created: HTTP 400 / gRPC `InvalidArgument`.
+
 **Source types:**
 - **HTTP** (`type: "http"`) — Polls the v2 API endpoint `GET /v2/{ledger}/logs`. Fields: `baseUrl`, `oauth2ClientId`, `oauth2ClientSecret`, `oauth2TokenEndpoint`, `oauth2Scopes` (optional, for OAuth2 client credentials authentication).
 - **PostgreSQL** (`type: "postgres"`) — Reads directly from the v2 ledger's PostgreSQL database. Fields: `dsn`. AWS RDS IAM authentication is provisioned via the operator `Ledger` CRD (`mirrorSource.postgres.awsIamAuth.region` + optional `assumeRoleArn` for cross-account / multi-tenant mirrors) — see `misc/operator/api/v1alpha1/ledger_crd_types.go`. The mirror pod mints SigV4 tokens per connection from the ambient AWS credential chain (IRSA on EKS).
@@ -881,6 +950,10 @@ Numscripts use **semantic versioning** (semver) with the format `major.minor.pat
 When saving a numscript via `PUT /v3/{ledgerName}/numscripts/{name}`, the request body includes:
 - `content` (required): The numscript source code
 - `version` (required): An explicit full semver (e.g. `"2.0.0"`) creating a new immutable version. Fails with 409 if the version already exists, and with 400 (`NUMSCRIPT_INVALID_VERSION`) for an empty, partial, or `"latest"` value.
+- `description` (optional): Free text stored with this version, replacing the v2 template `description`. It is limited to 1024 bytes of UTF-8 and must not contain control characters other than newline and tab; a violating value fails with 400 (`VALIDATION`). Changing a description requires saving a new version.
+
+Saving a numscript requires an existing ledger. A missing ledger returns HTTP
+404 (`LEDGER_NOT_FOUND`).
 
 When retrieving a numscript via `GET /v3/{ledgerName}/numscripts/{name}`, the `version` query parameter selects which version to return. If omitted or empty, the latest version is returned.
 
@@ -891,6 +964,9 @@ When referencing a numscript from a transaction (`scriptReference` on `POST /v3/
 - `content` (string): Numscript source code
 - `version` (string): Semver version (e.g. `"1.0.0"`)
 - `createdAt` (string, date-time): Timestamp
+- `description` (string): Description stored with this version, omitted when empty
+
+Each entry of `GET /v3/{ledgerName}/numscripts/{name}/versions` carries `version`, `createdAt` and `description` (omitted when empty).
 
 **Usage tracking (`GET /v3/{ledgerName}/numscripts/{name}/usage`):**
 
@@ -1462,6 +1538,7 @@ Read endpoints comparison with the original ledger:
 | `POST /v3/_/events-sinks` | ✅ | ❌ | Create an instance-wide sink from protobuf JSON; `ledger:WriteOps`, `201 {data: {name}}`, optional `Idempotency-Key` |
 | `DELETE /v3/_/events-sinks/{sinkName}` | ✅ | ❌ | Remove an instance-wide sink; `ledger:WriteOps`, optional `controllerId` precondition and `Idempotency-Key`, `204` |
 | `GET /v3/_/signing-keys` | ✅ | ❌ | List registered Ed25519 signing keys, paged by key id ([pagination](#pagination)) |
+| `GET /v3/_/signing-config` | ✅ | ❌ | Get the write-signing policy (`{requireSignatures}`, parity with gRPC `GetSigningConfig`) |
 | `GET /v3/{ledgerName}/indexes` | ✅ | ❌ | List indexes registered on a ledger |
 | `GET /v3/{ledgerName}/indexes/{canonicalId}` | ✅ | ❌ | Get a single Index registry entry |
 | `GET /v3/{ledgerName}/indexes/{canonicalId}/status` | ✅ | ❌ | IndexEntry (backfill cursor + per-replica IndexVersionState) |
@@ -1469,7 +1546,7 @@ Read endpoints comparison with the original ledger:
 | `POST /v3/{ledgerName}/indexes` | ✅ | ❌ | Create an index (body: `{"id": "<canonical>"}`) |
 | `DELETE /v3/{ledgerName}/indexes/{canonicalId}` | ✅ | ❌ | Drop an index |
 | `GET /v3/_/indexes?scope=all\|bucket` | ✅ | ❌ | List bucket-wide indexes (cluster-wide) |
-| `GET /v3/_/indexes/status?ledger=` | ✅ | ❌ | Aggregate indexer progress + IndexEntry list |
+| `GET /v3/_/indexes/status?ledger=` | ✅ | ❌ | Aggregate indexer progress + IndexEntry list; requires `ReadIndexes` |
 | `GET /v3/_/indexes/{canonicalId}` | ✅ | ❌ | Get a single bucket-scoped Index entry |
 | `GET /v3/_/indexes/{canonicalId}/status` | ✅ | ❌ | Bucket-scoped IndexEntry |
 | `POST /v3/{ledgerName}/bulk` | ✅ | ❌ | Bulk operations (alternate path without underscore) |
@@ -1619,10 +1696,11 @@ Paged list RPCs follow the shared `ListOptions` contract and publish the
 | `ListNumscripts` | List the greatest version of each saved numscript | ✅ |
 | `ListNumscriptVersions` | List the latest pointer and every stored version | ✅ |
 | `ListAuditEntries` | Stream audit log entries (success + failure). Request is `{ options }` only — no dedicated filter fields. Follows the shared `ListOptions` contract: cursor/page_size/reverse/checkpoint_id plus a bare-audit-field `QueryFilter` (outcome, ledger, caller_subject, order_type, idempotency_key, seq, proposal_id, timestamp, log_seq — bare fields resolved against the audit query target, EN-1549 replacing the old `audit[...]` syntax) resolved through the audit secondary index. `idempotency_key` supports equality and prefix matching and may return several historical entries after key reuse. Ledger scope and outcome selection are expressed as filter conditions | ✅ |
-| `GetAuditEntry` | Get a single audit entry by sequence number | ✅ |
+| `GetAuditEntry` | Get a single audit entry by sequence number; `requiredCapabilities` exposes the committed proposal declaration when present | ✅ |
 | `ListLogs` | Stream system logs for a ledger (requires `ledger` field). Follows the shared `ListOptions` contract: cursor/page_size/reverse (descending ledger-local id)/checkpoint_id plus `log_id` and date filters. Ledger-scoped read → requires `ledger:read` (granular `ledger:ReadLedger`), same as the HTTP `GET /v3/{ledgerName}/logs` route | ✅ |
 | `GetLog` | Get a single system log by bucket-wide sequence number. No ledger identity in the request → requires `ledger` ops-read (granular `ledger:ReadOps`), like the HTTP `GET /v3/_/logs/{sequence}` route | ✅ |
 | `ListSigningKeys` | Stream registered signing keys, paged by key id | ✅ |
+| `GetSigningConfig` | Get the write-signing policy (`require_signatures`) | ✅ |
 | `Discovery` | Return server capabilities (response signing config), build info (`ServerInfo`: version, commit, build date, Go version), and committed `ClusterPolicy` | ✅ |
 | `AnalyzeAccounts` | Analyze accounts and suggest Chart of Accounts | ✅ |
 | `GetIndexStatus` | Read index builder progress (lag, file size) | ✅ |
@@ -1647,6 +1725,7 @@ The `Apply` method is the **single entry point for all ledger write operations**
 - `skip_response`: When `true`, strips log payloads from the response (only `sequence` is returned per log). Useful for historical ingestion where the client does not need the full response on success.
 - One of:
   - `create_transaction`: Create a new transaction
+  - `execute_numscript`: Execute a script, creating a transaction for postings or updating account metadata without postings. A referenced execution that creates a transaction may opt into `TRANSACTION_REFERENCE_CONFLICT` in `skippable_reasons` so a replay skips the duplicate and later orders in the Apply batch commit; a metadata-only result rejects a new reference.
   - `add_metadata`: Add metadata to an account or transaction
   - `revert_transaction`: Revert a transaction
   - `delete_metadata`: Delete metadata from an account or transaction
@@ -1658,16 +1737,18 @@ The `Apply` method is the **single entry point for all ledger write operations**
 
 ### Apply request scopes
 
-`Apply` accepts a batch, and authorization is evaluated **per request in that batch** (`internal/adapter/grpc/server_bucket.go:141-162`). Each variant resolves to a single granular scope through `auth.RequiredScopeForRequest` (`internal/adapter/auth/request_scope.go`).
+`Apply` accepts a batch, and authorization is evaluated **per request in that batch** (`internal/adapter/grpc/server_bucket.go:141-162`). Each variant resolves to a granular scope through `auth.RequiredScopeForRequest` (`internal/adapter/auth/request_scope.go`).
 
 The governing rule: **a batched operation requires the same scope as its dedicated HTTP route or gRPC RPC.** `Apply` is never a lower bar than the single-shot path — otherwise it would be a way around the dedicated route's gate.
 
 | Request variant | Scope | Matches |
 |---|---|---|
 | `apply` (`create_transaction`, `revert_transaction`) | `ledger:WriteTransaction` | `POST /v3/{ledgerName}/transactions` |
+| `apply` (`execute_numscript`) | `ledger:ExecuteNumscript` | `POST /v3/{ledgerName}/numscripts/execute` |
 | `apply` (`add_metadata`, `delete_metadata`) | `ledger:WriteMetadata` | metadata routes |
 | `apply` (`add_account_type`, `remove_account_type`, `set_default_enforcement_mode`) | `ledger:WriteMetadata` | `/v3/{ledgerName}/account-types*` |
-| `create_ledger`, `delete_ledger`, `promote_ledger`, `create_index`, `drop_index`, `save_numscript` | `ledger:WriteLedger` | the `requireLedgersWrite` route group |
+| `create_ledger`, `delete_ledger`, `promote_ledger`, `save_numscript` | `ledger:WriteLedger` | the `requireLedgersWrite` route group |
+| `create_index`, `drop_index` | `ledger:WriteIndexes` | the `requireIndexesWrite` route group |
 | `save_ledger_metadata`, `delete_ledger_metadata`, `add_account_type`, `remove_account_type`, `set_default_enforcement_mode`, `set_metadata_field_type`, `remove_metadata_field_type` | `ledger:WriteMetadata` | the `requireMetadataWrite` route group |
 | `create_prepared_query`, `update_prepared_query`, `delete_prepared_query` | `ledger:WriteQuery` | the `requireQueriesWrite` route group |
 | `create_query_checkpoint`, `delete_query_checkpoint`, `set_query_checkpoint_schedule`, `delete_query_checkpoint_schedule` | `ledger:WriteCluster` | none — `BucketService.Apply` only |
@@ -1684,7 +1765,7 @@ Two properties are enforced by tests rather than convention:
 
 > **Breaking change (EN-1954).** `BucketService.CreatePreparedQuery`, `UpdatePreparedQuery`, `DeletePreparedQuery` and `ClusterService.CreateQueryCheckpoint`, `DeleteQueryCheckpoint` are removed. Every one of these operations is a `ledger.Request` variant submitted through `BucketService.Apply`, so it is now batchable, idempotent under a batch key, signable as part of the batch, scope-checked once, and forwarded to the leader through the single Apply path. Required scopes and error semantics are unchanged. A newly executed checkpoint creation waits for local read-index readiness (leader only with `skip_response`), unless concurrent deletion supersedes it. An idempotent replay returns the historical logs immediately, including after deletion or while the original creation still materializes; it does not guarantee current existence or readiness. Server-produced response provenance preserves this distinction across follower forwarding. The HTTP prepared-query routes are unchanged — they already delegated to the same Apply backend.
 
-Note that `POST /v3/{ledgerName}/bulk` shares this classifier but can only express the four `LedgerAction` variants its JSON decoder accepts (`CREATE_TRANSACTION`, `ADD_METADATA`, `REVERT_TRANSACTION`, `DELETE_METADATA`), so the table's top-level rows are unreachable over HTTP bulk.
+Note that `POST /v3/{ledgerName}/bulk` shares this classifier but can only express the five `LedgerAction` variants its JSON decoder accepts (`CREATE_TRANSACTION`, `EXECUTE_NUMSCRIPT`, `ADD_METADATA`, `REVERT_TRANSACTION`, `DELETE_METADATA`), so the table's top-level rows are unreachable over HTTP bulk. `EXECUTE_NUMSCRIPT` produces a transaction log when the script emits postings or an account metadata update log when it emits only account metadata.
 
 ### gRPC Error Mapping
 
@@ -1705,7 +1786,7 @@ Each error response includes a `google.rpc.ErrorInfo` detail with:
 - **`domain`**: Always `"ledger"`
 - **`metadata`**: Error-specific key-value pairs with context
 
-**Adding a new error**: define a typed error implementing `domain.Describable` (`Kind`, `Reason`). If the FSM can emit it, also implement `domain.SerializableError`. A definitive business rejection supplies typed `FailureDetails()` for audit and idempotency; a technical failure implements `UncommittedFailure`, returns no audited details, and exits before both writers. Keep diagnostic text in `Error()`; public presentation must not expose it. The exhaustive `kindToGRPCCode` switch + reflection test enforce that no new error reaches the API without a mapping. Keep this table in sync as a reference.
+**Adding a new error**: define a typed error implementing `domain.Describable` (`Kind`, `Reason`). If the FSM can emit it, classify it: a definitive business rejection also implements `domain.SerializableError` and supplies typed `FailureDetails()` for audit and idempotency; a technical failure implements `UncommittedFailure` instead, which the apply path tests first so it exits before both writers without implementing `SerializableError`. Keep diagnostic text in `Error()`; public presentation must not expose it. The exhaustive `kindToGRPCCode` switch + reflection test enforce that no new error reaches the API without a mapping. Keep this table in sync as a reference.
 
 | Error | gRPC Code | Reason | Metadata |
 |-------|-----------|--------|----------|
@@ -1833,7 +1914,7 @@ with the original idempotency key and payload. See the
 
 That proviso is the catch for third-party SDKs: a client older than the server, or one that derives the kind from the status code alone, still reports `KindPrecondition` for every `FailedPrecondition` response and will misclassify a conflict (e.g. ledger deleted, transaction already reverted). Match on `Reason()` (`LEDGER_DELETED`, `TRANSACTION_ALREADY_REVERTED`, etc.) rather than on the reconstructed `Kind()` — the reason is preserved end-to-end and never depends on the client's version.
 
-**The normalized boundary contract.** Inside ledger, every business-facing surface — the HTTP error handler, the bulk per-element mapper and `ledgerctl` — reads a failure through one contract, `internal/adapter/apierr`. `apierr.Describe(err)` returns a `Descriptor` (semantic `Kind`, stable `Reason`, client-safe `Message`, structured `Facts`) and hides which of two provenances the failure had: raised locally, where the kind is `domain.Kind(d)` and therefore a pure function of the reason; or decoded from a peer, where the kind is the one the wire carried. There is no second mapping table per surface — HTTP maps `Kind` to a status through `kindToHTTPStatus`, gRPC through `grpcerr.CodeForKind`, and the decoder reverses that same table. `apierr` imports `internal/domain` and nothing else, so HTTP is not coupled to any gRPC detail.
+**The normalized boundary contract.** Inside ledger, every business-facing surface — the HTTP error handler, the bulk per-element mapper and `ledgerctl` — reads a failure through one contract, `internal/adapter/apierr`. `apierr.Describe(err)` returns a `Descriptor` (semantic `Kind`, stable `Reason`, client-safe `Message`, structured `Facts`) and hides which of two provenances the failure had: raised locally, where the kind is `domain.Kind(d)` and therefore a pure function of the reason; or decoded from a peer, where the kind is the one the wire carried. There is no second mapping table per surface — HTTP maps `Kind` to a status through `kindToHTTPStatus`, gRPC through `grpcerr.CodeForKind`, and the decoder reverses that same table. `apierr` imports `internal/domain` and nothing else, so HTTP is not coupled to any gRPC detail through it. Client signing refusals are the one exception: they are not domain failures, and both HTTP mappers read their public code through `grpcerr.SigningReason`, which covers local and forwarded refusals.
 
 The decoded representation lives at the adapter boundary by design, not in `internal/domain`. A decoded failure carries a reason and message belonging to the *sending* build. The audit chain hashes the stable reason, code and facts from `FailureDetails()`, never the diagnostic `Error()` text. No package under `internal/domain`, `internal/application/admission`, `internal/infra/state`, `internal/infra/plan` or `internal/infra/preload` may import `apierr`; `scripts/check-repo-invariants` enforces that as a dependency rule.
 

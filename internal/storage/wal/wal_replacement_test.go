@@ -49,7 +49,7 @@ func TestReceivedSnapshotWALReplacementCrashStates(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestWALReplacementCrashChild$")
+			child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestWALReplacementCrashChild$") // #nosec G702 -- Re-executes this test binary with a fixed selector.
 			child.Env = append(os.Environ(), "LEDGER_WAL_CRASH_STAGE="+stage, "LEDGER_WAL_CRASH_DIR="+dir)
 			output, err := child.CombinedOutput()
 			require.NoError(t, err, string(output))
@@ -119,14 +119,14 @@ func TestWALReplacementCrashChild(t *testing.T) {
 		require.NoError(t, w.prepareReplacementWAL(snap, hs(6, 2, 5), []*raftpb.Entry{ent(5, 6, nil)}))
 	}
 	if stage == "old directory retired" || stage == "candidate lost after retire" || stage == "new directory published" {
-		require.NoError(t, os.Rename(filepath.Join(dir, etcdWalDir), filepath.Join(dir, previousWALDir)))
+		require.NoError(t, os.Rename(filepath.Join(dir, etcdWalDir), filepath.Join(dir, previousWALDir))) // #nosec G703 -- The parent test process passes its temporary WAL directory.
 		require.NoError(t, syncDirectory(dir))
 	}
 	if stage == "candidate lost after retire" {
-		require.NoError(t, os.RemoveAll(filepath.Join(dir, replacementWALDir)))
+		require.NoError(t, os.RemoveAll(filepath.Join(dir, replacementWALDir))) // #nosec G703 -- The parent test process passes its temporary WAL directory.
 	}
 	if stage == "new directory published" {
-		require.NoError(t, os.Rename(filepath.Join(dir, replacementWALDir), filepath.Join(dir, etcdWalDir)))
+		require.NoError(t, os.Rename(filepath.Join(dir, replacementWALDir), filepath.Join(dir, etcdWalDir))) // #nosec G703 -- The parent test process passes its temporary WAL directory.
 		require.NoError(t, syncDirectory(dir))
 	}
 	// Exit without WAL Close, snapshotter cleanup or purge shutdown. The

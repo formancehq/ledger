@@ -16,9 +16,8 @@ type RestoredMarker struct {
 	// new log — the checkpoint's applied index, or 1 for a genesis checkpoint
 	// (PrepareForBackup guarantees >= 1). Bootstrap plants the WAL snapshot at
 	// this index so joiners must sync a checkpoint, and refuses a marker
-	// carrying 0. A boundary label only: after a full + incremental restore
-	// the restored state is NEWER than this index (exports are
-	// sequence-keyed and do not advance it).
+	// carrying 0. The complete checkpoint contains the business state at
+	// this applied index; later backups capture a new checkpoint and index.
 	LastAppliedIndex     uint64 `json:"lastAppliedIndex"`
 	LastAppliedTimestamp uint64 `json:"lastAppliedTimestamp"`
 }
@@ -28,7 +27,7 @@ type RestoredMarker struct {
 func ReadRestoredMarker(dataDir string) (*RestoredMarker, error) {
 	markerPath := filepath.Join(dataDir, restoredMarkerFile)
 
-	data, err := os.ReadFile(markerPath)
+	data, err := os.ReadFile(markerPath) // #nosec G304 -- The fixed marker name is resolved beneath the operator-configured local data directory.
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -57,7 +56,7 @@ func WriteRestoredMarker(dataDir string, marker RestoredMarker) error {
 	}
 
 	tmpPath := filepath.Join(dataDir, restoredMarkerFile+".tmp")
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
 		return fmt.Errorf("writing restored marker temp file: %w", err)
 	}
 

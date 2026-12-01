@@ -1,5 +1,13 @@
 # gRPC API
 
+Index authorization uses `ledger:ReadIndexes` for GetIndex,
+GetIndexEntryStatus, ListIndexes, and GetIndexStatus, and
+`ledger:WriteIndexes` for CreateIndex and DropIndex inside Apply.
+`ReadLedger`, `ReadOps`, and `WriteLedger` do not authorize these index RPCs.
+The four read RPCs use fixed `ReadIndexes` policies, independent of the
+request's ledger filter. These choices do not change service method names or
+messages.
+
 ## Overview
 
 The gRPC API provides a programmatic interface for interacting with the ledger cluster. It is used for:
@@ -267,6 +275,19 @@ for _, p := range tx.Postings {
 ## Write Operations
 
 All write operations go through the unified `Apply` method, which accepts a batch of requests.
+To execute a Numscript independently of transaction creation, send a
+`LedgerApplyRequest` with `LedgerAction.execute_numscript`. Its payload accepts
+an inline script or a saved script selector, with an optional transaction reference.
+The reference requires postings. A metadata-only result returns
+`METADATA_ONLY_REFERENCE` if the reference passes length and uniqueness checks first.
+For an `Apply` batch, `execute_numscript` permits
+`skippable_reasons: [ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT]`. A replay
+of a previously created referenced transaction then returns an `OrderSkipped`
+log and can atomically commit later batch orders, including a consumer cursor.
+The Apply result contains a `CreatedTransaction` log when the script produces
+postings, or an `AccountMetadataUpdated` log when it only updates account
+metadata. `LedgerAction.create_transaction` still accepts Numscript, but the
+script must produce postings.
 
 ### Request Structure
 
@@ -652,6 +673,15 @@ message. All status details are preserved, including details beyond `ErrorInfo`.
 Streaming cursors also preserve these decoded statuses before interpreting raw
 `Canceled` as EOF or a retryable transport failure. An unknown Ledger reason
 carried by `Canceled` remains an error with its original details.
+
+A handler that ends with `Canceled` after its incoming deadline has passed is
+reported as `DeadlineExceeded`, keeping its message and details. grpc-go
+cancels the handler context from its own deadline timer, which can fire before
+the context's deadline timer, so a call forwarded with that context fails with
+`Canceled` although nobody cancelled it. `Canceled` before the deadline, or on
+a call without one, is unchanged. grpc-go's client applies the same rule to a
+`RST_STREAM` cancellation. This applies to every unary and streaming
+service-plane RPC through the error-conversion interceptors.
 
 Unary leader forwarding also distinguishes a local peer-connection teardown
 from caller cancellation (EN-2212). `grpcerr.Conn.Invoke` maps grpc-go's exact

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/url"
 	"os"
 	"strings"
@@ -48,6 +49,10 @@ func run() error {
 		flag.Usage()
 
 		return errors.New("--dsn is required")
+	}
+
+	if *batchSize > math.MaxUint32 {
+		return fmt.Errorf("--batch-size must not exceed %d", uint64(math.MaxUint32))
 	}
 
 	ctx := context.Background()

@@ -30,13 +30,7 @@ func TestRequiredScopeForRequest_PromoteLedger(t *testing.T) {
 	assert.Equal(t, ScopeLedgersWrite, RequiredScopeForRequest(req))
 }
 
-// TestRequiredScopeForRequest_IndexManagement pins index create/drop to
-// ledger:WriteLedger. This is the cross-transport parity guard: the HTTP routes
-// POST/DELETE /v3/{ledgerName}/indexes[/{canonicalId}] are mounted under the
-// ledger:WriteLedger group (see internal/adapter/http/handler.go), so the gRPC
-// Apply path must resolve to the same scope. Without the explicit cases these
-// requests fell through to the ledger:WriteOps default, letting an OpsWrite-only
-// token manage indexes over gRPC while HTTP required LedgerWrite.
+// Index writes use the same dedicated scope over HTTP and gRPC Apply.
 func TestRequiredScopeForRequest_IndexManagement(t *testing.T) {
 	t.Parallel()
 
@@ -51,8 +45,21 @@ func TestRequiredScopeForRequest_IndexManagement(t *testing.T) {
 	for _, tc := range indexRequests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, ScopeLedgersWrite, RequiredScopeForRequest(tc.req))
+			assert.Equal(t, ScopeIndexesWrite, RequiredScopeForRequest(tc.req))
 		})
+	}
+}
+
+func TestIndexRequestsRequireWriteIndexes(t *testing.T) {
+	t.Parallel()
+	ledgerWrite := map[Scope]struct{}{ScopeLedgersWrite: {}}
+	indexWrite := map[Scope]struct{}{ScopeIndexesWrite: {}}
+	for _, req := range []*servicepb.Request{
+		{Type: &servicepb.Request_CreateIndex{}},
+		{Type: &servicepb.Request_DropIndex{}},
+	} {
+		assert.False(t, HasScope(ledgerWrite, RequiredScopeForRequest(req)))
+		assert.True(t, HasScope(indexWrite, RequiredScopeForRequest(req)))
 	}
 }
 
@@ -131,6 +138,15 @@ func TestRequiredScopeForLedgerApply_CreateTransaction(t *testing.T) {
 		},
 	}
 	assert.Equal(t, ScopeTransactionsWrite, RequiredScopeForRequest(req))
+}
+
+func TestRequiredScopeForLedgerApply_ExecuteNumscript(t *testing.T) {
+	t.Parallel()
+
+	req := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_ExecuteNumscript{}},
+	}}}
+	assert.Equal(t, ScopeExecuteNumscript, RequiredScopeForRequest(req))
 }
 
 func TestRequiredScopeForLedgerApply_RevertTransaction(t *testing.T) {

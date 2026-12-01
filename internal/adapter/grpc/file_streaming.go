@@ -41,9 +41,13 @@ func buildManifest(ctx context.Context, dirPath string) (*snapshotpb.SnapshotMan
 			return fmt.Errorf("computing relative path for %s: %w", path, err)
 		}
 
+		size := info.Size()
+		if size < 0 {
+			return fmt.Errorf("negative file size for %s", relPath)
+		}
 		files = append(files, &snapshotpb.FileEntry{
 			Path: relPath,
-			Size: uint64(info.Size()),
+			Size: uint64(size),
 		})
 
 		return nil

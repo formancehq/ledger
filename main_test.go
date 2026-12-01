@@ -32,7 +32,7 @@ func TestMalformedEnvironmentFailsBeforeStartup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMalformedEnvironmentFailsBeforeStartup$")
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMalformedEnvironmentFailsBeforeStartup$") // #nosec G702 -- The test re-executes its own binary with a fixed test selector.
 	cmd.Env = []string{
 		malformedEnvironmentHelperProcess + "=1",
 		"GRPC_PORT=not-an-integer",

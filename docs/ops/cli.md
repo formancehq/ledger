@@ -10,10 +10,28 @@ release Operator requires a semantic release tag no newer than its own version.
 The plugin's `--set` paths use dotted keys and zero-based array indices from
 `0` through `65536`. Escape literal dots with `\.` or quote the key segment.
 Malformed paths return an error instead of applying a truncated path.
+Plugin commands report progress and operation outcomes synchronously, without
+background spinners, including while waiting for a backup run to finish.
+Read commands (`list`, `get`, `credentials list`, `backup list`, and
+`backup runs`) suppress progress with `-o json` or `-o yaml`, so successful
+stdout contains only the requested resource document.
+When a resource name is omitted, structured output silently selects the only
+matching resource. If multiple resources match, provide an explicit name;
+`-o json` and `-o yaml` reject ambiguous selection without an interactive prompt.
+
+`kubectl ledger get` and `logs --all` discover Pods through the live
+Cluster-owned StatefulSet selector, including custom labels and selector
+expressions. They exclude Pods controlled by another StatefulSet. `get`
+lists Services by the Cluster's controller UID, not label matches.
+The PVC list in `get` and the `delete` confirmation associates claims by live
+claim-template names and StatefulSet ordinal names. If the StatefulSet is
+missing, it uses the `wal` and `data` claim names for the fetched Cluster.
+An existing StatefulSet with no claim templates produces an empty PVC preview.
+Retained claims need no owner reference or workload labels for this preview.
+Name association is not proof of ownership or authority to delete PVCs; the
+plugin deletes only the Cluster CR, leaving claim removal to retention policy.
 
 ## Getting Started
-
-![Getting Started](../../misc/demo/demo_getting_started.gif)
 
 ## Installation
 
@@ -1136,8 +1154,6 @@ refund     1.0.0     2025-01-15T10:30:00Z
 
 ### accounts
 
-![Metadata Demo](../../misc/demo/demo_metadata.gif)
-
 Manage accounts in a ledger.
 
 **Aliases:** `account`, `acc`, `a`
@@ -1537,8 +1553,6 @@ ledgerctl accounts analyze --ledger my-ledger --json
 
 ### transactions
 
-![Transactions Demo](../../misc/demo/demo_transactions.gif)
-
 Manage transactions in a ledger.
 
 **Aliases:** `transaction`, `tx`, `t`
@@ -1636,9 +1650,8 @@ ledgerctl transactions create [flags]
 |------|---------|-------------|
 | `--ledger` | *(required)* | Name of the ledger |
 | `--posting` | | Posting in format: `source,destination,amount,asset[,color]` (can be repeated) |
-| `--script` | | Path to a Numscript file (mutually exclusive with `--posting`) |
-| `--var` | | Script variable in format: `name=value` (can be repeated, only with `--script`) |
 | `--reference` | | Transaction reference |
+| `--idempotency-key` | | Optional batch key for retries and audit lookup |
 | `--metadata` | | Metadata key=value pairs |
 | `--force` | `false` | Bypass balance checks (allow accounts to go negative) |
 | `--json` | `false` | Output as JSON |
@@ -1690,50 +1703,12 @@ every colored bucket of the same asset into a single uncolored entry, pass
 `?collapseColors=true` on the HTTP endpoint (the CLI surfaces the raw,
 segregated view by design).
 
-**Creating transactions with Numscript:**
-
-```bash
-# Simple script
-ledgerctl transactions create --ledger my-ledger \
-  --script transfer.num \
-  --var "source=users:alice" \
-  --var "destination=users:bob" \
-  --var "amount=USD/2 100"
-
-# Using example scripts
-ledgerctl transactions create --ledger my-ledger \
-  --script numscript/examples/world_funding.num \
-  --var "destination=bank" \
-  --var "amount=USD/2 10000"
-```
-
 **Interactive mode:**
 
-```bash
-# Will prompt for postings
-ledgerctl transactions create --ledger my-ledger
+Run `ledgerctl transactions create --ledger my-ledger` without postings to enter them interactively.
 
-# With script - will prompt for missing variables
-ledgerctl transactions create --ledger my-ledger \
-  --script numscript/examples/simple_transfer.num
-# -> Prompts for: $source (account), $destination (account), $amount (monetary)
-
-# Partial variables - will prompt only for missing ones
-ledgerctl transactions create --ledger my-ledger \
-  --script numscript/examples/simple_transfer.num \
-  --var "source=users:alice"
-# -> Prompts for: $destination (account), $amount (monetary)
-```
-
-**Interactive variable prompting:**
-
-When using `--script`, the CLI parses the Numscript file and detects required variables. For any variable not provided via `--var`, it will interactively prompt you with the expected type and format hints:
-
-- **account**: e.g., `users:alice`, `merchants:shop`
-- **monetary**: e.g., `USD/2 1000`, `EUR/2 50`
-- **string**: e.g., `order-123`, `ref-abc`
-- **number**: e.g., `42`, `100`
-- **portion**: e.g., `1/4`, `25%`, `0.25`
+**Migration:** `transactions create --script` and `--var` were removed. Use
+`numscripts execute --file` to run a Numscript (see below).
 
 #### transactions revert
 
@@ -2093,8 +2068,6 @@ ledgerctl store dump /path/to/data --raw
 
 ### store
 
-![Operations Demo](../../misc/demo/demo_operations.gif)
-
 Storage operations.
 
 **Aliases:** `s`
@@ -2339,10 +2312,9 @@ ledgerctl store backup [flags]
 
 **Behavior:**
 - Creates a fresh Pebble checkpoint on the leader node
-- Diffs SST files against the previous checkpoint in the manifest
-- Uploads new/changed files, deletes stale files
-- Cleans up old incremental export segments (they become obsolete)
-- Writes updated manifest with checkpoint metadata and empty exports list
+- Flushes Pebble memtables and includes every checkpoint file, including Pebble WAL files if present
+- Reuses content-addressed objects already present and uploads missing files
+- Publishes the new manifest, then prunes objects no longer referenced
 - Response includes `lastLogSequence`, `lastAuditSequence`, `lastAppliedIndex`
 
 **Example:**
@@ -2361,72 +2333,34 @@ ledgerctl store backup --driver azure --azure-account-name myaccount --azure-acc
 ledgerctl s bk --driver s3 --s3-bucket my-bucket
 ```
 
-#### store incremental-backup
+#### store incremental-backup (deprecated alias)
 
-Export new log and audit entries since the last backup to S3 or Azure Blob Storage. **Forwarded to the leader**: the FSM tracks each backup under a per-destination lock, so only the leader can drive a job — concurrent requests against the same destination get `FailedPrecondition` (`ErrBackupInProgress`).
-
-**Aliases:** `ibk`
-
-```bash
-ledgerctl store incremental-backup [flags]
-```
-
-**Flags:**
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--driver` | `s3` | Storage driver: `s3` or `azure` |
-| `--bucket-id` | cluster-id | Namespace prefix for backup files |
-| `--s3-bucket` | | S3 bucket name (required when `driver=s3`) |
-| `--s3-region` | | AWS region for S3 bucket |
-| `--s3-endpoint` | | Custom S3 endpoint (for MinIO) |
-| `--s3-access-key-id` | | Static AWS access key ID (default: use default credential chain) |
-| `--s3-secret-access-key` | | Static AWS secret access key (default: use default credential chain) |
-| `--azure-account-name` | | Azure storage account name (required when `driver=azure`) |
-| `--azure-account-key` | | Azure storage account key (omit to use `DefaultAzureCredential`) |
-| `--azure-container` | | Azure Blob Storage container name (required when `driver=azure`) |
-| `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
-| `--timeout` | `1000s` | Request timeout |
-
-**Behavior:**
-- Requires a prior full backup (fails if no checkpoint exists in manifest)
-- Takes a point-in-time Pebble snapshot for consistent reads
-- Streams new log entries (`{0x04, 0x01}`) and audit entries (`{0x04, 0x02}`) as KV stream segments
-- Appends new export segments to the manifest
-- No-op if no new entries since last export
-- Response includes `logEntriesExported`, `auditEntriesExported`, `lastLogSequence`, `lastAuditSequence`
-
-**Example:**
+This hidden compatibility command invokes the same full checkpoint path as
+`store backup`. It accepts the same destination flags and prints the normal
+checkpoint result, including `filesUploaded` and `totalFiles`. Use `store backup`
+for new automation.
 
 ```bash
-# Incremental backup to S3
-ledgerctl store incremental-backup --driver s3 --s3-bucket my-bucket --s3-region us-east-1
-
-# Incremental backup to Azure Blob Storage
-ledgerctl store incremental-backup --driver azure --azure-account-name myaccount --azure-account-key <key> --azure-container backups
-
-# Short form
-ledgerctl s ibk --driver s3 --s3-bucket my-bucket
-```
-
-**Typical workflow:**
-
-```bash
-# Initial full backup (infrequent, leader-only)
-ledgerctl store backup --driver s3 --s3-bucket my-bucket
-
-# Periodic incremental backups (frequent, forwarded to the leader)
 ledgerctl store incremental-backup --driver s3 --s3-bucket my-bucket
-
-# After many incrementals, take a new full backup to reset the base
-ledgerctl store backup --driver s3 --s3-bucket my-bucket
 ```
+
+For periodic backups, schedule `ledgerctl store backup` at the desired
+frequency. Each run publishes a complete checkpoint and reuses unchanged
+content-addressed objects.
+
+For operator-managed backups, `kubectl ledger backup trigger [backup-name]`
+creates a checkpoint `BackupRun`. The former `--type` flag is removed; set
+`Backup.spec.schedule` to one cron string for scheduled checkpoints.
+
 
 ---
 
 ### store bootstrap
 
 Build a data directory from a backup without starting a server. This is a purely offline operation useful for scripted disaster recovery or bootstrapping from backups. Supports S3 (default) and Azure Blob Storage backends.
+
+New data and checkpoint directories grant access to the owner and group only.
+If a different user runs the server, grant that user access to the restored directory.
 
 ```bash
 ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/data [flags]
@@ -2455,21 +2389,21 @@ ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/d
 
 1. Rejects a `RESTORED` marker, live database or incompatible checkpoint layout; reclaims a lone unmarked `checkpoints/0` left by interrupted finalization.
 2. Creates or opens the selected data directory, rejects a symlink or non-directory at `restore-staging/`, removes any old real staging directory through the data-directory root, then creates a fresh staging directory. Downloads checkpoint files sequentially through rooted filesystem operations. Rejects non-local manifest filenames and symlink escapes. Each filename is checked before its parent directories are created or its object is read; file size and sha256 verification still apply.
-3. Applies export segments and rebuilds derived state from logs (if any)
+3. Rejects manifests with legacy exports or cluster-policy overrides; the checkpoint already contains the complete persisted state
 4. Opens the staging as a read-only Pebble database and displays a preview (ledger count, timestamps)
 5. If `--validate` is set, runs the full integrity checker (same as `store check`); aborts before finalizing if any integrity error is found
 6. Prompts for confirmation (unless `--yes`)
-7. Prepares attributes for backup (Global-zone resets): preserves the applied index as the genesis boundary (the WAL-snapshot index the restored genesis occupies, so joiners must sync a checkpoint; fallback 1 for a genesis checkpoint), strips persisted config, drops persisted bloom blocks; the attribute zone is left intact
+7. Clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index as the destination genesis boundary (fallback 1 for a genesis checkpoint). Global business and governance state and the attribute zone remain intact
 8. Hard-links staging to `checkpoints/0`, writes `RESTORED` marker
 9. Cleans up the staging directory
 
-Every attempt resets staging, including export-only restores. This command
+Every attempt resets staging before downloading the checkpoint. This command
 requires exclusive offline use of the target directory. Reset failure aborts
-before replay or publication and may leave old staging partly removed or absent.
-Download root handles close before replay and preview. Download/rebuild failures
-or confirmation EOF may leave new partial or fully rebuilt staging; the next
-attempt discards it and starts from the backup again so additive projections
-are not replayed twice. A successful finalization places the checkpoint before
+before publication and may leave old staging partly removed or absent.
+Download root handles close before preview. Download failures
+or confirmation EOF may leave partial or fully downloaded checkpoint staging;
+the next attempt discards it so stale files cannot mix with the current
+checkpoint. A successful finalization places the checkpoint before
 writing the `RESTORED` commit marker, then removes staging. A marked restore
 cannot be overwritten by retrying this command.
 
@@ -3491,8 +3425,6 @@ ledgerctl --server other:8888 ledgers list
 
 ### signing
 
-![Signing Demo](../../misc/demo/demo_signing.gif)
-
 Manage Ed25519 signing keys and signature configuration.
 
 Signing keys are managed dynamically via the gRPC API (not server-side config files).
@@ -3614,11 +3546,25 @@ ledgerctl signing require false --signing-key /path/to/seed
 |------|----------|-------------|
 | `--timeout` | No | Request timeout (default: 10s) |
 
+#### signing get-config
+
+Show whether the cluster rejects unsigned write requests. Calls the gRPC
+`GetSigningConfig` RPC; `--json` prints `{"requireSignatures": <bool>}`.
+
+```bash
+ledgerctl signing get-config
+ledgerctl signing get-config --json
+```
+
+| Flag | Required | Description |
+|------|----------|-------------|
+| `--timeout` | No | Request timeout (default: 10s) |
+
 ---
 
 ### numscripts
 
-Manage the numscript library (per-ledger reusable scripts with semver versioning).
+Execute Numscript files or manage the per-ledger library of reusable scripts.
 
 **Aliases:** `numscript`, `ns`
 
@@ -3628,9 +3574,32 @@ Manage the numscript library (per-ledger reusable scripts with semver versioning
 |------|---------|-------------|
 | `--ledger` | *(required)* | Name of the ledger |
 
+#### numscripts execute
+
+Execute a Numscript from a file or a saved library version. The result may be a
+new transaction or an account metadata update without a transaction. JSON and
+YAML output contain the corresponding result object.
+
+```bash
+ledgerctl numscripts execute --ledger my-ledger --file transfer.num --var "amount=USD/2 1000" --idempotency-key transfer-42
+ledgerctl numscripts execute --ledger my-ledger --name transfer --version 1.0.0 --var "amount=USD/2 1000" --metadata receipt=invoice-42
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--file` | | Path to a Numscript file; exclusive with `--name` |
+| `--name` | | Saved Numscript name; exclusive with `--file` |
+| `--version` | `latest` | Saved script version; only with `--name` |
+| `--var` | | Variable in `name=value` format; repeat for multiple variables |
+| `--metadata` | | Transaction metadata in `key=value` format; requires a transaction-producing script |
+| `--reference` | | Transaction reference; requires postings. A metadata-only result returns `METADATA_ONLY_REFERENCE` if the reference passes length and uniqueness checks first. |
+| `--idempotency-key` | | Reuse the same batch key when retrying an execution |
+| `--json`, `--yaml` | `false` | Structured result output |
+| `--timeout` | `10s` | Request timeout |
+
 #### numscripts list
 
-List all numscripts in a ledger's library (latest version of each).
+List all numscripts in a ledger's library (latest version of each), with each version's description.
 
 **Aliases:** `ls`
 
@@ -3646,7 +3615,7 @@ ledgerctl numscripts list --ledger <ledger-name> [flags]
 
 #### numscripts versions
 
-List every stored version of a numscript, highest semver first, alongside the current latest pointer (the greatest stored semver).
+List every stored version of a numscript, highest semver first, alongside the current latest pointer (the greatest stored semver). Each row shows the version's description.
 
 ```bash
 ledgerctl numscripts versions <name> --ledger <ledger-name> [flags]
@@ -3666,7 +3635,7 @@ ledgerctl numscripts versions transfer --ledger myledger
 
 #### numscripts get
 
-Get a numscript from the library by name.
+Get a numscript from the library by name. The output includes the version's description when one is stored.
 
 ```bash
 ledgerctl numscripts get <name> --ledger <ledger-name> [flags]
@@ -3676,7 +3645,7 @@ ledgerctl numscripts get <name> --ledger <ledger-name> [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--version` | | Version selector (exact semver, or empty/`latest` for the greatest stored semver) |
+| `--version` | | Version selector: exact semver, partial `1` or `1.2` for the greatest stored version in that range, or empty/`latest` for the greatest stored semver. A selector with a leading zero (`01.0.0`) is not found |
 | `--timeout` | `10s` | Request timeout |
 
 **Example:**
@@ -3691,7 +3660,7 @@ ledgerctl numscripts get transfer --ledger myledger --version 1.0.0
 
 #### numscripts save
 
-Save a new immutable version of a numscript. The version must be an explicit full semver and must not already exist. The library is append-only: existing versions are never overwritten, and the latest pointer advances to the greatest stored semver.
+Save a new immutable version of a numscript. The version must be an explicit full semver and must not already exist. The library is append-only: existing versions are never overwritten, and the latest pointer advances to the greatest stored semver. An optional description is stored with the version; changing it requires a new version.
 
 ```bash
 ledgerctl numscripts save <name> --ledger <ledger-name> --version <semver> [flags]
@@ -3703,11 +3672,15 @@ ledgerctl numscripts save <name> --ledger <ledger-name> --version <semver> [flag
 |------|---------|-------------|
 | `--file` | | Path to the numscript file (reads stdin if omitted) |
 | `--version` | | Explicit full semver (e.g. `1.0.0`); required |
+| `--description` | | Description stored with this version: at most 1024 bytes of UTF-8, with no control characters other than newline and tab. Other values are rejected with reason `VALIDATION`. Human-readable output of `save`, `get`, `list` and `versions` escapes control characters, for example `\n`; the `--json` and `--yaml` output of `get`, `list` and `versions` keeps the stored value. |
 | `--timeout` | `10s` | Request timeout |
 
 **Example:**
 
 ```bash
+# Save from a file with a description
+ledgerctl numscripts save transfer --ledger myledger --file transfer.num --version 1.0.0 --description "Move funds between users"
+
 # Save from a file
 ledgerctl numscripts save transfer --ledger myledger --file transfer.num --version 1.0.0
 
@@ -3827,6 +3800,7 @@ ledgerctl queries execute <name> --ledger <ledger-name> [flags]
 | `--timeout` | `10s` | Request timeout, applied to each page request |
 
 **Behavior:**
+- List results for accounts, transactions, and logs appear in the selected human, JSON, or YAML output format
 - In list mode without `--all`, the CLI prints one page and asks before it loads the next one. With `--json` or `--yaml`, it prints only the first page
 - With `--all`, the CLI sends one request per page of `--page-size` results. It follows the response cursor until the server reports no more results, then prints every result in one table or one JSON/YAML array
 - With `--all --analyze`, the profile shown is the profile of the last page request
@@ -4388,7 +4362,7 @@ Tune the Raft consensus layer. These flags control election timing, message size
 | `--raft-processing-tick-interval` | duration | `tick-interval/10` | Idle Ready polling interval, retained after Ready drains (0 = effective tick-interval/10) |
 | `--raft-replay-batch-size` | int | `1000` | Number of entries per batch during spool replay (0 = use default 1000) |
 | `--spool-segment-max-bytes` | ByteSize | `256Mi` | Maximum spool segment size before rotation/sealing (0 = use default 256Mi). Lower values seal (and thus prune) segments more often at the cost of more files |
-| `--backup-max-segment-bytes` | ByteSize | `4Gi` | Maximum incremental-backup export segment size before splitting into a new segment (0 = use default 4Gi). Lower values produce more, smaller segments (smaller retry blast radius) at the cost of more objects |
+| `--backup-max-segment-bytes` | ByteSize | `4Gi` | Deprecated legacy export setting; checkpoint backups do not use it |
 
 Both intervals reject negative durations. With zero processing interval, positive
 Raft ticks from `1ns` through `9ns` are rejected because division by ten would
@@ -4404,9 +4378,6 @@ ledger run --raft-compaction-margin 5000 [other flags...]
 
 # Smaller spool segments (rotate/seal more often, e.g. for chaos testing)
 ledger run --spool-segment-max-bytes 256Ki [other flags...]
-
-# Smaller incremental-backup export segments
-ledger run --backup-max-segment-bytes 1Gi [other flags...]
 
 # More frequent maintenance (WAL snapshot + Pebble checkpoint)
 ledger run --maintenance-interval 15s [other flags...]
@@ -5071,8 +5042,6 @@ ledgerctl --server ledger.example.com:8888 --insecure ledgers list
 
 ## Numscript Support
 
-![Numscript Demo](../../misc/demo/demo_numscript.gif)
-
 The CLI supports creating transactions using Numscript files. All experimental Numscript features are **enabled by default**.
 
 For complete documentation, see:
@@ -5105,14 +5074,14 @@ For complete documentation, see:
 ledgerctl ledgers create demo
 
 # 2. Fund the bank from world
-ledgerctl transactions create --ledger demo \
-  --script numscript/examples/world_funding.num \
+ledgerctl numscripts execute --ledger demo \
+  --file numscript/examples/world_funding.num \
   --var "destination=bank" \
   --var "amount=USD/2 100000"
 
 # 3. Transfer to a user
-ledgerctl transactions create --ledger demo \
-  --script numscript/examples/simple_transfer.num \
+ledgerctl numscripts execute --ledger demo \
+  --file numscript/examples/simple_transfer.num \
   --var "source=bank" \
   --var "destination=users:alice" \
   --var "amount=USD/2 1000"
@@ -5548,6 +5517,19 @@ ledgerctl query-checkpoint info 1
 
 Set a cron schedule for automatic query checkpoint creation. The schedule is stored in Raft and takes effect immediately on the leader.
 
+A parsed expression with no next occurrence, such as `0 0 31 2 *` (31 February),
+is rejected with `INVALID_CRON_EXPRESSION`. Nonpositive `@every` intervals,
+such as `@every 0s` and `@every -1h`, receive the same error. A previously
+stored expression with no next occurrence or a nonpositive `@every` interval
+remains visible through `get-schedule`, but upgraded nodes
+log an error and leave automatic creation disabled until it is replaced or
+deleted. Existing checkpoints remain available and still count toward the
+limit. If the limit is already full, delete unneeded checkpoints before creating
+another. During a rolling upgrade, delete the impossible schedule first: an
+older leader can still create checkpoints in a loop. Positive intervals of less
+than one second are rounded up to one second; frequent valid schedules can
+still reach the live-checkpoint limit.
+
 ```bash
 ledgerctl query-checkpoint set-schedule <cron-expression>
 ```
@@ -5624,7 +5606,6 @@ partial output after any failure. It does not connect to ClickHouse.
 Follow the complete [migration procedure](clickhouse-account-metadata.md),
 including preflights, backup, source preservation, import and verification.
 
-Incremental backup restoration also applies operational policy from the manifest,
-including a policy-only update with zero history segments. The offline
-`ledgerctl store bootstrap` and server restore paths use the same reconstruction
-routine; see the [restore contract](../technical/architecture/subsystems/backup/incremental-restore-contract.md#operational-cluster-policy).
+Checkpoint restoration includes operational policy directly from Pebble. Both
+`ledgerctl store bootstrap` and server restore reject legacy manifests with a
+separate policy override; see the [restore contract](../technical/architecture/subsystems/backup/incremental-restore-contract.md#operational-cluster-policy).

@@ -212,7 +212,7 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 
 	runCmd.Flags().Uint64("cache-rotation-threshold", 1000, "Cache rotation threshold (0 = use default 1000)")
 	bytesize.ByteSizeVar(runCmd, new(bytesize.ByteSize), "spool-segment-max-bytes", 0, "Maximum spool segment size before rotation/sealing (0 = use default 256Mi)")
-	bytesize.ByteSizeVar(runCmd, new(bytesize.ByteSize), "backup-max-segment-bytes", 0, "Maximum incremental-backup export segment size before splitting into a new segment (0 = use default 4Gi)")
+	bytesize.ByteSizeVar(runCmd, new(bytesize.ByteSize), "backup-max-segment-bytes", 0, "Deprecated compatibility option; checkpoint backups ignore this value")
 	runCmd.Flags().Int("numscript-cache-size", 1024, "Maximum number of parsed Numscript programs to cache (LRU eviction)")
 	runCmd.Flags().Int("mirror-max-batch-size", 500, "Maximum allowed batch size for mirror sync (server-side cap on user-configured batch size)")
 	runCmd.Flags().Int("max-execution-plan-size", 4096, "Maximum number of AttributePlan entries an ExecutionPlan may carry; admission rejects proposals beyond this (0 = unlimited)")
@@ -381,7 +381,7 @@ func runServer(cmd *cobra.Command, bindings network.Bindings) error {
 	// Configure flight recorder
 	frEnabled, _ := cmd.Flags().GetBool("flight-recorder-enabled")
 	frMinAge, _ := cmd.Flags().GetDuration("flight-recorder-min-age")
-	frMaxBytes := bytesize.Get(cmd, "flight-recorder-max-bytes").Int()
+	frMaxBytes := bytesize.Get(cmd, "flight-recorder-max-bytes").Uint64()
 	flightRecorderCfg := flightrecorder.Config{
 		Enabled:  frEnabled,
 		MinAge:   frMinAge,
@@ -646,7 +646,6 @@ func LoadConfig(ctx context.Context, cmd *cobra.Command) (*bootstrap.Config, err
 
 	cfg.RaftConfig.RotationThreshold = getUint64("cache-rotation-threshold", 0)
 	cfg.SpoolSegmentMaxBytes = bytesize.Get(cmd, "spool-segment-max-bytes").Int64()
-	cfg.BackupMaxSegmentBytes = bytesize.Get(cmd, "backup-max-segment-bytes").Int64()
 	cfg.NumscriptCacheSize = getInt("numscript-cache-size", 1024)
 	cfg.MirrorMaxBatchSize = getInt("mirror-max-batch-size", 500)
 	cfg.MaxExecutionPlanSize = getInt("max-execution-plan-size", 4096)
@@ -967,10 +966,10 @@ func logMemoryEstimate(logger logging.Logger, cfg *bootstrap.Config, memlimit in
 	mib := func(b int64) int64 { return b / (1 << 20) }
 
 	pebbleCache := cfg.PebbleConfig.CacheSize
-	memtables := int64(cfg.PebbleConfig.MemTableSize) * int64(cfg.PebbleConfig.MemTableStopWritesThreshold)
+	memtables := int64(cfg.PebbleConfig.MemTableSize) * int64(cfg.PebbleConfig.MemTableStopWritesThreshold) // #nosec G115 -- The configured memtable size comes from the signed byte-size flag and is used here for a diagnostic estimate.
 
 	readIndexCache := cfg.ReadIndexConfig.PebbleConfig.CacheSize
-	readIndexMemtables := int64(cfg.ReadIndexConfig.PebbleConfig.MemTableSize) * int64(cfg.ReadIndexConfig.PebbleConfig.MemTableStopWritesThreshold)
+	readIndexMemtables := int64(cfg.ReadIndexConfig.PebbleConfig.MemTableSize) * int64(cfg.ReadIndexConfig.PebbleConfig.MemTableStopWritesThreshold) // #nosec G115 -- The configured memtable size comes from the signed byte-size flag and is used here for a diagnostic estimate.
 
 	transportBuf := int64(cfg.RaftConfig.TransportBufferSize)
 	if transportBuf == 0 {
@@ -984,7 +983,7 @@ func logMemoryEstimate(logger logging.Logger, cfg *bootstrap.Config, memlimit in
 
 	transportTotal := transportBuf * peerCount
 
-	rotationThreshold := int64(cfg.RaftConfig.RotationThreshold)
+	rotationThreshold := int64(cfg.RaftConfig.RotationThreshold) // #nosec G115 -- The rotation threshold is a local batch count used in a diagnostic estimate.
 	if rotationThreshold == 0 {
 		rotationThreshold = 1000
 	}
@@ -1030,7 +1029,7 @@ func logMemoryEstimate(logger logging.Logger, cfg *bootstrap.Config, memlimit in
 // Flag names are "{prefix}-memtable-size", "{prefix}-cache-size", etc.
 func registerPebbleFlags(cmd *cobra.Command, prefix string, defaults pebblecfg.Config) {
 	p := prefix + "-"
-	bytesize.ByteSizeVar(cmd, new(bytesize.ByteSize), p+"memtable-size", 0, fmt.Sprintf("Pebble memtable size (default: %s)", bytesize.ByteSize(defaults.MemTableSize)))
+	bytesize.ByteSizeVar(cmd, new(bytesize.ByteSize), p+"memtable-size", 0, fmt.Sprintf("Pebble memtable size (default: %s)", bytesize.ByteSize(defaults.MemTableSize))) // #nosec G115 -- Server defaults use signed byte sizes; this only renders the default in flag help.
 	cmd.Flags().Int(p+"memtable-stop-writes-threshold", 0, fmt.Sprintf("Pebble memtable count before stopping writes (default: %d)", defaults.MemTableStopWritesThreshold))
 	cmd.Flags().Int(p+"l0-compaction-threshold", 0, fmt.Sprintf("Pebble L0 file count to trigger compaction (default: %d)", defaults.L0CompactionThreshold))
 	cmd.Flags().Int(p+"l0-stop-writes-threshold", 0, fmt.Sprintf("Pebble L0 file count before stopping writes (default: %d)", defaults.L0StopWritesThreshold))
@@ -1072,7 +1071,7 @@ func loadBasePebbleConfig(cmd *cobra.Command, prefix string, defaults pebblecfg.
 	}
 
 	return pebblecfg.Config{
-		MemTableSize:                uint64(getByteSize(p+"memtable-size", int64(defaults.MemTableSize))),
+		MemTableSize:                uint64(getByteSize(p+"memtable-size", int64(defaults.MemTableSize))), // #nosec G115 -- ByteSize flag parsing rejects negative sizes; the default is a positive memtable size.
 		MemTableStopWritesThreshold: getInt(p+"memtable-stop-writes-threshold", defaults.MemTableStopWritesThreshold),
 		L0CompactionThreshold:       getInt(p+"l0-compaction-threshold", defaults.L0CompactionThreshold),
 		L0StopWritesThreshold:       getInt(p+"l0-stop-writes-threshold", defaults.L0StopWritesThreshold),

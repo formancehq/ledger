@@ -39,7 +39,7 @@ func GenerateKeyPair(outputDir string) (string, error) {
 
 	pubKeyPath := filepath.Join(outputDir, "pubkey.hex")
 
-	err = os.WriteFile(pubKeyPath, []byte(hex.EncodeToString(pubKey)+"\n"), 0644)
+	err = os.WriteFile(pubKeyPath, []byte(hex.EncodeToString(pubKey)+"\n"), 0644) // #nosec G306 -- This file holds the public key; the private seed is written separately with mode 0600.
 	if err != nil {
 		return "", fmt.Errorf("writing public key file: %w", err)
 	}

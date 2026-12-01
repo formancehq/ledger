@@ -36,6 +36,13 @@ client during a rolling upgrade; clients must wait for the server rollout
 before calling the new RPC. The operation has no persisted, Raft, snapshot,
 backup, or audit format effect.
 
+The additive `BucketService.GetSigningConfig` RPC (EN-3426) and its
+`GET /v3/_/signing-config` route read the existing require-signatures flag
+through new messages and field numbers. Revision 40 remains unchanged. Older
+servers return `Unimplemented` (HTTP `404`) to a new client during a rolling
+upgrade; clients must wait for the server rollout before calling it. The read
+has no persisted, Raft, snapshot, backup, or audit format effect.
+
 ## Wire contract and failure behavior
 
 `pkg/grpcprotocol.Version` is the compiled service protocol revision, currently
@@ -144,8 +151,9 @@ uses the server's service client and is subject to the same gate at the peer.
 Nodes with different service revisions can therefore fail forwarded requests;
 a matching revision alone does not prove a rolling upgrade safe.
 Releases that permit rolling must preserve peer communication, Raft apply and
-persisted-state compatibility while old and new servers coexist. RC.3 to RC.4
-requires a full stop, with no mixed-binary window and preserved data.
+persisted-state compatibility while old and new servers coexist. An upgrade
+across a boundary listed by the operator requires a full stop, with no
+mixed-binary window and preserved data.
 The separate Raft transport and snapshot server retain their own contracts. See [server upgrades](../../../../ops/upgrades.md).
 
 ## Apply execution provenance (revision 7)
@@ -392,6 +400,46 @@ first be rejected by the protocol-version gate (lines 29-35 above) with
 `FailedPrecondition` before reaching identity validation. Clients and servers
 must implement the same revision; there is no compatibility fallback.
 
+## Required posting amounts
+
+This is an admission-only request-semantic tightening, not a wire-format
+change. Every explicit transaction posting must carry an `amount`. Omitted
+amounts return HTTP 400 or gRPC `InvalidArgument`, with the existing
+`VALIDATION` reason and message `posting amount is required`. The transaction
+endpoint also rejects JSON `null` through admission; atomic Apply rejects it
+at its strict JSON decoding boundary.
+Explicit zero remains valid. Clients that previously omitted amounts must
+send zero explicitly when that is their intent. No client regeneration or
+protocol metadata change is needed: revision stays at 40.
+
+The admission error is not serializable and has no new `FailureDetails` arm.
+It never enters Raft, the audit chain or the idempotency store. This avoids
+introducing a persisted failure variant that an earlier RC cannot decode.
+There are no protobuf, storage-schema, backup, snapshot, hash or FSM changes,
+and no data migration. Previously committed nil amounts still apply as zero,
+including replay, restore and application by old and new voters. Existing
+business data and audit history from `v3.0.0-rc.1` and later remain valid.
+
+Rolling upgrades from any earlier RC do not require a new peer capability.
+The admission result can differ while binaries coexist: the leader's version
+determines whether a missing amount is rejected. A new follower forwards the
+request to an old leader before admission, so that leader can still accept it.
+The guarantee that malformed requests are refused therefore starts only when
+all nodes that may become leader are upgraded.
+
+Rollback needs no data conversion and does not invalidate transactions written
+by the new server. It reopens the old acceptance behavior. It neither removes
+historical zero transactions nor recovers the caller's missing intent. Correct
+clients first and keep explicit amounts throughout upgrade and rollback.
+Admission validates before idempotency lookup. A retry of a historical request
+with a missing amount is now rejected even if the old server committed it.
+Adding zero changes the request's business intent hash. While the original
+idempotency key is retained, that corrected payload can conflict with the old
+outcome. Read the recorded transaction before deciding whether another write
+is needed. Do not blindly replace the key and duplicate a completed operation.
+Mixed-binary deployment execution remains a separate release validation gate;
+this change's compatibility argument is the unchanged committed execution path.
+
 ## Maintaining the revision
 
 Ledger v3 is in its release-candidate phase. The revision is frozen at `"40"`:
@@ -515,7 +563,7 @@ check fails if a listed service no longer exists.
 
 The gate is a transport admission check. Its metadata and revision are not
 persisted, included in audited business intent, or consulted during Raft apply.
-It introduces no storage migration or incremental-restore state. It does not
+It introduces no storage migration or checkpoint-restore state. It does not
 validate whether a backup's persisted format matches the restore binary.
 
 ## Validation contract
@@ -663,9 +711,10 @@ Malformed caller attribution and a maintenance gate can also reject a committed
 proposal in the FSM, but both return before the order-audit path; they are not
 `AuditFailure` records. Maintenance mode remains a public operational error;
 malformed caller attribution is an internal trust-boundary failure with no
-public `ErrorReason`. `PRELOAD_UNAVAILABLE` also returns before order
-processing when no earlier idempotency outcome exists: it is a retryable
-preparation interruption with no audit entry or frozen result.
+public `ErrorReason`. `PRELOAD_UNAVAILABLE` is raised by order processing at
+the forwarded order's position when no earlier idempotency outcome exists and
+every earlier order applied: it is a retryable preparation interruption with no
+audit entry or frozen result.
 `STALE_PROPOSAL` and `INVALID_EXECUTION_PLAN` remain typed audited outcomes.
 
 The `FailureDetails` oneof now contains only variants eligible for the audited
@@ -770,6 +819,24 @@ This is a [wire exception](#wire-exceptions): the revision stays at 40.
 
 HTTP responses keep their JSON shape and no longer fail with
 `AGGREGATE_OVERFLOW`. No persisted, Raft, snapshot or audit format changes.
+
+## Query-checkpoint schedule admission
+
+Revision remains 40. `Apply(SetQueryCheckpointSchedule)` now rejects a parsed
+cron with no next occurrence as `InvalidArgument` / `INVALID_CRON_EXPRESSION`
+before Raft, instead of accepting it and immediately exhausting checkpoint slots.
+The same admission error now applies to `@every` intervals of zero or less;
+upgraded schedulers disarm such previously stored intervals without rewriting
+them. Positive one-second schedules remain valid and can still fill the limit.
+Clients must replace such expressions; no wire or client rebuild is required.
+Malformed syntax retains its existing audited failure path. Stored schedules,
+audit entries, Raft commands, snapshots and backups keep their existing format
+and apply semantics, including committed schedules accepted by an older leader.
+There is no migration. An upgraded scheduler leaves an impossible stored schedule
+disarmed without rewriting it. Old leaders retain the bug during a mixed-version
+window: delete the schedule before rolling, or upgrade every potential leader.
+Already created checkpoints are preserved and must be deleted explicitly if
+operators need to reclaim slots. See [cron scheduling](../read-path/query-checkpoints.md#automatic-checkpoint-creation-cron-scheduler).
 
 ## Capped index inspection page size
 

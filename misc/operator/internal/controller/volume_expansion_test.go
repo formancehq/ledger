@@ -77,6 +77,11 @@ func TestParsePodDiskUsage(t *testing.T) {
 			payload: `{"walVolume":{"observedAtUs":"18446744073709551615"}}`,
 			wantErr: "observedAtUs exceeds int64",
 		},
+		{
+			name:    "duration overflow",
+			payload: `{"walVolume":{"observedAtUs":"123456789","sampleAgeMs":"9223372036855"}}`,
+			wantErr: "sampleAgeMs exceeds time.Duration",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -223,14 +228,14 @@ func TestVolumeExpansionReconcilerExpandsAllLiveReplicas(t *testing.T) {
 			if strings.HasSuffix(pod, "-2") {
 				return podDiskUsage{}, errors.New("replica unavailable")
 			}
-			used := uint64(testQuantityValue("60Gi"))
+			used := testUnsignedQuantityValue("60Gi")
 			if strings.HasSuffix(pod, "-1") {
-				used = uint64(testQuantityValue("80Gi"))
+				used = testUnsignedQuantityValue("80Gi")
 			}
 
 			return podDiskUsage{
 				WAL:  freshMeasuredVolume(1, 100, now),
-				Data: freshMeasuredVolume(used, uint64(testQuantityValue("100Gi")), now),
+				Data: freshMeasuredVolume(used, testUnsignedQuantityValue("100Gi"), now),
 			}, nil
 		},
 	}
@@ -310,7 +315,7 @@ func TestVolumeExpansionReconcilerGrowsDespiteStorageDeclarationDrift(t *testing
 				ReadDiskUsage: func(context.Context, *ledgerv1alpha1.Cluster, string, string) (podDiskUsage, error) {
 					measurements.Add(1)
 
-					return podDiskUsage{Data: freshMeasuredVolume(uint64(testQuantityValue("80Gi")), uint64(testQuantityValue("100Gi")), now)}, nil
+					return podDiskUsage{Data: freshMeasuredVolume(testUnsignedQuantityValue("80Gi"), testUnsignedQuantityValue("100Gi"), now)}, nil
 				},
 			}
 			_, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(ledger)})
@@ -404,8 +409,8 @@ func TestVolumeExpansionReconcilerConvergesPartialPatchAfterRestart(t *testing.T
 		measurementCalls.Add(1)
 
 		return podDiskUsage{Data: freshMeasuredVolume(
-			uint64(testQuantityValue("80Gi")),
-			uint64(testQuantityValue("100Gi")),
+			testUnsignedQuantityValue("80Gi"),
+			testUnsignedQuantityValue("100Gi"),
 			now,
 		)}, nil
 	}
@@ -561,7 +566,7 @@ func TestVolumeExpansionReconcilerIgnoresMalformedCooldownAnnotation(t *testing.
 		Recorder:  recorder,
 		Now:       func() time.Time { return now },
 		ReadDiskUsage: func(context.Context, *ledgerv1alpha1.Cluster, string, string) (podDiskUsage, error) {
-			return podDiskUsage{Data: freshMeasuredVolume(uint64(testQuantityValue("80Gi")), uint64(testQuantityValue("100Gi")), now)}, nil
+			return podDiskUsage{Data: freshMeasuredVolume(testUnsignedQuantityValue("80Gi"), testUnsignedQuantityValue("100Gi"), now)}, nil
 		},
 	}
 
@@ -647,7 +652,7 @@ func TestVolumeExpansionReconcilerCollectsWALAndDataOnceInParallel(t *testing.T)
 			active--
 			lock.Unlock()
 
-			fresh := freshMeasuredVolume(uint64(testQuantityValue("50Gi")), uint64(testQuantityValue("100Gi")), now)
+			fresh := freshMeasuredVolume(testUnsignedQuantityValue("50Gi"), testUnsignedQuantityValue("100Gi"), now)
 
 			return podDiskUsage{WAL: fresh, Data: fresh}, nil
 		},
@@ -876,8 +881,8 @@ func TestVolumeExpansionReconcilerDoesNotExpandFromInvalidMeasurement(t *testing
 		ReadDiskUsage: func(context.Context, *ledgerv1alpha1.Cluster, string, string) (podDiskUsage, error) {
 			return podDiskUsage{
 				Data: measuredVolume{
-					UsedBytes:  uint64(testQuantityValue("90Gi")),
-					TotalBytes: uint64(testQuantityValue("100Gi")),
+					UsedBytes:  testUnsignedQuantityValue("90Gi"),
+					TotalBytes: testUnsignedQuantityValue("100Gi"),
 					ObservedAt: now.Add(-time.Second),
 					Valid:      false,
 					Error:      "Statfs failed",

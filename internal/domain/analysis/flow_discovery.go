@@ -61,7 +61,7 @@ func (g *txGroupAccum) addTransaction(ct CompactTransaction) {
 		}
 
 		g.hasSeen = true
-		hour := time.UnixMicro(int64(ts)).UTC().Hour()
+		hour := time.UnixMicro(int64(ts)).UTC().Hour() // #nosec G115 -- The ledger timestamp is in the signed Unix microsecond range.
 		g.hours[hour]++
 	}
 
@@ -114,8 +114,8 @@ func (g *txGroupAccum) toFlowPattern() *servicepb.FlowPattern {
 			stats.FirstSeen = &commonpb.Timestamp{Data: g.firstSeen}
 			stats.LastSeen = &commonpb.Timestamp{Data: g.lastSeen}
 
-			first := time.UnixMicro(int64(g.firstSeen))
-			last := time.UnixMicro(int64(g.lastSeen))
+			first := time.UnixMicro(int64(g.firstSeen)) // #nosec G115 -- The ledger timestamp is in the signed Unix microsecond range.
+			last := time.UnixMicro(int64(g.lastSeen))   // #nosec G115 -- The ledger timestamp is in the signed Unix microsecond range.
 
 			daySpan := last.Sub(first).Hours() / 24
 			if daySpan < 1 {
@@ -143,7 +143,7 @@ func (g *txGroupAccum) toFlowPattern() *servicepb.FlowPattern {
 	for asset, acc := range g.volumes {
 		avg := new(big.Int)
 		if acc.count > 0 {
-			avg.Div(acc.total, big.NewInt(int64(acc.count)))
+			avg.Div(acc.total, big.NewInt(int64(acc.count))) // #nosec G115 -- The count is bounded by the number of items accumulated by this query.
 		}
 
 		volumeStats = append(volumeStats, &servicepb.AssetVolumeStats{
@@ -437,7 +437,7 @@ func computeFlowDisplaySignature(postings []*servicepb.NormalizedPosting) string
 // varPlaceholder and mergedChild on each variable node, so that
 // normalizeAddress becomes a simple traversal without allocations.
 func precomputeNormalization(node *trieNode, threshold uint32) {
-	if uint32(len(node.children)) > threshold {
+	if uint64(len(node.children)) > uint64(threshold) {
 		keys := make([]string, 0, len(node.children))
 		for k := range node.children {
 			keys = append(keys, k)

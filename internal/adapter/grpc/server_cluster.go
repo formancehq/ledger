@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	ggrpc "google.golang.org/grpc"
@@ -451,13 +452,13 @@ func volumeUsageResponse(sample diskusage.VolumeSample, now time.Time) *clusterp
 	if !sample.ObservedAt.IsZero() {
 		observedAtUS = uint64(sample.ObservedAt.UnixMicro())
 		if age := now.Sub(sample.ObservedAt); age > 0 {
-			sampleAgeMS = uint64(age.Milliseconds())
+			sampleAgeMS = uint64(age.Milliseconds()) // #nosec G115 -- The age is strictly positive before it is converted to milliseconds.
 		}
 	}
 
 	return &clusterpb.VolumeUsage{
-		UsedBytes:    uint64(sample.UsedBytes),
-		TotalBytes:   uint64(sample.TotalBytes),
+		UsedBytes:    uint64(sample.UsedBytes),  // #nosec G115 -- The disk collector supplies a count of used bytes.
+		TotalBytes:   uint64(sample.TotalBytes), // #nosec G115 -- The disk collector supplies a count of total bytes.
 		ObservedAtUs: observedAtUS,
 		SampleAgeMs:  sampleAgeMS,
 		Valid:        sample.Valid,
@@ -570,8 +571,8 @@ func (impl *ClusterServiceServerImpl) CompactSecondary(ctx context.Context, _ *c
 
 	return &clusterpb.CompactSecondaryResponse{
 		DurationMs:      time.Since(start).Milliseconds(),
-		SizeBeforeBytes: uint64(sizeBefore),
-		SizeAfterBytes:  uint64(sizeAfter),
+		SizeBeforeBytes: uint64(sizeBefore), // #nosec G115 -- Compact returns the nonnegative size of the local Pebble store.
+		SizeAfterBytes:  uint64(sizeAfter),  // #nosec G115 -- Compact returns the nonnegative size of the local Pebble store.
 	}, nil
 }
 
@@ -738,15 +739,28 @@ func (impl *ClusterServiceServerImpl) Backup(ctx context.Context, req *clusterpb
 	}
 
 	return &clusterpb.BackupResponse{
-		FilesUploaded:     uint32(result.FilesUploaded),
-		FilesDeleted:      uint32(result.FilesDeleted),
-		OrphansDeleted:    uint32(result.OrphansDeleted),
-		TotalFiles:        uint32(result.TotalFiles),
+		FilesUploaded:     backupFileCount(result.FilesUploaded),
+		FilesDeleted:      backupFileCount(result.FilesDeleted),
+		OrphansDeleted:    backupFileCount(result.OrphansDeleted),
+		TotalFiles:        backupFileCount(result.TotalFiles),
 		DurationMs:        result.Duration.Milliseconds(),
 		LastLogSequence:   result.LastLogSequence,
 		LastAuditSequence: result.LastAuditSequence,
 		LastAppliedIndex:  result.LastAppliedIndex,
 	}, nil
+}
+
+// backupFileCount preserves the published uint32 response fields without
+// wrapping counts when a completed backup processed more files than fit.
+func backupFileCount(count int) uint32 {
+	if int64(count) > math.MaxUint32 {
+		return math.MaxUint32
+	}
+	if count < 0 {
+		return 0
+	}
+
+	return uint32(count) // #nosec G115 -- The preceding checks bound count to the uint32 range.
 }
 
 func (impl *ClusterServiceServerImpl) IncrementalBackup(ctx context.Context, req *clusterpb.IncrementalBackupRequest) (*clusterpb.IncrementalBackupResponse, error) {
@@ -768,20 +782,22 @@ func (impl *ClusterServiceServerImpl) IncrementalBackup(ctx context.Context, req
 		return nil, err
 	}
 
-	result, err := impl.backupOrchestra.RunIncremental(ctx, dst, storage)
+	// Preserve the published RPC while making every new backup a checkpoint.
+	// The old response has no file counters; its export counters remain zero.
+	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage)
 	if err != nil {
 		if errors.Is(err, state.ErrBackupInProgress) {
-			return nil, fmt.Errorf("incremental backup already in progress for this destination: %w", err)
+			return nil, fmt.Errorf("backup already in progress for this destination: %w", err)
 		}
 
-		return nil, fmt.Errorf("incremental backup failed: %w", err)
+		return nil, fmt.Errorf("backup failed: %w", err)
 	}
 
 	return &clusterpb.IncrementalBackupResponse{
-		LogEntriesExported:   result.LogEntriesExported,
-		AuditEntriesExported: result.AuditEntriesExported,
-		SegmentsUploaded:     uint32(result.SegmentsUploaded),
-		OrphansDeleted:       uint32(result.OrphansDeleted),
+		LogEntriesExported:   0,
+		AuditEntriesExported: 0,
+		SegmentsUploaded:     0,
+		OrphansDeleted:       backupFileCount(result.OrphansDeleted),
 		DurationMs:           result.Duration.Milliseconds(),
 		LastLogSequence:      result.LastLogSequence,
 		LastAuditSequence:    result.LastAuditSequence,

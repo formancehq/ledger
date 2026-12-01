@@ -112,8 +112,8 @@ func requestScopeCases() map[string]scopeCase {
 		"create_ledger":  {&servicepb.Request{Type: &servicepb.Request_CreateLedger{}}, ScopeLedgersWrite},
 		"delete_ledger":  {&servicepb.Request{Type: &servicepb.Request_DeleteLedger{}}, ScopeLedgersWrite},
 		"promote_ledger": {&servicepb.Request{Type: &servicepb.Request_PromoteLedger{}}, ScopeLedgersWrite},
-		"create_index":   {&servicepb.Request{Type: &servicepb.Request_CreateIndex{}}, ScopeLedgersWrite},
-		"drop_index":     {&servicepb.Request{Type: &servicepb.Request_DropIndex{}}, ScopeLedgersWrite},
+		"create_index":   {&servicepb.Request{Type: &servicepb.Request_CreateIndex{}}, ScopeIndexesWrite},
+		"drop_index":     {&servicepb.Request{Type: &servicepb.Request_DropIndex{}}, ScopeIndexesWrite},
 		"save_numscript": {&servicepb.Request{Type: &servicepb.Request_SaveNumscript{}}, ScopeLedgersWrite},
 
 		// Cluster operations — ClusterService requires ledger:WriteCluster
@@ -165,6 +165,7 @@ func requestScopeCases() map[string]scopeCase {
 func ledgerActionScopeCases() map[string]Scope {
 	return map[string]Scope{
 		"create_transaction": ScopeTransactionsWrite,
+		"execute_numscript":  ScopeExecuteNumscript,
 		"revert_transaction": ScopeTransactionsWrite,
 		"add_metadata":       ScopeMetadataWrite,
 		"delete_metadata":    ScopeMetadataWrite,
@@ -181,6 +182,8 @@ func actionForField(name string) *servicepb.LedgerAction {
 	switch name {
 	case "create_transaction":
 		return &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{}}
+	case "execute_numscript":
+		return &servicepb.LedgerAction{Data: &servicepb.LedgerAction_ExecuteNumscript{}}
 	case "revert_transaction":
 		return &servicepb.LedgerAction{Data: &servicepb.LedgerAction_RevertTransaction{}}
 	case "add_metadata":

@@ -167,7 +167,7 @@ func newJoinRecoveryNode(t *testing.T, id uint64, addr string, peers []node.Peer
 func (fixture *joinRecoveryNode) start(t *testing.T, ctx context.Context, listener net.Listener) {
 	t.Helper()
 	serveCheckpointFenceRPCListener(t, fixture.server, listener)
-	go fixture.transport.Start(context.Background())
+	go fixture.transport.Start(context.Background()) // #nosec G118 -- The test cleanup stops the Raft transport explicitly.
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

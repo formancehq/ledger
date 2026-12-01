@@ -15,7 +15,7 @@ const replacementWALDir = "etcd.next"
 const previousWALDir = "etcd.previous"
 
 func pathExists(path string) (bool, error) {
-	_, err := os.Lstat(path)
+	_, err := os.Lstat(path) // #nosec G703 -- Used only for fixed names under the configured local WAL directory.
 	if err == nil {
 		return true, nil
 	}
@@ -64,7 +64,7 @@ func recoverWALReplacement(dataDir string) error {
 		// The switch had started only after the complete candidate was synced.
 		source = next
 	}
-	if err := os.Rename(source, active); err != nil {
+	if err := os.Rename(source, active); err != nil { // #nosec G703 -- Both names are fixed under the configured local WAL directory.
 		return fmt.Errorf("recovering active WAL directory: %w", err)
 	}
 	if err := syncDirectory(dataDir); err != nil {
@@ -78,7 +78,7 @@ func recoverWALReplacement(dataDir string) error {
 // snapshot have replayed successfully. It never touches the active etcd/ path.
 func cleanupReplacementWALs(dataDir string) error {
 	for _, name := range []string{replacementWALDir, previousWALDir} {
-		if err := os.RemoveAll(filepath.Join(dataDir, name)); err != nil {
+		if err := os.RemoveAll(filepath.Join(dataDir, name)); err != nil { // #nosec G703 -- The loop uses fixed inactive names under the local WAL directory.
 			return fmt.Errorf("removing inactive WAL directory %s: %w", name, err)
 		}
 	}
@@ -87,7 +87,7 @@ func cleanupReplacementWALs(dataDir string) error {
 }
 
 func syncDirectory(path string) error {
-	dir, err := os.Open(path)
+	dir, err := os.Open(path) // #nosec G304 G703 -- Only used to fsync locally configured WAL directories.
 	if err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func (s *DefaultWAL) prepareReplacementWAL(snap *raftpb.Snapshot, state *raftpb.
 	}
 	cleanup := func(err error) error {
 		_ = w.Close()
-		_ = os.RemoveAll(dir)
+		_ = os.RemoveAll(dir) // #nosec G703 -- Removes only the fixed candidate subdirectory under the local WAL path.
 
 		return err
 	}

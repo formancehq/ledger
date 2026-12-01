@@ -270,6 +270,27 @@ for its coverage and limitations.
 `log_integrity.unavailable_attempts` also has a `reason` label with the gRPC
 status or local connection/response reason.
 
+### Cluster policy convergence
+
+Each server reports its own configured intent and its locally applied policy.
+Compare nodes during rollout: a follower with stale startup flags remains
+visible even when the leader's policy is current. Discovery continues to expose
+the effective applied policy; it does not claim that node-local intent is a
+cluster-wide committed value.
+
+| Metric | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `cluster.policy.desired_revision` | Gauge | `{revision}` | Revision configured on this server. |
+| `cluster.policy.applied_revision` | Gauge | `{revision}` | Revision in this server's applied FSM state; absent until a policy is applied or when the read fails. |
+| `cluster.policy.status` | Gauge | - | 0: configured revision and payload match applied configuration; 1: desired revision is newer; 2: applied revision is newer; 3: same revision with different configuration payload; 4: no applied policy; 5: applied-policy read failed. Capability activations are excluded from the comparison because they have an independent lifecycle. |
+
+Alert on statuses 2, 3, or 5. Treat status 1 as pending only for a bounded
+rollout interval, and status 4 as startup pending only for a bounded interval.
+Only status 0 proves that this node's configured policy matches its applied
+configuration. A Raft commit index alone cannot identify a committed policy
+revision: it may point at another command or an entry not yet applied. These
+metrics make no claim about a policy proposal in flight.
+
 ### Node Metrics
 
 | Metric | Type | Unit | Description |

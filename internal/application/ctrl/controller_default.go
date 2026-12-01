@@ -214,7 +214,7 @@ func (ctrl *DefaultController) GetTransactionFrom(ctx context.Context, store *da
 	_, span := tracer.Start(ctx, "ctrl.get_transaction",
 		trace.WithAttributes(
 			attribute.String("ledger", ledgerName),
-			attribute.Int64("transaction_id", int64(transactionID)),
+			attribute.Int64("transaction_id", int64(transactionID)), // #nosec G115 -- The span uses a signed integer attribute for the transaction ID; no ledger operation uses that representation.
 		))
 	defer span.End()
 
@@ -312,12 +312,12 @@ func assembleTransactionFromState(ctx context.Context, reader dal.PebbleReader, 
 // ListTransactions returns a cursor over transactions for a ledger.
 // API convention: reverse=false means newest-first (descending), reverse=true means oldest-first.
 // Internally listEntities uses reverse=true for descending, so we invert the flag here.
-func (ctrl *DefaultController) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
+func (ctrl *DefaultController) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
 	return ctrl.ListTransactionsFrom(ctx, ctrl.store, ctrl.readStore, ledgerName, pageSize, afterTxID, filter, reverse)
 }
 
 // ListTransactionsFrom returns a cursor over transactions using the provided stores (live or checkpoint).
-func (ctrl *DefaultController) ListTransactionsFrom(ctx context.Context, store *dal.Store, rs *readstore.Store, ledgerName string, pageSize uint32, afterTxID uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
+func (ctrl *DefaultController) ListTransactionsFrom(ctx context.Context, store *dal.Store, rs *readstore.Store, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
 	ctx, span := tracer.Start(ctx, "ctrl.list_transactions",
 		trace.WithAttributes(
 			attribute.String("ledger", ledgerName),
@@ -361,7 +361,8 @@ func (ctrl *DefaultController) ListTransactionsFrom(ctx context.Context, store *
 		target:        commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS,
 		ledgerName:    ledgerInfo.GetName(),
 		pageSize:      pageSize,
-		after:         afterTxID,
+		after:         valueOrZero(afterTxID),
+		hasAfter:      afterTxID != nil,
 		filter:        filter,
 		reverse:       !reverse, // API: reverse=false → newest-first (desc); listEntities: reverse=true → desc
 		schema:        schemaFields,
@@ -456,6 +457,7 @@ func (ctrl *DefaultController) ListAccounts(ctx context.Context, ledgerName stri
 		ledgerName:    ledgerInfo.GetName(),
 		pageSize:      pageSize,
 		after:         afterAddress,
+		hasAfter:      afterAddress != "",
 		filter:        filter,
 		reverse:       reverse,
 		schema:        schemaFields,
@@ -1976,6 +1978,18 @@ func (ctrl *DefaultController) ListSigningKeys(ctx context.Context) (cursor.Curs
 	return cursor.NewClosingCursor(c, handle), nil
 }
 
+// GetSigningConfig reads the persisted require-signatures flag; it is false
+// until a SetSigningConfig order enables it.
+func (ctrl *DefaultController) GetSigningConfig(_ context.Context) (bool, error) {
+	handle, err := ctrl.store.NewReadHandle()
+	if err != nil {
+		return false, fmt.Errorf("creating read handle: %w", err)
+	}
+	defer func() { _ = handle.Close() }()
+
+	return query.ReadSigningConfig(handle)
+}
+
 // ListPreparedQueries returns all prepared queries for a ledger.
 func (ctrl *DefaultController) ListPreparedQueries(ctx context.Context, ledger string) ([]*commonpb.PreparedQuery, error) {
 	handle, err := ctrl.store.NewReadHandle()
@@ -2202,3 +2216,12 @@ func (ctrl *DefaultController) Apply(ctx context.Context, req *servicepb.ApplyRe
 }
 
 var _ Controller = (*DefaultController)(nil)
+
+// valueOrZero converts an absent transaction cursor for the generic list parameters.
+func valueOrZero(id *uint64) uint64 {
+	if id == nil {
+		return 0
+	}
+
+	return *id
+}

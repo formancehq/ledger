@@ -1,6 +1,49 @@
 # Server Binary Upgrades
 
+## Granular index scopes
+
+New `ledger:ReadIndexes` grants ledger-targeted and bucket-wide index
+registry/status reads. New `ledger:WriteIndexes` grants CreateIndex and
+DropIndex through direct HTTP and Apply. All index registry/status routes and
+RPCs now require `ReadIndexes`, and both index mutations require
+`WriteIndexes`. Tokens with only granular `ReadLedger`, `ReadOps`, or
+`WriteLedger` lose their former index access. Metadata-index inspection still
+requires `ReadLedger` because it returns indexed metadata values.
+
+For a rolling API-server upgrade, prepare affected tokens and Ed25519 key
+allowlists to carry the new granular grants. Clients using granular scopes may
+temporarily need both the old grants (`ReadLedger` or `ReadOps` for index reads,
+`WriteLedger` for index writes) and the new grants while old and new servers
+coexist. New servers use only `ReadIndexes` and `WriteIndexes` for those index
+operations. The default `ledger:read` and `ledger:write` virtual bundles on new
+servers already include the new grants.
+
+For a shared custom mapping or anonymous-scope configuration, update it just
+before starting the rolling API-server upgrade. Running old servers keep the
+scopes they loaded at startup; each upgraded server loads the new configuration
+when it starts. An old binary rejects `ReadIndexes` or `WriteIndexes` in
+`AUTH_SCOPE_MAPPING`, `--auth-scope-mapping-file`, or
+`--auth-anonymous-scopes` at startup. If an old server restarts after the shared
+configuration changes but before its binary is upgraded, it may fail to start
+until upgraded. Persisted, Raft, snapshot, backup, and audit formats and gRPC
+protocol revision 40 are unchanged.
+
 ## Release requirement from v3.0.0-rc.1
+
+The new transaction and Numscript account-metadata validation activates with
+capability 1 after all members advertise support. Before activation commits,
+CreateTransaction and ExecuteNumscript proposals remain unmarked and retain
+their original metadata validation. A proposal whose preparation observes
+committed activation carries ID 1 in the Raft proposal and audit entry.
+An in-flight proposal prepared just before activation commits can still be
+submitted unmarked afterward; its marker determines apply and replay behavior.
+Historical unmarked proposals retain their original validation.
+Live CreateLedger apply keeps the initial account-type validation shipped in
+RC.5, including for unmarked proposals from an RC.5 leader. Historical audit
+replay retains the earlier creation rule only for unmarked entries; marked
+entries use the strengthened validation. The RC.5 to RC.6 boundary requires
+the published-RC rolling validation below before RC.6 can be released. Do not
+activate the capability on a partially upgraded cluster.
 
 `v3.0.0-rc.1` is the first supported v3 persisted-state baseline. Every later
 v3 release, including another RC and the stable release, must provide a tested
@@ -9,6 +52,16 @@ business data, audit history, and the state needed to resume the cluster. Ship
 and test a safe migration when a format changes. A full data wipe or external
 reconstruction is not an acceptable release upgrade. Beta and development
 revisions before `v3.0.0-rc.1` remain outside this guarantee.
+
+**Maintainer-approved backup artifact exception (PR #2600):** the
+checkpoint-only backup release does not restore incremental export manifests
+published by earlier RCs. This exception applies only to object-store backup
+artifacts; the upgrade on retained volumes still preserves committed business
+data, audit history, and cluster state. A new checkpoint backup must complete
+and be verified after the target binary starts before that destination is a
+supported recovery point. If the source volumes are lost before then, the
+target binary cannot recover the post-checkpoint history in the old artifact.
+This is an accepted recovery gap, not a data migration.
 
 During the RC line, keep the service gRPC revision at 40 and document the client
 impact and upgrade steps of behavior or configuration changes. See the
@@ -32,13 +85,27 @@ Old and new voters must communicate and apply each committed entry identically
 while they coexist. The embedded operator requires a complete stop at the
 `v3.0.0-rc.4` boundary because RC.3 cannot execute native proposal payloads
 and encodes [mirror asset mappings](#mirror-asset-mappings) differently.
-`rc.3` includes the drain barrier used for this upgrade. RC adjacency remains mandatory.
+`rc.3` includes the drain barrier used for this upgrade. The `v3.0.0-rc.5`
+boundary is also a complete stop: RC.4 cannot read storage schema 3 or apply
+the independent configuration and capability controls
+([peer-service migration](#rc4--rc5-peer-service-migration)). RC.5 retypes
+[aggregate totals](#exact-aggregate-totals) on the wire, rejects invalid
+segment constraints and equal-specificity conflicts in initial account types
+during `CreateLedger` apply, and applies a keyed batch carrying a
+[forwarded preload gap](#forwarded-preload-gaps) differently. The
+stopped-upgrade drain waits for a durable FSM cursor beyond the admission
+cutoff on every member, so RC.4 business entries are applied by RC.4 before
+RC.5 starts. Keep the retained data and WAL volumes; audit replay preserves the
+historical creation rule for previously successful unmarked orders. Marked
+orders use the strengthened validation. Existing ledgers are not rewritten.
+RC.4 also drops the Numscript library version `description` when it applies a
+save, so old and new voters would store different library entries and audit
+bytes for a described save. The stopped boundary prevents that coexistence.
+RC adjacency remains mandatory.
 The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
 barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service
 port and Membership address migration first ship after the published `rc.4`.
-The operator also requires a stopped `rc.4` to `rc.5` upgrade: RC.4 cannot read
-storage schema 3 or apply the independent configuration and capability controls.
 Every explicit-target `UpdatePreparedQuery` order must wait until the stopped
 `rc.3` to `rc.4` upgrade completes. Even when the target value is unchanged,
 the new processor records target fields in the audit log, so old and new voters
@@ -73,6 +140,19 @@ through each adjacent RC in order; do not jump to the newest RC. If the source
 cannot be identified or the current Operator already rejects the pinning step,
 stop and plan a separately validated migration. Do not delete the StatefulSet
 or PVCs to bypass the source check.
+
+### Backup CRD migration for checkpoint-only scheduling
+
+For the `rc.4` to `rc.5` operator upgrade, migrate any existing `Backup` and
+`BackupRun` resources before starting the target operator. Stop the old operator,
+confirm no backup Job is active, delete the old BackupRuns and Backups, install
+the new CRDs, recreate Backups with the new schedule shape, then start the
+target operator. The old objects cannot be converted in place; leaving them
+stored can prevent the target operator from decoding its Backup cache. Follow
+the [Backup CRD migration procedure](backup-restore.md#crd-migration-for-checkpoint-only-scheduling)
+for the full field and status changes. This Kubernetes resource migration is
+separate from the backup artifact exception above.
+
 ### Configuration and capability state
 
 RC.4 to RC.5 preserves ClusterPolicy at its original key and extracts only
@@ -81,7 +161,16 @@ stop all RC.4 voters and learners before starting RC.5 on the retained volumes.
 Startup migrates schema 2 to 3 atomically, then synchronizes the WAL before
 recovery, workers or listeners start. No history scan or external reconstruction
 is required. Keep the ordinary `ledger run` flags; there is no activation flag.
-The supported registry is empty until a separate feature registers an ID.
+This release registers capability ID 1 for STRICT account-metadata validation
+in CreateTransaction and ExecuteNumscript. Proposals whose preparation observes
+committed activation carry ID 1. Pre-activation proposals, including those
+submitted after activation, remain unmarked and retain their original metadata
+validation. The persisted marker selects apply and replay behavior.
+CreateLedger retains the RC.5 live validation rule without requiring ID 1;
+historical audit replay keeps the pre-RC.5 creation rule only for unmarked
+entries. Marked entries use the strengthened validation, including when
+CreateLedger and a transaction share a batch. The ID activates only after all
+current members advertise support.
 
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Ordinary configuration keeps its own
@@ -107,8 +196,11 @@ fsync aborts boot but can leave the complete new batch visible; treat an uncerta
 migration as non-rollbackable. Recover using the target binary and retained
 volumes. Alternatively restore a separately retained pre-upgrade backup with its
 matching binary, losing writes after that backup. Use matching server and CLI
-versions: new backup manifests are deliberately rejected by old readers, and
-new readers still accept the released format. See the [storage contract](../technical/architecture/subsystems/storage/control-state.md).
+versions: restoring a new checkpoint with RC.4 is unsupported even if its
+manifest parses successfully. Keep a separate RC.4 backup for rollback.
+The target binary also rejects released RC incremental manifests under the
+exception above. See the
+[storage contract](../technical/architecture/subsystems/storage/control-state.md).
 
 ### Maintainer-declared CLI break
 
@@ -130,7 +222,7 @@ supported source releases. Cover affected Pebble records, Raft log and snapshot
 state, backup and restore formats, audit verification, and rebuildable
 projections. Document the upgrade procedure and rollback boundary in the
 release notes. Delay the release if the target cannot read or migrate the source
-state.
+state, except for the explicit PR #2600 backup artifact exception above.
 
 The upgrade classes below describe existing procedures. RC changes use the
 rolling class when the two binaries can safely coexist. The `rc.3` → `rc.4`
@@ -171,8 +263,8 @@ The upgrade state machine owns only the stop barrier, the PVC identity and
 retention checks, and the decision to release ordinary reconciliation. The
 ordinary StatefulSet reconciler creates the replacement and applies its pod
 template and mutable fields. Both paths use the same retention policy builder;
-while `status.upgrade` exists it selects `Retain`, and after the drain is
-released it restores the requested policy.
+it selects `Retain` until the drain is released, and the `Adopting` phase then
+restores the requested policy.
 While the workload is stopped, reconciliation still repairs the headless Service
 needed to reach voters, the ServiceAccount, and the TLS cluster Secret and
 auth-key ConfigMap needed by replacement Pods. It keeps an existing auth-key
@@ -186,15 +278,50 @@ removes the existing claims' owner references, and verifies their UIDs and bound
 PV identities. This path requires existing PVC-backed WAL and data volumes;
 hostPath clusters are held for a separately validated manual procedure. A
 missing, unbound, deleting or replaced claim or PV blocks the upgrade.
+A stopped upgrade changes which claims the StatefulSet owns, so garbage
+collection cannot be relied on to apply `whenDeleted` to them. The operator
+holds the `ledger.formance.com/upgrade-claims` finalizer on the Cluster while
+`status.upgrade` exists and, if the Cluster is deleted during the upgrade,
+applies the requested policy to every recorded claim that still has its
+recorded UID before releasing the finalizer. With `whenDeleted: Delete`, it
+deletes each of them, whether or not the StatefulSet currently owns it. With
+`Retain`, it deletes none and removes the owner references of the StatefulSet
+and its Pods from them; while the StatefulSet exists and is not being deleted,
+it first applies `Retain` to it and waits for the StatefulSet controller to
+observe that policy. A claim with any other owner is not deleted, and that
+owner reference is kept. Owners are identified by UID: a live StatefulSet or
+Pod that only carries the workload's name is another owner, and a reference to
+a StatefulSet or Pod that no longer exists is handled as the workload's. A claim that Kubernetes has already marked for
+deletion cannot be retained: after switching `whenDeleted` from `Delete` to
+`Retain`, wait until the claims no longer list the StatefulSet as an owner
+before deleting the Cluster or its StatefulSet, as outside an upgrade.
+Operators up to `v3.0.0-rc.4` run stopped upgrades without this finalizer. Do
+not delete a Cluster while a stopped upgrade started by such an operator is in
+progress. After upgrading the operator, wait until the Cluster carries the
+`ledger.formance.com/upgrade-claims` finalizer before deleting it. A Cluster
+deleted earlier with `whenDeleted: Delete` leaves its WAL and data PVCs and
+their volumes behind; delete them manually.
 The operator then deletes the StatefulSet with background propagation. It
 waits for the StatefulSet and **all old ordinal Pods** to disappear. A delete
 acknowledgement or elapsed time does not satisfy this condition. It does not
 force-delete a stuck Pod. Only then may it create the target StatefulSet and
-reuse the same PVC names. The replacement keeps both PVC retention policies at
-`Retain` throughout the active upgrade, including recovery if the replacement
+reuse the same PVC names. Until the drain is released, the replacement keeps
+both PVC retention policies at `Retain`, including recovery if the replacement
 disappears. After all target replicas are ready, the operator commits the drain
-release and waits for every member to persist it. Normal reconciliation then
-restores the requested retention policies. `status.upgrade` and the `Upgrade` condition show the
+release and waits for every member to persist it. In the `Adopting` phase it
+then restores the requested retention policies on the replacement StatefulSet.
+It keeps `status.upgrade` and the finalizer until the StatefulSet controller
+has observed those policies and claim ownership matches them. With
+`whenDeleted: Delete`, the replacement StatefulSet must own every recorded
+claim, so garbage collection covers each claim before the operator stops
+tracking it; with `Retain`, it must own none. As in `Verifying`, every recorded claim and volume
+must keep its identity and binding during `Adopting`: a missing, replaced,
+deleting or rebound claim blocks the upgrade instead of completing it, because
+the StatefulSet would recreate that claim empty. If the replacement disappears
+during `Adopting`,
+ordinary reconciliation recreates it with the requested policies; under
+`whenDeleted: Delete`, deleting the replacement then also deletes the claims it
+already owns. `status.upgrade` and the `Upgrade` condition show the
 phase or blocking error. The operator retries after API failures; do not remove
 the status record or create a replacement workload by hand while it is active.
 If the replacement StatefulSet disappears before the drain is released, the
@@ -202,13 +329,20 @@ operator waits for its Pods to terminate, verifies the original PVC/PV identitie
 and recreates it while keeping the drain active.
 
 Keep the requested target tag, workload spec and replica count fixed until
-`status.upgrade` clears. An edit during the operation is rejected. A direct
-replica-count edit to the replacement StatefulSet reports `Upgrade=Blocked`
-until the pinned count is restored. If a Pod will not terminate, diagnose its
+`status.upgrade` clears. Before the drain is released, an edit is rejected, and
+a direct replica-count edit to the replacement StatefulSet reports
+`Upgrade=Blocked` until the pinned count is restored. In `Adopting`, a target
+tag edit is still rejected, but workload spec and replica-count edits are not:
+they wait until adoption completes and then apply through ordinary
+reconciliation. A `spec.persistence.retentionPolicy` edit applies immediately
+instead: `Adopting` restores the current requested policy and completes only
+once claim ownership matches it. If a Pod will not terminate, diagnose its
 node and storage attachment, then let Kubernetes finish termination; the
 operator keeps the cluster unavailable. Verify the replacement is fully ready,
 then check cluster status, representative reads and writes, audit verification
-and backup compatibility. The operator does not delete Raft members or volumes.
+and a new checkpoint backup and restore. Previously published RC incremental
+artifacts follow the exception above. The operator does not delete Raft members,
+and deletes upgrade claims only when the Cluster itself is deleted as described above.
 
 The drain blocks business writes before the stop; in-flight proposals after
 the cutoff reject at apply. Cluster-internal technical entries may continue
@@ -425,7 +559,7 @@ is retained. Install a compatible Operator to resume reconciliation.
 Use this only when the target release permits rolling upgrades and mixed-version
 validation passes. For RC.1 to RC.2, follow the
 [maintenance-barrier rolling procedure](#account-metadata-address-validation).
-For RC.3 to RC.4, use the [operator-required stopped restart](#operator-required-stopped-restart).
+For an upgrade that crosses a listed boundary, use the [operator-required stopped restart](#operator-required-stopped-restart).
 
 Capability metadata is the prerequisite for any future incompatible Raft entry,
 execution-plan, replay, or snapshot format. This release does not support
@@ -557,6 +691,23 @@ validation report. `just test-rolling-upgrade v3.0.0-rc.1 <target-sha>`
 rehearses a specific local commit without fetching the release branch. The
 release-branch example refuses to run while `release/v3.0` lacks the integrated
 harness.
+
+For the RC.5 to RC.6 capability boundary, run the separate live rolling mode
+against the published RC.5 tag and the exact candidate commit:
+
+```bash
+UPGRADE_ROLLING_CAPABILITY=1 just test-rolling-upgrade v3.0.0-rc.5 <candidate-sha>
+```
+
+This mode replaces voters one at a time without maintenance. It commits
+transactions while an RC.5 leader and a candidate voter coexist, transfers
+leadership to the candidate voter, commits another transaction through the RC.5
+node, then upgrades the remaining voters. It verifies a post-activation write,
+unmarked mixed-version audit entries, a marked post-activation audit entry,
+equal account state and the audit/store checker on all three nodes. The source
+must be a published release and the candidate must contain this harness. Record
+the command and retained evidence in the RC.6 release validation report before
+claiming rolling compatibility; adding the test alone is not that evidence.
 
 The test creates a dedicated kind cluster and Chainsaw namespace. Three Pods
 mount separate persistent WAL and data claims and boot from an image containing
@@ -701,9 +852,10 @@ volumes. The target reads historical entries and writes `ExecutionBatch` or
 `SetClusterPolicyProposal` directly. Existing snapshots, backups and audit
 history need no rewrite or backfill. Native policy controls persist operational
 state without business audit entries. Historical policy audits remain readable
-with unchanged hashes. Incremental backups preserve newer policy in a separate
-manifest snapshot, including policy-only changes. No capability flag enables
-this format.
+with unchanged hashes. Current checkpoint backups include policy changes in
+the Pebble state, including policy-only changes. Legacy incremental backup
+artifacts are not supported by the current restore path. No capability flag
+enables this format.
 
 The first native payload appended to the WAL closes the rollback window for
 RC.3. Restarting RC.3 on that storage requires a separately validated recovery
@@ -726,7 +878,35 @@ revision check: it fails to decode the totals or reads them as zero. Other
 RPCs and HTTP clients are unaffected. See the
 [wire exception](../technical/architecture/subsystems/api/protocol-compatibility.md#exact-aggregate-totals-wire-exception-at-revision-40).
 
+## Forwarded preload gaps
+
+The RC.4 to RC.5 transition requires the operator-owned stopped restart above.
+Admission forwards a keyed order whose dependency discovery failed, marked
+`OrderTechnical.preload_unavailable`. RC.4 rejects the whole batch with the
+uncommitted `PRELOAD_UNAVAILABLE` before executing any order. RC.5 executes the
+batch in sequence and fails the forwarded order at its own position, so an
+earlier order's definitive rejection is audited and frozen under the
+idempotency key. A mixed RC.4 and RC.5 cluster would therefore write different
+audit and idempotency state for the same committed entry. The drain applies
+every committed entry under RC.4 before any RC.5 voter starts. The change has
+no persisted, snapshot, backup or wire format effect, and existing audit and
+idempotency records stay valid. A cluster not managed by the operator must
+drain and stop every RC.4 member before starting any RC.5 member.
+
 ## Change-specific notes
+
+### REST and gRPC input validation
+
+No persisted-state migration or stopped upgrade is needed for these fixes.
+Existing committed sink and ledger records still replay unchanged. New requests
+and retries must supply a sink name and type. Supply a source configuration
+when creating a `MIRROR` ledger. Omit the source when creating a `NORMAL` ledger.
+
+Use bare signed integers or booleans for typed textual filter values and quote
+string identifiers. For prepared-query execution, replace null with the
+intended value or omit an optional argument. Send a single JSON value in
+prepared-query requests; trailing whitespace is allowed. See
+[HTTP body and parameter semantics](../technical/architecture/subsystems/api/http-api.md#prepared-query-bodies-and-parameters).
 
 ### Mirror asset mappings
 
@@ -751,6 +931,18 @@ must drain and stop every member before starting any `rc.4` member. See
 A worker that finds assets v3 cannot represent among a mirror's stored volumes
 stops ingesting that mirror after the upgrade. Delete the mirror ledger and
 recreate it with the needed mappings.
+
+### Numscript version selectors
+
+`GetNumscript` resolves only canonical version selectors. Servers before this
+change read a selector with a leading zero as the version it parses to:
+`01.0.0` returned `1.0.0`, and `01` or `1.02` resolved like `1` or `1.2`. Such
+a selector now returns `404 NOT_FOUND` (gRPC `NotFound`), the same answer as a
+selector that is not a version. Saving a version and referencing one from a
+transaction already rejected these spellings. Clients that read with a leading
+zero must send the canonical form. This is a read-path change only; no
+persisted state, Raft entry or audit record changes, and no stopped upgrade is
+needed.
 
 ## Repairing historical transaction address indexes
 

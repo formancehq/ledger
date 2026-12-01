@@ -56,7 +56,7 @@ func runAuditQuery(src *generation.Source, ctx context.Context, client servicepb
 
 	stream, err := client.ListAuditEntries(readCtx, &servicepb.ListAuditEntriesRequest{
 		Options: &commonpb.ListOptions{
-			PageSize: uint32(requestedPageSize),
+			PageSize: modelWireSize(requestedPageSize),
 			Cursor:   cursor,
 			Reverse:  reverse,
 			Filter:   filter,
@@ -665,9 +665,9 @@ func auditPageViolation(entries []auditEntry, pageSize int, reverse bool, filter
 		}
 	}
 
+	var prev uint64
 	for i, e := range entries {
 		if i > 0 {
-			prev := entries[i-1].seq
 			if !reverse && e.seq <= prev {
 				return "ascending order violated"
 			}
@@ -692,6 +692,7 @@ func auditPageViolation(entries []auditEntry, pageSize int, reverse bool, filter
 		if !auditEntrySatisfies(filter, e) {
 			return "entry outside the filter"
 		}
+		prev = e.seq
 	}
 
 	return ""
@@ -793,6 +794,7 @@ var auditOrderTypeOfKind = map[string]string{
 	"updated_default_enforcement_mode": "update_default_enforcement_mode",
 	"saved_ledger_metadata":            "save_ledger_metadata",
 	"deleted_ledger_metadata":          "delete_ledger_metadata",
+	"saved_numscript":                  "save_numscript",
 }
 
 // auditOrderTypes are the tokens a filter may ask for: every kind this
@@ -801,7 +803,7 @@ var auditOrderTypes = []string{
 	"create_transaction", "revert_transaction", "add_metadata", "delete_metadata",
 	"set_metadata_field_type", "remove_metadata_field_type", "create_index", "drop_index",
 	"add_account_type", "remove_account_type", "update_default_enforcement_mode",
-	"save_ledger_metadata", "delete_ledger_metadata",
+	"save_ledger_metadata", "delete_ledger_metadata", "save_numscript",
 }
 
 // auditFiltersOrderType reports whether filter carries an order-type leaf.

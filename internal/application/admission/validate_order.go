@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"time"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -13,14 +14,17 @@ import (
 	"github.com/formancehq/ledger/v3/internal/adapter/v2/celrewrite"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
+	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/pkg/connectionurl"
 	"github.com/formancehq/ledger/v3/internal/pkg/semver"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-// validateOrder validates storage-safety invariants on a fully-constructed order
-// before it enters the Raft pipeline. This is the single validation gate for all
-// write paths (gRPC, HTTP, bulk).
+// validateOrder validates request safety on a fully-constructed order before it
+// enters the Raft pipeline, including clock-dependent cron viability that must
+// not run during apply. This is the single validation gate for all write paths
+// (gRPC, HTTP, bulk). Cron syntax failures remain audited FSM outcomes.
 func validateOrder(order *raftcmdpb.Order) error {
 	// VT unmarshalling does not guarantee valid UTF-8 for protobuf strings.
 	// Reject malformed input before it can become an audited failure fact:
@@ -60,7 +64,7 @@ func validateOrder(order *raftcmdpb.Order) error {
 		return &domain.BusinessError{Err: err}
 	}
 
-	if err := validateOrderSinkURL(order); err != nil {
+	if err := validateOrderSinkConfig(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
 
@@ -70,6 +74,21 @@ func validateOrder(order *raftcmdpb.Order) error {
 
 	if err := validateOrderSigningKey(order); err != nil {
 		return &domain.BusinessError{Err: err}
+	}
+	if scheduleOrder := order.GetSystemScoped().GetSetQueryCheckpointSchedule(); scheduleOrder != nil {
+		schedule, err := processing.CronParser.Parse(scheduleOrder.GetCron())
+		if err == nil && processing.NonPositiveCronInterval(scheduleOrder.GetCron()) {
+			return &domain.BusinessError{Err: &domain.ErrInvalidCronExpression{
+				Expression: scheduleOrder.GetCron(),
+				Details:    "schedule interval must be positive",
+			}}
+		}
+		if err == nil && schedule.Next(time.Now()).IsZero() {
+			return &domain.BusinessError{Err: &domain.ErrInvalidCronExpression{
+				Expression: scheduleOrder.GetCron(),
+				Details:    "schedule never fires",
+			}}
+		}
 	}
 
 	return nil
@@ -257,6 +276,8 @@ func validateOrderAccountAddresses(order *raftcmdpb.Order) domain.Describable {
 	}
 
 	switch d := apply.Apply.GetData().(type) {
+	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+		return domain.ValidateAccountMetadataAddresses(d.ExecuteNumscript.GetAccountMetadata())
 	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
 		return domain.ValidateAccountMetadataAddresses(d.CreateTransaction.GetAccountMetadata())
 	case *raftcmdpb.LedgerApplyOrder_AddMetadata:
@@ -281,6 +302,7 @@ func validateOrderAccountAddresses(order *raftcmdpb.Order) domain.Describable {
 // content source (no postings, no inline script, no script reference) and
 // orders that combine explicit postings with a script — both shapes silently
 // produce an unintended transaction at the FSM (#452).
+// Explicit postings must carry an amount; a present zero is valid.
 //
 // The "result must contain ≥1 posting" invariant — needed to catch numscripts
 // that execute fine but emit no postings — lives on the FSM
@@ -291,12 +313,17 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 		return nil
 	}
 
-	ct, ok := apply.Apply.GetData().(*raftcmdpb.LedgerApplyOrder_CreateTransaction)
-	if !ok {
+	var o *raftcmdpb.CreateTransactionOrder
+	var execute bool
+	switch data := apply.Apply.GetData().(type) {
+	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
+		o = data.CreateTransaction
+	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+		execute = true
+		o = &raftcmdpb.CreateTransactionOrder{Script: data.ExecuteNumscript.GetScript(), NumscriptReference: data.ExecuteNumscript.GetNumscriptReference(), Reference: data.ExecuteNumscript.GetReference()}
+	default:
 		return nil
 	}
-
-	o := ct.CreateTransaction
 	if len(o.GetReference()) > domain.MaxTransactionReferenceLength {
 		return domain.ErrTransactionReferenceTooLong
 	}
@@ -311,12 +338,21 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 	//     so an order with only `scriptReference: {}` is empty.
 	refPresent := o.GetNumscriptReference() != nil
 	refValid := refPresent && o.GetNumscriptReference().GetName() != ""
+	if execute && !hasInlineScript && !refValid {
+		return domain.ErrScriptRequired
+	}
 
 	switch {
 	case hasPostings && (hasInlineScript || refPresent):
 		return domain.ErrPostingsAndScriptConflict
 	case !hasPostings && !hasInlineScript && !refValid:
 		return domain.ErrEmptyTransaction
+	}
+
+	for _, posting := range o.GetPostings() {
+		if posting.GetAmount() == nil {
+			return ErrPostingAmountRequired
+		}
 	}
 
 	// An executable reference's selector — the literal "latest" or a full semver
@@ -418,13 +454,9 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 	}
 }
 
-// validateOrderMirrorSource enforces structural well-formedness on the
-// optional MirrorSource carried by a CreateLedger order. Mirror ledgers go
-// through the standard create path, so a missing/blank field reaches the
-// FSM and is only surfaced when the mirror worker actually tries to open a
-// connection -- well after the ledger has been persisted via Raft. This
-// gate fails fast at admission so a malformed mirror config is rejected
-// before it lands in the audit chain.
+// validateOrderMirrorSource requires a source for MIRROR creation and checks
+// its configuration before the order is proposed. Otherwise an unusable
+// source can reach the audit chain before the mirror worker sees it.
 func validateOrderMirrorSource(order *raftcmdpb.Order) domain.Describable {
 	// System-scoped orders carry no mirror source. The proto-generated
 	// GetLedgerScoped/GetPayload getters are nil-safe by themselves, but
@@ -440,8 +472,16 @@ func validateOrderMirrorSource(order *raftcmdpb.Order) domain.Describable {
 	}
 
 	src := create.CreateLedger.GetMirrorSource()
+	isMirror := create.CreateLedger.GetMode() == commonpb.LedgerMode_LEDGER_MODE_MIRROR
 	if src == nil {
+		if isMirror {
+			return ErrMirrorModeRequiresSource
+		}
+
 		return nil
+	}
+	if !isMirror {
+		return ErrMirrorSourceRequiresMirrorMode
 	}
 
 	// Compile the CEL rewrite rules before the order reaches the audit chain, so

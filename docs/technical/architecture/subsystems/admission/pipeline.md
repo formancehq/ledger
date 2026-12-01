@@ -29,8 +29,9 @@ sequenceDiagram
     A->>A: Resolve + validate caller capability
     A->>A: Health + maintenance check
     A->>A: Verify Ed25519 signature, unwrap batch
+    A->>A: Read committed policy snapshot
     A->>A: Convert requests → orders
-    A->>A: Extract preload Coverage
+    A->>A: Extract preload Coverage and select proposal capabilities
     A->>A: Resolve numscript + enrich Coverage
     A->>Pre: Build(aggregate, operations) → ExecutionPlan
     Pre->>Pre: Cache (gen0/gen1) → Pebble fallback
@@ -131,11 +132,22 @@ audit. See [the replay contract](idempotency.md#replay-after-metadata-limits-tig
 
 ### 5. Preload coverage extraction
 
-`extractPreloadNeeds()` — the function name kept the older word; the type it returns is `*plan.Coverage` — aggregates the per-order coverage declared by each order's converter, returning both the proposal-wide aggregate and the per-order slice the `coverage_bits` computation needs. **Each component owns its own declaration** (per [invariant #6](../../../../../AGENTS.md)): there is no central helper that introspects orders to compute what they read — the order's producer declares it upfront. Admission, the mirror worker, the events emitter and the idempotency-eviction scheduler each declare their own.
+`prepareBatchOrders()` reads a committed policy snapshot before converting
+requests to orders. It then calls `collectPreloadNeeds()` once for the batch.
+The collector fills `preparedBatchOrders.needs` with proposal-wide
+`plan.Coverage`, `perOrder` with the coverage used to compute `coverage_bits`,
+and `requiredCapabilities` with the selected proposal marker when the snapshot
+activates the capability and an order requires it. The selected marker is
+copied into the proposal before serialization.
+
+**Each component owns its own coverage declaration** (per
+[invariant #6](../../../../../AGENTS.md)): each order producer declares its
+read needs. Admission, the mirror worker, the events emitter and the
+idempotency-eviction scheduler each declare their own.
 
 ### 6. Numscript resolution + coverage enrichment
 
-For every `CreateTransaction` order backed by a script, `resolveScriptsAndEnrichNeeds()` resolves the `NumscriptReference` against an intra-batch overlay (programs being created in the same batch) and falls back to the persisted numscript library. Each resolved program is parsed for its account / metadata / volume dependencies; those become additional coverage entries on the `plan.Coverage` that step 5 already produced — this stage enriches that aggregate and the matching per-order entry in place, it does not build a new one. That is why it runs second: it takes the aggregate and per-order slices as parameters.
+For every script-backed `CreateTransaction` or `ExecuteNumscript` order, `resolveScriptsAndEnrichNeeds()` resolves the `NumscriptReference` against an intra-batch overlay (programs being created in the same batch) and falls back to the persisted numscript library. Each resolved program is parsed for its account / metadata / volume dependencies; those become additional coverage entries on the `plan.Coverage` that step 5 already produced — this stage enriches that aggregate and the matching per-order entry in place, it does not build a new one. That is why it runs second: it takes the aggregate and per-order slices as parameters. A script that emits account metadata but no postings can commit those updates through `ExecuteNumscript`, subject to the usual validation. The same script submitted through `CreateTransaction` returns `EMPTY_TRANSACTION`.
 
 This stage is the reason numscript is admission-time work, not FSM work: the FSM's apply path is forbidden from reading Pebble (see [FSM cache layers](../fsm/cache-layers.md)), so the program's dependencies must be turned into declared `plan.Coverage` entries before consensus.
 

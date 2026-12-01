@@ -305,11 +305,11 @@ func (s *replayStore) CreateTransaction(canonicalKey []byte, seq uint64, timesta
 	}
 
 	off := 26
-	binary.BigEndian.PutUint32(buf[off:], uint32(len(metaBytes)))
+	binary.BigEndian.PutUint32(buf[off:], uint32(len(metaBytes))) // #nosec G115 -- The checker stores a length prefix for a single protobuf record, which is limited to 2 GiB.
 	off += 4
 	copy(buf[off:], metaBytes)
 	off += len(metaBytes)
-	binary.BigEndian.PutUint32(buf[off:], uint32(len(postingsBytes)))
+	binary.BigEndian.PutUint32(buf[off:], uint32(len(postingsBytes))) // #nosec G115 -- The checker stores a length prefix for a single protobuf record, which is limited to 2 GiB.
 	off += 4
 	copy(buf[off:], postingsBytes)
 
@@ -742,7 +742,7 @@ func encodeTxBatch(ops [][]byte) ([]byte, error) {
 			return nil, fmt.Errorf("txOpBatch: op of %d bytes overflows the uint32 length frame", len(op))
 		}
 
-		binary.BigEndian.PutUint32(lenBuf[:], uint32(len(op)))
+		binary.BigEndian.PutUint32(lenBuf[:], uint32(len(op))) // #nosec G115 -- The preceding check bounds the operation length to uint32.
 		out = append(out, lenBuf[:]...)
 		out = append(out, op...)
 	}

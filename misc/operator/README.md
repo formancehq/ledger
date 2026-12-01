@@ -2,17 +2,16 @@
 
 Kubernetes operator for deploying and managing high-availability [Formance Ledger](https://github.com/formancehq/ledger) instances using Raft consensus.
 
-The embedded operator can require a complete StatefulSet stop when an image
-upgrade crosses a listed release boundary. RC.3 to RC.4 crosses a mandatory
-boundary because RC.3 cannot execute native proposal payloads and encodes
-mirror asset mappings differently. The operator
-uses the drain barrier available from RC.3 to stop writes and wait for durable replication,
+The embedded operator requires a complete StatefulSet stop when an image
+upgrade crosses one of its listed release boundaries (`mandatoryStopVersions`).
+The [server upgrade guide](../../docs/ops/upgrades.md#release-requirement-from-v300-rc1)
+lists each boundary and why it needs a stop. At such a boundary the operator
+uses the drain barrier to stop writes and wait for durable replication,
 retains the existing PVCs, waits for the old StatefulSet and Pods to disappear,
 then recreates the StatefulSet with the requested image. See the
 [stopped restart procedure](../../docs/ops/upgrades.md#operator-required-stopped-restart)
-for preflight, recovery and rollback limits. The rc.1-to-rc.2 transition
-uses a [maintenance-barrier rolling procedure](../../docs/ops/upgrades.md#account-metadata-address-validation):
-writes pause while voters are replaced one at a time. RC.2 to RC.3 remains rolling.
+for preflight, recovery and rollback limits. Other adjacent RC upgrades roll;
+the same guide names the transitions that also need a maintenance barrier.
 
 RC.4 to RC.5 is a second mandatory stopped boundary for the schema-3 control
 state migration and new native configuration/capability proposals. Keep the PVCs
@@ -130,6 +129,65 @@ audit records, backup formats, or service APIs.
 
 ## Derived object ownership
 
+### Credentials Secret ownership
+
+Canonical and replica Secrets created for a Credentials resource have a
+controller reference to its UID. The controller also records the canonical
+Secret UID and each replica UID in Credentials status. A Secret's owner
+reference is caller-supplied metadata, so it does not by itself authorize
+reading a seed, updating a Secret, or deleting one. A same-name
+Secret owned by another Credentials incarnation, or an unverified Secret in a
+desired namespace, blocks distribution and reports an error on Credentials.
+Unverified labeled Secrets outside desired namespaces are left untouched.
+The recorded UID and controller reference identify a current Secret when a
+label drifts; a desired Secret's label is repaired during reconciliation. Prior
+status references also locate replicas with missing labels for cleanup when
+their namespace is no longer desired. A same-name replacement with a different
+UID remains unverified even if it forges the controller reference.
+Deletes use the inspected Secret UID as a precondition, so replacement under
+the same name is retained for the next reconcile.
+
+On upgrade, a legacy Secret whose UID is not yet recorded can be claimed only
+when the existing Credentials status records its key ID, the seed derives that
+key ID and public key, and a replica's exact namespace and name appear in
+`status.distributedSecretRefs`. A current controller reference does not waive
+the seed check for these legacy entries. A verified canonical Secret is
+claimed by setting its controller reference before subsequent use. Its UID
+is recorded in the final status update after replica distribution and stale
+replica cleanup. Legacy Secrets lacking
+status key identity are not adopted or deleted. Recover them only after
+verifying the Secret and Credentials identity out of band and restoring the
+recorded status key ID and prior replica references. Adding an owner reference
+alone does not authenticate a Secret. A Credentials resource
+recreated under the same name cannot claim the prior incarnation's Secrets.
+When no targets remain, a preserved canonical seed keeps its key ID in status
+so a later reconcile can still verify it.
+If the canonical Secret is missing while status records a key ID, recovery
+requires a replica whose seed, public key, and key ID match that recorded
+identity. Otherwise reconciliation fails without creating a replacement key,
+including during pending bootstrap: a timed-out create may still complete, so
+the controller must not rotate the recorded identity. After confirming that no
+Secret was created and no key was published, an operator may clear both
+`status.keyID` and `status.bootstrapPending` to retry.
+When status has no key ID, reconciliation creates a fresh keypair instead of
+adopting a replica. Before writing the first Secret, it records the new key ID
+and `bootstrapPending` in status. If a later Secret or status write fails, a
+retry verifies any created Secrets against that key identity and resumes
+distribution. Successful
+distribution records the Secret UIDs and clears `bootstrapPending`. If the
+initial identity status write fails, no Secret is created. No seed is accepted
+solely because it has an owner reference.
+
+Bootstrap key identity status is durable before canonical creation. Canonical
+creation precedes replica writes, and the final status write records their UIDs
+after distribution and cleanup. A failed intermediate Secret write can leave a
+canonical and earlier replicas with `bootstrapPending` in status; their seed
+must match the recorded key before retry continues. A conflict on a metadata
+update leaves the old Secret unchanged and reconciliation retries.
+Replica and canonical deletes happen before finalizer removal; a failed delete
+keeps the finalizer for retry. No Ledger persisted, Raft, audit, or backup
+format changes are involved.
+
 Directly owned resources derived from a Cluster name carry a controller
 reference with that Cluster's UID; a name match is never proof of ownership.
 Pods instead carry the StatefulSet UID: the operator checks the Cluster to
@@ -153,6 +211,18 @@ owner references), and a pre-existing ServiceAccount named `ledger-<name>`
 for each guarded path and the accepted races.
 
 ## Mirror promotion recovery
+
+If creation may have committed but a retry returns `AlreadyExists`, the
+controller reads the live ledger with linearizable consistency and checkpoint 0
+before marking the CR Ready. An observed mirror with a now-normal spec stays
+Pending with `LedgerSynced=PromotionPending`, then enters the existing
+promotion flow on the next reconcile; only successful promotion marks it Ready.
+An observed normal ledger
+with a now-mirror spec remains Pending with `LedgerSynced=ModeMismatch`; this
+direction cannot be reconciled in place. Failed or ambiguous observations also
+remain Pending and retry. In either mismatch, `status.mode` reflects the
+observed mode and `status.appliedSpecHash` is left empty until the desired
+state is actually applied. This adds one bounded read only on `AlreadyExists`.
 
 When a Ready Ledger changes from mirror to normal mode, the controller first
 reads the target ledger with `ledgers get --json --consistency linearizable
@@ -264,16 +334,22 @@ selected interval at startup, including values supplied through that override.
 
 ## Backup scheduling
 
+`Backup.spec.schedule` is one optional cron string for checkpoint backups.
+`BackupRun.spec` contains only the immutable `backupRef`; a successful run
+records its checkpoint in `status.result`. The previous per-type CRD fields
+are removed. See the [CRD migration steps](../../docs/ops/backup-restore.md#crd-migration-for-checkpoint-only-scheduling)
+before upgrading an operator with existing Backup resources.
+
 Manual `BackupRun` resources use `spec.backupRef` to identify their parent in
 the same namespace. The reference is immutable from creation; create a new run
-to select another parent. Follow the [admission upgrade procedure](../../docs/technical/architecture/subsystems/backup/operator-scheduling.md#upgrading-parent-admission)
-for existing runs before updating CRDs. Association labels and owner references are not required
+to select another parent. Association labels and owner references are not required
 for parent accounting, history retention or sibling exclusion. Events from
 unowned runs also reconcile their referenced parent.
 
 Backup schedules preserve their completion cursors in `Backup.status` before
 pruning run history. Zero retention therefore preserves scheduling across
-operator restarts. See the [scheduling contract](../../docs/technical/architecture/subsystems/backup/operator-scheduling.md)
+operator restarts. If either history limit is negative, pruning reports an
+error before deleting any runs. See the [scheduling contract](../../docs/technical/architecture/subsystems/backup/operator-scheduling.md)
 and [backup operations guide](../../docs/ops/backup-restore.md#scheduling-with-the-kubernetes-operator).
 
 Static S3 credentials use `spec.destination.s3AccessKeyIdFrom` and
@@ -1240,6 +1316,19 @@ kubectl ledger --help
 
 ### Commands
 
+Pod discovery in `get` and `logs --all` uses the live Cluster-owned
+StatefulSet selector and filters by its controller UID. Service discovery uses
+the Cluster controller UID. Custom selector labels and rejected desired-label
+drift do not hide the live workload.
+
+PVCs in `get` and the `delete` confirmation are a display-only association by
+claim-template name and StatefulSet ordinal name, including retained claims
+without owner references or workload labels. When the StatefulSet is missing,
+the preview uses the fetched Cluster's `wal` and `data` claim names. These names
+do not prove claim ownership or authorize deletion. The plugin deletes only the
+Cluster CR; the configured retention policy controls claim removal.
+An existing StatefulSet with no claim templates produces an empty PVC preview.
+
 ```
 kubectl ledger list [-A]                  # List all Clusters
 kubectl ledger get <name>                 # Show detailed status
@@ -1257,6 +1346,13 @@ kubectl ledger credentials create <name>  # Create credentials with API key
 kubectl ledger credentials get-key <name> # Retrieve credentials API key
 kubectl ledger version                    # Print version info
 ```
+
+Commands and interactive resource selection report progress synchronously,
+without starting background spinners. Mutating commands print success or failure
+messages after the Kubernetes operation; backup waits also report their terminal
+outcome. `explain` reads the installed Cluster CRD once
+for both spec and status fields; each missing section independently falls back
+to the compiled schema.
 
 ### Examples
 
@@ -1317,6 +1413,16 @@ stops after the first pod. In that configuration, restart through the CR only
 
 ## Development
 
+### Internal reconciliation
+
+The Cluster controller delegates the stopped-upgrade phase machine to
+`stoppedUpgradeReconciler`, which receives explicit Kubernetes client, REST
+configuration, clientset, stop-version list, pod-exec dependencies, and narrow
+callbacks for claim finalization and adoption. The actor owns upgrade retention
+and claim checks; the Cluster controller keeps the ordinary workload
+reconciliation and claim finalizer entry points. Upgrade status patches commit
+before the in-memory status and resource version advance.
+
 ### Setup
 
 The project uses [Nix](https://nixos.org/) for reproducible development environments:
@@ -1340,19 +1446,47 @@ just build-plugin   # Build kubectl plugin
 just install-plugin # Install kubectl plugin to $GOPATH/bin
 ```
 
+From the repository root, run the complete API-server integration suite with
+the race detector and Kubernetes 1.32.x envtest assets:
+
+```bash
+nix develop .#operator-tests --command just operator-test-integration
+```
+
+`just operator-test-admission` in the same Nix shell runs the fast admission
+and BackupRun recovery subset. CI runs both recipes. Envtest does not run a
+kubelet, StatefulSet controller, or CSI driver. The Kind E2E suite below
+exercises kubelet and StatefulSet behavior with the `rancher.io/local-path`
+provisioner. Validate CSI driver behavior separately on a cluster with the
+intended CSI driver installed.
+
 ### End-to-end tests
 
-From `misc/operator/`, run `just test-e2e` to build the images, create the kind
-cluster, and run the Chainsaw scenarios. The scenarios using the opaque `e2e`
-Ledger tag run with the development Operator. The stopped rc.4-to-rc.5 upgrade
-scenario then runs with an Operator built as `v3.0.0-rc.5`, so the release
+From the repository root, enter the pinned E2E toolchain, then run the tests:
+
+```sh
+nix develop .#upgrade
+cd misc/operator
+just test-e2e
+```
+
+The `upgrade` shell provides Chainsaw, kind, kubectl, and the Docker client;
+a running Docker daemon is required. The recipes do not install missing
+Chainsaw binaries automatically.
+
+`just test-e2e` builds the images, creates the kind cluster, and runs the
+Chainsaw scenarios. The scenarios using the opaque `e2e` Ledger tag run with
+the development Operator. The stopped rc.4-to-rc.5 upgrade scenario then runs
+with an Operator built as `v3.0.0-rc.5`, so the release
 version admission check is exercised. After the images are loaded, use
 `just test-e2e-only` to rerun both groups without rebuilding the cluster.
 Use `just e2e-cluster-down` to remove it.
 
 ### JSON Schema
 
-`just generate` also writes standalone JSON Schema files under `config/crd/schemas/`:
+`just generate` also writes standalone JSON Schema files under `config/crd/schemas/`.
+The generator only accepts filenames with no directory component and confines
+its reads and writes to the configured CRD and schema directories.
 
 | File pattern | Contents |
 |--------------|----------|

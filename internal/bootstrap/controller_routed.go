@@ -239,7 +239,7 @@ func (b *RoutedController) GetTransaction(ctx context.Context, ledgerName string
 	return tx, err
 }
 
-func (b *RoutedController) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
+func (b *RoutedController) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
 	c, barrier, err := b.readCtrl(ctx)
 	if err != nil {
 		return nil, err
@@ -341,6 +341,15 @@ func (b *RoutedController) ListSigningKeys(ctx context.Context) (cursor.Cursor[*
 	}
 
 	return c.ListSigningKeys(ctx)
+}
+
+func (b *RoutedController) GetSigningConfig(ctx context.Context) (bool, error) {
+	c, _, err := b.readCtrl(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	return c.GetSigningConfig(ctx)
 }
 
 func (b *RoutedController) GetMetadataSchemaStatus(ctx context.Context, ledgerName string) (*servicepb.GetMetadataSchemaStatusResponse, error) {

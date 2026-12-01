@@ -143,6 +143,73 @@ func TestOpenAPISpec_BulkIdempotencyHeader(t *testing.T) {
 	require.True(t, header.Schema.Value.Type.Is("string"))
 }
 
+func TestOpenAPISpec_ExecuteNumscriptRequestSources(t *testing.T) {
+	t.Parallel()
+
+	doc, err := openapi3.NewLoader().LoadFromFile("../../../openapi.yml")
+	require.NoError(t, err)
+	schema := doc.Components.Schemas["ExecuteNumscriptRequest"].Value
+
+	for _, request := range []map[string]any{
+		{"script": map[string]any{"plain": "send [USD 1] (source = @world destination = @bank)"}},
+		{"scriptReference": map[string]any{"name": "transfer", "version": "1.0.0"}},
+		{"script": map[string]any{"plain": "x"}, "unknown": true},
+		{"script": map[string]any{"plain": "x"}, "postings": []any{}},
+		{"script": map[string]any{"plain": "x"}, "reference": "R"},
+	} {
+		require.NoError(t, schema.VisitJSON(request))
+	}
+
+	for _, request := range []map[string]any{
+		{},
+		{"script": map[string]any{"plain": "x"}, "scriptReference": map[string]any{"name": "transfer", "version": "1.0.0"}},
+	} {
+		require.Error(t, schema.VisitJSON(request))
+	}
+}
+
+func TestOpenAPISpec_BulkNumscriptMetadataResult(t *testing.T) {
+	t.Parallel()
+
+	doc, err := openapi3.NewLoader().LoadFromFile("../../../openapi.yml")
+	require.NoError(t, err)
+	data := doc.Components.Schemas["BulkResult"].Value.Properties["data"].Value
+	require.NoError(t, data.VisitJSON(map[string]any{
+		"users:alice": map[string]any{"owner": "customer", "verified": true},
+		"users:bob":   map[string]any{"limit": float64(42)},
+	}))
+	require.Error(t, data.VisitJSON(map[string]any{
+		"users:alice": []any{"owner"},
+	}))
+}
+
+func TestOpenAPISpec_EN3286IdempotencyHeaders(t *testing.T) {
+	t.Parallel()
+
+	doc, err := openapi3.NewLoader().LoadFromFile("../../../openapi.yml")
+	require.NoError(t, err)
+	for _, route := range []struct{ method, path string }{
+		{"POST", "/v3/{ledgerName}/account-types"},
+		{"DELETE", "/v3/{ledgerName}/account-types/{typeName}"},
+		{"PUT", "/v3/{ledgerName}/metadata-schema/{targetType}/{key}"},
+		{"DELETE", "/v3/{ledgerName}/metadata-schema/{targetType}/{key}"},
+		{"PUT", "/v3/{ledgerName}/account-types/default-enforcement-mode"},
+		{"PUT", "/v3/{ledgerName}/prepared-queries/{queryName}"},
+		{"DELETE", "/v3/{ledgerName}/prepared-queries/{queryName}"},
+	} {
+		operation := doc.Paths.Value(route.path).GetOperation(route.method)
+		require.NotNil(t, operation, "%s %s", route.method, route.path)
+		found := false
+		for _, parameter := range operation.Parameters {
+			if parameter.Value.In == "header" && parameter.Value.Name == "Idempotency-Key" {
+				require.False(t, parameter.Value.Required)
+				found = true
+			}
+		}
+		require.True(t, found, "%s %s must expose the retry key to SDK callers", route.method, route.path)
+	}
+}
+
 func TestOpenAPISpec_LogPayloadPreservation(t *testing.T) {
 	t.Parallel()
 

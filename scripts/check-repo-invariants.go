@@ -115,7 +115,16 @@ func repositoryFiles() ([]string, error) {
 			continue
 		}
 
-		files = append(files, string(part))
+		path := string(part)
+		if _, err := os.Lstat(path); err != nil {
+			if os.IsNotExist(err) {
+				// Git still lists tracked files deleted in the worktree.
+				continue
+			}
+
+			return nil, fmt.Errorf("stating %s: %w", path, err)
+		}
+		files = append(files, path)
 	}
 
 	return files, nil
@@ -135,7 +144,7 @@ func checkFile(path string) ([]finding, error) {
 		return nil, nil
 	}
 
-	source, err := os.ReadFile(path)
+	source, err := os.ReadFile(path) // #nosec G304 -- The contributor check reads files selected from its local checkout or CLI input.
 	if err != nil {
 		return nil, fmt.Errorf("reading file: %w", err)
 	}

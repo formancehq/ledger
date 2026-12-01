@@ -20,6 +20,7 @@ func TestPyroscopeCRDSecretBoundary(t *testing.T) {
 	} {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
+			// #nosec G304 -- The path is a committed CRD fixture selected by this test.
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
 			var crd apiextensionsv1.CustomResourceDefinition

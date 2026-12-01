@@ -85,7 +85,7 @@ func (s *benchScope) GetNextSequenceID() uint64 {
 	return s.nextSequence
 }
 
-func (s *benchScope) IncrementNextSequenceID() (uint64, domain.SerializableError) {
+func (s *benchScope) IncrementNextSequenceID() (uint64, domain.Describable) {
 	id := s.nextSequence
 	next, exhausted := domain.CheckedNextSequence(id, domain.SequenceCounterLog)
 	if exhausted != nil {
@@ -292,7 +292,7 @@ func BenchmarkProcessOrders_CreateTransaction(b *testing.B) {
 				for b.Loop() {
 					scope.reset()
 
-					if _, derr := processor.ProcessOrders(orders, factory, sink); derr != nil {
+					if _, derr := processor.ProcessOrders(orders, factory, sink, nil); derr != nil {
 						b.Fatal(derr)
 					}
 				}
@@ -328,7 +328,7 @@ func BenchmarkProcessOrders_ConfigurationChanges(b *testing.B) {
 				for b.Loop() {
 					scope.reset()
 
-					if _, derr := processor.ProcessOrders(orders, factory, sink); derr != nil {
+					if _, derr := processor.ProcessOrders(orders, factory, sink, nil); derr != nil {
 						b.Fatal(derr)
 					}
 				}
@@ -377,7 +377,7 @@ func BenchmarkProcessOrders_MirrorFillGap(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
 					scope.reset()
-					if _, derr := processor.ProcessOrders(orders, factory, sink); derr != nil {
+					if _, derr := processor.ProcessOrders(orders, factory, sink, nil); derr != nil {
 						b.Fatal(derr)
 					}
 				}

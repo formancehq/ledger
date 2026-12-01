@@ -32,7 +32,8 @@ func ReadNumscriptLatestVersion(attr *attributes.Attribute[*commonpb.NumscriptVe
 //   - "1.0.0"       → direct Get on the exact version
 //   - "1" / "1.2"   → highest matching semver (read-only partial selector)
 //
-// Returns nil if the numscript or version does not exist.
+// Returns nil if the numscript or version does not exist, or if the selector
+// is not one of these forms in canonical spelling ("01.0.0", "1.02", "x").
 func ReadNumscript(
 	versionAttr *attributes.Attribute[*commonpb.NumscriptVersionValue],
 	contentAttr *attributes.Attribute[*commonpb.NumscriptInfo],
@@ -53,13 +54,13 @@ func ReadNumscript(
 		return readNumscriptExact(contentAttr, reader, ledgerName, name, latestVersion)
 	}
 
-	major, minor, patch, depth, err := semver.ParsePartial(version)
+	major, minor, _, depth, err := semver.ParsePartial(version)
 	if err != nil {
 		return nil, nil
 	}
 
 	if depth == 3 {
-		return readNumscriptExact(contentAttr, reader, ledgerName, name, fmt.Sprintf("%d.%d.%d", major, minor, patch))
+		return readNumscriptExact(contentAttr, reader, ledgerName, name, version)
 	}
 
 	return resolvePartialVersion(contentAttr, reader, ledgerName, name, major, minor, depth)
@@ -129,8 +130,9 @@ func ReadAllNumscriptVersions(
 	for _, entry := range entries {
 		info := entry.Value
 		versions = append(versions, &commonpb.NumscriptVersionEntry{
-			Version:   info.GetVersion(),
-			CreatedAt: info.GetCreatedAt(),
+			Version:     info.GetVersion(),
+			CreatedAt:   info.GetCreatedAt(),
+			Description: info.GetDescription(),
 		})
 	}
 

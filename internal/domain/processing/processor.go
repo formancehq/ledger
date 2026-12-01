@@ -3,6 +3,7 @@ package processing
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/zeebo/blake3"
@@ -12,6 +13,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -41,6 +43,7 @@ type RequestProcessor struct {
 // apply-child handlers. Per-batch fields (caches) are owned by the
 // *RequestProcessor and live for the lifetime of a ProcessOrders call.
 type Context struct {
+	requiredCapabilities []uint32
 	// auditReplay executes recorded business intent without operational quotas.
 	auditReplay bool
 
@@ -96,6 +99,10 @@ type Context struct {
 	NumscriptCache *numscript.NumscriptCache
 	CompiledTypes  map[string][]accounttype.CompiledType
 	AssetCache     map[string]cachedAssetPrecision
+}
+
+func (ctx *Context) hasCapability(id capabilities.CapabilityID) bool {
+	return slices.Contains(ctx.requiredCapabilities, uint32(id))
 }
 
 // NewRequestProcessor creates a new RequestProcessor with the given meter.
@@ -230,17 +237,19 @@ func (r *OrdersResult) recordCreatedLog(log *commonpb.Log) bool {
 // Successive calls return independent scopes — the previous scope's
 // coverage map is never mutated. Per-order isolation is therefore
 // structural: order N's scope cannot read keys declared by order M.
-func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.SerializableError) {
-	return p.processOrders(orders, scopeFactory, sink, false)
+// requiredCapabilities is the declaration persisted on the proposal; nil
+// retains historical unmarked behavior.
+func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
+	return p.processOrders(orders, scopeFactory, sink, false, requiredCapabilities)
 }
 
-// ProcessAuditedOrders verifies recorded business effects. Operational quotas
-// are live admission/apply concerns, not historical business invariants.
-func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink) (*OrdersResult, domain.SerializableError) {
-	return p.processOrders(orders, scopeFactory, sink, true)
+// ProcessAuditedOrders replays recorded business effects under their persisted
+// capability declaration. Operational quotas are live apply concerns.
+func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
+	return p.processOrders(orders, scopeFactory, sink, true, requiredCapabilities)
 }
 
-func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool) (*OrdersResult, domain.SerializableError) {
+func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
 	clear(p.compiledTypesCache)
 	clear(p.assetCache)
 
@@ -250,6 +259,7 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	// orchestrators.
 	ctx := &Context{
 		auditReplay:          auditReplay,
+		requiredCapabilities: slices.Clone(requiredCapabilities),
 		NumscriptCache:       p.numscriptCache,
 		CompiledTypes:        p.compiledTypesCache,
 		AssetCache:           p.assetCache,
@@ -268,6 +278,18 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	stagedTransactions := 0
 
 	for i, order := range orders {
+		// Admission forwarded this order without a preload only so the FSM
+		// dedup gate could replay an earlier outcome under the batch's key.
+		// Reaching it means every earlier order applied and there is nothing
+		// to replay: fail here, in sequence, so an earlier order's definitive
+		// rejection wins over this preparation gap. The marker sits before the
+		// skip matcher on purpose: a skippable_reasons whitelist cannot turn a
+		// never-prepared order into a skip. The flag is part of the committed
+		// order bytes, so every voter reaches the same verdict.
+		if order.GetTechnical().GetPreloadUnavailable() {
+			return nil, domain.ErrPreloadUnavailable
+		}
+
 		orderScope, scopeErr := scopeFactory.NewScope(order.GetTechnical().GetCoverageBits())
 		if scopeErr != nil {
 			// Invariant violation surfaced by the FSM: the execution plan
@@ -529,7 +551,7 @@ func hashOrder(order *raftcmdpb.Order, buf []byte) (hash []byte, grownBuf []byte
 // This entry point is kept for callers that don't already hold a Context
 // (tests, recovery flows). It allocates a transient Context wrapping the
 // processor's per-batch caches and forwards to processOrder.
-func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commonpb.LogPayload, domain.SerializableError) {
+func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commonpb.LogPayload, domain.Describable) {
 	ctx := &Context{
 		metadataBudget:       &commandMetadataBudget{bytes: domain.OrderMetadataSize(order)},
 		NumscriptCache:       p.numscriptCache,
@@ -545,7 +567,7 @@ func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commo
 // (and clears per-apply fields) before delegating to a wrapper-level
 // dispatcher. The ledger name is passed explicitly to ledger-scoped
 // handlers; system-scoped handlers don't receive it.
-func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context) (*commonpb.LogPayload, domain.SerializableError) {
+func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	ctx.Scope = s
 	// Stage this order's admission-derived inputs hash (from OrderTechnical) for
 	// the stale-inputs check in the numscript producer, which only sees the
@@ -570,7 +592,7 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 // extracts the wrapper-level ledger name once and passes it explicitly
 // to each handler — keeping ctx free of an "always present for half the
 // dispatch table" field.
-func processLedgerScoped(ls *raftcmdpb.LedgerScopedOrder, ctx *Context) (*commonpb.LogPayload, domain.SerializableError) {
+func processLedgerScoped(ls *raftcmdpb.LedgerScopedOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	ledger := ls.GetLedger()
 	switch payload := ls.GetPayload().(type) {
 	case *raftcmdpb.LedgerScopedOrder_Apply:
@@ -602,7 +624,7 @@ func processLedgerScoped(ls *raftcmdpb.LedgerScopedOrder, ctx *Context) (*common
 
 // processSystemScoped dispatches a system-scoped order payload. These commands
 // affect cluster or global state and are never attributed to a single ledger.
-func processSystemScoped(ss *raftcmdpb.SystemScopedOrder, ctx *Context) (*commonpb.LogPayload, domain.SerializableError) {
+func processSystemScoped(ss *raftcmdpb.SystemScopedOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	switch payload := ss.GetPayload().(type) {
 	case *raftcmdpb.SystemScopedOrder_RegisterSigningKey:
 		return processRegisterSigningKey(payload.RegisterSigningKey, ctx)

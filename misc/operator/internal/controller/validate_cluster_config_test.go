@@ -14,6 +14,8 @@ import (
 )
 
 func TestValidatePeerPortImmutability(t *testing.T) {
+	t.Parallel()
+
 	cluster := newTestCluster("ledger", &ledgerv1alpha1.NetworkPolicySpec{})
 	cluster.Spec.GrpcPeerPort = 8890
 
@@ -26,6 +28,9 @@ func TestValidatePeerPortImmutability(t *testing.T) {
 
 	statefulSet.Spec.Template.Spec.Containers[0].Env[0].Value = "8890"
 	require.NoError(t, validatePeerPortImmutability(cluster, statefulSet))
+
+	statefulSet.Spec.Template.Spec.Containers[0].Env[0].Value = "2147483648"
+	require.ErrorContains(t, validatePeerPortImmutability(cluster, statefulSet), "existing StatefulSet has invalid GRPC_PEER_PORT")
 }
 
 func TestValidateSpec_NameLengthBoundary(t *testing.T) {

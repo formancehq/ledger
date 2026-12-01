@@ -89,12 +89,12 @@ func (g *BucketGrpcClient) GetTransaction(ctx context.Context, ledgerName string
 	return resp.GetTransaction(), nil
 }
 
-func (g *BucketGrpcClient) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
+func (g *BucketGrpcClient) ListTransactions(ctx context.Context, ledgerName string, pageSize uint32, afterTxID *uint64, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Transaction], error) {
 	stream, err := g.client.ListTransactions(ctx, &servicepb.ListTransactionsRequest{
 		Ledger: ledgerName,
 		Options: &commonpb.ListOptions{
 			PageSize: pageSize,
-			Cursor:   uint64ResumeToken(afterTxID),
+			Cursor:   transactionResumeToken(afterTxID),
 			Reverse:  reverse,
 			Filter:   filter,
 		},
@@ -460,6 +460,15 @@ func (g *BucketGrpcClient) ListNumscriptVersions(ctx context.Context, ledger, na
 	return resp.GetLatestVersion(), resp.GetVersions(), nil
 }
 
+func (g *BucketGrpcClient) GetSigningConfig(ctx context.Context) (bool, error) {
+	resp, err := g.client.GetSigningConfig(ctx, &servicepb.GetSigningConfigRequest{})
+	if err != nil {
+		return false, err
+	}
+
+	return resp.GetRequireSignatures(), nil
+}
+
 func (g *BucketGrpcClient) GetEventsSinks(ctx context.Context) ([]*commonpb.SinkConfig, []*commonpb.SinkStatus, error) {
 	resp, err := g.client.GetEventsSinks(ctx, &servicepb.GetEventsSinksRequest{})
 	if err != nil {
@@ -500,3 +509,12 @@ func (g *BucketGrpcClient) ListIndexes(ctx context.Context, req *servicepb.ListI
 }
 
 var _ ctrl.Controller = (*BucketGrpcClient)(nil)
+
+// transactionResumeToken preserves an explicit transaction ID zero.
+func transactionResumeToken(after *uint64) string {
+	if after == nil {
+		return ""
+	}
+
+	return pagecursor.Cursor{Key: strconv.FormatUint(*after, 10)}.Encode()
+}

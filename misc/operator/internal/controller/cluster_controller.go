@@ -86,7 +86,8 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 
 	// Credentials is cluster-scoped while Cluster is namespaced, so Kubernetes
 	// cannot garbage-collect the generated credential through an owner reference.
-	// Use a Cluster finalizer to remove it explicitly.
+	// Use a Cluster finalizer to remove it explicitly. Claims detached by a
+	// stopped upgrade are not garbage-collected either.
 	if !ledger.DeletionTimestamp.IsZero() {
 		r.claimTemplateRetries.forget(req.NamespacedName)
 		if err := r.deleteOperatorCredentials(ctx, ledger); err != nil {
@@ -99,7 +100,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 			}
 		}
 
-		return ctrl.Result{}, nil
+		return r.finalizeUpgradeClaims(ctx, ledger)
 	}
 	if !controllerutil.ContainsFinalizer(ledger, operatorCredentialsFinalizer) {
 		controllerutil.AddFinalizer(ledger, operatorCredentialsFinalizer)
@@ -597,11 +598,11 @@ func validatePeerPortImmutability(ledger *ledgerv1alpha1.Cluster, statefulSet *a
 		if env.Name != "GRPC_PEER_PORT" {
 			continue
 		}
-		persistedPort, err := strconv.Atoi(env.Value)
+		persistedPort, err := strconv.ParseInt(env.Value, 10, 32)
 		if err != nil {
 			return fmt.Errorf("existing StatefulSet has invalid GRPC_PEER_PORT %q: %w", env.Value, err)
 		}
-		if int32(persistedPort) != grpcPeerPort(ledger) {
+		if persistedPort != int64(grpcPeerPort(ledger)) {
 			return fmt.Errorf("grpcPeerPort is immutable after initialization: StatefulSet uses %d, requested %d", persistedPort, grpcPeerPort(ledger))
 		}
 

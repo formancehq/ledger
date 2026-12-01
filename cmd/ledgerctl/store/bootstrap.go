@@ -119,11 +119,10 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 	}
 
 	manifest := *manifestPtr
+	if err := backup.ValidateCheckpointOnlyManifest(&manifest); err != nil {
+		spinner.Fail("Unsupported backup manifest")
 
-	if manifest.Checkpoint == nil && len(manifest.Exports) == 0 {
-		spinner.Fail("Manifest contains no checkpoint and no exports")
-
-		return cmdutil.Displayed(errors.New("manifest contains no data to restore"))
+		return cmdutil.Displayed(err)
 	}
 
 	var checkpointFiles int
@@ -131,8 +130,7 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 		checkpointFiles = len(manifest.Checkpoint.Files)
 	}
 
-	spinner.Success(fmt.Sprintf("Manifest loaded: %d checkpoint files, %d export segments",
-		checkpointFiles, len(manifest.Exports)))
+	spinner.Success(fmt.Sprintf("Manifest loaded: %d checkpoint files", checkpointFiles))
 
 	stagingDir := filepath.Join(dataDir, "restore-staging")
 	var files map[string]backup.CheckpointFile
@@ -150,33 +148,6 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 	dlSpinner.Success(fmt.Sprintf("Downloaded %d checkpoint files (%s)", len(files), cmdutil.FormatBytes(totalBytes)))
 
 	logger := logging.NopZap()
-
-	// Restore incremental history and operational state, including policy-only updates.
-	if len(manifest.Exports) > 0 || manifest.ClusterPolicy != nil {
-		exportSpinner := cmdutil.StartSpinner("Applying incremental backup state...")
-
-		exportStore, err := dal.OpenDirect(stagingDir, logger)
-		if err != nil {
-			exportSpinner.Fail("Failed to open staging for exports")
-
-			return cmdutil.Displayed(err)
-		}
-
-		if err := backup.ApplyExportsAndRebuild(cmd.Context(), logger, storage, exportStore, &manifest); err != nil {
-			_ = exportStore.Close()
-			exportSpinner.Fail("Failed to apply export segments")
-
-			return cmdutil.Displayed(err)
-		}
-
-		if err := exportStore.Close(); err != nil {
-			exportSpinner.Fail("Failed to close staging after exports")
-
-			return cmdutil.Displayed(err)
-		}
-
-		exportSpinner.Success(fmt.Sprintf("Restored incremental state (%d history segments)", len(manifest.Exports)))
-	}
 
 	// Open staging as read-only to read metadata.
 
@@ -226,7 +197,7 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	// Prepare attributes for backup (Global-zone resets; no compaction).
+	// Clear source cluster-local zones and cache without compacting attributes.
 	prepareSpinner := cmdutil.StartSpinner("Preparing attributes for restore compatibility...")
 
 	prepareStore, err := dal.OpenDirect(stagingDir, logger)
@@ -268,7 +239,7 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 
 	// Create checkpoint 0 via hard-link
 	checkpointsDir := filepath.Join(dataDir, "checkpoints")
-	if err := os.MkdirAll(checkpointsDir, 0o755); err != nil {
+	if err := os.MkdirAll(checkpointsDir, 0o750); err != nil {
 		return fmt.Errorf("creating checkpoints directory: %w", err)
 	}
 
@@ -348,7 +319,7 @@ func printBootstrapPreview(lastAppliedIndex, lastAppliedTimestamp uint64, ledger
 	var timestampStr string
 
 	if lastAppliedTimestamp > 0 {
-		t := time.UnixMicro(int64(lastAppliedTimestamp))
+		t := time.UnixMicro(int64(lastAppliedTimestamp)) // #nosec G115 -- The checkpoint timestamp is a persisted Unix microsecond value from the signed time.Time range.
 		timestampStr = t.Format(time.RFC3339)
 	} else {
 		timestampStr = "N/A"
@@ -389,9 +360,7 @@ func runBootstrapValidation(ctx context.Context, stagingDir string, logger loggi
 	}
 
 	attrs := attributes.New()
-	// nil readStore: this path validates a local staging store from a backup,
-	// with no peer read-index store, so the reverse-map orphan pass is skipped.
-	checker := check.NewChecker(store, attrs, nil, logger)
+	checker := check.NewChecker(store, attrs, logger)
 
 	pterm.Info.Println("Validating backup integrity...")
 
@@ -438,7 +407,7 @@ func runBootstrapValidation(ctx context.Context, stagingDir string, logger loggi
 // use its pathname. Failed attempts may leave staging; the next attempt resets it.
 func downloadBootstrapCheckpoint(ctx context.Context, storage backup.Storage, dataDir string, files map[string]backup.CheckpointFile) (_ uint64, retErr error) {
 	// dataDir is selected by the local operator, not by the backup manifest.
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return 0, fmt.Errorf("creating data directory: %w", err)
 	}
 	dataRoot, err := os.OpenRoot(dataDir)
@@ -507,7 +476,7 @@ func downloadBootstrapCheckpoint(ctx context.Context, storage backup.Storage, da
 		if err != nil {
 			return 0, fmt.Errorf("writing file %s: %w", filename, err)
 		}
-		totalBytes += uint64(n)
+		totalBytes += uint64(n) // #nosec G115 -- The byte count returned by io.Copy is nonnegative.
 	}
 
 	return totalBytes, nil

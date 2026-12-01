@@ -33,8 +33,11 @@ func newTestReplayStore(t *testing.T) *replayStore {
 }
 
 func strMetaMap(entries ...string) map[string]*commonpb.MetadataValue {
+	if len(entries)%2 != 0 {
+		panic("test metadata requires key-value pairs")
+	}
 	m := make(map[string]*commonpb.MetadataValue, len(entries)/2)
-	for i := 0; i < len(entries); i += 2 {
+	for i := 0; i+1 < len(entries); i += 2 {
 		m[entries[i]] = &commonpb.MetadataValue{Type: &commonpb.MetadataValue_StringValue{StringValue: entries[i+1]}}
 	}
 

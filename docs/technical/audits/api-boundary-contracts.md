@@ -26,7 +26,44 @@ they do not provide a focused inventory of transport presence, codecs, limits,
 schemas and stream framing. This domain adds that inventory to the native audit
 workflow without adding a runner or changing product guarantees.
 
+## REST and gRPC parity regressions
+
+Use the `REST and gRPC business parity` specs in
+`tests/e2e/business/api_parity_test.go`. The fixture exercises both
+transports and checks ledger identity after URL decoding, exact aggregate
+totals and typed filter results, and list results at fractional date bounds.
+It rereads public state after malformed prepared-query writes and shared
+admission refusals, including `MIRROR` creation without a source. Adapter
+tests cover lexical round-tripping, complete-body
+validation and the size boundary. The common admission rules affect new
+requests only; do not replay historical records under the new validators.
+
 ## Evidence contract
+
+For a new transaction, exercise the registered HTTP create route, atomic HTTP
+Apply and service gRPC Apply. A missing posting amount must fail before Raft,
+including when an earlier order in the batch is valid. On the transaction
+route, JSON `null` reaches the same presence validation; atomic HTTP Apply's
+strict decoder rejects `null` earlier. Check the resulting validation response,
+no new transaction or audit log, and successful reuse of the unconsumed key
+with a corrected posting. Numeric and decimal-string HTTP zero and a present
+empty gRPC `Uint256` must produce a stored amount of zero. Use
+`tests/e2e/business/posting_amount_required_test.go` as the routed oracle;
+adapter helper tests alone do not establish the shared admission boundary.
+Historical committed orders are outside this new-request check.
+
+For a Numscript execution containing account metadata changes but no postings,
+trace the `/numscripts/execute` HTTP route, service Apply response and `ledgerctl
+numscripts execute` separately. The execution route returns 204 with no transaction
+body; a posting-producing execution returns 201 with its transaction. The
+create-transaction route requires postings and rejects a script without them
+with `EMPTY_TRANSACTION`.
+The CLI must present either result from the same execute command. In public
+LedgerLog JSON, the `ACCOUNT_METADATA_UPDATED` data object is directly an
+account-address-to-metadata map, without an `accountMetadata` wrapper. A
+metadata-only execution cannot claim a transaction ID or accept a transaction reference.
+Check the response discriminator rather than inferring a transaction from the
+request's ExecuteNumscript action name.
 
 For each hypothesis, identify a registered entry point, its middleware or
 interceptors, the original input, the exact conversion chain, the downstream
@@ -291,6 +328,14 @@ through that factory. These checks establish keyed recovery, not non-commit or
 safe unkeyed replay; those identities remain owned by
 `idempotency-retries-partial-failures`.
 
+A service handler that ends with `Canceled` after its incoming deadline has
+passed is reported as `DeadlineExceeded`; `Canceled` before that deadline, or
+without one, is unchanged. grpc-go's own deadline timer cancels the handler
+context and can fire before the context's deadline timer, so a forwarded call
+otherwise fails with `Canceled` that no caller issued. A caller usually stops
+waiting first, so check the written status with the caller stalled, as
+`TestForwardedCallEndedByIncomingDeadlineIsDeadlineExceeded` does.
+
 The broad adapter and CLI globs locate request builders, shared encoders and
 existing tests. They do not authorize auditing every subsystem reachable from
 those directories. Bucket, Cluster and Restore service request/response adapters
@@ -368,7 +413,7 @@ Initial creation metadata is one CreateLedger operation, returned by default in 
 
 Does initial metadata survive HTTP decoding, the service request and order unchanged, including integers beyond JSON float precision, omitted/null inputs and a schema type mismatch? Do malformed keys/scalars reject before any ledger is created?
 
-See [the creation contract](../architecture/subsystems/api/atomic-ledger-creation.md) for the authorized semantics and regression evidence. Treat HTTP response/forwarding, actual FSM readback, keyed replay, nonempty checkpoint-plus-delta restore, and primary-projection tampering as separate evidence oracles; a helper-only test does not prove every boundary.
+See [the creation contract](../architecture/subsystems/api/atomic-ledger-creation.md) for the authorized semantics and regression evidence. Treat HTTP response/forwarding, actual FSM readback, keyed replay, second complete checkpoint after a meaningful mutation, and primary-projection tampering as separate evidence oracles; a helper-only test does not prove every boundary.
 
 ## HTTP event sink mutations
 
@@ -485,8 +530,9 @@ continueOnFailure while retaining every element result. Dedicated forwarded
 signing ErrorInfo uses domain `ledger.signing` and reason/status pairs
 MISSING_SIGNATURE/Unauthenticated or INVALID_SIGNATURE and
 UNKNOWN_KEY_ID/PermissionDenied; preserve original gRPC status/message. Only
-validated pairs gain classifiable 401/403 handling, and the public codes remain
-UNAUTHENTICATED/PERMISSION_DENIED. Bare/foreign auth errors retain 500. Probe wrong
+validated pairs gain classifiable 401/403 handling, and the public HTTP
+`errorCode` is that reason, identical for local and forwarded refusals and in
+bulk elements. Bare/foreign auth errors retain 500. Probe wrong
 domains, reasons and statuses separately from a real signature rejection.
 
 This domain owns conversion, exact-byte forwarding, media/schema/error

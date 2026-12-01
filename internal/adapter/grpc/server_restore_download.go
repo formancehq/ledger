@@ -150,8 +150,8 @@ func (s *RestoreServiceServerImpl) GetDownloadStatus(_ context.Context, req *res
 		TotalBytes:      job.totalBytes.Load(),
 		CurrentFile:     currentFile,
 		ErrorMessage:    job.errMessage,
-		StartedAtUnix:   uint64(job.startedAt),
-		FinishedAtUnix:  uint64(job.finishedAt),
+		StartedAtUnix:   uint64(max(job.startedAt, 0)),  // #nosec G115 -- max bounds the Unix timestamp below by zero.
+		FinishedAtUnix:  uint64(max(job.finishedAt, 0)), // #nosec G115 -- max bounds the Unix timestamp below by zero.
 	}, nil
 }
 
@@ -269,14 +269,11 @@ func (s *RestoreServiceServerImpl) prepareDownload(
 	}
 
 	manifest := *manifestPtr
-
-	hasCheckpoint := manifest.Checkpoint != nil && len(manifest.Checkpoint.Files) > 0
-	if !hasCheckpoint && len(manifest.Exports) == 0 {
-		return nil, nil, status.Error(codes.FailedPrecondition,
-			"backup manifest contains no checkpoint files and no export segments")
+	if err := backup.ValidateCheckpointOnlyManifest(&manifest); err != nil {
+		return nil, nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 
-	if hasCheckpoint && len(manifest.Checkpoint.Files) > maxRestoreManifestFiles {
+	if len(manifest.Checkpoint.Files) > maxRestoreManifestFiles {
 		return nil, nil, status.Errorf(codes.FailedPrecondition,
 			"backup manifest declares %d files (max %d); refusing to download",
 			len(manifest.Checkpoint.Files), maxRestoreManifestFiles)
@@ -288,7 +285,7 @@ func (s *RestoreServiceServerImpl) prepareDownload(
 		return nil, nil, fmt.Errorf("cleaning staging directory: %w", err)
 	}
 
-	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+	if err := os.MkdirAll(stagingDir, 0o750); err != nil {
 		return nil, nil, fmt.Errorf("creating staging directory: %w", err)
 	}
 
@@ -296,8 +293,8 @@ func (s *RestoreServiceServerImpl) prepareDownload(
 }
 
 // executeDownload transitions the job to RUNNING, downloads every checkpoint
-// file in parallel, then opens the staging store and applies incremental
-// exports. The returned store is non-nil only on success.
+// file in parallel, then opens the complete staging store. The returned store
+// is non-nil only on success.
 func (s *RestoreServiceServerImpl) executeDownload(
 	ctx context.Context,
 	job *downloadJob,
@@ -334,12 +331,6 @@ func (s *RestoreServiceServerImpl) executeDownload(
 		return nil, fmt.Errorf("opening staging store: %w", err)
 	}
 
-	if err := backup.ApplyExportsAndRebuild(ctx, s.logger, storage, stagingStore, manifest); err != nil {
-		_ = stagingStore.Close()
-
-		return nil, fmt.Errorf("applying export segments: %w", err)
-	}
-
 	return stagingStore, nil
 }
 
@@ -352,17 +343,35 @@ func (s *RestoreServiceServerImpl) downloadCheckpointFiles(
 	storage backup.Storage,
 	manifest *backup.Manifest,
 	stagingDir string,
-) error {
+) (retErr error) {
+	root, err := os.OpenRoot(stagingDir)
+	if err != nil {
+		return fmt.Errorf("opening staging directory: %w", err)
+	}
+	defer func() { retErr = errors.Join(retErr, root.Close()) }()
+
+	names := make(map[string]string, len(manifest.Checkpoint.Files))
+	for filename := range manifest.Checkpoint.Files {
+		name, err := safeStagingName(filename)
+		if err != nil {
+			return status.Errorf(codes.InvalidArgument, "invalid manifest entry: %v", err)
+		}
+		if previous, ok := names[name]; ok {
+			return status.Errorf(codes.InvalidArgument, "manifest entries %q and %q have the same staging name", previous, filename)
+		}
+		names[name] = filename
+	}
+
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(s.parallelism)
 
-	for filename, cf := range manifest.Checkpoint.Files {
+	for localName, filename := range names {
 		g.Go(func() error {
 			if err := gctx.Err(); err != nil {
 				return err
 			}
 
-			return s.downloadOneFile(gctx, job, storage, stagingDir, filename, cf)
+			return s.downloadOneFile(gctx, job, storage, root, localName, filename, manifest.Checkpoint.Files[filename])
 		})
 	}
 
@@ -384,16 +393,12 @@ func (s *RestoreServiceServerImpl) downloadOneFile(
 	ctx context.Context,
 	job *downloadJob,
 	storage backup.Storage,
-	stagingDir string,
+	root *os.Root,
+	localName string,
 	filename string,
 	cf backup.CheckpointFile,
 ) error {
-	destPath, err := safeStagingPath(stagingDir, filename)
-	if err != nil {
-		return status.Errorf(codes.InvalidArgument, "invalid manifest entry: %v", err)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+	if err := root.MkdirAll(filepath.Dir(localName), 0o750); err != nil {
 		return fmt.Errorf("creating directory for %s: %w", filename, err)
 	}
 
@@ -411,7 +416,7 @@ func (s *RestoreServiceServerImpl) downloadOneFile(
 
 	defer func() { _ = reader.Close() }()
 
-	outFile, err := os.Create(destPath)
+	outFile, err := root.OpenFile(localName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("creating file %s: %w", filename, err)
 	}
@@ -428,7 +433,7 @@ func (s *RestoreServiceServerImpl) downloadOneFile(
 	}
 
 	job.filesDownloaded.Add(1)
-	job.bytesDownloaded.Add(uint64(n))
+	job.bytesDownloaded.Add(uint64(n)) // #nosec G115 -- CopyVerified returns a nonnegative byte count on success.
 
 	return nil
 }

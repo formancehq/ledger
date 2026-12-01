@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -942,7 +943,7 @@ func (fsm *Machine) CommitPreparedBatch(ctx context.Context, pb *PreparedBatch) 
 	previousPersisted := fsm.lastPersistedIndex.Load()
 	fsm.publishApplied(pb.lastAppliedIndex)
 
-	if pb.lastAppliedIndex != previousPersisted+uint64(pb.entryCount) {
+	if pb.lastAppliedIndex != previousPersisted+uint64(pb.entryCount) { // #nosec G115 -- The entry count is nonnegative.
 		if fsm.logger.Enabled(logging.DebugLevel) {
 			fsm.logger.WithFields(map[string]any{
 				"previousPersisted": previousPersisted,
@@ -1047,7 +1048,7 @@ func (fsm *Machine) Preload(executionPlan *raftcmdpb.ExecutionPlan, batch *dal.W
 		}
 		seen[key] = struct{}{}
 		if plan.GetValue() != nil {
-			if err := fsm.cacheSnapshotter.ValidatePreload(plan.GetId(), byte(plan.GetAttrCode()), plan.GetValue()); err != nil {
+			if err := fsm.cacheSnapshotter.ValidatePreload(plan.GetId(), byte(plan.GetAttrCode()), plan.GetValue()); err != nil { // #nosec G115 -- The attribute code was checked by validatePlan before use.
 				return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("plans[%d]: invalid preload: %v", i, err)}
 			}
 		}
@@ -1119,7 +1120,7 @@ func (fsm *Machine) Preload(executionPlan *raftcmdpb.ExecutionPlan, batch *dal.W
 			continue
 		}
 
-		attrCode := byte(plan.GetAttrCode())
+		attrCode := byte(plan.GetAttrCode()) // #nosec G115 -- The attribute code was checked by validatePlan before use.
 
 		// Seed: MirrorPreload writes gen0+gen1 with the Pebble-loaded
 		// payload. Gen1-wins semantics preserve any fresher value a
@@ -1232,7 +1233,7 @@ func containsDrainRelease(proposal *raftcmdpb.Proposal) bool {
 // checkStaleProposal rejects proposals whose predicted index or cache epoch
 // doesn't match the current state. This detects stale proposals admitted with
 // an inflated IndexTracker or before a cache reset.
-func (fsm *Machine) checkStaleProposal(raftIndex uint64, proposal *raftcmdpb.Proposal) domain.SerializableError {
+func (fsm *Machine) checkStaleProposal(raftIndex uint64, proposal *raftcmdpb.Proposal) domain.Describable {
 	if predicted := proposal.GetPredictedIndex(); predicted != 0 && predicted != raftIndex {
 		if fsm.logger.Enabled(logging.TraceLevel) {
 			fsm.logger.WithFields(map[string]any{
@@ -1296,11 +1297,11 @@ func (fsm *Machine) checkStaleProposal(raftIndex uint64, proposal *raftcmdpb.Pro
 //
 // Admission ships bits that don't match the AttributeCoverage slice →
 // *ErrCoverageMiss or *domain.ErrInvalidExecutionPlan. Both are
-// SerializableErrors with KindInternal. Surfacing
+// UncommittedFailures with KindInternal. Surfacing
 // them via ApplyResult.Error rejects the proposal as a business error instead
 // of wedging the FSM apply loop; the proposal is malformed, but the FSM state
 // is not (no cache mutation lands before Merge).
-func planInvariantFailure(err error) domain.SerializableError {
+func planInvariantFailure(err error) domain.Describable {
 	if miss, ok := errors.AsType[*ErrCoverageMiss](err); ok {
 		return miss
 	}
@@ -1409,7 +1410,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	// Native policy controls are operational consensus state: no business log,
 	// audit sequence, idempotency outcome or HLC advancement.
-	var controlErr domain.SerializableError
+	var controlErr domain.Describable
 	isControl := true
 	switch control := proposal.GetPayload().(type) {
 	case *raftcmdpb.Proposal_SetClusterPolicy:
@@ -1500,8 +1501,8 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	// Compute the effective date using the HLC to guarantee monotonicity.
 	// Keep the previous value: a proposal that returns without an audit entry
-	// must not advance the durable clock, because incremental restore rebuilds
-	// post-checkpoint HLC progress from audited timestamps alone.
+	// must not advance the durable clock, so an uncommitted rejection cannot
+	// change the effective date of a later accepted proposal.
 	previousTimestamp := fsm.State.LastAppliedTimestamp
 	effectiveDate := &commonpb.Timestamp{Data: fsm.State.AdvanceHLC(proposal.GetDate().GetData())}
 
@@ -1543,7 +1544,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	var (
 		proposalHash []byte
 		logs         []*raftcmdpb.CreatedLogOrReference
-		err          domain.SerializableError
+		err          domain.Describable
 		replayed     bool
 	)
 
@@ -1605,22 +1606,6 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		return result, nil
 	}
 
-	// Admission forwards a keyed proposal with an unavailable preload only so
-	// the dedup gate above can replay an earlier committed outcome. Without one,
-	// preparation never completed: no order was executed and there is no
-	// business verdict to commit to the audit chain or idempotency registry.
-	// Check the entire batch before processing any order.
-	if err == nil {
-		for _, order := range orders {
-			if order.GetTechnical().GetPreloadUnavailable() {
-				fsm.State.LastAppliedTimestamp = previousTimestamp
-				result.Error = &domain.BusinessError{Err: domain.ErrPreloadUnavailable}
-
-				return result, nil
-			}
-		}
-	}
-
 	// Process the proposal unless the dedup gate rejected it as a conflict
 	// (err set). Handlers see the gated Scope facade for state reads/writes;
 	// cross-order signals (schedule, sink config, cleanup, ...) are derived
@@ -1630,7 +1615,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	// never re-walks `logs` to rebuild them.
 	var ordersResult *processing.OrdersResult
 	if err == nil {
-		ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer)
+		ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer, proposal.GetRequiredCapabilities())
 		if ordersResult != nil {
 			logs = ordersResult.Logs
 		}
@@ -1660,18 +1645,30 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	}
 
 	if err != nil {
-		// FAILURE: write audit entry and return business error. `err` is
-		// produced by processor.ProcessOrders which now returns Describable
-		// directly — no boundary cast, no fallback path.
+		// FAILURE: write audit entry and return business error. Uncommitted
+		// failures returned above; every remaining failure is an audited
+		// business rejection by contract.
+		audited, ok := errors.AsType[domain.SerializableError](err)
+		if !ok {
+			assert.Unreachable("non-auditable order failure reached the audit path", map[string]any{
+				"raftIndex":  raftIndex,
+				"proposalID": proposal.GetId(),
+				"reason":     err.Reason(),
+			})
+
+			return nil, fmt.Errorf("invariant: order failure %q is neither uncommitted nor auditable (raft index %d, proposal %d): %w",
+				err.Reason(), raftIndex, proposal.GetId(), err)
+		}
+
 		failureEntry := auditpb.AuditEntryFromVTPool()
-		failureEntry.Outcome = &auditpb.AuditEntry_Failure{Failure: buildAuditFailure(err)}
+		failureEntry.Outcome = &auditpb.AuditEntry_Failure{Failure: buildAuditFailure(audited)}
 		appendErr := writeAuditEntry(failureEntry, nil, "failure")
 		failureEntry.ReturnToVTPool()
 		if appendErr != nil {
 			return nil, appendErr
 		}
 
-		if recErr := fsm.recordIdempotencyFailure(batch, idempotencyKey, proposalHash, err, effectiveDate.GetData(), idempotencyExpiresAt); recErr != nil {
+		if recErr := fsm.recordIdempotencyFailure(batch, idempotencyKey, proposalHash, audited, effectiveDate.GetData(), idempotencyExpiresAt); recErr != nil {
 			return nil, recErr
 		}
 
@@ -1718,15 +1715,27 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 			return result, nil
 		}
+		audited, ok := errors.AsType[domain.SerializableError](err)
+		if !ok {
+			assert.Unreachable("non-auditable transient validation failure reached the audit path", map[string]any{
+				"raftIndex":  raftIndex,
+				"proposalID": proposal.GetId(),
+				"reason":     err.Reason(),
+			})
+
+			return nil, fmt.Errorf("invariant: transient validation failure %q is neither uncommitted nor auditable (raft index %d, proposal %d): %w",
+				err.Reason(), raftIndex, proposal.GetId(), err)
+		}
+
 		transientFailureEntry := auditpb.AuditEntryFromVTPool()
-		transientFailureEntry.Outcome = &auditpb.AuditEntry_Failure{Failure: buildAuditFailure(err)}
+		transientFailureEntry.Outcome = &auditpb.AuditEntry_Failure{Failure: buildAuditFailure(audited)}
 		appendErr := writeAuditEntry(transientFailureEntry, nil, "transient validation failure")
 		transientFailureEntry.ReturnToVTPool()
 		if appendErr != nil {
 			return nil, appendErr
 		}
 
-		if recErr := fsm.recordIdempotencyFailure(batch, idempotencyKey, proposalHash, err, effectiveDate.GetData(), idempotencyExpiresAt); recErr != nil {
+		if recErr := fsm.recordIdempotencyFailure(batch, idempotencyKey, proposalHash, audited, effectiveDate.GetData(), idempotencyExpiresAt); recErr != nil {
 			return nil, recErr
 		}
 
@@ -1758,7 +1767,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	if idempotencyKey != "" && len(createdLogs) > 0 {
 		value := &commonpb.IdempotencyKeyValue{
 			FirstLogSequence: createdLogs[0].GetSequence(),
-			LogCount:         uint32(len(createdLogs)),
+			LogCount:         uint32(len(createdLogs)), // #nosec G115 -- The count is bounded by a single committed protobuf entry.
 			Hash:             proposalHash,
 			CreatedAt:        effectiveDate.GetData(),
 			ExpiresAt:        idempotencyExpiresAt,
@@ -1889,9 +1898,9 @@ func (fsm *Machine) writeProposalAuditEntry(batch *dal.WriteSession, proposal *r
 	entry.Sequence = fsm.State.NextAuditSequenceID
 	entry.Timestamp = effectiveDate
 	entry.ProposalId = proposal.GetId()
-	entry.OrderCount = uint32(len(proposals.BatchOrders(proposal)))
+	entry.OrderCount = uint32(len(proposals.BatchOrders(proposal))) // #nosec G115 -- The count is bounded by a single committed protobuf entry.
 	entry.Ledgers = extractLedgers(orders)
-	entry.HashVersion = uint32(fsm.State.HashGenerator.Algorithm())
+	entry.HashVersion = uint32(fsm.State.HashGenerator.Algorithm()) // #nosec G115 -- HashAlgorithm uses nonnegative enum values.
 	entry.CallerSnapshot = proposal.GetCallerSnapshot()
 	// Batch identity, bound into the hash chain. For a keyed batch a fresh
 	// Idempotency carries the client key plus the server-derived expires_at
@@ -1902,6 +1911,7 @@ func (fsm *Machine) writeProposalAuditEntry(batch *dal.WriteSession, proposal *r
 		entry.Idempotency = &commonpb.Idempotency{Key: idem.GetKey(), ExpiresAt: idempotencyExpiresAt}
 	}
 	entry.Signature = proposal.GetSignature()
+	entry.RequiredCapabilities = slices.Clone(proposal.GetRequiredCapabilities())
 
 	items := buildAuditItems(serializedOrders, logs)
 

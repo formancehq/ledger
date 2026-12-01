@@ -2278,6 +2278,135 @@ func NewListSigningKeysRequestListReader(s []*ListSigningKeysRequest) ListSignin
 	return listSigningKeysRequestListReadonly(s)
 }
 
+// GetSigningConfigRequestReader provides read-only access to GetSigningConfigRequest.
+// Call Mutate() to obtain a mutable clone.
+type GetSigningConfigRequestReader interface {
+	Mutate() *GetSigningConfigRequest
+}
+
+type getSigningConfigRequestReadonly GetSigningConfigRequest
+
+func (r *getSigningConfigRequestReadonly) Mutate() *GetSigningConfigRequest {
+	return (*GetSigningConfigRequest)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this GetSigningConfigRequest.
+func (m *GetSigningConfigRequest) AsReader() GetSigningConfigRequestReader {
+	if m == nil {
+		return nil
+	}
+	return (*getSigningConfigRequestReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this GetSigningConfigRequest.
+func (m *GetSigningConfigRequest) Mutate() *GetSigningConfigRequest {
+	return m.CloneVT()
+}
+
+// GetSigningConfigRequestListReader provides read-only iteration over []*GetSigningConfigRequest.
+type GetSigningConfigRequestListReader interface {
+	Len() int
+	Get(i int) GetSigningConfigRequestReader
+	Range(yield func(int, GetSigningConfigRequestReader) bool)
+}
+
+type getSigningConfigRequestListReadonly []*GetSigningConfigRequest
+
+func (l getSigningConfigRequestListReadonly) Len() int { return len(l) }
+
+func (l getSigningConfigRequestListReadonly) Get(i int) GetSigningConfigRequestReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l getSigningConfigRequestListReadonly) Range(yield func(int, GetSigningConfigRequestReader) bool) {
+	for i, v := range l {
+		var r GetSigningConfigRequestReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewGetSigningConfigRequestListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewGetSigningConfigRequestListReader(s []*GetSigningConfigRequest) GetSigningConfigRequestListReader {
+	return getSigningConfigRequestListReadonly(s)
+}
+
+// GetSigningConfigResponseReader provides read-only access to GetSigningConfigResponse.
+// Call Mutate() to obtain a mutable clone.
+type GetSigningConfigResponseReader interface {
+	GetRequireSignatures() bool
+	Mutate() *GetSigningConfigResponse
+}
+
+type getSigningConfigResponseReadonly GetSigningConfigResponse
+
+func (r *getSigningConfigResponseReadonly) GetRequireSignatures() bool {
+	return (*GetSigningConfigResponse)(r).GetRequireSignatures()
+}
+
+func (r *getSigningConfigResponseReadonly) Mutate() *GetSigningConfigResponse {
+	return (*GetSigningConfigResponse)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this GetSigningConfigResponse.
+func (m *GetSigningConfigResponse) AsReader() GetSigningConfigResponseReader {
+	if m == nil {
+		return nil
+	}
+	return (*getSigningConfigResponseReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this GetSigningConfigResponse.
+func (m *GetSigningConfigResponse) Mutate() *GetSigningConfigResponse {
+	return m.CloneVT()
+}
+
+// GetSigningConfigResponseListReader provides read-only iteration over []*GetSigningConfigResponse.
+type GetSigningConfigResponseListReader interface {
+	Len() int
+	Get(i int) GetSigningConfigResponseReader
+	Range(yield func(int, GetSigningConfigResponseReader) bool)
+}
+
+type getSigningConfigResponseListReadonly []*GetSigningConfigResponse
+
+func (l getSigningConfigResponseListReadonly) Len() int { return len(l) }
+
+func (l getSigningConfigResponseListReadonly) Get(i int) GetSigningConfigResponseReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l getSigningConfigResponseListReadonly) Range(yield func(int, GetSigningConfigResponseReader) bool) {
+	for i, v := range l {
+		var r GetSigningConfigResponseReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewGetSigningConfigResponseListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewGetSigningConfigResponseListReader(s []*GetSigningConfigResponse) GetSigningConfigResponseListReader {
+	return getSigningConfigResponseListReadonly(s)
+}
+
 // SetMaintenanceModeRequestReader provides read-only access to SetMaintenanceModeRequest.
 // Call Mutate() to obtain a mutable clone.
 type SetMaintenanceModeRequestReader interface {
@@ -2976,6 +3105,7 @@ type SaveNumscriptRequestReader interface {
 	GetContent() string
 	GetVersion() string
 	GetLedger() string
+	GetDescription() string
 	Mutate() *SaveNumscriptRequest
 }
 
@@ -2995,6 +3125,10 @@ func (r *saveNumscriptRequestReadonly) GetVersion() string {
 
 func (r *saveNumscriptRequestReadonly) GetLedger() string {
 	return (*SaveNumscriptRequest)(r).GetLedger()
+}
+
+func (r *saveNumscriptRequestReadonly) GetDescription() string {
+	return (*SaveNumscriptRequest)(r).GetDescription()
 }
 
 func (r *saveNumscriptRequestReadonly) Mutate() *SaveNumscriptRequest {
@@ -4152,6 +4286,172 @@ func (m createTransactionPayload_accountMetadataMapReadonly) Range(yield func(st
 	}
 }
 
+// ExecuteNumscriptPayloadReader provides read-only access to ExecuteNumscriptPayload.
+// Call Mutate() to obtain a mutable clone.
+type ExecuteNumscriptPayloadReader interface {
+	GetScript() commonpb.ScriptReader
+	GetScriptReference() ScriptReferenceReader
+	GetTimestamp() commonpb.TimestampReader
+	GetMetadata() ExecuteNumscriptPayload_MetadataMapReader
+	GetAccountMetadata() ExecuteNumscriptPayload_AccountMetadataMapReader
+	GetReference() string
+	Mutate() *ExecuteNumscriptPayload
+}
+
+type executeNumscriptPayloadReadonly ExecuteNumscriptPayload
+
+func (r *executeNumscriptPayloadReadonly) GetScript() commonpb.ScriptReader {
+	v := (*ExecuteNumscriptPayload)(r).GetScript()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *executeNumscriptPayloadReadonly) GetScriptReference() ScriptReferenceReader {
+	v := (*ExecuteNumscriptPayload)(r).GetScriptReference()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *executeNumscriptPayloadReadonly) GetTimestamp() commonpb.TimestampReader {
+	v := (*ExecuteNumscriptPayload)(r).GetTimestamp()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *executeNumscriptPayloadReadonly) GetMetadata() ExecuteNumscriptPayload_MetadataMapReader {
+	return executeNumscriptPayload_metadataMapReadonly((*ExecuteNumscriptPayload)(r).GetMetadata())
+}
+
+func (r *executeNumscriptPayloadReadonly) GetAccountMetadata() ExecuteNumscriptPayload_AccountMetadataMapReader {
+	return executeNumscriptPayload_accountMetadataMapReadonly((*ExecuteNumscriptPayload)(r).GetAccountMetadata())
+}
+
+func (r *executeNumscriptPayloadReadonly) GetReference() string {
+	return (*ExecuteNumscriptPayload)(r).GetReference()
+}
+
+func (r *executeNumscriptPayloadReadonly) Mutate() *ExecuteNumscriptPayload {
+	return (*ExecuteNumscriptPayload)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this ExecuteNumscriptPayload.
+func (m *ExecuteNumscriptPayload) AsReader() ExecuteNumscriptPayloadReader {
+	if m == nil {
+		return nil
+	}
+	return (*executeNumscriptPayloadReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this ExecuteNumscriptPayload.
+func (m *ExecuteNumscriptPayload) Mutate() *ExecuteNumscriptPayload {
+	return m.CloneVT()
+}
+
+// ExecuteNumscriptPayloadListReader provides read-only iteration over []*ExecuteNumscriptPayload.
+type ExecuteNumscriptPayloadListReader interface {
+	Len() int
+	Get(i int) ExecuteNumscriptPayloadReader
+	Range(yield func(int, ExecuteNumscriptPayloadReader) bool)
+}
+
+type executeNumscriptPayloadListReadonly []*ExecuteNumscriptPayload
+
+func (l executeNumscriptPayloadListReadonly) Len() int { return len(l) }
+
+func (l executeNumscriptPayloadListReadonly) Get(i int) ExecuteNumscriptPayloadReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l executeNumscriptPayloadListReadonly) Range(yield func(int, ExecuteNumscriptPayloadReader) bool) {
+	for i, v := range l {
+		var r ExecuteNumscriptPayloadReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewExecuteNumscriptPayloadListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewExecuteNumscriptPayloadListReader(s []*ExecuteNumscriptPayload) ExecuteNumscriptPayloadListReader {
+	return executeNumscriptPayloadListReadonly(s)
+}
+
+// ExecuteNumscriptPayload_MetadataMapReader provides read-only access to ExecuteNumscriptPayload.Metadata.
+type ExecuteNumscriptPayload_MetadataMapReader interface {
+	Len() int
+	Get(k string) (commonpb.MetadataValueReader, bool)
+	Range(yield func(string, commonpb.MetadataValueReader) bool)
+}
+
+type executeNumscriptPayload_metadataMapReadonly map[string]*commonpb.MetadataValue
+
+func (m executeNumscriptPayload_metadataMapReadonly) Len() int { return len(m) }
+
+func (m executeNumscriptPayload_metadataMapReadonly) Get(k string) (commonpb.MetadataValueReader, bool) {
+	v, ok := m[k]
+	if !ok || v == nil {
+		return nil, ok
+	}
+	return v.AsReader(), true
+}
+
+func (m executeNumscriptPayload_metadataMapReadonly) Range(yield func(string, commonpb.MetadataValueReader) bool) {
+	for k, v := range m {
+		var r commonpb.MetadataValueReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(k, r) {
+			return
+		}
+	}
+}
+
+// ExecuteNumscriptPayload_AccountMetadataMapReader provides read-only access to ExecuteNumscriptPayload.AccountMetadata.
+type ExecuteNumscriptPayload_AccountMetadataMapReader interface {
+	Len() int
+	Get(k string) (commonpb.MetadataMapReader, bool)
+	Range(yield func(string, commonpb.MetadataMapReader) bool)
+}
+
+type executeNumscriptPayload_accountMetadataMapReadonly map[string]*commonpb.MetadataMap
+
+func (m executeNumscriptPayload_accountMetadataMapReadonly) Len() int { return len(m) }
+
+func (m executeNumscriptPayload_accountMetadataMapReadonly) Get(k string) (commonpb.MetadataMapReader, bool) {
+	v, ok := m[k]
+	if !ok || v == nil {
+		return nil, ok
+	}
+	return v.AsReader(), true
+}
+
+func (m executeNumscriptPayload_accountMetadataMapReadonly) Range(yield func(string, commonpb.MetadataMapReader) bool) {
+	for k, v := range m {
+		var r commonpb.MetadataMapReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(k, r) {
+			return
+		}
+	}
+}
+
 // RevertTransactionPayloadReader provides read-only access to RevertTransactionPayload.
 // Call Mutate() to obtain a mutable clone.
 type RevertTransactionPayloadReader interface {
@@ -4275,6 +4575,7 @@ type LedgerActionReader interface {
 	GetAddAccountType() AddAccountTypeRequestReader
 	GetRemoveAccountType() RemoveAccountTypeRequestReader
 	GetSetDefaultEnforcementMode() SetDefaultEnforcementModeRequestReader
+	GetExecuteNumscript() ExecuteNumscriptPayloadReader
 	WhichData() LedgerAction_DataReaderCase
 	Mutate() *LedgerAction
 }
@@ -4337,6 +4638,14 @@ func (r *ledgerActionReadonly) GetSetDefaultEnforcementMode() SetDefaultEnforcem
 	return v.SetDefaultEnforcementMode.AsReader()
 }
 
+func (r *ledgerActionReadonly) GetExecuteNumscript() ExecuteNumscriptPayloadReader {
+	v, ok := (*LedgerAction)(r).GetData().(*LedgerAction_ExecuteNumscript)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.ExecuteNumscript.AsReader()
+}
+
 // LedgerAction_DataReaderCase identifies a selected oneof arm by its protobuf field number.
 type LedgerAction_DataReaderCase int32
 
@@ -4349,6 +4658,7 @@ const (
 	LedgerAction_DataReaderCase_AddAccountType            LedgerAction_DataReaderCase = 5
 	LedgerAction_DataReaderCase_RemoveAccountType         LedgerAction_DataReaderCase = 6
 	LedgerAction_DataReaderCase_SetDefaultEnforcementMode LedgerAction_DataReaderCase = 7
+	LedgerAction_DataReaderCase_ExecuteNumscript          LedgerAction_DataReaderCase = 8
 )
 
 func (r *ledgerActionReadonly) WhichData() LedgerAction_DataReaderCase {
@@ -4367,6 +4677,8 @@ func (r *ledgerActionReadonly) WhichData() LedgerAction_DataReaderCase {
 		return LedgerAction_DataReaderCase_RemoveAccountType
 	case *LedgerAction_SetDefaultEnforcementMode:
 		return LedgerAction_DataReaderCase_SetDefaultEnforcementMode
+	case *LedgerAction_ExecuteNumscript:
+		return LedgerAction_DataReaderCase_ExecuteNumscript
 	default:
 		return LedgerAction_DataReaderCase_Unset
 	}

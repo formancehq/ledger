@@ -129,6 +129,19 @@ func TestValidateOrder_TransactionReferenceFactBound(t *testing.T) {
 	require.ErrorIs(t, validateOrder(order), domain.ErrTransactionReferenceTooLong)
 }
 
+func TestValidateOrder_ExecuteNumscriptReferenceFactBound(t *testing.T) {
+	t.Parallel()
+	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_ExecuteNumscript{ExecuteNumscript: &raftcmdpb.ExecuteNumscriptOrder{
+				Script:    &commonpb.Script{Plain: "send [USD/2 1] (source = @world destination = @users:alice)"},
+				Reference: strings.Repeat("r", domain.MaxTransactionReferenceLength+1),
+			}},
+		}},
+	}}}
+	require.ErrorIs(t, validateOrder(order), domain.ErrTransactionReferenceTooLong)
+}
+
 func TestValidateOrder_LedgerName(t *testing.T) {
 	t.Parallel()
 
@@ -1027,6 +1040,26 @@ func TestValidateOrderContent(t *testing.T) {
 			},
 		},
 		{
+			name: "posting without amount",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD"}},
+			},
+			wantErr: ErrPostingAmountRequired,
+		},
+		{
+			name: "second posting without amount",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{posting, {Source: "world", Destination: "users:alice", Asset: "USD"}},
+			},
+			wantErr: ErrPostingAmountRequired,
+		},
+		{
+			name: "posting with explicit zero amount",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD", Amount: &commonpb.Uint256{}}},
+			},
+		},
+		{
 			name: "inline script only",
 			ct: &raftcmdpb.CreateTransactionOrder{
 				Script: &commonpb.Script{Plain: "send [USD 1] (source = @world destination = @a)"},
@@ -1108,13 +1141,13 @@ func TestValidateOrder_MirrorIAMRegion(t *testing.T) {
 		wantMsg string
 	}{
 		{
-			name: "no mirror source",
-			src:  nil,
+			name:    "no mirror source",
+			wantErr: ErrMirrorModeRequiresSource,
 		},
 		{
 			name: "postgres mirror without IAM auth",
 			src: &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Postgres{
-				Postgres: &commonpb.PostgresMirrorSourceConfig{Dsn: "postgres://user:pass@host:5432/db"},
+				Postgres: &commonpb.PostgresMirrorSourceConfig{Dsn: "postgres://user:pass@host:5432/db"}, // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			}},
 		},
 		{

@@ -47,13 +47,6 @@ func (*ErrCoverageMiss) Kind() domain.ErrorKind { return domain.KindInternal }
 func (*ErrCoverageMiss) Reason() string         { return domain.ErrReasonCoverageMiss }
 func (*ErrCoverageMiss) UncommittedFailure()    {}
 
-// Processing still requires SerializableError for errors propagated through
-// its handlers. This method exists for that interface only: the FSM observes
-// UncommittedFailure before attempting to build an AuditFailure.
-func (e *ErrCoverageMiss) FailureDetails() *commonpb.FailureDetails {
-	return nil // Admission contract violations are never audited outcomes.
-}
-
 // PublicDetails hides cache keys and Raft position from API error responses.
 // Error() retains diagnostic values for operator logs.
 func (*ErrCoverageMiss) PublicDetails() (string, map[string]string, bool) {
@@ -205,7 +198,7 @@ func applyPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage, c
 				return err
 			}
 
-			counts[coverageSlotIndex[byte(plans[bit].GetAttrCode())]]++
+			counts[coverageSlotIndex[byte(plans[bit].GetAttrCode())]]++ // #nosec G115 -- validatePlan bounds the attribute code to a byte before use.
 		}
 	}
 
@@ -221,7 +214,7 @@ func applyPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage, c
 			b &= b - 1
 
 			plan := plans[bit]
-			slot := coverageSlotIndex[byte(plan.GetAttrCode())]
+			slot := coverageSlotIndex[byte(plan.GetAttrCode())] // #nosec G115 -- validatePlan bounds the attribute code to a byte before use.
 			coverage[slot] = append(coverage[slot], attributes.U128FromBytes(plan.GetId().GetId()))
 		}
 	}
@@ -248,7 +241,7 @@ func applyAllPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage
 			return err
 		}
 
-		counts[coverageSlotIndex[byte(plan.GetAttrCode())]]++
+		counts[coverageSlotIndex[byte(plan.GetAttrCode())]]++ // #nosec G115 -- validatePlan bounds the attribute code to a byte before use.
 	}
 
 	for i, n := range counts {
@@ -258,7 +251,7 @@ func applyAllPlans(coverage *coverageSlots, plans []*raftcmdpb.AttributeCoverage
 	}
 
 	for _, plan := range plans {
-		slot := coverageSlotIndex[byte(plan.GetAttrCode())]
+		slot := coverageSlotIndex[byte(plan.GetAttrCode())] // #nosec G115 -- validatePlan bounds the attribute code to a byte before use.
 		coverage[slot] = append(coverage[slot], attributes.U128FromBytes(plan.GetId().GetId()))
 	}
 

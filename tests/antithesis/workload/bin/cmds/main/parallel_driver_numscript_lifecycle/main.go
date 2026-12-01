@@ -29,10 +29,13 @@ func numscriptVersions(src *generation.Source) (string, string) {
 	}
 	// Leave room for an increment even at the uint32 boundary. Derive the
 	// later version from the first; independent draws cannot guarantee order.
+	drawComponent := func() uint32 {
+		return uint32(src.Uint64Range(0, math.MaxUint32-1)) // #nosec G115 -- the generator bounds the result below MaxUint32.
+	}
 	first := semver.Version{
-		Major: uint32(src.Uint64Range(0, math.MaxUint32-1)),
-		Minor: uint32(src.Uint64Range(0, math.MaxUint32-1)),
-		Patch: uint32(src.Uint64Range(0, math.MaxUint32-1)),
+		Major: drawComponent(),
+		Minor: drawComponent(),
+		Patch: drawComponent(),
 	}
 	later := first
 	switch src.Intn(3) {

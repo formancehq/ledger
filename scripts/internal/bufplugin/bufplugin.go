@@ -19,7 +19,7 @@ const (
 // Environment builds the plugin from repoRoot into binDir and returns the
 // current environment with binDir prepended to PATH.
 func Environment(repoRoot, binDir string) ([]string, error) {
-	cmd := exec.Command("go", "build", "-o", filepath.Join(binDir, binaryName), ".")
+	cmd := exec.Command("go", "build", "-o", filepath.Join(binDir, binaryName), ".") // #nosec G204 -- The contributor check invokes the local Go compiler with a separate output path argument.
 	cmd.Dir = filepath.Join(repoRoot, sourceDir)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("building %s: %w\n%s", sourceDir, err, output)

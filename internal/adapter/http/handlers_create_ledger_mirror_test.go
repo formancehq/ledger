@@ -90,7 +90,7 @@ func TestHandleCreateLedger_MirrorModePostgres(t *testing.T) {
 		}).AnyTimes()
 	srv := newTestServer(t, backend)
 
-	body := `{"mode":"MIRROR","mirrorSource":{"ledgerName":"default","type":"postgres","dsn":"postgres://user:pass@host:5432/ledger"}}`
+	body := `{"mode":"MIRROR","mirrorSource":{"ledgerName":"default","type":"postgres","dsn":"postgres://user:pass@host:5432/ledger"}}` // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 	w := httptest.NewRecorder()
 	r := newRequest(t, http.MethodPost, "/mirror-pg", strings.NewReader(body), map[string]string{
 		"ledgerName": "mirror-pg",
@@ -166,7 +166,7 @@ func TestHandleCreateLedger_MirrorModeUnsupportedType(t *testing.T) {
 func TestMirrorSourceToProto_HTTP(t *testing.T) {
 	t.Parallel()
 
-	body := &mirrorSourceBody{
+	body := &mirrorSourceBody{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 		LedgerName:          "src-ledger",
 		Type:                "http",
 		BaseURL:             "http://localhost:3068",
@@ -193,7 +193,7 @@ func TestMirrorSourceToProto_HTTP(t *testing.T) {
 func TestMirrorSourceToProto_Postgres(t *testing.T) {
 	t.Parallel()
 
-	body := &mirrorSourceBody{
+	body := &mirrorSourceBody{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 		LedgerName: "src-ledger",
 		Type:       "postgres",
 		DSN:        "postgres://user:pass@host/db",

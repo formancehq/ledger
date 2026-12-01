@@ -283,7 +283,7 @@ func startCheckpointFenceNode(t *testing.T, ctx context.Context, store *dal.Stor
 	raftPool := transport.NewConnectionPool(transport.TLSPolicy{}, transport.PoolConfig{})
 	t.Cleanup(func() { require.NoError(t, raftPool.Close()) })
 	raftTransport := node.NewTransport(logger, raftPool, meters, id, node.TransportConfig{Reception: []int{8, 8, 8}, Send: []int{8, 8, 8}}, "checkpoint-fence", 1024, "", "")
-	go raftTransport.Start(context.Background())
+	go raftTransport.Start(context.Background()) // #nosec G118 -- The test cleanup stops the Raft transport explicitly.
 	t.Cleanup(func() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -305,7 +305,7 @@ func startCheckpointFenceNode(t *testing.T, ctx context.Context, store *dal.Stor
 	require.NoError(t, err)
 	ready := make(chan struct{})
 	done := make(chan error, 1)
-	go func() { done <- raftNode.Run(context.Background(), ready) }()
+	go func() { done <- raftNode.Run(context.Background(), ready) }() // #nosec G118 -- The test cleanup stops the Raft node and waits for Run to return.
 	t.Cleanup(func() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

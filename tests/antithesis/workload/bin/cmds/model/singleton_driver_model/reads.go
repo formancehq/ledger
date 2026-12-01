@@ -195,7 +195,7 @@ func pickCell(src *generation.Source, g oracle.GlobalState, ledgers []string) (l
 		return "", "", "", false
 	}
 
-	start := int(src.Uint64Range(0, (uint64(len(ledgers)))-1))
+	start := int(src.Uint64Range(0, uint64(len(ledgers))-1)) // #nosec G115 -- the draw is a valid index into ledgers.
 	metaPick := percentChance(src, 25)
 
 	for i := range ledgers {
@@ -351,7 +351,7 @@ func pickTransactionID(src *generation.Source, g oracle.GlobalState, ledgers []s
 
 	ledger = generation.Choice(src, ledgers)
 	const slack = 8
-	frontier := uint64(g.Ledger(ledger).Txs().Len())
+	frontier := modelCount(g.Ledger(ledger).Txs().Len())
 	id = 1 + src.Uint64Range(0, (frontier+slack)-1)
 
 	return ledger, id, false, true

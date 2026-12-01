@@ -35,8 +35,11 @@ paths:
         Applies an ordered nonempty batch across ledgers and configuration
         operations through the existing service Apply handler. Always atomic;
         no query parameters are accepted. Every request's required granular
-        scope is checked before dispatch. Ledger/index/numscript operations
-        require ledger:WriteLedger; transactions ledger:WriteTransaction;
+        scope is checked before dispatch. Ledger lifecycle and saved Numscript
+        operations require ledger:WriteLedger; index create/drop require
+        ledger:WriteIndexes;
+        transactions require ledger:WriteTransaction;
+        Numscript execution requires ledger:ExecuteNumscript;
         metadata/schema/account types ledger:WriteMetadata; prepared queries
         ledger:WriteQuery; signing/events/maintenance ledger:WriteOps; query
         checkpoints and schedules ledger:WriteCluster. Initial ledger metadata
@@ -341,6 +344,8 @@ paths:
         named `_` would be unreachable over REST. Creating it is rejected with a
         validation error. The exact name `_system` is also reserved for system
         events and rejected. Other underscore-prefixed names remain valid.
+        MIRROR requires mirrorSource. NORMAL, including when mode is omitted,
+        must omit mirrorSource. A mismatch returns HTTP 400 without creating a ledger.
       operationId: v3CreateLedger
       x-speakeasy-name-override: CreateLedger
       tags:
@@ -545,6 +550,7 @@ paths:
             format: date-time
           description: |
             Filter logs with date >= startDate (inclusive, RFC3339 format).
+            A sub-microsecond bound is rounded up to the next stored microsecond.
             Must be on or after the Unix epoch (1970-01-01T00:00:00Z); earlier
             dates are rejected with a 400.
             Requires the builtin `LOG_DATE` index to be enabled on the ledger.
@@ -555,6 +561,7 @@ paths:
             format: date-time
           description: |
             Filter logs with date < endDate (exclusive, RFC3339 format).
+            A sub-microsecond bound is rounded up to the next stored microsecond.
             Must be on or after the Unix epoch (1970-01-01T00:00:00Z); earlier
             dates are rejected with a 400.
             Requires the builtin `LOG_DATE` index to be enabled on the ledger.
@@ -818,11 +825,73 @@ paths:
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
 
+  /v3/{ledgerName}/numscripts/execute:
+    post:
+      summary: Execute a Numscript
+      description: |
+        Executes an inline or saved Numscript. Returns a transaction when the
+        script produces postings, or updates account metadata without a
+        transaction when it produces no postings. An optional transaction
+        reference applies only when postings are produced. Metadata-only results
+        reject it after reference length and uniqueness checks pass. Requires
+        `ledger:write` scope. Signed requests use the
+        same signing headers and batch verification as transaction creation.
+      operationId: v3ExecuteNumscript
+      x-speakeasy-name-override: ExecuteNumscript
+      tags:
+        - Transactions
+      security:
+        - BearerAuth: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/BigIntAsString'
+        - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/SigningKeyId'
+        - $ref: '#/components/parameters/RequestSignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - $ref: '#/components/schemas/ExecuteNumscriptRequest'
+                - $ref: '#/components/schemas/SignedExecuteNumscriptRequest'
+      responses:
+        '201':
+          description: Transaction created by the script
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateTransactionResponse'
+        '204':
+          description: Account metadata updated without creating a transaction
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/ResourceExhausted'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+
   /v3/{ledgerName}/transactions:
     post:
       summary: Create a new transaction
       description: |
-        Creates a new transaction in the specified ledger with the specified postings. Requires `ledger:write` scope.
+        Creates a new transaction in the specified ledger. A Numscript supplied here must produce postings. Requires `ledger:write` scope.
         Signed requests use `application/json` (including MIME parameters) with
         `request` and standard-base64 `payload`. Either signing header, even if
         empty, selects this wrapper; with neither header present, the ordinary REST body applies.
@@ -834,9 +903,9 @@ paths:
         empty or repeated signing headers, invalid base64 and wrong signature
         length return 400. Signing headers with a non-JSON or missing content type return 415.
         Signature enforcement
-        returns 401 `UNAUTHENTICATED` when required but absent and 403
-        `PERMISSION_DENIED` for invalid, unknown/revoked-key or mismatched
-        signatures. Malformed signed envelopes return 400. The complete
+        returns 401 `MISSING_SIGNATURE` when required but absent, 403
+        `INVALID_SIGNATURE` for invalid or mismatched signatures and 403
+        `UNKNOWN_KEY_ID` for unknown or revoked keys. Malformed signed envelopes return 400. The complete
         wrapper counts toward the 4 MiB body limit. JWT scopes still apply.
       operationId: v3CreateTransaction
       x-speakeasy-name-override: CreateTransaction
@@ -957,6 +1026,7 @@ paths:
             format: date-time
           description: |
             Filter transactions with timestamp >= startDate (inclusive, RFC3339 format).
+            A sub-microsecond bound is rounded up to the next stored microsecond.
             Requires the builtin `TX_BUILTIN_INDEX_TIMESTAMP` index to be enabled on the ledger.
         - name: endDate
           in: query
@@ -965,6 +1035,7 @@ paths:
             format: date-time
           description: |
             Filter transactions with timestamp < endDate (exclusive, RFC3339 format).
+            A sub-microsecond bound is rounded up to the next stored microsecond.
             Requires the builtin `TX_BUILTIN_INDEX_TIMESTAMP` index to be enabled on the ledger.
         - $ref: '#/components/parameters/ListFilter'
         - $ref: '#/components/parameters/QueryProfile'
@@ -1201,7 +1272,11 @@ paths:
             default: false
         - name: groupByPrefixes
           in: query
-          description: Comma-separated list of account prefixes to group volumes by
+          description: |
+            Comma-separated list of account prefixes to group volumes by. The
+            response has one group per listed prefix, in request order. Each
+            account is counted in the first matching prefix only, so a repeated
+            prefix yields an empty group. Accounts matching no prefix are excluded.
           schema:
             type: string
         - name: collapseColors
@@ -1403,9 +1478,9 @@ paths:
         empty or repeated signing headers, invalid base64 and wrong signature
         length return 400. Signing headers with a non-JSON or missing content type return 415.
         Signature enforcement
-        returns 401 `UNAUTHENTICATED` when required but absent and 403
-        `PERMISSION_DENIED` for invalid, unknown/revoked-key or mismatched
-        signatures. Malformed signed envelopes return 400. The complete
+        returns 401 `MISSING_SIGNATURE` when required but absent, 403
+        `INVALID_SIGNATURE` for invalid or mismatched signatures and 403
+        `UNKNOWN_KEY_ID` for unknown or revoked keys. Malformed signed envelopes return 400. The complete
         wrapper counts toward the 4 MiB body limit. JWT scopes still apply.
       operationId: v3SaveTransactionMetadata
       x-speakeasy-name-override: SaveTransactionMetadata
@@ -1515,9 +1590,9 @@ paths:
         empty or repeated signing headers, invalid base64 and wrong signature
         length return 400. Signing headers with a non-JSON or missing content type return 415.
         Signature enforcement
-        returns 401 `UNAUTHENTICATED` when required but absent and 403
-        `PERMISSION_DENIED` for invalid, unknown/revoked-key or mismatched
-        signatures. Malformed signed envelopes return 400. The complete
+        returns 401 `MISSING_SIGNATURE` when required but absent, 403
+        `INVALID_SIGNATURE` for invalid or mismatched signatures and 403
+        `UNKNOWN_KEY_ID` for unknown or revoked keys. Malformed signed envelopes return 400. The complete
         wrapper counts toward the 4 MiB body limit. JWT scopes still apply.
       operationId: v3DeleteTransactionMetadata
       x-speakeasy-name-override: DeleteTransactionMetadata
@@ -1587,9 +1662,9 @@ paths:
         empty or repeated signing headers, invalid base64 and wrong signature
         length return 400. Signing headers with a non-JSON or missing content type return 415.
         Signature enforcement
-        returns 401 `UNAUTHENTICATED` when required but absent and 403
-        `PERMISSION_DENIED` for invalid, unknown/revoked-key or mismatched
-        signatures. Malformed signed envelopes return 400. The complete
+        returns 401 `MISSING_SIGNATURE` when required but absent, 403
+        `INVALID_SIGNATURE` for invalid or mismatched signatures and 403
+        `UNKNOWN_KEY_ID` for unknown or revoked keys. Malformed signed envelopes return 400. The complete
         wrapper counts toward the 4 MiB body limit. JWT scopes still apply.
       operationId: v3RevertTransaction
       x-speakeasy-name-override: RevertTransaction
@@ -1699,7 +1774,8 @@ paths:
         Scans a metadata index and returns distinct values, facets (value + count),
         or a summary (cardinality, min/max, existence counts). The index must be
         in READY state. Only metadata indexes are inspectable (builtin indexes
-        return 400). Requires `ledger:read` scope.
+        return 400). Requires `ledger:ReadLedger` because the result exposes
+        indexed metadata values; `ledger:ReadIndexes` alone does not grant it.
       operationId: v3InspectIndex
       x-speakeasy-name-override: InspectIndex
       tags:
@@ -1893,6 +1969,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/TargetType'
         - $ref: '#/components/parameters/MetadataKey'
       requestBody:
@@ -1938,6 +2015,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/TargetType'
         - $ref: '#/components/parameters/MetadataKey'
       responses:
@@ -2077,7 +2155,10 @@ paths:
           schema:
             type: string
           description: |
-            Semver version to retrieve (e.g. "1.0.0"). If omitted or empty, the latest version is returned.
+            Version selector. A full semver (e.g. "1.0.0") returns that exact version. A partial selector
+            ("1" or "1.2") returns the greatest stored version in that range. If omitted, empty, or "latest",
+            the greatest stored version is returned. Components must be canonical decimal: a selector with a
+            leading zero ("01.0.0", "1.02") or that is not a version returns 404.
       responses:
         '200':
           description: Numscript retrieved successfully
@@ -2362,9 +2443,9 @@ paths:
         empty or repeated signing headers, invalid base64 and wrong signature
         length return 400. Signing headers with a non-JSON or missing content type return 415.
         Signature enforcement
-        returns 401 `UNAUTHENTICATED` when required but absent and 403
-        `PERMISSION_DENIED` for invalid, unknown/revoked-key or mismatched
-        signatures. Malformed signed envelopes return 400. The complete
+        returns 401 `MISSING_SIGNATURE` when required but absent, 403
+        `INVALID_SIGNATURE` for invalid or mismatched signatures and 403
+        `UNKNOWN_KEY_ID` for unknown or revoked keys. Malformed signed envelopes return 400. The complete
         wrapper counts toward the 4 MiB body limit. JWT scopes still apply.
         Signing requires a nonempty array and `atomic=true` (otherwise 400).
         The header key applies; per-element `ik` is ignored. Authentication
@@ -2437,7 +2518,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/BulkResponse'
         '401':
-          description: Authentication failure before processing or in an element, including a missing mandatory signature (UNAUTHENTICATED); never suppressed by continueOnFailure
+          description: Authentication failure before processing or in an element, including a missing mandatory signature (MISSING_SIGNATURE); never suppressed by continueOnFailure
           content:
             application/json:
               schema:
@@ -2446,7 +2527,7 @@ paths:
               schema:
                 type: string
         '403':
-          description: Insufficient scope, mismatched signed batch, or invalid/unknown/revoked signature (PERMISSION_DENIED); never suppressed by continueOnFailure
+          description: Insufficient scope (PERMISSION_DENIED), mismatched signed batch or invalid signature (INVALID_SIGNATURE), or unknown/revoked key (UNKNOWN_KEY_ID); never suppressed by continueOnFailure
           content:
             application/json:
               schema:
@@ -2506,6 +2587,8 @@ paths:
       description: |
         Creates a new prepared query for a ledger. A prepared query defines a reusable
         filter that can be executed later with parameter substitution. Requires `ledger:WriteQuery` scope.
+        A supplied body must contain a single complete JSON value. Trailing
+        whitespace is allowed and counts toward the 4 MiB body limit.
       operationId: v3CreatePreparedQuery
       x-speakeasy-name-override: CreatePreparedQuery
       tags:
@@ -2541,6 +2624,8 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '413':
+          $ref: '#/components/responses/RequestEntityTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '405':
@@ -2587,6 +2672,8 @@ paths:
       summary: Update a prepared query
       description: |
         Updates the filter of an existing prepared query. Requires `ledger:WriteQuery` scope.
+        A supplied body must contain a single complete JSON value. Trailing
+        whitespace is allowed and counts toward the 4 MiB body limit.
       operationId: v3UpdatePreparedQuery
       x-speakeasy-name-override: UpdatePreparedQuery
       tags:
@@ -2596,6 +2683,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/QueryName'
       requestBody:
         required: true
@@ -2622,6 +2710,8 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '413':
+          $ref: '#/components/responses/RequestEntityTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '405':
@@ -2638,6 +2728,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/QueryName'
       responses:
         '204':
@@ -2673,6 +2764,8 @@ paths:
         AGGREGATE_VOLUMES ignores pageSize and aggregates all matching accounts. Also
         accepts pageSize, cursor and reverse as query parameters. Supplied pageSize and
         reverse values, and nonempty cursor values, override the body. Requires `ledger:ReadQuery` scope.
+        A supplied body must contain a single complete JSON value. Trailing
+        whitespace is allowed and counts toward the 4 MiB body limit.
       operationId: v3ExecutePreparedQuery
       x-speakeasy-name-override: ExecutePreparedQuery
       tags:
@@ -2739,6 +2832,8 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '413':
+          $ref: '#/components/responses/RequestEntityTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '405':
@@ -2759,6 +2854,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -2845,6 +2941,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -2925,6 +3022,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/TypeName'
       responses:
         '204':
@@ -3240,6 +3338,55 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /v3/_/signing-config:
+    get:
+      summary: Get the write-signing policy
+      description: |
+        Returns whether the cluster rejects unsigned write requests. The flag
+        is `false` until a signed `SetSigningConfig` order enables it.
+        Requires `ledger:ReadOps` scope.
+
+        This route performs a live read, linearizable by default.
+        `X-Consistency: stale` reads the receiving node's local state, which
+        may lag the leader.
+      operationId: v3GetSigningConfig
+      x-speakeasy-name-override: GetSigningConfig
+      tags:
+        - Ops
+      security:
+        - BearerAuth: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Consistency'
+      responses:
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '200':
+          description: Signing policy retrieved successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - requireSignatures
+                    properties:
+                      requireSignatures:
+                        type: boolean
+                        description: True when unsigned write requests are rejected.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /v3/_/indexes:
     get:
       summary: List bucket-wide indexes
@@ -3250,7 +3397,7 @@ paths:
         entries whose owning ledger no longer exists; `bucket` surfaces only
         bucket-scoped entries (empty ledger, e.g. audit indexes). Use
         `GET /v3/{ledgerName}/indexes` for the per-ledger view. Requires
-        `ledger:ReadOps` scope.
+        `ledger:ReadIndexes` scope.
       operationId: v3ListBucketIndexes
       x-speakeasy-name-override: ListBucketIndexes
       tags:
@@ -3302,7 +3449,7 @@ paths:
         through `GET /v3/{ledgerName}/indexes/{canonicalId}` — the two
         keyspaces are distinct so a bucket-scoped lookup with the same
         canonical will NotFound if only the ledger-scoped entry exists.
-        Requires `ledger:ReadOps` scope.
+        Requires `ledger:ReadIndexes` scope.
       operationId: v3GetBucketIndex
       x-speakeasy-name-override: GetBucketIndex
       tags:
@@ -3351,7 +3498,7 @@ paths:
       description: |
         Returns the `IndexEntry` (registry entry + backfill cursor +
         per-replica IndexVersionState) for a bucket-scoped index.
-        Requires `ledger:ReadOps` scope.
+        Requires `ledger:ReadIndexes` scope.
       operationId: v3GetBucketIndexEntryStatus
       x-speakeasy-name-override: GetBucketIndexEntryStatus
       tags:
@@ -3403,7 +3550,7 @@ paths:
         counters (LastIndexedSequence, LastLogSequence, Lag, IndexFileSize).
         The optional `ledger` query parameter narrows the per-index entries to
         a single ledger; the aggregated counters always cover the bucket.
-        Requires `ledger:ReadOps` scope.
+        Requires `ledger:ReadIndexes` scope.
       operationId: v3GetIndexStatus
       x-speakeasy-name-override: GetIndexStatus
       tags:
@@ -3447,7 +3594,7 @@ paths:
       summary: List indexes for a ledger
       description: |
         Streams the indexes registered on a specific ledger. Requires
-        `ledger:ReadLedger` scope.
+        `ledger:ReadIndexes` scope.
       operationId: v3ListLedgerIndexes
       x-speakeasy-name-override: ListLedgerIndexes
       tags:
@@ -3496,7 +3643,7 @@ paths:
         the original result. The indexbuilder processes the accepted creation.
         The request body carries the target `IndexID` in
         canonical form (see `DELETE /v3/{ledgerName}/indexes/{canonicalId}`
-        for the format). Requires `ledger:WriteLedger` scope.
+        for the format). Requires `ledger:WriteIndexes` scope.
       operationId: v3CreateIndex
       x-speakeasy-name-override: CreateIndex
       tags:
@@ -3572,7 +3719,7 @@ paths:
       description: |
         Returns the `Index` registry entry (id, ledger, createdAt,
         forwardEncodingVersion) for a single index, serialized in
-        protobuf-JSON camelCase. Requires `ledger:ReadLedger` scope.
+        protobuf-JSON camelCase. Requires `ledger:ReadIndexes` scope.
       operationId: v3GetIndex
       x-speakeasy-name-override: GetIndex
       tags:
@@ -3620,7 +3767,7 @@ paths:
       description: |
         Removes an index from a ledger. The path parameter carries the target
         `IndexID` in canonical form (e.g. `metadata:TARGET_TYPE_ACCOUNT:color`,
-        `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`). Requires `ledger:WriteLedger` scope.
+        `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`). Requires `ledger:WriteIndexes` scope.
 
         The drop is idempotent. An `IndexID` that has no registry entry on the
         ledger (never created, or already dropped) also answers `204`, and each
@@ -3681,7 +3828,7 @@ paths:
         joined with the backfill cursor and the per-replica
         IndexVersionState (current + pending version). Use this to poll
         for backfill completion after a `POST /v3/{ledgerName}/indexes`.
-        Requires `ledger:ReadLedger` scope.
+        Requires `ledger:ReadIndexes` scope.
       operationId: v3GetIndexEntryStatus
       x-speakeasy-name-override: GetIndexEntryStatus
       tags:
@@ -3835,7 +3982,9 @@ components:
       required: true
       schema:
         type: string
-      description: Name of the ledger
+      description: |
+        Name of the ledger. This path segment is decoded once before validation.
+        For example, test%3Aledger selects the ledger named test:ledger.
 
     TransactionId:
       name: transactionId
@@ -4108,7 +4257,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
     Unauthorized:
-      description: Authentication required (missing or invalid JWT token, or missing mandatory request signature with errorCode UNAUTHENTICATED)
+      description: Authentication required (missing or invalid JWT token with errorCode UNAUTHENTICATED, or missing mandatory request signature with errorCode MISSING_SIGNATURE)
       content:
         application/json:
           schema:
@@ -4118,7 +4267,7 @@ components:
             type: string
 
     Forbidden:
-      description: Insufficient permissions (missing required scope, or invalid/unknown/revoked request signature or batch mismatch with errorCode PERMISSION_DENIED)
+      description: Insufficient permissions (missing required scope with errorCode PERMISSION_DENIED, invalid request signature or batch mismatch with errorCode INVALID_SIGNATURE, or unknown/revoked signing key with errorCode UNKNOWN_KEY_ID)
       content:
         application/json:
           schema:
@@ -4445,6 +4594,7 @@ components:
       type: object
     AtomicApplyCreateLedgerRequest:
       additionalProperties: false
+      description: LEDGER_MODE_MIRROR requires mirrorSource. A normal ledger must omit it.
       properties:
         accountTypes:
           additionalProperties:
@@ -4497,6 +4647,7 @@ components:
       additionalProperties: false
       properties:
         accountMetadata:
+          description: Proposals prepared after the producer observes committed capability 1 activation carry its marker; a STRICT ledger then rejects metadata for accounts that match no account type, including metadata produced by Numscript. An unmarked proposal prepared earlier retains legacy validation even if submitted after activation. The persisted marker controls apply and replay.
           additionalProperties:
             $ref: '#/components/schemas/AtomicApplyMetadataMap'
           type: object
@@ -4510,6 +4661,28 @@ components:
           items:
             $ref: '#/components/schemas/AtomicApplyPosting'
           type: array
+        reference:
+          type: string
+        script:
+          $ref: '#/components/schemas/AtomicApplyScript'
+        scriptReference:
+          $ref: '#/components/schemas/AtomicApplyScriptReference'
+        timestamp:
+          description: RFC3339 timestamp, decoded to microsecond precision by the existing HTTP timestamp codec.
+          format: date-time
+          type: string
+      type: object
+    AtomicApplyExecuteNumscriptPayload:
+      additionalProperties: false
+      properties:
+        accountMetadata:
+          additionalProperties:
+            $ref: '#/components/schemas/AtomicApplyMetadataMap'
+          type: object
+        metadata:
+          additionalProperties:
+            $ref: '#/components/schemas/AtomicApplyMetadataValue'
+          type: object
         reference:
           type: string
         script:
@@ -4882,6 +5055,8 @@ components:
             - required:
                 - createTransaction
             - required:
+                - executeNumscript
+            - required:
                 - addMetadata
             - required:
                 - revertTransaction
@@ -4902,6 +5077,8 @@ components:
           $ref: '#/components/schemas/AtomicApplyCreateTransactionPayload'
         deleteMetadata:
           $ref: '#/components/schemas/AtomicApplyDeleteMetadataCommand'
+        executeNumscript:
+          $ref: '#/components/schemas/AtomicApplyExecuteNumscriptPayload'
         removeAccountType:
           $ref: '#/components/schemas/AtomicApplyRemoveAccountTypeRequest'
         revertTransaction:
@@ -5183,6 +5360,9 @@ components:
       type: object
     AtomicApplyPosting:
       additionalProperties: false
+      description: |
+        Each posting must supply a non-null amount. An explicit zero is valid.
+        Missing amounts are rejected before the atomic batch is committed.
       properties:
         amount:
           $ref: '#/components/schemas/PostingAmount'
@@ -5194,6 +5374,7 @@ components:
           type: string
         source:
           type: string
+      required: [amount]
       type: object
     AtomicApplyPreparedQuery:
       additionalProperties: false
@@ -5552,6 +5733,13 @@ components:
       properties:
         content:
           type: string
+        description:
+          type: string
+          description: |
+            Optional description stored with this version, limited to 1024
+            bytes of UTF-8 (not characters), with no control characters other
+            than newline and tab. A violating value is rejected with reason
+            `VALIDATION`.
         ledger:
           type: string
         name:
@@ -6176,6 +6364,7 @@ components:
             - COMMITTED_TRANSACTION
             - REVERTED_TRANSACTION
             - SAVED_METADATA
+            - ACCOUNT_METADATA_UPDATED
             - DELETED_METADATA
             - CREATED_LEDGER
             - DELETED_LEDGER
@@ -6361,6 +6550,7 @@ components:
             - ADDED_ACCOUNT_TYPE
             - REMOVED_ACCOUNT_TYPE
             - UPDATED_DEFAULT_ENFORCEMENT_MODE
+            - ACCOUNT_METADATA_UPDATED
         data:
           type: object
           additionalProperties: true
@@ -6372,7 +6562,9 @@ components:
             TRANSACTION) and targetId: an account-address string or an unsigned
             64-bit transaction integer, including zero. SET_METADATA also
             contains metadata; DELETE_METADATA contains key. ORDER_SKIPPED
-            contains reason and optional context. Other types carry the fields
+            contains reason and optional context. ACCOUNT_METADATA_UPDATED
+            is an account-address-to-metadata map written by a metadata-only script;
+            its data object has account addresses as direct keys. Other types carry the fields
             of their corresponding operation directly. FILL_GAP contains originalId,
             a uint64 encoded as a decimal JSON number. Transaction IDs,
             revertedTransactionId and transaction targetId are JSON numbers;
@@ -6457,7 +6649,7 @@ components:
             - NORMAL
             - MIRROR
           default: NORMAL
-          description: Ledger mode. MIRROR creates a read-only ledger that syncs from an external v2 source. Values are case-sensitive; any other value is rejected with 400 INVALID_REQUEST.
+          description: Ledger mode. MIRROR requires mirrorSource and creates a read-only ledger that syncs from an external v2 source. NORMAL must omit mirrorSource. Values are case-sensitive; any other value is rejected with 400 INVALID_REQUEST.
         mirrorSource:
           $ref: '#/components/schemas/MirrorSourceConfig'
         defaultEnforcementMode:
@@ -6670,6 +6862,18 @@ components:
         payload:
           $ref: '#/components/schemas/SignedBatchPayload'
 
+    SignedExecuteNumscriptRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - request
+        - payload
+      properties:
+        request:
+          $ref: '#/components/schemas/ExecuteNumscriptRequest'
+        payload:
+          $ref: '#/components/schemas/SignedBatchPayload'
+
     SignedRevertTransactionRequest:
       type: object
       additionalProperties: false
@@ -6733,7 +6937,7 @@ components:
         A transaction must declare exactly one content source: explicit
         `postings`, an inline `script`, or a `scriptReference`. The
         `postings` array cannot be combined with `script` or
-        `scriptReference`. Idempotency is controlled exclusively via the
+        `scriptReference`. A script must produce postings. Idempotency is controlled exclusively via the
         `Idempotency-Key` HTTP header — there is no body-level key.
       properties:
         accountMetadata:
@@ -6778,8 +6982,46 @@ components:
           default: false
           description: Skip the balance check, so the transaction commits even when a source account has insufficient funds.
 
+    ExecuteNumscriptRequest:
+      type: object
+      oneOf:
+        - required: [script]
+        - required: [scriptReference]
+      description: |
+        Execute a Numscript independently of transaction creation. Specify
+        exactly one of `script` and `scriptReference`. As with transaction
+        creation, unrecognized properties are ignored. `postings` has no effect
+        on this action. A transaction `reference` applies when the script emits
+        postings; a metadata-only result rejects it after reference length and
+        uniqueness checks pass.
+      properties:
+        accountMetadata:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties:
+              $ref: '#/components/schemas/MetadataValue'
+        timestamp:
+          type: string
+          format: date-time
+        metadata:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/MetadataValue'
+          description: Transaction metadata, accepted only when the script produces postings.
+        reference:
+          type: string
+          description: Transaction reference, accepted only when the script produces postings.
+        script:
+          $ref: '#/components/schemas/Script'
+        scriptReference:
+          $ref: '#/components/schemas/ScriptReference'
+
     PostingRequest:
       type: object
+      description: |
+        Each posting must supply a non-null amount. An explicit zero is valid.
+        Missing or null amounts are rejected before the transaction is committed.
       required:
         - source
         - destination
@@ -6853,12 +7095,13 @@ components:
           type: string
           enum:
             - CREATE_TRANSACTION
+            - EXECUTE_NUMSCRIPT
             - ADD_METADATA
             - REVERT_TRANSACTION
             - DELETE_METADATA
           description: |
             The type of operation to perform. The REST bulk endpoint accepts
-            these four actions only; account-type actions
+            these five actions only; account-type actions
             (`ADD_ACCOUNT_TYPE` / `REMOVE_ACCOUNT_TYPE`) are gRPC-only and
             are rejected here.
         ik:
@@ -6866,8 +7109,9 @@ components:
           maxLength: 256
           description: Idempotency key for this operation
         data:
-          oneOf:
+          anyOf:
             - $ref: '#/components/schemas/CreateTransactionRequest'
+            - $ref: '#/components/schemas/ExecuteNumscriptRequest'
             - $ref: '#/components/schemas/AddMetadataRequest'
             - $ref: '#/components/schemas/RevertTransactionRequest'
             - $ref: '#/components/schemas/DeleteMetadataRequest'
@@ -6890,6 +7134,7 @@ components:
             / internal reasons) are rejected at admission. Accepted
             reasons per action on this REST endpoint:
               - `CREATE_TRANSACTION` → `TRANSACTION_REFERENCE_CONFLICT`
+              - `EXECUTE_NUMSCRIPT` → `TRANSACTION_REFERENCE_CONFLICT`
               - `REVERT_TRANSACTION` → `TRANSACTION_ALREADY_REVERTED`
               - `DELETE_METADATA`    → `METADATA_NOT_FOUND`
             The FSM also supports skipping `ADD_ACCOUNT_TYPE`
@@ -7039,6 +7284,14 @@ components:
         - $ref: '#/components/schemas/BulkResponse'
         - $ref: '#/components/schemas/ErrorResponse'
 
+    BulkAccountMetadataResult:
+      type: object
+      description: Account addresses mapped to their updated metadata fields.
+      additionalProperties:
+        type: object
+        additionalProperties:
+          $ref: '#/components/schemas/MetadataValue'
+
     BulkResult:
       type: object
       properties:
@@ -7067,20 +7320,25 @@ components:
             omitted; skips retain their complete OrderSkippedResponse. Errors
             and aborted entries have no sequence. Omitted/false preserves the
             existing operation data. Shape depends on the originating action:
-              - `CREATE_TRANSACTION` success: a `TransactionResponse` — the
-                created Transaction object.
+              - `CREATE_TRANSACTION` success, or `EXECUTE_NUMSCRIPT` success
+                with postings: a `TransactionResponse` — the created Transaction
+                object.
+              - `EXECUTE_NUMSCRIPT` success without postings: a
+                `BulkAccountMetadataResult` mapping account addresses directly
+                to their updated metadata fields.
               - Any skippable action skip (when the item opted into
                 `skippableReasons` and the FSM matched one): an
                 `OrderSkippedResponse` with `skipped: true`, `reason`, and
                 reason-specific `context`. Emitted for every REST-supported
-                skippable action — CREATE_TRANSACTION, REVERT_TRANSACTION,
+                skippable action — CREATE_TRANSACTION, EXECUTE_NUMSCRIPT, REVERT_TRANSACTION,
                 DELETE_METADATA — not just create.
-              - Other successful non-create actions: `null`.
+              - Other successful actions: `data` is omitted.
             Branch on `OrderSkippedResponse.skipped` to distinguish a skip
             from a successful transaction.
           nullable: true
           oneOf:
             - $ref: '#/components/schemas/TransactionResponse'
+            - $ref: '#/components/schemas/BulkAccountMetadataResult'
             - $ref: '#/components/schemas/OrderSkippedResponse'
 
     CreateTransactionResponse:
@@ -8546,6 +8804,13 @@ components:
             fails if that version already exists. "latest" and partial selectors
             are not accepted for save.
           example: "1.0.0"
+        description:
+          type: string
+          description: |
+            Optional free-text description stored with this version, limited to
+            1024 bytes of UTF-8 (not characters). Control characters other than
+            newline and tab are not allowed. A violating value returns 400 with
+            reason `VALIDATION`. Changing it requires saving a new version.
 
     NumscriptInfo:
       type: object
@@ -8569,6 +8834,9 @@ components:
         ledger:
           type: string
           description: Ledger name this numscript belongs to
+        description:
+          type: string
+          description: Description stored with this version. Omitted when empty.
 
     NumscriptVersionEntry:
       type: object
@@ -8583,6 +8851,9 @@ components:
           type: string
           format: date-time
           description: When this version was stored (ISO 8601 format)
+        description:
+          type: string
+          description: Description stored with this version. Omitted when empty.
 
     ListNumscriptVersionsResponse:
       type: object
@@ -9419,6 +9690,12 @@ components:
           type: integer
           format: uint32
           description: Hash algorithm version
+        requiredCapabilities:
+          type: array
+          description: Committed proposal-level semantic capability IDs; absent for legacy proposals
+          items:
+            type: integer
+            format: uint32
         callerSnapshot:
           type: object
           additionalProperties: true

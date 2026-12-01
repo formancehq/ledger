@@ -294,7 +294,7 @@ func (c *Cache) rotateLocked(index uint64, newGeneration uint64) {
 	c.BaseIndex.Rotate(index)
 
 	c.recordRotation()
-	c.recordGeneration(int64(newGeneration))
+	c.recordGeneration(int64(newGeneration)) // #nosec G115 -- The signed generation is only exported as a metric; the cache retains the original index.
 }
 
 // Reset clears all cache data and resets the state to initial values.
@@ -444,7 +444,7 @@ func (c *Cache) initMetrics(m metric.Meter) error {
 	registration, err := m.RegisterCallback(
 		func(_ context.Context, o metric.Observer) error {
 			for i, ac := range allCaches {
-				o.ObserveInt64(sizeGauge, int64(ac.Size()),
+				o.ObserveInt64(sizeGauge, int64(ac.Size()), // #nosec G115 -- The cache-size counter tracks the number of entries in memory.
 					metric.WithAttributes(attribute.String("type", allNames[i])))
 			}
 

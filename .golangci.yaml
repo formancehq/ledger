@@ -46,6 +46,7 @@ linters:
   - gomoddirectives
   - gomodguard_v2
   - goprintffuncname
+  - gosec
   - gosmopolitan
   - govet
   - grouper
@@ -177,6 +178,16 @@ linters:
           allowed direct use is cmd/ledgerctl/cmdutil/progressbar.go.
   exclusions:
     rules:
+    # Root-module tests build synthetic data, use intentionally varied file
+    # modes in disposable fixtures, and re-execute test-owned commands. Keep
+    # taint analysis, slice bounds checks, and embedded-credential detection on.
+    - path: '^(?:(?:cmd|internal|pkg|scripts|tests/(?:e2e|oracle|scenarios))/.*|tests/antithesis/[^/]+|[^/]+)_test\.go$'
+      linters: [gosec]
+      text: '^G(115|204|301|302|304|306|404):'
+    # These packages provide fixture generation and subprocess helpers only.
+    - path: '^(?:pkg/(?:scenario|testserver)|scripts/internal/testenv|tests/(?:e2e|numscriptgen|oracle))/'
+      linters: [gosec]
+      text: '^G(115|204|304|404):'
     # Released Raft fields remain the wire/audit representation and the
     # mandatory RC.1 replay path during proposal payload expansion.
     # Permit only these generated legacy members, not other deprecated APIs.

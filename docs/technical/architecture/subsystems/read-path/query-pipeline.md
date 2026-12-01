@@ -224,6 +224,13 @@ applies to the `ListAccounts` and `ListTransactions` paths.
 
 The boolean combinators are **direction-parameterized, not duplicated**: each is one implementation whose only direction-dependent input is `D`'s comparator, so ascending and descending composition cannot drift apart (EN-1966). Only the leaves listed as direction-specific above have two implementations.
 
+Exact account, transaction ID, and log ID filters use bounded Pebble existence
+probes before constructing singleton iterators. A failed iterator position or
+close is a query error, including when `First` returns false; only a cleanly
+exhausted range means absence. The account probe falls back from volume to
+metadata keys only after a clean volume miss. This applies to both page
+directions and to transaction membership checks at the main-store horizon.
+
 The filter compiler turns a `QueryFilter` proto into a tree of these. `Seek` is an **absolute** reposition to the first entity at or after the target *in the iterator's direction* — `AndIterator.Seek` force-seeks *every* child to the target (EN-1597; a child left ahead would skip valid intersections), and the ahead-child leapfrog survives only inside `converge`'s merge loop. Exhausted leaves stay re-seekable; the `seekFloor`/`seekCeil` cache keeps repeated re-seeks of a proven-empty child O(1). See [iterator-seek-contract.md](iterator-seek-contract.md).
 
 ### Current accounts and historical address matches
@@ -318,6 +325,11 @@ Every paged list exchanges **page tokens** built by `pkg/pagecursor`. A token is
 | Signing keys | key id |
 | Prepared queries | decimal id for TRANSACTIONS / LOGS targets, address for ACCOUNTS |
 | Index inspection | base64url of the encoded metadata value |
+
+For transaction lists, an empty key means no position. The decimal key `"0"` is
+an exclusive position at transaction ID zero, which can exist in mirror
+ledgers. Direct HTTP and gRPC reads preserve this distinction through routing;
+prepared LIST queries apply the same rule.
 
 Both directions are exclusive of the key and always return rows in the **requested** order (`reverse` included):
 

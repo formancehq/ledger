@@ -40,13 +40,18 @@ not move any validator or change client behavior.
 
 | Rule | Admission | FSM | Notes |
 |------|-----------|-----|-------|
+| Explicit posting amount presence | ✅ | — | Every caller-supplied posting must carry a non-nil `amount`. HTTP omission or `null` and an absent gRPC message return `VALIDATION` (HTTP 400 / gRPC `InvalidArgument`). Numeric zero, decimal string `"0"` and a present empty gRPC `Uint256` remain valid. The entire batch is rejected before proposal, without an audit log, transaction, or frozen idempotency result. Historical committed nil amounts retain their zero interpretation during apply and replay. |
 | Account address shape (length, allowed chars) | ✅ | — | `ValidateAccountAddress` (`internal/domain/validation.go`). |
 | Asset code shape and precision range | ✅ | — | `ValidateAsset`. Precision encoded as `uint8` in Pebble keys; admission ensures it fits. |
 | Metadata key shape (non-empty, charset `[a-zA-Z0-9._:/-]`) | ✅ | — | `ValidateMetadataKey`. Characters outside the set — a null byte above all — would break Pebble key boundaries. Shape only: the key's *size* is a separate rule, below. |
 | Metadata value shape (no null byte) | ✅ | — | `ValidateMetadataValue`. |
 | Metadata size: entry count, key bytes, value bytes, per-entity bytes, per-command bytes | — | ✅ | Existing handlers check the policy committed at apply after idempotency lookup. Fresh refusals are audited; retained outcomes replay. Public admission retains structural checks. Mirror workers keep their separate preflight and retry contract. See [metadata limits](metadata-limits.md). |
 | Metadata size of the map Numscript merges into the caller's | — | ✅ | `processCreateTransaction` re-checks the *merged* transaction and per-account maps. Admission cannot: the union of caller metadata and `set_tx_meta` / `set_account_meta` output only exists after the script runs. |
+| Event sink name and type | ✅ | — | New `AddEventsSink` orders require a nonempty name and one sink variant. |
+| Ledger mode and mirror source | ✅ | — | `MIRROR` creation requires a source configuration; `NORMAL` creation must omit it. |
 | HTTP mirror base URL syntax, HTTP(S) scheme and nonempty hostname | ✅ | — | Rejected with a safe `VALIDATION` error before Raft or ledger creation. No connectivity probe or configuration rewrite; raw URL parser errors may contain credentials and must not be exposed. |
+| Query-checkpoint cron has a next occurrence | ✅ | — | A parsed cron returning zero from `Next(time.Now())` is rejected with `INVALID_CRON_EXPRESSION` before proposal. Malformed cron syntax remains an audited FSM failure. Already committed schedules keep their existing apply semantics; the scheduler independently disarms a zero next occurrence. |
+| Query-checkpoint `@every` interval is positive | ✅ | — | Reject zero and negative durations before proposal with `INVALID_CRON_EXPRESSION`. The scheduler disarms already stored nonpositive intervals. Raft apply retains its existing syntax-only validation for mixed-version replay. |
 | Ledger name shape (no null, printable ASCII, ≤ `dal.LedgerNameFixedSize`) | ✅ | — | `ValidateLedgerName`. The fixed size matters because ledger names pad into Pebble keys. |
 | Account type name ≤ 256 bytes and pattern ≤ 4096 bytes | ✅ | ✅ | Admission rejects oversized inputs before consensus. The FSM repeats the bounds for replay and directly proposed orders so error facts retain the original value rather than a digest. |
 | Transaction reference ≤ 4096 bytes | ✅ | ✅ | The conflict fact contains the exact reference; both layers reject an oversized reference before a conflict can be audited. |

@@ -40,13 +40,13 @@ func (s *eventsURLRedactionServer) Apply(_ context.Context, request *servicepb.A
 func TestEventsCommandsRedactURLCredentialsInOutput(t *testing.T) {
 	const (
 		natsPassword       = "nats-output-password"
-		natsToken          = "nats-output-token"
-		natsNoSchemePass   = "nats-schemeless-password"
-		natsNoSchemeToken  = "nats-schemeless-token"
+		natsToken          = "nats-output-token"        // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
+		natsNoSchemePass   = "nats-schemeless-password" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
+		natsNoSchemeToken  = "nats-schemeless-token"    // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 		httpPassword       = "http-output-password"
-		httpQueryToken     = "http-query-token@private/value"
-		httpUserinfoToken  = "http-userinfo-token@private/value"
-		httpHMACSecret     = "http-output-hmac-secret"
+		httpQueryToken     = "http-query-token@private/value"    // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
+		httpUserinfoToken  = "http-userinfo-token@private/value" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
+		httpHMACSecret     = "http-output-hmac-secret"           // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 		clickHousePassword = "clickhouse-output-prefix@clickhouse-output-secret"
 	)
 

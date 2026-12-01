@@ -101,6 +101,10 @@ service BucketService {
   rpc ListSigningKeys(ListSigningKeysRequest) returns (stream common.SigningKey) {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_OPS_READ };
   }
+  // GetSigningConfig returns the cluster's write-signing policy
+  rpc GetSigningConfig(GetSigningConfigRequest) returns (GetSigningConfigResponse) {
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_OPS_READ };
+  }
   // Discovery returns server capabilities and configuration for clients
   rpc Discovery(DiscoveryRequest) returns (DiscoveryResponse) {
     option (common.auth_policy) = { public: true };
@@ -127,21 +131,21 @@ service BucketService {
   }
   // GetIndexStatus returns the current state of the read index builder
   rpc GetIndexStatus(GetIndexStatusRequest) returns (GetIndexStatusResponse) {
-    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_OPS_READ };
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_INDEXES_READ };
   }
   // GetIndex returns a single Index registry entry by (ledger, id).
   rpc GetIndex(GetIndexRequest) returns (common.Index) {
-    option (common.auth_policy) = { dynamic_resolver: DYNAMIC_AUTH_RESOLVER_GET_INDEX };
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_INDEXES_READ };
   }
   // GetIndexEntryStatus returns the per-index status view (registry entry +
   // backfill cursor + per-replica IndexVersionState) for a single index.
   rpc GetIndexEntryStatus(GetIndexEntryStatusRequest) returns (IndexEntry) {
-    option (common.auth_policy) = { dynamic_resolver: DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS };
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_INDEXES_READ };
   }
   // ListIndexes streams the bucket-scoped index registry, optionally filtered
   // to a single ledger (or to bucket-scoped indexes when ledger is empty).
   rpc ListIndexes(ListIndexesRequest) returns (stream common.Index) {
-    option (common.auth_policy) = { dynamic_resolver: DYNAMIC_AUTH_RESOLVER_LIST_INDEXES };
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_INDEXES_READ };
   }
   // GetLedgerStats returns aggregate statistics for a ledger
   rpc GetLedgerStats(GetLedgerStatsRequest) returns (common.LedgerStats) {
@@ -392,6 +396,12 @@ message ListSigningKeysRequest {
   common.ListOptions options = 1;
 }
 
+message GetSigningConfigRequest {}
+
+message GetSigningConfigResponse {
+  bool require_signatures = 1;   // Whether unsigned write requests are rejected
+}
+
 // SetMaintenanceModeRequest enables or disables maintenance mode.
 // When enabled, all write operations are blocked except maintenance mode toggle.
 message SetMaintenanceModeRequest {
@@ -476,6 +486,7 @@ message SaveNumscriptRequest {
   string content = 2;
   string version = 3;
   string ledger = 4;
+  string description = 5; // optional, at most 1024 bytes; stored with this version
 }
 
 // GetNumscriptRequest retrieves a numscript by name and version selector.
@@ -576,6 +587,18 @@ message CreateTransactionPayload {
   ScriptReference script_reference = 8;
 }
 
+// ExecuteNumscriptPayload runs a script that may create a transaction or only
+// update account metadata. A reference requires a posting-producing result.
+message ExecuteNumscriptPayload {
+  option (common.ledger_json_manual) = true;
+  common.Script script = 1;
+  ScriptReference script_reference = 2;
+  common.Timestamp timestamp = 3;
+  map<string, common.MetadataValue> metadata = 4;
+  map<string, common.MetadataMap> account_metadata = 5;
+  string reference = 6;
+}
+
 // RevertTransactionPayload contains the data for reverting a transaction.
 message RevertTransactionPayload {
 	option (common.ledger_json_manual) = true;
@@ -611,6 +634,9 @@ message LedgerAction {
       (allowed_skippable_reasons) = ERROR_REASON_ACCOUNT_TYPE_NOT_FOUND
     ];
     SetDefaultEnforcementModeRequest set_default_enforcement_mode = 7;
+    ExecuteNumscriptPayload execute_numscript = 8 [
+      (allowed_skippable_reasons) = ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT
+    ];
   }
 }
 
@@ -624,7 +650,7 @@ message LedgerApplyRequest {
   // Validated at admission against the per-action whitelist declared inline on
   // each LedgerAction.data oneof case via `(allowed_skippable_reasons)` (the
   // single source of truth; the generated SkippableReasonsForLedgerAction is
-  // what admission consults). Today: CreateTransaction accepts
+  // what admission consults). Today: CreateTransaction and ExecuteNumscript accept
   // TRANSACTION_REFERENCE_CONFLICT, RevertTransaction TRANSACTION_ALREADY_REVERTED,
   // DeleteMetadata METADATA_NOT_FOUND, AddAccountType ACCOUNT_TYPE_ALREADY_EXISTS,
   // RemoveAccountType ACCOUNT_TYPE_NOT_FOUND. An opt-in on an action that
@@ -916,19 +942,8 @@ enum CheckStoreErrorType {
   // or a latest pointer that is not the greatest saved semver is tampering. The
   // audit chain is the source of truth.
   CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH = 19;
-  // A reverse-map (0x03) row in the peer read-index store references a
-  // metadata field that has no entry in the stored SubAttrIndex registry, or
-  // belongs to a ledger the audit chain does not list as live, or is not a
-  // well-formed reverse-map key at all. Reverse-map keys use the
-  // field/version/entity layout, so removing a field across every version is a
-  // field-bounded DeleteRange. The checker remains as defense against
-  // read-store corruption or a broken index lifecycle even though correct
-  // field purges are atomic. Reported per (ledger, namespace, metadata key)
-  // with a row count and a sample entity rather than per row. Encoding version
-  // zero is malformed: it denotes an absent version and is never written into
-  // a reverse-map row. Nonzero versions are not compared to the live pair —
-  // current and pending versions legitimately coexist during a per-replica
-  // rewrite, and stale versions are reclaimed at boot by purgeOrphanVersions.
+  // Retired finding type. Kept for wire compatibility; CheckStore no longer
+  // scans the peer readstore for reverse-map orphans.
   CHECK_STORE_ERROR_TYPE_REVERSE_MAP_ORPHAN = 20;
   // Emitted when the persisted signing-key projection (SubGlobSigningKey)
   // diverges from the key set the checker re-derived from chain-bound
@@ -1394,8 +1409,10 @@ message AggregateVolumesRequest {
   // When true, assets sharing the same base (e.g. USD/2, USD/4) are merged
   // under the highest precision observed, with lower-precision amounts rescaled.
   bool use_max_precision = 3;
-  // When set, results are grouped by account prefix. Each account is assigned
-  // to the first matching prefix. Accounts not matching any prefix are excluded.
+  // When set, results are grouped by account prefix, one group per entry in
+  // request order. Each account is assigned to the first matching entry, so a
+  // repeated prefix yields an empty group. Accounts not matching any prefix are
+  // excluded.
   repeated string group_by_prefixes = 4;
   // checkpoint_id, when non-zero, reads from a query checkpoint instead of the live store
   fixed64 checkpoint_id = 5;

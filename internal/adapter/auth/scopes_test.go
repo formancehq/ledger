@@ -17,9 +17,12 @@ func TestDefaultMapping_DefaultService(t *testing.T) {
 	assert.Contains(t, m["ledger:read"], ScopeLedgersRead)
 	assert.Contains(t, m["ledger:read"], ScopeTransactionsRead)
 	assert.Contains(t, m["ledger:read"], ScopeAccountsRead)
+	assert.Contains(t, m["ledger:read"], ScopeIndexesRead)
 	assert.Contains(t, m["ledger:write"], ScopeLedgersWrite)
 	assert.Contains(t, m["ledger:write"], ScopeTransactionsWrite)
+	assert.Contains(t, m["ledger:write"], ScopeExecuteNumscript)
 	assert.Contains(t, m["ledger:write"], ScopeMetadataWrite)
+	assert.Contains(t, m["ledger:write"], ScopeIndexesWrite)
 	assert.Contains(t, m["ledger:admin"], ScopeClusterRead)
 	assert.Contains(t, m["ledger:admin"], ScopeClusterWrite)
 }
@@ -111,7 +114,7 @@ func TestAllGranularScopesUseActionResourceOrder(t *testing.T) {
 	for scope := range AllGranularScopes {
 		_, name, ok := strings.Cut(string(scope), ":")
 		assert.True(t, ok, "scope %q has no namespace", scope)
-		assert.True(t, strings.HasPrefix(name, "Read") || strings.HasPrefix(name, "Write"),
+		assert.True(t, strings.HasPrefix(name, "Read") || strings.HasPrefix(name, "Write") || strings.HasPrefix(name, "Execute"),
 			"scope %q does not start with its action", scope)
 	}
 }
@@ -137,6 +140,25 @@ func TestHasScope_Empty(t *testing.T) {
 	effective := map[Scope]struct{}{}
 	// No required scopes = always true
 	assert.True(t, HasScope(effective))
+}
+
+func TestIndexScopesDoNotInheritLedgerGrants(t *testing.T) {
+	t.Parallel()
+	mapping := DefaultMapping("ledger")
+	legacyWrite := mapping.ExpandScopes([]string{string(ScopeLedgersWrite)})
+	assert.False(t, HasScope(legacyWrite, ScopeIndexesWrite))
+	assert.False(t, HasScope(legacyWrite, ScopeIndexesRead))
+	assert.NotContains(t, legacyWrite, ScopeIndexesWrite)
+
+	legacyRead := mapping.ExpandScopes([]string{string(ScopeLedgersRead)})
+	assert.NotContains(t, legacyRead, ScopeIndexesRead)
+	assert.False(t, HasScope(legacyRead, ScopeIndexesRead))
+	assert.False(t, HasScope(legacyRead, ScopeOpsRead))
+
+	indexOnly := mapping.ExpandScopes([]string{string(ScopeIndexesRead), string(ScopeIndexesWrite)})
+	assert.False(t, HasScope(indexOnly, ScopeLedgersRead))
+	assert.False(t, HasScope(indexOnly, ScopeOpsRead))
+	assert.False(t, HasScope(indexOnly, ScopeLedgersWrite))
 }
 
 func TestExpandWildcardScope_Read(t *testing.T) {
@@ -174,6 +196,7 @@ func TestExpandWildcardScope_Write(t *testing.T) {
 
 	assert.Contains(t, got, ScopeLedgersWrite)
 	assert.Contains(t, got, ScopeTransactionsWrite)
+	assert.Contains(t, got, ScopeExecuteNumscript)
 	assert.Contains(t, got, ScopeMetadataWrite)
 	assert.Contains(t, got, ScopeAuditWrite)
 	assert.Contains(t, got, ScopeOpsWrite)

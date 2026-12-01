@@ -91,7 +91,7 @@ func TestRedactSinkConfig_Http(t *testing.T) {
 
 	cfg := &commonpb.SinkConfig{
 		Type: &commonpb.SinkConfig_Http{
-			Http: &commonpb.HttpSinkConfig{
+			Http: &commonpb.HttpSinkConfig{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 				Endpoint: "https://operator:http-password@example.com/hook",
 				Secret:   "hmac-key",
 			},

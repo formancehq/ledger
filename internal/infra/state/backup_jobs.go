@@ -89,8 +89,8 @@ func CanonicalDestinationKey(dst *raftcmdpb.BackupDestination) []byte {
 	h := sha256.New()
 	writePart := func(label, value string) {
 		var lenBuf [8]byte
-		binary.BigEndian.PutUint32(lenBuf[:4], uint32(len(label)))
-		binary.BigEndian.PutUint32(lenBuf[4:], uint32(len(value)))
+		binary.BigEndian.PutUint32(lenBuf[:4], uint32(len(label))) // #nosec G115 -- The released backup record uses uint32 lengths for its bounded label and serialized protobuf payload.
+		binary.BigEndian.PutUint32(lenBuf[4:], uint32(len(value))) // #nosec G115 -- The released backup record uses uint32 lengths for its bounded label and serialized protobuf payload.
 		_, _ = h.Write(lenBuf[:])
 		_, _ = h.Write([]byte(label))
 		_, _ = h.Write([]byte(value))
@@ -99,7 +99,7 @@ func CanonicalDestinationKey(dst *raftcmdpb.BackupDestination) []byte {
 	writePart("bucket_id", dst.GetBucketId())
 
 	// base_path is *not* hashed: it is documented as "reserved for future
-	// use" and the inner backup runners (RunBackup / RunIncrementalBackup)
+	// use" and the checkpoint backup runner (RunBackup)
 	// ignore it. Including it in the destination key would let two callers
 	// race the same actual manifest under different base_path values —
 	// each would land on a distinct map slot and the FSM mutual exclusion

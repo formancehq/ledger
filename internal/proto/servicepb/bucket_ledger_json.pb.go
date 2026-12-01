@@ -470,6 +470,19 @@ func (x *ListSigningKeysRequest) MarshalJSON() ([]byte, error) {
 	})
 }
 
+func (x *GetSigningConfigRequest) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+	}{})
+}
+
+func (x *GetSigningConfigResponse) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		RequireSignatures bool `json:"requireSignatures"`
+	}{
+		RequireSignatures: x.RequireSignatures,
+	})
+}
+
 func (x *SetMaintenanceModeRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		Enabled bool `json:"enabled"`
@@ -650,15 +663,17 @@ func (x *AnalyzeNumscriptResponse) MarshalJSON() ([]byte, error) {
 
 func (x *SaveNumscriptRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
-		Name    string `json:"name"`
-		Content string `json:"content"`
-		Version string `json:"version"`
-		Ledger  string `json:"ledger"`
+		Name        string `json:"name"`
+		Content     string `json:"content"`
+		Version     string `json:"version"`
+		Ledger      string `json:"ledger"`
+		Description string `json:"description"`
 	}{
-		Name:    x.Name,
-		Content: x.Content,
-		Version: x.Version,
-		Ledger:  x.Ledger,
+		Name:        x.Name,
+		Content:     x.Content,
+		Version:     x.Version,
+		Ledger:      x.Ledger,
+		Description: x.Description,
 	})
 }
 
@@ -839,6 +854,12 @@ func (x *LedgerAction) MarshalJSON() ([]byte, error) {
 			SetDefaultEnforcementMode any `json:"setDefaultEnforcementMode"`
 		}{
 			SetDefaultEnforcementMode: oneofValueData.SetDefaultEnforcementMode,
+		})
+	case *LedgerAction_ExecuteNumscript:
+		return jsonv2.Marshal(struct {
+			ExecuteNumscript any `json:"executeNumscript"`
+		}{
+			ExecuteNumscript: oneofValueData.ExecuteNumscript,
 		})
 	default:
 		return jsonv2.Marshal(struct {

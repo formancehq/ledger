@@ -254,7 +254,7 @@ func metadataValueFromJSONNumber(number json.Number) (*MetadataValue, error) {
 			return NewIntValue(math.MinInt64), nil
 		}
 
-		return NewIntValue(-int64(value)), nil
+		return NewIntValue(-int64(value)), nil // #nosec G115 -- The parser rejects values above 2^63 and handles the MinInt64 boundary separately.
 	}
 
 	return NewUintValue(value), nil

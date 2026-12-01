@@ -564,7 +564,7 @@ func Module() fx.Option {
 				)
 			},
 			func(builder *plan.Builder, n *node.Node, store *dal.Store, cfg Config, logger logging.Logger) *backupapp.Orchestrator {
-				return backupapp.NewOrchestrator(newBackupProposer(builder, n), store, logger, n.GetNodeID(), backupapp.NewExecutorRegistry(), cfg.BackupMaxSegmentBytes)
+				return backupapp.NewOrchestrator(newBackupProposer(builder, n), store, logger, n.GetNodeID(), backupapp.NewExecutorRegistry())
 			},
 			func(builder *plan.Builder, n *node.Node, fsm *state.Machine, orchestrator *backupapp.Orchestrator, logger logging.Logger) *backupapp.Cleanup {
 				return backupapp.NewCleanup(fsm.Registry.BackupJobs, newBackupProposer(builder, n), n, orchestrator.Registry(), logger)
@@ -1218,6 +1218,7 @@ func Module() fx.Option {
 
 				return nil
 			},
+			registerClusterPolicyMetricsLifecycle,
 			// Start and stop the index builder.
 			// The builder has its own dedicated Notifications signal to receive
 			// log-committed events from the FSM without competing with other consumers.
@@ -1526,7 +1527,7 @@ func membershipRefreshHook(cfg Config, membership *raftmembership.Membership, lo
 				return err
 			}
 
-			refreshCtx, refreshCancel := context.WithCancel(context.Background())
+			refreshCtx, refreshCancel := context.WithCancel(context.Background()) // #nosec G118 -- The refresh runs after OnStart returns; OnStop owns cancellation.
 			cancel = refreshCancel
 			go func() {
 				if err := tryRefreshMembership(refreshCtx, cfg, cfg.TLSConfig, logger); err != nil {
@@ -2006,7 +2007,7 @@ func reconcileClusterPolicy(ctx context.Context, admission ctrl.Admission, store
 
 	desired := &commonpb.ClusterPolicy{
 		Revision:                    cfg.ClusterPolicyRevision,
-		IdempotencyTtlMicros:        uint64(cfg.IdempotencyTTL.Microseconds()),
+		IdempotencyTtlMicros:        uint64(cfg.IdempotencyTTL.Microseconds()), // #nosec G115 -- Config validation rejects negative idempotency TTLs before bootstrap.
 		QueryCheckpointLimit:        cfg.QueryCheckpointLimit,
 		MetadataMaxEntriesPerEntity: cfg.MetadataMaxEntriesPerEntity,
 		MetadataMaxKeyBytes:         cfg.MetadataMaxKeyBytes,

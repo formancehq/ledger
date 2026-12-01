@@ -70,7 +70,7 @@ func EncodeStructured(cmd *cobra.Command, data any) (bool, error) {
 // /dev/termination-log in a single pass at container exit, so partial
 // writes would be surfaced as truncated JSON on pod.status.).
 func writeResultFile(path string, payload []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0) // #nosec G304 -- The local CLI caller selects the result path; this opens an existing file only.
 	if err != nil {
 		return fmt.Errorf("opening result file %q: %w", path, err)
 	}

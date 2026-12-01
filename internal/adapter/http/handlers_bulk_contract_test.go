@@ -67,12 +67,12 @@ func requireBulkContract(t *testing.T, name string, w *httptest.ResponseRecorder
 	}
 
 	if dir := os.Getenv("LEDGER_BULK_SDK_FIXTURE_DIR"); dir != "" {
-		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.MkdirAll(dir, 0o755)) // #nosec G703 -- The local test runner selects the fixture output directory.
 		fixture, err := json.Marshal(map[string]any{
 			"status": w.Code, "headers": w.Header(), "body": body,
 		})
 		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".json"), fixture, 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".json"), fixture, 0o600)) // #nosec G703 -- The local test runner selects the output directory and the test uses fixed case names.
 	}
 }
 

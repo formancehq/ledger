@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -529,19 +530,29 @@ type preparedAdmission struct {
 	orders  []*raftcmdpb.Order
 }
 
+type preparedBatchOrders struct {
+	orders               []*raftcmdpb.Order
+	needs                *plan.Coverage
+	perOrder             []*plan.Coverage
+	requiredCapabilities []uint32
+}
+
 func (a *Admission) prepareExecutionBatch(ctx context.Context, caller *commonpb.CallerSnapshot, req *servicepb.ApplyRequest) (*preparedAdmission, error) {
 	batch, err := a.prepareExecutionBatchAdmission(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 
-	orders, needs, perOrder, err := a.prepareBatchOrders(ctx, batch)
-	prepared := &preparedAdmission{orders: orders}
+	batchOrders, err := a.prepareBatchOrders(ctx, batch)
+	prepared := &preparedAdmission{}
+	if batchOrders != nil {
+		prepared.orders = batchOrders.orders
+	}
 	if err != nil {
 		return prepared, err
 	}
 
-	prepared.command, prepared.build, err = a.buildExecutionBatchPreload(ctx, caller, batch, orders, needs, perOrder)
+	prepared.command, prepared.build, err = a.buildExecutionBatchPreload(ctx, caller, batch, batchOrders)
 
 	return prepared, err
 }
@@ -712,8 +723,9 @@ func (a *Admission) checkAdmissionMaintenance(allowInMaintenance bool) error {
 	return nil
 }
 
-func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch) ([]*raftcmdpb.Order, *plan.Coverage, []*plan.Coverage, error) {
-	// Convert requests to orders. Idempotency and signature are batch-level now
+func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch) (*preparedBatchOrders, error) {
+	// Fix the committed activation snapshot before converting requests to orders.
+	// Idempotency and signature are batch-level now
 	// (carried on the Proposal), so orders no longer hold either.
 	//
 	// stopOrdersPrep records on every exit from this phase (see
@@ -723,24 +735,26 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	stopOrdersPrep := a.recordPhaseOnExit(ctx, a.ordersPreparationDurationHistogram)
 	defer stopOrdersPrep()
 
+	policy, err := query.ReadClusterPolicy(a.store)
+	if err != nil {
+		return nil, fmt.Errorf("reading committed capability policy: %w", err)
+	}
 	orders, overlay, err := a.requestsToOrders(ctx, batch.requests, batch.sig)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("converting requests to orders: %w", err)
+		return nil, fmt.Errorf("converting requests to orders: %w", err)
 	}
+	prepared := &preparedBatchOrders{orders: orders}
 
-	// Step 1: Extract preload needs from orders (excludes script-dependent needs)
-	needs, perOrder, err := a.extractPreloadNeeds(ctx, orders, overlay)
-	if err != nil {
-		return orders, nil, nil, err
-	}
+	// Step 1: Extract preload needs and capabilities in one order traversal.
+	a.collectPreloadNeeds(prepared, overlay, capabilities.ActiveIDs(policy))
 
 	// The batch idempotency key is preloaded once for the whole proposal. It
 	// rides on the first order's needs — idempotency keys are not coverage-gated
 	// (machine.Preload installs them unconditionally), so any order carries it
 	// and the FSM's per-proposal dedup check finds it. Empty key = no idempotency.
 	if batch.key != "" && len(orders) > 0 {
-		needs.AddIdempotencyKey(batch.key)
-		perOrder[0].AddIdempotencyKey(batch.key)
+		prepared.needs.AddIdempotencyKey(batch.key)
+		prepared.perOrder[0].AddIdempotencyKey(batch.key)
 	}
 
 	// Orders-preparation phase ends here on the success path; record now so the
@@ -757,17 +771,18 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	stopScripts := a.recordPhaseOnExit(ctx, a.scriptsDurationHistogram)
 	defer stopScripts()
 
-	if err := a.resolveScriptsAndEnrichNeeds(ctx, orders, overlay, needs, perOrder, batch.key != ""); err != nil {
-		return orders, nil, nil, err
+	if err := a.resolveScriptsAndEnrichNeeds(ctx, orders, overlay, prepared.needs, prepared.perOrder, batch.key != ""); err != nil {
+		return prepared, err
 	}
 	stopScripts()
 
-	return orders, needs, perOrder, nil
+	return prepared, nil
 }
 
-func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *commonpb.CallerSnapshot, batch verifiedBatch, orders []*raftcmdpb.Order, needs *plan.Coverage, perOrder []*plan.Coverage) (*raftcmdpb.Proposal, *plan.BuildResult, error) {
+func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *commonpb.CallerSnapshot, batch verifiedBatch, prepared *preparedBatchOrders) (*raftcmdpb.Proposal, *plan.BuildResult, error) {
 	// Step 3-5: Build preloads via shared Builder (no lock)
-	cmd := commands.NewCommand(orders...)
+	cmd := commands.NewCommand(prepared.orders...)
+	cmd.RequiredCapabilities = prepared.requiredCapabilities
 	cmd.CallerSnapshot = caller
 	if batch.key != "" {
 		cmd.Idempotency = &commonpb.Idempotency{Key: batch.key}
@@ -779,18 +794,18 @@ func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *comm
 	// the runner writes the computed bitset into at marshal time —
 	// pointer over closure avoids one heap alloc per order (the
 	// captured index).
-	operations := make([]plan.WriteOperation, len(orders))
+	operations := make([]plan.WriteOperation, len(prepared.orders))
 	cmdOrders := cmd.GetBatch().GetOrders()
-	for i := range orders {
+	for i := range prepared.orders {
 		// coverage_bits lives on OrderTechnical, which may already exist from the
 		// inputs-resolution-hash pass above; orderTechnical is nil-safe either
 		// way, so Build can be pointed straight at the field it fills.
 		operations[i] = plan.WriteOperation{
-			Coverage: perOrder[i],
+			Coverage: prepared.perOrder[i],
 			Target:   &orderTechnical(cmdOrders[i]).CoverageBits,
 		}
 	}
-	build, err := a.buildPreload(ctx, cmd, needs, operations)
+	build, err := a.buildPreload(ctx, cmd, prepared.needs, operations)
 
 	return cmd, build, err
 }
@@ -1069,8 +1084,8 @@ func (a *Admission) Barrier(ctx context.Context) (uint64, error) {
 	}
 
 	cmd := commands.NewCommand() // no orders = no-op
-	// The proposal factory stamps the semantic capability declaration and
-	// serializes this final command atomically.
+	// A barrier has no capability-dependent orders; the factory only
+	// serializes the command.
 	a.commandSizeHistogram.Record(ctx, int64(cmd.SizeVT()))
 	proposal, err := node.NewProposal(cmd.GetId(), cmd)
 	if err != nil {
@@ -1534,6 +1549,17 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 		p.Add(dal.SubAttrLedger, ledgerBytes)
 
 		switch applyData := payload.Apply.GetData().(type) {
+		case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+			if ref := applyData.ExecuteNumscript.GetReference(); ref != "" {
+				p.Add(dal.SubAttrReference, domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: ref}.Bytes())
+			}
+			for account, mm := range applyData.ExecuteNumscript.GetAccountMetadata() {
+				for key := range mm.GetValues() {
+					p.Add(dal.SubAttrMetadata, domain.MetadataKey{
+						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account}, Key: key,
+					}.Bytes())
+				}
+			}
 		case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
 			if applyData.CreateTransaction.GetReference() != "" {
 				p.Add(dal.SubAttrReference, domain.TransactionReferenceKey{
@@ -1729,10 +1755,9 @@ func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder)
 	}
 }
 
-// extractPreloadNeeds extracts all preload keys from orders in a single pass.
-// Returns the proposal-wide aggregate Coverage and a parallel slice with one
-// Coverage per order (used to compute Order.coverage_bits after Build).
-func (a *Admission) extractPreloadNeeds(ctx context.Context, orders []*raftcmdpb.Order, overlay *bulkOverlay) (*plan.Coverage, []*plan.Coverage, error) {
+// collectPreloadNeeds records coverage and capability dependencies in one pass.
+func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *bulkOverlay, activeCapabilities []uint32) {
+	orders := prepared.orders
 	aggregate := plan.NewCoverage()
 	perOrder := make([]*plan.Coverage, len(orders))
 
@@ -1745,12 +1770,16 @@ func (a *Admission) extractPreloadNeeds(ctx context.Context, orders []*raftcmdpb
 		case *raftcmdpb.Order_SystemScoped:
 			extractSystemScopedNeeds(p, orderType.SystemScoped)
 		}
+		if slices.Contains(activeCapabilities, uint32(capabilities.StrictAccountTypes)) && len(prepared.requiredCapabilities) == 0 && capabilities.RequiresStrictAccountTypes(order) {
+			prepared.requiredCapabilities = []uint32{uint32(capabilities.StrictAccountTypes)}
+		}
 
 		perOrder[orderIdx] = p
 		aggregate.Merge(p)
 	}
 
-	return aggregate, perOrder, nil
+	prepared.needs = aggregate
+	prepared.perOrder = perOrder
 }
 
 // orderTechnical returns the order's OrderTechnical sub-message, creating it on
@@ -1974,6 +2003,10 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		// resolve — fold their effects and move on. A predecessor that would be
 		// skipped folds nothing (skip parity above).
 		switch applyData := applyPayload.Apply.GetData().(type) {
+		case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+			if skip {
+				continue
+			}
 		case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
 			// Handled below (script resolution + effect folding). A predicted
 			// skip short-circuits the whole resolution: the FSM will drop this
@@ -2062,7 +2095,18 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			continue
 		}
 
-		createTx := applyPayload.Apply.GetData().(*raftcmdpb.LedgerApplyOrder_CreateTransaction)
+		var createTx *raftcmdpb.LedgerApplyOrder_CreateTransaction
+		switch data := applyPayload.Apply.GetData().(type) {
+		case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
+			createTx = data
+		case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+			execution := data.ExecuteNumscript
+			createTx = &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+				Script: execution.GetScript(), NumscriptReference: execution.GetNumscriptReference(),
+				Timestamp: execution.GetTimestamp(), Metadata: execution.GetMetadata(),
+				AccountMetadata: execution.GetAccountMetadata(), Reference: execution.GetReference(),
+			}}
+		}
 
 		// Script-discovered keys belong to this order's coverage. perOrder
 		// is initialized by extractPreloadNeeds with one entry per input
@@ -2213,6 +2257,16 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// Fold this script's effects into the batch accumulator so a later
 			// order in the same atomic batch resolves against them (EN-1406 P1-1).
 			effects.mergeDiscovery(discovered.NetBalanceDeltas, discovered.MetadataWrites)
+
+			// A script with discovered volume effects will create a transaction
+			// and persist its reference. A script with metadata effects only must
+			// not claim the reference: the metadata-only FSM path deliberately
+			// rejects references and does not write a reference row.
+			if len(discovered.NetBalanceDeltas) > 0 {
+				if txRef := createTx.CreateTransaction.GetReference(); txRef != "" {
+					effects.recordReference(domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: txRef})
+				}
+			}
 		}
 
 		// Caller-supplied account metadata is folded AFTER the script's writes
@@ -2222,14 +2276,11 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		// not the script value, for the same key.
 		foldCallerAccountMetadata(effects, ledgerName, createTx.CreateTransaction)
 
-		// Record this create's transaction reference (if any) so a later
-		// same-batch create carrying the same reference is predicted to skip
-		// (TRANSACTION_REFERENCE_CONFLICT). We reach here only for a create that
-		// was NOT predicted to skip, so it registers the reference exactly as the
-		// FSM will (processCreateTransaction stores it in TransactionReferences).
-		if txRef := createTx.CreateTransaction.GetReference(); txRef != "" {
-			effects.recordReference(domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: txRef})
-		}
+		// Do not claim transaction references for script-backed candidates here.
+		// A zero-posting script is metadata-only and cannot persist a reference;
+		// a script that emits postings is resolved only by the FSM. Deferring this
+		// claim keeps admission from predicting a duplicate skip that the
+		// metadata-only apply path cannot materialize.
 
 		// For references: preload the content for the version admission observed
 		// (the discovered greatest for "latest", or the exact semver). The FSM
@@ -2439,9 +2490,10 @@ func (a *Admission) ledgerRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 			Ledger: reqType.SaveNumscript.GetLedger(),
 			Payload: &raftcmdpb.LedgerScopedOrder_SaveNumscript{
 				SaveNumscript: &raftcmdpb.SaveNumscriptOrder{
-					Name:    reqType.SaveNumscript.GetName(),
-					Content: reqType.SaveNumscript.GetContent(),
-					Version: reqType.SaveNumscript.GetVersion(),
+					Name:        reqType.SaveNumscript.GetName(),
+					Content:     reqType.SaveNumscript.GetContent(),
+					Version:     reqType.SaveNumscript.GetVersion(),
+					Description: reqType.SaveNumscript.GetDescription(),
 				},
 			},
 		})
@@ -2662,6 +2714,20 @@ func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.Le
 				NumscriptReference: numscriptRef,
 			},
 		}
+	case *servicepb.LedgerAction_ExecuteNumscript:
+		execution := data.ExecuteNumscript
+		if execution.GetScript() != nil && execution.GetScriptReference() != nil {
+			return nil, &domain.BusinessError{Err: domain.ErrScriptAndReferenceConflict}
+		}
+		var ref *raftcmdpb.NumscriptReference
+		if source := execution.GetScriptReference(); source != nil {
+			ref = &raftcmdpb.NumscriptReference{Name: source.GetName(), Version: source.GetVersion(), Vars: source.GetVars()}
+		}
+		order.Data = &raftcmdpb.LedgerApplyOrder_ExecuteNumscript{ExecuteNumscript: &raftcmdpb.ExecuteNumscriptOrder{
+			Script: execution.GetScript(), NumscriptReference: ref, Timestamp: execution.GetTimestamp(),
+			Metadata: execution.GetMetadata(), AccountMetadata: execution.GetAccountMetadata(),
+			Reference: execution.GetReference(),
+		}}
 	case *servicepb.LedgerAction_AddMetadata:
 		order.Data = &raftcmdpb.LedgerApplyOrder_AddMetadata{
 			AddMetadata: &raftcmdpb.SaveMetadataOrder{
