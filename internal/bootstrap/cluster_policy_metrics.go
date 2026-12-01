@@ -89,7 +89,7 @@ func registerClusterPolicyMetrics(store *dal.Store, cfg Config, meter metric.Met
 func desiredClusterPolicy(cfg Config) *commonpb.ClusterPolicy {
 	return &commonpb.ClusterPolicy{
 		Revision:                    cfg.ClusterPolicyRevision,
-		IdempotencyTtlMicros:        uint64(cfg.IdempotencyTTL.Microseconds()),
+		IdempotencyTtlMicros:        uint64(cfg.IdempotencyTTL.Microseconds()), // #nosec G115 -- Config validation rejects negative idempotency TTLs before bootstrap.
 		QueryCheckpointLimit:        cfg.QueryCheckpointLimit,
 		MetadataMaxEntriesPerEntity: cfg.MetadataMaxEntriesPerEntity,
 		MetadataMaxKeyBytes:         cfg.MetadataMaxKeyBytes,
