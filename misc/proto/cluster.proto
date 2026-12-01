@@ -272,7 +272,11 @@ message SyncProgress {
 // ============================================================================
 
 message TransferLeadershipRequest {
-  uint64 transferee = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "transferee node ID must be non-zero", (common.input_error_code) = "TRANSFEREE_NODE_ID_REQUIRED"];  // Target node ID
+  uint64 transferee = 1 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "transferee node ID must be non-zero",
+    (common.input_error_code) = "TRANSFEREE_NODE_ID_REQUIRED"
+  ];  // Target node ID
 }
 
 message TransferLeadershipResponse {
