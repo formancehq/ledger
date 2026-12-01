@@ -51,7 +51,7 @@ RemovedMemberEntry {
     NodeID       uint64
     InstanceID   [16]byte
     RemovedAt    uint64    // wall-clock microseconds since epoch — audit trail only; force path only, consensus path leaves it 0
-    Reason       string    // "consensus" | "force" | manual override
+    Reason       string    // "consensus" | "force"
 }
 ```
 
@@ -221,7 +221,7 @@ Followers do not apply the leader's local `ApplyConfChange` — force is leader-
 
 Two paths must consult the registry:
 
-1. **`JoinAsLearner` admission** (`internal/adapter/grpc/server_bootstrap.go`): the RPC now carries the caller's `instanceID`. Before proposing `ConfChangeAddLearnerNode`, the leader checks `RemovedMembers[nodeID, instanceID]`. On a match → return `codes.FailedPrecondition` with a message pointing at the manual override procedure.
+1. **`JoinAsLearner` admission** (`internal/adapter/grpc/server_bootstrap.go`): the RPC carries the caller's `instanceID`. Before proposing `ConfChangeAddLearnerNode`, the leader checks `RemovedMembers[nodeID, instanceID]`. A match returns `codes.FailedPrecondition` and does not admit the removed identity. The current server error text still suggests `ledgerctl cluster forget-removed`; that command is unavailable and the suggestion must not be followed. The error text needs a separate code correction.
 
 2. **`checkAndPromoteLearners`** (`internal/infra/node/node.go`): before proposing `ConfChangeAddNode` for a caught-up learner, the promotion loop checks the same registry. Belt-and-suspenders — a learner should never be present in the ConfState if it was blacklisted at `JoinAsLearner`, but if for any reason it slipped in through an unforeseen path, promotion still refuses.
 
