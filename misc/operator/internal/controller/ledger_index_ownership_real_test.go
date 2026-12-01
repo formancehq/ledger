@@ -293,7 +293,7 @@ func (h *realIndexHarness) read(c client.Client) *ledgerv1alpha1.Ledger {
 }
 
 func (h *realIndexHarness) run(args ...string) (string, error) {
-	// #nosec G204 -- The test runner supplies the ledgerctl binary and the harness supplies its arguments.
+	// #nosec G204 G702 -- The E2E harness supplies a freshly built ledgerctl binary and controlled arguments.
 	cmd := exec.CommandContext(h.t.Context(), h.cli, append(args, "--server", h.endpoint, "--insecure")...)
 	cmd.Env = append(os.Environ(), "OTEL_SDK_DISABLED=true")
 	var stdout, stderr bytes.Buffer
