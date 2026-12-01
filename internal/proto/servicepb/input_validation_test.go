@@ -36,14 +36,19 @@ func TestGetTransactionRequestValidateInput(t *testing.T) {
 	t.Parallel()
 
 	request := &GetTransactionRequest{Ledger: "ledger"}
-	var typedError *proto.TransactionIdRequired
-	if err := request.ValidateInput(); !errors.As(err, &typedError) || typedError.Path != "transaction_id" {
-		t.Fatalf("expected transaction ID validation error, got %v", err)
+	if err := request.ValidateInput(); err != nil {
+		t.Fatalf("mirror transaction ID zero must be accepted: %v", err)
 	}
 
 	request.TransactionId = 1
 	if err := request.ValidateInput(); err != nil {
 		t.Fatalf("valid transaction request rejected: %v", err)
+	}
+
+	request.Ledger = ""
+	var fieldError *proto.FieldError
+	if err := request.ValidateInput(); !errors.As(err, &fieldError) || fieldError.Path != "ledger" {
+		t.Fatalf("expected missing ledger error, got %v", err)
 	}
 }
 

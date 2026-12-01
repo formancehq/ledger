@@ -21,9 +21,6 @@ func (m *GetTransactionRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.GetTransactionRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
 	}
-	if m == nil || m.TransactionId == 0 {
-		return &proto.TransactionIdRequired{FieldError: proto.FieldError{Message: "ledger.GetTransactionRequest", Path: "transaction_id", Rule: "non_zero", PublicMessage: "transaction ID must be non-zero", Code: "TRANSACTION_ID_REQUIRED"}}
-	}
 	return nil
 }
 

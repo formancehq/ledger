@@ -221,6 +221,11 @@ func generate(gen *protogen.Plugin) error {
 						return fmt.Errorf("%s: field name collides with generated ValidateInput method", field.Desc.FullName())
 					}
 				}
+				for _, oneof := range message.Oneofs {
+					if !oneof.Desc.IsSynthetic() && oneof.GoName == "ValidateInput" {
+						return fmt.Errorf("%s: oneof name collides with generated ValidateInput method", oneof.Desc.FullName())
+					}
+				}
 				slices.SortFunc(fields, func(a, b fieldRule) int { return int(a.field.Desc.Number() - b.field.Desc.Number()) })
 				messages = append(messages, messageRules{message, fields, oneofs})
 			}
