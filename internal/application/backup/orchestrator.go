@@ -330,7 +330,11 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	// rejections. They flow back as the typed sentinels through
 	// proposeTechnical's apply-error wrapping (%w), so errors.Is at
 	// the caller still recognises them.
-	if err := o.proposeAndWait(runCtx, fullStart(jobID, dst, o.nodeID)); err != nil {
+	// Once submitted, Start must be observed through FSM apply before we
+	// release the local destination reservation. The caller may cancel after
+	// Raft accepts the entry, leaving its outcome uncertain; the leadership
+	// generation remains live until this leader can observe the result.
+	if err := o.proposeAndWait(generation, fullStart(jobID, dst, o.nodeID)); err != nil {
 		return nil, fmt.Errorf("propose backup start: %w", err)
 	}
 

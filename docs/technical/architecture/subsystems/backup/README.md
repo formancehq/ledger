@@ -29,7 +29,10 @@ matching destination with `ErrBackupInProgress` before any object-store access.
 The short mutex protects only the check and local reservation; it is not held
 while waiting for Raft, uploading, publishing or pruning. Unrelated destinations
 remain independent. A rejected or failed attempt releases its own local
-reservation. If Start committed but a terminal proposal did not, the durable
+reservation. A cancelled caller does not cancel the wait for Start's FSM result:
+the leader keeps the local reservation until that result is known, then uses
+the leader-scoped context to stop waiting if leadership is lost. If Start
+committed but a terminal proposal did not, the durable
 RUNNING job still blocks retries until cleanup commits Fail.
 The destination mutex is separate from the leadership-context mutex, so the
 synchronous leadership-loss callback can cancel uploads during a scan. The FSM
