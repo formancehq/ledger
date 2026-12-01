@@ -343,11 +343,14 @@ not support readmitting that identity. A node with its old WAL retains the
 requires the node ID to remain in the committed Raft membership. Deleting a
 tombstone alone would not make this restart a supported join.
 
-To reuse an ordinal after removal, stop the removed process and provision a new
-WAL/PVC. The replacement receives a new `instanceID` and joins through the
-normal learner registration path. Confirm that the old node ID is absent from
-`cluster status` before starting the replacement. Do not reuse the removed
-member's WAL or clear its tombstone as a recovery step.
+To reuse a nonzero Kubernetes ordinal after removal, stop the removed process
+and provision a new WAL/PVC. The replacement receives a new `instanceID` and
+joins through normal learner registration while ordinal 0 remains the seed.
+Confirm that the old node ID is absent from `cluster status` before starting
+the replacement. Do not reuse the removed member's WAL or clear its tombstone
+as a recovery step. A fresh ordinal 0 takes the operator's `--bootstrap` path;
+if other members survive, replacing it requires an explicit join to a
+surviving peer. The operator does not select that path automatically.
 
 ## Testing
 
