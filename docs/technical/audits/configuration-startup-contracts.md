@@ -227,7 +227,8 @@ changes. The server still validates the selected runtime configuration.
 For every Operator-produced environment name, compare the admitted/defaulted
 typed Cluster spec with `extraEnv` across disabled, optional and required TLS
 phases. Reject a collision only when the typed configuration emits that name;
-always reserve credential key injection because credentials can arrive later.
+always reserve credential key and cluster-secret injection because credentials
+or TLS activation can arrive later.
 Reject duplicate custom names as well. `TestValidateExtraEnv` covers these
 boundaries, while `TestExtraEnvConflictCreateAndUpdate` checks `ConfigValid`
 and recovery after a previously accepted raw name becomes a typed collision.

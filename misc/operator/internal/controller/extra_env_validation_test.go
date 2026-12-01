@@ -24,6 +24,7 @@ func TestValidateExtraEnv(t *testing.T) {
 		{name: "monitoring", env: []corev1.EnvVar{{Name: "OTEL_RESOURCE_ATTRIBUTES"}}, want: "OTEL_RESOURCE_ATTRIBUTES"},
 		{name: "tls transition", env: []corev1.EnvVar{{Name: "LEDGERCTL_INSECURE"}}, want: "LEDGERCTL_INSECURE"},
 		{name: "future credentials", env: []corev1.EnvVar{{Name: "AUTH_ED25519_KEYS"}}, want: "AUTH_ED25519_KEYS"},
+		{name: "cluster secret injected outside builder", env: []corev1.EnvVar{{Name: "CLUSTER_SECRET", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "custom"}, Key: "secret"}}}}, want: "CLUSTER_SECRET"},
 		{name: "duplicate custom", env: []corev1.EnvVar{{Name: "CUSTOM"}, {Name: "CUSTOM"}}, want: "duplicate name"},
 		{name: "custom", env: []corev1.EnvVar{{Name: "CUSTOM"}}},
 	} {

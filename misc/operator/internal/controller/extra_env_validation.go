@@ -18,9 +18,11 @@ func validateExtraEnv(spec *ledgerv1alpha1.ClusterSpec) error {
 			generated[env.Name] = struct{}{}
 		}
 	}
-	// Credentials can be registered after this validation pass. Their env var
-	// must remain available when the required TLS phase is reached.
+	// Credentials can be registered after this validation pass. CLUSTER_SECRET
+	// is appended outside buildEnvVars when TLS is active; both names must
+	// remain available for a later rollout into the required TLS phase.
 	generated["AUTH_ED25519_KEYS"] = struct{}{}
+	generated["CLUSTER_SECRET"] = struct{}{}
 	seen := make(map[string]struct{}, len(spec.ExtraEnv))
 	for _, env := range spec.ExtraEnv {
 		if _, exists := seen[env.Name]; exists {
