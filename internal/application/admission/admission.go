@@ -543,8 +543,11 @@ func (a *Admission) prepareExecutionBatch(ctx context.Context, caller *commonpb.
 		return nil, err
 	}
 
-	orders, needs, perOrder, err := a.prepareBatchOrders(ctx, batch)
-	prepared := &preparedAdmission{orders: orders}
+	batchOrders, err := a.prepareBatchOrders(ctx, batch)
+	prepared := &preparedAdmission{}
+	if batchOrders != nil {
+		prepared.orders = batchOrders.orders
+	}
 	if err != nil {
 		return prepared, err
 	}
@@ -776,7 +779,7 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	return prepared, nil
 }
 
-func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *commonpb.CallerSnapshot, batch verifiedBatch, orders []*raftcmdpb.Order, needs *plan.Coverage, perOrder []*plan.Coverage) (*raftcmdpb.Proposal, *plan.BuildResult, error) {
+func (a *Admission) buildExecutionBatchPreload(ctx context.Context, caller *commonpb.CallerSnapshot, batch verifiedBatch, prepared *preparedBatchOrders) (*raftcmdpb.Proposal, *plan.BuildResult, error) {
 	// Step 3-5: Build preloads via shared Builder (no lock)
 	cmd := commands.NewCommand(prepared.orders...)
 	cmd.RequiredCapabilities = prepared.requiredCapabilities

@@ -651,7 +651,7 @@ func TestProcessOrders_PreloadUnavailableFailsInSequence(t *testing.T) {
 	expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "prepared"}, nil)
 	mockStore.EXPECT().IncrementNextSequenceID().Return(uint64(100), nil)
 
-	response, err := processor.ProcessOrders([]*raftcmdpb.Order{createLedger("prepared"), forwarded}, mockFactory(mockStore), noopSink{})
+	response, err := processor.ProcessOrders([]*raftcmdpb.Order{createLedger("prepared"), forwarded}, mockFactory(mockStore), noopSink{}, nil)
 	require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
 	require.Nil(t, response)
 }
@@ -690,7 +690,7 @@ func TestProcessOrders_PreloadUnavailableIsNeverSkipped(t *testing.T) {
 		},
 	}
 
-	response, err := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{})
+	response, err := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{}, nil)
 	require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
 	require.Nil(t, response)
 }
