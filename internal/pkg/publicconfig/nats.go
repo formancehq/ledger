@@ -1,8 +1,10 @@
 package publicconfig
 
-import "github.com/formancehq/ledger/v3/internal/pkg/sensitive"
+import (
+	"strings"
 
-import "strings"
+	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
+)
 
 func redactNATS(raw string) string {
 	// NATS lists contain independent URLs, unlike ClickHouse multi-host DSNs.

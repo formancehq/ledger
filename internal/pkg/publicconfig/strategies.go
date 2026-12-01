@@ -2,8 +2,9 @@
 package publicconfig
 
 import (
-	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 )
 
 // Registry binds each annotated configuration field to its owning URL policy.
@@ -20,6 +21,7 @@ func redactHTTP(raw string) string {
 	if result, ok := redactHTTPURL(raw, 0); ok {
 		return result
 	}
+
 	return sensitive.Marker
 }
 
