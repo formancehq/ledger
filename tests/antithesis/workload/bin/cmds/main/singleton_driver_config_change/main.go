@@ -198,7 +198,7 @@ func pickChange(src *generation.Source) configChange {
 				return internal.PatchCacheRotationThreshold(ctx, lsClient, internal.ClusterName, v)
 			},
 			predicate: func(cfg *commonpb.ClusterConfig) bool {
-				return cfg.GetRotationThreshold() == uint64(v)
+				return cfg.GetRotationThreshold() == uint64(v) // #nosec G115 -- rotationOptions lists positive thresholds.
 			},
 		}
 	case 1:

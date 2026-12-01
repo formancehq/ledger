@@ -23,7 +23,7 @@ func NewTimestamp(value interface{ UnixMicro() int64 }) *Timestamp {
 }
 
 func (x *Timestamp) AsTime() time.Time {
-	return time.UnixMicro(int64(x.GetData())).UTC()
+	return time.UnixMicro(int64(x.GetData())).UTC() // #nosec G115 -- Decode the persisted Unix microsecond representation without changing released timestamp behavior.
 }
 
 func (x *Timestamp) MarshalJSON() ([]byte, error) {
