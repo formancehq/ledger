@@ -365,21 +365,40 @@ func TestPolicyThresholdResetDoesNotPrepareAfterFailedCommit(t *testing.T) {
 	done <- previousError
 	setup.applier.pending = &pendingCommit{done: done}
 
-	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_SetClusterPolicy{
-		SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: &commonpb.ClusterPolicy{
-			TechnicalConfigPresent: true, RotationThreshold: 2,
-		}},
+	oldConfig := &commonpb.ClusterConfig{RotationThreshold: 1000}
+	oldPolicy := &commonpb.ClusterPolicy{
+		Revision: 1, QueryCheckpointLimit: 1,
+		MetadataMaxEntriesPerEntity: domain.DefaultMetadataMaxEntriesPerEntity,
+		MetadataMaxKeyBytes:         domain.DefaultMetadataMaxKeyBytes,
+		MetadataMaxValueBytes:       domain.DefaultMetadataMaxValueBytes,
+		MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
+		MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
+		CapabilityActivations:       []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}},
+	}
+	oldPolicy.SetTechnicalConfig(oldConfig)
+	setup.fsm.State.UpdateClusterPolicy(oldPolicy)
+	setup.fsm.State.UpdateClusterConfig(oldConfig)
+	newPolicy := oldPolicy.CloneVT()
+	newPolicy.Revision = 2
+	newPolicy.RotationThreshold = 2
+	newPolicy.CapabilityActivations = nil
+	proposal := commands.NewCommand()
+	proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterPolicy)
+	proposal.RequiredCapabilities = []uint32{commonpb.UnifiedClusterConfigCapabilityID}
+	proposal.Payload = &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
+		Policy: newPolicy, ConfigurationOnly: true,
 	}}
 	data, err := proposal.MarshalVT()
 	require.NoError(t, err)
 	decoded, err := state.DecodeEntries([]*raftpb.Entry{{
-		Index: new(uint64(2)), Type: new(raftpb.EntryNormal), Data: data,
+		Index: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: data,
 	}})
 	require.NoError(t, err)
 
 	epoch := setup.fsm.Registry.Cache.Epoch()
 	err = setup.applier.applyDecodedEntriesToFSM(ctx, setup.stop, setup.confState, nil, decoded)
 	require.ErrorIs(t, err, previousError)
+	require.Len(t, setup.applier.commitCh, 0, "policy batch must not be prepared after the preceding commit fails")
 	require.Equal(t, epoch, setup.fsm.Registry.Cache.Epoch())
 	require.Equal(t, uint64(1000), setup.fsm.Registry.Cache.GenerationThreshold())
 }
