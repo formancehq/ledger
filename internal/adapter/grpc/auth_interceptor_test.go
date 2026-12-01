@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
@@ -709,6 +710,51 @@ func TestSubscribeLogsUsesValidatedJWTExpirationAsDeadline(t *testing.T) {
 		})
 	require.NoError(t, err)
 	require.True(t, called)
+}
+
+type blockedInitialRequestStream struct {
+	contextOnlyServerStream
+	entered  chan struct{}
+	released chan struct{}
+}
+
+func (s *blockedInitialRequestStream) RecvMsg(any) error {
+	close(s.entered)
+	<-s.ctx.Done()
+	close(s.released)
+
+	return s.ctx.Err()
+}
+
+func TestSubscribeLogsJWTExpiryEndsBlockedInitialReceive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg, incoming := mutationAuthContext(t)
+		cfg.ScopeMapping[string(internalauth.ScopeClusterWrite)] = []internalauth.Scope{internalauth.ScopeLogsRead}
+		transportCtx, cancelTransport := context.WithCancel(incoming)
+		defer cancelTransport()
+		stream := &blockedInitialRequestStream{
+			contextOnlyServerStream: contextOnlyServerStream{ctx: transportCtx},
+			entered:                 make(chan struct{}),
+			released:                make(chan struct{}),
+		}
+		result := make(chan error, 1)
+		go func() {
+			defer cancelTransport() // gRPC closes the transport when the interceptor returns.
+			result <- authStreamInterceptor(cfg, false, defaultStreamAuthRegistry())(nil, stream,
+				&ggrpc.StreamServerInfo{FullMethod: servicepb.BucketService_SubscribeLogs_FullMethodName, IsServerStream: true},
+				func(_ any, authorized ggrpc.ServerStream) error {
+					return authorized.RecvMsg(&servicepb.SubscribeLogsRequest{})
+				})
+		}()
+		<-stream.entered
+		require.Equal(t, codes.DeadlineExceeded, status.Code(<-result))
+		synctest.Wait()
+		select {
+		case <-stream.released:
+		default:
+			t.Fatal("the initial receive did not exit after the transport closed")
+		}
+	})
 }
 
 func TestRegisteredStreamAuthHandlerRunsAndCleansUp(t *testing.T) {

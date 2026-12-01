@@ -141,7 +141,7 @@ func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool, registry 
 				defer cleanup()
 			}
 
-			return handler(srv, authorized)
+			return runAuthorizedStreamHandler(srv, authorized, handler)
 		}
 		authorized, err := authorizeStreamRPC(stream, cfg, peerOnly, policy)
 		if err != nil {
@@ -149,6 +149,25 @@ func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool, registry 
 		}
 
 		return handler(srv, authorized)
+	}
+}
+
+// A derived authorization deadline does not cancel gRPC's transport context.
+// Returning from the interceptor closes the transport stream, including a
+// generated handler blocked in its initial RecvMsg.
+func runAuthorizedStreamHandler(srv any, stream ggrpc.ServerStream, handler ggrpc.StreamHandler) error {
+	ctx := stream.Context()
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		return handler(srv, stream)
+	}
+
+	result := make(chan error, 1)
+	go func() { result <- handler(srv, stream) }()
+	select {
+	case err := <-result:
+		return err
+	case <-ctx.Done():
+		return status.FromContextError(ctx.Err()).Err()
 	}
 }
 
