@@ -41,7 +41,6 @@ enum DynamicAuthResolver {
   DYNAMIC_AUTH_RESOLVER_GET_INDEX = 2;
   DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS = 3;
   DYNAMIC_AUTH_RESOLVER_LIST_INDEXES = 4;
-  DYNAMIC_AUTH_RESOLVER_GET_INDEX_STATUS = 5;
 }
 
 // MethodAuthPolicy requires every public-service RPC to choose exactly one
