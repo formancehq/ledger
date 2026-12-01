@@ -113,6 +113,45 @@ func newOrchestrator(prop Proposer, store *dal.Store) *Orchestrator {
 	return o
 }
 
+func TestRunFull_KeepsDestinationReservedUntilStartOutcomeAfterCallerCancellation(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	proposer := NewMockProposer(gomock.NewController(t))
+	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).Times(1).DoAndReturn(
+		func(ctx context.Context, _ *raftcmdpb.Proposal) error {
+			close(entered)
+			<-release
+			require.NoError(t, ctx.Err(), "Start must outlive caller cancellation")
+
+			return state.ErrBackupInProgress
+		},
+	)
+	o := newOrchestrator(proposer, nil)
+	first := testDestination()
+	first.GetS3().Endpoint = "http://localhost:9000"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := o.RunFull(ctx, first, nil)
+		done <- err
+	}()
+	<-entered
+	cancel()
+	alias := first.CloneVT()
+	alias.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
+	_, err := o.RunFull(t.Context(), alias, nil)
+	require.ErrorIs(t, err, state.ErrBackupInProgress)
+	select {
+	case err := <-done:
+		t.Fatalf("first Start returned before its outcome was known: %v", err)
+	default:
+	}
+	close(release)
+	require.ErrorIs(t, <-done, state.ErrBackupInProgress)
+}
+
 func TestLeadershipCancellationDoesNotWaitForDestinationAdmission(t *testing.T) {
 	t.Parallel()
 	o := newOrchestrator(nil, nil)

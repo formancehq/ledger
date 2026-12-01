@@ -524,7 +524,7 @@ func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, dst *raftcmdpb.
 	// mid-flight — the S3 SDK respects ctx and aborts in-flight
 	// requests, so the second-writer race after a leadership transfer
 	// closes deterministically.
-	runCtx, cancelRun, _ := o.runContext(ctx)
+	runCtx, cancelRun, generation := o.runContext(ctx)
 	defer func() { cancelRun() }()
 
 	// Register BEFORE proposing Start so the cleanup tick — which can
@@ -575,7 +575,7 @@ func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, dst *raftcmdpb.
 		// A disconnected client may lose its response, but the committed job
 		// still runs and remains subject to leadership cancellation.
 		cancelRun()
-		runCtx, cancelRun, _ = o.runContext(context.Background())
+		runCtx, cancelRun, generation = o.runContext(context.Background())
 	}
 	if err := o.proposeAndWait(runCtx, start); err != nil {
 		return nil, &backupStartFailure{cause: err}
