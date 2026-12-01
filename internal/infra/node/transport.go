@@ -778,7 +778,8 @@ type peerConnection struct {
 	clusterID              string
 	bufferSize             int
 	requestMaxBytes        int
-	afterBatchSent         func() // test pacing of a single Ready across flushes
+	afterBatchSent         func() // test hook after each batch sent from a Ready
+	probeTicks             <-chan time.Time // injected probe schedule for transport tests
 	pendingResponseCounter metric.Int64UpDownCounter
 	pingLatency            metric.Float64Histogram
 	reconnected            chan struct{}
@@ -1244,8 +1245,12 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 		}(ps)
 	}
 
-	pingInterval := time.NewTicker(transportProbeInterval)
-	defer pingInterval.Stop()
+	probeTicks := conn.probeTicks
+	if probeTicks == nil {
+		pingInterval := time.NewTicker(transportProbeInterval)
+		defer pingInterval.Stop()
+		probeTicks = pingInterval.C
+	}
 	opts := proto.MarshalOptions{}
 	sendProbe := func() error {
 		probeID, ok := liveness.beginProbe()
@@ -1265,7 +1270,7 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 	}
 	sendDueProbe := func() error {
 		select {
-		case <-pingInterval.C:
+		case <-probeTicks:
 			return sendProbe()
 		default:
 			return nil
@@ -1459,7 +1464,7 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 			conn.logger.Errorf("Stream error: %v", err)
 
 			return false, err
-		case <-pingInterval.C:
+		case <-probeTicks:
 			if err := sendProbe(); err != nil {
 				drainPendingUnreachable()
 
