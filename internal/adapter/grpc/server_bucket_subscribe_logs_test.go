@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"testing"
 
@@ -43,6 +44,41 @@ func TestReadLogSubscriptionPageUsesExclusiveGlobalSequence(t *testing.T) {
 	page, err = impl.readLogSubscriptionPage(context.Background(), 3)
 	require.NoError(t, err)
 	require.Empty(t, page)
+}
+
+func TestReadLogSubscriptionPageLimitsCountAndContinues(t *testing.T) {
+	t.Parallel()
+	store, err := dal.NewStore(t.TempDir(), noopLogger{}, noop.NewMeterProvider().Meter("test"), dal.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	logs := make([]*commonpb.Log, 17)
+	batch := store.OpenWriteSession()
+	for i := range logs {
+		logs[i] = &commonpb.Log{
+			Sequence: uint64(i + 1),
+			Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_RemovedEventsSink{
+				RemovedEventsSink: &commonpb.RemovedEventsSinkLog{Name: fmt.Sprintf("sink-%02d", i+1)},
+			}},
+		}
+		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(logs[i].GetSequence()).Build()
+		require.NoError(t, batch.SetProto(key, logs[i]))
+	}
+	require.NoError(t, batch.Commit())
+
+	impl := &BucketServiceServerImpl{store: store}
+	first, err := impl.readLogSubscriptionPage(t.Context(), 0)
+	require.NoError(t, err)
+	require.Len(t, first, 16)
+	require.Equal(t, logs[:16], first)
+
+	second, err := impl.readLogSubscriptionPage(t.Context(), first[len(first)-1].GetSequence())
+	require.NoError(t, err)
+	require.Equal(t, logs[16:], second)
+
+	final, err := impl.readLogSubscriptionPage(t.Context(), second[0].GetSequence())
+	require.NoError(t, err)
+	require.Empty(t, final)
 }
 
 type capturedLogStream struct {
