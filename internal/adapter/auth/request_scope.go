@@ -38,14 +38,9 @@ func requiredScopeForRequest(req *servicepb.Request) (Scope, bool) {
 	case *servicepb.Request_PromoteLedger:
 		return ScopeLedgersWrite, true
 	case *servicepb.Request_CreateIndex:
-		// Index management is a per-ledger write; the HTTP routes
-		// (POST/DELETE /v3/{ledgerName}/indexes[/{canonicalId}]) sit under
-		// the ledger:WriteLedger group, so gRPC must agree — otherwise the
-		// same operation demands ledger:WriteOps over gRPC (default fallthrough)
-		// and ledger:WriteLedger over HTTP.
-		return ScopeLedgersWrite, true
+		return ScopeIndexesWrite, true
 	case *servicepb.Request_DropIndex:
-		return ScopeLedgersWrite, true
+		return ScopeIndexesWrite, true
 	case *servicepb.Request_SaveNumscript:
 		// PUT /v3/{ledgerName}/numscripts/{name} is in the requireLedgersWrite
 		// group (handler.go:176). Saving a numscript is a per-ledger library

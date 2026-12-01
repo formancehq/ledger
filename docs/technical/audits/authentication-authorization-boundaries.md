@@ -102,6 +102,16 @@ are not an inventory of the current executable surface.
 | F — Caller capture | `api/auth.md` Caller identity; `grpc/client_bucket.go:Apply` captures the follower snapshot, `server_bucket.go` adopts it, `auth/caller_snapshot.go:ResolveCallerSnapshot` selects system actor, forwarded snapshot, then local auth state, and `application/admission/admission.go` attaches it to the proposal. `commands/system_caller.go` names system principals. | Resolution produces exactly one authenticated, anonymous, system, or auth-disabled principal for every valid request context. Authenticated and anonymous variants freeze effective authorization. EN-2035 separately owns rejecting missing or malformed principals at admission and restore validation boundaries. Attribute according to verified current source rules; documentation prose alone does not prove which variant code selects. |
 | G — Frozen attribution | `auth/caller_snapshot.go:buildCallerSnapshot` forbids re-deriving permissions from the snapshot; `api/auth.md` says it is not re-evaluated downstream; `checker/audit-chain.md` binds caller data; `fsm/deterministic-fsm.md` section 3.4 forbids node-local auth decisions in committed apply. | Trace the proposal and hash-binding seam only. Generic hash/checker completeness, persisted encoding and cross-cluster restore parity have other owners. Token expiry after admission is not a requirement to invalidate committed work. |
 
+Index scopes refine contracts A, C and D. Probe `ReadIndexes` against both
+ledger-targeted and bucket-wide registry/status routes and RPCs, while proving
+that it cannot enter metadata-index inspection or unrelated ledger/ops reads.
+Check that `ReadLedger` and `ReadOps` alone cannot reach any index
+registry/status route or RPC. Probe `WriteIndexes` across direct HTTP,
+atomic HTTP Apply and gRPC Apply for both CreateIndex and DropIndex;
+`WriteLedger` and `WriteOps` alone must fail. Keep generic `HasScope` and
+Ed25519 key allowlist checks strict: old granular scopes do not imply the new
+index scopes.
+
 Paths in the manifest exist at preparation time. New policy/attribution packages
 or changed response types introduced by the pending PRs must be discovered and
 reflected in the manifest before the later audit, not silently assumed present.

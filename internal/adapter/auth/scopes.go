@@ -17,7 +17,7 @@ const (
 	WildcardWrite = "*:write"
 )
 
-// Granular scopes — 15 total, grouped by resource category.
+// Granular scopes — grouped by resource category.
 // Canonical Ledger scopes use the app namespace followed by ActionResource,
 // matching the Membership scope style (for example, ledger:ReadCluster).
 var (
@@ -36,6 +36,8 @@ var (
 	ScopeQueriesWrite      Scope = "ledger:WriteQuery"
 	ScopeClusterRead       Scope = "ledger:ReadCluster"
 	ScopeClusterWrite      Scope = "ledger:WriteCluster"
+	ScopeIndexesRead       Scope = "ledger:ReadIndexes"
+	ScopeIndexesWrite      Scope = "ledger:WriteIndexes"
 )
 
 // AllGranularScopes is the complete set of valid granular scopes for validation.
@@ -55,6 +57,8 @@ var AllGranularScopes = map[Scope]struct{}{
 	ScopeQueriesWrite:      {},
 	ScopeClusterRead:       {},
 	ScopeClusterWrite:      {},
+	ScopeIndexesRead:       {},
+	ScopeIndexesWrite:      {},
 }
 
 // ScopeMapping maps virtual scopes (the ones in JWT tokens, e.g. "ledger:read")
@@ -76,6 +80,7 @@ func DefaultMapping(service string) ScopeMapping {
 			ScopeAuditRead,
 			ScopeOpsRead,
 			ScopeQueriesRead,
+			ScopeIndexesRead,
 		},
 		service + ":write": {
 			ScopeLedgersWrite,
@@ -85,6 +90,7 @@ func DefaultMapping(service string) ScopeMapping {
 			ScopeAuditWrite,
 			ScopeOpsWrite,
 			ScopeQueriesWrite,
+			ScopeIndexesWrite,
 		},
 		service + ":admin": {
 			ScopeClusterRead,
