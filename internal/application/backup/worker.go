@@ -17,12 +17,13 @@ import (
 // Worker observes applied Start orders on every follower. Only the named
 // executor prepares checkpoint objects; the leader owns manifest publication.
 type Worker struct {
-	jobs    BackupJobState
-	leader  LeaderProbe
-	applied AppliedWaiter
-	store   *dal.Store
-	logger  logging.Logger
-	nodeID  uint64
+	jobs             BackupJobState
+	leader           LeaderProbe
+	applied          AppliedWaiter
+	store            *dal.Store
+	logger           logging.Logger
+	nodeID           uint64
+	readinessTimeout time.Duration
 }
 
 // AppliedWaiter reports only committed local Raft progress.
@@ -31,7 +32,7 @@ type AppliedWaiter interface {
 }
 
 func NewWorker(jobs BackupJobState, leader LeaderProbe, applied AppliedWaiter, store *dal.Store, logger logging.Logger, nodeID uint64) *Worker {
-	return &Worker{jobs: jobs, leader: leader, applied: applied, store: store, logger: logger.WithField("cmp", "backup-worker"), nodeID: nodeID}
+	return &Worker{jobs: jobs, leader: leader, applied: applied, store: store, logger: logger.WithField("cmp", "backup-worker"), nodeID: nodeID, readinessTimeout: 30 * time.Second}
 }
 
 type workerRun struct {
@@ -113,6 +114,24 @@ func (w *Worker) executeWithStorage(ctx context.Context, job *raftcmdpb.BackupJo
 	if existing, readErr := readRemoteResult(ctx, storage, dst.GetBucketId(), token); readErr == nil && existing != nil {
 		return
 	}
+	// Do not renew the lease until the local Start batch is durable. A stalled
+	// follower must relinquish the job so the leader can fall back locally.
+	readinessCtx, cancelReadiness := context.WithTimeout(ctx, w.readinessTimeout)
+	err := w.applied.WaitForApplied(readinessCtx, token.StartIndex)
+	cancelReadiness()
+	if err != nil {
+		if ctx.Err() == nil {
+			report := remoteResult{Token: token, Error: fmt.Sprintf("waiting for durable backup Start: %v", err)}
+			if writeErr := writeRemoteResult(ctx, storage, dst.GetBucketId(), report); writeErr != nil {
+				w.logger.WithField("error", writeErr).Errorf("remote backup readiness failure upload failed")
+			}
+		}
+
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
 
 	heartbeatCtx, cancelHeartbeat := context.WithCancel(ctx)
 	defer cancelHeartbeat()
@@ -134,15 +153,6 @@ func (w *Worker) executeWithStorage(ctx context.Context, job *raftcmdpb.BackupJo
 	}()
 
 	name := fmt.Sprintf("backup-%016x", token.JobID)
-	// The job becomes visible during prepare, before its Pebble batch commits.
-	// A checkpoint must include the durable Start entry and every earlier write.
-	if err := w.applied.WaitForApplied(ctx, token.StartIndex); err != nil {
-		if ctx.Err() == nil {
-			w.logger.WithField("error", err).Errorf("waiting for durable backup Start failed")
-		}
-
-		return
-	}
 	manifest, result, runErr := backupinfra.PrepareBackup(ctx, w.logger, w.store, storage, dst.GetBucketId(), name)
 	if ctx.Err() != nil {
 		cancelHeartbeat()
