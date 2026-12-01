@@ -2272,7 +2272,7 @@ func (c *Checker) verifyAuditHashChain(
 
 		gen, ok := generators[version]
 		if !ok {
-			gen = processing.NewHashGenerator(commonpb.HashAlgorithm(version), auditKey)
+			gen = processing.NewHashGenerator(commonpb.HashAlgorithm(version), auditKey) // #nosec G115 -- The audit version selects a HashAlgorithm enum; preserve released replay behavior.
 			generators[version] = gen
 		}
 

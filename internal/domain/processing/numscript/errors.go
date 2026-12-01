@@ -178,7 +178,7 @@ func mapCompilerError(err error) domain.Describable {
 		case numscriptlib.TypecheckInvalidType:
 			return set(&commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptCompileInvalidType{NumscriptCompileInvalidType: &commonpb.NumscriptCompileInvalidTypeDetails{Name: new(kind.Name)}}})
 		case numscriptlib.TypecheckBadArity:
-			return set(&commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptCompileBadArity{NumscriptCompileBadArity: &commonpb.NumscriptCompileBadArityDetails{Expected: new(uint64(kind.Expected)), Actual: new(uint64(kind.Actual))}}})
+			return set(&commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptCompileBadArity{NumscriptCompileBadArity: &commonpb.NumscriptCompileBadArityDetails{Expected: new(uint64(kind.Expected)), Actual: new(uint64(kind.Actual))}}}) // #nosec G115 -- The Numscript compiler supplies nonnegative arities as argument counts.
 		case numscriptlib.TypecheckUnknownFunction:
 			return set(&commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptCompileUnknownFunction{NumscriptCompileUnknownFunction: &commonpb.NumscriptCompileUnknownFunctionDetails{Name: new(kind.Name), WrongContext: new(kind.WrongContext)}}})
 		case numscriptlib.TypecheckDuplicateVariable:

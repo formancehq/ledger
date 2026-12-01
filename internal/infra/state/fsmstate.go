@@ -333,7 +333,7 @@ func verifyAuditKeyAgainstGenesis(handle *dal.ReadHandle, auditKey string) error
 	for _, item := range items {
 		parts = append(parts, BuildPerItemPayload(item))
 	}
-	gen := processing.NewHashGenerator(commonpb.HashAlgorithm(entry.GetHashVersion()), auditKey)
+	gen := processing.NewHashGenerator(commonpb.HashAlgorithm(entry.GetHashVersion()), auditKey) // #nosec G115 -- The persisted hash version represents a small HashAlgorithm enum value.
 	_, computed := gen.Compute(nil, nil, parts)
 	if !bytes.Equal(computed, entry.GetHash()) {
 		return errors.New("first audit hash mismatch")
