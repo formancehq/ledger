@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -75,6 +76,47 @@ func TestReadLogSubscriptionPageLimitsCountAndContinues(t *testing.T) {
 	second, err := impl.readLogSubscriptionPage(t.Context(), first[len(first)-1].GetSequence())
 	require.NoError(t, err)
 	require.Equal(t, logs[16:], second)
+
+	final, err := impl.readLogSubscriptionPage(t.Context(), second[0].GetSequence())
+	require.NoError(t, err)
+	require.Empty(t, final)
+}
+
+func TestReadLogSubscriptionPageLimitsBytesAndContinues(t *testing.T) {
+	t.Parallel()
+	store, err := dal.NewStore(t.TempDir(), noopLogger{}, noop.NewMeterProvider().Meter("test"), dal.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	logs := []*commonpb.Log{
+		{Sequence: 1, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_RemovedEventsSink{
+			RemovedEventsSink: &commonpb.RemovedEventsSinkLog{Name: strings.Repeat("a", 5<<20)},
+		}}},
+		{Sequence: 2, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_RemovedEventsSink{
+			RemovedEventsSink: &commonpb.RemovedEventsSinkLog{Name: strings.Repeat("b", 5<<20)},
+		}}},
+	}
+	require.Less(t, logs[0].SizeVT(), 8<<20)
+	require.Less(t, logs[1].SizeVT(), 8<<20)
+	require.Greater(t, logs[0].SizeVT()+logs[1].SizeVT(), 8<<20)
+
+	batch := store.OpenWriteSession()
+	for _, log := range logs {
+		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence()).Build()
+		require.NoError(t, batch.SetProto(key, log))
+	}
+	require.NoError(t, batch.Commit())
+
+	impl := &BucketServiceServerImpl{store: store}
+	first, err := impl.readLogSubscriptionPage(t.Context(), 0)
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	require.EqualValues(t, 1, first[0].GetSequence())
+
+	second, err := impl.readLogSubscriptionPage(t.Context(), first[0].GetSequence())
+	require.NoError(t, err)
+	require.Len(t, second, 1)
+	require.EqualValues(t, 2, second[0].GetSequence())
 
 	final, err := impl.readLogSubscriptionPage(t.Context(), second[0].GetSequence())
 	require.NoError(t, err)
