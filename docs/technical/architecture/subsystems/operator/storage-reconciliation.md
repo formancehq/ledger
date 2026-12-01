@@ -208,11 +208,14 @@ decision must use independently verified original identities. Finish or safely
 cancel pending cleanup before an Operator downgrade: an older binary can ignore
 the inventory and resume name-only cleanup.
 
-The operator rejects WAL/data hostPath/PVC backend changes before workload
-mutation. The remaining claim-template replacement path covers supported
-size/profile alignment and retains its durable recovery journal and deletion
-fences. A missing StatefulSet with orphan Pods must not authorize a backend
-change merely because the Pod image matches the desired RC.
+The Cluster CRD rejects WAL/data hostPath/PVC backend changes after creation.
+While an older CRD is installed, the operator compares the requested backend
+with an existing owned StatefulSet before workload mutation. The remaining
+claim-template replacement path covers supported size/profile alignment and
+retains its durable recovery journal and deletion fences. If a legacy orphan
+deletion has already removed the StatefulSet, this runtime guard cannot verify
+the prior backend from Pods or PVCs alone. Inspect interrupted recreation before
+continuing the CRD/operator rollout.
 
 ## Retained claims and class retirement
 

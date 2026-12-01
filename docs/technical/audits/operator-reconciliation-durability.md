@@ -330,14 +330,19 @@ separate integration evidence.
 
 For an RC target, trace the running image rather than assuming the desired CR
 is the predecessor. Reject a skipped RC or an unfinished source rollout before
-mutating the StatefulSet. When an adjacent RC change coincides with an immutable
-WAL/data claim-template change, the interim image rollout must retain the old
-Pod storage volumes and mounts as well as the old claim templates. Only after
-the RC rollout converges may orphan/recreate install the requested storage
-layout. Test that both hostPath-to-PVC and PVC-to-hostPath edits are rejected,
-including when combined with an adjacent RC image update or active drain.
-When the StatefulSet is absent after a legacy orphan deletion, inspect surviving
-Pods and refuse an unverifiable installed backend before recreation.
+mutating the StatefulSet. When an adjacent RC change coincides with a supported
+WAL/data size or profile claim-template change, the interim image rollout must
+retain the old Pod storage volumes and mounts as well as the old claim templates.
+Only after the RC rollout converges may orphan/recreate install the requested
+storage layout. Test that both hostPath-to-PVC and PVC-to-hostPath edits are
+rejected, including when combined with an adjacent RC image update or active
+drain.
+CRD admission rejects backend edits after Cluster creation. During an older
+CRD rollout, the runtime guard compares the desired backend with an existing
+owned StatefulSet. If a legacy orphan deletion has already removed that
+StatefulSet, the guard cannot establish the prior backend. Inspect interrupted
+recreation before continuing the operator rollout; do not claim automatic
+rejection from surviving Pods or PVCs.
 
 ## Completed backup result observation
 
@@ -908,12 +913,15 @@ Also cover a source resourceVersion-only update. The final source read cannot
 fence an independent update after that read; no cross-object transaction or
 native-GC guarantee may be claimed.
 
-For a requested hostPath/PVC backend transition, require rejection before any
-StatefulSet mutation in both directions for WAL and data. Cover a missing
-StatefulSet with matching-image orphan Pods and unknown installed storage;
-neither may authorize recreation with another backend. For supported
-claim-template replacement, retain owned observed identity, direct API reread,
-UID/resourceVersion delete preconditions and the size/profile recovery journal.
+For a requested hostPath/PVC backend transition, require CRD admission to reject
+both directions for WAL and data, including edits coupled to drain or an RC
+image update. With an existing owned StatefulSet, require the runtime guard to
+reject a backend mismatch before workload mutation under an older CRD. A
+missing StatefulSet after legacy orphan deletion is outside this runtime
+check; record the need to inspect interrupted recreation during rollout. For
+supported claim-template replacement, retain owned observed identity, direct
+API reread, UID/resourceVersion delete preconditions and the size/profile
+recovery journal.
 
 ### Retained claim profile boundary
 
