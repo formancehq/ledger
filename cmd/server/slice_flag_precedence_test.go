@@ -54,7 +54,7 @@ func TestSliceFlagPrecedenceThroughServiceExecute(t *testing.T) {
 			t.Parallel()
 			args := []string{"-test.run=^TestSliceFlagPrecedenceThroughServiceExecute$", "--", "run", "--cluster-id=precedence-test"}
 			args = append(args, test.flags...)
-			cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
+			cmd := exec.CommandContext(t.Context(), os.Args[0], args...) // #nosec G702 -- The test re-executes its own binary with test-owned arguments.
 			cmd.Env = append(os.Environ(), helper+"=1", "AUTH_ISSUERS=https://env.example", "RAFT_TRANSPORT_RECEPTION_QUEUES=7,8,9", "RAFT_TRANSPORT_SEND_QUEUES=10,11,12", "NODE_ID=99")
 			output, err := cmd.CombinedOutput()
 			require.NoError(t, err, string(output))
