@@ -13,6 +13,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
@@ -123,6 +124,10 @@ func TestBackup_StrictSigningRegistrationSurvivesRecoveryAndSecondCheckpoint(t *
 	manifest, err := ReadManifest(ctx, storage, ManifestKey("strict-signing"))
 	require.NoError(t, err)
 	restoredStore := restoreAuditKeyCheckpoint(t, storage, manifest)
+	// Both the restore service and offline bootstrap run this production
+	// preparation before activating the downloaded checkpoint. It discards
+	// source-cluster state and reseeds the destination genesis boundary.
+	require.NoError(t, attributes.PrepareForBackup(restoredStore))
 	require.Equal(t, readKeys(sourceStore), readKeys(restoredStore))
 	require.NotContains(t, readKeys(restoredStore), "staged")
 	require.Equal(t, query.SigningKeyEntry{PublicKey: replacement, ParentKeyID: "root-b"}, readKeys(restoredStore)["target"])
