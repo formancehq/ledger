@@ -1,0 +1,192 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+)
+
+type remoteStorage struct {
+	mu       sync.Mutex
+	objects  map[string][]byte
+	versions map[string]int
+}
+
+func newRemoteStorage() *remoteStorage {
+	return &remoteStorage{objects: map[string][]byte{}, versions: map[string]int{}}
+}
+func (s *remoteStorage) PutFile(_ context.Context, key string, data io.Reader, _ int64) error {
+	body, err := io.ReadAll(data)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.objects[key] = body
+	s.versions[key]++
+	return nil
+}
+func (s *remoteStorage) GetFile(_ context.Context, key string) (io.ReadCloser, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	body, ok := s.objects[key]
+	if !ok {
+		return nil, backupinfra.ErrFileNotFound
+	}
+	return io.NopCloser(bytes.NewReader(body)), nil
+}
+func (s *remoteStorage) GetVersionedFile(ctx context.Context, key string) (io.ReadCloser, string, error) {
+	reader, err := s.GetFile(ctx, key)
+	if err != nil {
+		return nil, "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return reader, string(rune('A' + s.versions[key])), nil
+}
+func (s *remoteStorage) PutFileIfVersion(ctx context.Context, key string, data io.Reader, size int64, version string) error {
+	s.mu.Lock()
+	current := s.versions[key]
+	s.mu.Unlock()
+	if (version == "" && current != 0) || (version != "" && version != string(rune('A'+current))) {
+		return backupinfra.ErrManifestVersionChanged
+	}
+	return s.PutFile(ctx, key, data, size)
+}
+func (s *remoteStorage) DeleteFile(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.objects, key)
+	return nil
+}
+func (s *remoteStorage) ListFiles(_ context.Context, prefix string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var keys []string
+	for key := range s.objects {
+		if len(key) >= len(prefix) && key[:len(prefix)] == prefix {
+			keys = append(keys, key)
+		}
+	}
+	return keys, nil
+}
+
+type remoteJobState struct {
+	mu  sync.Mutex
+	job *raftcmdpb.BackupJob
+}
+
+func (s *remoteJobState) ActiveByDestination(*raftcmdpb.BackupDestination) *raftcmdpb.BackupJob {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.job == nil {
+		return nil
+	}
+	return s.job.CloneVT()
+}
+func (s *remoteJobState) ForEachActive(fn func(*raftcmdpb.BackupJob)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.job != nil {
+		fn(s.job)
+	}
+}
+
+type remoteProposer struct {
+	state       *remoteJobState
+	storage     *remoteStorage
+	bucketID    string
+	manifest    *backupinfra.Manifest
+	result      *backupinfra.Result
+	orders      []*raftcmdpb.BackupOrder
+	remoteError string
+}
+
+func (p *remoteProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) error {
+	order := extractFullOrder(cmd)
+	p.orders = append(p.orders, order)
+	if start := order.GetStart(); start != nil {
+		p.state.mu.Lock()
+		p.state.job = &raftcmdpb.BackupJob{JobId: start.GetJobId(), Kind: raftcmdpb.BackupKind_BACKUP_KIND_FULL, Destination: start.GetDestination(), ExecutorNodeId: start.GetExecutorNodeId(), StartedAtAppliedIndex: 7}
+		p.state.mu.Unlock()
+		token := ExecutorLease{JobID: start.GetJobId(), StartIndex: 7, ExecutorNode: start.GetExecutorNodeId()}
+		if start.GetExecutorNodeId() != 1 {
+			return writeRemoteResult(ctx, p.storage, p.bucketID, remoteResult{Token: token, Manifest: p.manifest, Result: p.result, Error: p.remoteError})
+		}
+		return nil
+	}
+	if order.GetComplete() != nil || order.GetFail() != nil {
+		p.state.mu.Lock()
+		p.state.job = nil
+		p.state.mu.Unlock()
+	}
+	return nil
+}
+
+func TestRemoteFailureFallsBackToLeaderJob(t *testing.T) {
+	t.Parallel()
+	dst := testDestination()
+	storage := newRemoteStorage()
+	previous := &backupinfra.Manifest{ExecutorNodeID: 2}
+	require.NoError(t, backupinfra.WriteManifest(context.Background(), storage, backupinfra.ManifestKey(dst.GetBucketId()), previous))
+	state := &remoteJobState{}
+	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), remoteError: "executor failed"}
+	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
+	o.SetJobState(state)
+	o.SetNodeAffinityEnabled(true)
+	o.OnLeadershipChange(true)
+	result, err := o.RunFull(context.Background(), dst, storage)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Len(t, proposer.orders, 4)
+	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
+	require.NotNil(t, proposer.orders[1].GetFail())
+	require.Equal(t, uint64(1), proposer.orders[2].GetStart().GetExecutorNodeId())
+	require.NotNil(t, proposer.orders[3].GetComplete())
+	manifest, err := backupinfra.ReadManifest(context.Background(), storage, backupinfra.ManifestKey(dst.GetBucketId()))
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), manifest.ExecutorNodeID)
+}
+
+func TestRemoteBackupPublishesAfterFollowerResult(t *testing.T) {
+	t.Parallel()
+	dst := testDestination()
+	storage := newRemoteStorage()
+	hash := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	key := backupinfra.CheckpointFileKey(dst.GetBucketId(), "000010.sst", hash)
+	require.NoError(t, storage.PutFile(context.Background(), key, bytes.NewReader(nil), 0))
+	manifest := &backupinfra.Manifest{Checkpoint: &backupinfra.CheckpointManifest{LastAppliedIndex: 7, Files: map[string]backupinfra.CheckpointFile{"000010.sst": {Key: key, Size: 0}}}}
+	result := &backupinfra.Result{LastAppliedIndex: 7, TotalFiles: 1}
+	state := &remoteJobState{}
+	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), manifest: manifest, result: result}
+	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry())
+	o.SetJobState(state)
+	o.OnLeadershipChange(true)
+	got, err := o.runFullOnce(context.Background(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, "key", "secret")
+	require.NoError(t, err)
+	require.Equal(t, result, got)
+	require.Len(t, proposer.orders, 2)
+	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
+	require.Equal(t, "key", proposer.orders[0].GetStart().GetS3AccessKeyId())
+	require.Equal(t, "secret", proposer.orders[0].GetStart().GetS3SecretAccessKey())
+	require.NotNil(t, proposer.orders[1].GetComplete())
+	token := ExecutorLease{JobID: proposer.orders[0].GetStart().GetJobId(), StartIndex: 7, ExecutorNode: 2}
+	assignment, err := storage.GetFile(context.Background(), remoteObjectKey(dst.GetBucketId(), token, "assignment"))
+	require.NoError(t, err)
+	require.NoError(t, assignment.Close())
+	published, err := backupinfra.ReadManifest(context.Background(), storage, backupinfra.ManifestKey(dst.GetBucketId()))
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), published.ExecutorNodeID)
+	keys, err := storage.ListFiles(context.Background(), dst.GetBucketId()+"/")
+	require.NoError(t, err)
+	require.True(t, slices.Contains(keys, key), "publishing must not prune checkpoint objects")
+}

@@ -729,7 +729,11 @@ func (impl *ClusterServiceServerImpl) Backup(ctx context.Context, req *clusterpb
 		return nil, err
 	}
 
-	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage)
+	var accessKeyID, secretAccessKey string
+	if s3 := req.GetStorage().GetS3(); s3 != nil {
+		accessKeyID, secretAccessKey = s3.GetAccessKeyId(), s3.GetSecretAccessKey()
+	}
+	result, err := impl.backupOrchestra.RunFullWithCredentials(ctx, dst, storage, accessKeyID, secretAccessKey)
 	if err != nil {
 		if errors.Is(err, state.ErrBackupInProgress) {
 			return nil, fmt.Errorf("backup already in progress for this destination: %w", err)

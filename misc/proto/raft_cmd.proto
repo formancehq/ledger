@@ -623,10 +623,7 @@ message BackupJob {
   BackupJobStatus status = 3;
   BackupDestination destination = 4;
   bytes destination_key = 5;
-  // executor_node_id is the node that proposed Start. After leadership
-  // change the old leader's executor goroutine is gone; the new leader's
-  // cleanup loop detects this via in-memory liveJobs absence and proposes
-  // Fail.
+  // executor_node_id is the node assigned to prepare the checkpoint.
   uint64 executor_node_id = 6;
   // FSM-owned monotonic tick; never the proposer wall clock (#298).
   // Liveness is NOT inferred from progress staleness — see the design
@@ -646,6 +643,11 @@ message BackupJob {
   uint64 last_log_sequence = 12;
   uint64 last_audit_sequence = 13;
   uint64 last_applied_index = 14;
+  // Short-lived plaintext credentials for a remotely assigned S3 job.
+  // Cleared before writing terminal job history; Raft log and snapshots can
+  // still contain them until their normal retention expires.
+  string s3_access_key_id = 15;
+  string s3_secret_access_key = 16;
 
   // Backup progress is not tracked through Raft proposals (see cleanup.go);
   // the staleness signal is in-memory leader-local.
@@ -684,6 +686,9 @@ message BackupOrderStart {
   fixed64 job_id = 1;
   BackupDestination destination = 2;
   uint64 executor_node_id = 3;
+  // Present only when remote execution is enabled after cluster-wide upgrade.
+  string s3_access_key_id = 4;
+  string s3_secret_access_key = 5;
 }
 
 // BackupOrderComplete moves the active entry to the history store and
