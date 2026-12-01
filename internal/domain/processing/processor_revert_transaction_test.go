@@ -208,6 +208,7 @@ func TestProcessRevertTransaction_ChainedPostingOrder(t *testing.T) {
 					if tc.marked {
 						return []uint32{uint32(capabilities.RevertReversePostingOrder)}
 					}
+
 					return nil
 				}(),
 				Scope: store, Boundaries: &raftcmdpb.LedgerBoundaries{NextTransactionId: 2},
