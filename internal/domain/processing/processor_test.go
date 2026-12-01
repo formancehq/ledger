@@ -7,6 +7,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -190,7 +191,7 @@ func TestHashOrders_RevertRetryAcrossPostingOrderUpgrade(t *testing.T) {
 		}},
 	}}
 	historical := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}}
-	upgraded := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}, RequiredCapabilities: []uint32{1}}
+	upgraded := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}, RequiredCapabilities: []uint32{uint32(capabilities.RevertReversePostingOrder)}}
 	processor, err := NewRequestProcessor(nil, 0)
 	require.NoError(t, err)
 	require.Equal(t, processor.HashProposal(historical), processor.HashProposal(upgraded),

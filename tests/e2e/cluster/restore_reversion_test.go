@@ -96,13 +96,16 @@ var _ = Describe("Restore reversion bitset", Ordered, func() {
 	}
 
 	expectChainVolumes := func(client servicepb.BucketServiceClient, phase string) {
-		for _, address := range []string{chainMiddle, chainDestination} {
-			acct, err := actions.GetAccount(ctx, client, ledgerName, address)
+		for _, account := range []struct {
+			address string
+			volume  string
+		}{{chainMiddle, "100"}, {chainDestination, "50"}} {
+			acct, err := actions.GetAccount(ctx, client, ledgerName, account.address)
 			Expect(err).To(Succeed())
 			vol := acct.FindVolume("USD", "")
-			Expect(vol).ToNot(BeNil(), "%s: %s USD volumes missing", phase, address)
-			Expect(vol.GetInput().DecimalString()).To(Equal("100"), "%s: %s USD input", phase, address)
-			Expect(vol.GetOutput().DecimalString()).To(Equal("100"), "%s: %s USD output", phase, address)
+			Expect(vol).ToNot(BeNil(), "%s: %s USD volumes missing", phase, account.address)
+			Expect(vol.GetInput().DecimalString()).To(Equal(account.volume), "%s: %s USD input", phase, account.address)
+			Expect(vol.GetOutput().DecimalString()).To(Equal(account.volume), "%s: %s USD output", phase, account.address)
 		}
 	}
 
