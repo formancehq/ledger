@@ -487,10 +487,8 @@ func (c *Checker) crossCheckCommit(bulk oracle.Bulk, resp *servicepb.ApplyRespon
 // the same critical section that advanced the state — the safety condition
 // LearnTxStamps documents.
 func learnTxStamps(gs *oracle.GlobalState, bulk oracle.Bulk, logs []*commonpb.Log) {
-	for i, req := range bulk.Requests {
-		if i >= len(logs) {
-			break
-		}
+	for i := range min(len(bulk.Requests), len(logs)) {
+		req, entryLog := bulk.Requests[i], logs[i] // #nosec G602 -- the loop bounds i by both slice lengths.
 
 		ledger := oracle.LedgerOf(req)
 		entry := entryLog.GetPayload().GetApply().GetLog()

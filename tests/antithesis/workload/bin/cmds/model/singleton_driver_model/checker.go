@@ -576,10 +576,8 @@ func requestLogKind(req *servicepb.Request) string {
 // learnLedgerLogSequences records the sequences of a committed bulk's logs
 // that carry no ledger-local id. Caller holds c.mu.
 func (c *Checker) learnLedgerLogSequences(bulk oracle.Bulk, logs []*commonpb.Log) {
-	for i, req := range bulk.Requests {
-		if i >= len(logs) {
-			break
-		}
+	for i := range min(len(bulk.Requests), len(logs)) {
+		req, entryLog := bulk.Requests[i], logs[i] // #nosec G602 -- the loop bounds i by both slice lengths.
 
 		seq := entryLog.GetSequence()
 		if seq == 0 || entryLog.GetPayload().GetApply().GetLog().GetId() != 0 {
