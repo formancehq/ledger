@@ -747,6 +747,39 @@ func TestClaimTemplateRecoveryRejectsAdmissionWorkloadMutation(t *testing.T) {
 	f.requireStorageUnchanged(t)
 }
 
+func TestClaimTemplateRecoveryPrecedesDesiredBackendGuardInStatefulSetHelper(t *testing.T) {
+	t.Parallel()
+	f := newClaimRecoveryFixture(t)
+	deletes := 0
+	conflict := apierrors.NewConflict(appsv1.Resource("statefulsets"), f.source.Name, errors.New("source resourceVersion changed"))
+	c := interceptor.NewClient(f.client, interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if _, ok := obj.(*appsv1.StatefulSet); ok {
+				deletes++
+				if deletes == 1 {
+					return conflict
+				}
+			}
+			return c.Delete(ctx, obj, opts...)
+		},
+	})
+	_, err := f.reconciler(c).startClaimTemplateRecovery(t.Context(), f.ledger, f.source, f.claims)
+	require.ErrorIs(t, err, conflict)
+	require.NotNil(t, f.latestLedger(t).Status.ClaimTemplateRecovery)
+
+	// An older CRD may admit this edit while the saved PVC workload is still
+	// being restored. Direct helper calls must honor the same recovery-first
+	// ordering as the top-level reconcile path.
+	desired := f.latestLedger(t)
+	desired.Spec.Persistence.WAL.HostPath = &ledgerv1alpha1.HostPathVolumeSpec{Path: "/later-wal"}
+	require.NoError(t, f.client.Update(t.Context(), desired))
+	_, err = f.reconciler(c).reconcileStatefulSet(t.Context(), f.latestLedger(t), computeSpecHash(&desired.Spec), nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, deletes, "retry the saved replacement before evaluating the later backend edit")
+	require.NotNil(t, f.latestLedger(t).Status.ClaimTemplateRecovery)
+	f.requireStorageUnchanged(t)
+}
+
 func TestClaimTemplateRecoveryUnreadySourceReplansAndRepairs(t *testing.T) {
 	t.Parallel()
 	f := newClaimRecoveryFixture(t)

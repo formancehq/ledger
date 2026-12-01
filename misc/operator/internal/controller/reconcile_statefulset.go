@@ -42,27 +42,6 @@ func (r *ClusterReconciler) reconcileStatefulSet(ctx context.Context, ledger *le
 }
 
 func (r *ClusterReconciler) reconcileStatefulSetWithExec(ctx context.Context, ledger *ledgerv1alpha1.Cluster, specHash string, credentials []credentialsKeyInfo, exec ledgerctlExec) (result ctrl.Result, reconcileErr error) {
-	// Protect clusters while the new CRD admission rules are rolling out. The
-	// existing StatefulSet records which volumes actually own PVCs; changing
-	// that wiring would make the old WAL or data inaccessible on recreation.
-	current := &appsv1.StatefulSet{}
-	err := r.Get(ctx, types.NamespacedName{Name: resourceName(ledger.Name), Namespace: ledger.Namespace}, current)
-	if client.IgnoreNotFound(err) != nil {
-		return ctrl.Result{}, err
-	}
-	if err == nil && metav1.IsControlledBy(current, ledger) {
-		for _, volume := range []string{"wal", "data"} {
-			wasPVC := slices.ContainsFunc(current.Spec.VolumeClaimTemplates, func(claim corev1.PersistentVolumeClaim) bool { return claim.Name == volume })
-			wasHostPath := slices.ContainsFunc(current.Spec.Template.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == volume && v.HostPath != nil })
-			if !wasPVC && !wasHostPath {
-				continue // No trustworthy installed backend in an incomplete legacy template.
-			}
-			isPVC := slices.Contains(pvcVolumeNames(&ledger.Spec.Persistence), volume)
-			if wasPVC != isPVC {
-				return ctrl.Result{}, fmt.Errorf("%s storage backend is immutable after Cluster creation", volume)
-			}
-		}
-	}
 	// Keep a preparation failure visible and retry it after independently safe
 	// workload/protection changes. Once a durable operation exists it owns the
 	// workload exclusively; the API fence below decides whether continuation is safe.
@@ -80,6 +59,27 @@ func (r *ClusterReconciler) reconcileStatefulSetWithExec(ctx context.Context, le
 	name := resourceName(ledger.Name)
 	if handled, result, err := r.resumeClaimTemplateRecovery(ctx, ledger); handled || err != nil {
 		return result, err
+	}
+	// Protect clusters while the new CRD admission rules are rolling out. An
+	// authenticated recovery owns its saved workload, so compare later desired
+	// storage only after that recovery has completed.
+	current := &appsv1.StatefulSet{}
+	err := r.Get(ctx, types.NamespacedName{Name: resourceName(ledger.Name), Namespace: ledger.Namespace}, current)
+	if client.IgnoreNotFound(err) != nil {
+		return ctrl.Result{}, err
+	}
+	if err == nil && metav1.IsControlledBy(current, ledger) {
+		for _, volume := range []string{"wal", "data"} {
+			wasPVC := slices.ContainsFunc(current.Spec.VolumeClaimTemplates, func(claim corev1.PersistentVolumeClaim) bool { return claim.Name == volume })
+			wasHostPath := slices.ContainsFunc(current.Spec.Template.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == volume && v.HostPath != nil })
+			if !wasPVC && !wasHostPath {
+				continue // No trustworthy installed backend in an incomplete legacy template.
+			}
+			isPVC := slices.Contains(pvcVolumeNames(&ledger.Spec.Persistence), volume)
+			if wasPVC != isPVC {
+				return ctrl.Result{}, fmt.Errorf("%s storage backend is immutable after Cluster creation", volume)
+			}
+		}
 	}
 
 	// Determine the TLS_MODE to apply this pass. The operator walks the
