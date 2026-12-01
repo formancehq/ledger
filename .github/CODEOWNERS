@@ -2,6 +2,7 @@
 
 # Documentation and tests may be approved by NumaryBot.
 /docs/ @NumaryBot
+*.md @NumaryBot
 /tests/ @NumaryBot
 /misc/operator/e2e/ @NumaryBot
 /pkg/testserver/ @NumaryBot
@@ -17,4 +18,7 @@ test_*.py @NumaryBot
 /scripts/ai-bugfix-gate-test @NumaryBot
 
 # Keep repository policy and workflows with the human owners.
+AGENTS.md @gfyrag @Azorlogh @paul-nicolas @flemzord
+CLAUDE.md @gfyrag @Azorlogh @paul-nicolas @flemzord
+/.claude/ @gfyrag @Azorlogh @paul-nicolas @flemzord
 /.github/ @gfyrag @Azorlogh @paul-nicolas @flemzord
