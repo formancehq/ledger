@@ -52,14 +52,15 @@ import (
 type authInterceptorBucketServer struct {
 	servicepb.UnimplementedBucketServiceServer
 
-	barrierCalls     atomic.Int32
-	barrierHasScope  atomic.Bool
-	discoveryCalls   atomic.Int32
-	listIndexesCalls atomic.Int32
-	getLogCalls      atomic.Int32
-	listLogsCalls    atomic.Int32
-	applyCalls       atomic.Int32
-	applyFn          func(context.Context, *servicepb.ApplyRequest) (*domain.ApplyResult, error)
+	barrierCalls       atomic.Int32
+	barrierHasScope    atomic.Bool
+	discoveryCalls     atomic.Int32
+	listIndexesCalls   atomic.Int32
+	getLogCalls        atomic.Int32
+	listLogsCalls      atomic.Int32
+	subscribeLogsCalls atomic.Int32
+	applyCalls         atomic.Int32
+	applyFn            func(context.Context, *servicepb.ApplyRequest) (*domain.ApplyResult, error)
 }
 
 func TestRejectDirectClusterSecret(t *testing.T) {
@@ -341,6 +342,12 @@ func (s *authInterceptorBucketServer) GetLog(context.Context, *servicepb.GetLogR
 
 func (s *authInterceptorBucketServer) ListLogs(*servicepb.ListLogsRequest, servicepb.BucketService_ListLogsServer) error {
 	s.listLogsCalls.Add(1)
+
+	return nil
+}
+
+func (s *authInterceptorBucketServer) SubscribeLogs(*servicepb.SubscribeLogsRequest, servicepb.BucketService_SubscribeLogsServer) error {
+	s.subscribeLogsCalls.Add(1)
 
 	return nil
 }
@@ -681,6 +688,40 @@ func TestSubscribeLogsRequiresBearerEvenWithAnonymousReadLogs(t *testing.T) {
 	require.NoError(t, err)
 	_, err = stream.Recv()
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
+}
+
+func TestSubscribeLogsRequiresReadLogsFromValidBearer(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name      string
+		grantLogs bool
+		wantCode  codes.Code
+		wantCalls int32
+	}{
+		{name: "valid bearer without ReadLogs", wantCode: codes.PermissionDenied},
+		{name: "valid bearer with ReadLogs", grantLogs: true, wantCode: codes.OK, wantCalls: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, incoming := mutationAuthContext(t)
+			if test.grantLogs {
+				cfg.ScopeMapping[string(internalauth.ScopeClusterWrite)] = []internalauth.Scope{internalauth.ScopeLogsRead}
+			}
+			md, ok := metadata.FromIncomingContext(incoming)
+			require.True(t, ok)
+			ctx := metadata.NewOutgoingContext(t.Context(), md)
+			server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, cfg)
+			stream, err := client.SubscribeLogs(ctx, &servicepb.SubscribeLogsRequest{})
+			require.NoError(t, err)
+			_, err = stream.Recv()
+			if test.wantCode == codes.OK {
+				require.ErrorIs(t, err, io.EOF)
+			} else {
+				require.Equal(t, test.wantCode, status.Code(err))
+			}
+			require.Equal(t, test.wantCalls, server.subscribeLogsCalls.Load())
+		})
+	}
 }
 
 type contextOnlyServerStream struct {
