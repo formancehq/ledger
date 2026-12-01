@@ -1235,9 +1235,50 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 		}
 
 		raftMessages := make([]*rafttransportpb.RaftRequestMessage, 0, len(msgs))
-		messageIDs := make([]uint64, 0, len(msgs))
+		// Keep the serialized request, including its protobuf envelope, below
+		// the gRPC limit. Raft's per-append and in-flight limits do not bound
+		// the aggregate Ready batch received here.
+		request := &rafttransportpb.SendMessageRequest{
+			Message: &rafttransportpb.SendMessageRequest_Raft{
+				Raft: &rafttransportpb.RaftRequestBatch{},
+			},
+		}
+		sendBatch := func() error {
+			if len(raftMessages) == 0 {
+				return nil
+			}
+			request.GetRaft().Messages = raftMessages
+			mu.Lock()
+			for _, message := range raftMessages {
+				pending[message.GetId()] = conn.peerID
+			}
+			mu.Unlock()
+			conn.pendingResponseCounter.Add(context.Background(), int64(len(raftMessages)), metric.WithAttributeSet(conn.peerAttributes))
+			liveness.beginSend()
+			err := stream.Send(request)
+			liveness.endSend()
+			if err != nil {
+				mu.Lock()
+				unanswered := 0
+				for _, message := range raftMessages {
+					if _, ok := pending[message.GetId()]; ok {
+						delete(pending, message.GetId())
+						unanswered++
+					}
+				}
+				mu.Unlock()
+				conn.pendingResponseCounter.Add(context.Background(), -int64(unanswered), metric.WithAttributeSet(conn.peerAttributes))
+				conn.logger.WithFields(map[string]any{"error": err, "count": len(raftMessages)}).Errorf("Failed to send batch via stream")
+				if !conn.pushUnreachable(conn.peerID) {
+					conn.logger.Errorf("Unreachable channel full, dropping unreachable")
+				}
+				return err
+			}
+			conn.unreachableReported.Store(false)
+			raftMessages = nil
+			return nil
+		}
 
-		mu.Lock()
 		for _, msg := range msgs {
 			data, err := opts.MarshalAppend(conn.buf[:0], protoadapt.MessageV2Of(msg))
 			if err != nil {
@@ -1254,69 +1295,36 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 			dataCopy := make([]byte, len(data))
 			copy(dataCopy, data)
 
+			mu.Lock()
 			currentMessageID := conn.messageID
 			conn.messageID++
-			pending[currentMessageID] = msg.GetTo()
-			messageIDs = append(messageIDs, currentMessageID)
-
-			raftMessages = append(raftMessages, &rafttransportpb.RaftRequestMessage{
+			mu.Unlock()
+			message := &rafttransportpb.RaftRequestMessage{
 				Message: dataCopy,
 				Id:      currentMessageID,
-			})
-		}
-		mu.Unlock()
-
-		if len(raftMessages) == 0 {
-			return nil
-		}
-
-		conn.pendingResponseCounter.Add(
-			context.Background(),
-			int64(len(raftMessages)),
-			metric.WithAttributeSet(conn.peerAttributes),
-		)
-
-		liveness.beginSend()
-		err := stream.Send(&rafttransportpb.SendMessageRequest{
-			Message: &rafttransportpb.SendMessageRequest_Raft{
-				Raft: &rafttransportpb.RaftRequestBatch{
-					Messages: raftMessages,
-				},
-			},
-		})
-		liveness.endSend()
-		if err != nil {
-			conn.logger.
-				WithFields(map[string]any{
-					"error": err,
-					"count": len(raftMessages),
-				}).
-				Errorf("Failed to send batch via stream")
-			mu.Lock()
-			for _, msgID := range messageIDs {
-				delete(pending, msgID)
 			}
-			mu.Unlock()
-			conn.pendingResponseCounter.Add(
-				context.Background(),
-				-int64(len(raftMessages)),
-				metric.WithAttributeSet(conn.peerAttributes),
-			)
-			// Report peer as unreachable
-			if !conn.pushUnreachable(conn.peerID) {
-				conn.logger.Errorf("Unreachable channel full, dropping unreachable")
+			request.GetRaft().Messages = append(raftMessages, message)
+			if proto.Size(request) > transport.GRPCMaxMsgSize {
+				if len(raftMessages) == 0 {
+					if !conn.pushUnreachable(conn.peerID) {
+						conn.logger.Errorf("Unreachable channel full, dropping unreachable")
+					}
+					return fmt.Errorf("raft message %d exceeds gRPC limit of %d bytes", currentMessageID, transport.GRPCMaxMsgSize)
+				}
+				if err := sendBatch(); err != nil {
+					return err
+				}
+				request.GetRaft().Messages = []*rafttransportpb.RaftRequestMessage{message}
+				if proto.Size(request) > transport.GRPCMaxMsgSize {
+					if !conn.pushUnreachable(conn.peerID) {
+						conn.logger.Errorf("Unreachable channel full, dropping unreachable")
+					}
+					return fmt.Errorf("raft message %d exceeds gRPC limit of %d bytes", currentMessageID, transport.GRPCMaxMsgSize)
+				}
 			}
-
-			return err
+			raftMessages = request.GetRaft().Messages
 		}
-
-		// gRPC buffered the write — clear the dedup flag so a subsequent
-		// pushMessages drop re-signals Unreachable to Raft (Progress
-		// currently in Replicate can transition back to Probe if we drop
-		// again).
-		conn.unreachableReported.Store(false)
-
-		return nil
+		return sendBatch()
 	}
 
 	sendProbe := func() error {

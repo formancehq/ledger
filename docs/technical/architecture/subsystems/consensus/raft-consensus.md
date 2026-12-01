@@ -340,6 +340,17 @@ retain their own completion paths.
 `internal/infra/node/transport.go` manages communication between nodes:
 
 - Send Raft messages
+- Build each peer/priority stream request incrementally and flush it before
+  its serialized protobuf size exceeds the shared 64 MiB gRPC limit. This
+  preserves Raft message order and the existing priority queues while a
+  lagging follower emits many append messages in one Ready. Each flushed
+  request has its own pending response registrations; a failed send reports
+  the peer unreachable and the connection retry path drains outstanding
+  registrations. A single Raft message larger than the limit cannot be split
+  here and is reported as unreachable. This changes transport framing only:
+  Raft entries, snapshots, and the gRPC protocol remain unchanged. Raft
+  `MaxSizePerMsg` and `MaxInflightMsgs` still control the upstream load but do
+  not guarantee the serialized transport request size.
 - Receive Raft messages
 - Detect unreachable nodes
 - Detect silently stalled outbound streams: one high-priority ping may be
