@@ -62,9 +62,11 @@ This reads `.proto` files, generates Go code using `protoc-gen-go`, `protoc-gen-
 - **`common.max_bytes_for_input` and `common.exact_bytes_for_input`** — generate byte-length checks for singular strings and bytes. Limits must be positive and cannot be combined with each other. Either limit can be combined with presence and non-zero rules; the generator checks required presence, non-zero value, then byte length in that order. Combined rules on one field share its public message and stable error code, while `FieldError.Rule` identifies the failing constraint. Strings are measured in UTF-8 bytes, matching the existing `len` checks; admission checks UTF-8 validity before validating orders. Admission uses these rules for transaction references, removal of an account type, and Ed25519 public keys; cluster drain RPCs combine non-zero and maximum-byte checks for the epoch. The protobuf limits match the existing domain and crypto constants; changing a limit requires updating both the schema and the corresponding FSM rule where one exists. These annotations do not change wire encoding and do not run for committed orders, replay, or snapshots.
 - **`common.required_oneof_for_input`** — generates a presence check for a real oneof. Declare `common.oneof_input_error_message` and `common.oneof_input_error_code` on the same oneof; omitted, false, or incomplete declarations fail generation. A selected arm passes even when its value is zero. `SinkConfig.type` uses this rule so both HTTP decoding and order admission reject a sink with no variant through the same generated validator. Field rules run before oneof rules in the same message, retaining the existing name-first error for `SinkConfig`. No recursive validation is implied.
 
-Each input rule must declare a non-empty `common.input_error_message` and a
-stable `common.input_error_code`. The generator rejects missing or conflicting
-declarations. Rules with the same code share one generated Go error type and
+Each field rule must declare a non-empty `common.input_error_message` and a
+stable `common.input_error_code` on the field. A required oneof instead uses
+`common.oneof_input_error_message` and `common.oneof_input_error_code` on the
+oneof. The generator rejects missing or conflicting declarations for either
+kind. Rules with the same code share one generated Go error type and
 must have the same public message. The root `internal/proto` package owns the
 lightweight error kind so generated errors implement the existing domain
 classification interface directly. Existing domain validation sentinels expose
