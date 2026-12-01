@@ -28,6 +28,7 @@ const (
 	// UnifiedClusterConfig fences policy controls from legacy config updates.
 	// commonpb.UnifiedClusterConfigCapabilityID mirrors it for the domain layer.
 	UnifiedClusterConfig
+	MirrorPromotionCatchUp
 )
 
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
@@ -42,7 +43,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, MirrorPromotionCatchUp}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
@@ -136,6 +137,10 @@ func UnifiedClusterConfigActive(policy *commonpb.ClusterPolicy) bool {
 	return FromPolicy(policy).Activations[UnifiedClusterConfig]
 }
 
+func requiresMirrorPromotionCatchUp(order *raftcmdpb.Order) bool {
+	return order.GetLedgerScoped().GetPromoteLedger() != nil
+}
+
 // PrepareProposal stamps all semantic dependencies, regardless of activation.
 // It is used by tests that construct a committed proposal directly.
 func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
@@ -155,6 +160,9 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	}
 	if proposal.GetSetClusterPolicy().GetPolicy().GetTechnicalConfigPresent() {
 		required = append(required, UnifiedClusterConfig)
+	}
+	if slices.ContainsFunc(proposals.BatchOrders(proposal), requiresMirrorPromotionCatchUp) {
+		required = append(required, MirrorPromotionCatchUp)
 	}
 	proposal.RequiredCapabilities = IDsAsUint32(required)
 

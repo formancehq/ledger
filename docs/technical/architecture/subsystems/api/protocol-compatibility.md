@@ -44,7 +44,7 @@ upgrade; clients must wait for the server rollout before calling it. The read
 has no persisted, Raft, snapshot, backup, or audit format effect.
 
 EN-3037 retains revision 40 and the existing `PromoteLedgerRequest` message.
-For new promotion proposals marked with capability ID `1`, the FSM checks the
+For new promotion proposals marked with capability ID `2`, the FSM checks the
 replicated source-head observation, ingestion cursor, and synchronization error after
 idempotency replay. A failed check has the dedicated
 `ERROR_REASON_MIRROR_NOT_CAUGHT_UP` reason and `FailedPrecondition` status.
