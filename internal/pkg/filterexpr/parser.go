@@ -60,8 +60,8 @@ var filterLexer = lexer.MustSimple([]lexer.SimpleRule{
 	{Name: "Dollar", Pattern: `\$`},
 	{Name: "String", Pattern: `"[^"]*"|'[^']*'`},
 	{Name: "Comma", Pattern: `,`},
-	// Built from commonpb.FilterGrammarKeywords, which IsTextualFilterParamName
-	// also reads, so a parameter name accepted at admission always lexes as Ident.
+	// Built from commonpb.FilterGrammarKeywords. After '$', Value accepts either
+	// Keyword or Ident, so keyword parameter names remain unambiguous.
 	{Name: "Keyword", Pattern: `\b(` + strings.Join(commonpb.FilterGrammarKeywords, "|") + `)\b`},
 	{Name: "Number", Pattern: `-?[0-9]+`},
 	// AssetRef is the base/precision asset reference (e.g. USD/2) used only in the
@@ -995,7 +995,7 @@ func addressRole(keyword string) commonpb.AddressRole {
 // --- Value ---
 
 type Value struct {
-	Param string `parser:"  '$' @Ident"`
+	Param string `parser:"  '$' @(Ident | Keyword)"`
 	Str   string `parser:"| @String"`
 	Num   string `parser:"| @Number"`
 	Bool  string `parser:"| @('true' | 'false')"`

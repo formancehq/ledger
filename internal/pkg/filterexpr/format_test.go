@@ -763,6 +763,25 @@ func TestParamNameGateMatchesGrammar(t *testing.T) {
 	}
 }
 
+func TestKeywordParametersRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range commonpb.FilterGrammarKeywords {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			for _, input := range []string{"address == $" + name, "reference == $" + name} {
+				filter, err := Parse(input, commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS)
+				require.NoError(t, err)
+				require.Equal(t, input, Format(filter))
+				reparsed, err := Parse(Format(filter), commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS)
+				require.NoError(t, err)
+				require.True(t, proto.Equal(filter, reparsed), input)
+			}
+		})
+	}
+}
+
 // TestFormatInvalidParamNameFailsReparse pins the export side of the param
 // name gate: a stored name the grammar cannot read back renders as text the
 // parser refuses, instead of `$n or reverted == true`, which would re-apply as

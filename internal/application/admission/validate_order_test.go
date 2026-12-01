@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
@@ -1534,9 +1535,6 @@ func TestValidateOrder_PreparedQueryRejectsNonTextualParamName(t *testing.T) {
 		"reference": {Filter: &commonpb.QueryFilter_Reference{Reference: &commonpb.ReferenceCondition{
 			Cond: &commonpb.StringCondition{Value: &commonpb.StringCondition_Param{Param: bad}},
 		}}},
-		"keyword": {Filter: &commonpb.QueryFilter_Reference{Reference: &commonpb.ReferenceCondition{
-			Cond: &commonpb.StringCondition{Value: &commonpb.StringCondition_Param{Param: "true"}},
-		}}},
 		"empty string param": {Filter: &commonpb.QueryFilter_Reference{Reference: &commonpb.ReferenceCondition{
 			Cond: &commonpb.StringCondition{Value: &commonpb.StringCondition_Param{Param: ""}},
 		}}},
@@ -1578,4 +1576,33 @@ func TestValidateOrder_PreparedQueryRejectsNonTextualParamName(t *testing.T) {
 		},
 	}}}
 	require.NoError(t, validateOrder(ok))
+}
+
+func TestValidateOrder_PreparedQueryAcceptsKeywordParamName(t *testing.T) {
+	t.Parallel()
+
+	filter := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Address{Address: &commonpb.AddressMatch{
+		Role:  commonpb.AddressRole_ADDRESS_ROLE_ANY,
+		Match: &commonpb.AddressMatch_ParamExact{ParamExact: "address"},
+	}}}
+	create := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_CreatePreparedQuery{
+			CreatePreparedQuery: &raftcmdpb.CreatePreparedQueryOrder{Query: &commonpb.PreparedQuery{
+				Name: "q", Target: commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS, Filter: filter,
+			}},
+		},
+	}}}
+	wire, err := proto.Marshal(create)
+	require.NoError(t, err)
+	var decoded raftcmdpb.Order
+	require.NoError(t, proto.Unmarshal(wire, &decoded))
+	require.NoError(t, validateOrder(&decoded))
+	require.Equal(t, "address", decoded.GetLedgerScoped().GetCreatePreparedQuery().GetQuery().GetFilter().GetAddress().GetParamExact())
+
+	update := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery{
+			UpdatePreparedQuery: &raftcmdpb.UpdatePreparedQueryOrder{Name: "q", Filter: filter},
+		},
+	}}}
+	require.NoError(t, validateOrder(update))
 }

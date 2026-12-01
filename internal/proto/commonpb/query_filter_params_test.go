@@ -12,9 +12,11 @@ func TestIsTextualFilterParamName(t *testing.T) {
 	for _, name := range []string{"n", "ref", "_x", "x_1", "andy", "Trueish"} {
 		require.True(t, IsTextualFilterParamName(name), name)
 	}
+	for _, name := range FilterGrammarKeywords {
+		require.True(t, IsTextualFilterParamName(name), name)
+	}
 
 	invalid := []string{"", "1n", "a-b", "a.b", "a b", "n or reverted == true", "USD/2", "é"}
-	invalid = append(invalid, FilterGrammarKeywords...)
 	for _, name := range invalid {
 		require.False(t, IsTextualFilterParamName(name), name)
 	}
