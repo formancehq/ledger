@@ -3,6 +3,7 @@ package backup
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"sync"
@@ -102,18 +103,20 @@ func (s *remoteJobState) ForEachActive(fn func(*raftcmdpb.BackupJob)) {
 }
 
 type remoteProposer struct {
-	state       *remoteJobState
-	storage     *remoteStorage
-	bucketID    string
-	manifest    *backupinfra.Manifest
-	result      *backupinfra.Result
-	orders      []*raftcmdpb.BackupOrder
-	remoteError string
+	state        *remoteJobState
+	storage      *remoteStorage
+	bucketID     string
+	manifest     *backupinfra.Manifest
+	result       *backupinfra.Result
+	orders       []*raftcmdpb.BackupOrder
+	requirements [][]uint32
+	remoteError  string
 }
 
 func (p *remoteProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) error {
 	order := extractFullOrder(cmd)
 	p.orders = append(p.orders, order)
+	p.requirements = append(p.requirements, slices.Clone(cmd.GetRequiredCapabilities()))
 	if start := order.GetStart(); start != nil {
 		p.state.mu.Lock()
 		p.state.job = &raftcmdpb.BackupJob{JobId: start.GetJobId(), Kind: raftcmdpb.BackupKind_BACKUP_KIND_FULL, Destination: start.GetDestination(), ExecutorNodeId: start.GetExecutorNodeId(), StartedAtAppliedIndex: 7}
@@ -142,19 +145,31 @@ func TestRemoteFailureFallsBackToLeaderJob(t *testing.T) {
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), remoteError: "executor failed"}
 	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
 	o.SetJobState(state)
-	o.SetNodeAffinityEnabled(true)
+	o.affinityActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
 	result, err := o.RunFull(context.Background(), dst, storage)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Len(t, proposer.orders, 4)
 	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
+	require.Equal(t, []uint32{2}, proposer.requirements[0])
 	require.NotNil(t, proposer.orders[1].GetFail())
 	require.Equal(t, uint64(1), proposer.orders[2].GetStart().GetExecutorNodeId())
+	require.Empty(t, proposer.requirements[2])
 	require.NotNil(t, proposer.orders[3].GetComplete())
 	manifest, err := backupinfra.ReadManifest(context.Background(), storage, backupinfra.ManifestKey(dst.GetBucketId()))
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), manifest.ExecutorNodeID)
+}
+
+func TestBackupStopsWhenCapabilityStateCannotBeRead(t *testing.T) {
+	t.Parallel()
+	o := NewOrchestrator(nil, nil, logging.Testing(), 1, NewExecutorRegistry())
+	o.OnLeadershipChange(true)
+	want := errors.New("policy unavailable")
+	o.affinityActive = func() (bool, error) { return false, want }
+	_, err := o.RunFull(context.Background(), testDestination(), newRemoteStorage())
+	require.ErrorIs(t, err, want)
 }
 
 func TestRemoteBackupPublishesAfterFollowerResult(t *testing.T) {
@@ -176,6 +191,7 @@ func TestRemoteBackupPublishesAfterFollowerResult(t *testing.T) {
 	require.Equal(t, result, got)
 	require.Len(t, proposer.orders, 2)
 	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
+	require.Equal(t, []uint32{2}, proposer.requirements[0])
 	require.Equal(t, "key", proposer.orders[0].GetStart().GetS3AccessKeyId())
 	require.Equal(t, "secret", proposer.orders[0].GetStart().GetS3SecretAccessKey())
 	require.NotNil(t, proposer.orders[1].GetComplete())

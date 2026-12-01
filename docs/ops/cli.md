@@ -3967,15 +3967,6 @@ ledger run --restore --node-id 1 --cluster-id prod-ledger --data-dir ./data --gr
 ledger run --restore --restore-listen 0.0.0.0 --tls-mode required --tls-cert-file ... --tls-key-file ... ...
 ```
 
-### Server `--backup-node-affinity` Flag
-
-`--backup-node-affinity` defaults to `false`. After every cluster node is
-upgraded, set it to `true` on all nodes to prefer the prior S3 backup executor.
-Follower execution uses ambient AWS credentials on each node or explicit S3
-credentials carried in plaintext in the Raft job. Azure requests stay on the leader. S3
-object pruning is disabled while the flag is enabled; see
-[deployment](deployment.md#s3-backup-node-affinity-opt-in).
-
 ### Server `--restore-download-parallelism` Flag
 
 Maximum number of concurrent S3 file downloads during an async restore.

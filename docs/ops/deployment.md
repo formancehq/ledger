@@ -1417,11 +1417,13 @@ curl http://localhost:9000/cluster/state
 
 ### Backup
 
-#### S3 backup node affinity (opt in)
+#### S3 backup node affinity
 
-After **all** Ledger voters run the version containing backup node affinity,
-set `--backup-node-affinity=true` on every node. The default is false for
-rolling upgrade safety. Use the same ambient AWS credential chain on all nodes
+The server automatically activates the `BackupNodeAffinity` Raft capability
+after every cluster member advertises support. There is no deployment flag.
+Until activation, backups use the previous leader-local path so old and new
+voters apply identical job entries during a rolling upgrade. After activation,
+use the same ambient AWS credential chain on all nodes
 (for example, a pod identity) for follower execution without request credentials.
 Explicit S3 credentials are copied to the Raft Start order and active job in
 plaintext so the follower can authenticate. They may remain in retained Raft
@@ -1433,11 +1435,12 @@ that Raft job and retries locally. Monitor `backup executor selected`, `Backup
 diff computed`, `remote backup prepared`, and `backup completed` logs with
 `executorNodeID`, `filesUploaded`, and `totalFiles` to measure reuse.
 
-S3 backup objects are not pruned while this option is enabled. Budget object
-storage for superseded checkpoints and orphaned uploads. For rollback, stop
-new backups, wait for active backup jobs to finish or fail, disable this flag
-on all nodes, then roll back binaries. Existing manifests remain restorable;
-the optional executor hint is ignored by older binaries.
+S3 backup objects are not pruned after capability activation. Budget object
+storage for superseded checkpoints and orphaned uploads. After capability
+activation, rollback to a binary that lacks this capability is unsupported:
+cluster capability deactivation is rejected. A forward fix is required if the
+new backup path fails. Existing manifests remain restorable; the optional
+executor hint is ignored by older backup readers.
 
 #### Raft Data Backup
 

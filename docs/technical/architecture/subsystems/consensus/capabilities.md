@@ -82,6 +82,16 @@ absent, then current membership is reevaluated. Lost responses and restart never
 cause a committed activation to be undone. No intermediate `requested` state is
 needed; the unreleased draft field is removed without reassigning its number.
 
+Capability ID 2 (`BackupNodeAffinity`) activates the S3 backup coordinator and
+follower flow automatically after every voter and learner advertises support.
+Until then, backups remain leader-local with the released Raft job encoding.
+A remote `BackupOrder.Start` declares ID 2 and may carry plaintext S3
+credentials; the active job retains them only until its terminal transition.
+The leader reads committed activation before choosing the backup path. An
+unreadable policy fails the backup rather than allowing legacy GC after a new
+manifest might have been published. Activation cannot be reversed, so an old
+binary cannot rejoin after ID 2 activates.
+
 Capability ID 1 (`StrictAccountTypes`) marks CreateTransaction and
 ExecuteNumscript proposals when preparation observes committed activation. For
 marked transactions and Numscript executions, the FSM checks the account type

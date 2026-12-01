@@ -30,8 +30,10 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -246,13 +248,13 @@ func (r *ExecutorRegistry) IsAliveJob(job *raftcmdpb.BackupJob) bool {
 // while the new leader's cleanup loop frees the destination slot —
 // the second writer race flemzord raised on PR #401.
 type Orchestrator struct {
-	proposer        Proposer
-	store           *dal.Store
-	logger          logging.Logger
-	nodeID          uint64
-	registry        *ExecutorRegistry
-	jobs            BackupJobState
-	affinityEnabled bool
+	proposer       Proposer
+	store          *dal.Store
+	logger         logging.Logger
+	nodeID         uint64
+	registry       *ExecutorRegistry
+	jobs           BackupJobState
+	affinityActive func() (bool, error)
 
 	// mu guards leaderCtx / leaderCancel. RunFull reads
 	// leaderCtx once and derive a child context for the run; the read
@@ -277,7 +279,7 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	return &Orchestrator{
+	o := &Orchestrator{
 		proposer:     proposer,
 		store:        store,
 		logger:       logger.WithField("cmp", "backup-orchestrator"),
@@ -286,6 +288,17 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 		leaderCtx:    cancelled,
 		leaderCancel: cancel,
 	}
+	o.affinityActive = func() (bool, error) {
+		if store == nil {
+			return false, nil
+		}
+		policy, err := query.ReadClusterPolicy(store)
+		if err != nil {
+			return false, fmt.Errorf("read backup affinity capability: %w", err)
+		}
+		return capabilities.FromPolicy(policy).Activations[capabilities.BackupNodeAffinity], nil
+	}
+	return o
 }
 
 // Registry exposes the in-memory executor registry. The cleanup loop
@@ -294,9 +307,6 @@ func (o *Orchestrator) Registry() *ExecutorRegistry { return o.registry }
 
 // SetJobState connects the Raft-applied job view before the service starts.
 func (o *Orchestrator) SetJobState(jobs BackupJobState) { o.jobs = jobs }
-
-// SetNodeAffinityEnabled is a rollout gate, set before the server starts.
-func (o *Orchestrator) SetNodeAffinityEnabled(enabled bool) { o.affinityEnabled = enabled }
 
 // OnLeadershipChange is wired by bootstrap onto every node leadership
 // transition. On gain: install a fresh leaderCtx so subsequent
@@ -357,7 +367,11 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 // RunFullWithCredentials carries explicit S3 credentials only when Raft
 // assigns a follower. They are transient job state, never destination identity.
 func (o *Orchestrator) RunFullWithCredentials(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, accessKeyID, secretAccessKey string) (*backup.Result, error) {
-	if !o.affinityEnabled {
+	affinityActive, err := o.affinityActive()
+	if err != nil {
+		return nil, err
+	}
+	if !affinityActive {
 		return o.runFullOnce(ctx, dst, storage, nil, nil, "", o.nodeID, "", "")
 	}
 	var previous *backup.Manifest
@@ -436,7 +450,15 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 	if executor == o.nodeID {
 		accessKeyID, secretAccessKey = "", ""
 	}
-	if err := o.proposeAndWait(runCtx, fullStart(jobID, dst, executor, accessKeyID, secretAccessKey)); err != nil {
+	start := fullStart(jobID, dst, executor, accessKeyID, secretAccessKey)
+	if executor != o.nodeID {
+		unmarked := start
+		start = func(p *raftcmdpb.Proposal) {
+			unmarked(p)
+			p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
+		}
+	}
+	if err := o.proposeAndWait(runCtx, start); err != nil {
 		return nil, &backupStartFailure{cause: err}
 	}
 

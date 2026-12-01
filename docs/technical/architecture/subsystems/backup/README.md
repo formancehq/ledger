@@ -13,7 +13,7 @@ backup of the same destination is rejected. The leader cancels its executor on
 leadership loss, and the next leader fails orphaned jobs to release their slots.
 The FSM records lifecycle orders without blocking on object upload.
 
-With `--backup-node-affinity` enabled, an S3 manifest records the executor node
+Once the `BackupNodeAffinity` Raft capability activates automatically, an S3 manifest records the executor node
 as an optional hint. The next leader prefers that node if it is a follower and
 the S3 request uses explicit credentials or the nodes' ambient AWS credential chain. The follower
 observes the applied `BackupOrder.Start`, waits for a generation-specific S3
@@ -54,7 +54,7 @@ capture point. The Raft WAL is not uploaded.
 
 ## Publication and failure ordering
 
-With affinity disabled, `internal/infra/backup/manager.go` enforces this order:
+Before the capability activates, `internal/infra/backup/manager.go` enforces this order:
 
 1. Finish the local Pebble checkpoint and enumerate/hash its files.
 2. Read the previous manifest and list destination objects.
@@ -70,7 +70,7 @@ The prune owns only the current chain's key shapes, so a nested `bucket-id`
 listing does not authorize deleting another chain's objects. Distinct chains
 should nevertheless use disjoint namespaces.
 
-With affinity enabled for S3, the worker uploads immutable objects and returns
+After capability activation for S3, the worker uploads immutable objects and returns
 the prepared manifest. The leader checks the referenced object keys, rejects a
 checkpoint that regresses the prior applied/log/audit positions, then performs
 an ETag conditional `PutObject` (`If-Match`, or `If-None-Match` for a new chain).

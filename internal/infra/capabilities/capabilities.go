@@ -21,6 +21,10 @@ type CapabilityID uint32
 
 const StrictAccountTypes CapabilityID = 1
 
+// BackupNodeAffinity gates the Raft Start and active-job credential fields
+// until every cluster member can apply them during a rolling upgrade.
+const BackupNodeAffinity CapabilityID = 2
+
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
 type PreparedProposal struct {
 	required []CapabilityID
@@ -33,7 +37,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes}
+	return []CapabilityID{StrictAccountTypes, BackupNodeAffinity}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
