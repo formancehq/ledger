@@ -4,6 +4,29 @@ AI review is a correctness and risk-reduction pass, not a second implementation 
 
 Use this contract for reviews performed by Codex, Claude, NumaryBot, or another AI reviewer.
 
+## Automated Protobuf review
+
+The advisory **Protobuf Review** workflow runs for ready, same-repository pull
+requests targeting `main` that change a `misc/proto/**/*.proto` file. It runs on
+opening, reopening, marking ready for review, and pushing new commits. Git
+checks the full diff before starting OCR. The job summary records the reviewed
+commits, Protobuf and overall coverage when reported, and findings.
+The workflow is separate from the required service protocol compatibility check.
+
+The workflow checks out the PR base commit and reads the candidate from Git.
+Open Code Review applies [the repository rule](../../../.opencodereview/rule.json)
+from that base to Protobuf files and uses its default rules for other eligible
+files in the diff. The rule asks the reviewer to follow changed fields into
+their consumers, tests and documentation. A run has a token budget, so check the
+reported coverage before interpreting an empty report.
+
+To enable the workflow, configure an approved OpenAI Chat Completions-compatible
+endpoint for Ledger source code. The endpoint must be reachable from
+GitHub-hosted runners and the model must support tool calls. Set repository
+variables `OCR_LLM_URL` (the API base URL) and `OCR_LLM_MODEL` (the model
+identifier), and the repository secret `OCR_LLM_TOKEN`. Open the
+**Protobuf Review** run in the repository's Actions tab to read the report.
+
 ## Review objectives
 
 A review should answer four questions:

@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 2 || ! $1 =~ ^[0-9a-f]{40}$ || ! $2 =~ ^[0-9a-f]{40}$ ]]; then
+    echo 'Usage: review-proto <base-sha> <head-sha>' >&2
+    exit 2
+fi
+
+base=$1
+head=$2
+if [[ "$(git rev-parse HEAD)" != "$base" ]]; then
+    echo 'Check out the trusted base commit before running the review.' >&2
+    exit 2
+fi
+
+summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
+merge_base=$(git merge-base "$base" "$head")
+printf '### Protobuf review\n\nBase: %s · PR head: %s\n\n' "$merge_base" "$head" >> "$summary"
+
+if git diff --quiet "$merge_base" "$head" -- ':(glob)misc/proto/**/*.proto'; then
+    echo 'No Protobuf changes in this range.' >> "$summary"
+    exit 0
+else
+    diff_status=$?
+    if [[ $diff_status != 1 ]]; then
+        exit "$diff_status"
+    fi
+fi
+
+if [[ -z "${OCR_LLM_URL:-}" || -z "${OCR_LLM_MODEL:-}" || -z "${OCR_LLM_TOKEN:-}" ]]; then
+    echo 'Review skipped. Configure OCR_LLM_URL, OCR_LLM_MODEL, and OCR_LLM_TOKEN to enable it.' >> "$summary"
+    exit 0
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export OCR_HOME="$work/ocr-home"
+export OCR_LLM_TIMEOUT=120
+export OCR_USE_ANTHROPIC=false
+git show "$base:.opencodereview/rule.json" > "$work/rule.json"
+
+# Configure the protocol without writing the token to disk.
+ocr config set llm.protocol openai >/dev/null
+# shellcheck disable=SC2016 # OCR expands the token when invoking this command.
+ocr config set llm.auth_token_cmd 'printf "%s" "$OCR_LLM_TOKEN"' >/dev/null
+
+review_status=0
+ocr review --from "$merge_base" --to "$head" --rule "$work/rule.json" \
+    --audience agent --format json --output "$work/result.json" \
+    --exclude '.opencodereview/**' \
+    --effort low --concurrency 2 --timeout 5 --max-tokens-budget 150000 \
+    > "$work/stdout.log" 2> "$work/stderr.log" || review_status=$?
+
+if ! jq -e 'type == "object" and (.comments == null or (.comments | type == "array"))' \
+    "$work/result.json" >/dev/null 2>&1; then
+    printf 'OCR did not produce a usable report (exit code %s).\n' "$review_status" >> "$summary"
+    exit 1
+fi
+
+jq -r '
+    def proto_files:
+        map(select(.path | startswith("misc/proto/") and endswith(".proto"))) | length;
+    (.manifest.coverage // {}) as $coverage |
+    (($coverage.completed // []) + ($coverage.reused // [])) as $covered |
+    (.comments // []) as $comments |
+    "Status: " + ((.manifest.terminal_state // .status // "unknown") | tostring | @html),
+    (if .summary.budget_exceeded then "OCR reached its token budget." else empty end),
+    (if $coverage.selected then
+        "Files covered: \($covered | length) of \($coverage.selected | length) selected.",
+        "Protobuf files covered: \($covered | proto_files) of \($coverage.selected | proto_files) selected by OCR."
+     else empty end),
+    "",
+    "Findings: \($comments | length) (up to 10 shown).",
+    ($comments[:10][] |
+        "<pre>" + ([.severity, .path, .start_line] | map(select(. != null) | tostring) | join(" · ") | @html) +
+        "\n" + ((.content // "") | tostring | .[:1600] | @html) + "</pre>")
+' "$work/result.json" >> "$summary"
+
+exit "$review_status"

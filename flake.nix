@@ -193,6 +193,26 @@
               fi
             '';
           };
+        } // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          # The advisory workflow runs on an x86-64 GitHub-hosted Linux runner.
+          proto-review = pkgs.mkShell {
+            packages = [
+              pkgs.git
+              pkgs.jq
+              pkgs-unstable.just
+              (pkgs.stdenvNoCC.mkDerivation rec {
+                pname = "open-code-review";
+                version = "1.14.6";
+                src = pkgs.fetchurl {
+                  url = "https://registry.npmjs.org/@alibaba-group/ocr-linux-x64/-/ocr-linux-x64-${version}.tgz";
+                  hash = "sha256-bjt7AUXava66V0SjPkgh5zNJx+rDU4bTWK3qyCt5LFM=";
+                };
+                installPhase = ''
+                  install -Dm755 bin/opencodereview "$out/bin/ocr"
+                '';
+              })
+            ];
+          };
         }
       );
     };

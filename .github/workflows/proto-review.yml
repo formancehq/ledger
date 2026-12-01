@@ -1,0 +1,74 @@
+name: Protobuf Review
+run-name: 'Protobuf Review for PR #${{ github.event.pull_request.number }}'
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proto-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    # Keep the pilot on same-repository PRs. The working tree must stay on the
+    # trusted base, including while OCR reads the PR head from Git objects.
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.OCR_LLM_URL != '' && vars.OCR_LLM_MODEL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the pull request range
+        id: range
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          GH_GIT_HEADER="Authorization: basic $auth" \
+            git --config-env=http.extraHeader=GH_GIT_HEADER fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          if [[ "$(git rev-parse FETCH_HEAD)" != "$HEAD_SHA" ]]; then
+            echo 'Review skipped because the PR head changed before fetch.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # GitHub's event path filter only considers the first 300 files.
+          merge_base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          if git diff --quiet "$merge_base" "$HEAD_SHA" -- ':(glob)misc/proto/**/*.proto'; then
+            echo 'No Protobuf changes in this range.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            status=$?
+            if [[ "$status" != 1 ]]; then
+              exit "$status"
+            fi
+            echo 'has_proto=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Nix
+        if: steps.range.outputs.has_proto == 'true'
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Review Protobuf changes
+        if: steps.range.outputs.has_proto == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          OCR_LLM_URL: ${{ vars.OCR_LLM_URL }}
+          OCR_LLM_MODEL: ${{ vars.OCR_LLM_MODEL }}
+          OCR_LLM_TOKEN: ${{ secrets.OCR_LLM_TOKEN }}
+        run: nix develop .#proto-review --command just review-proto "$BASE_SHA" "$HEAD_SHA"
