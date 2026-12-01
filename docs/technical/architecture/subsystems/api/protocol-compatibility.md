@@ -65,7 +65,7 @@ schema and read `response_signing_keys`. The service protocol revision remains
 boundary. See the [RC.7 changelog](../../../../releases/v3.0.0-rc.7.md).
 
 EN-3037 retains revision 40 and the existing `PromoteLedgerRequest` message.
-For new promotion proposals marked with capability ID `1`, the FSM checks the
+For new promotion proposals marked with capability ID `2`, the FSM checks the
 replicated source-head observation, ingestion cursor, and synchronization error after
 idempotency replay. A failed check has the dedicated
 `ERROR_REASON_MIRROR_NOT_CAUGHT_UP` reason and `FailedPrecondition` status.
