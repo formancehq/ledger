@@ -83,7 +83,7 @@ func (r *Recovery) RecoverState() error {
 		return err
 	}
 	if capabilities.UnifiedClusterConfigActive(newState.ClusterPolicy) {
-		committed := newState.ClusterPolicy.GetConfig()
+		committed := newState.ClusterPolicy.TechnicalConfig()
 		if committed == nil || newState.LastClusterConfig == nil || !committed.EqualVT(newState.LastClusterConfig) {
 			return errors.New("recovering unified cluster configuration: policy and derived cluster state disagree")
 		}

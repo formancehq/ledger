@@ -505,9 +505,9 @@ enum HashAlgorithm {
   HASH_ALGORITHM_XXH3 = 1;    // Non-cryptographic (corruption detection only), 16-byte output. ~5-10x faster.
 }
 
-// ClusterConfig holds the technical fields of the revisioned ClusterPolicy.
-// Older entries also carry this message as a standalone technical update;
-// after unified configuration activation the policy is the sole authority.
+// Released technical-update and persisted-state format. The current desired
+// settings are flat fields in ClusterPolicy; this message remains decodable
+// for historical Raft entries and retained checkpoints/backups.
 message ClusterConfig {
 	option (ledger_json) = true;
   uint64 rotation_threshold = 1;
@@ -560,9 +560,23 @@ message ClusterPolicy {
   // Compatibility view of the separately committed capability state. This is
   // never a node-local flag and does not consume a configuration revision.
   repeated CapabilityActivation capability_activations = 13;
-  // Technical settings share the configuration revision. An absent value
-  // denotes a policy committed before unified configuration activation.
-  ClusterConfig config = 14;
+  // False denotes a policy committed before unified configuration activation.
+  // Once true, all technical settings below share this policy revision.
+  bool technical_config_present = 14;
+  uint64 rotation_threshold = 15;
+  BloomTypeConfig bloom_volumes = 16;
+  BloomTypeConfig bloom_metadata = 17;
+  BloomTypeConfig bloom_references = 18;
+  BloomTypeConfig bloom_ledgers = 19;
+  BloomTypeConfig bloom_boundaries = 20;
+  BloomTypeConfig bloom_transactions = 21;
+  BloomTypeConfig bloom_sink_configs = 22;
+  BloomTypeConfig bloom_numscript_versions = 23;
+  BloomTypeConfig bloom_numscript_contents = 24;
+  HashAlgorithm hash_algorithm = 25;
+  BloomTypeConfig bloom_ledger_metadata = 26;
+  BloomTypeConfig bloom_prepared_queries = 27;
+  BloomTypeConfig bloom_indexes = 28;
 }
 
 // CreatedPreparedQueryLog records the creation of a prepared query.

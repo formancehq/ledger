@@ -220,8 +220,8 @@ func TestUnifiedClusterPolicyRetriesAndFencesStaleLeader(t *testing.T) {
 	cfg.RaftConfig.RotationThreshold = 500
 	applied := &commonpb.ClusterPolicy{
 		Revision: 2, IdempotencyTtlMicros: uint64(cfg.IdempotencyTTL.Microseconds()),
-		QueryCheckpointLimit:  cfg.QueryCheckpointLimit,
-		Config:                &commonpb.ClusterConfig{RotationThreshold: 1000},
+		QueryCheckpointLimit:   cfg.QueryCheckpointLimit,
+		TechnicalConfigPresent: true, RotationThreshold: 1000,
 		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}},
 	}
 	batch := store.OpenWriteSession()
@@ -231,7 +231,7 @@ func TestUnifiedClusterPolicyRetriesAndFencesStaleLeader(t *testing.T) {
 	admission := &fakeAdmission{err: errors.New("leadership changed")}
 	reconcileClusterPolicy(t.Context(), admission, store, cfg, func() bool { return true }, logging.Testing())
 	require.Equal(t, 1, admission.callCount())
-	require.Equal(t, uint64(500), admission.lastPolicy.GetConfig().GetRotationThreshold())
+	require.Equal(t, uint64(500), admission.lastPolicy.GetRotationThreshold())
 	committed, err := query.ReadClusterPolicy(store)
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), committed.GetRevision(), "failed proposal must leave the committed revision unchanged")
@@ -260,7 +260,7 @@ func TestUnifiedClusterPolicyConcurrentReconciliationDoesNotMutateDesiredConfig(
 	cfg.BloomConfig = &commonpb.ClusterConfig{}
 	cfg.RaftConfig.RotationThreshold = 500
 	applied := &commonpb.ClusterPolicy{
-		Revision: 1, Config: &commonpb.ClusterConfig{RotationThreshold: 1000},
+		Revision: 1, TechnicalConfigPresent: true, RotationThreshold: 1000,
 		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}},
 	}
 	batch := store.OpenWriteSession()
@@ -276,6 +276,6 @@ func TestUnifiedClusterPolicyConcurrentReconciliationDoesNotMutateDesiredConfig(
 	}
 	workers.Wait()
 	require.Equal(t, 12, admission.callCount())
-	require.Equal(t, uint64(500), admission.lastPolicy.GetConfig().GetRotationThreshold())
+	require.Equal(t, uint64(500), admission.lastPolicy.GetRotationThreshold())
 	require.Zero(t, cfg.BloomConfig.GetRotationThreshold(), "shared desired Bloom config must remain unchanged")
 }

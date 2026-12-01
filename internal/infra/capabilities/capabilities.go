@@ -151,7 +151,7 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresRevertReversePostingOrder) {
 		required = append(required, RevertReversePostingOrder)
 	}
-	if proposal.GetSetClusterPolicy().GetPolicy().GetConfig() != nil {
+	if proposal.GetSetClusterPolicy().GetPolicy().GetTechnicalConfigPresent() {
 		required = append(required, UnifiedClusterConfig)
 	}
 	proposal.RequiredCapabilities = IDsAsUint32(required)

@@ -27,7 +27,7 @@ from one snapshot, including final proposal admission and backup capture.
 
 ## Unified flag-derived configuration (EN-3340)
 
-`ClusterPolicy.config` now carries the cache rotation threshold, Bloom settings,
+Flat fields in `ClusterPolicy` now carry the cache rotation threshold, Bloom settings,
 and hash algorithm under the same operator revision as the original policy
 fields. Capability activation remains in the separate aggregate and does not
 consume that revision. The old `PersistedClusterState` row remains as the
@@ -35,10 +35,10 @@ cache-epoch carrier and a derived copy of the technical settings; it is not a
 second source of desired configuration after activation.
 
 The new binary advertises capability `0x3340`. Until every voter and learner
-advertises it, policy proposals omit `config` and the legacy technical update
+advertises it, policy proposals omit the flat technical fields and the legacy technical update
 retains its released apply semantics. The leader retries that update on its
 periodic reconciliation tick. Activation waits for a committed legacy config,
-then copies that exact applied value into `ClusterPolicy.config` in the same
+then copies that exact applied value into the flat `ClusterPolicy` fields in the same
 Raft apply batch without changing the policy revision. No node-local flag is
 consulted during the copy. A legacy config proposal ordered after activation
 is inert, including one admitted before the activation entry. New policy

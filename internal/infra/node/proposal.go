@@ -60,7 +60,7 @@ func newProposal(commandID uint64, data []byte, required []capabilities.Capabili
 func NewProposal(commandID uint64, command *raftcmdpb.Proposal) (*Proposal, error) {
 	// Technical config in a policy control always requires the unified config
 	// capability. Business-order markers remain selected from committed policy.
-	if command.GetSetClusterPolicy().GetPolicy().GetConfig() != nil &&
+	if command.GetSetClusterPolicy().GetPolicy().GetTechnicalConfigPresent() &&
 		!slices.Contains(command.GetRequiredCapabilities(), uint32(capabilities.UnifiedClusterConfig)) {
 		command.RequiredCapabilities = append(command.RequiredCapabilities, uint32(capabilities.UnifiedClusterConfig))
 		slices.Sort(command.GetRequiredCapabilities())

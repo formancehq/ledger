@@ -62,7 +62,7 @@ func TestNewProposalMarksUnifiedClusterConfigWithoutReplacingBusinessMarker(t *t
 	t.Parallel()
 	command := &raftcmdpb.Proposal{Id: 1, RequiredCapabilities: []uint32{uint32(capabilities.StrictAccountTypes)},
 		Payload: &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
-			Policy: &commonpb.ClusterPolicy{Revision: 2, Config: &commonpb.ClusterConfig{RotationThreshold: 500}},
+			Policy: &commonpb.ClusterPolicy{Revision: 2, TechnicalConfigPresent: true, RotationThreshold: 500},
 		}}}
 	proposal, err := NewProposal(1, command)
 	require.NoError(t, err)

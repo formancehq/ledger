@@ -204,7 +204,7 @@ until that activation commits. Historical unmarked reverts retain their
 original posting order during apply and audit replay.
 
 This target binary also registers `UnifiedClusterConfig` (`0x3340`). Its
-activation gates the later move of technical settings into `ClusterPolicy`;
+activation gates the later move of technical settings into flat `ClusterPolicy` fields;
 keep those flags unchanged during the binary rollout.
 
 Once every current member advertises a registered ID, the leader automatically
@@ -605,7 +605,7 @@ baseline. From that baseline, a target carrying unified cluster configuration
 can roll only when the mixed-version validation for that release passes. Old
 and new members continue applying legacy config updates until every voter and
 learner has committed support evidence. The leader then activates the capability
-and imports the last committed legacy config into the existing policy revision.
+and imports the last committed legacy config into the flat fields at the existing policy revision.
 Keep technical config flags unchanged during the binary rollout; change them
 with a higher policy revision after activation. EN-2012 uses the existing
 proposal capability declaration. Once every voter and learner has committed

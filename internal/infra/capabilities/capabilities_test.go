@@ -48,13 +48,13 @@ func TestUnifiedClusterConfigRequiresActivatedCapability(t *testing.T) {
 	t.Parallel()
 	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_SetClusterPolicy{
 		SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: &commonpb.ClusterPolicy{
-			Revision: 2, Config: &commonpb.ClusterConfig{RotationThreshold: 500},
+			Revision: 2, TechnicalConfigPresent: true, RotationThreshold: 500,
 		}},
 	}}
 	required, err := RequiredCapabilities(proposal)
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{UnifiedClusterConfig}, required)
-	proposal.GetSetClusterPolicy().Policy.Config = nil
+	proposal.GetSetClusterPolicy().GetPolicy().SetTechnicalConfig(nil)
 	required, err = RequiredCapabilities(proposal)
 	require.NoError(t, err)
 	require.Empty(t, required, "released policy proposals remain valid before activation")

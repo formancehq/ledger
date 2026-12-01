@@ -2041,8 +2041,9 @@ func reconcileClusterPolicy(ctx context.Context, admission ctrl.Admission, store
 	}
 	if capabilities.UnifiedClusterConfigActive(applied) {
 		cfg.RaftConfig.SetDefaults()
-		desired.Config = cfg.BloomConfig.CloneVT()
-		desired.Config.RotationThreshold = cfg.RaftConfig.RotationThreshold
+		technical := cfg.BloomConfig.CloneVT()
+		technical.RotationThreshold = cfg.RaftConfig.RotationThreshold
+		desired.SetTechnicalConfig(technical)
 	}
 
 	// A stale leader must never overwrite newer configuration with local flags.

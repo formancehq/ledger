@@ -324,7 +324,21 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		MetadataMaxEntityBytes      uint64 `json:"metadataMaxEntityBytes"`
 		MetadataMaxCommandBytes     uint64 `json:"metadataMaxCommandBytes"`
 		CapabilityActivations       any    `json:"capabilityActivations"`
-		Config                      any    `json:"config,omitempty,omitzero"`
+		TechnicalConfigPresent      bool   `json:"technicalConfigPresent"`
+		RotationThreshold           uint64 `json:"rotationThreshold"`
+		BloomVolumes                any    `json:"bloomVolumes,omitempty,omitzero"`
+		BloomMetadata               any    `json:"bloomMetadata,omitempty,omitzero"`
+		BloomReferences             any    `json:"bloomReferences,omitempty,omitzero"`
+		BloomLedgers                any    `json:"bloomLedgers,omitempty,omitzero"`
+		BloomBoundaries             any    `json:"bloomBoundaries,omitempty,omitzero"`
+		BloomTransactions           any    `json:"bloomTransactions,omitempty,omitzero"`
+		BloomSinkConfigs            any    `json:"bloomSinkConfigs,omitempty,omitzero"`
+		BloomNumscriptVersions      any    `json:"bloomNumscriptVersions,omitempty,omitzero"`
+		BloomNumscriptContents      any    `json:"bloomNumscriptContents,omitempty,omitzero"`
+		HashAlgorithm               any    `json:"hashAlgorithm"`
+		BloomLedgerMetadata         any    `json:"bloomLedgerMetadata,omitempty,omitzero"`
+		BloomPreparedQueries        any    `json:"bloomPreparedQueries,omitempty,omitzero"`
+		BloomIndexes                any    `json:"bloomIndexes,omitempty,omitzero"`
 	}{
 		Revision:                    x.Revision,
 		IdempotencyTtlMicros:        x.IdempotencyTtlMicros,
@@ -340,7 +354,30 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 			}
 			return x.CapabilityActivations
 		}(),
-		Config: x.Config,
+		TechnicalConfigPresent: x.TechnicalConfigPresent,
+		RotationThreshold:      x.RotationThreshold,
+		BloomVolumes:           x.BloomVolumes,
+		BloomMetadata:          x.BloomMetadata,
+		BloomReferences:        x.BloomReferences,
+		BloomLedgers:           x.BloomLedgers,
+		BloomBoundaries:        x.BloomBoundaries,
+		BloomTransactions:      x.BloomTransactions,
+		BloomSinkConfigs:       x.BloomSinkConfigs,
+		BloomNumscriptVersions: x.BloomNumscriptVersions,
+		BloomNumscriptContents: x.BloomNumscriptContents,
+		HashAlgorithm: func() any {
+			switch x.HashAlgorithm {
+			case HashAlgorithm_HASH_ALGORITHM_BLAKE3:
+				return "HASH_ALGORITHM_BLAKE3"
+			case HashAlgorithm_HASH_ALGORITHM_XXH3:
+				return "HASH_ALGORITHM_XXH3"
+			default:
+				return int32(x.HashAlgorithm)
+			}
+		}(),
+		BloomLedgerMetadata:  x.BloomLedgerMetadata,
+		BloomPreparedQueries: x.BloomPreparedQueries,
+		BloomIndexes:         x.BloomIndexes,
 	})
 }
 

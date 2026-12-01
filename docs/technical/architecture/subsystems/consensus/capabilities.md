@@ -136,7 +136,7 @@ request and service protocol revision are unchanged. ID 1 remains exclusively
 assigned to `StrictAccountTypes`.
 
 The registry also includes `UnifiedClusterConfig` (`0x3340`). A policy
-control carrying `ClusterPolicy.config` declares that capability. Before
+control carrying the flat technical fields in `ClusterPolicy` declares that capability. Before
 activation, old and new binaries apply legacy cluster-config updates in the
 released way. Activation requires a committed legacy config and imports it
 into the existing policy revision. A legacy update ordered afterward is inert;

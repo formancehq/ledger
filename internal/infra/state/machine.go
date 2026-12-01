@@ -1442,18 +1442,18 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		// upgrade itself does not consume an operator revision.
 		if activation, ok := proposal.GetPayload().(*raftcmdpb.Proposal_CapabilityActivation); ok &&
 			activation.CapabilityActivation.GetId() == uint32(capabilities.UnifiedClusterConfig) &&
-			fsm.State.ClusterPolicy.GetConfig() == nil {
+			!fsm.State.ClusterPolicy.GetTechnicalConfigPresent() {
 			imported := fsm.State.ClusterPolicy.CloneVT()
-			imported.Config = fsm.State.LastClusterConfig.CloneVT()
+			imported.SetTechnicalConfig(fsm.State.LastClusterConfig)
 			if err := SaveClusterPolicy(batch, imported); err != nil {
 				return nil, fmt.Errorf("importing cluster config into policy: %w", err)
 			}
 			fsm.State.UpdateClusterPolicy(imported)
 		}
 		if control, ok := proposal.GetPayload().(*raftcmdpb.Proposal_SetClusterPolicy); ok &&
-			control.SetClusterPolicy.GetPolicy().GetConfig() != nil &&
-			!fsm.State.LastClusterConfig.EqualVT(fsm.State.ClusterPolicy.GetConfig()) {
-			if err := fsm.applyClusterConfig(batch, raftIndex, fsm.State.ClusterPolicy.GetConfig()); err != nil {
+			control.SetClusterPolicy.GetPolicy().GetTechnicalConfigPresent() &&
+			!fsm.State.LastClusterConfig.EqualVT(fsm.State.ClusterPolicy.TechnicalConfig()) {
+			if err := fsm.applyClusterConfig(batch, raftIndex, fsm.State.ClusterPolicy.TechnicalConfig()); err != nil {
 				return nil, fmt.Errorf("applying unified cluster configuration: %w", err)
 			}
 		}

@@ -46,7 +46,7 @@ func TestUnifiedClusterConfigActivationFencesLegacyAndSurvivesRestart(t *testing
 	require.NoError(t, apply(legacy(1000)))
 	require.NoError(t, apply(activate()))
 	require.Equal(t, uint64(1), machine.State.ClusterPolicy.GetRevision(), "activation must not consume a configuration revision")
-	require.Equal(t, uint64(1000), machine.State.ClusterPolicy.GetConfig().GetRotationThreshold())
+	require.Equal(t, uint64(1000), machine.State.ClusterPolicy.GetRotationThreshold())
 
 	// A legacy proposal admitted before activation can be ordered after it.
 	require.NoError(t, apply(legacy(2000)))
@@ -54,7 +54,7 @@ func TestUnifiedClusterConfigActivationFencesLegacyAndSurvivesRestart(t *testing
 
 	desired := machine.State.ClusterPolicy.CloneVT()
 	desired.Revision++
-	desired.Config.RotationThreshold = 500
+	desired.RotationThreshold = 500
 	desired.CapabilityActivations = nil
 	control := func(policy *commonpb.ClusterPolicy) *raftcmdpb.Proposal {
 		return &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_SetClusterPolicy{
@@ -67,19 +67,25 @@ func TestUnifiedClusterConfigActivationFencesLegacyAndSurvivesRestart(t *testing
 
 	stale := desired.CloneVT()
 	stale.Revision = 1
-	stale.Config.RotationThreshold = 1000
+	stale.RotationThreshold = 1000
 	require.ErrorContains(t, apply(control(stale)), "stale")
 	missing := desired.CloneVT()
 	missing.Revision++
-	missing.Config = nil
+	missing.SetTechnicalConfig(nil)
 	require.ErrorContains(t, apply(control(missing)), "unified cluster configuration is required")
 	machine = recoverMachineOnStore(t, store)
 	require.Equal(t, uint64(2), machine.State.ClusterPolicy.GetRevision())
-	require.Equal(t, uint64(500), machine.State.ClusterPolicy.GetConfig().GetRotationThreshold())
+	require.Equal(t, uint64(500), machine.State.ClusterPolicy.GetRotationThreshold())
 	require.Equal(t, uint64(500), machine.State.LastClusterConfig.GetRotationThreshold())
 	stored, err := query.ReadClusterPolicy(store)
 	require.NoError(t, err)
 	require.True(t, stored.EqualVT(machine.State.ClusterPolicy))
+	checkpoint, err := store.CreateSnapshot()
+	require.NoError(t, err)
+	require.NoError(t, store.RestoreCheckpoint(checkpoint))
+	machine = recoverMachineOnStore(t, store)
+	require.Equal(t, uint64(500), machine.State.ClusterPolicy.GetRotationThreshold())
+	require.Equal(t, uint64(500), machine.State.LastClusterConfig.GetRotationThreshold())
 
 	// A damaged derived row must not replace the healthy in-memory authority
 	// during boot or follower checkpoint recovery.
@@ -89,5 +95,5 @@ func TestUnifiedClusterConfigActivationFencesLegacyAndSurvivesRestart(t *testing
 	}))
 	require.NoError(t, batch.Commit())
 	require.ErrorContains(t, NewRecovery(machine, store).RecoverState(), "policy and derived cluster state disagree")
-	require.Equal(t, uint64(500), machine.State.ClusterPolicy.GetConfig().GetRotationThreshold())
+	require.Equal(t, uint64(500), machine.State.ClusterPolicy.GetRotationThreshold())
 }
