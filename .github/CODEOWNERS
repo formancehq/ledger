@@ -1,1 +1,20 @@
 * @gfyrag @Azorlogh @paul-nicolas @flemzord
+
+# Documentation and tests may be approved by NumaryBot.
+/docs/ @NumaryBot
+/tests/ @NumaryBot
+/misc/operator/e2e/ @NumaryBot
+/pkg/testserver/ @NumaryBot
+/internal/pkg/antithesistest/ @NumaryBot
+/internal/storage/wal/waltest/ @NumaryBot
+*_test.go @NumaryBot
+test_*.py @NumaryBot
+*_test.py @NumaryBot
+*.test.js @NumaryBot
+*.test.ts @NumaryBot
+*.spec.js @NumaryBot
+*.spec.ts @NumaryBot
+/scripts/ai-bugfix-gate-test @NumaryBot
+
+# Keep repository policy and workflows with the human owners.
+/.github/ @gfyrag @Azorlogh @paul-nicolas @flemzord
