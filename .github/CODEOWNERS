@@ -24,7 +24,7 @@ CLAUDE.md @gfyrag @Azorlogh @paul-nicolas @flemzord
 /.github/ @gfyrag @Azorlogh @paul-nicolas @flemzord
 
 # Development Pulumi projects and the Antithesis test suite.
-/misc/devenv/monitoring-dashboards/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+/misc/devenv/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
 /tests/perf/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
 /tests/antithesis/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
 
