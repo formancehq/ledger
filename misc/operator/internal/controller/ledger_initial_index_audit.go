@@ -109,7 +109,7 @@ func initialIndexesFromAudit(stdout, ledger, prefix string, current map[string]s
 			continue
 		}
 		maxSequence, err := strconv.ParseUint(e.Success.Max.String(), 10, 64)
-		if err != nil || maxSequence < minSequence || maxSequence-minSequence+1 != uint64(count) {
+		if err != nil || maxSequence < minSequence || strconv.FormatUint(maxSequence-minSequence+1, 10) != e.OrderCount.String() {
 			continue
 		}
 		batch := make(map[string]bool)
