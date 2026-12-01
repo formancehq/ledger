@@ -54,7 +54,7 @@ message CheckStoreEvent {
 }
 ```
 
-The request is empty (the check always runs over the entire cluster state, single-pass). The response is streamed so errors surface immediately and large clusters don't have to wait for completion to see early signal. A single hash mismatch stops the walk for that branch (the chain is irrecoverably broken from that point); all other mismatches are non-fatal and the pass continues.
+The request is empty (the check always runs over the entire cluster state, single-pass). The response is streamed so errors surface immediately and large clusters don't have to wait for completion to see early signal. A single hash mismatch stops the walk for that branch (the chain is irrecoverably broken from that point). Other projection findings do not fail the RPC; the incarnation comparison reports its first divergent key and stops that pass.
 
 Entry point: `NewChecker(...).Check(ctx, callback)` (`Check()` in `internal/application/check/checker.go`). The checker takes a single Pebble read handle (`store.NewReadHandle()`) on the **main store**, so every pass observes a consistent point-in-time snapshot of it.
 
@@ -81,6 +81,7 @@ Each pass takes a persisted projection, re-derives the expected value by replayi
 | 15 | `ledgerPolicyVerifier.compare` | Canonical `SubAttrLedger` and global `SubGlobLedgerInfo` rows, each keyed independently: presence, name, schema, account types, default enforcement, mode, mirror source and deletion timestamp | Ledger policies exported from the isolated FSM replay of successful chain-verified audit proposals | `MISSING_LEDGER`, `UNAUDITED_LEDGER`, `SCHEMA_MISMATCH`, `ACCOUNT_TYPE_MISMATCH`, `DEFAULT_ENFORCEMENT_MODE_MISMATCH`, `LEDGER_INFO_MISMATCH` |
 | 16 | `compareBoundaries` | Stored `LedgerBoundaries.next_transaction_id` and `next_log_id`, including missing and surplus rows | Final boundaries exported from the existing isolated FSM replay of successful chain-verified audit proposals; comparison requires a complete replay | `BOUNDARY_MISMATCH` |
 | 17 | Audit-item physical identity and membership | Every retained item has an exact canonical key, nonzero parent sequence, an existing parent with matching sequence identity, and matching item order index, including zero-log items | Independent scan of the entire `AuditItem` prefix on the pinned primary snapshot; parent membership is structural evidence only | `HASH_MISMATCH` |
+| 18 | `incarnationmigration.Verify` | Durable account incarnation rows in both directions, after incarnation writes are active and the local migration marker is complete | Independent reconstruction from chain-checked audit history into a disposable bounded store | `ACCOUNT_INCARNATION_MISMATCH` (first divergent key) |
 
 The query-checkpoint projection comparison also checks
 `SubGlobNextQueryCheckpointID` and `SubGlobQueryCheckpointSchedule` against the
@@ -399,6 +400,7 @@ enum CheckStoreErrorType {
   LOG_UNAUDITED               = 30;
   LOG_PAYLOAD_MISMATCH        = 31;
   LEDGER_INFO_MISMATCH        = 32;
+  ACCOUNT_INCARNATION_MISMATCH = 33;
 }
 ```
 
