@@ -779,6 +779,7 @@ type peerConnection struct {
 	bufferSize             int
 	requestMaxBytes        int
 	afterBatchSent         func() // test hook after each batch sent from a Ready
+	afterPongAccepted      func() // test hook after the matching pong is processed
 	probeTicks             <-chan time.Time // injected probe schedule for transport tests
 	pendingResponseCounter metric.Int64UpDownCounter
 	pingLatency            metric.Float64Histogram
@@ -1210,6 +1211,9 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 						latency.Seconds(),
 						metric.WithAttributeSet(conn.peerAttributes),
 					)
+					if conn.afterPongAccepted != nil {
+						conn.afterPongAccepted()
+					}
 
 				case *rafttransportpb.SendMessageResponse_Raft:
 					mu.Lock()

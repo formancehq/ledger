@@ -89,6 +89,7 @@ func TestTransportProbesDuringOneMultiFlushReady(t *testing.T) {
 	require.NoError(t, err)
 	server := grpc.NewServer()
 	probeTicks := make(chan time.Time, 1)
+	pongsAccepted := make(chan struct{}, 5)
 	capture := &raftBatchCaptureServer{
 		batches: make(chan raftBatchObservation, 512),
 		pings:   make(chan struct{}, 16),
@@ -110,6 +111,7 @@ func TestTransportProbesDuringOneMultiFlushReady(t *testing.T) {
 	conn.bufferSize = 1024
 	conn.requestMaxBytes = 64 << 10
 	conn.probeTicks = probeTicks
+	conn.afterPongAccepted = func() { pongsAccepted <- struct{}{} }
 	flushes := 0
 	var probesDuringBatch atomic.Int32
 	conn.afterBatchSent = func() {
@@ -122,6 +124,11 @@ func TestTransportProbesDuringOneMultiFlushReady(t *testing.T) {
 		if flushes%100 == 2 {
 			select {
 			case <-capture.pings:
+			case <-conn.stopCtx.Done():
+				return
+			}
+			select {
+			case <-pongsAccepted:
 				probesDuringBatch.Add(1)
 			case <-conn.stopCtx.Done():
 			}
