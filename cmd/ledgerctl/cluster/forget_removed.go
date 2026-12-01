@@ -24,6 +24,7 @@ func NewForgetRemovedCommand() *cobra.Command {
 		RunE:              runForgetRemoved,
 	}
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
+
 	return cmd
 }
 
@@ -47,5 +48,6 @@ func runForgetRemoved(cmd *cobra.Command, args []string) error {
 		return cmdutil.FormatGRPCError("failed to forget removed member", err)
 	}
 	pterm.Success.Printfln("Removed identity %d/%x cleared", nodeID, instanceID)
+
 	return nil
 }

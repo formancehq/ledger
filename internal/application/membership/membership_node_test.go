@@ -141,6 +141,7 @@ func newMembershipServiceNodeWithPool(t *testing.T, gate node.ProposalAdmission)
 	require.NoError(t, n.WaitLeaderReady(ctx))
 
 	builder := plan.NewBuilder(n.IndexTracker(), c, attrs, store, nil, logger, 0)
+
 	return NewService(n, m, builder, logger, "public-self:7777", "public-self:8888"), pool, store
 }
 
@@ -156,6 +157,7 @@ func TestForgetRemoved_RealRaftEntryIsCapabilityGatedAndExact(t *testing.T) {
 		if !decision.Allowed {
 			return capabilities.ErrActivationPending
 		}
+
 		return nil
 	}
 	s, _, store := newMembershipServiceNodeWithPool(t, gate)

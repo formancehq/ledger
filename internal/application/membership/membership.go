@@ -33,8 +33,8 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
-	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
+	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
@@ -150,6 +150,7 @@ func (s *Service) ForgetRemoved(ctx context.Context, nodeID uint64, instanceID [
 	}); err != nil {
 		return fmt.Errorf("forgetting removed member: %w", err)
 	}
+
 	return nil
 }
 

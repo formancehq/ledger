@@ -118,6 +118,7 @@ func ValidateTechnicalDeclaration(proposal *raftcmdpb.Proposal) error {
 			return fmt.Errorf("%w: forget-removed requires capability %d", ErrMissingCapability, ForgetRemovedMemberV1)
 		}
 	}
+
 	return nil
 }
 
@@ -154,9 +155,11 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	proposal.RequiredCapabilities = nil
 	if slices.ContainsFunc(proposals.TechnicalUpdates(proposal), func(update *raftcmdpb.TechnicalUpdate) bool {
 		_, ok := update.GetKind().(*raftcmdpb.TechnicalUpdate_ForgetRemovedMember)
+
 		return ok
 	}) {
 		proposal.RequiredCapabilities = []uint32{uint32(ForgetRemovedMemberV1)}
+
 		return PreparedProposal{required: []CapabilityID{ForgetRemovedMemberV1}}, nil
 	}
 	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {

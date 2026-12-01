@@ -15,11 +15,13 @@ import (
 
 type forgetRemovedTestServer struct {
 	clusterpb.UnimplementedClusterServiceServer
+
 	requests chan *clusterpb.ForgetRemovedRequest
 }
 
 func (s *forgetRemovedTestServer) ForgetRemoved(_ context.Context, req *clusterpb.ForgetRemovedRequest) (*clusterpb.ForgetRemovedResponse, error) {
 	s.requests <- req
+
 	return &clusterpb.ForgetRemovedResponse{}, nil
 }
 

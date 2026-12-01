@@ -558,6 +558,7 @@ func (impl *ClusterServiceServerImpl) ForgetRemoved(ctx context.Context, req *cl
 		if err != nil {
 			return nil, err
 		}
+
 		return client.ForgetRemoved(ctx, req)
 	}
 	if err := impl.membership.ForgetRemoved(ctx, req.GetNodeId(), req.GetInstanceId()); err != nil {
@@ -570,8 +571,10 @@ func (impl *ClusterServiceServerImpl) ForgetRemoved(ctx context.Context, req *cl
 		if errors.Is(err, membership.ErrRemovedIdentityNotFound) {
 			return nil, status.Error(codes.NotFound, err.Error())
 		}
+
 		return nil, err
 	}
+
 	return &clusterpb.ForgetRemovedResponse{}, nil
 }
 

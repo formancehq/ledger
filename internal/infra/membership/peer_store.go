@@ -362,6 +362,7 @@ func removedMemberKey(nodeID uint64, instanceID []byte) []byte {
 	if err != nil {
 		panic(fmt.Sprintf("removedMemberKey: %v", err))
 	}
+
 	return key
 }
 
