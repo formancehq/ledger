@@ -263,9 +263,10 @@ Service protocol revision remains 40 under the RC wire freeze. See
 ### Query-checkpoint schedule admission
 
 `Apply(set_query_checkpoint_schedule)` rejects a parsed cron with no next
-occurrence or a nonpositive `@every` interval with `INVALID_CRON_EXPRESSION`
-before proposal. Malformed syntax
-still produces its existing audited FSM failure. Revision stays 40; no wire
+occurrence, a nonpositive `@every` interval, or a time zone prefix other than
+`UTC` followed by a space before proposal. Invalid expressions return
+`INVALID_CRON_EXPRESSION`; some are rejected at admission with no audit entry,
+others in apply with an audited failure. Revision stays 40; no wire
 or HTTP route changes. Already stored impossible schedules remain readable but
 upgraded schedulers leave them disarmed. Old leaders remain affected until
 upgraded. See [query checkpoints](../architecture/subsystems/read-path/query-checkpoints.md#automatic-checkpoint-creation-cron-scheduler).
