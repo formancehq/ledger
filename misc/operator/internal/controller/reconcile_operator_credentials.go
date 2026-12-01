@@ -20,6 +20,8 @@ var operatorCredentialScopes = []string{
 	"ledger:WriteMetadata",
 	"ledger:ReadOps",
 	"ledger:WriteOps",
+	"ledger:ReadIndexes",
+	"ledger:WriteIndexes",
 	"ledger:ReadCluster",
 	"ledger:WriteCluster",
 }

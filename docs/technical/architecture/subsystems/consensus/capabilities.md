@@ -215,6 +215,18 @@ bytes and atomic rename, with owner-only permissions for newly created files.
 These changes leave committed apply, replay, and capability declarations
 unchanged; mixed-version voters use the same Raft and audit encodings.
 
+The granular index-scope change adds `AuthScope` and `DynamicAuthResolver`
+values in `common.proto` solely for public-service authorization policy
+metadata. All index read RPCs now have fixed `ReadIndexes` policies; clients
+with only `ReadLedger` or `ReadOps` must update their grants. Index mutations
+require `WriteIndexes` before admission, without a `WriteLedger` fallback.
+These enum values are not carried by proposals, Raft entries, snapshots,
+backups, or audit records. CreateIndex and DropIndex still produce identical
+orders and apply identically on every voter. Authorization runs before
+proposal admission on the receiving server, so an older server may reject a
+new index-only token during a rolling upgrade, but mixed voters execute any
+accepted order identically. No capability ID or persisted migration is needed.
+
 Removing `FailureDetails()` from uncommitted failures changes only Go types in
 order processing. Every committed entry applies identically on old and new
 voters: the same order fails with the same reason, an uncommitted failure still

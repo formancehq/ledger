@@ -1,5 +1,33 @@
 # Server Binary Upgrades
 
+## Granular index scopes
+
+New `ledger:ReadIndexes` grants ledger-targeted and bucket-wide index
+registry/status reads. New `ledger:WriteIndexes` grants CreateIndex and
+DropIndex through direct HTTP and Apply. All index registry/status routes and
+RPCs now require `ReadIndexes`, and both index mutations require
+`WriteIndexes`. Tokens with only granular `ReadLedger`, `ReadOps`, or
+`WriteLedger` lose their former index access. Metadata-index inspection still
+requires `ReadLedger` because it returns indexed metadata values.
+
+For a rolling API-server upgrade, prepare affected tokens and Ed25519 key
+allowlists to carry the new granular grants. Clients using granular scopes may
+temporarily need both the old grants (`ReadLedger` or `ReadOps` for index reads,
+`WriteLedger` for index writes) and the new grants while old and new servers
+coexist. New servers use only `ReadIndexes` and `WriteIndexes` for those index
+operations. The default `ledger:read` and `ledger:write` virtual bundles on new
+servers already include the new grants.
+
+For a shared custom mapping or anonymous-scope configuration, update it just
+before starting the rolling API-server upgrade. Running old servers keep the
+scopes they loaded at startup; each upgraded server loads the new configuration
+when it starts. An old binary rejects `ReadIndexes` or `WriteIndexes` in
+`AUTH_SCOPE_MAPPING`, `--auth-scope-mapping-file`, or
+`--auth-anonymous-scopes` at startup. If an old server restarts after the shared
+configuration changes but before its binary is upgraded, it may fail to start
+until upgraded. Persisted, Raft, snapshot, backup, and audit formats and gRPC
+protocol revision 40 are unchanged.
+
 ## Release requirement from v3.0.0-rc.1
 
 The new transaction and Numscript account-metadata validation activates with

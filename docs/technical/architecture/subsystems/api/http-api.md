@@ -985,7 +985,8 @@ The `/_` path does not impose an unrelated read-ops or universal write scope.
 
 | Operations | Required scope |
 | --- | --- |
-| Ledger create/delete/promote, indexes, numscripts | `ledger:WriteLedger` |
+| Ledger create/delete/promote, numscripts | `ledger:WriteLedger` |
+| Index create/drop | `ledger:WriteIndexes` |
 | Transaction create/revert | `ledger:WriteTransaction` |
 | Metadata/schema and account-type changes | `ledger:WriteMetadata` |
 | Prepared-query changes | `ledger:WriteQuery` |
@@ -1471,7 +1472,7 @@ Returns the `IndexEntry` — the registry entry joined with the backfill cursor 
 GET /v3/{ledgerName}/indexes/{canonicalId}/inspect?mode=summary
 ```
 
-Scans the index and returns distinct values, facets, or a summary (`mode=distinctValues|distinct-values|facets|summary`). Only metadata indexes are inspectable; builtin canonicals return `400`. The `distinctValues` and `facets` modes page in ascending value order with `pageSize` and `cursor`, and return `nextCursor` / `previousCursor` page tokens whose key is the base64url of the encoded value (see [Paged list](#paged-list)).
+Scans the index and returns distinct values, facets, or a summary (`mode=distinctValues|distinct-values|facets|summary`). This route retains `ledger:ReadLedger` because it exposes indexed metadata values; `ReadIndexes` alone cannot call it. Only metadata indexes are inspectable; builtin canonicals return `400`. The `distinctValues` and `facets` modes page in ascending value order with `pageSize` and `cursor`, and return `nextCursor` / `previousCursor` page tokens whose key is the base64url of the encoded value (see [Paged list](#paged-list)).
 
 The deprecated `distinct-values` alias remains accepted, but OpenAPI lists only
 the canonical `distinctValues` spelling in its enum to avoid generated SDK enum
@@ -1500,6 +1501,10 @@ or already dropped) also returns `204` and appends a `DROP_INDEX` log entry.
 Only an unknown ledger returns `404`.
 
 #### Bucket-wide index reads
+
+All index registry and status reads require `ledger:ReadIndexes`, for both
+ledger-targeted and bucket-wide routes. `ReadLedger` and `ReadOps` alone do not
+open these routes. Create and drop require `ledger:WriteIndexes`.
 
 Cluster-wide observability (registry entries whose owning ledger is empty, aggregated indexer progress):
 
