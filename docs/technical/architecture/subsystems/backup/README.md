@@ -22,6 +22,10 @@ Before checkpoint creation, the follower waits for the Start index to be
 durably committed locally; observing the active job alone is insufficient
 because the FSM exposes it while its Pebble batch is still pending. The leader
 rejects a remote checkpoint below that index before publishing its manifest.
+This readiness wait is limited to 30 seconds. Heartbeats begin only after it
+succeeds; on timeout the follower reports failure and the leader falls back
+to a local backup. If the failure report cannot be written, the unrenewed
+45-second lease expires instead.
 The leader alone validates that result and conditionally publishes the manifest
 using the previous ETag. It then proposes `BackupOrder.Complete`. A follower
 never publishes the manifest or deletes objects. If the selected node cannot
