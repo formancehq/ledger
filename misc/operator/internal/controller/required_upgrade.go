@@ -205,9 +205,6 @@ func (r *stoppedUpgradeReconciler) reconcile(ctx context.Context, ledger *ledger
 		if _, requested := ledger.Annotations[ClusterDrainAnnotation]; requested || ledger.Status.Drain != nil {
 			return false, ctrl.Result{}, errors.New("finish the annotated drain before starting a stopped upgrade")
 		}
-		if ledger.Spec.HeadlessService.Enabled != nil && !*ledger.Spec.HeadlessService.Enabled {
-			return false, ctrl.Result{}, errors.New("stopped upgrade requires spec.headlessService.enabled to remain true")
-		}
 		if !metav1.IsControlledBy(sts, ledger) {
 			return false, ctrl.Result{}, fmt.Errorf("StatefulSet %s is not controlled by Cluster %s", sts.Name, ledger.Name)
 		}

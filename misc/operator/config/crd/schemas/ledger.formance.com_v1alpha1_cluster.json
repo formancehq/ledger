@@ -1386,11 +1386,6 @@
               },
               "description": "Annotations to add to the headless service.",
               "type": "object"
-            },
-            "enabled": {
-              "default": true,
-              "description": "Enabled enables the headless service.",
-              "type": "boolean"
             }
           },
           "type": "object"

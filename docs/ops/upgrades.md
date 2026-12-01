@@ -217,9 +217,9 @@ While the workload is stopped, reconciliation still repairs the headless Service
 needed to reach voters, the ServiceAccount, and the TLS cluster Secret and
 auth-key ConfigMap needed by replacement Pods. It keeps an existing auth-key
 ConfigMap until normal workload reconciliation resumes.
-Keep `spec.headlessService.enabled` true for this upgrade. The operator rejects
-the transition if it is disabled and preserves the Service if it is switched off
-after the stopped upgrade starts.
+The operator always creates the headless Service. Remove the obsolete
+`spec.headlessService.enabled` field from Cluster manifests before upgrading;
+it is no longer part of the Cluster API.
 The operator then changes `whenDeleted` and `whenScaled` PVC retention to
 `Retain`, waits for the StatefulSet controller to observe that generation,
 removes the existing claims' owner references, and verifies their UIDs and bound

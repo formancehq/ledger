@@ -464,5 +464,5 @@ The cluster secret is never used as a `ledgerctl` user token. When
 `tls.caSecretKey` is configured, the operator also injects
 `LEDGERCTL_TLS_CA_CERT`; for a plaintext cluster it injects
 `LEDGERCTL_INSECURE=true`. These values follow TLS mode transitions through
-StatefulSet rollouts. If `headlessService.enabled` is `false`, `spec.extraEnv`
-must override `LEDGERCTL_SERVER` with a resolvable address.
+StatefulSet rollouts. The operator always creates the headless Service used
+by `LEDGERCTL_SERVER`.

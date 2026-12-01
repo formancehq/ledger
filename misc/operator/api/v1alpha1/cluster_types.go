@@ -1015,11 +1015,6 @@ type ServiceSpec struct {
 
 // HeadlessServiceSpec defines the headless service configuration.
 type HeadlessServiceSpec struct {
-	// Enabled enables the headless service.
-	// +kubebuilder:default=true
-	// +optional
-	Enabled *bool `json:"enabled,omitempty"`
-
 	// Annotations to add to the headless service.
 	// +optional
 	Annotations map[string]string `json:"annotations,omitempty"`

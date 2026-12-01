@@ -646,12 +646,12 @@ spec:
 
 #### Headless Service
 
-The headless service is automatically created for Raft peer discovery:
+The headless Service is always created for Raft peer discovery and stable
+StatefulSet pod DNS names:
 
 ```yaml
 spec:
   headlessService:
-    enabled: true
     annotations: {}
 ```
 
@@ -823,7 +823,7 @@ The operator configures the `ledgerctl` binary shipped in every Ledger pod with
 the pod's own headless DNS address and the transport settings matching the
 current TLS mode. In an unauthenticated cluster, an interactive shell can use
 `ledgerctl` directly without connection flags when the operator-managed
-headless Service is enabled:
+headless Service:
 
 ```bash
 ledgerctl cluster status
@@ -838,8 +838,8 @@ The cluster secret is never used as a `ledgerctl` user token. When
 `tls.caSecretKey` is configured, the operator also injects
 `LEDGERCTL_TLS_CA_CERT`; for a plaintext cluster it injects
 `LEDGERCTL_INSECURE=true`. These values follow TLS mode transitions through
-StatefulSet rollouts. If `headlessService.enabled` is `false`, `spec.extraEnv`
-must override `LEDGERCTL_SERVER` with a resolvable address.
+StatefulSet rollouts. The `headlessService.enabled` field has been removed;
+remove it from existing Cluster manifests before upgrading the operator.
 
 ### Disk Space Limiting
 
