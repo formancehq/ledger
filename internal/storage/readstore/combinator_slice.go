@@ -105,7 +105,7 @@ func (it *SliceIterator[D]) Seek(target []byte) bool {
 
 // Err is always nil: the slice is already in memory, so there is no storage
 // read left to fail. The leaf that produced it checked its own Err before
-// handing the slice over — see query.materializeIterator.
+// handing the slice over — see query.materialize.
 func (it *SliceIterator[D]) Err() error { return nil }
 
 func (it *SliceIterator[D]) Close() {}

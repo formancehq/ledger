@@ -353,7 +353,7 @@ func (it *RangeIterator) Current() []byte {
 // may span several index-value buckets, so rows surface in (value, entity)
 // order and "the first entity >= target" is undefined without draining the
 // whole range. Every construction site materializes this iterator into a
-// sorted SliceIterator before composing (internal/query.materializeIterator),
+// sorted SliceIterator before composing (internal/query.materialize),
 // which serves seeks over the sorted result; a call here is an invariant
 // violation and fails the query loudly instead of returning
 // plausible-looking wrong rows.

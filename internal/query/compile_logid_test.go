@@ -114,7 +114,7 @@ func TestCompileLogIdCondition_RangesAgainstUintOracle(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			iter, err := compileLogIdCondition(ctx, tc.cond)
+			iter, err := compileLogIdCondition[readstore.Asc](ctx, tc.cond)
 			require.NoError(t, err)
 
 			got := drainLogIDs(t, iter)
@@ -163,7 +163,7 @@ func TestCompileLogIdCondition_RangeStreamsWithoutMaterializing(t *testing.T) {
 
 	lo, hi := uint64(10), uint64(30)
 
-	iter, err := compileLogIdCondition(ctx, &commonpb.UintCondition{Min: &lo, Max: &hi})
+	iter, err := compileLogIdCondition[readstore.Asc](ctx, &commonpb.UintCondition{Min: &lo, Max: &hi})
 	require.NoError(t, err)
 	defer iter.Close()
 
@@ -227,7 +227,7 @@ func compileLogIDRange(tb testing.TB, store *readstore.Store, kb *dal.KeyBuilder
 		profile:     profile,
 	}
 
-	iter, err := compileLogIdCondition(ctx, &commonpb.UintCondition{Min: &lo, Max: &hi})
+	iter, err := compileLogIdCondition[readstore.Asc](ctx, &commonpb.UintCondition{Min: &lo, Max: &hi})
 	require.NoError(tb, err)
 
 	return iter, profile

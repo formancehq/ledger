@@ -124,15 +124,15 @@ func TestConsumerGuards_DegenerateRangeShortCircuits(t *testing.T) {
 	ctx := &compileCtx{}
 	cond := uintCond(7, 7, true, true)
 
-	it, err := compileTxIDCondition(ctx, cond)
+	it, err := compileTxIDCondition[readstore.Asc](ctx, cond)
 	require.NoError(t, err)
 	require.False(t, it.Next(), "txID guard must yield the empty iterator")
 
-	it, err = compileTimestampRangeCondition(ctx, cond, []byte("p"), "tstmp", 0)
+	it, err = compileTimestampRangeCondition[readstore.Asc](ctx, cond, []byte("p"), "tstmp", 0)
 	require.NoError(t, err)
 	require.False(t, it.Next(), "timestamp guard must yield the empty iterator")
 
-	it, err = compileLogIdCondition(ctx, cond)
+	it, err = compileLogIdCondition[readstore.Asc](ctx, cond)
 	require.NoError(t, err)
 	require.False(t, it.Next(), "logId guard must yield the empty iterator")
 }

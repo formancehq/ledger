@@ -12,6 +12,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
 type closeFailingExistenceIter struct {
@@ -79,14 +80,14 @@ func TestPebbleExistenceProbesPropagatePositioningError(t *testing.T) {
 			switch tc.name {
 			case "account":
 				ctx.target = commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS
-				_, compileErr = compileAddressExact(ctx, "account", commonpb.AddressRole_ADDRESS_ROLE_ANY)
-				_, reverseErr = compileAddressExactRev(ctx, "account", commonpb.AddressRole_ADDRESS_ROLE_ANY)
+				_, compileErr = compileAddressExact[readstore.Asc](ctx, "account", commonpb.AddressRole_ADDRESS_ROLE_ANY)
+				_, reverseErr = compileAddressExact[readstore.Desc](ctx, "account", commonpb.AddressRole_ADDRESS_ROLE_ANY)
 			case "transaction":
 				ctx.target = commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS
 				one := uint64(1)
 				cond := &commonpb.UintCondition{Min: &one, Max: &one}
-				_, compileErr = compileTxIDCondition(ctx, cond)
-				_, reverseErr = compileTxIDConditionRev(ctx, cond)
+				_, compileErr = compileTxIDCondition[readstore.Asc](ctx, cond)
+				_, reverseErr = compileTxIDCondition[readstore.Desc](ctx, cond)
 			}
 			if tc.name != "key" {
 				require.ErrorContains(t, compileErr, "injected error")

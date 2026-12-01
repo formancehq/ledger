@@ -1,6 +1,9 @@
 package query
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
@@ -10,16 +13,14 @@ import (
 // First/Next versus Last/Prev, a bitset word walked from its lowest set bit
 // versus its highest, an event group resolved forwards versus backwards.
 //
-// These factories describe the directional leaf boundary. The current
-// compilers still use separate recursive dispatch and constructors; they share
-// condition resolvers directly. Defining this interface does not by itself
-// unify validation, composition, cleanup or profile construction.
+// These factories are the only direction-specific construction in the
+// compiler: the generic compile[D] recursion obtains its leaves through
+// leavesFor[D] and composes them with the generic readstore combinators.
 //
 // Deliberately absent: the materializing range leaves. Draining a scan into a
-// sorted slice is direction-free, so the descending compiler reuses the
-// ascending range scan and hands the one sorted result to Slice[Desc]. A
-// descending page over a materialized range therefore costs no second
-// collection.
+// sorted slice is direction-free, so both directions run the same ascending
+// range scan and hand the one sorted result to Slice[D]. A descending page
+// over a materialized range therefore costs no second collection.
 type leaves[D readstore.Direction] interface {
 	// accountUniverse is every account in the ledger.
 	accountUniverse(ctx *compileCtx) (readstore.Iterator[D], error)
@@ -31,9 +32,9 @@ type leaves[D readstore.Direction] interface {
 	// accountPrefix is every account under a chart-of-accounts prefix.
 	accountPrefix(ctx *compileCtx, addrPrefix string) (readstore.Iterator[D], error)
 	// addressTx is the account→transaction union for the accounts produced by
-	// accounts. The union is order-insensitive, so accounts may travel in
-	// either direction.
-	addressTx(ctx *compileCtx, accounts readstore.Iterator[D], rolePrefix byte) readstore.Iterator[D]
+	// accounts. The union materializes, so its input is ascending in both
+	// directions.
+	addressTx(ctx *compileCtx, accounts readstore.EntityIterator, rolePrefix byte) readstore.Iterator[D]
 
 	// eventResolve resolves the latest metadata event at or below the
 	// reader's pin for every entity under prefix.
@@ -52,6 +53,10 @@ type leaves[D readstore.Direction] interface {
 	// txRange is the transaction universe restricted to [lower, upper) on the
 	// transaction id. A nil bound is open on that side.
 	txRange(ctx *compileCtx, lower, upper []byte) (readstore.Iterator[D], error)
+
+	// logRange is the ledger-log universe restricted to [lower, upper) on the
+	// log id. A nil bound is open on that side.
+	logRange(ctx *compileCtx, lower, upper []byte) (readstore.Iterator[D], error)
 
 	// bitset walks the set bits of bs as 8-byte big-endian transaction ids.
 	bitset(bs *bitset.Bitset) readstore.Iterator[D]
@@ -76,7 +81,7 @@ func (ascLeaves) accountPrefix(ctx *compileCtx, addrPrefix string) (readstore.It
 	return readstore.NewPebbleAccountPrefixIterator(ctx.pebbleReader, ctx.ledgerName, addrPrefix)
 }
 
-func (ascLeaves) addressTx(ctx *compileCtx, accounts readstore.Iterator[readstore.Asc], rolePrefix byte) readstore.Iterator[readstore.Asc] {
+func (ascLeaves) addressTx(ctx *compileCtx, accounts readstore.EntityIterator, rolePrefix byte) readstore.Iterator[readstore.Asc] {
 	return readstore.NewAddressTxIterator(ctx.indexReader, ctx.kb, ctx.ledgerName, accounts, rolePrefix)
 }
 
@@ -94,6 +99,10 @@ func (ascLeaves) stampGatedPrefix(ctx *compileCtx, prefix []byte, entityOffset, 
 
 func (ascLeaves) txRange(ctx *compileCtx, lower, upper []byte) (readstore.Iterator[readstore.Asc], error) {
 	return readstore.NewPebbleTxRangeIterator(ctx.pebbleReader, ctx.ledgerName, lower, upper)
+}
+
+func (ascLeaves) logRange(ctx *compileCtx, lower, upper []byte) (readstore.Iterator[readstore.Asc], error) {
+	return readstore.NewLedgerLogRangeIterator(ctx.indexReader, ctx.kb, ctx.ledgerName, lower, upper)
 }
 
 func (ascLeaves) bitset(bs *bitset.Bitset) readstore.Iterator[readstore.Asc] {
@@ -121,7 +130,7 @@ func (descLeaves) accountPrefix(ctx *compileCtx, addrPrefix string) (readstore.I
 	return readstore.NewPebbleReverseAccountPrefixIterator(ctx.pebbleReader, ctx.ledgerName, addrPrefix)
 }
 
-func (descLeaves) addressTx(ctx *compileCtx, accounts readstore.Iterator[readstore.Desc], rolePrefix byte) readstore.Iterator[readstore.Desc] {
+func (descLeaves) addressTx(ctx *compileCtx, accounts readstore.EntityIterator, rolePrefix byte) readstore.Iterator[readstore.Desc] {
 	return readstore.NewReverseAddressTxIterator(ctx.indexReader, ctx.kb, ctx.ledgerName, accounts, rolePrefix)
 }
 
@@ -141,6 +150,10 @@ func (descLeaves) txRange(ctx *compileCtx, lower, upper []byte) (readstore.Itera
 	return readstore.NewPebbleReverseTxRangeIterator(ctx.pebbleReader, ctx.ledgerName, lower, upper)
 }
 
+func (descLeaves) logRange(ctx *compileCtx, lower, upper []byte) (readstore.Iterator[readstore.Desc], error) {
+	return readstore.NewReverseLedgerLogRangeIterator(ctx.indexReader, ctx.kb, ctx.ledgerName, lower, upper)
+}
+
 func (descLeaves) bitset(bs *bitset.Bitset) readstore.Iterator[readstore.Desc] {
 	return readstore.NewReverseBitsetIterator(bs)
 }
@@ -149,3 +162,46 @@ var (
 	_ leaves[readstore.Asc]  = ascLeaves{}
 	_ leaves[readstore.Desc] = descLeaves{}
 )
+
+// leavesFor returns the leaf factories for direction D.
+func leavesFor[D readstore.Direction]() leaves[D] {
+	var d D
+	switch any(d).(type) {
+	case readstore.Asc:
+		return any(ascLeaves{}).(leaves[D])
+	case readstore.Desc:
+		return any(descLeaves{}).(leaves[D])
+	default:
+		panic(fmt.Sprintf("invariant: unknown direction %T", d))
+	}
+}
+
+func isDesc[D readstore.Direction]() bool {
+	var d D
+	_, desc := any(d).(readstore.Desc)
+
+	return desc
+}
+
+// dirName is the profile name of a directional iterator: descending names
+// carry "Reverse" after any "Pebble" qualifier.
+func dirName[D readstore.Direction](name string) string {
+	if !isDesc[D]() {
+		return name
+	}
+
+	if rest, ok := strings.CutPrefix(name, "Pebble"); ok {
+		return "PebbleReverse" + rest
+	}
+
+	return "Reverse" + name
+}
+
+// creatingErr wraps a failure to build a directional leaf.
+func creatingErr[D readstore.Direction](what string, err error) error {
+	if isDesc[D]() {
+		what = "reverse " + what
+	}
+
+	return fmt.Errorf("creating %s: %w", what, err)
+}

@@ -74,13 +74,14 @@ index registry come from the main snapshot.
 The options borrow these resources. Compilation creates fresh recursive state
 but does not acquire or close snapshots or leases; callers still perform
 alignment, horizon trimming, and cleanup. Forward and reverse entry points
-retain their directional iterator construction and share the same input defaults.
+share the same input defaults and the same compiler.
 
 ### Shared condition resolution
 
-Forward and reverse compilation retain separate recursive dispatch, Boolean
-assembly, iterator constructors and profile labels. Their direction-independent
-leaf preparation has shared owners: `resolveAddressMatch` classifies literal
+Forward and reverse compilation are one recursion, generic over the direction
+`D`. Only the leaf constructors (`leaves[D]` in `internal/query/leaves.go`) and
+the profile labels (`dirName`, which adds the `Reverse` qualifier) depend on
+`D`. Direction-independent leaf preparation has shared owners: `resolveAddressMatch` classifies literal
 and parameter exact/prefix addresses and gates the selected transaction role
 index; `resolveReferenceCondition` gates and resolves reference prefixes;
 `resolveAccountHasAssetPrefix` gates and encodes the asset cell. Account address
@@ -92,8 +93,7 @@ using the already selected metadata context and served version. Numeric bound,
 coercion and timestamp-arm helpers remain shared. Transaction-ID equality
 preparation checks main-store existence; log-ID point preparation checks the
 index. Both directions share half-open ID range encoding without overflowing
-an unbounded maximum. The existing forward log singleton-MaxUint64 point
-shortcut and reverse bounded scan remain directional construction choices.
+an unbounded maximum, and share the log singleton-MaxUint64 point shortcut.
 
 Resolvers own their encoded keys and do not construct or retain result
 iterators. ID point-existence checks open short-lived bounded Pebble iterators
@@ -252,16 +252,20 @@ below, with the existing construction cost and pagination behavior.
 
 ### Direction is compiled, not applied afterwards
 
-The compiler has two entry points over one recursion shape: `query.Compile` builds the ascending tree, `query.CompileReverse` (`internal/query/compile_reverse.go`) builds the descending one, out of the shared combinators and the direction-specific leaves. `listDescFiltered` therefore has the same shape as `listAscending` — compile, trim to the main-store horizon, hand to `PaginateReverse` — and a descending page seeks to its cursor and stops after the lookahead.
+The compiler has two entry points over one generic recursion, `compile[D]`: `query.Compile` builds the ascending tree and `query.CompileReverse` builds the descending one, out of the generic combinators (`readstore.And/Or/Not/Slice[D]`) and the direction-specific leaves from `leavesFor[D]`. `listDescFiltered` therefore has the same shape as `listAscending` — compile, trim to the main-store horizon, hand to `PaginateReverse` — and a descending page seeks to its cursor and stops after the lookahead.
 
 Before EN-1966 a filtered descending page drained **every** match into a slice, reversed it in place, and only then applied the cursor and page size: O(M) visits and O(M) memory per page, on what is the public default direction for transactions. Measured on one leaf at 100k matches, a first page went from ~6.3 ms / 100,000 rows visited / ~200k allocations to ~15 µs / 101 rows visited / ~282 allocations, and rows-visited is now flat in the match count rather than linear.
 
-Iterator *construction* is what is duplicated between the two entry points — and that is more than the leaves. `compileRev` carries its own recursion shape: the depth guard, the per-target `rejectInvalidCondition` check, the filter-type dispatch switch, and the AND/OR/NOT/universe composition together with its profile-tree wiring. A change to ascending composition semantics does **not** propagate on its own; it has to be mirrored by hand in `compile_reverse.go`.
+The depth guard, the per-target `rejectInvalidCondition` check, the filter-type
+dispatch, the AND/OR/NOT/universe composition and its profile-tree wiring exist
+once, so a change to composition semantics applies to both directions. A new
+directional leaf is a new `leaves[D]` method with an ascending and a descending
+implementation.
 
 Shared helpers own the condition resolution described above, together with
 schema validation, index readiness, numeric bounds, timestamp arms and range
-encoding. Separate dispatch and composition still require parity coverage:
-sharing leaf helpers alone cannot prove matching acceptance or membership.
+encoding. Parity coverage still matters: the directional leaves can disagree,
+and a shared helper cannot be its own oracle.
 `TestCompileErrorParity` pins the same refusal and error message for target,
 depth, shape, schema, coercion and readiness failures, while
 `TestCompileErrorParity_AcceptanceIsAlsoShared` pins successful compilation in
@@ -273,12 +277,12 @@ merely because both directions agree.
 
 | Fallback | Why it does not stream backwards | Descending behaviour |
 |---|---|---|
-| Value-ordered ranges — int/uint metadata ranges, transaction timestamp / inserted-at / reverted-at | Intrinsic. The scan spans several index-value buckets, so rows surface in `(value, entity)` order and "the next entity below X" is undefined without the sorted result | `materializeReverse` reuses the ascending path's single `materializeEntities` drain and hands out a borrowed `SliceIterator[Desc]` over that one slice |
+| Value-ordered ranges — int/uint metadata ranges, transaction timestamp / inserted-at / reverted-at | Intrinsic. The scan spans several index-value buckets, so rows surface in `(value, entity)` order and "the next entity below X" is undefined without the sorted result | `materialize[D]` runs the same single `materializeEntities` drain in both directions and hands out a borrowed `SliceIterator[D]` over that one slice |
 | `AddressTxIterator[D]` — the account→transaction union, including the exact-address form | Intrinsic. Members come from N per-account scans, each ascending but collectively unordered | Both directions share one `addressTxUnion` and its one sorted slice, walked through a `SliceIterator[D]` |
 
-Materializing is also **not** a descending-only cost, and neither is a regression introduced by direction support: the ascending compiler drains the same two leaves through `materializeIterator`. The descending page costs exactly the one materialization the ascending page already pays, with no second complete-result collection for the reversal. Both stay visible in the iterator tree under their own `Kind`, so [query-profile](query-profile.md) still attributes their cost.
+Materializing is also **not** a descending-only cost, and neither is a regression introduced by direction support: the ascending page drains the same two leaves. The descending page costs exactly the one materialization the ascending page already pays, with no second complete-result collection for the reversal. Both stay visible in the iterator tree under their own `Kind`, so [query-profile](query-profile.md) still attributes their cost.
 
-Entity-keyed ranges are *not* in this table. The Pebble transaction zone is keyed by txID, so `compileTxIDConditionRev` builds a `PebbleReverseTxRangeIterator`; the ledger-log index is `llog:<ledger>` followed directly by the big-endian log ID, so `compileLogIdConditionRev` builds a `ReverseLedgerLogRangeIterator`. Both stream, exactly as their ascending twins do, and a descending page over either reads about one page (`TestReverseLogPageIsBoundedByThePage`).
+Entity-keyed ranges are *not* in this table. The Pebble transaction zone is keyed by txID, so `compileTxIDCondition[Desc]` builds a `PebbleReverseTxRangeIterator`; the ledger-log index is `llog:<ledger>` followed directly by the big-endian log ID, so `compileLogIdCondition[Desc]` builds a `ReverseLedgerLogRangeIterator`. Both stream, exactly as their ascending twins do, and a descending page over either reads about one page (`TestReverseLogPageIsBoundedByThePage`).
 
 The per-ledger log date index is keyed by `(date, log ID)`. Log IDs advance
 with each emitted ledger log, and log dates come from the FSM's monotone
@@ -401,8 +405,8 @@ snapshot remain unchanged.
 | Controller read methods | `internal/application/ctrl/controller_default.go` |
 | `ReadIndexAndWait` | `internal/infra/node/read_index.go:101` |
 | Generic list | `internal/application/ctrl/list_entities.go:57` |
-| Filter compile (ascending) | `internal/query/compile.go:90` |
-| Filter compile (descending) | `internal/query/compile_reverse.go` |
+| Filter compile (both directions) | `internal/query/compile.go` |
+| Directional leaves | `internal/query/leaves.go` |
 | Iterator algebra | `internal/storage/readstore/iterator_*.go` |
 | Page tokens + links | `pkg/pagecursor/pagecursor.go` |
 | Cursor + streamer | `internal/pkg/cursor/cursor.go`, `internal/adapter/grpc/stream_helper.go` |

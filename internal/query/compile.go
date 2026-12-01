@@ -82,22 +82,39 @@ type metadataCtx struct {
 	version uint32
 }
 
-// Compile translates a QueryFilter proto into an EntityIterator tree using the
-// borrowed inputs in options. A non-nil Profile tracks the iterator tree.
+// Compile translates a QueryFilter proto into an ascending EntityIterator tree
+// using the borrowed inputs in options. A non-nil Profile tracks the iterator
+// tree.
 func Compile(filter *commonpb.QueryFilter, options CompileOptions) (readstore.EntityIterator, error) {
+	return compileEntry[readstore.Asc](filter, options)
+}
+
+// CompileReverse is Compile in descending order, so a descending page seeks to
+// its cursor and stops after the page lookahead instead of draining every
+// match and reversing the result.
+func CompileReverse(filter *commonpb.QueryFilter, options CompileOptions) (readstore.ReverseIterator, error) {
+	return compileEntry[readstore.Desc](filter, options)
+}
+
+func compileEntry[D readstore.Direction](filter *commonpb.QueryFilter, options CompileOptions) (readstore.Iterator[D], error) {
 	// Reject unsupported targets before constructing or reading any iterator.
 	if !isSupportedTarget(options.Target) {
 		return nil, domain.NewFilterCompilationError("unsupported query target %v", options.Target)
 	}
 
-	return compile(newCompileCtx(options), filter)
+	return compile[D](newCompileCtx(options), filter)
 }
 
 // compile is the internal recursive entry point. The depth counter
 // guards against malicious deeply-nested QueryFilter protos (#341).
-func compile(ctx *compileCtx, filter *commonpb.QueryFilter) (readstore.EntityIterator, error) {
+//
+// Every compile* function is generic over the page direction D. Only the leaf
+// constructors in leaves[D] and the profile labels (dirName) depend on it;
+// validation, bound resolution and composition are the same code for both
+// directions.
+func compile[D readstore.Direction](ctx *compileCtx, filter *commonpb.QueryFilter) (readstore.Iterator[D], error) {
 	if filter == nil {
-		return compileUniverse(ctx)
+		return compileUniverse[D](ctx)
 	}
 
 	if ctx.depth >= MaxFilterDepth {
@@ -122,29 +139,29 @@ func compile(ctx *compileCtx, filter *commonpb.QueryFilter) (readstore.EntityIte
 
 	switch f := filter.GetFilter().(type) {
 	case *commonpb.QueryFilter_Field:
-		return compileFieldCondition(ctx, f.Field)
+		return compileFieldCondition[D](ctx, f.Field)
 	case *commonpb.QueryFilter_Address:
-		return compileAddressMatch(ctx, f.Address)
+		return compileAddressMatch[D](ctx, f.Address)
 	case *commonpb.QueryFilter_And:
-		return compileAnd(ctx, f.And)
+		return compileAnd[D](ctx, f.And)
 	case *commonpb.QueryFilter_Or:
-		return compileOr(ctx, f.Or)
+		return compileOr[D](ctx, f.Or)
 	case *commonpb.QueryFilter_Not:
-		return compileNot(ctx, f.Not)
+		return compileNot[D](ctx, f.Not)
 	case *commonpb.QueryFilter_Reference:
-		return compileReferenceCondition(ctx, f.Reference)
+		return compileReferenceCondition[D](ctx, f.Reference)
 	case *commonpb.QueryFilter_Reverted:
-		return compileRevertedCondition(ctx, f.Reverted)
+		return compileRevertedCondition[D](ctx, f.Reverted)
 	case *commonpb.QueryFilter_AccountHasAsset:
-		return compileAccountHasAssetCondition(ctx, f.AccountHasAsset)
+		return compileAccountHasAssetCondition[D](ctx, f.AccountHasAsset)
 	case *commonpb.QueryFilter_BuiltinUint:
-		return compileBuiltinUintCondition(ctx, f.BuiltinUint)
+		return compileBuiltinUintCondition[D](ctx, f.BuiltinUint)
 	case *commonpb.QueryFilter_LogBuiltinUint:
-		return compileLogBuiltinUintCondition(ctx, f.LogBuiltinUint)
+		return compileLogBuiltinUintCondition[D](ctx, f.LogBuiltinUint)
 	case *commonpb.QueryFilter_LogId:
-		return compileLogIdCondition(ctx, f.LogId.GetCond())
+		return compileLogIdCondition[D](ctx, f.LogId.GetCond())
 	case *commonpb.QueryFilter_Ledger:
-		return compileLedgerCondition(ctx, f.Ledger)
+		return compileLedgerCondition[D](ctx, f.Ledger)
 	default:
 		return nil, domain.NewFilterCompilationError("unknown filter type: %T", filter.GetFilter())
 	}
@@ -175,41 +192,41 @@ func rejectInvalidCondition(target commonpb.QueryTarget, filter *commonpb.QueryF
 // compileUniverse returns an iterator over ALL entities (no filter).
 // For accounts and transactions, reads directly from Pebble (source of truth).
 // For logs, reads from the Pebble read index.
-func compileUniverse(ctx *compileCtx) (readstore.EntityIterator, error) {
+func compileUniverse[D readstore.Direction](ctx *compileCtx) (readstore.Iterator[D], error) {
 	switch ctx.target {
 	case commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS:
-		iter, err := readstore.NewPebbleAccountIterator(ctx.pebbleReader, ctx.ledgerName)
+		iter, err := leavesFor[D]().accountUniverse(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("creating account iterator: %w", err)
+			return nil, creatingErr[D]("account iterator", err)
 		}
 
-		return trackIterator(iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("PebbleAccountIterator(%s)", ctx.ledgerName),
-			Kind:   "PebbleAccount",
+		return track[D](iter, ctx.profile, &IteratorStats{
+			Label:  fmt.Sprintf("%s(%s)", dirName[D]("PebbleAccountIterator"), ctx.ledgerName),
+			Kind:   dirName[D]("PebbleAccount"),
 			Prefix: "pebble:attributes",
 		}), nil
 
 	case commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS:
-		iter, err := readstore.NewPebbleTxIterator(ctx.pebbleReader, ctx.ledgerName)
+		iter, err := leavesFor[D]().txUniverse(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("creating tx iterator: %w", err)
+			return nil, creatingErr[D]("tx iterator", err)
 		}
 
-		return trackIterator(iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("PebbleTxIterator(%s)", ctx.ledgerName),
-			Kind:   "PebbleTx",
+		return track[D](iter, ctx.profile, &IteratorStats{
+			Label:  fmt.Sprintf("%s(%s)", dirName[D]("PebbleTxIterator"), ctx.ledgerName),
+			Kind:   dirName[D]("PebbleTx"),
 			Prefix: "pebble:txupdate",
 		}), nil
 
 	case commonpb.QueryTarget_QUERY_TARGET_LOGS:
-		iter, err := readstore.NewLedgerLogIterator(ctx.indexReader, ctx.kb, ctx.ledgerName)
+		iter, err := leavesFor[D]().logUniverse(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("creating log iterator: %w", err)
+			return nil, creatingErr[D]("log iterator", err)
 		}
 
-		return trackIterator(iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("LedgerLogIterator(%s)", ctx.ledgerName),
-			Kind:   "LedgerLog",
+		return track[D](iter, ctx.profile, &IteratorStats{
+			Label:  fmt.Sprintf("%s(%s)", dirName[D]("LedgerLogIterator"), ctx.ledgerName),
+			Kind:   dirName[D]("LedgerLog"),
 			Prefix: "llog",
 		}), nil
 
@@ -231,7 +248,7 @@ func compileUniverse(ctx *compileCtx) (readstore.EntityIterator, error) {
 // unsatisfiable filter, not a silent "all logs" — see
 // prepared_query_filter.go / EN-1503). LedgerCondition is only valid on LOGS
 // per the validity table, so no cross-target concern arises.
-func compileLedgerCondition(ctx *compileCtx, lc *commonpb.LedgerCondition) (readstore.EntityIterator, error) {
+func compileLedgerCondition[D readstore.Direction](ctx *compileCtx, lc *commonpb.LedgerCondition) (readstore.Iterator[D], error) {
 	want, err := resolveString(lc.GetCond(), ctx.params)
 	if err != nil {
 		return nil, err
@@ -239,25 +256,25 @@ func compileLedgerCondition(ctx *compileCtx, lc *commonpb.LedgerCondition) (read
 
 	if want != ctx.ledgerName {
 		// Names a different ledger than the one being queried: unsatisfiable.
-		return readstore.NewSliceIterator(nil), nil
+		return readstore.Slice[D](nil), nil
 	}
 
-	return compileUniverse(ctx)
+	return compileUniverse[D](ctx)
 }
 
 // compileAnd compiles an AND filter into a merge-intersect iterator.
-func compileAnd(ctx *compileCtx, and *commonpb.AndFilter) (readstore.EntityIterator, error) {
+func compileAnd[D readstore.Direction](ctx *compileCtx, and *commonpb.AndFilter) (readstore.Iterator[D], error) {
 	// Coalesce multiple range predicates on the same metadata field so that
 	// `a >= X AND a < Y` compiles to a single bounded IntCondition, not two
 	// materialized half-ranges. See mergeFieldRanges for the rules.
 	filters := mergeFieldRanges(and.GetFilters(), validateFieldCondition(ctx))
 
-	children := make([]readstore.EntityIterator, 0, len(filters))
+	children := make([]readstore.Iterator[D], 0, len(filters))
 
 	var childStats []*IteratorStats
 
 	for _, f := range filters {
-		child, err := compile(ctx, f)
+		child, err := compile[D](ctx, f)
 		if err != nil {
 			closeAll(children)
 
@@ -274,17 +291,17 @@ func compileAnd(ctx *compileCtx, and *commonpb.AndFilter) (readstore.EntityItera
 	if len(children) == 0 {
 		// A conjunction over zero operands is vacuously true: it selects the
 		// universe, the same result as no filter at all.
-		return compileUniverse(ctx)
+		return compileUniverse[D](ctx)
 	}
 
 	if len(children) == 1 {
 		return children[0], nil
 	}
 
-	andIter := readstore.NewAndIterator(children...)
+	andIter := readstore.And(children)
 
 	stats := &IteratorStats{
-		Label:    "AndIterator",
+		Label:    dirName[D]("AndIterator"),
 		Kind:     "And",
 		Children: childStats,
 	}
@@ -292,17 +309,17 @@ func compileAnd(ctx *compileCtx, and *commonpb.AndFilter) (readstore.EntityItera
 		andIter.SetOnSkip(func() { stats.ItemsSkipped++ })
 	}
 
-	return trackIterator(andIter, ctx.profile, stats), nil
+	return track[D](andIter, ctx.profile, stats), nil
 }
 
 // compileOr compiles an OR filter into a merge-union iterator.
-func compileOr(ctx *compileCtx, or *commonpb.OrFilter) (readstore.EntityIterator, error) {
-	children := make([]readstore.EntityIterator, 0, len(or.GetFilters()))
+func compileOr[D readstore.Direction](ctx *compileCtx, or *commonpb.OrFilter) (readstore.Iterator[D], error) {
+	children := make([]readstore.Iterator[D], 0, len(or.GetFilters()))
 
 	var childStats []*IteratorStats
 
 	for _, f := range or.GetFilters() {
-		child, err := compile(ctx, f)
+		child, err := compile[D](ctx, f)
 		if err != nil {
 			closeAll(children)
 
@@ -318,25 +335,25 @@ func compileOr(ctx *compileCtx, or *commonpb.OrFilter) (readstore.EntityIterator
 
 	if len(children) == 0 {
 		// A disjunction over zero operands is vacuously false: the empty set.
-		return readstore.NewSliceIterator(nil), nil
+		return readstore.Slice[D](nil), nil
 	}
 
 	if len(children) == 1 {
 		return children[0], nil
 	}
 
-	orIter := readstore.NewOrIterator(children...)
+	orIter := readstore.Or(children)
 
-	return trackIterator(orIter, ctx.profile, &IteratorStats{
-		Label:    "OrIterator",
+	return track[D](orIter, ctx.profile, &IteratorStats{
+		Label:    dirName[D]("OrIterator"),
 		Kind:     "Or",
 		Children: childStats,
 	}), nil
 }
 
 // compileNot compiles a NOT filter into a merge-difference iterator.
-func compileNot(ctx *compileCtx, not *commonpb.NotFilter) (readstore.EntityIterator, error) {
-	universe, err := compileUniverse(ctx)
+func compileNot[D readstore.Direction](ctx *compileCtx, not *commonpb.NotFilter) (readstore.Iterator[D], error) {
+	universe, err := compileUniverse[D](ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +363,7 @@ func compileNot(ctx *compileCtx, not *commonpb.NotFilter) (readstore.EntityItera
 		universeStats = ctx.profile.Root
 	}
 
-	child, err := compile(ctx, not.GetFilter())
+	child, err := compile[D](ctx, not.GetFilter())
 	if err != nil {
 		universe.Close()
 
@@ -358,10 +375,10 @@ func compileNot(ctx *compileCtx, not *commonpb.NotFilter) (readstore.EntityItera
 		childStats = ctx.profile.Root
 	}
 
-	notIter := readstore.NewNotIterator(universe, child)
+	notIter := readstore.Not(universe, child)
 
-	return trackIterator(notIter, ctx.profile, &IteratorStats{
-		Label:    "NotIterator",
+	return track[D](notIter, ctx.profile, &IteratorStats{
+		Label:    dirName[D]("NotIterator"),
 		Kind:     "Not",
 		Children: []*IteratorStats{universeStats, childStats},
 	}), nil
@@ -371,7 +388,7 @@ func compileNot(ctx *compileCtx, not *commonpb.NotFilter) (readstore.EntityItera
 // per-ledger reversion bitset. No index is required — the bitset is always
 // maintained by the FSM and covers all history. value=true yields reverted
 // originals; value=false yields the universe minus the reverted set.
-func compileRevertedCondition(ctx *compileCtx, cond *commonpb.RevertedCondition) (readstore.EntityIterator, error) {
+func compileRevertedCondition[D readstore.Direction](ctx *compileCtx, cond *commonpb.RevertedCondition) (readstore.Iterator[D], error) {
 	// Target validity (TRANSACTIONS only) is enforced at the dispatch site by
 	// rejectInvalidCondition against the single source of truth; no local guard.
 	bs, err := ReadReversionBitset(ctx.pebbleReader, ctx.ledgerName)
@@ -380,17 +397,17 @@ func compileRevertedCondition(ctx *compileCtx, cond *commonpb.RevertedCondition)
 	}
 
 	revertedStats := &IteratorStats{
-		Label:  fmt.Sprintf("BitsetIterator(reversions:%s)", ctx.ledgerName),
+		Label:  fmt.Sprintf("%s(reversions:%s)", dirName[D]("BitsetIterator"), ctx.ledgerName),
 		Kind:   "Bitset",
 		Prefix: "pebble:reversions",
 	}
 
 	if cond.GetValue() {
-		return trackIterator(readstore.NewBitsetIterator(bs), ctx.profile, revertedStats), nil
+		return track[D](leavesFor[D]().bitset(bs), ctx.profile, revertedStats), nil
 	}
 
 	// value == false → universe \ reverted, mirroring compileNot.
-	universe, err := compileUniverse(ctx)
+	universe, err := compileUniverse[D](ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -400,17 +417,17 @@ func compileRevertedCondition(ctx *compileCtx, cond *commonpb.RevertedCondition)
 		universeStats = ctx.profile.Root
 	}
 
-	reverted := trackIterator(readstore.NewBitsetIterator(bs), ctx.profile, revertedStats)
+	reverted := track[D](leavesFor[D]().bitset(bs), ctx.profile, revertedStats)
 
 	var childStats *IteratorStats
 	if ctx.profile != nil {
 		childStats = ctx.profile.Root
 	}
 
-	notIter := readstore.NewNotIterator(universe, reverted)
+	notIter := readstore.Not(universe, reverted)
 
-	return trackIterator(notIter, ctx.profile, &IteratorStats{
-		Label:    "NotIterator",
+	return track[D](notIter, ctx.profile, &IteratorStats{
+		Label:    dirName[D]("NotIterator"),
 		Kind:     "Not",
 		Children: []*IteratorStats{universeStats, childStats},
 	}), nil
@@ -419,10 +436,8 @@ func compileRevertedCondition(ctx *compileCtx, cond *commonpb.RevertedCondition)
 // resolveFieldMetadataCtx runs everything a metadata field condition needs
 // BEFORE a leaf iterator is built: schema presence, index readiness, the
 // retype-window type binding, condition validation/coercion, and the
-// versioned index prefix. Both directions call it, so a change to any of
-// those rules lands on the ascending and descending paths at once (EN-1966).
-// It returns the possibly-coerced condition together with the metadata
-// context the type-specific compilers consume.
+// versioned index prefix. It returns the possibly-coerced condition together
+// with the metadata context the type-specific compilers consume.
 func resolveFieldMetadataCtx(ctx *compileCtx, fc *commonpb.FieldCondition) (*commonpb.FieldCondition, *metadataCtx, error) {
 	ns := targetNamespace(ctx.target)
 	metaKey := fc.GetField().GetMetadata()
@@ -494,7 +509,7 @@ func validateFieldCondition(ctx *compileCtx) func(*commonpb.FieldCondition) (*co
 }
 
 // compileFieldCondition compiles a FieldCondition (metadata filter) into a leaf iterator.
-func compileFieldCondition(ctx *compileCtx, fc *commonpb.FieldCondition) (readstore.EntityIterator, error) {
+func compileFieldCondition[D readstore.Direction](ctx *compileCtx, fc *commonpb.FieldCondition) (readstore.Iterator[D], error) {
 	fc, mc, err := resolveFieldMetadataCtx(ctx, fc)
 	if err != nil {
 		return nil, err
@@ -502,15 +517,15 @@ func compileFieldCondition(ctx *compileCtx, fc *commonpb.FieldCondition) (readst
 
 	switch cond := fc.GetCondition().(type) {
 	case *commonpb.FieldCondition_StringCond:
-		return compileStringCondition(ctx, mc, cond.StringCond)
+		return compileStringCondition[D](ctx, mc, cond.StringCond)
 	case *commonpb.FieldCondition_IntCond:
-		return compileIntCondition(ctx, mc, cond.IntCond)
+		return compileIntCondition[D](ctx, mc, cond.IntCond)
 	case *commonpb.FieldCondition_UintCond:
-		return compileUintCondition(ctx, mc, cond.UintCond)
+		return compileUintCondition[D](ctx, mc, cond.UintCond)
 	case *commonpb.FieldCondition_BoolCond:
-		return compileBoolCondition(ctx, mc, cond.BoolCond)
+		return compileBoolCondition[D](ctx, mc, cond.BoolCond)
 	case *commonpb.FieldCondition_ExistsCond:
-		return compileExistsCondition(ctx, mc, cond.ExistsCond)
+		return compileExistsCondition[D](ctx, mc, cond.ExistsCond)
 	default:
 		return nil, domain.NewFilterCompilationError("unknown condition type: %T", fc.GetCondition())
 	}
@@ -518,19 +533,19 @@ func compileFieldCondition(ctx *compileCtx, fc *commonpb.FieldCondition) (readst
 
 // compileStringCondition -- point scan on exact string value.
 // Entities are naturally sorted (same value prefix -> entity suffix determines order).
-func compileStringCondition(ctx *compileCtx, mc *metadataCtx, cond *commonpb.StringCondition) (readstore.EntityIterator, error) {
+func compileStringCondition[D readstore.Direction](ctx *compileCtx, mc *metadataCtx, cond *commonpb.StringCondition) (readstore.Iterator[D], error) {
 	fullPrefix, err := resolveStringMetadataPrefix(ctx, mc, cond)
 	if err != nil {
 		return nil, err
 	}
 
-	iter, err := readstore.NewEventResolveIterator(ctx.indexReader, fullPrefix, ctx.pin)
+	iter, err := leavesFor[D]().eventResolve(ctx, fullPrefix)
 	if err != nil {
-		return nil, fmt.Errorf("creating string event iterator: %w", err)
+		return nil, creatingErr[D]("string event iterator", err)
 	}
 
-	return trackIterator(iter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("EventResolveIterator(midx:%s:%s:%s=string)", ctx.ledgerName, mc.namespace, mc.metaKey),
+	return track[D](iter, ctx.profile, &IteratorStats{
+		Label:  fmt.Sprintf("%s(midx:%s:%s:%s=string)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:   "EventResolve",
 		Prefix: "midx",
 	}), nil
@@ -674,14 +689,14 @@ func resolveIntBounds(cond *commonpb.IntCondition, params map[string]*commonpb.P
 // For equality conditions (single value), uses streaming PrefixIterator.
 // For multi-value ranges, materializes + sorts because entities are not
 // sorted by entity ID across different values.
-func compileIntCondition(ctx *compileCtx, mc *metadataCtx, cond *commonpb.IntCondition) (readstore.EntityIterator, error) {
+func compileIntCondition[D readstore.Direction](ctx *compileCtx, mc *metadataCtx, cond *commonpb.IntCondition) (readstore.Iterator[D], error) {
 	bounds, err := resolveIntBounds(cond, ctx.params)
 	if err != nil {
 		return nil, err
 	}
 
 	if bounds.empty {
-		return readstore.NewSliceIterator(nil), nil
+		return readstore.Slice[D](nil), nil
 	}
 
 	// Equality optimization: single value range -> entities are naturally sorted
@@ -689,13 +704,13 @@ func compileIntCondition(ctx *compileCtx, mc *metadataCtx, cond *commonpb.IntCon
 	if bounds.isEquality() {
 		fullPrefix := readstore.EncodeInt64(append([]byte{}, mc.prefix...), bounds.min)
 
-		iter, pErr := readstore.NewEventResolveIterator(ctx.indexReader, fullPrefix, ctx.pin)
+		iter, pErr := leavesFor[D]().eventResolve(ctx, fullPrefix)
 		if pErr != nil {
-			return nil, fmt.Errorf("creating int event iterator: %w", pErr)
+			return nil, creatingErr[D]("int event iterator", pErr)
 		}
 
-		return trackIterator(iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("EventResolveIterator(midx:%s:%s:%s=int)", ctx.ledgerName, mc.namespace, mc.metaKey),
+		return track[D](iter, ctx.profile, &IteratorStats{
+			Label:  fmt.Sprintf("%s(midx:%s:%s:%s=int)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
 			Kind:   "EventResolve",
 			Prefix: "midx",
 		}), nil
@@ -712,16 +727,16 @@ func compileIntCondition(ctx *compileCtx, mc *metadataCtx, cond *commonpb.IntCon
 	}
 
 	stats := &IteratorStats{
-		Label:  fmt.Sprintf("SliceIterator(midx:%s:%s:%s=int range)", ctx.ledgerName, mc.namespace, mc.metaKey),
+		Label:  fmt.Sprintf("%s(midx:%s:%s:%s=int range)", dirName[D]("SliceIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:   "Range",
 		Prefix: "midx",
 	}
-	matIter, err := materializeIterator(iter, ctx.profile, stats)
+	matIter, err := materialize[D](iter, ctx.profile, stats)
 	if err != nil {
 		return nil, err
 	}
 
-	return trackIterator(matIter, ctx.profile, stats), nil
+	return track[D](matIter, ctx.profile, stats), nil
 }
 
 // resolvedUintBounds holds resolved min/max bounds for a uint64 range condition.
@@ -819,27 +834,27 @@ func resolveUintBounds(cond *commonpb.UintCondition, params map[string]*commonpb
 // compileUintCondition -- range scan on encoded uint64 values.
 // For equality conditions, uses streaming PrefixIterator (same optimization as int).
 // For multi-value ranges, materializes + sorts.
-func compileUintCondition(ctx *compileCtx, mc *metadataCtx, cond *commonpb.UintCondition) (readstore.EntityIterator, error) {
+func compileUintCondition[D readstore.Direction](ctx *compileCtx, mc *metadataCtx, cond *commonpb.UintCondition) (readstore.Iterator[D], error) {
 	bounds, err := resolveUintBounds(cond, ctx.params)
 	if err != nil {
 		return nil, err
 	}
 
 	if bounds.empty {
-		return readstore.NewSliceIterator(nil), nil
+		return readstore.Slice[D](nil), nil
 	}
 
 	// Equality optimization: single value range -> streaming
 	if bounds.isEquality() {
 		fullPrefix := readstore.EncodeUint64(append([]byte{}, mc.prefix...), bounds.min)
 
-		iter, pErr := readstore.NewEventResolveIterator(ctx.indexReader, fullPrefix, ctx.pin)
+		iter, pErr := leavesFor[D]().eventResolve(ctx, fullPrefix)
 		if pErr != nil {
-			return nil, fmt.Errorf("creating uint event iterator: %w", pErr)
+			return nil, creatingErr[D]("uint event iterator", pErr)
 		}
 
-		return trackIterator(iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("EventResolveIterator(midx:%s:%s:%s=uint)", ctx.ledgerName, mc.namespace, mc.metaKey),
+		return track[D](iter, ctx.profile, &IteratorStats{
+			Label:  fmt.Sprintf("%s(midx:%s:%s:%s=uint)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
 			Kind:   "EventResolve",
 			Prefix: "midx",
 		}), nil
@@ -854,32 +869,32 @@ func compileUintCondition(ctx *compileCtx, mc *metadataCtx, cond *commonpb.UintC
 	}
 
 	stats := &IteratorStats{
-		Label:  fmt.Sprintf("SliceIterator(midx:%s:%s:%s=uint range)", ctx.ledgerName, mc.namespace, mc.metaKey),
+		Label:  fmt.Sprintf("%s(midx:%s:%s:%s=uint range)", dirName[D]("SliceIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:   "Range",
 		Prefix: "midx",
 	}
-	matIter, err := materializeIterator(iter, ctx.profile, stats)
+	matIter, err := materialize[D](iter, ctx.profile, stats)
 	if err != nil {
 		return nil, err
 	}
 
-	return trackIterator(matIter, ctx.profile, stats), nil
+	return track[D](matIter, ctx.profile, stats), nil
 }
 
 // compileBoolCondition -- point scan on exact bool value.
-func compileBoolCondition(ctx *compileCtx, mc *metadataCtx, cond *commonpb.BoolCondition) (readstore.EntityIterator, error) {
+func compileBoolCondition[D readstore.Direction](ctx *compileCtx, mc *metadataCtx, cond *commonpb.BoolCondition) (readstore.Iterator[D], error) {
 	fullPrefix, err := resolveBoolMetadataPrefix(ctx, mc, cond)
 	if err != nil {
 		return nil, err
 	}
 
-	iter, pErr := readstore.NewEventResolveIterator(ctx.indexReader, fullPrefix, ctx.pin)
+	iter, pErr := leavesFor[D]().eventResolve(ctx, fullPrefix)
 	if pErr != nil {
-		return nil, fmt.Errorf("creating bool event iterator: %w", pErr)
+		return nil, creatingErr[D]("bool event iterator", pErr)
 	}
 
-	return trackIterator(iter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("EventResolveIterator(midx:%s:%s:%s=bool)", ctx.ledgerName, mc.namespace, mc.metaKey),
+	return track[D](iter, ctx.profile, &IteratorStats{
+		Label:  fmt.Sprintf("%s(midx:%s:%s:%s=bool)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:   "EventResolve",
 		Prefix: "midx",
 	}), nil
@@ -887,37 +902,37 @@ func compileBoolCondition(ctx *compileCtx, mc *metadataCtx, cond *commonpb.BoolC
 
 // compileExistsCondition -- streaming scan on the entity-ordered existence index (eidx).
 // Entities are stored in entity ID order, so no materialization or sorting is needed.
-func compileExistsCondition(ctx *compileCtx, mc *metadataCtx, cond *commonpb.ExistsCondition) (readstore.EntityIterator, error) {
+func compileExistsCondition[D readstore.Direction](ctx *compileCtx, mc *metadataCtx, cond *commonpb.ExistsCondition) (readstore.Iterator[D], error) {
 	nonNullPrefix, nullPrefix := resolveExistsPrefixes(ctx, mc, cond)
 	if nullPrefix == nil {
 		// Only non-null entries
-		iter, err := readstore.NewEventResolveIterator(ctx.indexReader, nonNullPrefix, ctx.pin)
+		iter, err := leavesFor[D]().eventResolve(ctx, nonNullPrefix)
 		if err != nil {
-			return nil, fmt.Errorf("creating exists non-null event iterator: %w", err)
+			return nil, creatingErr[D]("exists non-null event iterator", err)
 		}
 
-		return trackIterator(iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("EventResolveIterator(eidx:%s:%s:%s non-null)", ctx.ledgerName, mc.namespace, mc.metaKey),
+		return track[D](iter, ctx.profile, &IteratorStats{
+			Label:  fmt.Sprintf("%s(eidx:%s:%s:%s non-null)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
 			Kind:   "EventResolve",
 			Prefix: "eidx",
 		}), nil
 	}
 
 	// Both non-null and null entries: merge two prefix iterators
-	nonNullIter, err := readstore.NewEventResolveIterator(ctx.indexReader, nonNullPrefix, ctx.pin)
+	nonNullIter, err := leavesFor[D]().eventResolve(ctx, nonNullPrefix)
 	if err != nil {
-		return nil, fmt.Errorf("creating exists non-null event iterator: %w", err)
+		return nil, creatingErr[D]("exists non-null event iterator", err)
 	}
 
-	nullIter, err := readstore.NewEventResolveIterator(ctx.indexReader, nullPrefix, ctx.pin)
+	nullIter, err := leavesFor[D]().eventResolve(ctx, nullPrefix)
 	if err != nil {
 		nonNullIter.Close()
 
-		return nil, fmt.Errorf("creating exists null event iterator: %w", err)
+		return nil, creatingErr[D]("exists null event iterator", err)
 	}
 
-	nonNullTracked := trackIterator(nonNullIter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("EventResolveIterator(eidx:%s:%s:%s non-null)", ctx.ledgerName, mc.namespace, mc.metaKey),
+	nonNullTracked := track[D](nonNullIter, ctx.profile, &IteratorStats{
+		Label:  fmt.Sprintf("%s(eidx:%s:%s:%s non-null)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:   "EventResolve",
 		Prefix: "eidx",
 	})
@@ -927,8 +942,8 @@ func compileExistsCondition(ctx *compileCtx, mc *metadataCtx, cond *commonpb.Exi
 		nonNullStats = ctx.profile.Root
 	}
 
-	nullTracked := trackIterator(nullIter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("EventResolveIterator(eidx:%s:%s:%s null)", ctx.ledgerName, mc.namespace, mc.metaKey),
+	nullTracked := track[D](nullIter, ctx.profile, &IteratorStats{
+		Label:  fmt.Sprintf("%s(eidx:%s:%s:%s null)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:   "EventResolve",
 		Prefix: "eidx",
 	})
@@ -938,10 +953,10 @@ func compileExistsCondition(ctx *compileCtx, mc *metadataCtx, cond *commonpb.Exi
 		nullStats = ctx.profile.Root
 	}
 
-	orIter := readstore.NewOrIterator(nonNullTracked, nullTracked)
+	orIter := readstore.Or([]readstore.Iterator[D]{nonNullTracked, nullTracked})
 
-	return trackIterator(orIter, ctx.profile, &IteratorStats{
-		Label:    fmt.Sprintf("OrIterator(eidx:%s:%s:%s exists)", ctx.ledgerName, mc.namespace, mc.metaKey),
+	return track[D](orIter, ctx.profile, &IteratorStats{
+		Label:    fmt.Sprintf("%s(eidx:%s:%s:%s exists)", dirName[D]("OrIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:     "Or",
 		Prefix:   "eidx",
 		Children: []*IteratorStats{nonNullStats, nullStats},
@@ -973,51 +988,62 @@ func addressRoleBucketLabel(role commonpb.AddressRole) string {
 }
 
 // compileAddressMatch compiles an address filter.
-func compileAddressMatch(ctx *compileCtx, am *commonpb.AddressMatch) (readstore.EntityIterator, error) {
+func compileAddressMatch[D readstore.Direction](ctx *compileCtx, am *commonpb.AddressMatch) (readstore.Iterator[D], error) {
 	match, err := resolveAddressMatch(ctx, am)
 	if err != nil {
 		return nil, err
 	}
 
 	if match.prefix {
-		return compileAddressPrefix(ctx, match.value, match.role)
+		return compileAddressPrefix[D](ctx, match.value, match.role)
 	}
 
-	return compileAddressExact(ctx, match.value, match.role)
+	return compileAddressExact[D](ctx, match.value, match.role)
 }
 
-func compileAddressPrefix(ctx *compileCtx, addrPrefix string, role commonpb.AddressRole) (readstore.EntityIterator, error) {
+func compileAddressPrefix[D readstore.Direction](ctx *compileCtx, addrPrefix string, role commonpb.AddressRole) (readstore.Iterator[D], error) {
+	if ctx.target == commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS {
+		iter, err := leavesFor[D]().accountPrefix(ctx, addrPrefix)
+		if err != nil {
+			return nil, creatingErr[D]("account prefix iterator", err)
+		}
+
+		return track[D](iter, ctx.profile, &IteratorStats{
+			Label:  fmt.Sprintf("%s(%s:%s*)", dirName[D]("PebbleAccountIterator"), ctx.ledgerName, addrPrefix),
+			Kind:   dirName[D]("PebbleAccount"),
+			Prefix: "pebble:attributes",
+		}), nil
+	}
+
+	// TRANSACTIONS target: translate matching accounts -> transaction IDs. The
+	// union materializes, so its account input is ascending in both directions.
 	accountIter, err := readstore.NewPebbleAccountPrefixIterator(ctx.pebbleReader, ctx.ledgerName, addrPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("creating account prefix iterator: %w", err)
 	}
 
-	trackedAccount := trackIterator(accountIter, ctx.profile, &IteratorStats{
+	trackedAccount := track[readstore.Asc](accountIter, ctx.profile, &IteratorStats{
 		Label:  fmt.Sprintf("PebbleAccountIterator(%s:%s*)", ctx.ledgerName, addrPrefix),
 		Kind:   "PebbleAccount",
 		Prefix: "pebble:attributes",
 	})
 
-	if ctx.target == commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS {
-		return trackedAccount, nil
-	}
-	// TRANSACTIONS target: translate matching accounts -> transaction IDs
 	var accountStats *IteratorStats
 	if ctx.profile != nil {
 		accountStats = ctx.profile.Root
 	}
 
-	addrTxIter := readstore.NewAddressTxIterator(ctx.indexReader, ctx.kb, ctx.ledgerName, trackedAccount, addressRolePrefix(role))
+	addrTxIter := leavesFor[D]().addressTx(ctx, trackedAccount, addressRolePrefix(role))
 
-	return trackIterator(addrTxIter, ctx.profile, &IteratorStats{
-		Label:    fmt.Sprintf("AddressTxIterator(%s)", ctx.ledgerName),
+	return track[D](addrTxIter, ctx.profile, &IteratorStats{
+		Label:    fmt.Sprintf("%s(%s)", dirName[D]("AddressTxIterator"), ctx.ledgerName),
 		Kind:     "AddressTx",
 		Prefix:   addressRoleBucketLabel(role),
 		Children: []*IteratorStats{accountStats},
 	}), nil
 }
 
-func compileAddressExact(ctx *compileCtx, exactAddr string, role commonpb.AddressRole) (readstore.EntityIterator, error) {
+func compileAddressExact[D readstore.Direction](ctx *compileCtx, exactAddr string, role commonpb.AddressRole) (readstore.Iterator[D], error) {
 	if ctx.target == commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS {
 		// Account membership requires a current attribute. Historical transaction
 		// mappings remain searchable after the account's attributes are purged.
@@ -1027,19 +1053,19 @@ func compileAddressExact(ctx *compileCtx, exactAddr string, role commonpb.Addres
 		}
 
 		if !exists {
-			return readstore.NewSliceIterator(nil), nil
+			return readstore.Slice[D](nil), nil
 		}
 
-		iter := readstore.NewSliceIterator([][]byte{[]byte(exactAddr)})
+		iter := readstore.Slice[D]([][]byte{[]byte(exactAddr)})
 
-		return trackIterator(iter, ctx.profile, &IteratorStats{
-			Label: fmt.Sprintf("SliceIterator(exact:%s)", exactAddr),
+		return track[D](iter, ctx.profile, &IteratorStats{
+			Label: fmt.Sprintf("%s(exact:%s)", dirName[D]("SliceIterator"), exactAddr),
 			Kind:  "Slice",
 		}), nil
 	}
-	// TRANSACTIONS target: wrap single account in AddressTxIterator
+	// TRANSACTIONS target: wrap single account in the account→tx union.
 	singleIter := readstore.NewSliceIterator([][]byte{[]byte(exactAddr)})
-	trackedSingle := trackIterator(singleIter, ctx.profile, &IteratorStats{
+	trackedSingle := track[readstore.Asc](singleIter, ctx.profile, &IteratorStats{
 		Label: fmt.Sprintf("SliceIterator(exact:%s)", exactAddr),
 		Kind:  "Slice",
 	})
@@ -1049,10 +1075,10 @@ func compileAddressExact(ctx *compileCtx, exactAddr string, role commonpb.Addres
 		singleStats = ctx.profile.Root
 	}
 
-	addrTxIter := readstore.NewAddressTxIterator(ctx.indexReader, ctx.kb, ctx.ledgerName, trackedSingle, addressRolePrefix(role))
+	addrTxIter := leavesFor[D]().addressTx(ctx, trackedSingle, addressRolePrefix(role))
 
-	return trackIterator(addrTxIter, ctx.profile, &IteratorStats{
-		Label:    fmt.Sprintf("AddressTxIterator(%s)", ctx.ledgerName),
+	return track[D](addrTxIter, ctx.profile, &IteratorStats{
+		Label:    fmt.Sprintf("%s(%s)", dirName[D]("AddressTxIterator"), ctx.ledgerName),
 		Kind:     "AddressTx",
 		Prefix:   addressRoleBucketLabel(role),
 		Children: []*IteratorStats{singleStats},
@@ -1063,19 +1089,19 @@ func compileAddressExact(ctx *compileCtx, exactAddr string, role commonpb.Addres
 
 // compileReferenceCondition compiles a ReferenceCondition into a prefix scan on the transaction reference index.
 // Requires the reference builtin index to be READY.
-func compileReferenceCondition(ctx *compileCtx, rc *commonpb.ReferenceCondition) (readstore.EntityIterator, error) {
+func compileReferenceCondition[D readstore.Direction](ctx *compileCtx, rc *commonpb.ReferenceCondition) (readstore.Iterator[D], error) {
 	value, prefix, err := resolveReferenceCondition(ctx, rc)
 	if err != nil {
 		return nil, err
 	}
 
-	iter, pErr := readstore.NewPrefixIterator(ctx.indexReader, prefix, len(prefix), 8)
+	iter, pErr := leavesFor[D]().prefixScan(ctx, prefix, len(prefix), 8)
 	if pErr != nil {
-		return nil, fmt.Errorf("creating reference prefix iterator: %w", pErr)
+		return nil, creatingErr[D]("reference prefix iterator", pErr)
 	}
 
-	return trackIterator(iter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("PrefixIterator(txref:%s:%s)", ctx.ledgerName, value),
+	return track[D](iter, ctx.profile, &IteratorStats{
+		Label:  fmt.Sprintf("%s(txref:%s:%s)", dirName[D]("PrefixIterator"), ctx.ledgerName, value),
 		Kind:   "Prefix",
 		Prefix: "txref",
 	}), nil
@@ -1086,7 +1112,7 @@ func compileReferenceCondition(ctx *compileCtx, rc *commonpb.ReferenceCondition)
 // (the trailing key segment) for every account that has touched the exact
 // (assetBase, precision) cell. Valid only on the ACCOUNTS target. Requires the
 // account asset builtin index to be READY — there is no on-scan fallback.
-func compileAccountHasAssetCondition(ctx *compileCtx, c *commonpb.AccountHasAssetCondition) (readstore.EntityIterator, error) {
+func compileAccountHasAssetCondition[D readstore.Direction](ctx *compileCtx, c *commonpb.AccountHasAssetCondition) (readstore.Iterator[D], error) {
 	// Target validity (ACCOUNTS only) and the one-byte precision bound are
 	// enforced at the dispatch site by rejectInvalidCondition; no local guard.
 	// Key layout: [0x0C][ledger 64B][assetBase\x00][precision 1B][account].
@@ -1104,27 +1130,27 @@ func compileAccountHasAssetCondition(ctx *compileCtx, c *commonpb.AccountHasAsse
 		return nil, err
 	}
 
-	iter, pErr := readstore.NewStampGatedPrefixIterator(ctx.indexReader, prefix, len(prefix), 0, ctx.pin)
+	iter, pErr := leavesFor[D]().stampGatedPrefix(ctx, prefix, len(prefix), 0)
 	if pErr != nil {
-		return nil, fmt.Errorf("creating has-asset prefix iterator: %w", pErr)
+		return nil, creatingErr[D]("has-asset prefix iterator", pErr)
 	}
 
-	return trackIterator(iter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("PrefixIterator(abya:%s:%s/%d)", ctx.ledgerName, c.GetAssetBase(), c.GetPrecision()),
+	return track[D](iter, ctx.profile, &IteratorStats{
+		Label:  fmt.Sprintf("%s(abya:%s:%s/%d)", dirName[D]("PrefixIterator"), ctx.ledgerName, c.GetAssetBase(), c.GetPrecision()),
 		Kind:   "Prefix",
 		Prefix: "abya",
 	}), nil
 }
 
 // compileBuiltinUintCondition dispatches to the appropriate builtin uint condition compiler.
-func compileBuiltinUintCondition(ctx *compileCtx, cond *commonpb.BuiltinUintCondition) (readstore.EntityIterator, error) {
+func compileBuiltinUintCondition[D readstore.Direction](ctx *compileCtx, cond *commonpb.BuiltinUintCondition) (readstore.Iterator[D], error) {
 	// Target validity (TRANSACTIONS only), a present condition and a served
 	// field are enforced at the dispatch site by rejectInvalidCondition. Transaction
 	// builtins (id/timestamp/insertedAt/revertedAt) read transaction indexes and
 	// yield transaction-keyed entities, so they are meaningful only on the
 	// transactions target; no local guard.
 	if cond.GetField() == commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_ID {
-		return compileTxIDCondition(ctx, cond.GetCond())
+		return compileTxIDCondition[D](ctx, cond.GetCond())
 	}
 
 	arm, err := resolveTxTimestampArm(ctx, cond.GetField())
@@ -1132,27 +1158,27 @@ func compileBuiltinUintCondition(ctx *compileCtx, cond *commonpb.BuiltinUintCond
 		return nil, err
 	}
 
-	return compileTimestampRangeCondition(ctx, cond.GetCond(), arm.prefix, arm.bucket, arm.stampPin)
+	return compileTimestampRangeCondition[D](ctx, cond.GetCond(), arm.prefix, arm.bucket, arm.stampPin)
 }
 
 // compileTxIDCondition filters transactions by ID using Pebble transaction updates.
 // No index is required -- the Pebble history zone is always present and sorted by txID.
-func compileTxIDCondition(ctx *compileCtx, cond *commonpb.UintCondition) (readstore.EntityIterator, error) {
+func compileTxIDCondition[D readstore.Direction](ctx *compileCtx, cond *commonpb.UintCondition) (readstore.Iterator[D], error) {
 	bounds, txIDBytes, err := resolveTxIDCondition(ctx, cond)
 	if err != nil {
 		return nil, err
 	}
 
 	if bounds.empty {
-		return readstore.NewSliceIterator(nil), nil
+		return readstore.Slice[D](nil), nil
 	}
 
 	// Equality preparation already checked existence; return the owned ID slice.
 	if bounds.isEquality() {
-		iter := readstore.NewSliceIterator([][]byte{txIDBytes})
+		iter := readstore.Slice[D]([][]byte{txIDBytes})
 
-		return trackIterator(iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("SliceIterator(pebble:%s:tx:id=%d)", ctx.ledgerName, bounds.min),
+		return track[D](iter, ctx.profile, &IteratorStats{
+			Label:  fmt.Sprintf("%s(pebble:%s:tx:id=%d)", dirName[D]("SliceIterator"), ctx.ledgerName, bounds.min),
 			Kind:   "Slice",
 			Prefix: "pebble:txupdate",
 		}), nil
@@ -1161,28 +1187,21 @@ func compileTxIDCondition(ctx *compileCtx, cond *commonpb.UintCondition) (readst
 	// Range scan using Pebble
 	lower, upper := entityIDRangeBounds(bounds)
 
-	rangeIter, pErr := readstore.NewPebbleTxRangeIterator(ctx.pebbleReader, ctx.ledgerName, lower, upper)
+	rangeIter, pErr := leavesFor[D]().txRange(ctx, lower, upper)
 	if pErr != nil {
-		return nil, fmt.Errorf("creating tx range iterator: %w", pErr)
+		return nil, creatingErr[D]("tx range iterator", pErr)
 	}
 
-	return trackIterator(rangeIter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("PebbleTxRangeIterator(%s:id range)", ctx.ledgerName),
+	return track[D](rangeIter, ctx.profile, &IteratorStats{
+		Label:  fmt.Sprintf("%s(%s:id range)", dirName[D]("PebbleTxRangeIterator"), ctx.ledgerName),
 		Kind:   "PebbleTxRange",
 		Prefix: "pebble:txupdate",
 	}), nil
 }
 
-// timestampArm is everything a timestamp-keyed builtin scan needs that does
-// NOT depend on direction: the index it requires, the label used in errors and
-// profiling, its key prefix, the profile bucket, and whether the scan is
-// stamp-gated.
-//
-// It exists so the ascending and descending compilers cannot drift on any of
-// those. They are the values that decide which keyspace is scanned and how the
-// node is labelled in a profile, and duplicating them across two switch
-// statements is exactly the kind of divergence nothing would catch until a
-// profile read wrong or a scan read the wrong prefix.
+// timestampArm is everything a timestamp-keyed builtin scan needs: its key
+// prefix, the profile bucket, and whether the scan is stamp-gated. Resolving
+// it also gates the index the scan requires.
 type timestampArm struct {
 	prefix   []byte
 	bucket   string
@@ -1254,20 +1273,20 @@ func resolveLogDateArm(ctx *compileCtx) (timestampArm, error) {
 // stampPin gates rows by the fold sequence in their value; pass 0 for indexes
 // whose rows are written with their entity's creation, where the per-target
 // horizon trim already excludes members past the main handle.
-func compileTimestampRangeCondition(
+func compileTimestampRangeCondition[D readstore.Direction](
 	ctx *compileCtx,
 	cond *commonpb.UintCondition,
 	ledgerPrefix []byte,
 	bucketLabel string,
 	stampPin uint64,
-) (readstore.EntityIterator, error) {
+) (readstore.Iterator[D], error) {
 	bounds, err := resolveUintBounds(cond, ctx.params)
 	if err != nil {
 		return nil, err
 	}
 
 	if bounds.empty {
-		return readstore.NewSliceIterator(nil), nil
+		return readstore.Slice[D](nil), nil
 	}
 
 	lower, upper, entityOffset, entityLen := timestampRangeBounds(ledgerPrefix, bounds)
@@ -1278,20 +1297,20 @@ func compileTimestampRangeCondition(
 	}
 
 	stats := &IteratorStats{
-		Label:  fmt.Sprintf("SliceIterator(%s:%s range)", bucketLabel, ctx.ledgerName),
+		Label:  fmt.Sprintf("%s(%s:%s range)", dirName[D]("SliceIterator"), bucketLabel, ctx.ledgerName),
 		Kind:   "Range",
 		Prefix: bucketLabel,
 	}
-	matIter, err := materializeIterator(iter, ctx.profile, stats)
+	matIter, err := materialize[D](iter, ctx.profile, stats)
 	if err != nil {
 		return nil, err
 	}
 
-	return trackIterator(matIter, ctx.profile, stats), nil
+	return track[D](matIter, ctx.profile, stats), nil
 }
 
 // compileLogBuiltinUintCondition dispatches to the appropriate log builtin uint condition compiler.
-func compileLogBuiltinUintCondition(ctx *compileCtx, cond *commonpb.LogBuiltinUintCondition) (readstore.EntityIterator, error) {
+func compileLogBuiltinUintCondition[D readstore.Direction](ctx *compileCtx, cond *commonpb.LogBuiltinUintCondition) (readstore.Iterator[D], error) {
 	arm, err := resolveLogDateArm(ctx)
 	if err != nil {
 		return nil, err
@@ -1301,21 +1320,21 @@ func compileLogBuiltinUintCondition(ctx *compileCtx, cond *commonpb.LogBuiltinUi
 		return nil, err
 	}
 	if bounds.empty {
-		return readstore.NewSliceIterator(nil), nil
+		return readstore.Slice[D](nil), nil
 	}
 	lower, upper, entityOffset, _ := timestampRangeBounds(arm.prefix, bounds)
-	iter, err := readstore.NewMonotoneDateIterator[readstore.Asc](ctx.indexReader, lower, upper, entityOffset)
+	iter, err := readstore.NewMonotoneDateIterator[D](ctx.indexReader, lower, upper, entityOffset)
 	if err != nil {
-		return nil, fmt.Errorf("creating log date iterator: %w", err)
+		return nil, creatingErr[D]("log date iterator", err)
 	}
 
-	return trackIterator(iter, ctx.profile, &IteratorStats{Label: fmt.Sprintf("MonotoneDateIterator(lldt:%s range)", ctx.ledgerName), Kind: "Range", Prefix: arm.bucket}), nil
+	return track[D](iter, ctx.profile, &IteratorStats{Label: fmt.Sprintf("%s(lldt:%s range)", dirName[D]("MonotoneDateIterator"), ctx.ledgerName), Kind: "Range", Prefix: arm.bucket}), nil
 }
 
 // compileLogIdCondition filters logs by ledger-local log ID using the ledger logs index.
-func compileLogIdCondition(ctx *compileCtx, cond *commonpb.UintCondition) (readstore.EntityIterator, error) {
+func compileLogIdCondition[D readstore.Direction](ctx *compileCtx, cond *commonpb.UintCondition) (readstore.Iterator[D], error) {
 	if cond == nil {
-		return compileUniverse(ctx)
+		return compileUniverse[D](ctx)
 	}
 
 	bounds, err := resolveUintBounds(cond, ctx.params)
@@ -1324,7 +1343,7 @@ func compileLogIdCondition(ctx *compileCtx, cond *commonpb.UintCondition) (reads
 	}
 
 	if bounds.empty {
-		return readstore.NewSliceIterator(nil), nil
+		return readstore.Slice[D](nil), nil
 	}
 
 	// Point-read path: a single-value equality (min == v, max == v+1) or a
@@ -1340,32 +1359,32 @@ func compileLogIdCondition(ctx *compileCtx, cond *commonpb.UintCondition) (reads
 		}
 
 		if logIDBytes == nil {
-			return readstore.NewSliceIterator(nil), nil
+			return readstore.Slice[D](nil), nil
 		}
 
-		iter := readstore.NewSliceIterator([][]byte{logIDBytes})
+		iter := readstore.Slice[D]([][]byte{logIDBytes})
 
-		return trackIterator(iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("SliceIterator(llog:%s:id=%d)", ctx.ledgerName, bounds.min),
+		return track[D](iter, ctx.profile, &IteratorStats{
+			Label:  fmt.Sprintf("%s(llog:%s:id=%d)", dirName[D]("SliceIterator"), ctx.ledgerName, bounds.min),
 			Kind:   "Slice",
 			Prefix: "llog",
 		}), nil
 	}
 
 	// Bounded range leaf: ledger-log keys are physically ordered by log ID, so
-	// a streaming leaf yields IDs in ascending order without materializing and
+	// a streaming leaf yields IDs in D's order without materializing and
 	// sorting the whole range. lower/upper are the 8-byte BE ID bounds; an
 	// absent upper bound is closed by the successor of the prefix (see
 	// LedgerLogRangeIterator), which keeps a MaxUint64 log ID included.
 	lower, upper := entityIDRangeBounds(bounds)
 
-	iter, rErr := readstore.NewLedgerLogRangeIterator(ctx.indexReader, ctx.kb, ctx.ledgerName, lower, upper)
+	iter, rErr := leavesFor[D]().logRange(ctx, lower, upper)
 	if rErr != nil {
-		return nil, fmt.Errorf("creating log ID range iterator: %w", rErr)
+		return nil, creatingErr[D]("log ID range iterator", rErr)
 	}
 
-	return trackIterator(iter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("LedgerLogRangeIterator(%s:id range)", ctx.ledgerName),
+	return track[D](iter, ctx.profile, &IteratorStats{
+		Label:  fmt.Sprintf("%s(%s:id range)", dirName[D]("LedgerLogRangeIterator"), ctx.ledgerName),
 		Kind:   "LedgerLogRange",
 		Prefix: "llog",
 	}), nil
@@ -1570,9 +1589,9 @@ func boundedIterHasExactKey(iter existenceIterator, key []byte) (bool, error) {
 	return exact, nil
 }
 
-// trackIterator wraps an iterator with a TrackedIterator when profiling is active.
+// track wraps an iterator with a TrackedIterator when profiling is active.
 // It also sets profile.Root to the new stats node.
-func trackIterator(iter readstore.EntityIterator, profile *QueryProfile, stats *IteratorStats) readstore.EntityIterator {
+func track[D readstore.Direction](iter readstore.Iterator[D], profile *QueryProfile, stats *IteratorStats) readstore.Iterator[D] {
 	if profile == nil {
 		return iter
 	}
@@ -1780,30 +1799,28 @@ func paramTypeName(pv *commonpb.ParameterValue) string {
 	}
 }
 
-// materializeIterator drains a Pebble EntityIterator into a sorted SliceIterator.
-// When profile is non-nil, it increments the global MaterializedRanges and
-// MaterializedItems counters; when stats is non-nil, it also accumulates the
-// same counts on the per-node stats so the iterator-tree dump can attribute
-// materialization cost to a specific branch.
-// materializeIterator drains iter into a sorted slice. A drain that ended in
-// an error yields no iterator: the entities collected so far are a prefix of
-// the range, and a SliceIterator cannot carry the failure — its Err is nil by
-// construction, so returning one would present a truncated range as a
-// complete answer that every later check reads as clean.
-func materializeIterator(iter readstore.EntityIterator, profile *QueryProfile, stats *IteratorStats) (*readstore.SliceIterator[readstore.Asc], error) {
+// materialize drains iter into one sorted slice and serves it in D's order.
+// Value-ordered ranges surface rows in (value, entity) order, so neither
+// direction can stream them; both borrow the same single slice.
+//
+// A drain that ended in an error yields no iterator: the entities collected
+// so far are a prefix of the range, and a SliceIterator cannot carry the
+// failure — its Err is nil by construction, so returning one would present a
+// truncated range as a complete answer that every later check reads as clean.
+func materialize[D readstore.Direction](iter readstore.EntityIterator, profile *QueryProfile, stats *IteratorStats) (*readstore.SliceIterator[D], error) {
 	entities, err := materializeEntities(iter, profile, stats)
 	if err != nil {
 		return nil, err
 	}
 
-	return readstore.NewSliceIterator(entities), nil
+	return readstore.Slice[D](entities), nil
 }
 
-// materializeEntities is the drain itself, shared by both directions: one
-// sorted slice, which either a forward or a reverse cursor then borrows. A
-// descending page over a value-ordered range therefore pays the same single
-// materialization the ascending page pays, never a second complete-result
-// copy for the reversal (EN-1966).
+// materializeEntities is the drain itself. When profile is non-nil, it
+// increments the global MaterializedRanges and MaterializedItems counters;
+// when stats is non-nil, it also accumulates the same counts on the per-node
+// stats so the iterator-tree dump can attribute materialization cost to a
+// specific branch.
 func materializeEntities(iter readstore.EntityIterator, profile *QueryProfile, stats *IteratorStats) ([][]byte, error) {
 	if profile != nil {
 		profile.MaterializedRanges++
@@ -1925,7 +1942,7 @@ func sortEntities(entities [][]byte) {
 	})
 }
 
-func closeAll(iters []readstore.EntityIterator) {
+func closeAll[D readstore.Direction](iters []readstore.Iterator[D]) {
 	for _, it := range iters {
 		it.Close()
 	}

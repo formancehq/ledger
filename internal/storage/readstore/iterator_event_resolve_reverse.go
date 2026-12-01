@@ -24,7 +24,7 @@ import (
 // The range form is deliberately absent. Its groups are (encodedValue, entity)
 // pairs that do not surface in entity order, so every construction site
 // materializes it and serves both directions from the sorted slice — see
-// ReverseSliceIterator and query.materializeIterator.
+// SliceIterator and query.materialize.
 type ReverseEventResolveIterator struct {
 	iter       *pebble.Iterator
 	seekPrefix []byte // the scan prefix, prepended to seek targets

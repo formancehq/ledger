@@ -13,10 +13,9 @@ import (
 
 // A conjunction over zero operands is vacuously true, so And{} selects the
 // universe — the same rows as no filter at all — while the dual Or{} is
-// vacuously false and selects nothing. Both directions are asserted: the
-// descending compiler carries its own combinator, and the descending-parity
-// oracle compares the two directions against each other, so a shape both get
-// wrong the same way passes there.
+// vacuously false and selects nothing. Both directions are asserted directly:
+// the descending-parity oracle compares the two directions against each other,
+// so a shape both get wrong the same way passes there.
 //
 // The fixture is the parity store, whose three universes are seeded wide
 // enough that "equals the unfiltered scan" is a claim about rows and not an

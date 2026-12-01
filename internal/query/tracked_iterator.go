@@ -20,16 +20,9 @@ type TrackedIterator[D readstore.Direction] struct {
 	stats *IteratorStats
 }
 
-// NewTrackedIterator wraps an ascending iterator with profiling counters.
-func NewTrackedIterator(inner readstore.EntityIterator, stats *IteratorStats) *TrackedIterator[readstore.Asc] {
-	return &TrackedIterator[readstore.Asc]{inner: inner, stats: stats}
-}
-
-// NewTrackedReverseIterator wraps a descending iterator with profiling
-// counters, so a materializing fallback stays visible in query-profile output
-// on the descending path too (EN-1966).
-func NewTrackedReverseIterator(inner readstore.ReverseIterator, stats *IteratorStats) *TrackedIterator[readstore.Desc] {
-	return &TrackedIterator[readstore.Desc]{inner: inner, stats: stats}
+// NewTrackedIterator wraps an iterator with profiling counters.
+func NewTrackedIterator[D readstore.Direction](inner readstore.Iterator[D], stats *IteratorStats) *TrackedIterator[D] {
+	return &TrackedIterator[D]{inner: inner, stats: stats}
 }
 
 func (t *TrackedIterator[D]) Next() bool {
