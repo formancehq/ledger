@@ -18,6 +18,15 @@ Because there is no soft-delete state, a stored version has no derived status: i
 
 `ListNumscriptVersions` returns the current latest pointer plus every stored version, ordered highest semver first. `ListNumscripts` returns the greatest version of each named script in the ledger.
 
+The gRPC read requests `GetNumscript`, `ListNumscripts`,
+`ListNumscriptVersions`, and `GetTemplateUsage` require a nonempty ledger name.
+The three requests targeting a single script also require a nonempty script
+name. Generated protobuf validation rejects missing values before opening a
+read handle. Previously, these values reached the read controller and could
+return a not-found result. Clients must supply the ledger and script name;
+`GetNumscript.version` may still be empty to select the latest version. This
+changes input errors only, with no wire or stored-data change.
+
 ### Version Resolution
 
 The read-only APIs (`GetNumscript`) resolve the `version` selector as follows:
