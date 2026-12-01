@@ -22,3 +22,8 @@ AGENTS.md @gfyrag @Azorlogh @paul-nicolas @flemzord
 CLAUDE.md @gfyrag @Azorlogh @paul-nicolas @flemzord
 /.claude/ @gfyrag @Azorlogh @paul-nicolas @flemzord
 /.github/ @gfyrag @Azorlogh @paul-nicolas @flemzord
+
+# Privileged workflows execute these test programs with credentials.
+/tests/perf/ @gfyrag @Azorlogh @paul-nicolas @flemzord
+/tests/antithesis/ @gfyrag @Azorlogh @paul-nicolas @flemzord
+/tests/upgrade/ @gfyrag @Azorlogh @paul-nicolas @flemzord
