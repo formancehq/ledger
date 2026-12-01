@@ -1,10 +1,12 @@
 # Concurrency, lifecycle and shutdown evidence contract
 
 `SubscribeLogs` owns one bounded subscription slot and scans committed global
-logs in request-scoped pages. JWT expiry, cancellation, leader loss and slow
-receivers must end that request and release its slot. Page read handles close
-before the next scan; a timed-out Send goroutine must stop when gRPC closes
-the stream. The client owns the exclusive resume cursor; there is
+logs in request-scoped pages. JWT expiry, cancellation, a failed required read
+barrier, slow receivers and server shutdown must end that request and release
+its slot. A leadership change alone need not end a stream when local reads and
+required barriers continue to succeed. Page read handles close before the next
+scan; a timed-out Send goroutine must stop when gRPC closes the stream. The
+client owns the exclusive resume cursor; there is
 no server-side cursor or sink incarnation to join across reconnects.
 
 The [manifest](concurrency-lifecycle-shutdown.json) defines the reusable audit
