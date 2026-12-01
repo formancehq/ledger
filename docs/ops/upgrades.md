@@ -3,12 +3,21 @@
 ## gRPC log read scope and subscription
 
 The gRPC `ListLogs` method now requires granular `ledger:ReadLogs` instead of
-`ledger:ReadLedger`. Add `ReadLogs` to affected granular JWTs, Ed25519 key
-allowlists, anonymous grants, and custom scope mappings before deploying the
-new server. The default `ledger:read` mapping includes it. The HTTP ledger
-log route still requires `ReadLedger`. During a rolling upgrade, clients with
-granular grants may need both scopes because older servers still check
-`ReadLedger`. No persisted, Raft, snapshot, backup, or audit format changes.
+`ledger:ReadLedger`. Prepare affected granular JWTs and Ed25519 key allowlists
+with `ReadLogs` before deploying the new server. During a rolling upgrade,
+clients with granular grants may need both scopes because older servers still
+check `ReadLedger`. The default `ledger:read` mapping on new servers includes
+`ReadLogs`. The HTTP ledger log route still requires `ReadLedger`.
+
+Keep each old server's custom scope mapping and anonymous grants on scopes its
+binary recognizes. An old binary rejects `ReadLogs` in `AUTH_SCOPE_MAPPING`,
+`--auth-scope-mapping-file`, or `--auth-anonymous-scopes` at startup. Supply
+the updated mapping and anonymous grants when starting each new server. If all
+servers share one live configuration, stage separate old and new configurations
+for the rolling upgrade. If separate configurations are unavailable, change
+the shared configuration only after the last old server has stopped; access
+through custom mappings or anonymous grants may be unavailable on new servers
+until then. No persisted, Raft, snapshot, backup, or audit format changes.
 
 The new gRPC `SubscribeLogs` method is additive relative to the published RC
 surface. It reads global committed logs after an exclusive sequence supplied
