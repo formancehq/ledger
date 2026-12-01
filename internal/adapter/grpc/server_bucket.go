@@ -32,7 +32,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
-	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -618,7 +618,7 @@ func (impl *BucketServiceServerImpl) GetLedger(ctx context.Context, req *service
 		return nil, err
 	}
 
-	return sensitive.Redact(ledger), nil
+	return publicconfig.Redact(ledger), nil
 }
 
 func (impl *BucketServiceServerImpl) GetAccount(ctx context.Context, req *servicepb.GetAccountRequest) (*commonpb.Account, error) {
@@ -925,7 +925,7 @@ func (impl *BucketServiceServerImpl) GetEventsSinks(ctx context.Context, _ *serv
 		return nil, fmt.Errorf("loading events sinks: %w", err)
 	}
 	for i, s := range sinks {
-		sinks[i] = sensitive.Redact(s)
+		sinks[i] = publicconfig.Redact(s)
 	}
 
 	return &servicepb.GetEventsSinksResponse{

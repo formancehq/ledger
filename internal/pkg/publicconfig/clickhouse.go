@@ -1,4 +1,6 @@
-package sensitive
+package publicconfig
+
+import "github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 
 func redactClickHouse(raw string) string {
 	// Parse comma-separated hosts as one authority. HTTP transport DSNs also
@@ -10,5 +12,5 @@ func redactClickHouse(raw string) string {
 		return result
 	}
 
-	return Marker
+	return sensitive.Marker
 }

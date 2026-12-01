@@ -142,7 +142,7 @@ configuration test preserves the accepted non-IAM trigger.
 
 ## Explicit connection-format projection oracle
 
-`internal/pkg/sensitive/strategies.go` selects PostgreSQL, NATS, ClickHouse or
+`internal/pkg/publicconfig/strategies.go` selects PostgreSQL, NATS, ClickHouse or
 HTTP(S) policy by full protobuf field identity. Enumerate all `sensitive_url`
 declarations independently and require a safe representative output for each;
 an unregistered annotated field must be fully masked. PostgreSQL keyword syntax
@@ -180,7 +180,8 @@ fixed markers are expected for unsupported formats and malformed components.
 Retain current/checkpoint gRPC, routed HTTP and CLI output regressions. Compare
 original protobufs and detached nested slices before/after projection. No worker,
 sink, persistence or signed/audit bytes may be mutated. Strategy regressions live
-in `internal/pkg/sensitive/strategies_test.go` and `projection_test.go`.
+in `internal/pkg/publicconfig/strategies_test.go` and `projection_test.go`;
+the generic engine lives in `internal/pkg/sensitive/projection.go`.
 
 ## Surface inventory required at execution
 
@@ -331,7 +332,7 @@ tests alone do not establish the historical audit/log boundary; use the
 historical read oracle above. Sink reads retain their own projection contract.
 
 See [LedgerInfo](../architecture/subsystems/api/ledger-info.md) and regressions
-in internal/pkg/sensitive/projection_test.go, internal/adapter/http/ledger_info_contract_test.go
+in internal/pkg/publicconfig/projection_test.go, internal/adapter/http/ledger_info_contract_test.go
 and internal/adapter/grpc/ledger_info_read_test.go.
 
 ### HTTP mirror transport diagnostic oracle
