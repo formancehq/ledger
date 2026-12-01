@@ -106,7 +106,7 @@ var filterParser = participle.MustBuild[OrExpr](
 //	metadata_cond  := "metadata" "[" KEY "]" ("==" VALUE | "!=" VALUE | ">" VALUE | ">=" VALUE | "<" VALUE | "<=" VALUE | "between" VALUE "and" VALUE | "exists" | "in" "(" VALUE ("," VALUE)* ")")
 //	address_cond   := ("address" | "source" | "destination") ("==" VALUE | "^=" VALUE | "in" "(" VALUE ("," VALUE)* ")")
 //	field_cond     := FIELD ("==" VALUE | ">" VALUE | ">=" VALUE | "<" VALUE | "<=" VALUE | "between" VALUE "and" VALUE | "in" "(" VALUE ("," VALUE)* ")")
-//	value          := "$" Ident | "true" | "false" | String | Number | Ident
+//	value          := "$" (Ident | Keyword) | "true" | "false" | String | Number | Ident
 func Parse(input string, target commonpb.QueryTarget) (*commonpb.QueryFilter, error) {
 	// Reject pathologically nested inputs BEFORE handing them to
 	// participle. Participle's recursive-descent parser would
