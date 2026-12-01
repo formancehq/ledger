@@ -10,6 +10,9 @@ func (m *GetAccountRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.GetAccountRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
 	}
+	if m == nil || m.Address == "" {
+		return &proto.AccountAddressEmpty{FieldError: proto.FieldError{Message: "ledger.GetAccountRequest", Path: "address", Rule: "non_zero", PublicMessage: "ledger account address must not be empty", Code: "ACCOUNT_ADDRESS_EMPTY"}}
+	}
 	return nil
 }
 
@@ -17,6 +20,9 @@ func (m *GetAccountRequest) ValidateInput() proto.ValidationError {
 func (m *GetTransactionRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.GetTransactionRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
+	}
+	if m == nil || m.TransactionId == 0 {
+		return &proto.TransactionIdRequired{FieldError: proto.FieldError{Message: "ledger.GetTransactionRequest", Path: "transaction_id", Rule: "non_zero", PublicMessage: "transaction ID must be non-zero", Code: "TRANSACTION_ID_REQUIRED"}}
 	}
 	return nil
 }
@@ -41,6 +47,47 @@ func (m *ListAccountsRequest) ValidateInput() proto.ValidationError {
 func (m *GetLedgerRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.GetLedgerRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *GetNumscriptRequest) ValidateInput() proto.ValidationError {
+	if m == nil || m.Name == "" {
+		return &proto.NumscriptNameRequired{FieldError: proto.FieldError{Message: "ledger.GetNumscriptRequest", Path: "name", Rule: "non_zero", PublicMessage: "numscript name is required", Code: "NUMSCRIPT_NAME_REQUIRED"}}
+	}
+	if m == nil || m.Ledger == "" {
+		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.GetNumscriptRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *ListNumscriptsRequest) ValidateInput() proto.ValidationError {
+	if m == nil || m.Ledger == "" {
+		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.ListNumscriptsRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *ListNumscriptVersionsRequest) ValidateInput() proto.ValidationError {
+	if m == nil || m.Ledger == "" {
+		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.ListNumscriptVersionsRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
+	}
+	if m == nil || m.Name == "" {
+		return &proto.NumscriptNameRequired{FieldError: proto.FieldError{Message: "ledger.ListNumscriptVersionsRequest", Path: "name", Rule: "non_zero", PublicMessage: "numscript name is required", Code: "NUMSCRIPT_NAME_REQUIRED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *GetTemplateUsageRequest) ValidateInput() proto.ValidationError {
+	if m == nil || m.Ledger == "" {
+		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.GetTemplateUsageRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
+	}
+	if m == nil || m.Name == "" {
+		return &proto.NumscriptNameRequired{FieldError: proto.FieldError{Message: "ledger.GetTemplateUsageRequest", Path: "name", Rule: "non_zero", PublicMessage: "numscript name is required", Code: "NUMSCRIPT_NAME_REQUIRED"}}
 	}
 	return nil
 }

@@ -1140,6 +1140,10 @@ func (impl *BucketServiceServerImpl) AggregateVolumes(ctx context.Context, req *
 }
 
 func (impl *BucketServiceServerImpl) GetNumscript(ctx context.Context, req *servicepb.GetNumscriptRequest) (*commonpb.NumscriptInfo, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	read := req.GetRead()
 
 	c, cleanup, err := impl.readController(ctx, read.GetCheckpointId())
@@ -1157,6 +1161,10 @@ func (impl *BucketServiceServerImpl) GetNumscript(ctx context.Context, req *serv
 // EN-1946's certified projection horizon, so this endpoint does not wait for a
 // read-index or audit-index certificate.
 func (impl *BucketServiceServerImpl) GetTemplateUsage(ctx context.Context, req *servicepb.GetTemplateUsageRequest) (*commonpb.TemplateUsage, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	c, cleanup, err := impl.readController(ctx, 0)
 	if err != nil {
 		return nil, err
@@ -1174,6 +1182,9 @@ func (impl *BucketServiceServerImpl) ListNumscripts(req *servicepb.ListNumscript
 	read := opts.GetRead()
 
 	if err := ValidateListOptions(opts, ListOptionsSupport{Reverse: true, CheckpointID: true}); err != nil {
+		return err
+	}
+	if err := req.ValidateInput(); err != nil {
 		return err
 	}
 
@@ -1211,6 +1222,10 @@ func (impl *BucketServiceServerImpl) ListNumscripts(req *servicepb.ListNumscript
 }
 
 func (impl *BucketServiceServerImpl) ListNumscriptVersions(ctx context.Context, req *servicepb.ListNumscriptVersionsRequest) (*servicepb.ListNumscriptVersionsResponse, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	read := req.GetRead()
 
 	c, cleanup, err := impl.readController(ctx, read.GetCheckpointId())
