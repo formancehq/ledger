@@ -1778,12 +1778,17 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 			!slices.Contains(prepared.requiredCapabilities, uint32(capabilities.StrictSigningKeyCreate)) && capabilities.RequiresStrictSigningKeyCreate(order) {
 			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.StrictSigningKeyCreate))
 		}
+		if capabilities.RequiresRevertReversePostingOrder(order) && !slices.Contains(prepared.requiredCapabilities, uint32(capabilities.RevertReversePostingOrder)) {
+			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.RevertReversePostingOrder))
+
+		}
 
 		perOrder[orderIdx] = p
 		aggregate.Merge(p)
 	}
 
 	prepared.needs = aggregate
+	slices.Sort(prepared.requiredCapabilities)
 	prepared.perOrder = perOrder
 	slices.Sort(prepared.requiredCapabilities)
 }

@@ -175,6 +175,32 @@ func TestStrictAccountTypesActivation(t *testing.T) {
 	require.False(t, Evaluate(state, []CapabilityID{StrictAccountTypes}, true, []Member{member}).Allowed)
 }
 
+func TestRevertCapabilityUsesDistinctIDAndPreservesStrictDeclaration(t *testing.T) {
+	t.Parallel()
+	revert := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: &raftcmdpb.RevertTransactionOrder{}},
+		}},
+	}}}
+	transaction := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
+		}},
+	}}}
+	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{revert, transaction}}}}
+	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(StrictAccountTypes), Active: true}}}
+	require.NoError(t, SelectForPolicy(proposal, policy))
+	require.Equal(t, []uint32{1, 2}, proposal.GetRequiredCapabilities())
+	data, err := proposal.MarshalVT()
+	require.NoError(t, err)
+	require.NoError(t, ValidateFinalProposal(data, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}))
+	proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
+	data, err = proposal.MarshalVT()
+	require.NoError(t, err)
+	require.Error(t, ValidateFinalProposal(data, []CapabilityID{StrictAccountTypes}))
+	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}, SupportedIDs())
+}
+
 func TestFromPolicyRoundTrip(t *testing.T) {
 	state := FromPolicy(&commonpb.ClusterPolicy{
 		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 99, Active: true}},

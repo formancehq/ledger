@@ -260,13 +260,13 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	// per-apply fields (Boundaries, LedgerInfo) are populated by the apply
 	// orchestrators.
 	ctx := &Context{
-		auditReplay:          auditReplay,
-		requiredCapabilities: slices.Clone(requiredCapabilities),
+		auditReplay:           auditReplay,
+		requiredCapabilities:  slices.Clone(requiredCapabilities),
 		reverseRevertPostings: slices.Contains(requiredCapabilities, uint32(capabilities.RevertReversePostingOrder)),
-		NumscriptCache:       p.numscriptCache,
-		CompiledTypes:        p.compiledTypesCache,
-		AssetCache:           p.assetCache,
-		batchInitialNextTxID: make(map[string]uint64),
+		NumscriptCache:        p.numscriptCache,
+		CompiledTypes:         p.compiledTypesCache,
+		AssetCache:            p.assetCache,
+		batchInitialNextTxID:  make(map[string]uint64),
 	}
 
 	ctx.metadataBudget = &commandMetadataBudget{}
@@ -534,17 +534,10 @@ func MarshalOrderBusinessIntent(order *raftcmdpb.Order, buf []byte) []byte {
 	return out
 }
 
-// hashOrder computes the request identity used for idempotency. A revert's
-// posting-order marker selects committed execution semantics, but an RC.4
-// request retried after upgrade must still match its frozen outcome. The audit
-// serialization retains the marker so replay preserves those semantics.
+// hashOrder computes the request identity used for idempotency. Revert posting
+// order is declared on the proposal, outside the order's business-intent hash,
+// so an RC.4 request retried after upgrade still matches its frozen outcome.
 func hashOrder(order *raftcmdpb.Order, buf []byte) (hash []byte, grownBuf []byte) {
-	revert := order.GetLedgerScoped().GetApply().GetRevertTransaction()
-	if revert != nil {
-		saved := revert.GetReversePostingOrder()
-		revert.ReversePostingOrder = false
-		defer func() { revert.ReversePostingOrder = saved }()
-	}
 	buf = MarshalOrderBusinessIntent(order, buf)
 
 	sum := blake3.Sum256(buf)

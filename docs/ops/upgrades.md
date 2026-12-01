@@ -112,16 +112,17 @@ The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
 barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service
 port and Membership address migration first ship after the published `rc.4`.
+Keep the original PVCs and committed history.
 Reverse-order reverts use capability ID 2, distinct from ID 1 for STRICT
-account-metadata validation. Keep the original PVCs and committed history.
+account-metadata validation.
 After every member runs a binary that advertises ID 2, its replicated
 activation must commit before new revert proposals can declare ID 2.
 Until activation, new reverts are rejected at admission and may be
 retried. Historical unmarked reverts replay with their original posting order,
 including their recorded audit result; the declaration does not rewrite stored
-transaction states, snapshots, backups, or audit entries. A rollback to RC.4
-after the first ID 2 revert is unsafe because RC.4 does not apply the new
-semantics.
+transaction states, snapshots, backups, or audit entries. A rollback to a
+binary without ID 2 support after the first ID 2 revert is unsafe because it
+cannot apply the new semantics.
 Every explicit-target `UpdatePreparedQuery` order must wait until the stopped
 `rc.3` to `rc.4` upgrade completes. Even when the target value is unchanged,
 the new processor records target fields in the audit log, so old and new voters

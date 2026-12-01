@@ -20,8 +20,8 @@ import (
 type CapabilityID uint32
 
 const (
-	StrictAccountTypes CapabilityID = 1
-	StrictSigningKeyCreate CapabilityID = 2
+	StrictAccountTypes        CapabilityID = 1
+	StrictSigningKeyCreate    CapabilityID = 2
 	RevertReversePostingOrder CapabilityID = 3
 )
 
@@ -154,6 +154,7 @@ func idsFromWire(ids []uint32) []CapabilityID {
 	for i, id := range ids {
 		result[i] = CapabilityID(id)
 	}
+
 	return result
 }
 
@@ -180,8 +181,9 @@ func ValidateFinalProposal(data []byte, declared []CapabilityID) error {
 	}
 	hasRevert := slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresRevertReversePostingOrder)
 	if hasRevert != slices.Contains(wire, RevertReversePostingOrder) {
-		return fmt.Errorf("%w: revert declaration does not match order marker", ErrInvalidDeclaration)
+		return fmt.Errorf("%w: revert declaration does not match proposal orders", ErrInvalidDeclaration)
 	}
+
 	return nil
 }
 

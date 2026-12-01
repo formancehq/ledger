@@ -134,14 +134,14 @@ assigned to `StrictAccountTypes`.
 
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.
-2. The order declares the capability that selects the behavior during FSM
-   apply.
+2. The proposal declares the capability that selects the behavior during FSM
+   apply and audit replay.
 
-The serialized proposal currently carries `required_capabilities` at proposal
-scope. That is sufficient only when every order in the proposal has the same
-semantic contract. A proposal can batch multiple orders, so a future change
-that mixes old and new semantics must either add a persisted marker to each
-order (and dispatch apply from that marker) or reject mixed-semantic batches.
+The serialized proposal carries `required_capabilities` at proposal scope. ID 1
+selects the account-metadata rule for applicable orders, while ID 2 selects the
+posting sequence for reverts. A mixed batch can declare both. A future change
+whose orders need different versions of the same semantic rule must add a
+persisted per-order marker or reject that mixed batch.
 The conceptual marker for a homogeneous proposal is:
 
 ```text
