@@ -21,16 +21,27 @@ deleted. Only history does.
 
 `op` is `ADD` (`0x01`) or `DEL` (`0x00`). The exists index uses the same shape
 with the null flag in place of the encoded value. The account-by-asset key is
-`[0x0C][ledger 64B][assetBase\x00][precision 1B][account\x00][seq BE8][ADD]`;
-its events are ADD-only because a historical touch is never revoked.
+`[0x0C][ledger 64B][assetBase\x00][precision 1B][account\x00][color\x00][seq BE8][op]`:
+its group is one volume cell, `account\x00color`. A posting appends `ADD` when
+its cell is still held once the proposal commits and `DEL` when the proposal
+evicted it (`LedgerLog.purged_volumes` or `ephemeral_volumes`); TRANSIENT cells
+append nothing. An account matches `has asset` while any of its cells for the
+asset resolves to `ADD`, so the account readers
+(`NewAccountAssetResolveIterator` and its reverse twin) emit each account once
+and skip its other cells. Colors, like accounts, contain no NUL.
 
-RC.5 stored the account-by-asset cell as a plain key ending at `account`, with
-an eight-byte first-touch sequence in its value. Forward and reverse readers
-interpret that row as a synthetic ADD at its stored sequence and resolve it
-in the same account group as any new event keys. New writes use only event
-keys. Invalid legacy stamps fail the read rather than becoming membership.
-This dual reader is required for frozen query checkpoints, whose read stores
-open read-only and cannot be swept by live GC.
+### Account-by-asset format marker
+
+`[0xFE][0x0A]` holds the account-by-asset format. `readstore.New` writes it
+into a store that holds no key yet. Earlier releases wrote per-account touch
+rows without color or eviction, which cannot answer membership and cannot be
+converted. At boot, the index builder finds a store without the marker and, in
+one batch, deletes the whole `0x0C` zone, returns every live account-asset
+index to an initial build at a fresh version, deletes its backfill cursor, and
+writes the marker. The normal boot path then schedules the backfill, and
+queries report the index as building until it completes. The query compiler
+refuses `has asset` on a read index without the marker: a frozen query
+checkpoint taken before the upgrade answers it with `INDEX_NOT_FOUND`.
 
 Two details are load-bearing:
 
@@ -49,11 +60,9 @@ at or below the pin decides — `ADD` means the entity matches, `DEL` or nothing
 means it does not. Groups never consult each other, so iteration stays one
 ordered scan (`iterator_event_resolve.go`).
 
-The forward and reverse readers share one row decoder for these three event
-zones. It reads the value only for an RC.5 account-by-asset row; current event
-keys carry their sequence and operation in the key. Traversal, seek bounds,
-and exhaustion proofs remain direction-specific. The GC reuses the decoder's
-legacy sequence. A malformed event makes the current GC slice fail without
+The forward and reverse readers and the GC share one key decoder for these
+three event zones. Traversal, seek bounds, and exhaustion proofs remain
+direction-specific. A malformed event makes the current GC slice fail without
 committing its queued deletes; the builder retries that zone and reports the
 error until the corrupt row is repaired.
 
@@ -78,6 +87,9 @@ the watermark is droppable **except** the latest, and that one survives only
 if it is an `ADD` (a `DEL` decides the same verdict as absence, so the whole
 dead group goes). Verdicts at every admissible pin are unchanged by a pass —
 that is a test, not a claim.
+
+In `0x0C` a group is one cell, so an evicted cell is reclaimed whole and the
+zone shrinks to the cells still held.
 
 The budget applies inside a group. Each slice compares adjacent events below
 the watermark and commits deletion of superseded predecessors. If a slice
@@ -157,10 +169,3 @@ pinned main handle (`MainHorizonKeep`) restores exactness without a format
 change. The reverse map (`0x03`) also keeps prompt deletion: it is builder
 bookkeeping, never query-facing, and the index builder maintains it
 as-is.
-
-For the live `0x0C` zone, the budgeted sweep converts each RC.5 plain row
-by atomically putting its sequence-keyed ADD event and deleting the plain key.
-It skips pruning that account group in the conversion pass; later watermark
-advances can prune redundant events. A crash before the batch commit leaves
-the old row; repeating the conversion is idempotent. Checkpoint copies retain
-the old rows and use the dual reader for their lifetime.

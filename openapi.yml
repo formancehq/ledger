@@ -9304,8 +9304,8 @@ components:
 
         - `{"$exists": {"metadata": "<key>"}}` — the metadata key is present.
 
-        - `{"$exists": {"asset": "<assetRef>"}}` — the account has ever held the asset
-          (`assetRef` is `BASE` or `BASE/PRECISION`, e.g. `USD/2`). Requires a READY
+        - `{"$exists": {"asset": "<assetRef>"}}` — the account holds a volume cell of the
+          asset (`assetRef` is `BASE` or `BASE/PRECISION`, e.g. `USD/2`). Requires a READY
           `account-asset` index.
 
 

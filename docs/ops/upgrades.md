@@ -53,18 +53,29 @@ and test a safe migration when a format changes. A full data wipe or external
 reconstruction is not an acceptable release upgrade. Beta and development
 revisions before `v3.0.0-rc.1` remain outside this guarantee.
 
-### Account-by-asset read-index format after RC.5
+### Account-by-asset index after RC.5
 
-RC.5 stored each account/asset first touch as a plain read-index key with an
-eight-byte sequence value. The subsequent event-key format keeps the read
-store online during the upgrade: new writes append ADD events, while forward
-and reverse readers treat an RC.5 row as an ADD at its stored sequence. The
-background event GC converts live RC.5 rows to event keys in bounded atomic
-batches. An interrupted pass can repeat safely; the old row remains readable
-until its conversion commits. Frozen query-checkpoint read stores are read-only
-and retain their RC.5 rows, so their reads continue to use the dual decoder
-for the checkpoint's lifetime. No read-index wipe or external rebuild is
-required for this format transition.
+`has asset` lists the accounts that hold a volume cell of the asset, in any
+color. An EPHEMERAL account stops matching once its cells for that asset are
+purged, whether the proposal that funded it or a later one drained it; a
+TRANSIENT account never matches; a NORMAL account keeps its cell at zero
+balance and keeps matching. RC.5 listed every account that had touched the
+asset, except an EPHEMERAL account funded and drained within one proposal, so
+the answer depended on how orders were grouped. Clients that expected drained
+EPHEMERAL accounts in `has asset` results no longer receive them.
+
+The read index records one event per volume cell. RC.5 rows carry neither
+color nor eviction and cannot be converted. On its first start, each upgraded
+replica deletes its account-by-asset rows and rebuilds every `account-asset`
+index from the retained log. The rebuild is local and automatic: no index is
+dropped or recreated through Raft, and no operator step is needed. Until a
+replica's rebuild completes, its `has asset` queries fail with
+`INDEX_BUILDING`; other filters are unaffected. A restart during the rebuild
+resumes it. During a rolling upgrade, RC.5 replicas keep their previous
+answers. Query checkpoints created before the upgrade keep their RC.5 rows and
+answer `has asset` with `INDEX_NOT_FOUND`; create a new checkpoint to query it.
+No persisted business data, Raft entry, audit record, or protocol revision
+changes, and no stopped upgrade is needed.
 
 **Maintainer-approved backup artifact exception (PR #2600):** the
 checkpoint-only backup release does not restore incremental export manifests

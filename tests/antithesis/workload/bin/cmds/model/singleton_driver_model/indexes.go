@@ -151,21 +151,18 @@ type workloadAsset struct {
 var workloadAssets = []workloadAsset{{"USD", 2}, {"EUR", 2}, {"COIN", 0}}
 
 // accountHasAsset reports whether addr is in the account-by-asset index for
-// (assetBase, precision): whether it has EVER touched that asset via a committed,
-// non-excluded posting. This is a monotonic history the oracle tracks (see
-// LedgerState.everAsset / recordAssetTouches), NOT the current volume set — an
-// account drained to zero and purged from the volume table still matches.
+// (assetBase, precision): whether it holds a volume cell of that asset in any
+// color. An account whose cells were all purged no longer matches.
 func accountHasAsset(ls oracle.LedgerState, addr, assetBase string, precision uint32) bool {
-	return ls.HasEverAsset(addr, assetBase, precision)
+	return ls.HoldsAsset(addr, assetBase, precision)
 }
 
 // assetWindow is the model's prediction of a bare has-asset ListAccounts page:
-// the accounts that ever touched (base, precision), in address order (reversed
-// when reverse), with the exclusive cursor applied and capped at pageSize —
-// mirroring accountWindow's pagination over the ever-touched set instead of the
-// current-volume universe.
+// the accounts holding (base, precision), in address order (reversed when
+// reverse), with the exclusive cursor applied and capped at pageSize —
+// mirroring accountWindow's pagination.
 func assetWindow(ls oracle.LedgerState, base string, precision uint32, cursor string, pageSize int, reverse bool) []string {
-	window := ls.EverAssetAccounts(base, precision)
+	window := ls.AssetHolders(base, precision)
 
 	if reverse {
 		reverseStrings(window)
@@ -203,7 +200,7 @@ func hasAssetTarget(f *commonpb.QueryFilter) (base string, precision uint32, ok 
 
 // genAccountAssetFilter rolls an AccountHasAsset leaf on a random workload
 // asset — the account-by-asset lifecycle path. Bare, its result set is exactly
-// EverAssetAccounts(base, precision); under a combinator, matchAccountFilterIn
+// AssetHolders(base, precision); under a combinator, matchAccountFilterIn
 // composes it with the current-account leaves.
 func genAccountAssetFilter(src *generation.Source) *commonpb.QueryFilter {
 	a := workloadAssets[int(generation.Choice(src, []uint8{0, 1, 2}))]

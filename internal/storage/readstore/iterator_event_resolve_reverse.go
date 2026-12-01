@@ -31,6 +31,10 @@ type ReverseEventResolveIterator struct {
 	seekPrefix []byte // the scan prefix, prepended to seek targets
 	prefixLen  int    // key bytes before the group identity
 	pin        uint64
+	// collapseCells yields the account of a live account\x00color group
+	// once, however many of its cells are live.
+	collapseCells bool
+	lastAccount   []byte
 
 	current   []byte
 	started   bool
@@ -39,9 +43,8 @@ type ReverseEventResolveIterator struct {
 	err       error
 }
 
-// NewReverseEventResolveIterator scans metadata, exists, or account-by-asset
-// groups at the pin, descending. It accepts RC.5 first-touch rows in the
-// account-by-asset zone for live migration and frozen query checkpoints.
+// NewReverseEventResolveIterator scans metadata or exists groups at the pin,
+// descending.
 func NewReverseEventResolveIterator(reader dal.PebbleReader, prefix []byte, pin uint64) (*ReverseEventResolveIterator, error) {
 	iter, err := reader.NewIter(&pebble.IterOptions{
 		LowerBound: prefix,
@@ -52,6 +55,18 @@ func NewReverseEventResolveIterator(reader dal.PebbleReader, prefix []byte, pin 
 	}
 
 	return &ReverseEventResolveIterator{iter: iter, seekPrefix: prefix, prefixLen: len(prefix), pin: pin}, nil
+}
+
+// NewReverseAccountAssetResolveIterator is the descending twin of
+// NewAccountAssetResolveIterator.
+func NewReverseAccountAssetResolveIterator(reader dal.PebbleReader, prefix []byte, pin uint64) (*ReverseEventResolveIterator, error) {
+	it, err := NewReverseEventResolveIterator(reader, prefix, pin)
+	if err != nil {
+		return nil, err
+	}
+	it.collapseCells = true
+
+	return it, nil
 }
 
 // settleFrom resolves groups backwards from the raw iterator's position until
@@ -73,7 +88,7 @@ func (it *ReverseEventResolveIterator) settleFrom(seekTarget []byte) bool {
 // preceding group.
 func (it *ReverseEventResolveIterator) settle() bool {
 	for it.iter.Valid() {
-		row, ok := parseIndexEventRow(it.iter, it.prefixLen)
+		row, ok := parseIndexEventRow(it.iter.Key(), it.prefixLen)
 		if !ok {
 			it.err = fmt.Errorf("malformed metadata event key %x", it.iter.Key())
 
@@ -85,7 +100,7 @@ func (it *ReverseEventResolveIterator) settle() bool {
 		decided := false
 
 		for it.iter.Valid() {
-			row, ok := parseIndexEventRow(it.iter, it.prefixLen)
+			row, ok := parseIndexEventRow(it.iter.Key(), it.prefixLen)
 			if !ok {
 				it.err = fmt.Errorf("malformed metadata event key %x", it.iter.Key())
 
@@ -106,6 +121,22 @@ func (it *ReverseEventResolveIterator) settle() bool {
 			if !it.iter.Prev() {
 				break
 			}
+		}
+
+		if it.collapseCells {
+			account, ok := accountOfAssetCell(group)
+			if !ok {
+				it.err = fmt.Errorf("malformed account-asset event group %x", group)
+
+				return false
+			}
+			if !live || bytes.Equal(account, it.lastAccount) {
+				continue
+			}
+			it.lastAccount = account
+			it.current = account
+
+			return true
 		}
 
 		if live {
@@ -166,6 +197,7 @@ func (it *ReverseEventResolveIterator) Seek(target []byte) bool {
 	// exhaustion still finds groups (the body re-seeks from target).
 	it.exhausted = false
 	it.started = true
+	it.lastAccount = nil
 
 	seekKey := make([]byte, 0, len(it.seekPrefix)+len(target)+1)
 	seekKey = append(seekKey, it.seekPrefix...)

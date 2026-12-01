@@ -138,24 +138,32 @@ At `CreateIndex`, `EMPTY` promotes a fresh version directly (`current > 0`, `pen
 ### Current account cells and historical transaction addresses
 
 Users must be able to discover a transaction by the exact posting address after
-an EPHEMERAL cell disappears from current account storage. Each log therefore
-has two posting exclusion sets: current memberships exclude TRANSIENT cells and
-the log's purged/ephemeral cells; immutable address mappings exclude TRANSIENT
-cells only. All keys include account, asset and color. The shared posting writer
-uses current exclusions for has-asset and historical exclusions for ANY, SOURCE
-and DESTINATION mappings, in live folding and both backfill engines. Cached
-proposal TRANSIENT sets remain immutable.
+an EPHEMERAL cell disappears from current account storage, while `has asset`
+lists only accounts that still hold a cell. Each log therefore classifies the
+cells its postings touch into two sets, keyed by account, asset and color: the
+proposal's TRANSIENT cells and the log's evicted (purged or ephemeral) cells.
+TRANSIENT cells produce no has-asset event and no address mapping. Evicted cells
+keep their ANY, SOURCE and DESTINATION mappings and record a has-asset `DEL`;
+every other cell records a has-asset `ADD`. The shared posting writer applies
+this in live folding and both backfill engines. Cached proposal TRANSIENT sets
+remain immutable.
 
-The account-by-asset index (`0x0C`) stores append-only ADD events keyed by
-ledger, asset base, precision, account, and fold sequence. The writer deduplicates
-identical events within a batch and never probes committed membership. A late
-historical backfill can append an earlier sequence after a live fold; readers
-resolve the latest event at or below their pin. The event GC uses the same
-lease watermark and committed-write epoch as metadata events, retaining the
-latest ADD below the watermark. Ledger deletion range-deletes the entire zone. The live GC also converts
-RC.5 first-touch rows to equivalent ADD events in bounded atomic batches.
-The reader accepts both formats because frozen query checkpoints keep their
-read-only copies of the old rows.
+The FSM decides eviction once a proposal commits and stamps it on every log of
+the proposal that touched the cell, so a cell funded and drained inside one
+proposal records only `DEL` events, exactly as when the drain comes in a later
+proposal: membership does not depend on how orders were grouped.
+
+The account-by-asset index (`0x0C`) stores append-only cell events keyed by
+ledger, asset base, precision, account, color, and fold sequence (see
+[read-store event keys](../read-path/readstore-event-keys.md)). The writer
+deduplicates identical events within a batch and never probes committed
+membership. A late historical backfill can append an earlier sequence after a
+live fold; readers resolve the latest event of each cell at or below their pin.
+The event GC uses the same lease watermark and committed-write epoch as metadata
+events and reclaims evicted cells whole. Ledger deletion range-deletes the
+entire zone. A read store written before per-cell events lacks the format
+marker; boot deletes the zone and rebuilds every live account-asset index by
+backfill (`upgradeAccountAssetFormat`).
 
 The work stays linear in posting count, with constant-time membership probes and
 at most four historical puts per posting (two ANY, one SOURCE, one DESTINATION)

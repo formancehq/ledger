@@ -1,6 +1,8 @@
 package readstore
 
 import (
+	"bytes"
+
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -117,19 +119,32 @@ func EntityExistsEventKeyV(
 		Consume()
 }
 
-// AccountByAssetEventKey records one touch of an asset cell by an account.
-// Repeated touches append ADD events so a pinned reader can resolve membership
-// even when a backfill discovers an earlier touch after a live fold.
+// AccountByAssetEventKey records that a posting left the account's
+// (asset, color) volume cell held (ADD) or evicted (DEL) at seq. The group is
+// the cell, account\x00color; an account matches while any of its cells for
+// the asset is held. Colors, like accounts, never contain NUL.
 //
-// [0x0C][ledger 64B][assetBase\x00][precision][account\x00][seq BE8][ADD].
-func AccountByAssetEventKey(kb *dal.KeyBuilder, ledgerName, assetBase string, precision uint8, account string, seq uint64) []byte {
+// [0x0C][ledger 64B][assetBase\x00][precision][account\x00][color\x00][seq BE8][op].
+func AccountByAssetEventKey(kb *dal.KeyBuilder, ledgerName, assetBase string, precision uint8, account, color string, seq uint64, op byte) []byte {
 	return kb.Reset().
 		PutByte(PrefixAccountByAsset).
 		PutLedgerNameFixed(ledgerName).
 		PutStringNull(assetBase).
 		PutByte(precision).
 		PutStringNull(account).
+		PutStringNull(color).
 		PutUint64(seq).
-		PutByte(IndexEventAdd).
+		PutByte(op).
 		Consume()
+}
+
+// accountOfAssetCell returns the account of an account-by-asset event group
+// (account\x00color), or false when the group lacks the color separator.
+func accountOfAssetCell(group []byte) ([]byte, bool) {
+	i := bytes.IndexByte(group, indexEventTerminator)
+	if i <= 0 {
+		return nil, false
+	}
+
+	return group[:i], true
 }

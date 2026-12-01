@@ -107,11 +107,10 @@ func targetParityLeaf(t *testing.T, target commonpb.QueryTarget) *commonpb.Query
 	}
 }
 
-// An empty And contributes a universe operand, and on ACCOUNTS the universe —
-// the main store's volume ∪ metadata rows — is narrower than the has-asset
-// leaf: a drained ephemeral account keeps its monotonic abya row after
-// applyEphemeralPurge deletes its volume row, and the stamp gate keeps serving
-// it. So a conjunction over has-asset narrows when it acquires that operand.
+// An empty And contributes a universe operand: on ACCOUNTS, the main store's
+// volume ∪ metadata rows. The fixture gives the has-asset leaf a held cell for
+// an account the universe omits, so a conjunction over has-asset narrows when
+// it acquires that operand.
 //
 // This is the engine's existing shape, not something the empty And introduces:
 // compileNot builds NotIterator(universe, child), so a NOT arm acquires the
@@ -127,7 +126,7 @@ func TestCompileEmptyAnd_UniverseOperandOnAccounts(t *testing.T) {
 
 	batch := store.NewBatch()
 	require.NoError(t, batch.SetBytes(
-		readstore.AccountByAssetEventKey(dal.NewKeyBuilder(), parityLedger, parityAsset, parityAssetPrecision, drained, parityPin-1),
+		readstore.AccountByAssetEventKey(dal.NewKeyBuilder(), parityLedger, parityAsset, parityAssetPrecision, drained, "", parityPin-1, readstore.IndexEventAdd),
 		nil))
 	require.NoError(t, batch.Commit())
 

@@ -234,6 +234,12 @@ writes no audit entry or idempotency record, and an audited failure persists the
 same details. No capability, persisted migration, wire revision, or
 stopped-upgrade boundary is needed.
 
+The per-cell has-asset index (EN-3436) changes only `common.proto` comments,
+the read-store index builder and the query compiler. The FSM writes the same
+purged and ephemeral volume annotations, and every voter applies committed
+entries identically. No capability, migration of committed state, wire
+revision, or stopped-upgrade boundary is needed.
+
 The sink and mirror source shape checks are admission-only. They reject
 incomplete sink configurations and a mirror source on a normal ledger before
 proposing the order. A voter running the change still applies every

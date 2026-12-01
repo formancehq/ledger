@@ -22,8 +22,10 @@ import (
 // Two shapes share the implementation:
 //
 //   - point form (NewEventResolveIterator): the prefix runs through the
-//     encoded value, nullFlag, or asset/precision, so a group IS an entity and Current()
-//     yields it directly. The absolute Seek contract
+//     encoded value or nullFlag, so a group IS an entity and Current()
+//     yields it directly. NewAccountAssetResolveIterator is the point form
+//     over account-by-asset cells: a group is account\x00color, and an
+//     account is yielded once when any of its cells is live. The absolute Seek contract
 //     (iterator-seek-contract.md) holds: a seek positions at the first event
 //     key of the first group whose entity >= target and resolves forward.
 //   - range form (NewEventResolveRangeIterator): the bounds span several
@@ -42,6 +44,10 @@ type EventResolveIterator struct {
 	emitOffset int    // group bytes to strip when emitting the entity
 	pin        uint64
 	rangeMode  bool
+	// collapseCells yields the account of a live account\x00color group
+	// once, however many of its cells are live.
+	collapseCells bool
+	lastAccount   []byte
 
 	current   []byte
 	started   bool
@@ -54,9 +60,7 @@ type EventResolveIterator struct {
 // iterator without materializing it first — see NewEventResolveRangeIterator.
 var errInvariantEventRangeSeek = errors.New("invariant: EventResolveIterator range form Seek called; materialize into a SliceIterator before composing")
 
-// NewEventResolveIterator scans metadata, exists, or account-by-asset groups
-// as of pin. Account-by-asset also accepts RC.5 first-touch rows whose value
-// holds the sequence; frozen query checkpoints may retain those rows.
+// NewEventResolveIterator scans metadata or exists groups as of pin.
 func NewEventResolveIterator(reader dal.PebbleReader, prefix []byte, pin uint64) (*EventResolveIterator, error) {
 	iter, err := reader.NewIter(&pebble.IterOptions{
 		LowerBound: prefix,
@@ -67,6 +71,19 @@ func NewEventResolveIterator(reader dal.PebbleReader, prefix []byte, pin uint64)
 	}
 
 	return &EventResolveIterator{iter: iter, seekPrefix: prefix, prefixLen: len(prefix), pin: pin}, nil
+}
+
+// NewAccountAssetResolveIterator scans the account-by-asset cells under an
+// AccountByAssetPrefix as of pin and yields each account holding at least one
+// live cell, in account order.
+func NewAccountAssetResolveIterator(reader dal.PebbleReader, prefix []byte, pin uint64) (*EventResolveIterator, error) {
+	it, err := NewEventResolveIterator(reader, prefix, pin)
+	if err != nil {
+		return nil, err
+	}
+	it.collapseCells = true
+
+	return it, nil
 }
 
 // NewEventResolveRangeIterator scans events across the value range
@@ -100,7 +117,7 @@ func (it *EventResolveIterator) settleFrom(seekTarget []byte) bool {
 
 func (it *EventResolveIterator) settle() bool {
 	for it.iter.Valid() {
-		row, ok := parseIndexEventRow(it.iter, it.prefixLen)
+		row, ok := parseIndexEventRow(it.iter.Key(), it.prefixLen)
 		if !ok {
 			it.err = fmt.Errorf("malformed metadata event key %x", it.iter.Key())
 
@@ -111,7 +128,7 @@ func (it *EventResolveIterator) settle() bool {
 		live := false
 
 		for it.iter.Valid() {
-			row, ok := parseIndexEventRow(it.iter, it.prefixLen)
+			row, ok := parseIndexEventRow(it.iter.Key(), it.prefixLen)
 			if !ok {
 				it.err = fmt.Errorf("malformed metadata event key %x", it.iter.Key())
 
@@ -122,9 +139,8 @@ func (it *EventResolveIterator) settle() bool {
 				break
 			}
 
-			// Event keys are seq-ascending. An RC.5 plain row sorts first
-			// regardless of its stamp, but 0x0C only has ADD events, so any
-			// visible row makes that account a member at the pin.
+			// Event keys are seq-ascending: the last one at or below the pin
+			// decides.
 			if row.seq <= it.pin {
 				live = row.op == IndexEventAdd
 			}
@@ -132,6 +148,22 @@ func (it *EventResolveIterator) settle() bool {
 			if !it.iter.Next() {
 				break
 			}
+		}
+
+		if it.collapseCells {
+			account, ok := accountOfAssetCell(group)
+			if !ok {
+				it.err = fmt.Errorf("malformed account-asset event group %x", group)
+
+				return false
+			}
+			if !live || bytes.Equal(account, it.lastAccount) {
+				continue
+			}
+			it.lastAccount = account
+			it.current = account
+
+			return true
 		}
 
 		if live {
@@ -195,6 +227,7 @@ func (it *EventResolveIterator) Seek(target []byte) bool {
 	// exhaustion still finds groups (the body re-seeks from target).
 	it.exhausted = false
 	it.started = true
+	it.lastAccount = nil
 
 	seekKey := make([]byte, 0, len(it.seekPrefix)+len(target))
 	seekKey = append(seekKey, it.seekPrefix...)

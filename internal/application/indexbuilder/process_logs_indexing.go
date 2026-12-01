@@ -395,35 +395,34 @@ func (b *Builder) indexPostingAddressMappings(
 	excludedVolumes *postingExclusions,
 ) error {
 	wb := b.wb
-	var current, historical map[domain.AccountAssetKey]struct{}
+	var transient, evicted map[domain.AccountAssetKey]struct{}
 	if excludedVolumes != nil {
-		current, historical = excludedVolumes.current, excludedVolumes.historical
+		transient, evicted = excludedVolumes.transient, excludedVolumes.evicted
 	}
-	sourceExcluded := isExcluded(current, source, asset, color)
-	destinationExcluded := isExcluded(current, destination, asset, color)
+	sourceExcluded := isExcluded(transient, source, asset, color)
+	destinationExcluded := isExcluded(transient, destination, asset, color)
 
-	// Account has-asset index: record every (account, assetBase, precision) a
-	// posting touches, for both source and destination, skipping excluded
-	// (transient/purged) volumes. Routed through the shared posting walk so
-	// created and reverted transactions are both covered.
+	// Account has-asset index: record whether each (account, asset, color)
+	// cell a posting touches is held (ADD) or evicted (DEL) once its proposal
+	// commits, for both source and destination. Routed through the shared
+	// posting walk so created and reverted transactions are both covered.
 	if cfg.isAccountBuiltinIndexed(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET) {
 		assetBase, precision := domain.ParseAssetPrecision(asset)
 
 		if !sourceExcluded {
-			if err := b.writeAccountByAssetDedup(kb, ledger, source, assetBase, precision); err != nil {
+			op := cellEventOp(evicted, source, asset, color)
+			if err := b.writeAccountByAssetDedup(kb, ledger, source, color, assetBase, precision, op); err != nil {
 				return err
 			}
 		}
 
 		if !destinationExcluded {
-			if err := b.writeAccountByAssetDedup(kb, ledger, destination, assetBase, precision); err != nil {
+			op := cellEventOp(evicted, destination, asset, color)
+			if err := b.writeAccountByAssetDedup(kb, ledger, destination, color, assetBase, precision, op); err != nil {
 				return err
 			}
 		}
 	}
-
-	sourceExcluded = isExcluded(historical, source, asset, color)
-	destinationExcluded = isExcluded(historical, destination, asset, color)
 
 	if indexAny {
 		if !sourceExcluded {
@@ -456,16 +455,26 @@ func (b *Builder) indexPostingAddressMappings(
 	return nil
 }
 
-// writeAccountByAssetDedup appends each touch once per sequence in this batch.
-// Earlier backfill sequences can arrive after later live folds, so committed
-// membership cannot be used to suppress an event.
-func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, assetBase string, precision uint8) error {
-	key := readstore.AccountByAssetEventKey(kb, ledger, assetBase, precision, account, b.wb.EventSequence())
+// cellEventOp is the has-asset event for a touched cell: DEL when its
+// proposal evicted it, ADD otherwise.
+func cellEventOp(evicted map[domain.AccountAssetKey]struct{}, account, asset, color string) byte {
+	if isExcluded(evicted, account, asset, color) {
+		return readstore.IndexEventDel
+	}
+
+	return readstore.IndexEventAdd
+}
+
+// writeAccountByAssetDedup appends each cell event once per sequence in this
+// batch. Earlier backfill sequences can arrive after later live folds, so
+// committed membership cannot be used to suppress an event.
+func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, color, assetBase string, precision uint8, op byte) error {
+	key := readstore.AccountByAssetEventKey(kb, ledger, assetBase, precision, account, color, b.wb.EventSequence(), op)
 	sk := string(key)
 	if _, ok := b.seenAcctAsset[sk]; ok {
 		return nil
 	}
-	if err := b.wb.WriteAccountByAssetIndex(kb, ledger, account, assetBase, precision); err != nil {
+	if err := b.wb.WriteAccountByAssetIndex(kb, ledger, account, color, assetBase, precision, op); err != nil {
 		return err
 	}
 	b.seenAcctAsset[sk] = struct{}{}
@@ -624,11 +633,9 @@ func cloneBytes(b []byte) []byte {
 	return c
 }
 
-// isExcluded returns true if the (account, asset, color) tuple is in the
-// excluded set (transient or purged ephemeral). All three dimensions matter
-// — a multi-bucket account may have one (asset, color) purged while another
-// color of the same asset stays kept, and we must not over-skip mappings for
-// the kept bucket.
+// isExcluded returns true if the (account, asset, color) tuple is in the set.
+// All three dimensions matter: one color of an asset can be transient or
+// evicted while another color of the same asset stays kept.
 func isExcluded(excluded map[domain.AccountAssetKey]struct{}, account, asset, color string) bool {
 	if excluded == nil {
 		return false

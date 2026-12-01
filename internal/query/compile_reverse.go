@@ -696,7 +696,7 @@ func compileAccountHasAssetConditionRev(ctx *compileCtx, c *commonpb.AccountHasA
 	}
 
 	// Resolve the same event history at the same pin in descending order.
-	iter, pErr := readstore.NewReverseEventResolveIterator(ctx.indexReader, prefix, ctx.pin)
+	iter, pErr := readstore.NewReverseAccountAssetResolveIterator(ctx.indexReader, prefix, ctx.pin)
 	if pErr != nil {
 		return nil, fmt.Errorf("creating reverse has-asset prefix iterator: %w", pErr)
 	}

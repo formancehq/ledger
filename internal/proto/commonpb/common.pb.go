@@ -6259,9 +6259,9 @@ type LedgerLog struct {
 	// pre-existing non-zero balance in Pebble and this log brought it back to
 	// zero, causing the volume to be evicted from the attribute store at
 	// commit. Purged is DISJOINT from ephemeral_volumes and new_kept_volumes.
-	// The index builder excludes purged and ephemeral cells from current
-	// has-asset memberships, but preserves their historical transaction
-	// address mappings. Only TRANSIENT cells are excluded from history. The usagebuilder
+	// The index builder records purged and ephemeral cells as no longer held
+	// for has-asset, but preserves their historical transaction address
+	// mappings. Only TRANSIENT cells are excluded from history. The usagebuilder
 	// subtracts len(purged_volumes) from VolumeCount — a draining eviction
 	// decreases the live cardinality by one.
 	PurgedVolumes []*TouchedVolume `protobuf:"bytes,4,rep,name=purged_volumes,json=purgedVolumes,proto3" json:"purged_volumes,omitempty"`
@@ -6275,7 +6275,7 @@ type LedgerLog struct {
 	// THIS log — pure ephemeral. Written to Pebble briefly then evicted at
 	// commit. Contributes +0 to VolumeCount (was zero, is zero after commit)
 	// and is tracked separately so:
-	//   - the index builder can skip current has-asset memberships for them
+	//   - the index builder can record them as no longer held for has-asset
 	//     (via purged_volumes ∪ ephemeral_volumes), while retaining history;
 	//   - the log payload does not duplicate ephemeral tuples in two lists
 	//     (previous encoding carried them in both purged_volumes AND
@@ -20254,10 +20254,12 @@ func (x *LogBuiltinUintCondition) GetCond() *UintCondition {
 	return nil
 }
 
-// AccountHasAssetCondition matches accounts that have ever held a volume cell
-// for the given asset (base + precision). Volume-cell presence semantics, not
-// balance. Resolved exclusively via the ACCT_BUILTIN_INDEX_ASSET readstore
-// index; there is no on-scan fallback.
+// AccountHasAssetCondition matches accounts that hold a volume cell for the
+// given asset (base + precision) in any color. Volume-cell presence semantics,
+// not balance: a NORMAL account drained to zero keeps its cell, an EPHEMERAL
+// account stops matching once its cells are purged, and a TRANSIENT account
+// never holds one. Resolved exclusively via the ACCT_BUILTIN_INDEX_ASSET
+// readstore index; there is no on-scan fallback.
 type AccountHasAssetCondition struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AssetBase     string                 `protobuf:"bytes,1,opt,name=asset_base,json=assetBase,proto3" json:"asset_base,omitempty"`

@@ -328,14 +328,14 @@ func TestGlobalState_Apply_TransientBalancedPersistedRowNotGrandfathered(t *test
 	require.Equal(t, domain.ErrReasonTransientAccountNonZero, revert.Reason)
 }
 
-// Asset touches land in everAsset iff the cell escapes the server's exclusion
-// projection, which is derived at END of bulk (end-of-bulk chart, final merged
-// volumes) — not per order.
-func TestGlobalState_Apply_AssetTouchExclusions(t *testing.T) {
+// An account holds an asset while it has a persisted volume cell for it, as
+// decided at END of bulk (end-of-bulk chart, final merged volumes) — not per
+// order.
+func TestGlobalState_Apply_AssetHolders(t *testing.T) {
 	t.Parallel()
 
 	// Transient at order time but un-churned within the same bulk: the
-	// end-of-bulk chart classifies the cell NORMAL, so the touch is recorded.
+	// end-of-bulk chart classifies the cell NORMAL, kept at zero balance.
 	churned := NewGlobalState().Apply(bulkOf(
 		oracletest.AddTypeReqP("t", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
 		oracletest.TxReq("world", "t:1", "USD", 5),
@@ -343,40 +343,43 @@ func TestGlobalState_Apply_AssetTouchExclusions(t *testing.T) {
 		oracletest.RemoveTypeReq("t"),
 	))
 	require.True(t, churned.OK)
-	require.True(t, churned.State.Ledger("L").HasEverAsset("t:1", "USD", 0))
+	require.True(t, churned.State.Ledger("L").HoldsAsset("t:1", "USD", 0))
 
 	// Steady-state transient (zero pre-bulk value, transient at end of bulk):
-	// carried on TransientVolumes, never recorded.
+	// never persisted.
 	steady := NewGlobalState().Apply(bulkOf(
 		oracletest.AddTypeReqP("t", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
 		oracletest.TxReq("world", "t:1", "USD", 5),
 		oracletest.TxReq("t:1", "world", "USD", 5),
 	))
 	require.True(t, steady.OK)
-	require.False(t, steady.State.Ledger("L").HasEverAsset("t:1", "USD", 0))
+	require.False(t, steady.State.Ledger("L").HoldsAsset("t:1", "USD", 0))
 
 	eph := NewGlobalState().Apply(bulkOf(oracletest.AddTypeReqP("e", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL))).State
 
 	// Ephemeral drained across two orders of one bulk: the purge is decided on
-	// the end-of-bulk balance, so the touch is excluded even though the first
-	// order left the cell non-zero.
+	// the end-of-bulk balance, so the cell is never held even though the first
+	// order left it non-zero.
 	drained := eph.Apply(bulkOf(
 		oracletest.TxReq("world", "e:1", "USD", 5),
 		oracletest.TxReq("e:1", "world", "USD", 5),
 	))
 	require.True(t, drained.OK)
-	require.False(t, drained.State.Ledger("L").HasEverAsset("e:1", "USD", 0))
+	require.False(t, drained.State.Ledger("L").HoldsAsset("e:1", "USD", 0))
 
-	// Ephemeral left non-zero: kept, recorded.
+	// Ephemeral left non-zero: held until a later bulk drains it.
 	kept := eph.Apply(bulkOf(oracletest.TxReq("world", "e:1", "USD", 5)))
 	require.True(t, kept.OK)
-	require.True(t, kept.State.Ledger("L").HasEverAsset("e:1", "USD", 0))
+	require.True(t, kept.State.Ledger("L").HoldsAsset("e:1", "USD", 0))
+	drainedLater := kept.State.Apply(bulkOf(oracletest.TxReq("e:1", "world", "USD", 5)))
+	require.True(t, drainedLater.OK)
+	require.False(t, drainedLater.State.Ledger("L").HoldsAsset("e:1", "USD", 0))
 
-	// Exclusion is per (account, asset) cell: a recorded USD touch survives a
-	// later bulk whose EUR wash on the same (now transient) account is excluded.
+	// Holding is per (account, asset) cell: a held USD cell survives a later
+	// bulk whose EUR wash on the same (now transient) account is never persisted.
 	funded := NewGlobalState().Apply(bulkOf(oracletest.TxReq("world", "g:1", "USD", 5)))
 	require.True(t, funded.OK)
-	require.True(t, funded.State.Ledger("L").HasEverAsset("g:1", "USD", 0))
+	require.True(t, funded.State.Ledger("L").HoldsAsset("g:1", "USD", 0))
 
 	washed := funded.State.Apply(bulkOf(
 		oracletest.AddTypeReqP("g", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
@@ -384,8 +387,8 @@ func TestGlobalState_Apply_AssetTouchExclusions(t *testing.T) {
 		oracletest.TxReq("g:1", "world", "EUR", 3),
 	))
 	require.True(t, washed.OK)
-	require.True(t, washed.State.Ledger("L").HasEverAsset("g:1", "USD", 0))
-	require.False(t, washed.State.Ledger("L").HasEverAsset("g:1", "EUR", 0))
+	require.True(t, washed.State.Ledger("L").HoldsAsset("g:1", "USD", 0))
+	require.False(t, washed.State.Ledger("L").HoldsAsset("g:1", "EUR", 0))
 }
 
 func TestGlobalState_Apply_EphemeralPurge(t *testing.T) {
@@ -1165,9 +1168,7 @@ func TestGlobalState_Apply_HistoricalAddressExclusions(t *testing.T) {
 				}
 				require.Equal(t, want, bits, "transaction %d", i+1)
 			}
-			if !tc.preexisting {
-				require.False(t, ls.HasEverAsset("a:1", "USD", 0), "current asset exclusion remains unchanged")
-			}
+			require.False(t, ls.HoldsAsset("a:1", "USD", 0), "a purged cell is no longer held")
 		})
 	}
 }

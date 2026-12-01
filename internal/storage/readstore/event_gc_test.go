@@ -130,7 +130,10 @@ func TestGCEventZone(t *testing.T) {
 
 	// The survivors are exactly: live@25(ADD), old@10(ADD), span@10(ADD), span@40(DEL).
 	remaining := 0
-	it, err := s.DB().NewIter(nil)
+	it, err := s.DB().NewIter(&pebble.IterOptions{
+		LowerBound: []byte{PrefixMetadataIndex},
+		UpperBound: IncrementBytes([]byte{PrefixMetadataIndex}),
+	})
 	require.NoError(t, err)
 	defer func() { _ = it.Close() }()
 	for it.First(); it.Valid(); it.Next() {
@@ -195,7 +198,7 @@ func TestGCEventZone_HotGroupAndLateBackfill(t *testing.T) {
 			return EntityExistsEventKeyV(kb, "l", NamespaceAccount, "k", 1, false, []byte("a"), seq, IndexEventAdd)
 		}},
 		{"asset", PrefixAccountByAsset, func(kb *dal.KeyBuilder, seq uint64) []byte {
-			return AccountByAssetEventKey(kb, "l", "USD", 2, "accounts:a", seq)
+			return AccountByAssetEventKey(kb, "l", "USD", 2, "accounts:a", "", seq, IndexEventAdd)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -285,7 +288,7 @@ func BenchmarkGCEventZone_HotAssetSlice(b *testing.B) {
 		kb := dal.NewKeyBuilder()
 		batch := db.NewBatch()
 		for seq := uint64(1); seq <= 100_000; seq++ {
-			if err := batch.Set(AccountByAssetEventKey(kb, "l", "USD", 2, "accounts:hot", seq), nil, nil); err != nil {
+			if err := batch.Set(AccountByAssetEventKey(kb, "l", "USD", 2, "accounts:hot", "", seq, IndexEventAdd), nil, nil); err != nil {
 				b.Fatal(err)
 			}
 		}

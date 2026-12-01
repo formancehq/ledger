@@ -41,6 +41,10 @@ func newLedgerIndexConfig() *ledgerIndexConfig {
 // and are reserved for audit-style indexes (see #436); they aren't tied
 // to any ledger and don't trigger per-ledger backfill paths.
 func (b *Builder) initIndexConfig(ctx context.Context) (err error) {
+	if err := b.upgradeAccountAssetFormat(); err != nil {
+		return fmt.Errorf("upgrading account-asset index format: %w", err)
+	}
+
 	snapshot := b.readStore.NewSnapshot()
 	defer func() {
 		if closeErr := snapshot.Close(); closeErr != nil {

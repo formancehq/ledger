@@ -15,11 +15,11 @@ func TestAccountAssetEventsPinAndLeaseGC(t *testing.T) {
 	kb := dal.NewKeyBuilder()
 	prefix := AccountByAssetPrefix(kb, "ledger", "USD", 2)
 	for _, seq := range []uint64{10, 5} { // backfill arrives after the live fold
-		require.NoError(t, store.DB().Set(AccountByAssetEventKey(kb, "ledger", "USD", 2, "accounts:a", seq), nil, pebble.NoSync))
+		require.NoError(t, store.DB().Set(AccountByAssetEventKey(kb, "ledger", "USD", 2, "accounts:a", "", seq, IndexEventAdd), nil, pebble.NoSync))
 	}
 	read := func(pin uint64) []string {
 		t.Helper()
-		it, err := NewEventResolveIterator(store.DB(), prefix, pin)
+		it, err := NewAccountAssetResolveIterator(store.DB(), prefix, pin)
 		require.NoError(t, err)
 		defer it.Close()
 		var got []string

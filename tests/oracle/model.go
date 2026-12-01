@@ -138,28 +138,12 @@ type LedgerState struct {
 	// rewrite pending; dies with the index on removal.
 	retypeWindows Map[string, uint32]
 
-	// everAsset is the account-by-asset index projection: the set of
-	// (account, assetBase, precision) any committed, non-excluded posting has ever
-	// touched, on either side. This is the exact set the has-asset filter serves
-	// (see recordAssetTouches) — a monotonic history, NOT the current volume set:
-	// an account drained to zero and purged from the volume table stays here.
-	everAsset Map[assetTouch, struct{}]
-
 	// compiledChart memoizes compiled() for the current types value — nil means
 	// not yet compiled (an empty chart compiles to a non-nil empty slice). Every
 	// types rebind must reset it to nil. Derived state: never mutated in place
 	// (only replaced), so forks may share it, and it is no part of the state's
 	// identity (collections/Fingerprint exclude it).
 	compiledChart []accounttype.CompiledType
-}
-
-// assetTouch identifies one account's historical touch of an (assetBase,
-// precision) pair — a member of the account-by-asset index the has-asset filter
-// reads. precision is uint32 to match AccountHasAssetCondition.
-type assetTouch struct {
-	address   string
-	base      string
-	precision uint32
 }
 
 func NewLedgerState() LedgerState {
@@ -180,7 +164,6 @@ func NewLedgerState() LedgerState {
 		numscripts:      NewMap[NumscriptKey, string](numscriptKeyComparer{}, numscriptTerm),
 		retypeWindows:   NewMap[string, uint32](stringComparer{}, retypeWindowTerm),
 		logs:            NewList[*logRecord](logTerm),
-		everAsset:       NewMap[assetTouch, struct{}](assetTouchComparer{}, assetTouchTerm),
 	}
 }
 
@@ -203,7 +186,7 @@ func (s *LedgerState) collections() []interface {
 	}{
 		s.types, s.volumes, s.metadata, s.ledgerMeta,
 		s.accountFieldTypes, s.ledgerFieldTypes, s.transactionFieldTypes,
-		s.txs, s.indexes, s.preparedQueries, s.numscripts, s.everAsset, s.logs, s.retypeWindows,
+		s.txs, s.indexes, s.preparedQueries, s.numscripts, s.logs, s.retypeWindows,
 	}
 }
 
@@ -343,41 +326,6 @@ func retypeWindowTerm(canonical string, typeMask uint32) Digest {
 	t.u64(uint64(typeMask))
 
 	return t.sum()
-}
-
-// assetTouchTerm fingerprints one ever-touched (account, assetBase, precision)
-// member. Derivable from the tx log + chart, but two partial candidate-base
-// foldings can reach equal logs with a different ever-touched set (types added
-// at different points change per-order purge exclusion), so the set carries
-// its own terms to keep dedup from collapsing bases that predict different
-// has-asset outcomes.
-func assetTouchTerm(k assetTouch, _ struct{}) Digest {
-	t := newTerm("EA")
-	t.str(k.address, k.base)
-	t.u64(uint64(k.precision))
-
-	return t.sum()
-}
-
-type assetTouchComparer struct{}
-
-func (assetTouchComparer) Compare(a, b assetTouch) int {
-	if c := strings.Compare(a.address, b.address); c != 0 {
-		return c
-	}
-
-	if c := strings.Compare(a.base, b.base); c != 0 {
-		return c
-	}
-
-	switch {
-	case a.precision < b.precision:
-		return -1
-	case a.precision > b.precision:
-		return 1
-	default:
-		return 0
-	}
 }
 
 func txRefTerm(ref string, id int) Digest {
@@ -1102,7 +1050,6 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			return ApplyResult{OK: false, Reason: reason, State: g, Orders: orders}
 		}
 
-		ls.recordAssetTouches(&base, cells)
 		ls.recordIndexedAddrs(&base, uint64(base.Txs().Len())+1)
 
 		purged := ls.purgeZeroBalance(cells)
@@ -1853,77 +1800,6 @@ func (s *LedgerState) applyPostingsInto(pcv map[VolumeKey]VolumePair, postings [
 	return pcv, ""
 }
 
-// recordAssetTouches folds this bulk's touched cells into the ever-touched
-// account-by-asset set, mirroring the read-store index writer. The index
-// builder walks every posting and skips cells in the exclusion projection
-// (LedgerLog.PurgedVolumes ∪ AppliedProposal.TransientVolumes), which the FSM
-// derives at END of bulk from the final merged volumes and the end-of-bulk
-// chart (partitionVolumes). Mirrored per touched cell:
-//
-//   - TRANSIENT-matched, all-zero pre-bulk value: steady-state transient —
-//     carried on TransientVolumes, excluded.
-//   - TRANSIENT-matched, non-zero pre-bulk value (grandfathered) or
-//     EPHEMERAL-matched: excluded when the bulk leaves the cell at zero
-//     balance (purged), recorded otherwise.
-//   - NORMAL or unmatched: always recorded.
-//
-// base is the pre-bulk state (the preloaded Old the server classifies on). A
-// touch is permanent once recorded (the index never deletes keys), so a purge
-// in a LATER bulk does not un-record it. Must run before purgeZeroBalance —
-// the classification reads the pre-purge end-of-bulk balance.
-func (s *LedgerState) recordAssetTouches(base *LedgerState, touched map[VolumeKey]bool) {
-	compiled := s.compiled()
-	for key := range touched {
-		if s.cellExcluded(base, key, compiled) {
-			continue
-		}
-
-		assetBase, prec := domain.ParseAssetPrecision(key.Asset)
-		s.everAsset = s.everAsset.Set(assetTouch{address: key.Address, base: assetBase, precision: uint32(prec)}, struct{}{})
-	}
-}
-
-// cellExcluded is the model's copy of the per-cell verdict behind the server's
-// exclusion projection (LedgerLog.PurgedVolumes ∪ AppliedProposal
-// .TransientVolumes), evaluated at END of bulk on the final pre-purge volumes
-// with the end-of-bulk chart:
-//
-//   - TRANSIENT-matched, all-zero pre-bulk value: steady-state transient —
-//     carried on TransientVolumes, excluded.
-//   - TRANSIENT-matched, non-zero pre-bulk value (grandfathered) or
-//     EPHEMERAL-matched: excluded when the bulk leaves the cell at zero
-//     balance (purged), kept otherwise.
-//   - NORMAL or unmatched: never excluded.
-//
-// base is the pre-bulk state (the preloaded Old the server classifies on). Must
-// run before purgeZeroBalance — the verdict reads the pre-purge balance. A cell
-// the bulk never wrote (absent from volumes) is vacuously excluded.
-func (s *LedgerState) cellExcluded(base *LedgerState, key VolumeKey, compiled []accounttype.CompiledType) bool {
-	vp, ok := s.volumes.Get(key)
-	if !ok {
-		return true
-	}
-
-	t := s.match(key.Address, compiled)
-	if t == nil {
-		return false
-	}
-
-	switch t.Persistence {
-	case commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
-		_, existed := base.volumes.Get(key)
-		if !existed {
-			return true
-		}
-
-		return vp.Input.Cmp(&vp.Output) == 0
-	case commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL:
-		return vp.Input.Cmp(&vp.Output) == 0
-	default:
-		return false
-	}
-}
-
 // historicalCellExcluded models the transient partition rather than the wider
 // current-state exclusion set. A persisted pre-bulk row is grandfathered and
 // follows the EPHEMERAL lifecycle, so its mappings survive a later drain.
@@ -1942,8 +1818,7 @@ func (s *LedgerState) historicalCellExcluded(base *LedgerState, key VolumeKey, c
 // requiring current account existence. The any-role index is
 // the union of the two sides, so only source/destination bits are stored.
 // Replacing the records is safe: they were allocated by this Apply, so no
-// older clone aliases them. Must run before purgeZeroBalance, like
-// recordAssetTouches.
+// older clone aliases them.
 func (s *LedgerState) recordIndexedAddrs(base *LedgerState, firstNew uint64) {
 	compiled := s.compiled()
 

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -32,6 +33,18 @@ func resolveAccountHasAssetPrefix(ctx *compileCtx, c *commonpb.AccountHasAssetCo
 		indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET),
 		"has asset"); err != nil {
 		return nil, err
+	}
+
+	// A live read store is upgraded at boot. A frozen query checkpoint taken
+	// before the per-cell format keeps rows that cannot answer membership.
+	format, marked, err := readstore.ReadAccountAssetFormat(ctx.indexReader)
+	if err != nil {
+		return nil, err
+	}
+	if !marked || format != readstore.AccountAssetFormatCells {
+		return nil, &domain.BusinessError{Err: &domain.ErrIndexNotFound{
+			Index: "has asset (this read index predates the current account-asset format; create a new query checkpoint)",
+		}}
 	}
 
 	return readstore.AccountByAssetPrefix(ctx.kb, ctx.ledgerName, c.GetAssetBase(), uint8(c.GetPrecision())), nil // #nosec G115 -- The forward and reverse compilers validate this filter leaf and check that its precision fits in a byte.

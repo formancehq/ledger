@@ -56,7 +56,15 @@ const (
 	// EMPTY/NON_EMPTY history classification for the current incarnation.
 	// Layout: [0xFE][0x09][ledgerName padded 64B] -> state byte.
 	SubInternalLedgerHistory byte = 0x09
+	// SubInternalAccountAssetFormat records the account-by-asset key format
+	// the 0x0C zone holds. Layout: [0xFE][0x0A] -> format byte.
+	SubInternalAccountAssetFormat byte = 0x0A
 )
+
+// AccountAssetFormatCells is the account-by-asset format keyed by volume cell:
+// one ADD/DEL event group per (account, color). A store without this marker
+// predates it and holds per-account touch rows.
+const AccountAssetFormatCells byte = 1
 
 // AuditField discriminates the indexed field within the audit-index keyspace.
 const (
@@ -359,8 +367,8 @@ func AccountTxPrefix(kb *dal.KeyBuilder, prefix byte, ledgerName string, account
 		Snapshot()
 }
 
-// AccountByAssetPrefix returns the scan prefix matching every account that has
-// touched (assetBase, precision).
+// AccountByAssetPrefix returns the scan prefix of every (account, color) cell
+// event for (assetBase, precision).
 //
 //	[0x0C][ledgerName padded 64B][assetBase\x00][precision(1B)]
 func AccountByAssetPrefix(kb *dal.KeyBuilder, ledgerName, assetBase string, precision uint8) []byte {
@@ -656,6 +664,13 @@ func LedgerHistoryStateKey(kb *dal.KeyBuilder, ledgerName string) []byte {
 // LedgerHistoryStatePrefix returns the global prefix used at indexbuilder boot.
 func LedgerHistoryStatePrefix() []byte {
 	return []byte{PrefixInternal, SubInternalLedgerHistory}
+}
+
+// AccountAssetFormatKey returns the key of the account-by-asset format marker.
+//
+//	[0xFE][0x0A]
+func AccountAssetFormatKey() []byte {
+	return []byte{PrefixInternal, SubInternalAccountAssetFormat}
 }
 
 // AppliedProposalProgressKey returns the full key for the AppliedProposal

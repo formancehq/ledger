@@ -153,8 +153,8 @@ func generateBulk(src *generation.Source, g oracle.GlobalState, ledgers []string
 	}
 	picks := pickLedgers(src, active)
 
-	// Whole-bulk transient shapes fund and drain the same cell, so they only
-	// make sense single-ledger. Gate them by the same back-pressure as
+	// Whole-bulk fund/drain shapes target one cell, so they only make sense
+	// single-ledger. Gate them by the same back-pressure as
 	// generateTransaction so their unreferenced fund/drain records don't grow the
 	// log past the cap.
 	if len(picks) == 1 {
@@ -163,11 +163,15 @@ func generateBulk(src *generation.Source, g oracle.GlobalState, ledgers []string
 		if rollTransaction(src, ls) {
 			switch generation.Choice(src, []uint8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}) {
 			case 0:
-				if reqs := generateTransientBalancedBulk(src, ledger, ls); reqs != nil {
+				if reqs := generateBalancedBulk(src, ledger, ls, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT); reqs != nil {
 					return oracle.Bulk{Requests: reqs}
 				}
 			case 1:
 				if reqs := generateTransientUnbalancedBulk(src, ledger, ls); reqs != nil {
+					return oracle.Bulk{Requests: reqs}
+				}
+			case 2:
+				if reqs := generateBalancedBulk(src, ledger, ls, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL); reqs != nil {
 					return oracle.Bulk{Requests: reqs}
 				}
 			}
@@ -440,13 +444,14 @@ func bulkSize(src *generation.Source) int {
 	}
 }
 
-// randomTransientType returns a random TRANSIENT type from ls's chart, or nil.
-func randomTransientType(src *generation.Source, ls oracle.LedgerState) *oracle.TypeState {
+// randomTypeOf returns a random type of the given persistence from ls's chart,
+// or nil.
+func randomTypeOf(src *generation.Source, ls oracle.LedgerState, persistence commonpb.AccountTypePersistence) *oracle.TypeState {
 	// Types().All() iterates in key order, so names is already sorted —
 	// replayable / steerable via the Antithesis RNG.
 	var names []string
 	for name, t := range ls.Types().All() {
-		if t.Persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+		if t.Persistence == persistence {
 			names = append(names, name)
 		}
 	}
@@ -1168,11 +1173,12 @@ func generateRemoveMetadataFieldType(src *generation.Source, ledger string, ls o
 	}
 }
 
-// 2-request fund+drain pair against a TRANSIENT-typed cell — exercises
-// the end-of-batch transient zero check. Returns nil if no TRANSIENT
-// type exists (other generators still cover other surfaces).
-func generateTransientBalancedBulk(src *generation.Source, ledger string, ls oracle.LedgerState) []*servicepb.Request {
-	t := randomTransientType(src, ls)
+// 2-request fund+drain pair against a cell of the given persistence. On a
+// TRANSIENT type it exercises the end-of-batch transient zero check; on an
+// EPHEMERAL type, a cell created and purged by the same bulk. Returns nil if no
+// such type exists (other generators still cover other surfaces).
+func generateBalancedBulk(src *generation.Source, ledger string, ls oracle.LedgerState, persistence commonpb.AccountTypePersistence) []*servicepb.Request {
+	t := randomTypeOf(src, ls, persistence)
 	if t == nil {
 		return nil
 	}
@@ -1195,7 +1201,7 @@ func generateTransientBalancedBulk(src *generation.Source, ledger string, ls ora
 // Single fund of a TRANSIENT cell, no drain — server is expected to
 // reject the bulk with ErrTransientAccountNonZero.
 func generateTransientUnbalancedBulk(src *generation.Source, ledger string, ls oracle.LedgerState) []*servicepb.Request {
-	t := randomTransientType(src, ls)
+	t := randomTypeOf(src, ls, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT)
 	if t == nil {
 		return nil
 	}

@@ -1029,7 +1029,7 @@ preserve structured and textual inputs and distinguish omission from null.
 | `BuiltinUintCondition` with `REVERTED_AT` — revert date range | transactions | yes (`reverted_at` builtin index) |
 | `BuiltinUintCondition` with `ID` — transaction ID range or equality | transactions | no (direct range scan) |
 | `RevertedCondition` — transaction revert status (true/false) | transactions | no (reversion bitset) |
-| `AccountHasAssetCondition` — accounts that have ever touched an asset | accounts | yes (`account-asset` index) |
+| `AccountHasAssetCondition` — accounts holding a volume cell of an asset | accounts | yes (`account-asset` index) |
 
 **User-configurable indexes** control which filters are available. Each index has a lifecycle: BUILDING (backfill in progress) → READY (queries enabled).
 

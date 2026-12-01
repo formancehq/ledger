@@ -184,6 +184,10 @@ func New(dir string, logger logging.Logger, cfg Config, options ...Option) (*Sto
 		return nil, fmt.Errorf("opening Pebble read index: %w", err)
 	}
 
+	if err := markEmptyStoreAccountAssetFormat(db); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+
 	m := db.Metrics()
 	logger.WithFields(map[string]any{
 		"duration":          time.Since(openStart).String(),

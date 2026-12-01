@@ -4,7 +4,6 @@ package business
 
 import (
 	"math/big"
-	"slices"
 	"time"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -14,8 +13,9 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// The same transactions, committed in one bulk or in two, must give the same
-// `has asset` answer for an EPHEMERAL account funded then drained to zero.
+// `has asset` lists the accounts that hold a volume cell of the asset, so the
+// answer is the same whether the same transactions were committed in one bulk
+// or in several.
 var _ = Describe("AccountHasAssetBatching", func() {
 	hasUSD2Filter := &commonpb.QueryFilter{
 		Filter: &commonpb.QueryFilter_AccountHasAsset{
@@ -23,15 +23,11 @@ var _ = Describe("AccountHasAssetBatching", func() {
 		},
 	}
 
-	fund := func(ledger, account string) *servicepb.Request {
-		return actions.CreateTransactionAction(ledger, []*commonpb.Posting{
-			actions.NewPosting("world", account, big.NewInt(100), "USD/2"),
-		}, nil, nil)
-	}
-	drain := func(ledger, account string) *servicepb.Request {
-		return actions.CreateTransactionAction(ledger, []*commonpb.Posting{
-			actions.NewPosting(account, "world", big.NewInt(100), "USD/2"),
-		}, nil, nil)
+	move := func(ledger, source, destination, color string) *servicepb.Request {
+		posting := actions.NewPosting(source, destination, big.NewInt(100), "USD/2")
+		posting.Color = color
+
+		return actions.CreateTransactionAction(ledger, []*commonpb.Posting{posting}, nil, nil)
 	}
 	apply := func(reqs ...*servicepb.Request) {
 		_, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("", reqs...))
@@ -42,7 +38,7 @@ var _ = Describe("AccountHasAssetBatching", func() {
 		Expect(actions.WaitForAccountAssetIndexReady(sharedCtx, sharedClient, ledger)).To(Succeed())
 	}
 
-	DescribeTable("fund and drain on an EPHEMERAL account",
+	DescribeTable("fund and drain",
 		func(ledger string, indexFirst bool) {
 			apply(actions.CreateLedgerAction(ledger, nil))
 			apply(&servicepb.Request{Type: &servicepb.Request_AddAccountType{
@@ -59,35 +55,35 @@ var _ = Describe("AccountHasAssetBatching", func() {
 				createIndex(ledger)
 			}
 
-			// Two bulks: the funded cell survives the first commit.
-			apply(fund(ledger, "transit:split"))
-			apply(drain(ledger, "transit:split"))
-			// One bulk: the cell is created and drained before commit.
-			apply(fund(ledger, "transit:single"), drain(ledger, "transit:single"))
-			// A NORMAL account touched last tells when the index has caught up.
-			apply(fund(ledger, "bank:marker"))
+			// EPHEMERAL, two bulks: the funded cell survives the first commit.
+			apply(move(ledger, "world", "transit:split", ""))
+			apply(move(ledger, "transit:split", "world", ""))
+			// EPHEMERAL, one bulk: the cell is created and drained before commit.
+			apply(move(ledger, "world", "transit:single", ""), move(ledger, "transit:single", "world", ""))
+			// EPHEMERAL, two colors: draining one keeps the other cell.
+			apply(move(ledger, "world", "transit:colors", "RED"), move(ledger, "world", "transit:colors", ""))
+			apply(move(ledger, "transit:colors", "world", "RED"))
+			// NORMAL: a drained cell is kept at zero balance.
+			apply(move(ledger, "world", "bank:drained", ""))
+			apply(move(ledger, "bank:drained", "world", ""))
+			// Touched last, it tells when the index has caught up.
+			apply(move(ledger, "world", "bank:marker", ""))
 
 			if !indexFirst {
 				createIndex(ledger)
 			}
 
-			var addresses []string
 			Eventually(func(g Gomega) {
 				accounts, err := actions.ListAccountsFiltered(sharedCtx, sharedClient, ledger, 0, "", hasUSD2Filter)
 				g.Expect(err).To(Succeed())
-				addresses = addresses[:0]
-				for _, a := range accounts {
-					addresses = append(addresses, a.Address)
+				addresses := make([]string, len(accounts))
+				for i, a := range accounts {
+					addresses[i] = a.Address
 				}
-				g.Expect(addresses).To(ContainElement("bank:marker"))
+				g.Expect(addresses).To(ConsistOf("world", "transit:colors", "bank:drained", "bank:marker"))
 			}).Within(10 * time.Second).ProbeEvery(200 * time.Millisecond).Should(Succeed())
-
-			Expect(addresses).To(ContainElement("world"))
-			Expect(slices.Contains(addresses, "transit:split")).To(Equal(slices.Contains(addresses, "transit:single")),
-				"has asset USD/2 = %v: membership must not depend on how the same transactions were batched", addresses)
 		},
 		Entry("index READY before the transactions (live fold)", "has-asset-batching-live", true),
 		Entry("index created after the transactions (backfill)", "has-asset-batching-backfill", false),
 	)
 })
-

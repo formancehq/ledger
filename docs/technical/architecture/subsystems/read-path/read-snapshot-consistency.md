@@ -141,8 +141,8 @@ the causal cross-projection certificate:
   reverted_at) keep plain keys and can only *exceed* the handle
   (entities committed after it); the `MainHorizonKeep` filter trims those
   back for TRANSACTIONS and LOGS. ACCOUNTS get no trim: main-store existence
-  is not a horizon signal there (purged accounts legitimately live on in the
-  monotonic has-asset and metadata indexes), and account enrichment renders
+  is not a horizon signal there (purged accounts legitimately keep their
+  metadata index rows), and account enrichment renders
   absent accounts as address-only rows. The has-asset event leaf still resolves
   membership at the pin, so fold-ahead touches do not leak into account results.
 

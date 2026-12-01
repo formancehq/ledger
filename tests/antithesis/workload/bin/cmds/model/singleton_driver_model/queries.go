@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -652,20 +651,14 @@ func (c *Checker) modelTransactionWindow(ledger string, filter *commonpb.QueryFi
 // exclusive cursor applied and capped at pageSize. Because the list is sorted,
 // dropping every key past the cursor equals the server's contiguous prefix skip.
 //
-// The candidates are the current accounts plus, when the filter reads the
-// account-by-asset index, every account that index holds: a has-asset leaf can
-// select an account whose volume rows are gone, which no other leaf sees.
+// The candidates are the current accounts: a has-asset leaf selects only
+// accounts holding a volume cell, which the universe already contains.
 func accountWindow(ls oracle.LedgerState, filter *commonpb.QueryFilter, cursor string, pageSize int, reverse bool) []string {
 	universe := accountUniverse(ls)
-	candidates := universe
-	if anyLeaf(filter, func(leaf *commonpb.QueryFilter) bool { return leaf.GetAccountHasAsset() != nil }) {
-		candidates = mergeSorted(universe, ls.EverAssetAddresses())
-	}
 
 	var window []string
-	for _, addr := range candidates {
-		_, inUniverse := slices.BinarySearch(universe, addr)
-		if matchAccountFilterIn(ls, filter, addr, inUniverse) {
+	for _, addr := range universe {
+		if matchAccountFilter(ls, filter, addr) {
 			window = append(window, addr)
 		}
 	}
@@ -1645,8 +1638,9 @@ func matchAccountFilter(ls oracle.LedgerState, f *commonpb.QueryFilter, addr str
 // inUniverse says whether addr is a current account — one the server's account
 // scan yields. Every arm but has-asset selects from that scan: the universe
 // (a nil node, an empty And), an address leaf, a metadata leaf, and the
-// complement a Not takes. Has-asset reads the account-by-asset index, which
-// holds accounts whose volume rows are gone. An empty Or matches nothing.
+// complement a Not takes. Has-asset reads the account-by-asset index, whose
+// members hold a volume cell and are therefore current accounts too. An empty
+// Or matches nothing.
 func matchAccountFilterIn(ls oracle.LedgerState, f *commonpb.QueryFilter, addr string, inUniverse bool) bool {
 	return foldFilter(f, filterFold[bool]{
 		and: func(children []bool) bool { return (len(children) > 0 || inUniverse) && allOf(children) },
@@ -1678,30 +1672,6 @@ func matchAccountFilterIn(ls oracle.LedgerState, f *commonpb.QueryFilter, addr s
 			}
 		},
 	})
-}
-
-// mergeSorted unions two ascending, duplicate-free lists into one.
-func mergeSorted(a, b []string) []string {
-	out := make([]string, 0, len(a)+len(b))
-	i, j := 0, 0
-	for i < len(a) && j < len(b) {
-		switch {
-		case a[i] < b[j]:
-			out = append(out, a[i])
-			i++
-		case a[i] > b[j]:
-			out = append(out, b[j])
-			j++
-		default:
-			out = append(out, a[i])
-			i++
-			j++
-		}
-	}
-
-	out = append(out, a[i:]...)
-
-	return append(out, b[j:]...)
 }
 
 // matchTxFilter evaluates f on rec three-valued: known=false means the leaf

@@ -172,15 +172,12 @@ gRPC only: both serializations of the REST surface require at least one operand
 per combinator (`decodeCombinator`, `internal/proto/commonpb/query_filter.go`).
 
 On ACCOUNTS, "the universe" is the main store's volume ∪ metadata rows
-(`NewPebbleAccountIterator`), and two leaves reach past it. A drained ephemeral
-account keeps its monotonic `abya` row after `applyEphemeralPurge` deletes its
-volume row, so `has asset` serves an account that the universe scan omits — the
-split the ACCOUNTS horizon carve-out exists to preserve
-(`MainHorizonKeep`). A conjunction that acquires a universe operand therefore
-intersects that split away: `has asset X and And{}` selects fewer accounts than
-`has asset X` alone. `not` acquires one the same way — `compileNot` builds
-`NotIterator(universe, child)` — so `has asset X and not address == "<absent>"`
-narrows identically, and does so independently of any empty combinator.
+(`NewPebbleAccountIterator`). A conjunction that acquires a universe operand
+intersects its other operands with it, and `not` acquires one the same way —
+`compileNot` builds `NotIterator(universe, child)` — independently of any empty
+combinator. `has asset` selects only accounts holding a volume cell at the pin,
+which the universe already contains, so `has asset X and And{}` selects the same
+accounts as `has asset X`.
 
 ## 6. Typed date coercion
 

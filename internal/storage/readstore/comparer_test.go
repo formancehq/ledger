@@ -218,8 +218,8 @@ func TestAccountByAssetEventKeyOrdering(t *testing.T) {
 	kb := dal.NewKeyBuilder()
 
 	prefix := AccountByAssetPrefix(kb, "billing", "USD", 0)
-	k1 := bytes.Clone(AccountByAssetEventKey(kb, "billing", "USD", 0, "accounts:alice", 5))
-	k2 := bytes.Clone(AccountByAssetEventKey(kb, "billing", "USD", 0, "accounts:bob", 5))
+	k1 := bytes.Clone(AccountByAssetEventKey(kb, "billing", "USD", 0, "accounts:alice", "", 5, IndexEventAdd))
+	k2 := bytes.Clone(AccountByAssetEventKey(kb, "billing", "USD", 0, "accounts:bob", "", 5, IndexEventAdd))
 	require.True(t, bytes.HasPrefix(k1, prefix))
 	require.True(t, bytes.HasPrefix(k2, prefix))
 

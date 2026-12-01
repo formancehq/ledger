@@ -161,6 +161,36 @@ func conformancePairs() []iterPair {
 			render:  renderString,
 		},
 		{
+			name: "AccountAssetResolveIterator",
+			build: func(t *testing.T) (EntityIterator, ReverseIterator) {
+				s := newTestStore(t)
+				writeAssetCellEvents(t, s, []assetCellEvent{
+					// a holds two colors; ab shares its prefix.
+					{"a", "", 5, IndexEventAdd},
+					{"a", "RED", 5, IndexEventAdd},
+					{"ab", "BLUE", 6, IndexEventAdd},
+					// b's only cell was evicted: dead either way.
+					{"b", "", 6, IndexEventAdd},
+					{"b", "", 7, IndexEventDel},
+					{"c", "RED", 8, IndexEventAdd},
+				})
+				prefix := AccountByAssetPrefix(dal.NewKeyBuilder(), "ledger", "USD", 2)
+
+				fwd, err := NewAccountAssetResolveIterator(s.DB(), prefix, 100)
+				require.NoError(t, err)
+				t.Cleanup(fwd.Close)
+
+				rev, err := NewReverseAccountAssetResolveIterator(s.DB(), prefix, 100)
+				require.NoError(t, err)
+				t.Cleanup(rev.Close)
+
+				return fwd, rev
+			},
+			want:    []string{"a", "ab", "c"},
+			entityB: stringEntity,
+			render:  renderString,
+		},
+		{
 			name: "AddressTxIterator",
 			build: func(t *testing.T) (EntityIterator, ReverseIterator) {
 				s := newTestStore(t)
@@ -473,6 +503,37 @@ func gatedPairs() []gatedPair {
 				t.Cleanup(fwd.Close)
 
 				rev, err := NewReverseEventResolveIterator(s.DB(), prefix, pin)
+				require.NoError(t, err)
+				t.Cleanup(rev.Close)
+
+				return fwd, rev
+			},
+			wantAtPin: []string{"a", "c"},
+			pin:       10,
+		},
+		{
+			name: "AccountAssetResolveAtPin",
+			build: func(t *testing.T, pin uint64) (EntityIterator, ReverseIterator) {
+				s := newTestStore(t)
+				writeAssetCellEvents(t, s, []assetCellEvent{
+					// a holds two colors: emitted once.
+					{"a", "", 5, IndexEventAdd},
+					{"a", "RED", 6, IndexEventAdd},
+					// b's cell is evicted below the pin while another is added above it.
+					{"b", "", 4, IndexEventAdd},
+					{"b", "", 7, IndexEventDel},
+					{"b", "RED", 50, IndexEventAdd},
+					// c's only cell is evicted above the pin: still held at pin=10.
+					{"c", "BLUE", 6, IndexEventAdd},
+					{"c", "BLUE", 60, IndexEventDel},
+				})
+				prefix := AccountByAssetPrefix(dal.NewKeyBuilder(), "ledger", "USD", 2)
+
+				fwd, err := NewAccountAssetResolveIterator(s.DB(), prefix, pin)
+				require.NoError(t, err)
+				t.Cleanup(fwd.Close)
+
+				rev, err := NewReverseAccountAssetResolveIterator(s.DB(), prefix, pin)
 				require.NoError(t, err)
 				t.Cleanup(rev.Close)
 
