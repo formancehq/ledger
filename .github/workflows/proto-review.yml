@@ -4,14 +4,10 @@ run-name: 'Protobuf Review for PR #${{ github.event.pull_request.number }}'
 on:
   pull_request_target:
     branches: [main]
-    types: [opened, reopened, ready_for_review, synchronize]
+    types: [opened, reopened, ready_for_review, synchronize, edited]
 
 permissions:
   contents: read
-
-concurrency:
-  group: proto-review-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
 
 jobs:
   review:
@@ -20,7 +16,12 @@ jobs:
     if: >-
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action != 'edited' || github.event.changes.base.ref.from != null) &&
       vars.OCR_LLM_URL != '' && vars.OCR_LLM_MODEL != ''
+    # Only eligible jobs can cancel an in-progress review.
+    concurrency:
+      group: proto-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
