@@ -5,10 +5,12 @@ import (
 	"testing"
 	"time"
 
-	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 func TestExecutorRegistryRemoteLeaseGenerationAndExpiry(t *testing.T) {

@@ -2,19 +2,21 @@ package backup
 
 import (
 	"context"
-	"fmt"
 	"io"
+	"strconv"
 	"sync"
 	"testing"
 
-	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/stretchr/testify/require"
+
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 )
 
 // versionedTestStorage models the manifest compare-and-swap while retaining
 // the existing in-memory object store's real Get/List/Put behavior.
 type versionedTestStorage struct {
 	*inMemoryBackupStorage
+
 	mu      sync.Mutex
 	version uint64
 }
@@ -26,7 +28,8 @@ func (s *versionedTestStorage) GetVersionedFile(ctx context.Context, key string)
 	if err != nil {
 		return nil, "", err
 	}
-	return body, fmt.Sprint(s.version), nil
+
+	return body, strconv.FormatUint(s.version, 10), nil
 }
 
 func (s *versionedTestStorage) PutFileIfVersion(ctx context.Context, key string, data io.Reader, size int64, version string) error {
@@ -34,7 +37,7 @@ func (s *versionedTestStorage) PutFileIfVersion(ctx context.Context, key string,
 	defer s.mu.Unlock()
 	current := ""
 	if s.version > 0 {
-		current = fmt.Sprint(s.version)
+		current = strconv.FormatUint(s.version, 10)
 	}
 	if current != version {
 		return ErrManifestVersionChanged
@@ -43,6 +46,7 @@ func (s *versionedTestStorage) PutFileIfVersion(ctx context.Context, key string,
 		return err
 	}
 	s.version++
+
 	return nil
 }
 

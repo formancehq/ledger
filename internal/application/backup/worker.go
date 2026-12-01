@@ -8,6 +8,7 @@ import (
 	"time"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
 	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -68,8 +69,9 @@ func (w *Worker) Run(ctx context.Context) {
 			token := ExecutorLease{JobID: id, StartIndex: job.GetStartedAtAppliedIndex(), ExecutorNode: w.nodeID}
 			runCtx, cancel := context.WithCancel(ctx)
 			running[id] = workerRun{token: token, cancel: cancel}
-			workers.Add(1)
-			go func() { defer workers.Done(); w.execute(runCtx, job, token) }()
+			workers.Go(func() {
+				w.execute(runCtx, job, token)
+			})
 		}
 		select {
 		case <-ctx.Done():
@@ -85,12 +87,14 @@ func (w *Worker) execute(ctx context.Context, job *raftcmdpb.BackupJob, token Ex
 	storage, err := backupinfra.NewS3BackupStorage(s3.GetBucket(), s3.GetRegion(), s3.GetEndpoint(), job.GetS3AccessKeyId(), job.GetS3SecretAccessKey())
 	if err != nil {
 		w.logger.WithField("error", err).Errorf("remote backup storage initialization failed")
+
 		return
 	}
 	if err := awaitRemoteAssignment(ctx, storage, dst.GetBucketId(), token); err != nil {
 		if ctx.Err() == nil {
 			w.logger.WithField("error", err).Errorf("remote backup assignment lookup failed")
 		}
+
 		return
 	}
 	w.logger.WithFields(map[string]any{"jobID": token.JobID, "executorNodeID": token.ExecutorNode, "bucketID": dst.GetBucketId()}).Infof("remote backup assignment accepted")
@@ -123,6 +127,7 @@ func (w *Worker) execute(ctx context.Context, job *raftcmdpb.BackupJob, token Ex
 	if ctx.Err() != nil {
 		cancelHeartbeat()
 		<-heartbeatDone
+
 		return
 	}
 	report := remoteResult{Token: token, Manifest: manifest, Result: result}

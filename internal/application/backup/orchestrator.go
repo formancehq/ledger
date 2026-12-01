@@ -129,6 +129,7 @@ func (r *ExecutorRegistry) GrantRemote(token ExecutorLease, ttl time.Duration) b
 		return false
 	}
 	r.remote[token.JobID] = remoteExecutorLease{token: token, expiresAt: r.now().Add(ttl)}
+
 	return true
 }
 
@@ -145,6 +146,7 @@ func (r *ExecutorRegistry) PromoteRemote(token ExecutorLease, ttl time.Duration)
 	}
 	delete(r.jobs, token.JobID)
 	r.remote[token.JobID] = remoteExecutorLease{token: token, expiresAt: r.now().Add(ttl)}
+
 	return true
 }
 
@@ -161,6 +163,7 @@ func (r *ExecutorRegistry) RenewRemote(token ExecutorLease, ttl time.Duration) b
 	}
 	lease.expiresAt = r.now().Add(ttl)
 	r.remote[token.JobID] = lease
+
 	return true
 }
 
@@ -219,6 +222,7 @@ func (r *ExecutorRegistry) IsAlive(jobID uint64) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	_, ok := r.jobs[jobID]
+
 	return ok
 }
 
@@ -231,6 +235,7 @@ func (r *ExecutorRegistry) IsAliveJob(job *raftcmdpb.BackupJob) bool {
 		return true
 	}
 	lease, ok := r.remote[job.GetJobId()]
+
 	return ok && lease.token == (ExecutorLease{
 		JobID: job.GetJobId(), StartIndex: job.GetStartedAtAppliedIndex(), ExecutorNode: job.GetExecutorNodeId(),
 	}) && r.now().Before(lease.expiresAt)
@@ -296,8 +301,10 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 		if err != nil {
 			return false, fmt.Errorf("read backup affinity capability: %w", err)
 		}
+
 		return capabilities.FromPolicy(policy).Activations[capabilities.BackupNodeAffinity], nil
 	}
+
 	return o
 }
 
@@ -396,12 +403,10 @@ func (o *Orchestrator) RunFullWithCredentials(ctx context.Context, dst *raftcmdp
 	if err == nil || executor == o.nodeID || ctx.Err() != nil {
 		return result, err
 	}
-	var startFailure *backupStartFailure
-	if errors.As(err, &startFailure) {
+	if _, ok := errors.AsType[*backupStartFailure](err); ok {
 		return nil, err
 	}
-	var completeFailure *backupCompleteFailure
-	if errors.As(err, &completeFailure) {
+	if _, ok := errors.AsType[*backupCompleteFailure](err); ok {
 		return nil, err
 	}
 	o.logger.WithFields(map[string]any{"executorNodeID": executor, "error": err}).Infof("remote backup failed; retrying on leader")
@@ -411,6 +416,7 @@ func (o *Orchestrator) RunFullWithCredentials(ctx context.Context, dst *raftcmdp
 	if err != nil {
 		return nil, fmt.Errorf("read manifest before local fallback: %w", err)
 	}
+
 	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, o.nodeID, "", "")
 }
 
@@ -471,16 +477,17 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 
 	var result *backup.Result
 	var runErr error
-	if executor != o.nodeID {
+	switch {
+	case executor != o.nodeID:
 		job := o.jobs.ActiveByDestination(dst)
 		if job == nil || job.GetJobId() != jobID || job.GetExecutorNodeId() != executor {
-			runErr = fmt.Errorf("remote backup Start was not visible in applied state")
+			runErr = errors.New("remote backup Start was not visible in applied state")
 		} else {
 			token := ExecutorLease{JobID: jobID, StartIndex: job.GetStartedAtAppliedIndex(), ExecutorNode: executor}
 			if err := writeRemoteAssignment(runCtx, conditional, dst.GetBucketId(), token); err != nil {
 				runErr = fmt.Errorf("write remote backup assignment: %w", err)
 			} else if !o.registry.PromoteRemote(token, remoteLeaseTimeout) {
-				runErr = fmt.Errorf("could not establish remote backup lease")
+				runErr = errors.New("could not establish remote backup lease")
 			} else {
 				deregisterOnExit = false
 				defer o.registry.RevokeRemote(token)
@@ -490,7 +497,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 					runErr = fmt.Errorf("remote backup executor: %s", report.Error)
 				}
 				if runErr == nil && (report.Manifest == nil || report.Result == nil) {
-					runErr = fmt.Errorf("remote backup executor returned incomplete result")
+					runErr = errors.New("remote backup executor returned incomplete result")
 				}
 				if runErr == nil {
 					runErr = backup.PublishPreparedBackup(runCtx, storage, dst.GetBucketId(), previous, version, report.Manifest, executor)
@@ -498,13 +505,13 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 				}
 			}
 		}
-	} else if conditional != nil {
+	case conditional != nil:
 		var manifest *backup.Manifest
 		manifest, result, runErr = backup.PrepareBackup(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName)
 		if runErr == nil {
 			runErr = backup.PublishPreparedBackup(runCtx, storage, dst.GetBucketId(), previous, version, manifest, executor)
 		}
-	} else {
+	default:
 		result, runErr = backup.RunBackup(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName)
 	}
 	if runErr != nil {
@@ -592,6 +599,7 @@ func fullStart(jobID uint64, dst *raftcmdpb.BackupDestination, executor uint64, 
 	if len(credentials) == 2 {
 		accessKeyID, secretAccessKey = credentials[0], credentials[1]
 	}
+
 	return wrapFullBackupOrder(&raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
 			JobId:             jobID,
