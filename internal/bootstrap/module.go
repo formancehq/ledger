@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -433,7 +434,7 @@ func Module() fx.Option {
 					// snapshots here needlessly doubles lock, map-copy and allocation cost.
 					members := raftNode.CapabilityMembers()
 
-					return validateProposalCapabilityAdmission(policy, proposal, members)
+					return validateProposalCapabilityAdmission(policy, proposal, members, raftNode.GetNodeID())
 				}
 
 				n, err := node.NewNode(
@@ -1243,11 +1244,11 @@ func Module() fx.Option {
 // by every Node.Propose caller. The proposal carries typed declarations derived
 // from the final command, while policy and membership are the committed
 // snapshots captured at the serialized admission boundary.
-func validateProposalCapabilityAdmission(policy *commonpb.ClusterPolicy, proposal *node.Proposal, members []capabilities.Member) error {
-	return validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, capabilities.SupportedIDs())
+func validateProposalCapabilityAdmission(policy *commonpb.ClusterPolicy, proposal *node.Proposal, members []capabilities.Member, self uint64) error {
+	return validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, self, capabilities.SupportedIDs())
 }
 
-func validateProposalCapabilityAdmissionWithSupported(policy *commonpb.ClusterPolicy, proposal *node.Proposal, members []capabilities.Member, supported []capabilities.CapabilityID) error {
+func validateProposalCapabilityAdmissionWithSupported(policy *commonpb.ClusterPolicy, proposal *node.Proposal, members []capabilities.Member, self uint64, supported []capabilities.CapabilityID) error {
 	if proposal == nil {
 		return errors.New("raft proposal gate received a nil proposal")
 	}
@@ -1277,10 +1278,30 @@ func validateProposalCapabilityAdmissionWithSupported(policy *commonpb.ClusterPo
 	}
 	decision := capabilities.Evaluate(state, proposal.RequiredCapabilities(), false, members)
 	if !decision.Allowed {
+		// After a restore, the capability reconciler commits this node's own
+		// evidence shortly after it wins leadership.
+		if capabilities.Evaluate(state, proposal.RequiredCapabilities(), false, withSelfEvidence(members, self, supported)).Allowed {
+			return fmt.Errorf("%w: node %d has not committed its capability evidence", capabilities.ErrActivationPending, self)
+		}
+
 		return fmt.Errorf("%w: %s", capabilities.ErrCapabilityUnsupported, decision.Reason)
 	}
 
 	return nil
+}
+
+// withSelfEvidence returns members with self advertising the evidence that
+// RefreshSelfMembership commits for it.
+func withSelfEvidence(members []capabilities.Member, self uint64, supported []capabilities.CapabilityID) []capabilities.Member {
+	result := slices.Clone(members)
+	for i := range result {
+		if result[i].NodeID == self {
+			result[i].Reachable = true
+			result[i].Capabilities = supported
+		}
+	}
+
+	return result
 }
 
 // JoinAuthError is returned when a joining node is rejected by the target

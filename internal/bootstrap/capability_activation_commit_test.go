@@ -34,7 +34,7 @@ func TestCapabilityActivationDirectThroughRaftAfterDrain(t *testing.T) {
 			return err
 		}
 
-		return validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, supported)
+		return validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, 1, supported)
 	}
 	raftNode, store := newHookCommitDrainNode(t, signal.NewNotifications(), node.WithProposalAdmission(gate))
 	ready := make(chan struct{})

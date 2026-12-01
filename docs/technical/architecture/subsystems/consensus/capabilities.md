@@ -73,6 +73,11 @@ checkpoints. Native configuration and capability controls bypass this barrier. T
 conservative MVP avoids feature-specific admission predicates and closes the
 drain-release interval for every future capability. Admission retries only a
 pre-submission activation-pending rejection, after releasing preparation guards.
+A marked proposal blocked only by the proposing node's own evidence, for
+capabilities its binary implements, is also rejected as activation-pending. A
+restore discards cluster-local membership, so the restored leader has no
+committed evidence until its activation reconciler commits it through
+`RefreshSelfMembership`; marked writes wait for that commit instead of failing.
 New membership announcements must support active IDs. Before activation is
 submitted, an incompatible membership change may win serialization; the final
 support check then refuses activation. After submission, membership waits for

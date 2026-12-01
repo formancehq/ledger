@@ -112,7 +112,9 @@ transient old-peer `Unimplemented` refresh response from permanent identity or
 policy rejection, and prove eventual convergence through a compatible peer.
 Before activating a capability, require support by the local binary and
 committed evidence from every member; after activation, reject announcements
-and proposals that lack the required evidence. Exercise policy activation and
+and proposals that lack the required evidence. A restored leader's missing self evidence
+is activation-pending until its own refresh commits; another member's gap
+remains unsupported. Exercise policy activation and
 membership `ConfChange` in adjacent FSM batches and compare the final policy,
 membership, `ConfState`, and admission decision on every replica. This records
 the foundation for future activations; the current protocol cutover uses a

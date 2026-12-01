@@ -38,7 +38,7 @@ func TestProposalCapabilityAdmissionRecoversActiveWithoutIntent(t *testing.T) {
 	require.NoError(t, err)
 	supported := []capabilities.CapabilityID{capabilities.StrictAccountTypes}
 	members := []capabilities.Member{{NodeID: 1, Role: capabilities.Voter, Reachable: true, Capabilities: supported}}
-	require.NoError(t, validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, supported))
+	require.NoError(t, validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, 1, supported))
 }
 
 func TestValidateActiveAcceptsConvergedMembership(t *testing.T) {
@@ -70,6 +70,7 @@ func TestProposalCapabilityAdmissionRejectsActivationBeforeRaft(t *testing.T) {
 		&commonpb.ClusterPolicy{},
 		proposal,
 		[]capabilities.Member{{NodeID: 1, Role: capabilities.Voter}},
+		1,
 	)
 
 	require.ErrorIs(t, err, capabilities.ErrCapabilityUnsupported)
@@ -86,42 +87,42 @@ func TestCapabilityActivationBarrierUntilCommitAfterDrain(t *testing.T) {
 		proposal, err := node.NewProposal(1, command)
 		require.NoError(t, err)
 		members := []capabilities.Member{{NodeID: 1, Role: capabilities.Voter, Reachable: true, Capabilities: supported}, {NodeID: 2, Role: role, Reachable: true}}
-		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(&commonpb.ClusterPolicy{}, proposal, members, supported), "unmarked writes remain available during the rolling upgrade")
+		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(&commonpb.ClusterPolicy{}, proposal, members, 1, supported), "unmarked writes remain available during the rolling upgrade")
 		require.Empty(t, proposal.RequiredCapabilities())
 		decoded := new(raftcmdpb.Proposal)
 		require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
 		require.Empty(t, decoded.GetRequiredCapabilities())
 		members[1].Capabilities = supported
-		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(&commonpb.ClusterPolicy{}, proposal, members, supported), capabilities.ErrActivationPending)
+		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(&commonpb.ClusterPolicy{}, proposal, members, 1, supported), capabilities.ErrActivationPending)
 		inactive := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes)}}}
-		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, supported), capabilities.ErrActivationPending)
+		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, 1, supported), capabilities.ErrActivationPending)
 		configuration, err := node.NewProposal(2, &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_SetClusterPolicy{
 			SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: &commonpb.ClusterPolicy{Revision: 2}, ConfigurationOnly: true},
 		}})
 		require.NoError(t, err)
-		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, configuration, members, supported))
+		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, configuration, members, 1, supported))
 		activation, err := node.NewProposal(3, &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_CapabilityActivation{
 			CapabilityActivation: &commonpb.CapabilityActivation{Id: uint32(capabilities.StrictAccountTypes), Active: true},
 		}})
 		require.NoError(t, err)
 		members[1].Capabilities = nil
-		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(inactive, activation, members, supported), capabilities.ErrCapabilityUnsupported)
-		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, supported), "unmarked writes remain available while an old member is present")
+		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(inactive, activation, members, 1, supported), capabilities.ErrCapabilityUnsupported)
+		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, 1, supported), "unmarked writes remain available while an old member is present")
 		members[1].Capabilities = supported
-		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, activation, members, supported))
-		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, supported), capabilities.ErrActivationPending, "submission does not release the barrier before commit")
+		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, activation, members, 1, supported))
+		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, 1, supported), capabilities.ErrActivationPending, "submission does not release the barrier before commit")
 		inactive.CapabilityActivations[0].Active = true
-		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, supported), "a prepared unmarked proposal retains its selected semantics")
+		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, 1, supported), "a prepared unmarked proposal retains its selected semantics")
 		require.NoError(t, capabilities.SelectForPolicy(command, inactive))
 		proposal, err = node.NewProposal(1, command)
 		require.NoError(t, err)
-		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, supported))
+		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, 1, supported))
 		require.Equal(t, supported, proposal.RequiredCapabilities())
 		decoded = new(raftcmdpb.Proposal)
 		require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
 		require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes)}, decoded.GetRequiredCapabilities())
 		members[1].Capabilities = nil
-		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, supported), capabilities.ErrCapabilityUnsupported)
+		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, 1, supported), capabilities.ErrCapabilityUnsupported)
 		members[1].Capabilities = supported
 	}
 }
@@ -133,4 +134,26 @@ func capabilityTransactionOrder(ledger string) *raftcmdpb.Order {
 			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
 		}},
 	}}}
+}
+
+// A restored leader has no committed evidence until its reconciler refreshes
+// it; marked writes wait for that refresh instead of failing.
+func TestProposalCapabilityAdmissionWaitsForSelfEvidence(t *testing.T) {
+	t.Parallel()
+	supported := []capabilities.CapabilityID{capabilities.StrictAccountTypes}
+	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}}}
+	command := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{capabilityTransactionOrder("l")}}
+	require.NoError(t, capabilities.SelectForPolicy(command, policy))
+	proposal, err := node.NewProposal(1, command)
+	require.NoError(t, err)
+
+	restored := []capabilities.Member{{NodeID: 1, Role: capabilities.Voter}}
+	require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(policy, proposal, restored, 1, supported), capabilities.ErrActivationPending)
+	require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(policy, proposal, restored, 1, nil), capabilities.ErrCapabilityUnsupported, "a binary without the capability cannot wait for its own evidence")
+
+	remote := []capabilities.Member{{NodeID: 1, Role: capabilities.Voter, Reachable: true, Capabilities: supported}, {NodeID: 2, Role: capabilities.Voter}}
+	require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(policy, proposal, remote, 1, supported), capabilities.ErrCapabilityUnsupported, "another member's missing evidence is not refreshed by this node")
+
+	remote[0] = capabilities.Member{NodeID: 1, Role: capabilities.Voter}
+	require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(policy, proposal, remote, 1, supported), capabilities.ErrCapabilityUnsupported, "waiting for this node's evidence does not admit another member's gap")
 }
