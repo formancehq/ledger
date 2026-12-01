@@ -23,7 +23,10 @@ CLAUDE.md @gfyrag @Azorlogh @paul-nicolas @flemzord
 /.claude/ @gfyrag @Azorlogh @paul-nicolas @flemzord
 /.github/ @gfyrag @Azorlogh @paul-nicolas @flemzord
 
-# Privileged workflows execute these test programs with credentials.
-/tests/perf/ @gfyrag @Azorlogh @paul-nicolas @flemzord
-/tests/antithesis/ @gfyrag @Azorlogh @paul-nicolas @flemzord
+# Development Pulumi projects and the Antithesis test suite.
+/misc/devenv/monitoring-dashboards/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+/tests/perf/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+/tests/antithesis/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+
+# Upgrade tests execute with release credentials and remain human-owned.
 /tests/upgrade/ @gfyrag @Azorlogh @paul-nicolas @flemzord
