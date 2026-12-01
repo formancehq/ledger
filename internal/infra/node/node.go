@@ -2381,11 +2381,11 @@ func (node *Node) TransferLeader(ctx context.Context, transferee uint64) error {
 const proposeTimeout = 10 * time.Millisecond
 
 func (node *Node) Propose(ctx context.Context, proposal *Proposal) (*futures.Future[state.ApplyResult], error) {
-	ctx, cancel := context.WithTimeout(ctx, proposeTimeout)
-	defer cancel()
-
 	node.proposalAdmissionMu.Lock()
 	defer node.proposalAdmissionMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	if err := node.terminalError(); err != nil {
 		return nil, err
@@ -2417,6 +2417,9 @@ func (node *Node) Propose(ctx context.Context, proposal *Proposal) (*futures.Fut
 			return nil, err
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	// Create a separate future for Machine results.
 	// The proposal's embedded Future is for Raft consensus (resolved by rawNode.Propose).
@@ -2441,6 +2444,10 @@ func (node *Node) Propose(ctx context.Context, proposal *Proposal) (*futures.Fut
 	// mutex, so this is serialized with other proposals and with Decrement.
 	node.indexTracker.Increment(1)
 
+	// Bound only the queue wait. The store-backed admission check above may
+	// outlast this budget; caller cancellation is checked after it returns.
+	enqueueCtx, cancel := context.WithTimeout(ctx, proposeTimeout)
+	defer cancel()
 	select {
 	case node.proposeCh <- proposal:
 		if proposal.drainMarker {
@@ -2448,13 +2455,13 @@ func (node *Node) Propose(ctx context.Context, proposal *Proposal) (*futures.Fut
 		}
 
 		return fsmFuture, nil
-	case <-ctx.Done():
+	case <-enqueueCtx.Done():
 		// Roll back the pre-increment. Use RollbackIncrement (no mutex)
 		// because the caller already holds the tracker lock.
 		node.indexTracker.RollbackIncrement(1)
 		node.applier.DeleteFuture(proposal.commandID)
 
-		return nil, ctx.Err()
+		return nil, enqueueCtx.Err()
 	}
 }
 

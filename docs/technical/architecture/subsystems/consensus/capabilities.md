@@ -219,6 +219,13 @@ also serves non-FSM reads. For example, the exact aggregate totals change
 stored-asset inventory also reads through `plan.Builder.AggregateVolumes`. No
 order, proposal, or apply rule changes.
 
+The `Node.Propose` enqueue deadline is also a local admission boundary. Starting
+its 10 ms budget after the store-backed policy check prevents that check from
+consuming the queue budget; caller cancellation is checked after the policy
+check returns, while a full proposal queue still times out locally.
+Neither path changes proposal bytes or how an accepted entry applies on old or
+new voters. No capability or persisted-state migration is needed.
+
 The gosec annotations in order processing, plan coverage, and node read-index
 tracing preserve the existing conversions. The restore marker keeps the same
 bytes and atomic rename, with owner-only permissions for newly created files.

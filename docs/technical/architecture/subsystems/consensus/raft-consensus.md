@@ -585,6 +585,12 @@ expiration). Without those preconditions, a retry is a new operation and may
 duplicate the original; the client must determine the original outcome before
 resubmitting. See [Idempotency Keys](../admission/idempotency.md).
 
+`Node.Propose` checks the current policy under the serialized proposal gate
+before reserving an index. It checks caller cancellation both before and after
+that store-backed check. Only the subsequent wait for space in the Raft proposal
+queue has a 10 ms limit. A slow policy read must not consume the queue's budget
+or turn an otherwise admissible request into a local deadline error.
+
 Normal membership changes have a stricter local completion boundary. Learner
 addition (including identity/address refresh), learner promotion, and removal
 first wait for the correlated `ConfChangeV2` to commit and for its `ConfState`
