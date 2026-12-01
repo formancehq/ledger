@@ -534,6 +534,16 @@ ledgerctl cluster status
 - Removing a voter reduces the cluster quorum size; ensure the remaining cluster can still form a majority
 - For a 3-node cluster, removing one voter leaves a 2-node cluster where both nodes must be available for writes
 
+### Reuse an Ordinal After Removal
+
+Keep the removed process stopped. Verify that its node ID is absent from
+`ledgerctl cluster status`, then provision the replacement with a new WAL/PVC.
+It receives a new `instanceID` and joins as a learner through the normal
+bootstrap path. A restart with the removed member's WAL keeps its
+`CLUSTER_JOINED` marker and cannot rejoin: `RefreshMembership` requires an
+existing Raft member. Do not reuse that WAL or clear the removed identity's
+tombstone to prepare the replacement.
+
 ### Example: Scale Down from 3 to 2 Nodes
 
 ```bash
