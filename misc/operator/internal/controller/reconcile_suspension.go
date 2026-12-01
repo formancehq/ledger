@@ -413,6 +413,7 @@ func suspensionInstalledTemplateHash(ledger *ledgerv1alpha1.Cluster, sts *appsv1
 	if installed == canonical || hasPodConfigHashBinding(sts) && sts.Annotations[annotationPodConfigHash] == canonical {
 		return installed, nil
 	}
+
 	return "", errors.New("installed Pod template hash does not match the current canonical spec or its recorded association")
 }
 
