@@ -323,7 +323,7 @@ func TestRedactURLClickHouseMultiHost(t *testing.T) {
 func TestRedactHTTPSinkEndpoint(t *testing.T) {
 	t.Parallel()
 	// HttpSinkConfig.Endpoint annotated sensitive_url — credentials must be masked.
-	source := &commonpb.HttpSinkConfig{
+	source := &commonpb.HttpSinkConfig{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 		Endpoint: "https://alice:review-password@example.com/events?api_key=review-api-key",
 		Secret:   "hmac-secret",
 	}
@@ -369,8 +369,8 @@ func TestLedgerInfoCloneMasksPasswordsWithoutMutatingWorkerConfig(t *testing.T) 
 
 func TestLedgerInfoClonePreservesOAuthMetadata(t *testing.T) {
 	ledger := &commonpb.LedgerInfo{Name: "mirror", MirrorSource: &commonpb.MirrorSourceConfig{LedgerName: "source",
-		Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{BaseUrl: "https://reader:base-canary@source.example/prefix",
-			Oauth2ClientCredentials: &commonpb.OAuth2ClientCredentials{ClientId: "client", ClientSecret: "oauth-canary", TokenEndpoint: "https://client:token-canary@auth.example/token", Scopes: []string{"read"}},
+		Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{BaseUrl: "https://reader:base-canary@source.example/prefix", // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
+			Oauth2ClientCredentials: &commonpb.OAuth2ClientCredentials{ClientId: "client", ClientSecret: "oauth-canary", TokenEndpoint: "https://client:token-canary@auth.example/token", Scopes: []string{"read"}}, // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 		}}}}
 	original := proto.Clone(ledger)
 	view := Redact(ledger)
