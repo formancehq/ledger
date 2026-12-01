@@ -806,6 +806,7 @@ func WithStreamAuthHandler(handler StreamAuthHandler) Option {
 		}
 		if bs.streamAuthRegistry == nil {
 			bs.streamAuthRegistrationErr = fmt.Errorf("streaming authentication handler %q requires a service server", handler.FullMethod)
+
 			return
 		}
 		bs.streamAuthRegistrationErr = bs.streamAuthRegistry.register(handler)

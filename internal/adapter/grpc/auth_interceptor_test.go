@@ -719,6 +719,7 @@ func TestRegisteredStreamAuthHandlerRunsAndCleansUp(t *testing.T) {
 		Authorize: func(stream ggrpc.ServerStream, cfg internalauth.AuthConfig, peerOnly bool, policy *commonpb.MethodAuthPolicy) (ggrpc.ServerStream, func(), error) {
 			called = true
 			authorized, err := authorizeStreamRPC(stream, cfg, peerOnly, policy)
+
 			return authorized, func() { cleaned = true }, err
 		},
 	})
@@ -729,6 +730,7 @@ func TestRegisteredStreamAuthHandlerRunsAndCleansUp(t *testing.T) {
 		func(_ any, _ ggrpc.ServerStream) error {
 			require.True(t, called)
 			require.False(t, cleaned)
+
 			return nil
 		})
 	require.NoError(t, err)
