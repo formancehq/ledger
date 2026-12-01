@@ -219,11 +219,7 @@ message GetTransactionRequest {
     (common.input_error_message) = "ledger name is required",
     (common.input_error_code) = "LEDGER_NAME_REQUIRED"
   ];
-  fixed64 transaction_id = 2 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "transaction ID must be non-zero",
-    (common.input_error_code) = "TRANSACTION_ID_REQUIRED"
-  ];
+  fixed64 transaction_id = 2;
   // checkpoint_id, when non-zero, reads from a query checkpoint instead of the live store
   fixed64 checkpoint_id = 3;
 }

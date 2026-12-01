@@ -9288,10 +9288,10 @@ const file_bucket_proto_rawDesc = "" +
 	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x12c\n" +
 	"\aaddress\x18\x02 \x01(\tBI\xf8\xd5\"\x01\x92\xd6\"(ledger account address must not be empty\x9a\xd6\"\x15ACCOUNT_ADDRESS_EMPTYR\aaddress\x12#\n" +
 	"\rcheckpoint_id\x18\x03 \x01(\x06R\fcheckpointId\x12'\n" +
-	"\x0fcollapse_colors\x18\x04 \x01(\bR\x0ecollapseColors\"\xf8\x01\n" +
+	"\x0fcollapse_colors\x18\x04 \x01(\bR\x0ecollapseColors\"\xb4\x01\n" +
 	"\x15GetTransactionRequest\x12O\n" +
-	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x12i\n" +
-	"\x0etransaction_id\x18\x02 \x01(\x06BB\xf8\xd5\"\x01\x92\xd6\"\x1ftransaction ID must be non-zero\x9a\xd6\"\x17TRANSACTION_ID_REQUIREDR\rtransactionId\x12#\n" +
+	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x12%\n" +
+	"\x0etransaction_id\x18\x02 \x01(\x06R\rtransactionId\x12#\n" +
 	"\rcheckpoint_id\x18\x03 \x01(\x06R\fcheckpointId\"U\n" +
 	"\x16GetTransactionResponse\x125\n" +
 	"\vtransaction\x18\x01 \x01(\v2\x13.common.TransactionR\vtransaction:\x04\xe8\xd5\"\x01\"\x99\x01\n" +

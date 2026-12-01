@@ -78,13 +78,14 @@ must omit it. Resubmit formerly accepted invalid shapes with valid inputs.
 This does not change
 existing persisted entries or the gRPC wire contract.
 
-The gRPC read boundary now rejects `GetAccount` with an empty address and
-`GetTransaction` with ID 0 as input errors. Numscript reads reject an empty
-ledger, and single-script reads also reject an empty name. These cases
-previously reached the read controller and could return not-found or an empty
-result. Clients should send a valid address, transaction ID, ledger and script
-name; an empty `GetNumscript.version` still selects the latest version. No
-field number, wire type, REST route or stored state changes.
+The gRPC read boundary now rejects `GetAccount` with an empty address.
+Numscript reads reject an empty ledger, and single-script reads also reject an
+empty name. These cases previously reached the read controller and could
+return not-found or an empty result. Clients should send a valid address,
+ledger and script name; an empty `GetNumscript.version` still selects the
+latest version. `GetTransaction` continues to accept ID 0 for mirrored
+transactions and returns not-found when that ID is absent. No field number,
+wire type, REST route or stored state changes.
 
 ## Atomic HTTP Apply
 
