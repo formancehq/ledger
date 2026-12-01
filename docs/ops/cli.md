@@ -2278,7 +2278,7 @@ ledgerctl s cp
 
 #### store backup
 
-Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader because SST file numbering is node-local.
+Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader, which coordinates the Raft backup job. With server-side node affinity enabled, an S3 follower may prepare the checkpoint; local SST file numbers remain node-specific.
 
 Both `store backup` and `store incremental-backup` accept static S3 credentials
 through `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, the existing environment
@@ -3966,6 +3966,15 @@ ledger run --restore --node-id 1 --cluster-id prod-ledger --data-dir ./data --gr
 # Opt-in remote access (use TLS + firewalling)
 ledger run --restore --restore-listen 0.0.0.0 --tls-mode required --tls-cert-file ... --tls-key-file ... ...
 ```
+
+### Server `--backup-node-affinity` Flag
+
+`--backup-node-affinity` defaults to `false`. After every cluster node is
+upgraded, set it to `true` on all nodes to prefer the prior S3 backup executor.
+Follower execution uses ambient AWS credentials on each node or explicit S3
+credentials carried in plaintext in the Raft job. Azure requests stay on the leader. S3
+object pruning is disabled while the flag is enabled; see
+[deployment](deployment.md#s3-backup-node-affinity-opt-in).
 
 ### Server `--restore-download-parallelism` Flag
 

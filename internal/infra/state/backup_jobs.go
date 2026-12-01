@@ -229,6 +229,8 @@ func (s *BackupJobsState) Start(
 		DestinationKey:        key,
 		ExecutorNodeId:        start.GetExecutorNodeId(),
 		StartedAtAppliedIndex: raftIndex,
+		S3AccessKeyId:         start.GetS3AccessKeyId(),
+		S3SecretAccessKey:     start.GetS3SecretAccessKey(),
 	}
 
 	if err := writeBackupJob(batch, key, job); err != nil {
@@ -303,13 +305,21 @@ func (s *BackupJobsState) Fail(
 // terminate persists the job to history, deletes the active entry, and
 // drops it from the in-memory map. Called by Complete and Fail.
 func (s *BackupJobsState) terminate(batch *dal.WriteSession, job *raftcmdpb.BackupJob) error {
-	if err := writeBackupJobHistory(batch, job); err != nil {
+	// Keep the live job's credentials until both durable writes succeed, so a
+	// failed transition does not strand a still-active follower. Terminal
+	// history must not retain them (the Raft log still contains Start).
+	history := job.CloneVT()
+	history.S3AccessKeyId = ""
+	history.S3SecretAccessKey = ""
+	if err := writeBackupJobHistory(batch, history); err != nil {
 		return err
 	}
 
 	if err := deleteBackupJob(batch, job.GetDestinationKey()); err != nil {
 		return err
 	}
+	job.S3AccessKeyId = ""
+	job.S3SecretAccessKey = ""
 
 	delete(s.active, string(job.GetDestinationKey()))
 

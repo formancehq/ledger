@@ -13,6 +13,30 @@ backup of the same destination is rejected. The leader cancels its executor on
 leadership loss, and the next leader fails orphaned jobs to release their slots.
 The FSM records lifecycle orders without blocking on object upload.
 
+With `--backup-node-affinity` enabled, an S3 manifest records the executor node
+as an optional hint. The next leader prefers that node if it is a follower and
+the S3 request uses explicit credentials or the nodes' ambient AWS credential chain. The follower
+observes the applied `BackupOrder.Start`, waits for a generation-specific S3
+assignment marker, then prepares the checkpoint and writes its result to S3.
+The leader alone validates that result and conditionally publishes the manifest
+using the previous ETag. It then proposes `BackupOrder.Complete`. A follower
+never publishes the manifest or deletes objects. If the selected node cannot
+start, loses its heartbeat, or fails, the leader proposes Fail and starts a new
+local job. Azure remains leader-local. Explicit S3 credentials are carried in
+the Start order and the active job so the assigned follower can use them; V1
+stores them **in plaintext in Raft logs and active transient state**. Terminal
+history clears them, but Raft retention and snapshots can retain them. Limit
+access to Raft storage and backups accordingly.
+
+The leader's remote lease is identified by the existing
+`(job_id, started_at_applied_index, executor_node_id)` tuple. The heartbeat
+renews a 45-second in-memory liveness observation, with a five-second writer
+cadence. It is not permission to publish; the conditional manifest write is
+the object-store fence. Leadership changes clear the observation. A new leader
+fails an inherited job and the client may retry. An old leader's late upload
+cannot overwrite a newer manifest. The assignment marker prevents an old
+leader that has become a follower from restarting its former local job.
+
 `RunBackup` requires the committed audit key. It calls `Store.Flush` before
 `Store.CreateTemporaryCheckpoint`, which calls
 `pebble.DB.Checkpoint(..., pebble.WithFlushedWAL())`. The backup flush materializes
@@ -30,7 +54,7 @@ capture point. The Raft WAL is not uploaded.
 
 ## Publication and failure ordering
 
-`internal/infra/backup/manager.go` enforces this order:
+With affinity disabled, `internal/infra/backup/manager.go` enforces this order:
 
 1. Finish the local Pebble checkpoint and enumerate/hash its files.
 2. Read the previous manifest and list destination objects.
@@ -45,6 +69,17 @@ best effort; failures leave harmless garbage and are retried on a later run.
 The prune owns only the current chain's key shapes, so a nested `bucket-id`
 listing does not authorize deleting another chain's objects. Distinct chains
 should nevertheless use disjoint namespaces.
+
+With affinity enabled for S3, the worker uploads immutable objects and returns
+the prepared manifest. The leader checks the referenced object keys, rejects a
+checkpoint that regresses the prior applied/log/audit positions, then performs
+an ETag conditional `PutObject` (`If-Match`, or `If-None-Match` for a new chain).
+There is no S3 garbage collection in this first version: failover and delayed
+workers can leave orphaned objects, and deleting by a stale leader's inventory
+could remove a newer backup's files. Monitor storage growth and use an explicit
+retention design before enabling pruning. Existing manifests without
+`executorNodeId` are accepted and cause one leader-local backup to establish
+the hint. Restore ignores the hint.
 
 A checkpoint file is verified on download against its manifest size and the
 SHA-256 embedded in its content-addressed key. This detects corrupted objects;

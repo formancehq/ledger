@@ -16,6 +16,8 @@ import (
 type Manifest struct {
 	Checkpoint *CheckpointManifest `json:"checkpoint"`
 	Exports    []ExportSegment     `json:"exports"`
+	// ExecutorNodeID is an affinity hint. Older manifests omit it.
+	ExecutorNodeID uint64 `json:"executorNodeId,omitempty"`
 	// ClusterPolicy is a legacy out-of-band policy override. Current checkpoints
 	// include the policy directly in Pebble and do not write this field.
 	ClusterPolicy *ClusterPolicySnapshot `json:"clusterPolicy,omitempty"`
@@ -196,6 +198,37 @@ func WriteManifest(ctx context.Context, storage Storage, key string, manifest *M
 	}
 
 	return storage.PutFile(ctx, key, bytes.NewReader(data), int64(len(data)))
+}
+
+// ReadManifestVersioned returns the manifest and the exact object version
+// observed with its bytes. A missing manifest has an empty version.
+func ReadManifestVersioned(ctx context.Context, storage ConditionalManifestStorage, key string) (*Manifest, string, error) {
+	reader, version, err := storage.GetVersionedFile(ctx, key)
+	if errors.Is(err, ErrFileNotFound) {
+		return &Manifest{}, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = reader.Close() }()
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, "", fmt.Errorf("reading versioned manifest: %w", err)
+	}
+	manifest, err := DecodeManifest(data)
+	if err != nil {
+		return nil, "", err
+	}
+	return manifest, version, nil
+}
+
+// WriteManifestIfVersion is a compare-and-swap of the current restore point.
+func WriteManifestIfVersion(ctx context.Context, storage ConditionalManifestStorage, key string, manifest *Manifest, version string) error {
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshaling manifest: %w", err)
+	}
+	return storage.PutFileIfVersion(ctx, key, bytes.NewReader(data), int64(len(data)), version)
 }
 
 // ManifestKey returns the S3 key for the manifest file.

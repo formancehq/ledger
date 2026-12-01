@@ -235,6 +235,25 @@ func TestRunBackup_ManifestWrittenAfterUploadsAndBeforeAnyDelete(t *testing.T) {
 	}
 }
 
+func TestPrepareBackupUploadsWithoutPublishingOrPruning(t *testing.T) {
+	t.Parallel()
+	const bucketID = "prepare-only"
+	store := newBackupTestStore(t)
+	storage, state := newCrashSafetyStorage(t)
+	manifest, result, err := PrepareBackup(t.Context(), logging.Testing(), store, storage, bucketID, "prepared")
+	require.NoError(t, err)
+	require.NotNil(t, manifest.Checkpoint)
+	require.NotEmpty(t, manifest.Checkpoint.Files)
+	require.Equal(t, len(manifest.Checkpoint.Files), result.TotalFiles)
+	require.Positive(t, result.FilesUploaded)
+	for _, op := range state.opsCopy() {
+		require.NotEqual(t, "put "+ManifestKey(bucketID), op)
+		require.False(t, strings.HasPrefix(op, "del "), op)
+	}
+	_, err = ReadManifest(t.Context(), storage, ManifestKey(bucketID))
+	require.ErrorIs(t, err, ErrFileNotFound)
+}
+
 func TestRunBackup_CheckpointUploadFailurePreservesPreviousManifest(t *testing.T) {
 	t.Parallel()
 	const bucketID = "upload-failure"

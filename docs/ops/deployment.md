@@ -1417,6 +1417,28 @@ curl http://localhost:9000/cluster/state
 
 ### Backup
 
+#### S3 backup node affinity (opt in)
+
+After **all** Ledger voters run the version containing backup node affinity,
+set `--backup-node-affinity=true` on every node. The default is false for
+rolling upgrade safety. Use the same ambient AWS credential chain on all nodes
+(for example, a pod identity) for follower execution without request credentials.
+Explicit S3 credentials are copied to the Raft Start order and active job in
+plaintext so the follower can authenticate. They may remain in retained Raft
+logs and snapshots after the job finishes; protect those stores and backups as
+secrets. Azure backups stay on the leader. The first backup for an existing destination runs on the leader and
+records its node ID; later backups prefer that node while it remains available.
+If a remote worker does not report progress for 45 seconds, the leader fails
+that Raft job and retries locally. Monitor `backup executor selected`, `Backup
+diff computed`, `remote backup prepared`, and `backup completed` logs with
+`executorNodeID`, `filesUploaded`, and `totalFiles` to measure reuse.
+
+S3 backup objects are not pruned while this option is enabled. Budget object
+storage for superseded checkpoints and orphaned uploads. For rollback, stop
+new backups, wait for active backup jobs to finish or fail, disable this flag
+on all nodes, then roll back binaries. Existing manifests remain restorable;
+the optional executor hint is ignored by older binaries.
+
 #### Raft Data Backup
 
 ```bash

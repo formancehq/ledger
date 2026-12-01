@@ -5455,6 +5455,8 @@ type BackupJobReader interface {
 	GetLastLogSequence() uint64
 	GetLastAuditSequence() uint64
 	GetLastAppliedIndex() uint64
+	GetS3AccessKeyId() string
+	GetS3SecretAccessKey() string
 	Mutate() *BackupJob
 }
 
@@ -5518,6 +5520,14 @@ func (r *backupJobReadonly) GetLastAuditSequence() uint64 {
 
 func (r *backupJobReadonly) GetLastAppliedIndex() uint64 {
 	return (*BackupJob)(r).GetLastAppliedIndex()
+}
+
+func (r *backupJobReadonly) GetS3AccessKeyId() string {
+	return (*BackupJob)(r).GetS3AccessKeyId()
+}
+
+func (r *backupJobReadonly) GetS3SecretAccessKey() string {
+	return (*BackupJob)(r).GetS3SecretAccessKey()
 }
 
 func (r *backupJobReadonly) Mutate() *BackupJob {
@@ -5804,6 +5814,8 @@ type BackupOrderStartReader interface {
 	GetJobId() uint64
 	GetDestination() BackupDestinationReader
 	GetExecutorNodeId() uint64
+	GetS3AccessKeyId() string
+	GetS3SecretAccessKey() string
 	Mutate() *BackupOrderStart
 }
 
@@ -5823,6 +5835,14 @@ func (r *backupOrderStartReadonly) GetDestination() BackupDestinationReader {
 
 func (r *backupOrderStartReadonly) GetExecutorNodeId() uint64 {
 	return (*BackupOrderStart)(r).GetExecutorNodeId()
+}
+
+func (r *backupOrderStartReadonly) GetS3AccessKeyId() string {
+	return (*BackupOrderStart)(r).GetS3AccessKeyId()
+}
+
+func (r *backupOrderStartReadonly) GetS3SecretAccessKey() string {
+	return (*BackupOrderStart)(r).GetS3SecretAccessKey()
 }
 
 func (r *backupOrderStartReadonly) Mutate() *BackupOrderStart {

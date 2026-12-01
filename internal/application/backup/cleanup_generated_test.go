@@ -160,40 +160,40 @@ func (m *MockLiveJobsProbe) EXPECT() *MockLiveJobsProbeMockRecorder {
 	return m.recorder
 }
 
-// IsAlive mocks base method.
-func (m *MockLiveJobsProbe) IsAlive(jobID uint64) bool {
+// IsAliveJob mocks base method.
+func (m *MockLiveJobsProbe) IsAliveJob(job *raftcmdpb.BackupJob) bool {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "IsAlive", jobID)
+	ret := m.ctrl.Call(m, "IsAliveJob", job)
 	ret0, _ := ret[0].(bool)
 	return ret0
 }
 
-// IsAlive indicates an expected call of IsAlive.
-func (mr *MockLiveJobsProbeMockRecorder) IsAlive(jobID any) *MockLiveJobsProbeIsAliveCall {
+// IsAliveJob indicates an expected call of IsAliveJob.
+func (mr *MockLiveJobsProbeMockRecorder) IsAliveJob(job any) *MockLiveJobsProbeIsAliveJobCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsAlive", reflect.TypeOf((*MockLiveJobsProbe)(nil).IsAlive), jobID)
-	return &MockLiveJobsProbeIsAliveCall{Call: call}
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsAliveJob", reflect.TypeOf((*MockLiveJobsProbe)(nil).IsAliveJob), job)
+	return &MockLiveJobsProbeIsAliveJobCall{Call: call}
 }
 
-// MockLiveJobsProbeIsAliveCall wrap *gomock.Call
-type MockLiveJobsProbeIsAliveCall struct {
+// MockLiveJobsProbeIsAliveJobCall wrap *gomock.Call
+type MockLiveJobsProbeIsAliveJobCall struct {
 	*gomock.Call
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockLiveJobsProbeIsAliveCall) Return(arg0 bool) *MockLiveJobsProbeIsAliveCall {
+func (c *MockLiveJobsProbeIsAliveJobCall) Return(arg0 bool) *MockLiveJobsProbeIsAliveJobCall {
 	c.Call = c.Call.Return(arg0)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockLiveJobsProbeIsAliveCall) Do(f func(uint64) bool) *MockLiveJobsProbeIsAliveCall {
+func (c *MockLiveJobsProbeIsAliveJobCall) Do(f func(*raftcmdpb.BackupJob) bool) *MockLiveJobsProbeIsAliveJobCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockLiveJobsProbeIsAliveCall) DoAndReturn(f func(uint64) bool) *MockLiveJobsProbeIsAliveCall {
+func (c *MockLiveJobsProbeIsAliveJobCall) DoAndReturn(f func(*raftcmdpb.BackupJob) bool) *MockLiveJobsProbeIsAliveJobCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

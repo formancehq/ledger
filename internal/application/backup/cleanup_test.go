@@ -59,8 +59,8 @@ func liveProbe(t *testing.T, alive ...uint64) *MockLiveJobsProbe {
 	}
 
 	probe := NewMockLiveJobsProbe(ctrl)
-	probe.EXPECT().IsAlive(gomock.Any()).AnyTimes().DoAndReturn(func(jobID uint64) bool {
-		_, ok := set[jobID]
+	probe.EXPECT().IsAliveJob(gomock.Any()).AnyTimes().DoAndReturn(func(job *raftcmdpb.BackupJob) bool {
+		_, ok := set[job.GetJobId()]
 
 		return ok
 	})
