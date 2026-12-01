@@ -23,6 +23,20 @@ type raftBatchObservation struct {
 	indices []uint64
 }
 
+func TestRaftRequestWireSizeMatchesProtobuf(t *testing.T) {
+	for _, payloadSize := range []int{0, 127, 128, 16383, 16384, 300 << 10} {
+		messages := []*rafttransportpb.RaftRequestMessage{
+			{Id: 1, Message: make([]byte, payloadSize)},
+			{Id: 2, Message: make([]byte, payloadSize)},
+		}
+		request := &rafttransportpb.SendMessageRequest{Message: &rafttransportpb.SendMessageRequest_Raft{
+			Raft: &rafttransportpb.RaftRequestBatch{Messages: messages},
+		}}
+		size := raftRequestMessageWireSize(messages[0]) + raftRequestMessageWireSize(messages[1])
+		require.Equal(t, proto.Size(request), raftRequestWireSize(size))
+	}
+}
+
 type raftBatchCaptureServer struct {
 	rafttransportpb.UnimplementedRaftTransportServiceServer
 	batches chan raftBatchObservation

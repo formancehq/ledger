@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/protoadapt"
 
@@ -33,6 +34,16 @@ type Transport interface {
 	RecvMediumPriority() <-chan []*raftpb.Message
 	RecvLowPriority() <-chan []*raftpb.Message
 	Send(msg []*raftpb.Message)
+}
+
+// These sizes include the length-delimited field framing in raft_transport.proto:
+// RaftRequestBatch.messages = 1 and SendMessageRequest.raft = 1.
+func raftRequestMessageWireSize(message *rafttransportpb.RaftRequestMessage) int {
+	return protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(message))
+}
+
+func raftRequestWireSize(batchPayloadSize int) int {
+	return protowire.SizeTag(1) + protowire.SizeBytes(batchPayloadSize)
 }
 
 // DefaultTransport handles network communication between Raft nodes using gRPC
@@ -1243,6 +1254,7 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 				Raft: &rafttransportpb.RaftRequestBatch{},
 			},
 		}
+		batchPayloadSize := 0
 		sendBatch := func() error {
 			if len(raftMessages) == 0 {
 				return nil
@@ -1276,6 +1288,7 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 			}
 			conn.unreachableReported.Store(false)
 			raftMessages = nil
+			batchPayloadSize = 0
 			return nil
 		}
 
@@ -1303,8 +1316,8 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 				Message: dataCopy,
 				Id:      currentMessageID,
 			}
-			request.GetRaft().Messages = append(raftMessages, message)
-			if proto.Size(request) > transport.GRPCMaxMsgSize {
+			messageSize := raftRequestMessageWireSize(message)
+			if raftRequestWireSize(batchPayloadSize+messageSize) > transport.GRPCMaxMsgSize {
 				if len(raftMessages) == 0 {
 					if !conn.pushUnreachable(conn.peerID) {
 						conn.logger.Errorf("Unreachable channel full, dropping unreachable")
@@ -1314,15 +1327,15 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 				if err := sendBatch(); err != nil {
 					return err
 				}
-				request.GetRaft().Messages = []*rafttransportpb.RaftRequestMessage{message}
-				if proto.Size(request) > transport.GRPCMaxMsgSize {
+				if raftRequestWireSize(messageSize) > transport.GRPCMaxMsgSize {
 					if !conn.pushUnreachable(conn.peerID) {
 						conn.logger.Errorf("Unreachable channel full, dropping unreachable")
 					}
 					return fmt.Errorf("raft message %d exceeds gRPC limit of %d bytes", currentMessageID, transport.GRPCMaxMsgSize)
 				}
 			}
-			raftMessages = request.GetRaft().Messages
+			raftMessages = append(raftMessages, message)
+			batchPayloadSize += messageSize
 		}
 		return sendBatch()
 	}
