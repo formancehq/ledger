@@ -250,6 +250,8 @@ protobuf size of each peer/priority request, and verify ordered delivery and
 queue backpressure across flushes. Inject a failed send after an earlier flush
 succeeds; record which requests were sent, which responses remain pending,
 when the peer is reported unreachable, and what the connection retry drains.
+Keep a healthy multi-flush Ready active beyond the liveness timeout and prove
+that due probes run between flushes without a false watchdog disconnect.
 Reconnect and require progress without a false acknowledgement or lost
 message. Exercise one Raft message too large to fit in a request by itself;
 it must be reported unreachable. The existing

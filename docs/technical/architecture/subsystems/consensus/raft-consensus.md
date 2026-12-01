@@ -344,6 +344,8 @@ retain their own completion paths.
   its serialized protobuf size exceeds the shared 64 MiB gRPC limit. This
   preserves Raft message order and the existing priority queues while a
   lagging follower emits many append messages in one Ready. Each flushed
+  request gives a due liveness probe a chance to run before the next flush,
+  so a long Ready does not starve the connection watchdog. Each flushed
   request has its own pending response registrations; a failed send reports
   the peer unreachable and the connection retry path drains outstanding
   registrations. A single Raft message larger than the limit cannot be split

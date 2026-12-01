@@ -1048,9 +1048,15 @@ func (l *connectionLiveness) expired(now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	return (!l.sendAt.IsZero() && now.Sub(l.sendAt) >= transportLivenessTimeout) ||
-		(!l.probeAt.IsZero() && now.Sub(l.probeAt) >= transportLivenessTimeout) ||
-		now.Sub(l.lastProbe) >= transportLivenessTimeout
+	if !l.probeAt.IsZero() && now.Sub(l.probeAt) >= transportLivenessTimeout {
+		return true
+	}
+	if !l.sendAt.IsZero() {
+		// A healthy flush may overlap the next probe deadline. The send has
+		// its own deadline; the peer loop probes again after the flush.
+		return now.Sub(l.sendAt) >= transportLivenessTimeout
+	}
+	return now.Sub(l.lastProbe) >= transportLivenessTimeout
 }
 
 func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn) (bool, error) {
@@ -1238,6 +1244,30 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 	pingInterval := time.NewTicker(transportProbeInterval)
 	defer pingInterval.Stop()
 	opts := proto.MarshalOptions{}
+	sendProbe := func() error {
+		probeID, ok := liveness.beginProbe()
+		if !ok {
+			return nil
+		}
+		// The peer loop remains the only sender on the high-priority stream.
+		liveness.beginSend()
+		err := highStream.Send(&rafttransportpb.SendMessageRequest{
+			Message: &rafttransportpb.SendMessageRequest_Ping{
+				Ping: &rafttransportpb.PingMessage{SeqId: probeID},
+			},
+		})
+		liveness.endSend()
+
+		return err
+	}
+	sendDueProbe := func() error {
+		select {
+		case <-pingInterval.C:
+			return sendProbe()
+		default:
+			return nil
+		}
+	}
 
 	// sendMessages handles sending a batch of raft messages on the specified stream
 	sendMessages := func(stream grpc.BidiStreamingClient[rafttransportpb.SendMessageRequest, rafttransportpb.SendMessageResponse], msgs []*raftpb.Message) error {
@@ -1268,8 +1298,8 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 			conn.pendingResponseCounter.Add(context.Background(), int64(len(raftMessages)), metric.WithAttributeSet(conn.peerAttributes))
 			liveness.beginSend()
 			err := stream.Send(request)
-			liveness.endSend()
 			if err != nil {
+				liveness.endSend()
 				mu.Lock()
 				unanswered := 0
 				for _, message := range raftMessages {
@@ -1291,7 +1321,11 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 			raftMessages = nil
 			batchPayloadSize = 0
 
-			return nil
+			// A large Ready can require many flushes. Give the watchdog a
+			// response-bearing probe opportunity before the next flush.
+			err = sendDueProbe()
+			liveness.endSend()
+			return err
 		}
 
 		for _, msg := range msgs {
@@ -1345,35 +1379,14 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 		return sendBatch()
 	}
 
-	sendProbe := func() error {
-		probeID, ok := liveness.beginProbe()
-		if !ok {
-			return nil
-		}
-		// The peer loop remains the only sender on the high-priority stream.
-		liveness.beginSend()
-		err := highStream.Send(&rafttransportpb.SendMessageRequest{
-			Message: &rafttransportpb.SendMessageRequest_Ping{
-				Ping: &rafttransportpb.PingMessage{SeqId: probeID},
-			},
-		})
-		liveness.endSend()
-
-		return err
-	}
-
 	for {
 		// Give a due probe one opportunity before the priority fast paths.
 		// Otherwise a continuously nonempty queue can starve the ticker and
 		// make the watchdog disconnect a healthy peer.
-		select {
-		case <-pingInterval.C:
-			if err := sendProbe(); err != nil {
-				drainPendingUnreachable()
+		if err := sendDueProbe(); err != nil {
+			drainPendingUnreachable()
 
-				return false, fmt.Errorf("sending probe to peer: %w", err)
-			}
-		default:
+			return false, fmt.Errorf("sending probe to peer: %w", err)
 		}
 
 		// First, try non-blocking receives in priority order (high -> medium -> low)
