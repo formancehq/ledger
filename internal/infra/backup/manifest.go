@@ -219,6 +219,7 @@ func ReadManifestVersioned(ctx context.Context, storage ConditionalManifestStora
 	if err != nil {
 		return nil, "", err
 	}
+
 	return manifest, version, nil
 }
 
@@ -228,6 +229,7 @@ func WriteManifestIfVersion(ctx context.Context, storage ConditionalManifestStor
 	if err != nil {
 		return fmt.Errorf("marshaling manifest: %w", err)
 	}
+
 	return storage.PutFileIfVersion(ctx, key, bytes.NewReader(data), int64(len(data)), version)
 }
 

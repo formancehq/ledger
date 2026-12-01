@@ -47,6 +47,7 @@ func RunBackup(
 	checkpointName string,
 ) (*Result, error) {
 	result, _, err := runBackup(ctx, logger, store, storage, bucketID, checkpointName, false)
+
 	return result, err
 }
 
@@ -55,6 +56,7 @@ func RunBackup(
 // validate and publish the returned manifest while it owns the destination.
 func PrepareBackup(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName string) (*Manifest, *Result, error) {
 	result, manifest, err := runBackup(ctx, logger, store, storage, bucketID, checkpointName, true)
+
 	return manifest, result, err
 }
 

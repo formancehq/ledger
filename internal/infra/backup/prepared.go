@@ -45,5 +45,6 @@ func PublishPreparedBackup(ctx context.Context, storage Storage, bucketID string
 		}
 	}
 	prepared.ExecutorNodeID = executorNodeID
+
 	return WriteManifestIfVersion(ctx, versioned, ManifestKey(bucketID), prepared, previousVersion)
 }

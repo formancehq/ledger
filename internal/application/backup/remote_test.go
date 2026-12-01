@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
 	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -34,6 +35,7 @@ func (s *remoteStorage) PutFile(_ context.Context, key string, data io.Reader, _
 	defer s.mu.Unlock()
 	s.objects[key] = body
 	s.versions[key]++
+
 	return nil
 }
 func (s *remoteStorage) GetFile(_ context.Context, key string) (io.ReadCloser, error) {
@@ -43,6 +45,7 @@ func (s *remoteStorage) GetFile(_ context.Context, key string) (io.ReadCloser, e
 	if !ok {
 		return nil, backupinfra.ErrFileNotFound
 	}
+
 	return io.NopCloser(bytes.NewReader(body)), nil
 }
 func (s *remoteStorage) GetVersionedFile(ctx context.Context, key string) (io.ReadCloser, string, error) {
@@ -52,6 +55,7 @@ func (s *remoteStorage) GetVersionedFile(ctx context.Context, key string) (io.Re
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	return reader, string(rune('A' + s.versions[key])), nil
 }
 func (s *remoteStorage) PutFileIfVersion(ctx context.Context, key string, data io.Reader, size int64, version string) error {
@@ -61,12 +65,14 @@ func (s *remoteStorage) PutFileIfVersion(ctx context.Context, key string, data i
 	if (version == "" && current != 0) || (version != "" && version != string(rune('A'+current))) {
 		return backupinfra.ErrManifestVersionChanged
 	}
+
 	return s.PutFile(ctx, key, data, size)
 }
 func (s *remoteStorage) DeleteFile(_ context.Context, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.objects, key)
+
 	return nil
 }
 func (s *remoteStorage) ListFiles(_ context.Context, prefix string) ([]string, error) {
@@ -78,6 +84,7 @@ func (s *remoteStorage) ListFiles(_ context.Context, prefix string) ([]string, e
 			keys = append(keys, key)
 		}
 	}
+
 	return keys, nil
 }
 
@@ -92,6 +99,7 @@ func (s *remoteJobState) ActiveByDestination(*raftcmdpb.BackupDestination) *raft
 	if s.job == nil {
 		return nil
 	}
+
 	return s.job.CloneVT()
 }
 func (s *remoteJobState) ForEachActive(fn func(*raftcmdpb.BackupJob)) {
@@ -125,6 +133,7 @@ func (p *remoteProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) e
 		if start.GetExecutorNodeId() != 1 {
 			return writeRemoteResult(ctx, p.storage, p.bucketID, remoteResult{Token: token, Manifest: p.manifest, Result: p.result, Error: p.remoteError})
 		}
+
 		return nil
 	}
 	if order.GetComplete() != nil || order.GetFail() != nil {
@@ -132,6 +141,7 @@ func (p *remoteProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) e
 		p.state.job = nil
 		p.state.mu.Unlock()
 	}
+
 	return nil
 }
 
