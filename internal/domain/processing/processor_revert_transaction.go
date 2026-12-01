@@ -7,6 +7,7 @@ import (
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -106,7 +107,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	revertPostings := make([]*commonpb.Posting, len(originalPostings))
 	for i, originalPosting := range originalPostings {
 		index := i
-		if ctx.reverseRevertPostings {
+		if ctx.hasCapability(capabilities.RevertReversePostingOrder) {
 			index = len(originalPostings) - 1 - i
 		}
 		revertPostings[index] = &commonpb.Posting{

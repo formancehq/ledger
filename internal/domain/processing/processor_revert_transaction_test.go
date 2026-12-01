@@ -8,6 +8,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -203,8 +204,13 @@ func TestProcessRevertTransaction_ChainedPostingOrder(t *testing.T) {
 			decoded := new(raftcmdpb.RevertTransactionOrder)
 			require.NoError(t, decoded.UnmarshalVT(encoded))
 			payload, err := processRevertTransaction("L", decoded, &Context{
-				reverseRevertPostings: tc.marked,
-				Scope:                 store, Boundaries: &raftcmdpb.LedgerBoundaries{NextTransactionId: 2},
+				requiredCapabilities: func() []uint32 {
+					if tc.marked {
+						return []uint32{uint32(capabilities.RevertReversePostingOrder)}
+					}
+					return nil
+				}(),
+				Scope: store, Boundaries: &raftcmdpb.LedgerBoundaries{NextTransactionId: 2},
 				LedgerInfo:         (&commonpb.LedgerInfo{}).AsReader(),
 				RevertTargetDigest: domain.RevertTargetDigest(postings, true),
 			})

@@ -64,9 +64,6 @@ func NewProposal(commandID uint64, command *raftcmdpb.Proposal) (*Proposal, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := capabilities.ValidateFinalProposal(data, selected); err != nil {
-		return nil, err
-	}
 	proposal := newProposal(commandID, data, selected)
 	proposal.hasBusinessOrders = len(proposals.BatchOrders(command)) != 0
 	if transition := command.GetCapabilityActivation(); transition != nil {

@@ -158,35 +158,6 @@ func idsFromWire(ids []uint32) []CapabilityID {
 	return result
 }
 
-// ValidateFinalProposal checks that a revert declares its capability.
-// StrictAccountTypes remains optional until preparation observes activation.
-func ValidateFinalProposal(data []byte, declared []CapabilityID) error {
-	proposal := new(raftcmdpb.Proposal)
-	if err := proposal.UnmarshalVT(data); err != nil {
-		return fmt.Errorf("decode final proposal: %w", err)
-	}
-	wire, err := Normalize(idsFromWire(proposal.GetRequiredCapabilities()))
-	if err != nil {
-		return err
-	}
-	declared, err = Normalize(declared)
-	if err != nil {
-		return err
-	}
-	if !slices.Equal(wire, declared) {
-		return fmt.Errorf("%w: declaration does not match final payload", ErrInvalidDeclaration)
-	}
-	if slices.Contains(wire, StrictAccountTypes) && !slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
-		return fmt.Errorf("%w: strict account types declaration without transaction order", ErrInvalidDeclaration)
-	}
-	hasRevert := slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresRevertReversePostingOrder)
-	if hasRevert != slices.Contains(wire, RevertReversePostingOrder) {
-		return fmt.Errorf("%w: revert declaration does not match proposal orders", ErrInvalidDeclaration)
-	}
-
-	return nil
-}
-
 func (s State) Validate() error {
 	return nil
 }

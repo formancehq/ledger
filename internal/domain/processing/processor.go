@@ -44,8 +44,6 @@ type RequestProcessor struct {
 // *RequestProcessor and live for the lifetime of a ProcessOrders call.
 type Context struct {
 	requiredCapabilities []uint32
-	// reverseRevertPostings is selected from the persisted proposal declaration.
-	reverseRevertPostings bool
 	// auditReplay executes recorded business intent without operational quotas.
 	auditReplay bool
 
@@ -260,13 +258,12 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	// per-apply fields (Boundaries, LedgerInfo) are populated by the apply
 	// orchestrators.
 	ctx := &Context{
-		auditReplay:           auditReplay,
-		requiredCapabilities:  slices.Clone(requiredCapabilities),
-		reverseRevertPostings: slices.Contains(requiredCapabilities, uint32(capabilities.RevertReversePostingOrder)),
-		NumscriptCache:        p.numscriptCache,
-		CompiledTypes:         p.compiledTypesCache,
-		AssetCache:            p.assetCache,
-		batchInitialNextTxID:  make(map[string]uint64),
+		auditReplay:          auditReplay,
+		requiredCapabilities: slices.Clone(requiredCapabilities),
+		NumscriptCache:       p.numscriptCache,
+		CompiledTypes:        p.compiledTypesCache,
+		AssetCache:           p.assetCache,
+		batchInitialNextTxID: make(map[string]uint64),
 	}
 
 	ctx.metadataBudget = &commandMetadataBudget{}

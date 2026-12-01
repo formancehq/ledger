@@ -188,16 +188,10 @@ func TestRevertCapabilityUsesDistinctIDAndPreservesStrictDeclaration(t *testing.
 		}},
 	}}}
 	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{revert, transaction}}}}
-	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(StrictAccountTypes), Active: true}}}
-	require.NoError(t, SelectForPolicy(proposal, policy))
+	prepared, err := PrepareProposal(proposal)
+	require.NoError(t, err)
+	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}, prepared.RequiredCapabilities())
 	require.Equal(t, []uint32{1, 2}, proposal.GetRequiredCapabilities())
-	data, err := proposal.MarshalVT()
-	require.NoError(t, err)
-	require.NoError(t, ValidateFinalProposal(data, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}))
-	proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
-	data, err = proposal.MarshalVT()
-	require.NoError(t, err)
-	require.Error(t, ValidateFinalProposal(data, []CapabilityID{StrictAccountTypes}))
 	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}, SupportedIDs())
 }
 
