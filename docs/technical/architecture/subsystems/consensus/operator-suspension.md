@@ -11,6 +11,10 @@ prerequisite must leave the Pods running with a visible blocked status.
 
 `Cluster.spec.disabled` is intent. `Cluster.status.suspension` is the durable
 operation checkpoint; the StatefulSet, Pods and PVCs are observed effects.
+Create a Cluster enabled and let its original voters start before setting
+`disabled: true`. A Cluster created disabled has no StatefulSet or Raft members
+to suspend, so the operator reports `ConfigValid=False` and `Phase=Error` until
+`disabled` is cleared. It does not provision workloads while disabled.
 The Cluster CR and its `clusterID` remain owned by the Stack Ledger module.
 The StatefulSet remains owned by the Cluster. `spec.replicas` remains the
 original Raft voter count while `StatefulSet.spec.replicas` is temporarily zero.

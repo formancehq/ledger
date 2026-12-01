@@ -199,7 +199,19 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("fetching StatefulSet for suspension TLS gate: %w", err)
 		}
-		if sts != nil && currentTLSModeFromStatefulSet(sts) != desiredTLSMode(ledger) {
+		if sts == nil {
+			meta.SetStatusCondition(&ledger.Status.Conditions, metav1.Condition{
+				Type:               "ConfigValid",
+				Status:             metav1.ConditionFalse,
+				Reason:             "ValidationFailed",
+				Message:            "disabled requires an existing running Cluster; create it enabled, then disable it",
+				ObservedGeneration: ledger.Generation,
+			})
+			ledger.Status.Phase = "Error"
+
+			return ctrl.Result{}, nil
+		}
+		if currentTLSModeFromStatefulSet(sts) != desiredTLSMode(ledger) {
 			readyForSuspension = false
 		}
 	}
