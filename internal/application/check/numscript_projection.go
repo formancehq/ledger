@@ -1,7 +1,10 @@
 package check
 
 import (
+	"bytes"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
@@ -98,6 +101,11 @@ func (p *numscriptProjection) compare(
 
 			continue
 		}
+		if !bytes.Equal(entry.CanonicalKey, key.Bytes()) {
+			mismatch(fmt.Sprintf("stored numscript content has noncanonical physical key %x", entry.CanonicalKey), key.LedgerName)
+
+			continue
+		}
 
 		seenContent[key] = struct{}{}
 
@@ -128,7 +136,9 @@ func (p *numscriptProjection) compare(
 
 	_ = contentIter.Close() // Best-effort cleanup after checking the iterator's scan error.
 
-	for key := range expectedContent {
+	contentKeys := slices.Collect(maps.Keys(expectedContent))
+	slices.SortFunc(contentKeys, func(a, b domain.NumscriptEntryKey) int { return bytes.Compare(a.Bytes(), b.Bytes()) })
+	for _, key := range contentKeys {
 		if _, ok := seenContent[key]; !ok {
 			mismatch(fmt.Sprintf("audit chain expects numscript content %q@%q for ledger %q but the store has no matching entry", key.Name, key.Version, key.LedgerName), key.LedgerName)
 		}
@@ -154,6 +164,11 @@ func (p *numscriptProjection) compare(
 		var key domain.NumscriptVersionKey
 		if err := key.Unmarshal(entry.CanonicalKey); err != nil {
 			mismatch(fmt.Sprintf("stored numscript version pointer has unparsable canonical key %x: %v", entry.CanonicalKey, err), "")
+
+			continue
+		}
+		if !bytes.Equal(entry.CanonicalKey, key.Bytes()) {
+			mismatch(fmt.Sprintf("stored numscript version pointer has noncanonical physical key %x", entry.CanonicalKey), key.LedgerName)
 
 			continue
 		}
@@ -184,7 +199,9 @@ func (p *numscriptProjection) compare(
 
 	_ = versionIter.Close() // Best-effort cleanup after checking the iterator's scan error.
 
-	for key := range expectedLatest {
+	latestKeys := slices.Collect(maps.Keys(expectedLatest))
+	slices.SortFunc(latestKeys, func(a, b domain.NumscriptVersionKey) int { return bytes.Compare(a.Bytes(), b.Bytes()) })
+	for _, key := range latestKeys {
 		if _, ok := seenLatest[key]; !ok {
 			mismatch(fmt.Sprintf("audit chain expects a numscript latest pointer for %q on ledger %q but the store has no matching entry", key.Name, key.LedgerName), key.LedgerName)
 		}
