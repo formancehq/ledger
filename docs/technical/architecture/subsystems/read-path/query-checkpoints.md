@@ -209,9 +209,10 @@ The cron expression uses the standard 5-field format (`minute hour day-of-month 
 
 Admission rejects a parsed expression whose next occurrence is zero, such as
 `0 0 31 2 *`, with `INVALID_CRON_EXPRESSION` (`schedule never fires`). The next
-occurrence is evaluated against the admission node's current clock. Malformed
-expressions still reach the FSM's existing syntax validation and audited failure
-path. Raft apply never consults the clock for schedule validation.
+occurrence is evaluated against the admission node's current clock. Raft apply
+never consults the clock for schedule validation. Invalid expressions return
+`INVALID_CRON_EXPRESSION`; some are rejected at admission with no audit entry,
+others in apply with an audited failure.
 
 Admission also rejects `@every` intervals of zero or less, such as `@every 0s`,
 `@every -1h`, or `TZ=UTC @every 0s`, with `INVALID_CRON_EXPRESSION`
