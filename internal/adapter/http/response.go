@@ -31,6 +31,7 @@ func wantsTypedMetadataResponse(r *http.Request) bool {
 		return false
 	}
 	typedQuality, jsonQuality := -1.0, -1.0
+	jsonSpecificity := -1
 	for _, header := range r.Header.Values("Accept") {
 		for item := range strings.SplitSeq(header, ",") {
 			mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(item))
@@ -48,7 +49,23 @@ func wantsTypedMetadataResponse(r *http.Request) bool {
 			case strings.EqualFold(mediaType, typedMetadataMediaType):
 				typedQuality = max(typedQuality, quality)
 			case strings.EqualFold(mediaType, "application/json"):
-				jsonQuality = max(jsonQuality, quality)
+				if jsonSpecificity < 2 {
+					jsonSpecificity, jsonQuality = 2, quality
+				} else {
+					jsonQuality = max(jsonQuality, quality)
+				}
+			case strings.EqualFold(mediaType, "application/*"):
+				if jsonSpecificity < 1 {
+					jsonSpecificity, jsonQuality = 1, quality
+				} else if jsonSpecificity == 1 {
+					jsonQuality = max(jsonQuality, quality)
+				}
+			case mediaType == "*/*":
+				if jsonSpecificity < 0 {
+					jsonSpecificity, jsonQuality = 0, quality
+				} else if jsonSpecificity == 0 {
+					jsonQuality = max(jsonQuality, quality)
+				}
 			}
 		}
 	}

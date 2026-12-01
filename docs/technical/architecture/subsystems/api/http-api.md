@@ -51,10 +51,13 @@ string. Explicit deletion still uses the dedicated DELETE operation.
 Responses remain scalar JSON unless the caller sends
 `Accept: application/vnd.formance.typed-metadata+json`. The media type may
 appear in an Accept list with parameters and positive quality. When ordinary
-JSON has a higher quality, it remains selected. Metadata values in account,
-transaction, ledger, log and mutation
-responses use the explicit objects above. Other response fields retain their
-existing JSON shape. The response Content-Type echoes the selected media type.
+JSON has a higher quality, it remains selected.
+Wildcard ranges contribute to ordinary JSON's effective quality, with an exact
+range taking precedence over `application/*` and `*/*`; a wildcard alone does
+not opt in to typed metadata. Metadata values in account, transaction, ledger,
+log and mutation responses use the explicit objects above. Other response
+fields retain their existing JSON shape. The response Content-Type echoes the
+selected media type.
 This changes only the HTTP adapter's JSON projection; gRPC, Raft, audit and
 persisted representations are unchanged, and the service protocol revision
 remains 40.

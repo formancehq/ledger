@@ -66,6 +66,12 @@ func TestTypedMetadataAcceptNegotiation(t *testing.T) {
 		{"case", "Application/Vnd.Formance.Typed-Metadata+Json", true},
 		{"excluded", typedMetadataMediaType + "; q=0", false},
 		{"json preferred", typedMetadataMediaType + ";q=0.5, application/json;q=1", false},
+		{"wildcard prefers json", typedMetadataMediaType + ";q=0.1, */*;q=1", false},
+		{"application wildcard prefers json", typedMetadataMediaType + ";q=0.1, application/*;q=0.8", false},
+		{"application wildcard overrides global wildcard", typedMetadataMediaType + ";q=0.5, application/*;q=0.2, */*;q=1", true},
+		{"exact json overrides wildcard", typedMetadataMediaType + ";q=0.5, application/json;q=0, */*;q=1", true},
+		{"exact typed exclusion overrides wildcard", typedMetadataMediaType + ";q=0, */*;q=1", false},
+		{"wildcard alone does not opt in", "*/*;q=1", false},
 		{"ordinary", "application/json", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
