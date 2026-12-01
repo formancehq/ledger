@@ -49,6 +49,12 @@ func TestLedgerMetadataVerifier_LifecycleAndCorruption(t *testing.T) {
 				put("owner", commonpb.NewStringValue(value))
 			}
 			put("count", commonpb.NewUintValue(9007199254740993))
+			if scenario == "padding-alias" {
+				alias := domain.LedgerMetadataKey{LedgerName: "main", Key: "owner"}.Bytes()
+				alias[5] = 'x' // first padding byte: decoder still returns "main"
+				_, err := attrs.LedgerMetadata.Set(batch, alias, commonpb.NewStringValue("later"))
+				require.NoError(t, err)
+			}
 			if scenario == "injected" {
 				put("extra", commonpb.NewBoolValue(true))
 			}
