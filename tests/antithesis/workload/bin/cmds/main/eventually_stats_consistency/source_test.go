@@ -318,7 +318,7 @@ func TestCaptureSourceRejectsRepeatedCursors(t *testing.T) {
 			if collection == "ledgers" {
 				server.listLedgersFn = func(_ *servicepb.ListLedgersRequest, stream servicepb.BucketService_ListLedgersServer) error {
 					page := pages.Add(1)
-					if err := stream.Send(&commonpb.LedgerInfo{Name: fmt.Sprintf("ledger-%d", page), Id: uint32(page)}); err != nil {
+					if err := stream.Send(&commonpb.LedgerInfo{Name: fmt.Sprintf("ledger-%d", page), Id: page}); err != nil {
 						return err
 					}
 					stream.SetTrailer(metadata.Pairs("x-next-cursor", "ledger-1"))
