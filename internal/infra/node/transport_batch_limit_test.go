@@ -39,6 +39,7 @@ func TestRaftRequestWireSizeMatchesProtobuf(t *testing.T) {
 
 type raftBatchCaptureServer struct {
 	rafttransportpb.UnimplementedRaftTransportServiceServer
+
 	batches chan raftBatchObservation
 }
 
@@ -52,6 +53,7 @@ func (s *raftBatchCaptureServer) StreamMessages(stream grpc.BidiStreamingServer[
 			if err := stream.Send(&rafttransportpb.SendMessageResponse{Message: &rafttransportpb.SendMessageResponse_Pong{Pong: &rafttransportpb.PongResponse{SeqId: ping.GetSeqId()}}}); err != nil {
 				return err
 			}
+
 			continue
 		}
 		batch := request.GetRaft()
@@ -102,7 +104,7 @@ func TestTransportBoundsLaggingFollowerBatchByGRPCBytes(t *testing.T) {
 	messages := make([]*raftpb.Message, count)
 	for i := range messages {
 		messages[i] = &raftpb.Message{
-			From: proto.Uint64(1), To: proto.Uint64(2), Type: raftpb.MsgApp.Enum(), Index: proto.Uint64(uint64(i + 1)),
+			From: proto.Uint64(1), To: proto.Uint64(2), Type: raftpb.MsgApp.Enum(), Index: new(uint64(i + 1)),
 			Entries: []*raftpb.Entry{{Data: make([]byte, 300<<10)}},
 		}
 	}

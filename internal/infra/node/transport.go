@@ -1284,11 +1284,13 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 				if !conn.pushUnreachable(conn.peerID) {
 					conn.logger.Errorf("Unreachable channel full, dropping unreachable")
 				}
+
 				return err
 			}
 			conn.unreachableReported.Store(false)
 			raftMessages = nil
 			batchPayloadSize = 0
+
 			return nil
 		}
 
@@ -1322,6 +1324,7 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 					if !conn.pushUnreachable(conn.peerID) {
 						conn.logger.Errorf("Unreachable channel full, dropping unreachable")
 					}
+
 					return fmt.Errorf("raft message %d exceeds gRPC limit of %d bytes", currentMessageID, transport.GRPCMaxMsgSize)
 				}
 				if err := sendBatch(); err != nil {
@@ -1331,12 +1334,14 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 					if !conn.pushUnreachable(conn.peerID) {
 						conn.logger.Errorf("Unreachable channel full, dropping unreachable")
 					}
+
 					return fmt.Errorf("raft message %d exceeds gRPC limit of %d bytes", currentMessageID, transport.GRPCMaxMsgSize)
 				}
 			}
 			raftMessages = append(raftMessages, message)
 			batchPayloadSize += messageSize
 		}
+
 		return sendBatch()
 	}
 
