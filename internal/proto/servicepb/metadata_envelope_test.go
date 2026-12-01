@@ -14,7 +14,7 @@ func TestExplicitMetadataBulkDecodersPreserveGRPCType(t *testing.T) {
 	t.Parallel()
 	for _, action := range []string{"CREATE_TRANSACTION", "ADD_METADATA", "REVERT_TRANSACTION"} {
 		t.Run(action, func(t *testing.T) {
-			data := `{"id":1,"targetType":"ACCOUNT","targetId":"users:a","metadata":{"signed":{"type":"int64","value":"1"},"null":{"type":"null","original":"bad"},"omit":null}}`
+			data := `{"id":1,"targetType":"ACCOUNT","targetId":"users:a","metadata":{"signed":{"intValue":"1"},"null":{"nullValue":{"original":"bad"}},"unset":{},"omit":null}}`
 			var element BulkElement
 			require.NoError(t, json.Unmarshal([]byte(fmt.Sprintf(`{"action":%q,"data":%s}`, action, data)), &element))
 			var values map[string]*commonpb.MetadataValue
@@ -28,6 +28,7 @@ func TestExplicitMetadataBulkDecodersPreserveGRPCType(t *testing.T) {
 			}
 			require.IsType(t, &commonpb.MetadataValue_IntValue{}, values["signed"].GetType())
 			require.Equal(t, "bad", values["null"].GetNullValue().GetOriginal())
+			require.Nil(t, values["unset"].GetType())
 			require.NotContains(t, values, "omit")
 		})
 	}

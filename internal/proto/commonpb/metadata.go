@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protojson"
+
 	"github.com/formancehq/go-libs/v5/pkg/types/metadata"
 
 	jsonPkg "github.com/formancehq/ledger/v3/internal/adapter/json"
@@ -117,31 +119,35 @@ func MetadataToAnyMap(m map[string]*MetadataValue) map[string]any {
 // selects either the legacy scalar or the opt-in explicit representation.
 type HTTPMetadataValue struct{ Value *MetadataValue }
 
-// MetadataValueToTypedAny emits one unambiguous JSON object per protobuf
-// variant. Decimal strings avoid JavaScript's 53-bit integer limit.
+// MetadataValueToTypedAny emits the protobuf JSON oneof shape used by atomic
+// Apply. An empty message remains distinct from a typed null and from an
+// omitted metadata key.
 func MetadataValueToTypedAny(v *MetadataValue) (any, error) {
 	if v == nil {
 		return nil, errors.New("missing metadata value")
 	}
 	switch value := v.GetType().(type) {
 	case *MetadataValue_StringValue:
-		return map[string]any{"type": "string", "value": value.StringValue}, nil
+		return map[string]any{"stringValue": value.StringValue}, nil
 	case *MetadataValue_IntValue:
-		return map[string]any{"type": "int64", "value": strconv.FormatInt(value.IntValue, 10)}, nil
+		return map[string]any{"intValue": strconv.FormatInt(value.IntValue, 10)}, nil
 	case *MetadataValue_UintValue:
-		return map[string]any{"type": "uint64", "value": strconv.FormatUint(value.UintValue, 10)}, nil
+		return map[string]any{"uintValue": strconv.FormatUint(value.UintValue, 10)}, nil
 	case *MetadataValue_DatetimeValue:
-		return map[string]any{"type": "datetime", "value": time.UnixMicro(value.DatetimeValue).UTC().Format(time.RFC3339Nano)}, nil
+		return map[string]any{"datetimeValue": strconv.FormatInt(value.DatetimeValue, 10)}, nil
 	case *MetadataValue_BoolValue:
-		return map[string]any{"type": "bool", "value": value.BoolValue}, nil
+		return map[string]any{"boolValue": value.BoolValue}, nil
 	case *MetadataValue_NullValue:
 		original := ""
 		if value.NullValue != nil {
 			original = value.NullValue.GetOriginal()
 		}
 
-		return map[string]any{"type": "null", "original": original}, nil
+		return map[string]any{"nullValue": map[string]any{"original": original}}, nil
 	default:
+		if v.GetType() == nil {
+			return map[string]any{}, nil
+		}
 		return nil, fmt.Errorf("unsupported metadata value variant %T", v.GetType())
 	}
 }
@@ -196,7 +202,7 @@ func MetadataMapToAnyMap(mm *MetadataMap) map[string]any {
 //   - string → string_value
 //   - float with decimal → error (floats not supported)
 //   - nil → signals deletion (returned as nil)
-//   - explicit {type,value} or {type:null,original} object → specified variant
+//   - explicit protobuf JSON oneof object → specified variant ({} is unset)
 //   - other object/array → error
 func MetadataValueFromAny(v any) (*MetadataValue, error) {
 	switch val := v.(type) {
@@ -243,88 +249,51 @@ func MetadataValueFromAny(v any) (*MetadataValue, error) {
 
 		return NewUintValue(uint64(val)), nil
 	case map[string]any:
-		return metadataValueFromEnvelope(val)
+		return metadataValueFromProtoObject(val)
 	default:
 		return nil, fmt.Errorf("unsupported metadata value type %T (only explicit typed objects are supported)", v)
 	}
 }
 
-// metadataValueFromEnvelope accepts an explicit HTTP value without inferring its
-// variant from the JSON scalar. Numbers use decimal strings to retain all 64 bits.
-func metadataValueFromEnvelope(m map[string]any) (*MetadataValue, error) {
-	typeName, ok := m["type"].(string)
-	if !ok {
-		return nil, errors.New("metadata object requires a string type")
+// metadataValueFromProtoObject accepts the same canonical oneof field names
+// as atomic Apply. The empty object is the protobuf unset variant, not a null.
+func metadataValueFromProtoObject(value map[string]any) (*MetadataValue, error) {
+	if len(value) > 1 {
+		return nil, errors.New("metadata object must contain at most one variant")
 	}
-	if typeName == "null" {
-		if len(m) != 2 {
-			return nil, errors.New("null metadata requires exactly type and original")
+	for key := range value {
+		if value[key] == nil {
+			return nil, fmt.Errorf("metadata variant %q cannot be null", key)
 		}
-		original, ok := m["original"].(string)
-		if !ok {
-			return nil, errors.New("null metadata original must be a string")
+		switch key {
+		case "stringValue", "intValue", "uintValue", "datetimeValue", "boolValue", "nullValue":
+		default:
+			return nil, fmt.Errorf("unsupported metadata variant %q", key)
 		}
-
-		return NewNullValue(original), nil
+		if key == "nullValue" {
+			object, ok := value[key].(map[string]any)
+			if !ok {
+				return nil, errors.New("nullValue must be an object")
+			}
+			if len(object) > 1 {
+				return nil, errors.New("nullValue accepts only original")
+			}
+			if original, present := object["original"]; present {
+				if _, ok := original.(string); !ok {
+					return nil, errors.New("nullValue original must be a string")
+				}
+			}
+		}
 	}
-	if len(m) != 2 {
-		return nil, errors.New("typed metadata requires exactly type and value")
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
 	}
-	value, exists := m["value"]
-	if !exists || value == nil {
-		return nil, errors.New("typed metadata value is required")
+	result := new(MetadataValue)
+	if err := protojson.Unmarshal(raw, result); err != nil {
+		return nil, err
 	}
-	switch typeName {
-	case "string":
-		s, ok := value.(string)
-		if !ok {
-			return nil, errors.New("string metadata value must be a string")
-		}
-
-		return NewStringValue(s), nil
-	case "bool":
-		b, ok := value.(bool)
-		if !ok {
-			return nil, errors.New("bool metadata value must be a boolean")
-		}
-
-		return NewBoolValue(b), nil
-	case "int64":
-		s, ok := value.(string)
-		if !ok {
-			return nil, errors.New("int64 metadata value must be a decimal string")
-		}
-		n, err := strconv.ParseInt(s, 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("invalid int64 metadata value: %w", err)
-		}
-
-		return NewIntValue(n), nil
-	case "uint64":
-		s, ok := value.(string)
-		if !ok {
-			return nil, errors.New("uint64 metadata value must be a decimal string")
-		}
-		n, err := strconv.ParseUint(s, 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("invalid uint64 metadata value: %w", err)
-		}
-
-		return NewUintValue(n), nil
-	case "datetime":
-		s, ok := value.(string)
-		if !ok {
-			return nil, errors.New("datetime metadata value must be an RFC3339 string")
-		}
-		micros, ok := ParseDatetimeMicros(s)
-		if !ok {
-			return nil, fmt.Errorf("invalid datetime metadata value %q", s)
-		}
-
-		return NewDatetimeValue(micros), nil
-	default:
-		return nil, fmt.Errorf("unsupported metadata type %q", typeName)
-	}
+	return result, nil
 }
 
 // metadataValueFromJSONNumber normalizes decimal/exponent notation before

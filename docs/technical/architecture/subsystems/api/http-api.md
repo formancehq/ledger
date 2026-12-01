@@ -33,15 +33,14 @@ The endpoint retains its 10-second header read timeout and 120-second idle timeo
 
 HTTP metadata writes accept the existing scalar JSON values by default. A
 client that needs to retain the gRPC `MetadataValue` variant can supply an
-object for each value: `{"type":"string","value":"42"}`,
-`{"type":"int64","value":"42"}`,
-`{"type":"uint64","value":"42"}`,
-`{"type":"datetime","value":"2020-01-01T00:00:00Z"}`,
-`{"type":"bool","value":true}`, or
-`{"type":"null","original":"unparseable"}`. The two integer variants use
-decimal strings so clients can retain all 64 bits. Datetimes use RFC3339 and
-are stored at microsecond precision. The envelope must have exactly the
-documented keys; unknown variants and malformed values return 400.
+object for each value using the protobuf JSON oneof shape shared with atomic
+Apply: `{"stringValue":"42"}`, `{"intValue":"42"}`,
+`{"uintValue":"42"}`, `{"datetimeValue":"1577836800000000"}`,
+`{"boolValue":true}`, or `{"nullValue":{"original":"unparseable"}}`.
+Integer and datetime variants use decimal strings so clients retain all 64
+bits; datetime values are microseconds since the Unix epoch. The empty object
+`{}` is a present protobuf value with no oneof variant, distinct from a typed
+null, an omitted key, and deletion. Unknown or malformed variants return 400.
 
 The same input form applies to ledger, account and transaction metadata saves,
 ledger creation, transaction creation and revert, and bulk actions. A plain
@@ -50,8 +49,10 @@ also omitted. A typed null is an actual metadata value carrying its `original`
 string. Explicit deletion still uses the dedicated DELETE operation.
 
 Responses remain scalar JSON unless the caller sends
-`Accept: application/vnd.formance.typed-metadata+json`. With that exact Accept
-value, metadata values in account, transaction, ledger, log and mutation
+`Accept: application/vnd.formance.typed-metadata+json`. The media type may
+appear in an Accept list with parameters and positive quality. When ordinary
+JSON has a higher quality, it remains selected. Metadata values in account,
+transaction, ledger, log and mutation
 responses use the explicit objects above. Other response fields retain their
 existing JSON shape. The response Content-Type echoes the selected media type.
 This changes only the HTTP adapter's JSON projection; gRPC, Raft, audit and

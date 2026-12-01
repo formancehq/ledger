@@ -10,7 +10,7 @@ info:
     and nonempty. With neither header present, the ordinary unsigned REST body applies.
     Signing headers with a non-JSON or missing content type, or on other /v3
     operations, reject with HTTP 415 and an ErrorResponse JSON body.
-    Metadata fields accept explicit type/value objects alongside legacy scalar
+    Metadata fields accept explicit protobuf JSON oneof objects alongside legacy scalar
     values. Responses retain scalar metadata by default; request explicit
     objects with Accept: application/vnd.formance.typed-metadata+json. That
     response media type changes only metadata values, leaving the surrounding
@@ -6520,7 +6520,8 @@ components:
         response uses scalars. Send Accept:
         application/vnd.formance.typed-metadata+json to receive explicit
         objects in metadata fields. A plain null is omitted on writes; an
-        explicit {type: null, original: ...} is a stored typed null. Integer
+        explicit {nullValue: {original: ...}} is a stored typed null. The
+        empty object is a present value with no oneof variant. Integer
         numbers are decoded exactly, including int64 bounds and values beyond
         2^53. Integral decimal and exponent spellings are accepted; fractions
         and out-of-range values are rejected. String values must not contain
@@ -6542,74 +6543,7 @@ components:
           maximum: 18446744073709551615
           description: Negative values fit int64; nonnegative values fit uint64.
         - type: boolean
-        - $ref: '#/components/schemas/ExplicitMetadataValue'
-
-    ExplicitMetadataValue:
-      description: >-
-        Explicit HTTP metadata variant. int64 and uint64 values are decimal
-        strings; datetime values are RFC3339 strings. A null variant uses
-        original in place of value to preserve the source text.
-      oneOf:
-        - type: object
-          required: [type, original]
-          additionalProperties: false
-          properties:
-            type:
-              type: string
-              enum: ['null']
-            original:
-              type: string
-        - type: object
-          required: [type, value]
-          additionalProperties: false
-          properties:
-            type:
-              type: string
-              enum: [string]
-            value:
-              type: string
-              pattern: '^[^\u0000]*$'
-        - type: object
-          required: [type, value]
-          additionalProperties: false
-          properties:
-            type:
-              type: string
-              enum: [int64]
-            value:
-              type: string
-              pattern: '^[+-]?[0-9]+$'
-              description: Decimal int64, range checked by the server.
-        - type: object
-          required: [type, value]
-          additionalProperties: false
-          properties:
-            type:
-              type: string
-              enum: [uint64]
-            value:
-              type: string
-              pattern: '^\+?[0-9]+$'
-              description: Decimal uint64, range checked by the server.
-        - type: object
-          required: [type, value]
-          additionalProperties: false
-          properties:
-            type:
-              type: string
-              enum: [datetime]
-            value:
-              type: string
-              format: date-time
-        - type: object
-          required: [type, value]
-          additionalProperties: false
-          properties:
-            type:
-              type: string
-              enum: [bool]
-            value:
-              type: boolean
+        - $ref: '#/components/schemas/AtomicApplyMetadataValue'
 
     MetadataFieldTypeCommand:
       type: object

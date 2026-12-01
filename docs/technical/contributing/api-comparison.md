@@ -46,10 +46,12 @@ matching signed negative and unsigned nonnegative metadata values. See
 
 Scalar HTTP metadata cannot distinguish a datetime from a string, a positive
 signed integer from an unsigned integer, or a typed null from an omitted value.
-Explicit value objects now preserve these gRPC variants on HTTP writes; callers
+Explicit protobuf JSON oneof objects now preserve these gRPC variants on HTTP writes; callers
 request the same representation on HTTP reads with
 `Accept: application/vnd.formance.typed-metadata+json`. Existing scalar JSON
-remains the default. The contract covers ledger, account and transaction
+remains the default. An empty oneof value is represented by `{}` and remains
+distinct from `{"nullValue":{"original":""}}` and an omitted key. The
+contract covers ledger, account and transaction
 metadata, creation, revert and bulk; see
 [Explicit metadata values](../architecture/subsystems/api/http-api.md#explicit-metadata-values).
 
