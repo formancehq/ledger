@@ -58,6 +58,22 @@ func TestProposalSerializesPreparedCapabilityAfterPredictedIndex(t *testing.T) {
 	require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes}, proposal.RequiredCapabilities())
 }
 
+func TestNewProposalMarksUnifiedClusterConfigWithoutReplacingBusinessMarker(t *testing.T) {
+	t.Parallel()
+	command := &raftcmdpb.Proposal{Id: 1, RequiredCapabilities: []uint32{uint32(capabilities.StrictAccountTypes)},
+		Payload: &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
+			Policy: &commonpb.ClusterPolicy{Revision: 2, Config: &commonpb.ClusterConfig{RotationThreshold: 500}},
+		}}}
+	proposal, err := NewProposal(1, command)
+	require.NoError(t, err)
+	want := []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.UnifiedClusterConfig)}
+	require.Equal(t, want, command.GetRequiredCapabilities())
+	decoded := new(raftcmdpb.Proposal)
+	require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
+	require.Equal(t, want, decoded.GetRequiredCapabilities())
+	require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes, capabilities.UnifiedClusterConfig}, proposal.RequiredCapabilities())
+}
+
 func TestNewProposalAppendsPredictedIndexWithoutMutatingPrefix(t *testing.T) {
 	command := &raftcmdpb.Proposal{Id: 1}
 	proposal, err := NewProposal(1, command)

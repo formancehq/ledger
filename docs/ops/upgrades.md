@@ -203,9 +203,14 @@ after all current members advertise support; admission rejects marked reverts
 until that activation commits. Historical unmarked reverts retain their
 original posting order during apply and audit replay.
 
+This target binary also registers `UnifiedClusterConfig` (`0x3340`). Its
+activation gates the later move of technical settings into `ClusterPolicy`;
+keep those flags unchanged during the binary rollout.
+
 Once every current member advertises a registered ID, the leader automatically
-commits a single activation control. Ordinary configuration keeps its own
-revision and proceeds independently. All audited order batches wait during activation,
+commits a single activation control. Legacy technical configuration proceeds
+independently until `UnifiedClusterConfig` activates. Subsequent technical
+changes require a higher `ClusterPolicy` revision. All audited order batches wait during activation,
 including immediately after drain release, and honors its original deadline.
 Committed activation survives restart and leader change; it cannot be cancelled
 or downgraded. An interrupted uncommitted attempt is reevaluated from current
