@@ -24318,7 +24318,7 @@ const file_common_proto_rawDesc = "" +
 	"\x1cAUTH_SCOPE_EXECUTE_NUMSCRIPT\x10\x0f\x12\x1b\n" +
 	"\x17AUTH_SCOPE_INDEXES_READ\x10\x10\x12\x1c\n" +
 	"\x18AUTH_SCOPE_INDEXES_WRITE\x10\x11\x12\x18\n" +
-	"\x14AUTH_SCOPE_LOGS_READ\x10\x12*\x88\x02\n" +
+	"\x14AUTH_SCOPE_LOGS_READ\x10\x12*\xdc\x01\n" +
 	"\x13DynamicAuthResolver\x12%\n" +
 	"!DYNAMIC_AUTH_RESOLVER_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bDYNAMIC_AUTH_RESOLVER_APPLY\x10\x01\x12#\n" +
