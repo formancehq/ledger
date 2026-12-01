@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"time"
 
 	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
@@ -39,6 +40,7 @@ func remoteObjectKey(bucketID string, token ExecutorLease, suffix string) string
 
 func writeRemoteAssignment(ctx context.Context, storage backupinfra.ConditionalManifestStorage, bucketID string, token ExecutorLease) error {
 	data := []byte("assigned")
+
 	return storage.PutFileIfVersion(ctx, remoteObjectKey(bucketID, token, "assignment"), bytes.NewReader(data), int64(len(data)), "")
 }
 
@@ -77,6 +79,7 @@ func readRemoteResult(ctx context.Context, storage backupinfra.Storage, bucketID
 	if result.Token != token {
 		return nil, errors.New("remote backup result has wrong Raft generation")
 	}
+
 	return &result, nil
 }
 
@@ -85,11 +88,13 @@ func writeRemoteResult(ctx context.Context, storage backupinfra.Storage, bucketI
 	if err != nil {
 		return err
 	}
+
 	return storage.PutFile(ctx, remoteObjectKey(bucketID, result.Token, "result.json"), bytes.NewReader(data), int64(len(data)))
 }
 
 func writeHeartbeat(ctx context.Context, storage backupinfra.Storage, bucketID string, token ExecutorLease, sequence uint64) error {
-	data := []byte(fmt.Sprintf("%d", sequence))
+	data := []byte(strconv.FormatUint(sequence, 10))
+
 	return storage.PutFile(ctx, remoteObjectKey(bucketID, token, "heartbeat"), bytes.NewReader(data), int64(len(data)))
 }
 

@@ -56,6 +56,7 @@ func (s *S3Storage) GetFile(ctx context.Context, key string) (io.ReadCloser, err
 	if err != nil {
 		return nil, err
 	}
+
 	return output.Body, nil
 }
 
@@ -66,8 +67,10 @@ func (s *S3Storage) GetVersionedFile(ctx context.Context, key string) (io.ReadCl
 	}
 	if output.ETag == nil || *output.ETag == "" {
 		_ = output.Body.Close()
+
 		return nil, "", fmt.Errorf("s3 GetObject %s: missing ETag", key)
 	}
+
 	return output.Body, *output.ETag, nil
 }
 
@@ -88,6 +91,7 @@ func (s *S3Storage) getObject(ctx context.Context, key string) (*s3.GetObjectOut
 
 		return nil, fmt.Errorf("s3 GetObject %s: %w", key, err)
 	}
+
 	return output, nil
 }
 
@@ -109,8 +113,10 @@ func (s *S3Storage) PutFileIfVersion(ctx context.Context, key string, data io.Re
 		if errors.As(err, &apiErr) && (apiErr.ErrorCode() == "PreconditionFailed" || apiErr.ErrorCode() == "ConditionalRequestConflict") {
 			return fmt.Errorf("s3 conditional manifest upload %s: %w", key, ErrManifestVersionChanged)
 		}
+
 		return fmt.Errorf("s3 conditional manifest upload %s: %w", key, err)
 	}
+
 	return nil
 }
 
