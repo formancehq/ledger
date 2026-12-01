@@ -31,6 +31,8 @@ message Sample { FIELD }
 		{"false", `optional string value = 1 [(common.required_for_input) = false];`, "remove the annotation"},
 		{"oneof", `oneof choice { string value = 1 [(common.required_for_input) = true]; }`, "outside a oneof"},
 		{"method collision", `optional string value = 1 [(common.required_for_input) = true, (common.input_error_message) = "value is required", (common.input_error_code) = "VALUE_IS_REQUIRED"]; string validate_input = 2;`, "collides with generated ValidateInput"},
+		{"required oneof method collision", `oneof validate_input { option (common.required_oneof_for_input) = true; option (common.oneof_input_error_message) = "choice required"; option (common.oneof_input_error_code) = "CHOICE_REQUIRED"; string value = 1; }`, "oneof name collides with generated ValidateInput"},
+		{"unannotated oneof method collision", `optional string value = 1 [(common.required_for_input) = true, (common.input_error_message) = "value is required", (common.input_error_code) = "VALUE_IS_REQUIRED"]; oneof validate_input { string choice = 2; }`, "oneof name collides with generated ValidateInput"},
 		{"nonzero message", `google.protobuf.FieldOptions value = 1 [(common.non_zero_for_input) = true];`, "requires a scalar field"},
 		{"nonzero repeated", `repeated string value = 1 [(common.non_zero_for_input) = true];`, "singular field"},
 		{"nonzero false", `string value = 1 [(common.non_zero_for_input) = false];`, "remove the annotation"},

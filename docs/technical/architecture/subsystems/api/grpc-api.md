@@ -284,10 +284,10 @@ the HTTP projection emits the same values as JSON strings.
 ### GetTransaction
 
 Retrieves a transaction by ID.
-Transaction IDs start at 1; an ID of 0 is rejected as invalid input before
-reading the store. Previously, it returned a not-found result. The protobuf
-wire format and service protocol revision are unchanged; clients that used 0
-as a probe must send a real ID or handle the validation error.
+An ID of 0 remains valid input: mirror ingestion preserves the source
+transaction ID, which can be zero. A missing transaction, including ID 0 when
+none is stored, returns not-found. The protobuf wire format and service
+protocol revision are unchanged.
 
 ```go
 resp, err := client.GetTransaction(ctx, &servicepb.GetTransactionRequest{

@@ -5,7 +5,10 @@ import (
 	"errors"
 	"testing"
 
+	"go.uber.org/mock/gomock"
+
 	"github.com/formancehq/ledger/v3/internal/proto"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
@@ -41,5 +44,26 @@ func TestNumscriptReadsRejectMissingInputBeforeOpeningStore(t *testing.T) {
 				t.Fatalf("expected %s validation error before store access, got %v", tc.path, err)
 			}
 		})
+	}
+}
+
+func TestGetTransactionAllowsMirroredIDZero(t *testing.T) {
+	t.Parallel()
+
+	controller := NewMockController(gomock.NewController(t))
+	transaction := &commonpb.Transaction{Id: 0}
+	controller.EXPECT().GetTransaction(gomock.Any(), "ledger", uint64(0)).Return(transaction, nil)
+	server := &BucketServiceServerImpl{ctrl: controller}
+
+	response, err := server.GetTransaction(t.Context(), &servicepb.GetTransactionRequest{Ledger: "ledger"})
+	if err != nil || response.GetTransaction() != transaction {
+		t.Fatalf("expected mirrored transaction zero, got response %v, error %v", response, err)
+	}
+
+	missing := commonpb.NewNotFoundError("transaction 0 not found")
+	controller.EXPECT().GetTransaction(gomock.Any(), "ledger", uint64(0)).Return(nil, missing)
+	response, err = server.GetTransaction(t.Context(), &servicepb.GetTransactionRequest{Ledger: "ledger"})
+	if response != nil || !errors.Is(err, missing) {
+		t.Fatalf("expected not-found lookup for missing transaction zero, got response %v, error %v", response, err)
 	}
 }

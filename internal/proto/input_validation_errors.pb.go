@@ -57,10 +57,6 @@ type SinkConfigIncomplete struct{ FieldError }
 
 func (e *SinkConfigIncomplete) Unwrap() error { return &e.FieldError }
 
-type TransactionIdRequired struct{ FieldError }
-
-func (e *TransactionIdRequired) Unwrap() error { return &e.FieldError }
-
 type TransactionReferenceTooLong struct{ FieldError }
 
 func (e *TransactionReferenceTooLong) Unwrap() error { return &e.FieldError }
