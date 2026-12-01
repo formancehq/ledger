@@ -302,3 +302,19 @@ func TestTransactionUpdatedAtActivation(t *testing.T) {
 	member.Capabilities = []CapabilityID{StrictAccountTypes}
 	require.False(t, Evaluate(state, []CapabilityID{TransactionUpdatedAt}, true, []Member{member}).Allowed)
 }
+
+func TestBackupNodeAffinityWaitsForEveryMember(t *testing.T) {
+	t.Parallel()
+	require.Contains(t, SupportedIDs(), BackupNodeAffinity)
+	members := []Member{
+		{NodeID: 1, Role: Voter, Capabilities: SupportedIDs()},
+		{NodeID: 2, Role: Voter, Capabilities: []CapabilityID{StrictAccountTypes}},
+	}
+	ready, err := Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.NotContains(t, ready, BackupNodeAffinity)
+	members[1].Capabilities = SupportedIDs()
+	ready, err = Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Contains(t, ready, BackupNodeAffinity)
+}
