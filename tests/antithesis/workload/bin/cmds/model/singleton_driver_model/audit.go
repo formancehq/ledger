@@ -56,7 +56,7 @@ func runAuditQuery(src *generation.Source, ctx context.Context, client servicepb
 
 	stream, err := client.ListAuditEntries(readCtx, &servicepb.ListAuditEntriesRequest{
 		Options: &commonpb.ListOptions{
-			PageSize: uint32(requestedPageSize),
+			PageSize: modelWireSize(requestedPageSize),
 			Cursor:   cursor,
 			Reverse:  reverse,
 			Filter:   filter,

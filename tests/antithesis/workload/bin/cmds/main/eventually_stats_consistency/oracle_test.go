@@ -204,7 +204,7 @@ func (f *oracleLifecycleFixture) stats(ctx context.Context, req *servicepb.GetLe
 			postings--
 		}
 
-		return &commonpb.LedgerStats{LogCount: uint64(f.targetLogs), TransactionCount: uint64(f.targetLogs), PostingCount: postings}, nil
+		return &commonpb.LedgerStats{LogCount: targetLogs, TransactionCount: targetLogs, PostingCount: postings}, nil
 	}
 	witness, exists := f.witnesses[req.GetLedger()]
 	if !exists {

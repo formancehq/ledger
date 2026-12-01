@@ -199,7 +199,7 @@ func runCheckpointRead(src *generation.Source, ctx context.Context, node *intern
 
 		stream, streamErr := bucket.ListLedgers(readCtx, &servicepb.ListLedgersRequest{Options: &commonpb.ListOptions{
 			Read:     &commonpb.ReadOptions{CheckpointId: id},
-			PageSize: uint32(pageSize),
+			PageSize: modelWireSize(pageSize),
 			Cursor:   pageToken(cursor),
 			Reverse:  reverse,
 		}})
@@ -253,7 +253,7 @@ func runCheckpointRead(src *generation.Source, ctx context.Context, node *intern
 		pageSize := 1 + int(src.Uint64Range(0, 16-1)) // #nosec G115 -- the generator bounds the offset to 15.
 		reverse := percentChance(src, 50)
 		details["ledger"], details["pageSize"], details["reverse"] = ledger, pageSize, reverse
-		options := &commonpb.ListOptions{Read: &commonpb.ReadOptions{CheckpointId: id}, PageSize: uint32(pageSize), Reverse: reverse}
+		options := &commonpb.ListOptions{Read: &commonpb.ReadOptions{CheckpointId: id}, PageSize: modelWireSize(pageSize), Reverse: reverse}
 		// Nil filters deliberately avoid asynchronous index readiness: every row
 		// in this page is required by the frozen primary-store state.
 		if choice == 4 {
