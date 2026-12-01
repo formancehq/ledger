@@ -28,6 +28,9 @@ The read-only APIs (`GetNumscript`) resolve the `version` selector as follows:
 | `"1.0.0"` (full semver) | Direct lookup on the exact semver key | Exact match or `NOT_FOUND` |
 | `"1.0"` (major.minor) | Range scan `[1.0.0, 1.1.0)`, take the **highest** | Highest `1.0.x` patch |
 | `"1"` (major only) | Range scan `[1.0.0, 2.0.0)`, take the **highest** | Highest `1.x.y` minor+patch |
+| Anything else: a non-canonical spelling (`"01.0.0"`, `"1.02"`, `"01"`) or not a version (`"x"`, `"1.2.3.4"`) | None | `NOT_FOUND` |
+
+Every component of a full or partial selector must be canonical decimal, with no sign and no leading zero, the same form `SaveNumscript` requires. A stored version is only reachable through its exact spelling, so `"01.0.0"` does not read `1.0.0`.
 
 Empty and partial (`"1"`, `"1.0"`) selectors are a **read-only** convenience, the partial ones parsed by `semver.ParsePartial()` (`internal/pkg/semver/`). They resolve outside the FSM, where a Pebble scan is allowed, and always return a concrete version. Save rejects them: only a full semver is storable.
 

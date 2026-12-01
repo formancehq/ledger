@@ -135,7 +135,7 @@ func walDirPopulated(walDir string) (bool, error) {
 		}
 	}()
 	for _, name := range names {
-		f, err := os.OpenFile(name, os.O_RDONLY, 0)
+		f, err := os.OpenFile(name, os.O_RDONLY, 0) // #nosec G304 G703 -- Files are enumerated beneath the configured local WAL directory.
 		if err != nil {
 			return false, fmt.Errorf("opening WAL segment %q for verification: %w", name, err)
 		}
@@ -252,7 +252,7 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 
 	markerFilePath := filepath.Join(s.dataDir, walCreationCompletedFile)
 
-	_, err = os.Stat(markerFilePath)
+	_, err = os.Stat(markerFilePath) // #nosec G703 -- A fixed marker name under the configured local WAL directory.
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("checking DefaultWAL creation completion marker: %w", err)
 	}
@@ -395,7 +395,7 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 			s.logger.Infof("existing WAL directory verified empty (bootstrap remnant), recreating")
 		}
 
-		if err := os.RemoveAll(s.etcdWalDir); err != nil {
+		if err := os.RemoveAll(s.etcdWalDir); err != nil { // #nosec G703 -- A fixed etcd subdirectory under the locally configured WAL path.
 			return nil, fmt.Errorf("removing existing DefaultWAL directory: %w", err)
 		}
 
@@ -411,7 +411,7 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 			return nil, fmt.Errorf("closing newly created DefaultWAL: %w", err)
 		}
 
-		f, err := os.Create(markerFilePath)
+		f, err := os.Create(markerFilePath) // #nosec G304 G703 -- A fixed marker name under the configured local WAL directory.
 		if err != nil {
 			return nil, fmt.Errorf("creating DefaultWAL creation completion marker: %w", err)
 		}
@@ -587,7 +587,7 @@ func (s *DefaultWAL) Entries(lo, hi, maxSize uint64) ([]*raftpb.Entry, error) {
 	// Limit size
 	size := uint64(0)
 	for i := range ents {
-		size += uint64(proto.Size(ents[i]))
+		size += uint64(proto.Size(ents[i])) // #nosec G115 -- A protobuf encoded size is nonnegative.
 		if size > maxSize {
 			ents = ents[:i+1]
 
@@ -1093,10 +1093,7 @@ func (s *DefaultWAL) Compact(compactIndex uint64) error {
 		// IMPORTANT: Create a new slice to release memory of old entries.
 		// Simply re-slicing with s.entries[truncateIndex:] keeps a reference
 		// to the original backing array, preventing GC from reclaiming memory.
-		remaining := len(s.entries) - int(truncateIndex)
-		newEntries := make([]*raftpb.Entry, remaining)
-		copy(newEntries, s.entries[truncateIndex:])
-		s.entries = newEntries
+		s.entries = slices.Clone(s.entries[truncateIndex:])
 	} else {
 		// Set to nil instead of s.entries[:0] to release the backing array
 		s.entries = nil

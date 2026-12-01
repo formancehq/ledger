@@ -147,7 +147,9 @@ func runScenarioProcess(t *testing.T, mode string) map[string][]bool {
 	output := filepath.Join(t.TempDir(), "assertions.jsonl")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestLedgerDeletionScenarioContract$", "-test.v")
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestLedgerDeletionScenarioContract$", "-test.v") // #nosec G204 -- invokes the current test binary with test-selected flags.
 	cmd.Env = append(os.Environ(), "LEDGER_DELETION_SCENARIO_CHILD="+mode, "ANTITHESIS_SDK_LOCAL_OUTPUT="+output)
 	result, err := cmd.CombinedOutput()
 	t.Logf("%s", result)
@@ -155,7 +157,7 @@ func runScenarioProcess(t *testing.T, mode string) map[string][]bool {
 	if mode == "cleanup-failure" {
 		require.Contains(t, string(result), "cleanup: delete isolation ledger failed (transient, expected under faults)")
 	}
-	f, err := os.Open(output)
+	f, err := os.Open(output) // #nosec G304 -- reads a result in the temporary directory created by the parent test.
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, f.Close()) })
 	observed := map[string][]bool{}

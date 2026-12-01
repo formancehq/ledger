@@ -34,11 +34,12 @@ func checkpointAccountReadMatches(state oracle.GlobalState, ledger, address stri
 
 func checkpointTransactionReadMatches(state oracle.GlobalState, ledger string, id uint64, transaction *commonpb.Transaction, found bool) bool {
 	txs := state.Ledger(ledger).Txs()
-	if id == 0 || id > uint64(txs.Len()) {
+	index, ok := modelTxIndex(id, txs.Len())
+	if !ok {
 		return !found
 	}
 
-	return found && transaction != nil && txRecordMatches(txs.Get(int(id-1)), transaction)
+	return found && transaction != nil && txRecordMatches(txs.Get(index), transaction)
 }
 
 // The server maps commonpb.NotFoundError to a typed gRPC status without
@@ -135,7 +136,7 @@ func runCheckpointRead(src *generation.Source, ctx context.Context, node *intern
 		frozenLS := frozen.Ledger(ledger)
 		details["ledger"], details["returned"] = ledger, stats
 		matches = err == nil &&
-			stats.GetTransactionCount() == uint64(frozenLS.Txs().Len()) &&
+			stats.GetTransactionCount() == modelCount(frozenLS.Txs().Len()) &&
 			stats.GetLogCount() == uint64(len(frozenLS.LogDates()))
 		concrete = err == nil && stats.GetLogCount() > 0
 	case 8:
@@ -188,7 +189,7 @@ func runCheckpointRead(src *generation.Source, ctx context.Context, node *intern
 	case 9:
 		// A frozen fleet cannot move under a resumed page, so the window, its
 		// resume token and every row's whole record are predicted exactly.
-		pageSize := 1 + int(src.Uint64Range(0, 16-1))
+		pageSize := 1 + int(src.Uint64Range(0, 16-1)) // #nosec G115 -- the generator bounds the offset to 15.
 		reverse := percentChance(src, 50)
 
 		var cursor string
@@ -198,7 +199,7 @@ func runCheckpointRead(src *generation.Source, ctx context.Context, node *intern
 
 		stream, streamErr := bucket.ListLedgers(readCtx, &servicepb.ListLedgersRequest{Options: &commonpb.ListOptions{
 			Read:     &commonpb.ReadOptions{CheckpointId: id},
-			PageSize: uint32(pageSize),
+			PageSize: modelWireSize(pageSize),
 			Cursor:   pageToken(cursor),
 			Reverse:  reverse,
 		}})
@@ -249,10 +250,10 @@ func runCheckpointRead(src *generation.Source, ctx context.Context, node *intern
 			return
 		}
 		ledger = ledgerNames[src.Uint64Range(0, (uint64(len(ledgerNames)))-1)]
-		pageSize := 1 + int(src.Uint64Range(0, 16-1))
+		pageSize := 1 + int(src.Uint64Range(0, 16-1)) // #nosec G115 -- the generator bounds the offset to 15.
 		reverse := percentChance(src, 50)
 		details["ledger"], details["pageSize"], details["reverse"] = ledger, pageSize, reverse
-		options := &commonpb.ListOptions{Read: &commonpb.ReadOptions{CheckpointId: id}, PageSize: uint32(pageSize), Reverse: reverse}
+		options := &commonpb.ListOptions{Read: &commonpb.ReadOptions{CheckpointId: id}, PageSize: modelWireSize(pageSize), Reverse: reverse}
 		// Nil filters deliberately avoid asynchronous index readiness: every row
 		// in this page is required by the frozen primary-store state.
 		if choice == 4 {

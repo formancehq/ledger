@@ -487,13 +487,11 @@ func (c *Checker) crossCheckCommit(bulk oracle.Bulk, resp *servicepb.ApplyRespon
 // the same critical section that advanced the state — the safety condition
 // LearnTxStamps documents.
 func learnTxStamps(gs *oracle.GlobalState, bulk oracle.Bulk, logs []*commonpb.Log) {
-	for i, req := range bulk.Requests {
-		if i >= len(logs) {
-			break
-		}
+	for i := range min(len(bulk.Requests), len(logs)) {
+		req, entryLog := bulk.Requests[i], logs[i] // #nosec G602 -- the loop bounds i by both slice lengths.
 
 		ledger := oracle.LedgerOf(req)
-		entry := logs[i].GetPayload().GetApply().GetLog()
+		entry := entryLog.GetPayload().GetApply().GetLog()
 		data := entry.GetData()
 
 		// The log's date is the one part of the stream the model cannot
@@ -514,7 +512,7 @@ func learnTxStamps(gs *oracle.GlobalState, bulk oracle.Bulk, logs []*commonpb.Lo
 
 		// The global stream freezes the transaction record it announces, so its
 		// stamps are learned first.
-		gs.LearnLogSequence(ledger, entry.GetId(), logs[i].GetSequence())
+		gs.LearnLogSequence(ledger, entry.GetId(), entryLog.GetSequence())
 	}
 }
 
@@ -866,14 +864,15 @@ func (c *Checker) validateTransactionRead(maxTicket uint64, ledger string, id ui
 			return !found
 		}
 		txs := ls.Txs()
-		if id == 0 || id > uint64(txs.Len()) {
+		index, ok := modelTxIndex(id, txs.Len())
+		if !ok {
 			return !found // no tx at this id in this base: consistent only with NotFound
 		}
 		if !found {
 			return false // base has a tx at this id, but the server returned NotFound
 		}
 
-		return txRecordMatches(txs.Get(int(id-1)), serverTx)
+		return txRecordMatches(txs.Get(index), serverTx)
 	}) {
 		return
 	}

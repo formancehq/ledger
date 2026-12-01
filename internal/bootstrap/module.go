@@ -1526,7 +1526,7 @@ func membershipRefreshHook(cfg Config, membership *raftmembership.Membership, lo
 				return err
 			}
 
-			refreshCtx, refreshCancel := context.WithCancel(context.Background())
+			refreshCtx, refreshCancel := context.WithCancel(context.Background()) // #nosec G118 -- The refresh runs after OnStart returns; OnStop owns cancellation.
 			cancel = refreshCancel
 			go func() {
 				if err := tryRefreshMembership(refreshCtx, cfg, cfg.TLSConfig, logger); err != nil {
@@ -2006,7 +2006,7 @@ func reconcileClusterPolicy(ctx context.Context, admission ctrl.Admission, store
 
 	desired := &commonpb.ClusterPolicy{
 		Revision:                    cfg.ClusterPolicyRevision,
-		IdempotencyTtlMicros:        uint64(cfg.IdempotencyTTL.Microseconds()),
+		IdempotencyTtlMicros:        uint64(cfg.IdempotencyTTL.Microseconds()), // #nosec G115 -- Config validation rejects negative idempotency TTLs before bootstrap.
 		QueryCheckpointLimit:        cfg.QueryCheckpointLimit,
 		MetadataMaxEntriesPerEntity: cfg.MetadataMaxEntriesPerEntity,
 		MetadataMaxKeyBytes:         cfg.MetadataMaxKeyBytes,

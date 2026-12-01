@@ -154,7 +154,7 @@ func readHWM() (uint64, bool) {
 // updateHWM raises the persisted high-water mark to ci if it is larger,
 // holding an exclusive flock to serialize concurrent driver invocations.
 func updateHWM(ci uint64) {
-	f, err := os.OpenFile(hwmPath, os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(hwmPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		log.Printf("hwm: open failed: %s", err)
 

@@ -943,7 +943,7 @@ func (fsm *Machine) CommitPreparedBatch(ctx context.Context, pb *PreparedBatch) 
 	previousPersisted := fsm.lastPersistedIndex.Load()
 	fsm.publishApplied(pb.lastAppliedIndex)
 
-	if pb.lastAppliedIndex != previousPersisted+uint64(pb.entryCount) {
+	if pb.lastAppliedIndex != previousPersisted+uint64(pb.entryCount) { // #nosec G115 -- The entry count is nonnegative.
 		if fsm.logger.Enabled(logging.DebugLevel) {
 			fsm.logger.WithFields(map[string]any{
 				"previousPersisted": previousPersisted,
@@ -1048,7 +1048,7 @@ func (fsm *Machine) Preload(executionPlan *raftcmdpb.ExecutionPlan, batch *dal.W
 		}
 		seen[key] = struct{}{}
 		if plan.GetValue() != nil {
-			if err := fsm.cacheSnapshotter.ValidatePreload(plan.GetId(), byte(plan.GetAttrCode()), plan.GetValue()); err != nil {
+			if err := fsm.cacheSnapshotter.ValidatePreload(plan.GetId(), byte(plan.GetAttrCode()), plan.GetValue()); err != nil { // #nosec G115 -- The attribute code was checked by validatePlan before use.
 				return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("plans[%d]: invalid preload: %v", i, err)}
 			}
 		}
@@ -1120,7 +1120,7 @@ func (fsm *Machine) Preload(executionPlan *raftcmdpb.ExecutionPlan, batch *dal.W
 			continue
 		}
 
-		attrCode := byte(plan.GetAttrCode())
+		attrCode := byte(plan.GetAttrCode()) // #nosec G115 -- The attribute code was checked by validatePlan before use.
 
 		// Seed: MirrorPreload writes gen0+gen1 with the Pebble-loaded
 		// payload. Gen1-wins semantics preserve any fresher value a
@@ -1615,7 +1615,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	// never re-walks `logs` to rebuild them.
 	var ordersResult *processing.OrdersResult
 	if err == nil {
-		ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer)
+		ordersResult, err = fsm.processor.ProcessOrders(orders, scopeFactory, buffer, proposal.GetRequiredCapabilities())
 		if ordersResult != nil {
 			logs = ordersResult.Logs
 		}
@@ -1767,7 +1767,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 	if idempotencyKey != "" && len(createdLogs) > 0 {
 		value := &commonpb.IdempotencyKeyValue{
 			FirstLogSequence: createdLogs[0].GetSequence(),
-			LogCount:         uint32(len(createdLogs)),
+			LogCount:         uint32(len(createdLogs)), // #nosec G115 -- The count is bounded by a single committed protobuf entry.
 			Hash:             proposalHash,
 			CreatedAt:        effectiveDate.GetData(),
 			ExpiresAt:        idempotencyExpiresAt,
@@ -1898,9 +1898,9 @@ func (fsm *Machine) writeProposalAuditEntry(batch *dal.WriteSession, proposal *r
 	entry.Sequence = fsm.State.NextAuditSequenceID
 	entry.Timestamp = effectiveDate
 	entry.ProposalId = proposal.GetId()
-	entry.OrderCount = uint32(len(proposals.BatchOrders(proposal)))
+	entry.OrderCount = uint32(len(proposals.BatchOrders(proposal))) // #nosec G115 -- The count is bounded by a single committed protobuf entry.
 	entry.Ledgers = extractLedgers(orders)
-	entry.HashVersion = uint32(fsm.State.HashGenerator.Algorithm())
+	entry.HashVersion = uint32(fsm.State.HashGenerator.Algorithm()) // #nosec G115 -- HashAlgorithm uses nonnegative enum values.
 	entry.CallerSnapshot = proposal.GetCallerSnapshot()
 	// Batch identity, bound into the hash chain. For a keyed batch a fresh
 	// Idempotency carries the client key plus the server-derived expires_at

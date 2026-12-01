@@ -135,6 +135,18 @@ are unchanged. See [HTTP request signing](../../ops/signing.md#http-request-sign
 
 ## Transaction metadata address validation
 
+V3 transaction proposals prepared after the producer observes committed
+capability 1 activation carry its marker and enforce the ledger's STRICT
+account types for account metadata, including Numscript `set_account_meta`.
+An unmarked proposal prepared earlier retains legacy validation even if
+submitted or committed after activation; its persisted marker controls apply
+and replay.
+Unmatched addresses fail with the existing `ACCOUNT_NOT_MATCHING_TYPE` error.
+AUDIT mode and previously committed transactions keep their prior outcome.
+The v3 wire shape and service protocol revision 40 do not change; clients
+whose STRICT transaction metadata names untyped accounts must update those
+requests before preparing marked proposals.
+
 Transaction creation (including bulk) rejects malformed `accountMetadata`
 addresses at admission using the existing `VALIDATION` error contract. When
 several addresses are invalid, the lexicographically smallest invalid address
@@ -192,6 +204,11 @@ Cluster commands interrupted by local Raft shutdown now return gRPC
 node. This changes no HTTP route, request/response schema, or protocol revision.
 The v2 API has no equivalent Raft cluster-command lifecycle.
 
+Seven HTTP mutation routes now pass the optional `Idempotency-Key` header to
+Apply: account-type add/remove, metadata-field-type set/remove, default
+enforcement-mode set, and prepared-query update/delete. This matches the
+existing batch idempotency behavior of other v3 HTTP writes.
+
 ### LedgerInfo reads (EN-2780 / EN-1635)
 
 Get/list use camelCase LedgerInfo properties and typed metadata; mode, enforcement
@@ -242,6 +259,16 @@ Both posting schemas in OpenAPI require `amount`. No route or protobuf field
 changes.
 Service protocol revision remains 40 under the RC wire freeze. See
 [the rollout and rollback assessment](../architecture/subsystems/api/protocol-compatibility.md#required-posting-amounts).
+
+### Query-checkpoint schedule admission
+
+`Apply(set_query_checkpoint_schedule)` rejects a parsed cron with no next
+occurrence or a nonpositive `@every` interval with `INVALID_CRON_EXPRESSION`
+before proposal. Malformed syntax
+still produces its existing audited FSM failure. Revision stays 40; no wire
+or HTTP route changes. Already stored impossible schedules remain readable but
+upgraded schedulers leave them disarmed. Old leaders remain affected until
+upgraded. See [query checkpoints](../architecture/subsystems/read-path/query-checkpoints.md#automatic-checkpoint-creation-cron-scheduler).
 
 ### Prepared-query filter shape validation
 
@@ -385,7 +412,7 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | Skip-on-conflict opt-in | ✅ | ❌ | Per-entry `skippableReasons: ["TRANSACTION_REFERENCE_CONFLICT"]` on the bulk endpoint → the entry's `BulkResult.data` carries an `OrderSkippedResponse` shape instead of the normal Transaction. The unitary POST endpoint intentionally does NOT expose the opt-in (a single-tx caller can catch the 4xx directly); gRPC clients can set `LedgerApplyRequest.skippable_reasons` on any Apply. |
 | **Numscript Library** |
 | Save numscript (versioned) | ✅ | ❌ | Per-ledger, immutable append-only, explicit full semver (e.g. "1.0.0"). Re-saving a version returns `NUMSCRIPT_VERSION_ALREADY_EXISTS` |
-| Get numscript (by version) | ✅ | ❌ | Per-ledger, `?version=1.0.0`; empty/`latest` = greatest stored semver; partial selectors (`1`, `1.2`) allowed |
+| Get numscript (by version) | ✅ | ❌ | Per-ledger, `?version=1.0.0`; empty/`latest` = greatest stored semver; partial selectors (`1`, `1.2`) allowed; a non-canonical selector (`01.0.0`) returns 404 |
 | List numscripts | ✅ | ❌ | Per-ledger, greatest version of each |
 | List numscript versions | ✅ | ❌ | Per-ledger, `GET .../numscripts/{name}/versions`, current latest + every stored version |
 | **Audit Log** |

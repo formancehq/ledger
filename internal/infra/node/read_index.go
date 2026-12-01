@@ -116,14 +116,14 @@ func (node *Node) ReadIndexAndWait(ctx context.Context) (*ReadBarrierInfo, error
 
 	persistedBefore := node.fsm.LastPersistedIndex()
 	span.SetAttributes(
-		attribute.Int64("commit_index", int64(commitIndex)),
-		attribute.Int64("persisted_before_wait", int64(persistedBefore)),
+		attribute.Int64("commit_index", int64(commitIndex)),              // #nosec G115 -- The signed conversion is for the trace attribute only; the Raft index remains unsigned.
+		attribute.Int64("persisted_before_wait", int64(persistedBefore)), // #nosec G115 -- The signed conversion is for the trace attribute only; the Raft index remains unsigned.
 		attribute.String("leader", strconv.FormatUint(node.GetLeader(), 10)),
 		attribute.String("node_id", strconv.FormatUint(node.config.NodeID, 10)),
 	)
 
 	_, waitSpan := readIndexTracer.Start(ctx, "node.wait_for_applied",
-		trace.WithAttributes(attribute.Int64("target_index", int64(commitIndex))))
+		trace.WithAttributes(attribute.Int64("target_index", int64(commitIndex)))) // #nosec G115 -- The signed conversion is for the trace attribute only; the Raft index remains unsigned.
 	if err := node.fsm.WaitForApplied(ctx, commitIndex); err != nil {
 		waitSpan.End()
 
@@ -131,7 +131,7 @@ func (node *Node) ReadIndexAndWait(ctx context.Context) (*ReadBarrierInfo, error
 	}
 
 	persistedAfter := node.fsm.LastPersistedIndex()
-	waitSpan.SetAttributes(attribute.Int64("persisted_after_wait", int64(persistedAfter)))
+	waitSpan.SetAttributes(attribute.Int64("persisted_after_wait", int64(persistedAfter))) // #nosec G115 -- The signed conversion is for the trace attribute only; the Raft index remains unsigned.
 	waitSpan.End()
 
 	if node.readIndexDurationHistogram != nil {

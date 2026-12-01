@@ -283,7 +283,7 @@ func TestHTTPSinkRedirectFailureSanitizesActualURL(t *testing.T) {
 
 func TestHTTPSinkMalformedURLDiagnosticIsSafe(t *testing.T) {
 	t.Parallel()
-	sink, err := NewHTTPSink(HTTPSinkConfig{Endpoint: "https://alice:EXAMPLE_PASSWORD@example.com/\n", Format: FormatProto})
+	sink, err := NewHTTPSink(HTTPSinkConfig{Endpoint: "https://alice:EXAMPLE_PASSWORD@example.com/\n", Format: FormatProto}) // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 	require.NoError(t, err)
 	defer func() { require.NoError(t, sink.Close()) }()
 	err = sink.Publish(t.Context(), []*eventspb.Event{{LogSequence: 1}})

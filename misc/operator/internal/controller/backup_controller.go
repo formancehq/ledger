@@ -275,6 +275,9 @@ func (r *BackupReconciler) pruneRuns(
 	if backup.Spec.FailedRunsHistoryLimit != nil {
 		failLimit = *backup.Spec.FailedRunsHistoryLimit
 	}
+	if successLimit < 0 || failLimit < 0 {
+		return fmt.Errorf("backup history limits must be non-negative: successful=%d, failed=%d", successLimit, failLimit)
+	}
 
 	toDelete := excessRuns(runs, ledgerv1alpha1.BackupRunPhaseSucceeded, successLimit)
 	toDelete = append(toDelete, excessRuns(runs, ledgerv1alpha1.BackupRunPhaseFailed, failLimit)...)
@@ -422,18 +425,19 @@ func excessRuns(
 	phase ledgerv1alpha1.BackupRunPhase,
 	limit int32,
 ) []ledgerv1alpha1.BackupRun {
+	keep := int(limit)
 	var filtered []ledgerv1alpha1.BackupRun
 	for i := range runs {
 		if runs[i].Status.Phase == phase {
 			filtered = append(filtered, runs[i])
 		}
 	}
-	if int32(len(filtered)) <= limit {
+	if len(filtered) <= keep {
 		return nil
 	}
 	sort.Slice(filtered, func(i, j int) bool {
 		return completionOrCreation(&filtered[i]).Time.Before(completionOrCreation(&filtered[j]).Time)
 	})
 
-	return filtered[:int32(len(filtered))-limit]
+	return filtered[:len(filtered)-keep]
 }

@@ -494,7 +494,6 @@ func (w *Worker) processBatch(ctx context.Context) (bool, error) {
 	// Build proposal with orders and preloads for cache population
 	cmd := commands.NewCommand(orders...)
 	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentMirror)
-
 	preloadStart := time.Now()
 
 	aggregate, perOrder := w.extractMirrorNeeds(cmd)

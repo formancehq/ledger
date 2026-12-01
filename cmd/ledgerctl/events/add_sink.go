@@ -17,7 +17,7 @@ import (
 
 // NewAddSinkCommand creates the events add-sink command.
 func NewAddSinkCommand() *cobra.Command {
-	cmd := &cobra.Command{
+	cmd := &cobra.Command{ // #nosec G101 -- The Cobra command declares flag names and help text, not credential values.
 		Use:     "add-sink",
 		Aliases: []string{"add"},
 		Short:   "Add an event sink configuration",

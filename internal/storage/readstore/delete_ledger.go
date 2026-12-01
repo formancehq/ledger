@@ -46,26 +46,36 @@ var ledgerScopedPrefixes = [][]byte{
 // It performs range deletes on all ledger-scoped prefixes:
 // [prefix...][ledgerName padded 64B] -> successor of that padded block.
 //
-// Validation guarantees ledger names are printable ASCII only, so the last
-// padding byte is never 0xFF — incrementing it cannot carry past the
-// fixed-width name block and yields a clean exclusive upper bound.
+// It writes straight to the session and does not update a WriteBatch's
+// reverse-map overlay. Code folding logs through a WriteBatch must use
+// WriteBatch.DeleteLedgerIndexes instead: a reverse-map lookup later in the
+// same batch would otherwise still see the deleted ledger's rows.
 func DeleteLedgerIndexes(batch *dal.WriteSession, ledgerName string) error {
 	for _, prefix := range ledgerScopedPrefixes {
-		start := make([]byte, 0, len(prefix)+dal.LedgerNameFixedSize)
-		start = append(start, prefix...)
-		start = appendPaddedLedgerName(start, ledgerName)
-
-		end := make([]byte, 0, len(prefix)+dal.LedgerNameFixedSize)
-		end = append(end, prefix...)
-		end = appendPaddedLedgerName(end, ledgerName)
-		end[len(end)-1]++
-
+		start, end := ledgerPrefixRange(prefix, ledgerName)
 		if err := batch.DeleteRangeNoSync(start, end); err != nil {
 			return fmt.Errorf("deleting readstore prefix %x for ledger %q: %w", prefix, ledgerName, err)
 		}
 	}
 
 	return nil
+}
+
+// ledgerPrefixRange returns the [start, end) bounds covering every key under
+// [prefix...][ledgerName padded 64B].
+//
+// Validation guarantees ledger names are printable ASCII only, so the last
+// padding byte is never 0xFF — incrementing it cannot carry past the
+// fixed-width name block and yields a clean exclusive upper bound.
+func ledgerPrefixRange(prefix []byte, ledgerName string) (start, end []byte) {
+	start = make([]byte, 0, len(prefix)+dal.LedgerNameFixedSize)
+	start = append(start, prefix...)
+	start = appendPaddedLedgerName(start, ledgerName)
+
+	end = append(make([]byte, 0, len(start)), start...)
+	end[len(end)-1]++
+
+	return start, end
 }
 
 // DeleteLedgerIndexPrefix removes one concrete index keyspace for a ledger.

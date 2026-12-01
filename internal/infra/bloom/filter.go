@@ -25,6 +25,7 @@ const (
 	wordSize   = 32
 	blockWords = BlockBits / wordSize // 16
 	blockBytes = blockWords * 4       // 64
+	maxBits    = uint64(math.MaxUint32) * BlockBits
 )
 
 // block is a fixed-size Bloom filter shard, sized to fit one CPU cache line.
@@ -62,7 +63,7 @@ func reducerange(i, n uint32) uint32 {
 // See https://www.ccs.neu.edu/home/pete/pub/bloom-filters-verification.pdf.
 func doublehash(h1, h2 uint32, i int) (uint32, uint32) {
 	h1 += h2
-	h2 += uint32(i)
+	h2 += uint32(i) // #nosec G115 -- The loop supplies a positive hash probe number; double hashing uses modular uint32 arithmetic.
 
 	return h1, h2
 }
@@ -77,6 +78,9 @@ type blockedFilter struct {
 // newBlockedFilter creates a blocked Bloom filter with the given number of bits
 // and hash functions. nbits is rounded up to a multiple of BlockBits.
 func newBlockedFilter(nbits uint64, nhashes int) *blockedFilter {
+	if nbits > maxBits {
+		panic("bloom: filter exceeds the uint32 block index range")
+	}
 	if nbits < BlockBits {
 		nbits = BlockBits
 	}
@@ -109,8 +113,8 @@ func newBlockedFilterOptimized(capacity uint64, fpRate float64) *blockedFilter {
 // block. Safe to call concurrently with Has (lock-free atomics), but only
 // from a single writer goroutine.
 func (f *blockedFilter) Add(h uint64) uint32 {
-	h1, h2 := uint32(h>>32), uint32(h)
-	idx := reducerange(h2, uint32(len(f.blocks)))
+	h1, h2 := uint32(h>>32), uint32(h)            // #nosec G115 -- Split the 64-bit hash into its upper and lower 32-bit words.
+	idx := reducerange(h2, uint32(len(f.blocks))) // #nosec G115 -- newBlockedFilter bounds the block count to the uint32 range.
 	b := &f.blocks[idx]
 
 	for i := 1; i < f.k; i++ {
@@ -126,8 +130,8 @@ func (f *blockedFilter) Add(h uint64) uint32 {
 // Has reports whether a key with hash value h might be in the set.
 // Thread-safe for concurrent readers (lock-free atomic loads).
 func (f *blockedFilter) Has(h uint64) bool {
-	h1, h2 := uint32(h>>32), uint32(h)
-	idx := reducerange(h2, uint32(len(f.blocks)))
+	h1, h2 := uint32(h>>32), uint32(h)            // #nosec G115 -- Split the 64-bit hash into its upper and lower 32-bit words.
+	idx := reducerange(h2, uint32(len(f.blocks))) // #nosec G115 -- newBlockedFilter bounds the block count to the uint32 range.
 	b := &f.blocks[idx]
 
 	for i := 1; i < f.k; i++ {
@@ -215,7 +219,11 @@ func optimize(capacity uint64, fpRate float64) (nbits uint64, nhashes int) {
 		c *= 3
 	}
 
-	nbits = uint64(c * n)
+	size := c * n
+	if size > float64(maxBits) {
+		panic("bloom: filter exceeds the uint32 block index range")
+	}
+	nbits = uint64(size)
 
 	if nbits%BlockBits != 0 {
 		nbits += BlockBits - nbits%BlockBits

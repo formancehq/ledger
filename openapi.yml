@@ -1270,7 +1270,11 @@ paths:
             default: false
         - name: groupByPrefixes
           in: query
-          description: Comma-separated list of account prefixes to group volumes by
+          description: |
+            Comma-separated list of account prefixes to group volumes by. The
+            response has one group per listed prefix, in request order. Each
+            account is counted in the first matching prefix only, so a repeated
+            prefix yields an empty group. Accounts matching no prefix are excluded.
           schema:
             type: string
         - name: collapseColors
@@ -1962,6 +1966,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/TargetType'
         - $ref: '#/components/parameters/MetadataKey'
       requestBody:
@@ -2007,6 +2012,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/TargetType'
         - $ref: '#/components/parameters/MetadataKey'
       responses:
@@ -2146,7 +2152,10 @@ paths:
           schema:
             type: string
           description: |
-            Semver version to retrieve (e.g. "1.0.0"). If omitted or empty, the latest version is returned.
+            Version selector. A full semver (e.g. "1.0.0") returns that exact version. A partial selector
+            ("1" or "1.2") returns the greatest stored version in that range. If omitted, empty, or "latest",
+            the greatest stored version is returned. Components must be canonical decimal: a selector with a
+            leading zero ("01.0.0", "1.02") or that is not a version returns 404.
       responses:
         '200':
           description: Numscript retrieved successfully
@@ -2671,6 +2680,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/QueryName'
       requestBody:
         required: true
@@ -2715,6 +2725,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/QueryName'
       responses:
         '204':
@@ -2840,6 +2851,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -2926,6 +2938,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3006,6 +3019,7 @@ paths:
         - {}
       parameters:
         - $ref: '#/components/parameters/LedgerName'
+        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/TypeName'
       responses:
         '204':
@@ -4630,6 +4644,7 @@ components:
       additionalProperties: false
       properties:
         accountMetadata:
+          description: Proposals prepared after the producer observes committed capability 1 activation carry its marker; a STRICT ledger then rejects metadata for accounts that match no account type, including metadata produced by Numscript. An unmarked proposal prepared earlier retains legacy validation even if submitted after activation. The persisted marker controls apply and replay.
           additionalProperties:
             $ref: '#/components/schemas/AtomicApplyMetadataMap'
           type: object

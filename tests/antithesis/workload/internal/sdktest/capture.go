@@ -47,7 +47,9 @@ func Capture(t *testing.T, scenario func()) []Event {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	outputPath := filepath.Join(t.TempDir(), "sdk.jsonl")
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.v")
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.v") // #nosec G204 -- invokes the current test binary with test-selected flags.
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, childEnv+"=") && !strings.HasPrefix(entry, "ANTITHESIS_SDK_LOCAL_OUTPUT=") {
 			cmd.Env = append(cmd.Env, entry)
@@ -56,7 +58,7 @@ func Capture(t *testing.T, scenario func()) []Event {
 	cmd.Env = append(cmd.Env, childEnv+"="+t.Name(), "ANTITHESIS_SDK_LOCAL_OUTPUT="+outputPath)
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "SDK scenario failed: %s", output)
-	data, err := os.ReadFile(outputPath)
+	data, err := os.ReadFile(outputPath) // #nosec G304 -- reads a result in the temporary directory created by the parent test.
 	require.NoError(t, err)
 	t.Logf("SDK output:\n%s", data)
 

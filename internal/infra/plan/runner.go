@@ -88,6 +88,12 @@ type RunResult struct {
 	ProposeStartTime time.Time
 }
 
+// prepareProposal serializes the capability marker selected by the producer
+// during order preparation. A later activation cannot change this command.
+func (p *Builder) prepareProposal(cmd *raftcmdpb.Proposal) (*node.Proposal, error) {
+	return node.NewProposal(cmd.GetId(), cmd)
+}
+
 // Run is the single canonical "attach preload + assign bits + propose"
 // path shared by admission, mirror, the events emitter, backup workers,
 // and every other proposer.
@@ -190,13 +196,12 @@ func (p *Builder) Run(
 	// predicted index is zero at this point and is patched below once the
 	// tracker guard is held.
 	cmd.PredictedIndex = 0
-	proposal, err := node.NewProposal(cmd.GetId(), cmd)
+	proposal, err := p.prepareProposal(cmd)
 	if err != nil {
 		build.ReleaseLoaders()
 
 		return nil, fmt.Errorf("%w: %w", ErrMarshalProposal, err)
 	}
-
 	guardStart := time.Now()
 
 	updatedPreloads, guard, err := p.AcquireProposalGuard(build)
@@ -235,7 +240,7 @@ func (p *Builder) Run(
 			return nil, fmt.Errorf("%w (under guard): %w", ErrMarshalProposal, err)
 		}
 
-		proposal, err = node.NewProposal(cmd.GetId(), cmd)
+		proposal, err = p.prepareProposal(cmd)
 		if err != nil {
 			guard.ReleaseAll()
 
@@ -361,13 +366,12 @@ func (p *Builder) runWithoutPreload(
 	// Marshal before taking the tracker lock; only the bounded predicted-index
 	// append below belongs in the critical section.
 	cmd.PredictedIndex = 0
-	proposal, err := node.NewProposal(cmd.GetId(), cmd)
+	proposal, err := p.prepareProposal(cmd)
 	if err != nil {
 		build.ReleaseLoaders()
 
 		return nil, fmt.Errorf("%w: %w", ErrMarshalProposal, err)
 	}
-
 	guard := &ProposalGuard{p: p, token: build.token}
 
 	lockStart := time.Now()

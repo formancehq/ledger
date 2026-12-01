@@ -36,6 +36,7 @@ func TestBackupRunCredentialsStayInSecrets(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			const accessKey = "AUDIT_S3_ACCESS_69da"
+			// #nosec G101 -- This synthetic credential exercises backup redaction.
 			const secretKey = "AUDIT_S3_SECRET_71ca+/='\"$(false)"
 			scheme := runtime.NewScheme()
 			require.NoError(t, corev1.AddToScheme(scheme))
@@ -127,6 +128,7 @@ func TestBackupCredentialCRDSchema(t *testing.T) {
 	} {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
+			// #nosec G304 -- The path is a committed CRD fixture selected by this test.
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
 			var crd apiextensionsv1.CustomResourceDefinition

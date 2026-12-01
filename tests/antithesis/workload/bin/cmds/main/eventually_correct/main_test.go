@@ -23,7 +23,7 @@ type balanceSDKServer struct {
 	scenario string
 	lists    atomic.Int32
 	gets     atomic.Int32
-	barriers atomic.Int32
+	barriers atomic.Uint32
 }
 
 func sdkAccount(balance string) *commonpb.Account {
@@ -69,7 +69,7 @@ func (s *balanceSDKServer) Barrier(context.Context, *servicepb.BarrierRequest) (
 	if call > 2 {
 		return nil, status.Error(codes.Internal, "unexpected extra barrier")
 	}
-	index := uint64(100 + call)
+	index := 100 + uint64(call)
 	switch s.scenario {
 	case "failure_branch":
 		// Exercise only the existing SDK failure branch. These scripted horizons
@@ -96,7 +96,7 @@ func TestCheckVolumesConsistentSDK(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				defer cancel()
 				checkVolumesConsistent(ctx, client, "sdk-balances", 100)
-				wantLists, wantGets, wantBarriers := int32(1), int32(2), int32(0)
+				wantLists, wantGets, wantBarriers := int32(1), int32(2), uint32(0)
 				switch scenario {
 				case "empty":
 					wantGets = 0

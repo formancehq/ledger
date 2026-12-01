@@ -40,7 +40,7 @@ func runNumscriptRead(src *generation.Source, ctx context.Context, client servic
 
 	switch generation.Choice(src, indexPool(4)) {
 	case 0:
-		selector := generation.Choice(src, []string{"", "latest", "1", "1.1", "0.2", "1.0.0", "01.0.0", "9.9.9", "x"})
+		selector := generation.Choice(src, []string{"", "latest", "1", "1.1", "0.2", "1.0.0", "01.0.0", "01", "1.01", "9.9.9", "x"})
 		info, err := client.GetNumscript(readCtx, &servicepb.GetNumscriptRequest{Ledger: ledger, Name: name, Version: selector})
 		c.validateGetNumscript(responseFrontier(), ledger, name, selector, info, err)
 	case 1:

@@ -27,7 +27,7 @@ type RestoredMarker struct {
 func ReadRestoredMarker(dataDir string) (*RestoredMarker, error) {
 	markerPath := filepath.Join(dataDir, restoredMarkerFile)
 
-	data, err := os.ReadFile(markerPath)
+	data, err := os.ReadFile(markerPath) // #nosec G304 -- The fixed marker name is resolved beneath the operator-configured local data directory.
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -56,7 +56,7 @@ func WriteRestoredMarker(dataDir string, marker RestoredMarker) error {
 	}
 
 	tmpPath := filepath.Join(dataDir, restoredMarkerFile+".tmp")
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
 		return fmt.Errorf("writing restored marker temp file: %w", err)
 	}
 

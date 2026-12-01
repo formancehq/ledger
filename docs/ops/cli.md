@@ -1651,6 +1651,7 @@ ledgerctl transactions create [flags]
 | `--ledger` | *(required)* | Name of the ledger |
 | `--posting` | | Posting in format: `source,destination,amount,asset[,color]` (can be repeated) |
 | `--reference` | | Transaction reference |
+| `--idempotency-key` | | Optional batch key for retries and audit lookup |
 | `--metadata` | | Metadata key=value pairs |
 | `--force` | `false` | Bypass balance checks (allow accounts to go negative) |
 | `--json` | `false` | Output as JSON |
@@ -2357,6 +2358,9 @@ creates a checkpoint `BackupRun`. The former `--type` flag is removed; set
 ### store bootstrap
 
 Build a data directory from a backup without starting a server. This is a purely offline operation useful for scripted disaster recovery or bootstrapping from backups. Supports S3 (default) and Azure Blob Storage backends.
+
+New data and checkpoint directories grant access to the owner and group only.
+If a different user runs the server, grant that user access to the restored directory.
 
 ```bash
 ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/data [flags]
@@ -3641,7 +3645,7 @@ ledgerctl numscripts get <name> --ledger <ledger-name> [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--version` | | Version selector (exact semver, or empty/`latest` for the greatest stored semver) |
+| `--version` | | Version selector: exact semver, partial `1` or `1.2` for the greatest stored version in that range, or empty/`latest` for the greatest stored semver. A selector with a leading zero (`01.0.0`) is not found |
 | `--timeout` | `10s` | Request timeout |
 
 **Example:**
@@ -5512,6 +5516,19 @@ ledgerctl query-checkpoint info 1
 #### query-checkpoint set-schedule
 
 Set a cron schedule for automatic query checkpoint creation. The schedule is stored in Raft and takes effect immediately on the leader.
+
+A parsed expression with no next occurrence, such as `0 0 31 2 *` (31 February),
+is rejected with `INVALID_CRON_EXPRESSION`. Nonpositive `@every` intervals,
+such as `@every 0s` and `@every -1h`, receive the same error. A previously
+stored expression with no next occurrence or a nonpositive `@every` interval
+remains visible through `get-schedule`, but upgraded nodes
+log an error and leave automatic creation disabled until it is replaced or
+deleted. Existing checkpoints remain available and still count toward the
+limit. If the limit is already full, delete unneeded checkpoints before creating
+another. During a rolling upgrade, delete the impossible schedule first: an
+older leader can still create checkpoints in a loop. Positive intervals of less
+than one second are rounded up to one second; frequent valid schedules can
+still reach the live-checkpoint limit.
 
 ```bash
 ledgerctl query-checkpoint set-schedule <cron-expression>

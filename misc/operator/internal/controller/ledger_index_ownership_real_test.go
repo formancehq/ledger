@@ -293,6 +293,7 @@ func (h *realIndexHarness) read(c client.Client) *ledgerv1alpha1.Ledger {
 }
 
 func (h *realIndexHarness) run(args ...string) (string, error) {
+	// #nosec G204 -- The test runner supplies the ledgerctl binary and the harness supplies its arguments.
 	cmd := exec.CommandContext(h.t.Context(), h.cli, append(args, "--server", h.endpoint, "--insecure")...)
 	cmd.Env = append(os.Environ(), "OTEL_SDK_DISABLED=true")
 	var stdout, stderr bytes.Buffer
@@ -323,6 +324,7 @@ func (h *realIndexHarness) podExec(ctx context.Context, _ *rest.Config, _ kubern
 	serverArg := regexp.MustCompile(`--server "[^"]+"`)
 	require.True(h.t, serverArg.MatchString(script))
 	script = serverArg.ReplaceAllString(script, "--server "+shellSingleQuote(h.endpoint))
+	// #nosec G204 -- The harness runs the generated operator command using a test binary and endpoint.
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

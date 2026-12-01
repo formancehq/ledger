@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"sync"
@@ -260,6 +261,11 @@ var _ = Describe("Mirror", Ordered, func() {
 		})
 
 		It("Should create a mirror ledger with Postgres source config", func() {
+			// This spec verifies the stored configuration, not the source
+			// connection. A missing local socket fails immediately, so source
+			// initialization cannot block reconciliation of later fixtures on DNS.
+			query := url.Values{"host": {GinkgoT().TempDir()}, "user": {"fixture"}}
+			dsn := "postgres:///ledger?" + query.Encode()
 			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", &servicepb.Request{
 				Type: &servicepb.Request_CreateLedger{
 					CreateLedger: &servicepb.CreateLedgerRequest{
@@ -269,7 +275,7 @@ var _ = Describe("Mirror", Ordered, func() {
 							LedgerName: "default",
 							Type: &commonpb.MirrorSourceConfig_Postgres{
 								Postgres: &commonpb.PostgresMirrorSourceConfig{
-									Dsn: "postgres://user:pass@host:5432/ledger",
+									Dsn: dsn,
 								},
 							},
 						},

@@ -52,7 +52,7 @@ func runSave(cmd *cobra.Command, args []string) error {
 	if filePath != "" {
 		var err error
 
-		content, err = os.ReadFile(filePath)
+		content, err = os.ReadFile(filePath) // #nosec G304 -- The local CLI caller explicitly selects the Numscript file.
 		if err != nil {
 			return fmt.Errorf("reading file %q: %w", filePath, err)
 		}

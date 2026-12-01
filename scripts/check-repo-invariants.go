@@ -144,7 +144,7 @@ func checkFile(path string) ([]finding, error) {
 		return nil, nil
 	}
 
-	source, err := os.ReadFile(path)
+	source, err := os.ReadFile(path) // #nosec G304 -- The contributor check reads files selected from its local checkout or CLI input.
 	if err != nil {
 		return nil, fmt.Errorf("reading file: %w", err)
 	}
