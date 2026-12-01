@@ -275,7 +275,7 @@ var _ = Describe("Mirror", Ordered, func() {
 							LedgerName: "default",
 							Type: &commonpb.MirrorSourceConfig_Postgres{
 								Postgres: &commonpb.PostgresMirrorSourceConfig{
-									Dsn: "postgres://user:pass@host:5432/ledger",
+									Dsn: dsn,
 								},
 							},
 						},
