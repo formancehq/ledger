@@ -170,14 +170,3 @@ func HasScope(effective map[Scope]struct{}, required ...Scope) bool {
 
 	return true
 }
-
-// HasAnyScope accepts one of several independent grants.
-func HasAnyScope(effective map[Scope]struct{}, alternatives ...Scope) bool {
-	for _, scope := range alternatives {
-		if HasScope(effective, scope) {
-			return true
-		}
-	}
-
-	return false
-}

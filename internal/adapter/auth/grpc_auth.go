@@ -122,15 +122,6 @@ func WithPeerSystemAuthentication(ctx context.Context) context.Context {
 // EvaluateGRPCCredentials. Missing state is an internal wiring error and fails
 // closed.
 func AuthorizeGRPC(ctx context.Context, scopes ...Scope) error {
-	return authorizeGRPC(ctx, false, scopes...)
-}
-
-// AuthorizeGRPCAny preserves legacy grants when a resource gets a dedicated scope.
-func AuthorizeGRPCAny(ctx context.Context, scopes ...Scope) error {
-	return authorizeGRPC(ctx, true, scopes...)
-}
-
-func authorizeGRPC(ctx context.Context, anyScope bool, scopes ...Scope) error {
 	ctx, span := authTracer.Start(ctx, "auth.authorize")
 	defer span.End()
 
@@ -138,7 +129,7 @@ func authorizeGRPC(ctx context.Context, anyScope bool, scopes ...Scope) error {
 	if !ok {
 		return status.Error(codes.Internal, "gRPC authentication state is missing")
 	}
-	if !state.enabled || (!anyScope && HasScope(state.scopes, scopes...)) || (anyScope && HasAnyScope(state.scopes, scopes...)) {
+	if !state.enabled || HasScope(state.scopes, scopes...) {
 		return nil
 	}
 

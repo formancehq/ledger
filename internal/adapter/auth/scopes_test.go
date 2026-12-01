@@ -142,7 +142,7 @@ func TestHasScope_Empty(t *testing.T) {
 	assert.True(t, HasScope(effective))
 }
 
-func TestIndexScopesPreserveLegacyWriteWithoutExpandingReadGrants(t *testing.T) {
+func TestIndexScopesDoNotInheritLedgerGrants(t *testing.T) {
 	t.Parallel()
 	mapping := DefaultMapping("ledger")
 	legacyWrite := mapping.ExpandScopes([]string{string(ScopeLedgersWrite)})
@@ -152,8 +152,8 @@ func TestIndexScopesPreserveLegacyWriteWithoutExpandingReadGrants(t *testing.T) 
 
 	legacyRead := mapping.ExpandScopes([]string{string(ScopeLedgersRead)})
 	assert.NotContains(t, legacyRead, ScopeIndexesRead)
-	assert.False(t, HasAnyScope(legacyRead, ScopeIndexesRead, ScopeOpsRead))
-	assert.True(t, HasAnyScope(legacyRead, ScopeIndexesRead, ScopeLedgersRead))
+	assert.False(t, HasScope(legacyRead, ScopeIndexesRead))
+	assert.False(t, HasScope(legacyRead, ScopeOpsRead))
 
 	indexOnly := mapping.ExpandScopes([]string{string(ScopeIndexesRead), string(ScopeIndexesWrite)})
 	assert.False(t, HasScope(indexOnly, ScopeLedgersRead))
