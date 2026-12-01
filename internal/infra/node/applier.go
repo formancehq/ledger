@@ -1718,6 +1718,9 @@ func changesRotationThreshold(decoded state.DecodedEntry, threshold uint64) bool
 	if decoded.Proposal == nil {
 		return false
 	}
+	if policy := decoded.Proposal.GetSetClusterPolicy().GetPolicy(); policy.GetTechnicalConfigPresent() && policy.GetRotationThreshold() != threshold {
+		return true
+	}
 	for _, update := range proposals.TechnicalUpdates(decoded.Proposal) {
 		if config, ok := update.GetKind().(*raftcmdpb.TechnicalUpdate_ClusterConfig); ok && config.ClusterConfig.GetRotationThreshold() != threshold {
 			return true

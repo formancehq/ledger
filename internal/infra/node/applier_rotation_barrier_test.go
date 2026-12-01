@@ -73,6 +73,35 @@ func TestFindApplyBoundaryKeepsUnchangedThresholdConfigInBatch(t *testing.T) {
 	require.Equal(t, len(decoded), findApplyBoundaryDecoded(decoded, 1000))
 }
 
+func TestFindApplyBoundarySplitsPolicyThresholdChange(t *testing.T) {
+	t.Parallel()
+	policyEntry := func(threshold uint64, present bool) state.DecodedEntry {
+		return state.DecodedEntry{Entry: &raftpb.Entry{Index: new(uint64(2))}, Proposal: &raftcmdpb.Proposal{
+			Payload: &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
+				Policy: &commonpb.ClusterPolicy{TechnicalConfigPresent: present, RotationThreshold: threshold},
+			}},
+		}}
+	}
+	for _, tc := range []struct {
+		name  string
+		entry state.DecodedEntry
+		want  int
+	}{
+		{"changed", policyEntry(2, true), 1},
+		{"unchanged", policyEntry(1000, true), 3},
+		{"preactivation", policyEntry(2, false), 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			decoded := []state.DecodedEntry{{Entry: &raftpb.Entry{Index: new(uint64(1))}}, tc.entry, {Entry: &raftpb.Entry{Index: new(uint64(3))}}}
+			require.Equal(t, tc.want, findApplyBoundaryDecoded(decoded, 1000))
+			if tc.want == 1 {
+				require.Equal(t, 1, findApplyBoundaryDecoded(decoded[1:], 1000))
+			}
+		})
+	}
+}
+
 func TestRotationWaitsForPreviousCommit(t *testing.T) {
 	t.Parallel()
 
@@ -327,6 +356,34 @@ func TestThresholdResetDoesNotPrepareAfterFailedCommit(t *testing.T) {
 	require.Equal(t, uint64(1000), setup.fsm.Registry.Cache.GenerationThreshold())
 }
 
+func TestPolicyThresholdResetDoesNotPrepareAfterFailedCommit(t *testing.T) {
+	t.Parallel()
+	ctx := logging.TestingContext()
+	setup := newTestApplierSetup(t)
+	previousError := errors.New("previous Pebble commit failed")
+	done := make(chan error, 1)
+	done <- previousError
+	setup.applier.pending = &pendingCommit{done: done}
+
+	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_SetClusterPolicy{
+		SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: &commonpb.ClusterPolicy{
+			TechnicalConfigPresent: true, RotationThreshold: 2,
+		}},
+	}}
+	data, err := proposal.MarshalVT()
+	require.NoError(t, err)
+	decoded, err := state.DecodeEntries([]*raftpb.Entry{{
+		Index: new(uint64(2)), Type: new(raftpb.EntryNormal), Data: data,
+	}})
+	require.NoError(t, err)
+
+	epoch := setup.fsm.Registry.Cache.Epoch()
+	err = setup.applier.applyDecodedEntriesToFSM(ctx, setup.stop, setup.confState, nil, decoded)
+	require.ErrorIs(t, err, previousError)
+	require.Equal(t, epoch, setup.fsm.Registry.Cache.Epoch())
+	require.Equal(t, uint64(1000), setup.fsm.Registry.Cache.GenerationThreshold())
+}
+
 func TestThresholdResetWaitsForPreviousCommit(t *testing.T) {
 	t.Parallel()
 
@@ -377,6 +434,74 @@ func TestThresholdResetWaitsForPreviousCommit(t *testing.T) {
 		require.Equal(t, uint64(2), setup.fsm.Registry.Cache.GenerationThreshold())
 		require.NoError(t, setup.fsm.CommitPreparedBatch(ctx, configCommit.prepared))
 		configCommit.done <- nil
+		require.NoError(t, <-result)
+		require.NoError(t, setup.applier.waitPendingCommit(ctx))
+	})
+}
+
+func TestPolicyThresholdResetWaitsForPreviousCommit(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := logging.TestingContext()
+		setup := newTestApplierSetup(t)
+		oldConfig := &commonpb.ClusterConfig{RotationThreshold: 1000}
+		oldPolicy := &commonpb.ClusterPolicy{
+			Revision: 1, QueryCheckpointLimit: 1,
+			MetadataMaxEntriesPerEntity: domain.DefaultMetadataMaxEntriesPerEntity,
+			MetadataMaxKeyBytes:         domain.DefaultMetadataMaxKeyBytes,
+			MetadataMaxValueBytes:       domain.DefaultMetadataMaxValueBytes,
+			MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
+			MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
+			CapabilityActivations:       []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}},
+		}
+		oldPolicy.SetTechnicalConfig(oldConfig)
+		setup.fsm.State.UpdateClusterPolicy(oldPolicy)
+		setup.fsm.State.UpdateClusterConfig(oldConfig)
+
+		entry, _ := makeCreateLedgerEntry(t, 1, "before-policy-reset")
+		newPolicy := oldPolicy.CloneVT()
+		newPolicy.Revision = 2
+		newPolicy.RotationThreshold = 2
+		newPolicy.CapabilityActivations = nil
+		proposal := commands.NewCommand()
+		proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterPolicy)
+		proposal.RequiredCapabilities = []uint32{commonpb.UnifiedClusterConfigCapabilityID}
+		proposal.Payload = &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
+			Policy: newPolicy, ConfigurationOnly: true,
+		}}
+		data, err := proposal.MarshalVT()
+		require.NoError(t, err)
+		configEntry := &raftpb.Entry{Index: new(uint64(2)), Term: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: data}
+		decoded, err := state.DecodeEntries([]*raftpb.Entry{entry, configEntry})
+		require.NoError(t, err)
+
+		epoch := setup.fsm.Registry.Cache.Epoch()
+		result := make(chan error, 1)
+		go func() {
+			result <- setup.applier.applyDecodedEntriesToFSM(ctx, setup.stop, setup.confState, nil, decoded)
+		}()
+		var previous commitWork
+		select {
+		case previous = <-setup.applier.commitCh:
+		case <-time.After(5 * time.Second):
+			t.Fatal("pre-reset batch was not prepared")
+		}
+		synctest.Wait()
+		require.Equal(t, epoch, setup.fsm.Registry.Cache.Epoch())
+		require.NoError(t, setup.fsm.CommitPreparedBatch(ctx, previous.prepared))
+		previous.done <- nil
+
+		var policyCommit commitWork
+		select {
+		case policyCommit = <-setup.applier.commitCh:
+		case <-time.After(5 * time.Second):
+			t.Fatal("policy batch was not prepared after previous commit")
+		}
+		require.True(t, listLedgerContains(setup.store, "before-policy-reset"))
+		require.Equal(t, epoch+1, setup.fsm.Registry.Cache.Epoch())
+		require.Equal(t, uint64(2), setup.fsm.Registry.Cache.GenerationThreshold())
+		require.NoError(t, setup.fsm.CommitPreparedBatch(ctx, policyCommit.prepared))
+		policyCommit.done <- nil
 		require.NoError(t, <-result)
 		require.NoError(t, setup.applier.waitPendingCommit(ctx))
 	})

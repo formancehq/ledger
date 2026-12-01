@@ -42,7 +42,8 @@ then copies that exact applied value into the flat `ClusterPolicy` fields in the
 Raft apply batch without changing the policy revision. No node-local flag is
 consulted during the copy. A legacy config proposal ordered after activation
 is inert, including one admitted before the activation entry. New policy
-proposals carrying `config` declare the capability and can commit only after
+policy proposals with `technical_config_present=true` carry the flat technical
+fields, declare the capability, and can commit only after
 activation. The active capability prevents an old member from joining.
 
 A higher policy revision replaces all flag-derived settings together. The FSM
