@@ -254,8 +254,9 @@ original posting order during apply and audit replay.
 This target binary also registers `UnifiedClusterConfig`. Its
 activation gates the later move of technical settings into flat `ClusterPolicy` fields;
 keep those flags unchanged during the binary rollout.
-`MirrorPromotionCatchUp` activates automatically after all current members
-advertise support; marked promotions use the FSM catch-up gate.
+`MirrorPromotionCatchUp` (ID 5) activates automatically
+after all current members advertise support; marked promotions use the FSM
+catch-up gate.
 
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Legacy technical configuration proceeds
