@@ -1,4 +1,4 @@
-package sensitive
+package publicconfig
 
 import (
 	"net/url"

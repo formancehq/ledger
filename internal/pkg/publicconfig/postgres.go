@@ -1,4 +1,6 @@
-package sensitive
+package publicconfig
+
+import "github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 
 func redactPostgres(raw string) string {
 	if result, ok := redactConnectionURL(raw, urlPolicy{
@@ -7,5 +9,5 @@ func redactPostgres(raw string) string {
 		return result
 	}
 
-	return Marker
+	return sensitive.Marker
 }

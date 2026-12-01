@@ -1,7 +1,7 @@
 package http
 
 import (
-	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
@@ -23,7 +23,7 @@ func atomicApplyResponse(response *servicepb.ApplyResponse) any {
 			// The service signature contains the original protobuf log, including
 			// credentials. Return a detached public view without that envelope.
 			public := log.CloneVT()
-			public.Payload.GetAddedEventsSink().Config = sensitive.Redact(added.GetConfig())
+			public.Payload.GetAddedEventsSink().Config = publicconfig.Redact(added.GetConfig())
 			public.ResponseSignature = nil
 			logs[i] = public
 		}
@@ -45,7 +45,7 @@ func atomicApplyResponse(response *servicepb.ApplyResponse) any {
 				ID                     uint32                           `json:"id"`
 				Metadata               map[string]any                   `json:"metadata,omitempty"`
 			}{
-				Name: created.GetName(), CreatedAt: created.GetCreatedAt(), MetadataSchema: created.GetMetadataSchema(), Mode: created.GetMode(), MirrorSource: sensitive.Redact(created.GetMirrorSource()), AccountTypes: created.GetAccountTypes(), DefaultEnforcementMode: created.GetDefaultEnforcementMode(), ID: created.GetId(), Metadata: commonpb.MetadataToHTTPMap(created.GetMetadata()),
+				Name: created.GetName(), CreatedAt: created.GetCreatedAt(), MetadataSchema: created.GetMetadataSchema(), Mode: created.GetMode(), MirrorSource: publicconfig.Redact(created.GetMirrorSource()), AccountTypes: created.GetAccountTypes(), DefaultEnforcementMode: created.GetDefaultEnforcementMode(), ID: created.GetId(), Metadata: commonpb.MetadataToHTTPMap(created.GetMetadata()),
 			}}, ResponseSignature: func() *signaturepb.SignedLog {
 				if created.GetMirrorSource() != nil {
 					// The signed protobuf log contains the original mirror credentials.

@@ -1,4 +1,6 @@
-package sensitive
+package publicconfig
+
+import "github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 
 import "strings"
 
@@ -10,7 +12,7 @@ func redactNATS(raw string) string {
 			schemes: []string{"nats", "tls", "ws", "wss"}, maskBareUserinfo: true, allowEmptyHost: true,
 		}, 0)
 		if !ok {
-			result = Marker
+			result = sensitive.Marker
 		}
 		servers[i] = result
 	}

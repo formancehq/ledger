@@ -79,6 +79,7 @@
     "misc/proto/raft_cmd.proto",
     "internal/proto/raftcmdpb/**",
     "internal/pkg/sensitive/**",
+    "internal/pkg/publicconfig/**",
     "internal/pkg/connectionurl/**",
     "internal/application/admission/validate_order_sink_config.go",
     "internal/application/admission/connection_url_test.go",

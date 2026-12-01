@@ -1,8 +1,9 @@
 # Sensitive protobuf projection
 
 Public configuration reads must remove credentials while preserving supported
-connection hosts, paths and harmless options. `internal/pkg/sensitive.Redact`
-builds a detached public view before wire encoding. It is used by HTTP ledger
+connection hosts, paths and harmless options. `internal/pkg/sensitive.Redact` builds a detached public view when given
+a field-to-strategy registry. `internal/pkg/publicconfig.Redact` supplies the
+configuration registry at public read boundaries before wire encoding. It is used by HTTP ledger
 get/list and sink reads, service gRPC ledger get/list (including checkpoints)
 and sink reads, atomic Apply sink and mirror-ledger creation logs, outbound event
 logs, and the CLI
@@ -27,7 +28,7 @@ sanitization and CLI connector-specific formatting retain their own contracts.
 
 ## Explicit connection formats
 
-The private static field registry in `internal/pkg/sensitive/strategies.go`
+The private static field registry in `internal/pkg/publicconfig/strategies.go`
 selects these policies; there is no runtime registration or plugin loading:
 
 | Protobuf field | Format |
@@ -83,8 +84,8 @@ field is fully masked. New PostgreSQL mirror and NATS/ClickHouse sink
 configurations require URL form at admission; see [the validation contract](../admission/validation.md#connector-url-admission).
 Routes, envelopes and worker behavior are unchanged. No protobuf/wire or
 persisted format changes;
-protocol revision 40 remains unchanged and no migration is required. During a
-rolling upgrade, public reads can differ in opacity for unsupported formats.
+protocol revision 40 remains unchanged and no migration is required. The registry and policies preserve the existing public output during a rolling
+upgrade.
 
 Projection work is bounded by returned configuration size: deep cloning and
 traversal remain proportional to message size, field selection is constant,
