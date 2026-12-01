@@ -58,6 +58,7 @@ func (r *ClusterReconciler) reconcileSuspension(ctx context.Context, ledger *led
 
 		return retry, nil
 	}
+	exec = ownedPodExec(sts, exec)
 	if sts.Spec.Replicas == nil || r.Config == nil || r.Clientset == nil {
 		r.suspensionBlocked(ledger, "StatefulSet replicas and pod execution are required")
 

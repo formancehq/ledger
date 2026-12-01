@@ -57,6 +57,41 @@ func TestSuspensionPreflightRejectsUnsafeStorageAndUnfinishedChanges(t *testing.
 	require.NoError(t, suspensionPreflight(cluster, sts), "stable TLSRollout status must not block suspension")
 }
 
+func TestSuspensionRejectsUnownedPodBeforeExec(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		owner []metav1.OwnerReference
+	}{
+		{name: "foreign StatefulSet", owner: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "StatefulSet", Name: "old", UID: "old-sts", Controller: new(true)}}},
+		{name: "no controller"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			scheme := runtime.NewScheme()
+			require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
+			require.NoError(t, appsv1.AddToScheme(scheme))
+			replicas := int32(1)
+			cluster := &ledgerv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default", UID: "cluster"}, Spec: ledgerv1alpha1.ClusterSpec{Disabled: true, Replicas: &replicas}}
+			cluster.Status.Suspension = &ledgerv1alpha1.SuspensionStatus{Phase: suspensionPhaseQuiescing, ExpectedReplicas: replicas, PinnedSpecHash: computeSpecHash(&cluster.Spec), PinnedImage: suspensionImage(cluster), StatefulSetUID: "current-sts"}
+			sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "ledger-test", Namespace: "default", UID: "current-sts", OwnerReferences: []metav1.OwnerReference{{APIVersion: "ledger.formance.com/v1alpha1", Kind: "Cluster", Name: cluster.Name, UID: cluster.UID, Controller: new(true)}}}, Spec: appsv1.StatefulSetSpec{Replicas: &replicas}}
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "ledger-test-0", Namespace: "default", OwnerReferences: tc.owner}}
+			c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, sts).Build()
+			r := &ClusterReconciler{Client: c, APIReader: c, Config: &rest.Config{}, Clientset: fake.NewSimpleClientset(pod)}
+			calls := 0
+			exec := func(context.Context, *rest.Config, kubernetes.Interface, string, string, string, []string) (*execResult, error) {
+				calls++
+				return &execResult{}, nil
+			}
+			_, err := r.reconcileSuspension(ctx, cluster, exec)
+			require.NoError(t, err)
+			require.Zero(t, calls)
+			require.Contains(t, cluster.Status.Suspension.Error, "pod")
+		})
+	}
+}
+
 func TestSuspensionRejectsLiveStatefulSetOwnedByAnotherCluster(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -181,7 +216,8 @@ func TestSuspensionResumeRevokesKeysBeforeStartingPods(t *testing.T) {
 	credential := matchingCredentials("revoked-credential", nil, true, cluster.Namespace, "revoked-secret")
 	require.NoError(t, c.Create(ctx, credential))
 	require.NoError(t, c.Delete(ctx, credential)) // Revoked while the original Pods are stopped.
-	r := &ClusterReconciler{Client: c, APIReader: c, Scheme: scheme, Config: &rest.Config{}, Clientset: fake.NewSimpleClientset()}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "ledger-test-0", Namespace: "default", OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "StatefulSet", Name: sts.Name, UID: sts.UID, Controller: new(true)}}}}
+	r := &ClusterReconciler{Client: c, APIReader: c, Scheme: scheme, Config: &rest.Config{}, Clientset: fake.NewSimpleClientset(pod)}
 	_, err := r.reconcileSuspension(ctx, cluster, nil)
 	require.NoError(t, err)
 	updatedKeys := &corev1.ConfigMap{}
@@ -263,7 +299,8 @@ func runSuspensionCycle(t *testing.T, cancelPhase string, historicalHash bool) {
 	data := boundSuspensionPVC("data-ledger-test-0")
 	c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, sts, wal, data, boundSuspensionPV(wal), boundSuspensionPV(data)).
 		WithStatusSubresource(&ledgerv1alpha1.Cluster{}, &appsv1.StatefulSet{}).Build()
-	r := &ClusterReconciler{Client: c, APIReader: c, Scheme: scheme, Config: &rest.Config{}, Clientset: fake.NewSimpleClientset()}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "ledger-test-0", Namespace: "default", OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "StatefulSet", Name: sts.Name, UID: sts.UID, Controller: new(true)}}}}
+	r := &ClusterReconciler{Client: c, APIReader: c, Scheme: scheme, Config: &rest.Config{}, Clientset: fake.NewSimpleClientset(pod)}
 	maintenance := false
 	enableCalls := 0
 	exec := func(_ context.Context, _ *rest.Config, _ kubernetes.Interface, _, _, _ string, command []string) (*execResult, error) {
