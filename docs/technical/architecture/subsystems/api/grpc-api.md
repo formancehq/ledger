@@ -250,6 +250,7 @@ fmt.Printf("Ledger: %s, Created: %v\n", ledger.Name, ledger.CreatedAt)
 ### GetAccount
 
 Retrieves an account with its volumes.
+An empty `address` is rejected as invalid input before reading the store.
 
 ```go
 account, err := client.GetAccount(ctx, &servicepb.GetAccountRequest{
@@ -276,6 +277,10 @@ the HTTP projection emits the same values as JSON strings.
 ### GetTransaction
 
 Retrieves a transaction by ID.
+Transaction IDs start at 1; an ID of 0 is rejected as invalid input before
+reading the store. Previously, it returned a not-found result. The protobuf
+wire format and service protocol revision are unchanged; clients that used 0
+as a probe must send a real ID or handle the validation error.
 
 ```go
 resp, err := client.GetTransaction(ctx, &servicepb.GetTransactionRequest{

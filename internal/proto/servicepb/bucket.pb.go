@@ -9283,15 +9283,15 @@ var File_bucket_proto protoreflect.FileDescriptor
 
 const file_bucket_proto_rawDesc = "" +
 	"\n" +
-	"\fbucket.proto\x12\x06ledger\x1a\fcommon.proto\x1a\vaudit.proto\x1a\x0fsignature.proto\x1a google/protobuf/descriptor.proto\"\xcc\x01\n" +
+	"\fbucket.proto\x12\x06ledger\x1a\fcommon.proto\x1a\vaudit.proto\x1a\x0fsignature.proto\x1a google/protobuf/descriptor.proto\"\x97\x02\n" +
 	"\x11GetAccountRequest\x12O\n" +
-	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\x12#\n" +
+	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x12c\n" +
+	"\aaddress\x18\x02 \x01(\tBI\xf8\xd5\"\x01\x92\xd6\"(ledger account address must not be empty\x9a\xd6\"\x15ACCOUNT_ADDRESS_EMPTYR\aaddress\x12#\n" +
 	"\rcheckpoint_id\x18\x03 \x01(\x06R\fcheckpointId\x12'\n" +
-	"\x0fcollapse_colors\x18\x04 \x01(\bR\x0ecollapseColors\"\xb4\x01\n" +
+	"\x0fcollapse_colors\x18\x04 \x01(\bR\x0ecollapseColors\"\xf8\x01\n" +
 	"\x15GetTransactionRequest\x12O\n" +
-	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x12%\n" +
-	"\x0etransaction_id\x18\x02 \x01(\x06R\rtransactionId\x12#\n" +
+	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x12i\n" +
+	"\x0etransaction_id\x18\x02 \x01(\x06BB\xf8\xd5\"\x01\x92\xd6\"\x1ftransaction ID must be non-zero\x9a\xd6\"\x17TRANSACTION_ID_REQUIREDR\rtransactionId\x12#\n" +
 	"\rcheckpoint_id\x18\x03 \x01(\x06R\fcheckpointId\"U\n" +
 	"\x16GetTransactionResponse\x125\n" +
 	"\vtransaction\x18\x01 \x01(\v2\x13.common.TransactionR\vtransaction:\x04\xe8\xd5\"\x01\"\x99\x01\n" +
@@ -9446,25 +9446,25 @@ const file_bucket_proto_rawDesc = "" +
 	"\acontent\x18\x02 \x01(\tR\acontent\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x16\n" +
 	"\x06ledger\x18\x04 \x01(\tR\x06ledger\x12 \n" +
-	"\vdescription\x18\x05 \x01(\tR\vdescription\"\x84\x01\n" +
-	"\x13GetNumscriptRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\x12\x16\n" +
-	"\x06ledger\x18\x03 \x01(\tR\x06ledger\x12'\n" +
-	"\x04read\x18\x04 \x01(\v2\x13.common.ReadOptionsR\x04read\"^\n" +
-	"\x15ListNumscriptsRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12-\n" +
-	"\aoptions\x18\x02 \x01(\v2\x13.common.ListOptionsR\aoptions\"s\n" +
-	"\x1cListNumscriptVersionsRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12'\n" +
+	"\vdescription\x18\x05 \x01(\tR\vdescription\"\xfc\x01\n" +
+	"\x13GetNumscriptRequest\x12Q\n" +
+	"\x04name\x18\x01 \x01(\tB=\xf8\xd5\"\x01\x92\xd6\"\x1anumscript name is required\x9a\xd6\"\x17NUMSCRIPT_NAME_REQUIREDR\x04name\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12O\n" +
+	"\x06ledger\x18\x03 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x12'\n" +
+	"\x04read\x18\x04 \x01(\v2\x13.common.ReadOptionsR\x04read\"\x97\x01\n" +
+	"\x15ListNumscriptsRequest\x12O\n" +
+	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x12-\n" +
+	"\aoptions\x18\x02 \x01(\v2\x13.common.ListOptionsR\aoptions\"\xeb\x01\n" +
+	"\x1cListNumscriptVersionsRequest\x12O\n" +
+	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x12Q\n" +
+	"\x04name\x18\x02 \x01(\tB=\xf8\xd5\"\x01\x92\xd6\"\x1anumscript name is required\x9a\xd6\"\x17NUMSCRIPT_NAME_REQUIREDR\x04name\x12'\n" +
 	"\x04read\x18\x03 \x01(\v2\x13.common.ReadOptionsR\x04read\"\x81\x01\n" +
 	"\x1dListNumscriptVersionsResponse\x12%\n" +
 	"\x0elatest_version\x18\x01 \x01(\tR\rlatestVersion\x129\n" +
-	"\bversions\x18\x02 \x03(\v2\x1d.common.NumscriptVersionEntryR\bversions\"E\n" +
-	"\x17GetTemplateUsageRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\xaf\x01\n" +
+	"\bversions\x18\x02 \x03(\v2\x1d.common.NumscriptVersionEntryR\bversions\"\xbd\x01\n" +
+	"\x17GetTemplateUsageRequest\x12O\n" +
+	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x12Q\n" +
+	"\x04name\x18\x02 \x01(\tB=\xf8\xd5\"\x01\x92\xd6\"\x1anumscript name is required\x9a\xd6\"\x17NUMSCRIPT_NAME_REQUIREDR\x04name\"\xaf\x01\n" +
 	"\x0fScriptReference\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x125\n" +

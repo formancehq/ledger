@@ -200,7 +200,11 @@ message GetAccountRequest {
     (common.input_error_message) = "ledger name is required",
     (common.input_error_code) = "LEDGER_NAME_REQUIRED"
   ];
-  string address = 2;
+  string address = 2 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "ledger account address must not be empty",
+    (common.input_error_code) = "ACCOUNT_ADDRESS_EMPTY"
+  ];
   // checkpoint_id, when non-zero, reads from a query checkpoint instead of the live store
   fixed64 checkpoint_id = 3;
   // When true, colored buckets are summed into a single entry per asset
@@ -215,7 +219,11 @@ message GetTransactionRequest {
     (common.input_error_message) = "ledger name is required",
     (common.input_error_code) = "LEDGER_NAME_REQUIRED"
   ];
-  fixed64 transaction_id = 2;
+  fixed64 transaction_id = 2 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "transaction ID must be non-zero",
+    (common.input_error_code) = "TRANSACTION_ID_REQUIRED"
+  ];
   // checkpoint_id, when non-zero, reads from a query checkpoint instead of the live store
   fixed64 checkpoint_id = 3;
 }
@@ -513,22 +521,42 @@ message SaveNumscriptRequest {
 // version accepts an exact semver, a partial selector (e.g. "1", "1.2"), or
 // "" / "latest" for the greatest stored semver.
 message GetNumscriptRequest {
-  string name = 1;
+  string name = 1 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "numscript name is required",
+    (common.input_error_code) = "NUMSCRIPT_NAME_REQUIRED"
+  ];
   string version = 2; // "" = latest (greatest stored semver)
-  string ledger = 3;
+  string ledger = 3 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "ledger name is required",
+    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+  ];
   common.ReadOptions read = 4;
 }
 
 // ListNumscriptsRequest lists all numscripts for a ledger (greatest version of each).
 message ListNumscriptsRequest {
-  string ledger = 1;
+  string ledger = 1 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "ledger name is required",
+    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+  ];
   common.ListOptions options = 2;
 }
 
 // ListNumscriptVersionsRequest lists every stored version of a single numscript.
 message ListNumscriptVersionsRequest {
-  string ledger = 1;
-  string name = 2;
+  string ledger = 1 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "ledger name is required",
+    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+  ];
+  string name = 2 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "numscript name is required",
+    (common.input_error_code) = "NUMSCRIPT_NAME_REQUIRED"
+  ];
   common.ReadOptions read = 3;
 }
 
@@ -544,8 +572,16 @@ message ListNumscriptVersionsResponse {
 // asynchronously by the usagebuilder from the audit chain — expect up to
 // one tick interval of lag behind the live FSM.
 message GetTemplateUsageRequest {
-  string ledger = 1;
-  string name = 2;
+  string ledger = 1 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "ledger name is required",
+    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+  ];
+  string name = 2 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "numscript name is required",
+    (common.input_error_code) = "NUMSCRIPT_NAME_REQUIRED"
+  ];
 }
 
 // ScriptReference references a numscript from the library by name and version.

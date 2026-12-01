@@ -29,6 +29,10 @@ type MirrorIamRegionRequired struct{ FieldError }
 
 func (e *MirrorIamRegionRequired) Unwrap() error { return &e.FieldError }
 
+type NumscriptNameRequired struct{ FieldError }
+
+func (e *NumscriptNameRequired) Unwrap() error { return &e.FieldError }
+
 type PostingAmountRequired struct{ FieldError }
 
 func (e *PostingAmountRequired) Unwrap() error { return &e.FieldError }
@@ -52,6 +56,10 @@ func (e *SigningKeyInvalidLength) Unwrap() error { return &e.FieldError }
 type SinkConfigIncomplete struct{ FieldError }
 
 func (e *SinkConfigIncomplete) Unwrap() error { return &e.FieldError }
+
+type TransactionIdRequired struct{ FieldError }
+
+func (e *TransactionIdRequired) Unwrap() error { return &e.FieldError }
 
 type TransactionReferenceTooLong struct{ FieldError }
 
