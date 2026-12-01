@@ -684,6 +684,7 @@ func TestSubscribeLogsRequiresBearerEvenWithAnonymousReadLogs(t *testing.T) {
 
 type contextOnlyServerStream struct {
 	ggrpc.ServerStream
+
 	ctx context.Context
 }
 
@@ -703,6 +704,7 @@ func TestSubscribeLogsUsesValidatedJWTExpirationAsDeadline(t *testing.T) {
 			deadline, ok := stream.Context().Deadline()
 			require.True(t, ok)
 			require.Equal(t, claims.GetExpiration().Time, deadline)
+
 			return nil
 		})
 	require.NoError(t, err)

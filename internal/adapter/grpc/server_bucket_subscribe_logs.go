@@ -40,6 +40,7 @@ func (impl *BucketServiceServerImpl) SubscribeLogs(req *servicepb.SubscribeLogsR
 	impl.subscribeMu.Lock()
 	if impl.activeSubscriptions >= maxLogSubscriptions {
 		impl.subscribeMu.Unlock()
+
 		return status.Error(codes.ResourceExhausted, "too many log subscriptions")
 	}
 	impl.activeSubscriptions++
@@ -123,6 +124,7 @@ func (impl *BucketServiceServerImpl) readLogSubscriptionPage(ctx context.Context
 			break
 		}
 	}
+
 	return logs, nil
 }
 

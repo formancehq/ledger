@@ -47,11 +47,13 @@ func TestReadLogSubscriptionPageUsesExclusiveGlobalSequence(t *testing.T) {
 
 type capturedLogStream struct {
 	servicepb.BucketService_SubscribeLogsServer
+
 	log *commonpb.Log
 }
 
 func (s *capturedLogStream) Send(log *commonpb.Log) error {
 	s.log = log
+
 	return nil
 }
 
