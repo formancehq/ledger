@@ -148,6 +148,7 @@ func MetadataValueToTypedAny(v *MetadataValue) (any, error) {
 		if v.GetType() == nil {
 			return map[string]any{}, nil
 		}
+
 		return nil, fmt.Errorf("unsupported metadata value variant %T", v.GetType())
 	}
 }
@@ -293,6 +294,7 @@ func metadataValueFromProtoObject(value map[string]any) (*MetadataValue, error) 
 	if err := protojson.Unmarshal(raw, result); err != nil {
 		return nil, err
 	}
+
 	return result, nil
 }
 

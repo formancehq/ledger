@@ -20,6 +20,7 @@ func BigIntegerMarshalers(quoted bool) *jsonv2.Marshalers {
 	if quoted {
 		return bigIntegerStringMarshalers
 	}
+
 	return bigIntegerNumberMarshalers
 }
 

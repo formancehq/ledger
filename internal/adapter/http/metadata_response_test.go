@@ -21,7 +21,7 @@ func TestAccountMetadataExplicitResponseOptIn(t *testing.T) {
 		"signed": commonpb.NewIntValue(42),
 		"date":   commonpb.NewDatetimeValue(0),
 		"null":   commonpb.NewNullValue("bad"),
-		"unset":  &commonpb.MetadataValue{},
+		"unset":  {},
 	}}
 	for _, test := range []struct{ accept string }{
 		{""},

@@ -32,7 +32,7 @@ func wantsTypedMetadataResponse(r *http.Request) bool {
 	}
 	typedQuality, jsonQuality := -1.0, -1.0
 	for _, header := range r.Header.Values("Accept") {
-		for _, item := range strings.Split(header, ",") {
+		for item := range strings.SplitSeq(header, ",") {
 			mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(item))
 			if err != nil {
 				continue
@@ -52,6 +52,7 @@ func wantsTypedMetadataResponse(r *http.Request) bool {
 			}
 		}
 	}
+
 	return typedQuality > 0 && typedQuality >= jsonQuality
 }
 
@@ -75,6 +76,7 @@ func responseJSONOptions(r *http.Request) jsonv2.Options {
 	if metadata == nil {
 		return bigIntegerEncoding(r)
 	}
+
 	return jsonv2.WithMarshalers(jsonv2.JoinMarshalers(bigIntegerResponseMarshalers(r), metadata))
 }
 
