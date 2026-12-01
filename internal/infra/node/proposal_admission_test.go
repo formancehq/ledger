@@ -28,10 +28,8 @@ func TestProposeAppliesAdmissionBeforeIndexReservation(t *testing.T) {
 
 func TestProposeAdmissionDoesNotConsumeQueueDeadline(t *testing.T) {
 	t.Parallel()
-	n, _ := newTestMaintenanceNode(t)
-	n.proposeCh = make(chan *Proposal, 1)
-	n.indexTracker = NewIndexTracker(1)
 	synctest.Test(t, func(t *testing.T) {
+		n := newProposalAdmissionTestNode()
 		n.proposalAdmission = func(ctx context.Context, _ *Proposal) error {
 			// A store-backed policy read can take longer than the enqueue budget.
 			// It must still use the caller's deadline, not the queue's deadline.
@@ -50,15 +48,61 @@ func TestProposeAdmissionDoesNotConsumeQueueDeadline(t *testing.T) {
 
 func TestProposeFullQueueStillHasBoundedWait(t *testing.T) {
 	t.Parallel()
-	n, _ := newTestMaintenanceNode(t)
-	n.proposeCh = make(chan *Proposal, 1)
-	n.proposeCh <- newProposal(44, []byte("queued"), nil)
-	n.indexTracker = NewIndexTracker(1)
+	synctest.Test(t, func(t *testing.T) {
+		n := newProposalAdmissionTestNode()
+		n.proposeCh <- newProposal(44, []byte("queued"), nil)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err := n.Propose(ctx, newProposal(45, []byte("blocked"), nil))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NoError(t, ctx.Err(), "the caller's deadline should remain available")
+		require.Equal(t, uint64(1), n.indexTracker.Next())
+	})
+}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	_, err := n.Propose(ctx, newProposal(45, []byte("blocked"), nil))
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.NoError(t, ctx.Err(), "the caller's deadline should remain available")
+func TestProposeRejectsCallerExpiryDuringAdmission(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		n := newProposalAdmissionTestNode()
+		n.proposalAdmission = func(context.Context, *Proposal) error {
+			// The production policy read does not interrupt itself on cancellation.
+			<-time.After(20 * time.Millisecond)
+
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+		defer cancel()
+		_, err := n.Propose(ctx, newProposal(46, []byte("expired"), nil))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Empty(t, n.proposeCh)
+		require.Equal(t, uint64(1), n.indexTracker.Next())
+	})
+}
+
+func TestProposeSkipsAdmissionForCancelledCaller(t *testing.T) {
+	t.Parallel()
+	n := newProposalAdmissionTestNode()
+	called := false
+	n.proposalAdmission = func(context.Context, *Proposal) error {
+		called = true
+
+		return nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := n.Propose(ctx, newProposal(47, []byte("cancelled"), nil))
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, called)
+	require.Empty(t, n.proposeCh)
 	require.Equal(t, uint64(1), n.indexTracker.Next())
+}
+
+func newProposalAdmissionTestNode() *Node {
+	return &Node{
+		proposeCh:    make(chan *Proposal, 1),
+		indexTracker: NewIndexTracker(1),
+		applier: &Applier{
+			futures: &SyncMap[uint64, *pendingApplyFuture]{},
+		},
+	}
 }
