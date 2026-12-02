@@ -259,8 +259,10 @@ jobs:
       - name: Setup Env
         uses: ./.github/actions/default
       - name: Run Business E2E tests with coverage
+        env:
+          GO_TEST_GINKGO: TestBusiness
         run: >
-          nix develop .#ci --command just test-e2e-coverage './tests/e2e/business/...' e2e-business.out
+          nix develop .#ci --command just test-e2e-coverage ./tests/e2e/business e2e-business.out
       - name: Upload Business coverage profile
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -286,8 +288,10 @@ jobs:
       - name: Setup Env
         uses: ./.github/actions/default
       - name: Run Cluster E2E tests with coverage
+        env:
+          GO_TEST_GINKGO: TestCluster
         run: >
-          nix develop .#ci --command just test-e2e-coverage './tests/e2e/cluster/...' e2e-cluster.out
+          nix develop .#ci --command just test-e2e-coverage ./tests/e2e/cluster e2e-cluster.out
       - name: Upload Cluster coverage profile
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

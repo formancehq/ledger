@@ -101,6 +101,52 @@ print(json.dumps({'Package': package, 'Test': test, 'Action': 'pass'}))
             self.assertEqual(result.returncode, 1)
             self.assertFalse(Path(directory, "unit.retry.jsonl").exists())
 
+    def test_ginkgo_retry_selects_only_identified_failing_specs(self):
+        emitter = r"""
+import json, sys
+from pathlib import Path
+package = 'example/e2e'
+retry = '-run=^(TestCluster)$' in sys.argv
+assert (package if retry else './e2e') in sys.argv
+focus = [arg for arg in sys.argv if arg.startswith('-ginkgo.focus=')]
+assert focus == ([r'-ginkgo.focus=^(Cluster Suite Nested matches \[a\+b\])$'] if retry else [])
+report, = [arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('-ginkgo.json-report=')]
+def spec(name, state, kind='It'):
+    return {'ContainerHierarchyTexts': ['Nested'], 'LeafNodeText': name,
+            'LeafNodeType': kind, 'State': state}
+specs = [spec('matches [a+b]', 'passed' if retry else 'failed'),
+         spec('healthy neighbor', 'skipped' if retry else 'passed')]
+if sys.argv[1] == 'setup-failure':
+    specs = [spec('', 'failed', 'BeforeSuite'), spec('matches [a+b]', 'skipped')]
+    assert not retry
+Path(report).write_text(json.dumps([{'SuiteDescription': 'Cluster Suite', 'SpecReports': specs}]))
+print(json.dumps({'Package': package, 'Test': 'TestCluster', 'Action': 'pass' if retry else 'fail'}))
+sys.exit(0 if retry else 1)
+"""
+        for scenario in ("spec-failure", "setup-failure"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                artifact = Path(directory, "go-test-results-Tests-E2E-Cluster-attempt-1")
+                result = subprocess.run(
+                    [sys.executable, SCRIPT, "capture", "cluster", sys.executable, "-c", emitter,
+                     scenario, "test", "./e2e"],
+                    env={**os.environ, "GO_TEST_REPORT_DIR": str(artifact),
+                         "GO_TEST_RETRY": "1", "GO_TEST_GINKGO": "TestCluster"},
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                retry_report = Path(artifact, "cluster.retry.jsonl")
+                if scenario == "setup-failure":
+                    self.assertFalse(retry_report.exists())
+                    continue
+                self.assertIn("Retrying 1 failed Ginkgo spec(s)", result.stdout)
+                self.assertIn("Ginkgo retry exited with 0; original exit status: 1", result.stdout)
+                summary = subprocess.check_output(
+                    [sys.executable, SCRIPT, "report", directory, "1"], text=True
+                )
+                self.assertIn("1 test(s) failed and passed", summary)
+                self.assertIn("TestCluster/Ginkgo: Nested matches [a+b]", summary)
+                self.assertNotIn("healthy neighbor", summary)
+
     def test_report_requires_the_same_suite_package_and_subtest(self):
         with tempfile.TemporaryDirectory() as directory:
             def write(job, attempt, suite, outcomes):

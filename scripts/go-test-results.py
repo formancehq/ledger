@@ -1,7 +1,8 @@
 """Capture Go test outcomes and report failures that pass on a later CI attempt."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -21,19 +22,40 @@ def capture(suite, command):
     # Force a fresh execution so a cached pass cannot count as a recovery.
     test_index = command.index("test")
     command[test_index + 1:test_index + 1] = ["-json", "-count=1"]
-    status, failed = record(report_path, command)
-    if status == 1 and failed and os.environ.get("GO_TEST_RETRY") == "1":
-        print(f"Retrying failed Go test groups in {len(failed)} package(s) for {suite}.", flush=True)
+    wrapper = os.environ.get("GO_TEST_GINKGO")
+    with tempfile.TemporaryDirectory() if wrapper else nullcontext() as directory:
+        ginkgo = (wrapper, Path(directory) / "ginkgo.json") if wrapper else None
+        status, failed, specs = record(report_path, command, ginkgo=ginkgo)
+    if status == 1 and (failed or specs) and os.environ.get("GO_TEST_RETRY") == "1":
         try:
             retry_report = report_path.with_suffix(".retry.jsonl")
             retry_report.write_text("", encoding="utf-8")
             with tempfile.TemporaryDirectory() as retry_dir:
+                if failed:
+                    print(f"Retrying failed Go test groups in {len(failed)} package(s) for {suite}.", flush=True)
                 for retry_command, retry_env in retry_invocations(command, failed, retry_dir):
-                    retry_status, _ = record(retry_report, retry_command, retry_env, append=True)
+                    retry_status, _, _ = record(retry_report, retry_command, retry_env, append=True)
                     print(f"Go test retry exited with {retry_status}; original exit status: {status}.", flush=True)
+                if specs:
+                    package, names = specs
+                    print(f"Retrying {len(names)} failed Ginkgo spec(s) in {package}.", flush=True)
+                    retry_command, retry_env = next(retry_invocations(command, {package: {wrapper}}, retry_dir))
+                    retry_command = test_binary_flags(retry_command, f"-ginkgo.focus={exact_pattern(names)}")
+                    ginkgo = (wrapper, Path(retry_dir) / "ginkgo.json")
+                    retry_status, _, _ = record(retry_report, retry_command, retry_env, append=True, ginkgo=ginkgo)
+                    print(f"Ginkgo retry exited with {retry_status}; original exit status: {status}.", flush=True)
         except (OSError, ValueError) as err:
             print(f"Could not record Go test retry: {err}", file=sys.stderr)
     return status
+
+
+def exact_pattern(names):
+    escaped = "|".join(re.sub(r"([.\^$*+?{}\[\]\\|()])", r"\\\1", name) for name in sorted(names))
+    return f"^({escaped})$"
+
+
+def test_binary_flags(command, *flags):
+    return command + ([] if "-args" in command else ["-args"]) + list(flags)
 
 
 def retry_invocations(command, failed, coverage_dir):
@@ -59,13 +81,17 @@ def retry_invocations(command, failed, coverage_dir):
     for package, names in sorted(failed.items()):
         package_groups[tuple(sorted(names))].append(package)
     for tests, packages in package_groups.items():
-        names = "|".join(re.sub(r"([.\^$*+?{}\[\]\\|()])", r"\\\1", name) for name in tests)
-        yield command[:start] + flags + [f"-run=^({names})$"] + packages + test_args, env
+        yield command[:start] + flags + [f"-run={exact_pattern(tests)}"] + packages + test_args, env
 
 
-def record(report_path, command, env=None, *, append=False):
+def record(report_path, command, env=None, *, append=False, ginkgo=None):
     failed = defaultdict(set)
     logs = {}
+    ginkgo_packages = set()
+    specs = None
+    if ginkgo:
+        wrapper, ginkgo_path = ginkgo
+        command = test_binary_flags(command, f"-ginkgo.json-report={ginkgo_path}")
     with report_path.open("a" if append else "w", encoding="utf-8") as report, subprocess.Popen(
         command, env=env, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace"
     ) as process:
@@ -80,7 +106,10 @@ def record(report_path, command, env=None, *, append=False):
                 test = event.get("Test")
                 action = event.get("Action")
                 output = event.get("Output")
-                if test and action in {"pass", "fail", "skip"}:
+                if ginkgo and test == wrapper:
+                    if package:
+                        ginkgo_packages.add(package)
+                elif test and action in {"pass", "fail", "skip"}:
                     report.write(json.dumps([package, test, action]) + "\n")
                     report.flush()
                     if action == "fail" and package:
@@ -105,8 +134,42 @@ def record(report_path, command, env=None, *, append=False):
             for log in logs.values():
                 with log:
                     print_log(log)
+        if ginkgo and len(ginkgo_packages) == 1 and ginkgo_path.is_file():
+            package = next(iter(ginkgo_packages))
+            names = record_ginkgo(report, ginkgo_path, package, wrapper)
+            if names:
+                specs = package, names
     status = process.returncode if process.returncode >= 0 else 128 - process.returncode
-    return status, failed
+    return status, failed, specs
+
+
+def record_ginkgo(report, ginkgo_path, package, wrapper):
+    try:
+        suite, = json.loads(ginkgo_path.read_text(encoding="utf-8"))
+        description = suite["SuiteDescription"]
+        specs = [
+            (" ".join(filter(None, [*(spec["ContainerHierarchyTexts"] or []), spec["LeafNodeText"]])),
+             spec["State"])
+            for spec in (suite["SpecReports"] or []) if spec["LeafNodeType"] == "It"
+        ]
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        print(f"Could not read Ginkgo spec outcomes: {err}", file=sys.stderr)
+        return []
+
+    counts = Counter(name for name, _ in specs)
+    failures = []
+    for name, state in specs:
+        failed = state in {"failed", "panicked", "timedout", "interrupted", "aborted"}
+        if counts[name] != 1:
+            if failed:
+                print(f"Cannot target ambiguous Ginkgo spec: {name!r}", file=sys.stderr)
+            continue
+        outcome = "fail" if failed else "pass" if state == "passed" else "skip"
+        report.write(json.dumps([package, f"{wrapper}/Ginkgo: {name}", outcome]) + "\n")
+        if failed:
+            # Ginkgo's focus filter matches the suite description and full spec text.
+            failures.append(f"{description} {name}")
+    return failures
 
 
 def print_log(log):
