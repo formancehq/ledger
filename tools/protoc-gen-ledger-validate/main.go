@@ -45,6 +45,7 @@ type fieldRule struct {
 	regexMessage string
 	regexCode    string
 	url          *urlRule
+	forbidden    []string
 	errorMessage string
 	errorCode    string
 }
@@ -415,6 +416,13 @@ func generate(gen *protogen.Plugin) error {
 				if rule.regex != "" {
 					emitCheck("!"+regexVariable(item.message, rule.field)+".MatchString(m.Get"+rule.field.GoName+"())", "regex", rule.regexCode, rule.regexMessage)
 				}
+				if len(rule.forbidden) > 0 {
+					conditions := make([]string, 0, len(rule.forbidden))
+					for _, value := range rule.forbidden {
+						conditions = append(conditions, "m.Get"+rule.field.GoName+"() == "+fmt.Sprintf("%q", value))
+					}
+					emitCheck(strings.Join(conditions, " || "), "forbidden_strings", rule.errorCode, rule.errorMessage)
+				}
 			}
 			for _, rule := range item.oneofs {
 				g.P("if m == nil || m.Get", rule.oneof.GoName, "() == nil {")
@@ -639,6 +647,24 @@ func readStructuredFieldRules(field *protogen.Field, extension protoreflect.Exte
 			rule.url, err = parseURLRule(field.Desc.FullName(), msg.Get(constraint).Message())
 			if err != nil {
 				return nil, err
+			}
+		case "forbidden_strings":
+			if field.Desc.Kind() != protoreflect.StringKind {
+				return nil, fmt.Errorf("%s: forbidden_strings input rule needs a string field", field.Desc.FullName())
+			}
+			values := msg.Get(constraint).Message()
+			list := values.Get(values.Descriptor().Fields().ByName("values")).List()
+			if list.Len() == 0 {
+				return nil, fmt.Errorf("%s: forbidden_strings input rule needs at least one value", field.Desc.FullName())
+			}
+			seenValues := make(map[string]bool, list.Len())
+			for i := 0; i < list.Len(); i++ {
+				value := list.Get(i).String()
+				if seenValues[value] {
+					return nil, fmt.Errorf("%s: duplicate forbidden string %q", field.Desc.FullName(), value)
+				}
+				seenValues[value] = true
+				rule.forbidden = append(rule.forbidden, value)
 			}
 		default:
 			return nil, fmt.Errorf("%s: unsupported input constraint %s", field.Desc.FullName(), constraint.Name())
