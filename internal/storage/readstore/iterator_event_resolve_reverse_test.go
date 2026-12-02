@@ -35,7 +35,7 @@ func TestReverseEventResolveIterator_SeekRetainsPebbleReadError(t *testing.T) {
 	defer func() { require.NoError(t, db.Close()) }()
 	prefix := eventValuePrefix("l", NamespaceAccount, "k", 1, []byte("v"))
 	for _, entity := range []string{"a", "b", "c"} {
-		key := MetadataIndexEventKeyV(dal.NewKeyBuilder(), "l", NamespaceAccount, "k", 1, []byte("v"), []byte(entity), 5, MetadataEventAdd)
+		key := MetadataIndexEventKeyV(dal.NewKeyBuilder(), "l", NamespaceAccount, "k", 1, []byte("v"), []byte(entity), 5, IndexEventAdd)
 		require.NoError(t, db.Set(key, nil, pebble.NoSync))
 	}
 	require.NoError(t, db.Flush())
