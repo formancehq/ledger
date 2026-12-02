@@ -312,6 +312,13 @@ func TestValidateOrder_LedgerName(t *testing.T) {
 			wantErr: domain.ErrLedgerNameRequired,
 		},
 		{
+			name: "overlong CreateLedger name",
+			order: &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Ledger: strings.Repeat("a", 65), Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
+			}}},
+			wantErr: domain.ErrLedgerNameTooLong,
+		},
+		{
 			name: "reserved '_' ledger name rejected",
 			order: &raftcmdpb.Order{
 				Type: &raftcmdpb.Order_LedgerScoped{
@@ -620,6 +627,13 @@ func TestValidateOrder_PreparedQueryPayload(t *testing.T) {
 				}},
 			},
 			wantErr: domain.ErrPreparedQueryNameInvalidChar,
+		},
+		{
+			name: "delete rejects overlong name",
+			order: &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_DeletePreparedQuery{DeletePreparedQuery: &raftcmdpb.DeletePreparedQueryOrder{Name: strings.Repeat("q", 257)}},
+			}}},
+			wantErr: domain.ErrPreparedQueryNameTooLong,
 		},
 		{
 			name: "create accepts a well-formed name",

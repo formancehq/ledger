@@ -7,6 +7,7 @@ import (
 )
 
 var ledgerInputRegexPosting_Color = regexp.MustCompile("^[A-Z]*$")
+var ledgerInputRegexPreparedQuery_Name = regexp.MustCompile("^[ -~]*$")
 
 // ValidateInput checks declared direct-field input requirements.
 func (m *Posting) ValidateInput() proto.ValidationError {
@@ -118,6 +119,12 @@ func (m *AccountType) ValidateInput() proto.ValidationError {
 func (m *PreparedQuery) ValidateInput() proto.ValidationError {
 	if m == nil || m.Name == "" {
 		return &proto.PreparedQueryNameRequired{FieldError: proto.FieldError{Message: "common.PreparedQuery", Path: "name", Rule: "non_zero", PublicMessage: "prepared query name is required", Code: "PREPARED_QUERY_NAME_REQUIRED"}}
+	}
+	if m == nil || !ledgerInputRegexPreparedQuery_Name.MatchString(m.GetName()) {
+		return &proto.PreparedQueryNameInvalidChar{FieldError: proto.FieldError{Message: "common.PreparedQuery", Path: "name", Rule: "regex", PublicMessage: "prepared query name must contain only printable ASCII (0x20–0x7E)", Code: "PREPARED_QUERY_NAME_INVALID_CHAR"}}
+	}
+	if m == nil || len(m.Name) > 256 {
+		return &proto.PreparedQueryNameTooLong{FieldError: proto.FieldError{Message: "common.PreparedQuery", Path: "name", Rule: "max_bytes", PublicMessage: "prepared query name exceeds maximum length of 256 bytes", Code: "PREPARED_QUERY_NAME_TOO_LONG"}}
 	}
 	return nil
 }
