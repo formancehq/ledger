@@ -121,6 +121,9 @@ type RestoreServiceServerImpl struct {
 	// validationAttempted belongs to the current downloaded staging generation.
 	// Once the operator requests Checker, only a successful run permits finalize.
 	validationAttempted bool
+	// sourceConfigChecked remains true for this staging handle after the first
+	// finalize attempt. Preparation may commit its deletion before Flush fails.
+	sourceConfigChecked bool
 	// finalizing claims the staged generation before preparation and remains set
 	// until publication and cleanup return. It is protected by mu.
 	finalizing           bool
@@ -457,7 +460,7 @@ func (s *RestoreServiceServerImpl) PreviewRestore(ctx context.Context, _ *restor
 
 // FinalizeRestore prepares the staged backup (Global-zone resets) and commits it as the live data.
 // Checker is optional unless validation was requested for this staging generation.
-func (s *RestoreServiceServerImpl) FinalizeRestore(_ context.Context, _ *restorepb.FinalizeRestoreRequest) (*restorepb.FinalizeRestoreResponse, error) {
+func (s *RestoreServiceServerImpl) FinalizeRestore(ctx context.Context, _ *restorepb.FinalizeRestoreRequest) (*restorepb.FinalizeRestoreResponse, error) {
 	if err := s.beginRequest(); err != nil {
 		return nil, err
 	}
@@ -469,6 +472,7 @@ func (s *RestoreServiceServerImpl) FinalizeRestore(_ context.Context, _ *restore
 	validating := s.validating
 	validated := s.validated
 	validationAttempted := s.validationAttempted
+	sourceConfigChecked := s.sourceConfigChecked
 	if !downloaded || store == nil {
 		s.mu.Unlock()
 
@@ -500,14 +504,20 @@ func (s *RestoreServiceServerImpl) FinalizeRestore(_ context.Context, _ *restore
 	stagingDir := s.stagingDir()
 	s.finalizationObserver(FinalizationClaimed)
 
-	// A downloaded checkpoint must carry the source persisted config. The
-	// preparation below intentionally removes it, so check before mutation.
-	persisted, err := query.ReadPersistedConfig(store)
-	if err != nil {
-		return nil, fmt.Errorf("reading staged backup config: %w", err)
-	}
-	if persisted == nil {
-		return nil, status.Error(codes.FailedPrecondition, "staged backup has no persisted config")
+	// A fresh checkpoint must carry its source config. Preparation deletes it
+	// before flushing, so a failed flush must not make an in-process retry look
+	// like an invalid initial download. Only this finalizer can mutate staging.
+	if !sourceConfigChecked {
+		persisted, err := query.ReadPersistedConfig(store)
+		if err != nil {
+			return nil, internalGRPCError(ctx, s.logger, fmt.Errorf("reading staged backup config: %w", err))
+		}
+		if persisted == nil {
+			return nil, status.Error(codes.FailedPrecondition, "staged backup has no persisted config")
+		}
+		s.mu.Lock()
+		s.sourceConfigChecked = true
+		s.mu.Unlock()
 	}
 
 	// Prepare Global-zone keys (applied index pinned to the restore-genesis

@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
@@ -102,6 +103,45 @@ func TestFinalizeRestoreWithoutPersistedConfigRejectsBeforePreparation(t *testin
 	marker, err := node.ReadRestoredMarker(server.dataDir)
 	require.NoError(t, err)
 	require.Nil(t, marker)
+}
+
+func TestFinalizeRestoreMalformedPersistedConfigReturnsInternal(t *testing.T) {
+	t.Parallel()
+	server := NewRestoreServiceServer(t.TempDir(), "target-cluster", 1, noopLogger{})
+	store, err := dal.OpenDirect(server.stagingDir(), noopLogger{})
+	require.NoError(t, err)
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, []byte("not protobuf")))
+	require.NoError(t, batch.Commit())
+	server.stagingStore = store
+	server.downloaded = true
+	t.Cleanup(server.Shutdown)
+	_, err = server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.Equal(t, codes.Internal, status.Code(err))
+	require.NotNil(t, server.stagingStore)
+}
+
+func TestFinalizeRestoreRetryAfterPreparedConfigRemoval(t *testing.T) {
+	t.Parallel()
+	server := stagedFinalizationServer(t)
+	store := server.stagingStore
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, dal.SubGlobLastAppliedIndex}, []byte{1}))
+	require.NoError(t, batch.Commit())
+	_, err := server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.ErrorContains(t, err, "checkpoint applied index")
+	require.True(t, server.sourceConfigChecked)
+	batch = store.OpenWriteSession()
+	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, dal.SubGlobLastAppliedIndex}, make([]byte, 8)))
+	require.NoError(t, batch.Commit())
+	// Reproduce the durable state after preparation commits but Flush fails.
+	require.NoError(t, attributes.PrepareForBackup(store))
+	persisted, err := query.ReadPersistedConfig(store)
+	require.NoError(t, err)
+	require.Nil(t, persisted)
+	_, err = server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.NoError(t, err)
+	requirePublishedRestore(t, server)
 }
 
 func TestFinalizeRestoreWithoutCheckerPublishesCompleteCheckpoint(t *testing.T) {
