@@ -11,6 +11,10 @@ format-specific redactors. Per-ledger `ListLogs` currently has no annotated
 sensitive payload variants, but its projection also removes unknown fields
 that could contain credentials from a newer schema.
 
+If a stored serialized order or signed batch cannot be decoded or safely
+encoded for projection, the public response omits those opaque bytes (and the
+signature for an omitted batch). The stored audit record remains unchanged.
+
 Response signatures are added to `Apply` response logs after storage, so
 historical `GetLog` and `ListLogs` reads do not contain signed log payloads.
 

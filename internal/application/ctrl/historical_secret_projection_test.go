@@ -343,18 +343,60 @@ func TestProjectAuditEntryForReadPreservesVerifiableEvidenceWithoutCredentials(t
 	require.Equal(t, []byte("original-signature"), projected.GetSignature().GetSignature())
 }
 
-func TestProjectAuditEntryForReadRejectsUnparseableSecretContainers(t *testing.T) {
+func TestProjectAuditEntryForReadOmitsUnparseableSecretContainers(t *testing.T) {
 	t.Parallel()
 
-	_, err := projectHistoricalAudit(&auditpb.AuditEntry{
+	entry := &auditpb.AuditEntry{
 		Items: []*auditpb.AuditItem{{SerializedOrder: []byte{0xff}}},
-	})
-	require.ErrorContains(t, err, "decoding audit order")
+		Signature: &signaturepb.SignedApplyBatch{Payload: []byte{0xff}, Signature: []byte("signature")},
+	}
+	projected, err := projectHistoricalAudit(entry)
+	require.NoError(t, err)
+	require.Empty(t, projected.GetItems()[0].GetSerializedOrder())
+	require.Empty(t, projected.GetSignature().GetPayload())
+	require.Empty(t, projected.GetSignature().GetSignature())
+	require.Equal(t, []byte{0xff}, entry.GetItems()[0].GetSerializedOrder())
+	require.Equal(t, []byte{0xff}, entry.GetSignature().GetPayload())
+}
 
-	_, err = projectHistoricalAudit(&auditpb.AuditEntry{
-		Signature: &signaturepb.SignedApplyBatch{Payload: []byte{0xff}},
-	})
-	require.ErrorContains(t, err, "decoding signed audit batch")
+func TestDefaultControllerGetAuditEntryOmitsLenientSignedPayload(t *testing.T) {
+	t.Parallel()
+
+	batch := &servicepb.ApplyBatch{Requests: []*servicepb.Request{{
+		Type: &servicepb.Request_RemoveEventsSink{RemoveEventsSink: &servicepb.RemoveEventsSinkRequest{Name: "sink"}},
+	}}, IdempotencyKey: "valid"}
+	valid, err := batch.MarshalVT()
+	require.NoError(t, err)
+	// Admission's VT decoder accepts the duplicate field and keeps the final,
+	// valid idempotency key. The strict decoder rejects the first invalid value.
+	malformed := protowire.AppendString(protowire.AppendTag(nil, 2, protowire.BytesType), string([]byte{0xff}))
+	malformed = append(malformed, valid...)
+	var accepted servicepb.ApplyBatch
+	require.NoError(t, accepted.UnmarshalVT(malformed))
+	require.Equal(t, "valid", accepted.GetIdempotencyKey())
+	require.Error(t, proto.Unmarshal(malformed, &servicepb.ApplyBatch{}))
+
+	store := newCtrlTestStore(t)
+	entry := &auditpb.AuditEntry{Sequence: 8, Signature: &signaturepb.SignedApplyBatch{
+		KeyId: "key", Signature: []byte("signature"), Payload: malformed,
+	}}
+	write := store.OpenWriteSession()
+	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryAudit).PutUint64(8).Build()
+	require.NoError(t, write.SetProto(key, entry))
+	require.NoError(t, write.Commit())
+
+	projected, err := newSecretProjectionTestController(store).GetAuditEntry(t.Context(), 8)
+	require.NoError(t, err)
+	require.Empty(t, projected.GetSignature().GetPayload())
+	require.Empty(t, projected.GetSignature().GetSignature())
+	require.Equal(t, "key", projected.GetSignature().GetKeyId())
+
+	handle, err := store.NewReadHandle()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = handle.Close() })
+	stored, err := query.ReadAuditEntry(t.Context(), handle, 8)
+	require.NoError(t, err)
+	require.Equal(t, malformed, stored.GetSignature().GetPayload())
 }
 
 func TestProjectLogForReadRedactsEveryCredentialVariant(t *testing.T) {

@@ -1,8 +1,6 @@
 package ctrl
 
 import (
-	"fmt"
-
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
@@ -52,7 +50,8 @@ func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, err
 		}
 		order := &raftcmdpb.Order{}
 		if err := proto.Unmarshal(item.GetSerializedOrder(), order); err != nil {
-			return nil, fmt.Errorf("decoding audit order %d: %w", item.GetOrderIndex(), err)
+			item.SerializedOrder = nil
+			continue
 		}
 		redacted := sensitive.Redact(order)
 		if proto.Equal(order, redacted) {
@@ -60,20 +59,25 @@ func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, err
 		}
 		encoded, err := proto.Marshal(redacted)
 		if err != nil {
-			return nil, fmt.Errorf("encoding audit order %d: %w", item.GetOrderIndex(), err)
+			item.SerializedOrder = nil
+			continue
 		}
 		item.SerializedOrder = encoded
 	}
 	if signature := projected.GetSignature(); signature != nil && len(signature.GetPayload()) > 0 {
 		batch := &servicepb.ApplyBatch{}
 		if err := proto.Unmarshal(signature.GetPayload(), batch); err != nil {
-			return nil, fmt.Errorf("decoding signed audit batch: %w", err)
+			signature.Payload = nil
+			signature.Signature = nil
+			return projected, nil
 		}
 		redacted := sensitive.Redact(batch)
 		if !proto.Equal(batch, redacted) {
 			encoded, err := proto.Marshal(redacted)
 			if err != nil {
-				return nil, fmt.Errorf("encoding signed audit batch: %w", err)
+				signature.Payload = nil
+				signature.Signature = nil
+				return projected, nil
 			}
 			signature.Payload = encoded
 			signature.Signature = nil // The original signature covers the original payload.
