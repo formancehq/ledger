@@ -35,8 +35,8 @@ type Storage interface {
 // ConditionalManifestStorage is required when a backup is prepared on another
 // node. The version is an opaque object-store ETag. Empty means that the object
 // did not exist when observed; PutFileIfVersion must then create it only if it
-// is still absent. This is intentionally separate from Storage so existing
-// Azure and test drivers retain the leader-local backup path.
+// is still absent. This is separate from Storage so filesystem and test
+// drivers can retain the leader-local backup path.
 type ConditionalManifestStorage interface {
 	GetVersionedFile(ctx context.Context, key string) (io.ReadCloser, string, error)
 	PutFileIfVersion(ctx context.Context, key string, data io.Reader, size int64, version string) error

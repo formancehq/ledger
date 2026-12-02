@@ -170,11 +170,10 @@ func (c *Cleanup) tick(ctx context.Context) {
 // conditional S3 write fences a delayed Put from the previous leader.
 func (c *Cleanup) reconcilePublication(ctx context.Context, job *raftcmdpb.BackupJob) error {
 	dst := job.GetDestination()
-	s3cfg := dst.GetS3()
-	if s3cfg == nil {
-		return errors.New("publication intent has no S3 destination")
+	if dst.GetS3() == nil && dst.GetAzure() == nil {
+		return errors.New("publication intent has no object storage destination")
 	}
-	storage, err := backupinfra.NewS3BackupStorage(s3cfg.GetBucket(), s3cfg.GetRegion(), s3cfg.GetEndpoint(), job.GetS3AccessKeyId(), job.GetS3SecretAccessKey())
+	storage, err := storageForJob(job)
 	if err != nil {
 		return err
 	}
@@ -186,7 +185,7 @@ func (c *Cleanup) reconcilePublicationWithStorage(ctx context.Context, job *raft
 	dst := job.GetDestination()
 	versioned, ok := storage.(backupinfra.ConditionalManifestStorage)
 	if !ok {
-		return errors.New("S3 backup storage has no conditional manifest operations")
+		return errors.New("backup storage has no conditional manifest operations")
 	}
 	key := backupinfra.ManifestKey(dst.GetBucketId())
 	manifest, version, err := backupinfra.ReadManifestVersioned(ctx, versioned, key)

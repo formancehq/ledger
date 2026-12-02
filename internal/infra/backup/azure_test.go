@@ -3,14 +3,58 @@
 package backup
 
 import (
+	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAzureConditionalManifest(t *testing.T) {
+	t.Parallel()
+	const oldETag = `"previous"`
+	var observed []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Header().Set("ETag", oldETag)
+			_, _ = io.WriteString(w, "manifest")
+			return
+		}
+		observed = append(observed, r.Header.Get("If-Match")+"/"+r.Header.Get("If-None-Match"))
+		if r.Header.Get("If-Match") == oldETag {
+			w.Header().Set("ETag", `"next"`)
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		w.Header().Set("x-ms-error-code", string(bloberror.ConditionNotMet))
+		w.WriteHeader(http.StatusPreconditionFailed)
+	}))
+	defer server.Close()
+	cred, err := azblob.NewSharedKeyCredential("account", base64.StdEncoding.EncodeToString([]byte("secret")))
+	require.NoError(t, err)
+	client, err := azblob.NewClientWithSharedKeyCredential(server.URL+"/account", cred, nil)
+	require.NoError(t, err)
+	storage := NewAzureStorage(client, "container")
+	reader, version, err := storage.GetVersionedFile(context.Background(), "manifest")
+	require.NoError(t, err)
+	data, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.NoError(t, reader.Close())
+	require.Equal(t, "manifest", string(data))
+	require.Equal(t, oldETag, version)
+	require.ErrorIs(t, storage.PutFileIfVersion(context.Background(), "manifest", strings.NewReader("new"), 3, ""), ErrManifestVersionChanged)
+	require.NoError(t, storage.PutFileIfVersion(context.Background(), "manifest", strings.NewReader("new"), 3, version))
+	require.Equal(t, []string{"/*", oldETag + "/"}, observed)
+}
 
 func TestMapDownloadErr(t *testing.T) {
 	t.Parallel()

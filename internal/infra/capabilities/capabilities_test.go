@@ -334,3 +334,19 @@ func TestBackupRaftInventoryWaitsForEveryMember(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, ready, BackupRaftInventory)
 }
+
+func TestBackupTypedCredentialsWaitsForEveryMember(t *testing.T) {
+	t.Parallel()
+	require.Contains(t, SupportedIDs(), BackupTypedCredentials)
+	members := []Member{
+		{NodeID: 1, Role: Voter, Capabilities: SupportedIDs()},
+		{NodeID: 2, Role: Voter, Capabilities: []CapabilityID{StrictAccountTypes, BackupNodeAffinity, BackupRaftInventory}},
+	}
+	ready, err := Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.NotContains(t, ready, BackupTypedCredentials)
+	members[1].Capabilities = SupportedIDs()
+	ready, err = Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Contains(t, ready, BackupTypedCredentials)
+}

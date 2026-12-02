@@ -659,6 +659,9 @@ message BackupJob {
   // Publication intent is durable before the coordinator replaces the S3
   // manifest. A successor leader reconciles it before releasing the slot.
   BackupPublicationIntent publication_intent = 17;
+  // Provider-specific credentials for a remotely executable backup. Existing
+  // S3 fields remain readable for jobs committed by earlier RC binaries.
+  BackupCredentials credentials = 18;
 
   // Backup progress is not tracked through Raft proposals (see cleanup.go);
   // the staleness signal is in-memory leader-local.
@@ -701,6 +704,24 @@ message BackupOrderStart {
   // Present only when remote execution is enabled after cluster-wide upgrade.
   string s3_access_key_id = 4;
   string s3_secret_access_key = 5;
+  // Emitted only after every voter supports typed backup credentials.
+  BackupCredentials credentials = 6;
+}
+
+message BackupCredentials {
+  oneof provider {
+    S3BackupCredentials s3 = 1;
+    AzureBackupCredentials azure = 2;
+  }
+}
+
+message S3BackupCredentials {
+  string access_key_id = 1;
+  string secret_access_key = 2;
+}
+
+message AzureBackupCredentials {
+  string account_key = 1;
 }
 
 // BackupOrderComplete moves the active entry to the history store and

@@ -236,6 +236,7 @@ func (s *BackupJobsState) Start(
 		StartedAtAppliedIndex: raftIndex,
 		S3AccessKeyId:         start.GetS3AccessKeyId(),
 		S3SecretAccessKey:     start.GetS3SecretAccessKey(),
+		Credentials:           start.GetCredentials().CloneVT(),
 	}
 
 	if err := writeBackupJob(batch, key, job); err != nil {
@@ -408,6 +409,7 @@ func (s *BackupJobsState) terminate(batch *dal.WriteSession, job *raftcmdpb.Back
 	history := job.CloneVT()
 	history.S3AccessKeyId = ""
 	history.S3SecretAccessKey = ""
+	history.Credentials = nil
 	// The terminal history is an operator summary, not another permanent copy
 	// of every SST digest. Current destination/node records retain the data.
 	history.PublicationIntent = nil
@@ -420,6 +422,7 @@ func (s *BackupJobsState) terminate(batch *dal.WriteSession, job *raftcmdpb.Back
 	}
 	job.S3AccessKeyId = ""
 	job.S3SecretAccessKey = ""
+	job.Credentials = nil
 
 	delete(s.active, string(job.GetDestinationKey()))
 

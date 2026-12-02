@@ -5476,6 +5476,7 @@ type BackupJobReader interface {
 	GetS3AccessKeyId() string
 	GetS3SecretAccessKey() string
 	GetPublicationIntent() BackupPublicationIntentReader
+	GetCredentials() BackupCredentialsReader
 	Mutate() *BackupJob
 }
 
@@ -5551,6 +5552,14 @@ func (r *backupJobReadonly) GetS3SecretAccessKey() string {
 
 func (r *backupJobReadonly) GetPublicationIntent() BackupPublicationIntentReader {
 	v := (*BackupJob)(r).GetPublicationIntent()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *backupJobReadonly) GetCredentials() BackupCredentialsReader {
+	v := (*BackupJob)(r).GetCredentials()
 	if v == nil {
 		return nil
 	}
@@ -5855,6 +5864,7 @@ type BackupOrderStartReader interface {
 	GetExecutorNodeId() uint64
 	GetS3AccessKeyId() string
 	GetS3SecretAccessKey() string
+	GetCredentials() BackupCredentialsReader
 	Mutate() *BackupOrderStart
 }
 
@@ -5882,6 +5892,14 @@ func (r *backupOrderStartReadonly) GetS3AccessKeyId() string {
 
 func (r *backupOrderStartReadonly) GetS3SecretAccessKey() string {
 	return (*BackupOrderStart)(r).GetS3SecretAccessKey()
+}
+
+func (r *backupOrderStartReadonly) GetCredentials() BackupCredentialsReader {
+	v := (*BackupOrderStart)(r).GetCredentials()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
 }
 
 func (r *backupOrderStartReadonly) Mutate() *BackupOrderStart {
@@ -5936,6 +5954,246 @@ func (l backupOrderStartListReadonly) Range(yield func(int, BackupOrderStartRead
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewBackupOrderStartListReader(s []*BackupOrderStart) BackupOrderStartListReader {
 	return backupOrderStartListReadonly(s)
+}
+
+// BackupCredentialsReader provides read-only access to BackupCredentials.
+// Call Mutate() to obtain a mutable clone.
+type BackupCredentialsReader interface {
+	GetS3() S3BackupCredentialsReader
+	GetAzure() AzureBackupCredentialsReader
+	WhichProvider() BackupCredentials_ProviderReaderCase
+	Mutate() *BackupCredentials
+}
+
+type backupCredentialsReadonly BackupCredentials
+
+func (r *backupCredentialsReadonly) GetS3() S3BackupCredentialsReader {
+	v, ok := (*BackupCredentials)(r).GetProvider().(*BackupCredentials_S3)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.S3.AsReader()
+}
+
+func (r *backupCredentialsReadonly) GetAzure() AzureBackupCredentialsReader {
+	v, ok := (*BackupCredentials)(r).GetProvider().(*BackupCredentials_Azure)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.Azure.AsReader()
+}
+
+// BackupCredentials_ProviderReaderCase identifies a selected oneof arm by its protobuf field number.
+type BackupCredentials_ProviderReaderCase int32
+
+const (
+	BackupCredentials_ProviderReaderCase_Unset BackupCredentials_ProviderReaderCase = 0
+	BackupCredentials_ProviderReaderCase_S3    BackupCredentials_ProviderReaderCase = 1
+	BackupCredentials_ProviderReaderCase_Azure BackupCredentials_ProviderReaderCase = 2
+)
+
+func (r *backupCredentialsReadonly) WhichProvider() BackupCredentials_ProviderReaderCase {
+	switch (*BackupCredentials)(r).GetProvider().(type) {
+	case *BackupCredentials_S3:
+		return BackupCredentials_ProviderReaderCase_S3
+	case *BackupCredentials_Azure:
+		return BackupCredentials_ProviderReaderCase_Azure
+	default:
+		return BackupCredentials_ProviderReaderCase_Unset
+	}
+}
+
+func (r *backupCredentialsReadonly) Mutate() *BackupCredentials {
+	return (*BackupCredentials)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this BackupCredentials.
+func (m *BackupCredentials) AsReader() BackupCredentialsReader {
+	if m == nil {
+		return nil
+	}
+	return (*backupCredentialsReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this BackupCredentials.
+func (m *BackupCredentials) Mutate() *BackupCredentials {
+	return m.CloneVT()
+}
+
+// BackupCredentialsListReader provides read-only iteration over []*BackupCredentials.
+type BackupCredentialsListReader interface {
+	Len() int
+	Get(i int) BackupCredentialsReader
+	Range(yield func(int, BackupCredentialsReader) bool)
+}
+
+type backupCredentialsListReadonly []*BackupCredentials
+
+func (l backupCredentialsListReadonly) Len() int { return len(l) }
+
+func (l backupCredentialsListReadonly) Get(i int) BackupCredentialsReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l backupCredentialsListReadonly) Range(yield func(int, BackupCredentialsReader) bool) {
+	for i, v := range l {
+		var r BackupCredentialsReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewBackupCredentialsListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewBackupCredentialsListReader(s []*BackupCredentials) BackupCredentialsListReader {
+	return backupCredentialsListReadonly(s)
+}
+
+// S3BackupCredentialsReader provides read-only access to S3BackupCredentials.
+// Call Mutate() to obtain a mutable clone.
+type S3BackupCredentialsReader interface {
+	GetAccessKeyId() string
+	GetSecretAccessKey() string
+	Mutate() *S3BackupCredentials
+}
+
+type s3BackupCredentialsReadonly S3BackupCredentials
+
+func (r *s3BackupCredentialsReadonly) GetAccessKeyId() string {
+	return (*S3BackupCredentials)(r).GetAccessKeyId()
+}
+
+func (r *s3BackupCredentialsReadonly) GetSecretAccessKey() string {
+	return (*S3BackupCredentials)(r).GetSecretAccessKey()
+}
+
+func (r *s3BackupCredentialsReadonly) Mutate() *S3BackupCredentials {
+	return (*S3BackupCredentials)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this S3BackupCredentials.
+func (m *S3BackupCredentials) AsReader() S3BackupCredentialsReader {
+	if m == nil {
+		return nil
+	}
+	return (*s3BackupCredentialsReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this S3BackupCredentials.
+func (m *S3BackupCredentials) Mutate() *S3BackupCredentials {
+	return m.CloneVT()
+}
+
+// S3BackupCredentialsListReader provides read-only iteration over []*S3BackupCredentials.
+type S3BackupCredentialsListReader interface {
+	Len() int
+	Get(i int) S3BackupCredentialsReader
+	Range(yield func(int, S3BackupCredentialsReader) bool)
+}
+
+type s3BackupCredentialsListReadonly []*S3BackupCredentials
+
+func (l s3BackupCredentialsListReadonly) Len() int { return len(l) }
+
+func (l s3BackupCredentialsListReadonly) Get(i int) S3BackupCredentialsReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l s3BackupCredentialsListReadonly) Range(yield func(int, S3BackupCredentialsReader) bool) {
+	for i, v := range l {
+		var r S3BackupCredentialsReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewS3BackupCredentialsListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewS3BackupCredentialsListReader(s []*S3BackupCredentials) S3BackupCredentialsListReader {
+	return s3BackupCredentialsListReadonly(s)
+}
+
+// AzureBackupCredentialsReader provides read-only access to AzureBackupCredentials.
+// Call Mutate() to obtain a mutable clone.
+type AzureBackupCredentialsReader interface {
+	GetAccountKey() string
+	Mutate() *AzureBackupCredentials
+}
+
+type azureBackupCredentialsReadonly AzureBackupCredentials
+
+func (r *azureBackupCredentialsReadonly) GetAccountKey() string {
+	return (*AzureBackupCredentials)(r).GetAccountKey()
+}
+
+func (r *azureBackupCredentialsReadonly) Mutate() *AzureBackupCredentials {
+	return (*AzureBackupCredentials)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this AzureBackupCredentials.
+func (m *AzureBackupCredentials) AsReader() AzureBackupCredentialsReader {
+	if m == nil {
+		return nil
+	}
+	return (*azureBackupCredentialsReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this AzureBackupCredentials.
+func (m *AzureBackupCredentials) Mutate() *AzureBackupCredentials {
+	return m.CloneVT()
+}
+
+// AzureBackupCredentialsListReader provides read-only iteration over []*AzureBackupCredentials.
+type AzureBackupCredentialsListReader interface {
+	Len() int
+	Get(i int) AzureBackupCredentialsReader
+	Range(yield func(int, AzureBackupCredentialsReader) bool)
+}
+
+type azureBackupCredentialsListReadonly []*AzureBackupCredentials
+
+func (l azureBackupCredentialsListReadonly) Len() int { return len(l) }
+
+func (l azureBackupCredentialsListReadonly) Get(i int) AzureBackupCredentialsReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l azureBackupCredentialsListReadonly) Range(yield func(int, AzureBackupCredentialsReader) bool) {
+	for i, v := range l {
+		var r AzureBackupCredentialsReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewAzureBackupCredentialsListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewAzureBackupCredentialsListReader(s []*AzureBackupCredentials) AzureBackupCredentialsListReader {
+	return azureBackupCredentialsListReadonly(s)
 }
 
 // BackupOrderCompleteReader provides read-only access to BackupOrderComplete.

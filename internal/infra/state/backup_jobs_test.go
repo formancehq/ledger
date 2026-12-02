@@ -62,6 +62,36 @@ func TestBackupJobCredentialsAreActiveOnly(t *testing.T) {
 	}
 }
 
+func TestBackupJobTypedCredentialsAreClonedAndActiveOnly(t *testing.T) {
+	t.Parallel()
+	for _, terminal := range []string{"complete", "fail"} {
+		t.Run(terminal, func(t *testing.T) {
+			t.Parallel()
+			jobs := NewBackupJobsState()
+			credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{
+				Azure: &raftcmdpb.AzureBackupCredentials{AccountKey: "synthetic-key"},
+			}}
+			dst := &raftcmdpb.BackupDestination{BucketId: "ledger-a", Target: &raftcmdpb.BackupDestination_Azure{
+				Azure: &raftcmdpb.AzureBackupTarget{AccountName: "account", Container: "container"},
+			}}
+			job, _, err := jobs.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
+				JobId: 42, Destination: dst, ExecutorNodeId: 2, Credentials: credentials,
+			})
+			require.NoError(t, err)
+			credentials.GetAzure().AccountKey = "changed-after-apply"
+			require.Equal(t, "synthetic-key", job.GetCredentials().GetAzure().GetAccountKey())
+			if terminal == "complete" {
+				job, err = jobs.Complete(nil, 101, &raftcmdpb.BackupOrderComplete{JobId: 42})
+			} else {
+				job, err = jobs.Fail(nil, 101, &raftcmdpb.BackupOrderFail{JobId: 42})
+			}
+			require.NoError(t, err)
+			require.Nil(t, job.GetCredentials())
+			require.Nil(t, jobs.ActiveByDestination(dst))
+		})
+	}
+}
+
 func TestCanonicalDestinationKey_Determinism(t *testing.T) {
 	t.Parallel()
 

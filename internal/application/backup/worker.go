@@ -57,7 +57,9 @@ func (w *Worker) Run(ctx context.Context) {
 		active := map[uint64]*raftcmdpb.BackupJob{}
 		if !w.leader.IsLeader() {
 			w.jobs.ForEachActive(func(job *raftcmdpb.BackupJob) {
-				if job.GetKind() == raftcmdpb.BackupKind_BACKUP_KIND_FULL && job.GetExecutorNodeId() == w.nodeID && job.GetDestination().GetS3() != nil {
+				remoteDestination := job.GetDestination().GetS3() != nil ||
+					(job.GetDestination().GetAzure() != nil && job.GetCredentials().GetAzure() != nil)
+				if job.GetKind() == raftcmdpb.BackupKind_BACKUP_KIND_FULL && job.GetExecutorNodeId() == w.nodeID && remoteDestination {
 					active[job.GetJobId()] = job.CloneVT()
 				}
 			})
@@ -89,9 +91,7 @@ func (w *Worker) Run(ctx context.Context) {
 }
 
 func (w *Worker) execute(ctx context.Context, job *raftcmdpb.BackupJob, token ExecutorLease) {
-	dst := job.GetDestination()
-	s3 := dst.GetS3()
-	storage, err := backupinfra.NewS3BackupStorage(s3.GetBucket(), s3.GetRegion(), s3.GetEndpoint(), job.GetS3AccessKeyId(), job.GetS3SecretAccessKey())
+	storage, err := storageForJob(job)
 	if err != nil {
 		w.logger.WithField("error", err).Errorf("remote backup storage initialization failed")
 
