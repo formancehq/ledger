@@ -31,8 +31,10 @@ func validateOrder(order *raftcmdpb.Order) error {
 		return &domain.BusinessError{Err: invalidUTF8Order{}}
 	}
 
-	if err := validateOrderLedgerName(order); err != nil {
-		return &domain.BusinessError{Err: err}
+	if ls := order.GetLedgerScoped(); ls != nil {
+		if err := ls.ValidateInputLocal(); err != nil {
+			return &domain.BusinessError{Err: err}
+		}
 	}
 
 	if err := validateOrderMetadata(order); err != nil {
@@ -173,26 +175,6 @@ func validateOrderAccountType(order *raftcmdpb.Order) domain.Describable {
 		}
 
 		return nil
-	}
-
-	return nil
-}
-
-// validateOrderLedgerName validates the ledger name carried by the LedgerScopedOrder
-// wrapper. System-scoped orders have no ledger to validate.
-func validateOrderLedgerName(order *raftcmdpb.Order) domain.Describable {
-	ls := order.GetLedgerScoped()
-	if ls == nil {
-		return nil
-	}
-	if err := ls.ValidateInputLocal(); err != nil {
-		return err
-	}
-
-	// Reserve exact system names across all ledger-scoped orders.
-	// "_" belongs to HTTP system routes; "_system" denotes system events.
-	if ls.GetLedger() == "_" || ls.GetLedger() == "_system" {
-		return ErrLedgerNameReservedPrefix
 	}
 
 	return nil

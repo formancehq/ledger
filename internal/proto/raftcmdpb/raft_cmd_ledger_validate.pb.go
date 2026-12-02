@@ -47,6 +47,9 @@ func (m *LedgerScopedOrder) ValidateInputLocal() proto.ValidationError {
 	if m == nil || len(m.Ledger) > 64 {
 		return &proto.LedgerNameTooLong{FieldError: proto.FieldError{Message: "raft.LedgerScopedOrder", Path: "ledger", Rule: "max_bytes", PublicMessage: "ledger name exceeds maximum length of 64 bytes", Code: "LEDGER_NAME_TOO_LONG"}}
 	}
+	if m == nil || m.GetLedger() == "_" || m.GetLedger() == "_system" {
+		return &proto.LedgerNameReservedPrefix{FieldError: proto.FieldError{Message: "raft.LedgerScopedOrder", Path: "ledger", Rule: "forbidden_strings", PublicMessage: "ledger names \"_\" and \"_system\" are reserved for system use", Code: "LEDGER_NAME_RESERVED_PREFIX"}}
+	}
 	if m == nil || m.GetPayload() == nil {
 		return &proto.OrderPayloadRequired{FieldError: proto.FieldError{Message: "raft.LedgerScopedOrder", Path: "payload", Rule: "required_oneof", PublicMessage: "order payload is required", Code: "ORDER_PAYLOAD_REQUIRED"}}
 	}

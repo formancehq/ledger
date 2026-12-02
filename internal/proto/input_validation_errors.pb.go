@@ -45,6 +45,10 @@ type LedgerNameRequired struct{ FieldError }
 
 func (e *LedgerNameRequired) Unwrap() error { return &e.FieldError }
 
+type LedgerNameReservedPrefix struct{ FieldError }
+
+func (e *LedgerNameReservedPrefix) Unwrap() error { return &e.FieldError }
+
 type LedgerNameTooLong struct{ FieldError }
 
 func (e *LedgerNameTooLong) Unwrap() error { return &e.FieldError }

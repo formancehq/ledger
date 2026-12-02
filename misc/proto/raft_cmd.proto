@@ -113,6 +113,11 @@ message LedgerScopedOrder {
       max_bytes: 64
       error_message: "ledger name exceeds maximum length of 64 bytes"
       error_code: "LEDGER_NAME_TOO_LONG"
+    },
+    (common.input_rules) = {
+      forbidden_strings: { values: "_" values: "_system" }
+      error_message: "ledger names \"_\" and \"_system\" are reserved for system use"
+      error_code: "LEDGER_NAME_RESERVED_PREFIX"
     }
   ];
   oneof payload {

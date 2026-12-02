@@ -109,7 +109,12 @@ message InputValidationRule {
     uint32 exact_bytes = 6;
     string regex = 7;
     InputURLRule url = 8;
+    InputForbiddenStrings forbidden_strings = 9;
   }
+}
+
+message InputForbiddenStrings {
+  repeated string values = 1;
 }
 
 extend google.protobuf.FieldOptions {
