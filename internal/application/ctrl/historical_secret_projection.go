@@ -51,6 +51,7 @@ func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, err
 		order := &raftcmdpb.Order{}
 		if err := proto.Unmarshal(item.GetSerializedOrder(), order); err != nil {
 			item.SerializedOrder = nil
+
 			continue
 		}
 		redacted := sensitive.Redact(order)
@@ -60,6 +61,7 @@ func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, err
 		encoded, err := proto.Marshal(redacted)
 		if err != nil {
 			item.SerializedOrder = nil
+
 			continue
 		}
 		item.SerializedOrder = encoded
@@ -69,6 +71,7 @@ func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, err
 		if err := proto.Unmarshal(signature.GetPayload(), batch); err != nil {
 			signature.Payload = nil
 			signature.Signature = nil
+
 			return projected, nil
 		}
 		redacted := sensitive.Redact(batch)
@@ -77,6 +80,7 @@ func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, err
 			if err != nil {
 				signature.Payload = nil
 				signature.Signature = nil
+
 				return projected, nil
 			}
 			signature.Payload = encoded
