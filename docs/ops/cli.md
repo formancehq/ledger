@@ -4928,13 +4928,19 @@ and attribute precedence.
 |------|------|---------|-------------|
 | `--otel-logs-exporter` | string | `""` | OpenTelemetry logs exporter |
 | `--otel-logs-exporter-otlp-mode` | string | `grpc` | OpenTelemetry logs OTLP exporter mode (`grpc\|http`) |
-| `--otel-logs-exporter-otlp-endpoint` | string | `""` | OpenTelemetry logs OTLP endpoint |
+| `--otel-logs-exporter-otlp-endpoint` | string | `""` | OpenTelemetry logs OTLP endpoint (`host:port`) |
 | `--otel-logs-exporter-otlp-insecure` | bool | `false` | OpenTelemetry logs OTLP insecure (no TLS) |
 
 ```bash
 # Export logs to a gRPC OTLP collector
 ledger run --otel-logs-exporter otlp \
   --otel-logs-exporter-otlp-endpoint localhost:4317 \
+  --otel-logs-exporter-otlp-insecure [other flags...]
+
+# Export logs to an HTTP OTLP collector
+ledger run --otel-logs-exporter otlp \
+  --otel-logs-exporter-otlp-mode http \
+  --otel-logs-exporter-otlp-endpoint localhost:4318 \
   --otel-logs-exporter-otlp-insecure [other flags...]
 ```
 

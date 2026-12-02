@@ -1,6 +1,7 @@
 package otlplogs
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 	collector "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	"google.golang.org/grpc"
 
@@ -97,4 +99,56 @@ func TestLoggerExportsSharedTraceResource(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+}
+
+// Logger changes the global provider, so this test runs serially.
+func TestLoggerExportsNativeSpanIdentity(t *testing.T) {
+	previousProvider := otel.GetLoggerProvider()
+	t.Cleanup(func() { otel.SetLoggerProvider(previousProvider) })
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := grpc.NewServer()
+	receiver := &resourceLogReceiver{received: make(chan *collector.ExportLogsServiceRequest, 4)}
+	collector.RegisterLogsServiceServer(server, receiver)
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	t.Cleanup(func() { server.Stop(); require.NoError(t, <-served) })
+
+	var output bytes.Buffer
+	logger, err := Logger(ModuleConfig{Exporter: OTLPExporter,
+		OTLPConfig: &OTLPConfig{Mode: "grpc", Endpoint: listener.Addr().String(), Insecure: true},
+		Output:     &output, FormatJSON: true, Level: logging.InfoLevel})
+	require.NoError(t, err)
+	provider := otel.GetLoggerProvider().(*sdklog.LoggerProvider)
+	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
+	spanExporter := tracetest.NewInMemoryExporter()
+	tracer := sdktrace.NewTracerProvider(sdktrace.WithSyncer(spanExporter))
+	t.Cleanup(func() { require.NoError(t, tracer.Shutdown(context.Background())) })
+	ctx, span := tracer.Tracer("native-log-identity").Start(t.Context(), "request")
+	logger.WithContext(ctx).WithField("request", "recording").Info("recording-span")
+	span.End()
+	spans := spanExporter.GetSpans()
+	require.Len(t, spans, 1)
+	spanContext := spans[0].SpanContext
+	traceID, spanID := spanContext.TraceID(), spanContext.SpanID()
+	remote := trace.NewSpanContext(trace.SpanContextConfig{TraceID: spanContext.TraceID(), SpanID: spanContext.SpanID(), TraceFlags: spanContext.TraceFlags()})
+	logger.WithContext(trace.ContextWithSpanContext(t.Context(), remote)).Info("non-recording-span")
+	logger.Info("ordinary-log")
+	flushCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, provider.ForceFlush(flushCtx))
+	select {
+	case request := <-receiver.received:
+		records := request.GetResourceLogs()[0].GetScopeLogs()[0].GetLogRecords()
+		require.Len(t, records, 3)
+		for _, record := range records[:2] {
+			require.Equal(t, traceID[:], record.GetTraceId())
+			require.Equal(t, spanID[:], record.GetSpanId())
+		}
+		require.Empty(t, records[2].GetTraceId())
+		require.Empty(t, records[2].GetSpanId())
+	case <-flushCtx.Done():
+		t.Fatal(flushCtx.Err())
+	}
+	require.NotContains(t, output.String(), otelContextField)
 }

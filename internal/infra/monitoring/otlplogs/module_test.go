@@ -2,6 +2,7 @@ package otlplogs
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"sync"
 	"testing"
@@ -128,6 +129,24 @@ func TestLogger_DefaultFieldsApplied(t *testing.T) {
 
 	logger.Info("hello")
 	assert.Contains(t, out.String(), `"node-id":42`)
+}
+
+func TestLogger_ContextDoesNotAppearInConsole(t *testing.T) {
+	t.Parallel()
+	type contextKey struct{}
+	for _, jsonFormatting := range []bool{false, true} {
+		t.Run(map[bool]string{false: "console", true: "json"}[jsonFormatting], func(t *testing.T) {
+			t.Parallel()
+			out := &threadSafeBuf{}
+			logger, err := Logger(ModuleConfig{Output: out, Level: logging.InfoLevel, FormatJSON: jsonFormatting})
+			require.NoError(t, err)
+			ctx := context.WithValue(t.Context(), contextKey{}, "private-context-value")
+			logger.WithContext(ctx).Info("visible-message")
+			assert.Contains(t, out.String(), "visible-message")
+			assert.NotContains(t, out.String(), "private-context-value")
+			assert.NotContains(t, out.String(), otelContextField)
+		})
+	}
 }
 
 func TestLogger_EnabledRespectsTrace(t *testing.T) {

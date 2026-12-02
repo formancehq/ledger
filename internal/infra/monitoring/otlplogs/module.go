@@ -2,6 +2,7 @@ package otlplogs
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"runtime/debug"
 
@@ -9,6 +10,7 @@ import (
 	"go.opentelemetry.io/contrib/bridges/otelzap"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/resource"
 	"go.uber.org/zap"
@@ -60,7 +62,8 @@ func Logger(cfg ModuleConfig) (logging.Logger, error) {
 			}
 		}
 
-		if mode == otlp.ModeGRPC {
+		switch mode {
+		case otlp.ModeGRPC:
 			options := make([]otlploggrpc.Option, 0)
 
 			if cfg.OTLPConfig != nil {
@@ -79,6 +82,23 @@ func Logger(cfg ModuleConfig) (logging.Logger, error) {
 			if err != nil {
 				return nil, err
 			}
+		case otlp.ModeHTTP:
+			options := make([]otlploghttp.Option, 0)
+			if cfg.OTLPConfig != nil {
+				if cfg.OTLPConfig.Endpoint != "" {
+					options = append(options, otlploghttp.WithEndpoint(cfg.OTLPConfig.Endpoint))
+				}
+				if cfg.OTLPConfig.Insecure {
+					options = append(options, otlploghttp.WithInsecure())
+				}
+			}
+			var err error
+			exporter, err = otlploghttp.New(context.Background(), options...)
+			if err != nil {
+				return nil, err
+			}
+		default:
+			return nil, fmt.Errorf("unsupported OTLP log exporter mode %q", mode)
 		}
 	default:
 		exporter = NewNoOpExporter()
@@ -111,7 +131,7 @@ func Logger(cfg ModuleConfig) (logging.Logger, error) {
 		encoder = prettyconsole.NewEncoder(encoderCfg)
 	}
 
-	consoleCore := zapcore.NewCore(encoder, zapcore.AddSync(cfg.Output), consoleLevel)
+	consoleCore := consoleContextCore{Core: zapcore.NewCore(encoder, zapcore.AddSync(cfg.Output), consoleLevel)}
 
 	// Build the OTel bridge core. Trace records are never exported via OTLP
 	// (per-RPC / per-Raft-tick volume would balloon ingestion costs); the
@@ -123,7 +143,7 @@ func Logger(cfg ModuleConfig) (logging.Logger, error) {
 	core := zapcore.NewTee(consoleCore, otelCore)
 	l := zap.New(core)
 
-	ret := logging.NewZap(l.Sugar())
+	ret := newContextLogger(l.Sugar())
 	logger := ret.WithFields(cfg.Fields)
 
 	return logger, nil
