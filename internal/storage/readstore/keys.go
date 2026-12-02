@@ -666,6 +666,15 @@ func LedgerHistoryStatePrefix() []byte {
 	return []byte{PrefixInternal, SubInternalLedgerHistory}
 }
 
+// BackfillBuiltinKey builds the backfill-progress key of a builtin index:
+// [ledgerName padded 64B][kind][builtin].
+func BackfillBuiltinKey(ledgerName string, kind, builtin byte) []byte {
+	key := make([]byte, dal.LedgerNameFixedSize, dal.LedgerNameFixedSize+2)
+	copy(key, ledgerName)
+
+	return append(key, kind, builtin)
+}
+
 // AccountAssetFormatKey returns the key of the account-by-asset format marker.
 //
 //	[0xFE][0x0A]

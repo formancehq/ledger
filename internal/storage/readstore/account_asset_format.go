@@ -6,6 +6,8 @@ import (
 
 	"github.com/cockroachdb/pebble/v2"
 
+	"github.com/formancehq/ledger/v3/internal/domain/indexes"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -43,25 +45,69 @@ func DeleteAccountAssetZone(batch *dal.WriteSession) error {
 	return nil
 }
 
-// markEmptyStoreAccountAssetFormat stamps a store that holds no key yet: it
-// starts in the per-cell format, so no rebuild is due. A store that already
-// holds keys keeps its marker, or lacks it until the index builder rebuilds the
-// zone.
-func markEmptyStoreAccountAssetFormat(db *pebble.DB) error {
-	iter, err := db.NewIter(nil)
+// upgradeAccountAssetFormat brings the account-by-asset zone to per-cell events
+// before the store serves a read. Rows written earlier record touches without
+// color or eviction and cannot be converted: one batch deletes the whole zone,
+// returns each live account-asset index to an initial build at a fresh version,
+// drops its backfill cursor and writes the format marker. The index builder
+// then schedules the backfill like a crash during CreateIndex, and queries
+// report the index as building until it completes. Tombstoned indexes keep
+// their high-water mark only. A store without any index only gets the marker.
+func (s *Store) upgradeAccountAssetFormat() error {
+	format, marked, err := ReadAccountAssetFormat(s.db)
 	if err != nil {
-		return fmt.Errorf("probing read store for keys: %w", err)
+		return err
 	}
-	empty := !iter.First()
-	if err := errors.Join(iter.Error(), iter.Close()); err != nil {
-		return fmt.Errorf("probing read store for keys: %w", err)
-	}
-	if !empty {
+	if marked {
+		if format != AccountAssetFormatCells {
+			return fmt.Errorf("unsupported account-asset format %d", format)
+		}
+
 		return nil
 	}
 
-	if err := db.Set(AccountAssetFormatKey(), []byte{AccountAssetFormatCells}, pebble.NoSync); err != nil {
-		return fmt.Errorf("writing account-asset format marker: %w", err)
+	entries, err := s.ReadAllIndexVersionStatesFrom(s.db)
+	if err != nil {
+		return fmt.Errorf("reading index version state: %w", err)
+	}
+
+	canonical := indexes.Canonical(indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET))
+
+	batch := s.NewBatch()
+	if err := DeleteAccountAssetZone(batch); err != nil {
+		return errors.Join(err, batch.Cancel())
+	}
+
+	rebuilt := 0
+	for _, e := range entries {
+		if e.CanonicalID != canonical || e.State.Tombstoned() {
+			continue
+		}
+		if e.State.HighWater == ^uint32(0) {
+			return errors.Join(fmt.Errorf("invariant: IndexVersionState high-water exhausted for %q/%s", e.LedgerName, canonical), batch.Cancel())
+		}
+		next := e.State.HighWater + 1
+		state := IndexVersionState{PendingVersion: next, HighWater: next}
+		if err := s.WriteIndexVersionState(batch, e.LedgerName, canonical, state); err != nil {
+			return errors.Join(err, batch.Cancel())
+		}
+		cursor := BackfillBuiltinKey(e.LedgerName, BackfillKindAcctBuiltin, byte(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET))
+		if err := s.DeleteBackfillProgressInBatch(batch, cursor); err != nil {
+			return errors.Join(err, batch.Cancel())
+		}
+		rebuilt++
+	}
+
+	if err := WriteAccountAssetFormat(batch); err != nil {
+		return errors.Join(err, batch.Cancel())
+	}
+	if err := batch.Commit(); err != nil {
+		return fmt.Errorf("committing account-asset format upgrade: %w", err)
+	}
+
+	if rebuilt > 0 {
+		s.logger.WithFields(map[string]any{"indexes": rebuilt}).
+			Infof("Rebuilding account-asset indexes for per-cell membership")
 	}
 
 	return nil

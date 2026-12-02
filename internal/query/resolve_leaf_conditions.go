@@ -35,8 +35,9 @@ func resolveAccountHasAssetPrefix(ctx *compileCtx, c *commonpb.AccountHasAssetCo
 		return nil, err
 	}
 
-	// A live read store is upgraded at boot. A frozen query checkpoint taken
-	// before the per-cell format keeps rows that cannot answer membership.
+	// A live read store is upgraded when it is opened. A frozen query
+	// checkpoint taken before the per-cell format keeps rows that cannot
+	// answer membership.
 	format, marked, err := readstore.ReadAccountAssetFormat(ctx.indexReader)
 	if err != nil {
 		return nil, err

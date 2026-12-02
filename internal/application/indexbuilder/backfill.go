@@ -77,23 +77,11 @@ func backfillBBKey(ledgerName string, id *commonpb.IndexID) []byte {
 
 	switch k := id.GetKind().(type) {
 	case *commonpb.IndexID_TxBuiltin:
-		key := make([]byte, 0, dal.LedgerNameFixedSize+2)
-		key = append(key, prefix[:]...)
-		key = append(key, readstore.BackfillKindTxBuiltin, byte(k.TxBuiltin)) // #nosec G115 -- The index key stores this enum in its canonical single-byte representation.
-
-		return key
+		return readstore.BackfillBuiltinKey(ledgerName, readstore.BackfillKindTxBuiltin, byte(k.TxBuiltin)) // #nosec G115 -- The index key stores this enum in its canonical single-byte representation.
 	case *commonpb.IndexID_LogBuiltin:
-		key := make([]byte, 0, dal.LedgerNameFixedSize+2)
-		key = append(key, prefix[:]...)
-		key = append(key, readstore.BackfillKindLogBuiltin, byte(k.LogBuiltin)) // #nosec G115 -- The index key stores this enum in its canonical single-byte representation.
-
-		return key
+		return readstore.BackfillBuiltinKey(ledgerName, readstore.BackfillKindLogBuiltin, byte(k.LogBuiltin)) // #nosec G115 -- The index key stores this enum in its canonical single-byte representation.
 	case *commonpb.IndexID_AccountBuiltin:
-		key := make([]byte, 0, dal.LedgerNameFixedSize+2)
-		key = append(key, prefix[:]...)
-		key = append(key, readstore.BackfillKindAcctBuiltin, byte(k.AccountBuiltin)) // #nosec G115 -- The index key stores this enum in its canonical single-byte representation.
-
-		return key
+		return readstore.BackfillBuiltinKey(ledgerName, readstore.BackfillKindAcctBuiltin, byte(k.AccountBuiltin)) // #nosec G115 -- The index key stores this enum in its canonical single-byte representation.
 	case *commonpb.IndexID_Metadata:
 		switch k.Metadata.GetTarget() {
 		case commonpb.TargetType_TARGET_TYPE_TRANSACTION:

@@ -184,10 +184,6 @@ func New(dir string, logger logging.Logger, cfg Config, options ...Option) (*Sto
 		return nil, fmt.Errorf("opening Pebble read index: %w", err)
 	}
 
-	if err := markEmptyStoreAccountAssetFormat(db); err != nil {
-		return nil, errors.Join(err, db.Close())
-	}
-
 	m := db.Metrics()
 	logger.WithFields(map[string]any{
 		"duration":          time.Since(openStart).String(),
@@ -210,6 +206,10 @@ func New(dir string, logger logging.Logger, cfg Config, options ...Option) (*Sto
 		serving: newServingTransitions(db.Flush),
 	}
 	s.progressCond = sync.NewCond(&s.progressMu)
+
+	if err := s.upgradeAccountAssetFormat(); err != nil {
+		return nil, errors.Join(fmt.Errorf("upgrading account-asset index format: %w", err), db.Close())
+	}
 
 	for _, opt := range options {
 		opt(s)

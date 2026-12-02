@@ -61,14 +61,15 @@ purged, whether the proposal that funded it or a later one drained it; a
 TRANSIENT account matches only through a cell persisted before its type became
 TRANSIENT, until that cell is drained; a NORMAL account keeps its cell at zero
 balance and keeps matching. RC.5 listed every account that had touched the
-asset, except an EPHEMERAL account funded and drained within one proposal, so
-the answer depended on how orders were grouped. Clients that expected drained
+asset, except TRANSIENT cells and an EPHEMERAL account funded and drained
+within one proposal, so the answer depended on how orders were grouped. Clients that expected drained
 EPHEMERAL accounts in `has asset` results no longer receive them.
 
 The read index records one event per volume cell. RC.5 rows carry neither
 color nor eviction and cannot be converted. On its first start, each upgraded
-replica deletes its account-by-asset rows and rebuilds every `account-asset`
-index from the retained log. The rebuild is local and automatic: no index is
+replica deletes its account-by-asset rows when it opens its read store, before
+serving any query, and rebuilds every `account-asset` index from the retained
+log. The rebuild is local and automatic: no index is
 dropped or recreated through Raft, and no operator step is needed. Until a
 replica's rebuild completes, its `has asset` queries fail with
 `INDEX_BUILDING`; other filters are unaffected. A restart during the rebuild

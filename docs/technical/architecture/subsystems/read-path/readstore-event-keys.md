@@ -34,16 +34,19 @@ and skip its other cells. Colors, like accounts, contain no NUL.
 
 ### Account-by-asset format marker
 
-`[0xFE][0x0A]` holds the account-by-asset format. `readstore.New` writes it
-into a store that holds no key yet. Earlier releases wrote per-account touch
-rows without color or eviction, which cannot answer membership and cannot be
-converted. At boot, the index builder finds a store without the marker and, in
-one batch, deletes the whole `0x0C` zone, returns every live account-asset
-index to an initial build at a fresh version, deletes its backfill cursor, and
-writes the marker. The normal boot path then schedules the backfill, and
-queries report the index as building until it completes. The query compiler
-refuses `has asset` on a read index without the marker: a frozen query
-checkpoint taken before the upgrade answers it with `INDEX_NOT_FOUND`.
+`[0xFE][0x0A]` holds the account-by-asset format. Earlier releases wrote
+per-account touch rows without color or eviction, which cannot answer
+membership and cannot be converted. `readstore.New` therefore upgrades a store
+without the marker before returning it, so no read can observe a live store in
+the earlier format. This holds for every writable open, including the offline
+`ledgerctl store` tools. One batch deletes the whole `0x0C` zone, returns every live
+account-asset index to an initial build at a fresh version, deletes its
+backfill cursor, and writes the marker; a store without any index only gets the
+marker. The index builder's boot then schedules the backfill, and queries
+report the index as building until it completes. `OpenReadOnly` never upgrades:
+the query compiler refuses `has asset` on a read index without the marker, so a
+frozen query checkpoint taken before the upgrade answers it with
+`INDEX_NOT_FOUND`.
 
 Two details are load-bearing:
 

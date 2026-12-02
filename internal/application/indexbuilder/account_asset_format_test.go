@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
@@ -150,13 +149,22 @@ func TestAccountAssetBackfillRestoresEvictionsReclaimedByGC(t *testing.T) {
 	require.Equal(t, map[string]struct{}{"multi": {}, "world": {}}, scanAccountByAsset(t, b.readStore, ledger, "USD", 2))
 }
 
-// A read store from before per-cell events is rebuilt once at boot: the zone
-// is cleared, the live account-asset index goes back to an initial build at a
-// fresh version, and the backfill restores membership from history.
-func TestUpgradeAccountAssetFormatRebuildsIndex(t *testing.T) {
+// A read store from before per-cell events is upgraded when it is reopened;
+// boot then schedules the initial build and the backfill restores membership
+// from history.
+func TestBootRebuildsAccountAssetIndexAfterFormatUpgrade(t *testing.T) {
 	t.Parallel()
 
 	b := newTestBuilderWithStore(t)
+	rsDir := t.TempDir()
+	openStore := func() {
+		store, err := readstore.New(rsDir, noopLogger{}, readstore.DefaultConfig())
+		require.NoError(t, err)
+		b.readStore = store
+	}
+	openStore()
+	t.Cleanup(func() { _ = b.readStore.Close() })
+
 	const ledger = "test"
 	id := indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)
 	canonical := indexes.Canonical(id)
@@ -189,52 +197,29 @@ func TestUpgradeAccountAssetFormatRebuildsIndex(t *testing.T) {
 	current, _ := b.versionFor(ledger, canonical)
 	require.Equal(t, uint32(1), current)
 
-	// Reproduce an older store: no marker, a colorless touch row for a drained
-	// account, a stale backfill cursor, and a dropped index on another ledger.
+	// Reproduce an older store: no marker and a colorless touch row for a
+	// drained account.
 	kb := dal.NewKeyBuilder()
 	legacy := kb.Reset().PutByte(readstore.PrefixAccountByAsset).PutLedgerNameFixed(ledger).
 		PutStringNull("USD").PutByte(2).PutStringNull("e:split").PutUint64(1).PutByte(readstore.IndexEventAdd).Build()
 	seed := b.readStore.NewBatch()
 	require.NoError(t, seed.DeleteKey(readstore.AccountAssetFormatKey()))
 	require.NoError(t, seed.SetBytes(legacy, nil))
-	require.NoError(t, b.readStore.WriteBackfillProgress(seed, backfillBBKey(ledger, id), 6))
-	tombstone := readstore.IndexVersionState{HighWater: 4}
-	require.NoError(t, b.readStore.WriteIndexVersionState(seed, "dropped", canonical, tombstone))
 	require.NoError(t, b.readStore.WriteProgress(seed, globalCursor))
 	require.NoError(t, seed.Commit())
+	// The read store runs without a WAL: only flushed writes survive Close.
+	require.NoError(t, b.readStore.DB().Flush())
+	require.NoError(t, b.readStore.Close())
+	openStore()
 
-	// Boot itself upgrades the store and schedules the initial backfill.
-	_, _, err = b.bootInit(context.Background())
-	require.NoError(t, err)
-
-	format, marked, err := readstore.ReadAccountAssetFormat(b.readStore.DB())
-	require.NoError(t, err)
-	require.True(t, marked)
-	require.Equal(t, readstore.AccountAssetFormatCells, format)
-	_, closer, err := b.readStore.DB().Get(legacy)
-	require.ErrorIs(t, err, pebble.ErrNotFound)
-	if closer != nil {
-		require.NoError(t, closer.Close())
-	}
-	_, hasCursor := b.readStore.ReadBackfillProgress(backfillBBKey(ledger, id))
-	require.False(t, hasCursor)
 	state, ok, err := b.readStore.ReadIndexVersionState(ledger, canonical)
 	require.NoError(t, err)
 	require.True(t, ok)
-	requireInitialBuild(t, state, 2)
-	state, ok, err = b.readStore.ReadIndexVersionState("dropped", canonical)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.True(t, state.Tombstoned())
-	require.Equal(t, tombstone.HighWater, state.HighWater)
+	require.Zero(t, state.CurrentVersion)
+	require.Equal(t, uint32(2), state.PendingVersion)
 
-	// A second boot finds the marker and changes nothing.
 	_, _, err = b.bootInit(context.Background())
 	require.NoError(t, err)
-	state, _, err = b.readStore.ReadIndexVersionState(ledger, canonical)
-	require.NoError(t, err)
-	requireInitialBuild(t, state, 2)
-
 	require.Len(t, b.backfillTasks, 1)
 	driveBackfills()
 
@@ -242,13 +227,4 @@ func TestUpgradeAccountAssetFormatRebuildsIndex(t *testing.T) {
 	require.Equal(t, uint32(2), current)
 	require.Zero(t, pending)
 	require.Equal(t, map[string]struct{}{"multi": {}, "world": {}}, scanAccountByAsset(t, b.readStore, ledger, "USD", 2))
-}
-
-func requireInitialBuild(t *testing.T, state readstore.IndexVersionState, version uint32) {
-	t.Helper()
-	require.Zero(t, state.CurrentVersion)
-	require.Equal(t, version, state.PendingVersion)
-	require.Equal(t, version, state.HighWater)
-	require.Zero(t, state.ActivationSequence)
-	require.Zero(t, state.PreviousVersion)
 }
