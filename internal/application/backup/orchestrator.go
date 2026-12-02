@@ -22,6 +22,7 @@ package backup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -253,13 +254,14 @@ func (r *ExecutorRegistry) IsAliveJob(job *raftcmdpb.BackupJob) bool {
 // while the new leader's cleanup loop frees the destination slot —
 // the second writer race flemzord raised on PR #401.
 type Orchestrator struct {
-	proposer       Proposer
-	store          *dal.Store
-	logger         logging.Logger
-	nodeID         uint64
-	registry       *ExecutorRegistry
-	jobs           BackupJobState
-	affinityActive func() (bool, error)
+	proposer        Proposer
+	store           *dal.Store
+	logger          logging.Logger
+	nodeID          uint64
+	registry        *ExecutorRegistry
+	jobs            BackupJobState
+	affinityActive  func() (bool, error)
+	inventoryActive func() (bool, error)
 
 	// mu guards leaderCtx / leaderCancel. RunFull reads
 	// leaderCtx once and derive a child context for the run; the read
@@ -303,6 +305,17 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 		}
 
 		return capabilities.FromPolicy(policy).Activations[capabilities.BackupNodeAffinity], nil
+	}
+	o.inventoryActive = func() (bool, error) {
+		if store == nil {
+			return false, nil
+		}
+		policy, err := query.ReadClusterPolicy(store)
+		if err != nil {
+			return false, fmt.Errorf("read backup inventory capability: %w", err)
+		}
+
+		return capabilities.FromPolicy(policy).Activations[capabilities.BackupRaftInventory], nil
 	}
 
 	return o
@@ -371,15 +384,20 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	return o.RunFullWithCredentials(ctx, dst, storage, "", "")
 }
 
-// RunFullWithCredentials carries explicit S3 credentials only when Raft
-// assigns a follower. They are transient job state, never destination identity.
+// RunFullWithCredentials carries explicit S3 credentials in the active Raft
+// job when a follower executes or a successor may need to reconcile an S3
+// publication. They are transient job state, never destination identity.
 func (o *Orchestrator) RunFullWithCredentials(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, accessKeyID, secretAccessKey string) (*backup.Result, error) {
 	affinityActive, err := o.affinityActive()
 	if err != nil {
 		return nil, err
 	}
 	if !affinityActive {
-		return o.runFullOnce(ctx, dst, storage, nil, nil, "", o.nodeID, "", "")
+		return o.runFullOnce(ctx, dst, storage, nil, nil, "", o.nodeID, "", "", false)
+	}
+	inventoryActive, err := o.inventoryActive()
+	if err != nil {
+		return nil, err
 	}
 	var previous *backup.Manifest
 	var version string
@@ -387,11 +405,28 @@ func (o *Orchestrator) RunFullWithCredentials(ctx context.Context, dst *raftcmdp
 	if dst.GetS3() != nil {
 		conditional, _ = storage.(backup.ConditionalManifestStorage)
 	}
+	if inventoryActive && dst.GetS3() != nil && conditional == nil {
+		return nil, errors.New("S3 backup inventory requires conditional manifest storage")
+	}
 	if conditional != nil {
-		var err error
-		previous, version, err = backup.ReadManifestVersioned(ctx, conditional, backup.ManifestKey(dst.GetBucketId()))
-		if err != nil {
-			return nil, fmt.Errorf("read previous backup manifest: %w", err)
+		if inventoryActive {
+			state, ok := o.jobs.(publishedState)
+			if !ok {
+				return nil, errors.New("backup inventory capability active without Raft publication state")
+			}
+			if published := state.PublishedByDestination(dst); published != nil {
+				previous, err = backup.DecodeManifest(published.GetManifestJson())
+				if err != nil {
+					return nil, fmt.Errorf("decode committed backup manifest: %w", err)
+				}
+				version = published.GetManifestVersion()
+			}
+		}
+		if previous == nil {
+			previous, version, err = backup.ReadManifestVersioned(ctx, conditional, backup.ManifestKey(dst.GetBucketId()))
+			if err != nil {
+				return nil, fmt.Errorf("read previous backup manifest: %w", err)
+			}
 		}
 	}
 	executor := o.nodeID
@@ -399,7 +434,7 @@ func (o *Orchestrator) RunFullWithCredentials(ctx context.Context, dst *raftcmdp
 		executor = previous.ExecutorNodeID
 	}
 	o.logger.WithFields(map[string]any{"executorNodeID": executor, "coordinatorNodeID": o.nodeID, "remote": executor != o.nodeID, "bucketID": dst.GetBucketId()}).Infof("backup executor selected")
-	result, err := o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, accessKeyID, secretAccessKey)
+	result, err := o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, accessKeyID, secretAccessKey, inventoryActive)
 	if err == nil || executor == o.nodeID || ctx.Err() != nil {
 		return result, err
 	}
@@ -417,10 +452,14 @@ func (o *Orchestrator) RunFullWithCredentials(ctx context.Context, dst *raftcmdp
 		return nil, fmt.Errorf("read manifest before local fallback: %w", err)
 	}
 
-	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, o.nodeID, "", "")
+	if !inventoryActive {
+		accessKeyID, secretAccessKey = "", ""
+	}
+
+	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, o.nodeID, accessKeyID, secretAccessKey, inventoryActive)
 }
 
-func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, accessKeyID, secretAccessKey string) (*backup.Result, error) {
+func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, accessKeyID, secretAccessKey string, inventoryMode bool) (*backup.Result, error) {
 	jobID := commands.GenerateRandomID()
 
 	// Wrap the caller's ctx so leadership loss cancels the upload
@@ -453,7 +492,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 	// rejections. They flow back as the typed sentinels through
 	// proposeTechnical's apply-error wrapping (%w), so errors.Is at
 	// the caller still recognises them.
-	if executor == o.nodeID {
+	if executor == o.nodeID && !inventoryMode {
 		accessKeyID, secretAccessKey = "", ""
 	}
 	start := fullStart(jobID, dst, executor, accessKeyID, secretAccessKey)
@@ -477,6 +516,8 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 
 	var result *backup.Result
 	var runErr error
+	var publishedVersion string
+	var publicationPending bool
 	switch {
 	case executor != o.nodeID:
 		job := o.jobs.ActiveByDestination(dst)
@@ -503,21 +544,60 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 					runErr = fmt.Errorf("remote checkpoint does not cover durable Start index %d", token.StartIndex)
 				}
 				if runErr == nil {
-					runErr = backup.PublishPreparedBackup(runCtx, storage, dst.GetBucketId(), previous, version, report.Manifest, executor)
 					result = report.Result
+					if inventoryMode {
+						publishedVersion, publicationPending, runErr = o.publishWithIntent(runCtx, storage, dst, previous, version, jobID, executor, report)
+					} else {
+						runErr = backup.PublishPreparedBackup(runCtx, storage, dst.GetBucketId(), previous, version, report.Manifest, executor)
+					}
 				}
 			}
 		}
 	case conditional != nil:
 		var manifest *backup.Manifest
-		manifest, result, runErr = backup.PrepareBackup(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName)
+		var incarnation string
+		var inventory map[string]backup.CheckpointFile
+		if inventoryMode {
+			incarnation, inventory, runErr = nodeInventory(o.store, o.jobs, o.nodeID)
+		}
 		if runErr == nil {
-			runErr = backup.PublishPreparedBackup(runCtx, storage, dst.GetBucketId(), previous, version, manifest, executor)
+			manifest, result, runErr = backup.PrepareBackupWithInventory(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName, incarnation, inventory)
+		}
+		if runErr == nil {
+			if inventoryMode {
+				job := o.jobs.ActiveByDestination(dst)
+				if job == nil || job.GetJobId() != jobID {
+					runErr = errors.New("local backup Start was not visible in applied state")
+				} else {
+					report := remoteResult{Token: ExecutorLease{JobID: jobID, StartIndex: job.GetStartedAtAppliedIndex(), ExecutorNode: executor}, Manifest: manifest, Result: result, StoreIncarnation: incarnation}
+					runErr = writeRemoteResult(runCtx, storage, dst.GetBucketId(), report)
+					if runErr == nil {
+						var stored *remoteResult
+						stored, runErr = readRemoteResult(runCtx, storage, dst.GetBucketId(), report.Token)
+						if runErr == nil && stored == nil {
+							runErr = errors.New("local prepared result missing from S3")
+						}
+						if runErr == nil {
+							report = *stored
+						}
+					}
+					if runErr == nil {
+						publishedVersion, publicationPending, runErr = o.publishWithIntent(runCtx, storage, dst, previous, version, jobID, executor, &report)
+					}
+				}
+			} else {
+				runErr = backup.PublishPreparedBackup(runCtx, storage, dst.GetBucketId(), previous, version, manifest, executor)
+			}
 		}
 	default:
 		result, runErr = backup.RunBackup(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName)
 	}
 	if runErr != nil {
+		if publicationPending {
+			// The S3 write may have succeeded despite a transport error. The
+			// durable intent keeps the destination locked for reconciliation.
+			return nil, &backupCompleteFailure{cause: runErr}
+		}
 		o.proposeTerminal(fullFail(jobID, runErr.Error()), jobID, "fail")
 
 		return nil, runErr
@@ -526,7 +606,11 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 	termCtx, cancel := context.WithTimeout(context.Background(), TerminalProposeTimeout)
 	defer cancel()
 
-	if err := o.proposeAndWait(termCtx, fullComplete(jobID, result)); err != nil {
+	complete := fullComplete(jobID, result)
+	if inventoryMode && conditional != nil {
+		complete = fullCompleteWithVersion(jobID, result, publishedVersion)
+	}
+	if err := o.proposeAndWait(termCtx, complete); err != nil {
 		o.logger.WithFields(map[string]any{
 			"jobID": jobID,
 			"error": err,
@@ -537,6 +621,53 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 	o.logger.WithFields(map[string]any{"jobID": jobID, "executorNodeID": executor, "filesUploaded": result.FilesUploaded, "totalFiles": result.TotalFiles}).Infof("backup completed")
 
 	return result, nil
+}
+
+// publishWithIntent closes the S3/Raft gap by committing enough information
+// to recover the publication before touching the manifest. The returned bool
+// means an intent exists and Fail must not release this destination.
+func (o *Orchestrator) publishWithIntent(ctx context.Context, storage backup.Storage, dst *raftcmdpb.BackupDestination, previous *backup.Manifest, expectedVersion string, jobID, executor uint64, report *remoteResult) (string, bool, error) {
+	conditional, ok := storage.(backup.ConditionalManifestStorage)
+	if !ok {
+		return "", false, errors.New("S3 backup storage has no conditional manifest operations")
+	}
+	if report == nil || report.Manifest == nil || report.Result == nil || report.StoreIncarnation == "" {
+		return "", false, errors.New("prepared backup has no store incarnation or result")
+	}
+	if err := backup.ValidatePreparedBackup(ctx, storage, dst.GetBucketId(), previous, report.Manifest, executor); err != nil {
+		return "", false, fmt.Errorf("validate prepared backup before Raft intent: %w", err)
+	}
+	report.Manifest.ExecutorNodeID = executor
+	data, err := json.Marshal(report.Manifest)
+	if err != nil {
+		return "", false, fmt.Errorf("marshal prepared manifest for Raft: %w", err)
+	}
+	intent := &raftcmdpb.BackupPublicationIntent{
+		JobId: jobID, ManifestJson: data, ExpectedManifestVersion: expectedVersion,
+		StoreIncarnation: report.StoreIncarnation,
+		FilesUploaded:    uint64(report.Result.FilesUploaded), // #nosec G115 -- A successful upload count cannot be negative.
+	}
+	if err := o.proposeAndWait(ctx, fullPublishIntent(intent)); err != nil {
+		// A timeout can mean the intent committed but its acknowledgement was
+		// lost. Do not release the destination or start a fallback writer.
+		return "", true, fmt.Errorf("commit backup publication intent: %w", err)
+	}
+	if err := backup.PublishPreparedBackup(ctx, storage, dst.GetBucketId(), previous, expectedVersion, report.Manifest, executor); err != nil {
+		return "", true, fmt.Errorf("publish prepared backup after Raft intent: %w", err)
+	}
+	published, version, err := backup.ReadManifestVersioned(ctx, conditional, backup.ManifestKey(dst.GetBucketId()))
+	if err != nil {
+		return "", true, fmt.Errorf("read published manifest version: %w", err)
+	}
+	publishedBytes, err := json.Marshal(published)
+	if err != nil {
+		return "", true, err
+	}
+	if version == "" || string(publishedBytes) != string(data) {
+		return "", true, errors.New("published manifest differs from committed intent")
+	}
+
+	return version, true, nil
 }
 
 // proposeTerminal submits a Fail order after an upload error. Its bounded
@@ -624,6 +755,23 @@ func fullComplete(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal)
 			FilesUploaded:     uint64(result.FilesUploaded), // #nosec G115 -- The result counts successful file uploads and cannot be negative.
 		}},
 	})
+}
+
+func fullCompleteWithVersion(jobID uint64, result *backup.Result, version string) func(*raftcmdpb.Proposal) {
+	base := fullComplete(jobID, result)
+
+	return func(p *raftcmdpb.Proposal) {
+		base(p)
+		p.GetBatch().TechnicalUpdates[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetComplete().ManifestVersion = version
+		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupRaftInventory)}
+	}
+}
+
+func fullPublishIntent(intent *raftcmdpb.BackupPublicationIntent) func(*raftcmdpb.Proposal) {
+	return func(p *raftcmdpb.Proposal) {
+		wrapFullBackupOrder(&raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: intent}})(p)
+		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupRaftInventory)}
+	}
 }
 
 func fullFail(jobID uint64, message string) func(*raftcmdpb.Proposal) {

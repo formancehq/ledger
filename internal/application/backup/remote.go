@@ -28,10 +28,11 @@ type BackupJobState interface {
 }
 
 type remoteResult struct {
-	Token    ExecutorLease         `json:"token"`
-	Manifest *backupinfra.Manifest `json:"manifest,omitempty"`
-	Result   *backupinfra.Result   `json:"result,omitempty"`
-	Error    string                `json:"error,omitempty"`
+	Token            ExecutorLease         `json:"token"`
+	Manifest         *backupinfra.Manifest `json:"manifest,omitempty"`
+	Result           *backupinfra.Result   `json:"result,omitempty"`
+	StoreIncarnation string                `json:"storeIncarnation,omitempty"`
+	Error            string                `json:"error,omitempty"`
 }
 
 func remoteObjectKey(bucketID string, token ExecutorLease, suffix string) string {

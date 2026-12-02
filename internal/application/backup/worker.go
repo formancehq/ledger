@@ -153,14 +153,20 @@ func (w *Worker) executeWithStorage(ctx context.Context, job *raftcmdpb.BackupJo
 	}()
 
 	name := fmt.Sprintf("backup-%016x", token.JobID)
-	manifest, result, runErr := backupinfra.PrepareBackup(ctx, w.logger, w.store, storage, dst.GetBucketId(), name)
+	incarnation, inventory, inventoryErr := nodeInventory(w.store, w.jobs, w.nodeID)
+	var manifest *backupinfra.Manifest
+	var result *backupinfra.Result
+	runErr := inventoryErr
+	if runErr == nil {
+		manifest, result, runErr = backupinfra.PrepareBackupWithInventory(ctx, w.logger, w.store, storage, dst.GetBucketId(), name, incarnation, inventory)
+	}
 	if ctx.Err() != nil {
 		cancelHeartbeat()
 		<-heartbeatDone
 
 		return
 	}
-	report := remoteResult{Token: token, Manifest: manifest, Result: result}
+	report := remoteResult{Token: token, Manifest: manifest, Result: result, StoreIncarnation: incarnation}
 	if runErr != nil {
 		report.Error = runErr.Error()
 	}

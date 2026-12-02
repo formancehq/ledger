@@ -15,6 +15,17 @@ func PublishPreparedBackup(ctx context.Context, storage Storage, bucketID string
 	if !ok {
 		return errors.New("conditional manifest writes are required for prepared backups")
 	}
+	if err := ValidatePreparedBackup(ctx, storage, bucketID, previous, prepared, executorNodeID); err != nil {
+		return err
+	}
+	prepared.ExecutorNodeID = executorNodeID
+
+	return WriteManifestIfVersion(ctx, versioned, ManifestKey(bucketID), prepared, previousVersion)
+}
+
+// ValidatePreparedBackup checks immutable objects and monotonic checkpoint
+// positions before a coordinator commits a recoverable publication intent.
+func ValidatePreparedBackup(ctx context.Context, storage Storage, bucketID string, previous *Manifest, prepared *Manifest, executorNodeID uint64) error {
 	if prepared == nil || prepared.Checkpoint == nil || len(prepared.Checkpoint.Files) == 0 {
 		return errors.New("prepared backup has no checkpoint files")
 	}
@@ -44,7 +55,6 @@ func PublishPreparedBackup(ctx context.Context, storage Storage, bucketID string
 			return fmt.Errorf("prepared checkpoint object %q is missing", file.Key)
 		}
 	}
-	prepared.ExecutorNodeID = executorNodeID
 
-	return WriteManifestIfVersion(ctx, versioned, ManifestKey(bucketID), prepared, previousVersion)
+	return nil
 }

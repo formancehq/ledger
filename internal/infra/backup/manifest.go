@@ -18,6 +18,9 @@ type Manifest struct {
 	Exports    []ExportSegment     `json:"exports"`
 	// ExecutorNodeID is an affinity hint. Older manifests omit it.
 	ExecutorNodeID uint64 `json:"executorNodeId,omitempty"`
+	// PublicationFence changes the ETag of an otherwise unchanged manifest
+	// when a successor leader aborts an in-flight publisher after failover.
+	PublicationFence string `json:"publicationFence,omitempty"`
 	// ClusterPolicy is a legacy out-of-band policy override. Current checkpoints
 	// include the policy directly in Pebble and do not write this field.
 	ClusterPolicy *ClusterPolicySnapshot `json:"clusterPolicy,omitempty"`

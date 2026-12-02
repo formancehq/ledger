@@ -34,6 +34,10 @@ const (
 // until every cluster member can apply them during a rolling upgrade.
 const BackupNodeAffinity CapabilityID = 7
 
+// BackupRaftInventory gates publication intents and the per-node SST hash
+// inventory until all voters can decode and apply the new Raft fields.
+const BackupRaftInventory CapabilityID = 6
+
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
 type PreparedProposal struct {
 	required []CapabilityID
@@ -46,7 +50,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupNodeAffinity}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupNodeAffinity, BackupRaftInventory}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {

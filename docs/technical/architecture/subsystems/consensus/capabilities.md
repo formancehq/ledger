@@ -123,6 +123,19 @@ unreadable policy fails the backup rather than allowing legacy GC after a new
 manifest might have been published. Activation cannot be reversed, so an old
 binary cannot rejoin after ID 2 activates.
 
+Capability ID 3 (`BackupRaftInventory`) activates Raft-held destination
+publication metadata and per-node SST inventories after every member supports
+the new `BackupOrder` variants. Before activation, S3 affinity still reads the
+previous manifest and hashes every checkpoint file. After activation, new
+`PublishIntent`, versioned `Complete`, and fenced `Fail` proposals declare ID
+3. The intent is an explicit persisted order variant: replay dispatches from
+that variant and the optional completion/failure fields, never from the current
+policy or node-local state. Old Start/Complete/Fail entries retain their
+released behavior. The new state lives in `ZoneClusterTransient` and is removed
+by cross-cluster restore. This ID also guards mixed-version rollout: no voter
+sees the new variant until all advertise support. Once activated, rollback to a
+binary without ID 3 is not supported; roll forward with a corrected binary.
+
 `StrictAccountTypes` marks CreateTransaction and
 ExecuteNumscript proposals when preparation observes committed activation. For
 marked transactions and Numscript executions, the FSM checks the account type

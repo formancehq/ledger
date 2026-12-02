@@ -656,6 +656,9 @@ message BackupJob {
   // still contain them until their normal retention expires.
   string s3_access_key_id = 15;
   string s3_secret_access_key = 16;
+  // Publication intent is durable before the coordinator replaces the S3
+  // manifest. A successor leader reconciles it before releasing the slot.
+  BackupPublicationIntent publication_intent = 17;
 
   // Backup progress is not tracked through Raft proposals (see cleanup.go);
   // the staleness signal is in-memory leader-local.
@@ -670,6 +673,7 @@ message BackupOrder {
     BackupOrderStart start = 1;
     BackupOrderComplete complete = 2;
     BackupOrderFail fail = 3;
+    BackupPublicationIntent publish_intent = 4;
   }
 }
 
@@ -711,6 +715,27 @@ message BackupOrderComplete {
   uint64 last_applied_index = 4;
   uint64 files_uploaded = 5;
   uint64 segments_uploaded = 6;
+  // S3 ETag observed after publication. The intent supplies the manifest.
+  string manifest_version = 7;
+}
+
+// A publication intent binds one active job to a fully prepared checkpoint.
+// It is committed before the external S3 compare-and-swap.
+message BackupPublicationIntent {
+  fixed64 job_id = 1;
+  bytes manifest_json = 2;
+  string expected_manifest_version = 3;
+  string store_incarnation = 4;
+  uint64 files_uploaded = 5;
+}
+
+// Last successfully published checkpoint for one destination or one executor.
+// This is cluster technical state; cross-cluster restore discards it.
+message BackupPublishedCheckpoint {
+  bytes manifest_json = 1;
+  string manifest_version = 2;
+  uint64 executor_node_id = 3;
+  string store_incarnation = 4;
 }
 
 // BackupOrderFail moves the active entry to the history store with a
@@ -718,6 +743,10 @@ message BackupOrderComplete {
 message BackupOrderFail {
   fixed64 job_id = 1;
   string message = 2;
+  // Present only when a pending S3 writer has been fenced by a different
+  // manifest version. Updates Raft's destination view before freeing it.
+  bytes fenced_manifest_json = 3;
+  string fenced_manifest_version = 4;
 }
 
 // IdempotencyEviction is a deterministic cleanup command proposed by the leader.

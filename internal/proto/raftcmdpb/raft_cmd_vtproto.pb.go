@@ -1786,6 +1786,7 @@ func (m *BackupJob) CloneVT() *BackupJob {
 	r.LastAppliedIndex = m.LastAppliedIndex
 	r.S3AccessKeyId = m.S3AccessKeyId
 	r.S3SecretAccessKey = m.S3SecretAccessKey
+	r.PublicationIntent = m.PublicationIntent.CloneVT()
 	if rhs := m.DestinationKey; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -1845,6 +1846,15 @@ func (m *BackupOrder_Fail) CloneVT() isBackupOrder_Op {
 	}
 	r := new(BackupOrder_Fail)
 	r.Fail = m.Fail.CloneVT()
+	return r
+}
+
+func (m *BackupOrder_PublishIntent) CloneVT() isBackupOrder_Op {
+	if m == nil {
+		return (*BackupOrder_PublishIntent)(nil)
+	}
+	r := new(BackupOrder_PublishIntent)
+	r.PublishIntent = m.PublishIntent.CloneVT()
 	return r
 }
 
@@ -1928,6 +1938,7 @@ func (m *BackupOrderComplete) CloneVT() *BackupOrderComplete {
 	r.LastAppliedIndex = m.LastAppliedIndex
 	r.FilesUploaded = m.FilesUploaded
 	r.SegmentsUploaded = m.SegmentsUploaded
+	r.ManifestVersion = m.ManifestVersion
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -1939,6 +1950,55 @@ func (m *BackupOrderComplete) CloneMessageVT() proto.Message {
 	return m.CloneVT()
 }
 
+func (m *BackupPublicationIntent) CloneVT() *BackupPublicationIntent {
+	if m == nil {
+		return (*BackupPublicationIntent)(nil)
+	}
+	r := new(BackupPublicationIntent)
+	r.JobId = m.JobId
+	r.ExpectedManifestVersion = m.ExpectedManifestVersion
+	r.StoreIncarnation = m.StoreIncarnation
+	r.FilesUploaded = m.FilesUploaded
+	if rhs := m.ManifestJson; rhs != nil {
+		tmpBytes := make([]byte, len(rhs))
+		copy(tmpBytes, rhs)
+		r.ManifestJson = tmpBytes
+	}
+	if len(m.unknownFields) > 0 {
+		r.unknownFields = make([]byte, len(m.unknownFields))
+		copy(r.unknownFields, m.unknownFields)
+	}
+	return r
+}
+
+func (m *BackupPublicationIntent) CloneMessageVT() proto.Message {
+	return m.CloneVT()
+}
+
+func (m *BackupPublishedCheckpoint) CloneVT() *BackupPublishedCheckpoint {
+	if m == nil {
+		return (*BackupPublishedCheckpoint)(nil)
+	}
+	r := new(BackupPublishedCheckpoint)
+	r.ManifestVersion = m.ManifestVersion
+	r.ExecutorNodeId = m.ExecutorNodeId
+	r.StoreIncarnation = m.StoreIncarnation
+	if rhs := m.ManifestJson; rhs != nil {
+		tmpBytes := make([]byte, len(rhs))
+		copy(tmpBytes, rhs)
+		r.ManifestJson = tmpBytes
+	}
+	if len(m.unknownFields) > 0 {
+		r.unknownFields = make([]byte, len(m.unknownFields))
+		copy(r.unknownFields, m.unknownFields)
+	}
+	return r
+}
+
+func (m *BackupPublishedCheckpoint) CloneMessageVT() proto.Message {
+	return m.CloneVT()
+}
+
 func (m *BackupOrderFail) CloneVT() *BackupOrderFail {
 	if m == nil {
 		return (*BackupOrderFail)(nil)
@@ -1946,6 +2006,12 @@ func (m *BackupOrderFail) CloneVT() *BackupOrderFail {
 	r := new(BackupOrderFail)
 	r.JobId = m.JobId
 	r.Message = m.Message
+	r.FencedManifestVersion = m.FencedManifestVersion
+	if rhs := m.FencedManifestJson; rhs != nil {
+		tmpBytes := make([]byte, len(rhs))
+		copy(tmpBytes, rhs)
+		r.FencedManifestJson = tmpBytes
+	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -5483,6 +5549,9 @@ func (this *BackupJob) EqualVT(that *BackupJob) bool {
 	if this.S3SecretAccessKey != that.S3SecretAccessKey {
 		return false
 	}
+	if !this.PublicationIntent.EqualVT(that.PublicationIntent) {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -5586,6 +5655,31 @@ func (this *BackupOrder_Fail) EqualVT(thatIface isBackupOrder_Op) bool {
 		}
 		if q == nil {
 			q = &BackupOrderFail{}
+		}
+		if !p.EqualVT(q) {
+			return false
+		}
+	}
+	return true
+}
+
+func (this *BackupOrder_PublishIntent) EqualVT(thatIface isBackupOrder_Op) bool {
+	that, ok := thatIface.(*BackupOrder_PublishIntent)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if p, q := this.PublishIntent, that.PublishIntent; p != q {
+		if p == nil {
+			p = &BackupPublicationIntent{}
+		}
+		if q == nil {
+			q = &BackupPublicationIntent{}
 		}
 		if !p.EqualVT(q) {
 			return false
@@ -5752,11 +5846,73 @@ func (this *BackupOrderComplete) EqualVT(that *BackupOrderComplete) bool {
 	if this.SegmentsUploaded != that.SegmentsUploaded {
 		return false
 	}
+	if this.ManifestVersion != that.ManifestVersion {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
 func (this *BackupOrderComplete) EqualMessageVT(thatMsg proto.Message) bool {
 	that, ok := thatMsg.(*BackupOrderComplete)
+	if !ok {
+		return false
+	}
+	return this.EqualVT(that)
+}
+func (this *BackupPublicationIntent) EqualVT(that *BackupPublicationIntent) bool {
+	if this == that {
+		return true
+	} else if this == nil || that == nil {
+		return false
+	}
+	if this.JobId != that.JobId {
+		return false
+	}
+	if string(this.ManifestJson) != string(that.ManifestJson) {
+		return false
+	}
+	if this.ExpectedManifestVersion != that.ExpectedManifestVersion {
+		return false
+	}
+	if this.StoreIncarnation != that.StoreIncarnation {
+		return false
+	}
+	if this.FilesUploaded != that.FilesUploaded {
+		return false
+	}
+	return string(this.unknownFields) == string(that.unknownFields)
+}
+
+func (this *BackupPublicationIntent) EqualMessageVT(thatMsg proto.Message) bool {
+	that, ok := thatMsg.(*BackupPublicationIntent)
+	if !ok {
+		return false
+	}
+	return this.EqualVT(that)
+}
+func (this *BackupPublishedCheckpoint) EqualVT(that *BackupPublishedCheckpoint) bool {
+	if this == that {
+		return true
+	} else if this == nil || that == nil {
+		return false
+	}
+	if string(this.ManifestJson) != string(that.ManifestJson) {
+		return false
+	}
+	if this.ManifestVersion != that.ManifestVersion {
+		return false
+	}
+	if this.ExecutorNodeId != that.ExecutorNodeId {
+		return false
+	}
+	if this.StoreIncarnation != that.StoreIncarnation {
+		return false
+	}
+	return string(this.unknownFields) == string(that.unknownFields)
+}
+
+func (this *BackupPublishedCheckpoint) EqualMessageVT(thatMsg proto.Message) bool {
+	that, ok := thatMsg.(*BackupPublishedCheckpoint)
 	if !ok {
 		return false
 	}
@@ -5772,6 +5928,12 @@ func (this *BackupOrderFail) EqualVT(that *BackupOrderFail) bool {
 		return false
 	}
 	if this.Message != that.Message {
+		return false
+	}
+	if string(this.FencedManifestJson) != string(that.FencedManifestJson) {
+		return false
+	}
+	if this.FencedManifestVersion != that.FencedManifestVersion {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -10511,6 +10673,18 @@ func (m *BackupJob) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.PublicationIntent != nil {
+		size, err := m.PublicationIntent.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x8a
+	}
 	if len(m.S3SecretAccessKey) > 0 {
 		i -= len(m.S3SecretAccessKey)
 		copy(dAtA[i:], m.S3SecretAccessKey)
@@ -10706,6 +10880,25 @@ func (m *BackupOrder_Fail) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
 		dAtA[i] = 0x1a
+	}
+	return len(dAtA) - i, nil
+}
+func (m *BackupOrder_PublishIntent) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *BackupOrder_PublishIntent) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.PublishIntent != nil {
+		size, err := m.PublishIntent.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x22
 	}
 	return len(dAtA) - i, nil
 }
@@ -10906,6 +11099,13 @@ func (m *BackupOrderComplete) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if len(m.ManifestVersion) > 0 {
+		i -= len(m.ManifestVersion)
+		copy(dAtA[i:], m.ManifestVersion)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ManifestVersion)))
+		i--
+		dAtA[i] = 0x3a
+	}
 	if m.SegmentsUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SegmentsUploaded))
 		i--
@@ -10940,6 +11140,130 @@ func (m *BackupOrderComplete) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	return len(dAtA) - i, nil
 }
 
+func (m *BackupPublicationIntent) MarshalVT() (dAtA []byte, err error) {
+	if m == nil {
+		return nil, nil
+	}
+	size := m.SizeVT()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *BackupPublicationIntent) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *BackupPublicationIntent) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	if m == nil {
+		return 0, nil
+	}
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.unknownFields != nil {
+		i -= len(m.unknownFields)
+		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.FilesUploaded != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.FilesUploaded))
+		i--
+		dAtA[i] = 0x28
+	}
+	if len(m.StoreIncarnation) > 0 {
+		i -= len(m.StoreIncarnation)
+		copy(dAtA[i:], m.StoreIncarnation)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.StoreIncarnation)))
+		i--
+		dAtA[i] = 0x22
+	}
+	if len(m.ExpectedManifestVersion) > 0 {
+		i -= len(m.ExpectedManifestVersion)
+		copy(dAtA[i:], m.ExpectedManifestVersion)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ExpectedManifestVersion)))
+		i--
+		dAtA[i] = 0x1a
+	}
+	if len(m.ManifestJson) > 0 {
+		i -= len(m.ManifestJson)
+		copy(dAtA[i:], m.ManifestJson)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ManifestJson)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.JobId != 0 {
+		i -= 8
+		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.JobId))
+		i--
+		dAtA[i] = 0x9
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *BackupPublishedCheckpoint) MarshalVT() (dAtA []byte, err error) {
+	if m == nil {
+		return nil, nil
+	}
+	size := m.SizeVT()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *BackupPublishedCheckpoint) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *BackupPublishedCheckpoint) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	if m == nil {
+		return 0, nil
+	}
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.unknownFields != nil {
+		i -= len(m.unknownFields)
+		copy(dAtA[i:], m.unknownFields)
+	}
+	if len(m.StoreIncarnation) > 0 {
+		i -= len(m.StoreIncarnation)
+		copy(dAtA[i:], m.StoreIncarnation)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.StoreIncarnation)))
+		i--
+		dAtA[i] = 0x22
+	}
+	if m.ExecutorNodeId != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.ExecutorNodeId))
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.ManifestVersion) > 0 {
+		i -= len(m.ManifestVersion)
+		copy(dAtA[i:], m.ManifestVersion)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ManifestVersion)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.ManifestJson) > 0 {
+		i -= len(m.ManifestJson)
+		copy(dAtA[i:], m.ManifestJson)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ManifestJson)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
 func (m *BackupOrderFail) MarshalVT() (dAtA []byte, err error) {
 	if m == nil {
 		return nil, nil
@@ -10969,6 +11293,20 @@ func (m *BackupOrderFail) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if len(m.FencedManifestVersion) > 0 {
+		i -= len(m.FencedManifestVersion)
+		copy(dAtA[i:], m.FencedManifestVersion)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.FencedManifestVersion)))
+		i--
+		dAtA[i] = 0x22
+	}
+	if len(m.FencedManifestJson) > 0 {
+		i -= len(m.FencedManifestJson)
+		copy(dAtA[i:], m.FencedManifestJson)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.FencedManifestJson)))
+		i--
+		dAtA[i] = 0x1a
 	}
 	if len(m.Message) > 0 {
 		i -= len(m.Message)
@@ -13965,6 +14303,10 @@ func (m *BackupJob) SizeVT() (n int) {
 	if l > 0 {
 		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
+	if m.PublicationIntent != nil {
+		l = m.PublicationIntent.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -14014,6 +14356,18 @@ func (m *BackupOrder_Fail) SizeVT() (n int) {
 	_ = l
 	if m.Fail != nil {
 		l = m.Fail.SizeVT()
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	return n
+}
+func (m *BackupOrder_PublishIntent) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.PublishIntent != nil {
+		l = m.PublishIntent.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	return n
@@ -14119,6 +14473,63 @@ func (m *BackupOrderComplete) SizeVT() (n int) {
 	if m.SegmentsUploaded != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.SegmentsUploaded))
 	}
+	l = len(m.ManifestVersion)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	n += len(m.unknownFields)
+	return n
+}
+
+func (m *BackupPublicationIntent) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.JobId != 0 {
+		n += 9
+	}
+	l = len(m.ManifestJson)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	l = len(m.ExpectedManifestVersion)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	l = len(m.StoreIncarnation)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.FilesUploaded != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.FilesUploaded))
+	}
+	n += len(m.unknownFields)
+	return n
+}
+
+func (m *BackupPublishedCheckpoint) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.ManifestJson)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	l = len(m.ManifestVersion)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.ExecutorNodeId != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.ExecutorNodeId))
+	}
+	l = len(m.StoreIncarnation)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -14133,6 +14544,14 @@ func (m *BackupOrderFail) SizeVT() (n int) {
 		n += 9
 	}
 	l = len(m.Message)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	l = len(m.FencedManifestJson)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	l = len(m.FencedManifestVersion)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
@@ -25282,6 +25701,42 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 			}
 			m.S3SecretAccessKey = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
+		case 17:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PublicationIntent", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.PublicationIntent == nil {
+				m.PublicationIntent = &BackupPublicationIntent{}
+			}
+			if err := m.PublicationIntent.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -25454,6 +25909,47 @@ func (m *BackupOrder) UnmarshalVT(dAtA []byte) error {
 					return err
 				}
 				m.Op = &BackupOrder_Fail{Fail: v}
+			}
+			iNdEx = postIndex
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PublishIntent", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if oneof, ok := m.Op.(*BackupOrder_PublishIntent); ok {
+				if err := oneof.PublishIntent.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+			} else {
+				v := &BackupPublicationIntent{}
+				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+				m.Op = &BackupOrder_PublishIntent{PublishIntent: v}
 			}
 			iNdEx = postIndex
 		default:
@@ -25966,6 +26462,384 @@ func (m *BackupOrderComplete) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
+		case 7:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ManifestVersion", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ManifestVersion = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return protohelpers.ErrIntOverflow
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: BackupPublicationIntent: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: BackupPublicationIntent: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 1 {
+				return fmt.Errorf("proto: wrong wireType = %d for field JobId", wireType)
+			}
+			m.JobId = 0
+			if (iNdEx + 8) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.JobId = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
+			iNdEx += 8
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ManifestJson", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ManifestJson = append(m.ManifestJson[:0], dAtA[iNdEx:postIndex]...)
+			if m.ManifestJson == nil {
+				m.ManifestJson = []byte{}
+			}
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ExpectedManifestVersion", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ExpectedManifestVersion = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field StoreIncarnation", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.StoreIncarnation = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 5:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field FilesUploaded", wireType)
+			}
+			m.FilesUploaded = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.FilesUploaded |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *BackupPublishedCheckpoint) UnmarshalVT(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return protohelpers.ErrIntOverflow
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: BackupPublishedCheckpoint: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: BackupPublishedCheckpoint: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ManifestJson", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ManifestJson = append(m.ManifestJson[:0], dAtA[iNdEx:postIndex]...)
+			if m.ManifestJson == nil {
+				m.ManifestJson = []byte{}
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ManifestVersion", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ManifestVersion = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ExecutorNodeId", wireType)
+			}
+			m.ExecutorNodeId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.ExecutorNodeId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field StoreIncarnation", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.StoreIncarnation = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -26058,6 +26932,72 @@ func (m *BackupOrderFail) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			m.Message = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field FencedManifestJson", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.FencedManifestJson = append(m.FencedManifestJson[:0], dAtA[iNdEx:postIndex]...)
+			if m.FencedManifestJson == nil {
+				m.FencedManifestJson = []byte{}
+			}
+			iNdEx = postIndex
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field FencedManifestVersion", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.FencedManifestVersion = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex

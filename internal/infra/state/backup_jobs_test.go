@@ -417,6 +417,62 @@ func TestBackupJobsState_CompleteFreesDestinationSlot(t *testing.T) {
 	require.True(t, ok, "destination slot must be free after Complete")
 }
 
+func TestBackupJobsState_PublicationIntentPersistsAndFencesFailure(t *testing.T) {
+	t.Parallel()
+	store := newTempDalStore(t)
+	s := NewBackupJobsState()
+	batch := store.OpenWriteSession()
+	_, _, err := s.Start(batch, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destA(), ExecutorNodeId: 7})
+	require.NoError(t, err)
+	intent := &raftcmdpb.BackupPublicationIntent{JobId: 42, ManifestJson: []byte(`{"checkpoint":{"files":{"000010.sst":{"size":3,"key":"a/data/000010.sst.hash"}}}}`), StoreIncarnation: "incarnation"}
+	require.NoError(t, s.PublishIntent(batch, intent))
+	require.NoError(t, batch.Commit())
+
+	s.Reset()
+	reader, err := store.NewDirectReadHandle()
+	require.NoError(t, err)
+	require.NoError(t, s.RestoreFromStore(reader))
+	require.NoError(t, reader.Close())
+	require.Equal(t, intent.GetStoreIncarnation(), s.ActiveByDestination(destA()).GetPublicationIntent().GetStoreIncarnation())
+
+	_, err = s.Fail(nil, 101, &raftcmdpb.BackupOrderFail{JobId: 42, Message: "orphan"})
+	require.ErrorContains(t, err, "must be fenced")
+	require.NotNil(t, s.ActiveByDestination(destA()))
+	batch = store.OpenWriteSession()
+	_, err = s.Complete(batch, 102, &raftcmdpb.BackupOrderComplete{JobId: 42, ManifestVersion: "etag-1"})
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
+	s.Reset()
+	reader, err = store.NewDirectReadHandle()
+	require.NoError(t, err)
+	historyBytes, closer, err := reader.Get(backupJobHistoryKey(102, CanonicalDestinationKey(destA())))
+	require.NoError(t, err)
+	var history raftcmdpb.BackupJob
+	require.NoError(t, history.UnmarshalVT(historyBytes))
+	require.NoError(t, closer.Close())
+	require.Nil(t, history.GetPublicationIntent(), "terminal history must not duplicate every SST hash")
+	require.NoError(t, s.RestoreFromStore(reader))
+	require.NoError(t, reader.Close())
+	require.Equal(t, uint64(7), s.PublishedByDestination(destA()).GetExecutorNodeId())
+	require.Equal(t, "etag-1", s.PublishedByDestination(destA()).GetManifestVersion())
+	require.Equal(t, "incarnation", s.PublishedByNode(7).GetStoreIncarnation())
+	require.Nil(t, s.PublishedByNode(8), "another node's SST numbers are unrelated")
+}
+
+func TestBackupJobsState_FencedFailureUpdatesDestinationWithoutNodeHashInventory(t *testing.T) {
+	t.Parallel()
+	s := NewBackupJobsState()
+	_, _, err := s.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destA(), ExecutorNodeId: 7})
+	require.NoError(t, err)
+	require.NoError(t, s.PublishIntent(nil, &raftcmdpb.BackupPublicationIntent{JobId: 42, ManifestJson: []byte(`{"checkpoint":{}}`), StoreIncarnation: "node-7"}))
+	_, err = s.Fail(nil, 101, &raftcmdpb.BackupOrderFail{JobId: 42, FencedManifestJson: []byte(`{"executorNodeId":3,"checkpoint":{}}`), FencedManifestVersion: "etag-fence"})
+	require.NoError(t, err)
+	require.Nil(t, s.ActiveByDestination(destA()))
+	require.Equal(t, uint64(3), s.PublishedByDestination(destA()).GetExecutorNodeId())
+	require.Equal(t, "etag-fence", s.PublishedByDestination(destA()).GetManifestVersion())
+	require.Nil(t, s.PublishedByNode(7), "aborted checkpoint must not become node inventory")
+}
+
 func TestBackupJobsState_FailFreesDestinationSlot(t *testing.T) {
 	t.Parallel()
 

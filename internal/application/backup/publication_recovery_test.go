@@ -1,0 +1,137 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
+	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+)
+
+func publicationTestJob(t *testing.T, expectedVersion string) (*raftcmdpb.BackupJob, *backupinfra.Manifest) {
+	t.Helper()
+	hash := sha256.Sum256([]byte("sst"))
+	manifest := &backupinfra.Manifest{ExecutorNodeID: 7, Checkpoint: &backupinfra.CheckpointManifest{LastAppliedIndex: 100, LastLogSequence: 20, LastAuditSequence: 19, Files: map[string]backupinfra.CheckpointFile{"000010.sst": {Size: 3, Key: backupinfra.CheckpointFileKey("bucket", "000010.sst", hex.EncodeToString(hash[:]))}}}}
+	data, err := json.Marshal(manifest)
+	require.NoError(t, err)
+
+	return &raftcmdpb.BackupJob{JobId: 42, Kind: raftcmdpb.BackupKind_BACKUP_KIND_FULL, Destination: &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "test"}}}, StartedAtAppliedIndex: 10, PublicationIntent: &raftcmdpb.BackupPublicationIntent{JobId: 42, ManifestJson: data, ExpectedManifestVersion: expectedVersion, FilesUploaded: 2}}, manifest
+}
+
+func TestPublicationRecoveryCompletesManifestAlreadyPublished(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storage := newRemoteStorage()
+	job, prepared := publicationTestJob(t, "")
+	require.NoError(t, backupinfra.WriteManifest(ctx, storage, backupinfra.ManifestKey("bucket"), prepared))
+	ctrl := gomock.NewController(t)
+	proposer := NewMockProposer(ctrl)
+	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, p *raftcmdpb.Proposal) error {
+		complete := p.GetBatch().GetTechnicalUpdates()[0].GetBackupOrder().GetComplete()
+		require.NotNil(t, complete)
+		require.Equal(t, uint64(42), complete.GetJobId())
+		require.Equal(t, uint64(100), complete.GetLastAppliedIndex())
+		require.Equal(t, "B", complete.GetManifestVersion())
+
+		return nil
+	})
+	c := NewCleanup(nil, proposer, nil, nil, logging.Testing())
+	require.NoError(t, c.reconcilePublicationWithStorage(ctx, job, storage))
+}
+
+func TestPublishWithIntentCommitsBeforeManifestSwap(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storage := newRemoteStorage()
+	job, prepared := publicationTestJob(t, "")
+	for _, file := range prepared.Checkpoint.Files {
+		require.NoError(t, storage.PutFile(ctx, file.Key, bytes.NewReader([]byte("sst")), 3))
+	}
+	ctrl := gomock.NewController(t)
+	proposer := NewMockProposer(ctrl)
+	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, p *raftcmdpb.Proposal) error {
+		intent := p.GetBatch().GetTechnicalUpdates()[0].GetBackupOrder().GetPublishIntent()
+		require.NotNil(t, intent)
+		require.Equal(t, uint64(42), intent.GetJobId())
+		_, _, err := backupinfra.ReadManifestVersioned(ctx, storage, backupinfra.ManifestKey("bucket"))
+		require.NoError(t, err)
+		reader, err := storage.GetFile(ctx, backupinfra.ManifestKey("bucket"))
+		require.ErrorIs(t, err, backupinfra.ErrFileNotFound, "manifest must not exist before Raft intent")
+		if reader != nil {
+			_ = reader.Close()
+		}
+
+		return nil
+	})
+	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry())
+	report := &remoteResult{Manifest: prepared, Result: &backupinfra.Result{FilesUploaded: 1}, StoreIncarnation: "node-7-store"}
+	version, pending, err := o.publishWithIntent(ctx, storage, job.GetDestination(), &backupinfra.Manifest{}, "", 42, 7, report)
+	require.NoError(t, err)
+	require.True(t, pending)
+	require.Equal(t, "B", version)
+	published, _, err := backupinfra.ReadManifestVersioned(ctx, storage, backupinfra.ManifestKey("bucket"))
+	require.NoError(t, err)
+	require.Equal(t, uint64(7), published.ExecutorNodeID)
+}
+
+func TestPublicationRecoveryFencesDelayedPreviousLeader(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storage := newRemoteStorage()
+	old := &backupinfra.Manifest{ExecutorNodeID: 3, Checkpoint: &backupinfra.CheckpointManifest{Files: map[string]backupinfra.CheckpointFile{"000009.sst": {Size: 2, Key: "bucket/data/000009.sst.hash"}}}}
+	require.NoError(t, backupinfra.WriteManifest(ctx, storage, backupinfra.ManifestKey("bucket"), old))
+	job, _ := publicationTestJob(t, "B")
+	ctrl := gomock.NewController(t)
+	proposer := NewMockProposer(ctrl)
+	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, p *raftcmdpb.Proposal) error {
+		fail := p.GetBatch().GetTechnicalUpdates()[0].GetBackupOrder().GetFail()
+		require.NotNil(t, fail)
+		require.Equal(t, "C", fail.GetFencedManifestVersion())
+		var fenced backupinfra.Manifest
+		require.NoError(t, json.Unmarshal(fail.GetFencedManifestJson(), &fenced))
+		require.NotEmpty(t, fenced.PublicationFence)
+		require.Equal(t, old.Checkpoint.Files, fenced.Checkpoint.Files)
+
+		return nil
+	})
+	c := NewCleanup(nil, proposer, nil, nil, logging.Testing())
+	require.NoError(t, c.reconcilePublicationWithStorage(ctx, job, storage))
+	_, version, err := backupinfra.ReadManifestVersioned(ctx, storage, backupinfra.ManifestKey("bucket"))
+	require.NoError(t, err)
+	require.Equal(t, "C", version)
+	err = backupinfra.WriteManifestIfVersion(ctx, storage, backupinfra.ManifestKey("bucket"), &backupinfra.Manifest{}, "B")
+	require.ErrorIs(t, err, backupinfra.ErrManifestVersionChanged, "delayed prior leader must be fenced")
+}
+
+func TestPublicationRecoveryFencesMissingFirstManifest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storage := newRemoteStorage()
+	job, prepared := publicationTestJob(t, "")
+	ctrl := gomock.NewController(t)
+	proposer := NewMockProposer(ctrl)
+	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, p *raftcmdpb.Proposal) error {
+		require.NotNil(t, p.GetBatch().GetTechnicalUpdates()[0].GetBackupOrder().GetFail())
+
+		return nil
+	})
+	c := NewCleanup(nil, proposer, nil, nil, logging.Testing())
+	require.NoError(t, c.reconcilePublicationWithStorage(ctx, job, storage))
+	fence, version, err := backupinfra.ReadManifestVersioned(ctx, storage, backupinfra.ManifestKey("bucket"))
+	require.NoError(t, err)
+	require.NotEmpty(t, version)
+	require.Error(t, backupinfra.ValidateCheckpointOnlyManifest(fence), "a fence on a new chain is not a restore point")
+	for _, file := range prepared.Checkpoint.Files {
+		require.NoError(t, storage.PutFile(ctx, file.Key, bytes.NewReader([]byte("sst")), 3))
+	}
+	require.NoError(t, backupinfra.PublishPreparedBackup(ctx, storage, "bucket", fence, version, prepared, 7))
+}

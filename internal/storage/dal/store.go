@@ -159,6 +159,7 @@ func ValidateFreshRestoreTarget(dataDir string) error {
 // It stores balances and account metadata.
 type Store struct {
 	dbMu              sync.RWMutex // protects DB lifecycle (RestoreCheckpoint, Close)
+	incarnationMu     sync.Mutex   // serializes first creation of the local SST namespace ID
 	snapshotMu        sync.Mutex   // serializes checkpoint creation (currentCheckPoint counter)
 	db                *pebble.DB
 	opts              *pebble.Options
@@ -381,6 +382,10 @@ const (
 	// It survives in-cluster recovery/snapshot sync and is cleared when a
 	// backup is restored into a different cluster.
 	SubTransientDrainState byte = 0x03
+	// Published checkpoint metadata is technical cluster state. It is removed
+	// by cross-cluster restore, unlike the checkpoint's business data.
+	SubTransientBackupPublishedDestination byte = 0x04
+	SubTransientBackupPublishedNode        byte = 0x05
 )
 
 // ---------------------------------------------------------------------------
@@ -1518,6 +1523,12 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	// Verify the checkpoint exists
 	if _, err := os.Stat(checkpointDir); err != nil {
 		return fmt.Errorf("checkpoint %d not found: %w", checkpointID, err)
+	}
+	// The replacement may carry the same SST numbers as this node's previous
+	// DB but completely different bytes. Invalidate its Raft hash inventory
+	// before the first possible live/ swap; a rollback only causes rehashing.
+	if _, err := s.rotateStoreIncarnation(); err != nil {
+		return fmt.Errorf("rotating store incarnation before restore: %w", err)
 	}
 
 	liveDirectory := filepath.Join(s.dataDir, liveDir)
