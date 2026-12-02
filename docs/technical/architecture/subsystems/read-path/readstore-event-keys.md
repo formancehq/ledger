@@ -57,6 +57,18 @@ legacy sequence. A malformed event makes the current GC slice fail without
 committing its queued deletes; the builder retries that zone and reports the
 error until the corrupt row is repaired.
 
+Account-by-asset (`0x0C`) has only `ADD` events, so its point readers avoid a
+linear walk through repeated touches of the same account. Forward resolution
+checks the first event in each group (and one following event if an invisible
+RC.5 row precedes a later backfill), then seeks past the account terminator.
+Reverse resolution seeks to the latest event at or below the pin, checks a
+possible RC.5 row, then seeks to the preceding account. Both directions use
+at most two seeks and two decoded rows per account group, independent of the
+number of touches in that group. This is an iterator-operation bound, not a
+constant disk-I/O guarantee: Pebble seeks still depend on its table layout.
+The generic metadata and exists readers continue to fold all events in each
+group because their `DEL` transitions can change the verdict.
+
 A transition away from a value therefore writes into *two* ranges: an `ADD` in
 the new value's range and a `DEL` in the old value's own range. Without the
 second write, "does E match V at P?" could not be answered from V's range
