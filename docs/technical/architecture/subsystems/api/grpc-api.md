@@ -774,22 +774,18 @@ This status correction preserves protocol revision 40 and changes no protobuf
 fields, committed state, audit records, snapshots, or backups. During a rolling
 upgrade, older nodes can still return `UNKNOWN` for this shutdown condition.
 
-A revert prepared while a cluster member lacks capability ID 2, or while its
-activation is pending, returns `UNAVAILABLE` with `ErrorInfo.reason` set to
-`CAPABILITY_UNAVAILABLE`. A capability-gate rejection occurs before Raft
-submission. Retry the same
-request and idempotency key after all members advertise ID 2 and activation
-commits. This changes status behavior without changing protobuf fields or
-protocol revision 40.
+A revert prepared while a cluster member lacks capability ID 2 returns
+`UNAVAILABLE` with `ErrorInfo.reason` set to `CAPABILITY_UNAVAILABLE` before
+Raft submission. Once all members advertise ID 2, admission waits for
+activation; its request deadline may expire during that wait. Retry the same
+request and idempotency key after activation commits. This changes status
+behavior without changing protobuf fields or protocol revision 40.
 
 All business errors carry an `ErrorInfo` detail with a machine-readable reason. The reason constants are defined in `internal/domain/processing/errors.go` and shared between server and client.
 
-For a revert requiring capability ID 2, a member that still lacks the capability
-causes `Unavailable` with `CAPABILITY_UNAVAILABLE` before Raft submission.
-When all members advertise ID 2 but activation has not committed, admission
-waits and re-prepares the request. If its deadline expires, callers receive the
-deadline error rather than `CAPABILITY_UNAVAILABLE`; retry with the same
-idempotency key after activation.
+When activation is pending, admission re-prepares the request until it commits.
+If the request deadline expires first, gRPC reports `UNAVAILABLE` without
+the `CAPABILITY_UNAVAILABLE` reason.
 
 The caller-attribution guard is not a business error: it is an internal
 trust-boundary violation. It has no `ErrorReason`, `ErrorInfo`, or public
