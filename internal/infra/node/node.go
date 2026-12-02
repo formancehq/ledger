@@ -3978,7 +3978,7 @@ func (node *Node) checkAndPromoteLearners() error {
 				node.logger.WithFields(map[string]any{
 					"node_id":    id,
 					"instanceID": hex.EncodeToString(instanceID),
-				}).Infof("Auto-promote: refusing blacklisted learner (EN-1045); operator must forget-removed to re-admit")
+				}).Infof("Auto-promote: refusing blacklisted learner (EN-1045); removed identity cannot rejoin")
 
 				continue
 			}
