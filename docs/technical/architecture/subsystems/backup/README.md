@@ -54,6 +54,10 @@ completed checkpoint directory; neither SST-only selection nor filename-only
 comparison is valid. Pebble's `MANIFEST-NNNNNN` can grow without changing its
 name. Every file is hashed and stored under a content-addressed key, so
 unchanged bytes are reused and published objects are never overwritten.
+The `Backup preparation phases completed` log records elapsed milliseconds for
+preflight, flush, checkpoint creation, hashing, manifest read, object listing,
+diff, upload, and checkpoint read, together with hashed and uploaded byte counts.
+These phase timings end before manifest publication and Raft completion.
 
 The checkpoint includes the applied Raft index and last log/audit sequences.
 A transaction confirmed before capture is in the checkpoint, whether in an SST
