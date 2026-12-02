@@ -1600,6 +1600,40 @@ Prepared queries replace schema-defined v2 query templates, executed through
 cursor envelopes retain intentional v3 semantics. The LIST policy follows the
 existing v3 paged-list default/cap rather than introducing a rejection limit.
 
+#### Migrating v2.4 query-template variables
+
+V2.4 interpolated both `$name` and `${name}` within string filter values. V3
+prepared queries bind a parameter to an entire value: in a structured filter use
+`{"$param":"name"}`, and in a textual filter use an unquoted `$name` operand.
+Quoted strings, including `"$name"`, `"${name}"` and `"banks:${iban}:"`, are
+literal strings in v3. Copying an old template without translating its variables can
+therefore create a valid query that matches the wrong data.
+
+Keep interpolation in the client. For a whole-value reference, translate
+`{"$match":{"address":"${account}"}}` to
+`{"$match":{"address":{"$param":"account"}}}` and supply the complete
+address as the `account` execution parameter. For inline interpolation, translate
+`{"$match":{"address":"banks:${iban}"}}` to
+`{"$match":{"address":{"$param":"address"}}}`. Construct the `address`
+parameter as `"banks:" + iban` in the client before execution.
+
+Check whether the old address filter matched exactly or by prefix. In the
+structured JSON form, a parameterized address match is exact; a trailing `:`
+denotes a prefix only for a hardcoded value. For a dynamic prefix such as
+`"banks:${iban}:"`, create one REST prepared query with the textual filter
+`address ^= $prefix`. At execution, construct the complete `prefix` parameter
+as `"banks:" + iban + ":"` in the client. The textual `^=` operator retains
+prefix matching without changing the prepared query for each value.
+
+Review every v2 string value containing `$name` or `${name}` before migrating a
+template, including metadata, address, source, destination and reference conditions.
+An unquoted `$name` operand in a v3 textual filter is a parameter reference;
+`"$name"` in a quoted textual filter or JSON string is a literal.
+V3 does not expand inline placeholders or reject legacy-looking strings. Keep
+literal values containing `$`, `$name` or `${name}` valid; a blanket rejection would
+change the meaning of legitimate filters. Migrate old templates explicitly
+instead of relying on server-side detection.
+
 A page token is relative to the requested order, so every page of a walk
 repeats the same `reverse` and filter.
 
