@@ -30,10 +30,13 @@ change. Existing Raft and peer-row formats do not change; rolling upgrades
 must keep the old member rows intact. A replica that already lost the bootstrap
 row before upgrading cannot infer its identity from the historical Raft log.
 
-A joining member with an index-0 WAL snapshot and no persisted cluster
-configuration fetches a donor checkpoint before applying retained Raft entries.
-This remains true if Raft promotes it to voter before synchronization. A
-learner that already installed a checkpoint with the committed configuration
+A joining member with no persisted cluster configuration fetches a donor
+checkpoint before applying retained Raft entries, regardless of its WAL
+snapshot index. This remains true if Raft promotes it to voter before
+synchronization or if it restarts after rejecting a checkpoint that predates
+the first committed configuration. The sole bootstrap voter has no donor and
+establishes its initial state locally. A learner that already installed a
+checkpoint with the committed configuration
 can restart without another transfer. If the checkpoint predates the first
 committed `ClusterConfig`, the member stays out of sync and retries. A usable
 checkpoint supplies the persisted cache epoch; replaying the first

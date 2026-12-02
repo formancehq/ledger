@@ -16,11 +16,14 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/spool"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
@@ -50,13 +53,17 @@ func (f checkpointDirectoryFetcher) FetchSnapshot(_ context.Context, targetDir s
 }
 
 func testJoinCheckpoint(t *testing.T, withConfig bool) string {
+	return testJoinCheckpointAtIndex(t, 1, withConfig)
+}
+
+func testJoinCheckpointAtIndex(t *testing.T, index uint64, withConfig bool) string {
 	t.Helper()
 	store, err := dal.NewStore(t.TempDir(), logging.Testing(), noop.NewMeterProvider().Meter("donor"), dal.DefaultConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	seedApplierAuditKey(t, store)
 	batch := store.OpenWriteSession()
-	require.NoError(t, state.SetAppliedIndex(batch, 1))
+	require.NoError(t, state.SetAppliedIndex(batch, index))
 	if withConfig {
 		require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig},
 			&commonpb.PersistedClusterState{Config: &commonpb.ClusterConfig{RotationThreshold: 1000}, CacheEpoch: 1}))
@@ -68,6 +75,51 @@ func testJoinCheckpoint(t *testing.T, withConfig bool) string {
 	require.NoError(t, err)
 
 	return path
+}
+
+func reopenJoinApplier(t *testing.T, previous *testApplierSetup, threshold uint64) *testApplierSetup {
+	t.Helper()
+	dataDir := previous.store.DataDir()
+	require.NoError(t, previous.store.Close())
+	require.NoError(t, previous.spool.Close())
+	require.NoError(t, previous.wal.Close())
+
+	logger := logging.Testing()
+	meterProvider := noop.NewMeterProvider()
+	meter := meterProvider.Meter("restarted-joiner")
+	store, err := dal.NewStore(dataDir, logger, meter, dal.DefaultConfig())
+	require.NoError(t, err)
+	w, err := wal.New(previous.walDir, logger, meter)
+	require.NoError(t, err)
+	sp, err := spool.NewDefault(spool.DefaultSpoolConfig{Dir: t.TempDir()})
+	require.NoError(t, err)
+	c, err := cache.New(threshold, nil)
+	require.NoError(t, err)
+	registry := state.NewStateRegistry(c, attributes.New())
+	fsm, err := state.NewMachine(
+		logger, registry, state.NewCacheSnapshotter(logger, registry, nil), store,
+		dal.NewSentinelFactory(store, false), meterProvider, nil, state.NewSharedState(),
+		newNoopNotifier(t), nil, "test-cluster", 0,
+		func(*raftpb.Entry, *dal.WriteSession) error { return nil }, state.NoopCapabilityPolicyCommitHandler,
+	)
+	require.NoError(t, err)
+	recovery := state.NewRecovery(fsm, store)
+	require.NoError(t, recovery.RecoverState())
+	synchronizer := state.NewSynchronizer(fsm, recovery, dal.NewIncomingRestoreFactory(store))
+	responses := make(LocalResponses, 1024)
+	applier, err := NewApplier(fsm, recovery, synchronizer, sp, store, w, logger, meter,
+		0, 1000, nil, noopSnapshotMembership{}, responses)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = store.Close()
+		_ = sp.Close()
+		_ = w.Close()
+	})
+
+	return &testApplierSetup{
+		applier: applier, store: store, wal: w, walDir: previous.walDir,
+		spool: sp, fsm: fsm, stop: make(chan struct{}), responseSink: responses,
+	}
 }
 
 func TestFreshJoinRejectsPreConfigCheckpointThenReplaysAfterRetry(t *testing.T) {
@@ -112,6 +164,70 @@ func TestFreshJoinRejectsPreConfigCheckpointThenReplaysAfterRetry(t *testing.T) 
 	case <-time.After(5 * time.Second):
 		t.Fatal("applier did not stop")
 	}
+}
+
+// A rejected donor checkpoint can bring Pebble up to a nonzero Raft snapshot
+// index without installing the first ClusterConfig. Restart must preserve the
+// join gate even though IsStoreUpToDate now reports true.
+func TestFreshJoinRestartAfterPreConfigCheckpointKeepsGate(t *testing.T) {
+	t.Parallel()
+	setup := newTestApplierSetup(t)
+	confState := &raftpb.ConfState{Voters: []uint64{2}, Learners: []uint64{1}}
+	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: new(uint64(1)), Commit: new(uint64(2))},
+		[]*raftpb.Entry{{Index: new(uint64(1)), Term: new(uint64(1))}, {Index: new(uint64(2)), Term: new(uint64(1))}}))
+	require.NoError(t, setup.wal.CreateSnapshot(2, confState, nil))
+	config := commands.NewCommand()
+	config.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
+	config.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{
+		ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: 1000},
+	}}}
+	configData, err := config.MarshalVT()
+	require.NoError(t, err)
+	business, _ := makeCreateLedgerEntry(t, 4, "after-restart-checkpoint")
+	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: new(uint64(1)), Commit: new(uint64(4))},
+		[]*raftpb.Entry{{Index: new(uint64(3)), Term: new(uint64(1)), Data: configData}, business}))
+	firstProvider := &checkpointSequenceProvider{paths: []string{
+		testJoinCheckpointAtIndex(t, 2, false),
+	}}
+	setup.applier.snapshotFetcherProvider = firstProvider
+	n := newSyncDonorTestNode(t, setup, []uint64{2}, 2)
+	require.EqualValues(t, statusOutOfSync, setup.applier.Status())
+	runDone := make(chan error, 1)
+	go func() { runDone <- setup.applier.Run(t.Context(), setup.stop) }()
+	n.retryReadySnapshotSync(setup.stop, raft.Ready{})
+	require.Eventually(t, func() bool {
+		return firstProvider.calls.Load() == 1 && setup.applier.Status() == statusOutOfSync
+	}, 5*time.Second, 10*time.Millisecond, "checkpoint without config must be rejected after it is durably restored")
+	require.Equal(t, uint64(2), setup.fsm.LastAppliedIndex())
+	require.Nil(t, setup.fsm.State.LastClusterConfig)
+	close(setup.stop)
+	require.NoError(t, <-runDone)
+
+	restarted := reopenJoinApplier(t, setup, 5000)
+	restarted.applier.snapshotFetcherProvider = &checkpointSequenceProvider{paths: []string{
+		testJoinCheckpointAtIndex(t, 3, true),
+	}}
+	restartedNode := newSyncDonorTestNode(t, restarted, []uint64{2}, 2)
+	storeUpToDate, err := restarted.applier.synchronizer.IsStoreUpToDate(t.Context())
+	require.NoError(t, err)
+	require.True(t, storeUpToDate, "the checkpoint left Pebble at the WAL snapshot index")
+	require.True(t, restarted.applier.requireJoinConfig)
+	require.EqualValues(t, statusOutOfSync, restarted.applier.Status(), "restart must not replay the retained config entry")
+	require.Equal(t, uint64(2), restarted.fsm.LastAppliedIndex())
+	require.Nil(t, restarted.fsm.State.LastClusterConfig)
+	require.Equal(t, uint64(1), restarted.fsm.Registry.Cache.Epoch())
+	require.NoError(t, restarted.spool.AppendCommittedEntries(t.Context(), business))
+	restartedDone := make(chan error, 1)
+	go func() { restartedDone <- restarted.applier.Run(t.Context(), restarted.stop) }()
+	restartedNode.retryReadySnapshotSync(restarted.stop, raft.Ready{})
+	require.Eventually(t, func() bool {
+		return restarted.applier.Status() == statusNormal
+	}, 5*time.Second, 10*time.Millisecond, "restarted joiner must fetch a checkpoint containing ClusterConfig")
+	require.Equal(t, uint64(4), restarted.fsm.LastAppliedIndex())
+	require.Equal(t, uint64(1), restarted.fsm.Registry.Cache.Epoch(), "donor epoch must survive restart")
+	require.True(t, listLedgerContains(restarted.store, "after-restart-checkpoint"))
+	close(restarted.stop)
+	require.NoError(t, <-restartedDone)
 }
 
 func seedRecoveredClusterConfig(t *testing.T, setup *testApplierSetup, epoch uint64) {
