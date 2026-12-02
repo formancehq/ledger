@@ -778,8 +778,8 @@ type peerConnection struct {
 	clusterID              string
 	bufferSize             int
 	requestMaxBytes        int
-	afterBatchSent         func() // test hook after each batch sent from a Ready
-	afterPongAccepted      func() // test hook after the matching pong is processed
+	afterBatchSent         func()           // test hook after each batch sent from a Ready
+	afterPongAccepted      func()           // test hook after the matching pong is processed
 	probeTicks             <-chan time.Time // injected probe schedule for transport tests
 	pendingResponseCounter metric.Int64UpDownCounter
 	pingLatency            metric.Float64Histogram
