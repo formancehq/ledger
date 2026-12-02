@@ -5,7 +5,7 @@ Admission (`internal/application/admission`) prepares Raft proposals. Client `Ap
 ## Documents
 
 Admission invokes generated `ValidateInput` checks for ledger-scoped order
-names, explicit posting amounts, addresses and assets, prepared-query update targets, query presence and names,
+names and payload selection, explicit posting amounts, addresses and assets, prepared-query update targets, query presence and names,
 posting colors, sink configuration presence, names and selected URL syntax,
 mirror source URL syntax and IAM regions, transaction reference
 lengths, account-type removal names, and signing public-key lengths before proposing

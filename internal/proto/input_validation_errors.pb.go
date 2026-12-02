@@ -57,6 +57,10 @@ type NumscriptNameRequired struct{ FieldError }
 
 func (e *NumscriptNameRequired) Unwrap() error { return &e.FieldError }
 
+type OrderPayloadRequired struct{ FieldError }
+
+func (e *OrderPayloadRequired) Unwrap() error { return &e.FieldError }
+
 type PostingAmountRequired struct{ FieldError }
 
 func (e *PostingAmountRequired) Unwrap() error { return &e.FieldError }

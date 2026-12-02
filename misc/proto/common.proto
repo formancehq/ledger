@@ -75,7 +75,8 @@ extend google.protobuf.MessageOptions {
   bool ledger_json_manual = 71005;
 }
 
-// Input-only field rules. Decoding historical records never invokes them.
+// Legacy input rules retained for descriptor compatibility. New annotations
+// use input_rules below. Decoding historical records never invokes either.
 extend google.protobuf.FieldOptions {
   bool required_for_input = 71006;
   bool non_zero_for_input = 71007;
@@ -89,11 +90,34 @@ extend google.protobuf.FieldOptions {
   InputURLRule url_for_input = 71018;
 }
 
-// Input-only oneof presence. A selected arm may still carry its zero value.
+// Legacy oneof presence rule retained for descriptor compatibility.
 extend google.protobuf.OneofOptions {
   bool required_oneof_for_input = 71012;
   string oneof_input_error_message = 71013;
   string oneof_input_error_code = 71014;
+}
+
+// Each input constraint owns its public error. Rules are evaluated in their
+// declaration order; the generator rejects invalid or duplicate constraints.
+message InputValidationRule {
+  string error_message = 1;
+  string error_code = 2;
+  oneof constraint {
+    bool required = 3;
+    bool non_zero = 4;
+    uint32 max_bytes = 5;
+    uint32 exact_bytes = 6;
+    string regex = 7;
+    InputURLRule url = 8;
+  }
+}
+
+extend google.protobuf.FieldOptions {
+  repeated InputValidationRule input_rules = 71019;
+}
+
+extend google.protobuf.OneofOptions {
+  InputValidationRule oneof_input_rule = 71020;
 }
 
 // ============================================================================
@@ -150,36 +174,48 @@ message Uint256 {
 // Posting represents a single posting in a transaction
 message Posting {
   string source = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger account address must not be empty",
-    (common.input_error_code) = "ACCOUNT_ADDRESS_EMPTY"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger account address must not be empty"
+      error_code: "ACCOUNT_ADDRESS_EMPTY"
+    }
   ];
   string destination = 2 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger account address must not be empty",
-    (common.input_error_code) = "ACCOUNT_ADDRESS_EMPTY"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger account address must not be empty"
+      error_code: "ACCOUNT_ADDRESS_EMPTY"
+    }
   ];
   Uint256 amount = 3 [
-    (common.required_for_input) = true,
-    (common.input_error_message) = "posting amount is required",
-    (common.input_error_code) = "POSTING_AMOUNT_REQUIRED"
+    (common.input_rules) = {
+      required: true
+      error_message: "posting amount is required"
+      error_code: "POSTING_AMOUNT_REQUIRED"
+    }
   ];
   string asset = 4 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "asset must match [A-Z][A-Z0-9]{0,16}(/[1-9][0-9]{0,2})? with precision in [1, 255]",
-    (common.input_error_code) = "ASSET_INVALID"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "asset must match [A-Z][A-Z0-9]{0,16}(/[1-9][0-9]{0,2})? with precision in [1, 255]"
+      error_code: "ASSET_INVALID"
+    }
   ];
   // Color of the funds being moved. The empty string is the "uncolored" bucket
   // and is treated as just another color from a segregation standpoint.
   // Empty selects the uncolored bucket. The FSM retains the same check for
   // script-produced postings and historical orders.
   string color = 5 [
-    (max_bytes_for_input) = 32,
-    (input_error_message) = "color exceeds maximum length of 32 bytes",
-    (input_error_code) = "COLOR_TOO_LONG",
-    (regex_for_input) = "^[A-Z]*$",
-    (regex_input_error_message) = "color must match ^[A-Z]*$ (uppercase letters only)",
-    (regex_input_error_code) = "COLOR_INVALID"
+    (common.input_rules) = {
+      max_bytes: 32
+      error_message: "color exceeds maximum length of 32 bytes"
+      error_code: "COLOR_TOO_LONG"
+    },
+    (common.input_rules) = {
+      regex: "^[A-Z]*$"
+      error_message: "color must match ^[A-Z]*$ (uppercase letters only)"
+      error_code: "COLOR_INVALID"
+    }
   ];
 }
 
@@ -765,14 +801,18 @@ message SinkConfig {
 	option (ledger_json) = true;
   // Stable identifier for per-sink cursor and status keys.
   string name = 1 [
-    (non_zero_for_input) = true,
-    (input_error_message) = "sink name and one sink type are required",
-    (input_error_code) = "SINK_CONFIG_INCOMPLETE"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "sink name and one sink type are required"
+      error_code: "SINK_CONFIG_INCOMPLETE"
+    }
   ];
   oneof type {
-    option (required_oneof_for_input) = true;
-    option (oneof_input_error_message) = "sink name and one sink type are required";
-    option (oneof_input_error_code) = "SINK_CONFIG_INCOMPLETE";
+    option (oneof_input_rule) = {
+      required: true
+      error_message: "sink name and one sink type are required"
+      error_code: "SINK_CONFIG_INCOMPLETE"
+    };
     NatsSinkConfig nats = 2;
     ClickHouseSinkConfig clickhouse = 3;
     KafkaSinkConfig kafka = 4;
@@ -806,17 +846,19 @@ message NatsSinkConfig {
 	option (ledger_json) = true;
   string url = 1 [
     (sensitive_url) = true,
-    (url_for_input) = {
-      schemes: "nats"
-      schemes: "tls"
-      schemes: "ws"
-      schemes: "wss"
-      allow_empty_host: true
-      split_commas: true
-      trim_space: true
-    },
-    (input_error_message) = "sink.nats.url must contain explicit nats://, tls://, ws:// or wss:// server URLs",
-    (input_error_code) = "SINK_NATS_URL_INVALID"
+    (common.input_rules) = {
+      url: {
+        schemes: "nats"
+        schemes: "tls"
+        schemes: "ws"
+        schemes: "wss"
+        allow_empty_host: true
+        split_commas: true
+        trim_space: true
+      }
+      error_message: "sink.nats.url must contain explicit nats://, tls://, ws:// or wss:// server URLs"
+      error_code: "SINK_NATS_URL_INVALID"
+    }
   ]; // may embed a token in the userinfo position
   string topic = 2;
 }
@@ -826,13 +868,15 @@ message ClickHouseSinkConfig {
 	option (ledger_json) = true;
   string dsn = 1 [
     (sensitive_url) = true,
-    (url_for_input) = {
-      schemes: "clickhouse"
-      schemes: "http"
-      schemes: "https"
-    },
-    (input_error_message) = "sink.clickhouse.dsn must be a clickhouse://, http:// or https:// URL with a host",
-    (input_error_code) = "SINK_CLICKHOUSE_URL_INVALID"
+    (common.input_rules) = {
+      url: {
+        schemes: "clickhouse"
+        schemes: "http"
+        schemes: "https"
+      }
+      error_message: "sink.clickhouse.dsn must be a clickhouse://, http:// or https:// URL with a host"
+      error_code: "SINK_CLICKHOUSE_URL_INVALID"
+    }
   ]; // e.g. "clickhouse://user:pass@host:9000/db"
   string table = 2;  // Table name (default: "ledger_events")
 }
@@ -2098,13 +2142,15 @@ message HttpMirrorSourceConfig {
 	option (ledger_json) = true;
   string base_url = 1 [
     (sensitive_url) = true,
-    (url_for_input) = {
-      schemes: "http"
-      schemes: "https"
-      parse_with_net_url: true
-    },
-    (input_error_message) = "mirrorSource.http.baseUrl must be a valid absolute HTTP(S) URL with a host",
-    (input_error_code) = "MIRROR_HTTP_URL_INVALID"
+    (common.input_rules) = {
+      url: {
+        schemes: "http"
+        schemes: "https"
+        parse_with_net_url: true
+      }
+      error_message: "mirrorSource.http.baseUrl must be a valid absolute HTTP(S) URL with a host"
+      error_code: "MIRROR_HTTP_URL_INVALID"
+    }
   ];
   OAuth2ClientCredentials oauth2_client_credentials = 2;
 }
@@ -2121,9 +2167,13 @@ message PostgresMirrorSourceConfig {
 	option (ledger_json) = true;
   string dsn = 1 [
     (sensitive_url) = true,
-    (url_for_input) = { allow_empty_host: true },
-    (input_error_message) = "mirrorSource.postgres.dsn must be a hierarchical URL with an explicit scheme",
-    (input_error_code) = "MIRROR_POSTGRES_URL_INVALID"
+    (common.input_rules) = {
+      url: {
+        allow_empty_host: true
+      }
+      error_message: "mirrorSource.postgres.dsn must be a hierarchical URL with an explicit scheme"
+      error_code: "MIRROR_POSTGRES_URL_INVALID"
+    }
   ]; // e.g. "postgres://user:pass@host:5432/ledger?sslmode=disable"
   // When set, the DSN password is overridden by a freshly minted AWS RDS IAM
   // authentication token on every new pool connection. Ambient AWS credentials
@@ -2136,9 +2186,11 @@ message PostgresMirrorSourceConfig {
 message PostgresAwsIamAuth {
 	option (ledger_json) = true;
   string region = 1 [
-    (non_zero_for_input) = true,
-    (input_error_message) = "mirrorSource.postgres.awsIamAuth.region is required when awsIamAuth is set",
-    (input_error_code) = "MIRROR_IAM_REGION_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "mirrorSource.postgres.awsIamAuth.region is required when awsIamAuth is set"
+      error_code: "MIRROR_IAM_REGION_REQUIRED"
+    }
   ];  // AWS region of the RDS instance (e.g. "eu-west-1"); required for SigV4 signing
   // Optional STS role ARN to assume before minting the RDS IAM token. When
   // set, the mirror calls sts:AssumeRole on this ARN and signs the RDS token
@@ -2472,14 +2524,18 @@ message BytesConstraint {
 message AccountType {
 	option (ledger_json) = true;
   string name = 1 [
-    (common.max_bytes_for_input) = 256,
-    (common.input_error_message) = "account type name exceeds maximum length of 256 bytes",
-    (common.input_error_code) = "ACCOUNT_TYPE_NAME_TOO_LONG"
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "account type name exceeds maximum length of 256 bytes"
+      error_code: "ACCOUNT_TYPE_NAME_TOO_LONG"
+    }
   ]; // Unique identifier: "user-checking"
   string pattern = 2 [
-    (common.max_bytes_for_input) = 4096,
-    (common.input_error_message) = "account type pattern exceeds maximum length of 4096 bytes",
-    (common.input_error_code) = "ACCOUNT_TYPE_PATTERN_TOO_LONG"
+    (common.input_rules) = {
+      max_bytes: 4096
+      error_message: "account type pattern exceeds maximum length of 4096 bytes"
+      error_code: "ACCOUNT_TYPE_PATTERN_TOO_LONG"
+    }
   ]; // Address pattern: "users:{id}:checking"
   AccountTypePersistence persistence = 3;    // How volumes are stored (replaces bool ephemeral)
   map<string, SegmentType> segment_types = 4;  // variable_name -> type constraint
@@ -2840,9 +2896,11 @@ enum QueryMode {
 // LedgerScopedOrder; it is intentionally NOT a field on the value itself.
 message PreparedQuery {
   string name = 1 [
-    (non_zero_for_input) = true,
-    (input_error_message) = "prepared query name is required",
-    (input_error_code) = "PREPARED_QUERY_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "prepared query name is required"
+      error_code: "PREPARED_QUERY_NAME_REQUIRED"
+    }
   ];
   // Nil means match all entities in target. Empty/conditionless messages are
   // invalid and must not be used as a match-all representation.

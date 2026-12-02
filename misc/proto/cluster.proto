@@ -147,10 +147,16 @@ message GetClusterStateRequest {
 message BeginDrainRequest {
   // Stable operator-generated ID for retry after timeout.
   string epoch = 1 [
-    (common.non_zero_for_input) = true,
-    (common.max_bytes_for_input) = 128,
-    (common.input_error_message) = "drain epoch must contain 1 to 128 bytes",
-    (common.input_error_code) = "DRAIN_EPOCH_INVALID"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "drain epoch must contain 1 to 128 bytes"
+      error_code: "DRAIN_EPOCH_INVALID"
+    },
+    (common.input_rules) = {
+      max_bytes: 128
+      error_message: "drain epoch must contain 1 to 128 bytes"
+      error_code: "DRAIN_EPOCH_INVALID"
+    }
   ];
 }
 
@@ -163,10 +169,16 @@ message BeginDrainResponse {
 message EndDrainRequest {
   // Must match the active drain epoch.
   string epoch = 1 [
-    (common.non_zero_for_input) = true,
-    (common.max_bytes_for_input) = 128,
-    (common.input_error_message) = "drain epoch must contain 1 to 128 bytes",
-    (common.input_error_code) = "DRAIN_EPOCH_INVALID"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "drain epoch must contain 1 to 128 bytes"
+      error_code: "DRAIN_EPOCH_INVALID"
+    },
+    (common.input_rules) = {
+      max_bytes: 128
+      error_message: "drain epoch must contain 1 to 128 bytes"
+      error_code: "DRAIN_EPOCH_INVALID"
+    }
   ];
 }
 
@@ -273,9 +285,11 @@ message SyncProgress {
 
 message TransferLeadershipRequest {
   uint64 transferee = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "transferee node ID must be non-zero",
-    (common.input_error_code) = "TRANSFEREE_NODE_ID_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "transferee node ID must be non-zero"
+      error_code: "TRANSFEREE_NODE_ID_REQUIRED"
+    }
   ];  // Target node ID
 }
 
