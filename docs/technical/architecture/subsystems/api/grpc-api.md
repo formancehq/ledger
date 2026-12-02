@@ -16,6 +16,12 @@ The gRPC API provides a programmatic interface for interacting with the ledger c
 2. **Inter-node communication**: Request forwarding from followers to the leader
 3. **CLI tools**: The `ledgerctl` command-line tool uses gRPC
 
+`AnalyzeTransactions` streams progress while the controller scans a single
+snapshot. If a progress event cannot be sent, the server cancels the scan's
+context, lets the controller close its cursors and read handle, and returns the
+send error. No result event is sent after that failure. This changes only the
+failure path; successful events and the protobuf contract are unchanged.
+
 ### Restore-mode service lifetime
 
 `RestoreService.StartDownloadBackup` deliberately detaches the transfer from

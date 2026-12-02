@@ -1022,8 +1022,14 @@ func (impl *BucketServiceServerImpl) AnalyzeTransactions(req *servicepb.AnalyzeT
 		return domain.ErrLedgerNameRequired
 	}
 
+	ctx, cancel := context.WithCancel(stream.Context())
+	defer cancel()
+	var progressErr error
 	onProgress := func(processed, total uint64) {
-		_ = stream.Send(&servicepb.AnalyzeTransactionsEvent{
+		if progressErr != nil {
+			return
+		}
+		progressErr = stream.Send(&servicepb.AnalyzeTransactionsEvent{
 			Type: &servicepb.AnalyzeTransactionsEvent_Progress{
 				Progress: &servicepb.AnalyzeProgress{
 					Processed: processed,
@@ -1031,9 +1037,15 @@ func (impl *BucketServiceServerImpl) AnalyzeTransactions(req *servicepb.AnalyzeT
 				},
 			},
 		})
+		if progressErr != nil {
+			cancel()
+		}
 	}
 
-	resp, err := impl.ctrl.AnalyzeTransactions(stream.Context(), req.GetLedger(), req.GetVariableThreshold(), onProgress)
+	resp, err := impl.ctrl.AnalyzeTransactions(ctx, req.GetLedger(), req.GetVariableThreshold(), onProgress)
+	if progressErr != nil {
+		return progressErr
+	}
 	if err != nil {
 		return err
 	}
