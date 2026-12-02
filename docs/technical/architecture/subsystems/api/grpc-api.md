@@ -24,8 +24,23 @@ failure path; successful events and the protobuf contract are unchanged.
 
 Read RPCs that previously checked `ledger == ""` now call the generated
 `ValidateInput` method on their request at the same point. An empty ledger
-still returns `ErrLedgerNameRequired`; requests without an existing ledger-name
-guard are unaffected. This input check does not run during Raft apply or replay.
+still returns `ErrLedgerNameRequired` for those RPCs. Generated validation also
+rejects an empty ledger for `GetNumscript`, `ListNumscripts`,
+`ListNumscriptVersions`, and `GetTemplateUsage`, and an empty script name for
+`GetNumscript`, `ListNumscriptVersions`, and `GetTemplateUsage`. These inputs
+previously reached the read controller and could return not-found or an empty
+result. See the
+[Numscript read contract](../scripting/numscript-library.md#concepts).
+`GetAccount` also rejects an empty address. These input checks do not run
+during Raft apply or replay.
+Metadata-schema status and prepared-query list reads now reject an empty
+ledger. Prepared-query execution also rejects an empty ledger or query name.
+These requests previously reached the read controller and could return
+not-found; valid requests are unchanged.
+
+`GetIndex` and `GetIndexEntryStatus` require an index ID. Their empty ledger
+continues to address bucket-scoped indexes.
+
 The cluster drain RPCs use generated validation for both an empty epoch and the
 128-byte maximum, retaining the existing `InvalidArgument` status and message.
 Leadership transfer uses generated validation

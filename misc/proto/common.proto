@@ -83,6 +83,10 @@ extend google.protobuf.FieldOptions {
   uint32 exact_bytes_for_input = 71009;
   string input_error_message = 71010;
   string input_error_code = 71011;
+  string regex_for_input = 71015;
+  string regex_input_error_message = 71016;
+  string regex_input_error_code = 71017;
+  InputURLRule url_for_input = 71018;
 }
 
 // Input-only oneof presence. A selected arm may still carry its zero value.
@@ -167,8 +171,16 @@ message Posting {
   ];
   // Color of the funds being moved. The empty string is the "uncolored" bucket
   // and is treated as just another color from a segregation standpoint.
-  // Color values are constrained to ^[A-Z]*$ at admission time.
-  string color = 5;
+  // Empty selects the uncolored bucket. The FSM retains the same check for
+  // script-produced postings and historical orders.
+  string color = 5 [
+    (max_bytes_for_input) = 32,
+    (input_error_message) = "color exceeds maximum length of 32 bytes",
+    (input_error_code) = "COLOR_TOO_LONG",
+    (regex_for_input) = "^[A-Z]*$",
+    (regex_input_error_message) = "color must match ^[A-Z]*$ (uppercase letters only)",
+    (regex_input_error_code) = "COLOR_INVALID"
+  ];
 }
 
 // Transaction represents a transaction
@@ -792,14 +804,36 @@ message SinkError {
 // NatsSinkConfig holds NATS JetStream sink configuration.
 message NatsSinkConfig {
 	option (ledger_json) = true;
-  string url = 1 [(sensitive_url) = true];  // may embed a token in the userinfo position
+  string url = 1 [
+    (sensitive_url) = true,
+    (url_for_input) = {
+      schemes: "nats"
+      schemes: "tls"
+      schemes: "ws"
+      schemes: "wss"
+      allow_empty_host: true
+      split_commas: true
+      trim_space: true
+    },
+    (input_error_message) = "sink.nats.url must contain explicit nats://, tls://, ws:// or wss:// server URLs",
+    (input_error_code) = "SINK_NATS_URL_INVALID"
+  ]; // may embed a token in the userinfo position
   string topic = 2;
 }
 
 // ClickHouseSinkConfig holds ClickHouse sink configuration.
 message ClickHouseSinkConfig {
 	option (ledger_json) = true;
-  string dsn = 1 [(sensitive_url) = true];    // e.g. "clickhouse://user:pass@host:9000/db"
+  string dsn = 1 [
+    (sensitive_url) = true,
+    (url_for_input) = {
+      schemes: "clickhouse"
+      schemes: "http"
+      schemes: "https"
+    },
+    (input_error_message) = "sink.clickhouse.dsn must be a clickhouse://, http:// or https:// URL with a host",
+    (input_error_code) = "SINK_CLICKHOUSE_URL_INVALID"
+  ]; // e.g. "clickhouse://user:pass@host:9000/db"
   string table = 2;  // Table name (default: "ledger_events")
 }
 
@@ -2062,7 +2096,16 @@ message DropAction {
 
 message HttpMirrorSourceConfig {
 	option (ledger_json) = true;
-  string base_url = 1 [(sensitive_url) = true];
+  string base_url = 1 [
+    (sensitive_url) = true,
+    (url_for_input) = {
+      schemes: "http"
+      schemes: "https"
+      parse_with_net_url: true
+    },
+    (input_error_message) = "mirrorSource.http.baseUrl must be a valid absolute HTTP(S) URL with a host",
+    (input_error_code) = "MIRROR_HTTP_URL_INVALID"
+  ];
   OAuth2ClientCredentials oauth2_client_credentials = 2;
 }
 
@@ -2076,7 +2119,12 @@ message OAuth2ClientCredentials {
 
 message PostgresMirrorSourceConfig {
 	option (ledger_json) = true;
-  string dsn = 1 [(sensitive_url) = true];  // e.g. "postgres://user:pass@host:5432/ledger?sslmode=disable"
+  string dsn = 1 [
+    (sensitive_url) = true,
+    (url_for_input) = { allow_empty_host: true },
+    (input_error_message) = "mirrorSource.postgres.dsn must be a hierarchical URL with an explicit scheme",
+    (input_error_code) = "MIRROR_POSTGRES_URL_INVALID"
+  ]; // e.g. "postgres://user:pass@host:5432/ledger?sslmode=disable"
   // When set, the DSN password is overridden by a freshly minted AWS RDS IAM
   // authentication token on every new pool connection. Ambient AWS credentials
   // (IRSA, instance profile, env vars, profile) are loaded via the default
@@ -2423,8 +2471,16 @@ message BytesConstraint {
 // AccountType defines a single account address pattern for a ledger.
 message AccountType {
 	option (ledger_json) = true;
-  string name = 1;                           // Unique identifier: "user-checking"
-  string pattern = 2;                        // Address pattern: "users:{id}:checking"
+  string name = 1 [
+    (common.max_bytes_for_input) = 256,
+    (common.input_error_message) = "account type name exceeds maximum length of 256 bytes",
+    (common.input_error_code) = "ACCOUNT_TYPE_NAME_TOO_LONG"
+  ]; // Unique identifier: "user-checking"
+  string pattern = 2 [
+    (common.max_bytes_for_input) = 4096,
+    (common.input_error_message) = "account type pattern exceeds maximum length of 4096 bytes",
+    (common.input_error_code) = "ACCOUNT_TYPE_PATTERN_TOO_LONG"
+  ]; // Address pattern: "users:{id}:checking"
   AccountTypePersistence persistence = 3;    // How volumes are stored (replaces bool ephemeral)
   map<string, SegmentType> segment_types = 4;  // variable_name -> type constraint
 }
@@ -3005,4 +3061,16 @@ message CapabilityActivation {
 // no transaction ID, postings, or TransactionState are created.
 message AccountMetadataUpdated {
   map<string, MetadataMap> account_metadata = 1;
+}
+
+// URL syntax is checked only at input admission. A comma-separated list is
+// parsed member by member; scheme handling follows the selected parser.
+message InputURLRule {
+  repeated string schemes = 1;
+  bool allow_empty_host = 2;
+  bool split_commas = 3;
+  bool trim_space = 4;
+  // Match net/url.Parse for existing HTTP mirror admission semantics. Other
+  // integrations use the stricter hierarchical connection URL parser.
+  bool parse_with_net_url = 5;
 }

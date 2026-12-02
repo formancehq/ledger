@@ -65,13 +65,18 @@ func TestValidateOrder_AccountTypeFactBounds(t *testing.T) {
 	}
 	add := order()
 	add.GetLedgerScoped().GetApply().Data = &raftcmdpb.LedgerApplyOrder_AddAccountType{AddAccountType: &raftcmdpb.AddAccountTypeOrder{
-		AccountType: &commonpb.AccountType{Name: strings.Repeat("a", 257), Pattern: "wallet:{id}"},
+		AccountType: &commonpb.AccountType{Name: strings.Repeat("a", 257), Pattern: strings.Repeat("a", 4097)},
 	}}
-	require.ErrorIs(t, validateOrder(add), domain.ErrAccountTypeNameTooLong)
+	err := validateOrder(add)
+	require.ErrorIs(t, err, domain.ErrAccountTypeNameTooLong)
+	var nameErr *proto.AccountTypeNameTooLong
+	require.ErrorAs(t, err, &nameErr)
 
 	add.GetLedgerScoped().GetApply().GetAddAccountType().AccountType.Name = "wallet"
-	add.GetLedgerScoped().GetApply().GetAddAccountType().AccountType.Pattern = strings.Repeat("a", 4097)
-	require.ErrorIs(t, validateOrder(add), domain.ErrAccountTypePatternTooLong)
+	err = validateOrder(add)
+	require.ErrorIs(t, err, domain.ErrAccountTypePatternTooLong)
+	var patternErr *proto.AccountTypePatternTooLong
+	require.ErrorAs(t, err, &patternErr)
 
 	remove := order()
 	remove.GetLedgerScoped().GetApply().Data = &raftcmdpb.LedgerApplyOrder_RemoveAccountType{RemoveAccountType: &raftcmdpb.RemoveAccountTypeOrder{Name: strings.Repeat("a", 257)}}
@@ -1456,15 +1461,17 @@ func TestValidateOrder_RejectsInvalidPostingColor(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		color   string
-		wantErr bool
+		name  string
+		color string
+		want  error
 	}{
-		{name: "empty color (uncolored bucket)", color: "", wantErr: false},
-		{name: "valid uppercase color", color: "GRANTS", wantErr: false},
-		{name: "lowercase rejected", color: "grants", wantErr: true},
-		{name: "embedded NUL rejected", color: "A\x00B", wantErr: true},
-		{name: "mixed-case rejected", color: "Grants", wantErr: true},
+		{name: "empty color (uncolored bucket)", color: ""},
+		{name: "valid uppercase color", color: "GRANTS"},
+		{name: "lowercase rejected", color: "grants", want: domain.ErrColorInvalid},
+		{name: "embedded NUL rejected", color: "A\x00B", want: domain.ErrColorInvalid},
+		{name: "mixed-case rejected", color: "Grants", want: domain.ErrColorInvalid},
+		{name: "trailing newline rejected", color: "A\n", want: domain.ErrColorInvalid},
+		{name: "oversize wins over invalid characters", color: strings.Repeat("a", 33), want: domain.ErrColorTooLong},
 	}
 
 	for _, tt := range tests {
@@ -1491,8 +1498,11 @@ func TestValidateOrder_RejectsInvalidPostingColor(t *testing.T) {
 			}
 
 			err := validateOrder(order)
-			if tt.wantErr {
-				require.Error(t, err)
+			if tt.want != nil {
+				require.ErrorIs(t, err, tt.want)
+				var fieldErr *proto.FieldError
+				require.ErrorAs(t, err, &fieldErr)
+				require.Equal(t, "color", fieldErr.Path)
 			} else {
 				require.NoError(t, err)
 			}

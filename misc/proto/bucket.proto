@@ -1168,7 +1168,11 @@ message GetEventsSinksResponse {
 // ============================================================================
 
 message GetMetadataSchemaStatusRequest {
-  string ledger = 1;
+  string ledger = 1 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "ledger name is required",
+    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+  ];
 }
 
 message GetMetadataSchemaStatusResponse {
@@ -1355,7 +1359,11 @@ message DeletePreparedQueryRequest {
 }
 
 message ListPreparedQueriesRequest {
-  string ledger = 1;
+  string ledger = 1 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "ledger name is required",
+    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+  ];
 }
 
 message ListPreparedQueriesResponse {
@@ -1363,8 +1371,16 @@ message ListPreparedQueriesResponse {
 }
 
 message ExecutePreparedQueryRequest {
-  string ledger = 1;
-  string query_name = 2;
+  string ledger = 1 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "ledger name is required",
+    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+  ];
+  string query_name = 2 [
+    (common.non_zero_for_input) = true,
+    (common.input_error_message) = "prepared query name is required",
+    (common.input_error_code) = "PREPARED_QUERY_NAME_REQUIRED"
+  ];
   map<string, common.ParameterValue> parameters = 3;
   // LIST defaults zero to 100 and clamps values above 1000 to 1000 before
   // collecting or enriching results. The cursor reports the effective size.
@@ -1414,7 +1430,11 @@ message GetIndexStatusResponse {
 // indexes); a non-empty ledger addresses the ledger-scoped slot.
 message GetIndexRequest {
   string ledger = 1;
-  common.IndexID id = 2;
+  common.IndexID id = 2 [
+    (common.required_for_input) = true,
+    (common.input_error_message) = "id is required",
+    (common.input_error_code) = "ID_REQUIRED"
+  ];
 }
 
 // GetIndexEntryStatusRequest identifies a single index whose per-replica
@@ -1422,7 +1442,11 @@ message GetIndexRequest {
 // returned.
 message GetIndexEntryStatusRequest {
   string ledger = 1;
-  common.IndexID id = 2;
+  common.IndexID id = 2 [
+    (common.required_for_input) = true,
+    (common.input_error_message) = "id is required",
+    (common.input_error_code) = "ID_REQUIRED"
+  ];
 }
 
 // IndexEntry joins a ledger's index definition (identifier + audit metadata)

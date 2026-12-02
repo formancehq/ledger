@@ -2,7 +2,6 @@ package admission
 
 import (
 	"maps"
-	"net/url"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -15,7 +14,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
-	"github.com/formancehq/ledger/v3/internal/pkg/connectionurl"
 	"github.com/formancehq/ledger/v3/internal/pkg/semver"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -65,10 +63,6 @@ func validateOrder(order *raftcmdpb.Order) error {
 	}
 
 	if err := validateOrderSinkConfig(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
-
-	if err := validateOrderPostingColors(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
 
@@ -188,50 +182,14 @@ func validateOrderAccountType(order *raftcmdpb.Order) domain.Describable {
 	}
 	switch d := apply.Apply.GetData().(type) {
 	case *raftcmdpb.LedgerApplyOrder_AddAccountType:
-		at := d.AddAccountType.GetAccountType()
-		if len(at.GetName()) > domain.MaxAccountTypeNameLength {
-			return domain.ErrAccountTypeNameTooLong
-		}
-		if len(at.GetPattern()) > domain.MaxAccountTypePatternLength {
-			return domain.ErrAccountTypePatternTooLong
+		if at := d.AddAccountType.GetAccountType(); at != nil {
+			if err := at.ValidateInput(); err != nil {
+				return err
+			}
 		}
 	case *raftcmdpb.LedgerApplyOrder_RemoveAccountType:
 		if d.RemoveAccountType != nil {
 			if err := d.RemoveAccountType.ValidateInput(); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-// validateOrderPostingColors validates Color on every direct Posting attached
-// to a CreateTransaction order, BEFORE admission extracts preload needs from
-// those postings.
-//
-// Color flows directly from the request into the volume-key tuple admission
-// uses for preload extraction, so a malformed value (e.g. `Color="A\x00B"`)
-// would otherwise materialize a corrupted cache key before the FSM's own
-// ValidateColor rejected the order. Validating here closes that window.
-//
-// Revert orders need no check here: their reversed postings inherit colors
-// from the original transaction (via the coverage-gated TransactionState),
-// already validated when that transaction was created.
-//
-// Postings produced by Numscript still get their second-pass validation in
-// the FSM (`validatePostings` in processor_transaction.go); the FSM stays the
-// audit-trail enforcement layer for script-resolved postings. This admission
-// check only covers the direct-postings shape that bypasses the producer.
-func validateOrderPostingColors(order *raftcmdpb.Order) domain.Describable {
-	apply, ok := order.GetLedgerScoped().GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
-	if !ok {
-		return nil
-	}
-
-	if d, ok := apply.Apply.GetData().(*raftcmdpb.LedgerApplyOrder_CreateTransaction); ok {
-		for _, p := range d.CreateTransaction.GetPostings() {
-			if err := domain.ValidateColor(p.GetColor()); err != nil {
 				return err
 			}
 		}
@@ -308,8 +266,10 @@ func validateOrderAccountAddresses(order *raftcmdpb.Order) domain.Describable {
 // orders that combine explicit postings with a script — both shapes silently
 // produce an unintended transaction at the FSM (#452).
 // Explicit postings must carry an amount, source, destination and asset; a
-// present zero amount is valid. Their address and asset shape is checked here;
-// the FSM repeats it for postings produced by Numscript and historical orders.
+// present zero amount is valid. Their color format is also checked by the
+// generated method before preload extracts volume keys. Address and asset
+// shape checks follow here; the FSM repeats them for postings produced by
+// Numscript and historical orders.
 //
 // The "result must contain ≥1 posting" invariant — needed to catch numscripts
 // that execute fine but emit no postings — lives on the FSM
@@ -533,9 +493,8 @@ func validateOrderMirrorSource(order *raftcmdpb.Order) domain.Describable {
 	}
 
 	if http := src.GetHttp(); http != nil {
-		u, err := url.Parse(http.GetBaseUrl())
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-			return ErrMirrorHTTPURLInvalid
+		if err := http.ValidateInput(); err != nil {
+			return err
 		}
 	}
 
@@ -546,8 +505,8 @@ func validateOrderMirrorSource(order *raftcmdpb.Order) domain.Describable {
 
 	// Admission only: older committed configurations retain their runtime and
 	// replay semantics during mixed-version upgrades.
-	if _, ok := connectionurl.ParseShape(pg.GetDsn(), true); !ok {
-		return ErrMirrorPostgresURLInvalid
+	if err := pg.ValidateInput(); err != nil {
+		return err
 	}
 
 	iam := pg.GetAwsIamAuth()
