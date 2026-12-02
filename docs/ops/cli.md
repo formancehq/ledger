@@ -3893,7 +3893,7 @@ ledgerctl restore validate
 |------|----------|-------------|
 | `--timeout` | No | Request timeout (default: 50s) |
 
-**Behavior:** Exits non-zero if any integrity error is found, so `restore validate && restore finalize` stops before finalizing a corrupt backup.
+**Behavior:** This optional manual Checker run exits non-zero if any integrity error is found. Once requested for the current staging generation, validation must succeed before `restore finalize`. A large checkpoint can exhaust the memory available to Checker; a complete download can instead be finalized without requesting validation.
 
 #### restore preview
 
@@ -3911,10 +3911,14 @@ ledgerctl restore preview
 
 Commit the staged backup as live data and shut down the server.
 
-The staged backup must first pass `ledgerctl restore validate`; otherwise the
-server returns a failed-precondition error.
+A fully downloaded staged backup can be finalized without running Checker. If
+`restore validate` was attempted on this staging generation, it must succeed
+before finalization; an in-progress, failed, or interrupted validation produces
+a failed-precondition error. See [backup and restore](backup-restore.md#step-2-validate-optional)
+for the guarantees of the download checks and the limits of Checker.
 
 ```bash
+# Optional business integrity check before finalization:
 ledgerctl restore validate
 
 # With confirmation prompt
