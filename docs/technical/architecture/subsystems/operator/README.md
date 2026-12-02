@@ -61,16 +61,17 @@ replicas, their exact namespace and name. See [Credentials Secret ownership](../
 The Cluster CRD fixes the WAL and data PVC/hostPath choice and any hostPath
 directory at creation. Its transition rules normalize omitted persistence
 fields to PVC, so removing and readding those fields cannot bypass the check.
-The reconciler compares desired
-backends with the existing StatefulSet before any recovery or workload mutation.
+An existing authenticated size/profile recovery journal continues its saved
+replacement before evaluating later desired changes. After that recovery, the
+reconciler compares desired backends and hostPath paths with the existing
+StatefulSet before normal workload mutation.
 If the StatefulSet is absent, the reconciler has no installed backend to
 compare; this runtime check does not cover a recreation after its deletion.
 Apply the CRD transition rules before upgrading the operator
 and inspect any already interrupted recreation during the rollout.
-An existing authenticated size/profile recovery journal continues its saved
-replacement before evaluating later desired changes. Neither admission nor the
-reconciler treats a drain as permission to change storage. Existing PVC and
-hostPath Clusters retain their current backend. Utilization-based automatic PVC
+Neither admission nor the reconciler treats a drain as permission to change
+storage. Existing PVC and hostPath Clusters retain their current backend.
+Utilization-based automatic PVC
 expansion changes live claims without replacing claim templates. An explicit
 increase to `wal.size` or `data.size` may align claim templates through the
 durable StatefulSet replacement path described in
