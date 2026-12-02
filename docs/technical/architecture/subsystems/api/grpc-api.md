@@ -1,5 +1,13 @@
 # gRPC API
 
+Index authorization uses `ledger:ReadIndexes` for GetIndex,
+GetIndexEntryStatus, ListIndexes, and GetIndexStatus, and
+`ledger:WriteIndexes` for CreateIndex and DropIndex inside Apply.
+`ReadLedger`, `ReadOps`, and `WriteLedger` do not authorize these index RPCs.
+The four read RPCs use fixed `ReadIndexes` policies, independent of the
+request's ledger filter. These choices do not change service method names or
+messages.
+
 ## Overview
 
 The gRPC API provides a programmatic interface for interacting with the ledger cluster. It is used for:
@@ -7,6 +15,12 @@ The gRPC API provides a programmatic interface for interacting with the ledger c
 1. **Client applications**: Direct programmatic access to ledger operations
 2. **Inter-node communication**: Request forwarding from followers to the leader
 3. **CLI tools**: The `ledgerctl` command-line tool uses gRPC
+
+`AnalyzeTransactions` streams progress while the controller scans a single
+snapshot. If a progress event cannot be sent, the server cancels the scan's
+context, lets the controller close its cursors and read handle, and returns the
+send error. No result event is sent after that failure. This changes only the
+failure path; successful events and the protobuf contract are unchanged.
 
 ### Restore-mode service lifetime
 
@@ -882,6 +896,12 @@ for {
 ```
 
 ## Audit Entries
+
+Public audit and system-log reads project connection credentials out of
+historical records. The projection also covers serialized orders and signed
+batch payloads. A redacted payload is not the original audit hash or signature
+preimage; signature bytes are omitted when its payload changes. The stored
+audit and log records remain intact. See [historical secret projection](historical-secret-projection.md).
 
 List audit trail entries (success and failure):
 

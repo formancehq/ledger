@@ -44,6 +44,17 @@ All backup/restore commands accept the same provider flags; only the `--driver` 
 
 ### Scheduling with the Kubernetes Operator
 
+When `Cluster.spec.disabled` is requested, scheduled BackupRuns and new manual
+runs wait until the original cluster is Running again. A run already marked
+Running is allowed to finish; the Cluster operator will not stop Ledger Pods
+while such a run is active. Existing backup objects and completion cursors are
+retained across suspension.
+
+The Backup controller removes Cluster admission reservations for terminal or
+deleted runs before pruning retained history. It matches run UIDs and updates
+the Cluster status with resource-version conflict protection, so a run pruned
+at zero history retention cannot leave a reservation behind.
+
 The operator schedules Pebble checkpoints using the optional cron expression
 `spec.schedule`. A Backup without a schedule is a template for manual runs.
 Configure a scheduled Backup as follows:

@@ -220,8 +220,18 @@ Rejected configuration records `ConfigValid=False`, `ValidationFailed`, and
 `Phase=Error`, without creating or updating workloads or deleting an existing
 StatefulSet. Cluster identity generation/persistence can precede validation;
 failure status is written afterward. Correcting the spec clears the validation
-failure and resumes reconciliation. `extraEnv` can override the typed field, so
-the server remains the final validator for selected runtime configuration.
+failure and resumes reconciliation. `extraEnv` may provide the interval only
+when the typed field is unset; a duplicate name is rejected before workload
+changes. The server still validates the selected runtime configuration.
+
+For every Operator-produced environment name, compare the admitted/defaulted
+typed Cluster spec with `extraEnv` across disabled, optional and required TLS
+phases. Reject a collision only when the typed configuration emits that name;
+always reserve credential key and cluster-secret injection because credentials
+or TLS activation can arrive later.
+Reject duplicate custom names as well. `TestValidateExtraEnv` covers these
+boundaries, while `TestExtraEnvConflictCreateAndUpdate` checks `ConfigValid`
+and recovery after a previously accepted raw name becomes a typed collision.
 
 The server's config validation occurs after config loading/printing and possible
 join discovery, but before Fx bootstrap. Do not claim it prevents all prior I/O.

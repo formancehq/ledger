@@ -430,7 +430,7 @@ func validateFilterAdmissionShape(f *commonpb.QueryFilter, depth int) Describabl
 
 	for _, name := range commonpb.FilterLeafParamNames(f) {
 		if !commonpb.IsTextualFilterParamName(name) {
-			return filterShapeError(fmt.Sprintf("parameter name %q must be an identifier ([a-zA-Z_][a-zA-Z0-9_]*) and not a filter keyword", name))
+			return filterShapeError(fmt.Sprintf("parameter name %q must be an identifier ([a-zA-Z_][a-zA-Z0-9_]*)", name))
 		}
 	}
 

@@ -10,6 +10,11 @@ info:
     and nonempty. With neither header present, the ordinary unsigned REST body applies.
     Signing headers with a non-JSON or missing content type, or on other /v3
     operations, reject with HTTP 415 and an ErrorResponse JSON body.
+    Metadata fields accept explicit protobuf JSON oneof objects alongside legacy scalar
+    values. Responses retain scalar metadata by default; request explicit
+    objects with Accept: application/vnd.formance.typed-metadata+json. That
+    response media type changes only metadata values, leaving the surrounding
+    response shape intact.
   version: 1.0.0
   contact:
     name: Formance
@@ -35,8 +40,10 @@ paths:
         Applies an ordered nonempty batch across ledgers and configuration
         operations through the existing service Apply handler. Always atomic;
         no query parameters are accepted. Every request's required granular
-        scope is checked before dispatch. Ledger/index/numscript operations
-        require ledger:WriteLedger; transactions ledger:WriteTransaction;
+        scope is checked before dispatch. Ledger lifecycle and saved Numscript
+        operations require ledger:WriteLedger; index create/drop require
+        ledger:WriteIndexes;
+        transactions require ledger:WriteTransaction;
         Numscript execution requires ledger:ExecuteNumscript;
         metadata/schema/account types ledger:WriteMetadata; prepared queries
         ledger:WriteQuery; signing/events/maintenance ledger:WriteOps; query
@@ -122,6 +129,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AtomicApplyResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                $ref: '#/components/schemas/TypedAtomicApplyResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -179,6 +189,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ListAllLedgersResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                $ref: '#/components/schemas/TypedListAllLedgersResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -315,6 +328,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GetLedgerResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                $ref: '#/components/schemas/TypedGetLedgerResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -370,6 +386,11 @@ paths:
                 anyOf:
                   - $ref: '#/components/schemas/CompactWriteResponse'
                   - $ref: '#/components/schemas/CreateLedgerResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CompactWriteResponse'
+                  - $ref: '#/components/schemas/TypedCreateLedgerResponse'
           links:
             GetCreatedLedger:
               operationId: v3GetLedger
@@ -493,6 +514,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GetLedgerStatsResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                $ref: '#/components/schemas/GetLedgerStatsResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -579,6 +603,24 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/SystemLog'
+                  next:
+                    $ref: '#/components/schemas/PageToken'
+                  previous:
+                    $ref: '#/components/schemas/PageToken'
+                  hasMore:
+                    type: boolean
+                    description: True when a following page exists; set iff `next` is.
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - hasMore
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TypedSystemLog'
                   next:
                     $ref: '#/components/schemas/PageToken'
                   previous:
@@ -703,6 +745,24 @@ paths:
                   hasMore:
                     type: boolean
                     description: True when a following page exists; set iff `next` is.
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - hasMore
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEntry'
+                  next:
+                    $ref: '#/components/schemas/PageToken'
+                  previous:
+                    $ref: '#/components/schemas/PageToken'
+                  hasMore:
+                    type: boolean
+                    description: True when a following page exists; set iff `next` is.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -752,6 +812,12 @@ paths:
                 properties:
                   data:
                     $ref: '#/components/schemas/AuditEntry'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AuditEntry'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -790,6 +856,11 @@ paths:
           description: Ledger promoted successfully
           content:
             application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CompactWriteResponse'
+                  - $ref: '#/components/schemas/PromoteLedgerResponse'
+            application/vnd.formance.typed-metadata+json:
               schema:
                 anyOf:
                   - $ref: '#/components/schemas/CompactWriteResponse'
@@ -862,6 +933,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreateTransactionResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                $ref: '#/components/schemas/TypedCreateTransactionResponse'
         '204':
           description: Account metadata updated without creating a transaction
         '400':
@@ -936,6 +1010,11 @@ paths:
                 anyOf:
                   - $ref: '#/components/schemas/CompactWriteResponse'
                   - $ref: '#/components/schemas/CreateTransactionResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CompactWriteResponse'
+                  - $ref: '#/components/schemas/TypedCreateTransactionResponse'
           links:
             GetCreatedTransaction:
               operationId: v3GetTransaction
@@ -1062,6 +1141,24 @@ paths:
                   hasMore:
                     type: boolean
                     description: True when a following page exists; set iff `next` is.
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - hasMore
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TypedTransactionResponse'
+                  next:
+                    $ref: '#/components/schemas/PageToken'
+                  previous:
+                    $ref: '#/components/schemas/PageToken'
+                  hasMore:
+                    type: boolean
+                    description: True when a following page exists; set iff `next` is.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1102,6 +1199,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GetTransactionResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                $ref: '#/components/schemas/TypedGetTransactionResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1175,6 +1275,24 @@ paths:
                   hasMore:
                     type: boolean
                     description: True when a following page exists; set iff `next` is.
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - hasMore
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TypedAccount'
+                  next:
+                    $ref: '#/components/schemas/PageToken'
+                  previous:
+                    $ref: '#/components/schemas/PageToken'
+                  hasMore:
+                    type: boolean
+                    description: True when a following page exists; set iff `next` is.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1225,6 +1343,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GetAccountResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                $ref: '#/components/schemas/TypedGetAccountResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1295,6 +1416,9 @@ paths:
               $ref: '#/components/headers/QueryProfileResult'
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/AggregateVolumesResponse'
+            application/vnd.formance.typed-metadata+json:
               schema:
                 $ref: '#/components/schemas/AggregateVolumesResponse'
         '400':
@@ -1696,6 +1820,11 @@ paths:
                 anyOf:
                   - $ref: '#/components/schemas/CompactWriteResponse'
                   - $ref: '#/components/schemas/RevertedTransactionResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CompactWriteResponse'
+                  - $ref: '#/components/schemas/TypedRevertedTransactionResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1748,6 +1877,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MetadataSchemaStatusResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                $ref: '#/components/schemas/MetadataSchemaStatusResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1772,7 +1904,8 @@ paths:
         Scans a metadata index and returns distinct values, facets (value + count),
         or a summary (cardinality, min/max, existence counts). The index must be
         in READY state. Only metadata indexes are inspectable (builtin indexes
-        return 400). Requires `ledger:read` scope.
+        return 400). Requires `ledger:ReadLedger` because the result exposes
+        indexed metadata values; `ledger:ReadIndexes` alone does not grant it.
       operationId: v3InspectIndex
       x-speakeasy-name-override: InspectIndex
       tags:
@@ -1834,6 +1967,17 @@ paths:
                       - $ref: '#/components/schemas/InspectSummaryResponse'
                       - $ref: '#/components/schemas/InspectDistinctValuesResponse'
                       - $ref: '#/components/schemas/InspectFacetsResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    oneOf:
+                      - $ref: '#/components/schemas/InspectSummaryResponse'
+                      - $ref: '#/components/schemas/InspectDistinctValuesResponse'
+                      - $ref: '#/components/schemas/InspectFacetsResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1881,6 +2025,9 @@ paths:
           description: Analysis completed successfully
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyzeAccountsResponse'
+            application/vnd.formance.typed-metadata+json:
               schema:
                 $ref: '#/components/schemas/AnalyzeAccountsResponse'
         '400':
@@ -1931,6 +2078,9 @@ paths:
           description: Analysis completed successfully
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyzeTransactionsResponse'
+            application/vnd.formance.typed-metadata+json:
               schema:
                 $ref: '#/components/schemas/AnalyzeTransactionsResponse'
         '400':
@@ -2065,6 +2215,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AnalyzeNumscriptResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                $ref: '#/components/schemas/AnalyzeNumscriptResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2105,6 +2258,9 @@ paths:
           description: List of numscripts retrieved successfully
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/ListNumscriptsResponse'
+            application/vnd.formance.typed-metadata+json:
               schema:
                 $ref: '#/components/schemas/ListNumscriptsResponse'
         '401':
@@ -2161,6 +2317,9 @@ paths:
           description: Numscript retrieved successfully
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/GetNumscriptResponse'
+            application/vnd.formance.typed-metadata+json:
               schema:
                 $ref: '#/components/schemas/GetNumscriptResponse'
         '401':
@@ -2221,6 +2380,11 @@ paths:
           description: Numscript saved successfully
           content:
             application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CompactWriteResponse'
+                  - $ref: '#/components/schemas/GetNumscriptResponse'
+            application/vnd.formance.typed-metadata+json:
               schema:
                 anyOf:
                   - $ref: '#/components/schemas/CompactWriteResponse'
@@ -2300,6 +2464,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ListNumscriptVersionsResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                $ref: '#/components/schemas/ListNumscriptVersionsResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -2346,6 +2513,9 @@ paths:
           description: Template usage retrieved successfully
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/GetTemplateUsageResponse'
+            application/vnd.formance.typed-metadata+json:
               schema:
                 $ref: '#/components/schemas/GetTemplateUsageResponse'
         '401':
@@ -2498,6 +2668,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                $ref: '#/components/schemas/TypedBulkResponse'
         '400':
           description: Bulk operations completed with errors, or invalid request
           content:
@@ -2645,6 +2818,9 @@ paths:
           description: List of prepared queries retrieved successfully
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/ListPreparedQueriesResponse'
+            application/vnd.formance.typed-metadata+json:
               schema:
                 $ref: '#/components/schemas/ListPreparedQueriesResponse'
         '400':
@@ -2817,6 +2993,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ExecutePreparedQueryResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                $ref: '#/components/schemas/TypedExecutePreparedQueryResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2901,6 +3080,9 @@ paths:
           description: Account types retrieved successfully
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/ListAccountTypesResponse'
+            application/vnd.formance.typed-metadata+json:
               schema:
                 $ref: '#/components/schemas/ListAccountTypesResponse'
         '400':
@@ -2989,6 +3171,9 @@ paths:
           description: Account type retrieved successfully
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/GetAccountTypeResponse'
+            application/vnd.formance.typed-metadata+json:
               schema:
                 $ref: '#/components/schemas/GetAccountTypeResponse'
         '400':
@@ -3081,6 +3266,14 @@ paths:
                 properties:
                   data:
                     $ref: '#/components/schemas/SystemLog'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TypedSystemLog'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3116,6 +3309,34 @@ paths:
           description: Event sinks retrieved successfully.
           content:
             application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: object
+                    description: >
+                      Configured sinks together with their per-sink status, at
+                      parity with the gRPC GetEventsSinks response.
+                    properties:
+                      sinks:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: true
+                          description: SinkConfig (protobuf JSON representation)
+                      sinkStatuses:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: true
+                          description: >
+                            SinkStatus (protobuf JSON representation): per-sink
+                            error status and last-emitted cursor. Contains one
+                            entry per configured sink; removed sinks are not
+                            listed.
+            application/vnd.formance.typed-metadata+json:
               schema:
                 type: object
                 required:
@@ -3185,6 +3406,19 @@ paths:
           description: Event sink created successfully. Returns its name by default, or the compact sequence acknowledgement with skipResponse=true.
           content:
             application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CompactWriteResponse'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        required: [name]
+                        properties:
+                          name:
+                            type: string
+            application/vnd.formance.typed-metadata+json:
               schema:
                 anyOf:
                   - $ref: '#/components/schemas/CompactWriteResponse'
@@ -3326,6 +3560,26 @@ paths:
                   hasMore:
                     type: boolean
                     description: True when a following page exists; set iff `next` is.
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - hasMore
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                      description: SigningKey (protobuf JSON representation)
+                  next:
+                    $ref: '#/components/schemas/PageToken'
+                  previous:
+                    $ref: '#/components/schemas/PageToken'
+                  hasMore:
+                    type: boolean
+                    description: True when a following page exists; set iff `next` is.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3375,6 +3629,20 @@ paths:
                       requireSignatures:
                         type: boolean
                         description: True when unsigned write requests are rejected.
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - requireSignatures
+                    properties:
+                      requireSignatures:
+                        type: boolean
+                        description: True when unsigned write requests are rejected.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3394,7 +3662,7 @@ paths:
         entries whose owning ledger no longer exists; `bucket` surfaces only
         bucket-scoped entries (empty ledger, e.g. audit indexes). Use
         `GET /v3/{ledgerName}/indexes` for the per-ledger view. Requires
-        `ledger:ReadOps` scope.
+        `ledger:ReadIndexes` scope.
       operationId: v3ListBucketIndexes
       x-speakeasy-name-override: ListBucketIndexes
       tags:
@@ -3428,6 +3696,18 @@ paths:
                       type: object
                       additionalProperties: true
                       description: Index (protobuf JSON representation)
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                      description: Index (protobuf JSON representation)
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3446,7 +3726,7 @@ paths:
         through `GET /v3/{ledgerName}/indexes/{canonicalId}` — the two
         keyspaces are distinct so a bucket-scoped lookup with the same
         canonical will NotFound if only the ledger-scoped entry exists.
-        Requires `ledger:ReadOps` scope.
+        Requires `ledger:ReadIndexes` scope.
       operationId: v3GetBucketIndex
       x-speakeasy-name-override: GetBucketIndex
       tags:
@@ -3478,6 +3758,16 @@ paths:
                     type: object
                     additionalProperties: true
                     description: Index (protobuf JSON representation)
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+                    description: Index (protobuf JSON representation)
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3495,7 +3785,7 @@ paths:
       description: |
         Returns the `IndexEntry` (registry entry + backfill cursor +
         per-replica IndexVersionState) for a bucket-scoped index.
-        Requires `ledger:ReadOps` scope.
+        Requires `ledger:ReadIndexes` scope.
       operationId: v3GetBucketIndexEntryStatus
       x-speakeasy-name-override: GetBucketIndexEntryStatus
       tags:
@@ -3527,6 +3817,16 @@ paths:
                     type: object
                     additionalProperties: true
                     description: IndexEntry (protobuf JSON representation)
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+                    description: IndexEntry (protobuf JSON representation)
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3547,7 +3847,7 @@ paths:
         counters (LastIndexedSequence, LastLogSequence, Lag, IndexFileSize).
         The optional `ledger` query parameter narrows the per-index entries to
         a single ledger; the aggregated counters always cover the bucket.
-        Requires `ledger:ReadOps` scope.
+        Requires `ledger:ReadIndexes` scope.
       operationId: v3GetIndexStatus
       x-speakeasy-name-override: GetIndexStatus
       tags:
@@ -3579,6 +3879,16 @@ paths:
                     type: object
                     additionalProperties: true
                     description: GetIndexStatusResponse (protobuf JSON representation)
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+                    description: GetIndexStatusResponse (protobuf JSON representation)
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -3591,7 +3901,7 @@ paths:
       summary: List indexes for a ledger
       description: |
         Streams the indexes registered on a specific ledger. Requires
-        `ledger:ReadLedger` scope.
+        `ledger:ReadIndexes` scope.
       operationId: v3ListLedgerIndexes
       x-speakeasy-name-override: ListLedgerIndexes
       tags:
@@ -3609,6 +3919,18 @@ paths:
           description: Indexes retrieved successfully.
           content:
             application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                      description: Index (protobuf JSON representation)
+            application/vnd.formance.typed-metadata+json:
               schema:
                 type: object
                 required:
@@ -3640,7 +3962,7 @@ paths:
         the original result. The indexbuilder processes the accepted creation.
         The request body carries the target `IndexID` in
         canonical form (see `DELETE /v3/{ledgerName}/indexes/{canonicalId}`
-        for the format). Requires `ledger:WriteLedger` scope.
+        for the format). Requires `ledger:WriteIndexes` scope.
       operationId: v3CreateIndex
       x-speakeasy-name-override: CreateIndex
       tags:
@@ -3687,6 +4009,11 @@ paths:
                 anyOf:
                   - $ref: '#/components/schemas/CompactWriteResponse'
                   - $ref: '#/components/schemas/CreateIndexResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CompactWriteResponse'
+                  - $ref: '#/components/schemas/CreateIndexResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3716,7 +4043,7 @@ paths:
       description: |
         Returns the `Index` registry entry (id, ledger, createdAt,
         forwardEncodingVersion) for a single index, serialized in
-        protobuf-JSON camelCase. Requires `ledger:ReadLedger` scope.
+        protobuf-JSON camelCase. Requires `ledger:ReadIndexes` scope.
       operationId: v3GetIndex
       x-speakeasy-name-override: GetIndex
       tags:
@@ -3749,6 +4076,16 @@ paths:
                     type: object
                     additionalProperties: true
                     description: Index (protobuf JSON representation)
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+                    description: Index (protobuf JSON representation)
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3764,7 +4101,7 @@ paths:
       description: |
         Removes an index from a ledger. The path parameter carries the target
         `IndexID` in canonical form (e.g. `metadata:TARGET_TYPE_ACCOUNT:color`,
-        `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`). Requires `ledger:WriteLedger` scope.
+        `tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP`). Requires `ledger:WriteIndexes` scope.
 
         The drop is idempotent. An `IndexID` that has no registry entry on the
         ledger (never created, or already dropped) also answers `204`, and each
@@ -3825,7 +4162,7 @@ paths:
         joined with the backfill cursor and the per-replica
         IndexVersionState (current + pending version). Use this to poll
         for backfill completion after a `POST /v3/{ledgerName}/indexes`.
-        Requires `ledger:ReadLedger` scope.
+        Requires `ledger:ReadIndexes` scope.
       operationId: v3GetIndexEntryStatus
       x-speakeasy-name-override: GetIndexEntryStatus
       tags:
@@ -3849,6 +4186,16 @@ paths:
           description: Index entry retrieved successfully.
           content:
             application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+                    description: IndexEntry (protobuf JSON representation)
+            application/vnd.formance.typed-metadata+json:
               schema:
                 type: object
                 required:
@@ -6566,8 +6913,12 @@ components:
             a uint64 encoded as a decimal JSON number. Transaction IDs,
             revertedTransactionId and transaction targetId are JSON numbers;
             consumers must preserve full integer precision.
-            Metadata integers are
-            JSON numbers and null-valued keys are preserved.
+            With application/json, metadata integers are JSON numbers and
+            null-valued keys are preserved. With
+            application/vnd.formance.typed-metadata+json, nested metadata
+            values use explicit oneof objects: signed and unsigned integers
+            and datetimes are decimal strings inside intValue, uintValue and
+            datetimeValue; typed null uses nullValue and an unset variant is {}.
         date:
           type: string
           format: date-time
@@ -6586,7 +6937,12 @@ components:
 
     MetadataValue:
       description: >-
-        A typed metadata value (string, integer, boolean, or null). Integer
+        A metadata scalar or an explicit typed value object. The default HTTP
+        response uses scalars. Send Accept:
+        application/vnd.formance.typed-metadata+json to receive explicit
+        objects in metadata fields. A plain null is omitted on writes; an
+        explicit {nullValue: {original: ...}} is a stored typed null. The
+        empty object is a present value with no oneof variant. Integer
         numbers are decoded exactly, including int64 bounds and values beyond
         2^53. Integral decimal and exponent spellings are accepted; fractions
         and out-of-range values are rejected. String values must not contain
@@ -6608,6 +6964,7 @@ components:
           maximum: 18446744073709551615
           description: Negative values fit int64; nonnegative values fit uint64.
         - type: boolean
+        - $ref: '#/components/schemas/AtomicApplyMetadataValue'
 
     MetadataFieldTypeCommand:
       type: object
@@ -9653,6 +10010,10 @@ components:
         A single audit trail entry for a proposal (success or failure). Exactly
         one of `success` / `failure` is set. `items` is populated only by the
         single-entry lookup, not by the list endpoint.
+        Historical connection credentials are redacted in public responses.
+        Serialized orders and signed payloads are projections when redacted;
+        signature bytes are then omitted because they do not verify the
+        projected payload. Stored audit evidence is unchanged.
       properties:
         sequence:
           type: integer
@@ -9752,3 +10113,223 @@ components:
           additionalProperties:
             type: string
           description: Validated facts used to render the failure
+
+    TypedMetadataValue:
+      description: Explicit protobuf JSON oneof metadata value in the negotiated response.
+      type: object
+      additionalProperties: false
+      maxProperties: 1
+      properties:
+        stringValue:
+          type: string
+        intValue:
+          type: string
+          pattern: ^-?[0-9]+$
+        uintValue:
+          type: string
+          pattern: ^[0-9]+$
+        datetimeValue:
+          type: string
+          pattern: ^-?[0-9]+$
+        boolValue:
+          type: boolean
+        nullValue:
+          $ref: '#/components/schemas/AtomicApplyNullValue'
+
+    TypedAccount:
+      allOf:
+        - $ref: '#/components/schemas/Account'
+        - type: object
+          properties:
+            metadata:
+              type: object
+              additionalProperties:
+                $ref: '#/components/schemas/TypedMetadataValue'
+
+    TypedLedgerInfo:
+      allOf:
+        - $ref: '#/components/schemas/LedgerInfo'
+        - type: object
+          properties:
+            metadata:
+              type: object
+              additionalProperties:
+                $ref: '#/components/schemas/TypedMetadataValue'
+
+    TypedTransactionResponse:
+      allOf:
+        - $ref: '#/components/schemas/TransactionResponse'
+        - type: object
+          properties:
+            metadata:
+              type: object
+              additionalProperties:
+                $ref: '#/components/schemas/TypedMetadataValue'
+
+    TypedGetAccountResponse:
+      allOf:
+        - $ref: '#/components/schemas/GetAccountResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/TypedAccount'
+
+    TypedGetLedgerResponse:
+      allOf:
+        - $ref: '#/components/schemas/GetLedgerResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/TypedLedgerInfo'
+
+    TypedGetTransactionResponse:
+      allOf:
+        - $ref: '#/components/schemas/GetTransactionResponse'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                transaction:
+                  $ref: '#/components/schemas/TypedTransactionResponse'
+
+    TypedListAllLedgersResponse:
+      allOf:
+        - $ref: '#/components/schemas/ListAllLedgersResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/TypedLedgerInfo'
+
+    TypedBulkAccountMetadataResult:
+      type: object
+      description: Account addresses mapped to explicit updated metadata fields.
+      additionalProperties:
+        type: object
+        additionalProperties:
+          $ref: '#/components/schemas/TypedMetadataValue'
+
+    TypedBulkResult:
+      allOf:
+        - $ref: '#/components/schemas/BulkResult'
+        - type: object
+          properties:
+            data:
+              nullable: true
+              oneOf:
+                - $ref: '#/components/schemas/TypedTransactionResponse'
+                - $ref: '#/components/schemas/TypedBulkAccountMetadataResult'
+                - $ref: '#/components/schemas/OrderSkippedResponse'
+
+    TypedBulkResponse:
+      allOf:
+        - $ref: '#/components/schemas/BulkResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/TypedBulkResult'
+
+    TypedCreateTransactionResponse:
+      allOf:
+        - $ref: '#/components/schemas/CreateTransactionResponse'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                transaction:
+                  $ref: '#/components/schemas/TypedTransactionResponse'
+                accountMetadata:
+                  $ref: '#/components/schemas/TypedBulkAccountMetadataResult'
+
+    TypedCreateLedgerResponse:
+      allOf:
+        - $ref: '#/components/schemas/CreateLedgerResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/TypedLedgerInfo'
+
+    TypedRevertedTransaction:
+      allOf:
+        - $ref: '#/components/schemas/RevertedTransaction'
+        - type: object
+          properties:
+            revertTransaction:
+              $ref: '#/components/schemas/TypedTransactionResponse'
+
+    TypedRevertedTransactionResponse:
+      allOf:
+        - $ref: '#/components/schemas/RevertedTransactionResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/TypedRevertedTransaction'
+
+    TypedLedgerLog:
+      description: |
+        Ledger-local log in a typed-media response. Metadata in data, including
+        transaction metadata and account metadata, uses TypedMetadataValue
+        objects. Integer log IDs and transaction target IDs remain JSON numbers.
+      allOf:
+        - $ref: '#/components/schemas/LedgerLog'
+
+    TypedExecutePreparedQueryResponse:
+      allOf:
+        - $ref: '#/components/schemas/ExecutePreparedQueryResponse'
+        - type: object
+          properties:
+            cursor:
+              type: object
+              properties:
+                accountData:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/TypedAccount'
+                transactionData:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/TypedTransactionResponse'
+                logData:
+                  type: array
+                  description: System logs whose nested apply.log.data metadata uses explicit typed objects.
+                  items:
+                    $ref: '#/components/schemas/TypedSystemLog'
+
+    TypedSystemLog:
+      allOf:
+        - $ref: '#/components/schemas/SystemLog'
+        - type: object
+          properties:
+            payload:
+              type: object
+              properties:
+                apply:
+                  type: object
+                  properties:
+                    log:
+                      $ref: '#/components/schemas/TypedLedgerLog'
+                savedLedgerMetadata:
+                  type: object
+                  properties:
+                    metadata:
+                      type: object
+                      additionalProperties:
+                        $ref: '#/components/schemas/TypedMetadataValue'
+
+    TypedAtomicApplyResponse:
+      allOf:
+        - $ref: '#/components/schemas/AtomicApplyResponse'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                logs:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/TypedSystemLog'

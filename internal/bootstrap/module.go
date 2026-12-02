@@ -1219,6 +1219,7 @@ func Module() fx.Option {
 
 				return nil
 			},
+			registerClusterPolicyMetricsLifecycle,
 			// Start and stop the index builder.
 			// The builder has its own dedicated Notifications signal to receive
 			// log-committed events from the FSM without competing with other consumers.

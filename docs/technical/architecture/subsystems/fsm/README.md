@@ -20,7 +20,7 @@ metadata. The committed proposal marker selects this rule; older proposals
 retain their original behavior during replay. Validation visits accounts in
 ascending address order before staging metadata writes.
 
-Capability 2 stamps `TransactionState.updated_at` with the scope date (the
+Capability 3 stamps `TransactionState.updated_at` with the scope date (the
 source v2 log date for mirror ingests) when a marked order changes a
 transaction's metadata (a save that adds a key or changes a value, a delete
 that removes a key) or reverts it. Unmarked orders leave the field unchanged. See [capabilities](../consensus/capabilities.md).
@@ -48,6 +48,11 @@ Changing this selection from unordered traversal requires the
 when upgrading affected releases. Existing stored audit failures are preserved.
 
 ## Documents
+
+Signing-key registration uses the committed key store plus the proposal's
+ordered pending signing-key updates. A strict, capability-marked registration
+rejects an existing ID before staging any mutation or emitting a success log;
+historical unmarked registrations retain their replay semantics.
 
 | Document | Description |
 |----------|-------------|

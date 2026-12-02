@@ -1,5 +1,33 @@
 # Server Binary Upgrades
 
+## Granular index scopes
+
+New `ledger:ReadIndexes` grants ledger-targeted and bucket-wide index
+registry/status reads. New `ledger:WriteIndexes` grants CreateIndex and
+DropIndex through direct HTTP and Apply. All index registry/status routes and
+RPCs now require `ReadIndexes`, and both index mutations require
+`WriteIndexes`. Tokens with only granular `ReadLedger`, `ReadOps`, or
+`WriteLedger` lose their former index access. Metadata-index inspection still
+requires `ReadLedger` because it returns indexed metadata values.
+
+For a rolling API-server upgrade, prepare affected tokens and Ed25519 key
+allowlists to carry the new granular grants. Clients using granular scopes may
+temporarily need both the old grants (`ReadLedger` or `ReadOps` for index reads,
+`WriteLedger` for index writes) and the new grants while old and new servers
+coexist. New servers use only `ReadIndexes` and `WriteIndexes` for those index
+operations. The default `ledger:read` and `ledger:write` virtual bundles on new
+servers already include the new grants.
+
+For a shared custom mapping or anonymous-scope configuration, update it just
+before starting the rolling API-server upgrade. Running old servers keep the
+scopes they loaded at startup; each upgraded server loads the new configuration
+when it starts. An old binary rejects `ReadIndexes` or `WriteIndexes` in
+`AUTH_SCOPE_MAPPING`, `--auth-scope-mapping-file`, or
+`--auth-anonymous-scopes` at startup. If an old server restarts after the shared
+configuration changes but before its binary is upgraded, it may fail to start
+until upgraded. Persisted, Raft, snapshot, backup, and audit formats and gRPC
+protocol revision 40 are unchanged.
+
 ## Release requirement from v3.0.0-rc.1
 
 The new transaction and Numscript account-metadata validation activates with
@@ -17,7 +45,7 @@ entries use the strengthened validation. The RC.5 to RC.6 boundary requires
 the published-RC rolling validation below before RC.6 can be released. Do not
 activate the capability on a partially upgraded cluster.
 
-Capability 2 makes a transaction's `updatedAt` follow later metadata saves,
+Capability 3 makes a transaction's `updatedAt` follow later metadata saves,
 metadata deletes and reverts. It activates under the same rule. Changes
 committed before activation stay unmarked and leave `updatedAt` at the
 transaction's insertion date; existing transactions are not rewritten.
@@ -51,7 +79,13 @@ the effective requested image tag: `spec.image.tag`, or `LEDGER_IMAGE_TAG`
 from the operator deployment when that field is omitted (`latest` if neither
 sets it). It rejects an unknown or non-adjacent source, or an incomplete
 source rollout, before changing cluster resources. The current image must have
-a canonical RC tag; an untagged digest does not establish its release version.
+a canonical RC tag or a CI development tag of the form
+`vX.Y.Z-rc.N.dev.B.gSHA`; an untagged digest does not establish its release
+version. RC adjacency uses the development tag's `vX.Y.Z-rc.N` baseline, while
+rollout checks retain the complete image tag. Changes between builds of one RC,
+or between its development and published tags, require the current rollout to
+finish. Moving to the next RC, including a development build of that RC, still
+requires adjacency and any mandatory stopped upgrade.
 If the StatefulSet is temporarily absent during recreation, restore the image
 tag still used by its orphaned Pods before requesting the next RC. If only PVCs
 remain, restore the source StatefulSet before changing the image tag.
@@ -148,7 +182,7 @@ historical audit replay keeps the pre-RC.5 creation rule only for unmarked
 entries. Marked entries use the strengthened validation, including when
 CreateLedger and a transaction share a batch. The ID activates only after all
 current members advertise support.
-It also registers capability ID 2, which stamps a transaction's `updatedAt` on
+It also registers capability ID 3, which stamps a transaction's `updatedAt` on
 later metadata saves, metadata deletes and reverts; unmarked historical
 changes keep the insertion date.
 
@@ -249,9 +283,9 @@ While the workload is stopped, reconciliation still repairs the headless Service
 needed to reach voters, the ServiceAccount, and the TLS cluster Secret and
 auth-key ConfigMap needed by replacement Pods. It keeps an existing auth-key
 ConfigMap until normal workload reconciliation resumes.
-Keep `spec.headlessService.enabled` true for this upgrade. The operator rejects
-the transition if it is disabled and preserves the Service if it is switched off
-after the stopped upgrade starts.
+The operator always creates the headless Service. Remove the obsolete
+`spec.headlessService.enabled` field from Cluster manifests before upgrading;
+it is no longer part of the Cluster API.
 The operator then changes `whenDeleted` and `whenScaled` PVC retention to
 `Retain`, waits for the StatefulSet controller to observe that generation,
 removes the existing claims' owner references, and verifies their UIDs and bound
@@ -541,13 +575,23 @@ validation passes. For RC.1 to RC.2, follow the
 [maintenance-barrier rolling procedure](#account-metadata-address-validation).
 For an upgrade that crosses a listed boundary, use the [operator-required stopped restart](#operator-required-stopped-restart).
 
-Capability metadata is the prerequisite for any future incompatible Raft entry,
-execution-plan, replay, or snapshot format. This release does not support
-mixed-version activation: stop every Ledger node, deploy the barrier-aware
-binary everywhere, and restart the complete cluster. Once every voter and
-learner has committed support evidence, the leader automatically requests and
-activates each supported capability. There is no activation flag or extra
-operator setting. See the [capability contract](../technical/architecture/subsystems/consensus/capabilities.md).
+Capability metadata is the prerequisite for incompatible Raft entry,
+execution-plan, replay, or snapshot changes. A feature without a replay-safe
+persisted semantic marker still needs its documented stopped boundary. EN-2012
+uses the existing proposal capability declaration. Once every voter and learner has committed
+support evidence, the leader automatically requests and activates each
+supported capability. There is no activation flag or extra operator setting.
+See the [capability contract](../technical/architecture/subsystems/consensus/capabilities.md).
+
+EN-2012 adds capability 2 for strict signing-key creation on top of capability
+1 from EN-2941. Before ID 2 activates, new leaders submit unmarked
+registration proposals with historical upsert semantics. Once all voters and
+learners advertise support, automatic activation commits; subsequently
+prepared registration proposals carry ID 2 and reject duplicate IDs. A
+proposal prepared before activation stays unmarked even if it commits later.
+Historical unmarked registrations continue to replay as upserts. No
+signing-key row migration is required. A downgraded binary cannot join after
+activation.
 
 Use this for RC updates after the mixed-version validation above passes:
 
@@ -683,7 +727,7 @@ This mode replaces voters one at a time without maintenance. It commits
 transactions and a transaction metadata change while an RC.5 leader and a
 candidate voter coexist, transfers leadership to the candidate voter, commits
 another transaction through the RC.5 node, then upgrades the remaining voters
-and waits for capabilities 1 and 2 to activate. It verifies a post-activation
+and waits for capabilities 1 and 3 to activate. It verifies a post-activation
 transaction and metadata change, unmarked mixed-version audit entries, marked
 post-activation audit entries, a mixed-version `updatedAt` left at the insertion
 date and a post-activation one moved past it, equal account and transaction state

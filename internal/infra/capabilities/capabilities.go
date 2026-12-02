@@ -20,8 +20,9 @@ import (
 type CapabilityID uint32
 
 const (
-	StrictAccountTypes   CapabilityID = 1
-	TransactionUpdatedAt CapabilityID = 2
+	StrictAccountTypes     CapabilityID = 1
+	StrictSigningKeyCreate CapabilityID = 2
+	TransactionUpdatedAt   CapabilityID = 3
 )
 
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
@@ -36,7 +37,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, TransactionUpdatedAt}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, TransactionUpdatedAt}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
@@ -116,6 +117,11 @@ func RequiresStrictAccountTypes(order *raftcmdpb.Order) bool {
 	return apply.GetCreateTransaction() != nil || apply.GetExecuteNumscript() != nil
 }
 
+// RequiresStrictSigningKeyCreate identifies signing-key registrations.
+func RequiresStrictSigningKeyCreate(order *raftcmdpb.Order) bool {
+	return order.GetSystemScoped().GetRegisterSigningKey() != nil
+}
+
 // UpdatesExistingTransaction identifies orders that rewrite the state of a
 // transaction created by an earlier order.
 func UpdatesExistingTransaction(order *raftcmdpb.Order) bool {
@@ -144,6 +150,8 @@ func Requires(id CapabilityID, order *raftcmdpb.Order) bool {
 	switch id {
 	case StrictAccountTypes:
 		return RequiresStrictAccountTypes(order)
+	case StrictSigningKeyCreate:
+		return RequiresStrictSigningKeyCreate(order)
 	case TransactionUpdatedAt:
 		return UpdatesExistingTransaction(order)
 	default:

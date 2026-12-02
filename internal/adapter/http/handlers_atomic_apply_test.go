@@ -143,3 +143,41 @@ func TestAtomicApplyHTTPAuthorizesEveryOperation(t *testing.T) {
 		})
 	}
 }
+
+func TestAtomicApplyHTTPIndexMutationsRequireWriteIndexes(t *testing.T) {
+	t.Parallel()
+	key, keySet := testKeyPair(t)
+	for _, operation := range []string{"createIndex", "dropIndex"} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			body := `{"requests":[{"` + operation + `":{"ledger":"one","id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"}}}]}`
+			_, err := decodeAtomicApplyBatch(json.RawMessage(body))
+			require.NoError(t, err)
+			for _, tc := range []struct {
+				scope  string
+				status int
+			}{
+				{"ledger:WriteLedger", http.StatusForbidden},
+				{"ledger:WriteIndexes", http.StatusOK},
+			} {
+				called := false
+				service := atomicApplyTestService{apply: func(*servicepb.ApplyRequest) (*servicepb.ApplyResponse, error) {
+					called = true
+
+					return &servicepb.ApplyResponse{}, nil
+				}}
+				router := NewHandler(logging.Testing(), NewMockBackend(gomock.NewController(t)), internalauth.AuthConfig{Enabled: true, KeySet: keySet, Issuers: []string{testAuthIssuer}, Service: "ledger", ScopeMapping: internalauth.DefaultMapping("ledger")}, version.Info{}, service)
+				r := httptest.NewRequest(http.MethodPost, "/v3/_/apply", strings.NewReader(body))
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("Authorization", "Bearer "+signToken(t, key, testClaims(tc.scope)))
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, r)
+				require.Equal(t, tc.status, w.Code, w.Body.String())
+				require.Equal(t, tc.status == http.StatusOK, called)
+				if tc.status == http.StatusForbidden {
+					require.Contains(t, w.Body.String(), "requires scope ledger:WriteIndexes")
+				}
+			}
+		})
+	}
+}

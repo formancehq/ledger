@@ -28,6 +28,8 @@ enum AuthScope {
   AUTH_SCOPE_CLUSTER_READ = 13;
   AUTH_SCOPE_CLUSTER_WRITE = 14;
   AUTH_SCOPE_EXECUTE_NUMSCRIPT = 15;
+  AUTH_SCOPE_INDEXES_READ = 16;
+  AUTH_SCOPE_INDEXES_WRITE = 17;
 }
 
 // DynamicAuthResolver names request-dependent policies that cannot be reduced
@@ -35,6 +37,7 @@ enum AuthScope {
 enum DynamicAuthResolver {
   DYNAMIC_AUTH_RESOLVER_UNSPECIFIED = 0;
   DYNAMIC_AUTH_RESOLVER_APPLY = 1;
+  // Retained for enum-number and name stability; index RPCs use fixed scopes.
   DYNAMIC_AUTH_RESOLVER_GET_INDEX = 2;
   DYNAMIC_AUTH_RESOLVER_GET_INDEX_ENTRY_STATUS = 3;
   DYNAMIC_AUTH_RESOLVER_LIST_INDEXES = 4;
@@ -1022,6 +1025,7 @@ message FailureDetails {
     MirrorAssetMappingInvalidDetails mirror_asset_mapping_invalid = 149 [(failure_reason) = ERROR_REASON_VALIDATION];
     MetadataOnlyTransactionMetadataDetails metadata_only_transaction_metadata = 150 [(failure_reason) = ERROR_REASON_VALIDATION];
     MetadataOnlyReferenceDetails metadata_only_reference = 151 [(failure_reason) = ERROR_REASON_VALIDATION];
+    SigningKeyAlreadyExistsDetails signing_key_already_exists = 154 [(failure_reason) = ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS];
     NumscriptDescriptionTooLongDetails numscript_description_too_long = 152 [(failure_reason) = ERROR_REASON_VALIDATION];
     NumscriptDescriptionInvalidCharDetails numscript_description_invalid_char = 153 [(failure_reason) = ERROR_REASON_VALIDATION];
   }
@@ -1113,6 +1117,10 @@ message IdRequiredDetails {
 
 message IndexAlreadyExistsDetails {
   optional string index = 1;
+}
+
+message SigningKeyAlreadyExistsDetails {
+  optional string key_id = 1;
 }
 
 
@@ -2282,6 +2290,8 @@ enum ErrorReason {
   // meta(), so the same script may succeed against other state
   // (Kind=Precondition).
   ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR = 74;
+  // A fresh signing-key registration targets an existing ID.
+  ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS = 75;
 }
 
 // IdempotencyFailure captures a definitive business rejection so a retried key

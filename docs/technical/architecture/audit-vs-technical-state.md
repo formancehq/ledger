@@ -134,7 +134,7 @@ hash-bind their source date as of EN-1854, yet no checker pass currently compare
 those two derived log fields against it. This is an existing primary-store
 projection gap, not an exemption created by the mirror-date change.
 The later-change stamp `TransactionState.updated_at`, written by orders marked
-with capability 2, is part of the re-derived projection and is verified against
+with capability 3, is part of the re-derived projection and is verified against
 the chain-bound order.
 
 Canonical `SubAttrLedger` and global `SubGlobLedgerInfo` are both primary-store

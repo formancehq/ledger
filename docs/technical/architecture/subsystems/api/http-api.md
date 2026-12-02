@@ -29,6 +29,39 @@ The endpoint retains its 10-second header read timeout and 120-second idle timeo
 
 ## HTTP REST API
 
+### Explicit metadata values
+
+HTTP metadata writes accept the existing scalar JSON values by default. A
+client that needs to retain the gRPC `MetadataValue` variant can supply an
+object for each value using the protobuf JSON oneof shape shared with atomic
+Apply: `{"stringValue":"42"}`, `{"intValue":"42"}`,
+`{"uintValue":"42"}`, `{"datetimeValue":"1577836800000000"}`,
+`{"boolValue":true}`, or `{"nullValue":{"original":"unparseable"}}`.
+Integer and datetime variants use decimal strings so clients retain all 64
+bits; datetime values are microseconds since the Unix epoch. The empty object
+`{}` is a present protobuf value with no oneof variant, distinct from a typed
+null, an omitted key, and deletion. Unknown or malformed variants return 400.
+
+The same input form applies to ledger, account and transaction metadata saves,
+ledger creation, transaction creation and revert, and bulk actions. A plain
+JSON `null` retains the existing omission behavior on writes; an absent key is
+also omitted. A typed null is an actual metadata value carrying its `original`
+string. Explicit deletion still uses the dedicated DELETE operation.
+
+Responses remain scalar JSON unless the caller sends
+`Accept: application/vnd.formance.typed-metadata+json`. The media type may
+appear in an Accept list with parameters and positive quality. When ordinary
+JSON has a higher quality, it remains selected.
+Wildcard ranges contribute to ordinary JSON's effective quality, with an exact
+range taking precedence over `application/*` and `*/*`; a wildcard alone does
+not opt in to typed metadata. Metadata values in account, transaction, ledger,
+log and mutation responses use the explicit objects above. Other response
+fields retain their existing JSON shape. The response Content-Type echoes the
+selected media type.
+This changes only the HTTP adapter's JSON projection; gRPC, Raft, audit and
+persisted representations are unchanged, and the service protocol revision
+remains 40.
+
 `POST /v3/numscripts/analyze` accepts JSON `{ "source": "...", "version": "v1" }`
 under query-read authorization. A valid source returns its sorted external
 inputs; invalid source or version returns typed diagnostics in a 200 response.
@@ -985,7 +1018,8 @@ The `/_` path does not impose an unrelated read-ops or universal write scope.
 
 | Operations | Required scope |
 | --- | --- |
-| Ledger create/delete/promote, indexes, numscripts | `ledger:WriteLedger` |
+| Ledger create/delete/promote, numscripts | `ledger:WriteLedger` |
+| Index create/drop | `ledger:WriteIndexes` |
 | Transaction create/revert | `ledger:WriteTransaction` |
 | Metadata/schema and account-type changes | `ledger:WriteMetadata` |
 | Prepared-query changes | `ledger:WriteQuery` |
@@ -1471,7 +1505,7 @@ Returns the `IndexEntry` — the registry entry joined with the backfill cursor 
 GET /v3/{ledgerName}/indexes/{canonicalId}/inspect?mode=summary
 ```
 
-Scans the index and returns distinct values, facets, or a summary (`mode=distinctValues|distinct-values|facets|summary`). Only metadata indexes are inspectable; builtin canonicals return `400`. The `distinctValues` and `facets` modes page in ascending value order with `pageSize` and `cursor`, and return `nextCursor` / `previousCursor` page tokens whose key is the base64url of the encoded value (see [Paged list](#paged-list)).
+Scans the index and returns distinct values, facets, or a summary (`mode=distinctValues|distinct-values|facets|summary`). This route retains `ledger:ReadLedger` because it exposes indexed metadata values; `ReadIndexes` alone cannot call it. Only metadata indexes are inspectable; builtin canonicals return `400`. The `distinctValues` and `facets` modes page in ascending value order with `pageSize` and `cursor`, and return `nextCursor` / `previousCursor` page tokens whose key is the base64url of the encoded value (see [Paged list](#paged-list)).
 
 The deprecated `distinct-values` alias remains accepted, but OpenAPI lists only
 the canonical `distinctValues` spelling in its enum to avoid generated SDK enum
@@ -1500,6 +1534,10 @@ or already dropped) also returns `204` and appends a `DROP_INDEX` log entry.
 Only an unknown ledger returns `404`.
 
 #### Bucket-wide index reads
+
+All index registry and status reads require `ledger:ReadIndexes`, for both
+ledger-targeted and bucket-wide routes. `ReadLedger` and `ReadOps` alone do not
+open these routes. Create and drop require `ledger:WriteIndexes`.
 
 Cluster-wide observability (registry entries whose owning ledger is empty, aggregated indexer progress):
 

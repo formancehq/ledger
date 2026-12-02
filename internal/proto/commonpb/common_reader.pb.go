@@ -6923,6 +6923,7 @@ type FailureDetailsReader interface {
 	GetMirrorAssetMappingInvalid() MirrorAssetMappingInvalidDetailsReader
 	GetMetadataOnlyTransactionMetadata() MetadataOnlyTransactionMetadataDetailsReader
 	GetMetadataOnlyReference() MetadataOnlyReferenceDetailsReader
+	GetSigningKeyAlreadyExists() SigningKeyAlreadyExistsDetailsReader
 	GetNumscriptDescriptionTooLong() NumscriptDescriptionTooLongDetailsReader
 	GetNumscriptDescriptionInvalidChar() NumscriptDescriptionInvalidCharDetailsReader
 	WhichKind() FailureDetails_KindReaderCase
@@ -8139,6 +8140,14 @@ func (r *failureDetailsReadonly) GetMetadataOnlyReference() MetadataOnlyReferenc
 	return v.MetadataOnlyReference.AsReader()
 }
 
+func (r *failureDetailsReadonly) GetSigningKeyAlreadyExists() SigningKeyAlreadyExistsDetailsReader {
+	v, ok := (*FailureDetails)(r).GetKind().(*FailureDetails_SigningKeyAlreadyExists)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.SigningKeyAlreadyExists.AsReader()
+}
+
 func (r *failureDetailsReadonly) GetNumscriptDescriptionTooLong() NumscriptDescriptionTooLongDetailsReader {
 	v, ok := (*FailureDetails)(r).GetKind().(*FailureDetails_NumscriptDescriptionTooLong)
 	if !ok || v == nil {
@@ -8311,6 +8320,7 @@ const (
 	FailureDetails_KindReaderCase_MirrorAssetMappingInvalid                FailureDetails_KindReaderCase = 149
 	FailureDetails_KindReaderCase_MetadataOnlyTransactionMetadata          FailureDetails_KindReaderCase = 150
 	FailureDetails_KindReaderCase_MetadataOnlyReference                    FailureDetails_KindReaderCase = 151
+	FailureDetails_KindReaderCase_SigningKeyAlreadyExists                  FailureDetails_KindReaderCase = 154
 	FailureDetails_KindReaderCase_NumscriptDescriptionTooLong              FailureDetails_KindReaderCase = 152
 	FailureDetails_KindReaderCase_NumscriptDescriptionInvalidChar          FailureDetails_KindReaderCase = 153
 )
@@ -8619,6 +8629,8 @@ func (r *failureDetailsReadonly) WhichKind() FailureDetails_KindReaderCase {
 		return FailureDetails_KindReaderCase_MetadataOnlyTransactionMetadata
 	case *FailureDetails_MetadataOnlyReference:
 		return FailureDetails_KindReaderCase_MetadataOnlyReference
+	case *FailureDetails_SigningKeyAlreadyExists:
+		return FailureDetails_KindReaderCase_SigningKeyAlreadyExists
 	case *FailureDetails_NumscriptDescriptionTooLong:
 		return FailureDetails_KindReaderCase_NumscriptDescriptionTooLong
 	case *FailureDetails_NumscriptDescriptionInvalidChar:
@@ -10233,6 +10245,73 @@ func (l indexAlreadyExistsDetailsListReadonly) Range(yield func(int, IndexAlread
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewIndexAlreadyExistsDetailsListReader(s []*IndexAlreadyExistsDetails) IndexAlreadyExistsDetailsListReader {
 	return indexAlreadyExistsDetailsListReadonly(s)
+}
+
+// SigningKeyAlreadyExistsDetailsReader provides read-only access to SigningKeyAlreadyExistsDetails.
+// Call Mutate() to obtain a mutable clone.
+type SigningKeyAlreadyExistsDetailsReader interface {
+	GetKeyId() string
+	Mutate() *SigningKeyAlreadyExistsDetails
+}
+
+type signingKeyAlreadyExistsDetailsReadonly SigningKeyAlreadyExistsDetails
+
+func (r *signingKeyAlreadyExistsDetailsReadonly) GetKeyId() string {
+	return (*SigningKeyAlreadyExistsDetails)(r).GetKeyId()
+}
+
+func (r *signingKeyAlreadyExistsDetailsReadonly) Mutate() *SigningKeyAlreadyExistsDetails {
+	return (*SigningKeyAlreadyExistsDetails)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this SigningKeyAlreadyExistsDetails.
+func (m *SigningKeyAlreadyExistsDetails) AsReader() SigningKeyAlreadyExistsDetailsReader {
+	if m == nil {
+		return nil
+	}
+	return (*signingKeyAlreadyExistsDetailsReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this SigningKeyAlreadyExistsDetails.
+func (m *SigningKeyAlreadyExistsDetails) Mutate() *SigningKeyAlreadyExistsDetails {
+	return m.CloneVT()
+}
+
+// SigningKeyAlreadyExistsDetailsListReader provides read-only iteration over []*SigningKeyAlreadyExistsDetails.
+type SigningKeyAlreadyExistsDetailsListReader interface {
+	Len() int
+	Get(i int) SigningKeyAlreadyExistsDetailsReader
+	Range(yield func(int, SigningKeyAlreadyExistsDetailsReader) bool)
+}
+
+type signingKeyAlreadyExistsDetailsListReadonly []*SigningKeyAlreadyExistsDetails
+
+func (l signingKeyAlreadyExistsDetailsListReadonly) Len() int { return len(l) }
+
+func (l signingKeyAlreadyExistsDetailsListReadonly) Get(i int) SigningKeyAlreadyExistsDetailsReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l signingKeyAlreadyExistsDetailsListReadonly) Range(yield func(int, SigningKeyAlreadyExistsDetailsReader) bool) {
+	for i, v := range l {
+		var r SigningKeyAlreadyExistsDetailsReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewSigningKeyAlreadyExistsDetailsListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewSigningKeyAlreadyExistsDetailsListReader(s []*SigningKeyAlreadyExistsDetails) SigningKeyAlreadyExistsDetailsListReader {
+	return signingKeyAlreadyExistsDetailsListReadonly(s)
 }
 
 // IndexNotFoundDetailsReader provides read-only access to IndexNotFoundDetails.

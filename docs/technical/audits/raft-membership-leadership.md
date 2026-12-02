@@ -246,6 +246,21 @@ mutation idempotent. Trace stream authentication, peer/connection replacement,
 term checks, unreachable reporting, proposal identity, forwarding metadata, and
 the response path before claiming duplication or false acknowledgement.
 
+For bounded transport batches, drive a lagging follower so one Ready yields
+enough messages to cross the shared 64 MiB gRPC limit. Measure the serialized
+protobuf size of each peer/priority request, and verify ordered delivery and
+queue backpressure across flushes. Inject a failed send after an earlier flush
+succeeds; record which requests were sent, which responses remain pending,
+when the peer is reported unreachable, and what the connection retry drains.
+Keep a healthy multi-flush Ready active beyond the liveness timeout and prove
+that due probes run between flushes without a false watchdog disconnect.
+Reconnect and require progress without a false acknowledgement or lost
+message. Exercise one Raft message too large to fit in a request by itself;
+it must be reported unreachable. The existing
+`internal/infra/node/transport_batch_limit_test.go` regression checks the
+serialized size and delivery order; the failure and reconnect oracles require
+separate evidence.
+
 For silent transport failure, record the old connection's last successful probe,
 the next scheduled probe, its matching response or deadline, any blocked send,
 the attempt cancellation, and the subsequent dial target. A one-way TCP

@@ -405,7 +405,7 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	replace_rolling_pod "$((original_leader-1))"
 	# Raft convergence does not imply that capability activation has committed.
 	# Probe the committed policy before issuing this non-idempotent write once.
-	wait_capability_activation "${followers[0]}" '[1,2]'
+	wait_capability_activation "${followers[0]}" '[1,3]'
 	cli "${followers[0]}" transactions create --ledger "$ledger" \
 		--posting world,bank,1,USD --reference after-activation \
 		--idempotency-key "$after_activation_key" --timeout 120s
@@ -422,9 +422,9 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	[ "$(jq -n --argjson u "$(epoch "$(jq -r .updatedAt <<<"$tx")")" --argjson i "$(epoch "$(jq -r .insertedAt <<<"$tx")")" '$u > $i')" = true ] || {
 		echo "marked metadata change did not move updatedAt: $tx" >&2; exit 1;
 	}
-	assert_capability_audit "$after_activation_metadata_key" '[2]'
+	assert_capability_audit "$after_activation_metadata_key" '[3]'
 	for i in 0 1 2; do cli "$i" store check; done
-	echo 'PASS: published RC.5 and candidate mixed-version writes, leadership transfer, activation of capabilities 1 and 2, audit and retained data'
+	echo 'PASS: published RC.5 and candidate mixed-version writes, leadership transfer, activation of capabilities 1 and 3, audit and retained data'
 	exit 0
 fi
 

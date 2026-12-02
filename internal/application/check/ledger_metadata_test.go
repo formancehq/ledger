@@ -14,7 +14,7 @@ import (
 
 func TestLedgerMetadataVerifier_LifecycleAndCorruption(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"healthy", "missing", "injected", "changed", "truncated"} {
+	for _, scenario := range []string{"healthy", "missing", "injected", "changed", "truncated", "padding-alias"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			store, attrs := createTestStore(t), attributes.New()
@@ -41,7 +41,7 @@ func TestLedgerMetadataVerifier_LifecycleAndCorruption(t *testing.T) {
 				_, err := attrs.LedgerMetadata.Set(batch, domain.LedgerMetadataKey{LedgerName: "main", Key: key}.Bytes(), value)
 				require.NoError(t, err)
 			}
-			if scenario != "missing" {
+			if scenario != "missing" && scenario != "padding-alias" {
 				value := "later"
 				if scenario == "changed" {
 					value = "corrupt"
@@ -49,6 +49,12 @@ func TestLedgerMetadataVerifier_LifecycleAndCorruption(t *testing.T) {
 				put("owner", commonpb.NewStringValue(value))
 			}
 			put("count", commonpb.NewUintValue(9007199254740993))
+			if scenario == "padding-alias" {
+				alias := domain.LedgerMetadataKey{LedgerName: "main", Key: "owner"}.Bytes()
+				alias[5] = 'x' // first padding byte: decoder still returns "main"
+				_, err := attrs.LedgerMetadata.Set(batch, alias, commonpb.NewStringValue("later"))
+				require.NoError(t, err)
+			}
 			if scenario == "injected" {
 				put("extra", commonpb.NewBoolValue(true))
 			}
@@ -59,9 +65,14 @@ func TestLedgerMetadataVerifier_LifecycleAndCorruption(t *testing.T) {
 			v.liveTruncated = scenario == "truncated"
 			var events []*servicepb.CheckStoreError
 			require.NoError(t, v.compare(handle, attrs, func(e *servicepb.CheckStoreEvent) { events = append(events, e.GetError()) }))
-			if scenario == "healthy" || scenario == "truncated" {
+			switch scenario {
+			case "healthy", "truncated":
 				require.Empty(t, events)
-			} else {
+			case "padding-alias":
+				require.Len(t, events, 2)
+				require.Contains(t, events[0].GetMessage(), "noncanonical physical key")
+				require.Contains(t, events[1].GetMessage(), "is missing")
+			default:
 				require.Len(t, events, 1)
 				require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH, events[0].GetErrorType())
 			}

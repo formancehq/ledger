@@ -19,7 +19,7 @@ Numscript produced the metadata. The unmarked historical proposal must keep
 its accepted result during checker replay after activation. AUDIT mode keeps
 accepting the same metadata.
 
-For capability 2, apply the same transaction metadata save, metadata delete
+For capability 3, apply the same transaction metadata save, metadata delete
 and revert with and without the marker. Only the marked orders may write
 `TransactionState.updated_at`, and the checker must re-derive the same value
 from the audit chain.
@@ -55,6 +55,15 @@ only when it is explicitly node-local and cannot affect apply control flow or
 authoritative output.
 
 ## Declaration-to-enforcement proof
+
+For signing-key strict creation, proposal capability ID 2 is both the apply
+semantic input and the admission gate. It is selected from committed policy
+during preparation, as for capability ID 1.
+The signing key store is committed FSM state, while pending updates are folded
+in proposal order. Compare marked duplicate failures across replicas, old
+unmarked upsert replay, revocation followed by registration, and the absence
+of any key/parent/authority mutation on failure. This key-store lookup is a
+dedicated `processing.Scope` operation, not a cache-keyed attribute read.
 
 Every cache-keyed read needs a complete chain at the audited SHA:
 

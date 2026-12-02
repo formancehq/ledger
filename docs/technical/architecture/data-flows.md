@@ -205,7 +205,7 @@ The **Applier** (owned by the Node) manages the synchronization process through 
 | `statusNormal` | 0 | Normal operation: committed entries applied directly to FSM (pipelined) |
 | `statusSyncing` | 1 | Pebble checkpoint fetch from leader in progress: entries spooled |
 | `statusSnapshotting` | 2 | Local checkpoint creation in progress (QueryCheckpoint): entries spooled |
-| `statusOutOfSync` | 3 | Store behind the WAL snapshot: waiting for the next donor attempt |
+| `statusOutOfSync` | 3 | Store behind the WAL snapshot, or fresh member without a durable cluster configuration: waiting for the next donor attempt |
 | `statusInstallingSnapshot` | 4 | Leader snapshot being installed by processReadies: entries spooled, unspool skipped |
 
 #### State Transitions
@@ -228,8 +228,8 @@ The **Applier** (owned by the Node) manages the synchronization process through 
                                              └─────────────┘   │
                                                     ▲           │
   startup ──►┌──────────────┐  donor     ┌─────────────────┐   │
-  (store     │statusOutOfSync│──picked──►│  statusSyncing   │──┘
-   behind)   └──────────────┘            └────────┬────────┘
+  (needs     │statusOutOfSync│──picked──►│  statusSyncing   │──┘
+   donor)    └──────────────┘            └────────┬────────┘
                     ▲                             │
                     │   donor unavailable or       │
                     │   resynchronizing itself     │
@@ -238,13 +238,16 @@ The **Applier** (owned by the Node) manages the synchronization process through 
 
 #### Synchronization Trigger
 
-When the node starts with an out-of-date store, or when a `MsgSnap` is received from the leader:
+When the node starts with an out-of-date store, a fresh member has no durable
+cluster configuration, or a `MsgSnap` is received from the leader:
 
 1. Snapshot is applied to WAL and FSM state is restored (fast, in-memory)
-2. If the store is behind, status transitions to `statusOutOfSync`
+2. If the store is behind, or the fresh member lacks a durable cluster configuration, status transitions to `statusOutOfSync`
 3. On the next Ready, `processReady` picks a donor (`Node.syncDonor`) and status transitions to `statusSyncing`
 4. A background task fetches the Pebble checkpoint from the donor via gRPC
-5. On completion, spooled entries are replayed and status returns to `statusNormal`
+5. A fresh member rejects a checkpoint without a committed cluster configuration
+   and retries another donor attempt. Once an acceptable checkpoint is installed,
+   spooled entries are replayed and status returns to `statusNormal`.
 
 #### Donor Selection
 

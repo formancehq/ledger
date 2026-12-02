@@ -192,11 +192,14 @@ When a new WAL is created, the system uses a marker file (`WAL_CREATION_COMPLETE
    - Inspect any existing WAL directory; delete it only if it is a verified
      empty bootstrap remnant. Fail closed if it contains consensus state or
      cannot be read.
-   - Create a new WAL using `wal.Create()`
-   - Close and reopen the WAL (required by etcd/server WAL)
+   - Create a new WAL using `wal.Create()`; it is durable when the call
+     returns
    - Create the marker file
    - Sync and close the marker file
-   - Open the WAL for use
+   - Use the created WAL directly: it holds no state to replay. It is never
+     closed and reopened, because a child forked concurrently by `os/exec`
+     shares the segment flock until it execs, and the reopen would fail with
+     `fileutil.ErrLocked`
 
 This mechanism ensures that an incomplete, state-free first creation can be
 retried without deleting a WAL that contains votes or entries.

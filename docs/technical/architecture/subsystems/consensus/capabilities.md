@@ -115,7 +115,7 @@ marker before one marshal. The read is outside the shared proposal lock; the
 admission gate still reads current policy for its final membership and
 activation check. There is no second decode of the serialized proposal.
 
-Capability ID 2 (`TransactionUpdatedAt`) marks proposals that change an
+Capability ID 3 (`TransactionUpdatedAt`) marks proposals that change an
 existing transaction: a transaction-target SaveMetadata or DeleteMetadata, a
 RevertTransaction, and the mirror SavedMetadata, DeletedMetadata and
 RevertedTransaction entries. A marked order stamps
@@ -133,7 +133,7 @@ re-derives the stamp from the chain-bound order of each marked audit entry.
 
 Each capability is selected from its own committed activation: a proposal
 carrying both a transaction create and a transaction update declares ID 1
-only when ID 1 is active and ID 2 only when ID 2 is active.
+only when ID 1 is active and ID 3 only when ID 3 is active.
 
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.
@@ -161,6 +161,23 @@ compatible or add an explicit semantic version to the order. A capability by
 itself is an admission barrier; it is not a historical replay version.
 
 ## Adding a protocol-breaking capability
+
+### Signing-key strict creation (ID 2)
+
+EN-2012 allocates capability ID 2 (`StrictSigningKeyCreate`) to
+`RegisterSigningKey`. Like ID 1, production admission selects ID 2 only after
+observing committed activation during order preparation, and stores it in
+`Proposal.required_capabilities` before serialization. A batch containing both
+transaction metadata and signing-key registration may carry IDs 1 and 2.
+The processor applies strict creation to every registration in a proposal
+carrying ID 2. An unmarked proposal retains historical upsert semantics even
+when replayed after activation. The ordered write set tests committed key
+presence and prior additions/removals in the batch before staging a new key.
+Duplicate failure preserves the public key, parent, signing authority and
+success projection; the audit and idempotency failure record the typed reason.
+The signing-key row format and successful log format are unchanged.
+
+### Workflow
 
 Use this workflow when a change can make an order apply differently on two
 binary versions.
@@ -192,6 +209,15 @@ binary versions.
 Do not add a capability for a bug fix that restores the intended behavior when
 the old behavior was invalid. Add one when valid historical orders need to keep
 their old behavior while new orders use a different rule.
+
+EN-3393 changes only fresh-member recovery. A member with an index-0 WAL
+snapshot and no persisted `ClusterConfig` fetches a donor checkpoint before
+replaying retained entries, so it restores the donor's persisted cache epoch
+and rotation threshold. Established members keep their WAL replay path. This
+does not change a committed proposal, Raft or snapshot format, or FSM apply
+semantics; mixed-version voters still apply the same entries identically. No
+capability ID or activation step is required. The new member may need one
+checkpoint transfer even when the donor retains the complete log.
 
 Rejecting a parsed query-checkpoint cron with no future occurrence happens in
 admission. It does not change the proposal payload or deterministic FSM apply:
@@ -239,6 +265,18 @@ tracing preserve the existing conversions. The restore marker keeps the same
 bytes and atomic rename, with owner-only permissions for newly created files.
 These changes leave committed apply, replay, and capability declarations
 unchanged; mixed-version voters use the same Raft and audit encodings.
+
+The granular index-scope change adds `AuthScope` and `DynamicAuthResolver`
+values in `common.proto` solely for public-service authorization policy
+metadata. All index read RPCs now have fixed `ReadIndexes` policies; clients
+with only `ReadLedger` or `ReadOps` must update their grants. Index mutations
+require `WriteIndexes` before admission, without a `WriteLedger` fallback.
+These enum values are not carried by proposals, Raft entries, snapshots,
+backups, or audit records. CreateIndex and DropIndex still produce identical
+orders and apply identically on every voter. Authorization runs before
+proposal admission on the receiving server, so an older server may reject a
+new index-only token during a rolling upgrade, but mixed voters execute any
+accepted order identically. No capability ID or persisted migration is needed.
 
 Removing `FailureDetails()` from uncommitted failures changes only Go types in
 order processing. Every committed entry applies identically on old and new
@@ -323,6 +361,15 @@ rerun it and include the result in the change review. A regression must be
 explained against the `m*r` bound; if the bound no longer fits the admission
 budget, move decoding/snapshot preparation outside the serialized section and
 pass an immutable admission snapshot instead of widening the lock.
+
+## Raft transport size bound
+
+The EN-3444 Raft transport limit splits an oversized local `Ready` batch into
+multiple gRPC `SendMessageRequest` envelopes. It preserves the order and bytes
+of every Raft message, as well as the existing request and response schema.
+Old and new voters therefore exchange the same individual messages during a
+rolling upgrade, and committed entries retain the same FSM and replay
+semantics. This transport-only size bound requires no capability ID.
 
 ## Restart refresh
 
