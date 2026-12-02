@@ -61,16 +61,28 @@ func TestNumscriptObservation_MetadataRedirectRetriesAndReadmits(t *testing.T) {
 	})
 	volumes := setupVolumesStub(store)
 	volumes.onGet(func(k domain.VolumeKey) (raftcmdpb.VolumePairReader, error) {
-		require.Equal(t, domain.NewVolumeKey("test", "treasury", "USD/2", ""), k,
-			"changed metadata must be rejected before following its account to a volume")
+		if k == domain.NewVolumeKey("test", "treasury", "USD/2", "") {
+			return (&raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(1000), Output: commonpb.NewUint256FromUint64(0)}).AsReader(), nil
+		}
+		require.Equal(t, domain.NewVolumeKey("test", "reserve", "USD/2", ""), k)
 
-		return (&raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(1000), Output: commonpb.NewUint256FromUint64(0)}).AsReader(), nil
+		return nil, coverageMissDescribable{}
 	})
-
-	producer := newNumscriptProducer()
-	producer.inputsResolutionHash = first.InputsHash
-	producer.inputObservations = first.Observations
-	_, err := producer.produceExecution(store, "test", false, &commonpb.Script{Plain: redirectedScript})
+	setupLedgersStub(store).expectGet(domain.LedgerKey{Name: "test"}, (&commonpb.LedgerInfo{}).AsReader(), nil)
+	setupBoundariesStub(store).expectGet(domain.LedgerKey{Name: "test"}, (&raftcmdpb.LedgerBoundaries{}).AsReader(), nil)
+	processor, err := NewRequestProcessor(nil, 16)
+	require.NoError(t, err)
+	order := &raftcmdpb.Order{
+		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+			Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+				Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+					Script: &commonpb.Script{Plain: redirectedScript},
+				}},
+			}},
+		}},
+		Technical: &raftcmdpb.OrderTechnical{InputsResolutionHash: first.InputsHash, InputObservations: first.Observations},
+	}
+	_, err = processor.ProcessOrder(order, store)
 	require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
 
 	second := discoverRedirected(t, "reserve")
@@ -88,7 +100,13 @@ func TestNumscriptObservation_UnchangedInputKeepsCoverageMissFatal(t *testing.T)
 		return commonpb.NewStringValue("treasury").AsReader(), nil
 	})
 	volumes := setupVolumesStub(store)
+	reads := 0
 	volumes.onGet(func(domain.VolumeKey) (raftcmdpb.VolumePairReader, error) {
+		reads++
+		if reads == 1 {
+			return (&raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(1000), Output: commonpb.NewUint256FromUint64(0)}).AsReader(), nil
+		}
+
 		return nil, coverageMissDescribable{}
 	})
 
@@ -96,6 +114,7 @@ func TestNumscriptObservation_UnchangedInputKeepsCoverageMissFatal(t *testing.T)
 	producer.inputsResolutionHash = first.InputsHash
 	producer.inputObservations = first.Observations
 	_, err := producer.produceExecution(store, "test", false, &commonpb.Script{Plain: redirectedScript})
+	require.Equal(t, 2, reads, "the observation must succeed before re-resolution reaches the coverage miss")
 	require.NotErrorIs(t, err, domain.ErrStaleInputsResolution)
 	var describable domain.SerializableError
 	require.ErrorAs(t, err, &describable)
