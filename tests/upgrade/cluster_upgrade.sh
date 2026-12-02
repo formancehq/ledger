@@ -196,6 +196,11 @@ replace_pod() {
 	[ -s "$probe_log" ] || { echo 'no confirmed maintenance rejection during replacement' >&2; return 1; }
 }
 account() { cli "$1" accounts get bank --ledger "$ledger" --json | jq -cS '{address,volumes,metadata}'; }
+account_balance() {
+	local i="$1" address="$2"
+	cli "$i" accounts get "$address" --ledger "$ledger" --json |
+		jq -r '[.volumes[]? | select(.asset == "USD") | .volumes.balance] | first // "0"'
+}
 check_data() {
 	local expected="$1" i actual
 	for i in 0 1 2; do
@@ -418,16 +423,35 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	fresh_key="$ledger-fresh-chain"
 	first_revert_key="$ledger-first-chain-revert"
 	chained_revert_key="$ledger-chained-revert"
-	cli "${followers[0]}" transactions create --ledger "$ledger" --posting world,bank,10,USD \
+	cli "${followers[0]}" transactions create --ledger "$ledger" \
+		--posting world,upgrade:intermediate,10,USD \
+		--posting upgrade:intermediate,upgrade:destination,10,USD \
 		--reference fresh-chain --idempotency-key "$fresh_key" --timeout 120s
+	wait_consistent false
+	[ "$(account_balance 0 upgrade:intermediate)" = 0 ]
+	[ "$(account_balance 0 upgrade:destination)" = 10 ]
 	cli "${followers[0]}" transactions revert 6 --ledger "$ledger" \
 		--idempotency-key "$first_revert_key" --yes --timeout 120s
+	wait_consistent false
+	# Forward compensation would debit the empty intermediate account first.
+	for i in 0 1 2; do
+		[ "$(account_balance "$i" upgrade:intermediate)" = 0 ]
+		[ "$(account_balance "$i" upgrade:destination)" = 0 ]
+	done
+	cli "${followers[0]}" transactions get 7 --ledger "$ledger" --json --timeout 120s |
+		jq -e '.transaction.postings | length == 2 and
+			.[0].source == "upgrade:destination" and .[0].destination == "upgrade:intermediate" and
+			.[1].source == "upgrade:intermediate" and .[1].destination == "world"' >/dev/null
 	cli "${followers[0]}" transactions revert 7 --ledger "$ledger" \
 		--idempotency-key "$chained_revert_key" --yes --timeout 120s
 	wait_consistent false
 	chained="$(account 0)"
-	jq -e 'any(.volumes[]; .asset == "USD" and .volumes.balance == "13")' <<<"$chained" >/dev/null
+	jq -e 'any(.volumes[]; .asset == "USD" and .volumes.balance == "3")' <<<"$chained" >/dev/null
 	check_data "$chained"
+	for i in 0 1 2; do
+		[ "$(account_balance "$i" upgrade:intermediate)" = 0 ]
+		[ "$(account_balance "$i" upgrade:destination)" = 10 ]
+	done
 	assert_capability_audit "$first_revert_key" '[2]'
 	assert_capability_audit "$chained_revert_key" '[2]'
 	for i in 0 1 2; do cli "$i" store check; done

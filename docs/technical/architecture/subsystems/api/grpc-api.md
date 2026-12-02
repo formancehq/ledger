@@ -784,6 +784,13 @@ protocol revision 40.
 
 All business errors carry an `ErrorInfo` detail with a machine-readable reason. The reason constants are defined in `internal/domain/processing/errors.go` and shared between server and client.
 
+For a revert requiring capability ID 2, a member that still lacks the capability
+causes `Unavailable` with `CAPABILITY_UNAVAILABLE` before Raft submission.
+When all members advertise ID 2 but activation has not committed, admission
+waits and re-prepares the request. If its deadline expires, callers receive the
+deadline error rather than `CAPABILITY_UNAVAILABLE`; retry with the same
+idempotency key after activation.
+
 The caller-attribution guard is not a business error: it is an internal
 trust-boundary violation. It has no `ErrorReason`, `ErrorInfo`, or public
 diagnostic text. Admission rejects it before proposing, and the FSM rejects a

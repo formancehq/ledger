@@ -1789,9 +1789,10 @@ paths:
         `UNKNOWN_KEY_ID` for unknown or revoked keys. Malformed signed envelopes return 400. The complete
         wrapper counts toward the 4 MiB body limit. JWT scopes still apply.
         During the RC.5 to RC.6 rollout, a candidate server returns 503
-        `CAPABILITY_UNAVAILABLE` until every member supports reverse-order
-        reverts and capability activation commits. Retry with the same
-        Idempotency-Key after activation.
+        `CAPABILITY_UNAVAILABLE` while an older member lacks reverse-order
+        revert support. Once all members support it, admission waits for
+        activation and a request may reach its deadline during that wait.
+        Retry with the same Idempotency-Key after activation.
       operationId: v3RevertTransaction
       x-speakeasy-name-override: RevertTransaction
       tags:

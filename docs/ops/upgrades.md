@@ -117,11 +117,12 @@ Reverse-order reverts use capability ID 2, distinct from ID 1 for STRICT
 account-metadata validation.
 After every member runs a binary that advertises ID 2, its replicated
 activation must commit before new revert proposals can declare ID 2.
-Until activation, reverts prepared by the candidate binary are rejected before Raft admission
-with gRPC `Unavailable` and `CAPABILITY_UNAVAILABLE` (HTTP 503). Retry after
-all members advertise ID 2 and activation commits, reusing the original
-idempotency key. Historical unmarked reverts replay with their original posting
-order,
+While an older member lacks ID 2, newly prepared reverts are rejected before
+Raft admission with gRPC `Unavailable` and `CAPABILITY_UNAVAILABLE` (HTTP 503).
+Once every member advertises ID 2, admission waits and re-prepares until
+activation commits. A request deadline can expire during that wait; retry with
+the original idempotency key after activation. Historical unmarked reverts
+replay with their original posting order,
 including their recorded audit result; the declaration does not rewrite stored
 transaction states, snapshots, backups, or audit entries. A rollback to the
 published RC.5 binary after ID 2 activation commits is unsafe even before a
