@@ -37,9 +37,17 @@ type IdRequired struct{ FieldError }
 
 func (e *IdRequired) Unwrap() error { return &e.FieldError }
 
+type LedgerNameInvalidChar struct{ FieldError }
+
+func (e *LedgerNameInvalidChar) Unwrap() error { return &e.FieldError }
+
 type LedgerNameRequired struct{ FieldError }
 
 func (e *LedgerNameRequired) Unwrap() error { return &e.FieldError }
+
+type LedgerNameTooLong struct{ FieldError }
+
+func (e *LedgerNameTooLong) Unwrap() error { return &e.FieldError }
 
 type MetadataKeyRequired struct{ FieldError }
 
@@ -69,9 +77,17 @@ type PostingAmountRequired struct{ FieldError }
 
 func (e *PostingAmountRequired) Unwrap() error { return &e.FieldError }
 
+type PreparedQueryNameInvalidChar struct{ FieldError }
+
+func (e *PreparedQueryNameInvalidChar) Unwrap() error { return &e.FieldError }
+
 type PreparedQueryNameRequired struct{ FieldError }
 
 func (e *PreparedQueryNameRequired) Unwrap() error { return &e.FieldError }
+
+type PreparedQueryNameTooLong struct{ FieldError }
+
+func (e *PreparedQueryNameTooLong) Unwrap() error { return &e.FieldError }
 
 type PreparedQueryRequired struct{ FieldError }
 

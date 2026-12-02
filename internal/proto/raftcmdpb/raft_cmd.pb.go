@@ -5928,10 +5928,12 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x124\n" +
 	"\x16inputs_resolution_hash\x18\x02 \x01(\fR\x14inputsResolutionHash\x12/\n" +
 	"\x13preload_unavailable\x18\x03 \x01(\bR\x12preloadUnavailable\x120\n" +
-	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\"\xe4\a\n" +
-	"\x11LedgerScopedOrder\x12M\n" +
-	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
-	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x124\n" +
+	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\"\x8c\t\n" +
+	"\x11LedgerScopedOrder\x12\xf4\x01\n" +
+	"\x06ledger\x18\x01 \x01(\tB\xdb\x01\xda\xd6\"1\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01\xda\xd6\"V\n" +
+	"&ledger name must match [a-zA-Z0-9._:-]\x12\x18LEDGER_NAME_INVALID_CHAR:\x12^[a-zA-Z0-9._:-]*$\xda\xd6\"H\n" +
+	".ledger name exceeds maximum length of 64 bytes\x12\x14LEDGER_NAME_TOO_LONG(@R\x06ledger\x124\n" +
 	"\x05apply\x18\x02 \x01(\v2\x16.raft.LedgerApplyOrderB\x04\xe8\xd6\"\x01H\x00R\x05apply\x12>\n" +
 	"\rcreate_ledger\x18\x03 \x01(\v2\x17.raft.CreateLedgerOrderH\x00R\fcreateLedger\x12>\n" +
 	"\rdelete_ledger\x18\x04 \x01(\v2\x17.raft.DeleteLedgerOrderH\x00R\fdeleteLedger\x12>\n" +
@@ -5962,16 +5964,20 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\apayload\"\x90\x01\n" +
 	"\x18CreatePreparedQueryOrder\x12t\n" +
 	"\x05query\x18\x01 \x01(\v2\x15.common.PreparedQueryBG\xda\xd6\"?\n" +
-	"\"prepared query payload is required\x12\x17PREPARED_QUERY_REQUIRED\x18\x01\xe8\xd6\"\x01R\x05query\"\xdf\x01\n" +
-	"\x18UpdatePreparedQueryOrder\x12Y\n" +
-	"\x04name\x18\x01 \x01(\tBE\xda\xd6\"A\n" +
-	"\x1fprepared query name is required\x12\x1cPREPARED_QUERY_NAME_REQUIRED \x01R\x04name\x12+\n" +
+	"\"prepared query payload is required\x12\x17PREPARED_QUERY_REQUIRED\x18\x01\xe8\xd6\"\x01R\x05query\"\xb4\x03\n" +
+	"\x18UpdatePreparedQueryOrder\x12\xad\x02\n" +
+	"\x04name\x18\x01 \x01(\tB\x98\x02\xda\xd6\"A\n" +
+	"\x1fprepared query name is required\x12\x1cPREPARED_QUERY_NAME_REQUIRED \x01\xda\xd6\"q\n" +
+	"Cprepared query name must contain only printable ASCII (0x20–0x7E)\x12 PREPARED_QUERY_NAME_INVALID_CHAR:\b^[ -~]*$\xda\xd6\"Z\n" +
+	"7prepared query name exceeds maximum length of 256 bytes\x12\x1cPREPARED_QUERY_NAME_TOO_LONG(\x80\x02R\x04name\x12+\n" +
 	"\x06filter\x18\x02 \x01(\v2\x13.common.QueryFilterR\x06filter\x120\n" +
 	"\x06target\x18\x04 \x01(\x0e2\x13.common.QueryTargetH\x00R\x06target\x88\x01\x01B\t\n" +
-	"\a_target\"u\n" +
-	"\x18DeletePreparedQueryOrder\x12Y\n" +
-	"\x04name\x18\x01 \x01(\tBE\xda\xd6\"A\n" +
-	"\x1fprepared query name is required\x12\x1cPREPARED_QUERY_NAME_REQUIRED \x01R\x04name\"\x8e\x01\n" +
+	"\a_target\"\xca\x02\n" +
+	"\x18DeletePreparedQueryOrder\x12\xad\x02\n" +
+	"\x04name\x18\x01 \x01(\tB\x98\x02\xda\xd6\"A\n" +
+	"\x1fprepared query name is required\x12\x1cPREPARED_QUERY_NAME_REQUIRED \x01\xda\xd6\"q\n" +
+	"Cprepared query name must contain only printable ASCII (0x20–0x7E)\x12 PREPARED_QUERY_NAME_INVALID_CHAR:\b^[ -~]*$\xda\xd6\"Z\n" +
+	"7prepared query name exceeds maximum length of 256 bytes\x12\x1cPREPARED_QUERY_NAME_TOO_LONG(\x80\x02R\x04name\"\x8e\x01\n" +
 	"\x12AddEventsSinkOrder\x12x\n" +
 	"\x06config\x18\x01 \x01(\v2\x12.common.SinkConfigBL\xda\xd6\"D\n" +
 	"(sink name and one sink type are required\x12\x16SINK_CONFIG_INCOMPLETE\x18\x01\xe8\xd6\"\x01R\x06config\"P\n" +

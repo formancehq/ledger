@@ -153,9 +153,9 @@ func validOrderUTF8(root protoreflect.Message) bool {
 	return true
 }
 
-// validateOrderAccountType rejects identifiers that could later become
-// oversized audited failure facts. The same bounds run in the FSM for orders
-// received directly from Raft or replayed by the checker.
+// validateOrderAccountType checks the map keys of initial ledger account types,
+// which cannot carry field annotations. The same bounds run in the FSM for
+// orders received directly from Raft or replayed by the checker.
 func validateOrderAccountType(order *raftcmdpb.Order) domain.Describable {
 	ledgerScoped := order.GetLedgerScoped()
 	if create, ok := ledgerScoped.GetPayload().(*raftcmdpb.LedgerScopedOrder_CreateLedger); ok {
@@ -174,15 +174,6 @@ func validateOrderAccountType(order *raftcmdpb.Order) domain.Describable {
 		return nil
 	}
 
-	apply, ok := ledgerScoped.GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
-	if !ok {
-		return nil
-	}
-	switch apply.Apply.GetData().(type) {
-	case *raftcmdpb.LedgerApplyOrder_AddAccountType, *raftcmdpb.LedgerApplyOrder_RemoveAccountType:
-		return apply.Apply.ValidateInput()
-	}
-
 	return nil
 }
 
@@ -194,10 +185,6 @@ func validateOrderLedgerName(order *raftcmdpb.Order) domain.Describable {
 		return nil
 	}
 	if err := ls.ValidateInputLocal(); err != nil {
-		return err
-	}
-
-	if err := domain.ValidateLedgerName(ls.GetLedger()); err != nil {
 		return err
 	}
 
@@ -393,10 +380,6 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 			return err
 		}
 
-		if err := domain.ValidatePreparedQueryName(q.GetName()); err != nil {
-			return err
-		}
-
 		// Reject a target the prepared-query executor cannot run (AUDIT, and any
 		// non-executable value a gRPC caller could set directly) before it is
 		// persisted, and validate each filter condition against that specific
@@ -416,10 +399,6 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 		if err := p.UpdatePreparedQuery.ValidateInput(); err != nil {
 			return err
 		}
-		if err := domain.ValidatePreparedQueryName(p.UpdatePreparedQuery.GetName()); err != nil {
-			return err
-		}
-
 		// New requests have an explicit target. Keep the nil path for historical
 		// targetless orders, whose stored target the FSM validates during replay.
 		if p.UpdatePreparedQuery.Target != nil {
@@ -437,7 +416,7 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 			return err
 		}
 
-		return domain.ValidatePreparedQueryName(p.DeletePreparedQuery.GetName())
+		return nil
 	default:
 		return nil
 	}

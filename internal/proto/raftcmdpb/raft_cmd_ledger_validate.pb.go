@@ -3,7 +3,12 @@ package raftcmdpb
 
 import (
 	proto "github.com/formancehq/ledger/v3/internal/proto"
+	regexp "regexp"
 )
+
+var ledgerInputRegexLedgerScopedOrder_Ledger = regexp.MustCompile("^[a-zA-Z0-9._:-]*$")
+var ledgerInputRegexUpdatePreparedQueryOrder_Name = regexp.MustCompile("^[ -~]*$")
+var ledgerInputRegexDeletePreparedQueryOrder_Name = regexp.MustCompile("^[ -~]*$")
 
 // ValidateInputLocal checks declared direct-field input requirements.
 func (m *Order) ValidateInputLocal() proto.ValidationError {
@@ -35,6 +40,12 @@ func (m *Order) ValidateInput() proto.ValidationError {
 func (m *LedgerScopedOrder) ValidateInputLocal() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "raft.LedgerScopedOrder", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
+	}
+	if m == nil || !ledgerInputRegexLedgerScopedOrder_Ledger.MatchString(m.GetLedger()) {
+		return &proto.LedgerNameInvalidChar{FieldError: proto.FieldError{Message: "raft.LedgerScopedOrder", Path: "ledger", Rule: "regex", PublicMessage: "ledger name must match [a-zA-Z0-9._:-]", Code: "LEDGER_NAME_INVALID_CHAR"}}
+	}
+	if m == nil || len(m.Ledger) > 64 {
+		return &proto.LedgerNameTooLong{FieldError: proto.FieldError{Message: "raft.LedgerScopedOrder", Path: "ledger", Rule: "max_bytes", PublicMessage: "ledger name exceeds maximum length of 64 bytes", Code: "LEDGER_NAME_TOO_LONG"}}
 	}
 	if m == nil || m.GetPayload() == nil {
 		return &proto.OrderPayloadRequired{FieldError: proto.FieldError{Message: "raft.LedgerScopedOrder", Path: "payload", Rule: "required_oneof", PublicMessage: "order payload is required", Code: "ORDER_PAYLOAD_REQUIRED"}}
@@ -128,6 +139,12 @@ func (m *UpdatePreparedQueryOrder) ValidateInput() proto.ValidationError {
 	if m == nil || m.Name == "" {
 		return &proto.PreparedQueryNameRequired{FieldError: proto.FieldError{Message: "raft.UpdatePreparedQueryOrder", Path: "name", Rule: "non_zero", PublicMessage: "prepared query name is required", Code: "PREPARED_QUERY_NAME_REQUIRED"}}
 	}
+	if m == nil || !ledgerInputRegexUpdatePreparedQueryOrder_Name.MatchString(m.GetName()) {
+		return &proto.PreparedQueryNameInvalidChar{FieldError: proto.FieldError{Message: "raft.UpdatePreparedQueryOrder", Path: "name", Rule: "regex", PublicMessage: "prepared query name must contain only printable ASCII (0x20–0x7E)", Code: "PREPARED_QUERY_NAME_INVALID_CHAR"}}
+	}
+	if m == nil || len(m.Name) > 256 {
+		return &proto.PreparedQueryNameTooLong{FieldError: proto.FieldError{Message: "raft.UpdatePreparedQueryOrder", Path: "name", Rule: "max_bytes", PublicMessage: "prepared query name exceeds maximum length of 256 bytes", Code: "PREPARED_QUERY_NAME_TOO_LONG"}}
+	}
 	return nil
 }
 
@@ -135,6 +152,12 @@ func (m *UpdatePreparedQueryOrder) ValidateInput() proto.ValidationError {
 func (m *DeletePreparedQueryOrder) ValidateInput() proto.ValidationError {
 	if m == nil || m.Name == "" {
 		return &proto.PreparedQueryNameRequired{FieldError: proto.FieldError{Message: "raft.DeletePreparedQueryOrder", Path: "name", Rule: "non_zero", PublicMessage: "prepared query name is required", Code: "PREPARED_QUERY_NAME_REQUIRED"}}
+	}
+	if m == nil || !ledgerInputRegexDeletePreparedQueryOrder_Name.MatchString(m.GetName()) {
+		return &proto.PreparedQueryNameInvalidChar{FieldError: proto.FieldError{Message: "raft.DeletePreparedQueryOrder", Path: "name", Rule: "regex", PublicMessage: "prepared query name must contain only printable ASCII (0x20–0x7E)", Code: "PREPARED_QUERY_NAME_INVALID_CHAR"}}
+	}
+	if m == nil || len(m.Name) > 256 {
+		return &proto.PreparedQueryNameTooLong{FieldError: proto.FieldError{Message: "raft.DeletePreparedQueryOrder", Path: "name", Rule: "max_bytes", PublicMessage: "prepared query name exceeds maximum length of 256 bytes", Code: "PREPARED_QUERY_NAME_TOO_LONG"}}
 	}
 	return nil
 }
