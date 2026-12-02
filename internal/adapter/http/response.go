@@ -85,6 +85,16 @@ func metadataResponseMarshalers(r *http.Request) *jsonv2.Marshalers {
 		}
 
 		return json.MarshalEncode(enc, typed)
+	}), jsonv2.MarshalToFunc(func(enc *jsontext.Encoder, value *commonpb.SavedLedgerMetadataLog) error {
+		metadata := commonpb.MetadataToHTTPMap(value.GetMetadata())
+		if metadata == nil {
+			metadata = map[string]any{}
+		}
+
+		return json.MarshalEncode(enc, struct {
+			Ledger   string         `json:"ledger"`
+			Metadata map[string]any `json:"metadata"`
+		}{Ledger: value.GetLedger(), Metadata: metadata})
 	}))
 }
 

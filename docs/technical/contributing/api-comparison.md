@@ -617,7 +617,7 @@ See [Numscript Guide](./numscript.md) for complete documentation.
 - ✅ Standard revert
 - ✅ `force` option (ignore insufficient balances)
 - ✅ `atEffectiveDate` option (use original transaction timestamp)
-- ✅ Revert metadata (typed values — string, integer, boolean — preserved losslessly; unsupported values rejected with `400 INVALID_REQUEST`)
+- ✅ Revert metadata (scalar JSON infers string, signed or unsigned integer, and boolean values; explicit oneof objects also preserve datetime, typed null, and an unset variant; malformed or unsupported values return `400 INVALID_REQUEST`)
 - ✅ Verification that transaction is not already reverted
 
 **Optional HTTP body.** A missing or empty revert body keeps the default options.

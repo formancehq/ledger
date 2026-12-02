@@ -128,7 +128,6 @@ func TestExplicitMetadataAcrossResponseProjections(t *testing.T) {
 		{"transaction", transaction},
 		{"created transaction", &commonpb.CreatedTransaction{Transaction: transaction}},
 		{"reverted transaction", &commonpb.RevertedTransaction{RevertTransaction: transaction}},
-		{"bulk account metadata", commonpb.AccountMetadataToHTTPMap(map[string]*commonpb.MetadataMap{"users:a": {Values: values}})},
 		{"saved metadata log", &commonpb.SavedMetadata{Target: &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "users:a"}}}, Metadata: values}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -140,6 +139,57 @@ func TestExplicitMetadataAcrossResponseProjections(t *testing.T) {
 			require.Contains(t, response.Body.String(), `"intValue":"42"`)
 		})
 	}
+}
+
+func TestTypedSavedLedgerMetadataLogFromAtomicApply(t *testing.T) {
+	t.Parallel()
+	values := map[string]*commonpb.MetadataValue{
+		"large": commonpb.NewIntValue(9007199254740993),
+		"date":  commonpb.NewDatetimeValue(1577836800000000),
+	}
+	apply := atomicApplyResponse(&servicepb.ApplyResponse{Logs: []*commonpb.Log{{
+		Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_SavedLedgerMetadata{
+			SavedLedgerMetadata: &commonpb.SavedLedgerMetadataLog{Ledger: "test", Metadata: values},
+		}},
+	}}})
+	for _, tc := range []struct {
+		name, accept, large, date string
+	}{
+		{"scalar", "", `"intValue":9007199254740993`, `"datetimeValue":1577836800000000`},
+		{"typed", typedMetadataMediaType, `"intValue":"9007199254740993"`, `"datetimeValue":"1577836800000000"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/v3/_/apply", nil)
+			r.Header.Set("Accept", tc.accept)
+			w := httptest.NewRecorder()
+			writeOKChecked(w, r, apply)
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Contains(t, w.Body.String(), `"savedLedgerMetadata"`)
+			require.Contains(t, w.Body.String(), tc.large)
+			require.Contains(t, w.Body.String(), tc.date)
+		})
+	}
+}
+
+func TestTypedBulkAccountMetadataResponse(t *testing.T) {
+	t.Parallel()
+	values := map[string]*commonpb.MetadataValue{"signed": commonpb.NewIntValue(9007199254740993)}
+	elements := []*servicepb.BulkElement{{Action: &servicepb.LedgerAction{
+		Data: &servicepb.LedgerAction_AddMetadata{AddMetadata: &commonpb.SaveMetadataCommand{}},
+	}}}
+	results := []bulkResult{{log: &commonpb.LedgerLog{Data: &commonpb.LedgerLogPayload{
+		Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{
+			AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{AccountMetadata: map[string]*commonpb.MetadataMap{
+				"users:a": {Values: values},
+			}},
+		},
+	}}}}
+	r := httptest.NewRequest(http.MethodPost, "/v3/test/bulk", nil)
+	r.Header.Set("Accept", typedMetadataMediaType)
+	w := httptest.NewRecorder()
+	writeBulkResponse(w, r, elements, results, false)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, w.Body.String(), `"users:a":{"signed":{"intValue":"9007199254740993"}}`)
 }
 
 func TestExplicitMetadataPagedResponse(t *testing.T) {
