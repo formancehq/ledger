@@ -49,6 +49,10 @@ func TestMandatoryStopVersionBoundary(t *testing.T) {
 		{"v3.0.0-rc.1", "v3.0.0-rc.3", false}, // Admission still rejects the RC jump.
 		{"v3.0.0-rc.3", "v3.0.0-rc.4", true},
 		{"v3.0.0-rc.4", "v3.0.0-rc.5", true},
+		{"v3.0.0-rc.4.dev.1.gabcdef0", "v3.0.0-rc.5.dev.1.gabcdef0", true},
+		{"v3.0.0-rc.5.dev.35.g0b3cb38", "v3.0.0-rc.5.dev.36.g311dcf2d", false},
+		{"v3.0.0-rc.5.dev.35.g0b3cb38", "v3.0.0-rc.5", false},
+		{"v3.0.0-rc.4", "v3.0.0-rc.4.dev.1.gabcdef0", false},
 		{"v3.0.0-rc.2", "v3.0.0-rc.4", true}, // Selection crosses the boundary; admission still rejects the RC jump.
 		{"v3.0.0-rc.3", "v3.0.0-rc.3", false},
 		{"v3.0.0-rc.4", "v3.0.0-rc.3", false},

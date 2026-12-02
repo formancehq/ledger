@@ -127,9 +127,11 @@ above. Dispatch the workflow with `branch: release/v3.0`.
 
 While the highest tag in `main`'s history is an RC, nightly versions contain
 `-rc` (`v3.0.0-rc.N.dev.M.g<sha>`). The operator's RC upgrade check
-(`misc/operator/internal/controller/rc_upgrade.go`) treats any image tag
-containing `-rc` as an RC and requires the exact `vX.Y.Z-rc.N` form, so it
-rejects such a nightly as an upgrade target.
+(`misc/operator/internal/controller/rc_upgrade.go`) compares these tags using
+their `vX.Y.Z-rc.N` baseline. It accepts a change within the same RC or to the
+immediately next RC after the current StatefulSet rollout converges. The full
+image tags remain the source of truth for rollout checks, and crossing a
+mandatory stopped-upgrade boundary still requires a complete stop.
 
 This ends at whichever comes first:
 

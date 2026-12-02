@@ -74,7 +74,13 @@ the effective requested image tag: `spec.image.tag`, or `LEDGER_IMAGE_TAG`
 from the operator deployment when that field is omitted (`latest` if neither
 sets it). It rejects an unknown or non-adjacent source, or an incomplete
 source rollout, before changing cluster resources. The current image must have
-a canonical RC tag; an untagged digest does not establish its release version.
+a canonical RC tag or a CI development tag of the form
+`vX.Y.Z-rc.N.dev.B.gSHA`; an untagged digest does not establish its release
+version. RC adjacency uses the development tag's `vX.Y.Z-rc.N` baseline, while
+rollout checks retain the complete image tag. Changes between builds of one RC,
+or between its development and published tags, require the current rollout to
+finish. Moving to the next RC, including a development build of that RC, still
+requires adjacency and any mandatory stopped upgrade.
 If the StatefulSet is temporarily absent during recreation, restore the image
 tag still used by its orphaned Pods before requesting the next RC. If only PVCs
 remain, restore the source StatefulSet before changing the image tag.
