@@ -14,8 +14,10 @@ const (
 	// The tag is part of the invariant, not a detail: the workload's
 	// SDK-emission tests skip themselves in an unarmed build, so dropping it
 	// turns the job green while testing nothing.
-	modelUnitTestCommand = "nix develop .#ci --command go -C tests/antithesis/workload test -race -tags enable_antithesis_sdk ./..."
-	modelCampaignCommand = "nix develop .#ci --command just test-model-cluster 180"
+	modelWorkloadRecipe     = "test-antithesis-workload"
+	modelWorkloadRecipeBody = "python3 scripts/go-test-results.py capture workload go -C tests/antithesis/workload test -race -tags enable_antithesis_sdk ./..."
+	modelUnitTestCommand    = "nix develop .#ci --command just " + modelWorkloadRecipe
+	modelCampaignCommand    = "nix develop .#ci --command just test-model-cluster 180"
 )
 
 type workflowReachability struct {
@@ -112,6 +114,16 @@ func checkModelWorkloadTestReachability(path string, source []byte) ([]finding, 
 	}
 
 	return nil, nil
+}
+
+func checkModelWorkloadRecipe(source []byte) []finding {
+	body, found := justRecipeBody(string(source), modelWorkloadRecipe)
+	if !found || strings.TrimSpace(body) != modelWorkloadRecipeBody {
+		return []finding{workflowFinding(justfilePath,
+			"MODEL_WORKLOAD_RECIPE_CHANGED: "+modelWorkloadRecipe+" must run the complete armed race suite")}
+	}
+
+	return nil
 }
 
 func workflowFailureIgnored(value any) bool {
