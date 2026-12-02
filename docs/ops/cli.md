@@ -1778,6 +1778,7 @@ ledgerctl transactions set-metadata [transaction-id] [flags]
 |------|---------|-------------|
 | `--ledger` | *(required)* | Name of the ledger |
 | `-m, --metadata` | | Metadata key=value pairs (can be repeated) |
+| `--idempotency-key` | | Optional batch key for retries and audit lookup |
 | `--json` | `false` | Output as JSON |
 | `--timeout` | `10s` | Request timeout |
 

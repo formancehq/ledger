@@ -235,7 +235,7 @@ on_exit() {
 trap on_exit EXIT
 
 wait_capability_activation() {
-	local i="$1" deadline port output log
+	local i="$1" ids="$2" deadline port output log
 	log="$(mktemp "${UPGRADE_EVIDENCE_DIR:-/tmp}/activation-forward.XXXXXX")"
 	kubectl --kubeconfig "$UPGRADE_KUBECONFIG" --context "$UPGRADE_KUBE_CONTEXT" \
 		-n "$namespace" port-forward --address 127.0.0.1 "pod/$(pod_name "$i")" :8888 >"$log" 2>&1 &
@@ -248,7 +248,7 @@ wait_capability_activation() {
 		port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9][0-9]*\) -> 8888$/\1/p' "$log" | head -1)"
 		if [ -n "$port" ]; then
 			output="$(grpcurl -plaintext -max-time 3 -d '{}' "127.0.0.1:$port" ledger.BucketService/Discovery 2>/dev/null)" || output=
-			if jq -e 'any(.clusterPolicy.capabilityActivations[]?; .id == 1 and .active == true)' <<<"$output" >/dev/null 2>&1; then
+			if jq -e --argjson ids "$ids" '[.clusterPolicy.capabilityActivations[]? | select(.active == true) | .id] as $active | all($ids[]; IN($active[]))' <<<"$output" >/dev/null 2>&1; then
 				kill "$activation_forward_pid" 2>/dev/null || true
 				wait "$activation_forward_pid" 2>/dev/null || true
 				activation_forward_pid=
@@ -257,7 +257,7 @@ wait_capability_activation() {
 		fi
 		sleep 2
 	done
-	echo 'capability 1 activation did not commit within 120 seconds' >&2
+	echo "capabilities $ids did not activate within 120 seconds" >&2
 	return 1
 }
 
@@ -339,8 +339,24 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	}
 	replace_rolling_pod "${followers[0]}"
 	mixed_old_key="$ledger-mixed-old-leader"
+	mixed_metadata_key="$ledger-mixed-metadata"
 	mixed_new_key="$ledger-mixed-new-leader"
 	after_activation_key="$ledger-after-activation"
+	after_activation_metadata_key="$ledger-after-activation-metadata"
+	tx_id="$(cli "${followers[0]}" transactions list --ledger "$ledger" --json |
+		jq -er '.[] | select(.reference == "before-upgrade") | .id')"
+	# Reads every voter through the candidate CLI, which decodes updatedAt.
+	check_transaction() {
+		local expected="" i actual
+		for i in 0 1 2; do
+			actual="$(cli_via "${followers[0]}" "$i" transactions get "$tx_id" --ledger "$ledger" --json |
+				jq -cS .transaction)" || return 1
+			[ -n "$expected" ] || expected="$actual"
+			[ "$actual" = "$expected" ] || { echo "transaction mismatch on node $((i+1))" >&2; return 1; }
+		done
+		printf '%s\n' "$expected"
+	}
+	epoch() { jq -n --arg t "$1" '$t | capture("^(?<s>[^.Z]+)(\\.(?<f>[0-9]+))?Z$") | ((.s + "Z") | fromdate) + ("0." + (.f // "0") | tonumber)'; }
 	assert_capability_audit() {
 		local key="$1" expected="$2"
 		cli "${followers[0]}" audit list --filter "idempotency_key == \"$key\"" \
@@ -356,6 +372,14 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	cli "${followers[0]}" transactions create --ledger "$ledger" --posting world,bank,1,USD \
 		--reference mixed-old-leader --idempotency-key "$mixed_old_key"
 	wait_consistent false
+	cli "${followers[0]}" transactions set-metadata "$tx_id" --ledger "$ledger" \
+		--metadata phase=mixed --idempotency-key "$mixed_metadata_key"
+	wait_consistent false
+	tx="$(check_transaction)"
+	jq -e '.metadata.phase == "mixed" and .updatedAt == .insertedAt' <<<"$tx" >/dev/null || {
+		echo "unmarked metadata change moved updatedAt: $tx" >&2; exit 1;
+	}
+	assert_capability_audit "$mixed_metadata_key" '[]'
 	cli "$((original_leader-1))" cluster transfer-leader "$((followers[0]+1))"
 	wait_consistent false
 	[ "$(cluster_health | cut -d' ' -f1)" = "$((followers[0]+1))" ] || {
@@ -381,7 +405,7 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	replace_rolling_pod "$((original_leader-1))"
 	# Raft convergence does not imply that capability activation has committed.
 	# Probe the committed policy before issuing this non-idempotent write once.
-	wait_capability_activation "${followers[0]}"
+	wait_capability_activation "${followers[0]}" '[1,2]'
 	cli "${followers[0]}" transactions create --ledger "$ledger" \
 		--posting world,bank,1,USD --reference after-activation \
 		--idempotency-key "$after_activation_key" --timeout 120s
@@ -390,8 +414,17 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	jq -e 'any(.volumes[]; .asset == "USD" and .volumes.balance == "103")' <<<"$after" >/dev/null
 	check_data "$after"
 	assert_capability_audit "$after_activation_key" '[1]'
+	cli "${followers[0]}" transactions set-metadata "$tx_id" --ledger "$ledger" \
+		--metadata phase=target --idempotency-key "$after_activation_metadata_key" --timeout 120s
+	wait_consistent false
+	tx="$(check_transaction)"
+	jq -e '.metadata.phase == "target"' <<<"$tx" >/dev/null
+	[ "$(jq -n --argjson u "$(epoch "$(jq -r .updatedAt <<<"$tx")")" --argjson i "$(epoch "$(jq -r .insertedAt <<<"$tx")")" '$u > $i')" = true ] || {
+		echo "marked metadata change did not move updatedAt: $tx" >&2; exit 1;
+	}
+	assert_capability_audit "$after_activation_metadata_key" '[2]'
 	for i in 0 1 2; do cli "$i" store check; done
-	echo 'PASS: published RC.5 and candidate mixed-version writes, leadership transfer, activation, audit and retained data'
+	echo 'PASS: published RC.5 and candidate mixed-version writes, leadership transfer, activation of capabilities 1 and 2, audit and retained data'
 	exit 0
 fi
 

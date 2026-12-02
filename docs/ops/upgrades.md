@@ -680,11 +680,14 @@ UPGRADE_ROLLING_CAPABILITY=1 just test-rolling-upgrade v3.0.0-rc.5 <candidate-sh
 ```
 
 This mode replaces voters one at a time without maintenance. It commits
-transactions while an RC.5 leader and a candidate voter coexist, transfers
-leadership to the candidate voter, commits another transaction through the RC.5
-node, then upgrades the remaining voters. It verifies a post-activation write,
-unmarked mixed-version audit entries, a marked post-activation audit entry,
-equal account state and the audit/store checker on all three nodes. The source
+transactions and a transaction metadata change while an RC.5 leader and a
+candidate voter coexist, transfers leadership to the candidate voter, commits
+another transaction through the RC.5 node, then upgrades the remaining voters
+and waits for capabilities 1 and 2 to activate. It verifies a post-activation
+transaction and metadata change, unmarked mixed-version audit entries, marked
+post-activation audit entries, a mixed-version `updatedAt` left at the insertion
+date and a post-activation one moved past it, equal account and transaction state
+and the audit/store checker on all three nodes. The source
 must be a published release and the candidate must contain this harness. Record
 the command and retained evidence in the RC.6 release validation report before
 claiming rolling compatibility; adding the test alone is not that evidence.
