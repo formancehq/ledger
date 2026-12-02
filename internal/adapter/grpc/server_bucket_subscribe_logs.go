@@ -100,6 +100,7 @@ func (impl *BucketServiceServerImpl) prepareLogSubscriptionRead(ctx context.Cont
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return status.FromContextError(ctxErr).Err()
 		}
+
 		return status.Errorf(codes.Unavailable, "log subscription read barrier: %v", err)
 	}
 

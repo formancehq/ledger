@@ -778,6 +778,7 @@ func TestSubscribeLogsUsesValidatedJWTExpirationAsDeadline(t *testing.T) {
 
 type blockedInitialRequestStream struct {
 	contextOnlyServerStream
+
 	entered  chan struct{}
 	released chan struct{}
 }

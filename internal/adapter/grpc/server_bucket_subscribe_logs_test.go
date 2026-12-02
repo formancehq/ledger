@@ -139,6 +139,7 @@ func (s *capturedLogStream) Send(log *commonpb.Log) error {
 
 type blockedLogStream struct {
 	servicepb.BucketService_SubscribeLogsServer
+
 	entered chan struct{}
 	release chan struct{}
 	exited  chan struct{}
