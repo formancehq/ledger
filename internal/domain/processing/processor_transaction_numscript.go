@@ -328,7 +328,8 @@ func (p *numscriptPostingProducer) checkInputObservations(s Scope, ledgerName st
 			return &domain.ErrInvalidExecutionPlan{Reason_: "invalid Numscript input observation"}
 		}
 		var value string
-		if observation.GetMetadata() {
+		switch {
+		case observation.GetMetadata():
 			read, present, err := source.Metadata(observation.GetAccount(), observation.GetKey())
 			if err != nil {
 				return domain.StoreFailure("checking Numscript metadata observation", err)
@@ -338,9 +339,9 @@ func (p *numscriptPostingProducer) checkInputObservations(s Scope, ledgerName st
 			} else {
 				value = numscript.ObservationAbsentMetadata()
 			}
-		} else if force {
+		case force:
 			value = numscript.MaxForceBalance.String()
-		} else {
+		default:
 			balance, err := source.Balance(observation.GetAccount(), observation.GetAsset(), observation.GetColor())
 			if err != nil {
 				return domain.StoreFailure("checking Numscript balance observation", err)
@@ -351,6 +352,7 @@ func (p *numscriptPostingProducer) checkInputObservations(s Scope, ledgerName st
 			return domain.ErrStaleInputsResolution
 		}
 	}
+
 	return nil
 }
 

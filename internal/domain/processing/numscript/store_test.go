@@ -253,6 +253,7 @@ func TestRecordingStoreObservationsProposalCost(t *testing.T) {
 		for _, observation := range observations {
 			bytes += observation.SizeVT()
 		}
+
 		return len(observations), bytes
 	}
 	oneCount, oneBytes := build(1)
