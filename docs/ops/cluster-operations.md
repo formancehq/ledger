@@ -252,7 +252,7 @@ After joining, a node may need to catch up with the cluster's state. The synchro
 | `statusNormal` | 0 | Normal operation: committed entries applied directly to FSM |
 | `statusSyncing` | 1 | Checkpoint fetch in progress: entries spooled |
 | `statusSnapshotting` | 2 | Local snapshot creation in progress: entries spooled |
-| `statusOutOfSync` | 3 | Store behind the WAL snapshot: waiting for the next donor attempt |
+| `statusOutOfSync` | 3 | Store behind the WAL snapshot, or fresh member without a durable cluster configuration: waiting for the next donor attempt |
 
 ### State Transitions
 

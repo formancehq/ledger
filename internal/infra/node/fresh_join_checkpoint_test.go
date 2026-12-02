@@ -2,7 +2,9 @@ package node
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,7 +26,7 @@ import (
 
 type checkpointSequenceProvider struct {
 	paths []string
-	calls int
+	calls atomic.Int32
 }
 
 func (p *checkpointSequenceProvider) GetForPeer(id uint64) (state.SnapshotFetcher, error) {
@@ -32,8 +34,11 @@ func (p *checkpointSequenceProvider) GetForPeer(id uint64) (state.SnapshotFetche
 }
 
 func (p *checkpointSequenceProvider) GetForPeers(_ []uint64) (state.SnapshotFetcher, error) {
-	path := p.paths[p.calls]
-	p.calls++
+	call := int(p.calls.Add(1)) - 1
+	if call >= len(p.paths) {
+		return nil, fmt.Errorf("unexpected checkpoint fetch %d", call+1)
+	}
+	path := p.paths[call]
 
 	return checkpointDirectoryFetcher{path: path}, nil
 }
@@ -65,18 +70,6 @@ func testJoinCheckpoint(t *testing.T, withConfig bool) string {
 	return path
 }
 
-func waitJoinSyncResult(t *testing.T, applier *Applier) gatingResult {
-	t.Helper()
-	select {
-	case result := <-applier.gatingTerminated:
-		return result
-	case <-time.After(5 * time.Second):
-		t.Fatal("checkpoint synchronization did not finish")
-
-		return gatingResult{}
-	}
-}
-
 func TestFreshJoinRejectsPreConfigCheckpointThenReplaysAfterRetry(t *testing.T) {
 	t.Parallel()
 	setup := newTestApplierSetup(t)
@@ -84,27 +77,41 @@ func TestFreshJoinRejectsPreConfigCheckpointThenReplaysAfterRetry(t *testing.T) 
 		testJoinCheckpoint(t, false), testJoinCheckpoint(t, true),
 	}}
 	setup.applier.snapshotFetcherProvider = provider
-	setup.applier.requireJoinConfig = true
+	require.NoError(t, setup.wal.UpdateSnapshotConfState(&raftpb.ConfState{
+		Voters: []uint64{2}, Learners: []uint64{1},
+	}))
+	n := newSyncDonorTestNode(t, setup, []uint64{2}, 2)
+	require.EqualValues(t, statusOutOfSync, setup.applier.Status())
+	require.True(t, setup.applier.requireJoinConfig)
 	entry, _ := makeCreateLedgerEntry(t, 2, "after-join-config")
 	require.NoError(t, setup.spool.AppendCommittedEntries(t.Context(), entry))
+	runDone := make(chan error, 1)
+	go func() { runDone <- setup.applier.Run(t.Context(), setup.stop) }()
 
-	setup.applier.startSyncSnapshot(t.Context(), 2)
-	first := waitJoinSyncResult(t, setup.applier)
-	require.True(t, first.syncFailed, "a checkpoint without ClusterConfig must remain gated")
-	require.False(t, first.taskFailed)
-	require.Equal(t, 1, provider.calls)
+	n.retryReadySnapshotSync(setup.stop, raft.Ready{})
+	require.Eventually(t, func() bool {
+		return provider.calls.Load() == 1 && setup.applier.Status() == statusOutOfSync
+	}, 5*time.Second, 10*time.Millisecond, "a rejected checkpoint must return the running applier to statusOutOfSync")
 	require.Equal(t, uint64(1), setup.fsm.LastAppliedIndex())
 	require.Nil(t, setup.fsm.State.LastClusterConfig)
 	require.False(t, listLedgerContains(setup.store, "after-join-config"), "failed sync must not replay the spool")
 
-	setup.applier.startSyncSnapshot(t.Context(), 2)
-	second := waitJoinSyncResult(t, setup.applier)
-	require.False(t, second.syncFailed)
-	require.False(t, second.taskFailed)
-	require.Equal(t, 2, provider.calls)
+	require.Eventually(t, func() bool {
+		n.retryReadySnapshotSync(setup.stop, raft.Ready{})
+
+		return provider.calls.Load() == 2 && setup.applier.Status() == statusNormal
+	}, 5*time.Second, 10*time.Millisecond, "the node must schedule a second donor attempt after rejection")
+	require.EqualValues(t, 2, provider.calls.Load())
 	require.Equal(t, uint64(2), setup.fsm.LastAppliedIndex())
 	require.NotNil(t, setup.fsm.State.LastClusterConfig)
 	require.True(t, listLedgerContains(setup.store, "after-join-config"), "successful retry must replay the spool")
+	close(setup.stop)
+	select {
+	case err := <-runDone:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("applier did not stop")
+	}
 }
 
 func seedRecoveredClusterConfig(t *testing.T, setup *testApplierSetup, epoch uint64) {
