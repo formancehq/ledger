@@ -13,6 +13,7 @@ import (
 
 type failingAnalyzeTransactionsStream struct {
 	servicepb.BucketService_AnalyzeTransactionsServer
+
 	ctx   context.Context
 	err   error
 	sends int
@@ -22,6 +23,7 @@ func (s *failingAnalyzeTransactionsStream) Context() context.Context { return s.
 
 func (s *failingAnalyzeTransactionsStream) Send(*servicepb.AnalyzeTransactionsEvent) error {
 	s.sends++
+
 	return s.err
 }
 
@@ -35,6 +37,7 @@ func TestAnalyzeTransactionsStopsAfterProgressSendFailure(t *testing.T) {
 			progress(1, 10)
 			require.ErrorIs(t, ctx.Err(), context.Canceled, "failed send must stop the scan")
 			progress(2, 10)
+
 			return nil, ctx.Err()
 		},
 	)
