@@ -121,6 +121,15 @@ RC.4 also drops the Numscript library version `description` when it applies a
 save, so old and new voters would store different library entries and audit
 bytes for a described save. The stopped boundary prevents that coexistence.
 RC adjacency remains mandatory.
+The `rc.5` to `rc.6` transition also requires a full stop. RC.6 checks each
+declared Numscript resolution input before re-resolving dependencies, so a
+metadata shift that redirects a balance read returns retryable
+`STALE_INPUTS_RESOLUTION`; RC.5 classifies the same coverage miss as fatal.
+The operator drains and stops every RC.5 voter before RC.6 starts. Retain the
+data and WAL volumes. Orders committed before RC.6 carry no individual
+observations and keep their historical aggregate-hash behavior on replay.
+Clients can retry a stale response against the upgraded cluster; no request
+shape or service protocol revision changes.
 The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
 barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service

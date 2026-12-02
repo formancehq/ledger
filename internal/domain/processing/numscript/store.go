@@ -4,10 +4,12 @@ import (
 	"context"
 	"math/big"
 	"sort"
+	"strings"
 
 	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 // MaxForceBalance is returned for all accounts when force mode is enabled.
@@ -289,3 +291,58 @@ func (s *RecordingStore) Hash() []byte {
 
 	return h.Sum()
 }
+
+// Observations returns one deterministic binding per resolved input. Each key
+// was read during resolution and is therefore part of this order's coverage.
+func (s *RecordingStore) Observations() []*raftcmdpb.InputObservation {
+	observations := make([]*raftcmdpb.InputObservation, 0, len(s.balanceRecords)+len(s.metadataRecords))
+	for key, value := range s.balanceRecords {
+		parts := strings.Split(key, "\x00")
+		observation := &raftcmdpb.InputObservation{Account: parts[0], Asset: parts[1], Color: parts[2]}
+		observation.ValueHash = HashInputObservation(observation, value)
+		observations = append(observations, observation)
+	}
+	for key, value := range s.metadataRecords {
+		parts := strings.Split(key, "\x00")
+		observation := &raftcmdpb.InputObservation{Metadata: true, Account: parts[0], Key: parts[2]}
+		observation.ValueHash = HashInputObservation(observation, value)
+		observations = append(observations, observation)
+	}
+	sort.Slice(observations, func(i, j int) bool {
+		a, b := observations[i], observations[j]
+		if a.Metadata != b.Metadata {
+			return !a.Metadata
+		}
+		if a.Account != b.Account {
+			return a.Account < b.Account
+		}
+		if a.Asset != b.Asset {
+			return a.Asset < b.Asset
+		}
+		if a.Color != b.Color {
+			return a.Color < b.Color
+		}
+		return a.Key < b.Key
+	})
+	return observations
+}
+
+// HashInputObservation binds the typed key as well as its observed value.
+// The absent metadata sentinel is intentionally a different value from "".
+func HashInputObservation(observation *raftcmdpb.InputObservation, value string) []byte {
+	h := domain.NewObservationHasher()
+	if observation.GetMetadata() {
+		h.WriteStringField("metadata")
+	} else {
+		h.WriteStringField("balance")
+	}
+	h.WriteStringField(observation.GetAccount())
+	h.WriteStringField(observation.GetAsset())
+	h.WriteStringField(observation.GetColor())
+	h.WriteStringField(observation.GetKey())
+	h.WriteStringField(value)
+	return h.Sum()
+}
+
+// ObservationAbsentMetadata is the value used to bind an absent metadata read.
+func ObservationAbsentMetadata() string { return metadataAbsentSentinel }

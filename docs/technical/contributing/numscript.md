@@ -501,6 +501,17 @@ When resolution's outcome depends on a current value (a `meta()`-resolved accoun
 
 To catch this, the `RecordingStore` records every balance/metadata value the resolution actually read and produces a deterministic BLAKE3 `Hash()` over the sorted records. Admission stores the hash on the order's technical sub-message (`OrderTechnical.inputs_resolution_hash`) — it is an admission-derived hint excluded from the idempotency identity, not part of the business `CreateTransactionOrder`. At apply time the FSM re-runs `ResolveDependencies` against a `Store` backed **only** by preloaded cache values (via the coverage-gated `Scope` — no Pebble reads, respecting the hot-path invariant), recomputes the hash, and compares. A mismatch (or a resolution error on a script admission already resolved) returns `ErrStaleInputsResolution` (`Kind=Unavailable`, `codes.Unavailable`, retryable): the client retries, the second admission re-resolves against the new values and re-preloads.
 
+New orders also carry `OrderTechnical.input_observations`: one typed key and
+BLAKE3 value digest per resolution read. Apply checks these declared keys through
+the coverage-gated Scope *before* re-resolution. A changed metadata value can
+therefore return retryable stale before its new account redirects resolution to
+an undeclared balance. If all values still match, an undeclared read remains a
+fatal admission under-declaration. The entries and their pre-check cost grow
+linearly with the number of distinct values consulted by resolution; static
+scripts carry none. Older committed entries have no observations and retain
+their original aggregate-hash behavior during replay. The admission-derived
+list is excluded from audit and idempotency business-intent hashes.
+
 The hash covers only values that *determined* the resolution — not every preloaded balance. A plain bounded source is a read *dependency* (it must be preloaded so the apply-path balance check can run) but its value does not change which keys are discovered, so it is not part of the hash. Fully-static scripts read nothing at resolution time and carry no hash; the FSM then skips the check.
 
 ### Preload-unavailable forwarding (idempotent-replay safety)

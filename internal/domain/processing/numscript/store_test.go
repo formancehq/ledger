@@ -3,6 +3,7 @@ package numscript
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"testing"
 
@@ -238,4 +239,40 @@ func TestRecordingStoreMutableReadAttempted(t *testing.T) {
 		require.ErrorIs(t, err, metaErr)
 		require.True(t, rs.MutableReadAttempted())
 	})
+}
+
+func TestRecordingStoreObservationsProposalCost(t *testing.T) {
+	t.Parallel()
+	build := func(count int) (int, int) {
+		recording := NewRecordingStore(&stubStore{}, false)
+		for i := range count {
+			recording.metadataRecords[metadataRecordKey("config", "", fmt.Sprintf("key-%03d", i))] = "treasury"
+		}
+		observations := recording.Observations()
+		bytes := 0
+		for _, observation := range observations {
+			bytes += observation.SizeVT()
+		}
+		return len(observations), bytes
+	}
+	oneCount, oneBytes := build(1)
+	hundredCount, hundredBytes := build(100)
+	require.Equal(t, 1, oneCount)
+	require.Equal(t, 100, hundredCount)
+	require.Equal(t, oneBytes*100, hundredBytes)
+}
+
+func BenchmarkRecordingStoreObservations(b *testing.B) {
+	for _, count := range []int{1, 10, 100} {
+		b.Run(fmt.Sprintf("inputs=%d", count), func(b *testing.B) {
+			recording := NewRecordingStore(&stubStore{}, false)
+			for i := range count {
+				recording.metadataRecords[metadataRecordKey("config", "", fmt.Sprintf("key-%03d", i))] = "treasury"
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = recording.Observations()
+			}
+		})
+	}
 }

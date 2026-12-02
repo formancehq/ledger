@@ -31,8 +31,10 @@ import (
 // and fails a forwarded preload_unavailable order at its position in the batch,
 // where rc.4 rejects the whole batch before executing any order. Stop every
 // rc.4 node before starting rc.5. validateRCUpgrade checks adjacency, and
-// scripts/checkprotocolversion parses this literal.
-var mandatoryStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5"}
+// rc.6 changes Numscript apply classification when a declared resolution input
+// shifts to an undeclared key. Stop rc.5 voters before new proposals can use
+// per-input observations. scripts/checkprotocolversion parses this literal.
+var mandatoryStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5", "v3.0.0-rc.6"}
 
 const requiredUpgradePoll = 5 * time.Second
 
