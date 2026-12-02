@@ -88,6 +88,68 @@ func TestAccountAssetMembershipFollowsHeldCells(t *testing.T) {
 	}
 }
 
+// The live fold writes a drain's DEL while the backfill is still behind its
+// funding log, and event GC reclaims that DEL. The backfill replays every log
+// up to the live cursor, so it writes the DEL again after the older ADD and the
+// drained cells are not held once the index is promoted.
+func TestAccountAssetBackfillRestoresEvictionsReclaimedByGC(t *testing.T) {
+	t.Parallel()
+
+	b := newTestBuilderWithStore(t)
+	const ledger = "test"
+	id := indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)
+	canonical := indexes.Canonical(id)
+	persistLedgerAndIndexRegistry(t, b, ledger, id)
+	logs := heldCellsHistory(ledger)
+	for _, log := range logs {
+		writeLogToFSM(t, b, log)
+	}
+	writeAppliedProposalToFSM(t, b, 1, 1, 6)
+	globalCursor, err := query.ReadLastSequence(mustReadHandle(t, b))
+	require.NoError(t, err)
+	persistLedgerHistory(t, b, ledger, ledgerHistoryNonEmpty)
+
+	b.initBatch(b.readStore.NewBatch())
+	b.wb.SetEventSequence(1)
+	require.NoError(t, b.handleCreatedIndexLog(ledger, &commonpb.CreatedIndexLog{Id: id}))
+	require.NoError(t, b.wb.Flush())
+	require.Len(t, b.backfillTasks, 1)
+
+	// Live fold of the three draining logs only: each cell holds a lone DEL.
+	proposals := newTestAppliedProposalSync(testAppliedProposal(1, 1, 6, ledger))
+	b.initBatch(b.readStore.NewBatch())
+	for _, i := range []int{1, 3, 5} {
+		b.wb.SetEventSequence(logs[i].GetSequence())
+		require.NoError(t, b.indexLogEntry(acctAssetConfig(), logs[i], proposals))
+	}
+	require.NoError(t, proposals.err())
+	require.NoError(t, b.wb.Flush())
+
+	prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), ledger, "USD", 2)
+	withDEL := countReadstorePrefix(t, b, prefix)
+	changed, next, err := b.gcEventZone(readstore.PrefixAccountByAsset, nil, globalCursor+1, 1<<20)
+	require.NoError(t, err)
+	require.Nil(t, next)
+	require.Positive(t, changed)
+	require.Equal(t, withDEL-changed, countReadstorePrefix(t, b, prefix))
+	require.Equal(t, map[string]struct{}{"world": {}}, scanAccountByAsset(t, b.readStore, ledger, "USD", 2))
+
+	b.backfillBudget = time.Second
+	stop := make(chan struct{})
+	for range 10 {
+		if len(b.backfillTasks) == 0 {
+			break
+		}
+		b.processBackfills(context.Background(), stop, globalCursor)
+	}
+	require.Empty(t, b.backfillTasks)
+
+	current, pending := b.versionFor(ledger, canonical)
+	require.Equal(t, uint32(1), current)
+	require.Zero(t, pending)
+	require.Equal(t, map[string]struct{}{"multi": {}, "world": {}}, scanAccountByAsset(t, b.readStore, ledger, "USD", 2))
+}
+
 // A read store from before per-cell events is rebuilt once at boot: the zone
 // is cleared, the live account-asset index goes back to an initial build at a
 // fresh version, and the backfill restores membership from history.

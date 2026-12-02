@@ -78,6 +78,12 @@ answer `has asset` with `INDEX_NOT_FOUND`; create a new checkpoint to query it.
 No persisted business data, Raft entry, audit record, or protocol revision
 changes, and no stopped upgrade is needed.
 
+Rolling a replica back to RC.5 after it started on this release is not
+supported: RC.5 reads the account-by-asset zone as one row per account and
+cannot interpret per-cell events. This follows the [Preflight](#preflight)
+rule that an older binary never starts on storage already opened by a newer
+one.
+
 **Maintainer-approved backup artifact exception (PR #2600):** the
 checkpoint-only backup release does not restore incremental export manifests
 published by earlier RCs. This exception applies only to object-store backup
