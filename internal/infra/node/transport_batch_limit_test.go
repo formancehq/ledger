@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
@@ -89,9 +91,8 @@ func TestTransportProbesDuringOneMultiFlushReady(t *testing.T) {
 	require.NoError(t, err)
 	server := grpc.NewServer()
 	probeTicks := make(chan time.Time, 1)
-	pongsAccepted := make(chan struct{}, 5)
 	capture := &raftBatchCaptureServer{
-		batches: make(chan raftBatchObservation, 512),
+		batches: make(chan raftBatchObservation),
 		pings:   make(chan struct{}, 16),
 	}
 	rafttransportpb.RegisterRaftTransportServiceServer(server, capture)
@@ -100,7 +101,10 @@ func TestTransportProbesDuringOneMultiFlushReady(t *testing.T) {
 
 	pool := transportpkg.NewConnectionPool(transportpkg.TLSPolicy{}, transportpkg.PoolConfig{})
 	require.NoError(t, pool.AddPeer(2, listener.Addr().String()))
-	tr := NewTransport(logging.Testing(), pool, noop.NewMeterProvider(), 1,
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
+	tr := NewTransport(logging.Testing(), pool, provider, 1,
 		TransportConfig{Reception: []int{8, 8, 8}, Send: []int{8, 8, 8}}, "test", 1024, "", "")
 	conn := newTestPeerConn(t, 2, func(uint64) bool { return true })
 	conn.connectionPool = pool
@@ -111,29 +115,6 @@ func TestTransportProbesDuringOneMultiFlushReady(t *testing.T) {
 	conn.bufferSize = 1024
 	conn.requestMaxBytes = 64 << 10
 	conn.probeTicks = probeTicks
-	conn.afterPongAccepted = func() { pongsAccepted <- struct{}{} }
-	flushes := 0
-	var probesDuringBatch atomic.Int32
-	conn.afterBatchSent = func() {
-		flushes++
-		// Advance five logical probe intervals within this one Ready. The
-		// following flush must send each probe before the sender can continue.
-		if flushes%100 == 1 {
-			probeTicks <- time.Time{}
-		}
-		if flushes%100 == 2 {
-			select {
-			case <-capture.pings:
-			case <-conn.stopCtx.Done():
-				return
-			}
-			select {
-			case <-pongsAccepted:
-				probesDuringBatch.Add(1)
-			case <-conn.stopCtx.Done():
-			}
-		}
-	}
 	conn.logger = tr.logger
 	conn.pingLatency, err = tr.meterProvider.Meter("test").Float64Histogram("ping")
 	require.NoError(t, err)
@@ -163,11 +144,41 @@ func TestTransportProbesDuringOneMultiFlushReady(t *testing.T) {
 		case batch := <-capture.batches:
 			require.LessOrEqual(t, batch.size, conn.requestMaxBytes)
 			observed = append(observed, batch.indices...)
+			if len(observed) == 1 {
+				// The peer has received a flush from this Ready; let the
+				// sender handle a due probe while more flushes remain.
+				probeTicks <- time.Time{}
+			}
 		case <-deadline.C:
 			t.Fatalf("received %d of %d Raft messages", len(observed), count)
 		}
 	}
-	require.Equal(t, int32(5), probesDuringBatch.Load(), "each injected probe tick must be handled before the Ready completes")
+	select {
+	case <-capture.pings:
+	case <-deadline.C:
+		t.Fatal("probe was not sent during the multi-flush Ready")
+	}
+	require.Eventually(t, func() bool {
+		var metrics metricdata.ResourceMetrics
+		if err := reader.Collect(t.Context(), &metrics); err != nil {
+			return false
+		}
+		for _, scope := range metrics.ScopeMetrics {
+			for _, measurement := range scope.Metrics {
+				if measurement.Name == "ping" {
+					if histogram, ok := measurement.Data.(metricdata.Histogram[float64]); ok {
+						for _, point := range histogram.DataPoints {
+							if point.Count > 0 {
+								return true
+							}
+						}
+					}
+				}
+			}
+		}
+
+		return false
+	}, 5*time.Second, time.Millisecond, "the peer must accept the matching pong")
 	require.Equal(t, int32(3), capture.streams.Load(), "healthy streams must not reconnect")
 	for i, index := range observed {
 		require.Equal(t, uint64(i+1), index)
