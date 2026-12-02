@@ -4,25 +4,26 @@ package publicconfig
 import (
 	"google.golang.org/protobuf/proto"
 
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig/clickhouse"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig/http"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig/nats"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig/postgres"
 	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 )
 
-// Registry binds each annotated configuration field to its owning URL policy.
-var registry = sensitive.Registry{
-	"common.PostgresMirrorSourceConfig.dsn":         redactPostgres,
-	"common.NatsSinkConfig.url":                     redactNATS,
-	"common.ClickHouseSinkConfig.dsn":               redactClickHouse,
-	"common.HttpSinkConfig.endpoint":                redactHTTP,
-	"common.HttpMirrorSourceConfig.base_url":        redactHTTP,
-	"common.OAuth2ClientCredentials.token_endpoint": redactHTTP,
-}
+// registry assembles the field declarations supplied by each format owner.
+var registry = assembleRegistry()
 
-func redactHTTP(raw string) string {
-	if result, ok := redactHTTPURL(raw, 0); ok {
-		return result
+func assembleRegistry() sensitive.Registry {
+	registry := sensitive.Registry{}
+	for _, fields := range []sensitive.Registry{
+		postgres.Registry(), nats.Registry(), clickhouse.Registry(), http.Registry(),
+	} {
+		for field, strategy := range fields {
+			registry[field] = strategy
+		}
 	}
-
-	return sensitive.Marker
+	return registry
 }
 
 // Redact returns the public view while leaving the source message untouched.

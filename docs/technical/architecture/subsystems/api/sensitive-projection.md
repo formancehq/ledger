@@ -28,8 +28,10 @@ sanitization and CLI connector-specific formatting retain their own contracts.
 
 ## Explicit connection formats
 
-The private static field registry in `internal/pkg/publicconfig/strategies.go`
-selects these policies; there is no runtime registration or plugin loading:
+Each connector format package under `internal/pkg/publicconfig/` declares its annotated
+fields and redaction strategy. `publicconfig` assembles their registries for public
+projection, while `internal/pkg/connectionurl/redaction` shares URL masking
+mechanics. There is no runtime registration or plugin loading:
 
 | Protobuf field | Format |
 | --- | --- |

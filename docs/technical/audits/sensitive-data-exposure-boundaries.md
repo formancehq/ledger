@@ -142,8 +142,9 @@ configuration test preserves the accepted non-IAM trigger.
 
 ## Explicit connection-format projection oracle
 
-`internal/pkg/publicconfig/strategies.go` selects PostgreSQL, NATS, ClickHouse or
-HTTP(S) policy by full protobuf field identity. Enumerate all `sensitive_url`
+Each format package under `internal/pkg/publicconfig/` declares its own
+full-field-identity registrations. `internal/pkg/publicconfig/strategies.go`
+assembles the PostgreSQL, NATS, ClickHouse and HTTP(S) registries. Enumerate all `sensitive_url`
 declarations independently and require a safe representative output for each;
 an unregistered annotated field must be fully masked. PostgreSQL keyword syntax
 is unsupported by projection and must be fully masked for every field. New

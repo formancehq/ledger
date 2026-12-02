@@ -1,4 +1,4 @@
-package publicconfig
+package redaction
 
 import (
 	"net/url"
@@ -23,26 +23,26 @@ var proxyQueryKeys = map[string]bool{
 
 // urlPolicy is selected by a declared connection format, never inferred from
 // arbitrary annotated input. Parsing does not load driver or ambient settings.
-type urlPolicy struct {
-	schemes          []string
-	maskBareUserinfo bool
-	allowEmptyHost   bool
+type Policy struct {
+	Schemes          []string
+	MaskBareUserinfo bool
+	AllowEmptyHost   bool
 }
 
 const maxProxyDepth = 8
 
-func redactConnectionURL(raw string, policy urlPolicy, depth int) (string, bool) {
+func RedactConnectionURL(raw string, policy Policy, depth int) (string, bool) {
 	if depth > maxProxyDepth {
 		return "", false
 	}
-	parsed, ok := connectionurl.Parse(strings.TrimSpace(raw), policy.allowEmptyHost, policy.schemes...)
+	parsed, ok := connectionurl.Parse(strings.TrimSpace(raw), policy.AllowEmptyHost, policy.Schemes...)
 	if !ok {
 		return "", false
 	}
 	if parsed.User != nil {
 		if _, hasPassword := parsed.User.Password(); hasPassword {
 			parsed.User = url.UserPassword(parsed.User.Username(), "xxxxx")
-		} else if policy.maskBareUserinfo && parsed.User.Username() != "" {
+		} else if policy.MaskBareUserinfo && parsed.User.Username() != "" {
 			parsed.User = url.User("xxxxx")
 		}
 	}
@@ -63,7 +63,7 @@ func redactConnectionURL(raw string, policy urlPolicy, depth int) (string, bool)
 					// url.ParseQuery already decoded the value; do not call QueryUnescape
 					// again or inner encoded delimiters will be misinterpreted.
 					for i, v := range items {
-						if sanitized, ok := redactHTTPURL(v, depth+1); ok {
+						if sanitized, ok := RedactHTTPURL(v, depth+1); ok {
 							items[i] = sanitized
 						} else {
 							items[i] = "xxxxx"
@@ -84,4 +84,9 @@ func redactConnectionURL(raw string, policy urlPolicy, depth int) (string, bool)
 	}
 
 	return result, true
+}
+
+// RedactHTTPURL projects an HTTP(S) URL, including nested proxy URLs.
+func RedactHTTPURL(raw string, depth int) (string, bool) {
+	return RedactConnectionURL(raw, Policy{Schemes: []string{"http", "https"}, MaskBareUserinfo: true}, depth)
 }
