@@ -5,8 +5,34 @@ import (
 	proto "github.com/formancehq/ledger/v3/internal/proto"
 )
 
-// ValidateInput checks declared input requirements on this message.
-func (m *LedgerScopedOrder) ValidateInput() proto.ValidationError {
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *Order) ValidateInputLocal() proto.ValidationError {
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *Order) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetLedgerScoped(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	if child := m.GetSystemScoped(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateInputLocal checks declared input requirements on this message.
+func (m *LedgerScopedOrder) ValidateInputLocal() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "raft.LedgerScopedOrder", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
 	}
@@ -16,10 +42,83 @@ func (m *LedgerScopedOrder) ValidateInput() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks declared direct-field input requirements.
-func (m *CreatePreparedQueryOrder) ValidateInput() proto.ValidationError {
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *LedgerScopedOrder) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetApply(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	if child := m.GetCreatePreparedQuery(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	if child := m.GetUpdatePreparedQuery(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	if child := m.GetDeletePreparedQuery(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *SystemScopedOrder) ValidateInputLocal() proto.ValidationError {
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *SystemScopedOrder) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetRegisterSigningKey(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	if child := m.GetAddEventsSink(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *CreatePreparedQueryOrder) ValidateInputLocal() proto.ValidationError {
 	if m == nil || m.Query == nil {
 		return &proto.PreparedQueryRequired{FieldError: proto.FieldError{Message: "raft.CreatePreparedQueryOrder", Path: "query", Rule: "required", PublicMessage: "prepared query payload is required", Code: "PREPARED_QUERY_REQUIRED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *CreatePreparedQueryOrder) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetQuery(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -40,10 +139,26 @@ func (m *DeletePreparedQueryOrder) ValidateInput() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks declared direct-field input requirements.
-func (m *AddEventsSinkOrder) ValidateInput() proto.ValidationError {
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *AddEventsSinkOrder) ValidateInputLocal() proto.ValidationError {
 	if m == nil || m.Config == nil {
 		return &proto.SinkConfigIncomplete{FieldError: proto.FieldError{Message: "raft.AddEventsSinkOrder", Path: "config", Rule: "required", PublicMessage: "sink name and one sink type are required", Code: "SINK_CONFIG_INCOMPLETE"}}
+	}
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *AddEventsSinkOrder) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetConfig(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

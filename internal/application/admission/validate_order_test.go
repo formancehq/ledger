@@ -33,6 +33,25 @@ func TestValidateOrder_LedgerScopedPayloadRequired(t *testing.T) {
 	require.NoError(t, validateOrder(order))
 }
 
+func TestGeneratedOrderRecursiveValidation(t *testing.T) {
+	t.Parallel()
+	ledger := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{}},
+	}}}
+	var actionRequired *proto.ApplyOrderDataRequired
+	require.ErrorAs(t, ledger.ValidateInput(), &actionRequired)
+	require.NoError(t, ledger.ValidateInputLocal())
+
+	system := &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+		Payload: &raftcmdpb.SystemScopedOrder_AddEventsSink{AddEventsSink: &raftcmdpb.AddEventsSinkOrder{
+			Config: &commonpb.SinkConfig{Name: "sink", Type: &commonpb.SinkConfig_Nats{Nats: &commonpb.NatsSinkConfig{Url: "missing-scheme"}}},
+		}},
+	}}}
+	var invalidURL *proto.SinkNatsUrlInvalid
+	require.ErrorAs(t, system.ValidateInput(), &invalidURL)
+	require.ErrorAs(t, validateOrder(system), &invalidURL)
+}
+
 func TestValidateOrder_ApplyDataRequired(t *testing.T) {
 	t.Parallel()
 	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{

@@ -61,14 +61,10 @@ func validateOrder(order *raftcmdpb.Order) error {
 	if err := validateOrderMirrorSource(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
-
 	if err := validateOrderSinkConfig(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
 
-	if err := validateOrderSigningKey(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
 	if scheduleOrder := order.GetSystemScoped().GetSetQueryCheckpointSchedule(); scheduleOrder != nil {
 		schedule, err := processing.CronParser.Parse(scheduleOrder.GetCron())
 		if err == nil && processing.NonPositiveCronInterval(scheduleOrder.GetCron()) {
@@ -83,6 +79,9 @@ func validateOrder(order *raftcmdpb.Order) error {
 				Details:    "schedule never fires",
 			}}
 		}
+	}
+	if err := order.ValidateInput(); err != nil {
+		return &domain.BusinessError{Err: err}
 	}
 
 	return nil
@@ -195,7 +194,7 @@ func validateOrderLedgerName(order *raftcmdpb.Order) domain.Describable {
 	if ls == nil {
 		return nil
 	}
-	if err := ls.ValidateInput(); err != nil {
+	if err := ls.ValidateInputLocal(); err != nil {
 		return err
 	}
 
@@ -387,7 +386,7 @@ func validateOrderCreateIndex(order *raftcmdpb.Order) domain.Describable {
 func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 	switch p := order.GetLedgerScoped().GetPayload().(type) {
 	case *raftcmdpb.LedgerScopedOrder_CreatePreparedQuery:
-		if err := p.CreatePreparedQuery.ValidateInput(); err != nil {
+		if err := p.CreatePreparedQuery.ValidateInputLocal(); err != nil {
 			return err
 		}
 		q := p.CreatePreparedQuery.GetQuery()

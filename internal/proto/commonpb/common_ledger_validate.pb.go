@@ -31,13 +31,34 @@ func (m *Posting) ValidateInput() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks declared input requirements on this message.
-func (m *SinkConfig) ValidateInput() proto.ValidationError {
+// ValidateInputLocal checks declared input requirements on this message.
+func (m *SinkConfig) ValidateInputLocal() proto.ValidationError {
 	if m == nil || m.Name == "" {
 		return &proto.SinkConfigIncomplete{FieldError: proto.FieldError{Message: "common.SinkConfig", Path: "name", Rule: "non_zero", PublicMessage: "sink name and one sink type are required", Code: "SINK_CONFIG_INCOMPLETE"}}
 	}
 	if m == nil || m.GetType() == nil {
 		return &proto.SinkConfigIncomplete{FieldError: proto.FieldError{Message: "common.SinkConfig", Path: "type", Rule: "required_oneof", PublicMessage: "sink name and one sink type are required", Code: "SINK_CONFIG_INCOMPLETE"}}
+	}
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *SinkConfig) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetNats(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	if child := m.GetClickhouse(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
