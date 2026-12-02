@@ -20,7 +20,6 @@ The bug this addresses is tracked as [EN-1045](https://formance-team.atlassian.n
 ## Non-Goals
 
 - Not a general access-control mechanism. The registry only tracks members removed via the normal removal paths; it is not a policy engine for who may join.
-- Not a replacement for `--unsafe-skip-config-validation`. An operator can still clear the registry manually via `ledgerctl` if they know what they are doing.
 - Not a fix for the operator scale-down deadlock (companion issue, tracked separately). This document is scoped to the auto-promote loop.
 
 ## Core Mechanism
