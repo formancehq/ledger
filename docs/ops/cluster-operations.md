@@ -663,6 +663,8 @@ OP_DEPLOY="REPLACE_WITH_OPERATOR_DEPLOYMENT"
 RELEASE="REPLACE_WITH_OPERATOR_HELMRELEASE"
 LEADER_POD="REPLACE_WITH_SURVIVING_LEADER_POD"
 OTHER_POD="REPLACE_WITH_OTHER_SURVIVING_POD"
+LEADER_NODE_ID="REPLACE_WITH_SURVIVING_LEADER_NODE_ID"
+OTHER_NODE_ID="REPLACE_WITH_OTHER_SURVIVING_NODE_ID"
 ST="ledger-${CLUSTER}"
 POD="${ST}-${ORDINAL}"
 NODE_ID=$((ORDINAL + 1))
@@ -673,12 +675,19 @@ k -n "$NS" get statefulset "$ST" -o jsonpath='{.spec.persistentVolumeClaimRetent
 k -n "$NS" get pod "$POD" -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,STATUS:.status.phase
 k -n "$NS" get pvc "wal-${POD}" "data-${POD}" -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,PV:.spec.volumeName,STATUS:.status.phase'
 k -n "$OP_NS" get helmrelease "$RELEASE" -o jsonpath='{.spec.suspend}'
-k -n "$OP_NS" get deployment "$OP_DEPLOY" -o jsonpath='{.spec.replicas}'
+OP_REPLICAS=$(k -n "$OP_NS" get deployment "$OP_DEPLOY" -o jsonpath='{.spec.replicas}')
+OP_SELECTOR=$(k -n "$OP_NS" get deployment "$OP_DEPLOY" -o json | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')
+OP_PODS=$(k -n "$OP_NS" get pods -l "$OP_SELECTOR" -o name)
+printf 'Operator replicas: %s; selector: %s; pods: %s\n' "$OP_REPLICAS" "$OP_SELECTOR" "$OP_PODS"
 k -n "$NS" exec "$LEADER_POD" -c ledger -- ./ledgerctl cluster status
 ```
 
 Record the target pod UID, both PVC UIDs, both bound PV names, the HelmRelease
 `spec.suspend` value, and the operator Deployment replica count. Confirm the
+recorded operator selector matches its pods and `OP_REPLICAS` is greater than
+zero; if it starts at zero, restore the operator through its normal deployment
+workflow before using this procedure. Record both surviving node IDs from the
+leader's membership list and confirm they match the selected pods. Confirm the
 target is not the leader, the two surviving voters can form a quorum, and the
 Cluster has no upgrade in progress. If the target is leader, transfer leadership
 and verify the new leader before continuing. Stop if the StatefulSet retention
@@ -695,7 +704,14 @@ k -n "$OP_NS" patch helmrelease "$RELEASE" --type=merge -p '{"spec":{"suspend":t
 k -n "$OP_NS" scale deployment "$OP_DEPLOY" --replicas=0
 k -n "$OP_NS" rollout status deployment "$OP_DEPLOY"
 k -n "$OP_NS" get deployment "$OP_DEPLOY"
+for operator_pod in $OP_PODS; do
+  k -n "$OP_NS" wait --for=delete "$operator_pod" --timeout=180s
+done
+k -n "$OP_NS" get pods -l "$OP_SELECTOR"
 ```
+
+Do not orphan the StatefulSet until the final command shows no operator pods,
+including terminating pods. Investigate any pod that remains after the wait.
 
 Delete the StatefulSet with orphan propagation. This keeps the surviving pods
 running. Delete only the target pod, without `--force`, and wait for it to
@@ -704,7 +720,7 @@ ordinal, which may be a different node or the leader.
 
 ```bash
 k -n "$NS" delete statefulset "$ST" --cascade=orphan --wait=true
-k -n "$NS" get pods -l "app.kubernetes.io/instance=${CLUSTER},app.kubernetes.io/name=ledger"
+k -n "$NS" get pod "$LEADER_POD" "$OTHER_POD"
 k -n "$NS" delete pod "$POD" --wait=true
 k -n "$NS" get pod "$POD" --ignore-not-found
 k -n "$NS" get pvc "wal-${POD}" "data-${POD}"
@@ -718,16 +734,19 @@ find the controller that recreated it before changing Raft membership.
 
 Run normal removal from a surviving leader pod. Normal `remove-node` uses Raft
 consensus; it also accepts a request through a follower. Verify the target ID
-is absent from `cluster status` on both surviving pods before touching PVCs.
+is absent from the leader's membership list. Query each survivor by its node ID
+to verify its local applied and commit indexes and sync state before touching PVCs.
 
 ```bash
 k -n "$NS" exec "$LEADER_POD" -c ledger -- ./ledgerctl cluster remove-node "$NODE_ID"
 k -n "$NS" exec "$LEADER_POD" -c ledger -- ./ledgerctl cluster status
-k -n "$NS" exec "$OTHER_POD" -c ledger -- ./ledgerctl cluster status
+k -n "$NS" exec "$LEADER_POD" -c ledger -- ./ledgerctl cluster status --node-id "$LEADER_NODE_ID"
+k -n "$NS" exec "$OTHER_POD" -c ledger -- ./ledgerctl cluster status --node-id "$OTHER_NODE_ID"
 ```
 
 If the command reports an error after committing the removal, check status
-before retrying. Treat a target ID absent from both survivors as the successful
+before retrying. Treat a target ID absent from the leader's membership list,
+with both survivors caught up and in normal sync, as the successful
 postcondition. Do not switch to `--force` merely because normal removal failed.
 The [force-removal procedure](#force-removing-a-down-node) is leader-only and
 requires permanent fencing of the old member.
@@ -756,19 +775,23 @@ StatefulSet, adopts the surviving pods, creates new target PVCs, and starts the
 target pod with `--join`. Wait for the target to catch up and become a voter.
 
 ```bash
-k -n "$OP_NS" scale deployment "$OP_DEPLOY" --replicas=1
+k -n "$OP_NS" scale deployment "$OP_DEPLOY" --replicas="$OP_REPLICAS"
 k -n "$OP_NS" rollout status deployment "$OP_DEPLOY"
 k -n "$NS" wait --for=create "statefulset/${ST}" --timeout=120s
 k -n "$NS" wait --for=condition=Ready "pod/${POD}" --timeout=180s
 k -n "$NS" rollout status "statefulset/${ST}" --timeout=300s
 k -n "$NS" get pvc "wal-${POD}" "data-${POD}" -o wide
 k -n "$NS" exec "$POD" -c ledger -- ./ledgerctl cluster status
+k -n "$NS" exec "$LEADER_POD" -c ledger -- ./ledgerctl cluster status --node-id "$LEADER_NODE_ID"
+k -n "$NS" exec "$OTHER_POD" -c ledger -- ./ledgerctl cluster status --node-id "$OTHER_NODE_ID"
+k -n "$NS" exec "$POD" -c ledger -- ./ledgerctl cluster status --node-id "$NODE_ID"
 ```
 
 Confirm the new PVC UIDs differ from the recorded target UIDs. Confirm the
-surviving PVC UIDs did not change. `cluster status` must show every expected
-node as a voter, the same applied and commit indexes, normal sync, and full
-replication. Check the Cluster `Ready` condition, pod restart counts, and recent
+surviving PVC UIDs did not change. The leader's membership list must show every
+expected node as a voter with full replication. The explicit per-node queries
+must show matching applied and commit indexes and normal sync. Check the Cluster
+`Ready` condition, pod restart counts, and recent
 logs on all nodes for peer transport or replay errors. For a deeper data check,
 use [`ledgerctl store check`](./correctness.md#store-integrity-check) and compare
 application-level counts or known records with a pre-operation baseline.
