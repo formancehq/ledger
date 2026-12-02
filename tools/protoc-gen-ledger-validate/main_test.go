@@ -23,14 +23,18 @@ import "google/protobuf/descriptor.proto";
 message InputURLRule { repeated string schemes = 1; bool allow_empty_host = 2; bool split_commas = 3; bool trim_space = 4; bool parse_with_net_url = 5; }
 message InputValidationRule { string error_message = 1; string error_code = 2; oneof constraint { bool required = 3; bool non_zero = 4; uint32 max_bytes = 5; uint32 exact_bytes = 6; string regex = 7; InputURLRule url = 8; } }
 extend google.protobuf.FieldOptions { bool required_for_input = 71006; bool non_zero_for_input = 71007; uint32 max_bytes_for_input = 71008; uint32 exact_bytes_for_input = 71009; string input_error_message = 71010; string input_error_code = 71011; string regex_for_input = 71015; string regex_input_error_message = 71016; string regex_input_error_code = 71017; InputURLRule url_for_input = 71018; }
-extend google.protobuf.FieldOptions { repeated InputValidationRule input_rules = 71019; }
+extend google.protobuf.FieldOptions { repeated InputValidationRule input_rules = 71019; bool validate_nested_for_input = 71021; }
 extend google.protobuf.OneofOptions { bool required_oneof_for_input = 71012; string oneof_input_error_message = 71013; string oneof_input_error_code = 71014; }
 extend google.protobuf.OneofOptions { InputValidationRule oneof_input_rule = 71020; }
 enum Mode { MODE_UNSPECIFIED = 0; MODE_ACTIVE = 1; }
+message Child { string value = 1 [(common.input_rules) = { non_zero: true error_message: "child value required" error_code: "CHILD_VALUE_REQUIRED" }]; }
 message Sample { FIELD }
 `
 	for _, tc := range []struct{ name, field, want string }{
 		{"plain scalar", `string value = 1 [(common.required_for_input) = true];`, "explicit presence"},
+		{"nested scalar", `string value = 1 [(common.validate_nested_for_input) = true];`, "requires a message field"},
+		{"nested false", `google.protobuf.FieldOptions value = 1 [(common.validate_nested_for_input) = false];`, "remove the annotation"},
+		{"nested map", `map<string, google.protobuf.FieldOptions> value = 1 [(common.validate_nested_for_input) = true];`, "requires a message field"},
 		{"repeated", `repeated string value = 1 [(common.required_for_input) = true];`, "singular field"},
 		{"false", `optional string value = 1 [(common.required_for_input) = false];`, "remove the annotation"},
 		{"oneof", `oneof choice { string value = 1 [(common.required_for_input) = true]; }`, "outside a oneof"},
@@ -110,6 +114,9 @@ string tag = 19 [(common.regex_for_input) = "^[A-Z]+$", (common.regex_input_erro
 	fields += `
 string structured = 20 [(common.input_rules) = { non_zero: true error_message: "missing value" error_code: "STRUCTURED_REQUIRED" }, (common.input_rules) = { max_bytes: 8 error_message: "value too long" error_code: "STRUCTURED_TOO_LONG" }];`
 	fields += `
+repeated Child children = 21 [(common.validate_nested_for_input) = true];
+oneof nested_choice { Child child = 22 [(common.validate_nested_for_input) = true]; }`
+	fields += `
 oneof choice { option (common.required_oneof_for_input) = true; option (common.oneof_input_error_message) = "choice is required"; option (common.oneof_input_error_code) = "CHOICE_REQUIRED"; string text = 15; int32 number = 16; }`
 	if err := os.WriteFile(fixture, []byte(strings.Replace(definitions, "FIELD", fields, 1)), 0o600); err != nil {
 		t.Fatal(err)
@@ -122,7 +129,7 @@ oneof choice { option (common.required_oneof_for_input) = true; option (common.o
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`, `m.GetChoice() == nil`, `len(m.Color) > 32`, `ledgerInputRegexSample_Color.MatchString(m.GetColor())`, `ledgerInputRegexSample_Tag.MatchString(m.GetTag())`, `proto.ValidInputURL(m.GetEndpoint()`, `proto.StructuredRequired`, `proto.StructuredTooLong`} {
+	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`, `m.GetChoice() == nil`, `len(m.Color) > 32`, `ledgerInputRegexSample_Color.MatchString(m.GetColor())`, `ledgerInputRegexSample_Tag.MatchString(m.GetTag())`, `proto.ValidInputURL(m.GetEndpoint()`, `proto.StructuredRequired`, `proto.StructuredTooLong`, `func (m *Sample) ValidateInputLocal()`, `for _, child := range m.GetChildren()`, `if child := m.GetChild(); child != nil`, `child.ValidateInput()`} {
 		if !strings.Contains(string(generated), check) {
 			t.Errorf("generated validator missing %q: %s", check, generated)
 		}

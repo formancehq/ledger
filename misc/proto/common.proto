@@ -114,6 +114,9 @@ message InputValidationRule {
 
 extend google.protobuf.FieldOptions {
   repeated InputValidationRule input_rules = 71019;
+  // Opt in to validating a selected message or each repeated message element.
+  // This delegates to the child's ValidateInput method at admission only.
+  bool validate_nested_for_input = 71021;
 }
 
 extend google.protobuf.OneofOptions {

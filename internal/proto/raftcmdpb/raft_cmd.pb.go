@@ -6069,9 +6069,9 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x06target\x18\x01 \x01(\v2\x0e.common.TargetR\x06target\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\"\x14\n" +
 	"\x12PromoteLedgerOrder\"\x13\n" +
-	"\x11DeleteLedgerOrder\"\x84\b\n" +
-	"\x10LedgerApplyOrder\x12M\n" +
-	"\x12create_transaction\x18\x01 \x01(\v2\x1c.raft.CreateTransactionOrderH\x00R\x11createTransaction\x12<\n" +
+	"\x11DeleteLedgerOrder\"\xdf\b\n" +
+	"\x10LedgerApplyOrder\x12S\n" +
+	"\x12create_transaction\x18\x01 \x01(\v2\x1c.raft.CreateTransactionOrderB\x04\xe8\xd6\"\x01H\x00R\x11createTransaction\x12<\n" +
 	"\fadd_metadata\x18\x02 \x01(\v2\x17.raft.SaveMetadataOrderH\x00R\vaddMetadata\x12M\n" +
 	"\x12revert_transaction\x18\x03 \x01(\v2\x1c.raft.RevertTransactionOrderH\x00R\x11revertTransaction\x12D\n" +
 	"\x0fdelete_metadata\x18\x04 \x01(\v2\x19.raft.DeleteMetadataOrderH\x00R\x0edeleteMetadata\x12X\n" +
@@ -6079,20 +6079,21 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x1aremove_metadata_field_type\x18\x06 \x01(\v2\".raft.RemoveMetadataFieldTypeOrderH\x00R\x17removeMetadataFieldType\x12;\n" +
 	"\fcreate_index\x18\a \x01(\v2\x16.raft.CreateIndexOrderH\x00R\vcreateIndex\x125\n" +
 	"\n" +
-	"drop_index\x18\b \x01(\v2\x14.raft.DropIndexOrderH\x00R\tdropIndex\x12E\n" +
-	"\x10add_account_type\x18\t \x01(\v2\x19.raft.AddAccountTypeOrderH\x00R\x0eaddAccountType\x12N\n" +
+	"drop_index\x18\b \x01(\v2\x14.raft.DropIndexOrderH\x00R\tdropIndex\x12K\n" +
+	"\x10add_account_type\x18\t \x01(\v2\x19.raft.AddAccountTypeOrderB\x04\xe8\xd6\"\x01H\x00R\x0eaddAccountType\x12T\n" +
 	"\x13remove_account_type\x18\n" +
-	" \x01(\v2\x1c.raft.RemoveAccountTypeOrderH\x00R\x11removeAccountType\x12p\n" +
-	"\x1fupdate_default_enforcement_mode\x18\v \x01(\v2'.raft.UpdateDefaultEnforcementModeOrderH\x00R\x1cupdateDefaultEnforcementMode\x12J\n" +
-	"\x11execute_numscript\x18\r \x01(\v2\x1b.raft.ExecuteNumscriptOrderH\x00R\x10executeNumscript\x12@\n" +
-	"\x11skippable_reasons\x18\f \x03(\x0e2\x13.common.ErrorReasonR\x10skippableReasonsB\x06\n" +
-	"\x04data\"3\n" +
+	" \x01(\v2\x1c.raft.RemoveAccountTypeOrderB\x04\xe8\xd6\"\x01H\x00R\x11removeAccountType\x12p\n" +
+	"\x1fupdate_default_enforcement_mode\x18\v \x01(\v2'.raft.UpdateDefaultEnforcementModeOrderH\x00R\x1cupdateDefaultEnforcementMode\x12P\n" +
+	"\x11execute_numscript\x18\r \x01(\v2\x1b.raft.ExecuteNumscriptOrderB\x04\xe8\xd6\"\x01H\x00R\x10executeNumscript\x12@\n" +
+	"\x11skippable_reasons\x18\f \x03(\x0e2\x13.common.ErrorReasonR\x10skippableReasonsBI\n" +
+	"\x04data\x12A\xe2\xd6\"=\n" +
+	"\x1eapply order action is required\x12\x19APPLY_ORDER_DATA_REQUIRED\x18\x01\"3\n" +
 	"\x10CreateIndexOrder\x12\x1f\n" +
 	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDR\x02id\"1\n" +
 	"\x0eDropIndexOrder\x12\x1f\n" +
-	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDR\x02id\"M\n" +
-	"\x13AddAccountTypeOrder\x126\n" +
-	"\faccount_type\x18\x01 \x01(\v2\x13.common.AccountTypeR\vaccountType\"\x88\x01\n" +
+	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDR\x02id\"S\n" +
+	"\x13AddAccountTypeOrder\x12<\n" +
+	"\faccount_type\x18\x01 \x01(\v2\x13.common.AccountTypeB\x04\xe8\xd6\"\x01R\vaccountType\"\x88\x01\n" +
 	"\x16RemoveAccountTypeOrder\x12n\n" +
 	"\x04name\x18\x01 \x01(\tBZ\xda\xd6\"V\n" +
 	"5account type name exceeds maximum length of 256 bytes\x12\x1aACCOUNT_TYPE_NAME_TOO_LONG(\x80\x02R\x04name\"l\n" +
@@ -6106,9 +6107,9 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x1cRemoveMetadataFieldTypeOrder\x123\n" +
 	"\vtarget_type\x18\x01 \x01(\x0e2\x12.common.TargetTypeR\n" +
 	"targetType\x12\x10\n" +
-	"\x03key\x18\x02 \x01(\tR\x03key\"\xd6\x05\n" +
-	"\x16CreateTransactionOrder\x12+\n" +
-	"\bpostings\x18\x01 \x03(\v2\x0f.common.PostingR\bpostings\x12&\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\"\xdc\x05\n" +
+	"\x16CreateTransactionOrder\x121\n" +
+	"\bpostings\x18\x01 \x03(\v2\x0f.common.PostingB\x04\xe8\xd6\"\x01R\bpostings\x12&\n" +
 	"\x06script\x18\x02 \x01(\v2\x0e.common.ScriptR\x06script\x12/\n" +
 	"\ttimestamp\x18\x03 \x01(\v2\x11.common.TimestampR\ttimestamp\x12\x81\x01\n" +
 	"\treference\x18\x04 \x01(\tBc\xda\xd6\"_\n" +

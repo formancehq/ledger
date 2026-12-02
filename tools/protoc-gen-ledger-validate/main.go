@@ -32,6 +32,7 @@ const (
 	oneofErrorCodeExtensionName    = "common.oneof_input_error_code"
 	inputRulesExtensionName        = "common.input_rules"
 	oneofInputRuleExtensionName    = "common.oneof_input_rule"
+	validateNestedExtensionName    = "common.validate_nested_for_input"
 )
 
 type fieldRule struct {
@@ -60,6 +61,7 @@ type messageRules struct {
 	message *protogen.Message
 	fields  []fieldRule
 	oneofs  []oneofRule
+	nested  []*protogen.Field
 }
 
 type oneofRule struct {
@@ -72,7 +74,7 @@ func main() { protogen.Options{}.Run(generate) }
 
 func generate(gen *protogen.Plugin) error {
 	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
-	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, oneofInputRuleExtension protoreflect.ExtensionDescriptor
+	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, oneofInputRuleExtension, validateNestedExtension protoreflect.ExtensionDescriptor
 	for _, file := range gen.Files {
 		for _, candidate := range file.Extensions {
 			switch string(candidate.Desc.FullName()) {
@@ -106,6 +108,8 @@ func generate(gen *protogen.Plugin) error {
 				inputRulesExtension = candidate.Desc
 			case oneofInputRuleExtensionName:
 				oneofInputRuleExtension = candidate.Desc
+			case validateNestedExtensionName:
+				validateNestedExtension = candidate.Desc
 			}
 		}
 	}
@@ -130,7 +134,7 @@ func generate(gen *protogen.Plugin) error {
 	if err := resolver.RegisterExtension(dynamicpb.NewExtensionType(nonZeroExtension)); err != nil {
 		return fmt.Errorf("register extension: %w", err)
 	}
-	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, oneofInputRuleExtension} {
+	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, oneofInputRuleExtension, validateNestedExtension} {
 		if extension == nil {
 			continue
 		}
@@ -149,7 +153,21 @@ func generate(gen *protogen.Plugin) error {
 				return nil
 			}
 			var fields []fieldRule
+			var nestedFields []*protogen.Field
 			for _, field := range message.Fields {
+				nestedPresent, nested, err := readRule(field, validateNestedExtension, resolver)
+				if err != nil {
+					return err
+				}
+				if nestedPresent {
+					if !nested {
+						return fmt.Errorf("%s: validate_nested_for_input=false is invalid; remove the annotation", field.Desc.FullName())
+					}
+					if field.Desc.Kind() != protoreflect.MessageKind || field.Desc.IsMap() {
+						return fmt.Errorf("%s: validate_nested_for_input requires a message field or repeated message field", field.Desc.FullName())
+					}
+					nestedFields = append(nestedFields, field)
+				}
 				structured, err := readStructuredFieldRules(field, inputRulesExtension, resolver)
 				if err != nil {
 					return err
@@ -316,19 +334,19 @@ func generate(gen *protogen.Plugin) error {
 				}
 				oneofs = append(oneofs, oneofRule{oneof, errorMessage, errorCode})
 			}
-			if len(fields) > 0 || len(oneofs) > 0 {
+			if len(fields) > 0 || len(oneofs) > 0 || len(nestedFields) > 0 {
 				for _, field := range message.Fields {
-					if field.GoName == "ValidateInput" {
-						return fmt.Errorf("%s: field name collides with generated ValidateInput method", field.Desc.FullName())
+					if field.GoName == "ValidateInput" || field.GoName == "ValidateInputLocal" {
+						return fmt.Errorf("%s: field name collides with generated %s method", field.Desc.FullName(), field.GoName)
 					}
 				}
 				for _, oneof := range message.Oneofs {
-					if !oneof.Desc.IsSynthetic() && oneof.GoName == "ValidateInput" {
-						return fmt.Errorf("%s: oneof name collides with generated ValidateInput method", oneof.Desc.FullName())
+					if !oneof.Desc.IsSynthetic() && (oneof.GoName == "ValidateInput" || oneof.GoName == "ValidateInputLocal") {
+						return fmt.Errorf("%s: oneof name collides with generated %s method", oneof.Desc.FullName(), oneof.GoName)
 					}
 				}
 				slices.SortStableFunc(fields, func(a, b fieldRule) int { return int(a.field.Desc.Number() - b.field.Desc.Number()) })
-				messages = append(messages, messageRules{message, fields, oneofs})
+				messages = append(messages, messageRules{message, fields, oneofs, nestedFields})
 			}
 			for _, nested := range message.Messages {
 				if err := visit(nested); err != nil {
@@ -356,12 +374,16 @@ func generate(gen *protogen.Plugin) error {
 			}
 		}
 		for _, item := range messages {
-			if len(item.oneofs) > 0 {
-				g.P("// ValidateInput checks declared input requirements on this message.")
-			} else {
-				g.P("// ValidateInput checks declared direct-field input requirements.")
+			localMethod := "ValidateInput"
+			if len(item.nested) > 0 {
+				localMethod = "ValidateInputLocal"
 			}
-			g.P("func (m *", item.message.GoIdent.GoName, ") ValidateInput() ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidationError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), " {")
+			if len(item.oneofs) > 0 {
+				g.P("// ", localMethod, " checks declared input requirements on this message.")
+			} else {
+				g.P("// ", localMethod, " checks declared direct-field input requirements.")
+			}
+			g.P("func (m *", item.message.GoIdent.GoName, ") ", localMethod, "() ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidationError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), " {")
 			for _, rule := range item.fields {
 				emitCheck := func(condition, errorRule, code, message string) {
 					g.P("if m == nil || ", condition, " {")
@@ -396,6 +418,25 @@ func generate(gen *protogen.Plugin) error {
 			for _, rule := range item.oneofs {
 				g.P("if m == nil || m.Get", rule.oneof.GoName, "() == nil {")
 				g.P("return &", g.QualifiedGoIdent(protogen.GoIdent{GoName: errorTypeName(rule.errorCode), GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{FieldError: ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "FieldError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{Message: ", fmt.Sprintf("%q", item.message.Desc.FullName()), ", Path: ", fmt.Sprintf("%q", rule.oneof.Desc.Name()), ", Rule: \"required_oneof\", PublicMessage: ", fmt.Sprintf("%q", rule.errorMessage), ", Code: ", fmt.Sprintf("%q", rule.errorCode), "}}")
+				g.P("}")
+			}
+			g.P("return nil")
+			g.P("}")
+			if len(item.nested) == 0 {
+				continue
+			}
+			g.P("// ValidateInput checks this message and explicitly selected child messages.")
+			g.P("func (m *", item.message.GoIdent.GoName, ") ValidateInput() ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidationError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), " {")
+			g.P("if err := m.ValidateInputLocal(); err != nil { return err }")
+			g.P("if m == nil { return nil }")
+			for _, field := range item.nested {
+				if field.Desc.IsList() {
+					g.P("for _, child := range m.Get", field.GoName, "() {")
+					g.P("if err := child.ValidateInput(); err != nil { return err }")
+				} else {
+					g.P("if child := m.Get", field.GoName, "(); child != nil {")
+					g.P("if err := child.ValidateInput(); err != nil { return err }")
+				}
 				g.P("}")
 			}
 			g.P("return nil")
