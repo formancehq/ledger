@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strconv"
 	"sync"
@@ -11,6 +12,35 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 )
+
+type manifestReadForbiddenStorage struct{ *inMemoryBackupStorage }
+
+func (s *manifestReadForbiddenStorage) GetFile(ctx context.Context, key string) (io.ReadCloser, error) {
+	if key == ManifestKey("bucket") {
+		return nil, errors.New("prepared backup must not read the previous S3 manifest")
+	}
+
+	return s.inMemoryBackupStorage.GetFile(ctx, key)
+}
+
+func TestPrepareBackupSkipsPreviousS3ManifestRead(t *testing.T) {
+	t.Parallel()
+	storage := &manifestReadForbiddenStorage{inMemoryBackupStorage: newInMemoryBackupStorage()}
+	store := newBackupTestStore(t)
+	manifest, result, err := PrepareBackup(t.Context(), logging.Testing(), store, storage, "bucket", "no-manifest-read")
+	require.NoError(t, err)
+	require.NotNil(t, manifest.Checkpoint)
+	require.NotNil(t, result)
+}
+
+func TestLegacyManifestWithoutExecutorOrFenceStillDecodes(t *testing.T) {
+	t.Parallel()
+	manifest, err := DecodeManifest([]byte(`{"checkpoint":{"files":{"000010.sst":{"size":3,"key":"bucket/data/000010.sst.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}`))
+	require.NoError(t, err)
+	require.NoError(t, ValidateCheckpointOnlyManifest(manifest))
+	require.Zero(t, manifest.ExecutorNodeID)
+	require.Empty(t, manifest.PublicationFence)
+}
 
 // versionedTestStorage models the manifest compare-and-swap while retaining
 // the existing in-memory object store's real Get/List/Put behavior.

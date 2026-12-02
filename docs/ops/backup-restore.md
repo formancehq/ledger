@@ -3,11 +3,15 @@
 ## Overview
 
 Each backup publishes a complete, content-deduplicated Pebble checkpoint to S3
-or Azure Blob Storage. The leader flushes the Pebble memtables, creates a
-checkpoint with `WithFlushedWAL`, hashes every file in its directory, uploads
-missing content-addressed objects, publishes one manifest, and then prunes
-objects no longer referenced by that manifest. This includes any Pebble WAL
-files in the checkpoint; the Raft WAL is not a backup artifact.
+or Azure Blob Storage. The selected executor flushes Pebble memtables, creates
+a checkpoint with `WithFlushedWAL`, uploads missing content-addressed objects,
+and publishes one manifest. On S3, the backup prefers the node that produced
+the previous checkpoint. After the cluster-wide Raft inventory capability
+activates, it reuses SHA-256 digests for unchanged SSTs from that node's current
+storage incarnation; other files are hashed. S3 publication is conditional and
+does not prune unreferenced objects. The Azure path remains leader-local and
+prunes after publication. A checkpoint includes any required Pebble WAL files;
+the Raft WAL is not a backup artifact.
 
 A transaction confirmed before the backup's capture point is present in the
 checkpoint, whether in an SST or its Pebble WAL. Transactions concurrent with
@@ -128,6 +132,12 @@ storage flags and sends them in the backup RPC. The S3
 values are absent from shell text and process arguments. Use the normal TLS
 configuration to protect the RPC transport.
 
+The leader includes explicit S3 credentials in the Raft Start order so an
+assigned follower, or a successor reconciling a publication, can use them.
+They are plaintext in Raft logs and active backup state. Terminal job history
+clears them, but normal Raft retention can keep older entries. Protect Raft
+volumes and snapshots accordingly.
+
 If a referenced Secret or key is missing, Kubernetes cannot start the container;
 credential delivery does not silently fall back to ambient authentication. The
 operator may report the run as Running while the Pod awaits its required inputs;
@@ -211,8 +221,10 @@ for failure ordering and status field semantics.
 ### Long-Term Retention
 
 One destination namespace (backend plus `bucket-id`) has one current restorable
-checkpoint. Each successful run replaces its manifest and prunes unreferenced
-objects after publication. Kubernetes `BackupRun` history limits retain only
+checkpoint. Each successful run replaces its manifest. S3 may retain
+unreferenced objects from prior or failed backups; monitor storage growth and
+apply an explicit retention policy only after accounting for active manifests.
+Azure prunes after publication. Kubernetes `BackupRun` history limits retain only
 execution records, not object-store restore points. For historical points, use
 separate `bucket-id` namespaces or an archive/versioning procedure that retains
 a complete manifest and every referenced object. The scheduled Backup has a
@@ -259,25 +271,35 @@ The `store backup` command calls the `ClusterService.Backup` gRPC RPC (unary). I
 
 #### Step 1: Direct Pebble Checkpoint
 
-The leader flushes memtables, then creates a **temporary Pebble checkpoint** — a point-in-time filesystem snapshot using hardlinks. Because boundaries (nextTransactionId, nextLogId per ledger) are written to Pebble on every committed entry, the checkpoint is immediately consistent without requiring Raft consensus or FSM gating. Backup does not block writes.
+The selected executor flushes memtables, then creates a **temporary Pebble checkpoint** — a point-in-time filesystem snapshot using hardlinks. Because boundaries (nextTransactionId, nextLogId per ledger) are written to Pebble on every committed entry, the checkpoint is immediately consistent without gating writes. Backup does not block writes.
 
-#### Step 2: Diff Against Previous Manifest
+#### Step 2: Identify checkpoint objects
 
-The backup reads the previous manifest from storage (if any) and computes a diff:
-- **New/changed content**: Every checkpoint file is hashed; content-addressed objects absent from storage are uploaded.
-- **Stale objects**: Objects absent from the new manifest are deleted only after that manifest is published.
+The S3 coordinator reads the last published manifest and ETag from Raft after
+the inventory capability activates. For an existing destination without a
+Raft record, it reads S3 once. The executor lists every checkpoint file and
+hashes mutable files. A matching node-local SST filename and size can reuse
+its Raft-recorded hash only when the store incarnation matches. It lists S3
+objects; a cached hash whose object is missing is recomputed before upload.
+The Azure path hashes every file and reads its previous manifest from storage.
 
 SSTs are immutable, but files such as Pebble MANIFEST can grow under the same name. Name and size alone are not valid content identities.
 
 #### Step 3: Upload and Manifest
 
-New files are uploaded to the storage backend. A manifest JSON file is written last (for atomicity).
+New files are uploaded to the storage backend. For S3, both a follower and a
+local executor write a job-specific prepared result to S3. The leader commits
+a Raft publication intent, conditionally replaces the manifest, reads back its
+ETag, and commits completion. On failover, the new leader completes a matching
+S3 publication or fences the previous writer before releasing the job. A
+temporary S3 error during this reconciliation leaves the destination busy and
+is retried by cleanup. For Azure, the leader publishes the manifest directly.
 
 **File**: `internal/infra/backup/manager.go` — `RunBackup()`
 
 #### Cleanup
 
-The temporary checkpoint is removed from the leader's filesystem after the backup completes.
+The temporary checkpoint is removed from the executor's filesystem after the backup completes.
 
 ### Backup Preparation on Restore
 
@@ -313,7 +335,7 @@ The backup is a complete Pebble database that contains:
 | History | `0x04` | Transaction logs (`{0x04, 0x01}`), audit entries (`{0x04, 0x02}`) |
 | Idempotency | `0x05` | Idempotency keys |
 | Global | `0x06` | Retained business and governance state: last applied timestamp, signing keys/config, sink config/cursors/status, replicated cluster config and policy, query checkpoints |
-| Cluster transient | `0x07` | Backup jobs, removed on cross-cluster restore |
+| Cluster transient | `0x07` | Backup jobs, last published destinations and per-node SST inventories; removed on cross-cluster restore |
 | Cluster persistent | `0x08` | Source applied index, node/cluster identity, Raft members and removal tombstones, Bloom blocks; removed on cross-cluster restore except for the rewritten genesis boundary |
 
 This pre-RC change altered the physical Pebble layout. An older development store is rejected
@@ -328,19 +350,27 @@ sequenceDiagram
     participant Client as ledgerctl
     participant Follower as Follower Node
     participant Leader as Raft Leader
+    participant Raft
+    participant Executor as Selected Executor
     participant Pebble
     participant Storage as S3
 
     Client->>Follower: Backup RPC
     Follower->>Leader: Forward to leader
 
-    Leader->>Pebble: Flush memtables and create a temporary checkpoint
-    Leader->>Storage: Read previous manifest
-    Leader->>Leader: Hash all checkpoint files and find missing object keys
-    Leader->>Storage: Upload missing content-addressed files
-    Leader->>Storage: Write updated manifest
-    Leader->>Storage: Prune unreferenced objects
-    Leader->>Pebble: Remove temporary checkpoint
+    Leader->>Raft: Read destination record and choose executor
+    Leader->>Raft: Start backup job
+    Raft-->>Executor: Applied Start order
+    Executor->>Pebble: Flush and create temporary checkpoint
+    Executor->>Raft: Read own SST inventory
+    Executor->>Storage: List and upload missing checkpoint objects
+    Executor->>Storage: Write prepared result
+    Executor-->>Leader: Result available
+    Leader->>Raft: Commit publication intent
+    Leader->>Storage: Conditionally replace manifest
+    Leader->>Storage: Read back manifest and ETag
+    Leader->>Raft: Complete job and update inventory
+    Executor->>Pebble: Remove temporary checkpoint
 
     Leader->>Client: Response (files uploaded, deleted, total, duration)
 ```

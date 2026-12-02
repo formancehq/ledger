@@ -1,13 +1,17 @@
 package backup
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -41,11 +45,11 @@ type LiveJobsProbe interface {
 }
 
 // Cleanup is the leader-only background loop that fails out orphaned
-// backup jobs.
+// backup jobs and reconciles publication intents left by a prior leader.
 //
 // What "orphaned" means here: a RUNNING entry in the FSM's
 // BackupJobsState with neither a local driver nor a matching live remote
-// lease observed by this leader. Today all executors are local. The local
+// lease observed by this leader. The local
 // orphan paths are:
 //
 //  1. Process restart: the new process re-hydrates BackupJobsState from
@@ -56,8 +60,8 @@ type LiveJobsProbe interface {
 //     RUNNING entries through Raft but did not spawn the goroutines.
 //
 // In both cases the RUNNING entry has no LiveJobsProbe.IsAliveJob match.
-// The cleanup tick proposes Fail to free the destination so a fresh
-// client retry can take over.
+// The cleanup tick reconciles any S3 publication intent before it can
+// release the destination; without an intent it proposes Fail directly.
 //
 // Local liveness is observed directly from the executor registry. Remote
 // liveness uses a leader-local heartbeat deadline, never an FSM wall-clock
@@ -120,6 +124,7 @@ func (c *Cleanup) tick(ctx context.Context) {
 	type orphan struct {
 		jobID uint64
 		kind  raftcmdpb.BackupKind
+		job   *raftcmdpb.BackupJob
 	}
 
 	var orphans []orphan
@@ -138,18 +143,112 @@ func (c *Cleanup) tick(ctx context.Context) {
 			"jobID":          jobID,
 			"kind":           job.GetKind().String(),
 			"executorNodeId": job.GetExecutorNodeId(),
-		}).Infof("backup job has no live executor lease; proposing Fail to free destination slot")
+		}).Infof("backup job has no live executor lease; reconciling or failing orphan")
 
-		orphans = append(orphans, orphan{jobID: jobID, kind: job.GetKind()})
+		orphans = append(orphans, orphan{jobID: jobID, kind: job.GetKind(), job: job.CloneVT()})
 	})
 
 	for _, o := range orphans {
+		if o.job.GetPublicationIntent() != nil {
+			if err := c.reconcilePublication(ctx, o.job); err != nil {
+				c.logger.WithFields(map[string]any{"jobID": o.jobID, "error": err}).Errorf("cleanup: publication reconciliation failed (will retry next tick)")
+			}
+
+			continue
+		}
 		if err := c.failOrphan(ctx, o.jobID, o.kind); err != nil {
 			c.logger.WithFields(map[string]any{
 				"jobID": o.jobID,
 				"error": err,
 			}).Errorf("cleanup: failed to propose orphan-fail (will retry next tick)")
 		}
+	}
+}
+
+// reconcilePublication either finalizes the intent already visible in S3 or
+// changes the old manifest's ETag before releasing the destination. The
+// conditional S3 write fences a delayed Put from the previous leader.
+func (c *Cleanup) reconcilePublication(ctx context.Context, job *raftcmdpb.BackupJob) error {
+	dst := job.GetDestination()
+	s3cfg := dst.GetS3()
+	if s3cfg == nil {
+		return errors.New("publication intent has no S3 destination")
+	}
+	storage, err := backupinfra.NewS3BackupStorage(s3cfg.GetBucket(), s3cfg.GetRegion(), s3cfg.GetEndpoint(), job.GetS3AccessKeyId(), job.GetS3SecretAccessKey())
+	if err != nil {
+		return err
+	}
+
+	return c.reconcilePublicationWithStorage(ctx, job, storage)
+}
+
+func (c *Cleanup) reconcilePublicationWithStorage(ctx context.Context, job *raftcmdpb.BackupJob, storage backupinfra.Storage) error {
+	dst := job.GetDestination()
+	versioned, ok := storage.(backupinfra.ConditionalManifestStorage)
+	if !ok {
+		return errors.New("S3 backup storage has no conditional manifest operations")
+	}
+	key := backupinfra.ManifestKey(dst.GetBucketId())
+	manifest, version, err := backupinfra.ReadManifestVersioned(ctx, versioned, key)
+	if err != nil {
+		return err
+	}
+	intent := job.GetPublicationIntent()
+	actual, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(actual, intent.GetManifestJson()) {
+		var result backupinfra.Result
+		result.FilesUploaded = int(intent.GetFilesUploaded()) // #nosec G115 -- Successful upload counts are bounded by the manifest file count.
+		result.LastAppliedIndex = manifest.Checkpoint.LastAppliedIndex
+		result.LastLogSequence = manifest.Checkpoint.LastLogSequence
+		result.LastAuditSequence = manifest.Checkpoint.LastAuditSequence
+
+		return c.proposePublicationTerminal(ctx, fullCompleteWithVersion(job.GetJobId(), &result, version))
+	}
+	if version == intent.GetExpectedManifestVersion() || version == "" {
+		manifest.PublicationFence = fmt.Sprintf("%016x-%016x", job.GetJobId(), job.GetStartedAtAppliedIndex())
+		if err := backupinfra.WriteManifestIfVersion(ctx, versioned, key, manifest, version); err != nil {
+			return fmt.Errorf("fencing previous manifest: %w", err)
+		}
+		manifest, version, err = backupinfra.ReadManifestVersioned(ctx, versioned, key)
+		if err != nil {
+			return err
+		}
+		actual, err = json.Marshal(manifest)
+		if err != nil {
+			return err
+		}
+		if bytes.Equal(actual, intent.GetManifestJson()) {
+			return errors.New("publication won the race with the manifest fence; retry reconciliation")
+		}
+	}
+	if version == "" {
+		return errors.New("publication fence has no manifest version")
+	}
+	fail := fullFailFenced(job.GetJobId(), actual, version)
+
+	return c.proposePublicationTerminal(ctx, fail)
+}
+
+func (c *Cleanup) proposePublicationTerminal(ctx context.Context, populate func(*raftcmdpb.Proposal)) error {
+	cmd := commands.NewTechnicalCommand()
+	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentBackup)
+	populate(cmd)
+	if err := c.proposer.Propose(ctx, cmd); err != nil && !errors.Is(err, state.ErrBackupJobNotFound) {
+		return err
+	}
+
+	return nil
+}
+
+func fullFailFenced(jobID uint64, manifestJSON []byte, version string) func(*raftcmdpb.Proposal) {
+	return func(p *raftcmdpb.Proposal) {
+		wrapFullBackupOrder(&raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Fail{Fail: &raftcmdpb.BackupOrderFail{
+			JobId: jobID, Message: "orphan: publication fenced after leader change", FencedManifestJson: manifestJSON, FencedManifestVersion: version,
+		}}})(p)
+		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupRaftInventory)}
 	}
 }
 

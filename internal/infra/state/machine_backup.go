@@ -35,6 +35,8 @@ func (fsm *Machine) applyBackupOrder(
 		return fsm.dispatchBackupStart(batch, raftIndex, kind, op.Start)
 	case *raftcmdpb.BackupOrder_Complete:
 		return fsm.dispatchBackupComplete(batch, raftIndex, op.Complete)
+	case *raftcmdpb.BackupOrder_PublishIntent:
+		return fsm.Registry.BackupJobs.PublishIntent(batch, op.PublishIntent)
 	case *raftcmdpb.BackupOrder_Fail:
 		return fsm.dispatchBackupFail(batch, raftIndex, op.Fail)
 	case nil:
