@@ -24,9 +24,9 @@ import (
 func TestAtomicApplyPublicProofAuthenticatesRedactedOutcome(t *testing.T) {
 	t.Parallel()
 	signer := signing.NewResponseSigner(make([]byte, ed25519.SeedSize))
-	const secret = "reusable-credential-value"
+	const fixtureValue = "reusable-credential-value"
 	service := atomicApplyTestService{apply: func(*servicepb.ApplyRequest) (*servicepb.ApplyResponse, error) {
-		config := &commonpb.SinkConfig{Name: "webhook", Type: &commonpb.SinkConfig_Http{Http: &commonpb.HttpSinkConfig{Endpoint: "https://example.com/events", Secret: secret}}}
+		config := &commonpb.SinkConfig{Name: "webhook", Type: &commonpb.SinkConfig_Http{Http: &commonpb.HttpSinkConfig{Endpoint: "https://example.com/events", Secret: fixtureValue}}}
 		log := &commonpb.Log{Sequence: 7, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_AddedEventsSink{AddedEventsSink: &commonpb.AddedEventsSinkLog{Config: config}}}}
 		log.ResponseSignature = signer.SignLog(log)
 
@@ -42,7 +42,7 @@ func TestAtomicApplyPublicProofAuthenticatesRedactedOutcome(t *testing.T) {
 	_, err := httpreceipt.Verify(response.Header().Get(httpreceipt.Header), signer.PublicKey(), http.MethodPost, "/v3/_/apply", response.Code, response.Body.Bytes())
 	require.NoError(t, err)
 	require.Contains(t, response.Body.String(), `"sequence":7`)
-	require.NotContains(t, response.Body.String(), secret)
+	require.NotContains(t, response.Body.String(), fixtureValue)
 	require.NotContains(t, response.Body.String(), "responseSignature")
 
 	tampered := append([]byte(nil), response.Body.Bytes()...)
