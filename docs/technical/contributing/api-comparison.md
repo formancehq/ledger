@@ -44,6 +44,17 @@ integer schema spans `-9223372036854775808` through `18446744073709551615`,
 matching signed negative and unsigned nonnegative metadata values. See
 [Metadata number decoding](../architecture/subsystems/api/http-api.md#metadata-number-decoding).
 
+Scalar HTTP metadata cannot distinguish a datetime from a string, a positive
+signed integer from an unsigned integer, or a typed null from an omitted value.
+Explicit protobuf JSON oneof objects now preserve these gRPC variants on HTTP writes; callers
+request the same representation on HTTP reads with
+`Accept: application/vnd.formance.typed-metadata+json`. Existing scalar JSON
+remains the default. An empty oneof value is represented by `{}` and remains
+distinct from `{"nullValue":{"original":""}}` and an omitted key. The
+contract covers ledger, account and transaction
+metadata, creation, revert and bulk; see
+[Explicit metadata values](../architecture/subsystems/api/http-api.md#explicit-metadata-values).
+
 ## REST and gRPC input compatibility
 
 REST path parameters decode ledger names once before validation. On REST
@@ -606,7 +617,7 @@ See [Numscript Guide](./numscript.md) for complete documentation.
 - ✅ Standard revert
 - ✅ `force` option (ignore insufficient balances)
 - ✅ `atEffectiveDate` option (use original transaction timestamp)
-- ✅ Revert metadata (typed values — string, integer, boolean — preserved losslessly; unsupported values rejected with `400 INVALID_REQUEST`)
+- ✅ Revert metadata (scalar JSON infers string, signed or unsigned integer, and boolean values; explicit oneof objects also preserve datetime, typed null, and an unset variant; malformed or unsupported values return `400 INVALID_REQUEST`)
 - ✅ Verification that transaction is not already reverted
 
 **Optional HTTP body.** A missing or empty revert body keeps the default options.

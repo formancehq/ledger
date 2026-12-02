@@ -29,6 +29,39 @@ The endpoint retains its 10-second header read timeout and 120-second idle timeo
 
 ## HTTP REST API
 
+### Explicit metadata values
+
+HTTP metadata writes accept the existing scalar JSON values by default. A
+client that needs to retain the gRPC `MetadataValue` variant can supply an
+object for each value using the protobuf JSON oneof shape shared with atomic
+Apply: `{"stringValue":"42"}`, `{"intValue":"42"}`,
+`{"uintValue":"42"}`, `{"datetimeValue":"1577836800000000"}`,
+`{"boolValue":true}`, or `{"nullValue":{"original":"unparseable"}}`.
+Integer and datetime variants use decimal strings so clients retain all 64
+bits; datetime values are microseconds since the Unix epoch. The empty object
+`{}` is a present protobuf value with no oneof variant, distinct from a typed
+null, an omitted key, and deletion. Unknown or malformed variants return 400.
+
+The same input form applies to ledger, account and transaction metadata saves,
+ledger creation, transaction creation and revert, and bulk actions. A plain
+JSON `null` retains the existing omission behavior on writes; an absent key is
+also omitted. A typed null is an actual metadata value carrying its `original`
+string. Explicit deletion still uses the dedicated DELETE operation.
+
+Responses remain scalar JSON unless the caller sends
+`Accept: application/vnd.formance.typed-metadata+json`. The media type may
+appear in an Accept list with parameters and positive quality. When ordinary
+JSON has a higher quality, it remains selected.
+Wildcard ranges contribute to ordinary JSON's effective quality, with an exact
+range taking precedence over `application/*` and `*/*`; a wildcard alone does
+not opt in to typed metadata. Metadata values in account, transaction, ledger,
+log and mutation responses use the explicit objects above. Other response
+fields retain their existing JSON shape. The response Content-Type echoes the
+selected media type.
+This changes only the HTTP adapter's JSON projection; gRPC, Raft, audit and
+persisted representations are unchanged, and the service protocol revision
+remains 40.
+
 `POST /v3/numscripts/analyze` accepts JSON `{ "source": "...", "version": "v1" }`
 under query-read authorization. A valid source returns its sorted external
 inputs; invalid source or version returns typed diagnostics in a 200 response.
