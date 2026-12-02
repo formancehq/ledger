@@ -42,6 +42,7 @@ type EventResolveIterator struct {
 	emitOffset int    // group bytes to strip when emitting the entity
 	pin        uint64
 	rangeMode  bool
+	assetMode  bool
 
 	current   []byte
 	started   bool
@@ -66,7 +67,7 @@ func NewEventResolveIterator(reader dal.PebbleReader, prefix []byte, pin uint64)
 		return nil, err
 	}
 
-	return &EventResolveIterator{iter: iter, seekPrefix: prefix, prefixLen: len(prefix), pin: pin}, nil
+	return &EventResolveIterator{iter: iter, seekPrefix: prefix, prefixLen: len(prefix), pin: pin, assetMode: len(prefix) > 0 && prefix[0] == PrefixAccountByAsset}, nil
 }
 
 // NewEventResolveRangeIterator scans events across the value range
@@ -99,6 +100,10 @@ func (it *EventResolveIterator) settleFrom(seekTarget []byte) bool {
 }
 
 func (it *EventResolveIterator) settle() bool {
+	if it.assetMode {
+		return it.settleAsset()
+	}
+
 	for it.iter.Valid() {
 		row, ok := parseIndexEventRow(it.iter, it.prefixLen)
 		if !ok {
@@ -147,6 +152,61 @@ func (it *EventResolveIterator) settle() bool {
 		}
 	}
 
+	it.exhausted = true
+
+	return false
+}
+
+// Account/asset history is ADD-only. The first event at or below the pin
+// proves membership; a legacy row can precede an earlier backfill event, so
+// only an invisible legacy row needs one more inspection. Jumping beyond the
+// account terminator avoids walking every later touch in a hot group.
+func (it *EventResolveIterator) settleAsset() bool {
+	for it.iter.Valid() {
+		row, ok := parseIndexEventRow(it.iter, it.prefixLen)
+		if !ok {
+			it.err = fmt.Errorf("malformed account/asset event key %x", it.iter.Key())
+
+			return false
+		}
+		group := append([]byte(nil), row.group...)
+		live := row.seq <= it.pin
+		if !live && row.legacy {
+			advanced := it.iter.Next()
+			if err := it.iter.Error(); err != nil {
+				it.err = err
+
+				return false
+			}
+			if advanced {
+				row, ok = parseIndexEventRow(it.iter, it.prefixLen)
+				if !ok {
+					it.err = fmt.Errorf("malformed account/asset event key %x", it.iter.Key())
+
+					return false
+				}
+				live = bytes.Equal(row.group, group) && row.seq <= it.pin
+			}
+		}
+
+		// The terminator is 0x00; 0x01 is after every event in this
+		// group but before any account whose address extends this one.
+		next := make([]byte, 0, it.prefixLen+len(group)+1)
+		next = append(next, it.seekPrefix...)
+		next = append(next, group...)
+		next = append(next, indexEventTerminator+1)
+		it.iter.SeekGE(next)
+		if err := it.iter.Error(); err != nil {
+			it.err = err
+
+			return false
+		}
+		if live {
+			it.current = group
+
+			return true
+		}
+	}
 	it.exhausted = true
 
 	return false
