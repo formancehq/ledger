@@ -56,6 +56,66 @@ func (m *RegisterSigningKeyOrder) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputLocal checks declared input requirements on this message.
+func (m *LedgerApplyOrder) ValidateInputLocal() proto.ValidationError {
+	if m == nil || m.GetData() == nil {
+		return &proto.ApplyOrderDataRequired{FieldError: proto.FieldError{Message: "raft.LedgerApplyOrder", Path: "data", Rule: "required_oneof", PublicMessage: "apply order action is required", Code: "APPLY_ORDER_DATA_REQUIRED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *LedgerApplyOrder) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetCreateTransaction(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	if child := m.GetAddAccountType(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	if child := m.GetRemoveAccountType(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	if child := m.GetExecuteNumscript(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *AddAccountTypeOrder) ValidateInputLocal() proto.ValidationError {
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *AddAccountTypeOrder) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetAccountType(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *RemoveAccountTypeOrder) ValidateInput() proto.ValidationError {
 	if m == nil || len(m.Name) > 256 {
@@ -64,10 +124,26 @@ func (m *RemoveAccountTypeOrder) ValidateInput() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks declared direct-field input requirements.
-func (m *CreateTransactionOrder) ValidateInput() proto.ValidationError {
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *CreateTransactionOrder) ValidateInputLocal() proto.ValidationError {
 	if m == nil || len(m.Reference) > 4096 {
 		return &proto.TransactionReferenceTooLong{FieldError: proto.FieldError{Message: "raft.CreateTransactionOrder", Path: "reference", Rule: "max_bytes", PublicMessage: "transaction reference exceeds maximum length of 4096 bytes", Code: "TRANSACTION_REFERENCE_TOO_LONG"}}
+	}
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *CreateTransactionOrder) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	for _, child := range m.GetPostings() {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -180,19 +180,9 @@ func validateOrderAccountType(order *raftcmdpb.Order) domain.Describable {
 	if !ok {
 		return nil
 	}
-	switch d := apply.Apply.GetData().(type) {
-	case *raftcmdpb.LedgerApplyOrder_AddAccountType:
-		if at := d.AddAccountType.GetAccountType(); at != nil {
-			if err := at.ValidateInput(); err != nil {
-				return err
-			}
-		}
-	case *raftcmdpb.LedgerApplyOrder_RemoveAccountType:
-		if d.RemoveAccountType != nil {
-			if err := d.RemoveAccountType.ValidateInput(); err != nil {
-				return err
-			}
-		}
+	switch apply.Apply.GetData().(type) {
+	case *raftcmdpb.LedgerApplyOrder_AddAccountType, *raftcmdpb.LedgerApplyOrder_RemoveAccountType:
+		return apply.Apply.ValidateInput()
 	}
 
 	return nil
@@ -237,7 +227,6 @@ func validateOrderAccountAddresses(order *raftcmdpb.Order) domain.Describable {
 	if !ok {
 		return nil
 	}
-
 	switch d := apply.Apply.GetData().(type) {
 	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
 		return domain.ValidateAccountMetadataAddresses(d.ExecuteNumscript.GetAccountMetadata())
@@ -279,6 +268,9 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 	if !ok {
 		return nil
 	}
+	if err := apply.Apply.ValidateInputLocal(); err != nil {
+		return err
+	}
 
 	var o *raftcmdpb.CreateTransactionOrder
 	var execute bool
@@ -286,7 +278,7 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
 		o = data.CreateTransaction
 		if o != nil {
-			if err := o.ValidateInput(); err != nil {
+			if err := o.ValidateInputLocal(); err != nil {
 				return err
 			}
 		}
@@ -322,7 +314,6 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 	case !hasPostings && !hasInlineScript && !refValid:
 		return domain.ErrEmptyTransaction
 	}
-
 	for _, posting := range o.GetPostings() {
 		if err := posting.ValidateInput(); err != nil {
 			return err
@@ -336,6 +327,13 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 		if err := domain.ValidateAsset(posting.GetAsset()); err != nil {
 			return err
 		}
+	}
+	// Keep posting and domain shape checks interleaved for each element: a
+	// later posting's generated error must not outrank an earlier posting's
+	// malformed address or asset. The recursive check also covers future
+	// annotated descendants after those existing checks have passed.
+	if err := apply.Apply.ValidateInput(); err != nil {
+		return err
 	}
 
 	// An executable reference's selector — the literal "latest" or a full semver
