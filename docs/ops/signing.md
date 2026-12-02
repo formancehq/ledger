@@ -379,7 +379,7 @@ The batch signature is carried through the entire pipeline for audit purposes:
 ApplyRequest.signed (SignedApplyBatch) → Proposal.Signature → every Log.Signature → AuditEntry
 ```
 
-The same signature is shared by every log the batch commits. An auditor verifies a log entry by calling `Ed25519.Verify(pubkey, log.Signature.Payload, log.Signature.Signature)` — `payload` is the serialized `ApplyBatch`, so the proof covers the whole atomic operation (its requests and their order), and verifying one log pulls in its batch-mates. Non-repudiation is therefore **per batch**, not per individual request.
+The same signature is shared by every log the batch commits. An auditor with the original stored signed batch verifies it by calling `Ed25519.Verify(pubkey, signature.Payload, signature.Signature)` — `payload` is the serialized `ApplyBatch`, so the proof covers the whole atomic operation (its requests and their order), and verifying one log pulls in its batch-mates. Non-repudiation is therefore **per batch**, not per individual request. Public historical audit reads project credential-bearing batches: they return a redacted payload without the original signature. Those projected entries cannot be verified through the public API, and there is no public endpoint for exporting the original signed evidence. See [historical secret projection](../technical/architecture/subsystems/api/historical-secret-projection.md).
 
 ## Design Decisions
 
@@ -387,7 +387,7 @@ The same signature is shared by every log the batch commits. An auditor verifies
 
 Signature verification is performed in the **Admission layer** (before Raft consensus), not in the FSM. This is deliberate:
 
-- **Valid signatures**: the cryptographic proof is propagated through Proposal → Log → AuditEntry. Auditors can verify signatures from the stored `SignedApplyBatch.payload` at any time.
+- **Valid signatures**: the cryptographic proof is propagated through Proposal → Log → AuditEntry. The original stored `SignedApplyBatch.payload` and signature remain verifiable; public historical reads of projected credential-bearing entries do not expose that original proof.
 - **Invalid/missing signatures**: rejected immediately in Admission. These failures do **not** appear in the replicated audit log because no Proposal is created.
 
 Moving verification into the FSM was considered but rejected for two reasons:
