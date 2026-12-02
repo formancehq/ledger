@@ -1073,6 +1073,28 @@ func TestCheckerEmptyStore(t *testing.T) {
 
 func TestCheckerStreamsIncarnationMismatch(t *testing.T) {
 	store := createTestStore(t)
+	seedOrphanIncarnation(t, store)
+
+	findings := collectCheckErrors(t, store, attributes.New())
+	require.Len(t, findings, 1)
+	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, findings[0].GetErrorType())
+	require.Contains(t, findings[len(findings)-1].GetMessage(), "differs from audited history")
+}
+
+func TestCheckerSkipsIncarnationsAfterAuditHashMismatch(t *testing.T) {
+	engine := newTestEngine(t)
+	engine.processAndCommit(createLedgerOrder("ledger"))
+	engine.processAndCommit(createLedgerOrder("later"))
+	seedOrphanIncarnation(t, engine.store)
+	tamperFirstAuditEntry(t, engine.store)
+
+	findings := collectCheckErrors(t, engine.store, engine.attrs)
+	require.NotZero(t, countErrorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH))
+	require.Zero(t, countErrorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH))
+}
+
+func seedOrphanIncarnation(t *testing.T, store *dal.Store) {
+	t.Helper()
 	batch := store.OpenWriteSession()
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, &commonpb.ClusterPolicy{
 		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.AccountIncarnationWritesV1), Active: true}, {Id: uint32(capabilities.AccountIncarnationHistoryCompleteV1), Active: true}},
@@ -1081,11 +1103,6 @@ func TestCheckerStreamsIncarnationMismatch(t *testing.T) {
 	_, err := attributes.New().AccountIncarnation.Set(batch, (domain.AccountKey{LedgerName: "ledger", Account: "orphan"}).Bytes(), &commonpb.AccountIncarnation{})
 	require.NoError(t, err)
 	require.NoError(t, batch.Commit())
-
-	findings := collectCheckErrors(t, store, attributes.New())
-	require.Len(t, findings, 1)
-	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, findings[0].GetErrorType())
-	require.Contains(t, findings[len(findings)-1].GetMessage(), "differs from audited history")
 }
 
 func TestCheckerAuditKeyMissingCorruptOrMismatched(t *testing.T) {

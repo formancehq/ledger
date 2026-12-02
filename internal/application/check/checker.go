@@ -184,6 +184,11 @@ func (c *Checker) Check(ctx context.Context, callback func(*servicepb.CheckStore
 	if err := c.compareProjections(ctx, snap, storedMaxLogSeq, chainBound, folds, state, callback); err != nil {
 		return err
 	}
+	// A broken audit chain cannot authenticate the history replayed by the
+	// incarnation verifier. The audit finding already reports that gap.
+	if !auditExpected.boundaries.complete {
+		return nil
+	}
 
 	err = incarnationmigration.Verify(ctx, snap, c.logger)
 	if mismatch, ok := errors.AsType[*incarnationmigration.ProjectionMismatch](err); ok {
