@@ -6913,8 +6913,12 @@ components:
             a uint64 encoded as a decimal JSON number. Transaction IDs,
             revertedTransactionId and transaction targetId are JSON numbers;
             consumers must preserve full integer precision.
-            Metadata integers are
-            JSON numbers and null-valued keys are preserved.
+            With application/json, metadata integers are JSON numbers and
+            null-valued keys are preserved. With
+            application/vnd.formance.typed-metadata+json, nested metadata
+            values use explicit oneof objects: signed and unsigned integers
+            and datetimes are decimal strings inside intValue, uintValue and
+            datetimeValue; typed null uses nullValue and an unset variant is {}.
         date:
           type: string
           format: date-time
@@ -10258,6 +10262,14 @@ components:
             data:
               $ref: '#/components/schemas/TypedRevertedTransaction'
 
+    TypedLedgerLog:
+      description: |
+        Ledger-local log in a typed-media response. Metadata in data, including
+        transaction metadata and account metadata, uses TypedMetadataValue
+        objects. Integer log IDs and transaction target IDs remain JSON numbers.
+      allOf:
+        - $ref: '#/components/schemas/LedgerLog'
+
     TypedExecutePreparedQueryResponse:
       allOf:
         - $ref: '#/components/schemas/ExecutePreparedQueryResponse'
@@ -10274,6 +10286,11 @@ components:
                   type: array
                   items:
                     $ref: '#/components/schemas/TypedTransactionResponse'
+                logData:
+                  type: array
+                  description: System logs whose nested apply.log.data metadata uses explicit typed objects.
+                  items:
+                    $ref: '#/components/schemas/TypedSystemLog'
 
     TypedSystemLog:
       allOf:
@@ -10283,6 +10300,11 @@ components:
             payload:
               type: object
               properties:
+                apply:
+                  type: object
+                  properties:
+                    log:
+                      $ref: '#/components/schemas/TypedLedgerLog'
                 savedLedgerMetadata:
                   type: object
                   properties:
