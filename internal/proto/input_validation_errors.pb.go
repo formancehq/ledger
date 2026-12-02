@@ -9,13 +9,29 @@ type AccountTypeNameTooLong struct{ FieldError }
 
 func (e *AccountTypeNameTooLong) Unwrap() error { return &e.FieldError }
 
+type AccountTypePatternTooLong struct{ FieldError }
+
+func (e *AccountTypePatternTooLong) Unwrap() error { return &e.FieldError }
+
 type AssetInvalid struct{ FieldError }
 
 func (e *AssetInvalid) Unwrap() error { return &e.FieldError }
 
+type ColorInvalid struct{ FieldError }
+
+func (e *ColorInvalid) Unwrap() error { return &e.FieldError }
+
+type ColorTooLong struct{ FieldError }
+
+func (e *ColorTooLong) Unwrap() error { return &e.FieldError }
+
 type DrainEpochInvalid struct{ FieldError }
 
 func (e *DrainEpochInvalid) Unwrap() error { return &e.FieldError }
+
+type IdRequired struct{ FieldError }
+
+func (e *IdRequired) Unwrap() error { return &e.FieldError }
 
 type LedgerNameRequired struct{ FieldError }
 
@@ -25,9 +41,17 @@ type MetadataKeyRequired struct{ FieldError }
 
 func (e *MetadataKeyRequired) Unwrap() error { return &e.FieldError }
 
+type MirrorHttpUrlInvalid struct{ FieldError }
+
+func (e *MirrorHttpUrlInvalid) Unwrap() error { return &e.FieldError }
+
 type MirrorIamRegionRequired struct{ FieldError }
 
 func (e *MirrorIamRegionRequired) Unwrap() error { return &e.FieldError }
+
+type MirrorPostgresUrlInvalid struct{ FieldError }
+
+func (e *MirrorPostgresUrlInvalid) Unwrap() error { return &e.FieldError }
 
 type NumscriptNameRequired struct{ FieldError }
 
@@ -53,9 +77,17 @@ type SigningKeyInvalidLength struct{ FieldError }
 
 func (e *SigningKeyInvalidLength) Unwrap() error { return &e.FieldError }
 
+type SinkClickhouseUrlInvalid struct{ FieldError }
+
+func (e *SinkClickhouseUrlInvalid) Unwrap() error { return &e.FieldError }
+
 type SinkConfigIncomplete struct{ FieldError }
 
 func (e *SinkConfigIncomplete) Unwrap() error { return &e.FieldError }
+
+type SinkNatsUrlInvalid struct{ FieldError }
+
+func (e *SinkNatsUrlInvalid) Unwrap() error { return &e.FieldError }
 
 type TransactionReferenceTooLong struct{ FieldError }
 

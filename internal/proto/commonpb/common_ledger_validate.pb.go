@@ -3,7 +3,10 @@ package commonpb
 
 import (
 	proto "github.com/formancehq/ledger/v3/internal/proto"
+	regexp "regexp"
 )
+
+var ledgerInputRegexPosting_Color = regexp.MustCompile("^[A-Z]*$")
 
 // ValidateInput checks declared direct-field input requirements.
 func (m *Posting) ValidateInput() proto.ValidationError {
@@ -18,6 +21,12 @@ func (m *Posting) ValidateInput() proto.ValidationError {
 	}
 	if m == nil || m.Asset == "" {
 		return &proto.AssetInvalid{FieldError: proto.FieldError{Message: "common.Posting", Path: "asset", Rule: "non_zero", PublicMessage: "asset must match [A-Z][A-Z0-9]{0,16}(/[1-9][0-9]{0,2})? with precision in [1, 255]", Code: "ASSET_INVALID"}}
+	}
+	if m == nil || len(m.Color) > 32 {
+		return &proto.ColorTooLong{FieldError: proto.FieldError{Message: "common.Posting", Path: "color", Rule: "max_bytes", PublicMessage: "color exceeds maximum length of 32 bytes", Code: "COLOR_TOO_LONG"}}
+	}
+	if m == nil || !ledgerInputRegexPosting_Color.MatchString(m.GetColor()) {
+		return &proto.ColorInvalid{FieldError: proto.FieldError{Message: "common.Posting", Path: "color", Rule: "regex", PublicMessage: "color must match ^[A-Z]*$ (uppercase letters only)", Code: "COLOR_INVALID"}}
 	}
 	return nil
 }
@@ -34,9 +43,52 @@ func (m *SinkConfig) ValidateInput() proto.ValidationError {
 }
 
 // ValidateInput checks declared direct-field input requirements.
+func (m *NatsSinkConfig) ValidateInput() proto.ValidationError {
+	if m == nil || !proto.ValidInputURL(m.GetUrl(), proto.InputURLRule{Schemes: []string{"nats", "tls", "ws", "wss"}, AllowEmptyHost: true, SplitCommas: true, TrimSpace: true, ParseWithNetURL: false}) {
+		return &proto.SinkNatsUrlInvalid{FieldError: proto.FieldError{Message: "common.NatsSinkConfig", Path: "url", Rule: "url", PublicMessage: "sink.nats.url must contain explicit nats://, tls://, ws:// or wss:// server URLs", Code: "SINK_NATS_URL_INVALID"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *ClickHouseSinkConfig) ValidateInput() proto.ValidationError {
+	if m == nil || !proto.ValidInputURL(m.GetDsn(), proto.InputURLRule{Schemes: []string{"clickhouse", "http", "https"}, AllowEmptyHost: false, SplitCommas: false, TrimSpace: false, ParseWithNetURL: false}) {
+		return &proto.SinkClickhouseUrlInvalid{FieldError: proto.FieldError{Message: "common.ClickHouseSinkConfig", Path: "dsn", Rule: "url", PublicMessage: "sink.clickhouse.dsn must be a clickhouse://, http:// or https:// URL with a host", Code: "SINK_CLICKHOUSE_URL_INVALID"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *HttpMirrorSourceConfig) ValidateInput() proto.ValidationError {
+	if m == nil || !proto.ValidInputURL(m.GetBaseUrl(), proto.InputURLRule{Schemes: []string{"http", "https"}, AllowEmptyHost: false, SplitCommas: false, TrimSpace: false, ParseWithNetURL: true}) {
+		return &proto.MirrorHttpUrlInvalid{FieldError: proto.FieldError{Message: "common.HttpMirrorSourceConfig", Path: "base_url", Rule: "url", PublicMessage: "mirrorSource.http.baseUrl must be a valid absolute HTTP(S) URL with a host", Code: "MIRROR_HTTP_URL_INVALID"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *PostgresMirrorSourceConfig) ValidateInput() proto.ValidationError {
+	if m == nil || !proto.ValidInputURL(m.GetDsn(), proto.InputURLRule{Schemes: []string(nil), AllowEmptyHost: true, SplitCommas: false, TrimSpace: false, ParseWithNetURL: false}) {
+		return &proto.MirrorPostgresUrlInvalid{FieldError: proto.FieldError{Message: "common.PostgresMirrorSourceConfig", Path: "dsn", Rule: "url", PublicMessage: "mirrorSource.postgres.dsn must be a hierarchical URL with an explicit scheme", Code: "MIRROR_POSTGRES_URL_INVALID"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
 func (m *PostgresAwsIamAuth) ValidateInput() proto.ValidationError {
 	if m == nil || m.Region == "" {
 		return &proto.MirrorIamRegionRequired{FieldError: proto.FieldError{Message: "common.PostgresAwsIamAuth", Path: "region", Rule: "non_zero", PublicMessage: "mirrorSource.postgres.awsIamAuth.region is required when awsIamAuth is set", Code: "MIRROR_IAM_REGION_REQUIRED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *AccountType) ValidateInput() proto.ValidationError {
+	if m == nil || len(m.Name) > 256 {
+		return &proto.AccountTypeNameTooLong{FieldError: proto.FieldError{Message: "common.AccountType", Path: "name", Rule: "max_bytes", PublicMessage: "account type name exceeds maximum length of 256 bytes", Code: "ACCOUNT_TYPE_NAME_TOO_LONG"}}
+	}
+	if m == nil || len(m.Pattern) > 4096 {
+		return &proto.AccountTypePatternTooLong{FieldError: proto.FieldError{Message: "common.AccountType", Path: "pattern", Rule: "max_bytes", PublicMessage: "account type pattern exceeds maximum length of 4096 bytes", Code: "ACCOUNT_TYPE_PATTERN_TOO_LONG"}}
 	}
 	return nil
 }
