@@ -21,8 +21,11 @@ signature bytes are omitted because they cannot verify the projected payload.
 Entries without sensitive fields or unknown protobuf fields keep their original
 serialized order and signed payload bytes. Unknown fields are removed even
 when no annotated credential is present; this can also rewrite evidence bytes
-and cause signature omission. Clients needing cryptographic verification must
-use an authorized evidence path.
+and cause signature omission. Public audit reads do not provide the original
+signed evidence for projected credential-bearing entries. A client cannot
+verify those entries through the public API; verification requires access to
+the original stored audit record, for which no public evidence-export endpoint
+is available.
 
 This is a response-only RC behavior change. Protobuf field numbers, wire types,
 persisted formats, Raft entries, snapshot and backup formats, and service
