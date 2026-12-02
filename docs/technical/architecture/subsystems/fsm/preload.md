@@ -98,7 +98,15 @@ An observation can be wrong by the time apply runs. Admission reads the local st
 
 Re-deriving from an already-declared key is what keeps this from widening the read horizon: a revert's `TransactionState` is declared unconditionally by `addTransactionTargetNeeds`, so the comparison needs no new coverage and always runs before the volume reads.
 
-Numscript binds its resolved inputs the same way, in `OrderTechnical.inputs_resolution_hash`, but does **not** satisfy the ordering half of the rule. Its re-resolution can derive an account from changed metadata and read it before the hash comparison happens, so that read reaches the coverage gate and is deliberately kept fatal — `processor_transaction_numscript.go` documents why softening it would spin the client against a missing declaration. A fixed, always-declared key like the revert target has no such window, which is what lets its check run first.
+Numscript binds its resolved inputs in `OrderTechnical.inputs_resolution_hash`
+and, for new orders, as individual `input_observations`. Apply checks the
+observed values through the per-order gated Scope before re-resolution. All
+their keys were read and declared by admission, so a changed metadata value
+returns retryable stale before resolution can follow it to an undeclared
+account. With matching observations, a later coverage miss is a genuine
+under-declaration and remains fatal. Orders committed before the individual
+observations existed keep the aggregate-hash path on replay. A fixed,
+always-declared key such as a revert target uses its own digest check.
 
 Rejecting on mismatch is not the same as tolerating an under-declaration. A coverage miss must stay what [coverage-gate.md](coverage-gate.md) says it is — an admission bug — so the observation check runs *before* the gate can fire for this cause, and never in place of it.
 

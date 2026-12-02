@@ -2,6 +2,11 @@
 
 The deterministic state machine (`internal/infra/state`, `internal/infra/plan`, `internal/infra/preload`) that every node runs in lock-step with Raft commit. The apply path is CPU-bound and read-only against Pebble — its only inputs are the in-memory attribute cache, the preloaded `plan.Coverage` state, and the command itself.
 
+Numscript orders bind each resolution input in their technical payload. Apply
+compares those inputs through the coverage gate before re-resolving dependencies,
+so a changed value is retryable while a matching-input under-declaration stays
+fatal. See [coverage-gate.md](coverage-gate.md).
+
 The audit hash key is generated outside apply and committed once as a
 technical update before any audited order. Apply installs those committed
 bytes and never reads node-local cluster identity to derive the hash. Recovery

@@ -8,6 +8,7 @@ import (
 	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 // DiscoveryResult holds the Ledger-shaped dependency set resolved from a
@@ -46,6 +47,7 @@ type DiscoveryResult struct {
 	ReadMetadata  map[domain.MetadataKey]struct{}
 	WriteMetadata map[domain.MetadataKey]struct{}
 	InputsHash    []byte
+	Observations  []*raftcmdpb.InputObservation
 
 	NetBalanceDeltas map[domain.VolumeKey]*big.Int
 	MetadataWrites   map[domain.MetadataKey]string
@@ -108,6 +110,7 @@ func DiscoverNumscriptDependencies(
 		ReadMetadata:  make(map[domain.MetadataKey]struct{}, len(resolved.MetaReads)),
 		WriteMetadata: make(map[domain.MetadataKey]struct{}, len(resolved.MetaWrites)),
 		InputsHash:    recording.Hash(),
+		Observations:  recording.Observations(),
 	}
 
 	// Ledger volumes are keyed by (ledger, account, asset, color): color IS a

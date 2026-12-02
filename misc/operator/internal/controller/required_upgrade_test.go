@@ -30,17 +30,18 @@ import (
 	ledgerv1alpha1 "github.com/formancehq/ledger/misc/operator/api/v1alpha1"
 )
 
-var testStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5"}
+var testStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5", "v3.0.0-rc.6"}
 
 func TestMandatoryStopVersionBoundary(t *testing.T) {
 	t.Parallel()
 	require.False(t, requiresStoppedUpgrade("v3.0.0-rc.2", "v3.0.0-rc.3", mandatoryStopVersions), "rc.3 must remain rolling")
 	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.3", "v3.0.0-rc.4", mandatoryStopVersions), "rc.4 must stop rc.3 voters before emitting payloads")
 	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.4", "v3.0.0-rc.5", mandatoryStopVersions), "rc.5 must stop rc.4 voters before peer port, schema, controls, aggregate and forwarded-order apply changes")
-	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.5", "v3.0.0-rc.6", mandatoryStopVersions), "rc.6 must stop older restore-mode servers before removing ValidateRestore")
+	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.5", "v3.0.0-rc.6", mandatoryStopVersions), "rc.6 must stop older restore-mode servers and rc.5 voters before removing ValidateRestore and changing Numscript observation apply")
 	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.2", "latest", mandatoryStopVersions), "a moving tag could cross the rc.4 boundary")
 	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.3", "latest", mandatoryStopVersions))
 	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.4", "latest", mandatoryStopVersions), "a moving tag could cross the rc.5 boundary")
+	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.5", "latest", mandatoryStopVersions), "a moving tag could cross the rc.6 boundary")
 	for _, tt := range []struct {
 		source, target string
 		stop           bool
@@ -54,18 +55,21 @@ func TestMandatoryStopVersionBoundary(t *testing.T) {
 		{"v3.0.0-rc.5.dev.35.g0b3cb38", "v3.0.0-rc.5.dev.36.g311dcf2d", false},
 		{"v3.0.0-rc.5.dev.35.g0b3cb38", "v3.0.0-rc.5", false},
 		{"v3.0.0-rc.4", "v3.0.0-rc.4.dev.1.gabcdef0", false},
+		{"v3.0.0-rc.5", "v3.0.0-rc.6", true},
 		{"v3.0.0-rc.2", "v3.0.0-rc.4", true}, // Selection crosses the boundary; admission still rejects the RC jump.
 		{"v3.0.0-rc.3", "v3.0.0-rc.3", false},
 		{"v3.0.0-rc.4", "v3.0.0-rc.3", false},
 		{"latest", "v3.0.0-rc.4", false},
 		{"latest", "v3.0.0-rc.5", false},
+		{"latest", "v3.0.0-rc.6", false},
 	} {
 		require.Equal(t, tt.stop, requiresStoppedUpgrade(tt.source, tt.target, testStopVersions), "%s -> %s", tt.source, tt.target)
 	}
 	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.3", "latest", testStopVersions))
 	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.3", "3.0.0-rc.4", testStopVersions))
 	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.4", "latest", testStopVersions))
-	require.False(t, requiresPinnedUpgradeTarget("v3.0.0-rc.5", "latest", testStopVersions))
+	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.5", "latest", testStopVersions))
+	require.False(t, requiresPinnedUpgradeTarget("v3.0.0-rc.6", "latest", testStopVersions))
 	for _, tt := range []struct {
 		source, target string
 		block          bool

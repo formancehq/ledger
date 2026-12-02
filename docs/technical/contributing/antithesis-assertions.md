@@ -108,7 +108,7 @@ failures. No assertion adds a storage read to the FSM apply path.
 
 | Constant property | Guard |
 |---|---|
-| `admission declared every FSM attribute access` | The coverage gate refuses an undeclared access. |
+| `admission declared every FSM attribute access` | The coverage gate refuses an undeclared access after declared Numscript resolution inputs have been compared. A changed input returns retryable stale before the gate; a miss with matching inputs is a genuine under-declaration. |
 | `revert target has allocated transaction state` | An allocated transaction is missing its projection, after the ordinary unknown-ID guard. |
 | `revert target has nonempty original postings` | An allocated revert target has empty postings. |
 | `effective-date revert target has a timestamp` | An effective-date revert target has no timestamp. |
