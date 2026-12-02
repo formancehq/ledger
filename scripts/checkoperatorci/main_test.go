@@ -16,8 +16,8 @@ func TestCheckOperatorTestsWorkflowAcceptsPinnedDefaultSuite(t *testing.T) {
   Tests-Operator:
     steps:
       - run: >
-          nix develop .#ci --command bash -c "unset GOROOT;
-          cd misc/operator && go test ./..."
+          nix develop .#ci --command just
+          operator-test
       - run: >
           nix develop .#operator-tests --command just
           operator-test-integration
@@ -32,7 +32,7 @@ func TestCheckOperatorTestsWorkflowRejectsWeakenedIntegrationRunner(t *testing.T
 	const source = `jobs:
   Tests-Operator:
     steps:
-      - run: nix develop .#ci --command bash -c "unset GOROOT; cd misc/operator && go test ./..."
+      - run: nix develop .#ci --command just operator-test
       - run: nix develop .#operator-tests --command just operator-test-integration
 `
 	tests := map[string]string{
@@ -71,25 +71,24 @@ func TestCheckOperatorIntegrationRecipeRejectsWeakenedSuite(t *testing.T) {
 		"    unset GOROOT\n" +
 		"    KUBEBUILDER_ASSETS=$(setup-envtest use 1.32.x -p path)\n" +
 		"    export KUBEBUILDER_ASSETS\n" +
-		"    cd misc/operator\n" +
-		"    go test -race -tags integration ./... -count=1 -parallel 4 -timeout 20m\n"
+		"    python3 scripts/go-test-results.py capture operator-integration go -C misc/operator test -race -tags integration ./... -count=1 -parallel 4 -timeout 20m\n"
 	tests := map[string]string{
 		"missing recipe":             "other-recipe:\n    go test ./...\n",
 		"collapsed shebang and body": "operator-test-integration:\n    " + normalizeWorkflowCommand(operatorIntegrationRecipe) + "\n",
 		"joined shell commands":      strings.ReplaceAll(source, "set -euo pipefail\n    unset GOROOT", "set -euo pipefail unset GOROOT"),
-		"joined comment and test":    strings.ReplaceAll(source, "    go test", "    # entire test body go test"),
+		"joined comment and test":    strings.ReplaceAll(source, "    python3", "    # entire test body python3"),
 		"duplicate recipe":           source + source,
 		"test filter":                strings.ReplaceAll(source, "./...", "./... -run '^TestLedgerAdmission'"),
-		"short mode":                 strings.ReplaceAll(source, "go test", "go test -short"),
+		"short mode":                 strings.ReplaceAll(source, "test -race", "test -short -race"),
 		"missing integration tag":    strings.ReplaceAll(source, "-tags integration ", ""),
 		"missing race detector":      strings.ReplaceAll(source, "-race ", ""),
 		"one package only":           strings.ReplaceAll(source, "./...", "./internal/controller"),
 		"ignored test failure":       strings.ReplaceAll(source, "-timeout 20m", "-timeout 20m || true"),
-		"conditional test command":   strings.ReplaceAll(source, "go test", "false && go test"),
+		"conditional test command":   strings.ReplaceAll(source, "    python3", "    false && python3"),
 		"missing strict shell":       strings.ReplaceAll(source, "set -euo pipefail", "set -uo pipefail"),
 		"unpinned assets":            strings.ReplaceAll(source, "use 1.32.x -p path", "use -p path"),
 		"unexported assets":          strings.ReplaceAll(source, "    export KUBEBUILDER_ASSETS\n", ""),
-		"wrong module":               strings.ReplaceAll(source, "cd misc/operator", "cd misc"),
+		"wrong module":               strings.ReplaceAll(source, "-C misc/operator", "-C misc"),
 	}
 	for name, candidate := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -108,6 +107,7 @@ func TestCheckOperatorTestsRepositoryConfiguration(t *testing.T) {
 	justfile, err := os.ReadFile(filepath.Join("..", "..", operatorJustfilePath))
 	require.NoError(t, err)
 	require.NoError(t, checkOperatorIntegrationRecipe(justfile))
+	require.NoError(t, checkOperatorUnitRecipe(justfile))
 }
 
 func TestCheckOperatorTestsWorkflowRejectsMissingOrWeakenedRunner(t *testing.T) {
@@ -133,7 +133,7 @@ func TestCheckOperatorTestsWorkflowRejectsMissingOrWeakenedRunner(t *testing.T) 
   Tests-Operator:
     if: github.event_name == 'push'
     steps:
-      - run: nix develop .#ci --command bash -c "unset GOROOT; cd misc/operator && go test ./..."
+      - run: nix develop .#ci --command just operator-test
 `,
 		"default dev shell": `jobs:
   Tests-Operator:
@@ -144,7 +144,7 @@ func TestCheckOperatorTestsWorkflowRejectsMissingOrWeakenedRunner(t *testing.T) 
   Tests-Operator:
     continue-on-error: true
     steps:
-      - run: nix develop .#ci --command bash -c "unset GOROOT; cd misc/operator && go test ./..."
+      - run: nix develop .#ci --command just operator-test
 `,
 	}
 

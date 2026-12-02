@@ -1295,6 +1295,38 @@ parameters. Keep transport errors fatal: a later successful request does not val
 
 ## CI/CD
 
+### Find flaky Go tests in GitHub Actions
+
+When a Go test job in the **Default** workflow reports a named test failure,
+CI reruns the affected top-level test groups once in the same packages, using
+the suite's normal timeout. Rerunning the group preserves setup for its
+subtests. A job or build failure without a named test outcome does not trigger
+a retry. A timeout may leave no test outcome.
+
+Open the **Tests-Flaky-Report** job summary on the original run. The report
+matches the job, suite, Go package, and full test name, including Go subtests.
+It lists tests that failed and later passed, whether on an automatic retry
+or after **Re-run failed jobs** on the same workflow run. A skipped or missing
+test outcome does not count as a pass.
+
+The unit, internal, store, PostgreSQL mirror, Antithesis, Operator, E2E, and
+scenario Go suites export outcomes without test logs in
+`go-test-results-<job>-attempt-<n>` artifacts. The artifacts expire after seven
+days. The recorder disables Go's test result cache in these jobs so a pass
+comes from a fresh execution. E2E cases that a test framework does not expose
+as Go subtests are reported under the enclosing Go test.
+
+The retry is diagnostic: the original failure still fails the job, and
+coverage comes from the original execution. A passing retry shows that the
+test can pass in isolation. Check the original logs to distinguish a timing
+issue from an interaction with another test. To compare downloaded
+artifacts locally, extract each into a directory named after its artifact and
+run:
+
+```bash
+nix develop .#ci --command just go-test-flakes build/flake-input 1
+```
+
 ### GitHub Actions (Example)
 
 ```yaml

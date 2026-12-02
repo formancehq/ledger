@@ -16,12 +16,16 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
 
+	"github.com/formancehq/ledger/v3/internal/adapter/apierr"
+	"github.com/formancehq/ledger/v3/internal/adapter/grpcerr"
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/grpcprotocol"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 )
@@ -38,9 +42,9 @@ func TestControlStateThroughRunAndRestart(t *testing.T) {
 		DataDir: dataDir, WalDir: filepath.Join(directory, "wal"),
 	})
 	request := func(name string) *servicepb.ApplyRequest {
-		return servicepb.UnsignedApplyRequest("", &servicepb.Request{Type: &servicepb.Request_CreateLedger{
-			CreateLedger: &servicepb.CreateLedgerRequest{Name: name},
-		}})
+		// A transient error can arrive after commit. Keep the name as the
+		// idempotency key so the gRPC retry replays the same operation.
+		return servicepb.UnsignedApplyRequest(name, actions.CreateLedgerAction(name, nil))
 	}
 	readPolicy := func() *commonpb.ClusterPolicy {
 		t.Helper()
@@ -58,8 +62,11 @@ func TestControlStateThroughRunAndRestart(t *testing.T) {
 		current = append(current, testservice.AppendArgsInstrumentation(append([]string{"--bootstrap"}, extra...)...))
 		server := lease.NewService(NewRunCommandWithBindings, testservice.WithInstruments(current...))
 		require.NoError(t, server.Start(ctx))
+		// Write admission readiness does not guarantee that the next Raft
+		// proposal succeeds on its first attempt. Use the normal client policy.
 		connection, err := grpc.NewClient(fmt.Sprintf("127.0.0.1:%d", lease.Ports().GRPC()),
-			grpc.WithTransportCredentials(insecure.NewCredentials()), grpcprotocol.ClientOption())
+			grpc.WithTransportCredentials(insecure.NewCredentials()), grpcprotocol.ClientOption(),
+			grpc.WithDefaultServiceConfig(actions.GRPCRetryPolicy))
 		require.NoError(t, err)
 		stop := sync.OnceFunc(func() {
 			require.NoError(t, connection.Close())
@@ -93,7 +100,9 @@ func TestControlStateThroughRunAndRestart(t *testing.T) {
 
 	client, _, stop = start()
 	_, err = client.Apply(ctx, request("drained"))
-	require.Error(t, err)
+	drained, ok := apierr.Describe(grpcerr.Decode(err))
+	require.True(t, ok, "expected a structured drain refusal, got %v", err)
+	require.Equal(t, domain.ErrReasonMaintenanceMode, drained.Reason)
 	stop()
 	require.Equal(t, capabilities.IDsAsUint32(capabilities.SupportedIDs()), capabilities.ActiveIDs(readPolicy()))
 
