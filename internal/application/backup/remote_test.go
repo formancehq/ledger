@@ -15,6 +15,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
@@ -177,17 +178,24 @@ func (s *remoteJobState) ForEachActive(fn func(*raftcmdpb.BackupJob)) {
 		fn(s.job)
 	}
 }
+func (*remoteJobState) PublishedByDestination(*raftcmdpb.BackupDestination) *raftcmdpb.BackupPublishedCheckpoint {
+	return nil
+}
+func (*remoteJobState) PublishedByNode(uint64) *raftcmdpb.BackupPublishedCheckpoint {
+	return nil
+}
 
 type remoteProposer struct {
-	state        *remoteJobState
-	storage      *remoteStorage
-	bucketID     string
-	manifest     *backupinfra.Manifest
-	result       *backupinfra.Result
-	orders       []*raftcmdpb.BackupOrder
-	requirements [][]uint32
-	remoteError  string
-	onStart      func(*raftcmdpb.BackupOrderStart)
+	state            *remoteJobState
+	storage          *remoteStorage
+	bucketID         string
+	manifest         *backupinfra.Manifest
+	result           *backupinfra.Result
+	orders           []*raftcmdpb.BackupOrder
+	requirements     [][]uint32
+	remoteError      string
+	storeIncarnation string
+	onStart          func(*raftcmdpb.BackupOrderStart)
 }
 
 func (p *remoteProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) error {
@@ -206,7 +214,7 @@ func (p *remoteProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) e
 				return nil
 			}
 
-			return writeRemoteResult(ctx, p.storage, p.bucketID, remoteResult{Token: token, Manifest: p.manifest, Result: p.result, Error: p.remoteError})
+			return writeRemoteResult(ctx, p.storage, p.bucketID, remoteResult{Token: token, Manifest: p.manifest, Result: p.result, Error: p.remoteError, StoreIncarnation: p.storeIncarnation})
 		}
 
 		return nil
@@ -324,6 +332,37 @@ func TestRemoteBackupPublishesAfterFollowerResult(t *testing.T) {
 	keys, err := storage.ListFiles(context.Background(), dst.GetBucketId()+"/")
 	require.NoError(t, err)
 	require.True(t, slices.Contains(keys, key), "publishing must not prune checkpoint objects")
+}
+
+func TestAzureRemoteStartCarriesTypedCredentials(t *testing.T) {
+	t.Parallel()
+	dst := &raftcmdpb.BackupDestination{BucketId: "bucket-test", Target: &raftcmdpb.BackupDestination_Azure{
+		Azure: &raftcmdpb.AzureBackupTarget{AccountName: "account", Container: "container"},
+	}}
+	storage := newRemoteStorage()
+	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()), &backupinfra.Manifest{ExecutorNodeID: 2}))
+	hash := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	key := backupinfra.CheckpointFileKey(dst.GetBucketId(), "000010.sst", hash)
+	require.NoError(t, storage.PutFile(t.Context(), key, bytes.NewReader(nil), 0))
+	manifest := &backupinfra.Manifest{Checkpoint: &backupinfra.CheckpointManifest{LastAppliedIndex: 7,
+		Files: map[string]backupinfra.CheckpointFile{"000010.sst": {Key: key, Size: 0}}}}
+	state := &remoteJobState{}
+	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), manifest: manifest,
+		result: &backupinfra.Result{LastAppliedIndex: 7, TotalFiles: 1}, storeIncarnation: "incarnation"}
+	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry())
+	o.SetJobState(state)
+	o.affinityActive = func() (bool, error) { return true, nil }
+	o.inventoryActive = func() (bool, error) { return true, nil }
+	o.typedCredentialsActive = func() (bool, error) { return true, nil }
+	o.OnLeadershipChange(true)
+	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{
+		Azure: &raftcmdpb.AzureBackupCredentials{AccountKey: "azure-key"},
+	}}
+	_, err := o.RunFullWithProviderCredentials(t.Context(), dst, storage, credentials)
+	require.NoError(t, err)
+	require.Equal(t, "azure-key", proposer.orders[0].GetStart().GetCredentials().GetAzure().GetAccountKey())
+	require.Empty(t, proposer.orders[0].GetStart().GetS3AccessKeyId())
+	require.Equal(t, []uint32{uint32(capabilities.BackupTypedCredentials), uint32(capabilities.BackupNodeAffinity)}, proposer.requirements[0])
 }
 
 func TestRemoteBackupRejectsCheckpointBeforeStart(t *testing.T) {

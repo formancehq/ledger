@@ -254,14 +254,15 @@ func (r *ExecutorRegistry) IsAliveJob(job *raftcmdpb.BackupJob) bool {
 // while the new leader's cleanup loop frees the destination slot —
 // the second writer race flemzord raised on PR #401.
 type Orchestrator struct {
-	proposer        Proposer
-	store           *dal.Store
-	logger          logging.Logger
-	nodeID          uint64
-	registry        *ExecutorRegistry
-	jobs            BackupJobState
-	affinityActive  func() (bool, error)
-	inventoryActive func() (bool, error)
+	proposer               Proposer
+	store                  *dal.Store
+	logger                 logging.Logger
+	nodeID                 uint64
+	registry               *ExecutorRegistry
+	jobs                   BackupJobState
+	affinityActive         func() (bool, error)
+	inventoryActive        func() (bool, error)
+	typedCredentialsActive func() (bool, error)
 
 	// mu guards leaderCtx / leaderCancel. RunFull reads
 	// leaderCtx once and derive a child context for the run; the read
@@ -316,6 +317,16 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 		}
 
 		return capabilities.FromPolicy(policy).Activations[capabilities.BackupRaftInventory], nil
+	}
+	o.typedCredentialsActive = func() (bool, error) {
+		if store == nil {
+			return false, nil
+		}
+		policy, err := query.ReadClusterPolicy(store)
+		if err != nil {
+			return false, fmt.Errorf("read backup credential capability: %w", err)
+		}
+		return capabilities.FromPolicy(policy).Activations[capabilities.BackupTypedCredentials], nil
 	}
 
 	return o
@@ -388,6 +399,20 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 // job when a follower executes or a successor may need to reconcile an S3
 // publication. They are transient job state, never destination identity.
 func (o *Orchestrator) RunFullWithCredentials(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, accessKeyID, secretAccessKey string) (*backup.Result, error) {
+	return o.runFullWithProviderCredentials(ctx, dst, storage, accessKeyID, secretAccessKey, nil)
+}
+
+// RunFullWithProviderCredentials passes provider credentials to the selected
+// executor without embedding them in the destination identity.
+func (o *Orchestrator) RunFullWithProviderCredentials(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials) (*backup.Result, error) {
+	var access, secret string
+	if s3 := credentials.GetS3(); s3 != nil {
+		access, secret = s3.GetAccessKeyId(), s3.GetSecretAccessKey()
+	}
+	return o.runFullWithProviderCredentials(ctx, dst, storage, access, secret, credentials)
+}
+
+func (o *Orchestrator) runFullWithProviderCredentials(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, accessKeyID, secretAccessKey string, credentials *raftcmdpb.BackupCredentials) (*backup.Result, error) {
 	affinityActive, err := o.affinityActive()
 	if err != nil {
 		return nil, err
@@ -399,14 +424,27 @@ func (o *Orchestrator) RunFullWithCredentials(ctx context.Context, dst *raftcmdp
 	if err != nil {
 		return nil, err
 	}
+	typedActive := false
+	if o.typedCredentialsActive != nil {
+		typedActive, err = o.typedCredentialsActive()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !typedActive {
+		credentials = nil
+	}
+	// Azure has no legacy remote path. Require both the typed credential
+	// envelope and durable publication intent before selecting a follower.
+	azureRemoteReady := typedActive && inventoryActive
 	var previous *backup.Manifest
 	var version string
 	var conditional backup.ConditionalManifestStorage
-	if dst.GetS3() != nil {
+	if dst.GetS3() != nil || (azureRemoteReady && dst.GetAzure() != nil) {
 		conditional, _ = storage.(backup.ConditionalManifestStorage)
 	}
-	if inventoryActive && dst.GetS3() != nil && conditional == nil {
-		return nil, errors.New("S3 backup inventory requires conditional manifest storage")
+	if inventoryActive && (dst.GetS3() != nil || (azureRemoteReady && dst.GetAzure() != nil)) && conditional == nil {
+		return nil, errors.New("backup inventory requires conditional manifest storage")
 	}
 	if conditional != nil {
 		if inventoryActive {
@@ -434,7 +472,7 @@ func (o *Orchestrator) RunFullWithCredentials(ctx context.Context, dst *raftcmdp
 		executor = previous.ExecutorNodeID
 	}
 	o.logger.WithFields(map[string]any{"executorNodeID": executor, "coordinatorNodeID": o.nodeID, "remote": executor != o.nodeID, "bucketID": dst.GetBucketId()}).Infof("backup executor selected")
-	result, err := o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, accessKeyID, secretAccessKey, inventoryActive)
+	result, err := o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, accessKeyID, secretAccessKey, inventoryActive, credentials)
 	if err == nil || executor == o.nodeID || ctx.Err() != nil {
 		return result, err
 	}
@@ -456,10 +494,10 @@ func (o *Orchestrator) RunFullWithCredentials(ctx context.Context, dst *raftcmdp
 		accessKeyID, secretAccessKey = "", ""
 	}
 
-	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, o.nodeID, accessKeyID, secretAccessKey, inventoryActive)
+	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, o.nodeID, accessKeyID, secretAccessKey, inventoryActive, credentials)
 }
 
-func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, accessKeyID, secretAccessKey string, inventoryMode bool) (*backup.Result, error) {
+func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, accessKeyID, secretAccessKey string, inventoryMode bool, typed ...*raftcmdpb.BackupCredentials) (*backup.Result, error) {
 	jobID := commands.GenerateRandomID()
 
 	// Wrap the caller's ctx so leadership loss cancels the upload
@@ -495,12 +533,23 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 	if executor == o.nodeID && !inventoryMode {
 		accessKeyID, secretAccessKey = "", ""
 	}
+	if len(typed) != 0 && typed[0] != nil {
+		accessKeyID, secretAccessKey = "", ""
+	}
 	start := fullStart(jobID, dst, executor, accessKeyID, secretAccessKey)
+	if len(typed) != 0 && typed[0] != nil && (executor != o.nodeID || inventoryMode) {
+		unmarked := start
+		start = func(p *raftcmdpb.Proposal) {
+			unmarked(p)
+			p.GetBatch().GetTechnicalUpdates()[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetStart().Credentials = typed[0].CloneVT()
+			p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupTypedCredentials))
+		}
+	}
 	if executor != o.nodeID {
 		unmarked := start
 		start = func(p *raftcmdpb.Proposal) {
 			unmarked(p)
-			p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
+			p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
 		}
 	}
 	if err := o.proposeAndWait(runCtx, start); err != nil {
@@ -575,7 +624,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 						var stored *remoteResult
 						stored, runErr = readRemoteResult(runCtx, storage, dst.GetBucketId(), report.Token)
 						if runErr == nil && stored == nil {
-							runErr = errors.New("local prepared result missing from S3")
+							runErr = errors.New("local prepared result missing from object storage")
 						}
 						if runErr == nil {
 							report = *stored
@@ -629,7 +678,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 func (o *Orchestrator) publishWithIntent(ctx context.Context, storage backup.Storage, dst *raftcmdpb.BackupDestination, previous *backup.Manifest, expectedVersion string, jobID, executor uint64, report *remoteResult) (string, bool, error) {
 	conditional, ok := storage.(backup.ConditionalManifestStorage)
 	if !ok {
-		return "", false, errors.New("S3 backup storage has no conditional manifest operations")
+		return "", false, errors.New("backup storage has no conditional manifest operations")
 	}
 	if report == nil || report.Manifest == nil || report.Result == nil || report.StoreIncarnation == "" {
 		return "", false, errors.New("prepared backup has no store incarnation or result")

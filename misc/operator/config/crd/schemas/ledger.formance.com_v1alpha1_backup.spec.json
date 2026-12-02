@@ -11,15 +11,58 @@
       "additionalProperties": false,
       "description": "Destination defines where backups are stored.",
       "properties": {
+        "azure": {
+          "additionalProperties": false,
+          "description": "Azure configuration (required when driver is \"azure\").",
+          "properties": {
+            "accountName": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "container": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "endpoint": {
+              "description": "Endpoint overrides the Azure service URL, for example for Azurite.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "accountName",
+            "container"
+          ],
+          "type": "object"
+        },
+        "azureAccountKeyFrom": {
+          "additionalProperties": false,
+          "description": "AzureAccountKeyFrom references an Azure storage account key in a Secret.\nIf omitted, the Ledger server uses DefaultAzureCredential.",
+          "properties": {
+            "key": {
+              "description": "Key is the key within the Secret.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Name is the Secret name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "name"
+          ],
+          "type": "object"
+        },
         "bucketId": {
           "description": "BucketID is the namespace prefix for backup files.\nDefaults to the cluster-id if not set.",
           "type": "string"
         },
         "driver": {
           "default": "s3",
-          "description": "Driver is the backup storage driver: \"s3\".",
+          "description": "Driver is the backup storage driver: \"s3\" or \"azure\".",
           "enum": [
-            "s3"
+            "s3",
+            "azure"
           ],
           "type": "string"
         },

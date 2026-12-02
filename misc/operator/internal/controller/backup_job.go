@@ -48,7 +48,7 @@ func backupFlags(dest *ledgerv1alpha1.BackupDestination) []string {
 		args = append(args, "--bucket-id", dest.BucketID)
 	}
 
-	if dest.S3 != nil {
+	if dest.Driver == "s3" && dest.S3 != nil {
 		if dest.S3.Bucket != "" {
 			args = append(args, "--s3-bucket", dest.S3.Bucket)
 		}
@@ -59,6 +59,12 @@ func backupFlags(dest *ledgerv1alpha1.BackupDestination) []string {
 
 		if dest.S3.Endpoint != "" {
 			args = append(args, "--s3-endpoint", dest.S3.Endpoint)
+		}
+	}
+	if dest.Driver == "azure" && dest.Azure != nil {
+		args = append(args, "--azure-account-name", dest.Azure.AccountName, "--azure-container", dest.Azure.Container)
+		if dest.Azure.Endpoint != "" {
+			args = append(args, "--azure-endpoint", dest.Azure.Endpoint)
 		}
 	}
 
@@ -154,11 +160,14 @@ func buildBackupJob(
 	// ledgerctl binds these environment variables to its storage flags before
 	// building the backup RPC. Keep credentials out of shell text and argv;
 	// kubelet resolves the references without the operator reading Secret data.
-	if ref := backup.Spec.Destination.S3AccessKeyIDFrom; ref != nil {
+	if ref := backup.Spec.Destination.S3AccessKeyIDFrom; ref != nil && backup.Spec.Destination.Driver == "s3" {
 		env = append(env, secretKeyEnv("S3_ACCESS_KEY_ID", ref.Name, ref.Key))
 	}
-	if ref := backup.Spec.Destination.S3SecretAccessKeyFrom; ref != nil {
+	if ref := backup.Spec.Destination.S3SecretAccessKeyFrom; ref != nil && backup.Spec.Destination.Driver == "s3" {
 		env = append(env, secretKeyEnv("S3_SECRET_ACCESS_KEY", ref.Name, ref.Key))
+	}
+	if ref := backup.Spec.Destination.AzureAccountKeyFrom; ref != nil && backup.Spec.Destination.Driver == "azure" {
+		env = append(env, secretKeyEnv("LEDGERCTL_AZURE_ACCOUNT_KEY", ref.Name, ref.Key))
 	}
 
 	var (

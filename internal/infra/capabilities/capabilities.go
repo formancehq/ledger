@@ -36,6 +36,10 @@ const BackupNodeAffinity CapabilityID = 5
 // inventory until all voters can decode and apply the new Raft fields.
 const BackupRaftInventory CapabilityID = 6
 
+// BackupTypedCredentials gates the provider-specific Raft credential envelope
+// and Azure remote execution during mixed-version rolling upgrades.
+const BackupTypedCredentials CapabilityID = 7
+
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
 type PreparedProposal struct {
 	required []CapabilityID
@@ -48,7 +52,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, BackupNodeAffinity, BackupRaftInventory}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, BackupNodeAffinity, BackupRaftInventory, BackupTypedCredentials}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {

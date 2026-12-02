@@ -14,11 +14,12 @@ leadership loss. A successor reconciles any publication intent before releasing
 the destination slot; jobs without an intent can be failed immediately.
 The FSM records lifecycle orders without blocking on object upload.
 
-Once the `BackupNodeAffinity` Raft capability activates automatically, an S3 manifest records the executor node
-as an optional hint. The next leader prefers that node if it is a follower and
-the S3 request uses explicit credentials or the nodes' ambient AWS credential chain. The follower
-observes the applied `BackupOrder.Start`, waits for a generation-specific S3
-assignment marker, then prepares the checkpoint and writes its result to S3.
+Once the `BackupNodeAffinity` Raft capability activates automatically, a
+manifest records the executor node as an optional hint. The next leader prefers
+that node if it is a follower and the request uses explicit credentials or the
+nodes' ambient provider credential chain. The follower observes the applied
+`BackupOrder.Start`, waits for a generation-specific object-store assignment
+marker, then prepares the checkpoint and writes its result to object storage.
 Before checkpoint creation, the follower waits for the Start index to be
 durably committed locally; observing the active job alone is insufficient
 because the FSM exposes it while its Pebble batch is still pending. The leader
@@ -31,17 +32,27 @@ The leader alone validates that result and conditionally publishes the manifest
 using the previous ETag. It then proposes `BackupOrder.Complete`. A follower
 never publishes the manifest or deletes objects. If the selected node cannot
 start, loses its heartbeat, or fails, the leader proposes Fail and starts a new
-local job. Azure remains leader-local. Explicit S3 credentials are carried in
-the Start order and the active job so the assigned follower can use them; V1
+local job. Azure uses this path after both `BackupRaftInventory` and
+`BackupTypedCredentials` activate; until then it remains leader-local. Explicit
+S3 or Azure credentials are carried in the Start order and active job so the
+assigned follower can use them; V1
 stores them **in plaintext in Raft logs and active transient state**. Terminal
 history clears them, but Raft retention and snapshots can retain them. Limit
 access to Raft storage and backups accordingly.
 
+After `BackupTypedCredentials` activates, `BackupOrder.Start` and its active
+`BackupJob` carry a provider-specific `BackupCredentials` oneof. Earlier S3
+jobs retain their original scalar fields and remain readable during recovery;
+new S3 jobs use the oneof. The FSM clones the envelope when it stores the
+active job and clears it from terminal history. This adds fields to internal
+Raft messages without changing existing field numbers or the public gRPC
+backup request. The manifest format and restore path are unchanged.
+
 After the separate `BackupRaftInventory` capability activates on every voter,
 Raft also holds the last published manifest and ETag per destination and the
 last SST inventory per executor node. Ordinary backups read the previous
-manifest and ETag from that committed state. They read S3 only to bootstrap an
-existing chain without a Raft record, on a remote fallback, or to reconcile a
+manifest and ETag from that committed state. They read object storage only to
+bootstrap an existing chain without a Raft record, on a remote fallback, or to reconcile a
 publication. A node's inventory is usable only when its local
 `STORE_INCARNATION` sidecar matches the incarnation recorded with the backup.
 The sidecar survives process restarts and rotates before a checkpoint replaces
@@ -50,20 +61,20 @@ The sidecar survives process restarts and rotates before a checkpoint replaces
 physical file namespace, not a cross-node content index.
 
 Both local and follower executors write the prepared result to a job-specific
-S3 object. The coordinator commits `PublishIntent` with the prepared manifest,
-expected ETag and store incarnation before its conditional S3 manifest write.
+object. The coordinator commits `PublishIntent` with the prepared manifest,
+expected ETag and store incarnation before its conditional manifest write.
 After publication it reads back the manifest and ETag, then commits `Complete`,
 updating the destination record and executor inventory in the same FSM batch as
-job termination. A crash after S3 publication but before `Complete` leaves the
-intent active. The successor compares S3 with that intent and commits
-`Complete` if it matches. If S3 still holds the old manifest, the successor
+job termination. A crash after publication but before `Complete` leaves the
+intent active. The successor compares storage with that intent and commits
+`Complete` if it matches. If storage still holds the old manifest, the successor
 conditionally writes a `publicationFence` field to change its ETag before
 committing a fenced `Fail`. The old writer's conditional `PutObject` then
 fails. A failed S3 read or fence leaves the slot occupied for a later cleanup
 retry. On a chain with no prior restore point the fence is a manifest without
 checkpoint files, which restore rejects until the next successful backup
 replaces it. A fallback job starts only after the previous job terminates in
-Raft. Local S3 jobs also keep explicit credentials in their active Raft job so
+Raft. Local object-store jobs also keep explicit credentials in their active Raft job so
 a successor can reconcile after leader failure; terminal history removes them.
 
 The leader's remote lease is identified by the existing
@@ -174,14 +185,15 @@ need chunking if this limit is reached in production.
 
 ### Rollout and rollback
 
-`BackupRaftInventory` is advertised by the new binary and activated only when
+`BackupRaftInventory` and `BackupTypedCredentials` are advertised by the new
+binary and activated only when
 all voting members support it. During a rolling upgrade, the old S3-manifest
 selection and full hashing path remains in use, so old and new voters apply the
 same orders. After activation, the first successful backup of each destination
 establishes its Raft publication record and the first backup on each node
 establishes that node's SST inventory. Before activation, a binary rollback
 uses the prior path. After activation, the cluster's committed policy requires
-this capability; an older binary cannot safely join or start. Roll forward with
+these capabilities; an older binary cannot safely join or start. Roll forward with
 a corrected binary if a defect appears after activation. Keep the S3 restore
 point and the current RC snapshot before enabling the new binary in a cluster.
 

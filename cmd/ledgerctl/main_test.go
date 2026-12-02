@@ -589,6 +589,25 @@ func TestBackupCredentialsFromEnvironment(t *testing.T) {
 	}
 }
 
+func TestAzureBackupCredentialsFromEnvironment(t *testing.T) {
+	for _, subcommand := range []string{"backup", "incremental-backup"} {
+		t.Run(subcommand, func(t *testing.T) {
+			const accountKey = "synthetic-azure-account-key" // #nosec G101 -- Synthetic fixture used to test secret delivery.
+			t.Setenv("LEDGERCTL_AZURE_ACCOUNT_KEY", accountKey)
+			root := newRootCommand()
+			bindSubcommandEnv(root)
+			command, _, err := root.Find([]string{"store", subcommand})
+			require.NoError(t, err)
+			require.NoError(t, command.ParseFlags([]string{"--driver", "azure", "--azure-account-name", "account", "--azure-container", "container"}))
+			storage, err := cmdutil.BackupStorageFromFlags(command)
+			require.NoError(t, err)
+			require.Equal(t, "account", storage.GetAzure().GetAccountName())
+			require.Equal(t, "container", storage.GetAzure().GetContainer())
+			require.Equal(t, accountKey, storage.GetAzure().GetAccountKey())
+		})
+	}
+}
+
 // TestRescaleFlagValidation guards the --rescale scale bound: it is a uint8, so
 // pflag rejects values above an asset's max precision (255) at parse time, while
 // bare --rescale and explicit values in range parse cleanly. "version" is a
