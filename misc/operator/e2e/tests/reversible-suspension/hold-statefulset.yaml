@@ -1,0 +1,27 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ledger-e2e-suspension-hold
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["statefulsets"]
+  validations:
+    - expression: "object.metadata.name != 'ledger-suspend-cycle' || object.spec.replicas != 0"
+      message: "deliberate E2E hold before StatefulSet scale-to-zero"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ledger-e2e-suspension-hold
+spec:
+  policyName: ledger-e2e-suspension-hold
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        ledger.formance.com/e2e-suspension-hold: enabled
