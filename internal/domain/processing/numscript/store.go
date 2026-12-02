@@ -310,20 +310,22 @@ func (s *RecordingStore) Observations() []*raftcmdpb.InputObservation {
 	}
 	sort.Slice(observations, func(i, j int) bool {
 		a, b := observations[i], observations[j]
-		if a.Metadata != b.Metadata {
-			return !a.Metadata
+		if a.GetMetadata() != b.GetMetadata() {
+			return !a.GetMetadata()
 		}
-		if a.Account != b.Account {
-			return a.Account < b.Account
+		if a.GetAccount() != b.GetAccount() {
+			return a.GetAccount() < b.GetAccount()
 		}
-		if a.Asset != b.Asset {
-			return a.Asset < b.Asset
+		if a.GetAsset() != b.GetAsset() {
+			return a.GetAsset() < b.GetAsset()
 		}
-		if a.Color != b.Color {
-			return a.Color < b.Color
+		if a.GetColor() != b.GetColor() {
+			return a.GetColor() < b.GetColor()
 		}
-		return a.Key < b.Key
+
+		return a.GetKey() < b.GetKey()
 	})
+
 	return observations
 }
 
@@ -341,6 +343,7 @@ func HashInputObservation(observation *raftcmdpb.InputObservation, value string)
 	h.WriteStringField(observation.GetColor())
 	h.WriteStringField(observation.GetKey())
 	h.WriteStringField(value)
+
 	return h.Sum()
 }
 

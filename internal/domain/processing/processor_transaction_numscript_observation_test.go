@@ -14,8 +14,11 @@ import (
 )
 
 const redirectedScript = `
-vars { account $src = meta(@config, "payout_account") }
-send [USD/2 100] (source = $src destination = @merchant)
+vars {
+  account $src = meta(@config, "payout_account")
+  monetary $amt = balance($src, USD/2)
+}
+send $amt (source = $src destination = @merchant)
 `
 
 type redirectedSource struct{ account string }
@@ -28,6 +31,7 @@ func (s redirectedSource) Metadata(account, key string) (string, bool, error) {
 	if account == "config" && key == "payout_account" {
 		return s.account, true, nil
 	}
+
 	return "", false, nil
 }
 
@@ -37,6 +41,7 @@ func discoverRedirected(t *testing.T, account string) *numscript.DiscoveryResult
 		numscript.NewNumscriptCache(16), redirectedScript, nil, "test", redirectedSource{account}, false,
 	)
 	require.NoError(t, err)
+
 	return discovered
 }
 
@@ -51,12 +56,15 @@ func TestNumscriptObservation_MetadataRedirectRetriesAndReadmits(t *testing.T) {
 	metadata, _ := stubsFor(store).accountMetadataStubFor(store)
 	metadata.onGet(func(k domain.MetadataKey) (commonpb.MetadataValueReader, error) {
 		require.Equal(t, "config", k.Account)
+
 		return commonpb.NewStringValue("reserve").AsReader(), nil
 	})
 	volumes := setupVolumesStub(store)
-	volumes.onGet(func(domain.VolumeKey) (raftcmdpb.VolumePairReader, error) {
-		t.Fatal("changed metadata must be rejected before following its account to a volume")
-		return nil, nil
+	volumes.onGet(func(k domain.VolumeKey) (raftcmdpb.VolumePairReader, error) {
+		require.Equal(t, domain.NewVolumeKey("test", "treasury", "USD/2", ""), k,
+			"changed metadata must be rejected before following its account to a volume")
+
+		return (&raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(1000), Output: commonpb.NewUint256FromUint64(0)}).AsReader(), nil
 	})
 
 	producer := newNumscriptProducer()
