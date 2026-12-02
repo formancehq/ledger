@@ -35,6 +35,8 @@ func stagedFinalizationServer(t *testing.T, options ...RestoreServiceOption) *Re
 	require.NoError(t, err)
 	batch := store.OpenWriteSession()
 	require.NoError(t, state.SaveLedger(batch, "restored-ledger", &commonpb.LedgerInfo{Name: "restored-ledger"}))
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
+		&commonpb.PersistedConfig{ClusterId: "source-cluster"}))
 	require.NoError(t, batch.Commit())
 	server.stagingStore = store
 	server.downloaded = true
@@ -85,6 +87,23 @@ func restoreClient(t *testing.T, impl *RestoreServiceServerImpl) restorepb.Resto
 	return restorepb.NewRestoreServiceClient(conn)
 }
 
+func TestFinalizeRestoreWithoutPersistedConfigRejectsBeforePreparation(t *testing.T) {
+	t.Parallel()
+	server := NewRestoreServiceServer(t.TempDir(), "target-cluster", 1, noopLogger{})
+	store, err := dal.OpenDirect(server.stagingDir(), noopLogger{})
+	require.NoError(t, err)
+	server.stagingStore = store
+	server.downloaded = true
+	t.Cleanup(server.Shutdown)
+	_, err = server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Contains(t, status.Convert(err).Message(), "no persisted config")
+	require.NotNil(t, server.stagingStore, "rejection must leave staging available")
+	marker, err := node.ReadRestoredMarker(server.dataDir)
+	require.NoError(t, err)
+	require.Nil(t, marker)
+}
+
 func TestFinalizeRestoreWithoutCheckerPublishesCompleteCheckpoint(t *testing.T) {
 	t.Parallel()
 	server := stagedFinalizationServer(t)
@@ -116,24 +135,6 @@ func TestFinalizeRestoreWaitsForRequestedValidation(t *testing.T) {
 	server.validated = true
 	server.mu.Unlock()
 	_, err = server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
-	require.NoError(t, err)
-	requirePublishedRestore(t, server)
-}
-
-func TestNewStagingGenerationClearsValidationVerdict(t *testing.T) {
-	t.Parallel()
-	server := stagedFinalizationServer(t)
-	server.mu.Lock()
-	server.validationAttempted = true
-	server.validated = false
-	store := server.stagingStore
-	server.mu.Unlock()
-	server.finishJob(&downloadJob{}, nil, store)
-	server.mu.Lock()
-	attempted := server.validationAttempted
-	server.mu.Unlock()
-	require.False(t, attempted)
-	_, err := server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
 	require.NoError(t, err)
 	requirePublishedRestore(t, server)
 }
@@ -351,6 +352,8 @@ func TestFinalizeRestorePublishesCompleteCheckpoint(t *testing.T) {
 		signingMaterial[i] = 0x5a
 	}
 	require.NoError(t, state.SaveSigningKey(batch, "strict-restored", signingMaterial, "root-b"))
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
+		&commonpb.PersistedConfig{ClusterId: "source-cluster"}))
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterTransient, dal.SubTransientDrainState}, &raftcmdpb.DrainState{
 		Epoch: "source-epoch", Index: 1, Members: []uint64{1, 2, 3}, PriorEpochs: []string{"released-source-epoch"},
 	}))
@@ -366,7 +369,6 @@ func TestFinalizeRestorePublishesCompleteCheckpoint(t *testing.T) {
 	require.NoError(t, err)
 	server.stagingStore = store
 	server.downloaded = true
-	server.validated = true
 	_, err = server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
 	require.NoError(t, err)
 	marker, err := node.ReadRestoredMarker(server.dataDir)

@@ -500,6 +500,16 @@ func (s *RestoreServiceServerImpl) FinalizeRestore(_ context.Context, _ *restore
 	stagingDir := s.stagingDir()
 	s.finalizationObserver(FinalizationClaimed)
 
+	// A downloaded checkpoint must carry the source persisted config. The
+	// preparation below intentionally removes it, so check before mutation.
+	persisted, err := query.ReadPersistedConfig(store)
+	if err != nil {
+		return nil, fmt.Errorf("reading staged backup config: %w", err)
+	}
+	if persisted == nil {
+		return nil, status.Error(codes.FailedPrecondition, "staged backup has no persisted config")
+	}
+
 	// Prepare Global-zone keys (applied index pinned to the restore-genesis
 	// index, cluster-local state reset) so the staged backup is restartable
 	// on a fresh cluster.

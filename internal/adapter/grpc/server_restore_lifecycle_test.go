@@ -24,6 +24,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/node"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -460,12 +462,80 @@ func TestCancelDownloadAndShutdownCanCompete(t *testing.T) {
 	server.Shutdown()
 }
 
+func TestRestoreRestartAllowsNewDownloadAfterInterruptedValidation(t *testing.T) {
+	t.Parallel()
+	manifest, objects := restoreCheckpointFixture(t)
+	manifestData, err := json.Marshal(manifest)
+	require.NoError(t, err)
+	manifestKey := backup.ManifestKey(testRestoreClusterID)
+	storage := NewMockStorage(gomock.NewController(t))
+	storage.EXPECT().GetFile(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(_ context.Context, key string) (io.ReadCloser, error) {
+			if key == manifestKey {
+				return io.NopCloser(bytes.NewReader(manifestData)), nil
+			}
+			data, ok := objects[key]
+			if !ok {
+				return nil, fmt.Errorf("unexpected storage key %q", key)
+			}
+			return io.NopCloser(bytes.NewReader(data)), nil
+		})
+	dataDir := t.TempDir()
+	newServer := func() *RestoreServiceServerImpl {
+		server := NewRestoreServiceServer(dataDir, testRestoreClusterID, 1, noopLogger{})
+		server.storageFactory = staticFactory(storage)
+		t.Cleanup(server.Shutdown)
+		return server
+	}
+	download := func(server *RestoreServiceServerImpl) {
+		started, err := server.StartDownloadBackup(t.Context(), &restorepb.StartDownloadBackupRequest{})
+		require.NoError(t, err)
+		require.NotEmpty(t, started.GetJobId())
+		server.mu.Lock()
+		job := server.job
+		server.mu.Unlock()
+		select {
+		case <-job.done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("download did not finish")
+		}
+		server.mu.Lock()
+		state := job.state
+		server.mu.Unlock()
+		require.Equal(t, restorepb.DownloadState_DOWNLOAD_STATE_SUCCEEDED, state)
+	}
+	first := newServer()
+	download(first)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	stream := NewMockServerStreamingServer[restorepb.ValidateRestoreEvent](gomock.NewController(t))
+	stream.EXPECT().Context().Return(ctx).AnyTimes()
+	stream.EXPECT().Send(gomock.Any()).Return(nil).AnyTimes()
+	require.ErrorIs(t, first.ValidateRestore(&restorepb.ValidateRestoreRequest{}, stream), context.Canceled)
+	_, err = first.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	_, err = first.StartDownloadBackup(t.Context(), &restorepb.StartDownloadBackupRequest{})
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	first.Shutdown()
+	second := newServer()
+	download(second)
+	_, err = second.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.NoError(t, err)
+	marker, err := node.ReadRestoredMarker(dataDir)
+	require.NoError(t, err)
+	require.NotNil(t, marker)
+}
+
 func restoreCheckpointFixture(t *testing.T) (*backup.Manifest, map[string][]byte) {
 	t.Helper()
 
 	sourceDir := filepath.Join(t.TempDir(), "source")
 	store, err := dal.OpenDirect(sourceDir, noopLogger{})
 	require.NoError(t, err)
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
+		&commonpb.PersistedConfig{ClusterId: "source-cluster"}))
+	require.NoError(t, batch.Commit())
 	require.NoError(t, store.Close())
 
 	root, err := os.OpenRoot(sourceDir)

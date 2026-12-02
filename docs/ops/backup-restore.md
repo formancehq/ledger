@@ -477,10 +477,13 @@ Calls `RestoreService.ValidateRestore` (server-streaming). The server uses the r
 
 Progress events (percentage) and error events are streamed back to the client in real time.
 The checker can require substantial memory on large checkpoints; if it cannot
-complete, a fresh restore generation can be finalized without requesting it.
+complete, restart the server in restore mode and download the checkpoint
+again. The new staging generation can then be finalized without requesting
+validation.
 This only establishes that the manifest is supported, checkpoint files were
 confined to staging and matched their declared sizes and SHA-256 object keys,
-and Pebble opened the completed staging store. It does not establish business
+Pebble opened the completed staging store, and the source persisted config
+is present before preparation removes it. It does not establish business
 consistency or audit-chain integrity. The backup producer does not run Checker
 after creating a backup.
 
@@ -522,8 +525,10 @@ Calls `RestoreService.FinalizeRestore` (unary). This commits the staged backup a
 `FinalizeRestore` does not run Checker. After a complete download, it may run
 without `ValidateRestore`. If validation was attempted on this staging generation,
 it must finish successfully before finalization; a failed, canceled, or interrupted
-validation blocks finalization until a successful retry. A new download generation
-starts without a validation verdict. During an RC rolling upgrade, an older
+validation blocks finalization until a successful validation retry. To
+start a new download, restart the server in restore mode and download the
+checkpoint again; the restart clears the in-memory validation verdict.
+During an RC rolling upgrade, an older
 restore-mode server still requires validation; use the new server binary for
 the optional workflow. The gRPC messages and revision 40 are unchanged, and
 this restore-only decision does not alter Raft apply or persisted formats.
