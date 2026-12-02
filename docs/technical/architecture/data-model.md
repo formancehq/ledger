@@ -303,11 +303,11 @@ sequenceDiagram
 **Recovery Flow** (see `Applier.RecoverAndReplay()` in `internal/infra/node/applier.go`):
 1. On startup, the Pebble store opens from its `live/` directory (the last committed state, not a checkpoint)
 2. The FSM loads in-memory state (sequences, reversions) from Pebble via `RecoverState()`
-3. The Applier checks `IsStoreUpToDate()` — if the store's applied index matches the FSM snapshot index, recovery proceeds locally:
+3. The Applier checks `IsStoreUpToDate()` — if the store's applied index matches the FSM snapshot index and a joining member already has a durable cluster configuration, recovery proceeds locally:
    - Restores the in-memory cache from Pebble (`RestoreCacheFromStore()`)
    - Replays committed WAL entries not yet applied (`replayWAL()`)
    - Replays spooled entries up to the WAL commit index (`replaySpoolUntil()`)
-4. If the store is behind (e.g., crash after receiving a leader snapshot but before syncing), the Applier is marked `statusOutOfSync` and waits for a leader to fetch a Pebble checkpoint via SnapshotService gRPC
+4. If the store is behind (e.g., crash after receiving a leader snapshot but before syncing), or a fresh joining member has no durable cluster configuration, the Applier is marked `statusOutOfSync` and fetches a Pebble checkpoint from a donor via SnapshotService gRPC. A fresh join rejects a checkpoint without committed cluster configuration and retries before replaying its retained WAL entries.
 
 ### Why One Shared Store?
 

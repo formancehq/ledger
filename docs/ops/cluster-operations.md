@@ -252,7 +252,7 @@ After joining, a node may need to catch up with the cluster's state. The synchro
 | `statusNormal` | 0 | Normal operation: committed entries applied directly to FSM |
 | `statusSyncing` | 1 | Checkpoint fetch in progress: entries spooled |
 | `statusSnapshotting` | 2 | Local snapshot creation in progress: entries spooled |
-| `statusOutOfSync` | 3 | Store behind the WAL snapshot: waiting for the next donor attempt |
+| `statusOutOfSync` | 3 | Store behind the WAL snapshot, or fresh member without a durable cluster configuration: waiting for the next donor attempt |
 
 ### State Transitions
 
@@ -286,7 +286,7 @@ After joining, a node may need to catch up with the cluster's state. The synchro
 
 When the node starts, `NewNode` compares the store's last applied index with the WAL snapshot index (`IsStoreUpToDate`):
 
-- **Store at or above the WAL snapshot index**: status stays `statusNormal`. Every entry the store lacks is still in the local WAL, so the node catches up by replaying it and the spool, with no checkpoint transfer.
+- **Store at or above the WAL snapshot index**: an established member stays `statusNormal` and replays entries still in its local WAL. A joining member without a persisted cluster configuration enters `statusOutOfSync` instead, even if its WAL snapshot has advanced past index 0, Raft has promoted it to voter, or the retained log is available. It first fetches a donor checkpoint containing a committed cluster configuration so its cache epoch and generation state come from committed state rather than startup flags. A checkpoint taken before that configuration causes a retry, including after a restart. A learner with that configuration already durable resumes local replay on restart. The sole bootstrap voter establishes the initial state without a donor.
 - **Store below the WAL snapshot index**: status is set to `statusOutOfSync`. The entries between the store and the snapshot are no longer in the local WAL, so only a checkpoint from a donor can close the gap.
 
 ### Out-of-Sync State

@@ -168,6 +168,15 @@ Do not add a capability for a bug fix that restores the intended behavior when
 the old behavior was invalid. Add one when valid historical orders need to keep
 their old behavior while new orders use a different rule.
 
+EN-3393 changes only fresh-member recovery. A member with an index-0 WAL
+snapshot and no persisted `ClusterConfig` fetches a donor checkpoint before
+replaying retained entries, so it restores the donor's persisted cache epoch
+and rotation threshold. Established members keep their WAL replay path. This
+does not change a committed proposal, Raft or snapshot format, or FSM apply
+semantics; mixed-version voters still apply the same entries identically. No
+capability ID or activation step is required. The new member may need one
+checkpoint transfer even when the donor retains the complete log.
+
 Rejecting a parsed query-checkpoint cron with no future occurrence happens in
 admission. It does not change the proposal payload or deterministic FSM apply:
 an order committed by an older leader still applies and replays identically.
