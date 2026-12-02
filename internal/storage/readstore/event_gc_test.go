@@ -3,6 +3,7 @@ package readstore
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -309,4 +310,64 @@ func BenchmarkGCEventZone_HotAssetSlice(b *testing.B) {
 		}
 		b.StartTimer()
 	}
+}
+
+// Measure a full live-store migration of many distinct RC.5 membership rows.
+// The seed and flush are outside the timer; run with -benchtime=1x.
+func BenchmarkGCEventZone_LegacyAssetMigration(b *testing.B) {
+	const rows = 100_000
+	var totalRows, totalSlices int
+	for b.Loop() {
+		b.StopTimer()
+		store, err := New(b.TempDir(), logging.NopZap(), DefaultConfig())
+		if err != nil {
+			b.Fatal(err)
+		}
+		kb := dal.NewKeyBuilder()
+		seed := store.DB().NewBatch()
+		for i := range rows {
+			account := fmt.Sprintf("accounts:%06d", i)
+			key := legacyAccountAssetKey(kb, account)
+			if err := seed.Set(key, []byte{0, 0, 0, 0, 0, 0, 0, 1}, nil); err != nil {
+				b.Fatal(err)
+			}
+		}
+		if err := seed.Commit(pebble.NoSync); err != nil {
+			b.Fatal(err)
+		}
+		if err := seed.Close(); err != nil {
+			b.Fatal(err)
+		}
+		if err := store.DB().Flush(); err != nil {
+			b.Fatal(err)
+		}
+
+		b.StartTimer()
+		var resume []byte
+		converted, slices := 0, 0
+		for {
+			changed, next, err := GCEventZone(store.DB(), PrefixAccountByAsset, resume, 2, 4096)
+			if err != nil {
+				b.Fatal(err)
+			}
+			converted += changed
+			slices++
+			if next == nil {
+				break
+			}
+			resume = next
+		}
+		b.StopTimer()
+		if converted != rows {
+			b.Fatalf("converted %d of %d legacy rows", converted, rows)
+		}
+		totalRows += converted
+		totalSlices += slices
+		if err := store.Close(); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+	}
+	b.ReportMetric(float64(totalRows)/b.Elapsed().Seconds(), "rows/s")
+	b.ReportMetric(float64(totalSlices)/float64(b.N), "slices/op")
 }
