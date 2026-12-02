@@ -5918,39 +5918,39 @@ var File_raft_cmd_proto protoreflect.FileDescriptor
 
 const file_raft_cmd_proto_rawDesc = "" +
 	"\n" +
-	"\x0eraft_cmd.proto\x12\x04raft\x1a\fcommon.proto\x1a\x0fsignature.proto\"\xc3\x01\n" +
-	"\x05Order\x12>\n" +
-	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderH\x00R\fledgerScoped\x12>\n" +
-	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderH\x00R\fsystemScoped\x122\n" +
+	"\x0eraft_cmd.proto\x12\x04raft\x1a\fcommon.proto\x1a\x0fsignature.proto\"\xcf\x01\n" +
+	"\x05Order\x12D\n" +
+	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderB\x04\xe8\xd6\"\x01H\x00R\fledgerScoped\x12D\n" +
+	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderB\x04\xe8\xd6\"\x01H\x00R\fsystemScoped\x122\n" +
 	"\ttechnical\x18\x03 \x01(\v2\x14.raft.OrderTechnicalR\ttechnicalB\x06\n" +
 	"\x04type\"\xce\x01\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x124\n" +
 	"\x16inputs_resolution_hash\x18\x02 \x01(\fR\x14inputsResolutionHash\x12/\n" +
 	"\x13preload_unavailable\x18\x03 \x01(\bR\x12preloadUnavailable\x120\n" +
-	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\"\xcc\a\n" +
+	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\"\xe4\a\n" +
 	"\x11LedgerScopedOrder\x12M\n" +
 	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
-	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12.\n" +
-	"\x05apply\x18\x02 \x01(\v2\x16.raft.LedgerApplyOrderH\x00R\x05apply\x12>\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x124\n" +
+	"\x05apply\x18\x02 \x01(\v2\x16.raft.LedgerApplyOrderB\x04\xe8\xd6\"\x01H\x00R\x05apply\x12>\n" +
 	"\rcreate_ledger\x18\x03 \x01(\v2\x17.raft.CreateLedgerOrderH\x00R\fcreateLedger\x12>\n" +
 	"\rdelete_ledger\x18\x04 \x01(\v2\x17.raft.DeleteLedgerOrderH\x00R\fdeleteLedger\x12>\n" +
 	"\rmirror_ingest\x18\x05 \x01(\v2\x17.raft.MirrorIngestOrderH\x00R\fmirrorIngest\x12A\n" +
 	"\x0epromote_ledger\x18\x06 \x01(\v2\x18.raft.PromoteLedgerOrderH\x00R\rpromoteLedger\x12Q\n" +
 	"\x14save_ledger_metadata\x18\a \x01(\v2\x1d.raft.SaveLedgerMetadataOrderH\x00R\x12saveLedgerMetadata\x12W\n" +
 	"\x16delete_ledger_metadata\x18\b \x01(\v2\x1f.raft.DeleteLedgerMetadataOrderH\x00R\x14deleteLedgerMetadata\x12A\n" +
-	"\x0esave_numscript\x18\t \x01(\v2\x18.raft.SaveNumscriptOrderH\x00R\rsaveNumscript\x12T\n" +
+	"\x0esave_numscript\x18\t \x01(\v2\x18.raft.SaveNumscriptOrderH\x00R\rsaveNumscript\x12Z\n" +
 	"\x15create_prepared_query\x18\n" +
-	" \x01(\v2\x1e.raft.CreatePreparedQueryOrderH\x00R\x13createPreparedQuery\x12T\n" +
-	"\x15update_prepared_query\x18\v \x01(\v2\x1e.raft.UpdatePreparedQueryOrderH\x00R\x13updatePreparedQuery\x12T\n" +
-	"\x15delete_prepared_query\x18\f \x01(\v2\x1e.raft.DeletePreparedQueryOrderH\x00R\x13deletePreparedQueryBD\n" +
+	" \x01(\v2\x1e.raft.CreatePreparedQueryOrderB\x04\xe8\xd6\"\x01H\x00R\x13createPreparedQuery\x12Z\n" +
+	"\x15update_prepared_query\x18\v \x01(\v2\x1e.raft.UpdatePreparedQueryOrderB\x04\xe8\xd6\"\x01H\x00R\x13updatePreparedQuery\x12Z\n" +
+	"\x15delete_prepared_query\x18\f \x01(\v2\x1e.raft.DeletePreparedQueryOrderB\x04\xe8\xd6\"\x01H\x00R\x13deletePreparedQueryBD\n" +
 	"\apayload\x129\xe2\xd6\"5\n" +
-	"\x19order payload is required\x12\x16ORDER_PAYLOAD_REQUIRED\x18\x01\"\xd9\a\n" +
-	"\x11SystemScopedOrder\x12Q\n" +
-	"\x14register_signing_key\x18\x01 \x01(\v2\x1d.raft.RegisterSigningKeyOrderH\x00R\x12registerSigningKey\x12K\n" +
+	"\x19order payload is required\x12\x16ORDER_PAYLOAD_REQUIRED\x18\x01\"\xe5\a\n" +
+	"\x11SystemScopedOrder\x12W\n" +
+	"\x14register_signing_key\x18\x01 \x01(\v2\x1d.raft.RegisterSigningKeyOrderB\x04\xe8\xd6\"\x01H\x00R\x12registerSigningKey\x12K\n" +
 	"\x12revoke_signing_key\x18\x02 \x01(\v2\x1b.raft.RevokeSigningKeyOrderH\x00R\x10revokeSigningKey\x12K\n" +
-	"\x12set_signing_config\x18\x03 \x01(\v2\x1b.raft.SetSigningConfigOrderH\x00R\x10setSigningConfig\x12B\n" +
-	"\x0fadd_events_sink\x18\x04 \x01(\v2\x18.raft.AddEventsSinkOrderH\x00R\raddEventsSink\x12K\n" +
+	"\x12set_signing_config\x18\x03 \x01(\v2\x1b.raft.SetSigningConfigOrderH\x00R\x10setSigningConfig\x12H\n" +
+	"\x0fadd_events_sink\x18\x04 \x01(\v2\x18.raft.AddEventsSinkOrderB\x04\xe8\xd6\"\x01H\x00R\raddEventsSink\x12K\n" +
 	"\x12remove_events_sink\x18\x05 \x01(\v2\x1b.raft.RemoveEventsSinkOrderH\x00R\x10removeEventsSink\x12Q\n" +
 	"\x14set_maintenance_mode\x18\x06 \x01(\v2\x1d.raft.SetMaintenanceModeOrderH\x00R\x12setMaintenanceMode\x12Z\n" +
 	"\x17create_query_checkpoint\x18\a \x01(\v2 .raft.CreateQueryCheckpointOrderH\x00R\x15createQueryCheckpoint\x12Z\n" +
@@ -5959,10 +5959,10 @@ const file_raft_cmd_proto_rawDesc = "" +
 	" delete_query_checkpoint_schedule\x18\n" +
 	" \x01(\v2(.raft.DeleteQueryCheckpointScheduleOrderH\x00R\x1ddeleteQueryCheckpointSchedule\x12O\n" +
 	"\x12set_cluster_policy\x18\v \x01(\v2\x1b.raft.SetClusterPolicyOrderB\x02\x18\x01H\x00R\x10setClusterPolicyB\t\n" +
-	"\apayload\"\x8c\x01\n" +
-	"\x18CreatePreparedQueryOrder\x12p\n" +
-	"\x05query\x18\x01 \x01(\v2\x15.common.PreparedQueryBC\xda\xd6\"?\n" +
-	"\"prepared query payload is required\x12\x17PREPARED_QUERY_REQUIRED\x18\x01R\x05query\"\xdf\x01\n" +
+	"\apayload\"\x90\x01\n" +
+	"\x18CreatePreparedQueryOrder\x12t\n" +
+	"\x05query\x18\x01 \x01(\v2\x15.common.PreparedQueryBG\xda\xd6\"?\n" +
+	"\"prepared query payload is required\x12\x17PREPARED_QUERY_REQUIRED\x18\x01\xe8\xd6\"\x01R\x05query\"\xdf\x01\n" +
 	"\x18UpdatePreparedQueryOrder\x12Y\n" +
 	"\x04name\x18\x01 \x01(\tBE\xda\xd6\"A\n" +
 	"\x1fprepared query name is required\x12\x1cPREPARED_QUERY_NAME_REQUIRED \x01R\x04name\x12+\n" +
@@ -5971,10 +5971,10 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\a_target\"u\n" +
 	"\x18DeletePreparedQueryOrder\x12Y\n" +
 	"\x04name\x18\x01 \x01(\tBE\xda\xd6\"A\n" +
-	"\x1fprepared query name is required\x12\x1cPREPARED_QUERY_NAME_REQUIRED \x01R\x04name\"\x8a\x01\n" +
-	"\x12AddEventsSinkOrder\x12t\n" +
-	"\x06config\x18\x01 \x01(\v2\x12.common.SinkConfigBH\xda\xd6\"D\n" +
-	"(sink name and one sink type are required\x12\x16SINK_CONFIG_INCOMPLETE\x18\x01R\x06config\"P\n" +
+	"\x1fprepared query name is required\x12\x1cPREPARED_QUERY_NAME_REQUIRED \x01R\x04name\"\x8e\x01\n" +
+	"\x12AddEventsSinkOrder\x12x\n" +
+	"\x06config\x18\x01 \x01(\v2\x12.common.SinkConfigBL\xda\xd6\"D\n" +
+	"(sink name and one sink type are required\x12\x16SINK_CONFIG_INCOMPLETE\x18\x01\xe8\xd6\"\x01R\x06config\"P\n" +
 	"\x15RemoveEventsSinkOrder\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12#\n" +
 	"\rcontroller_id\x18\x02 \x01(\tR\fcontrollerId\"\xd2\x01\n" +

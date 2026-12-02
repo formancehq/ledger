@@ -346,6 +346,7 @@ func generate(gen *protogen.Plugin) error {
 					}
 				}
 				slices.SortStableFunc(fields, func(a, b fieldRule) int { return int(a.field.Desc.Number() - b.field.Desc.Number()) })
+				slices.SortFunc(nestedFields, func(a, b *protogen.Field) int { return int(a.Desc.Number() - b.Desc.Number()) })
 				messages = append(messages, messageRules{message, fields, oneofs, nestedFields})
 			}
 			for _, nested := range message.Messages {

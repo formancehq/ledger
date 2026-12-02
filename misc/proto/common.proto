@@ -808,8 +808,8 @@ message SinkConfig {
       error_message: "sink name and one sink type are required"
       error_code: "SINK_CONFIG_INCOMPLETE"
     };
-    NatsSinkConfig nats = 2;
-    ClickHouseSinkConfig clickhouse = 3;
+    NatsSinkConfig nats = 2 [(common.validate_nested_for_input) = true];
+    ClickHouseSinkConfig clickhouse = 3 [(common.validate_nested_for_input) = true];
     KafkaSinkConfig kafka = 4;
     HttpSinkConfig http = 5;
     DatabricksSinkConfig databricks = 6;

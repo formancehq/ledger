@@ -60,14 +60,10 @@ func validateOrder(order *raftcmdpb.Order) error {
 	if err := validateOrderMirrorSource(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
-
 	if err := validateOrderSinkConfig(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
 
-	if err := validateOrderSigningKey(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
 	if scheduleOrder := order.GetSystemScoped().GetSetQueryCheckpointSchedule(); scheduleOrder != nil {
 		schedule, err := processing.CronParser.Parse(scheduleOrder.GetCron())
 		if err == nil && processing.NonPositiveCronInterval(scheduleOrder.GetCron()) {
@@ -82,6 +78,9 @@ func validateOrder(order *raftcmdpb.Order) error {
 				Details:    "schedule never fires",
 			}}
 		}
+	}
+	if err := order.ValidateInput(); err != nil {
+		return &domain.BusinessError{Err: err}
 	}
 
 	return nil
@@ -194,7 +193,7 @@ func validateOrderLedgerName(order *raftcmdpb.Order) domain.Describable {
 	if ls == nil {
 		return nil
 	}
-	if err := ls.ValidateInput(); err != nil {
+	if err := ls.ValidateInputLocal(); err != nil {
 		return err
 	}
 
@@ -386,7 +385,7 @@ func validateOrderCreateIndex(order *raftcmdpb.Order) domain.Describable {
 func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 	switch p := order.GetLedgerScoped().GetPayload().(type) {
 	case *raftcmdpb.LedgerScopedOrder_CreatePreparedQuery:
-		if err := p.CreatePreparedQuery.ValidateInput(); err != nil {
+		if err := p.CreatePreparedQuery.ValidateInputLocal(); err != nil {
 			return err
 		}
 		q := p.CreatePreparedQuery.GetQuery()
@@ -517,23 +516,5 @@ func validateOrderMirrorSource(order *raftcmdpb.Order) domain.Describable {
 
 	// Driver option and IAM TLS validation belong to source construction. The
 	// worker refuses unsafe TLS settings before installing IAM credentials.
-	return nil
-}
-
-// validateOrderSigningKey rejects a signing-key registration whose public key is
-// not a well-formed Ed25519 public key. The stored value layout is
-// [publicKey 32B][parentKeyID variable] (state.SaveSigningKey), and the reader
-// splits at a hard-coded 32, so any other length either mis-parses the parent ID
-// boundary or makes the row undecodable.
-func validateOrderSigningKey(order *raftcmdpb.Order) domain.Describable {
-	reg, ok := order.GetSystemScoped().GetPayload().(*raftcmdpb.SystemScopedOrder_RegisterSigningKey)
-	if !ok {
-		return nil
-	}
-
-	if err := reg.RegisterSigningKey.ValidateInput(); err != nil {
-		return err
-	}
-
 	return nil
 }
