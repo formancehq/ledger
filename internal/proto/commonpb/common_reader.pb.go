@@ -123,6 +123,165 @@ func NewMethodAuthPolicyListReader(s []*MethodAuthPolicy) MethodAuthPolicyListRe
 	return methodAuthPolicyListReadonly(s)
 }
 
+// InputValidationRuleReader provides read-only access to InputValidationRule.
+// Call Mutate() to obtain a mutable clone.
+type InputValidationRuleReader interface {
+	GetErrorMessage() string
+	GetErrorCode() string
+	GetRequired() bool
+	GetNonZero() bool
+	GetMaxBytes() uint32
+	GetExactBytes() uint32
+	GetRegex() string
+	GetUrl() InputURLRuleReader
+	WhichConstraint() InputValidationRule_ConstraintReaderCase
+	Mutate() *InputValidationRule
+}
+
+type inputValidationRuleReadonly InputValidationRule
+
+func (r *inputValidationRuleReadonly) GetErrorMessage() string {
+	return (*InputValidationRule)(r).GetErrorMessage()
+}
+
+func (r *inputValidationRuleReadonly) GetErrorCode() string {
+	return (*InputValidationRule)(r).GetErrorCode()
+}
+
+func (r *inputValidationRuleReadonly) GetRequired() bool {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_Required)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetRequired()
+	}
+	return v.Required
+}
+
+func (r *inputValidationRuleReadonly) GetNonZero() bool {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_NonZero)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetNonZero()
+	}
+	return v.NonZero
+}
+
+func (r *inputValidationRuleReadonly) GetMaxBytes() uint32 {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_MaxBytes)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetMaxBytes()
+	}
+	return v.MaxBytes
+}
+
+func (r *inputValidationRuleReadonly) GetExactBytes() uint32 {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_ExactBytes)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetExactBytes()
+	}
+	return v.ExactBytes
+}
+
+func (r *inputValidationRuleReadonly) GetRegex() string {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_Regex)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetRegex()
+	}
+	return v.Regex
+}
+
+func (r *inputValidationRuleReadonly) GetUrl() InputURLRuleReader {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_Url)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.Url.AsReader()
+}
+
+// InputValidationRule_ConstraintReaderCase identifies a selected oneof arm by its protobuf field number.
+type InputValidationRule_ConstraintReaderCase int32
+
+const (
+	InputValidationRule_ConstraintReaderCase_Unset      InputValidationRule_ConstraintReaderCase = 0
+	InputValidationRule_ConstraintReaderCase_Required   InputValidationRule_ConstraintReaderCase = 3
+	InputValidationRule_ConstraintReaderCase_NonZero    InputValidationRule_ConstraintReaderCase = 4
+	InputValidationRule_ConstraintReaderCase_MaxBytes   InputValidationRule_ConstraintReaderCase = 5
+	InputValidationRule_ConstraintReaderCase_ExactBytes InputValidationRule_ConstraintReaderCase = 6
+	InputValidationRule_ConstraintReaderCase_Regex      InputValidationRule_ConstraintReaderCase = 7
+	InputValidationRule_ConstraintReaderCase_Url        InputValidationRule_ConstraintReaderCase = 8
+)
+
+func (r *inputValidationRuleReadonly) WhichConstraint() InputValidationRule_ConstraintReaderCase {
+	switch (*InputValidationRule)(r).GetConstraint().(type) {
+	case *InputValidationRule_Required:
+		return InputValidationRule_ConstraintReaderCase_Required
+	case *InputValidationRule_NonZero:
+		return InputValidationRule_ConstraintReaderCase_NonZero
+	case *InputValidationRule_MaxBytes:
+		return InputValidationRule_ConstraintReaderCase_MaxBytes
+	case *InputValidationRule_ExactBytes:
+		return InputValidationRule_ConstraintReaderCase_ExactBytes
+	case *InputValidationRule_Regex:
+		return InputValidationRule_ConstraintReaderCase_Regex
+	case *InputValidationRule_Url:
+		return InputValidationRule_ConstraintReaderCase_Url
+	default:
+		return InputValidationRule_ConstraintReaderCase_Unset
+	}
+}
+
+func (r *inputValidationRuleReadonly) Mutate() *InputValidationRule {
+	return (*InputValidationRule)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this InputValidationRule.
+func (m *InputValidationRule) AsReader() InputValidationRuleReader {
+	if m == nil {
+		return nil
+	}
+	return (*inputValidationRuleReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this InputValidationRule.
+func (m *InputValidationRule) Mutate() *InputValidationRule {
+	return m.CloneVT()
+}
+
+// InputValidationRuleListReader provides read-only iteration over []*InputValidationRule.
+type InputValidationRuleListReader interface {
+	Len() int
+	Get(i int) InputValidationRuleReader
+	Range(yield func(int, InputValidationRuleReader) bool)
+}
+
+type inputValidationRuleListReadonly []*InputValidationRule
+
+func (l inputValidationRuleListReadonly) Len() int { return len(l) }
+
+func (l inputValidationRuleListReadonly) Get(i int) InputValidationRuleReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l inputValidationRuleListReadonly) Range(yield func(int, InputValidationRuleReader) bool) {
+	for i, v := range l {
+		var r InputValidationRuleReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewInputValidationRuleListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewInputValidationRuleListReader(s []*InputValidationRule) InputValidationRuleListReader {
+	return inputValidationRuleListReadonly(s)
+}
+
 // TimestampReader provides read-only access to Timestamp.
 // Call Mutate() to obtain a mutable clone.
 type TimestampReader interface {

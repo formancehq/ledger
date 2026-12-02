@@ -5,10 +5,13 @@ import (
 	proto "github.com/formancehq/ledger/v3/internal/proto"
 )
 
-// ValidateInput checks declared direct-field input requirements.
+// ValidateInput checks declared input requirements on this message.
 func (m *LedgerScopedOrder) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "raft.LedgerScopedOrder", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
+	}
+	if m == nil || m.GetPayload() == nil {
+		return &proto.OrderPayloadRequired{FieldError: proto.FieldError{Message: "raft.LedgerScopedOrder", Path: "payload", Rule: "required_oneof", PublicMessage: "order payload is required", Code: "ORDER_PAYLOAD_REQUIRED"}}
 	}
 	return nil
 }

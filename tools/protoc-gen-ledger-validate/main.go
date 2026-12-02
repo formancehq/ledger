@@ -30,6 +30,8 @@ const (
 	requiredOneofExtensionName     = "common.required_oneof_for_input"
 	oneofErrorMessageExtensionName = "common.oneof_input_error_message"
 	oneofErrorCodeExtensionName    = "common.oneof_input_error_code"
+	inputRulesExtensionName        = "common.input_rules"
+	oneofInputRuleExtensionName    = "common.oneof_input_rule"
 )
 
 type fieldRule struct {
@@ -70,7 +72,7 @@ func main() { protogen.Options{}.Run(generate) }
 
 func generate(gen *protogen.Plugin) error {
 	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
-	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension protoreflect.ExtensionDescriptor
+	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, oneofInputRuleExtension protoreflect.ExtensionDescriptor
 	for _, file := range gen.Files {
 		for _, candidate := range file.Extensions {
 			switch string(candidate.Desc.FullName()) {
@@ -100,6 +102,10 @@ func generate(gen *protogen.Plugin) error {
 				oneofErrorMessageExtension = candidate.Desc
 			case oneofErrorCodeExtensionName:
 				oneofErrorCodeExtension = candidate.Desc
+			case inputRulesExtensionName:
+				inputRulesExtension = candidate.Desc
+			case oneofInputRuleExtensionName:
+				oneofInputRuleExtension = candidate.Desc
 			}
 		}
 	}
@@ -124,7 +130,10 @@ func generate(gen *protogen.Plugin) error {
 	if err := resolver.RegisterExtension(dynamicpb.NewExtensionType(nonZeroExtension)); err != nil {
 		return fmt.Errorf("register extension: %w", err)
 	}
-	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension} {
+	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, oneofInputRuleExtension} {
+		if extension == nil {
+			continue
+		}
 		if err := resolver.RegisterExtension(dynamicpb.NewExtensionType(extension)); err != nil {
 			return fmt.Errorf("register extension: %w", err)
 		}
@@ -141,6 +150,16 @@ func generate(gen *protogen.Plugin) error {
 			}
 			var fields []fieldRule
 			for _, field := range message.Fields {
+				structured, err := readStructuredFieldRules(field, inputRulesExtension, resolver)
+				if err != nil {
+					return err
+				}
+				for _, rule := range structured {
+					if err := registerErrorCode(field.Desc.FullName(), rule.errorCode, rule.errorMessage, codes, typeNames); err != nil {
+						return err
+					}
+					fields = append(fields, rule)
+				}
 				present, required, err := readRule(field, requiredExtension, resolver)
 				if err != nil {
 					return err
@@ -180,6 +199,9 @@ func generate(gen *protogen.Plugin) error {
 				urlPresent, url, err := readURLRule(field, urlExtension, resolver)
 				if err != nil {
 					return err
+				}
+				if len(structured) > 0 && (present || nonZeroPresent || maxPresent || exactPresent || regexPresent || urlPresent || messagePresent || codePresent || regexMessagePresent || regexCodePresent) {
+					return fmt.Errorf("%s: cannot mix input_rules with legacy input annotations", field.Desc.FullName())
 				}
 				if present && !required {
 					return fmt.Errorf("%s: required_for_input=false is invalid; remove the annotation", field.Desc.FullName())
@@ -249,6 +271,16 @@ func generate(gen *protogen.Plugin) error {
 			}
 			var oneofs []oneofRule
 			for _, oneof := range message.Oneofs {
+				structured, err := readStructuredOneofRule(oneof, oneofInputRuleExtension, resolver)
+				if err != nil {
+					return err
+				}
+				if structured != nil {
+					if err := registerErrorCode(oneof.Desc.FullName(), structured.errorCode, structured.errorMessage, codes, typeNames); err != nil {
+						return err
+					}
+					oneofs = append(oneofs, *structured)
+				}
 				present, required, err := readBoolOption(oneof.Desc, requiredOneofExtension, resolver)
 				if err != nil {
 					return err
@@ -260,6 +292,9 @@ func generate(gen *protogen.Plugin) error {
 				codePresent, errorCode, err := readStringOption(oneof.Desc, oneofErrorCodeExtension, resolver)
 				if err != nil {
 					return err
+				}
+				if structured != nil && (present || messagePresent || codePresent) {
+					return fmt.Errorf("%s: cannot mix oneof_input_rule with legacy oneof annotations", oneof.Desc.FullName())
 				}
 				if !present {
 					if messagePresent || codePresent {
@@ -292,7 +327,7 @@ func generate(gen *protogen.Plugin) error {
 						return fmt.Errorf("%s: oneof name collides with generated ValidateInput method", oneof.Desc.FullName())
 					}
 				}
-				slices.SortFunc(fields, func(a, b fieldRule) int { return int(a.field.Desc.Number() - b.field.Desc.Number()) })
+				slices.SortStableFunc(fields, func(a, b fieldRule) int { return int(a.field.Desc.Number() - b.field.Desc.Number()) })
 				messages = append(messages, messageRules{message, fields, oneofs})
 			}
 			for _, nested := range message.Messages {
@@ -469,7 +504,11 @@ func readURLRule(field *protogen.Field, extension protoreflect.ExtensionDescript
 	if err != nil || !present {
 		return present, nil, err
 	}
-	message := value.Message()
+	rule, err := parseURLRule(field.Desc.FullName(), value.Message())
+	return err == nil, rule, err
+}
+
+func parseURLRule(name protoreflect.FullName, message protoreflect.Message) (*urlRule, error) {
 	fields := message.Descriptor().Fields()
 	get := func(name string) protoreflect.Value { return message.Get(fields.ByName(protoreflect.Name(name))) }
 	rule := &urlRule{
@@ -482,11 +521,110 @@ func readURLRule(field *protogen.Field, extension protoreflect.ExtensionDescript
 	for i := 0; i < list.Len(); i++ {
 		scheme := list.Get(i).String()
 		if scheme == "" || scheme != strings.ToLower(scheme) || !regexp.MustCompile(`^[a-z][a-z0-9+.-]*$`).MatchString(scheme) {
-			return false, nil, fmt.Errorf("%s: URL schemes must be lowercase RFC 3986 schemes", field.Desc.FullName())
+			return nil, fmt.Errorf("%s: URL schemes must be lowercase RFC 3986 schemes", name)
 		}
 		rule.schemes = append(rule.schemes, scheme)
 	}
-	return true, rule, nil
+	return rule, nil
+}
+
+func readStructuredFieldRules(field *protogen.Field, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) ([]fieldRule, error) {
+	if extension == nil {
+		return nil, nil
+	}
+	present, value, err := readOption(field.Desc, extension, resolver)
+	if err != nil || !present {
+		return nil, err
+	}
+	if field.Desc.IsList() || field.Desc.IsMap() || field.Desc.ContainingOneof() != nil && !field.Desc.ContainingOneof().IsSynthetic() {
+		return nil, fmt.Errorf("%s: input validation requires a singular field outside a oneof", field.Desc.FullName())
+	}
+	list := value.List()
+	rules := make([]fieldRule, 0, list.Len())
+	seen := make(map[protoreflect.Name]bool)
+	for i := 0; i < list.Len(); i++ {
+		msg := list.Get(i).Message()
+		fields := msg.Descriptor().Fields()
+		get := func(name string) protoreflect.Value { return msg.Get(fields.ByName(protoreflect.Name(name))) }
+		constraint := msg.WhichOneof(msg.Descriptor().Oneofs().ByName("constraint"))
+		if constraint == nil {
+			return nil, fmt.Errorf("%s: input rule requires a constraint", field.Desc.FullName())
+		}
+		if seen[constraint.Name()] {
+			return nil, fmt.Errorf("%s: duplicate input constraint %s", field.Desc.FullName(), constraint.Name())
+		}
+		seen[constraint.Name()] = true
+		rule := fieldRule{field: field, errorMessage: get("error_message").String(), errorCode: get("error_code").String()}
+		if rule.errorMessage == "" || rule.errorCode == "" {
+			return nil, fmt.Errorf("%s: input rule requires an error message and code", field.Desc.FullName())
+		}
+		switch constraint.Name() {
+		case "required":
+			if !msg.Get(constraint).Bool() || !field.Desc.HasPresence() {
+				return nil, fmt.Errorf("%s: required input rule needs true and explicit presence", field.Desc.FullName())
+			}
+			rule.required = true
+		case "non_zero":
+			if !msg.Get(constraint).Bool() || field.Desc.Kind() == protoreflect.MessageKind || field.Desc.Kind() == protoreflect.GroupKind {
+				return nil, fmt.Errorf("%s: non_zero input rule needs true and a scalar", field.Desc.FullName())
+			}
+			rule.nonZero = true
+		case "max_bytes", "exact_bytes":
+			if constraint.Name() == "max_bytes" && seen["exact_bytes"] || constraint.Name() == "exact_bytes" && seen["max_bytes"] {
+				return nil, fmt.Errorf("%s: max_bytes and exact_bytes cannot be combined", field.Desc.FullName())
+			}
+			if field.Desc.Kind() != protoreflect.StringKind && field.Desc.Kind() != protoreflect.BytesKind || msg.Get(constraint).Uint() == 0 {
+				return nil, fmt.Errorf("%s: byte limit needs a positive value and string or bytes field", field.Desc.FullName())
+			}
+			if constraint.Name() == "max_bytes" {
+				rule.maxBytes = msg.Get(constraint).Uint()
+			} else {
+				rule.exactBytes = msg.Get(constraint).Uint()
+			}
+		case "regex":
+			rule.regex = msg.Get(constraint).String()
+			if field.Desc.Kind() != protoreflect.StringKind || rule.regex == "" {
+				return nil, fmt.Errorf("%s: regex input rule needs a non-empty pattern and string field", field.Desc.FullName())
+			}
+			if _, err := regexp.Compile(rule.regex); err != nil {
+				return nil, fmt.Errorf("%s: invalid regex input rule: %w", field.Desc.FullName(), err)
+			}
+			rule.regexMessage, rule.regexCode = rule.errorMessage, rule.errorCode
+		case "url":
+			if field.Desc.Kind() != protoreflect.StringKind {
+				return nil, fmt.Errorf("%s: URL input rule needs a string field", field.Desc.FullName())
+			}
+			rule.url, err = parseURLRule(field.Desc.FullName(), msg.Get(constraint).Message())
+			if err != nil {
+				return nil, err
+			}
+		default:
+			return nil, fmt.Errorf("%s: unsupported input constraint %s", field.Desc.FullName(), constraint.Name())
+		}
+		rules = append(rules, rule)
+	}
+	return rules, nil
+}
+
+func readStructuredOneofRule(oneof *protogen.Oneof, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) (*oneofRule, error) {
+	if extension == nil {
+		return nil, nil
+	}
+	present, value, err := readOption(oneof.Desc, extension, resolver)
+	if err != nil || !present {
+		return nil, err
+	}
+	msg := value.Message()
+	fields := msg.Descriptor().Fields()
+	constraint := msg.WhichOneof(msg.Descriptor().Oneofs().ByName("constraint"))
+	if oneof.Desc.IsSynthetic() || constraint == nil || constraint.Name() != "required" || !msg.Get(constraint).Bool() {
+		return nil, fmt.Errorf("%s: oneof input rule requires a real oneof and required: true", oneof.Desc.FullName())
+	}
+	rule := &oneofRule{oneof: oneof, errorMessage: msg.Get(fields.ByName("error_message")).String(), errorCode: msg.Get(fields.ByName("error_code")).String()}
+	if rule.errorMessage == "" || rule.errorCode == "" {
+		return nil, fmt.Errorf("%s: oneof input rule requires an error message and code", oneof.Desc.FullName())
+	}
+	return rule, nil
 }
 
 func readStringOption(desc protoreflect.Descriptor, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) (bool, string, error) {
