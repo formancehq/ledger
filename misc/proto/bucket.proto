@@ -196,14 +196,18 @@ service BucketService {
 
 message GetAccountRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   string address = 2 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger account address must not be empty",
-    (common.input_error_code) = "ACCOUNT_ADDRESS_EMPTY"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger account address must not be empty"
+      error_code: "ACCOUNT_ADDRESS_EMPTY"
+    }
   ];
   // checkpoint_id, when non-zero, reads from a query checkpoint instead of the live store
   fixed64 checkpoint_id = 3;
@@ -215,9 +219,11 @@ message GetAccountRequest {
 
 message GetTransactionRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   fixed64 transaction_id = 2;
   // checkpoint_id, when non-zero, reads from a query checkpoint instead of the live store
@@ -231,18 +237,22 @@ message GetTransactionResponse {
 
 message ListTransactionsRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   common.ListOptions options = 2;
 }
 
 message ListAccountsRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   common.ListOptions options = 2;
 }
@@ -269,9 +279,11 @@ message ListLedgersRequest {
 
 message GetLedgerRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   common.ReadOptions read = 2;
 }
@@ -518,15 +530,19 @@ message SaveNumscriptRequest {
 // "" / "latest" for the greatest stored semver.
 message GetNumscriptRequest {
   string name = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "numscript name is required",
-    (common.input_error_code) = "NUMSCRIPT_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "numscript name is required"
+      error_code: "NUMSCRIPT_NAME_REQUIRED"
+    }
   ];
   string version = 2; // "" = latest (greatest stored semver)
   string ledger = 3 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   common.ReadOptions read = 4;
 }
@@ -534,9 +550,11 @@ message GetNumscriptRequest {
 // ListNumscriptsRequest lists all numscripts for a ledger (greatest version of each).
 message ListNumscriptsRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   common.ListOptions options = 2;
 }
@@ -544,14 +562,18 @@ message ListNumscriptsRequest {
 // ListNumscriptVersionsRequest lists every stored version of a single numscript.
 message ListNumscriptVersionsRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   string name = 2 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "numscript name is required",
-    (common.input_error_code) = "NUMSCRIPT_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "numscript name is required"
+      error_code: "NUMSCRIPT_NAME_REQUIRED"
+    }
   ];
   common.ReadOptions read = 3;
 }
@@ -569,14 +591,18 @@ message ListNumscriptVersionsResponse {
 // one tick interval of lag behind the live FSM.
 message GetTemplateUsageRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   string name = 2 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "numscript name is required",
-    (common.input_error_code) = "NUMSCRIPT_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "numscript name is required"
+      error_code: "NUMSCRIPT_NAME_REQUIRED"
+    }
   ];
 }
 
@@ -1130,9 +1156,11 @@ message GetAuditEntryRequest {
 message ListLogsRequest {
   // ledger is the required ledger name to scope the log listing.
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   common.ListOptions options = 2;
 }
@@ -1161,9 +1189,11 @@ message GetEventsSinksResponse {
 
 message GetMetadataSchemaStatusRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
 }
 
@@ -1185,9 +1215,11 @@ message MetadataFieldStatus {
 
 message AnalyzeAccountsRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   // variable_threshold is the max distinct children before a trie node is classified
   // as variable. 0 uses the default (10).
@@ -1253,9 +1285,11 @@ enum PatternSegmentType {
 
 message AnalyzeTransactionsRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   // variable_threshold is the max distinct children before a trie node is classified
   // as variable. 0 uses the default (10).
@@ -1339,9 +1373,11 @@ message UpdatePreparedQueryRequest {
   // Required by admission: replaces the query target along with the filter.
   // Presence is tracked so omission can be rejected even when ACCOUNTS is 0.
   optional common.QueryTarget target = 4 [
-    (common.required_for_input) = true,
-    (common.input_error_message) = "prepared query target is required",
-    (common.input_error_code) = "PREPARED_QUERY_TARGET_REQUIRED"
+    (common.input_rules) = {
+      required: true
+      error_message: "prepared query target is required"
+      error_code: "PREPARED_QUERY_TARGET_REQUIRED"
+    }
   ];
 }
 
@@ -1352,9 +1388,11 @@ message DeletePreparedQueryRequest {
 
 message ListPreparedQueriesRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
 }
 
@@ -1364,14 +1402,18 @@ message ListPreparedQueriesResponse {
 
 message ExecutePreparedQueryRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   string query_name = 2 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "prepared query name is required",
-    (common.input_error_code) = "PREPARED_QUERY_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "prepared query name is required"
+      error_code: "PREPARED_QUERY_NAME_REQUIRED"
+    }
   ];
   map<string, common.ParameterValue> parameters = 3;
   // LIST defaults zero to 100 and clamps values above 1000 to 1000 before
@@ -1423,9 +1465,11 @@ message GetIndexStatusResponse {
 message GetIndexRequest {
   string ledger = 1;
   common.IndexID id = 2 [
-    (common.required_for_input) = true,
-    (common.input_error_message) = "id is required",
-    (common.input_error_code) = "ID_REQUIRED"
+    (common.input_rules) = {
+      required: true
+      error_message: "id is required"
+      error_code: "ID_REQUIRED"
+    }
   ];
 }
 
@@ -1435,9 +1479,11 @@ message GetIndexRequest {
 message GetIndexEntryStatusRequest {
   string ledger = 1;
   common.IndexID id = 2 [
-    (common.required_for_input) = true,
-    (common.input_error_message) = "id is required",
-    (common.input_error_code) = "ID_REQUIRED"
+    (common.input_rules) = {
+      required: true
+      error_message: "id is required"
+      error_code: "ID_REQUIRED"
+    }
   ];
 }
 
@@ -1491,9 +1537,11 @@ message ListIndexesRequest {
 
 message GetLedgerStatsRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   // checkpoint_id, when non-zero, reads from a query checkpoint instead of the live store
   fixed64 checkpoint_id = 2;
@@ -1501,9 +1549,11 @@ message GetLedgerStatsRequest {
 
 message AggregateVolumesRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   common.QueryFilter filter = 2;
   // When true, assets sharing the same base (e.g. USD/2, USD/4) are merged
@@ -1680,15 +1730,19 @@ enum InspectIndexMode {
 
 message InspectIndexRequest {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   common.TargetType target_type = 2;
   string metadata_key = 3 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "key is required",
-    (common.input_error_code) = "METADATA_KEY_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "key is required"
+      error_code: "METADATA_KEY_REQUIRED"
+    }
   ];
   InspectIndexMode mode = 4;
   // Values or facets per page. 0 selects 100; values above 10000 are capped

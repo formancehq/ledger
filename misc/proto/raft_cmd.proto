@@ -92,11 +92,18 @@ message OrderTechnical {
 // their own ledger field.
 message LedgerScopedOrder {
   string ledger = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "ledger name is required",
-    (common.input_error_code) = "LEDGER_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    }
   ];
   oneof payload {
+    option (common.oneof_input_rule) = {
+      required: true
+      error_message: "order payload is required"
+      error_code: "ORDER_PAYLOAD_REQUIRED"
+    };
     LedgerApplyOrder apply = 2;
     CreateLedgerOrder create_ledger = 3;
     DeleteLedgerOrder delete_ledger = 4;
@@ -132,17 +139,21 @@ message SystemScopedOrder {
 
 message CreatePreparedQueryOrder {
   common.PreparedQuery query = 1 [
-    (common.required_for_input) = true,
-    (common.input_error_message) = "prepared query payload is required",
-    (common.input_error_code) = "PREPARED_QUERY_REQUIRED"
+    (common.input_rules) = {
+      required: true
+      error_message: "prepared query payload is required"
+      error_code: "PREPARED_QUERY_REQUIRED"
+    }
   ];
 }
 
 message UpdatePreparedQueryOrder {
   string name = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "prepared query name is required",
-    (common.input_error_code) = "PREPARED_QUERY_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "prepared query name is required"
+      error_code: "PREPARED_QUERY_NAME_REQUIRED"
+    }
   ];
   common.QueryFilter filter = 2;
   // Omitted by historical orders and existing clients, in which case the
@@ -152,17 +163,21 @@ message UpdatePreparedQueryOrder {
 
 message DeletePreparedQueryOrder {
   string name = 1 [
-    (common.non_zero_for_input) = true,
-    (common.input_error_message) = "prepared query name is required",
-    (common.input_error_code) = "PREPARED_QUERY_NAME_REQUIRED"
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "prepared query name is required"
+      error_code: "PREPARED_QUERY_NAME_REQUIRED"
+    }
   ];
 }
 
 message AddEventsSinkOrder {
   common.SinkConfig config = 1 [
-    (common.required_for_input) = true,
-    (common.input_error_message) = "sink name and one sink type are required",
-    (common.input_error_code) = "SINK_CONFIG_INCOMPLETE"
+    (common.input_rules) = {
+      required: true
+      error_message: "sink name and one sink type are required"
+      error_code: "SINK_CONFIG_INCOMPLETE"
+    }
   ];
 }
 
@@ -175,9 +190,11 @@ message RemoveEventsSinkOrder {
 message RegisterSigningKeyOrder {
   string key_id = 1;
   bytes public_key = 2 [
-    (common.exact_bytes_for_input) = 32,
-    (common.input_error_message) = "signing key public_key must be exactly 32 bytes (Ed25519)",
-    (common.input_error_code) = "SIGNING_KEY_INVALID_LENGTH"
+    (common.input_rules) = {
+      exact_bytes: 32
+      error_message: "signing key public_key must be exactly 32 bytes (Ed25519)"
+      error_code: "SIGNING_KEY_INVALID_LENGTH"
+    }
   ];
   string parent_key_id = 3;
 }
@@ -358,9 +375,11 @@ message AddAccountTypeOrder {
 // RemoveAccountTypeOrder removes an account type from the ledger.
 message RemoveAccountTypeOrder {
   string name = 1 [
-    (common.max_bytes_for_input) = 256,
-    (common.input_error_message) = "account type name exceeds maximum length of 256 bytes",
-    (common.input_error_code) = "ACCOUNT_TYPE_NAME_TOO_LONG"
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "account type name exceeds maximum length of 256 bytes"
+      error_code: "ACCOUNT_TYPE_NAME_TOO_LONG"
+    }
   ];
 }
 
@@ -386,9 +405,11 @@ message CreateTransactionOrder {
   common.Script script = 2;
   common.Timestamp timestamp = 3;
   string reference = 4 [
-    (common.max_bytes_for_input) = 4096,
-    (common.input_error_message) = "transaction reference exceeds maximum length of 4096 bytes",
-    (common.input_error_code) = "TRANSACTION_REFERENCE_TOO_LONG"
+    (common.input_rules) = {
+      max_bytes: 4096
+      error_message: "transaction reference exceeds maximum length of 4096 bytes"
+      error_code: "TRANSACTION_REFERENCE_TOO_LONG"
+    }
   ];
   map<string, common.MetadataValue> metadata = 5;
   map<string, common.MetadataMap> account_metadata = 6;
@@ -406,9 +427,11 @@ message ExecuteNumscriptOrder {
   map<string, common.MetadataValue> metadata = 4;
   map<string, common.MetadataMap> account_metadata = 5;
   string reference = 6 [
-    (common.max_bytes_for_input) = 4096,
-    (common.input_error_message) = "transaction reference exceeds maximum length of 4096 bytes",
-    (common.input_error_code) = "TRANSACTION_REFERENCE_TOO_LONG"
+    (common.input_rules) = {
+      max_bytes: 4096
+      error_message: "transaction reference exceeds maximum length of 4096 bytes"
+      error_code: "TRANSACTION_REFERENCE_TOO_LONG"
+    }
   ];
 }
 

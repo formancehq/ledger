@@ -16,6 +16,22 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
+func TestValidateOrder_LedgerScopedPayloadRequired(t *testing.T) {
+	t.Parallel()
+
+	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger"}}}
+	err := validateOrder(order)
+	var payloadRequired *proto.OrderPayloadRequired
+	require.ErrorAs(t, err, &payloadRequired)
+	require.Equal(t, "payload", payloadRequired.Path)
+	require.Equal(t, "required_oneof", payloadRequired.Rule)
+	require.Equal(t, "ORDER_PAYLOAD_REQUIRED", payloadRequired.Code)
+
+	// The rule checks oneof selection, not the contents of a selected arm.
+	order.GetLedgerScoped().Payload = &raftcmdpb.LedgerScopedOrder_DeleteLedger{}
+	require.NoError(t, validateOrder(order))
+}
+
 func TestGeneratedInputByteLimitBoundaries(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

@@ -21,8 +21,11 @@ package common;
 option go_package = "github.com/formancehq/ledger/v3/internal/proto/commonpb";
 import "google/protobuf/descriptor.proto";
 message InputURLRule { repeated string schemes = 1; bool allow_empty_host = 2; bool split_commas = 3; bool trim_space = 4; bool parse_with_net_url = 5; }
+message InputValidationRule { string error_message = 1; string error_code = 2; oneof constraint { bool required = 3; bool non_zero = 4; uint32 max_bytes = 5; uint32 exact_bytes = 6; string regex = 7; InputURLRule url = 8; } }
 extend google.protobuf.FieldOptions { bool required_for_input = 71006; bool non_zero_for_input = 71007; uint32 max_bytes_for_input = 71008; uint32 exact_bytes_for_input = 71009; string input_error_message = 71010; string input_error_code = 71011; string regex_for_input = 71015; string regex_input_error_message = 71016; string regex_input_error_code = 71017; InputURLRule url_for_input = 71018; }
+extend google.protobuf.FieldOptions { repeated InputValidationRule input_rules = 71019; }
 extend google.protobuf.OneofOptions { bool required_oneof_for_input = 71012; string oneof_input_error_message = 71013; string oneof_input_error_code = 71014; }
+extend google.protobuf.OneofOptions { InputValidationRule oneof_input_rule = 71020; }
 enum Mode { MODE_UNSPECIFIED = 0; MODE_ACTIVE = 1; }
 message Sample { FIELD }
 `
@@ -62,6 +65,13 @@ message Sample { FIELD }
 		{"oneof missing code", `oneof choice { option (common.required_oneof_for_input) = true; option (common.oneof_input_error_message) = "choice required"; string value = 1; }`, "non-empty oneof_input_error_code"},
 		{"oneof orphan error", `oneof choice { option (common.oneof_input_error_message) = "choice required"; string value = 1; }`, "requires a required oneof rule"},
 		{"oneof invalid code", `oneof choice { option (common.required_oneof_for_input) = true; option (common.oneof_input_error_message) = "choice required"; option (common.oneof_input_error_code) = "bad_code"; string value = 1; }`, "UPPER_SNAKE_CASE"},
+		{"structured missing constraint", `string value = 1 [(common.input_rules) = { error_message: "bad" error_code: "BAD" }];`, "requires a constraint"},
+		{"structured duplicate constraint", `string value = 1 [(common.input_rules) = { non_zero: true error_message: "bad" error_code: "BAD" }, (common.input_rules) = { non_zero: true error_message: "bad" error_code: "BAD" }];`, "duplicate input constraint"},
+		{"structured missing error", `string value = 1 [(common.input_rules) = { non_zero: true error_code: "BAD" }];`, "requires an error message and code"},
+		{"structured mixed legacy", `string value = 1 [(common.input_rules) = { non_zero: true error_message: "bad" error_code: "BAD" }, (common.non_zero_for_input) = true];`, "cannot mix input_rules"},
+		{"structured conflicting limits", `string value = 1 [(common.input_rules) = { max_bytes: 8 error_message: "bad" error_code: "BAD" }, (common.input_rules) = { exact_bytes: 8 error_message: "bad" error_code: "BAD" }];`, "cannot be combined"},
+		{"structured oneof wrong constraint", `oneof choice { option (common.oneof_input_rule) = { non_zero: true error_message: "bad" error_code: "BAD" }; string value = 1; }`, "requires a real oneof and required: true"},
+		{"structured oneof mixed legacy", `oneof choice { option (common.oneof_input_rule) = { required: true error_message: "bad" error_code: "BAD" }; option (common.required_oneof_for_input) = true; string value = 1; }`, "cannot mix oneof_input_rule"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "_")+".proto")
@@ -98,6 +108,8 @@ string color = 17 [(common.max_bytes_for_input) = 32, (common.input_error_messag
 string endpoint = 18 [(common.url_for_input) = { schemes: "https" }, (common.input_error_message) = "invalid endpoint", (common.input_error_code) = "ENDPOINT_INVALID"];
 string tag = 19 [(common.regex_for_input) = "^[A-Z]+$", (common.regex_input_error_message) = "invalid tag", (common.regex_input_error_code) = "TAG_INVALID"];`
 	fields += `
+string structured = 20 [(common.input_rules) = { non_zero: true error_message: "missing value" error_code: "STRUCTURED_REQUIRED" }, (common.input_rules) = { max_bytes: 8 error_message: "value too long" error_code: "STRUCTURED_TOO_LONG" }];`
+	fields += `
 oneof choice { option (common.required_oneof_for_input) = true; option (common.oneof_input_error_message) = "choice is required"; option (common.oneof_input_error_code) = "CHOICE_REQUIRED"; string text = 15; int32 number = 16; }`
 	if err := os.WriteFile(fixture, []byte(strings.Replace(definitions, "FIELD", fields, 1)), 0o600); err != nil {
 		t.Fatal(err)
@@ -110,7 +122,7 @@ oneof choice { option (common.required_oneof_for_input) = true; option (common.o
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`, `m.GetChoice() == nil`, `len(m.Color) > 32`, `ledgerInputRegexSample_Color.MatchString(m.GetColor())`, `ledgerInputRegexSample_Tag.MatchString(m.GetTag())`, `proto.ValidInputURL(m.GetEndpoint()`} {
+	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`, `m.GetChoice() == nil`, `len(m.Color) > 32`, `ledgerInputRegexSample_Color.MatchString(m.GetColor())`, `ledgerInputRegexSample_Tag.MatchString(m.GetTag())`, `proto.ValidInputURL(m.GetEndpoint()`, `proto.StructuredRequired`, `proto.StructuredTooLong`} {
 		if !strings.Contains(string(generated), check) {
 			t.Errorf("generated validator missing %q: %s", check, generated)
 		}
