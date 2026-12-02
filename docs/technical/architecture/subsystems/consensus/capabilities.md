@@ -209,23 +209,13 @@ also serves non-FSM reads. For example, the exact aggregate totals change
 stored-asset inventory also reads through `plan.Builder.AggregateVolumes`. No
 order, proposal, or apply rule changes.
 
-The gosec annotations in order processing, plan coverage, and node read-index
-tracing preserve the existing conversions. The restore marker keeps the same
-bytes and atomic rename, with owner-only permissions for newly created files.
-These changes leave committed apply, replay, and capability declarations
-unchanged; mixed-version voters use the same Raft and audit encodings.
-
-The granular index-scope change adds `AuthScope` and `DynamicAuthResolver`
-values in `common.proto` solely for public-service authorization policy
-metadata. All index read RPCs now have fixed `ReadIndexes` policies; clients
-with only `ReadLedger` or `ReadOps` must update their grants. Index mutations
-require `WriteIndexes` before admission, without a `WriteLedger` fallback.
-These enum values are not carried by proposals, Raft entries, snapshots,
-backups, or audit records. CreateIndex and DropIndex still produce identical
-orders and apply identically on every voter. Authorization runs before
-proposal admission on the receiving server, so an older server may reject a
-new index-only token during a rolling upgrade, but mixed voters execute any
-accepted order identically. No capability ID or persisted migration is needed.
+The public client boundary moves backend-only messages from `common.proto` to
+`internal_state.proto` without changing their package, message names, fields,
+numbers, or wire types. `raft_cmd.proto` imports the new file so the same
+persisted message types remain available to proposals. Serialized Raft entries,
+snapshots, and audit data keep the same bytes and apply semantics; only the
+source file and Go descriptor owner change. No capability or persisted-state
+migration is needed for this relocation.
 
 Removing `FailureDetails()` from uncommitted failures changes only Go types in
 order processing. Every committed entry applies identically on old and new

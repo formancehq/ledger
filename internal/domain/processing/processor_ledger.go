@@ -46,8 +46,8 @@ func processCreateLedger(ledger string, order *raftcmdpb.CreateLedgerOrder, ctx 
 	// frozen outcome hash disagree with the checker's hash re-derived from
 	// the audited order (EN-1533). Nil map values are rejected by the pattern
 	// parser before cloning, so every entry cloned below is guaranteed non-nil.
-	// RC.5 already validates every live creation, including unmarked proposals
-	// from an old leader. Only pre-RC.5 audit replay keeps the legacy rule.
+	// RC.5 validates every live creation, including unmarked proposals from an
+	// old leader. Only pre-RC.5 audit replay keeps the legacy rule.
 	validateInitialTypes := !ctx.auditReplay || ctx.hasCapability(capabilities.StrictAccountTypes)
 	var canonicalAccountTypes map[string]*commonpb.AccountType
 	var parsedAccountTypes map[string][]accounttype.PatternSegment
