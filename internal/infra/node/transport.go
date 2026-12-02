@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/protoadapt"
 
@@ -33,6 +34,16 @@ type Transport interface {
 	RecvMediumPriority() <-chan []*raftpb.Message
 	RecvLowPriority() <-chan []*raftpb.Message
 	Send(msg []*raftpb.Message)
+}
+
+// These sizes include the length-delimited field framing in raft_transport.proto:
+// RaftRequestBatch.messages = 1 and SendMessageRequest.raft = 1.
+func raftRequestMessageWireSize(message *rafttransportpb.RaftRequestMessage) int {
+	return protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(message))
+}
+
+func raftRequestWireSize(batchPayloadSize int) int {
+	return protowire.SizeTag(1) + protowire.SizeBytes(batchPayloadSize)
 }
 
 // DefaultTransport handles network communication between Raft nodes using gRPC
@@ -766,6 +777,8 @@ type peerConnection struct {
 	nodeID                 uint64
 	clusterID              string
 	bufferSize             int
+	requestMaxBytes        int
+	probeTicks             <-chan time.Time // injected probe schedule for transport tests
 	pendingResponseCounter metric.Int64UpDownCounter
 	pingLatency            metric.Float64Histogram
 	reconnected            chan struct{}
@@ -1037,9 +1050,16 @@ func (l *connectionLiveness) expired(now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	return (!l.sendAt.IsZero() && now.Sub(l.sendAt) >= transportLivenessTimeout) ||
-		(!l.probeAt.IsZero() && now.Sub(l.probeAt) >= transportLivenessTimeout) ||
-		now.Sub(l.lastProbe) >= transportLivenessTimeout
+	if !l.probeAt.IsZero() && now.Sub(l.probeAt) >= transportLivenessTimeout {
+		return true
+	}
+	if !l.sendAt.IsZero() {
+		// A healthy flush may overlap the next probe deadline. The send has
+		// its own deadline; the peer loop probes again after the flush.
+		return now.Sub(l.sendAt) >= transportLivenessTimeout
+	}
+
+	return now.Sub(l.lastProbe) >= transportLivenessTimeout
 }
 
 func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn) (bool, error) {
@@ -1224,101 +1244,13 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 		}(ps)
 	}
 
-	pingInterval := time.NewTicker(transportProbeInterval)
-	defer pingInterval.Stop()
-	opts := proto.MarshalOptions{}
-
-	// sendMessages handles sending a batch of raft messages on the specified stream
-	sendMessages := func(stream grpc.BidiStreamingClient[rafttransportpb.SendMessageRequest, rafttransportpb.SendMessageResponse], msgs []*raftpb.Message) error {
-		if len(msgs) == 0 {
-			return nil
-		}
-
-		raftMessages := make([]*rafttransportpb.RaftRequestMessage, 0, len(msgs))
-		messageIDs := make([]uint64, 0, len(msgs))
-
-		mu.Lock()
-		for _, msg := range msgs {
-			data, err := opts.MarshalAppend(conn.buf[:0], protoadapt.MessageV2Of(msg))
-			if err != nil {
-				conn.logger.
-					WithFields(map[string]any{
-						"error": err,
-					}).
-					Errorf("Failed to marshal message")
-
-				continue
-			}
-
-			// Copy data since we reuse the buffer
-			dataCopy := make([]byte, len(data))
-			copy(dataCopy, data)
-
-			currentMessageID := conn.messageID
-			conn.messageID++
-			pending[currentMessageID] = msg.GetTo()
-			messageIDs = append(messageIDs, currentMessageID)
-
-			raftMessages = append(raftMessages, &rafttransportpb.RaftRequestMessage{
-				Message: dataCopy,
-				Id:      currentMessageID,
-			})
-		}
-		mu.Unlock()
-
-		if len(raftMessages) == 0 {
-			return nil
-		}
-
-		conn.pendingResponseCounter.Add(
-			context.Background(),
-			int64(len(raftMessages)),
-			metric.WithAttributeSet(conn.peerAttributes),
-		)
-
-		liveness.beginSend()
-		err := stream.Send(&rafttransportpb.SendMessageRequest{
-			Message: &rafttransportpb.SendMessageRequest_Raft{
-				Raft: &rafttransportpb.RaftRequestBatch{
-					Messages: raftMessages,
-				},
-			},
-		})
-		liveness.endSend()
-		if err != nil {
-			conn.logger.
-				WithFields(map[string]any{
-					"error": err,
-					"count": len(raftMessages),
-				}).
-				Errorf("Failed to send batch via stream")
-			mu.Lock()
-			for _, msgID := range messageIDs {
-				delete(pending, msgID)
-			}
-			mu.Unlock()
-			conn.pendingResponseCounter.Add(
-				context.Background(),
-				-int64(len(raftMessages)),
-				metric.WithAttributeSet(conn.peerAttributes),
-			)
-			// Report peer as unreachable
-			if !conn.pushUnreachable(conn.peerID) {
-				conn.logger.Errorf("Unreachable channel full, dropping unreachable")
-			}
-
-			return err
-		}
-
-		// gRPC buffered the write — clear the dedup flag so a subsequent
-		// pushMessages drop re-signals Unreachable to Raft (Progress
-		// currently in Replicate can transition back to Probe if we drop
-		// again).
-		conn.unreachableReported.Store(false)
-
-		return nil
+	probeTicks := conn.probeTicks
+	if probeTicks == nil {
+		pingInterval := time.NewTicker(transportProbeInterval)
+		defer pingInterval.Stop()
+		probeTicks = pingInterval.C
 	}
-
+	opts := proto.MarshalOptions{}
 	sendProbe := func() error {
 		probeID, ok := liveness.beginProbe()
 		if !ok {
@@ -1335,19 +1267,138 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 
 		return err
 	}
+	sendDueProbe := func() error {
+		select {
+		case <-probeTicks:
+			return sendProbe()
+		default:
+			return nil
+		}
+	}
+
+	// sendMessages handles sending a batch of raft messages on the specified stream
+	sendMessages := func(stream grpc.BidiStreamingClient[rafttransportpb.SendMessageRequest, rafttransportpb.SendMessageResponse], msgs []*raftpb.Message) error {
+		if len(msgs) == 0 {
+			return nil
+		}
+
+		raftMessages := make([]*rafttransportpb.RaftRequestMessage, 0, len(msgs))
+		requestMaxBytes := conn.requestMaxBytes
+		if requestMaxBytes == 0 {
+			requestMaxBytes = transport.GRPCMaxMsgSize
+		}
+		// Keep the serialized request, including its protobuf envelope, below
+		// the gRPC limit. Raft's per-append and in-flight limits do not bound
+		// the aggregate Ready batch received here.
+		request := &rafttransportpb.SendMessageRequest{
+			Message: &rafttransportpb.SendMessageRequest_Raft{
+				Raft: &rafttransportpb.RaftRequestBatch{},
+			},
+		}
+		batchPayloadSize := 0
+		sendBatch := func() error {
+			if len(raftMessages) == 0 {
+				return nil
+			}
+			request.GetRaft().Messages = raftMessages
+			mu.Lock()
+			for _, message := range raftMessages {
+				pending[message.GetId()] = conn.peerID
+			}
+			mu.Unlock()
+			conn.pendingResponseCounter.Add(context.Background(), int64(len(raftMessages)), metric.WithAttributeSet(conn.peerAttributes))
+			liveness.beginSend()
+			err := stream.Send(request)
+			if err != nil {
+				liveness.endSend()
+				mu.Lock()
+				unanswered := 0
+				for _, message := range raftMessages {
+					if _, ok := pending[message.GetId()]; ok {
+						delete(pending, message.GetId())
+						unanswered++
+					}
+				}
+				mu.Unlock()
+				conn.pendingResponseCounter.Add(context.Background(), -int64(unanswered), metric.WithAttributeSet(conn.peerAttributes))
+				conn.logger.WithFields(map[string]any{"error": err, "count": len(raftMessages)}).Errorf("Failed to send batch via stream")
+				if !conn.pushUnreachable(conn.peerID) {
+					conn.logger.Errorf("Unreachable channel full, dropping unreachable")
+				}
+
+				return err
+			}
+			conn.unreachableReported.Store(false)
+			raftMessages = nil
+			batchPayloadSize = 0
+
+			// A large Ready can require many flushes. Give the watchdog a
+			// response-bearing probe opportunity before the next flush.
+			err = sendDueProbe()
+			liveness.endSend()
+
+			return err
+		}
+
+		for _, msg := range msgs {
+			data, err := opts.MarshalAppend(conn.buf[:0], protoadapt.MessageV2Of(msg))
+			if err != nil {
+				conn.logger.
+					WithFields(map[string]any{
+						"error": err,
+					}).
+					Errorf("Failed to marshal message")
+
+				continue
+			}
+
+			// Copy data since we reuse the buffer
+			dataCopy := make([]byte, len(data))
+			copy(dataCopy, data)
+
+			mu.Lock()
+			currentMessageID := conn.messageID
+			conn.messageID++
+			mu.Unlock()
+			message := &rafttransportpb.RaftRequestMessage{
+				Message: dataCopy,
+				Id:      currentMessageID,
+			}
+			messageSize := raftRequestMessageWireSize(message)
+			if raftRequestWireSize(batchPayloadSize+messageSize) > requestMaxBytes {
+				if len(raftMessages) == 0 {
+					if !conn.pushUnreachable(conn.peerID) {
+						conn.logger.Errorf("Unreachable channel full, dropping unreachable")
+					}
+
+					return fmt.Errorf("raft message %d exceeds gRPC limit of %d bytes", currentMessageID, requestMaxBytes)
+				}
+				if err := sendBatch(); err != nil {
+					return err
+				}
+				if raftRequestWireSize(messageSize) > requestMaxBytes {
+					if !conn.pushUnreachable(conn.peerID) {
+						conn.logger.Errorf("Unreachable channel full, dropping unreachable")
+					}
+
+					return fmt.Errorf("raft message %d exceeds gRPC limit of %d bytes", currentMessageID, requestMaxBytes)
+				}
+			}
+			raftMessages = append(raftMessages, message)
+			batchPayloadSize += messageSize
+		}
+
+		return sendBatch()
+	}
 
 	for {
 		// Give a due probe one opportunity before the priority fast paths.
 		// Otherwise a continuously nonempty queue can starve the ticker and
 		// make the watchdog disconnect a healthy peer.
-		select {
-		case <-pingInterval.C:
-			if err := sendProbe(); err != nil {
-				drainPendingUnreachable()
+		if err := sendDueProbe(); err != nil {
+			drainPendingUnreachable()
 
-				return false, fmt.Errorf("sending probe to peer: %w", err)
-			}
-		default:
+			return false, fmt.Errorf("sending probe to peer: %w", err)
 		}
 
 		// First, try non-blocking receives in priority order (high -> medium -> low)
@@ -1409,7 +1460,7 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 			conn.logger.Errorf("Stream error: %v", err)
 
 			return false, err
-		case <-pingInterval.C:
+		case <-probeTicks:
 			if err := sendProbe(); err != nil {
 				drainPendingUnreachable()
 

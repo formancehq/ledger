@@ -320,6 +320,15 @@ explained against the `m*r` bound; if the bound no longer fits the admission
 budget, move decoding/snapshot preparation outside the serialized section and
 pass an immutable admission snapshot instead of widening the lock.
 
+## Raft transport size bound
+
+The EN-3444 Raft transport limit splits an oversized local `Ready` batch into
+multiple gRPC `SendMessageRequest` envelopes. It preserves the order and bytes
+of every Raft message, as well as the existing request and response schema.
+Old and new voters therefore exchange the same individual messages during a
+rolling upgrade, and committed entries retain the same FSM and replay
+semantics. This transport-only size bound requires no capability ID.
+
 ## Restart refresh
 
 The rc.4-to-rc.5 peer service port migration changes the endpoint stored in
