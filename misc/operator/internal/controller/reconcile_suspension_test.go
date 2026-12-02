@@ -16,7 +16,9 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	ledgerv1alpha1 "github.com/formancehq/ledger/misc/operator/api/v1alpha1"
 )
@@ -180,6 +182,55 @@ func TestBackupAdmissionReservationFencesSuspensionIntent(t *testing.T) {
 	require.NoError(t, clusterController.suspensionInFlightBackups(ctx, cluster))
 	require.NoError(t, runController.releaseClusterBackupReservation(ctx, currentRun))
 	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: "test", Namespace: "default"}, latest))
+	require.Empty(t, latest.Status.BackupReservations)
+}
+
+func TestBackupReservationRetriesConcurrentClusterStatusWrites(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	scheme := runtime.NewScheme()
+	require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
+	cluster := &ledgerv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"}}
+	backup := &ledgerv1alpha1.Backup{ObjectMeta: metav1.ObjectMeta{Name: "daily", Namespace: "default"}, Spec: ledgerv1alpha1.BackupSpec{ClusterRef: cluster.Name}}
+	run := &ledgerv1alpha1.BackupRun{ObjectMeta: metav1.ObjectMeta{Name: "run", Namespace: "default", UID: "run-uid"}, Spec: ledgerv1alpha1.BackupRunSpec{BackupRef: backup.Name}}
+	c := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, backup, run).
+		WithStatusSubresource(&ledgerv1alpha1.Cluster{}).Build()
+	updates := 0
+	wrapped := interceptor.NewClient(c, interceptor.Funcs{
+		SubResourceUpdate: func(ctx context.Context, current client.Client, subResource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			if subResource == "status" {
+				if _, ok := obj.(*ledgerv1alpha1.Cluster); ok {
+					updates++
+					if updates == 1 || updates == 3 {
+						latest := &ledgerv1alpha1.Cluster{}
+						if err := current.Get(ctx, client.ObjectKeyFromObject(cluster), latest); err != nil {
+							return err
+						}
+						latest.Status.Phase = fmt.Sprintf("concurrent-%d", updates)
+						if err := current.Status().Update(ctx, latest); err != nil {
+							return err
+						}
+					}
+				}
+			}
+
+			return current.SubResource(subResource).Update(ctx, obj, opts...)
+		},
+	})
+	reconciler := &BackupRunReconciler{Client: wrapped, APIReader: c}
+	admitted, err := reconciler.reserveClusterBackup(ctx, cluster.Name, run)
+	require.NoError(t, err)
+	require.True(t, admitted)
+	require.Equal(t, 2, updates)
+	latest := &ledgerv1alpha1.Cluster{}
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), latest))
+	require.Equal(t, "concurrent-1", latest.Status.Phase)
+	require.Equal(t, string(run.UID), latest.Status.BackupReservations[run.Name])
+
+	require.NoError(t, reconciler.releaseClusterBackupReservation(ctx, run))
+	require.Equal(t, 4, updates)
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), latest))
+	require.Equal(t, "concurrent-3", latest.Status.Phase)
 	require.Empty(t, latest.Status.BackupReservations)
 }
 

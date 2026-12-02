@@ -285,16 +285,19 @@ func (r *BackupRunReconciler) releaseClusterBackupReservation(ctx context.Contex
 	if reader == nil {
 		reader = r.Client
 	}
-	cluster := &ledgerv1alpha1.Cluster{}
-	if err := reader.Get(ctx, types.NamespacedName{Name: backup.Spec.ClusterRef, Namespace: run.Namespace}, cluster); err != nil {
-		return client.IgnoreNotFound(err)
-	}
-	if !backupRunReserved(cluster, run) {
-		return nil
-	}
-	delete(cluster.Status.BackupReservations, run.Name)
 
-	return r.Status().Update(ctx, cluster)
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		cluster := &ledgerv1alpha1.Cluster{}
+		if err := reader.Get(ctx, types.NamespacedName{Name: backup.Spec.ClusterRef, Namespace: run.Namespace}, cluster); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		if !backupRunReserved(cluster, run) {
+			return nil
+		}
+		delete(cluster.Status.BackupReservations, run.Name)
+
+		return r.Status().Update(ctx, cluster)
+	})
 }
 
 // permanentBackupJobError identifies a definitive validation failure before
