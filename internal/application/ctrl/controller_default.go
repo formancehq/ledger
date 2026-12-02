@@ -905,8 +905,6 @@ func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName 
 		return result, nil
 	}
 
-	schemaFields := query.SchemaFieldsForTarget(ledgerInfo.GetMetadataSchema(), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
-
 	var (
 		indexReader     dal.PebbleReader
 		indexVersionFor readstore.IndexVersionResolver
@@ -939,13 +937,31 @@ func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName 
 		indexVersionFor = ctrl.readStore.SnapshotVersionResolver(snap, ledgerInfo.GetName())
 	}
 
-	kb := dal.NewKeyBuilder()
+	return ctrl.aggregateFiltered(handle, ledgerInfo, filter, opts, indexReader, indexVersionFor, mainSeq, horizonKeep, profile)
+}
+
+// aggregateFiltered compiles an account filter against an already-chosen
+// index view and aggregates the matching accounts' volumes through handle.
+// AggregateVolumes and BatchAggregateVolumes share it so a batch item and a
+// single call run the same compile and enrichment once their views are fixed.
+func (ctrl *DefaultController) aggregateFiltered(
+	handle *dal.ReadHandle,
+	ledgerInfo *commonpb.LedgerInfo,
+	filter *commonpb.QueryFilter,
+	opts query.AggregateOptions,
+	indexReader dal.PebbleReader,
+	indexVersionFor readstore.IndexVersionResolver,
+	mainSeq uint64,
+	horizonKeep func([]byte) (bool, error),
+	profile *query.QueryProfile,
+) (*commonpb.AggregateResult, error) {
+	schemaFields := query.SchemaFieldsForTarget(ledgerInfo.GetMetadataSchema(), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
 
 	indexStart := time.Now()
 
 	compiled, err := query.Compile(filter, query.CompileOptions{
 		IndexReader:     indexReader,
-		KeyBuilder:      kb,
+		KeyBuilder:      dal.NewKeyBuilder(),
 		Target:          commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
 		LedgerName:      ledgerInfo.GetName(),
 		Schema:          schemaFields,
@@ -967,7 +983,7 @@ func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName 
 	defer iter.Close()
 
 	if profile != nil {
-		profile.IndexDuration = time.Since(indexStart)
+		profile.IndexDuration += time.Since(indexStart)
 	}
 
 	enrichStart := time.Now()
@@ -978,10 +994,174 @@ func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName 
 	}
 
 	if profile != nil {
-		profile.EnrichmentDuration = time.Since(enrichStart)
+		profile.EnrichmentDuration += time.Since(enrichStart)
 	}
 
 	return result, nil
+}
+
+// MaxBatchAggregateItems bounds the number of items one BatchAggregateVolumes
+// call evaluates, so one request cannot hold a snapshot for an unbounded
+// amount of work.
+const MaxBatchAggregateItems = 64
+
+// BatchAggregateVolumes evaluates every item against one main-store read
+// handle and, when any item consults the read index, one index snapshot
+// aligned to that handle (EN-1480). The handle is bucket-wide, so items on
+// distinct ledgers observe one log sequence, which is returned as the
+// response's log_sequence. The call adds no Raft mutation and no persistent
+// artifact: the handle, the snapshot and the read lease are released when it
+// returns.
+func (ctrl *DefaultController) BatchAggregateVolumes(ctx context.Context, items []*servicepb.AggregateVolumesItem) (*servicepb.BatchAggregateVolumesResponse, error) {
+	ctx, span := tracer.Start(ctx, "ctrl.batch_aggregate_volumes",
+		trace.WithAttributes(attribute.Int("items", len(items))))
+	defer span.End()
+
+	// The transport rejects empty and oversized batches; reaching here with
+	// either means a caller bypassed it.
+	if len(items) == 0 || len(items) > MaxBatchAggregateItems {
+		return nil, fmt.Errorf("invariant: batch of %d items outside [1, %d]", len(items), MaxBatchAggregateItems)
+	}
+
+	alignedLedgers := make([]string, 0, len(items))
+	for _, item := range items {
+		if item.GetLedger() == "" {
+			return nil, domain.ErrLedgerNameRequired
+		}
+		if query.AlignmentOwed(item.GetFilter(), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS) {
+			alignedLedgers = append(alignedLedgers, item.GetLedger())
+		}
+	}
+
+	profile := query.ProfileFromContext(ctx)
+
+	// One handle for every item: it is the shared cut. Reserve the reclaim
+	// floor only when an item will align an index snapshot against it.
+	var (
+		handle      *dal.ReadHandle
+		releaseHold func()
+		err         error
+	)
+	if len(alignedLedgers) > 0 {
+		handle, releaseHold, err = query.OpenReservedQueryHandle(ctrl.readStore, ctrl.store)
+	} else {
+		handle, releaseHold, err = query.OpenQueryHandle(ctrl.readStore, ctrl.store, nil, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("creating read handle: %w", err)
+	}
+	defer releaseHold()
+	defer func() { _ = handle.Close() }()
+
+	logSequence, err := query.ReadLastSequence(handle)
+	if err != nil {
+		return nil, fmt.Errorf("reading main-store sequence: %w", err)
+	}
+
+	ledgers := make(map[string]*commonpb.LedgerInfo, len(items))
+	for _, item := range items {
+		if _, ok := ledgers[item.GetLedger()]; ok {
+			continue
+		}
+		info, err := query.GetLedgerByName(ctx, handle, item.GetLedger())
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return nil, commonpb.NewNotFoundError("ledger %s not found", item.GetLedger())
+			}
+
+			return nil, err
+		}
+		ledgers[item.GetLedger()] = info
+	}
+
+	// One index snapshot aligned to the handle serves every indexed item: the
+	// projection certificate is bucket-wide, only the liveness gate is per
+	// ledger. A live view read after the snapshot opened is at or ahead of it,
+	// so re-checking the other ledgers here keeps requireLedgerLive's proof.
+	var (
+		alignedSnap *pebble.Snapshot
+		mainSeq     uint64
+	)
+	if len(alignedLedgers) > 0 {
+		snap, alignedMainSeq, releaseLease, alignErr := query.AlignedIndexSnapshot(ctx, ctrl.readStore, handle, alignedLedgers[0], releaseHold)
+		if alignErr != nil {
+			return nil, alignErr
+		}
+		defer releaseLease()
+		defer func() { _ = snap.Close() }()
+
+		if alignedMainSeq != logSequence {
+			assert.Unreachable("ctrl: aligned batch sequence differs from its handle", map[string]any{
+				"aligned": alignedMainSeq, "handle": logSequence,
+			})
+
+			return nil, fmt.Errorf("invariant: aligned snapshot sequence %d differs from handle sequence %d", alignedMainSeq, logSequence)
+		}
+
+		for _, name := range alignedLedgers[1:] {
+			if err := query.RequireLedgerLive(handle, name); err != nil {
+				return nil, err
+			}
+		}
+
+		alignedSnap = snap
+		mainSeq = alignedMainSeq
+	} else {
+		releaseHold()
+	}
+
+	var unalignedSnap *pebble.Snapshot
+	defer func() {
+		if unalignedSnap != nil {
+			_ = unalignedSnap.Close()
+		}
+	}()
+
+	results := make([]*commonpb.AggregateResult, 0, len(items))
+	for i, item := range items {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		ledgerInfo := ledgers[item.GetLedger()]
+		opts := query.AggregateOptions{
+			UseMaxPrecision: item.GetUseMaxPrecision(),
+			GroupByPrefixes: item.GetGroupByPrefixes(),
+			CollapseColors:  item.GetCollapseColors(),
+		}
+
+		var result *commonpb.AggregateResult
+		switch {
+		case item.GetFilter() == nil:
+			result, err = query.AggregateAllVolumes(handle, ctrl.attrs.Volume, ledgerInfo.GetName(), opts)
+		case query.AlignmentOwed(item.GetFilter(), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS):
+			result, err = ctrl.aggregateFiltered(handle, ledgerInfo, item.GetFilter(), opts,
+				alignedSnap,
+				ctrl.readStore.PinnedVersionResolver(alignedSnap, ledgerInfo.GetName(), mainSeq),
+				mainSeq,
+				query.MainHorizonKeep(commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, handle, alignedSnap, ledgerInfo.GetName(), mainSeq),
+				profile)
+		default:
+			// Main-store-only filters read nothing from the projection; the
+			// snapshot only serves Compile's validation, as in AggregateVolumes.
+			if unalignedSnap == nil {
+				unalignedSnap = ctrl.readStore.NewSnapshot()
+			}
+			result, err = ctrl.aggregateFiltered(handle, ledgerInfo, item.GetFilter(), opts,
+				unalignedSnap,
+				ctrl.readStore.SnapshotVersionResolver(unalignedSnap, ledgerInfo.GetName()),
+				0, nil, profile)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("items[%d] (ledger %s): %w", i, item.GetLedger(), err)
+		}
+		results = append(results, result)
+	}
+
+	return &servicepb.BatchAggregateVolumesResponse{
+		Results:     results,
+		LogSequence: logSequence,
+	}, nil
 }
 
 // InspectIndex scans a metadata index and returns distinct values, facets, or a summary.

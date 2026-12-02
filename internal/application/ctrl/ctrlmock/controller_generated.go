@@ -120,6 +120,21 @@ func (mr *MockControllerMockRecorder) Barrier(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Barrier", reflect.TypeOf((*MockController)(nil).Barrier), ctx)
 }
 
+// BatchAggregateVolumes mocks base method.
+func (m *MockController) BatchAggregateVolumes(ctx context.Context, items []*servicepb.AggregateVolumesItem) (*servicepb.BatchAggregateVolumesResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "BatchAggregateVolumes", ctx, items)
+	ret0, _ := ret[0].(*servicepb.BatchAggregateVolumesResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// BatchAggregateVolumes indicates an expected call of BatchAggregateVolumes.
+func (mr *MockControllerMockRecorder) BatchAggregateVolumes(ctx, items any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BatchAggregateVolumes", reflect.TypeOf((*MockController)(nil).BatchAggregateVolumes), ctx, items)
+}
+
 // ExecutePreparedQuery mocks base method.
 func (m *MockController) ExecutePreparedQuery(ctx context.Context, req *servicepb.ExecutePreparedQueryRequest) (*servicepb.ExecutePreparedQueryResponse, error) {
 	m.ctrl.T.Helper()

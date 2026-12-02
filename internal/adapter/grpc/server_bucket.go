@@ -1121,6 +1121,35 @@ func (impl *BucketServiceServerImpl) AggregateVolumes(ctx context.Context, req *
 	return result, err
 }
 
+// BatchAggregateVolumes evaluates every item against one read snapshot
+// (EN-1480). Routing and checkpoint selection happen once for the whole batch,
+// so a batch is never split across nodes or across live and checkpoint state.
+func (impl *BucketServiceServerImpl) BatchAggregateVolumes(ctx context.Context, req *servicepb.BatchAggregateVolumesRequest) (*servicepb.BatchAggregateVolumesResponse, error) {
+	ctx, profile := withTransportQueryProfile(ctx)
+	defer impl.emitProfile(ctx, profile)
+
+	if n := len(req.GetItems()); n == 0 || n > ctrl.MaxBatchAggregateItems {
+		return nil, errBatchAggregateItems
+	}
+	for _, item := range req.GetItems() {
+		if item.GetLedger() == "" {
+			return nil, domain.ErrLedgerNameRequired
+		}
+	}
+
+	c, cleanup, err := impl.readController(ctx, req.GetCheckpointId())
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	profile.EnterExecute()
+	result, err := c.BatchAggregateVolumes(ctx, req.GetItems())
+	profile.LeaveExecute()
+
+	return result, err
+}
+
 func (impl *BucketServiceServerImpl) GetNumscript(ctx context.Context, req *servicepb.GetNumscriptRequest) (*commonpb.NumscriptInfo, error) {
 	read := req.GetRead()
 

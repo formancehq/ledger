@@ -241,6 +241,45 @@ func (c *MockBackendBarrierCall) DoAndReturn(f func(context.Context) (uint64, er
 	return c
 }
 
+// BatchAggregateVolumes mocks base method.
+func (m *MockBackend) BatchAggregateVolumes(ctx context.Context, items []*servicepb.AggregateVolumesItem) (*servicepb.BatchAggregateVolumesResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "BatchAggregateVolumes", ctx, items)
+	ret0, _ := ret[0].(*servicepb.BatchAggregateVolumesResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// BatchAggregateVolumes indicates an expected call of BatchAggregateVolumes.
+func (mr *MockBackendMockRecorder) BatchAggregateVolumes(ctx, items any) *MockBackendBatchAggregateVolumesCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BatchAggregateVolumes", reflect.TypeOf((*MockBackend)(nil).BatchAggregateVolumes), ctx, items)
+	return &MockBackendBatchAggregateVolumesCall{Call: call}
+}
+
+// MockBackendBatchAggregateVolumesCall wrap *gomock.Call
+type MockBackendBatchAggregateVolumesCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockBackendBatchAggregateVolumesCall) Return(arg0 *servicepb.BatchAggregateVolumesResponse, arg1 error) *MockBackendBatchAggregateVolumesCall {
+	c.Call = c.Call.Return(arg0, arg1)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockBackendBatchAggregateVolumesCall) Do(f func(context.Context, []*servicepb.AggregateVolumesItem) (*servicepb.BatchAggregateVolumesResponse, error)) *MockBackendBatchAggregateVolumesCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockBackendBatchAggregateVolumesCall) DoAndReturn(f func(context.Context, []*servicepb.AggregateVolumesItem) (*servicepb.BatchAggregateVolumesResponse, error)) *MockBackendBatchAggregateVolumesCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // ExecutePreparedQuery mocks base method.
 func (m *MockBackend) ExecutePreparedQuery(ctx context.Context, req *servicepb.ExecutePreparedQueryRequest) (*servicepb.ExecutePreparedQueryResponse, error) {
 	m.ctrl.T.Helper()
