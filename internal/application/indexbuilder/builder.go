@@ -1049,7 +1049,8 @@ func (b *Builder) failHistoryReplay(err error) {
 	b.readStore.SetReadProjectionFailed()
 }
 
-// bootInit restores the indexed cursor, ledger history and active index versions
+// bootInit upgrades a read store that predates the per-cell account-asset
+// format, restores the indexed cursor, ledger history and active index versions
 // from one read-store snapshot, then seeds the last-known Pebble sequence. It
 // returns the recovered cursor and pebbleLast, or an error when a required
 // snapshot, cursor, history, config or read-handle operation fails. The caller
@@ -1061,6 +1062,10 @@ func (b *Builder) failHistoryReplay(err error) {
 // builder. ReadAppliedProposalProgress and query.ReadLastSequence remain
 // best-effort.
 func (b *Builder) bootInit(ctx context.Context) (cursor uint64, pebbleLast uint64, err error) {
+	if err := b.upgradeAccountAssetFormat(); err != nil {
+		return 0, 0, fmt.Errorf("upgrading account-asset index format: %w", err)
+	}
+
 	snapshot := b.readStore.NewSnapshot()
 	closeSnapshot := func(operationErr error) error {
 		closeErr := snapshot.Close()

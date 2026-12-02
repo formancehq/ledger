@@ -58,7 +58,8 @@ revisions before `v3.0.0-rc.1` remain outside this guarantee.
 `has asset` lists the accounts that hold a volume cell of the asset, in any
 color. An EPHEMERAL account stops matching once its cells for that asset are
 purged, whether the proposal that funded it or a later one drained it; a
-TRANSIENT account never matches; a NORMAL account keeps its cell at zero
+TRANSIENT account matches only through a cell persisted before its type became
+TRANSIENT, until that cell is drained; a NORMAL account keeps its cell at zero
 balance and keeps matching. RC.5 listed every account that had touched the
 asset, except an EPHEMERAL account funded and drained within one proposal, so
 the answer depended on how orders were grouped. Clients that expected drained

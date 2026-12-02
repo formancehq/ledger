@@ -1279,7 +1279,7 @@ backward compatibility). They are rejected on other list endpoints.
 | `source ^= value` | Source address prefix match (transactions only) |
 | `destination == value` | Exact destination address match (transactions only) |
 | `destination ^= value` | Destination address prefix match (transactions only) |
-| `has asset BASE` | Accounts holding a volume cell of asset `BASE` with precision 0, in any color. EPHEMERAL accounts stop matching once drained and purged; TRANSIENT accounts never match (requires `account-asset` index) |
+| `has asset BASE` | Accounts holding a volume cell of asset `BASE` with precision 0, in any color. EPHEMERAL accounts stop matching once drained and purged; TRANSIENT accounts match only through a cell persisted before their type became TRANSIENT, until it is drained (requires `account-asset` index) |
 | `has asset BASE/PRECISION` | Accounts holding a volume cell of asset `BASE` with the given precision, under the same rules (requires `account-asset` index) |
 | `reference == value` / `reference in (v1, v2)` | Transaction reference exact match (transactions only; requires `reference` index). JSON: `{"$match":{"reference":"…"}}` |
 | `reverted == true` / `reverted == false` | Transaction revert status (transactions only). JSON: `{"$match":{"reverted":true}}` |

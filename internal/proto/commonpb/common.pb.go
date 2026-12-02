@@ -20258,7 +20258,8 @@ func (x *LogBuiltinUintCondition) GetCond() *UintCondition {
 // given asset (base + precision) in any color. Volume-cell presence semantics,
 // not balance: a NORMAL account drained to zero keeps its cell, an EPHEMERAL
 // account stops matching once its cells are purged, and a TRANSIENT account
-// never holds one. Resolved exclusively via the ACCT_BUILTIN_INDEX_ASSET
+// holds one only if it was persisted before the account type became TRANSIENT,
+// until it is drained. Resolved exclusively via the ACCT_BUILTIN_INDEX_ASSET
 // readstore index; there is no on-scan fallback.
 type AccountHasAssetCondition struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`

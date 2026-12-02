@@ -96,6 +96,9 @@ func TestUpgradeAccountAssetFormatRebuildsIndex(t *testing.T) {
 
 	b := newTestBuilderWithStore(t)
 	const ledger = "test"
+	id := indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)
+	canonical := indexes.Canonical(id)
+	persistLedgerAndIndexRegistry(t, b, ledger, id)
 	for _, log := range heldCellsHistory(ledger) {
 		writeLogToFSM(t, b, log)
 	}
@@ -103,9 +106,7 @@ func TestUpgradeAccountAssetFormatRebuildsIndex(t *testing.T) {
 	globalCursor, err := query.ReadLastSequence(mustReadHandle(t, b))
 	require.NoError(t, err)
 
-	id := indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)
-	canonical := indexes.Canonical(id)
-	seedCachedLedgerHistory(b, ledger, ledgerHistoryNonEmpty)
+	persistLedgerHistory(t, b, ledger, ledgerHistoryNonEmpty)
 	b.initBatch(b.readStore.NewBatch())
 	b.wb.SetEventSequence(1)
 	require.NoError(t, b.handleCreatedIndexLog(ledger, &commonpb.CreatedIndexLog{Id: id}))
@@ -137,9 +138,12 @@ func TestUpgradeAccountAssetFormatRebuildsIndex(t *testing.T) {
 	require.NoError(t, b.readStore.WriteBackfillProgress(seed, backfillBBKey(ledger, id), 6))
 	tombstone := readstore.IndexVersionState{HighWater: 4}
 	require.NoError(t, b.readStore.WriteIndexVersionState(seed, "dropped", canonical, tombstone))
+	require.NoError(t, b.readStore.WriteProgress(seed, globalCursor))
 	require.NoError(t, seed.Commit())
 
-	require.NoError(t, b.upgradeAccountAssetFormat())
+	// Boot itself upgrades the store and schedules the initial backfill.
+	_, _, err = b.bootInit(context.Background())
+	require.NoError(t, err)
 
 	format, marked, err := readstore.ReadAccountAssetFormat(b.readStore.DB())
 	require.NoError(t, err)
@@ -163,21 +167,12 @@ func TestUpgradeAccountAssetFormatRebuildsIndex(t *testing.T) {
 	require.Equal(t, tombstone.HighWater, state.HighWater)
 
 	// A second boot finds the marker and changes nothing.
-	require.NoError(t, b.upgradeAccountAssetFormat())
+	_, _, err = b.bootInit(context.Background())
+	require.NoError(t, err)
 	state, _, err = b.readStore.ReadIndexVersionState(ledger, canonical)
 	require.NoError(t, err)
 	requireInitialBuild(t, state, 2)
 
-	// Boot restores the rebuilt state and schedules the initial backfill.
-	b.backfillTasks = nil
-	b.indexVersions = nil
-	entries, err := b.readStore.ReadAllIndexVersionStatesFrom(b.readStore.DB())
-	require.NoError(t, err)
-	for _, e := range entries {
-		b.putVersionState(e.LedgerName, e.CanonicalID, e.State)
-	}
-	seedCachedLedgerHistory(b, "dropped", ledgerHistoryNonEmpty)
-	require.NoError(t, b.restoreIndexConfigFromVersions())
 	require.Len(t, b.backfillTasks, 1)
 	driveBackfills()
 
