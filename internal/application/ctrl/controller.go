@@ -61,6 +61,9 @@ type Controller interface {
 
 	// Aggregation operations
 	AggregateVolumes(ctx context.Context, ledgerName string, filter *commonpb.QueryFilter, opts query.AggregateOptions) (*commonpb.AggregateResult, error)
+	// BatchAggregateVolumes evaluates every item against one read snapshot and
+	// returns the log sequence that snapshot reflects (EN-1480).
+	BatchAggregateVolumes(ctx context.Context, items []*servicepb.AggregateVolumesItem) (*servicepb.BatchAggregateVolumesResponse, error)
 
 	// Prepared query operations (read-only)
 	ListPreparedQueries(ctx context.Context, ledger string) ([]*commonpb.PreparedQuery, error)
