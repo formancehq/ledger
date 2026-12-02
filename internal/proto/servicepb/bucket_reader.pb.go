@@ -10070,6 +10070,241 @@ func NewAggregateVolumesRequestListReader(s []*AggregateVolumesRequest) Aggregat
 	return aggregateVolumesRequestListReadonly(s)
 }
 
+// AggregateVolumesItemReader provides read-only access to AggregateVolumesItem.
+// Call Mutate() to obtain a mutable clone.
+type AggregateVolumesItemReader interface {
+	GetLedger() string
+	GetFilter() commonpb.QueryFilterReader
+	GetUseMaxPrecision() bool
+	GetGroupByPrefixes() []string
+	GetCollapseColors() bool
+	Mutate() *AggregateVolumesItem
+}
+
+type aggregateVolumesItemReadonly AggregateVolumesItem
+
+func (r *aggregateVolumesItemReadonly) GetLedger() string {
+	return (*AggregateVolumesItem)(r).GetLedger()
+}
+
+func (r *aggregateVolumesItemReadonly) GetFilter() commonpb.QueryFilterReader {
+	v := (*AggregateVolumesItem)(r).GetFilter()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *aggregateVolumesItemReadonly) GetUseMaxPrecision() bool {
+	return (*AggregateVolumesItem)(r).GetUseMaxPrecision()
+}
+
+func (r *aggregateVolumesItemReadonly) GetGroupByPrefixes() []string {
+	return slices.Clone((*AggregateVolumesItem)(r).GetGroupByPrefixes())
+}
+
+func (r *aggregateVolumesItemReadonly) GetCollapseColors() bool {
+	return (*AggregateVolumesItem)(r).GetCollapseColors()
+}
+
+func (r *aggregateVolumesItemReadonly) Mutate() *AggregateVolumesItem {
+	return (*AggregateVolumesItem)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this AggregateVolumesItem.
+func (m *AggregateVolumesItem) AsReader() AggregateVolumesItemReader {
+	if m == nil {
+		return nil
+	}
+	return (*aggregateVolumesItemReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this AggregateVolumesItem.
+func (m *AggregateVolumesItem) Mutate() *AggregateVolumesItem {
+	return m.CloneVT()
+}
+
+// AggregateVolumesItemListReader provides read-only iteration over []*AggregateVolumesItem.
+type AggregateVolumesItemListReader interface {
+	Len() int
+	Get(i int) AggregateVolumesItemReader
+	Range(yield func(int, AggregateVolumesItemReader) bool)
+}
+
+type aggregateVolumesItemListReadonly []*AggregateVolumesItem
+
+func (l aggregateVolumesItemListReadonly) Len() int { return len(l) }
+
+func (l aggregateVolumesItemListReadonly) Get(i int) AggregateVolumesItemReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l aggregateVolumesItemListReadonly) Range(yield func(int, AggregateVolumesItemReader) bool) {
+	for i, v := range l {
+		var r AggregateVolumesItemReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewAggregateVolumesItemListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewAggregateVolumesItemListReader(s []*AggregateVolumesItem) AggregateVolumesItemListReader {
+	return aggregateVolumesItemListReadonly(s)
+}
+
+// BatchAggregateVolumesRequestReader provides read-only access to BatchAggregateVolumesRequest.
+// Call Mutate() to obtain a mutable clone.
+type BatchAggregateVolumesRequestReader interface {
+	GetItems() AggregateVolumesItemListReader
+	GetCheckpointId() uint64
+	Mutate() *BatchAggregateVolumesRequest
+}
+
+type batchAggregateVolumesRequestReadonly BatchAggregateVolumesRequest
+
+func (r *batchAggregateVolumesRequestReadonly) GetItems() AggregateVolumesItemListReader {
+	return NewAggregateVolumesItemListReader((*BatchAggregateVolumesRequest)(r).GetItems())
+}
+
+func (r *batchAggregateVolumesRequestReadonly) GetCheckpointId() uint64 {
+	return (*BatchAggregateVolumesRequest)(r).GetCheckpointId()
+}
+
+func (r *batchAggregateVolumesRequestReadonly) Mutate() *BatchAggregateVolumesRequest {
+	return (*BatchAggregateVolumesRequest)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this BatchAggregateVolumesRequest.
+func (m *BatchAggregateVolumesRequest) AsReader() BatchAggregateVolumesRequestReader {
+	if m == nil {
+		return nil
+	}
+	return (*batchAggregateVolumesRequestReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this BatchAggregateVolumesRequest.
+func (m *BatchAggregateVolumesRequest) Mutate() *BatchAggregateVolumesRequest {
+	return m.CloneVT()
+}
+
+// BatchAggregateVolumesRequestListReader provides read-only iteration over []*BatchAggregateVolumesRequest.
+type BatchAggregateVolumesRequestListReader interface {
+	Len() int
+	Get(i int) BatchAggregateVolumesRequestReader
+	Range(yield func(int, BatchAggregateVolumesRequestReader) bool)
+}
+
+type batchAggregateVolumesRequestListReadonly []*BatchAggregateVolumesRequest
+
+func (l batchAggregateVolumesRequestListReadonly) Len() int { return len(l) }
+
+func (l batchAggregateVolumesRequestListReadonly) Get(i int) BatchAggregateVolumesRequestReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l batchAggregateVolumesRequestListReadonly) Range(yield func(int, BatchAggregateVolumesRequestReader) bool) {
+	for i, v := range l {
+		var r BatchAggregateVolumesRequestReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewBatchAggregateVolumesRequestListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewBatchAggregateVolumesRequestListReader(s []*BatchAggregateVolumesRequest) BatchAggregateVolumesRequestListReader {
+	return batchAggregateVolumesRequestListReadonly(s)
+}
+
+// BatchAggregateVolumesResponseReader provides read-only access to BatchAggregateVolumesResponse.
+// Call Mutate() to obtain a mutable clone.
+type BatchAggregateVolumesResponseReader interface {
+	GetResults() commonpb.AggregateResultListReader
+	GetLogSequence() uint64
+	Mutate() *BatchAggregateVolumesResponse
+}
+
+type batchAggregateVolumesResponseReadonly BatchAggregateVolumesResponse
+
+func (r *batchAggregateVolumesResponseReadonly) GetResults() commonpb.AggregateResultListReader {
+	return commonpb.NewAggregateResultListReader((*BatchAggregateVolumesResponse)(r).GetResults())
+}
+
+func (r *batchAggregateVolumesResponseReadonly) GetLogSequence() uint64 {
+	return (*BatchAggregateVolumesResponse)(r).GetLogSequence()
+}
+
+func (r *batchAggregateVolumesResponseReadonly) Mutate() *BatchAggregateVolumesResponse {
+	return (*BatchAggregateVolumesResponse)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this BatchAggregateVolumesResponse.
+func (m *BatchAggregateVolumesResponse) AsReader() BatchAggregateVolumesResponseReader {
+	if m == nil {
+		return nil
+	}
+	return (*batchAggregateVolumesResponseReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this BatchAggregateVolumesResponse.
+func (m *BatchAggregateVolumesResponse) Mutate() *BatchAggregateVolumesResponse {
+	return m.CloneVT()
+}
+
+// BatchAggregateVolumesResponseListReader provides read-only iteration over []*BatchAggregateVolumesResponse.
+type BatchAggregateVolumesResponseListReader interface {
+	Len() int
+	Get(i int) BatchAggregateVolumesResponseReader
+	Range(yield func(int, BatchAggregateVolumesResponseReader) bool)
+}
+
+type batchAggregateVolumesResponseListReadonly []*BatchAggregateVolumesResponse
+
+func (l batchAggregateVolumesResponseListReadonly) Len() int { return len(l) }
+
+func (l batchAggregateVolumesResponseListReadonly) Get(i int) BatchAggregateVolumesResponseReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l batchAggregateVolumesResponseListReadonly) Range(yield func(int, BatchAggregateVolumesResponseReader) bool) {
+	for i, v := range l {
+		var r BatchAggregateVolumesResponseReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewBatchAggregateVolumesResponseListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewBatchAggregateVolumesResponseListReader(s []*BatchAggregateVolumesResponse) BatchAggregateVolumesResponseListReader {
+	return batchAggregateVolumesResponseListReadonly(s)
+}
+
 // QueryProfileReader provides read-only access to QueryProfile.
 // Call Mutate() to obtain a mutable clone.
 type QueryProfileReader interface {
