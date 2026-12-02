@@ -104,9 +104,9 @@ func (v *signingVerifier) applyOrder(order *raftcmdpb.Order) {
 	case *raftcmdpb.SystemScopedOrder_RegisterSigningKey:
 		register := payload.RegisterSigningKey
 
-		// Upsert, not insert: the FSM has no duplicate-ID rejection, so
-		// re-registering a key ID legitimately replaces its public key and its
-		// parent link. The bytes are copied because the order may be reused or
+		// Successful historical orders may upsert, while strict orders only
+		// arrive here when the key was absent. The bytes are copied because
+		// the order may be reused or
 		// mutated after this returns — an aliased expectation would follow that
 		// mutation and end up comparing a row against itself.
 		v.keys[register.GetKeyId()] = signingKeyExpectation{

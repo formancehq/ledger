@@ -1770,8 +1770,13 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 		case *raftcmdpb.Order_SystemScoped:
 			extractSystemScopedNeeds(p, orderType.SystemScoped)
 		}
-		if slices.Contains(activeCapabilities, uint32(capabilities.StrictAccountTypes)) && len(prepared.requiredCapabilities) == 0 && capabilities.RequiresStrictAccountTypes(order) {
-			prepared.requiredCapabilities = []uint32{uint32(capabilities.StrictAccountTypes)}
+		if slices.Contains(activeCapabilities, uint32(capabilities.StrictAccountTypes)) &&
+			!slices.Contains(prepared.requiredCapabilities, uint32(capabilities.StrictAccountTypes)) && capabilities.RequiresStrictAccountTypes(order) {
+			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.StrictAccountTypes))
+		}
+		if slices.Contains(activeCapabilities, uint32(capabilities.StrictSigningKeyCreate)) &&
+			!slices.Contains(prepared.requiredCapabilities, uint32(capabilities.StrictSigningKeyCreate)) && capabilities.RequiresStrictSigningKeyCreate(order) {
+			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.StrictSigningKeyCreate))
 		}
 
 		perOrder[orderIdx] = p
@@ -1780,6 +1785,7 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 
 	prepared.needs = aggregate
 	prepared.perOrder = perOrder
+	slices.Sort(prepared.requiredCapabilities)
 }
 
 // orderTechnical returns the order's OrderTechnical sub-message, creating it on

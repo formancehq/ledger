@@ -128,13 +128,21 @@ Keys are managed by Raft-replicated orders (`processor_signing.go`):
 
 | Order | Effect |
 |-------|--------|
-| `RegisterSigningKey` | **Upsert** a public key. Its parent is the **signer of the registration request** — the hierarchy is automatic, and re-registering an existing key ID replaces both its public key and its parent link. |
+| `RegisterSigningKey` | Register a new public key. Its parent is the **signer of the registration request**. Capability-marked orders reject an existing ID; historical unmarked orders replay as upserts. |
 | `RevokeSigningKey` | Revoke a key, and with `cascade` every key descended from it (BFS over the parent relation). |
 | `SetSigningConfig` | Cluster-wide flags such as `require_signatures`. |
 
 The **first** `RegisterSigningKey` is the bootstrap: it has no parent because no signing key exists yet to authorise it. `authorizeUnsignedBatch()` in admission allows that single unsigned bootstrap to land. Every subsequent registration must be signed by an existing key.
 
-Registration is an upsert rather than an insert: nothing rejects a duplicate key ID. Re-registering moves the key under whoever signed that batch, and re-registering with no parent makes it a root. The hierarchy is therefore mutable — a key's parent is whatever its **latest** registration assigned. See [Cascade and the effective parent](#cascade-and-the-effective-parent).
+After signing-key strict-create capability 2 activates, admission marks each
+registration proposal. At Raft apply, its registrations reject an ID already present in
+the committed key store or staged earlier in the same batch with typed
+`SIGNING_KEY_ALREADY_EXISTS` (`AlreadyExists` / HTTP 409). The rejection leaves
+the public key, parent, signing authority and success log unchanged. Revoking
+an ID first permits registering it again. Idempotent retries replay their
+recorded result before execution. Historical unmarked orders keep upsert
+semantics on WAL and audit replay, including a changed parent. See
+[Cascade and the effective parent](#cascade-and-the-effective-parent).
 
 ### Cascade and the effective parent
 
@@ -145,7 +153,7 @@ Which keys are descendants is decided by the **effective** parent relation: the 
 Two consequences inside a single signed batch, both following from "the last registration decides":
 
 - A key revoked earlier in the batch and then **re-registered** under the revoke target **is** cascaded. The registration supersedes the removal, so the key is back in the subtree when the cascade runs.
-- A key **reassigned** earlier in the batch is cascaded or not according to where its new parent sits. Reassignment removes the old edge, so the key is no longer reachable through it — but the walk is transitive, so a new parent that is *itself* inside the revoked subtree still carries the cascade to it. Only a new parent the cascade never reaches takes the key out of range.
+- In historical unmarked batches, a key **reassigned** earlier in the batch is cascaded according to its new parent. Reassignment removes the old edge, but a parent inside the revoked subtree still carries the cascade to it.
 
 Since the parent is the batch signer, reassignment means submitting the registration in a batch signed by the intended new parent, and an empty parent is reachable only for the unsigned bootstrap registration — once any key exists, `authorizeUnsignedBatch` rejects unsigned registration, so every registration is signed and therefore parented. The FSM still handles an empty `ParentKeyId` deterministically: recovery rebuilds roots from parent-less persisted rows.
 

@@ -137,6 +137,23 @@ itself is an admission barrier; it is not a historical replay version.
 
 ## Adding a protocol-breaking capability
 
+### Signing-key strict creation (ID 2)
+
+EN-2012 allocates capability ID 2 (`StrictSigningKeyCreate`) to
+`RegisterSigningKey`. Like ID 1, production admission selects ID 2 only after
+observing committed activation during order preparation, and stores it in
+`Proposal.required_capabilities` before serialization. A batch containing both
+transaction metadata and signing-key registration may carry IDs 1 and 2.
+The processor applies strict creation to every registration in a proposal
+carrying ID 2. An unmarked proposal retains historical upsert semantics even
+when replayed after activation. The ordered write set tests committed key
+presence and prior additions/removals in the batch before staging a new key.
+Duplicate failure preserves the public key, parent, signing authority and
+success projection; the audit and idempotency failure record the typed reason.
+The signing-key row format and successful log format are unchanged.
+
+### Workflow
+
 Use this workflow when a change can make an order apply differently on two
 binary versions.
 
