@@ -10,6 +10,7 @@ func Redact(raw string) string {
 	if result, ok := redaction.RedactHTTPURL(raw, 0); ok {
 		return result
 	}
+
 	return sensitive.Marker
 }
 

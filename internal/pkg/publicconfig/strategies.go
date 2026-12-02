@@ -2,6 +2,8 @@
 package publicconfig
 
 import (
+	"maps"
+
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig/clickhouse"
@@ -19,10 +21,9 @@ func assembleRegistry() sensitive.Registry {
 	for _, fields := range []sensitive.Registry{
 		postgres.Registry(), nats.Registry(), clickhouse.Registry(), http.Registry(),
 	} {
-		for field, strategy := range fields {
-			registry[field] = strategy
-		}
+		maps.Copy(registry, fields)
 	}
+
 	return registry
 }
 
