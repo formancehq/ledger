@@ -146,6 +146,7 @@ send [USD/2 100] (source = $src destination = @merchant)`
 		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
 		require.NotEmpty(t, order.GetTechnical().GetInputObservations())
 		require.True(t, needs.Has(dal.SubAttrVolume, domain.NewVolumeKey(testLedgerName, account, "USD/2", "").Bytes()))
+
 		return order
 	}
 
