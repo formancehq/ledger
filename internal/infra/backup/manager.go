@@ -83,6 +83,10 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	if key == nil {
 		return nil, nil, errors.New("full backup requires a committed audit key")
 	}
+	// This executor starts prehashing future SSTs after its first backup.
+	// Pause callbacks during a backup so its own flush does not duplicate hash IO.
+	store.PauseSSTPrehash()
+	defer store.ResumeSSTPrehash()
 
 	manifestKey := ManifestKey(bucketID)
 	preflightDone := time.Now()
@@ -116,18 +120,19 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 		}
 	}
 
-	// 2. List files in the checkpoint, hashing each so its stored key is
-	// content-addressed (see CheckpointFile / CheckpointFileKey). The hash both
-	// makes the object immutable per content and lets us skip re-uploading files
-	// already present under the same key.
-	checkpointFiles, cached, err := listCheckpointFilesWithInventory(bucketID, checkpointPath, inventory)
+	// 2. List every checkpoint file and obtain a content hash from the published
+	// inventory, a matching physical prehash, or a fresh read of the file.
+	// The hash makes the object key immutable per content.
+	checkpointFiles, cached, prehashed, err := listCheckpointFilesWithInventory(bucketID, checkpointPath, inventory, store.LookupPrehashedSST)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing checkpoint files: %w", err)
 	}
 	hashDone := time.Now()
-	var hashedBytes int64
+	var hashedBytes, prehashedBytes int64
 	for name, file := range checkpointFiles {
-		if _, reused := cached[name]; !reused {
+		if _, computed := prehashed[name]; computed {
+			prehashedBytes += file.Size
+		} else if _, reused := cached[name]; !reused {
 			hashedBytes += file.Size
 		}
 	}
@@ -180,7 +185,7 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	}
 	hashedBytes += rehashedBytes
 	rehashMissingDone := time.Now()
-	logger.WithFields(map[string]any{"sstHashesReused": len(cached)}).Infof("Backup SST hash inventory applied")
+	logger.WithFields(map[string]any{"sstHashesReused": len(cached), "sstPrehashHits": len(prehashed)}).Infof("Backup SST hash inventory applied")
 	storageListDone := time.Now()
 
 	var toUpload []string
@@ -273,13 +278,15 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 		"hashMs":           hashDone.Sub(checkpointDone).Milliseconds(),
 		"rehashMissingMs":  rehashMissingDone.Sub(rehashMissingStart).Milliseconds(),
 		"sstHashesReused":  len(cached),
+		"sstPrehashHits":   len(prehashed),
+		"sstPrehashBytes":  prehashedBytes,
 		"manifestReadMs":   manifestReadDone.Sub(hashDone).Milliseconds(),
 		"storageListMs":    storageListDone.Sub(manifestReadDone).Milliseconds(),
 		"diffMs":           diffDone.Sub(rehashMissingDone).Milliseconds(),
 		"uploadMs":         uploadDone.Sub(diffDone).Milliseconds(),
 		"checkpointReadMs": preparationDone.Sub(uploadDone).Milliseconds(),
 		"preparationMs":    preparationDone.Sub(start).Milliseconds(),
-		"filesHashed":      len(checkpointFiles) - len(cached),
+		"filesHashed":      len(checkpointFiles) - len(cached) - len(prehashed),
 		"bytesHashed":      hashedBytes,
 		"filesUploaded":    len(toUpload),
 		"bytesUploaded":    uploadedBytes,
@@ -540,10 +547,12 @@ func uploadFile(ctx context.Context, storage Storage, checkpointPath, key, filen
 }
 
 // listCheckpointFilesWithInventory walks the checkpoint directory, hashing
-// mutable files and returning trusted node-local SST hits separately.
-func listCheckpointFilesWithInventory(bucketID, dir string, inventory map[string]CheckpointFile) (map[string]CheckpointFile, map[string]struct{}, error) {
+// mutable files and returning published and precomputed SST hits separately.
+// Only published hits need rehashing when their expected object is missing.
+func listCheckpointFilesWithInventory(bucketID, dir string, inventory map[string]CheckpointFile, lookupPrehash func(string, os.FileInfo) (string, bool)) (map[string]CheckpointFile, map[string]struct{}, map[string]struct{}, error) {
 	files := make(map[string]CheckpointFile)
 	cached := make(map[string]struct{})
+	prehashed := make(map[string]struct{})
 
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -570,6 +579,14 @@ func listCheckpointFilesWithInventory(bucketID, dir string, inventory map[string
 					return nil
 				}
 			}
+			if lookupPrehash != nil {
+				if hash, ok := lookupPrehash(name, info); ok {
+					files[name] = CheckpointFile{Size: info.Size(), Key: CheckpointFileKey(bucketID, name, hash)}
+					prehashed[name] = struct{}{}
+
+					return nil
+				}
+			}
 		}
 		hash, err := hashFile(path)
 		if err != nil {
@@ -585,7 +602,7 @@ func listCheckpointFilesWithInventory(bucketID, dir string, inventory map[string
 		return nil
 	})
 
-	return files, cached, err
+	return files, cached, prehashed, err
 }
 
 func rehashMissingCachedFiles(bucketID, dir string, files map[string]CheckpointFile, cached map[string]struct{}, existing map[string]struct{}) (int64, error) {

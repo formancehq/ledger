@@ -3,11 +3,16 @@ package backup
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 )
 
 func TestListCheckpointFilesWithInventoryReusesOnlyImmutableSST(t *testing.T) {
@@ -20,8 +25,9 @@ func TestListCheckpointFilesWithInventoryReusesOnlyImmutableSST(t *testing.T) {
 	sum := sha256.Sum256(sst)
 	old := CheckpointFile{Size: int64(len(sst)), Key: CheckpointFileKey("old-destination", "000010.sst", hex.EncodeToString(sum[:]))}
 	known := map[string]CheckpointFile{"000010.sst": old, "MANIFEST-000001": {Size: int64(len(manifest)), Key: old.Key}}
-	files, reused, err := listCheckpointFilesWithInventory("new-destination", dir, known)
+	files, reused, prehashed, err := listCheckpointFilesWithInventory("new-destination", dir, known, nil)
 	require.NoError(t, err)
+	require.Empty(t, prehashed)
 	require.Equal(t, CheckpointFileKey("new-destination", "000010.sst", hex.EncodeToString(sum[:])), files["000010.sst"].Key)
 	require.Contains(t, reused, "000010.sst")
 	require.NotContains(t, reused, "MANIFEST-000001")
@@ -43,4 +49,85 @@ func TestMissingCachedSSTObjectIsRehashedBeforeUpload(t *testing.T) {
 	require.Empty(t, cached)
 	newSum := sha256.Sum256([]byte("new"))
 	require.Equal(t, CheckpointFileKey("bucket", name, hex.EncodeToString(newSum[:])), files[name].Key)
+}
+
+func TestPrehashedNewSSTCanBeUploadedWithoutRehash(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	name := "000012.sst"
+	data := []byte("new immutable SST")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name), data, 0o600))
+	sum := sha256.Sum256(data)
+	hash := hex.EncodeToString(sum[:])
+	lookupCalled := false
+	files, published, prehashed, err := listCheckpointFilesWithInventory("bucket", dir, nil, func(candidate string, info os.FileInfo) (string, bool) {
+		lookupCalled = true
+		require.Equal(t, name, candidate)
+		require.Equal(t, int64(len(data)), info.Size())
+
+		return hash, true
+	})
+	require.NoError(t, err)
+	require.True(t, lookupCalled)
+	require.Empty(t, published)
+	require.Contains(t, prehashed, name)
+	require.Equal(t, CheckpointFileKey("bucket", name, hash), files[name].Key)
+
+	// An absent object is expected for a newly created SST. Only a published
+	// inventory hit needs the defensive rehash before upload.
+	bytesHashed, err := rehashMissingCachedFiles("bucket", dir, files, published, map[string]struct{}{})
+	require.NoError(t, err)
+	require.Zero(t, bytesHashed)
+	require.Equal(t, CheckpointFileKey("bucket", name, hash), files[name].Key)
+}
+
+func TestBackupUsesPrehashAfterFirstRun(t *testing.T) {
+	t.Parallel()
+	store := newBackupTestStore(t)
+	storage := newInMemoryBackupStorage()
+	_, err := RunBackup(t.Context(), logging.Testing(), store, storage, "bucket", "initial")
+	require.NoError(t, err)
+
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetBytes([]byte("after-first-backup"), []byte("new data")))
+	require.NoError(t, batch.Commit())
+	require.NoError(t, store.Flush())
+	liveDir := filepath.Join(store.DataDir(), "live")
+	var prehashedName string
+	require.Eventually(t, func() bool {
+		entries, readErr := os.ReadDir(liveDir)
+		if readErr != nil {
+			return false
+		}
+		for _, entry := range entries {
+			if !strings.HasSuffix(entry.Name(), ".sst") {
+				continue
+			}
+			info, statErr := os.Stat(filepath.Join(liveDir, entry.Name()))
+			if statErr != nil {
+				continue
+			}
+			if _, ok := store.LookupPrehashedSST(entry.Name(), info); ok {
+				prehashedName = entry.Name()
+
+				return true
+			}
+		}
+
+		return false
+	}, 5*time.Second, 10*time.Millisecond)
+
+	_, err = RunBackup(t.Context(), logging.Testing(), store, storage, "bucket", "with-prehash")
+	require.NoError(t, err)
+	manifest, err := ReadManifest(t.Context(), storage, ManifestKey("bucket"))
+	require.NoError(t, err)
+	file, ok := manifest.Checkpoint.Files[prehashedName]
+	require.True(t, ok, "prehashed SST should be present in the next checkpoint")
+	reader, err := storage.GetFile(t.Context(), file.Key)
+	require.NoError(t, err)
+	data, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.NoError(t, reader.Close())
+	sum := sha256.Sum256(data)
+	require.Equal(t, CheckpointFileKey("bucket", prehashedName, hex.EncodeToString(sum[:])), file.Key)
 }

@@ -17,6 +17,7 @@ in-cluster snapshot installation retain it. See the [restore classification](../
 | [control-state.md](control-state.md) | Schema-4 signing boundary, historical schema-3 migration, unified flag-derived configuration, separate capability activation, backup compatibility and rollback. |
 | [follower-sync.md](follower-sync.md) | Checkpoint streaming, session lifetime, SHA-256 verification, retries, and WAL reclamation after snapshot install. |
 | [storage-drivers.md](storage-drivers.md) | Pebble storage driver characteristics, configuration, and write session ownership. |
+| [SST prehash](storage-drivers.md#sst-prehash-for-backups) | Background SHA-256 of completed Pebble tables for backup preparation. |
 | [spool.md](spool.md) | Committed entry buffer between Raft and FSM synchronization. |
 | [range-bounds.md](range-bounds.md) | Exclusive upper bounds on sequence-keyed prefix scans, and the `+1` overflow guards that go with them. |
 

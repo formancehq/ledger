@@ -320,6 +320,24 @@ reading Pebble's pooled object. Removing only `Close` still leaves those tests
 green; the allocation benchmark is comparative evidence, not an automated
 regression guard for pool release.
 
+### SST prehash for backups
+
+After the store prepares a backup, its Pebble event listener tracks new SSTs
+from table creation through successful flush, compaction, or ingestion. A single
+background worker computes SHA-256 after Pebble finishes writing each table.
+The listener only queues work; it does not read files while Pebble invokes a
+callback. Scheduling pauses while a backup hashes its checkpoint. Pending and
+queued tasks are bounded together so compaction cannot accumulate unlimited
+hash work. Deletion or checkpoint restore invalidates pending and completed
+entries.
+
+The backup may reuse a digest only when its checkpoint SST has the same physical
+file identity as the worker's source SST. A copy, missed event, restarted
+process, or unfinished hash falls back to hashing the checkpoint directly.
+This volatile index is an optimization, separate from the Raft inventory of
+successfully published backup SSTs. The worker starts only on a node that has
+prepared a backup, avoiding extra reads on nodes that never execute one.
+
 ### Source Files
 
 | Component | Source File |
@@ -329,6 +347,7 @@ regression guard for pool release.
 | Config | `internal/storage/dal/config.go` |
 | Smart Compactor | `internal/storage/dal/smart_compactor.go` |
 | Metrics | `internal/storage/dal/metrics.go` |
+| SST prehash | `internal/storage/dal/sst_prehasher.go` |
 | Types (keys) | `internal/storage/dal/types.go` |
 | Key builder | `internal/storage/dal/key_builder.go` |
 
