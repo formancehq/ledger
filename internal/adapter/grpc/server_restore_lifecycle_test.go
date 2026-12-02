@@ -478,6 +478,7 @@ func TestRestoreRestartAllowsNewDownloadAfterInterruptedValidation(t *testing.T)
 			if !ok {
 				return nil, fmt.Errorf("unexpected storage key %q", key)
 			}
+
 			return io.NopCloser(bytes.NewReader(data)), nil
 		})
 	dataDir := t.TempDir()
@@ -485,6 +486,7 @@ func TestRestoreRestartAllowsNewDownloadAfterInterruptedValidation(t *testing.T)
 		server := NewRestoreServiceServer(dataDir, testRestoreClusterID, 1, noopLogger{})
 		server.storageFactory = staticFactory(storage)
 		t.Cleanup(server.Shutdown)
+
 		return server
 	}
 	download := func(server *RestoreServiceServerImpl) {
