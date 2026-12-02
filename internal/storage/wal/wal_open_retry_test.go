@@ -60,6 +60,8 @@ func TestOpenWAL_GivesUpOnHeldSegmentLock(t *testing.T) {
 		start := time.Now()
 		_, err := openWAL(zap.NewNop(), dir, &walpb.Snapshot{})
 		require.ErrorIs(t, err, fileutil.ErrLocked)
-		require.GreaterOrEqual(t, time.Since(start), walLockRetryTimeout)
+		elapsed := time.Since(start)
+		require.GreaterOrEqual(t, elapsed, 5*time.Second)
+		require.LessOrEqual(t, elapsed, 5*time.Second+walLockRetryInterval)
 	})
 }
