@@ -204,6 +204,14 @@ When a new WAL is created, the system uses a marker file (`WAL_CREATION_COMPLETE
 This mechanism ensures that an incomplete, state-free first creation can be
 retried without deleting a WAL that contains votes or entries.
 
+Three paths must close segments and lock them again in the same process:
+opening an existing WAL after an earlier `Close`, reopening after torn-tail
+repair, and opening the published replacement in `ApplySnapshot`. They open the
+WAL through `openWAL`, which retries `fileutil.ErrLocked`, the error a lock
+still shared with such a forked child produces, every 10 ms for up to 5 s
+before failing. A lock held by another process therefore fails the open
+after 5 s instead of immediately.
+
 #### 2. Atomic Snapshot File Writes
 
 The snapshot state file is written atomically using the "write-to-temp-then-rename" pattern:
