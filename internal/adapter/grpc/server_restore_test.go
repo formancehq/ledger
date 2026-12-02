@@ -20,21 +20,12 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-func TestFinalizeRestoreRequiresSuccessfulValidation(t *testing.T) {
+func TestFinalizeRestoreRequiresDownloadedBackup(t *testing.T) {
 	t.Parallel()
-
 	server := NewRestoreServiceServer(t.TempDir(), "test-cluster", 1, noopLogger{})
-	store, err := dal.OpenDirect(server.stagingDir(), noopLogger{})
-	require.NoError(t, err)
-	server.mu.Lock()
-	server.stagingStore = store
-	server.downloaded = true
-	server.mu.Unlock()
-	t.Cleanup(server.Shutdown)
-
-	_, err = server.FinalizeRestore(context.Background(), &restorepb.FinalizeRestoreRequest{})
+	_, err := server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
-	require.Contains(t, status.Convert(err).Message(), "has not passed validation")
+	require.Contains(t, status.Convert(err).Message(), "no backup downloaded")
 }
 
 func TestCloseStagingStorePreservesInFlightState(t *testing.T) {

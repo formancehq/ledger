@@ -455,6 +455,7 @@ func (s *RestoreServiceServerImpl) finishJob(job *downloadJob, runErr error, sta
 		s.downloaded = true
 		s.validating = false
 		s.validated = false
+		s.validationAttempted = false
 		s.finalizing = false
 		s.mu.Unlock()
 

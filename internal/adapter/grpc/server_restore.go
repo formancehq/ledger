@@ -118,6 +118,9 @@ type RestoreServiceServerImpl struct {
 	downloaded     bool
 	validating     bool
 	validated      bool
+	// validationAttempted belongs to the current downloaded staging generation.
+	// Once the operator requests Checker, only a successful run permits finalize.
+	validationAttempted bool
 	// finalizing claims the staged generation before preparation and remains set
 	// until publication and cleanup return. It is protected by mu.
 	finalizing           bool
@@ -302,6 +305,7 @@ func (s *RestoreServiceServerImpl) ValidateRestore(_ *restorepb.ValidateRestoreR
 			return status.Error(codes.FailedPrecondition, "restore validation is already running")
 		}
 		s.validating = true
+		s.validationAttempted = true
 		s.validated = false
 	}
 	s.mu.Unlock()
@@ -452,6 +456,7 @@ func (s *RestoreServiceServerImpl) PreviewRestore(ctx context.Context, _ *restor
 }
 
 // FinalizeRestore prepares the staged backup (Global-zone resets) and commits it as the live data.
+// Checker is optional unless validation was requested for this staging generation.
 func (s *RestoreServiceServerImpl) FinalizeRestore(_ context.Context, _ *restorepb.FinalizeRestoreRequest) (*restorepb.FinalizeRestoreResponse, error) {
 	if err := s.beginRequest(); err != nil {
 		return nil, err
@@ -463,6 +468,7 @@ func (s *RestoreServiceServerImpl) FinalizeRestore(_ context.Context, _ *restore
 	store := s.stagingStore
 	validating := s.validating
 	validated := s.validated
+	validationAttempted := s.validationAttempted
 	if !downloaded || store == nil {
 		s.mu.Unlock()
 
@@ -473,10 +479,10 @@ func (s *RestoreServiceServerImpl) FinalizeRestore(_ context.Context, _ *restore
 
 		return nil, status.Error(codes.FailedPrecondition, "restore validation is still running")
 	}
-	if !validated {
+	if validationAttempted && !validated {
 		s.mu.Unlock()
 
-		return nil, status.Error(codes.FailedPrecondition, "staged backup has not passed validation")
+		return nil, status.Error(codes.FailedPrecondition, "requested restore validation has not passed")
 	}
 	if s.finalizing {
 		s.mu.Unlock()

@@ -38,7 +38,6 @@ func stagedFinalizationServer(t *testing.T, options ...RestoreServiceOption) *Re
 	require.NoError(t, batch.Commit())
 	server.stagingStore = store
 	server.downloaded = true
-	server.validated = true
 	t.Cleanup(server.Shutdown)
 
 	return server
@@ -84,6 +83,59 @@ func restoreClient(t *testing.T, impl *RestoreServiceServerImpl) restorepb.Resto
 	t.Cleanup(func() { _ = conn.Close() })
 
 	return restorepb.NewRestoreServiceClient(conn)
+}
+
+func TestFinalizeRestoreWithoutCheckerPublishesCompleteCheckpoint(t *testing.T) {
+	t.Parallel()
+	server := stagedFinalizationServer(t)
+	_, err := server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.NoError(t, err)
+	requirePublishedRestore(t, server)
+}
+
+func TestFinalizeRestoreWaitsForRequestedValidation(t *testing.T) {
+	t.Parallel()
+	server := stagedFinalizationServer(t)
+	server.mu.Lock()
+	server.validationAttempted = true
+	server.validating = true
+	server.mu.Unlock()
+	_, err := server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Contains(t, status.Convert(err).Message(), "still running")
+	server.mu.Lock()
+	server.validating = false
+	server.mu.Unlock()
+	_, err = server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Contains(t, status.Convert(err).Message(), "has not passed")
+	marker, err := node.ReadRestoredMarker(server.dataDir)
+	require.NoError(t, err)
+	require.Nil(t, marker)
+	server.mu.Lock()
+	server.validated = true
+	server.mu.Unlock()
+	_, err = server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.NoError(t, err)
+	requirePublishedRestore(t, server)
+}
+
+func TestNewStagingGenerationClearsValidationVerdict(t *testing.T) {
+	t.Parallel()
+	server := stagedFinalizationServer(t)
+	server.mu.Lock()
+	server.validationAttempted = true
+	server.validated = false
+	store := server.stagingStore
+	server.mu.Unlock()
+	server.finishJob(&downloadJob{}, nil, store)
+	server.mu.Lock()
+	attempted := server.validationAttempted
+	server.mu.Unlock()
+	require.False(t, attempted)
+	_, err := server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.NoError(t, err)
+	requirePublishedRestore(t, server)
 }
 
 func TestFinalizeRestoreConcurrentRPCPreservesPublishedCheckpoint(t *testing.T) {

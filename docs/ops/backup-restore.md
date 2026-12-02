@@ -453,17 +453,17 @@ See [server termination](cli.md#server-termination) for startup-unwind and zero
 timeout behavior. Staging-store close errors are logged under the existing close
 policy and are not returned by the restore stop hook.
 
-### Step 2: Validate (Required for gRPC Finalization)
+### Step 2: Validate (Optional)
 
 Checker validation is an operator-invoked integrity check, outside the normal
 request-processing path. During restore it checks the staged data before it
 becomes live: `restore validate` invokes it through the restore-mode server's
 gRPC API, while offline `store bootstrap --validate` runs it without a server.
-It is a prerequisite of `FinalizeRestore`.
+It is optional before `FinalizeRestore`.
 
 For recovery and restore drills, run validation after checkpoint download completes, before finalization. Investigate any reported integrity errors
 before proceeding. The numbered workflow is the recommended operational
-sequence; the server enforces successful validation before gRPC finalization.
+sequence; if validation is requested, the server requires it to succeed before finalization.
 
 ```bash
 ledgerctl restore validate
@@ -473,9 +473,16 @@ ledgerctl restore validate
 |------|----------|-------------|
 | `--timeout` | No | Request timeout (default: 50s) |
 
-Calls `RestoreService.ValidateRestore` (server-streaming). The server opens the staging directory as a read-only Pebble database and runs the full integrity checker (`check.Checker`). For each projection its passes cover, the checker re-derives the expected state from the audit chain and compares it with what the staging store holds. The passes cover the audit hash chain, log sequence continuity, volumes per `(ledger, account, asset, color)` (each color bucket is checked separately), metadata, transaction state, reversions, idempotency outcomes, the index registry and signing keys; see [Checker](../technical/architecture/subsystems/checker/checker.md#the-verification-passes) for the complete list. A successful validation says nothing about the fields the checker does not verify, such as transaction `insertedAt` / `updatedAt` in ledger-log payloads, per-replica index version state and read-index contents; see [What is not verified](../technical/architecture/subsystems/checker/checker.md#what-is-not-verified).
+Calls `RestoreService.ValidateRestore` (server-streaming). The server uses the retained staging Pebble handle and runs the full integrity checker (`check.Checker`). For each projection its passes cover, the checker re-derives the expected state from the audit chain and compares it with what the staging store holds. The passes cover the audit hash chain, log sequence continuity, volumes per `(ledger, account, asset, color)` (each color bucket is checked separately), metadata, transaction state, reversions, idempotency outcomes, the index registry and signing keys; see [Checker](../technical/architecture/subsystems/checker/checker.md#the-verification-passes) for the complete list. A successful validation says nothing about the fields the checker does not verify, such as transaction `insertedAt` / `updatedAt` in ledger-log payloads, per-replica index version state and read-index contents; see [What is not verified](../technical/architecture/subsystems/checker/checker.md#what-is-not-verified).
 
 Progress events (percentage) and error events are streamed back to the client in real time.
+The checker can require substantial memory on large checkpoints; if it cannot
+complete, a fresh restore generation can be finalized without requesting it.
+This only establishes that the manifest is supported, checkpoint files were
+confined to staging and matched their declared sizes and SHA-256 object keys,
+and Pebble opened the completed staging store. It does not establish business
+consistency or audit-chain integrity. The backup producer does not run Checker
+after creating a backup.
 
 > **This is the same checker used by `ledgerctl store check` during normal operations.**
 
@@ -512,8 +519,15 @@ ledgerctl restore finalize --yes
 
 Calls `RestoreService.FinalizeRestore` (unary). This commits the staged backup as live data.
 
-`FinalizeRestore` does not run Checker itself, but requires a prior successful
-`ValidateRestore` call for the currently staged backup. Use:
+`FinalizeRestore` does not run Checker. After a complete download, it may run
+without `ValidateRestore`. If validation was attempted on this staging generation,
+it must finish successfully before finalization; a failed, canceled, or interrupted
+validation blocks finalization until a successful retry. A new download generation
+starts without a validation verdict. During an RC rolling upgrade, an older
+restore-mode server still requires validation; use the new server binary for
+the optional workflow. The gRPC messages and revision 40 are unchanged, and
+this restore-only decision does not alter Raft apply or persisted formats.
+For a manual business check, use:
 
 ```bash
 ledgerctl restore validate && ledgerctl restore finalize
@@ -530,7 +544,7 @@ Finalization performs these steps:
 
 One finalization owns the staged generation from preparation through publication and cleanup. A concurrent call fails with `FailedPrecondition` without changing the owner's staging or checkpoint. A repeated call after success also fails because the staging handle is gone; it does not return success again. Shutdown waits for an admitted finalizer before closing restore resources.
 
-If preparation fails, the staging handle remains open and the marker is absent; the staged bytes may already have changed if Pebble committed before reporting an error. If publication fails after the handle closes, staging files remain but cannot be finalized again in the same server process. A marker-write failure removes the newly placed checkpoint; if that rollback fails, remove the leftover checkpoint manually. Restart restore mode with a fresh target and repeat download and validation before retrying. Never treat a failed finalization as a committed restore.
+If preparation fails, the staging handle remains open and the marker is absent; the staged bytes may already have changed if Pebble committed before reporting an error. If publication fails after the handle closes, staging files remain but cannot be finalized again in the same server process. A marker-write failure removes the newly placed checkpoint; if that rollback fails, remove the leftover checkpoint manually. Restart restore mode with a fresh target and repeat download before retrying; run validation again if needed. Never treat a failed finalization as a committed restore.
 
 On next startup, `ScanLatestCheckpointID()` scans the `checkpoints/` directory for the highest numbered subdirectory to find the active checkpoint.
 
@@ -710,7 +724,7 @@ The `RESTORED` file is a JSON file written to the data directory during `Finaliz
 | **Consistent snapshot** | Backup checkpoint is created as a direct Pebble checkpoint. Boundaries are always up-to-date in Pebble (written on every commit), so the checkpoint is consistent without Raft consensus or FSM gating. |
 | **Content deduplication** | Every checkpoint file is hashed; identical content is reused, and unreferenced objects are pruned after manifest publication. |
 | **Self-contained on restore** | During restore finalize, the applied index is preserved as the genesis boundary and persisted config and bloom blocks are reset (Global-zone); the attribute zone is preserved byte-for-byte. The new log's index space starts at the boundary; nothing depends on the original cluster's later Raft indices. |
-| **Data integrity (content)** | `ValidateRestore` runs the full integrity checker: log sequence continuity, volume balance verification, metadata consistency. |
+| **Data integrity (content, when requested)** | `ValidateRestore` runs the full integrity checker: log sequence continuity, volume balance verification, metadata consistency. |
 | **Fresh directory required** | Restore mode refuses to start if existing checkpoints are found in `checkpoints/`, preventing accidental overwrites. |
 | **Atomic finalize** | Checkpoint placement uses `HardLink()` (temp directory + atomic `os.Rename`) for crash safety. |
 | **Idempotent marker** | The RESTORED marker is consumed exactly once on the next normal boot, then deleted. |

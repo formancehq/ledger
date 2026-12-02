@@ -58,8 +58,9 @@ The online restore service downloads the manifest and checkpoint files into a
 fresh staging directory, validates file paths through a root-scoped filesystem
 capability, and checks size and hash. A manifest without checkpoint files or
 with legacy incremental exports or a policy sidecar is rejected before staging
-can be finalized. `restore validate` runs Checker and is required by the gRPC
-finalization path. Offline `ledgerctl store bootstrap --validate` runs the same
+can be finalized. `restore validate` runs Checker on demand. gRPC finalization can proceed
+without it after a complete verified download. Once requested for a staging
+generation, validation must succeed before finalization. Offline `ledgerctl store bootstrap --validate` runs the same
 Checker, but its flag is optional. A failed offline download can leave partial
 staging files; the next attempt resets that directory. Neither path activates
 failed staging.
