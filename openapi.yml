@@ -1788,9 +1788,11 @@ paths:
         `INVALID_SIGNATURE` for invalid or mismatched signatures and 403
         `UNKNOWN_KEY_ID` for unknown or revoked keys. Malformed signed envelopes return 400. The complete
         wrapper counts toward the 4 MiB body limit. JWT scopes still apply.
-        During the RC.5 to RC.6 rollout, a candidate server returns 503
+        During the RC.5 to RC.6 rollout, a candidate leader returns 503
         `CAPABILITY_UNAVAILABLE` while an older member lacks reverse-order
-        revert support. Once all members support it, admission waits for
+        revert support. A candidate follower may forward the request to an
+        RC.5 leader, which can accept it with historical posting order.
+        Once all members support it, admission waits for
         activation and a request may reach its deadline during that wait.
         Retry with the same Idempotency-Key after activation.
       operationId: v3RevertTransaction

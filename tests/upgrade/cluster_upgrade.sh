@@ -318,7 +318,9 @@ wait_consistent false
 read -r original_leader voters < <(cluster_health)
 ledger="upgrade-proof-$(date +%s)"
 cli 0 ledgers create "$ledger" --idempotency-key "$ledger-create"
-cli 0 transactions create --ledger "$ledger" --posting world,bank,100,USD --reference before-upgrade
+cli 0 transactions create --ledger "$ledger" \
+	--posting world,bank,60,USD \
+	--posting world,bank,40,USD --reference before-upgrade
 wait_consistent false
 before="$(account 0)"
 jq -e '.address == "bank" and any(.volumes[]; .asset == "USD" and .volumes.balance == "100")' <<<"$before" >/dev/null
@@ -347,8 +349,13 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	# old, unmarked revert semantics. Keep this request byte-for-byte stable for
 	# its post-activation retry.
 	historical_revert_key="$ledger-historical-revert"
-	cli_via "${followers[0]}" "$((original_leader-1))" transactions revert 1 --ledger "$ledger" \
-		--idempotency-key "$historical_revert_key" --yes --json --timeout 120s >/dev/null
+	historical_revert="$(cli_via "${followers[0]}" "$((original_leader-1))" transactions revert 1 --ledger "$ledger" \
+		--idempotency-key "$historical_revert_key" --yes --json --timeout 120s)"
+	jq -e '.revertTransaction.id == 2 and
+		[.revertTransaction.postings[] | {source, destination, amount, asset}] == [
+		{"source":"bank","destination":"world","amount":60,"asset":"USD"},
+		{"source":"bank","destination":"world","amount":40,"asset":"USD"}
+		]' <<<"$historical_revert" >/dev/null
 	wait_consistent false
 	mixed_old_key="$ledger-mixed-old-leader"
 	mixed_new_key="$ledger-mixed-new-leader"
@@ -405,8 +412,13 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	# Probe the committed policy before issuing this non-idempotent write once.
 	wait_capability_activation "${followers[0]}" 1
 	wait_capability_activation "${followers[0]}" 2
-	cli "${followers[0]}" transactions revert 1 --ledger "$ledger" \
-		--idempotency-key "$historical_revert_key" --yes --json --timeout 120s >/dev/null
+	retried_revert="$(cli "${followers[0]}" transactions revert 1 --ledger "$ledger" \
+		--idempotency-key "$historical_revert_key" --yes --json --timeout 120s)"
+	jq -e --argjson original "$historical_revert" '
+		.revertTransaction != null and
+		.revertTransaction.id == $original.revertTransaction.id and
+		.revertTransaction.postings == $original.revertTransaction.postings
+		' <<<"$retried_revert" >/dev/null
 	wait_consistent false
 	check_data "$mixed"
 	assert_capability_audit "$historical_revert_key" '[]'
