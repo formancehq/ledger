@@ -15,11 +15,30 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/formancehq/ledger/v3/internal/pkg/version"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+func TestLogSubscriptionLimitConfiguration(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		limit int
+		want  int
+	}{
+		{name: "default", limit: 0, want: 8},
+		{name: "custom", limit: 2, want: 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			server := NewBucketServiceServer(testLogger(), nil, nil, nil, nil, nil, nil, nil, 0, "", noop.NewMeterProvider(), nil, nil, version.Info{}, tt.limit)
+			require.Equal(t, tt.want, server.(*BucketServiceServerImpl).maxLogSubscriptions)
+		})
+	}
+}
 
 func TestReadLogSubscriptionPageUsesExclusiveGlobalSequence(t *testing.T) {
 	t.Parallel()

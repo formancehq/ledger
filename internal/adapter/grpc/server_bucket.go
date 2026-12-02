@@ -78,9 +78,13 @@ type BucketServiceServerImpl struct {
 	checkpointStores      checkpointStoreCache
 	subscribeMu           sync.Mutex
 	activeSubscriptions   int
+	maxLogSubscriptions   int
 }
 
-func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info) servicepb.BucketServiceServer {
+func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, maxLogSubscriptions int) servicepb.BucketServiceServer {
+	if maxLogSubscriptions == 0 {
+		maxLogSubscriptions = defaultMaxLogSubscriptions
+	}
 	meter := meterProvider.Meter("grpc")
 	applyDuration, _ := meter.Float64Histogram("grpc.apply.duration",
 		metric.WithUnit("s"),
@@ -104,6 +108,7 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		info:                  info,
 		applyDuration:         applyDuration,
 		forwarder:             nodeForwarder{node: n, servicePool: servicePool},
+		maxLogSubscriptions:   maxLogSubscriptions,
 	}
 }
 

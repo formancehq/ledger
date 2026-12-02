@@ -167,6 +167,28 @@ func TestLoadConfigPeerPortFollowsPublicPortUnlessExplicit(t *testing.T) {
 	}
 }
 
+func TestLoadConfigMaxLogSubscriptions(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		flags []string
+		want  int
+	}{
+		{name: "default", want: 8},
+		{name: "custom", flags: []string{"--grpc-max-log-subscriptions=2"}, want: 2},
+		{name: "zero uses default", flags: []string{"--grpc-max-log-subscriptions=0"}, want: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := NewRunCommand()
+			require.NoError(t, cmd.ParseFlags(append([]string{"--node-id=1"}, tt.flags...)))
+			cfg, err := LoadConfig(t.Context(), cmd)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, cfg.MaxLogSubscriptions)
+		})
+	}
+}
+
 // TestLoadConfig_ResumeThresholdDerivedFromBlock pins the upgrade-safety fix:
 // when an operator lowered a block threshold below the old fixed 0.75 resume
 // default and did not set the new resume flag, a static 0.75 default would make

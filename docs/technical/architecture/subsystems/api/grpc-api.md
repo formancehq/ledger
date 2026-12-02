@@ -30,9 +30,11 @@ JWT expires. Clients can issue a longer-lived JWT and reconnect with a fresh
 token and their own cursor. A failed read barrier returns `Unavailable`, so
 clients reconnect and retry from their cursor on an available node. A leader
 change does not close a healthy follower stream if its read barriers continue
-to succeed. The server limits concurrent
-subscriptions, reads bounded pages and disconnects receivers that block sends
-for too long.
+to succeed. Each server limits concurrent subscriptions globally to 8 by
+default. `--grpc-max-log-subscriptions` sets this per-server limit; zero uses
+the default. Calls above the limit receive `ResourceExhausted`. The limit does
+not reserve slots per client. The server reads bounded pages and disconnects
+receivers that block sends for too long.
 
 Index authorization uses `ledger:ReadIndexes` for GetIndex,
 GetIndexEntryStatus, ListIndexes, and GetIndexStatus, and

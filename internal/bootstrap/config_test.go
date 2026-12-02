@@ -12,6 +12,12 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 )
 
+func TestConfigRejectsNegativeLogSubscriptionLimit(t *testing.T) {
+	t.Parallel()
+	err := (Config{MaxLogSubscriptions: -1}).Validate()
+	require.ErrorContains(t, err, "--grpc-max-log-subscriptions")
+}
+
 func TestServiceAdvertiseAddr_WithPort(t *testing.T) {
 	t.Parallel()
 

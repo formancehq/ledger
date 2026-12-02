@@ -4444,6 +4444,7 @@ Configure gRPC server behavior.
 |------|------|---------|-------------|
 | `--grpc-compression` | bool | `false` | Enable gzip compression on gRPC calls |
 | `--grpc-slow-threshold` | duration | `1s` | Duration above which a gRPC call is logged as slow |
+| `--grpc-max-log-subscriptions` | int | `8` | Maximum concurrent `SubscribeLogs` streams per server (`0` selects the default of 8) |
 
 ```bash
 # Enable gRPC compression for bandwidth-constrained networks

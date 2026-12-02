@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	maxLogSubscriptions         = 8
+	defaultMaxLogSubscriptions  = 8
 	logSubscriptionPageSize     = 16
 	logSubscriptionPageBytes    = 8 << 20
 	logSubscriptionPollInterval = 250 * time.Millisecond
@@ -38,7 +38,7 @@ func (impl *BucketServiceServerImpl) SubscribeLogs(req *servicepb.SubscribeLogsR
 		return status.Error(codes.Unavailable, "log subscription node unavailable")
 	}
 	impl.subscribeMu.Lock()
-	if impl.activeSubscriptions >= maxLogSubscriptions {
+	if impl.activeSubscriptions >= impl.maxLogSubscriptions {
 		impl.subscribeMu.Unlock()
 
 		return status.Error(codes.ResourceExhausted, "too many log subscriptions")
