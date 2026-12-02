@@ -371,6 +371,10 @@ func (g *BucketGrpcClient) AggregateVolumes(ctx context.Context, ledgerName stri
 	})
 }
 
+func (g *BucketGrpcClient) BatchAggregateVolumes(ctx context.Context, items []*servicepb.AggregateVolumesItem) (*servicepb.BatchAggregateVolumesResponse, error) {
+	return g.client.BatchAggregateVolumes(ctx, &servicepb.BatchAggregateVolumesRequest{Items: items})
+}
+
 func (g *BucketGrpcClient) ListPreparedQueries(ctx context.Context, ledger string) ([]*commonpb.PreparedQuery, error) {
 	resp, err := g.client.ListPreparedQueries(ctx, &servicepb.ListPreparedQueriesRequest{
 		Ledger: ledger,

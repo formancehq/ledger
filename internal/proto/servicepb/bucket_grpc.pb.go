@@ -50,6 +50,7 @@ const (
 	BucketService_ListIndexes_FullMethodName             = "/ledger.BucketService/ListIndexes"
 	BucketService_GetLedgerStats_FullMethodName          = "/ledger.BucketService/GetLedgerStats"
 	BucketService_AggregateVolumes_FullMethodName        = "/ledger.BucketService/AggregateVolumes"
+	BucketService_BatchAggregateVolumes_FullMethodName   = "/ledger.BucketService/BatchAggregateVolumes"
 	BucketService_GetNumscript_FullMethodName            = "/ledger.BucketService/GetNumscript"
 	BucketService_AnalyzeNumscript_FullMethodName        = "/ledger.BucketService/AnalyzeNumscript"
 	BucketService_ListNumscripts_FullMethodName          = "/ledger.BucketService/ListNumscripts"
@@ -125,6 +126,10 @@ type BucketServiceClient interface {
 	GetLedgerStats(ctx context.Context, in *GetLedgerStatsRequest, opts ...grpc.CallOption) (*commonpb.LedgerStats, error)
 	// AggregateVolumes returns per-asset aggregated volumes for filtered accounts
 	AggregateVolumes(ctx context.Context, in *AggregateVolumesRequest, opts ...grpc.CallOption) (*commonpb.AggregateResult, error)
+	// BatchAggregateVolumes evaluates several AggregateVolumes items, possibly
+	// on distinct ledgers of the bucket, against one read snapshot. Every result
+	// reflects the same log sequence, returned with the response (EN-1480).
+	BatchAggregateVolumes(ctx context.Context, in *BatchAggregateVolumesRequest, opts ...grpc.CallOption) (*BatchAggregateVolumesResponse, error)
 	// GetNumscript returns a numscript by name and optional version
 	GetNumscript(ctx context.Context, in *GetNumscriptRequest, opts ...grpc.CallOption) (*commonpb.NumscriptInfo, error)
 	// AnalyzeNumscript validates source without reading or changing ledger state.
@@ -534,6 +539,16 @@ func (c *bucketServiceClient) AggregateVolumes(ctx context.Context, in *Aggregat
 	return out, nil
 }
 
+func (c *bucketServiceClient) BatchAggregateVolumes(ctx context.Context, in *BatchAggregateVolumesRequest, opts ...grpc.CallOption) (*BatchAggregateVolumesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BatchAggregateVolumesResponse)
+	err := c.cc.Invoke(ctx, BucketService_BatchAggregateVolumes_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *bucketServiceClient) GetNumscript(ctx context.Context, in *GetNumscriptRequest, opts ...grpc.CallOption) (*commonpb.NumscriptInfo, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(commonpb.NumscriptInfo)
@@ -679,6 +694,10 @@ type BucketServiceServer interface {
 	GetLedgerStats(context.Context, *GetLedgerStatsRequest) (*commonpb.LedgerStats, error)
 	// AggregateVolumes returns per-asset aggregated volumes for filtered accounts
 	AggregateVolumes(context.Context, *AggregateVolumesRequest) (*commonpb.AggregateResult, error)
+	// BatchAggregateVolumes evaluates several AggregateVolumes items, possibly
+	// on distinct ledgers of the bucket, against one read snapshot. Every result
+	// reflects the same log sequence, returned with the response (EN-1480).
+	BatchAggregateVolumes(context.Context, *BatchAggregateVolumesRequest) (*BatchAggregateVolumesResponse, error)
 	// GetNumscript returns a numscript by name and optional version
 	GetNumscript(context.Context, *GetNumscriptRequest) (*commonpb.NumscriptInfo, error)
 	// AnalyzeNumscript validates source without reading or changing ledger state.
@@ -794,6 +813,9 @@ func (UnimplementedBucketServiceServer) GetLedgerStats(context.Context, *GetLedg
 }
 func (UnimplementedBucketServiceServer) AggregateVolumes(context.Context, *AggregateVolumesRequest) (*commonpb.AggregateResult, error) {
 	return nil, status.Error(codes.Unimplemented, "method AggregateVolumes not implemented")
+}
+func (UnimplementedBucketServiceServer) BatchAggregateVolumes(context.Context, *BatchAggregateVolumesRequest) (*BatchAggregateVolumesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method BatchAggregateVolumes not implemented")
 }
 func (UnimplementedBucketServiceServer) GetNumscript(context.Context, *GetNumscriptRequest) (*commonpb.NumscriptInfo, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetNumscript not implemented")
@@ -1289,6 +1311,24 @@ func _BucketService_AggregateVolumes_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _BucketService_BatchAggregateVolumes_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BatchAggregateVolumesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(BucketServiceServer).BatchAggregateVolumes(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: BucketService_BatchAggregateVolumes_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(BucketServiceServer).BatchAggregateVolumes(ctx, req.(*BatchAggregateVolumesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _BucketService_GetNumscript_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetNumscriptRequest)
 	if err := dec(in); err != nil {
@@ -1490,6 +1530,10 @@ var BucketService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AggregateVolumes",
 			Handler:    _BucketService_AggregateVolumes_Handler,
+		},
+		{
+			MethodName: "BatchAggregateVolumes",
+			Handler:    _BucketService_BatchAggregateVolumes_Handler,
 		},
 		{
 			MethodName: "GetNumscript",
