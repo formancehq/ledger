@@ -23,6 +23,9 @@ type rcVersion struct {
 // parseRCVersion keeps the version syntax with semver and only extracts the
 // numeric RC ordinal needed to check adjacency.
 func parseRCVersion(value string) (rcVersion, error) {
+	// CI image tags identify a build of a release candidate. Keep the full
+	// tag for rollout checks, but compare its release candidate baseline.
+	value = developmentImageSuffix.ReplaceAllString(value, "")
 	if !strings.HasPrefix(value, "v") {
 		return rcVersion{}, fmt.Errorf("%q is not a canonical RC version", value)
 	}
@@ -171,7 +174,8 @@ func validateRCUpgrade(target string, sts *appsv1.StatefulSet) error {
 	if sourceRC.version.Major() != targetRC.version.Major() ||
 		sourceRC.version.Minor() != targetRC.version.Minor() ||
 		sourceRC.version.Patch() != targetRC.version.Patch() ||
-		sourceRC.ordinal == ^uint64(0) || targetRC.ordinal != sourceRC.ordinal+1 {
+		(targetRC.ordinal != sourceRC.ordinal &&
+			(sourceRC.ordinal == ^uint64(0) || targetRC.ordinal != sourceRC.ordinal+1)) {
 		return fmt.Errorf("unsupported RC upgrade %s -> %s: only the immediately next RC in the same release line is allowed", source, target)
 	}
 	if !rolloutConverged(sts) {

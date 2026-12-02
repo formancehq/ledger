@@ -248,7 +248,8 @@ For CI development image tags of the form `vX.Y.Z-P.dev.B.gSHA` or
 Operator version.
 This permits a development image built on the Operator's release while still
 blocking one built on a newer release. It does not establish binary or storage
-compatibility; mandatory stopped-upgrade checks continue to use the full tag.
+compatibility. Sequential RC checks use the base RC for these tags; mandatory
+stopped-upgrade checks compare the full tag against their boundary versions.
 
 An opaque Ledger tag such as `latest`, `e2e`, or a commit SHA cannot be ordered.
 A release Operator blocks it with reason `LedgerVersionUnknown`. Development
