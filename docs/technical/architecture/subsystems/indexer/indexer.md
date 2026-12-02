@@ -455,10 +455,11 @@ the old row at commit.
 The other ledger-scoped prefixes are deleted with plain range tombstones. No
 fold path reads them through committed state after the purge in the same batch:
 the forward metadata and entity-exists events follow the reverse-map lookup,
-and account-by-asset deduplication skips its committed-state read for a ledger
-deleted in the batch. Every range delete counts as a batch write, so a batch
-whose only writes are a repeated `DeleteLedger` commits instead of being
-cancelled as empty.
+while account-by-asset writes append sequence-keyed events without a committed
+membership read. Deletion clears the in-batch account-by-asset deduplication
+set, so later events for that ledger are not suppressed. Every range delete
+counts as a batch write, so a batch whose only writes are a repeated
+`DeleteLedger` commits instead of being cancelled as empty.
 The main-store checker does not scan `0x03`; readstore corruption detection and repair remain index-builder work (EN-1514 / EN-1323).
 
 ### Recovery and observability
