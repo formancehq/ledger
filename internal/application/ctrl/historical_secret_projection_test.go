@@ -167,7 +167,7 @@ func TestListAuditEntriesProjectsSignedSecretsOnDirectAndIndexedCheckpointPaths(
 	t.Parallel()
 
 	controller, rs := newAuditAlignmentController(t, 12)
-	config := &commonpb.SinkConfig{Name: "sink", Type: &commonpb.SinkConfig_Http{Http: &commonpb.HttpSinkConfig{
+	config := &commonpb.SinkConfig{Name: "sink", Type: &commonpb.SinkConfig_Http{Http: &commonpb.HttpSinkConfig{ // #nosec G101 -- Synthetic credential exercises historical redaction.
 		Endpoint: "https://user:historical-password@hooks.example/events",
 	}}}
 	payload, err := (&servicepb.ApplyBatch{Requests: []*servicepb.Request{{
@@ -452,9 +452,9 @@ func secretBearingSinkConfigs() ([]*commonpb.SinkConfig, []string) {
 		{Name: "clickhouse", Type: &commonpb.SinkConfig_Clickhouse{Clickhouse: &commonpb.ClickHouseSinkConfig{Dsn: "clickhouse://user:clickhouse-secret@db.example/ledger", Table: "events"}}},
 		{Name: "kafka", Type: &commonpb.SinkConfig_Kafka{Kafka: &commonpb.KafkaSinkConfig{Brokers: []string{"broker:9092"}, SaslUsername: "ledger", SaslPassword: "kafka-secret"}}},
 		{Name: "http", Type: &commonpb.SinkConfig_Http{Http: &commonpb.HttpSinkConfig{Endpoint: "https://hooks.example/ledger", Secret: "webhook-secret"}}},
-		{Name: "http-userinfo", Type: &commonpb.SinkConfig_Http{Http: &commonpb.HttpSinkConfig{Endpoint: "https://user:http-password@hooks.example/ledger"}}},
+		{Name: "http-userinfo", Type: &commonpb.SinkConfig_Http{Http: &commonpb.HttpSinkConfig{Endpoint: "https://user:http-password@hooks.example/ledger"}}}, // #nosec G101 -- Synthetic credential exercises historical redaction.
 		{Name: "databricks-token", Type: &commonpb.SinkConfig_Databricks{Databricks: &commonpb.DatabricksSinkConfig{ServerHostname: "db.example", Auth: &commonpb.DatabricksSinkConfig_Token{Token: "databricks-token-secret"}}}},
-		{Name: "databricks-oauth", Type: &commonpb.SinkConfig_Databricks{Databricks: &commonpb.DatabricksSinkConfig{ServerHostname: "db.example", Auth: &commonpb.DatabricksSinkConfig_OauthM2M{OauthM2M: &commonpb.DatabricksOAuthM2M{ClientId: "client", ClientSecret: "databricks-oauth-secret"}}}}},
+		{Name: "databricks-oauth", Type: &commonpb.SinkConfig_Databricks{Databricks: &commonpb.DatabricksSinkConfig{ServerHostname: "db.example", Auth: &commonpb.DatabricksSinkConfig_OauthM2M{OauthM2M: &commonpb.DatabricksOAuthM2M{ClientId: "client", ClientSecret: "databricks-oauth-secret"}}}}}, // #nosec G101 -- Synthetic credential exercises historical redaction.
 	}, []string{
 		"nats://token-secret@nats.example:4222",
 		"clickhouse://user:clickhouse-secret@db.example/ledger",
@@ -471,15 +471,15 @@ func secretBearingMirrorSources() ([]*commonpb.MirrorSourceConfig, []string) {
 		{LedgerName: "source-http", Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{
 			BaseUrl: "https://ledger.example",
 			Oauth2ClientCredentials: &commonpb.OAuth2ClientCredentials{
-				ClientId: "client", ClientSecret: "mirror-oauth-secret", TokenEndpoint: "https://auth.example/token",
+				ClientId: "client", ClientSecret: "mirror-oauth-secret", TokenEndpoint: "https://auth.example/token", // #nosec G101 -- Synthetic credential exercises historical redaction.
 			},
 		}}},
 		{LedgerName: "source-postgres", Type: &commonpb.MirrorSourceConfig_Postgres{Postgres: &commonpb.PostgresMirrorSourceConfig{
-			Dsn: "postgres://ledger:mirror-postgres-secret@db.example/ledger",
+			Dsn: "postgres://ledger:mirror-postgres-secret@db.example/ledger", // #nosec G101 -- Synthetic credential exercises historical redaction.
 		}}},
 		{LedgerName: "source-http-userinfo", Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{
 			BaseUrl:                 "https://user:mirror-http-password@ledger.example",
-			Oauth2ClientCredentials: &commonpb.OAuth2ClientCredentials{TokenEndpoint: "https://user:token-endpoint-password@auth.example/token"},
+			Oauth2ClientCredentials: &commonpb.OAuth2ClientCredentials{TokenEndpoint: "https://user:token-endpoint-password@auth.example/token"}, // #nosec G101 -- Synthetic credential exercises historical redaction.
 		}}},
 	}, []string{"mirror-oauth-secret", "postgres://ledger:mirror-postgres-secret@db.example/ledger", "mirror-http-password"}
 }
