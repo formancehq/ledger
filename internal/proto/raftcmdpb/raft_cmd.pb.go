@@ -5928,12 +5928,15 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x124\n" +
 	"\x16inputs_resolution_hash\x18\x02 \x01(\fR\x14inputsResolutionHash\x12/\n" +
 	"\x13preload_unavailable\x18\x03 \x01(\bR\x12preloadUnavailable\x120\n" +
-	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\"\x8c\t\n" +
-	"\x11LedgerScopedOrder\x12\xf4\x01\n" +
-	"\x06ledger\x18\x01 \x01(\tB\xdb\x01\xda\xd6\"1\n" +
+	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\"\xf7\t\n" +
+	"\x11LedgerScopedOrder\x12\xdf\x02\n" +
+	"\x06ledger\x18\x01 \x01(\tB\xc6\x02\xda\xd6\"1\n" +
 	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01\xda\xd6\"V\n" +
 	"&ledger name must match [a-zA-Z0-9._:-]\x12\x18LEDGER_NAME_INVALID_CHAR:\x12^[a-zA-Z0-9._:-]*$\xda\xd6\"H\n" +
-	".ledger name exceeds maximum length of 64 bytes\x12\x14LEDGER_NAME_TOO_LONG(@R\x06ledger\x124\n" +
+	".ledger name exceeds maximum length of 64 bytes\x12\x14LEDGER_NAME_TOO_LONG(@\xda\xd6\"g\n" +
+	":ledger names \"_\" and \"_system\" are reserved for system use\x12\x1bLEDGER_NAME_RESERVED_PREFIXJ\f\n" +
+	"\x01_\n" +
+	"\a_systemR\x06ledger\x124\n" +
 	"\x05apply\x18\x02 \x01(\v2\x16.raft.LedgerApplyOrderB\x04\xe8\xd6\"\x01H\x00R\x05apply\x12>\n" +
 	"\rcreate_ledger\x18\x03 \x01(\v2\x17.raft.CreateLedgerOrderH\x00R\fcreateLedger\x12>\n" +
 	"\rdelete_ledger\x18\x04 \x01(\v2\x17.raft.DeleteLedgerOrderH\x00R\fdeleteLedger\x12>\n" +

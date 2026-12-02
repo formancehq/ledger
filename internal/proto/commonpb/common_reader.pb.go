@@ -134,6 +134,7 @@ type InputValidationRuleReader interface {
 	GetExactBytes() uint32
 	GetRegex() string
 	GetUrl() InputURLRuleReader
+	GetForbiddenStrings() InputForbiddenStringsReader
 	WhichConstraint() InputValidationRule_ConstraintReaderCase
 	Mutate() *InputValidationRule
 }
@@ -196,17 +197,26 @@ func (r *inputValidationRuleReadonly) GetUrl() InputURLRuleReader {
 	return v.Url.AsReader()
 }
 
+func (r *inputValidationRuleReadonly) GetForbiddenStrings() InputForbiddenStringsReader {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_ForbiddenStrings)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.ForbiddenStrings.AsReader()
+}
+
 // InputValidationRule_ConstraintReaderCase identifies a selected oneof arm by its protobuf field number.
 type InputValidationRule_ConstraintReaderCase int32
 
 const (
-	InputValidationRule_ConstraintReaderCase_Unset      InputValidationRule_ConstraintReaderCase = 0
-	InputValidationRule_ConstraintReaderCase_Required   InputValidationRule_ConstraintReaderCase = 3
-	InputValidationRule_ConstraintReaderCase_NonZero    InputValidationRule_ConstraintReaderCase = 4
-	InputValidationRule_ConstraintReaderCase_MaxBytes   InputValidationRule_ConstraintReaderCase = 5
-	InputValidationRule_ConstraintReaderCase_ExactBytes InputValidationRule_ConstraintReaderCase = 6
-	InputValidationRule_ConstraintReaderCase_Regex      InputValidationRule_ConstraintReaderCase = 7
-	InputValidationRule_ConstraintReaderCase_Url        InputValidationRule_ConstraintReaderCase = 8
+	InputValidationRule_ConstraintReaderCase_Unset            InputValidationRule_ConstraintReaderCase = 0
+	InputValidationRule_ConstraintReaderCase_Required         InputValidationRule_ConstraintReaderCase = 3
+	InputValidationRule_ConstraintReaderCase_NonZero          InputValidationRule_ConstraintReaderCase = 4
+	InputValidationRule_ConstraintReaderCase_MaxBytes         InputValidationRule_ConstraintReaderCase = 5
+	InputValidationRule_ConstraintReaderCase_ExactBytes       InputValidationRule_ConstraintReaderCase = 6
+	InputValidationRule_ConstraintReaderCase_Regex            InputValidationRule_ConstraintReaderCase = 7
+	InputValidationRule_ConstraintReaderCase_Url              InputValidationRule_ConstraintReaderCase = 8
+	InputValidationRule_ConstraintReaderCase_ForbiddenStrings InputValidationRule_ConstraintReaderCase = 9
 )
 
 func (r *inputValidationRuleReadonly) WhichConstraint() InputValidationRule_ConstraintReaderCase {
@@ -223,6 +233,8 @@ func (r *inputValidationRuleReadonly) WhichConstraint() InputValidationRule_Cons
 		return InputValidationRule_ConstraintReaderCase_Regex
 	case *InputValidationRule_Url:
 		return InputValidationRule_ConstraintReaderCase_Url
+	case *InputValidationRule_ForbiddenStrings:
+		return InputValidationRule_ConstraintReaderCase_ForbiddenStrings
 	default:
 		return InputValidationRule_ConstraintReaderCase_Unset
 	}
@@ -280,6 +292,73 @@ func (l inputValidationRuleListReadonly) Range(yield func(int, InputValidationRu
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewInputValidationRuleListReader(s []*InputValidationRule) InputValidationRuleListReader {
 	return inputValidationRuleListReadonly(s)
+}
+
+// InputForbiddenStringsReader provides read-only access to InputForbiddenStrings.
+// Call Mutate() to obtain a mutable clone.
+type InputForbiddenStringsReader interface {
+	GetValues() []string
+	Mutate() *InputForbiddenStrings
+}
+
+type inputForbiddenStringsReadonly InputForbiddenStrings
+
+func (r *inputForbiddenStringsReadonly) GetValues() []string {
+	return slices.Clone((*InputForbiddenStrings)(r).GetValues())
+}
+
+func (r *inputForbiddenStringsReadonly) Mutate() *InputForbiddenStrings {
+	return (*InputForbiddenStrings)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this InputForbiddenStrings.
+func (m *InputForbiddenStrings) AsReader() InputForbiddenStringsReader {
+	if m == nil {
+		return nil
+	}
+	return (*inputForbiddenStringsReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this InputForbiddenStrings.
+func (m *InputForbiddenStrings) Mutate() *InputForbiddenStrings {
+	return m.CloneVT()
+}
+
+// InputForbiddenStringsListReader provides read-only iteration over []*InputForbiddenStrings.
+type InputForbiddenStringsListReader interface {
+	Len() int
+	Get(i int) InputForbiddenStringsReader
+	Range(yield func(int, InputForbiddenStringsReader) bool)
+}
+
+type inputForbiddenStringsListReadonly []*InputForbiddenStrings
+
+func (l inputForbiddenStringsListReadonly) Len() int { return len(l) }
+
+func (l inputForbiddenStringsListReadonly) Get(i int) InputForbiddenStringsReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l inputForbiddenStringsListReadonly) Range(yield func(int, InputForbiddenStringsReader) bool) {
+	for i, v := range l {
+		var r InputForbiddenStringsReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewInputForbiddenStringsListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewInputForbiddenStringsListReader(s []*InputForbiddenStrings) InputForbiddenStringsListReader {
+	return inputForbiddenStringsListReadonly(s)
 }
 
 // TimestampReader provides read-only access to Timestamp.

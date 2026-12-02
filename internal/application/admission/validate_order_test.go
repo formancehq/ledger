@@ -51,6 +51,23 @@ func TestGeneratedOrderRecursiveValidation(t *testing.T) {
 	require.ErrorAs(t, validateOrder(system), &invalidURL)
 }
 
+func TestGeneratedLedgerNameReservation(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"_", "_system"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			order := &raftcmdpb.LedgerScopedOrder{Ledger: name, Payload: &raftcmdpb.LedgerScopedOrder_DeleteLedger{}}
+			var reserved *proto.LedgerNameReservedPrefix
+			require.ErrorAs(t, order.ValidateInputLocal(), &reserved)
+			require.Equal(t, "ledger", reserved.Path)
+			require.Equal(t, "forbidden_strings", reserved.Rule)
+			require.ErrorIs(t, reserved, ErrLedgerNameReservedPrefix)
+		})
+	}
+	valid := &raftcmdpb.LedgerScopedOrder{Ledger: "_internal", Payload: &raftcmdpb.LedgerScopedOrder_DeleteLedger{}}
+	require.NoError(t, valid.ValidateInputLocal())
+}
+
 func TestValidateOrder_ApplyDataRequired(t *testing.T) {
 	t.Parallel()
 	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
