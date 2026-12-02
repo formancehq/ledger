@@ -47,6 +47,28 @@ func TestStrictSigningKeyCreateRollingAdmission(t *testing.T) {
 	require.NoError(t, validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, supported))
 }
 
+func TestRevertProposalRejectsMixedMemberBeforeRaft(t *testing.T) {
+	t.Parallel()
+	command := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{
+		LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{
+			Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{
+				RevertTransaction: &raftcmdpb.RevertTransactionOrder{TransactionId: 1},
+			}},
+		}},
+	}}}}
+	command.RequiredCapabilities = []uint32{uint32(capabilities.RevertReversePostingOrder)}
+	proposal, err := node.NewProposal(1, command)
+	require.NoError(t, err)
+	supported := capabilities.SupportedIDs()
+	members := []capabilities.Member{
+		{NodeID: 1, Role: capabilities.Voter, Reachable: true, Capabilities: supported},
+		{NodeID: 2, Role: capabilities.Voter, Reachable: true, Capabilities: []capabilities.CapabilityID{capabilities.StrictAccountTypes}},
+	}
+	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}}}
+	require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, supported), capabilities.ErrCapabilityUnsupported)
+	require.Equal(t, []capabilities.CapabilityID{capabilities.RevertReversePostingOrder}, proposal.RequiredCapabilities())
+}
+
 func TestValidateActiveAcceptsNoActivation(t *testing.T) {
 	t.Parallel()
 

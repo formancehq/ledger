@@ -36,6 +36,12 @@ at 40. A committed marker adds internal Raft and cluster-transient state but
 does not change audit or business data formats. See
 [controlled shutdown](../architecture/subsystems/consensus/controlled-shutdown.md).
 
+During the RC.5 to RC.6 rolling upgrade, a newly prepared revert requiring
+capability ID 2 receives gRPC `Unavailable` with `CAPABILITY_UNAVAILABLE` or
+HTTP 503 with the same code until all members advertise ID 2 and activation
+commits. Callers can retry with the same idempotency key after activation.
+This v3 cluster capability boundary has no v2 revert endpoint equivalent.
+
 HTTP typed metadata preserves exact integer values, including signed 64-bit
 bounds and values above 2^53, for metadata writes, transaction creation and
 reversal (unitary and bulk). Integral decimal/exponent spellings are accepted;

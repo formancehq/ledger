@@ -117,12 +117,15 @@ Reverse-order reverts use capability ID 2, distinct from ID 1 for STRICT
 account-metadata validation.
 After every member runs a binary that advertises ID 2, its replicated
 activation must commit before new revert proposals can declare ID 2.
-Until activation, new reverts are rejected at admission and may be
-retried. Historical unmarked reverts replay with their original posting order,
+Until activation, reverts prepared by the candidate binary are rejected before Raft admission
+with gRPC `Unavailable` and `CAPABILITY_UNAVAILABLE` (HTTP 503). Retry after
+all members advertise ID 2 and activation commits, reusing the original
+idempotency key. Historical unmarked reverts replay with their original posting
+order,
 including their recorded audit result; the declaration does not rewrite stored
-transaction states, snapshots, backups, or audit entries. A rollback to a
-binary without ID 2 support after the first ID 2 revert is unsafe because it
-cannot apply the new semantics.
+transaction states, snapshots, backups, or audit entries. A rollback to the
+published RC.5 binary after ID 2 activation commits is unsafe even before a
+marked revert: boot rejects an active capability absent from its registry.
 Every explicit-target `UpdatePreparedQuery` order must wait until the stopped
 `rc.3` to `rc.4` upgrade completes. Even when the target value is unchanged,
 the new processor records target fields in the audit log, so old and new voters
@@ -733,9 +736,11 @@ UPGRADE_ROLLING_CAPABILITY=1 just test-rolling-upgrade v3.0.0-rc.5 <candidate-sh
 This mode replaces voters one at a time without maintenance. It commits
 transactions while an RC.5 leader and a candidate voter coexist, transfers
 leadership to the candidate voter, commits another transaction through the RC.5
-node, then upgrades the remaining voters. It verifies a post-activation write,
-unmarked mixed-version audit entries, a marked post-activation audit entry,
-equal account state and the audit/store checker on all three nodes. The source
+node, then upgrades the remaining voters. It verifies a keyed historical
+revert under RC.5 semantics, a frozen retry after activation without another
+audit entry, a fresh chained revert with audit declaration `[2]`, a
+post-activation write, mixed-version audit entries, equal account state and
+the audit/store checker on all three nodes. The source
 must be a published release and the candidate must contain this harness. Record
 the command and retained evidence in the RC.6 release validation report before
 claiming rolling compatibility; adding the test alone is not that evidence.
