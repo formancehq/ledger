@@ -126,13 +126,16 @@ marker before one marshal. The read is outside the shared proposal lock; the
 admission gate still reads current policy for its final membership and
 activation check. There is no second decode of the serialized proposal.
 
-Capability ID 3 (`BackupDestinationAlias`) marks full and legacy incremental
-backup Starts when preparation observes committed activation. The backup
-producer reads the policy once before the shared runner; terminal orders do not
-need a marker or that read. A marked Start excludes every active job at the
-same physical destination, including an unmarked job. An unmarked Start keeps
-the released destination-key rule during apply and replay. Neither ID can be
-removed from the supported registry while its activation may be persisted.
+Capability ID 3 (`BackupDestinationAlias`) currently marks full backup Starts
+when preparation observes committed activation. The full-Start producer
+declares the dependency, and the backup proposer reads the policy once before
+the shared runner; terminal orders need neither a marker nor that read. A
+future incremental-Start producer must declare the same dependency explicitly.
+A marked full Start excludes every active job at the same physical destination,
+including restored legacy incremental jobs and unmarked full jobs. An unmarked
+Start keeps the released destination-key rule during apply and replay. Neither
+capability ID can be removed from the supported registry while its activation may be
+persisted.
 
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.
