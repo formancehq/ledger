@@ -152,8 +152,10 @@ identical events within a batch and never probes committed membership. A late
 historical backfill can append an earlier sequence after a live fold; readers
 resolve the latest event at or below their pin. The event GC uses the same
 lease watermark and committed-write epoch as metadata events, retaining the
-latest ADD below the watermark. Ledger deletion range-deletes the entire zone. The live GC also converts
-RC.5 first-touch rows to equivalent ADD events in bounded atomic batches.
+latest ADD below the watermark. Ledger deletion range-deletes the entire zone.
+The live GC also converts RC.5 first-touch rows to equivalent ADD events in
+bounded atomic batches, converting multiple independent account groups within
+each key budget. It revisits them after commit before pruning.
 The reader accepts both formats because frozen query checkpoints keep their
 read-only copies of the old rows.
 

@@ -160,7 +160,10 @@ as-is.
 
 For the live `0x0C` zone, the budgeted sweep converts each RC.5 plain row
 by atomically putting its sequence-keyed ADD event and deleting the plain key.
-It skips pruning that account group in the conversion pass; later watermark
-advances can prune redundant events. A crash before the batch commit leaves
-the old row; repeating the conversion is idempotent. Checkpoint copies retain
-the old rows and use the dual reader for their lifetime.
+One slice can convert multiple independent groups within its 4,096-key scan
+budget. It skips pruning each converted group in that pass and resumes from the
+first converted group after committing the batch, when the new event keys are
+visible. Later passes can prune redundant events below their watermark. A crash
+before the batch commit leaves the old rows; repeating the conversion is
+idempotent. Checkpoint copies retain the old rows and use the dual reader for
+their lifetime.

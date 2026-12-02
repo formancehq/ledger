@@ -2,6 +2,7 @@ package readstore
 
 import (
 	"encoding/binary"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -14,6 +15,111 @@ import (
 func legacyAccountAssetKey(kb *dal.KeyBuilder, account string) []byte {
 	return kb.Reset().PutByte(PrefixAccountByAsset).PutLedgerNameFixed("ledger").
 		PutStringNull("USD").PutByte(2).PutString(account).Consume()
+}
+
+func TestGCEventZone_ConvertsMultipleLegacyGroupsPerSlice(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	kb := dal.NewKeyBuilder()
+	accounts := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	for _, account := range accounts {
+		require.NoError(t, s.DB().Set(legacyAccountAssetKey(kb, account), binary.BigEndian.AppendUint64(nil, 10), pebble.NoSync))
+	}
+	// The plain row for b sorts before an earlier event discovered by backfill.
+	require.NoError(t, s.DB().Set(AccountByAssetEventKey(kb, "ledger", "USD", 2, "b", 5), nil, pebble.NoSync))
+
+	iter, err := s.DB().NewIter(&pebble.IterOptions{
+		LowerBound: []byte{PrefixAccountByAsset},
+		UpperBound: IncrementBytes([]byte{PrefixAccountByAsset}),
+	})
+	require.NoError(t, err)
+	counted := &countingEventGCIterator{eventGCIterator: iter}
+	changed, resume, err := gcEventZoneWithIterator(s.DB(), counted, 7, 4)
+	require.NoError(t, iter.Close())
+	require.NoError(t, err)
+	require.Equal(t, 3, changed, "one slice should convert a, b, and c within four scanned keys")
+	require.LessOrEqual(t, counted.nextCalls, 4, "conversion must respect the key budget")
+	require.Equal(t, legacyAccountAssetKey(kb, "a"), resume, "the next slice must revisit the first converted group")
+	for _, account := range accounts[:3] {
+		_, closer, getErr := s.DB().Get(legacyAccountAssetKey(kb, account))
+		require.ErrorIs(t, getErr, pebble.ErrNotFound)
+		if closer != nil {
+			require.NoError(t, closer.Close())
+		}
+	}
+	_, closer, err := s.DB().Get(AccountByAssetEventKey(kb, "ledger", "USD", 2, "b", 5))
+	require.NoError(t, err, "conversion must not prune a mixed group in the same pass")
+	require.NoError(t, closer.Close())
+
+	// A historical event arriving behind the resume key must remain visible.
+	require.NoError(t, s.DB().Set(AccountByAssetEventKey(kb, "ledger", "USD", 2, "a", 3), nil, pebble.NoSync))
+	totalChanged := changed
+	for round := 0; resume != nil; round++ {
+		require.Less(t, round, 32, "budgeted conversion must converge")
+		changed, resume, err = GCEventZone(s.DB(), PrefixAccountByAsset, resume, 7, 4)
+		require.NoError(t, err)
+		totalChanged += changed
+	}
+	require.Equal(t, len(accounts), totalChanged)
+	for _, account := range accounts {
+		_, closer, getErr := s.DB().Get(legacyAccountAssetKey(kb, account))
+		require.ErrorIs(t, getErr, pebble.ErrNotFound)
+		if closer != nil {
+			require.NoError(t, closer.Close())
+		}
+	}
+
+	prefix := AccountByAssetPrefix(kb, "ledger", "USD", 2)
+	fwd, err := NewEventResolveIterator(s.DB(), prefix, 7)
+	require.NoError(t, err)
+	defer fwd.Close()
+	var got []string
+	for fwd.Next() {
+		got = append(got, string(fwd.Current()))
+	}
+	require.NoError(t, fwd.Err())
+	require.Equal(t, []string{"a", "b"}, got)
+	rev, err := NewReverseEventResolveIterator(s.DB(), prefix, 7)
+	require.NoError(t, err)
+	defer rev.Close()
+	got = nil
+	for rev.Next() {
+		got = append(got, string(rev.Current()))
+	}
+	require.NoError(t, rev.Err())
+	require.Equal(t, []string{"b", "a"}, got)
+}
+
+func TestGCEventZone_LegacyConversionIteratorFailureIsAtomic(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	kb := dal.NewKeyBuilder()
+	for _, account := range []string{"a", "b"} {
+		require.NoError(t, s.DB().Set(legacyAccountAssetKey(kb, account), binary.BigEndian.AppendUint64(nil, 10), pebble.NoSync))
+	}
+	iter, err := s.DB().NewIter(&pebble.IterOptions{
+		LowerBound: []byte{PrefixAccountByAsset},
+		UpperBound: IncrementBytes([]byte{PrefixAccountByAsset}),
+	})
+	require.NoError(t, err)
+	defer func() { require.NoError(t, iter.Close()) }()
+
+	injected := errors.New("injected iterator failure")
+	failing := &failingEventGCIterator{eventGCIterator: iter, failOnNext: 2, err: injected}
+	changed, next, err := gcEventZoneWithIterator(s.DB(), failing, 11, 4)
+	require.ErrorIs(t, err, injected)
+	require.Zero(t, changed)
+	require.Nil(t, next)
+	for _, account := range []string{"a", "b"} {
+		_, closer, getErr := s.DB().Get(legacyAccountAssetKey(kb, account))
+		require.NoError(t, getErr, "failed slice must retain every plain row")
+		require.NoError(t, closer.Close())
+		_, closer, getErr = s.DB().Get(AccountByAssetEventKey(kb, "ledger", "USD", 2, account, 10))
+		require.ErrorIs(t, getErr, pebble.ErrNotFound, "failed slice must not publish a converted event")
+		if closer != nil {
+			require.NoError(t, closer.Close())
+		}
+	}
 }
 
 // TODO: Retire these RC.5 compatibility fixtures with the dual decoder and
