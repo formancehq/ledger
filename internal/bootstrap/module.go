@@ -1678,8 +1678,8 @@ func tryAddLearner(ctx context.Context, cfg Config, tlsCfg TLSConfig, logger log
 			//
 			// Match on the STALE_RAFT_PROGRESS ErrorInfo reason, not on the
 			// bare FailedPrecondition code: the removed-member blacklist
-			// rejection (EN-1045) is also FailedPrecondition but needs
-			// `forget-removed`, not `remove-node --force`. Conflating the two
+			// rejection (EN-1045) is also FailedPrecondition but requires
+			// a new identity, not `remove-node --force`. Conflating the two
 			// would print misleading remediation. A blacklist rejection falls
 			// through to the generic fatal handler below with its own message.
 			if ok && st.Code() == codes.FailedPrecondition && isStaleRaftProgress(st) {
@@ -1871,7 +1871,7 @@ func isRetryableMembershipRefreshError(err error) bool {
 // isStaleRaftProgress reports whether a FailedPrecondition status carries the
 // EN-1436 STALE_RAFT_PROGRESS ErrorInfo reason, distinguishing a stale-raft-
 // progress join rejection (remediation: `remove-node --force`) from the
-// removed-member blacklist rejection (remediation: `forget-removed`), which is
+// removed-member blacklist rejection (replacement with a new identity), which is
 // also FailedPrecondition. Falls back to false when no matching detail is
 // present so unrelated FailedPrecondition responses keep their generic handling.
 func isStaleRaftProgress(st *status.Status) bool {
