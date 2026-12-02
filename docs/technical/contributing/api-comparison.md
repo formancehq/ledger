@@ -1614,7 +1614,7 @@ Keep interpolation in the client. For a whole-value reference, translate
 `{"$match":{"address":{"$param":"account"}}}` and supply the complete
 address as the `account` execution parameter. For inline interpolation, translate
 `{"$match":{"address":"banks:${iban}"}}` to
-`{"$match":{"address":{"$param":"address"}}}`. Construct the `address`
+`{"$match":{"address":{"$param":"full_address"}}}`. Construct the `full_address`
 parameter as `"banks:" + iban` in the client before execution.
 
 Check whether the old address filter matched exactly or by prefix. In the
@@ -1623,7 +1623,11 @@ denotes a prefix only for a hardcoded value. For a dynamic prefix such as
 `"banks:${iban}:"`, create one REST prepared query with the textual filter
 `address ^= $prefix`. At execution, construct the complete `prefix` parameter
 as `"banks:" + iban + ":"` in the client. The textual `^=` operator retains
-prefix matching without changing the prepared query for each value.
+prefix matching without changing the prepared query for each value. This query
+can execute through REST, but `GET /prepared-queries` cannot serialize its
+parameterized prefix and fails for the ledger. Use the gRPC
+`ListPreparedQueries` response to inspect such definitions, or use a hardcoded
+prefix filter when REST listing is required.
 
 Review every v2 string value containing `$name` or `${name}` before migrating a
 template, including metadata, address, source, destination and reference conditions.
