@@ -241,7 +241,7 @@ func TestStoreEventListenerFailsOnDataCorruption(t *testing.T) {
 	t.Parallel()
 
 	logger := logging.NopZap()
-	listener := newStoreEventListener(logger, NewPebbleLogger(logger), noop.NewMeterProvider().Meter("test"), NewWriteStallState())
+	listener := newStoreEventListener(logger, NewPebbleLogger(logger), noop.NewMeterProvider().Meter("test"), NewWriteStallState(), newSSTPrehasher(t.TempDir(), logger))
 
 	require.Panics(t, func() {
 		listener.DataCorruption(pebble.DataCorruptionInfo{})

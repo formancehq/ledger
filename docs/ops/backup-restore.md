@@ -8,10 +8,12 @@ a checkpoint with `WithFlushedWAL`, uploads missing content-addressed objects,
 and publishes one manifest. On S3, the backup prefers the node that produced
 the previous checkpoint. After the cluster-wide Raft inventory capability
 activates, it reuses SHA-256 digests for unchanged SSTs from that node's current
-storage incarnation; other files are hashed. S3 publication is conditional and
-does not prune unreferenced objects. The Azure path remains leader-local and
-prunes after publication. A checkpoint includes any required Pebble WAL files;
-the Raft WAL is not a backup artifact.
+storage incarnation. After its first backup, that node also computes hashes of
+newly completed SSTs in the background. A missing or untrusted prehash falls
+back to hashing during backup; mutable files are always hashed. S3 publication
+is conditional and does not prune unreferenced objects. The Azure path remains
+leader-local and prunes after publication. A checkpoint includes any required
+Pebble WAL files; the Raft WAL is not a backup artifact.
 
 A transaction confirmed before the backup's capture point is present in the
 checkpoint, whether in an SST or its Pebble WAL. Transactions concurrent with

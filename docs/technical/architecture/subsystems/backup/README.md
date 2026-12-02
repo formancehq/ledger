@@ -90,12 +90,46 @@ missing on S3, the executor rehashes the local file before uploading. Mutable
 files, including Pebble MANIFEST and WAL files, are hashed on every backup.
 Before activation every file is hashed. Unchanged bytes are reused and
 published objects are never overwritten.
+
+After a node prepares its first backup, it also prehashes newly completed SSTs
+in a single background worker. Pebble's table creation event occurs before the
+writer finishes, so flush, compaction, and ingestion completion events enqueue
+the finished tables instead. Scheduling pauses during a backup so the backup's
+own flush does not start a duplicate hash. Event callbacks never read SST
+bytes. Pending and queued tasks are bounded together; a missed event, hash
+error, process restart, or checkpoint that copied instead of hard-linked an SST
+falls back to hashing during backup. A prehash is
+accepted only when the checkpoint SST has the same physical file identity as
+the SST read by the worker. Pebble deletion events and checkpoint restore
+invalidate entries. This index is node-local, volatile, and does not change the
+Raft-published inventory or the backup manifest format. A newly prehashed SST
+can be uploaded under its content-addressed key without the missing-object
+rehash required for a previously published inventory entry. Disabling the
+optimization or rolling back the binary therefore only increases backup time.
+
+The operational requirement is to keep frequent backups practical as the LSM
+grows without weakening content-addressed restore integrity. In a 30-minute
+Acme run on 2026-12-02 with five-minute backups, each ordinary pass hashed
+roughly 2–2.6 GB and spent 20–41 seconds in the hash phase, although most SST
+hashes were already reused from Raft. Prehash shifts the read of newly produced
+SSTs out of the backup's critical path; it does not eliminate that disk read.
+Its extra work is limited to one SHA-256 pass per newly completed SST on an
+executor after its first backup, by one worker with at most 64 pending or queued files.
+Nodes that never execute a backup do no prehash IO. The `sstPrehashHits`,
+`sstPrehashBytes`, `bytesHashed`, and `hashMs` logs make the actual benefit and
+disk cost observable on a deployed cluster. No post-change Acme timing is yet
+claimed by this design contract.
+
 The `Backup preparation phases completed` log records elapsed milliseconds for
 preflight, flush, checkpoint creation, initial hashing, rehash of missing cached
 objects, manifest read, object listing, diff, upload, and checkpoint read,
 together with hashed and uploaded byte counts.
 These phase timings end before manifest publication and Raft completion.
-`bytesHashed` excludes SSTs whose hash was reused; `sstHashesReused` counts them.
+`bytesHashed` excludes SSTs whose hash was reused or precomputed;
+`sstHashesReused` counts Raft inventory hits; `sstPrehashHits` and
+`sstPrehashBytes` count background prehash hits and their checkpoint bytes.
+Each completed background hash logs its SST name, byte count, and duration so
+the shifted disk work can be measured independently of backup wall time.
 
 The checkpoint includes the applied Raft index and last log/audit sequences.
 A transaction confirmed before capture is in the checkpoint, whether in an SST
