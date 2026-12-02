@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -22,6 +23,10 @@ const (
 	exactBytesExtensionName        = "common.exact_bytes_for_input"
 	errorMessageExtensionName      = "common.input_error_message"
 	errorCodeExtensionName         = "common.input_error_code"
+	regexExtensionName             = "common.regex_for_input"
+	regexErrorMessageExtensionName = "common.regex_input_error_message"
+	regexErrorCodeExtensionName    = "common.regex_input_error_code"
+	urlExtensionName               = "common.url_for_input"
 	requiredOneofExtensionName     = "common.required_oneof_for_input"
 	oneofErrorMessageExtensionName = "common.oneof_input_error_message"
 	oneofErrorCodeExtensionName    = "common.oneof_input_error_code"
@@ -33,8 +38,20 @@ type fieldRule struct {
 	nonZero      bool
 	maxBytes     uint64
 	exactBytes   uint64
+	regex        string
+	regexMessage string
+	regexCode    string
+	url          *urlRule
 	errorMessage string
 	errorCode    string
+}
+
+type urlRule struct {
+	schemes         []string
+	allowEmptyHost  bool
+	splitCommas     bool
+	trimSpace       bool
+	parseWithNetURL bool
 }
 
 type messageRules struct {
@@ -53,7 +70,7 @@ func main() { protogen.Options{}.Run(generate) }
 
 func generate(gen *protogen.Plugin) error {
 	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
-	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension protoreflect.ExtensionDescriptor
+	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension protoreflect.ExtensionDescriptor
 	for _, file := range gen.Files {
 		for _, candidate := range file.Extensions {
 			switch string(candidate.Desc.FullName()) {
@@ -69,6 +86,14 @@ func generate(gen *protogen.Plugin) error {
 				errorMessageExtension = candidate.Desc
 			case errorCodeExtensionName:
 				errorCodeExtension = candidate.Desc
+			case regexExtensionName:
+				regexExtension = candidate.Desc
+			case regexErrorMessageExtensionName:
+				regexErrorMessageExtension = candidate.Desc
+			case regexErrorCodeExtensionName:
+				regexErrorCodeExtension = candidate.Desc
+			case urlExtensionName:
+				urlExtension = candidate.Desc
 			case requiredOneofExtensionName:
 				requiredOneofExtension = candidate.Desc
 			case oneofErrorMessageExtensionName:
@@ -78,7 +103,7 @@ func generate(gen *protogen.Plugin) error {
 			}
 		}
 	}
-	if requiredExtension == nil || nonZeroExtension == nil || maxBytesExtension == nil || exactBytesExtension == nil || errorMessageExtension == nil || errorCodeExtension == nil || requiredOneofExtension == nil || oneofErrorMessageExtension == nil || oneofErrorCodeExtension == nil {
+	if requiredExtension == nil || nonZeroExtension == nil || maxBytesExtension == nil || exactBytesExtension == nil || errorMessageExtension == nil || errorCodeExtension == nil || regexExtension == nil || regexErrorMessageExtension == nil || regexErrorCodeExtension == nil || urlExtension == nil || requiredOneofExtension == nil || oneofErrorMessageExtension == nil || oneofErrorCodeExtension == nil {
 		return fmt.Errorf("input validation extensions not found")
 	}
 	resolver := &protoregistry.Types{}
@@ -99,7 +124,7 @@ func generate(gen *protogen.Plugin) error {
 	if err := resolver.RegisterExtension(dynamicpb.NewExtensionType(nonZeroExtension)); err != nil {
 		return fmt.Errorf("register extension: %w", err)
 	}
-	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension} {
+	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension} {
 		if err := resolver.RegisterExtension(dynamicpb.NewExtensionType(extension)); err != nil {
 			return fmt.Errorf("register extension: %w", err)
 		}
@@ -140,14 +165,30 @@ func generate(gen *protogen.Plugin) error {
 				if err != nil {
 					return err
 				}
+				regexPresent, regexPattern, err := readStringRule(field, regexExtension, resolver)
+				if err != nil {
+					return err
+				}
+				regexMessagePresent, regexMessage, err := readStringRule(field, regexErrorMessageExtension, resolver)
+				if err != nil {
+					return err
+				}
+				regexCodePresent, regexCode, err := readStringRule(field, regexErrorCodeExtension, resolver)
+				if err != nil {
+					return err
+				}
+				urlPresent, url, err := readURLRule(field, urlExtension, resolver)
+				if err != nil {
+					return err
+				}
 				if present && !required {
 					return fmt.Errorf("%s: required_for_input=false is invalid; remove the annotation", field.Desc.FullName())
 				}
 				if nonZeroPresent && !nonZero {
 					return fmt.Errorf("%s: non_zero_for_input=false is invalid; remove the annotation", field.Desc.FullName())
 				}
-				if !present && !nonZeroPresent && !maxPresent && !exactPresent {
-					if messagePresent || codePresent {
+				if !present && !nonZeroPresent && !maxPresent && !exactPresent && !regexPresent && !urlPresent {
+					if messagePresent || codePresent || regexMessagePresent || regexCodePresent {
 						return fmt.Errorf("%s: input error declaration requires an input validation rule", field.Desc.FullName())
 					}
 					continue
@@ -161,6 +202,25 @@ func generate(gen *protogen.Plugin) error {
 				if (maxPresent || exactPresent) && field.Desc.Kind() != protoreflect.StringKind && field.Desc.Kind() != protoreflect.BytesKind {
 					return fmt.Errorf("%s: byte limit requires a string or bytes field", field.Desc.FullName())
 				}
+				if (regexPresent || urlPresent) && field.Desc.Kind() != protoreflect.StringKind {
+					return fmt.Errorf("%s: regex and URL rules require a string field", field.Desc.FullName())
+				}
+				if regexPresent {
+					if regexPattern == "" {
+						return fmt.Errorf("%s: regex_for_input must be non-empty", field.Desc.FullName())
+					}
+					if _, err := regexp.Compile(regexPattern); err != nil {
+						return fmt.Errorf("%s: invalid regex_for_input: %w", field.Desc.FullName(), err)
+					}
+					if !regexMessagePresent || regexMessage == "" || !regexCodePresent || regexCode == "" {
+						return fmt.Errorf("%s: regex rule requires regex_input_error_message and regex_input_error_code", field.Desc.FullName())
+					}
+					if err := registerErrorCode(field.Desc.FullName(), regexCode, regexMessage, codes, typeNames); err != nil {
+						return err
+					}
+				} else if regexMessagePresent || regexCodePresent {
+					return fmt.Errorf("%s: regex error declaration requires regex_for_input", field.Desc.FullName())
+				}
 				if field.Desc.IsList() || field.Desc.IsMap() || field.Desc.ContainingOneof() != nil && !field.Desc.ContainingOneof().IsSynthetic() {
 					return fmt.Errorf("%s: input validation requires a singular field outside a oneof", field.Desc.FullName())
 				}
@@ -170,16 +230,22 @@ func generate(gen *protogen.Plugin) error {
 				if nonZeroPresent && (field.Desc.Kind() == protoreflect.MessageKind || field.Desc.Kind() == protoreflect.GroupKind) {
 					return fmt.Errorf("%s: non_zero_for_input requires a scalar field", field.Desc.FullName())
 				}
-				if !messagePresent || errorMessage == "" {
+				baseRule := present || nonZeroPresent || maxPresent || exactPresent || urlPresent
+				if !baseRule && (messagePresent || codePresent) {
+					return fmt.Errorf("%s: input error declaration requires a non-regex input validation rule", field.Desc.FullName())
+				}
+				if baseRule && (!messagePresent || errorMessage == "") {
 					return fmt.Errorf("%s: input validation requires a non-empty input_error_message", field.Desc.FullName())
 				}
-				if !codePresent || errorCode == "" {
+				if baseRule && (!codePresent || errorCode == "") {
 					return fmt.Errorf("%s: input validation requires a non-empty input_error_code", field.Desc.FullName())
 				}
-				if err := registerErrorCode(field.Desc.FullName(), errorCode, errorMessage, codes, typeNames); err != nil {
-					return err
+				if messagePresent || codePresent {
+					if err := registerErrorCode(field.Desc.FullName(), errorCode, errorMessage, codes, typeNames); err != nil {
+						return err
+					}
 				}
-				fields = append(fields, fieldRule{field: field, required: present, nonZero: nonZeroPresent, maxBytes: maxBytes, exactBytes: exactBytes, errorMessage: errorMessage, errorCode: errorCode})
+				fields = append(fields, fieldRule{field: field, required: present, nonZero: nonZeroPresent, maxBytes: maxBytes, exactBytes: exactBytes, regex: regexPattern, regexMessage: regexMessage, regexCode: regexCode, url: url, errorMessage: errorMessage, errorCode: errorCode})
 			}
 			var oneofs []oneofRule
 			for _, oneof := range message.Oneofs {
@@ -248,6 +314,13 @@ func generate(gen *protogen.Plugin) error {
 		g.P("// Code generated by protoc-gen-ledger-validate. DO NOT EDIT.")
 		g.P("package ", file.GoPackageName)
 		for _, item := range messages {
+			for _, rule := range item.fields {
+				if rule.regex != "" {
+					g.P("var ", regexVariable(item.message, rule.field), " = ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "MustCompile", GoImportPath: "regexp"}), "(", fmt.Sprintf("%q", rule.regex), ")")
+				}
+			}
+		}
+		for _, item := range messages {
 			if len(item.oneofs) > 0 {
 				g.P("// ValidateInput checks declared input requirements on this message.")
 			} else {
@@ -255,26 +328,34 @@ func generate(gen *protogen.Plugin) error {
 			}
 			g.P("func (m *", item.message.GoIdent.GoName, ") ValidateInput() ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidationError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), " {")
 			for _, rule := range item.fields {
-				emitCheck := func(condition, errorRule string) {
+				emitCheck := func(condition, errorRule, code, message string) {
 					g.P("if m == nil || ", condition, " {")
-					g.P("return &", g.QualifiedGoIdent(protogen.GoIdent{GoName: errorTypeName(rule.errorCode), GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{FieldError: ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "FieldError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{Message: ", fmt.Sprintf("%q", item.message.Desc.FullName()), ", Path: ", fmt.Sprintf("%q", rule.field.Desc.Name()), ", Rule: ", fmt.Sprintf("%q", errorRule), ", PublicMessage: ", fmt.Sprintf("%q", rule.errorMessage), ", Code: ", fmt.Sprintf("%q", rule.errorCode), "}}")
+					g.P("return &", g.QualifiedGoIdent(protogen.GoIdent{GoName: errorTypeName(code), GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{FieldError: ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "FieldError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{Message: ", fmt.Sprintf("%q", item.message.Desc.FullName()), ", Path: ", fmt.Sprintf("%q", rule.field.Desc.Name()), ", Rule: ", fmt.Sprintf("%q", errorRule), ", PublicMessage: ", fmt.Sprintf("%q", message), ", Code: ", fmt.Sprintf("%q", code), "}}")
 					g.P("}")
 				}
 				if rule.required {
-					emitCheck("m."+rule.field.GoName+" == nil", "required")
+					emitCheck("m."+rule.field.GoName+" == nil", "required", rule.errorCode, rule.errorMessage)
 				}
 				if rule.nonZero {
-					emitCheck(nonZeroCondition(rule.field), "non_zero")
+					emitCheck(nonZeroCondition(rule.field), "non_zero", rule.errorCode, rule.errorMessage)
 				}
 				lengthValue := "m." + rule.field.GoName
 				if rule.field.Desc.Kind() == protoreflect.StringKind && rule.field.Desc.HasPresence() {
 					lengthValue = "m.Get" + rule.field.GoName + "()"
 				}
 				if rule.maxBytes > 0 {
-					emitCheck(fmt.Sprintf("len(%s) > %d", lengthValue, rule.maxBytes), "max_bytes")
+					emitCheck(fmt.Sprintf("len(%s) > %d", lengthValue, rule.maxBytes), "max_bytes", rule.errorCode, rule.errorMessage)
 				}
 				if rule.exactBytes > 0 {
-					emitCheck(fmt.Sprintf("len(%s) != %d", lengthValue, rule.exactBytes), "exact_bytes")
+					emitCheck(fmt.Sprintf("len(%s) != %d", lengthValue, rule.exactBytes), "exact_bytes", rule.errorCode, rule.errorMessage)
+				}
+				if rule.url != nil {
+					url := rule.url
+					condition := fmt.Sprintf("!%s(m.Get%s(), %s{Schemes: %#v, AllowEmptyHost: %t, SplitCommas: %t, TrimSpace: %t, ParseWithNetURL: %t})", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidInputURL", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), rule.field.GoName, g.QualifiedGoIdent(protogen.GoIdent{GoName: "InputURLRule", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), url.schemes, url.allowEmptyHost, url.splitCommas, url.trimSpace, url.parseWithNetURL)
+					emitCheck(condition, "url", rule.errorCode, rule.errorMessage)
+				}
+				if rule.regex != "" {
+					emitCheck("!"+regexVariable(item.message, rule.field)+".MatchString(m.Get"+rule.field.GoName+"())", "regex", rule.regexCode, rule.regexMessage)
 				}
 			}
 			for _, rule := range item.oneofs {
@@ -297,6 +378,10 @@ func generate(gen *protogen.Plugin) error {
 		}
 	}
 	return nil
+}
+
+func regexVariable(message *protogen.Message, field *protogen.Field) string {
+	return "ledgerInputRegex" + message.GoIdent.GoName + "_" + field.GoName
 }
 
 func errorTypeName(code string) string {
@@ -377,6 +462,31 @@ func readUintRule(field *protogen.Field, extension protoreflect.ExtensionDescrip
 
 func readStringRule(field *protogen.Field, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) (bool, string, error) {
 	return readStringOption(field.Desc, extension, resolver)
+}
+
+func readURLRule(field *protogen.Field, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) (bool, *urlRule, error) {
+	present, value, err := readOption(field.Desc, extension, resolver)
+	if err != nil || !present {
+		return present, nil, err
+	}
+	message := value.Message()
+	fields := message.Descriptor().Fields()
+	get := func(name string) protoreflect.Value { return message.Get(fields.ByName(protoreflect.Name(name))) }
+	rule := &urlRule{
+		allowEmptyHost:  get("allow_empty_host").Bool(),
+		splitCommas:     get("split_commas").Bool(),
+		trimSpace:       get("trim_space").Bool(),
+		parseWithNetURL: get("parse_with_net_url").Bool(),
+	}
+	list := get("schemes").List()
+	for i := 0; i < list.Len(); i++ {
+		scheme := list.Get(i).String()
+		if scheme == "" || scheme != strings.ToLower(scheme) || !regexp.MustCompile(`^[a-z][a-z0-9+.-]*$`).MatchString(scheme) {
+			return false, nil, fmt.Errorf("%s: URL schemes must be lowercase RFC 3986 schemes", field.Desc.FullName())
+		}
+		rule.schemes = append(rule.schemes, scheme)
+	}
+	return true, rule, nil
 }
 
 func readStringOption(desc protoreflect.Descriptor, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) (bool, string, error) {

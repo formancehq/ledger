@@ -27463,3 +27463,90 @@ func (m accountMetadataUpdated_accountMetadataMapReadonly) Range(yield func(stri
 		}
 	}
 }
+
+// InputURLRuleReader provides read-only access to InputURLRule.
+// Call Mutate() to obtain a mutable clone.
+type InputURLRuleReader interface {
+	GetSchemes() []string
+	GetAllowEmptyHost() bool
+	GetSplitCommas() bool
+	GetTrimSpace() bool
+	GetParseWithNetUrl() bool
+	Mutate() *InputURLRule
+}
+
+type inputURLRuleReadonly InputURLRule
+
+func (r *inputURLRuleReadonly) GetSchemes() []string {
+	return slices.Clone((*InputURLRule)(r).GetSchemes())
+}
+
+func (r *inputURLRuleReadonly) GetAllowEmptyHost() bool {
+	return (*InputURLRule)(r).GetAllowEmptyHost()
+}
+
+func (r *inputURLRuleReadonly) GetSplitCommas() bool {
+	return (*InputURLRule)(r).GetSplitCommas()
+}
+
+func (r *inputURLRuleReadonly) GetTrimSpace() bool {
+	return (*InputURLRule)(r).GetTrimSpace()
+}
+
+func (r *inputURLRuleReadonly) GetParseWithNetUrl() bool {
+	return (*InputURLRule)(r).GetParseWithNetUrl()
+}
+
+func (r *inputURLRuleReadonly) Mutate() *InputURLRule {
+	return (*InputURLRule)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this InputURLRule.
+func (m *InputURLRule) AsReader() InputURLRuleReader {
+	if m == nil {
+		return nil
+	}
+	return (*inputURLRuleReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this InputURLRule.
+func (m *InputURLRule) Mutate() *InputURLRule {
+	return m.CloneVT()
+}
+
+// InputURLRuleListReader provides read-only iteration over []*InputURLRule.
+type InputURLRuleListReader interface {
+	Len() int
+	Get(i int) InputURLRuleReader
+	Range(yield func(int, InputURLRuleReader) bool)
+}
+
+type inputURLRuleListReadonly []*InputURLRule
+
+func (l inputURLRuleListReadonly) Len() int { return len(l) }
+
+func (l inputURLRuleListReadonly) Get(i int) InputURLRuleReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l inputURLRuleListReadonly) Range(yield func(int, InputURLRuleReader) bool) {
+	for i, v := range l {
+		var r InputURLRuleReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewInputURLRuleListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewInputURLRuleListReader(s []*InputURLRule) InputURLRuleListReader {
+	return inputURLRuleListReadonly(s)
+}

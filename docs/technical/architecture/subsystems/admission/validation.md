@@ -48,6 +48,7 @@ not move any validator or change client behavior.
 |------|-----------|-----|-------|
 | Explicit posting amount presence | ✅ | — | `Posting.ValidateInput` requires a non-nil `amount` on newly admitted orders. HTTP omission or `null` and an absent gRPC message return the existing `VALIDATION` error (HTTP 400 / gRPC `InvalidArgument`). Numeric zero, decimal string `"0"` and a present empty gRPC `Uint256` remain valid. The entire batch is rejected before proposal, without an audit log, transaction, or frozen idempotency result. Historical committed nil amounts retain their zero interpretation during apply and replay. |
 | Explicit posting source, destination and asset | ✅ | ✅ | `Posting.ValidateInput` rejects empty values on new explicit postings. Admission then checks address and asset shape. These malformed requests now stop before Raft and do not create an audit entry. The FSM retains `validatePostings` for Numscript output and historical committed orders; its failures remain audited. The public account-address and asset error sentinels are unchanged. |
+| Explicit posting color | ✅ | ✅ | `Posting.ValidateInput` checks the 32-byte maximum before the generated uppercase-only regex. Empty remains the uncolored bucket. The generated check now runs with the other posting fields before address and asset shape checks; on a request with both an invalid color and invalid address or asset shape, color may be reported first. The FSM retains its check for Numscript output and historical orders. |
 | Transaction reference, account-type removal name and signing public-key byte lengths | ✅ | Varies | Generated `max_bytes_for_input` and `exact_bytes_for_input` checks run at the existing order-admission positions and retain the same public sentinels. The transaction and account-type bounds remain in the FSM for committed or replayed orders. New input-only annotations do not change persisted bytes or mixed-version apply behavior. |
 | Prepared-query update target presence | ✅ | — | `UpdatePreparedQueryRequest.ValidateInput` requires an explicit target before conversion to an order. `QUERY_TARGET_ACCOUNTS = 0` is valid when present. A missing target retains the existing public validation error; historical orders are not passed to this input validator. |
 | Prepared-query creation and sink configuration presence | ✅ | — | Generated checks on the converted orders reject a nil `query` or sink `config` at their existing admission positions. They retain the existing public errors and do not run during apply or replay. |
@@ -61,7 +62,7 @@ not move any validator or change client behavior.
 | Metadata size of the map Numscript merges into the caller's | — | ✅ | `processCreateTransaction` re-checks the *merged* transaction and per-account maps. Admission cannot: the union of caller metadata and `set_tx_meta` / `set_account_meta` output only exists after the script runs. |
 | Event sink name and type | ✅ | — | `SinkConfig.ValidateInput` checks the nonempty name and required `type` oneof for HTTP input and new `AddEventsSink` orders. It returns the existing `SINK_CONFIG_INCOMPLETE` code and public message; the selected variant is accepted even when its message is empty. |
 | Ledger mode and mirror source | ✅ | — | `MIRROR` creation requires a source configuration; `NORMAL` creation must omit it. |
-| HTTP mirror base URL syntax, HTTP(S) scheme and nonempty hostname | ✅ | — | Rejected with a safe `VALIDATION` error before Raft or ledger creation. No connectivity probe or configuration rewrite; raw URL parser errors may contain credentials and must not be exposed. |
+| HTTP mirror base URL syntax, HTTP(S) scheme and nonempty hostname | ✅ | — | `HttpMirrorSourceConfig.ValidateInput` applies the declared URL rule after rewrite and asset mapping checks. It returns the same safe `VALIDATION` error before Raft or ledger creation. No connectivity probe or configuration rewrite; raw URL parser errors may contain credentials and must not be exposed. |
 | Query-checkpoint cron has a next occurrence | ✅ | — | A parsed cron returning zero from `Next(time.Now())` is rejected with `INVALID_CRON_EXPRESSION` before proposal. Malformed cron syntax remains an audited FSM failure. Already committed schedules keep their existing apply semantics; the scheduler independently disarms a zero next occurrence. |
 | Query-checkpoint `@every` interval is positive | ✅ | — | Reject zero and negative durations before proposal with `INVALID_CRON_EXPRESSION`. The scheduler disarms already stored nonpositive intervals. Raft apply retains its existing syntax-only validation for mixed-version replay. |
 | Ledger name shape (no null, printable ASCII, ≤ `dal.LedgerNameFixedSize`) | ✅ | — | `LedgerScopedOrder.ValidateInput` rejects an empty name at admission; `ValidateLedgerName` retains the character and length checks and their public errors. The fixed size matters because ledger names pad into Pebble keys. |
@@ -144,7 +145,7 @@ legacy non-URL values preserves confidentiality without that parser.
 | `sink.nats.url` | Comma-separated server URLs, each with `nats://`, `tls://`, `ws://` or `wss://`; empty/default hosts, including `nats://:4222`, and surrounding entry whitespace are allowed |
 | `sink.clickhouse.dsn` | `clickhouse://`, `http://` or `https://` with a hostname; comma-separated hosts remain one URL authority |
 
-The shared lexical parser rejects missing schemes, opaque URLs, invalid escapes
+The generated validators call the shared lexical parser and reject missing schemes, opaque URLs, invalid escapes
 and invalid port syntax without returning parser errors that can echo credentials.
 Explicit ports on named hosts, IPv6 hosts and port-only authorities must fit
 in 16 bits (0–65535), including every host in a ClickHouse authority;
@@ -162,10 +163,10 @@ without weakening the runtime credential boundary.
 
 Validation runs through `validateOrder` for HTTP, gRPC and bulk requests before
 proposal, without rewriting the configuration. Rejections use admission-only
-`VALIDATION` errors with safe messages; the internal sentinels are
+`VALIDATION` errors with safe messages; the generated typed errors retain
+code-based matching with the internal sentinels
 `ErrMirrorPostgresURLInvalid`, `ErrSinkNATSURLInvalid` and
-`ErrSinkClickHouseURLInvalid`. Their admission-only type owns safe public
-details rather than an audited failure-detail code. They produce no audited
+`ErrSinkClickHouseURLInvalid`. They produce no audited
 failure fact. The three connector checks run regardless of optional build tags.
 
 This is a request policy, not an FSM invariant. Existing committed configurations,

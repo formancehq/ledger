@@ -6,7 +6,8 @@ Admission (`internal/application/admission`) prepares Raft proposals. Client `Ap
 
 Admission invokes generated `ValidateInput` checks for ledger-scoped order
 names, explicit posting amounts, addresses and assets, prepared-query update targets, query presence and names,
-sink configuration presence and names, mirror IAM regions, transaction reference
+posting colors, sink configuration presence, names and selected URL syntax,
+mirror source URL syntax and IAM regions, transaction reference
 lengths, account-type removal names, and signing public-key lengths before proposing
 new orders. Admission returns the generated semantic errors directly; their
 `proto.FieldError` supplies classification, public presentation, and stable

@@ -14,6 +14,15 @@ func (e *invalidIntegrationConfig) ValidationCode() string {
 	if e == ErrSinkConfigIncomplete {
 		return "SINK_CONFIG_INCOMPLETE"
 	}
+	if e == ErrSinkNATSURLInvalid {
+		return "SINK_NATS_URL_INVALID"
+	}
+	if e == ErrSinkClickHouseURLInvalid {
+		return "SINK_CLICKHOUSE_URL_INVALID"
+	}
+	if e == ErrMirrorPostgresURLInvalid {
+		return "MIRROR_POSTGRES_URL_INVALID"
+	}
 
 	return ""
 }

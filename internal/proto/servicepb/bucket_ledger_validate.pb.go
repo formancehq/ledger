@@ -98,6 +98,14 @@ func (m *ListLogsRequest) ValidateInput() proto.ValidationError {
 }
 
 // ValidateInput checks declared direct-field input requirements.
+func (m *GetMetadataSchemaStatusRequest) ValidateInput() proto.ValidationError {
+	if m == nil || m.Ledger == "" {
+		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.GetMetadataSchemaStatusRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
 func (m *AnalyzeAccountsRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.AnalyzeAccountsRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
@@ -117,6 +125,41 @@ func (m *AnalyzeTransactionsRequest) ValidateInput() proto.ValidationError {
 func (m *UpdatePreparedQueryRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Target == nil {
 		return &proto.PreparedQueryTargetRequired{FieldError: proto.FieldError{Message: "ledger.UpdatePreparedQueryRequest", Path: "target", Rule: "required", PublicMessage: "prepared query target is required", Code: "PREPARED_QUERY_TARGET_REQUIRED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *ListPreparedQueriesRequest) ValidateInput() proto.ValidationError {
+	if m == nil || m.Ledger == "" {
+		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.ListPreparedQueriesRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *ExecutePreparedQueryRequest) ValidateInput() proto.ValidationError {
+	if m == nil || m.Ledger == "" {
+		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.ExecutePreparedQueryRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
+	}
+	if m == nil || m.QueryName == "" {
+		return &proto.PreparedQueryNameRequired{FieldError: proto.FieldError{Message: "ledger.ExecutePreparedQueryRequest", Path: "query_name", Rule: "non_zero", PublicMessage: "prepared query name is required", Code: "PREPARED_QUERY_NAME_REQUIRED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *GetIndexRequest) ValidateInput() proto.ValidationError {
+	if m == nil || m.Id == nil {
+		return &proto.IdRequired{FieldError: proto.FieldError{Message: "ledger.GetIndexRequest", Path: "id", Rule: "required", PublicMessage: "id is required", Code: "ID_REQUIRED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *GetIndexEntryStatusRequest) ValidateInput() proto.ValidationError {
+	if m == nil || m.Id == nil {
+		return &proto.IdRequired{FieldError: proto.FieldError{Message: "ledger.GetIndexEntryStatusRequest", Path: "id", Rule: "required", PublicMessage: "id is required", Code: "ID_REQUIRED"}}
 	}
 	return nil
 }

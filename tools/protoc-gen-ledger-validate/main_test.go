@@ -20,7 +20,8 @@ func TestGeneratorRejectsInvalidAnnotations(t *testing.T) {
 package common;
 option go_package = "github.com/formancehq/ledger/v3/internal/proto/commonpb";
 import "google/protobuf/descriptor.proto";
-extend google.protobuf.FieldOptions { bool required_for_input = 71006; bool non_zero_for_input = 71007; uint32 max_bytes_for_input = 71008; uint32 exact_bytes_for_input = 71009; string input_error_message = 71010; string input_error_code = 71011; }
+message InputURLRule { repeated string schemes = 1; bool allow_empty_host = 2; bool split_commas = 3; bool trim_space = 4; bool parse_with_net_url = 5; }
+extend google.protobuf.FieldOptions { bool required_for_input = 71006; bool non_zero_for_input = 71007; uint32 max_bytes_for_input = 71008; uint32 exact_bytes_for_input = 71009; string input_error_message = 71010; string input_error_code = 71011; string regex_for_input = 71015; string regex_input_error_message = 71016; string regex_input_error_code = 71017; InputURLRule url_for_input = 71018; }
 extend google.protobuf.OneofOptions { bool required_oneof_for_input = 71012; string oneof_input_error_message = 71013; string oneof_input_error_code = 71014; }
 enum Mode { MODE_UNSPECIFIED = 0; MODE_ACTIVE = 1; }
 message Sample { FIELD }
@@ -41,6 +42,12 @@ message Sample { FIELD }
 		{"numeric max", `uint64 value = 1 [(common.max_bytes_for_input) = 8];`, "string or bytes"},
 		{"numeric exact", `int32 value = 1 [(common.exact_bytes_for_input) = 8];`, "string or bytes"},
 		{"conflicting limits", `string value = 1 [(common.max_bytes_for_input) = 8, (common.exact_bytes_for_input) = 8];`, "cannot be combined"},
+		{"invalid regex", `string value = 1 [(common.regex_for_input) = "[", (common.regex_input_error_message) = "invalid", (common.regex_input_error_code) = "REGEX_INVALID"];`, "invalid regex_for_input"},
+		{"regex on number", `uint64 value = 1 [(common.regex_for_input) = "^x$", (common.regex_input_error_message) = "invalid", (common.regex_input_error_code) = "REGEX_INVALID"];`, "require a string field"},
+		{"regex missing error", `string value = 1 [(common.regex_for_input) = "^x$"];`, "regex rule requires"},
+		{"orphan regex error", `string value = 1 [(common.regex_input_error_message) = "invalid"];`, "requires an input validation rule"},
+		{"URL on number", `uint64 value = 1 [(common.url_for_input) = {}, (common.input_error_message) = "invalid", (common.input_error_code) = "URL_INVALID"];`, "require a string field"},
+		{"uppercase URL scheme", `string value = 1 [(common.url_for_input) = { schemes: "HTTP" }, (common.input_error_message) = "invalid", (common.input_error_code) = "URL_INVALID"];`, "lowercase RFC 3986"},
 		{"missing public message", `string value = 1 [(common.non_zero_for_input) = true];`, "requires a non-empty input_error_message"},
 		{"missing error code", `string value = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "value is required"];`, "requires a non-empty input_error_code"},
 		{"invalid error code", `string value = 1 [(common.non_zero_for_input) = true, (common.input_error_message) = "value is required", (common.input_error_code) = "bad_code"];`, "UPPER_SNAKE_CASE"},
@@ -87,6 +94,10 @@ string epoch = 12 [(common.non_zero_for_input) = true, (common.max_bytes_for_inp
 optional string optional_name = 13 [(common.required_for_input) = true, (common.non_zero_for_input) = true, (common.max_bytes_for_input) = 8, (common.input_error_message) = "invalid optional name", (common.input_error_code) = "OPTIONAL_NAME_INVALID"];
 bytes digest = 14 [(common.non_zero_for_input) = true, (common.exact_bytes_for_input) = 32, (common.input_error_message) = "invalid digest", (common.input_error_code) = "DIGEST_INVALID"];`
 	fields += `
+string color = 17 [(common.max_bytes_for_input) = 32, (common.input_error_message) = "color too long", (common.input_error_code) = "COLOR_TOO_LONG", (common.regex_for_input) = "^[A-Z]*$", (common.regex_input_error_message) = "invalid color", (common.regex_input_error_code) = "COLOR_INVALID"];
+string endpoint = 18 [(common.url_for_input) = { schemes: "https" }, (common.input_error_message) = "invalid endpoint", (common.input_error_code) = "ENDPOINT_INVALID"];
+string tag = 19 [(common.regex_for_input) = "^[A-Z]+$", (common.regex_input_error_message) = "invalid tag", (common.regex_input_error_code) = "TAG_INVALID"];`
+	fields += `
 oneof choice { option (common.required_oneof_for_input) = true; option (common.oneof_input_error_message) = "choice is required"; option (common.oneof_input_error_code) = "CHOICE_REQUIRED"; string text = 15; int32 number = 16; }`
 	if err := os.WriteFile(fixture, []byte(strings.Replace(definitions, "FIELD", fields, 1)), 0o600); err != nil {
 		t.Fatal(err)
@@ -99,7 +110,7 @@ oneof choice { option (common.required_oneof_for_input) = true; option (common.o
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`, `m.GetChoice() == nil`} {
+	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`, `m.GetChoice() == nil`, `len(m.Color) > 32`, `ledgerInputRegexSample_Color.MatchString(m.GetColor())`, `ledgerInputRegexSample_Tag.MatchString(m.GetTag())`, `proto.ValidInputURL(m.GetEndpoint()`} {
 		if !strings.Contains(string(generated), check) {
 			t.Errorf("generated validator missing %q: %s", check, generated)
 		}
@@ -116,6 +127,8 @@ oneof choice { option (common.required_oneof_for_input) = true; option (common.o
 		`Message: "common.Sample", Path: "optional_name", Rule: "max_bytes"`,
 		`Message: "common.Sample", Path: "digest", Rule: "exact_bytes"`,
 		`Message: "common.Sample", Path: "choice", Rule: "required_oneof"`,
+		`Message: "common.Sample", Path: "color", Rule: "regex"`,
+		`Message: "common.Sample", Path: "endpoint", Rule: "url"`,
 		`PublicMessage: "name is required"`,
 		`PublicMessage: "reference too long"`,
 	} {
@@ -142,6 +155,13 @@ oneof choice { option (common.required_oneof_for_input) = true; option (common.o
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(errorDir, "error_kind.go"), kindSource, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	urlStub := `package proto
+type InputURLRule struct { Schemes []string; AllowEmptyHost, SplitCommas, TrimSpace, ParseWithNetURL bool }
+func ValidInputURL(string, InputURLRule) bool { return true }
+`
+	if err := os.WriteFile(filepath.Join(errorDir, "input_validation_url.go"), []byte(urlStub), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	compile := exec.Command("go", "test", "-mod=mod", "./...")

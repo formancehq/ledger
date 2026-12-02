@@ -9694,9 +9694,9 @@ const file_bucket_proto_rawDesc = "" +
 	"\x15GetEventsSinksRequest\"\x81\x01\n" +
 	"\x16GetEventsSinksResponse\x12(\n" +
 	"\x05sinks\x18\x01 \x03(\v2\x12.common.SinkConfigR\x05sinks\x127\n" +
-	"\rsink_statuses\x18\x02 \x03(\v2\x12.common.SinkStatusR\fsinkStatuses:\x04\xd8\xd5\"\x01\"8\n" +
-	"\x1eGetMetadataSchemaStatusRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\"\xf9\x04\n" +
+	"\rsink_statuses\x18\x02 \x03(\v2\x12.common.SinkStatusR\fsinkStatuses:\x04\xd8\xd5\"\x01\"q\n" +
+	"\x1eGetMetadataSchemaStatusRequest\x12O\n" +
+	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\"\xf9\x04\n" +
 	"\x1fGetMetadataSchemaStatusResponse\x12a\n" +
 	"\x0eaccount_fields\x18\x01 \x03(\v2:.ledger.GetMetadataSchemaStatusResponse.AccountFieldsEntryR\raccountFields\x12m\n" +
 	"\x12transaction_fields\x18\x02 \x03(\v2>.ledger.GetMetadataSchemaStatusResponse.TransactionFieldsEntryR\x11transactionFields\x12^\n" +
@@ -9796,15 +9796,15 @@ const file_bucket_proto_rawDesc = "" +
 	"\a_target\"H\n" +
 	"\x1aDeletePreparedQueryRequest\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"4\n" +
-	"\x1aListPreparedQueriesRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\"N\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"m\n" +
+	"\x1aListPreparedQueriesRequest\x12O\n" +
+	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\"N\n" +
 	"\x1bListPreparedQueriesResponse\x12/\n" +
-	"\aqueries\x18\x01 \x03(\v2\x15.common.PreparedQueryR\aqueries\"\xf6\x02\n" +
-	"\x1bExecutePreparedQueryRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x1d\n" +
+	"\aqueries\x18\x01 \x03(\v2\x15.common.PreparedQueryR\aqueries\"\xf8\x03\n" +
+	"\x1bExecutePreparedQueryRequest\x12O\n" +
+	"\x06ledger\x18\x01 \x01(\tB7\xf8\xd5\"\x01\x92\xd6\"\x17ledger name is required\x9a\xd6\"\x14LEDGER_NAME_REQUIREDR\x06ledger\x12f\n" +
 	"\n" +
-	"query_name\x18\x02 \x01(\tR\tqueryName\x12S\n" +
+	"query_name\x18\x02 \x01(\tBG\xf8\xd5\"\x01\x92\xd6\"\x1fprepared query name is required\x9a\xd6\"\x1cPREPARED_QUERY_NAME_REQUIREDR\tqueryName\x12S\n" +
 	"\n" +
 	"parameters\x18\x03 \x03(\v23.ledger.ExecutePreparedQueryRequest.ParametersEntryR\n" +
 	"parameters\x12\x1b\n" +
@@ -9826,13 +9826,13 @@ const file_bucket_proto_rawDesc = "" +
 	"\x11last_log_sequence\x18\x02 \x01(\x06R\x0flastLogSequence\x12\x10\n" +
 	"\x03lag\x18\x03 \x01(\x06R\x03lag\x12&\n" +
 	"\x0findex_file_size\x18\x04 \x01(\x06R\rindexFileSize\x12,\n" +
-	"\aindexes\x18\x05 \x03(\v2\x12.ledger.IndexEntryR\aindexes:\x04\xd8\xd5\"\x01\"J\n" +
+	"\aindexes\x18\x05 \x03(\v2\x12.ledger.IndexEntryR\aindexes:\x04\xd8\xd5\"\x01\"q\n" +
 	"\x0fGetIndexRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x1f\n" +
-	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\"U\n" +
+	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12F\n" +
+	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDB%\xf0\xd5\"\x01\x92\xd6\"\x0eid is required\x9a\xd6\"\vID_REQUIREDR\x02id\"|\n" +
 	"\x1aGetIndexEntryStatusRequest\x12\x16\n" +
-	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12\x1f\n" +
-	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDR\x02id\"\xb9\x01\n" +
+	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12F\n" +
+	"\x02id\x18\x02 \x01(\v2\x0f.common.IndexIDB%\xf0\xd5\"\x01\x92\xd6\"\x0eid is required\x9a\xd6\"\vID_REQUIREDR\x02id\"\xb9\x01\n" +
 	"\n" +
 	"IndexEntry\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12#\n" +

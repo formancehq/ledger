@@ -736,12 +736,20 @@ func (impl *BucketServiceServerImpl) GetIndexStatus(ctx context.Context, req *se
 // GetIndex returns a single Index registry entry. Scope aligns with
 // ListIndexes SCOPE_LEDGER (a per-ledger read tokens must be accepted).
 func (impl *BucketServiceServerImpl) GetIndex(ctx context.Context, req *servicepb.GetIndexRequest) (*commonpb.Index, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	return impl.ctrl.GetIndex(ctx, req)
 }
 
 // GetIndexEntryStatus returns the per-replica status view for a single
 // index. Same auth model as GetIndex.
 func (impl *BucketServiceServerImpl) GetIndexEntryStatus(ctx context.Context, req *servicepb.GetIndexEntryStatusRequest) (*servicepb.IndexEntry, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	return impl.ctrl.GetIndexEntryStatus(ctx, req)
 }
 
@@ -987,6 +995,10 @@ func (impl *BucketServiceServerImpl) ListSigningKeys(req *servicepb.ListSigningK
 }
 
 func (impl *BucketServiceServerImpl) GetMetadataSchemaStatus(ctx context.Context, req *servicepb.GetMetadataSchemaStatusRequest) (*servicepb.GetMetadataSchemaStatusResponse, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	return impl.ctrl.GetMetadataSchemaStatus(ctx, req.GetLedger())
 }
 
@@ -1056,6 +1068,10 @@ func (impl *BucketServiceServerImpl) AnalyzeTransactions(req *servicepb.AnalyzeT
 }
 
 func (impl *BucketServiceServerImpl) ListPreparedQueries(ctx context.Context, req *servicepb.ListPreparedQueriesRequest) (*servicepb.ListPreparedQueriesResponse, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	queries, err := impl.ctrl.ListPreparedQueries(ctx, req.GetLedger())
 	if err != nil {
 		return nil, err
@@ -1065,6 +1081,10 @@ func (impl *BucketServiceServerImpl) ListPreparedQueries(ctx context.Context, re
 }
 
 func (impl *BucketServiceServerImpl) ExecutePreparedQuery(ctx context.Context, req *servicepb.ExecutePreparedQueryRequest) (*servicepb.ExecutePreparedQueryResponse, error) {
+	if err := req.ValidateInput(); err != nil {
+		return nil, err
+	}
+
 	if req != nil && req.GetMode() == commonpb.QueryMode_QUERY_MODE_LIST {
 		req = proto.Clone(req).(*servicepb.ExecutePreparedQueryRequest)
 		req.PageSize = ctrl.ClampPageSize(req.GetPageSize())
