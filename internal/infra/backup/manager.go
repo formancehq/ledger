@@ -71,6 +71,7 @@ func runBackup(ctx context.Context, logger logging.Logger, store *dal.Store, sto
 	}
 
 	manifestKey := ManifestKey(bucketID)
+	preflightDone := time.Now()
 
 	// 1. Flush committed memtables for a portable backup, then create a
 	// temporary checkpoint. Follower sync also uses CreateTemporaryCheckpoint
@@ -78,6 +79,7 @@ func runBackup(ctx context.Context, logger logging.Logger, store *dal.Store, sto
 	if err := store.Flush(); err != nil {
 		return nil, nil, fmt.Errorf("flushing store before backup checkpoint: %w", err)
 	}
+	flushDone := time.Now()
 	// Concurrent writes after the flush remain safe: WithFlushedWAL includes
 	// the Pebble WAL in the checkpoint when required, and the upload includes
 	// every checkpoint file.
@@ -85,6 +87,7 @@ func runBackup(ctx context.Context, logger logging.Logger, store *dal.Store, sto
 	if err != nil {
 		return nil, nil, fmt.Errorf("creating checkpoint: %w", err)
 	}
+	checkpointDone := time.Now()
 
 	defer func() {
 		_ = store.RemoveTemporaryCheckpoint(checkpointName)
@@ -97,6 +100,11 @@ func runBackup(ctx context.Context, logger logging.Logger, store *dal.Store, sto
 	checkpointFiles, err := listCheckpointFiles(bucketID, checkpointPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing checkpoint files: %w", err)
+	}
+	hashDone := time.Now()
+	var hashedBytes int64
+	for _, file := range checkpointFiles {
+		hashedBytes += file.Size
 	}
 
 	// 3. Read existing manifest. It is used for two things: logging the upload
@@ -113,6 +121,7 @@ func runBackup(ctx context.Context, logger logging.Logger, store *dal.Store, sto
 
 	prevCheckpointKeys := checkpointKeySet(prevManifest)
 	prevExportKeys := exportKeySet(prevManifest)
+	manifestReadDone := time.Now()
 
 	// 4. Determine which files still need uploading. A file whose
 	// content-addressed key already exists on storage is byte-identical to what
@@ -130,14 +139,18 @@ func runBackup(ctx context.Context, logger logging.Logger, store *dal.Store, sto
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing existing checkpoint objects: %w", err)
 	}
+	storageListDone := time.Now()
 
 	var toUpload []string
+	var uploadedBytes int64
 
 	for filename, cf := range checkpointFiles {
 		if _, exists := existingKeys[cf.Key]; !exists {
 			toUpload = append(toUpload, filename)
+			uploadedBytes += cf.Size
 		}
 	}
+	diffDone := time.Now()
 
 	logger.WithFields(map[string]any{
 		"totalFiles": len(checkpointFiles),
@@ -162,6 +175,7 @@ func runBackup(ctx context.Context, logger logging.Logger, store *dal.Store, sto
 			return nil, nil, err
 		}
 	}
+	uploadDone := time.Now()
 
 	// 6. Read sequences from the checkpoint to record in manifest
 	checkpointStore, err := dal.OpenReadOnly(checkpointPath, logger)
@@ -209,6 +223,23 @@ func runBackup(ctx context.Context, logger logging.Logger, store *dal.Store, sto
 		},
 		Exports: nil,
 	}
+	preparationDone := time.Now()
+	logger.WithFields(map[string]any{
+		"preflightMs":      preflightDone.Sub(start).Milliseconds(),
+		"flushMs":          flushDone.Sub(preflightDone).Milliseconds(),
+		"checkpointMs":     checkpointDone.Sub(flushDone).Milliseconds(),
+		"hashMs":           hashDone.Sub(checkpointDone).Milliseconds(),
+		"manifestReadMs":   manifestReadDone.Sub(hashDone).Milliseconds(),
+		"storageListMs":    storageListDone.Sub(manifestReadDone).Milliseconds(),
+		"diffMs":           diffDone.Sub(storageListDone).Milliseconds(),
+		"uploadMs":         uploadDone.Sub(diffDone).Milliseconds(),
+		"checkpointReadMs": preparationDone.Sub(uploadDone).Milliseconds(),
+		"preparationMs":    preparationDone.Sub(start).Milliseconds(),
+		"filesHashed":      len(checkpointFiles),
+		"bytesHashed":      hashedBytes,
+		"filesUploaded":    len(toUpload),
+		"bytesUploaded":    uploadedBytes,
+	}).Infof("Backup preparation phases completed")
 	if prepareOnly {
 		return &Result{
 			FilesUploaded:     len(toUpload),
