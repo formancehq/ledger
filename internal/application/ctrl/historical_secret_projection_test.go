@@ -347,7 +347,7 @@ func TestProjectAuditEntryForReadOmitsUnparseableSecretContainers(t *testing.T) 
 	t.Parallel()
 
 	entry := &auditpb.AuditEntry{
-		Items: []*auditpb.AuditItem{{SerializedOrder: []byte{0xff}}},
+		Items:     []*auditpb.AuditItem{{SerializedOrder: []byte{0xff}}},
 		Signature: &signaturepb.SignedApplyBatch{Payload: []byte{0xff}, Signature: []byte("signature")},
 	}
 	projected, err := projectHistoricalAudit(entry)
