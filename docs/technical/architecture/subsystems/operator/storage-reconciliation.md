@@ -13,7 +13,8 @@ request, including without automatic expansion, but cannot shrink a claim or
 lower an existing template floor. Nonempty `volumeAttributesClassName` changes
 request in-place CSI modification; clearing a nonempty class, StorageClass
 migration and access-mode migration are unsupported. WAL/data hostPath/PVC
-backend transitions are rejected after Cluster creation.
+backend transitions and changes to an existing `hostPath.path` are rejected
+after Cluster creation.
 
 Size/profile alignment copies the existing template's StorageClass and access
 modes unchanged even when the desired declaration differs. An omitted or empty
@@ -208,9 +209,10 @@ decision must use independently verified original identities. Finish or safely
 cancel pending cleanup before an Operator downgrade: an older binary can ignore
 the inventory and resume name-only cleanup.
 
-The Cluster CRD rejects WAL/data hostPath/PVC backend changes after creation.
-While an older CRD is installed, the operator compares the requested backend
-with an existing owned StatefulSet before workload mutation. The remaining
+The Cluster CRD rejects WAL/data hostPath/PVC backend and `hostPath.path`
+changes after creation. While an older CRD is installed, the operator compares
+the requested backend and hostPath path with an existing owned StatefulSet
+before workload mutation. The remaining
 claim-template replacement path covers supported size/profile alignment and
 retains its durable recovery journal and deletion fences. If a legacy orphan
 deletion has already removed the StatefulSet, this runtime guard cannot verify

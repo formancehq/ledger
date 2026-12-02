@@ -222,12 +222,14 @@ The operator creates and manages all sub-resources: StatefulSet, Services, Ingre
 
 The WAL and data storage backends are fixed when a `Cluster` is created. Each
 volume may initially use either a PVC or `hostPath`, but changing between them
-in either direction is rejected by the Cluster CRD, including while a drain is
-active or alongside an image update. The operator also refuses to rewire an
-existing StatefulSet if an older CRD admitted such an update during rollout.
+or changing an existing `hostPath.path` is rejected by the Cluster CRD,
+including while a drain is active or alongside an image update. The operator
+also refuses to rewire an existing StatefulSet if an older CRD admitted such an
+update during rollout.
 The runtime check requires the existing StatefulSet as evidence of its
 installed backend. If the StatefulSet has already been removed, the operator
-cannot reconstruct a former hostPath backend from the Cluster status alone.
+cannot reconstruct a former hostPath backend or path from the Cluster status
+alone.
 Inspect the previous storage configuration before manually recreating an
 existing workload during a CRD/operator rollout.
 Recreating the StatefulSet with a different backend does not migrate its WAL or

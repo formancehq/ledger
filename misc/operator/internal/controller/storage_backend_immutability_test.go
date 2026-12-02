@@ -44,6 +44,35 @@ func TestStorageBackendChangeRejectedBeforeStatefulSetMutation(t *testing.T) {
 	}
 }
 
+func TestHostPathChangeRejectedBeforeStatefulSetMutation(t *testing.T) {
+	t.Parallel()
+	for _, volume := range []string{"wal", "data"} {
+		t.Run(volume, func(t *testing.T) {
+			t.Parallel()
+			scheme := runtime.NewScheme()
+			require.NoError(t, appsv1.AddToScheme(scheme))
+			require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
+			cluster := newMinimalCluster()
+			cluster.UID = "cluster"
+			setHostPathVolume(cluster, volume, true)
+			sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: resourceName(cluster.Name), Namespace: cluster.Namespace, UID: "sts"}, Spec: buildStatefulSetSpec(cluster, "original", nil, "disabled")}
+			require.NoError(t, controllerutil.SetControllerReference(cluster, sts, scheme))
+			store := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sts).Build()
+			r := &ClusterReconciler{Client: store, Scheme: scheme}
+			if volume == "wal" {
+				cluster.Spec.Persistence.WAL.HostPath.Path = "/mnt/new-wal"
+			} else {
+				cluster.Spec.Persistence.Data.HostPath.Path = "/mnt/new-data"
+			}
+			_, err := r.reconcileStatefulSetWithExec(t.Context(), cluster, "changed", nil, nil)
+			require.ErrorContains(t, err, volume+" hostPath path is immutable")
+			got := &appsv1.StatefulSet{}
+			require.NoError(t, store.Get(t.Context(), client.ObjectKeyFromObject(sts), got))
+			require.Equal(t, sts.Spec, got.Spec)
+		})
+	}
+}
+
 func setHostPathVolume(cluster *ledgerv1alpha1.Cluster, volume string, enabled bool) {
 	var target *ledgerv1alpha1.VolumeSpec
 	if volume == "wal" {

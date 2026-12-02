@@ -71,13 +71,25 @@ func (r *ClusterReconciler) reconcileStatefulSetWithExec(ctx context.Context, le
 	if err == nil && metav1.IsControlledBy(current, ledger) {
 		for _, volume := range []string{"wal", "data"} {
 			wasPVC := slices.ContainsFunc(current.Spec.VolumeClaimTemplates, func(claim corev1.PersistentVolumeClaim) bool { return claim.Name == volume })
-			wasHostPath := slices.ContainsFunc(current.Spec.Template.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == volume && v.HostPath != nil })
+			hostPathIndex := slices.IndexFunc(current.Spec.Template.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == volume && v.HostPath != nil })
+			wasHostPath := hostPathIndex >= 0
 			if !wasPVC && !wasHostPath {
 				continue // No trustworthy installed backend in an incomplete legacy template.
 			}
 			isPVC := slices.Contains(pvcVolumeNames(&ledger.Spec.Persistence), volume)
 			if wasPVC != isPVC {
 				return ctrl.Result{}, fmt.Errorf("%s storage backend is immutable after Cluster creation", volume)
+			}
+			if wasHostPath && !wasPVC && !isPVC {
+				var desired *ledgerv1alpha1.HostPathVolumeSpec
+				if volume == "wal" {
+					desired = ledger.Spec.Persistence.WAL.HostPath
+				} else {
+					desired = ledger.Spec.Persistence.Data.HostPath
+				}
+				if current.Spec.Template.Spec.Volumes[hostPathIndex].HostPath.Path != desired.Path {
+					return ctrl.Result{}, fmt.Errorf("%s hostPath path is immutable after Cluster creation", volume)
+				}
 			}
 		}
 	}

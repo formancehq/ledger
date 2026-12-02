@@ -58,9 +58,10 @@ replicas, their exact namespace and name. See [Credentials Secret ownership](../
 - [Automatic PVC expansion](volume-auto-expansion.md) — opt-in capacity policy,
   measurement path, convergence, cooldown, failure modes, and observability.
 
-The Cluster CRD fixes the WAL and data PVC/hostPath choice at creation. Its
-transition rules normalize omitted persistence fields to PVC, so removing and
-readding those fields cannot bypass the check. The reconciler compares desired
+The Cluster CRD fixes the WAL and data PVC/hostPath choice and any hostPath
+directory at creation. Its transition rules normalize omitted persistence
+fields to PVC, so removing and readding those fields cannot bypass the check.
+The reconciler compares desired
 backends with the existing StatefulSet before any recovery or workload mutation.
 If the StatefulSet is absent, the reconciler has no installed backend to
 compare; this runtime check does not cover a recreation after its deletion.
