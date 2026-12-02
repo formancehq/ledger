@@ -13,6 +13,10 @@ type AccountTypePatternTooLong struct{ FieldError }
 
 func (e *AccountTypePatternTooLong) Unwrap() error { return &e.FieldError }
 
+type ApplyOrderDataRequired struct{ FieldError }
+
+func (e *ApplyOrderDataRequired) Unwrap() error { return &e.FieldError }
+
 type AssetInvalid struct{ FieldError }
 
 func (e *AssetInvalid) Unwrap() error { return &e.FieldError }

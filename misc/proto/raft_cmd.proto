@@ -317,7 +317,12 @@ message DeleteLedgerOrder {}
 
 message LedgerApplyOrder {
   oneof data {
-    CreateTransactionOrder create_transaction = 1;
+    option (common.oneof_input_rule) = {
+      required: true
+      error_message: "apply order action is required"
+      error_code: "APPLY_ORDER_DATA_REQUIRED"
+    };
+    CreateTransactionOrder create_transaction = 1 [(common.validate_nested_for_input) = true];
     SaveMetadataOrder add_metadata = 2;
     RevertTransactionOrder revert_transaction = 3;
     DeleteMetadataOrder delete_metadata = 4;
@@ -325,10 +330,10 @@ message LedgerApplyOrder {
     RemoveMetadataFieldTypeOrder remove_metadata_field_type = 6;
     CreateIndexOrder create_index = 7;
     DropIndexOrder drop_index = 8;
-    AddAccountTypeOrder add_account_type = 9;
-    RemoveAccountTypeOrder remove_account_type = 10;
+    AddAccountTypeOrder add_account_type = 9 [(common.validate_nested_for_input) = true];
+    RemoveAccountTypeOrder remove_account_type = 10 [(common.validate_nested_for_input) = true];
     UpdateDefaultEnforcementModeOrder update_default_enforcement_mode = 11;
-    ExecuteNumscriptOrder execute_numscript = 13;
+    ExecuteNumscriptOrder execute_numscript = 13 [(common.validate_nested_for_input) = true];
   }
   // skippable_reasons opts the apply order into a "continue-on-failure"
   // mode: when the FSM produces a business error whose `Reason()`
@@ -369,7 +374,7 @@ message DropIndexOrder {
 
 // AddAccountTypeOrder adds a new account type to the ledger.
 message AddAccountTypeOrder {
-  common.AccountType account_type = 1;
+  common.AccountType account_type = 1 [(common.validate_nested_for_input) = true];
 }
 
 // RemoveAccountTypeOrder removes an account type from the ledger.
@@ -401,7 +406,7 @@ message RemoveMetadataFieldTypeOrder {
 }
 
 message CreateTransactionOrder {
-  repeated common.Posting postings = 1;
+  repeated common.Posting postings = 1 [(common.validate_nested_for_input) = true];
   common.Script script = 2;
   common.Timestamp timestamp = 3;
   string reference = 4 [

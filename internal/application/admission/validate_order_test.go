@@ -33,6 +33,44 @@ func TestValidateOrder_LedgerScopedPayloadRequired(t *testing.T) {
 	require.NoError(t, validateOrder(order))
 }
 
+func TestValidateOrder_ApplyDataRequired(t *testing.T) {
+	t.Parallel()
+	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{}},
+	}}}
+	var required *proto.ApplyOrderDataRequired
+	require.ErrorAs(t, validateOrder(order), &required)
+	require.Equal(t, "data", required.Path)
+	require.Equal(t, "required_oneof", required.Rule)
+}
+
+func TestGeneratedLedgerApplyOrderRecursiveValidation(t *testing.T) {
+	t.Parallel()
+	posting := &commonpb.Posting{Source: "world", Destination: "alice", Amount: &commonpb.Uint256{}, Asset: "USD"}
+	apply := &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+		Postings: []*commonpb.Posting{posting, {Source: "world", Destination: "alice", Asset: "USD"}},
+	}}}
+	require.NoError(t, apply.ValidateInputLocal())
+	var missingAmount *proto.PostingAmountRequired
+	require.ErrorAs(t, apply.ValidateInput(), &missingAmount)
+
+	apply.GetCreateTransaction().Reference = strings.Repeat("r", domain.MaxTransactionReferenceLength+1)
+	var longReference *proto.TransactionReferenceTooLong
+	require.ErrorAs(t, apply.ValidateInput(), &longReference)
+
+	apply.GetCreateTransaction().Reference = ""
+	apply.GetCreateTransaction().Postings[1].Amount = &commonpb.Uint256{}
+	require.NoError(t, apply.ValidateInput())
+	apply.GetCreateTransaction().Postings[1] = nil
+	var emptyAddress *proto.AccountAddressEmpty
+	require.ErrorAs(t, apply.ValidateInput(), &emptyAddress)
+
+	// Selecting a nil oneof arm still satisfies oneof presence; there is no
+	// child message to recurse into. Admission's content check handles it.
+	apply.Data = &raftcmdpb.LedgerApplyOrder_CreateTransaction{}
+	require.NoError(t, apply.ValidateInput())
+}
+
 func TestGeneratedInputByteLimitBoundaries(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1089,6 +1127,22 @@ func TestValidateOrderContent(t *testing.T) {
 			wantErr: domain.ErrPostingsAndScriptConflict,
 		},
 		{
+			name: "content conflict precedes invalid posting",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{{}},
+				Script:   &commonpb.Script{Plain: "send [USD 1] (source = @world destination = @a)"},
+			},
+			wantErr: domain.ErrPostingsAndScriptConflict,
+		},
+		{
+			name: "reference length precedes invalid posting",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings:  []*commonpb.Posting{{}},
+				Reference: strings.Repeat("r", domain.MaxTransactionReferenceLength+1),
+			},
+			wantErr: domain.ErrTransactionReferenceTooLong,
+		},
+		{
 			name: "postings + scriptReference",
 			ct: &raftcmdpb.CreateTransactionOrder{
 				Postings:           []*commonpb.Posting{posting},
@@ -1150,6 +1204,16 @@ func TestValidateOrderContent(t *testing.T) {
 				Postings: []*commonpb.Posting{posting, {Source: "world", Destination: "users:alice", Asset: "USD"}},
 			},
 			wantErr: ErrPostingAmountRequired,
+		},
+		{
+			name: "first posting shape precedes second posting presence",
+			ct: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{
+					{Source: "bad source", Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)},
+					{Source: "world", Destination: "users:alice", Asset: "USD"},
+				},
+			},
+			wantErr: domain.ErrAccountAddressInvalidChar,
 		},
 		{
 			name: "posting with explicit zero amount",
