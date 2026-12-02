@@ -16,6 +16,14 @@ run only in admission; the FSM does not invoke them, so historical orders retain
 their replay semantics. The FSM continues to validate postings produced by
 Numscript and historical orders after resolution.
 
+`LedgerApplyOrder.ValidateInput` checks its required action oneof and delegates
+to annotated action messages. `CreateTransactionOrder` delegates to each
+explicit posting. Admission calls the generated local checks before comparing
+transaction content sources. It keeps posting validation interleaved with the
+existing address and asset checks, then calls the recursive method. This
+preserves error priority across postings as well as reference and content
+errors. The generated child error keeps its semantic type.
+
 | Document | Description |
 |----------|-------------|
 | [pipeline.md](pipeline.md) | End-to-end pipeline from gRPC request to Raft proposal: gate, signature, order conversion, numscript, preload, proposal guard, predicted-index trick. |
