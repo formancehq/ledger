@@ -103,6 +103,16 @@ message LedgerScopedOrder {
       non_zero: true
       error_message: "ledger name is required"
       error_code: "LEDGER_NAME_REQUIRED"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9._:-]*$"
+      error_message: "ledger name must match [a-zA-Z0-9._:-]"
+      error_code: "LEDGER_NAME_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      max_bytes: 64
+      error_message: "ledger name exceeds maximum length of 64 bytes"
+      error_code: "LEDGER_NAME_TOO_LONG"
     }
   ];
   oneof payload {
@@ -161,6 +171,16 @@ message UpdatePreparedQueryOrder {
       non_zero: true
       error_message: "prepared query name is required"
       error_code: "PREPARED_QUERY_NAME_REQUIRED"
+    },
+    (common.input_rules) = {
+      regex: "^[ -~]*$"
+      error_message: "prepared query name must contain only printable ASCII (0x20–0x7E)"
+      error_code: "PREPARED_QUERY_NAME_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "prepared query name exceeds maximum length of 256 bytes"
+      error_code: "PREPARED_QUERY_NAME_TOO_LONG"
     }
   ];
   common.QueryFilter filter = 2;
@@ -175,6 +195,16 @@ message DeletePreparedQueryOrder {
       non_zero: true
       error_message: "prepared query name is required"
       error_code: "PREPARED_QUERY_NAME_REQUIRED"
+    },
+    (common.input_rules) = {
+      regex: "^[ -~]*$"
+      error_message: "prepared query name must contain only printable ASCII (0x20–0x7E)"
+      error_code: "PREPARED_QUERY_NAME_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "prepared query name exceeds maximum length of 256 bytes"
+      error_code: "PREPARED_QUERY_NAME_TOO_LONG"
     }
   ];
 }

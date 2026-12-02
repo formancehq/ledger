@@ -2903,6 +2903,16 @@ message PreparedQuery {
       non_zero: true
       error_message: "prepared query name is required"
       error_code: "PREPARED_QUERY_NAME_REQUIRED"
+    },
+    (common.input_rules) = {
+      regex: "^[ -~]*$"
+      error_message: "prepared query name must contain only printable ASCII (0x20–0x7E)"
+      error_code: "PREPARED_QUERY_NAME_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "prepared query name exceeds maximum length of 256 bytes"
+      error_code: "PREPARED_QUERY_NAME_TOO_LONG"
     }
   ];
   // Nil means match all entities in target. Empty/conditionless messages are
