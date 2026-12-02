@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
+	gproto "google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
@@ -1827,10 +1827,10 @@ func TestValidateOrder_PreparedQueryAcceptsKeywordParamName(t *testing.T) {
 			}},
 		},
 	}}}
-	wire, err := proto.Marshal(create)
+	wire, err := gproto.Marshal(create)
 	require.NoError(t, err)
 	var decoded raftcmdpb.Order
-	require.NoError(t, proto.Unmarshal(wire, &decoded))
+	require.NoError(t, gproto.Unmarshal(wire, &decoded))
 	require.NoError(t, validateOrder(&decoded))
 	require.Equal(t, "address", decoded.GetLedgerScoped().GetCreatePreparedQuery().GetQuery().GetFilter().GetAddress().GetParamExact())
 
