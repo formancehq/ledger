@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -254,15 +255,14 @@ func (r *ExecutorRegistry) IsAliveJob(job *raftcmdpb.BackupJob) bool {
 // while the new leader's cleanup loop frees the destination slot —
 // the second writer race flemzord raised on PR #401.
 type Orchestrator struct {
-	proposer               Proposer
-	store                  *dal.Store
-	logger                 logging.Logger
-	nodeID                 uint64
-	registry               *ExecutorRegistry
-	jobs                   BackupJobState
-	affinityActive         func() (bool, error)
-	inventoryActive        func() (bool, error)
-	typedCredentialsActive func() (bool, error)
+	proposer        Proposer
+	store           *dal.Store
+	logger          logging.Logger
+	nodeID          uint64
+	registry        *ExecutorRegistry
+	jobs            BackupJobState
+	affinityActive  func() (bool, error)
+	inventoryActive func() (bool, error)
 
 	// mu guards leaderCtx / leaderCancel. RunFull reads
 	// leaderCtx once and derive a child context for the run; the read
@@ -317,17 +317,6 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 		}
 
 		return capabilities.FromPolicy(policy).Activations[capabilities.BackupRaftInventory], nil
-	}
-	o.typedCredentialsActive = func() (bool, error) {
-		if store == nil {
-			return false, nil
-		}
-		policy, err := query.ReadClusterPolicy(store)
-		if err != nil {
-			return false, fmt.Errorf("read backup credential capability: %w", err)
-		}
-
-		return capabilities.FromPolicy(policy).Activations[capabilities.BackupTypedCredentials], nil
 	}
 
 	return o
@@ -406,21 +395,9 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	if err != nil {
 		return nil, err
 	}
-	typedActive := false
-	if o.typedCredentialsActive != nil {
-		typedActive, err = o.typedCredentialsActive()
-		if err != nil {
-			return nil, err
-		}
-	}
-	if !typedActive {
-		// A mixed-version cluster cannot carry explicit credentials to a
-		// follower until the typed envelope is active on every voter.
-		return o.runFullOnce(ctx, dst, storage, nil, nil, "", o.nodeID, false)
-	}
-	// Azure has no legacy remote path. Require both the typed credential
-	// envelope and durable publication intent before selecting a follower.
-	azureRemoteReady := typedActive && inventoryActive
+	// Azure has no legacy remote path. Require durable publication intent
+	// before selecting a follower.
+	azureRemoteReady := inventoryActive
 	var previous *backup.Manifest
 	var version string
 	var conditional backup.ConditionalManifestStorage
@@ -516,14 +493,16 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 		start = func(p *raftcmdpb.Proposal) {
 			unmarked(p)
 			p.GetBatch().GetTechnicalUpdates()[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetStart().Credentials = typed[0].CloneVT()
-			p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupTypedCredentials))
+			p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
 		}
 	}
 	if executor != o.nodeID {
 		unmarked := start
 		start = func(p *raftcmdpb.Proposal) {
 			unmarked(p)
-			p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
+			if !slices.Contains(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity)) {
+				p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
+			}
 		}
 	}
 	if err := o.proposeAndWait(runCtx, start); err != nil {

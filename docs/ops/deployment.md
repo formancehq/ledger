@@ -1448,16 +1448,16 @@ curl http://localhost:9000/cluster/state
 
 The server automatically activates the `BackupNodeAffinity` Raft capability
 after every cluster member advertises support. There is no deployment flag.
-Until both `BackupNodeAffinity` and `BackupTypedCredentials` activate, backups
+Until `BackupNodeAffinity` activates, backups
 use the previous leader-local path so old and new voters apply identical job
-entries during a rolling upgrade. After both activate,
+entries during a rolling upgrade. After it activates,
 use the same ambient AWS credential chain on all nodes
 (for example, a pod identity) for follower execution without request credentials.
 Explicit S3 credentials are copied to the Raft Start order and active job in
 plaintext so the follower can authenticate. They may remain in retained Raft
 logs and snapshots after the job finishes; protect those stores and backups as
-secrets. Azure backups stay on the leader until both `BackupRaftInventory` and
-`BackupTypedCredentials` activate. After that, Azure backups can run on a
+secrets. Azure backups stay on the leader until both `BackupNodeAffinity` and
+`BackupRaftInventory` activate. After that, Azure backups can run on a
 follower. Without an explicit Azure account key, configure working ambient
 Azure authentication on every eligible executor node. The first backup for an
 existing destination runs on the leader and records its node ID; later backups

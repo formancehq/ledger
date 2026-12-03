@@ -28,17 +28,13 @@ const (
 // UnifiedClusterConfig fences policy controls from legacy config updates.
 const UnifiedClusterConfig CapabilityID = CapabilityID(commonpb.UnifiedClusterConfigCapabilityID)
 
-// BackupNodeAffinity gates the Raft Start and active-job credential fields
-// until every cluster member can apply them during a rolling upgrade.
+// BackupNodeAffinity gates remote backup execution and its provider-specific
+// Raft credential envelope until every cluster member can apply them.
 const BackupNodeAffinity CapabilityID = 5
 
 // BackupRaftInventory gates publication intents and the per-node SST hash
 // inventory until all voters can decode and apply the new Raft fields.
 const BackupRaftInventory CapabilityID = 6
-
-// BackupTypedCredentials gates the provider-specific Raft credential envelope
-// and Azure remote execution during mixed-version rolling upgrades.
-const BackupTypedCredentials CapabilityID = 7
 
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
 type PreparedProposal struct {
@@ -52,7 +48,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, BackupNodeAffinity, BackupRaftInventory, BackupTypedCredentials}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, BackupNodeAffinity, BackupRaftInventory}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {

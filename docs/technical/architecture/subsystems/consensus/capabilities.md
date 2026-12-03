@@ -98,11 +98,13 @@ absent, then current membership is reevaluated. Lost responses and restart never
 cause a committed activation to be undone. No intermediate `requested` state is
 needed; the unreleased draft field is removed without reassigning its number.
 
-Capability ID 3 (`BackupNodeAffinity`) activates the S3 backup coordinator and
-follower flow automatically after every voter and learner advertises support.
+Capability ID 3 (`BackupNodeAffinity`) activates the S3 backup coordinator,
+follower flow, and provider-specific credential envelope automatically after
+every voter and learner advertises support.
 Until then, backups remain leader-local with the released Raft job encoding.
 A remote `BackupOrder.Start` declares ID 3 and may carry plaintext S3
-credentials; the active job retains them only until its terminal transition.
+credentials in the typed envelope; the active job retains them only until its
+terminal transition.
 The leader reads committed activation before choosing the backup path. An
 unreadable policy fails the backup rather than allowing legacy GC after a new
 manifest might have been published. Activation cannot be reversed, so an old
@@ -121,12 +123,11 @@ by cross-cluster restore. This ID also guards mixed-version rollout: no voter
 sees the new variant until all advertise support. Once activated, rollback to a
 binary without ID 4 is not supported; roll forward with a corrected binary.
 
-Capability ID 5 (`BackupTypedCredentials`) enables the provider-specific
-credential envelope in `BackupOrder.Start` and its active job. It is emitted
-only after all members advertise support. Earlier S3 jobs retain their legacy
-scalar fields; new jobs use the oneof. Azure follower execution additionally
-requires ID 4, so publication recovery has a durable Raft intent. Terminal
-history clears the envelope, while retained Raft entries may still contain
+The released leader-local Start and job encoding has no credential fields.
+The unreleased scalar credential encoding is not supported for recovery; its
+field numbers remain reserved. Azure follower execution requires both IDs 3
+and 4, so publication recovery has a durable Raft intent. Terminal history
+clears the typed envelope, while retained Raft entries may still contain
 plaintext credentials.
 
 Capability ID 1 (`StrictAccountTypes`) marks CreateTransaction and
