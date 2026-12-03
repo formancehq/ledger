@@ -21,11 +21,14 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
+	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 	jose "github.com/go-jose/go-jose/v4"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.opentelemetry.io/otel/metric/noop"
 )
 
 type synchronizedOutput struct {
@@ -77,6 +80,7 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 		DeferCleanup(issuer.Close)
 
 		leaderLease := testserver.AllocateNodeLease()
+		const clusterSecret = "oidc-network-restart-cluster-secret"
 		leaderWAL, leaderData := GinkgoT().TempDir(), GinkgoT().TempDir()
 		joinerWAL, joinerData := GinkgoT().TempDir(), GinkgoT().TempDir()
 		out := &synchronizedOutput{}
@@ -90,6 +94,7 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 				testserver.WithTLSCertFile(certs.ServerCertFile),
 				testserver.WithTLSKeyFile(certs.ServerKeyFile),
 				testserver.WithTLSCACertFile(certs.CACertFile),
+				testserver.WithClusterSecret(clusterSecret),
 			)
 		}
 
@@ -137,14 +142,25 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 			"--health-wal-resume-threshold", "0.99", "--health-data-resume-threshold", "0.99",
 			"--tls-mode", "required", "--tls-cert-file", certs.ServerCertFile,
 			"--tls-key-file", certs.ServerKeyFile, "--tls-ca-cert-file", certs.CACertFile,
+			"--cluster-secret", clusterSecret,
 			"--join", fmt.Sprintf("127.0.0.1:%d", leaderLease.Ports().Raft()),
 			"--auth-enabled", "--auth-issuer", issuer.URL, "--auth-service", "ledger",
 		}
 		first := exec.Command(binary, joinerArgs...)
 		firstOutput, firstErr := first.CombinedOutput()
+		fmt.Fprintln(GinkgoWriter, "First joiner output:\n", string(firstOutput))
 		Expect(firstErr).To(HaveOccurred(), string(firstOutput))
-		Expect(string(firstOutput)).To(ContainSubstring("Rehydrated cluster membership from Pebble"))
 		Expect(string(firstOutput)).To(ContainSubstring("discovering OIDC configuration"))
+		// The learner now waits for a donor checkpoint before replay, so the
+		// old rehydration log no longer appears on this startup path. Check the
+		// durable peer row directly while the first process is stopped.
+		store, err := dal.NewStore(joinerData, logging.Testing(),
+			noop.NewMeterProvider().Meter("oidc-network-restart"), dal.DefaultConfig())
+		Expect(err).To(Succeed())
+		peers, err := membership.NewPeerStore(store).LoadAll()
+		Expect(err).To(Succeed())
+		Expect(peers).To(HaveKey(uint64(1)))
+		Expect(store.Close()).To(Succeed())
 
 		// Restore the only faulted network endpoint and restart the same node
 		// against the same WAL and Pebble directories.
