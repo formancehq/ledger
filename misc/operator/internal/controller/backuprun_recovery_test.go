@@ -281,6 +281,7 @@ func TestBackupRunReservationRechecksConcurrentClusterUpdate(t *testing.T) {
 						}
 					}
 				}
+
 				return inner.SubResource(name).Update(ctx, obj, opts...)
 			}})
 			r := &BackupRunReconciler{Client: wrapped, APIReader: wrapped}

@@ -255,6 +255,7 @@ func (r *BackupRunReconciler) reserveClusterBackup(ctx context.Context, clusterN
 		}
 		if backupRunReserved(cluster, run) {
 			admitted = true
+
 			return nil
 		}
 		if suspensionActive(cluster) {
@@ -268,8 +269,10 @@ func (r *BackupRunReconciler) reserveClusterBackup(ctx context.Context, clusterN
 			return err
 		}
 		admitted = true
+
 		return nil
 	})
+
 	return admitted, err
 }
 
