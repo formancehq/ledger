@@ -83,6 +83,7 @@ func (impl *BucketServiceServerImpl) SubscribeLogs(req *servicepb.SubscribeLogsR
 				}
 				sequence = log.GetSequence()
 			}
+
 			continue
 		}
 		select {
