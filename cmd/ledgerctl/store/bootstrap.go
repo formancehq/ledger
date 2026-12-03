@@ -151,16 +151,6 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("opening staging store: %w", err)
 	}
-	persisted, err := query.ReadPersistedConfig(store)
-	if err != nil {
-		_ = store.Close()
-		return fmt.Errorf("reading staged backup config: %w", err)
-	}
-	if persisted == nil {
-		_ = store.Close()
-		return errors.New("staged backup has no persisted config")
-	}
-
 	lastAppliedIndex, lastAppliedTimestamp, ledgerNames, err := readBootstrapPreviewData(store)
 	if err != nil {
 		_ = store.Close()

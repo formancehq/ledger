@@ -59,8 +59,10 @@ fresh staging directory, validates file paths through a root-scoped filesystem
 capability, and checks size and hash. A manifest without checkpoint files or
 with legacy incremental exports or a policy sidecar is rejected before staging
 can be finalized. Neither gRPC finalization nor offline `store bootstrap` runs
-Checker. Both require the source persisted config before preparation; that
-check does not verify business or audit integrity. An operator can run
+Checker. gRPC finalization requires the source persisted config before
+preparation; offline bootstrap opens the downloaded Pebble checkpoint and
+reads preview metadata. Neither check verifies business or audit integrity.
+An operator can run
 `ledgerctl store check` after normal startup and before opening client traffic.
 The published `ValidateRestore` RPC is retained on the RC wire contract but
 returns `Unimplemented`. A failed offline download can leave partial
