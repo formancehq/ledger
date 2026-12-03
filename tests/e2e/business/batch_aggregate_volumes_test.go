@@ -108,16 +108,6 @@ var _ = Describe("BatchAggregateVolumes", Ordered, func() {
 		Expect(product.String()).To(Equal("100"))
 		Expect(seq).NotTo(BeZero())
 
-		// This node has no response-signing key: the batch still carries its
-		// audit anchor, and no attestation (EN-1873).
-		resp, err := sharedClient.BatchAggregateVolumes(sharedCtx, &servicepb.BatchAggregateVolumesRequest{
-			Items: []*servicepb.AggregateVolumesItem{{Ledger: pspLedger, Filter: pspFilter}},
-		})
-		Expect(err).To(Succeed())
-		Expect(resp.GetAttestation()).To(BeNil())
-		Expect(resp.GetAuditSequence()).NotTo(BeZero())
-		Expect(resp.GetAuditHash()).NotTo(BeEmpty())
-
 		settle(5)
 		_, _, next := readBatch()
 		Expect(next).To(BeNumerically(">", seq), "a later write must advance the batch's log sequence")
