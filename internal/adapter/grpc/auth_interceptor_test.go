@@ -60,6 +60,7 @@ type authInterceptorBucketServer struct {
 	listLogsCalls      atomic.Int32
 	subscribeLogsCalls atomic.Int32
 	subscribeLogsPanic atomic.Bool
+	subscribeLogsFn    func(*servicepb.SubscribeLogsRequest, servicepb.BucketService_SubscribeLogsServer) error
 	applyCalls         atomic.Int32
 	applyFn            func(context.Context, *servicepb.ApplyRequest) (*domain.ApplyResult, error)
 }
@@ -347,10 +348,13 @@ func (s *authInterceptorBucketServer) ListLogs(*servicepb.ListLogsRequest, servi
 	return nil
 }
 
-func (s *authInterceptorBucketServer) SubscribeLogs(*servicepb.SubscribeLogsRequest, servicepb.BucketService_SubscribeLogsServer) error {
+func (s *authInterceptorBucketServer) SubscribeLogs(req *servicepb.SubscribeLogsRequest, stream servicepb.BucketService_SubscribeLogsServer) error {
 	s.subscribeLogsCalls.Add(1)
 	if s.subscribeLogsPanic.Load() {
 		panic("sensitive subscription panic")
+	}
+	if s.subscribeLogsFn != nil {
+		return s.subscribeLogsFn(req, stream)
 	}
 
 	return nil
@@ -537,6 +541,14 @@ func TestProfiledRPCAuthDenialsEmitRequestedProfileThroughServerChain(t *testing
 func newAuthInterceptorServer(t *testing.T, mode ServiceAuthPolicy, cfg internalauth.AuthConfig) (*authInterceptorBucketServer, servicepb.BucketServiceClient) {
 	t.Helper()
 
+	server, client, _ := newAuthInterceptorServerWithConn(t, mode, cfg)
+
+	return server, client
+}
+
+func newAuthInterceptorServerWithConn(t *testing.T, mode ServiceAuthPolicy, cfg internalauth.AuthConfig) (*authInterceptorBucketServer, servicepb.BucketServiceClient, *ggrpc.ClientConn) {
+	t.Helper()
+
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
 	server, err := NewServiceServer(mode, cfg, "", 0, noopLogger{}, false, time.Second, nil, true, WithListener(listener))
@@ -557,7 +569,7 @@ func newAuthInterceptorServer(t *testing.T, mode ServiceAuthPolicy, cfg internal
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 
-	return implementation, servicepb.NewBucketServiceClient(conn)
+	return implementation, servicepb.NewBucketServiceClient(conn), conn
 }
 
 func TestRestoreServiceDoesNotInstallPublicJWTAuthorization(t *testing.T) {
@@ -820,6 +832,93 @@ func TestSubscribeLogsJWTExpiryEndsBlockedInitialReceive(t *testing.T) {
 			t.Fatal("the initial receive did not exit after the transport closed")
 		}
 	})
+}
+
+func TestSubscribeLogsJWTExpiryClosesInstalledGRPCStreams(t *testing.T) {
+	t.Parallel()
+
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	const keyID = "subscription-expiry-test"
+	cfg := internalauth.AuthConfig{
+		Enabled: true,
+		KeySet: oidc.NewStaticKeySet(jose.JSONWebKey{
+			Key: publicKey, KeyID: keyID, Algorithm: string(jose.EdDSA), Use: "sig",
+		}),
+		ScopeMapping: internalauth.DefaultMapping("ledger"),
+	}
+	server, client, conn := newAuthInterceptorServerWithConn(t, ServiceAuthPolicyPublic, cfg)
+	expiration := time.Unix(time.Now().Add(6*time.Second).Unix(), 0)
+	claims := &oidc.AccessTokenClaims{}
+	claims.Subject = "subscription-expiry-client"
+	claims.Expiration = oidc.FromTime(oidc.Time(expiration.Unix()).AsTime())
+	claims.Scopes = oidc.SpaceDelimitedArray{string(internalauth.ScopeLogsRead)}
+	payload, err := json.Marshal(claims)
+	require.NoError(t, err)
+	signer, err := jose.NewSigner(jose.SigningKey{
+		Algorithm: jose.EdDSA,
+		Key:       &jose.JSONWebKey{Key: privateKey, KeyID: keyID},
+	}, nil)
+	require.NoError(t, err)
+	signed, err := signer.Sign(payload)
+	require.NoError(t, err)
+	token, err := signed.CompactSerialize()
+	require.NoError(t, err)
+
+	releaseSecond := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-releaseSecond:
+		default:
+			close(releaseSecond)
+		}
+	})
+	postExpiryAttempt := make(chan error, 1)
+	server.subscribeLogsFn = func(_ *servicepb.SubscribeLogsRequest, stream servicepb.BucketService_SubscribeLogsServer) error {
+		if err := stream.Send(&commonpb.Log{Sequence: 1}); err != nil {
+			return err
+		}
+		<-releaseSecond
+		err := stream.Send(&commonpb.Log{Sequence: 2})
+		postExpiryAttempt <- err
+
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+	stream, err := client.SubscribeLogs(ctx, &servicepb.SubscribeLogsRequest{})
+	require.NoError(t, err)
+	first, err := stream.Recv()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, first.GetSequence())
+	require.Greater(t, time.Until(expiration), 2*time.Second, "the first response must precede JWT expiry")
+
+	// Open a second real transport stream without sending its initial request.
+	// The generated handler remains blocked in RecvMsg until the interceptor
+	// closes the transport at the JWT deadline.
+	blocked, err := conn.NewStream(ctx, &ggrpc.StreamDesc{ServerStreams: true}, servicepb.BucketService_SubscribeLogs_FullMethodName)
+	require.NoError(t, err)
+	blockedResult := make(chan error, 1)
+	go func() {
+		var log commonpb.Log
+		blockedResult <- blocked.RecvMsg(&log)
+	}()
+
+	_, err = stream.Recv()
+	require.Equal(t, codes.DeadlineExceeded, status.Code(err))
+	require.Equal(t, codes.DeadlineExceeded, status.Code(<-blockedResult))
+	require.Less(t, time.Now(), expiration.Add(2*time.Second), "streams must close at JWT expiry, before the client timeout")
+	close(releaseSecond)
+	select {
+	case <-postExpiryAttempt:
+	case <-ctx.Done():
+		t.Fatal("server did not attempt the post-expiry send")
+	}
+	_, err = stream.Recv()
+	require.Equal(t, codes.DeadlineExceeded, status.Code(err), "a log sent after expiry must not reach the client")
+	require.EqualValues(t, 1, server.subscribeLogsCalls.Load())
 }
 
 func TestRegisteredStreamAuthHandlerRunsAndCleansUp(t *testing.T) {
