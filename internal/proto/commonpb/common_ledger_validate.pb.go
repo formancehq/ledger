@@ -146,6 +146,32 @@ func (m *ClickHouseSinkConfig) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *MirrorSourceConfig) ValidateInputLocal() proto.ValidationError {
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *MirrorSourceConfig) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetHttp(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	if child := m.GetPostgres(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *HttpMirrorSourceConfig) ValidateInput() proto.ValidationError {
 	if m == nil || !proto.ValidInputURL(m.GetBaseUrl(), proto.InputURLRule{Schemes: []string{"http", "https"}, AllowEmptyHost: false, SplitCommas: false, TrimSpace: false, ParseWithNetURL: true}) {
@@ -154,10 +180,26 @@ func (m *HttpMirrorSourceConfig) ValidateInput() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks declared direct-field input requirements.
-func (m *PostgresMirrorSourceConfig) ValidateInput() proto.ValidationError {
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *PostgresMirrorSourceConfig) ValidateInputLocal() proto.ValidationError {
 	if m == nil || !proto.ValidInputURL(m.GetDsn(), proto.InputURLRule{Schemes: []string(nil), AllowEmptyHost: true, SplitCommas: false, TrimSpace: false, ParseWithNetURL: false}) {
 		return &proto.MirrorPostgresUrlInvalid{FieldError: proto.FieldError{Message: "common.PostgresMirrorSourceConfig", Path: "dsn", Rule: "url", PublicMessage: "mirrorSource.postgres.dsn must be a hierarchical URL with an explicit scheme", Code: "MIRROR_POSTGRES_URL_INVALID"}}
+	}
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *PostgresMirrorSourceConfig) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetAwsIamAuth(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
