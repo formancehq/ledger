@@ -83,13 +83,21 @@
         let
           # Use upstream Go so CI can reuse the stable nixpkgs binary cache.
           go = pkgs.go_1_27;
-          # Preserve upstream dependencies so the public binary cache matches.
+          # Preserve the packaged dependency versions; only patch goimports.
           # The upstream package set no longer supports Intel macOS.
           golangci-lint =
-            if system == "x86_64-darwin" then
+            (if system == "x86_64-darwin" then
               pkgs.callPackage "${go-tooling}/pkgs/by-name/go/golangci-lint/package.nix" { }
             else
-              (import go-tooling { inherit system; }).golangci-lint;
+              (import go-tooling { inherit system; }).golangci-lint).overrideAttrs (old: {
+                # Backport golang/tools@9b1bd87: goimports only needs `go env`
+                # when it has to add a missing import. Keep v2.15.0's other
+                # dependencies unchanged until the fix reaches a release.
+                preBuild = (old.preBuild or "") + ''
+                  chmod u+w vendor/golang.org/x/tools/internal/imports vendor/golang.org/x/tools/internal/imports/fix.go vendor/golang.org/x/tools/internal/imports/imports.go
+                  patch -p1 -d vendor/golang.org/x/tools < ${./nix/patches/goimports-lazy-goenv.patch}
+                '';
+              });
 
           # Mock generation must understand the root module Go version.
           buildGoModule = pkgs.buildGo127Module;
