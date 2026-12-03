@@ -499,7 +499,7 @@ func TestBackupJobsState_FencedFailureUpdatesDestinationWithoutNodeHashInventory
 	fail := &raftcmdpb.BackupOrderFail{JobId: 42, FencedManifestJson: []byte(fencedManifest), FencedManifestVersion: "etag-fence"}
 	_, err = s.Fail(nil, 101, fail)
 	require.NoError(t, err)
-	for i := range fail.FencedManifestJson {
+	for i := range fail.GetFencedManifestJson() {
 		fail.FencedManifestJson[i] = 'x'
 	}
 	require.Nil(t, s.ActiveByDestination(destA()))
