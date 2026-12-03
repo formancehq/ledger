@@ -11,7 +11,7 @@ func (m *GetAccountRequest) ValidateInput() proto.ValidationError {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.GetAccountRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
 	}
 	if m == nil || m.Address == "" {
-		return &proto.AccountAddressEmpty{FieldError: proto.FieldError{Message: "ledger.GetAccountRequest", Path: "address", Rule: "non_zero", PublicMessage: "ledger account address must not be empty", Code: "ACCOUNT_ADDRESS_EMPTY"}}
+		return &proto.AccountAddressEmpty{FieldError: proto.FieldError{Message: "ledger.GetAccountRequest", Path: "address", Rule: "non_zero", PublicMessage: "account address empty", Code: "ACCOUNT_ADDRESS_EMPTY"}}
 	}
 	return nil
 }
