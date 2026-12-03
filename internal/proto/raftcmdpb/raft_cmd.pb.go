@@ -6614,7 +6614,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x11AzureBackupTarget\x12!\n" +
 	"\faccount_name\x18\x01 \x01(\tR\vaccountName\x12\x1c\n" +
 	"\tcontainer\x18\x02 \x01(\tR\tcontainer\x12\x1a\n" +
-	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\xbf\x06\n" +
+	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\x8b\x06\n" +
 	"\tBackupJob\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x12$\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x10.raft.BackupKindR\x04kind\x12-\n" +
@@ -6632,7 +6632,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x13last_audit_sequence\x18\r \x01(\x04R\x11lastAuditSequence\x12,\n" +
 	"\x12last_applied_index\x18\x0e \x01(\x04R\x10lastAppliedIndex\x12L\n" +
 	"\x12publication_intent\x18\x11 \x01(\v2\x1d.raft.BackupPublicationIntentR\x11publicationIntent\x129\n" +
-	"\vcredentials\x18\x12 \x01(\v2\x17.raft.BackupCredentialsR\vcredentialsJ\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11R\x10s3_access_key_idR\x14s3_secret_access_key\"\xf1\x01\n" +
+	"\vcredentials\x18\x12 \x01(\v2\x17.raft.BackupCredentialsR\vcredentials\"\xf1\x01\n" +
 	"\vBackupOrder\x12.\n" +
 	"\x05start\x18\x01 \x01(\v2\x16.raft.BackupOrderStartH\x00R\x05start\x127\n" +
 	"\bcomplete\x18\x02 \x01(\v2\x19.raft.BackupOrderCompleteH\x00R\bcomplete\x12+\n" +

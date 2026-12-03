@@ -27,7 +27,7 @@ func TestPrepareBackupSkipsPreviousS3ManifestRead(t *testing.T) {
 	t.Parallel()
 	storage := &manifestReadForbiddenStorage{inMemoryBackupStorage: newInMemoryBackupStorage()}
 	store := newBackupTestStore(t)
-	manifest, result, err := PrepareBackup(t.Context(), logging.Testing(), store, storage, "bucket", "no-manifest-read")
+	manifest, result, err := PrepareBackup(t.Context(), logging.Testing(), store, storage, "bucket", "no-manifest-read", "", nil)
 	require.NoError(t, err)
 	require.NotNil(t, manifest.Checkpoint)
 	require.NotNil(t, result)
@@ -85,7 +85,7 @@ func TestPublishPreparedBackupFencesStaleManifestAndRejectsRegression(t *testing
 	ctx := t.Context()
 	storage := &versionedTestStorage{inMemoryBackupStorage: newInMemoryBackupStorage()}
 	store := newBackupTestStore(t)
-	first, _, err := PrepareBackup(ctx, logging.Testing(), store, storage, "bucket", "first")
+	first, _, err := PrepareBackup(ctx, logging.Testing(), store, storage, "bucket", "first", "", nil)
 	require.NoError(t, err)
 	previous, version, err := ReadManifestVersioned(ctx, storage, ManifestKey("bucket"))
 	require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestPublishPreparedBackupFencesStaleManifestAndRejectsRegression(t *testing
 	require.Equal(t, uint64(2), published.ExecutorNodeID)
 	require.NotEmpty(t, nextVersion)
 
-	second, _, err := PrepareBackup(ctx, logging.Testing(), store, storage, "bucket", "second")
+	second, _, err := PrepareBackup(ctx, logging.Testing(), store, storage, "bucket", "second", "", nil)
 	require.NoError(t, err)
 	require.ErrorIs(t, PublishPreparedBackup(ctx, storage, "bucket", previous, version, second, 3), ErrManifestVersionChanged)
 	published.Checkpoint.LastAppliedIndex = second.Checkpoint.LastAppliedIndex + 1

@@ -643,8 +643,6 @@ message BackupJob {
   uint64 last_log_sequence = 12;
   uint64 last_audit_sequence = 13;
   uint64 last_applied_index = 14;
-  reserved 15, 16;
-  reserved "s3_access_key_id", "s3_secret_access_key";
   // Publication intent is durable before the coordinator replaces the S3
   // manifest. A successor leader reconciles it before releasing the slot.
   BackupPublicationIntent publication_intent = 17;
