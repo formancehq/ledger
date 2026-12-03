@@ -57,15 +57,18 @@ func TestReadLogSubscriptionPageUsesExclusiveGlobalSequence(t *testing.T) {
 	}
 	require.NoError(t, batch.Commit())
 	impl := &BucketServiceServerImpl{store: store}
-	page, err := impl.readLogSubscriptionPage(context.Background(), 0)
+	page, err := impl.readLogSubscriptionPage(context.Background(), 0, 3)
 	require.NoError(t, err)
 	require.Equal(t, logs, page)
-	page, err = impl.readLogSubscriptionPage(context.Background(), 1)
+	page, err = impl.readLogSubscriptionPage(context.Background(), 1, 3)
 	require.NoError(t, err)
 	require.Equal(t, logs[1:], page)
-	page, err = impl.readLogSubscriptionPage(context.Background(), 3)
+	page, err = impl.readLogSubscriptionPage(context.Background(), 3, 3)
 	require.NoError(t, err)
 	require.Empty(t, page)
+	page, err = impl.readLogSubscriptionPage(context.Background(), 0, 2)
+	require.NoError(t, err)
+	require.Equal(t, logs[:2], page)
 }
 
 func TestReadLogSubscriptionPageLimitsCountAndContinues(t *testing.T) {
@@ -89,16 +92,16 @@ func TestReadLogSubscriptionPageLimitsCountAndContinues(t *testing.T) {
 	require.NoError(t, batch.Commit())
 
 	impl := &BucketServiceServerImpl{store: store}
-	first, err := impl.readLogSubscriptionPage(t.Context(), 0)
+	first, err := impl.readLogSubscriptionPage(t.Context(), 0, 17)
 	require.NoError(t, err)
 	require.Len(t, first, 16)
 	require.Equal(t, logs[:16], first)
 
-	second, err := impl.readLogSubscriptionPage(t.Context(), first[len(first)-1].GetSequence())
+	second, err := impl.readLogSubscriptionPage(t.Context(), first[len(first)-1].GetSequence(), 17)
 	require.NoError(t, err)
 	require.Equal(t, logs[16:], second)
 
-	final, err := impl.readLogSubscriptionPage(t.Context(), second[0].GetSequence())
+	final, err := impl.readLogSubscriptionPage(t.Context(), second[0].GetSequence(), 17)
 	require.NoError(t, err)
 	require.Empty(t, final)
 }
@@ -129,17 +132,17 @@ func TestReadLogSubscriptionPageLimitsBytesAndContinues(t *testing.T) {
 	require.NoError(t, batch.Commit())
 
 	impl := &BucketServiceServerImpl{store: store}
-	first, err := impl.readLogSubscriptionPage(t.Context(), 0)
+	first, err := impl.readLogSubscriptionPage(t.Context(), 0, 2)
 	require.NoError(t, err)
 	require.Len(t, first, 1)
 	require.EqualValues(t, 1, first[0].GetSequence())
 
-	second, err := impl.readLogSubscriptionPage(t.Context(), first[0].GetSequence())
+	second, err := impl.readLogSubscriptionPage(t.Context(), first[0].GetSequence(), 2)
 	require.NoError(t, err)
 	require.Len(t, second, 1)
 	require.EqualValues(t, 2, second[0].GetSequence())
 
-	final, err := impl.readLogSubscriptionPage(t.Context(), second[0].GetSequence())
+	final, err := impl.readLogSubscriptionPage(t.Context(), second[0].GetSequence(), 2)
 	require.NoError(t, err)
 	require.Empty(t, final)
 }

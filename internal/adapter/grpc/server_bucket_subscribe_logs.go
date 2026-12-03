@@ -55,43 +55,51 @@ func (impl *BucketServiceServerImpl) SubscribeLogs(req *servicepb.SubscribeLogsR
 	sequence := req.GetAfterSequence()
 	ticker := time.NewTicker(logSubscriptionPollInterval)
 	defer ticker.Stop()
+	horizon, err := impl.logSubscriptionHorizon(ctx)
+	if err != nil {
+		return err
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := impl.prepareLogSubscriptionRead(ctx); err != nil {
-			return err
-		}
-		logs, err := impl.readLogSubscriptionPage(ctx, sequence)
-		if err != nil {
-			return err
-		}
-		for _, log := range logs {
-			if err := ctx.Err(); err != nil {
+		if sequence < horizon {
+			logs, err := impl.readLogSubscriptionPage(ctx, sequence, horizon)
+			if err != nil {
 				return err
 			}
-			if log.GetSequence() <= sequence {
-				return status.Error(codes.Internal, "global log reader returned an unordered log")
+			if len(logs) == 0 {
+				return status.Error(codes.Unavailable, "committed log changed during subscription catch-up")
 			}
-			if err := sendSubscribedLog(ctx, stream, log); err != nil {
-				return err
+			for _, log := range logs {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if log.GetSequence() <= sequence {
+					return status.Error(codes.Internal, "global log reader returned an unordered log")
+				}
+				if err := sendSubscribedLog(ctx, stream, log); err != nil {
+					return err
+				}
+				sequence = log.GetSequence()
 			}
-			sequence = log.GetSequence()
-		}
-		if len(logs) > 0 {
 			continue
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			// Rescan from the last sent sequence after an empty read.
+			// Refresh the applied horizon after draining committed history.
+		}
+		horizon, err = impl.logSubscriptionHorizon(ctx)
+		if err != nil {
+			return err
 		}
 	}
 }
 
-// Default subscriptions establish a fresh applied-state horizon before every
-// page read. Stale subscriptions use the receiving node's committed local store.
+// Default subscriptions establish a fresh applied-state horizon before each
+// historical scan. Stale subscriptions use the receiving node's local store.
 func (impl *BucketServiceServerImpl) prepareLogSubscriptionRead(ctx context.Context) error {
 	if query.ConsistencyFromContext(ctx) == query.ConsistencyStale {
 		return nil
@@ -107,7 +115,24 @@ func (impl *BucketServiceServerImpl) prepareLogSubscriptionRead(ctx context.Cont
 	return nil
 }
 
-func (impl *BucketServiceServerImpl) readLogSubscriptionPage(ctx context.Context, after uint64) ([]*commonpb.Log, error) {
+func (impl *BucketServiceServerImpl) logSubscriptionHorizon(ctx context.Context) (uint64, error) {
+	if err := impl.prepareLogSubscriptionRead(ctx); err != nil {
+		return 0, err
+	}
+	handle, err := impl.store.NewDirectReadHandle()
+	if err != nil {
+		return 0, status.Errorf(codes.Unavailable, "opening committed global log: %v", err)
+	}
+	defer func() { _ = handle.Close() }()
+	horizon, err := query.ReadLastSequence(handle)
+	if err != nil {
+		return 0, status.Errorf(codes.Unavailable, "reading committed global log horizon: %v", err)
+	}
+
+	return horizon, nil
+}
+
+func (impl *BucketServiceServerImpl) readLogSubscriptionPage(ctx context.Context, after, horizon uint64) ([]*commonpb.Log, error) {
 	handle, err := impl.store.NewDirectReadHandle()
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "opening committed global log: %v", err)
@@ -127,6 +152,9 @@ func (impl *BucketServiceServerImpl) readLogSubscriptionPage(ctx context.Context
 		}
 		if err != nil {
 			return nil, status.Errorf(codes.Unavailable, "reading committed global log: %v", err)
+		}
+		if log.GetSequence() > horizon {
+			break
 		}
 		size := log.SizeVT()
 		if len(logs) > 0 && pageBytes+size > logSubscriptionPageBytes {

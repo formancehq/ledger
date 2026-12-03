@@ -6,8 +6,11 @@
 global committed log sequence space and streams the existing `common.Log`
 message in increasing order. Zero starts at the beginning. This is a
 live read on the receiving node: after draining committed history, the server
-rescans for new commits. By default, each page read uses a `ReadIndex` barrier
-and waits for the local FSM to apply it; `x-consistency: stale` skips that
+rescans for new commits. By default, a `ReadIndex` barrier establishes an
+applied log sequence horizon before historical catch-up. The server reads
+bounded pages through that horizon without repeating the quorum barrier, then
+refreshes the barrier and horizon when polling for new commits. A failed
+refresh closes the stream with `Unavailable`. `x-consistency: stale` skips the
 barrier and reads the local committed store, as on other reads. The client
 persists the last **processed** sequence and reconnects to any available node
 with that value after a disconnect. A send is
