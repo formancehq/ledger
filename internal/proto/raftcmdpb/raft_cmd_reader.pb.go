@@ -5475,6 +5475,13 @@ type BackupJobReader interface {
 	GetLastAppliedIndex() uint64
 	GetPublicationIntent() BackupPublicationIntentReader
 	GetCredentials() BackupCredentialsReader
+	GetTotalFiles() uint64
+	GetSstFiles() uint64
+	GetSstFilesUploaded() uint64
+	GetTotalBytes() int64
+	GetBytesUploaded() int64
+	GetSstBytesUploaded() int64
+	GetSstBytes() int64
 	Mutate() *BackupJob
 }
 
@@ -5554,6 +5561,34 @@ func (r *backupJobReadonly) GetCredentials() BackupCredentialsReader {
 		return nil
 	}
 	return v.AsReader()
+}
+
+func (r *backupJobReadonly) GetTotalFiles() uint64 {
+	return (*BackupJob)(r).GetTotalFiles()
+}
+
+func (r *backupJobReadonly) GetSstFiles() uint64 {
+	return (*BackupJob)(r).GetSstFiles()
+}
+
+func (r *backupJobReadonly) GetSstFilesUploaded() uint64 {
+	return (*BackupJob)(r).GetSstFilesUploaded()
+}
+
+func (r *backupJobReadonly) GetTotalBytes() int64 {
+	return (*BackupJob)(r).GetTotalBytes()
+}
+
+func (r *backupJobReadonly) GetBytesUploaded() int64 {
+	return (*BackupJob)(r).GetBytesUploaded()
+}
+
+func (r *backupJobReadonly) GetSstBytesUploaded() int64 {
+	return (*BackupJob)(r).GetSstBytesUploaded()
+}
+
+func (r *backupJobReadonly) GetSstBytes() int64 {
+	return (*BackupJob)(r).GetSstBytes()
 }
 
 func (r *backupJobReadonly) Mutate() *BackupJob {
@@ -6186,6 +6221,13 @@ type BackupOrderCompleteReader interface {
 	GetFilesUploaded() uint64
 	GetSegmentsUploaded() uint64
 	GetManifestVersion() string
+	GetTotalFiles() uint64
+	GetSstFiles() uint64
+	GetSstFilesUploaded() uint64
+	GetTotalBytes() int64
+	GetBytesUploaded() int64
+	GetSstBytesUploaded() int64
+	GetSstBytes() int64
 	Mutate() *BackupOrderComplete
 }
 
@@ -6217,6 +6259,34 @@ func (r *backupOrderCompleteReadonly) GetSegmentsUploaded() uint64 {
 
 func (r *backupOrderCompleteReadonly) GetManifestVersion() string {
 	return (*BackupOrderComplete)(r).GetManifestVersion()
+}
+
+func (r *backupOrderCompleteReadonly) GetTotalFiles() uint64 {
+	return (*BackupOrderComplete)(r).GetTotalFiles()
+}
+
+func (r *backupOrderCompleteReadonly) GetSstFiles() uint64 {
+	return (*BackupOrderComplete)(r).GetSstFiles()
+}
+
+func (r *backupOrderCompleteReadonly) GetSstFilesUploaded() uint64 {
+	return (*BackupOrderComplete)(r).GetSstFilesUploaded()
+}
+
+func (r *backupOrderCompleteReadonly) GetTotalBytes() int64 {
+	return (*BackupOrderComplete)(r).GetTotalBytes()
+}
+
+func (r *backupOrderCompleteReadonly) GetBytesUploaded() int64 {
+	return (*BackupOrderComplete)(r).GetBytesUploaded()
+}
+
+func (r *backupOrderCompleteReadonly) GetSstBytesUploaded() int64 {
+	return (*BackupOrderComplete)(r).GetSstBytesUploaded()
+}
+
+func (r *backupOrderCompleteReadonly) GetSstBytes() int64 {
+	return (*BackupOrderComplete)(r).GetSstBytes()
 }
 
 func (r *backupOrderCompleteReadonly) Mutate() *BackupOrderComplete {
@@ -6281,6 +6351,13 @@ type BackupPublicationIntentReader interface {
 	GetExpectedManifestVersion() string
 	GetStoreIncarnation() string
 	GetFilesUploaded() uint64
+	GetTotalFiles() uint64
+	GetSstFiles() uint64
+	GetSstFilesUploaded() uint64
+	GetTotalBytes() int64
+	GetBytesUploaded() int64
+	GetSstBytesUploaded() int64
+	GetSstBytes() int64
 	Mutate() *BackupPublicationIntent
 }
 
@@ -6304,6 +6381,34 @@ func (r *backupPublicationIntentReadonly) GetStoreIncarnation() string {
 
 func (r *backupPublicationIntentReadonly) GetFilesUploaded() uint64 {
 	return (*BackupPublicationIntent)(r).GetFilesUploaded()
+}
+
+func (r *backupPublicationIntentReadonly) GetTotalFiles() uint64 {
+	return (*BackupPublicationIntent)(r).GetTotalFiles()
+}
+
+func (r *backupPublicationIntentReadonly) GetSstFiles() uint64 {
+	return (*BackupPublicationIntent)(r).GetSstFiles()
+}
+
+func (r *backupPublicationIntentReadonly) GetSstFilesUploaded() uint64 {
+	return (*BackupPublicationIntent)(r).GetSstFilesUploaded()
+}
+
+func (r *backupPublicationIntentReadonly) GetTotalBytes() int64 {
+	return (*BackupPublicationIntent)(r).GetTotalBytes()
+}
+
+func (r *backupPublicationIntentReadonly) GetBytesUploaded() int64 {
+	return (*BackupPublicationIntent)(r).GetBytesUploaded()
+}
+
+func (r *backupPublicationIntentReadonly) GetSstBytesUploaded() int64 {
+	return (*BackupPublicationIntent)(r).GetSstBytesUploaded()
+}
+
+func (r *backupPublicationIntentReadonly) GetSstBytes() int64 {
+	return (*BackupPublicationIntent)(r).GetSstBytes()
 }
 
 func (r *backupPublicationIntentReadonly) Mutate() *BackupPublicationIntent {

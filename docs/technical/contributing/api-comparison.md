@@ -33,6 +33,10 @@ clients receive `Unimplemented` from older servers and should upgrade the
 connected member before using the command; existing clients remain compatible.
 The service revision stays at 40.
 
+The additive `ClusterService.ListBackupHistory` RPC exposes retained cluster
+backup summaries with `ledger:ReadCluster`; v2 has no corresponding endpoint.
+It does not change existing request or response fields or protocol revision 40.
+
 The additive `ClusterService.BeginDrain`, `EndDrain`, and local `GetDrainStatus` RPCs support
 an operator-controlled shutdown barrier. They have no v2 business endpoint
 equivalent. `BeginDrain` and `EndDrain` require `ledger:WriteCluster` and become effective

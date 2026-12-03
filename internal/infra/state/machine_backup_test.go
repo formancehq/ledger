@@ -5,8 +5,21 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
+
+func TestBackupHistoryLimitUsesCommittedCapabilityAndPolicy(t *testing.T) {
+	t.Parallel()
+	fsm, _, _ := newTestMachine(t)
+	fsm.State.ClusterPolicy = &commonpb.ClusterPolicy{BackupHistoryLimit: 2}
+	require.Zero(t, fsm.backupHistoryLimit(), "old voters must not prune during rollout")
+	fsm.State.ClusterPolicy.CapabilityActivations = []*commonpb.CapabilityActivation{{Id: uint32(capabilities.BackupNodeAffinity), Active: true}}
+	require.Equal(t, uint64(2), fsm.backupHistoryLimit())
+	fsm.State.ClusterPolicy.BackupHistoryLimit = 0
+	require.Equal(t, DefaultBackupHistoryLimit, fsm.backupHistoryLimit())
+}
 
 // TestApplyBackupOrder_RejectsBusyDestination exercises the apply path
 // itself (not just BackupJobsState in isolation): a second Start

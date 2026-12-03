@@ -117,6 +117,10 @@ Capability ID 3 (`BackupNodeAffinity`) activates the S3 and Azure backup
 coordinator, follower flow, provider-specific credential envelope, Raft-held
 destination publication metadata, and per-node SST inventories after
 every voter and learner advertises support.
+It also gates pruning of terminal backup history under the committed
+`ClusterPolicy.backup_history_limit`: before activation, older voters continue
+to retain the records they already know how to write. A policy without that
+field uses the deterministic default of 1000 after activation.
 Until then, backups remain leader-local with the released Raft job encoding.
 A remote `BackupOrder.Start` declares ID 3 and may carry plaintext provider
 credentials in the typed envelope; the active job retains them only until its

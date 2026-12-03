@@ -154,9 +154,9 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 		f.starts = append(f.starts, start.GetJobId())
 		job, _, err = f.jobs.Start(batch, f.index, kind, start)
 	case complete != nil:
-		job, err = f.jobs.Complete(batch, f.index, complete)
+		job, err = f.jobs.Complete(batch, f.index, complete, 0)
 	case fail != nil:
-		job, err = f.jobs.Fail(batch, f.index, fail)
+		job, err = f.jobs.Fail(batch, f.index, fail, 0)
 	default:
 		f.t.Fatal("proposal has no lifecycle operation")
 	}

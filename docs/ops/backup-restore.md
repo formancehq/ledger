@@ -233,6 +233,23 @@ for failure ordering and status field semantics.
 
 ### Long-Term Retention
 
+`ClusterService.ListBackupHistory` returns recent terminal jobs, newest first,
+with success or failure, backup kind, executor node, applied indexes, file, SST,
+and segment counts,
+and total and newly uploaded bytes. It omits credentials and manifest contents.
+Request `limit=0` for all retained entries; a larger limit is capped at the
+committed retention limit. Byte totals cover checkpoint files, not object-store
+metadata or older unreferenced objects.
+Incremental exports have zero checkpoint and SST counters; use
+`segments_uploaded` for their upload count.
+`--backup-history-limit` defaults to 1000 entries across all destinations. The
+leader copies this desired value into `ClusterPolicy`; raise
+`--cluster-policy-revision` when changing the limit. Every node prunes the
+oldest entries at the same Raft apply position. A policy from an earlier
+release with no limit uses 1000. This history is cluster-local technical state
+and is cleared by cross-cluster restore. It is separate from Kubernetes
+`BackupRun` history and from object-store restore points.
+
 One destination namespace (backend plus `bucket-id`) has one current restorable
 checkpoint. Each successful run replaces its manifest. S3 may retain
 unreferenced objects from prior or failed backups; monitor storage growth and

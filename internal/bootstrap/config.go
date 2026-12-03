@@ -213,6 +213,7 @@ type Config struct {
 	// QueryCheckpointLimit is the desired cap on live query checkpoints, carried
 	// in the replicated cluster policy.
 	QueryCheckpointLimit uint64
+	BackupHistoryLimit   uint64
 	// Metadata size ceilings, carried in the replicated cluster policy. They are
 	// the configurable form of domain.MetadataLimits: admission enforces them on
 	// every public entry path and FSM apply enforces them on the metadata a
@@ -343,6 +344,9 @@ func (c Config) Validate() error {
 
 	if c.QueryCheckpointLimit == 0 {
 		return errors.New("--query-checkpoint-limit must be greater than zero")
+	}
+	if c.BackupHistoryLimit == 0 {
+		return errors.New("--backup-history-limit must be greater than zero")
 	}
 
 	if err := c.validateMetadataLimits(); err != nil {

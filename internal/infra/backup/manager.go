@@ -24,6 +24,12 @@ type Result struct {
 	FilesDeleted      int
 	OrphansDeleted    int
 	TotalFiles        int
+	TotalBytes        int64
+	BytesUploaded     int64
+	SSTFiles          int
+	SSTFilesUploaded  int
+	SSTBytes          int64
+	SSTBytesUploaded  int64
 	LastLogSequence   uint64
 	LastAuditSequence uint64
 	LastAppliedIndex  uint64
@@ -185,11 +191,23 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 
 	var toUpload []string
 	var uploadedBytes int64
+	var totalBytes, sstBytes, sstUploadedBytes int64
+	var sstFiles, sstFilesUploaded int
 
 	for filename, cf := range checkpointFiles {
+		totalBytes += cf.Size
+		isSST := strings.HasSuffix(filename, ".sst")
+		if isSST {
+			sstFiles++
+			sstBytes += cf.Size
+		}
 		if _, exists := existingKeys[cf.Key]; !exists {
 			toUpload = append(toUpload, filename)
 			uploadedBytes += cf.Size
+			if isSST {
+				sstFilesUploaded++
+				sstUploadedBytes += cf.Size
+			}
 		}
 	}
 	diffDone := time.Now()
@@ -290,6 +308,12 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 		return &Result{
 			FilesUploaded:     len(toUpload),
 			TotalFiles:        len(checkpointFiles),
+			TotalBytes:        totalBytes,
+			BytesUploaded:     uploadedBytes,
+			SSTFiles:          sstFiles,
+			SSTFilesUploaded:  sstFilesUploaded,
+			SSTBytes:          sstBytes,
+			SSTBytesUploaded:  sstUploadedBytes,
 			LastLogSequence:   lastLogSeq,
 			LastAuditSequence: lastAuditSeq,
 			LastAppliedIndex:  lastAppliedIndex,
@@ -369,6 +393,12 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 		FilesDeleted:      filesDeleted,
 		OrphansDeleted:    orphansDeleted,
 		TotalFiles:        len(checkpointFiles),
+		TotalBytes:        totalBytes,
+		BytesUploaded:     uploadedBytes,
+		SSTFiles:          sstFiles,
+		SSTFilesUploaded:  sstFilesUploaded,
+		SSTBytes:          sstBytes,
+		SSTBytesUploaded:  sstUploadedBytes,
 		LastLogSequence:   lastLogSeq,
 		LastAuditSequence: lastAuditSeq,
 		LastAppliedIndex:  lastAppliedIndex,

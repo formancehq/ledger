@@ -1491,9 +1491,14 @@ Azure authentication on every eligible executor node. The first backup for an
 existing destination runs on the leader and records its node ID; later backups
 prefer that node while it remains available.
 If a remote worker does not report progress for 45 seconds, the leader fails
-that Raft job and retries locally. Monitor `backup executor selected`, `Backup
-diff computed`, `remote backup prepared`, and `backup completed` logs with
+that Raft job and returns the error. The next scheduled run can try again.
+Monitor `backup executor selected`, `Backup diff computed`,
+`remote backup prepared`, and `backup completed` logs with
 `executorNodeID`, `filesUploaded`, and `totalFiles` to measure reuse.
+`--backup-history-limit` defaults to 1000 terminal jobs. Change it with a
+higher `--cluster-policy-revision`; the committed policy controls deterministic
+pruning on all nodes. Read the bounded summaries through
+`ClusterService.ListBackupHistory` with cluster read access.
 
 S3 backup objects are not pruned after capability activation; the same applies
 to Azure after its required capability activates. Budget object

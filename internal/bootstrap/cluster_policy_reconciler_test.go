@@ -277,5 +277,15 @@ func TestUnifiedClusterPolicyConcurrentReconciliationDoesNotMutateDesiredConfig(
 	workers.Wait()
 	require.Equal(t, 12, admission.callCount())
 	require.Equal(t, uint64(500), admission.lastPolicy.GetRotationThreshold())
-	require.Zero(t, cfg.BloomConfig.GetRotationThreshold(), "shared desired Bloom config must remain unchanged")
+	 require.Zero(t, cfg.BloomConfig.GetRotationThreshold(), "shared desired Bloom config must remain unchanged")
+}
+
+func TestLegacyBackupHistoryLimitMatchesDefaultConfiguration(t *testing.T) {
+	t.Parallel()
+	legacy := &commonpb.ClusterPolicy{Revision: 1, QueryCheckpointLimit: 10}
+	configured := legacy.CloneVT()
+	configured.BackupHistoryLimit = 1000
+	require.True(t, sameClusterPolicyConfiguration(legacy, configured))
+	configured.BackupHistoryLimit = 2000
+	require.False(t, sameClusterPolicyConfiguration(legacy, configured))
 }

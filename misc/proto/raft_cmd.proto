@@ -637,8 +637,8 @@ message BackupJob {
   // Liveness is NOT inferred from progress staleness — see the design
   // note in internal/application/backup/cleanup.go.
   uint64 started_at_applied_index = 7;
-  // Final upload counters. Populated by BackupOrderComplete (the
-  // executor knows totals only at the end). Not tracked incrementally
+  // Final upload counters and byte totals. Populated by BackupOrderComplete
+  // (the executor knows totals only at the end). Not tracked incrementally
   // through Raft — that would couple FSM bandwidth to upload progress
   // for no functional benefit, since the FSM does not make decisions
   // based on the partial count. The 0xFF generation rotation and the
@@ -656,6 +656,13 @@ message BackupJob {
   BackupPublicationIntent publication_intent = 17;
   // Provider-specific credentials for a remotely executable backup.
   BackupCredentials credentials = 18;
+  uint64 total_files = 19;
+  uint64 sst_files = 20;
+  uint64 sst_files_uploaded = 21;
+  int64 total_bytes = 22;
+  int64 bytes_uploaded = 23;
+  int64 sst_bytes_uploaded = 24;
+  int64 sst_bytes = 25;
 
   // Backup progress is not tracked through Raft proposals (see cleanup.go);
   // the staleness signal is in-memory leader-local.
@@ -731,6 +738,14 @@ message BackupOrderComplete {
   uint64 segments_uploaded = 6;
   // S3 ETag observed after publication. The intent supplies the manifest.
   string manifest_version = 7;
+  // Checkpoint file/SST metrics exclude object-store metadata and orphaned data.
+  uint64 total_files = 8;
+  uint64 sst_files = 9;
+  uint64 sst_files_uploaded = 10;
+  int64 total_bytes = 11;
+  int64 bytes_uploaded = 12;
+  int64 sst_bytes_uploaded = 13;
+  int64 sst_bytes = 14;
 }
 
 // A publication intent binds one active job to a fully prepared checkpoint.
@@ -741,6 +756,13 @@ message BackupPublicationIntent {
   string expected_manifest_version = 3;
   string store_incarnation = 4;
   uint64 files_uploaded = 5;
+  uint64 total_files = 6;
+  uint64 sst_files = 7;
+  uint64 sst_files_uploaded = 8;
+  int64 total_bytes = 9;
+  int64 bytes_uploaded = 10;
+  int64 sst_bytes_uploaded = 11;
+  int64 sst_bytes = 12;
 }
 
 // Last successfully published checkpoint for one destination or one executor.

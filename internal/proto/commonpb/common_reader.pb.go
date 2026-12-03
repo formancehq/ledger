@@ -4088,6 +4088,7 @@ type ClusterPolicyReader interface {
 	GetBloomLedgerMetadata() BloomTypeConfigReader
 	GetBloomPreparedQueries() BloomTypeConfigReader
 	GetBloomIndexes() BloomTypeConfigReader
+	GetBackupHistoryLimit() uint64
 	Mutate() *ClusterPolicy
 }
 
@@ -4235,6 +4236,10 @@ func (r *clusterPolicyReadonly) GetBloomIndexes() BloomTypeConfigReader {
 		return nil
 	}
 	return v.AsReader()
+}
+
+func (r *clusterPolicyReadonly) GetBackupHistoryLimit() uint64 {
+	return (*ClusterPolicy)(r).GetBackupHistoryLimit()
 }
 
 func (r *clusterPolicyReadonly) Mutate() *ClusterPolicy {
