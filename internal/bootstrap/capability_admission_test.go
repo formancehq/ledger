@@ -34,7 +34,7 @@ func TestStrictSigningKeyCreateRollingAdmission(t *testing.T) {
 	require.NoError(t, err)
 	proposal, err := node.NewProposal(1, command)
 	require.NoError(t, err)
-	supported := capabilities.SupportedIDs()
+	supported := []capabilities.CapabilityID{capabilities.StrictAccountTypes, capabilities.StrictSigningKeyCreate}
 	preexisting := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}}}
 	members := []capabilities.Member{
 		{NodeID: 1, Role: capabilities.Voter, Reachable: true, Capabilities: supported},
