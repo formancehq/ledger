@@ -64,9 +64,9 @@ func TestBuildBackupJobAzureCredentials(t *testing.T) {
 	require.Contains(t, container.Command[2], "'--azure-endpoint' 'http://azurite/account'")
 	require.NotContains(t, container.Command[2], "--azure-account-key")
 	require.Contains(t, container.Env, secretKeyEnv("LEDGERCTL_AZURE_ACCOUNT_KEY", "azure-key", "key"))
-	copy := backup.DeepCopy()
-	copy.Spec.Destination.Azure.AccountName = "changed"
-	copy.Spec.Destination.AzureAccountKeyFrom.Key = "changed"
+	backupCopy := backup.DeepCopy()
+	backupCopy.Spec.Destination.Azure.AccountName = "changed"
+	backupCopy.Spec.Destination.AzureAccountKeyFrom.Key = "changed"
 	require.Equal(t, "account", backup.Spec.Destination.Azure.AccountName)
 	require.Equal(t, "key", backup.Spec.Destination.AzureAccountKeyFrom.Key)
 }
