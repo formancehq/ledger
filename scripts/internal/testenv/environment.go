@@ -17,8 +17,9 @@ var outerIdentityPrefixes = []string{
 }
 
 // Environment returns the current environment without an enclosing AI run's
-// identity. Overrides are applied last, so a fixture can
-// explicitly install its own synthetic identity.
+// identity and without the developer's global or system Git configuration.
+// Overrides are applied last, so a fixture can explicitly install its own
+// synthetic identity or Git configuration.
 func Environment(overrides ...string) []string {
 	values := make(map[string]string, len(os.Environ())+len(overrides))
 	for _, item := range append(os.Environ(), overrides...) {
@@ -33,6 +34,11 @@ func Environment(overrides ...string) []string {
 			delete(values, name)
 		}
 	}
+	// Synthetic repositories must not inherit settings such as
+	// tag.gpgsign or commit.gpgsign: a signed `git tag <name>` requires a
+	// message, and signing requires the developer's agent.
+	values["GIT_CONFIG_GLOBAL"] = os.DevNull
+	values["GIT_CONFIG_NOSYSTEM"] = "1"
 	// Explicit fixture values are trusted only after the inherited environment
 	// has been removed. This makes re-injection deliberate and visible.
 	for _, item := range overrides {
