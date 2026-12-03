@@ -500,7 +500,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 		unmarked := start
 		start = func(p *raftcmdpb.Proposal) {
 			unmarked(p)
-			if !slices.Contains(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity)) {
+			if !slices.Contains(p.GetRequiredCapabilities(), uint32(capabilities.BackupNodeAffinity)) {
 				p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
 			}
 		}
