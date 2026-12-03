@@ -46,7 +46,7 @@ for 0, 10 and 100 jobs and early matches; `BenchmarkActiveDestinationIdentity`
 measures the same cardinalities with representative endpoints.
 
 The persisted `CanonicalDestinationKey`, destination payloads and job/history
-rows remain unchanged. Capability 2 selects physical-destination exclusion for
+rows remain unchanged. Capability 3 selects physical-destination exclusion for
 new backup `Start` proposals. An unmarked historical `Start` keeps the released
 FSM rule during replay. A marked `Start` compares its normalized physical
 identity with every active job, including unmarked jobs, before storing a job
@@ -56,18 +56,18 @@ change is required.
 Protocol revision remains 40. Both published backup RPCs use this admission path.
 
 During rolling deployment an upgraded leader still uses local destination
-admission before capability 2 activates. It waits for its current leadership
+admission before capability 3 activates. It waits for its current leadership
 generation to catch up before scanning inherited jobs. New `Start` proposals
-remain unmarked until the committed cluster policy activates capability 2 after
+remain unmarked until the committed cluster policy activates capability 3 after
 every member advertises support; proposals prepared after activation carry the
 marker. A proposal prepared before activation retains its unmarked semantics
 even if submission or apply occurs afterward. An old
 leader retains the original vulnerability, so pause scheduled/manual backups
 while one can accept them, drain current jobs, and resume after leadership is
-upgraded. After activation, a binary without capability 2 cannot safely replay
-new marked entries or boot against the active policy. Rollback requires a
-capability-aware binary retaining the new apply branch. This change cannot
-repair objects already deleted by competing writers.
+upgraded. After activation, rollback requires a binary supporting every active
+capability ID, including capability 3 and its FSM apply rule. A binary without
+that support cannot safely replay marked entries or boot against the active
+policy. This change cannot repair objects already deleted by competing writers.
 
 `RunBackup` requires the committed audit key. It calls `Store.Flush` before
 `Store.CreateTemporaryCheckpoint`, which calls

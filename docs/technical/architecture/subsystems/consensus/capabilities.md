@@ -330,8 +330,8 @@ No capability ID, migration, wire revision, or stopped upgrade is needed.
 
 ## Rollout and recovery
 
-Deploy a binary supporting both IDs to every member before either capability
-activates. During a rolling upgrade, new leaders emit unmarked proposals for
+Deploy a binary supporting all registered IDs to every member before a new
+capability activates. During a rolling upgrade, new leaders emit unmarked proposals for
 an inactive ID; an old leader cannot use the new behavior. Pause backups while
 an older leader can serve them, then resume after leadership is upgraded.
 After activation, rollback requires a binary supporting every active ID.
