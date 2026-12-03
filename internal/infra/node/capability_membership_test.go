@@ -86,25 +86,29 @@ func TestCapabilityMembershipWaitsForSelfRefreshCommit(t *testing.T) {
 	}
 }
 
-func TestSelfMembershipRefreshDeadlineReleasesConfChangeLock(t *testing.T) {
+func TestSelfMembershipRefreshCancellationReleasesConfChangeLock(t *testing.T) {
 	t.Parallel()
 	raftNode := newConfiguredPeersTestNode(t)
 	raftNode.logger = logging.Testing()
 	raftNode.config = NodeConfig{NodeID: 1, AdvertiseAddr: "self:7777", ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id")}
 	raftNode.confState.Store(&raftpb.ConfState{Voters: []uint64{1}})
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	result := make(chan error, 1)
 	go func() { result <- raftNode.RefreshSelfMembership(ctx, []uint32{1}) }()
 	var command *clusterCommand
-	select {
-	case command = <-raftNode.clusterCommandCh:
-	case <-ctx.Done():
-		t.Fatal("self membership refresh did not propose before its deadline")
-	}
+	require.Eventually(t, func() bool {
+		select {
+		case command = <-raftNode.clusterCommandCh:
+			return true
+		default:
+			return false
+		}
+	}, 10*time.Second, time.Millisecond)
 	command.errCh <- command.fn()
-	require.ErrorIs(t, <-result, context.DeadlineExceeded)
-	require.True(t, raftNode.confChangeMu.TryLock(), "a timed-out background refresh must not block force removal")
+	cancel()
+	require.ErrorIs(t, receiveForceRemoveError(t, result), context.Canceled)
+	require.True(t, raftNode.confChangeMu.TryLock(), "a cancelled background refresh must not block force removal")
 	raftNode.confChangeMu.Unlock()
 }
 
