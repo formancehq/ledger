@@ -5,6 +5,18 @@ type AccountAddressEmpty struct{ FieldError }
 
 func (e *AccountAddressEmpty) Unwrap() error { return &e.FieldError }
 
+type AccountAddressEmptySegment struct{ FieldError }
+
+func (e *AccountAddressEmptySegment) Unwrap() error { return &e.FieldError }
+
+type AccountAddressInvalidChar struct{ FieldError }
+
+func (e *AccountAddressInvalidChar) Unwrap() error { return &e.FieldError }
+
+type AccountAddressTooLong struct{ FieldError }
+
+func (e *AccountAddressTooLong) Unwrap() error { return &e.FieldError }
+
 type AccountTypeNameTooLong struct{ FieldError }
 
 func (e *AccountTypeNameTooLong) Unwrap() error { return &e.FieldError }
