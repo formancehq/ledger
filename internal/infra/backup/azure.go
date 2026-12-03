@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
@@ -67,8 +68,10 @@ func (s *AzureStorage) GetVersionedFile(ctx context.Context, key string) (io.Rea
 	}
 	if resp.ETag == nil || *resp.ETag == "" {
 		_ = resp.Body.Close()
+
 		return nil, "", fmt.Errorf("azure download %s: missing ETag", key)
 	}
+
 	return resp.Body, string(*resp.ETag), nil
 }
 
@@ -88,11 +91,13 @@ func (s *AzureStorage) PutFileIfVersion(ctx context.Context, key string, data io
 	if err != nil {
 		var response *azcore.ResponseError
 		if bloberror.HasCode(err, bloberror.ConditionNotMet, bloberror.BlobAlreadyExists) ||
-			(errors.As(err, &response) && response.StatusCode == 412) {
+			(errors.As(err, &response) && response.StatusCode == http.StatusPreconditionFailed) {
 			return fmt.Errorf("azure conditional upload %s: %w", key, ErrManifestVersionChanged)
 		}
+
 		return fmt.Errorf("azure conditional upload %s: %w", key, err)
 	}
+
 	return nil
 }
 

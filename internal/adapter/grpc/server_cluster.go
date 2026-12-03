@@ -786,6 +786,7 @@ func backupCredentials(storage *commonpb.BackupStorage) *raftcmdpb.BackupCredent
 			AccountKey: azure.GetAccountKey(),
 		}}}
 	}
+
 	return nil
 }
 

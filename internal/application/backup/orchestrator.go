@@ -326,6 +326,7 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 		if err != nil {
 			return false, fmt.Errorf("read backup credential capability: %w", err)
 		}
+
 		return capabilities.FromPolicy(policy).Activations[capabilities.BackupTypedCredentials], nil
 	}
 
@@ -409,6 +410,7 @@ func (o *Orchestrator) RunFullWithProviderCredentials(ctx context.Context, dst *
 	if s3 := credentials.GetS3(); s3 != nil {
 		access, secret = s3.GetAccessKeyId(), s3.GetSecretAccessKey()
 	}
+
 	return o.runFullWithProviderCredentials(ctx, dst, storage, access, secret, credentials)
 }
 
