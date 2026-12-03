@@ -19,10 +19,9 @@ Numscript and historical orders after resolution.
 `LedgerApplyOrder.ValidateInput` checks its required action oneof and delegates
 to annotated action messages. `CreateTransactionOrder` delegates to each
 explicit posting. Admission calls the generated local checks before comparing
-transaction content sources. It keeps posting validation interleaved with the
-existing address and asset checks, then calls the recursive method. This
-preserves error priority across postings as well as reference and content
-errors. The generated child error keeps its semantic type. `Order.ValidateInput`
+transaction content sources, then calls the recursive method. That method
+validates every explicit posting address, amount, asset and color. The generated
+child error keeps its semantic type. `Order.ValidateInput`
 also traverses the explicitly annotated ledger and system branches at the end
 of the admission gate. This centralizes the remaining generated checks for
 signing keys and provides a fallback for annotated descendants without changing
