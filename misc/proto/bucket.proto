@@ -1451,8 +1451,40 @@ message BatchAggregateVolumesResponse {
   // results holds one result per item, in request order.
   repeated common.AggregateResult results = 1;
   // log_sequence is the last log sequence the shared snapshot reflects. It is
-  // a consistency anchor, not a replay token and not a signed proof.
+  // a consistency anchor, not a replay token.
   fixed64 log_sequence = 2;
+  // audit_sequence and audit_hash identify the last audit entry the shared
+  // snapshot holds: the audit-chain head at that cut (EN-1873). The hash is
+  // keyed by the cluster's audit secret, so only the ledger's checker can
+  // recompute it; to anyone else it is an opaque anchor the attestation
+  // covers. Both are zero when the store holds no audit entry yet.
+  fixed64 audit_sequence = 3;
+  bytes audit_hash = 4;
+  // attestation is the serving node's signature over a ReadAttestation built
+  // from this request and this response. It is absent when the node has no
+  // response-signing key (--response-signing-key): absent means unsigned, and
+  // a present attestation that fails verification is a signature failure.
+  signature.SignedReadAttestation attestation = 5;
+}
+
+// ReadAttestation is the payload a BatchAggregateVolumes attestation signs
+// (EN-1873): what was asked, what was answered, and the cut it was read at.
+// Signing the item set makes a dropped or altered source detectable, which N
+// separately signed reads cannot show.
+message ReadAttestation {
+  // cluster_id identifies the cluster that served the read.
+  string cluster_id = 1;
+  // items and checkpoint_id are the request, as the serving node received it.
+  repeated AggregateVolumesItem items = 2;
+  fixed64 checkpoint_id = 3;
+  // results, log_sequence, audit_sequence and audit_hash are the response.
+  repeated common.AggregateResult results = 4;
+  fixed64 log_sequence = 5;
+  fixed64 audit_sequence = 6;
+  bytes audit_hash = 7;
+  // signed_at is the serving node's clock when it signed. It is informative:
+  // the cut is log_sequence, not this time.
+  common.Timestamp signed_at = 8;
 }
 
 // ============================================================================
