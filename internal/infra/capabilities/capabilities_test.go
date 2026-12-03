@@ -44,20 +44,22 @@ func TestMembershipRequiredIDsIncludesOnlyActive(t *testing.T) {
 	require.Equal(t, []uint32{4, 9}, ActiveIDs(policy))
 }
 
-func TestUnifiedClusterConfigRequiresActivatedCapability(t *testing.T) {
+func TestUnifiedClusterConfigProposalDeclaresCapability(t *testing.T) {
 	t.Parallel()
 	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_SetClusterPolicy{
 		SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: &commonpb.ClusterPolicy{
 			Revision: 2, TechnicalConfigPresent: true, RotationThreshold: 500,
 		}},
 	}}
-	required, err := RequiredCapabilities(proposal)
+	prepared, err := PrepareProposal(proposal)
 	require.NoError(t, err)
-	require.Equal(t, []CapabilityID{UnifiedClusterConfig}, required)
+	require.Equal(t, []CapabilityID{UnifiedClusterConfig}, prepared.RequiredCapabilities())
+	require.Equal(t, []uint32{uint32(UnifiedClusterConfig)}, proposal.GetRequiredCapabilities())
 	proposal.GetSetClusterPolicy().GetPolicy().SetTechnicalConfig(nil)
-	required, err = RequiredCapabilities(proposal)
+	prepared, err = PrepareProposal(proposal)
 	require.NoError(t, err)
-	require.Empty(t, required, "released policy proposals remain valid before activation")
+	require.Empty(t, prepared.RequiredCapabilities(), "released policy proposals remain valid before activation")
+	require.Empty(t, proposal.GetRequiredCapabilities())
 }
 
 func TestSigningAndUnifiedConfigCapabilitiesCoexistDuringRollout(t *testing.T) {
