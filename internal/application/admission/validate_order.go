@@ -223,10 +223,10 @@ func validateOrderAccountAddresses(order *raftcmdpb.Order) domain.Describable {
 // orders that combine explicit postings with a script — both shapes silently
 // produce an unintended transaction at the FSM (#452).
 // Explicit postings must carry an amount, source, destination and asset; a
-// present zero amount is valid. Their color format is also checked by the
-// generated method before preload extracts volume keys. Address and asset
-// shape checks follow here; the FSM repeats them for postings produced by
-// Numscript and historical orders.
+// present zero amount is valid. Their address, asset and color formats are
+// checked by the generated method before preload extracts volume keys. The
+// FSM repeats the address and asset checks for Numscript-produced postings
+// and historical orders.
 //
 // The "result must contain ≥1 posting" invariant — needed to catch numscripts
 // that execute fine but emit no postings — lives on the FSM
@@ -282,24 +282,6 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 	case !hasPostings && !hasInlineScript && !refValid:
 		return domain.ErrEmptyTransaction
 	}
-	for _, posting := range o.GetPostings() {
-		if err := posting.ValidateInput(); err != nil {
-			return err
-		}
-		if err := domain.ValidateAccountAddress(posting.GetSource()); err != nil {
-			return err
-		}
-		if err := domain.ValidateAccountAddress(posting.GetDestination()); err != nil {
-			return err
-		}
-		if err := domain.ValidateAsset(posting.GetAsset()); err != nil {
-			return err
-		}
-	}
-	// Keep posting and domain shape checks interleaved for each element: a
-	// later posting's generated error must not outrank an earlier posting's
-	// malformed address or asset. The recursive check also covers future
-	// annotated descendants after those existing checks have passed.
 	if err := apply.Apply.ValidateInput(); err != nil {
 		return err
 	}

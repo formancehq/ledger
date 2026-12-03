@@ -6,16 +6,39 @@ import (
 	regexp "regexp"
 )
 
-var ledgerInputRegexPosting_Color = regexp.MustCompile("^[A-Z]*$")
-var ledgerInputRegexPreparedQuery_Name = regexp.MustCompile("^[ -~]*$")
+var ledgerInputRegexPosting_Source_2 = regexp.MustCompile("^[a-zA-Z0-9:_-]+$")
+var ledgerInputRegexPosting_Source_3 = regexp.MustCompile("^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$")
+var ledgerInputRegexPosting_Destination_6 = regexp.MustCompile("^[a-zA-Z0-9:_-]+$")
+var ledgerInputRegexPosting_Destination_7 = regexp.MustCompile("^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$")
+var ledgerInputRegexPosting_Asset_10 = regexp.MustCompile("^[A-Z][A-Z0-9]{0,16}(/([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]))?$")
+var ledgerInputRegexPosting_Color_12 = regexp.MustCompile("^[A-Z]*$")
+var ledgerInputRegexPreparedQuery_Name_1 = regexp.MustCompile("^[ -~]*$")
 
 // ValidateInput checks declared direct-field input requirements.
 func (m *Posting) ValidateInput() proto.ValidationError {
 	if m == nil || m.Source == "" {
 		return &proto.AccountAddressEmpty{FieldError: proto.FieldError{Message: "common.Posting", Path: "source", Rule: "non_zero", PublicMessage: "ledger account address must not be empty", Code: "ACCOUNT_ADDRESS_EMPTY"}}
 	}
+	if m == nil || len(m.Source) > 256 {
+		return &proto.AccountAddressTooLong{FieldError: proto.FieldError{Message: "common.Posting", Path: "source", Rule: "max_bytes", PublicMessage: "ledger account address exceeds maximum length of 256 bytes", Code: "ACCOUNT_ADDRESS_TOO_LONG"}}
+	}
+	if m == nil || !ledgerInputRegexPosting_Source_2.MatchString(m.GetSource()) {
+		return &proto.AccountAddressInvalidChar{FieldError: proto.FieldError{Message: "common.Posting", Path: "source", Rule: "regex", PublicMessage: "ledger account address must contain only letters, digits, colons, underscores, and hyphens", Code: "ACCOUNT_ADDRESS_INVALID_CHAR"}}
+	}
+	if m == nil || !ledgerInputRegexPosting_Source_3.MatchString(m.GetSource()) {
+		return &proto.AccountAddressEmptySegment{FieldError: proto.FieldError{Message: "common.Posting", Path: "source", Rule: "regex", PublicMessage: "ledger account address must not contain empty segments (no leading, trailing, or consecutive colons)", Code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"}}
+	}
 	if m == nil || m.Destination == "" {
 		return &proto.AccountAddressEmpty{FieldError: proto.FieldError{Message: "common.Posting", Path: "destination", Rule: "non_zero", PublicMessage: "ledger account address must not be empty", Code: "ACCOUNT_ADDRESS_EMPTY"}}
+	}
+	if m == nil || len(m.Destination) > 256 {
+		return &proto.AccountAddressTooLong{FieldError: proto.FieldError{Message: "common.Posting", Path: "destination", Rule: "max_bytes", PublicMessage: "ledger account address exceeds maximum length of 256 bytes", Code: "ACCOUNT_ADDRESS_TOO_LONG"}}
+	}
+	if m == nil || !ledgerInputRegexPosting_Destination_6.MatchString(m.GetDestination()) {
+		return &proto.AccountAddressInvalidChar{FieldError: proto.FieldError{Message: "common.Posting", Path: "destination", Rule: "regex", PublicMessage: "ledger account address must contain only letters, digits, colons, underscores, and hyphens", Code: "ACCOUNT_ADDRESS_INVALID_CHAR"}}
+	}
+	if m == nil || !ledgerInputRegexPosting_Destination_7.MatchString(m.GetDestination()) {
+		return &proto.AccountAddressEmptySegment{FieldError: proto.FieldError{Message: "common.Posting", Path: "destination", Rule: "regex", PublicMessage: "ledger account address must not contain empty segments (no leading, trailing, or consecutive colons)", Code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"}}
 	}
 	if m == nil || m.Amount == nil {
 		return &proto.PostingAmountRequired{FieldError: proto.FieldError{Message: "common.Posting", Path: "amount", Rule: "required", PublicMessage: "posting amount is required", Code: "POSTING_AMOUNT_REQUIRED"}}
@@ -23,10 +46,13 @@ func (m *Posting) ValidateInput() proto.ValidationError {
 	if m == nil || m.Asset == "" {
 		return &proto.AssetInvalid{FieldError: proto.FieldError{Message: "common.Posting", Path: "asset", Rule: "non_zero", PublicMessage: "asset must match [A-Z][A-Z0-9]{0,16}(/[1-9][0-9]{0,2})? with precision in [1, 255]", Code: "ASSET_INVALID"}}
 	}
+	if m == nil || !ledgerInputRegexPosting_Asset_10.MatchString(m.GetAsset()) {
+		return &proto.AssetInvalid{FieldError: proto.FieldError{Message: "common.Posting", Path: "asset", Rule: "regex", PublicMessage: "asset must match [A-Z][A-Z0-9]{0,16}(/[1-9][0-9]{0,2})? with precision in [1, 255]", Code: "ASSET_INVALID"}}
+	}
 	if m == nil || len(m.Color) > 32 {
 		return &proto.ColorTooLong{FieldError: proto.FieldError{Message: "common.Posting", Path: "color", Rule: "max_bytes", PublicMessage: "color exceeds maximum length of 32 bytes", Code: "COLOR_TOO_LONG"}}
 	}
-	if m == nil || !ledgerInputRegexPosting_Color.MatchString(m.GetColor()) {
+	if m == nil || !ledgerInputRegexPosting_Color_12.MatchString(m.GetColor()) {
 		return &proto.ColorInvalid{FieldError: proto.FieldError{Message: "common.Posting", Path: "color", Rule: "regex", PublicMessage: "color must match ^[A-Z]*$ (uppercase letters only)", Code: "COLOR_INVALID"}}
 	}
 	return nil
@@ -120,7 +146,7 @@ func (m *PreparedQuery) ValidateInput() proto.ValidationError {
 	if m == nil || m.Name == "" {
 		return &proto.PreparedQueryNameRequired{FieldError: proto.FieldError{Message: "common.PreparedQuery", Path: "name", Rule: "non_zero", PublicMessage: "prepared query name is required", Code: "PREPARED_QUERY_NAME_REQUIRED"}}
 	}
-	if m == nil || !ledgerInputRegexPreparedQuery_Name.MatchString(m.GetName()) {
+	if m == nil || !ledgerInputRegexPreparedQuery_Name_1.MatchString(m.GetName()) {
 		return &proto.PreparedQueryNameInvalidChar{FieldError: proto.FieldError{Message: "common.PreparedQuery", Path: "name", Rule: "regex", PublicMessage: "prepared query name must contain only printable ASCII (0x20–0x7E)", Code: "PREPARED_QUERY_NAME_INVALID_CHAR"}}
 	}
 	if m == nil || len(m.Name) > 256 {

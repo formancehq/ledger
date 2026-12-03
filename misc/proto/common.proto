@@ -186,6 +186,21 @@ message Posting {
       non_zero: true
       error_message: "ledger account address must not be empty"
       error_code: "ACCOUNT_ADDRESS_EMPTY"
+    },
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "ledger account address exceeds maximum length of 256 bytes"
+      error_code: "ACCOUNT_ADDRESS_TOO_LONG"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9:_-]+$"
+      error_message: "ledger account address must contain only letters, digits, colons, underscores, and hyphens"
+      error_code: "ACCOUNT_ADDRESS_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$"
+      error_message: "ledger account address must not contain empty segments (no leading, trailing, or consecutive colons)"
+      error_code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"
     }
   ];
   string destination = 2 [
@@ -193,6 +208,21 @@ message Posting {
       non_zero: true
       error_message: "ledger account address must not be empty"
       error_code: "ACCOUNT_ADDRESS_EMPTY"
+    },
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "ledger account address exceeds maximum length of 256 bytes"
+      error_code: "ACCOUNT_ADDRESS_TOO_LONG"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9:_-]+$"
+      error_message: "ledger account address must contain only letters, digits, colons, underscores, and hyphens"
+      error_code: "ACCOUNT_ADDRESS_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$"
+      error_message: "ledger account address must not contain empty segments (no leading, trailing, or consecutive colons)"
+      error_code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"
     }
   ];
   Uint256 amount = 3 [
@@ -205,6 +235,11 @@ message Posting {
   string asset = 4 [
     (common.input_rules) = {
       non_zero: true
+      error_message: "asset must match [A-Z][A-Z0-9]{0,16}(/[1-9][0-9]{0,2})? with precision in [1, 255]"
+      error_code: "ASSET_INVALID"
+    },
+    (common.input_rules) = {
+      regex: "^[A-Z][A-Z0-9]{0,16}(/([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]))?$"
       error_message: "asset must match [A-Z][A-Z0-9]{0,16}(/[1-9][0-9]{0,2})? with precision in [1, 255]"
       error_code: "ASSET_INVALID"
     }

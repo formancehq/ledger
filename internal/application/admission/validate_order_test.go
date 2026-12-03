@@ -69,6 +69,52 @@ func TestGeneratedLedgerNameReservation(t *testing.T) {
 	require.NoError(t, valid.ValidateInputLocal())
 }
 
+func TestGeneratedPostingAssetMatchesDomainInvariant(t *testing.T) {
+	t.Parallel()
+	for _, asset := range []string{
+		"USD", "USD/1", "USD/9", "USD/10", "USD/99", "USD/100", "USD/199", "USD/200", "USD/249", "USD/255",
+		"", "usd", "USD/0", "USD/01", "USD/256", "USD/999", "USD/", "USD/1/2", "CUSTOM_TOKEN", strings.Repeat("A", 18),
+	} {
+		t.Run(asset, func(t *testing.T) {
+			t.Parallel()
+			posting := &commonpb.Posting{Source: "users:alice", Destination: "world", Amount: &commonpb.Uint256{}, Asset: asset}
+			err := posting.ValidateInput()
+			if domain.ValidateAsset(asset) == nil {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, domain.ErrAssetInvalid)
+			}
+		})
+	}
+}
+
+func TestGeneratedPostingAddressesMatchDomainInvariant(t *testing.T) {
+	t.Parallel()
+	for _, address := range []string{
+		"users:alice", "_world", strings.Repeat("a", 256),
+		"", "users:", ":alice", "users::alice", "users:alice/", ":bad!", strings.Repeat("a", 257),
+	} {
+		t.Run(address, func(t *testing.T) {
+			t.Parallel()
+			for _, destination := range []bool{false, true} {
+				posting := &commonpb.Posting{Source: "users:alice", Destination: "world", Amount: &commonpb.Uint256{}, Asset: "USD"}
+				if destination {
+					posting.Destination = address
+				} else {
+					posting.Source = address
+				}
+				err := posting.ValidateInput()
+				want := domain.ValidateAccountAddress(address)
+				if want == nil {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestValidateOrder_ApplyDataRequired(t *testing.T) {
 	t.Parallel()
 	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
