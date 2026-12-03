@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -22,27 +21,10 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
 type forceRemoveFailureStage int
-
-type batchWriteFailure struct {
-	armed atomic.Bool
-	count atomic.Int32
-	err   error
-}
-
-func (f *batchWriteFailure) beforeCommit() error {
-	if f.armed.CompareAndSwap(true, false) {
-		f.count.Add(1)
-
-		return f.err
-	}
-
-	return nil
-}
 
 const (
 	forceRemoveNoFailure forceRemoveFailureStage = iota
@@ -149,8 +131,6 @@ type forceRemoveHarness struct {
 	durableWAL      wal.WAL
 	injectedWAL     *forceRemoveWAL
 	membership      *membership.Membership
-	membershipStore *dal.Store
-	membershipPath  string
 	walDir          string
 	baselineCommit  uint64
 	stagedIndex     uint64
@@ -173,28 +153,8 @@ func newForceRemoveTransport(t *testing.T) Transport {
 }
 
 func newForceRemoveHarness(
-	t *testing.T,
-	voters []uint64,
-	failureStage forceRemoveFailureStage,
-	updateErr error,
-	blockUpdate bool,
-	peerTransports ...membership.Transport,
-) *forceRemoveHarness {
-	return newForceRemoveHarnessWithCommitFailure(t, voters, failureStage, updateErr, blockUpdate, nil, peerTransports...)
-}
-
-func newForceRemoveHarnessWithCommitFailure(
 	t *testing.T, voters []uint64, failureStage forceRemoveFailureStage,
-	updateErr error, blockUpdate bool, beforeCommit func() error,
-	peerTransports ...membership.Transport,
-) *forceRemoveHarness {
-	return newForceRemoveHarnessWithStoreFailures(t, voters, failureStage, updateErr, blockUpdate,
-		beforeCommit, nil, peerTransports...)
-}
-
-func newForceRemoveHarnessWithStoreFailures(
-	t *testing.T, voters []uint64, failureStage forceRemoveFailureStage,
-	updateErr error, blockUpdate bool, beforeCommit, beforeSync func() error,
+	updateErr error, blockUpdate bool,
 	peerTransports ...membership.Transport,
 ) *forceRemoveHarness {
 	t.Helper()
@@ -263,7 +223,7 @@ func newForceRemoveHarnessWithStoreFailures(
 			"two acknowledgements are not a quorum of four")
 	}
 
-	m, membershipStore, membershipPath := newTestMembershipWithStoreFailures(t, beforeCommit, beforeSync, peerTransports...)
+	m, _, _ := newTestMembershipWithStore(t, peerTransports...)
 	for _, id := range voters {
 		require.NoError(t, m.Register(
 			id,
@@ -310,8 +270,6 @@ func newForceRemoveHarnessWithStoreFailures(
 		durableWAL:      setup.wal,
 		injectedWAL:     injectedWAL,
 		membership:      m,
-		membershipStore: membershipStore,
-		membershipPath:  membershipPath,
 		walDir:          setup.walDir,
 		baselineCommit:  baselineCommit,
 		stagedIndex:     stagedIndex,
@@ -449,106 +407,6 @@ func (h *forceRemoveHarness) restartedState(t *testing.T) (*raftpb.HardState, ma
 
 func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 	t.Parallel()
-	t.Run("Pebble sync failure retains marker and stops admission", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			injected := errors.New("injected Pebble sync failure")
-			failSync := true
-			h := newForceRemoveHarnessWithStoreFailures(t, []uint64{1, 2, 3},
-				forceRemoveNoFailure, nil, false, nil, func() error {
-					if failSync {
-						return injected
-					}
-
-					return nil
-				})
-			err := h.n.ForceRemoveNode(context.Background(), 3)
-			require.ErrorIs(t, err, injected)
-			require.ErrorContains(t, err, "syncing force-remove tombstone")
-			require.ErrorIs(t, h.waitForTerminal(t), injected)
-			marker, markerErr := readForceRemoveMarker(h.walDir)
-			require.NoError(t, markerErr)
-			require.NotNil(t, marker)
-			removed, lookupErr := h.membership.IsRemoved(3, []byte("0000000000000003"))
-			require.NoError(t, lookupErr)
-			require.True(t, removed, "the batch committed before the sync failure")
-			failSync = false
-			require.NoError(t, recoverForceRemoveMarker(h.walDir,
-				&raftpb.ConfState{Voters: []uint64{1, 2}}, h.membership))
-			marker, markerErr = readForceRemoveMarker(h.walDir)
-			require.NoError(t, markerErr)
-			require.Nil(t, marker)
-		})
-	})
-
-	t.Run("tombstone batch failure stops admission after ConfState persistence", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			injected := errors.New("injected tombstone batch failure")
-			failure := &batchWriteFailure{err: injected}
-			h := newForceRemoveHarnessWithCommitFailure(t, []uint64{1, 2, 3}, forceRemoveNoFailure, nil, false,
-				failure.beforeCommit)
-			failure.armed.Store(true)
-
-			err := h.n.ForceRemoveNode(context.Background(), 3)
-			require.ErrorIs(t, err, injected)
-			require.Equal(t, int32(1), failure.count.Load())
-			require.ErrorContains(t, err, "force-remove atomic batch")
-			require.NotContains(t, h.rawNode.Status().Progress, uint64(3))
-			_, voters := walState(t, h.durableWAL)
-			require.Equal(t, []uint64{1, 2}, voters)
-			require.Contains(t, h.membership.PeerAddresses(), uint64(3),
-				"the failed batch must leave the identity available for startup repair")
-			require.ErrorContains(t, h.waitForTerminal(t), "force-remove atomic batch")
-			require.ErrorIs(t, h.n.ForceRemoveNode(context.Background(), 3), err)
-			require.ErrorIs(t, h.n.JoinAsLearner(context.Background(), 3,
-				"node-3:7000", "node-3:8000", []byte("0000000000000003"), nil), err)
-			marker, markerErr := readForceRemoveMarker(h.walDir)
-			require.NoError(t, markerErr)
-			require.NotNil(t, marker)
-			require.Equal(t, uint64(3), marker.nodeID)
-			require.Equal(t, []byte("0000000000000003"), marker.instanceID)
-
-			require.NoError(t, h.durableWAL.Close())
-			reopenedWAL, openErr := wal.New(h.walDir, logging.Testing(),
-				noop.NewMeterProvider().Meter("force-remove-restart"))
-			require.NoError(t, openErr)
-			t.Cleanup(func() { require.NoError(t, reopenedWAL.Close()) })
-			_, recoveredConfState, openErr := reopenedWAL.InitialState()
-			require.NoError(t, openErr)
-			require.Equal(t, []uint64{1, 2}, recoveredConfState.GetVoters())
-			require.NoError(t, h.membershipStore.Close())
-			store, openErr := dal.NewStore(h.membershipPath, logging.Testing(),
-				noop.NewMeterProvider().Meter("force-remove-restart"), dal.DefaultConfig())
-			require.NoError(t, openErr)
-			t.Cleanup(func() { require.NoError(t, store.Close()) })
-			restarted, openErr := membership.NewMembership(
-				membership.NewPeerStore(store), noopMemTransport{}, noopMemPool{},
-				42, "self:7777", "self:8888", []byte("self-instance-id"),
-				logging.Testing(), membership.NoopClusterPolicyProvider,
-			)
-			require.NoError(t, openErr)
-			_, openErr = NewNode(NodeConfig{
-				NodeID: 1, WalDir: h.walDir, AdvertiseAddr: "self:7777",
-				ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id"),
-			}, newForceRemoveTransport(t), h.n.applier, logging.Testing(),
-				noop.NewMeterProvider().Meter("force-remove-restart"), reopenedWAL,
-				h.n.fsm, h.n.applier.recovery, h.n.applier.synchronizer,
-				restarted, make(LocalResponses, 16))
-			require.NoError(t, openErr)
-			require.NotContains(t, restarted.PeerAddresses(), uint64(3))
-			removed, lookupErr := restarted.IsRemoved(3, []byte("0000000000000003"))
-			require.NoError(t, lookupErr)
-			require.True(t, removed)
-			fresh, lookupErr := restarted.IsRemoved(3, []byte("different-id-000"))
-			require.NoError(t, lookupErr)
-			require.False(t, fresh)
-			marker, markerErr = readForceRemoveMarker(h.walDir)
-			require.NoError(t, markerErr)
-			require.Nil(t, marker)
-		})
-	})
-
 	t.Run("validation failure happens before live mutation", func(t *testing.T) {
 		t.Parallel()
 

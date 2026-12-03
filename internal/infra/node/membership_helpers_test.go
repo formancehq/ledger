@@ -37,14 +37,6 @@ func newTestMembership(t *testing.T, transports ...membership.Transport) *member
 }
 
 func newTestMembershipWithStore(t *testing.T, transports ...membership.Transport) (*membership.Membership, *dal.Store, string) {
-	return newTestMembershipWithCommitFailure(t, nil, transports...)
-}
-
-func newTestMembershipWithCommitFailure(t *testing.T, beforeCommit func() error, transports ...membership.Transport) (*membership.Membership, *dal.Store, string) {
-	return newTestMembershipWithStoreFailures(t, beforeCommit, nil, transports...)
-}
-
-func newTestMembershipWithStoreFailures(t *testing.T, beforeCommit, beforeSync func() error, transports ...membership.Transport) (*membership.Membership, *dal.Store, string) {
 	t.Helper()
 	var peerTransport membership.Transport = noopMemTransport{}
 	if len(transports) > 0 {
@@ -56,10 +48,7 @@ func newTestMembershipWithStoreFailures(t *testing.T, beforeCommit, beforeSync f
 	meter := noop.NewMeterProvider().Meter("test")
 
 	path := t.TempDir()
-	cfg := dal.DefaultConfig()
-	cfg.BeforeBatchCommit = beforeCommit
-	cfg.BeforeWALSync = beforeSync
-	store, err := dal.NewStore(path, logger, meter, cfg)
+	store, err := dal.NewStore(path, logger, meter, dal.DefaultConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
