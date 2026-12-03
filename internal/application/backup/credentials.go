@@ -24,7 +24,7 @@ func storageForJob(job *raftcmdpb.BackupJob) (backupinfra.Storage, error) {
 		return backupinfra.NewS3BackupStorage(s3.GetBucket(), s3.GetRegion(), s3.GetEndpoint(), access, secret)
 	case dst.GetAzure() != nil:
 		if job.GetCredentials().GetAzure() == nil {
-			return nil, errors.New("Azure backup job has no Azure credentials envelope")
+			return nil, errors.New("azure backup job has no Azure credentials envelope")
 		}
 		azure := dst.GetAzure()
 		return backupinfra.NewAzureBackupStorage(azure.GetAccountName(), job.GetCredentials().GetAzure().GetAccountKey(), azure.GetContainer(), azure.GetEndpoint())
