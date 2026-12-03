@@ -52,6 +52,55 @@ func TestGeneratedOrderRecursiveValidation(t *testing.T) {
 	require.ErrorAs(t, validateOrder(system), &invalidURL)
 }
 
+func TestGeneratedMirrorSourceRecursiveValidation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		src  *commonpb.MirrorSourceConfig
+		code string
+	}{
+		{
+			name: "HTTP URL",
+			src: &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Http{
+				Http: &commonpb.HttpMirrorSourceConfig{BaseUrl: "missing-scheme"},
+			}},
+			code: "MIRROR_HTTP_URL_INVALID",
+		},
+		{
+			name: "PostgreSQL URL",
+			src: &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Postgres{
+				Postgres: &commonpb.PostgresMirrorSourceConfig{Dsn: "host=db"},
+			}},
+			code: "MIRROR_POSTGRES_URL_INVALID",
+		},
+		{
+			name: "IAM region",
+			src: &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Postgres{
+				Postgres: &commonpb.PostgresMirrorSourceConfig{
+					Dsn:        "postgres://db/ledger",
+					AwsIamAuth: &commonpb.PostgresAwsIamAuth{},
+				},
+			}},
+			code: "MIRROR_IAM_REGION_REQUIRED",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Ledger: "mirror",
+				Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{
+					Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR, MirrorSource: tc.src,
+				}},
+			}}}
+			for _, err := range []error{order.ValidateInput(), validateOrder(order)} {
+				var field *proto.FieldError
+				require.ErrorAs(t, err, &field)
+				require.Equal(t, tc.code, field.Code)
+			}
+		})
+	}
+}
+
 func TestGeneratedLedgerNameReservation(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"_", "_system"} {
