@@ -63,6 +63,7 @@ type config struct {
 	consistency string
 	latFilters  string
 	latItems    string
+	drainLimit  time.Duration
 }
 
 type bench struct {
@@ -79,10 +80,6 @@ type bench struct {
 // pprofTimeout bounds one /debug/pprof read.
 const pprofTimeout = 10 * time.Second
 
-// drainLimit bounds how long the cancel scenario waits for the server to
-// drain the handlers of a cancelled batch.
-const drainLimit = 30 * time.Second
-
 func main() {
 	var cfg config
 	flag.StringVar(&cfg.addr, "addr", "127.0.0.1:38888", "Ledger gRPC address")
@@ -95,6 +92,7 @@ func main() {
 	flag.IntVar(&cfg.settleGroup, "settle-group", 8, "ledgers every settlement writes to atomically")
 	flag.DurationVar(&cfg.phase, "phase", 10*time.Second, "duration of each timed phase")
 	flag.StringVar(&cfg.out, "out", "build/batchaggregate.json", "JSON report path")
+	flag.DurationVar(&cfg.drainLimit, "drain-limit", 30*time.Second, "cancel scenario: how long to wait for the server to drain a cancelled batch")
 	flag.StringVar(&cfg.run, "run", "", "ledger name prefix; reuse it to skip seeding (default: a new prefix)")
 	flag.StringVar(&cfg.scenarios, "scenarios", "latency,size,concurrency,writes,cancel", "comma-separated scenarios")
 	flag.StringVar(&cfg.latFilters, "latency-filters", "point,scan,indexed", "latency scenario: filters to measure")
@@ -651,6 +649,7 @@ func (b *bench) cancel(ctx context.Context) error {
 	var (
 		codesSeen = map[string]int{}
 		drains    []time.Duration
+		undrained int
 	)
 	for i := range attempts {
 		deadline := full * time.Duration(1+i%9) / 10 // 10%..90% of a full batch
@@ -658,21 +657,16 @@ func (b *bench) cancel(ctx context.Context) error {
 		_, err := b.client.BatchAggregateVolumes(cctx, &servicepb.BatchAggregateVolumesRequest{Items: items})
 		cancel()
 		codesSeen[status.Code(err).String()]++
-		t := time.Now()
-		drainCtx, stopDrain := context.WithTimeout(ctx, drainLimit)
-		for drainCtx.Err() == nil {
-			n, err := b.inFlight(drainCtx)
-			if err != nil && drainCtx.Err() == nil {
-				stopDrain()
-
-				return err
-			}
-			if n == 0 {
-				break
-			}
+		drain, drained, err := b.waitDrain(ctx)
+		if err != nil {
+			return err
 		}
-		stopDrain()
-		drains = append(drains, time.Since(t))
+		if !drained {
+			undrained++
+
+			continue
+		}
+		drains = append(drains, drain)
 	}
 
 	after, err := b.goroutines(ctx)
@@ -688,10 +682,11 @@ func (b *bench) cancel(ctx context.Context) error {
 	}
 	ds := summarize(drains)
 	perItem := ms(full) / float64(len(items))
-	fmt.Printf("full batch %s (%d items, %.1fms/item); %d cancelled attempts: codes=%v; server drain after client deadline p50=%.1fms p99=%.1fms max=%.1fms; goroutines %d -> %d\n",
-		full.Round(time.Millisecond), len(items), perItem, attempts, codesSeen, ds.P50, ds.P99, ds.Max, before, after)
+	fmt.Printf("full batch %s (%d items, %.1fms/item); %d cancelled attempts: codes=%v; server drain after client deadline p50=%.1fms p99=%.1fms max=%.1fms over %d drained, %d still running after %s; goroutines %d -> %d\n",
+		full.Round(time.Millisecond), len(items), perItem, attempts, codesSeen, ds.P50, ds.P99, ds.Max, ds.N, undrained, b.cfg.drainLimit, before, after)
 	b.report["cancel"] = map[string]any{"fullBatchMs": ms(full), "items": len(items), "msPerItem": perItem, "attempts": attempts,
-		"codes": codesSeen, "serverDrain": ds, "goroutinesBefore": before, "goroutinesAfter": after}
+		"codes": codesSeen, "serverDrain": ds, "undrained": undrained, "drainLimitMs": ms(b.cfg.drainLimit),
+		"goroutinesBefore": before, "goroutinesAfter": after}
 
 	return nil
 }
@@ -802,6 +797,29 @@ func (b *bench) sampleRSS(peak *atomic.Int64) func() {
 	return func() { close(done); wg.Wait() }
 }
 
+// waitDrain polls /debug/pprof until no BatchAggregateVolumes handler runs and
+// returns how long that took. drained is true only when a successful read saw
+// zero handlers: when the drain limit expires first, even during a read, the
+// call returns drained=false and the elapsed time is not a drain sample.
+func (b *bench) waitDrain(ctx context.Context) (time.Duration, bool, error) {
+	start := time.Now()
+	drainCtx, stop := context.WithTimeout(ctx, b.cfg.drainLimit)
+	defer stop()
+	for {
+		n, err := b.inFlight(drainCtx)
+		switch {
+		case err == nil && n == 0:
+			return time.Since(start), true, nil
+		case ctx.Err() != nil:
+			return 0, false, ctx.Err()
+		case drainCtx.Err() != nil:
+			return time.Since(start), false, nil
+		case err != nil:
+			return 0, false, err
+		}
+	}
+}
+
 // goroutines reads the server's goroutine count from /debug/pprof.
 func (b *bench) goroutines(ctx context.Context) (int, error) {
 	body, err := b.pprofGoroutines(ctx)
@@ -825,16 +843,34 @@ func (b *bench) inFlight(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+
+	return countHandlers(body)
+}
+
+// countHandlers counts the goroutines running a BatchAggregateVolumes handler
+// in a grouped goroutine profile (debug=1): a "goroutine profile: total N"
+// header line, then groups separated by blank lines, each opening with
+// "<count> @ <pcs>". The header shares its block with the first group, so it
+// is cut off before splitting. A matching group without a count fails the
+// read rather than being skipped, which would undercount and fake a drain.
+func countHandlers(profile string) (int, error) {
+	header, groups, _ := strings.Cut(profile, "\n")
+	if !strings.HasPrefix(header, "goroutine profile:") {
+		return 0, fmt.Errorf("pprof: unexpected header %q", header)
+	}
 	total := 0
-	for block := range strings.SplitSeq(body, "\n\n") {
-		if !strings.Contains(block, "BatchAggregateVolumes") {
+	for group := range strings.SplitSeq(groups, "\n\n") {
+		if !strings.Contains(group, "BatchAggregateVolumes") {
 			continue
 		}
-		// Each block opens with "<count> @ <pcs>".
-		count, _, _ := strings.Cut(block, " ")
-		if n, err := strconv.Atoi(strings.TrimSpace(count)); err == nil {
-			total += n
+		count, _, _ := strings.Cut(strings.TrimSpace(group), " ")
+		n, err := strconv.Atoi(count)
+		if err != nil {
+			line, _, _ := strings.Cut(strings.TrimSpace(group), "\n")
+
+			return 0, fmt.Errorf("pprof: goroutine group without a count: %q", line)
 		}
+		total += n
 	}
 
 	return total, nil
