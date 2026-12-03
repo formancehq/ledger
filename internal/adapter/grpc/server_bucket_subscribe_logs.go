@@ -25,6 +25,25 @@ const (
 	logSubscriptionSendTimeout  = 10 * time.Second
 )
 
+type subscriptionSlotKey struct{}
+
+func (impl *BucketServiceServerImpl) acquireLogSubscriptionSlot() (func(), error) {
+	impl.subscribeMu.Lock()
+	if impl.activeSubscriptions >= impl.maxLogSubscriptions {
+		impl.subscribeMu.Unlock()
+
+		return nil, status.Error(codes.ResourceExhausted, "too many log subscriptions")
+	}
+	impl.activeSubscriptions++
+	impl.subscribeMu.Unlock()
+
+	return func() {
+		impl.subscribeMu.Lock()
+		impl.activeSubscriptions--
+		impl.subscribeMu.Unlock()
+	}, nil
+}
+
 // SubscribeLogs streams committed global logs in strictly increasing sequence
 // order. The caller owns the exclusive resume cursor: a send is not an ACK.
 func (impl *BucketServiceServerImpl) SubscribeLogs(req *servicepb.SubscribeLogsRequest, stream servicepb.BucketService_SubscribeLogsServer) error {
@@ -37,19 +56,15 @@ func (impl *BucketServiceServerImpl) SubscribeLogs(req *servicepb.SubscribeLogsR
 	if impl.forwarder.node == nil {
 		return status.Error(codes.Unavailable, "log subscription node unavailable")
 	}
-	impl.subscribeMu.Lock()
-	if impl.activeSubscriptions >= impl.maxLogSubscriptions {
-		impl.subscribeMu.Unlock()
-
-		return status.Error(codes.ResourceExhausted, "too many log subscriptions")
+	// Registration acquires the slot before the generated handler's initial
+	// RecvMsg. Direct registrations still enforce the limit here.
+	if stream.Context().Value(subscriptionSlotKey{}) == nil {
+		release, err := impl.acquireLogSubscriptionSlot()
+		if err != nil {
+			return err
+		}
+		defer release()
 	}
-	impl.activeSubscriptions++
-	impl.subscribeMu.Unlock()
-	defer func() {
-		impl.subscribeMu.Lock()
-		impl.activeSubscriptions--
-		impl.subscribeMu.Unlock()
-	}()
 
 	ctx := stream.Context()
 	sequence := req.GetAfterSequence()

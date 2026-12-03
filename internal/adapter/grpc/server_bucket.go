@@ -1353,6 +1353,38 @@ func profileToMetadata(profile *query.QueryProfile) metadata.MD {
 }
 
 func RegisterBucketService(registrar ggrpc.ServiceRegistrar, ledgerServiceServer servicepb.BucketServiceServer) {
+	if impl, ok := ledgerServiceServer.(*BucketServiceServerImpl); ok {
+		// The generated handler receives the first request before calling
+		// SubscribeLogs. Reserve capacity around that receive as well.
+		desc := servicepb.BucketService_ServiceDesc
+		desc.Streams = append([]ggrpc.StreamDesc(nil), desc.Streams...)
+		found := false
+		for i := range desc.Streams {
+			if desc.Streams[i].StreamName != "SubscribeLogs" {
+				continue
+			}
+			found = true
+			handler := desc.Streams[i].Handler
+			desc.Streams[i].Handler = func(srv any, stream ggrpc.ServerStream) error {
+				release, err := impl.acquireLogSubscriptionSlot()
+				if err != nil {
+					return err
+				}
+				defer release()
+				ctx := context.WithValue(stream.Context(), subscriptionSlotKey{}, true)
+
+				return handler(srv, &authServerStream{ServerStream: stream, ctx: ctx})
+			}
+
+			break
+		}
+		if !found {
+			panic("BucketService descriptor is missing SubscribeLogs")
+		}
+		registrar.RegisterService(&desc, ledgerServiceServer)
+
+		return
+	}
 	servicepb.RegisterBucketServiceServer(registrar, ledgerServiceServer)
 }
 

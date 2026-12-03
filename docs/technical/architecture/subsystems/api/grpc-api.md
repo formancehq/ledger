@@ -35,8 +35,10 @@ clients reconnect and retry from their cursor on an available node. A leader
 change does not close a healthy follower stream if its read barriers continue
 to succeed. Each server limits concurrent subscriptions globally to 8 by
 default. `--grpc-max-log-subscriptions` sets this per-server limit; zero uses
-the default. Calls above the limit receive `ResourceExhausted`. The limit does
-not reserve slots per client. The server reads bounded pages and disconnects
+the default. Capacity is reserved when a stream opens, before its initial
+request is received, and released when the stream ends. Calls above the limit
+receive `ResourceExhausted`. The limit does not reserve slots per client. The
+server reads bounded pages and disconnects
 receivers that block sends for too long.
 
 Index authorization uses `ledger:ReadIndexes` for GetIndex,

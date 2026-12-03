@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -11,8 +12,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
+	ggrpc "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
@@ -38,6 +42,68 @@ func TestLogSubscriptionLimitConfiguration(t *testing.T) {
 			require.Equal(t, tt.want, server.(*BucketServiceServerImpl).maxLogSubscriptions)
 		})
 	}
+}
+
+func TestLogSubscriptionLimitCoversBlockedInitialReceive(t *testing.T) {
+	t.Parallel()
+	impl := &BucketServiceServerImpl{maxLogSubscriptions: 1}
+	listener := bufconn.Listen(1 << 20)
+	server := ggrpc.NewServer()
+	RegisterBucketService(server, impl)
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		server.Stop()
+		require.NoError(t, <-serveErr)
+	})
+	conn, err := ggrpc.NewClient("passthrough:///subscription-capacity",
+		ggrpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
+		ggrpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first, err := conn.NewStream(ctx, &ggrpc.StreamDesc{ServerStreams: true}, servicepb.BucketService_SubscribeLogs_FullMethodName)
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	require.Eventually(t, func() bool {
+		impl.subscribeMu.Lock()
+		defer impl.subscribeMu.Unlock()
+
+		return impl.activeSubscriptions == 1
+	}, 5*time.Second, 10*time.Millisecond)
+
+	second, err := conn.NewStream(t.Context(), &ggrpc.StreamDesc{ServerStreams: true}, servicepb.BucketService_SubscribeLogs_FullMethodName)
+	require.NoError(t, err)
+	err = second.RecvMsg(&commonpb.Log{})
+	require.Equal(t, codes.ResourceExhausted, status.Code(err))
+
+	cancel()
+	require.Eventually(t, func() bool {
+		impl.subscribeMu.Lock()
+		defer impl.subscribeMu.Unlock()
+
+		return impl.activeSubscriptions == 0
+	}, 5*time.Second, 10*time.Millisecond)
+
+	third, err := conn.NewStream(t.Context(), &ggrpc.StreamDesc{ServerStreams: true}, servicepb.BucketService_SubscribeLogs_FullMethodName)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		impl.subscribeMu.Lock()
+		defer impl.subscribeMu.Unlock()
+
+		return impl.activeSubscriptions == 1
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, third.CloseSend())
+	err = third.RecvMsg(&commonpb.Log{})
+	require.Error(t, err)
+	require.Eventually(t, func() bool {
+		impl.subscribeMu.Lock()
+		defer impl.subscribeMu.Unlock()
+
+		return impl.activeSubscriptions == 0
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 func TestReadLogSubscriptionPageUsesExclusiveGlobalSequence(t *testing.T) {
