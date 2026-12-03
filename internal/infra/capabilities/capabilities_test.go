@@ -191,8 +191,8 @@ func TestRevertCapabilityUsesDistinctIDAndPreservesStrictDeclaration(t *testing.
 	prepared, err := PrepareProposal(proposal)
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}, prepared.RequiredCapabilities())
-	require.Equal(t, []uint32{1, 2}, proposal.GetRequiredCapabilities())
-	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}, SupportedIDs())
+	require.Equal(t, []uint32{1, 3}, proposal.GetRequiredCapabilities())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder}, SupportedIDs())
 }
 
 func TestFromPolicyRoundTrip(t *testing.T) {

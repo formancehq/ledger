@@ -123,11 +123,11 @@ marker before one marshal. The read is outside the shared proposal lock; the
 admission gate still reads current policy for its final membership and
 activation check. There is no second decode of the serialized proposal.
 
-Capability ID 2 (`RevertReversePostingOrder`) is declared by every new proposal
+Capability ID 3 (`RevertReversePostingOrder`) is declared by every new proposal
 containing a revert, including a batch that also declares ID 1 for strict
 account types. Apply selects the posting sequence from the persisted proposal
-declaration: ID 2 swaps directions and reverses the sequence; historical
-proposals without ID 2 swap directions in their original sequence. The audit
+declaration: ID 3 swaps directions and reverses the sequence; historical
+proposals without ID 3 swap directions in their original sequence. The audit
 entry retains this declaration for replay after WAL compaction. The client
 request and service protocol revision are unchanged. ID 1 remains exclusively
 assigned to `StrictAccountTypes`.
@@ -138,7 +138,7 @@ assigned to `StrictAccountTypes`.
    apply and audit replay.
 
 The serialized proposal carries `required_capabilities` at proposal scope. ID 1
-selects the account-metadata rule for applicable orders, while ID 2 selects the
+selects the account-metadata rule for applicable orders, while ID 3 selects the
 posting sequence for reverts. A mixed batch can declare both. A future change
 whose orders need different versions of the same semantic rule must add a
 persisted per-order marker or reject that mixed batch.

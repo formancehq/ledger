@@ -113,19 +113,19 @@ barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service
 port and Membership address migration first ship after the published `rc.4`.
 Keep the original PVCs and committed history.
-Reverse-order reverts use capability ID 2, distinct from ID 1 for STRICT
-account-metadata validation.
-After every member runs a binary that advertises ID 2, its replicated
-activation must commit before new revert proposals can declare ID 2.
-While an older member lacks ID 2, newly prepared reverts are rejected before
+Reverse-order reverts use capability ID 3, distinct from ID 1 for STRICT
+account-metadata validation and ID 2 for strict signing-key creation.
+After every member runs a binary that advertises ID 3, its replicated
+activation must commit before new revert proposals can declare ID 3.
+While an older member lacks ID 3, newly prepared reverts are rejected before
 Raft admission with gRPC `Unavailable` and `CAPABILITY_UNAVAILABLE` (HTTP 503).
-Once every member advertises ID 2, admission waits and re-prepares until
+Once every member advertises ID 3, admission waits and re-prepares until
 activation commits. A request deadline can expire during that wait; retry with
 the original idempotency key after activation. Historical unmarked reverts
 replay with their original posting order,
 including their recorded audit result; the declaration does not rewrite stored
 transaction states, snapshots, backups, or audit entries. A rollback to the
-published RC.5 binary after ID 2 activation commits is unsafe even before a
+published RC.5 binary after ID 3 activation commits is unsafe even before a
 marked revert: boot rejects an active capability absent from its registry.
 Every explicit-target `UpdatePreparedQuery` order must wait until the stopped
 `rc.3` to `rc.4` upgrade completes. Even when the target value is unchanged,
@@ -192,7 +192,7 @@ historical audit replay keeps the pre-RC.5 creation rule only for unmarked
 entries. Marked entries use the strengthened validation, including when
 CreateLedger and a transaction share a batch. The ID activates only after all
 current members advertise support.
-Capability ID 2 controls reverse-order reverts. It activates independently
+Capability ID 3 controls reverse-order reverts. It activates independently
 after all current members advertise support; admission rejects marked reverts
 until that activation commits. Historical unmarked reverts retain their
 original posting order during apply and audit replay.

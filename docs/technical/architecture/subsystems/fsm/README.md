@@ -10,9 +10,9 @@ before swapping FSM state; an audit history without a matching key is an
 invariant failure.
 
 Revert posting order is selected by the persisted proposal capability declaration.
-New capability-2 proposals apply compensating postings from last to first, so
+New capability-3 proposals apply compensating postings from last to first, so
 funds from a chain's destination reach an intermediate account before it is
-debited. Historical proposals without ID 2 retain their original order on WAL
+debited. Historical proposals without ID 3 retain their original order on WAL
 and audit replay. The processor reads the declaration, never from node-local
 configuration or the current capability policy.
 

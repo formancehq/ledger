@@ -37,8 +37,8 @@ does not change audit or business data formats. See
 [controlled shutdown](../architecture/subsystems/consensus/controlled-shutdown.md).
 
 During the RC.5 to RC.6 rolling upgrade, a newly prepared revert requiring
-capability ID 2 receives gRPC `Unavailable` with `CAPABILITY_UNAVAILABLE` or
-HTTP 503 with the same code while an older member lacks ID 2. Once all members
+capability ID 3 receives gRPC `Unavailable` with `CAPABILITY_UNAVAILABLE` or
+HTTP 503 with the same code while an older member lacks ID 3. Once all members
 advertise it, admission waits and re-prepares until activation commits; a
 request may reach its deadline during that wait. Callers can retry with the same
 idempotency key after activation.
@@ -1440,7 +1440,7 @@ also keyed per `(account, asset, color)` while `first_usage` is per address.
 
 **V3:** New reverts swap source and destination and apply postings in reverse order. Historical committed reverts retain their original order during replay.
 
-The persisted proposal capability declaration (ID 2) selects reverse-order
+The persisted proposal capability declaration (ID 3) selects reverse-order
 reverts and is recorded in the audit header; client request formats are unchanged.
 
 **Original:** Same behavior.

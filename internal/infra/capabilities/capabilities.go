@@ -149,15 +149,6 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	return PreparedProposal{required: required}, nil
 }
 
-func idsFromWire(ids []uint32) []CapabilityID {
-	result := make([]CapabilityID, len(ids))
-	for i, id := range ids {
-		result[i] = CapabilityID(id)
-	}
-
-	return result
-}
-
 func (s State) Validate() error {
 	return nil
 }

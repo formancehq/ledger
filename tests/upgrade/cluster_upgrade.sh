@@ -380,7 +380,7 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	[ "$(cluster_health | cut -d' ' -f1)" = "$((followers[0]+1))" ] || {
 		echo 'target voter did not become leader' >&2; exit 1;
 	}
-	# A candidate leader must reject an ID 2 revert while RC.5 members still
+	# A candidate leader must reject an ID 3 revert while RC.5 members still
 	# participate, and the rejection must be actionable to the public client.
 	if rejection="$(cli "${followers[0]}" transactions revert 3 --ledger "$ledger" \
 		--idempotency-key "$ledger-mixed-revert" --yes --timeout 30s 2>&1)"; then
