@@ -237,6 +237,8 @@ for failure ordering and status field semantics.
 with success or failure, backup kind, executor node, applied indexes, file, SST,
 and segment counts,
 and total and newly uploaded bytes. It omits credentials and manifest contents.
+Use `ledgerctl backup list` for the table or `ledgerctl backup list --json`
+for the complete recorded entries. `--limit N` restricts the result.
 Request `limit=0` for all retained entries; a larger limit is capped at the
 committed retention limit. Byte totals cover checkpoint files, not object-store
 metadata or older unreferenced objects.
