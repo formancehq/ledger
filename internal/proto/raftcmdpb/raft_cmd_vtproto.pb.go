@@ -1776,6 +1776,13 @@ func (m *BackupJob) CloneVT() *BackupJob {
 	r.LastAppliedIndex = m.LastAppliedIndex
 	r.PublicationIntent = m.PublicationIntent.CloneVT()
 	r.Credentials = m.Credentials.CloneVT()
+	r.TotalFiles = m.TotalFiles
+	r.SstFiles = m.SstFiles
+	r.SstFilesUploaded = m.SstFilesUploaded
+	r.TotalBytes = m.TotalBytes
+	r.BytesUploaded = m.BytesUploaded
+	r.SstBytesUploaded = m.SstBytesUploaded
+	r.SstBytes = m.SstBytes
 	if rhs := m.DestinationKey; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -2001,6 +2008,13 @@ func (m *BackupOrderComplete) CloneVT() *BackupOrderComplete {
 	r.FilesUploaded = m.FilesUploaded
 	r.SegmentsUploaded = m.SegmentsUploaded
 	r.ManifestVersion = m.ManifestVersion
+	r.TotalFiles = m.TotalFiles
+	r.SstFiles = m.SstFiles
+	r.SstFilesUploaded = m.SstFilesUploaded
+	r.TotalBytes = m.TotalBytes
+	r.BytesUploaded = m.BytesUploaded
+	r.SstBytesUploaded = m.SstBytesUploaded
+	r.SstBytes = m.SstBytes
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -2021,6 +2035,13 @@ func (m *BackupPublicationIntent) CloneVT() *BackupPublicationIntent {
 	r.ExpectedManifestVersion = m.ExpectedManifestVersion
 	r.StoreIncarnation = m.StoreIncarnation
 	r.FilesUploaded = m.FilesUploaded
+	r.TotalFiles = m.TotalFiles
+	r.SstFiles = m.SstFiles
+	r.SstFilesUploaded = m.SstFilesUploaded
+	r.TotalBytes = m.TotalBytes
+	r.BytesUploaded = m.BytesUploaded
+	r.SstBytesUploaded = m.SstBytesUploaded
+	r.SstBytes = m.SstBytes
 	if rhs := m.ManifestJson; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -5599,6 +5620,27 @@ func (this *BackupJob) EqualVT(that *BackupJob) bool {
 	if !this.Credentials.EqualVT(that.Credentials) {
 		return false
 	}
+	if this.TotalFiles != that.TotalFiles {
+		return false
+	}
+	if this.SstFiles != that.SstFiles {
+		return false
+	}
+	if this.SstFilesUploaded != that.SstFilesUploaded {
+		return false
+	}
+	if this.TotalBytes != that.TotalBytes {
+		return false
+	}
+	if this.BytesUploaded != that.BytesUploaded {
+		return false
+	}
+	if this.SstBytesUploaded != that.SstBytesUploaded {
+		return false
+	}
+	if this.SstBytes != that.SstBytes {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -6012,6 +6054,27 @@ func (this *BackupOrderComplete) EqualVT(that *BackupOrderComplete) bool {
 	if this.ManifestVersion != that.ManifestVersion {
 		return false
 	}
+	if this.TotalFiles != that.TotalFiles {
+		return false
+	}
+	if this.SstFiles != that.SstFiles {
+		return false
+	}
+	if this.SstFilesUploaded != that.SstFilesUploaded {
+		return false
+	}
+	if this.TotalBytes != that.TotalBytes {
+		return false
+	}
+	if this.BytesUploaded != that.BytesUploaded {
+		return false
+	}
+	if this.SstBytesUploaded != that.SstBytesUploaded {
+		return false
+	}
+	if this.SstBytes != that.SstBytes {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -6041,6 +6104,27 @@ func (this *BackupPublicationIntent) EqualVT(that *BackupPublicationIntent) bool
 		return false
 	}
 	if this.FilesUploaded != that.FilesUploaded {
+		return false
+	}
+	if this.TotalFiles != that.TotalFiles {
+		return false
+	}
+	if this.SstFiles != that.SstFiles {
+		return false
+	}
+	if this.SstFilesUploaded != that.SstFilesUploaded {
+		return false
+	}
+	if this.TotalBytes != that.TotalBytes {
+		return false
+	}
+	if this.BytesUploaded != that.BytesUploaded {
+		return false
+	}
+	if this.SstBytesUploaded != that.SstBytesUploaded {
+		return false
+	}
+	if this.SstBytes != that.SstBytes {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -10822,6 +10906,55 @@ func (m *BackupJob) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.SstBytes != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytes))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xc8
+	}
+	if m.SstBytesUploaded != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytesUploaded))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xc0
+	}
+	if m.BytesUploaded != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.BytesUploaded))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xb8
+	}
+	if m.TotalBytes != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.TotalBytes))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xb0
+	}
+	if m.SstFilesUploaded != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstFilesUploaded))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xa8
+	}
+	if m.SstFiles != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstFiles))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xa0
+	}
+	if m.TotalFiles != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.TotalFiles))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x98
+	}
 	if m.Credentials != nil {
 		size, err := m.Credentials.MarshalToSizedBufferVT(dAtA[:i])
 		if err != nil {
@@ -11407,6 +11540,41 @@ func (m *BackupOrderComplete) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.SstBytes != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytes))
+		i--
+		dAtA[i] = 0x70
+	}
+	if m.SstBytesUploaded != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytesUploaded))
+		i--
+		dAtA[i] = 0x68
+	}
+	if m.BytesUploaded != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.BytesUploaded))
+		i--
+		dAtA[i] = 0x60
+	}
+	if m.TotalBytes != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.TotalBytes))
+		i--
+		dAtA[i] = 0x58
+	}
+	if m.SstFilesUploaded != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstFilesUploaded))
+		i--
+		dAtA[i] = 0x50
+	}
+	if m.SstFiles != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstFiles))
+		i--
+		dAtA[i] = 0x48
+	}
+	if m.TotalFiles != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.TotalFiles))
+		i--
+		dAtA[i] = 0x40
+	}
 	if len(m.ManifestVersion) > 0 {
 		i -= len(m.ManifestVersion)
 		copy(dAtA[i:], m.ManifestVersion)
@@ -11477,6 +11645,41 @@ func (m *BackupPublicationIntent) MarshalToSizedBufferVT(dAtA []byte) (int, erro
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.SstBytes != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytes))
+		i--
+		dAtA[i] = 0x60
+	}
+	if m.SstBytesUploaded != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytesUploaded))
+		i--
+		dAtA[i] = 0x58
+	}
+	if m.BytesUploaded != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.BytesUploaded))
+		i--
+		dAtA[i] = 0x50
+	}
+	if m.TotalBytes != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.TotalBytes))
+		i--
+		dAtA[i] = 0x48
+	}
+	if m.SstFilesUploaded != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstFilesUploaded))
+		i--
+		dAtA[i] = 0x40
+	}
+	if m.SstFiles != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstFiles))
+		i--
+		dAtA[i] = 0x38
+	}
+	if m.TotalFiles != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.TotalFiles))
+		i--
+		dAtA[i] = 0x30
 	}
 	if m.FilesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.FilesUploaded))
@@ -14602,6 +14805,27 @@ func (m *BackupJob) SizeVT() (n int) {
 		l = m.Credentials.SizeVT()
 		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
+	if m.TotalFiles != 0 {
+		n += 2 + protohelpers.SizeOfVarint(uint64(m.TotalFiles))
+	}
+	if m.SstFiles != 0 {
+		n += 2 + protohelpers.SizeOfVarint(uint64(m.SstFiles))
+	}
+	if m.SstFilesUploaded != 0 {
+		n += 2 + protohelpers.SizeOfVarint(uint64(m.SstFilesUploaded))
+	}
+	if m.TotalBytes != 0 {
+		n += 2 + protohelpers.SizeOfVarint(uint64(m.TotalBytes))
+	}
+	if m.BytesUploaded != 0 {
+		n += 2 + protohelpers.SizeOfVarint(uint64(m.BytesUploaded))
+	}
+	if m.SstBytesUploaded != 0 {
+		n += 2 + protohelpers.SizeOfVarint(uint64(m.SstBytesUploaded))
+	}
+	if m.SstBytes != 0 {
+		n += 2 + protohelpers.SizeOfVarint(uint64(m.SstBytes))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -14837,6 +15061,27 @@ func (m *BackupOrderComplete) SizeVT() (n int) {
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
+	if m.TotalFiles != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.TotalFiles))
+	}
+	if m.SstFiles != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.SstFiles))
+	}
+	if m.SstFilesUploaded != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.SstFilesUploaded))
+	}
+	if m.TotalBytes != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.TotalBytes))
+	}
+	if m.BytesUploaded != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.BytesUploaded))
+	}
+	if m.SstBytesUploaded != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.SstBytesUploaded))
+	}
+	if m.SstBytes != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.SstBytes))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -14864,6 +15109,27 @@ func (m *BackupPublicationIntent) SizeVT() (n int) {
 	}
 	if m.FilesUploaded != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.FilesUploaded))
+	}
+	if m.TotalFiles != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.TotalFiles))
+	}
+	if m.SstFiles != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.SstFiles))
+	}
+	if m.SstFilesUploaded != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.SstFilesUploaded))
+	}
+	if m.TotalBytes != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.TotalBytes))
+	}
+	if m.BytesUploaded != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.BytesUploaded))
+	}
+	if m.SstBytesUploaded != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.SstBytesUploaded))
+	}
+	if m.SstBytes != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.SstBytes))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -26018,6 +26284,139 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
+		case 19:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TotalFiles", wireType)
+			}
+			m.TotalFiles = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.TotalFiles |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 20:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SstFiles", wireType)
+			}
+			m.SstFiles = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SstFiles |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 21:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SstFilesUploaded", wireType)
+			}
+			m.SstFilesUploaded = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SstFilesUploaded |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 22:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TotalBytes", wireType)
+			}
+			m.TotalBytes = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.TotalBytes |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 23:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BytesUploaded", wireType)
+			}
+			m.BytesUploaded = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.BytesUploaded |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 24:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SstBytesUploaded", wireType)
+			}
+			m.SstBytesUploaded = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SstBytesUploaded |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 25:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SstBytes", wireType)
+			}
+			m.SstBytes = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SstBytes |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -27078,6 +27477,139 @@ func (m *BackupOrderComplete) UnmarshalVT(dAtA []byte) error {
 			}
 			m.ManifestVersion = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
+		case 8:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TotalFiles", wireType)
+			}
+			m.TotalFiles = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.TotalFiles |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 9:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SstFiles", wireType)
+			}
+			m.SstFiles = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SstFiles |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 10:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SstFilesUploaded", wireType)
+			}
+			m.SstFilesUploaded = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SstFilesUploaded |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 11:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TotalBytes", wireType)
+			}
+			m.TotalBytes = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.TotalBytes |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 12:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BytesUploaded", wireType)
+			}
+			m.BytesUploaded = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.BytesUploaded |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 13:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SstBytesUploaded", wireType)
+			}
+			m.SstBytesUploaded = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SstBytesUploaded |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 14:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SstBytes", wireType)
+			}
+			m.SstBytes = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SstBytes |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -27252,6 +27784,139 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 				b := dAtA[iNdEx]
 				iNdEx++
 				m.FilesUploaded |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 6:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TotalFiles", wireType)
+			}
+			m.TotalFiles = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.TotalFiles |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 7:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SstFiles", wireType)
+			}
+			m.SstFiles = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SstFiles |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 8:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SstFilesUploaded", wireType)
+			}
+			m.SstFilesUploaded = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SstFilesUploaded |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 9:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TotalBytes", wireType)
+			}
+			m.TotalBytes = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.TotalBytes |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 10:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field BytesUploaded", wireType)
+			}
+			m.BytesUploaded = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.BytesUploaded |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 11:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SstBytesUploaded", wireType)
+			}
+			m.SstBytesUploaded = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SstBytesUploaded |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 12:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SstBytes", wireType)
+			}
+			m.SstBytes = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SstBytes |= int64(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}

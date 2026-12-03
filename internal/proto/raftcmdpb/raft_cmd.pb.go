@@ -4376,8 +4376,8 @@ type BackupJob struct {
 	// Liveness is NOT inferred from progress staleness — see the design
 	// note in internal/application/backup/cleanup.go.
 	StartedAtAppliedIndex uint64 `protobuf:"varint,7,opt,name=started_at_applied_index,json=startedAtAppliedIndex,proto3" json:"started_at_applied_index,omitempty"`
-	// Final upload counters. Populated by BackupOrderComplete (the
-	// executor knows totals only at the end). Not tracked incrementally
+	// Final upload counters and byte totals. Populated by BackupOrderComplete
+	// (the executor knows totals only at the end). Not tracked incrementally
 	// through Raft — that would couple FSM bandwidth to upload progress
 	// for no functional benefit, since the FSM does not make decisions
 	// based on the partial count. The 0xFF generation rotation and the
@@ -4394,9 +4394,16 @@ type BackupJob struct {
 	// manifest. A successor leader reconciles it before releasing the slot.
 	PublicationIntent *BackupPublicationIntent `protobuf:"bytes,17,opt,name=publication_intent,json=publicationIntent,proto3" json:"publication_intent,omitempty"`
 	// Provider-specific credentials for a remotely executable backup.
-	Credentials   *BackupCredentials `protobuf:"bytes,18,opt,name=credentials,proto3" json:"credentials,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Credentials      *BackupCredentials `protobuf:"bytes,18,opt,name=credentials,proto3" json:"credentials,omitempty"`
+	TotalFiles       uint64             `protobuf:"varint,19,opt,name=total_files,json=totalFiles,proto3" json:"total_files,omitempty"`
+	SstFiles         uint64             `protobuf:"varint,20,opt,name=sst_files,json=sstFiles,proto3" json:"sst_files,omitempty"`
+	SstFilesUploaded uint64             `protobuf:"varint,21,opt,name=sst_files_uploaded,json=sstFilesUploaded,proto3" json:"sst_files_uploaded,omitempty"`
+	TotalBytes       int64              `protobuf:"varint,22,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
+	BytesUploaded    int64              `protobuf:"varint,23,opt,name=bytes_uploaded,json=bytesUploaded,proto3" json:"bytes_uploaded,omitempty"`
+	SstBytesUploaded int64              `protobuf:"varint,24,opt,name=sst_bytes_uploaded,json=sstBytesUploaded,proto3" json:"sst_bytes_uploaded,omitempty"`
+	SstBytes         int64              `protobuf:"varint,25,opt,name=sst_bytes,json=sstBytes,proto3" json:"sst_bytes,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *BackupJob) Reset() {
@@ -4539,6 +4546,55 @@ func (x *BackupJob) GetCredentials() *BackupCredentials {
 		return x.Credentials
 	}
 	return nil
+}
+
+func (x *BackupJob) GetTotalFiles() uint64 {
+	if x != nil {
+		return x.TotalFiles
+	}
+	return 0
+}
+
+func (x *BackupJob) GetSstFiles() uint64 {
+	if x != nil {
+		return x.SstFiles
+	}
+	return 0
+}
+
+func (x *BackupJob) GetSstFilesUploaded() uint64 {
+	if x != nil {
+		return x.SstFilesUploaded
+	}
+	return 0
+}
+
+func (x *BackupJob) GetTotalBytes() int64 {
+	if x != nil {
+		return x.TotalBytes
+	}
+	return 0
+}
+
+func (x *BackupJob) GetBytesUploaded() int64 {
+	if x != nil {
+		return x.BytesUploaded
+	}
+	return 0
+}
+
+func (x *BackupJob) GetSstBytesUploaded() int64 {
+	if x != nil {
+		return x.SstBytesUploaded
+	}
+	return 0
+}
+
+func (x *BackupJob) GetSstBytes() int64 {
+	if x != nil {
+		return x.SstBytes
+	}
+	return 0
 }
 
 // BackupOrder is the carrier for one apply-time mutation of a full
@@ -5028,8 +5084,16 @@ type BackupOrderComplete struct {
 	SegmentsUploaded  uint64                 `protobuf:"varint,6,opt,name=segments_uploaded,json=segmentsUploaded,proto3" json:"segments_uploaded,omitempty"`
 	// S3 ETag observed after publication. The intent supplies the manifest.
 	ManifestVersion string `protobuf:"bytes,7,opt,name=manifest_version,json=manifestVersion,proto3" json:"manifest_version,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Checkpoint file/SST metrics exclude object-store metadata and orphaned data.
+	TotalFiles       uint64 `protobuf:"varint,8,opt,name=total_files,json=totalFiles,proto3" json:"total_files,omitempty"`
+	SstFiles         uint64 `protobuf:"varint,9,opt,name=sst_files,json=sstFiles,proto3" json:"sst_files,omitempty"`
+	SstFilesUploaded uint64 `protobuf:"varint,10,opt,name=sst_files_uploaded,json=sstFilesUploaded,proto3" json:"sst_files_uploaded,omitempty"`
+	TotalBytes       int64  `protobuf:"varint,11,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
+	BytesUploaded    int64  `protobuf:"varint,12,opt,name=bytes_uploaded,json=bytesUploaded,proto3" json:"bytes_uploaded,omitempty"`
+	SstBytesUploaded int64  `protobuf:"varint,13,opt,name=sst_bytes_uploaded,json=sstBytesUploaded,proto3" json:"sst_bytes_uploaded,omitempty"`
+	SstBytes         int64  `protobuf:"varint,14,opt,name=sst_bytes,json=sstBytes,proto3" json:"sst_bytes,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *BackupOrderComplete) Reset() {
@@ -5111,6 +5175,55 @@ func (x *BackupOrderComplete) GetManifestVersion() string {
 	return ""
 }
 
+func (x *BackupOrderComplete) GetTotalFiles() uint64 {
+	if x != nil {
+		return x.TotalFiles
+	}
+	return 0
+}
+
+func (x *BackupOrderComplete) GetSstFiles() uint64 {
+	if x != nil {
+		return x.SstFiles
+	}
+	return 0
+}
+
+func (x *BackupOrderComplete) GetSstFilesUploaded() uint64 {
+	if x != nil {
+		return x.SstFilesUploaded
+	}
+	return 0
+}
+
+func (x *BackupOrderComplete) GetTotalBytes() int64 {
+	if x != nil {
+		return x.TotalBytes
+	}
+	return 0
+}
+
+func (x *BackupOrderComplete) GetBytesUploaded() int64 {
+	if x != nil {
+		return x.BytesUploaded
+	}
+	return 0
+}
+
+func (x *BackupOrderComplete) GetSstBytesUploaded() int64 {
+	if x != nil {
+		return x.SstBytesUploaded
+	}
+	return 0
+}
+
+func (x *BackupOrderComplete) GetSstBytes() int64 {
+	if x != nil {
+		return x.SstBytes
+	}
+	return 0
+}
+
 // A publication intent binds one active job to a fully prepared checkpoint.
 // It is committed before the external S3 compare-and-swap.
 type BackupPublicationIntent struct {
@@ -5120,6 +5233,13 @@ type BackupPublicationIntent struct {
 	ExpectedManifestVersion string                 `protobuf:"bytes,3,opt,name=expected_manifest_version,json=expectedManifestVersion,proto3" json:"expected_manifest_version,omitempty"`
 	StoreIncarnation        string                 `protobuf:"bytes,4,opt,name=store_incarnation,json=storeIncarnation,proto3" json:"store_incarnation,omitempty"`
 	FilesUploaded           uint64                 `protobuf:"varint,5,opt,name=files_uploaded,json=filesUploaded,proto3" json:"files_uploaded,omitempty"`
+	TotalFiles              uint64                 `protobuf:"varint,6,opt,name=total_files,json=totalFiles,proto3" json:"total_files,omitempty"`
+	SstFiles                uint64                 `protobuf:"varint,7,opt,name=sst_files,json=sstFiles,proto3" json:"sst_files,omitempty"`
+	SstFilesUploaded        uint64                 `protobuf:"varint,8,opt,name=sst_files_uploaded,json=sstFilesUploaded,proto3" json:"sst_files_uploaded,omitempty"`
+	TotalBytes              int64                  `protobuf:"varint,9,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
+	BytesUploaded           int64                  `protobuf:"varint,10,opt,name=bytes_uploaded,json=bytesUploaded,proto3" json:"bytes_uploaded,omitempty"`
+	SstBytesUploaded        int64                  `protobuf:"varint,11,opt,name=sst_bytes_uploaded,json=sstBytesUploaded,proto3" json:"sst_bytes_uploaded,omitempty"`
+	SstBytes                int64                  `protobuf:"varint,12,opt,name=sst_bytes,json=sstBytes,proto3" json:"sst_bytes,omitempty"`
 	unknownFields           protoimpl.UnknownFields
 	sizeCache               protoimpl.SizeCache
 }
@@ -5185,6 +5305,55 @@ func (x *BackupPublicationIntent) GetStoreIncarnation() string {
 func (x *BackupPublicationIntent) GetFilesUploaded() uint64 {
 	if x != nil {
 		return x.FilesUploaded
+	}
+	return 0
+}
+
+func (x *BackupPublicationIntent) GetTotalFiles() uint64 {
+	if x != nil {
+		return x.TotalFiles
+	}
+	return 0
+}
+
+func (x *BackupPublicationIntent) GetSstFiles() uint64 {
+	if x != nil {
+		return x.SstFiles
+	}
+	return 0
+}
+
+func (x *BackupPublicationIntent) GetSstFilesUploaded() uint64 {
+	if x != nil {
+		return x.SstFilesUploaded
+	}
+	return 0
+}
+
+func (x *BackupPublicationIntent) GetTotalBytes() int64 {
+	if x != nil {
+		return x.TotalBytes
+	}
+	return 0
+}
+
+func (x *BackupPublicationIntent) GetBytesUploaded() int64 {
+	if x != nil {
+		return x.BytesUploaded
+	}
+	return 0
+}
+
+func (x *BackupPublicationIntent) GetSstBytesUploaded() int64 {
+	if x != nil {
+		return x.SstBytesUploaded
+	}
+	return 0
+}
+
+func (x *BackupPublicationIntent) GetSstBytes() int64 {
+	if x != nil {
+		return x.SstBytes
 	}
 	return 0
 }
@@ -6614,7 +6783,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x11AzureBackupTarget\x12!\n" +
 	"\faccount_name\x18\x01 \x01(\tR\vaccountName\x12\x1c\n" +
 	"\tcontainer\x18\x02 \x01(\tR\tcontainer\x12\x1a\n" +
-	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\x8b\x06\n" +
+	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\x8a\b\n" +
 	"\tBackupJob\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x12$\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x10.raft.BackupKindR\x04kind\x12-\n" +
@@ -6632,7 +6801,16 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x13last_audit_sequence\x18\r \x01(\x04R\x11lastAuditSequence\x12,\n" +
 	"\x12last_applied_index\x18\x0e \x01(\x04R\x10lastAppliedIndex\x12L\n" +
 	"\x12publication_intent\x18\x11 \x01(\v2\x1d.raft.BackupPublicationIntentR\x11publicationIntent\x129\n" +
-	"\vcredentials\x18\x12 \x01(\v2\x17.raft.BackupCredentialsR\vcredentials\"\xf1\x01\n" +
+	"\vcredentials\x18\x12 \x01(\v2\x17.raft.BackupCredentialsR\vcredentials\x12\x1f\n" +
+	"\vtotal_files\x18\x13 \x01(\x04R\n" +
+	"totalFiles\x12\x1b\n" +
+	"\tsst_files\x18\x14 \x01(\x04R\bsstFiles\x12,\n" +
+	"\x12sst_files_uploaded\x18\x15 \x01(\x04R\x10sstFilesUploaded\x12\x1f\n" +
+	"\vtotal_bytes\x18\x16 \x01(\x03R\n" +
+	"totalBytes\x12%\n" +
+	"\x0ebytes_uploaded\x18\x17 \x01(\x03R\rbytesUploaded\x12,\n" +
+	"\x12sst_bytes_uploaded\x18\x18 \x01(\x03R\x10sstBytesUploaded\x12\x1b\n" +
+	"\tsst_bytes\x18\x19 \x01(\x03R\bsstBytes\"\xf1\x01\n" +
 	"\vBackupOrder\x12.\n" +
 	"\x05start\x18\x01 \x01(\v2\x16.raft.BackupOrderStartH\x00R\x05start\x127\n" +
 	"\bcomplete\x18\x02 \x01(\v2\x19.raft.BackupOrderCompleteH\x00R\bcomplete\x12+\n" +
@@ -6659,7 +6837,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x11secret_access_key\x18\x02 \x01(\tR\x0fsecretAccessKey\"9\n" +
 	"\x16AzureBackupCredentials\x12\x1f\n" +
 	"\vaccount_key\x18\x01 \x01(\tR\n" +
-	"accountKey\"\xb5\x02\n" +
+	"accountKey\"\xb4\x04\n" +
 	"\x13BackupOrderComplete\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x12*\n" +
 	"\x11last_log_sequence\x18\x02 \x01(\x04R\x0flastLogSequence\x12.\n" +
@@ -6667,13 +6845,33 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x12last_applied_index\x18\x04 \x01(\x04R\x10lastAppliedIndex\x12%\n" +
 	"\x0efiles_uploaded\x18\x05 \x01(\x04R\rfilesUploaded\x12+\n" +
 	"\x11segments_uploaded\x18\x06 \x01(\x04R\x10segmentsUploaded\x12)\n" +
-	"\x10manifest_version\x18\a \x01(\tR\x0fmanifestVersion\"\xe5\x01\n" +
+	"\x10manifest_version\x18\a \x01(\tR\x0fmanifestVersion\x12\x1f\n" +
+	"\vtotal_files\x18\b \x01(\x04R\n" +
+	"totalFiles\x12\x1b\n" +
+	"\tsst_files\x18\t \x01(\x04R\bsstFiles\x12,\n" +
+	"\x12sst_files_uploaded\x18\n" +
+	" \x01(\x04R\x10sstFilesUploaded\x12\x1f\n" +
+	"\vtotal_bytes\x18\v \x01(\x03R\n" +
+	"totalBytes\x12%\n" +
+	"\x0ebytes_uploaded\x18\f \x01(\x03R\rbytesUploaded\x12,\n" +
+	"\x12sst_bytes_uploaded\x18\r \x01(\x03R\x10sstBytesUploaded\x12\x1b\n" +
+	"\tsst_bytes\x18\x0e \x01(\x03R\bsstBytes\"\xe4\x03\n" +
 	"\x17BackupPublicationIntent\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x12#\n" +
 	"\rmanifest_json\x18\x02 \x01(\fR\fmanifestJson\x12:\n" +
 	"\x19expected_manifest_version\x18\x03 \x01(\tR\x17expectedManifestVersion\x12+\n" +
 	"\x11store_incarnation\x18\x04 \x01(\tR\x10storeIncarnation\x12%\n" +
-	"\x0efiles_uploaded\x18\x05 \x01(\x04R\rfilesUploaded\"\xc2\x01\n" +
+	"\x0efiles_uploaded\x18\x05 \x01(\x04R\rfilesUploaded\x12\x1f\n" +
+	"\vtotal_files\x18\x06 \x01(\x04R\n" +
+	"totalFiles\x12\x1b\n" +
+	"\tsst_files\x18\a \x01(\x04R\bsstFiles\x12,\n" +
+	"\x12sst_files_uploaded\x18\b \x01(\x04R\x10sstFilesUploaded\x12\x1f\n" +
+	"\vtotal_bytes\x18\t \x01(\x03R\n" +
+	"totalBytes\x12%\n" +
+	"\x0ebytes_uploaded\x18\n" +
+	" \x01(\x03R\rbytesUploaded\x12,\n" +
+	"\x12sst_bytes_uploaded\x18\v \x01(\x03R\x10sstBytesUploaded\x12\x1b\n" +
+	"\tsst_bytes\x18\f \x01(\x03R\bsstBytes\"\xc2\x01\n" +
 	"\x19BackupPublishedCheckpoint\x12#\n" +
 	"\rmanifest_json\x18\x01 \x01(\fR\fmanifestJson\x12)\n" +
 	"\x10manifest_version\x18\x02 \x01(\tR\x0fmanifestVersion\x12(\n" +

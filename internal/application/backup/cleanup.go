@@ -199,7 +199,14 @@ func (c *Cleanup) reconcilePublicationWithStorage(ctx context.Context, job *raft
 	}
 	if bytes.Equal(actual, intent.GetManifestJson()) {
 		var result backupinfra.Result
-		result.FilesUploaded = int(intent.GetFilesUploaded()) // #nosec G115 -- Successful upload counts are bounded by the manifest file count.
+		result.FilesUploaded = int(intent.GetFilesUploaded())       // #nosec G115 -- Successful upload counts are bounded by the manifest file count.
+		result.TotalFiles = int(intent.GetTotalFiles())             // #nosec G115 -- The intent count was produced from a checkpoint file count.
+		result.SSTFiles = int(intent.GetSstFiles())                 // #nosec G115 -- The intent count was produced from a checkpoint file count.
+		result.SSTFilesUploaded = int(intent.GetSstFilesUploaded()) // #nosec G115 -- The intent count was produced from a checkpoint file count.
+		result.TotalBytes = intent.GetTotalBytes()
+		result.BytesUploaded = intent.GetBytesUploaded()
+		result.SSTBytes = intent.GetSstBytes()
+		result.SSTBytesUploaded = intent.GetSstBytesUploaded()
 		result.LastAppliedIndex = manifest.Checkpoint.LastAppliedIndex
 		result.LastLogSequence = manifest.Checkpoint.LastLogSequence
 		result.LastAuditSequence = manifest.Checkpoint.LastAuditSequence

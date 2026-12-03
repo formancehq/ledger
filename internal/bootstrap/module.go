@@ -2071,7 +2071,7 @@ func reconcileClusterPolicy(ctx context.Context, admission ctrl.Admission, store
 		// Same revision must carry the same payload; a divergence means the
 		// control plane assigned one revision to two policies. Surface it and do
 		// not re-propose (the FSM would reject it as a revision conflict).
-		if applied != nil && !applied.EqualVT(desired) {
+		if applied != nil && !sameClusterPolicyConfiguration(applied, desired) {
 			logger.Errorf("cluster policy revision %d is already applied with a different payload; bump --cluster-policy-revision to change it", appliedRev)
 		}
 
@@ -2104,6 +2104,14 @@ func sameClusterPolicyConfiguration(a, b *commonpb.ClusterPolicy) bool {
 	right.Revision = 0
 	left.CapabilityActivations = nil
 	right.CapabilityActivations = nil
+	// Older committed policies lack this additive field. Zero has the same
+	// semantics as the default until a higher policy revision sets a limit.
+	if left.GetBackupHistoryLimit() == 0 {
+		left.BackupHistoryLimit = 1000
+	}
+	if right.GetBackupHistoryLimit() == 0 {
+		right.BackupHistoryLimit = 1000
+	}
 
 	return left.EqualVT(right)
 }

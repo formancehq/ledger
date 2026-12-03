@@ -368,6 +368,29 @@ func TestRunBackup_ClassifiesStaleVsOrphanDeletions(t *testing.T) {
 	newManifest, err := ReadManifest(context.Background(), storage, ManifestKey(bucketID))
 	require.NoError(t, err)
 	newKeys := checkpointKeySet(newManifest)
+	var totalBytes, uploadedBytes, sstBytes, sstUploadedBytes int64
+	var sstFiles, sstUploaded int
+	for name, file := range newManifest.Checkpoint.Files {
+		totalBytes += file.Size
+		isSST := strings.HasSuffix(name, ".sst")
+		if isSST {
+			sstFiles++
+			sstBytes += file.Size
+		}
+		if _, reused := prevKeys[file.Key]; !reused {
+			uploadedBytes += file.Size
+			if isSST {
+				sstUploaded++
+				sstUploadedBytes += file.Size
+			}
+		}
+	}
+	require.Equal(t, totalBytes, second.TotalBytes)
+	require.Equal(t, uploadedBytes, second.BytesUploaded)
+	require.Equal(t, sstFiles, second.SSTFiles)
+	require.Equal(t, sstUploaded, second.SSTFilesUploaded)
+	require.Equal(t, sstBytes, second.SSTBytes)
+	require.Equal(t, sstUploadedBytes, second.SSTBytesUploaded)
 
 	expectedStale := 0
 	for k := range prevKeys {

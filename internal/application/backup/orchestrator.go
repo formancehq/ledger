@@ -306,6 +306,7 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 
 		return capabilities.FromPolicy(policy).Activations[capabilities.BackupNodeAffinity], nil
 	}
+
 	return o
 }
 
@@ -413,25 +414,8 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 		executor = previous.ExecutorNodeID
 	}
 	o.logger.WithFields(map[string]any{"executorNodeID": executor, "coordinatorNodeID": o.nodeID, "remote": executor != o.nodeID, "bucketID": dst.GetBucketId()}).Infof("backup executor selected")
-	result, err := o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, true, credentials)
-	if err == nil || executor == o.nodeID || ctx.Err() != nil {
-		return result, err
-	}
-	if _, ok := errors.AsType[*backupStartFailure](err); ok {
-		return nil, err
-	}
-	if _, ok := errors.AsType[*backupCompleteFailure](err); ok {
-		return nil, err
-	}
-	o.logger.WithFields(map[string]any{"executorNodeID": executor, "error": err}).Infof("remote backup failed; retrying on leader")
-	// Fail is committed before the second Start can acquire the destination.
-	// Re-read the current manifest version to handle a concurrent publisher.
-	previous, version, err = backup.ReadManifestVersioned(ctx, conditional, backup.ManifestKey(dst.GetBucketId()))
-	if err != nil {
-		return nil, fmt.Errorf("read manifest before local fallback: %w", err)
-	}
 
-	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, o.nodeID, true, credentials)
+	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, true, credentials)
 }
 
 func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, inventoryMode bool, typed ...*raftcmdpb.BackupCredentials) (*backup.Result, error) {
@@ -627,7 +611,14 @@ func (o *Orchestrator) publishWithIntent(ctx context.Context, storage backup.Sto
 	intent := &raftcmdpb.BackupPublicationIntent{
 		JobId: jobID, ManifestJson: data, ExpectedManifestVersion: expectedVersion,
 		StoreIncarnation: report.StoreIncarnation,
-		FilesUploaded:    uint64(report.Result.FilesUploaded), // #nosec G115 -- A successful upload count cannot be negative.
+		FilesUploaded:    uint64(report.Result.FilesUploaded),    // #nosec G115 -- A successful upload count cannot be negative.
+		TotalFiles:       uint64(report.Result.TotalFiles),       // #nosec G115 -- A successful file count cannot be negative.
+		SstFiles:         uint64(report.Result.SSTFiles),         // #nosec G115 -- A successful file count cannot be negative.
+		SstFilesUploaded: uint64(report.Result.SSTFilesUploaded), // #nosec G115 -- A successful upload count cannot be negative.
+		TotalBytes:       report.Result.TotalBytes,
+		BytesUploaded:    report.Result.BytesUploaded,
+		SstBytes:         report.Result.SSTBytes,
+		SstBytesUploaded: report.Result.SSTBytesUploaded,
 	}
 	if err := o.proposeAndWait(ctx, fullPublishIntent(intent)); err != nil {
 		// A timeout can mean the intent committed but its acknowledgement was
@@ -727,7 +718,14 @@ func fullComplete(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal)
 			LastLogSequence:   result.LastLogSequence,
 			LastAuditSequence: result.LastAuditSequence,
 			LastAppliedIndex:  result.LastAppliedIndex,
-			FilesUploaded:     uint64(result.FilesUploaded), // #nosec G115 -- The result counts successful file uploads and cannot be negative.
+			FilesUploaded:     uint64(result.FilesUploaded),    // #nosec G115 -- The result counts successful file uploads and cannot be negative.
+			TotalFiles:        uint64(result.TotalFiles),       // #nosec G115 -- A successful file count cannot be negative.
+			SstFiles:          uint64(result.SSTFiles),         // #nosec G115 -- A successful file count cannot be negative.
+			SstFilesUploaded:  uint64(result.SSTFilesUploaded), // #nosec G115 -- A successful upload count cannot be negative.
+			TotalBytes:        result.TotalBytes,
+			BytesUploaded:     result.BytesUploaded,
+			SstBytes:          result.SSTBytes,
+			SstBytesUploaded:  result.SSTBytesUploaded,
 		}},
 	})
 }

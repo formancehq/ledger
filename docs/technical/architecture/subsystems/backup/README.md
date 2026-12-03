@@ -25,15 +25,15 @@ durably committed locally; observing the active job alone is insufficient
 because the FSM exposes it while its Pebble batch is still pending. The leader
 rejects a remote checkpoint below that index before publishing its manifest.
 This readiness wait is limited to 30 seconds. Heartbeats begin only after it
-succeeds; on timeout the follower reports failure and the leader falls back
-to a local backup. If the failure report cannot be written, the unrenewed
+succeeds; on timeout the follower reports failure and the leader records a
+failed job. If the failure report cannot be written, the unrenewed
 45-second lease expires instead.
 The leader alone validates that result and conditionally publishes the manifest
 using the previous ETag. It then proposes `BackupOrder.Complete`. A follower
 never publishes the manifest or deletes objects. If the selected node cannot
-start, loses its heartbeat, or fails, the leader proposes Fail and starts a new
-local job. Azure uses this path after `BackupNodeAffinity` activates; until
-then it remains leader-local. Explicit
+start, loses its heartbeat, or fails, the leader proposes Fail and returns the
+error. The next scheduled backup may select another node. Azure uses this path
+after `BackupNodeAffinity` activates; until then it remains leader-local. Explicit
 S3 or Azure credentials are carried in the Start order and active job so the
 assigned follower can use them; V1
 stores them **in plaintext in Raft logs and active transient state**. Terminal
@@ -52,7 +52,7 @@ After `BackupNodeAffinity` activates on every member, Raft also holds the
 last published manifest and ETag per destination and the
 last SST inventory per executor node. Ordinary backups read the previous
 manifest and ETag from that committed state. They read object storage only to
-bootstrap an existing chain without a Raft record, on a remote fallback, or to reconcile a
+bootstrap an existing chain without a Raft record, or to reconcile a
 publication. A node's inventory is usable only when its local
 `STORE_INCARNATION` sidecar matches the incarnation recorded with the backup.
 The sidecar survives process restarts and rotates before a checkpoint replaces
@@ -73,9 +73,17 @@ committing a fenced `Fail`. The old writer's conditional `PutObject` then
 fails. A failed S3 read or fence leaves the slot occupied for a later cleanup
 retry. On a chain with no prior restore point the fence is a manifest without
 checkpoint files, which restore rejects until the next successful backup
-replaces it. A fallback job starts only after the previous job terminates in
-Raft. Local object-store jobs also keep explicit credentials in their active Raft job so
+replaces it. Local object-store jobs also keep explicit credentials in their active Raft job so
 a successor can reconcile after leader failure; terminal history removes them.
+
+Terminal jobs are retained under `SubTransientBackupJobHistory`, ordered by
+completed Raft index and destination key. The committed `ClusterPolicy` limit
+prunes the oldest keys in the same apply batch as completion or failure, and a
+policy decrease prunes them at policy apply. Recovery rebuilds the ordered key
+index before apply resumes; the hot path never scans Pebble. The
+`ClusterService.ListBackupHistory` read returns bounded records from a local
+replica, newest first. It exposes counters and failure messages, but no
+credentials or publication manifests. Cross-cluster restore clears the history.
 
 The leader's remote lease is identified by the existing
 `(job_id, started_at_applied_index, executor_node_id)` tuple. The heartbeat

@@ -1459,6 +1459,11 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 				return nil, fmt.Errorf("applying unified cluster configuration: %w", err)
 			}
 		}
+		if limit := fsm.backupHistoryLimit(); limit != 0 {
+			if err := fsm.Registry.BackupJobs.PruneHistory(batch, limit); err != nil {
+				return nil, err
+			}
+		}
 
 		return result, nil
 	}
