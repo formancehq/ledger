@@ -462,7 +462,7 @@ func TestCancelDownloadAndShutdownCanCompete(t *testing.T) {
 	server.Shutdown()
 }
 
-func TestRestoreRestartAllowsNewDownloadAfterInterruptedValidation(t *testing.T) {
+func TestRestoreRestartAllowsNewDownload(t *testing.T) {
 	t.Parallel()
 	manifest, objects := restoreCheckpointFixture(t)
 	manifestData, err := json.Marshal(manifest)
@@ -508,14 +508,6 @@ func TestRestoreRestartAllowsNewDownloadAfterInterruptedValidation(t *testing.T)
 	}
 	first := newServer()
 	download(first)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	stream := NewMockServerStreamingServer[restorepb.ValidateRestoreEvent](gomock.NewController(t))
-	stream.EXPECT().Context().Return(ctx).AnyTimes()
-	stream.EXPECT().Send(gomock.Any()).Return(nil).AnyTimes()
-	require.ErrorIs(t, first.ValidateRestore(&restorepb.ValidateRestoreRequest{}, stream), context.Canceled)
-	_, err = first.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
-	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	_, err = first.StartDownloadBackup(t.Context(), &restorepb.StartDownloadBackupRequest{})
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	first.Shutdown()

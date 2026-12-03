@@ -99,8 +99,8 @@ recover the existing cluster safely.
    outside the cluster and region failure domain.
 3. Retain the credentials, encryption/signing material, and compatible Ledger
    binary required by the restore procedure.
-4. Exercise `restore validate`, a full bootstrap of production-sized data, and
-   historical reads.
+4. Exercise a full bootstrap of production-sized data, run `ledgerctl store check`
+   after normal startup and before opening client traffic, and test historical reads.
 5. During an incident, fence the old cluster before force-removing members or
    bringing up a replacement cluster.
 6. After recovery, add replacement nodes, wait for them to catch up, and verify

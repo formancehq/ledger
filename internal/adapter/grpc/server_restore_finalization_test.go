@@ -152,33 +152,6 @@ func TestFinalizeRestoreWithoutCheckerPublishesCompleteCheckpoint(t *testing.T) 
 	requirePublishedRestore(t, server)
 }
 
-func TestFinalizeRestoreWaitsForRequestedValidation(t *testing.T) {
-	t.Parallel()
-	server := stagedFinalizationServer(t)
-	server.mu.Lock()
-	server.validationAttempted = true
-	server.validating = true
-	server.mu.Unlock()
-	_, err := server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
-	require.Equal(t, codes.FailedPrecondition, status.Code(err))
-	require.Contains(t, status.Convert(err).Message(), "still running")
-	server.mu.Lock()
-	server.validating = false
-	server.mu.Unlock()
-	_, err = server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
-	require.Equal(t, codes.FailedPrecondition, status.Code(err))
-	require.Contains(t, status.Convert(err).Message(), "has not passed")
-	marker, err := node.ReadRestoredMarker(server.dataDir)
-	require.NoError(t, err)
-	require.Nil(t, marker)
-	server.mu.Lock()
-	server.validated = true
-	server.mu.Unlock()
-	_, err = server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
-	require.NoError(t, err)
-	requirePublishedRestore(t, server)
-}
-
 func TestFinalizeRestoreConcurrentRPCPreservesPublishedCheckpoint(t *testing.T) {
 	t.Parallel()
 

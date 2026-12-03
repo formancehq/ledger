@@ -133,7 +133,6 @@ func TestFinalizeRestore_StrictSigningSecondCheckpointParity(t *testing.T) {
 	require.NoError(t, err)
 	server.stagingStore = staging
 	server.downloaded = true
-	server.validated = true
 	_, err = server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
 	require.NoError(t, err)
 	checkpoint, err := dal.OpenDirect(filepath.Join(server.dataDir, "checkpoints", "0"), noopLogger{})

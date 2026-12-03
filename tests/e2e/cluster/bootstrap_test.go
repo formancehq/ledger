@@ -256,7 +256,7 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 			Expect(err.Error()).To(ContainSubstring("checkpoints"))
 		})
 
-		It("should bootstrap with --validate --yes", func() {
+		It("should bootstrap with --yes", func() {
 			cmd := store.NewBootstrapCommand()
 			cmd.SetArgs([]string{
 				"--s3-bucket", bootstrapS3Bucket,
@@ -264,7 +264,6 @@ var _ = Describe("Bootstrap from backup", Ordered, func() {
 				"--s3-endpoint", minioEndpoint,
 				"--bucket-id", bootstrapBucketID,
 				"--data-dir", bootstrapDataDir,
-				"--validate",
 				"--yes",
 			})
 

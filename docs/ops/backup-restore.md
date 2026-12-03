@@ -453,43 +453,7 @@ See [server termination](cli.md#server-termination) for startup-unwind and zero
 timeout behavior. Staging-store close errors are logged under the existing close
 policy and are not returned by the restore stop hook.
 
-### Step 2: Validate (Optional)
-
-Checker validation is an operator-invoked integrity check, outside the normal
-request-processing path. During restore it checks the staged data before it
-becomes live: `restore validate` invokes it through the restore-mode server's
-gRPC API, while offline `store bootstrap --validate` runs it without a server.
-It is optional before `FinalizeRestore`.
-
-For recovery and restore drills, run validation after checkpoint download completes, before finalization. Investigate any reported integrity errors
-before proceeding. The numbered workflow is the recommended operational
-sequence; if validation is requested, the server requires it to succeed before finalization.
-
-```bash
-ledgerctl restore validate
-```
-
-| Flag | Required | Description |
-|------|----------|-------------|
-| `--timeout` | No | Request timeout (default: 50s) |
-
-Calls `RestoreService.ValidateRestore` (server-streaming). The server uses the retained staging Pebble handle and runs the full integrity checker (`check.Checker`). For each projection its passes cover, the checker re-derives the expected state from the audit chain and compares it with what the staging store holds. The passes cover the audit hash chain, log sequence continuity, volumes per `(ledger, account, asset, color)` (each color bucket is checked separately), metadata, transaction state, reversions, idempotency outcomes, the index registry and signing keys; see [Checker](../technical/architecture/subsystems/checker/checker.md#the-verification-passes) for the complete list. A successful validation says nothing about the fields the checker does not verify, such as transaction `insertedAt` / `updatedAt` in ledger-log payloads, per-replica index version state and read-index contents; see [What is not verified](../technical/architecture/subsystems/checker/checker.md#what-is-not-verified).
-
-Progress events (percentage) and error events are streamed back to the client in real time.
-The checker can require substantial memory on large checkpoints; if it cannot
-complete, restart the server in restore mode and download the checkpoint
-again. The new staging generation can then be finalized without requesting
-validation.
-This only establishes that the manifest is supported, checkpoint files were
-confined to staging and matched their declared sizes and SHA-256 object keys,
-Pebble opened the completed staging store, and the source persisted config
-is present before preparation removes it. It does not establish business
-consistency or audit-chain integrity. The backup producer does not run Checker
-after creating a backup.
-
-> **This is the same checker used by `ledgerctl store check` during normal operations.**
-
-### Step 3: Preview
+### Step 2: Preview
 
 ```bash
 ledgerctl restore preview
@@ -505,7 +469,7 @@ Calls `RestoreService.PreviewRestore` (unary). Returns a summary of the staged d
 - Last log sequence
 - Number of ledgers and their names
 
-### Step 4: Finalize
+### Step 3: Finalize
 
 ```bash
 # With confirmation prompt
@@ -522,21 +486,14 @@ ledgerctl restore finalize --yes
 
 Calls `RestoreService.FinalizeRestore` (unary). This commits the staged backup as live data.
 
-`FinalizeRestore` does not run Checker. After a complete download, it may run
-without `ValidateRestore`. If validation was attempted on this staging generation,
-it must finish successfully before finalization; a failed, canceled, or interrupted
-validation blocks finalization until a successful validation retry. To
-start a new download, restart the server in restore mode and download the
-checkpoint again; the restart clears the in-memory validation verdict.
-During an RC rolling upgrade, an older
-restore-mode server still requires validation; use the new server binary for
-the optional workflow. The gRPC messages and revision 40 are unchanged, and
-this restore-only decision does not alter Raft apply or persisted formats.
-For a manual business check, use:
-
-```bash
-ledgerctl restore validate && ledgerctl restore finalize
-```
+`FinalizeRestore` does not run Checker. A completed download verifies checkpoint
+format, confined paths, file sizes, and SHA-256, and finalization requires the
+source persisted config to be present. These checks do not prove audit-chain or
+business consistency. The published `ValidateRestore` RPC remains on the RC wire
+contract but returns `Unimplemented`; the CLI command has been removed. During a
+rolling upgrade, an older restore-mode server can still require validation. Use
+the new server binary for this flow. The gRPC messages and revision 40 are
+unchanged; no persisted format or Raft apply semantics change.
 
 Finalization performs these steps:
 
@@ -549,7 +506,7 @@ Finalization performs these steps:
 
 One finalization owns the staged generation from preparation through publication and cleanup. A concurrent call fails with `FailedPrecondition` without changing the owner's staging or checkpoint. A repeated call after success also fails because the staging handle is gone; it does not return success again. Shutdown waits for an admitted finalizer before closing restore resources.
 
-If preparation fails, the staging handle remains open and the marker is absent; the staged bytes may already have changed if Pebble committed before reporting an error. Finalization can be retried in the same restore-mode process: the source persisted-config presence check is retained for this staging handle even if preparation removed that config before a flush failure. If publication fails after the handle closes, staging files remain but cannot be finalized again in the same server process. A marker-write failure removes the newly placed checkpoint; if that rollback fails, remove the leftover checkpoint manually. Restart restore mode with a fresh target and repeat download before retrying; run validation again if needed. Never treat a failed finalization as a committed restore.
+If preparation fails, the staging handle remains open and the marker is absent; the staged bytes may already have changed if Pebble committed before reporting an error. Finalization can be retried in the same restore-mode process: the source persisted-config presence check is retained for this staging handle even if preparation removed that config before a flush failure. If publication fails after the handle closes, staging files remain but cannot be finalized again in the same server process. A marker-write failure removes the newly placed checkpoint; if that rollback fails, remove the leftover checkpoint manually. Restart restore mode with a fresh target and repeat download before retrying. Never treat a failed finalization as a committed restore.
 
 On next startup, `ScanLatestCheckpointID()` scans the `checkpoints/` directory for the highest numbered subdirectory to find the active checkpoint.
 
@@ -569,10 +526,6 @@ Client                       Restore Server                    Disk / S3
   |    (poll every 3s)            |                               |
   |--- GetDownloadStatus -------->|                               |
   |<-- {SUCCEEDED} ---------------|                               |
-  |                               |                               |
-  |--- ValidateRestore ---------->|                               |
-  |    (stream events)            |--- check.Checker.Check() ---->|
-  |<-- progress/error ------------|    (read-only staging DB)     |
   |                               |                               |
   |--- PreviewRestore ----------->|                               |
   |<-- summary -------------------|--- OpenReadOnly(staging) ---->|
@@ -595,12 +548,12 @@ Client                       Restore Server                    Disk / S3
 
 ## Offline Bootstrap
 
-An alternative to the 4-step gRPC restore flow. The `store bootstrap` command builds a ready-to-use data directory by downloading backup files directly from S3 or Azure Blob Storage — no server required.
+An alternative to the 3-step gRPC restore flow. The `store bootstrap` command builds a ready-to-use data directory by downloading backup files directly from S3 or Azure Blob Storage — no server required.
 
 ### CLI Command
 
 ```bash
-ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-1 --data-dir ./fresh-data [--validate] [--yes]
+ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-1 --data-dir ./fresh-data [--yes]
 ```
 
 | Flag | Default | Description |
@@ -617,7 +570,6 @@ ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-
 | `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
 | `--bucket-id` | | Namespace prefix for backup files (default: uses cluster-id from config) |
 | `--data-dir` | | Target data directory (required, must be fresh) |
-| `--validate` | `false` | Run Checker after checkpoint download and before finalization; abort on validation failure |
 | `-y, --yes` | `false` | Skip confirmation prompt |
 
 ### How It Works
@@ -625,18 +577,17 @@ ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-
 1. **Fresh directory guard**: Rejects a `RESTORED` marker, live database or incompatible checkpoint layout. A lone unmarked `checkpoints/0` from interrupted finalization is reclaimed before downloading.
 2. **Download**: Reads the manifest from the configured backend, creates or opens the selected data directory, then inspects `restore-staging/` with rooted `Lstat`. An existing symlink (even to a target inside the data directory) or non-directory is rejected. Any old real staging directory is removed through the data-directory root before a fresh directory is created and opened. Downloads checkpoint files sequentially through a filesystem root opened on staging. Each manifest filename is converted from slash-separated form and must be lexically local before parent creation, object lookup or file creation for that entry. Rooted parent and file creation reject symlink escapes. Each checkpoint file is verified against its manifest size and the sha256 in its object key; a mismatch aborts bootstrap and names the file. An export-only manifest is rejected before staging.
 3. **Preview**: Opens the staging as a read-only Pebble database, reads metadata (last applied index, timestamp, ledger list), and displays a summary table.
-4. **Validate** (optional): If `--validate` is set, runs the full integrity checker (`check.Checker`) -- the same checker used by `store check` and `restore validate`. Execution failures or reported integrity errors abort bootstrap before confirmation, preparation, and finalization. Without this flag, bootstrap skips Checker entirely.
-5. **Confirm**: Unless `--yes` is set, prompts for user confirmation.
-6. **Prepare**: Clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index back as the destination genesis boundary (the restored genesis' WAL-snapshot index). Global business and governance state and the attribute zone remain intact.
-7. **Finalize**: After closing the prepared store and rereading its metadata, hard-links staging into a temporary checkpoint directory and renames it to `{data-dir}/checkpoints/0`. Only then writes the atomic `RESTORED` commit marker. A marker-write failure attempts to remove the placed checkpoint; remove it manually if rollback fails.
-8. **Cleanup**: Removes the staging directory. A cleanup error is reported as a warning after the restore has committed.
+4. **Confirm**: Unless `--yes` is set, prompts for user confirmation.
+5. **Prepare**: Clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index back as the destination genesis boundary (the restored genesis' WAL-snapshot index). Global business and governance state and the attribute zone remain intact.
+6. **Finalize**: After closing the prepared store and rereading its metadata, hard-links staging into a temporary checkpoint directory and renames it to `{data-dir}/checkpoints/0`. Only then writes the atomic `RESTORED` commit marker. A marker-write failure attempts to remove the placed checkpoint; remove it manually if rollback fails.
+7. **Cleanup**: Removes the staging directory. A cleanup error is reported as a warning after the restore has committed.
 
 Use the target directory exclusively while this offline command runs. Every
 attempt discards prior staging before downloading checkpoint files, including
 after an incomplete attempt. This prevents stale files from a prior attempt
 from mixing with the current checkpoint. Reset failure aborts before publication;
 old staging may be partly removed or absent. A download failure can leave
-partially downloaded staging. Validation failure or EOF at confirmation leaves
+partially downloaded staging. EOF at confirmation leaves
 a fully downloaded but unprepared checkpoint. A preparation failure may leave
 partially prepared staging. None of these states is activated; the next
 invocation resets staging again. An explicit negative
@@ -644,33 +595,33 @@ confirmation instead attempts to remove staging. The existing freshness and
 `RESTORED` marker guards still apply: retries do not repair an already finalized
 restore.
 
-The download roots close before preview, validation, confirmation
+The download roots close before preview, confirmation
 and finalization. Download rejection is per entry: earlier files and partial
 bytes can remain after an error, with no immediate cleanup. A failed download
 reaches none of the later steps. Size/hash verification detects object corruption;
 it does not authenticate manifest filenames or replace destination confinement.
 
-Use `--validate` for recovery and restore drills so integrity checks succeed
-before the data is finalized. Its default of `false` makes it opt-in; successful
-bootstrap without this flag is not evidence that Checker passed.
+Bootstrap does not run Checker. After normal startup, an operator can run
+`ledgerctl store check` before opening client traffic; see
+[post-restore checking](#post-restore-checking).
 
 ### When to Use
 
 - **Scripted disaster recovery**: No need to start a server in `--restore` mode.
 - **CI/CD pipelines**: Single command, non-interactive with `--yes`.
 
-For the gRPC-based flow with S3 download and remote validation, see the [Restore](#restore) section above.
+For the gRPC-based flow with S3 download, see the [Restore](#restore) section above.
 
 ### Example
 
 ```bash
 # ── On a fresh machine ──
 
-# 1. Bootstrap from S3 backup (with validation)
-ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-1 --data-dir ./fresh-data --validate --yes
+# 1. Bootstrap from S3 backup
+ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-1 --data-dir ./fresh-data --yes
 
 # Or from Azure Blob Storage
-ledgerctl store bootstrap --driver azure --azure-account-name myaccount --azure-account-key <key> --azure-container backups --data-dir ./fresh-data --validate --yes
+ledgerctl store bootstrap --driver azure --azure-account-name myaccount --azure-account-key <key> --azure-container backups --data-dir ./fresh-data --yes
 
 # 2. Start the server normally
 ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
@@ -704,6 +655,24 @@ On startup, the node detects the `RESTORED` marker in `NewNode()`:
 
 This ensures the Raft index is properly aligned with the restored data.
 
+### Post-Restore Checking
+
+If the recovery procedure requires a business integrity check, keep client
+traffic blocked after normal startup and run the on-demand checker through the
+operator-accessible gRPC port:
+
+```bash
+ledgerctl --server localhost:9999 store check --timeout 30m
+```
+
+Inspect the result and open client traffic only after a successful check. The
+plain command exits non-zero on reported integrity errors; structured output
+must be inspected for `valid: false` because it does not use that exit status.
+The checker verifies its documented audit-bound projections, not every
+technical dataset. Large checks can exhaust memory or exceed the timeout;
+allocate resources accordingly. A failed or interrupted check does not undo a
+completed restore. Keep traffic blocked and investigate before opening it.
+
 ### RESTORED Marker
 
 The `RESTORED` file is a JSON file written to the data directory during `FinalizeRestore`:
@@ -729,7 +698,7 @@ The `RESTORED` file is a JSON file written to the data directory during `Finaliz
 | **Consistent snapshot** | Backup checkpoint is created as a direct Pebble checkpoint. Boundaries are always up-to-date in Pebble (written on every commit), so the checkpoint is consistent without Raft consensus or FSM gating. |
 | **Content deduplication** | Every checkpoint file is hashed; identical content is reused, and unreferenced objects are pruned after manifest publication. |
 | **Self-contained on restore** | During restore finalize, the applied index is preserved as the genesis boundary and persisted config and bloom blocks are reset (Global-zone); the attribute zone is preserved byte-for-byte. The new log's index space starts at the boundary; nothing depends on the original cluster's later Raft indices. |
-| **Data integrity (content, when requested)** | `ValidateRestore` runs the full integrity checker: log sequence continuity, volume balance verification, metadata consistency. |
+| **Checkpoint transfer integrity** | Manifest paths are confined to staging; each downloaded file must match its declared size and content-addressed SHA-256. These checks do not authenticate a coordinated rewrite of manifest and objects or verify business state. |
 | **Fresh directory required** | Restore mode refuses to start if existing checkpoints are found in `checkpoints/`, preventing accidental overwrites. |
 | **Atomic finalize** | Checkpoint placement uses `HardLink()` (temp directory + atomic `os.Rename`) for crash safety. |
 | **Idempotent marker** | The RESTORED marker is consumed exactly once on the next normal boot, then deleted. |
@@ -748,13 +717,12 @@ ledgerctl store backup --driver s3 --s3-bucket my-bucket --s3-region us-east-1
 # ── On a fresh server ──
 
 # 2a. OPTION A: Offline bootstrap (no server needed, downloads from S3)
-ledgerctl store bootstrap --s3-bucket my-bucket --s3-region us-east-1 --data-dir ./fresh-data --validate --yes
+ledgerctl store bootstrap --s3-bucket my-bucket --s3-region us-east-1 --data-dir ./fresh-data --yes
 ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999
 
-# 2b. OPTION B: Online restore (4-step gRPC flow, downloads from S3)
+# 2b. OPTION B: Online restore (3-step gRPC flow, downloads from S3)
 ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --restore --grpc-port 9999
 ledgerctl --server localhost:9999 restore download --s3-bucket my-bucket --s3-region us-east-1
-ledgerctl --server localhost:9999 restore validate
 ledgerctl --server localhost:9999 restore finalize --yes
 # Stop restore server, then restart normally:
 ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootstrap --wal-dir ./fresh-wal --grpc-port 9999

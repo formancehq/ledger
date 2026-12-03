@@ -82,12 +82,15 @@ field-specific errors remain available and can now identify corruption in either
 canonical or global ledger rows, including retained tombstones. Older protobuf
 clients can decode the numeric enum value but may not have its symbolic name;
 consumers must treat an unknown error type in a check error event as an integrity
-failure. `ValidateRestore` detects the same corruption through its existing
-message-only `ValidateRestoreError` events; that stream exposes no error-type
-enum. Updating generated bindings provides the new `CheckStore` error name. Request and response
+failure. The published `ValidateRestore` method and messages remain on the RC
+wire contract, but the method now returns `Unimplemented`. Operators can call
+`CheckStore` after normal startup and before exposing client traffic. Updating
+generated bindings provides the new `CheckStore` error name. Request and response
 envelopes, existing enum numbers, HTTP routes and protocol metadata are unchanged.
-This checker-only change writes no persisted state and changes no Raft apply
-semantics, so it requires no data migration or mixed-version apply transition.
+Older restore-mode servers can still require validation before finalization
+during a rolling upgrade. This behavior change writes no persisted state and
+changes no Raft apply semantics, so it requires no data migration or
+mixed-version apply transition.
 
 The prepared-query `LIST` pagination correction retains revision 40 and the
 published protobuf wire contract. Every entry point now defaults zero to 100

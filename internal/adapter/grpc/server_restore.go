@@ -16,11 +16,9 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
-	"github.com/formancehq/ledger/v3/internal/application/check"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
-	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -116,11 +114,6 @@ type RestoreServiceServerImpl struct {
 	stopping       bool
 	downloading    bool
 	downloaded     bool
-	validating     bool
-	validated      bool
-	// validationAttempted belongs to the current downloaded staging generation.
-	// Once the operator requests Checker, only a successful run permits finalize.
-	validationAttempted bool
 	// sourceConfigChecked remains true for this staging handle after the first
 	// finalize attempt. Preparation may commit its deletion before Flush fails.
 	sourceConfigChecked bool
@@ -141,7 +134,7 @@ type RestoreServiceServerImpl struct {
 	// stagingStore is the read-write Pebble handle on the staging directory,
 	// opened by the download job once the data is in place and the export
 	// segments have been applied, and kept alive for the rest of the restore
-	// lifecycle. ValidateRestore, PreviewRestore, and FinalizeRestore all
+	// lifecycle. PreviewRestore and FinalizeRestore
 	// reuse it instead of re-opening the staging Pebble in the same process
 	// — Pebble v2 forbids that (vfs/file_lock_unix.go: "lock held by current
 	// process"), and even if it did not, repeatedly warming up the table
@@ -283,107 +276,12 @@ func (s *RestoreServiceServerImpl) closeStagingStore() {
 	}
 
 	s.stagingStore = nil
-	s.validated = false
 }
 
-// ValidateRestore runs integrity checks on the staged backup data.
-func (s *RestoreServiceServerImpl) ValidateRestore(_ *restorepb.ValidateRestoreRequest, stream ggrpc.ServerStreamingServer[restorepb.ValidateRestoreEvent]) error {
-	if err := s.beginRequest(); err != nil {
-		return err
-	}
-	defer s.endRequest()
-
-	s.mu.Lock()
-	downloaded := s.downloaded
-	store := s.stagingStore
-	if downloaded && store != nil {
-		if s.finalizing {
-			s.mu.Unlock()
-
-			return status.Error(codes.FailedPrecondition, "restore finalization is already running")
-		}
-		if s.validating {
-			s.mu.Unlock()
-
-			return status.Error(codes.FailedPrecondition, "restore validation is already running")
-		}
-		s.validating = true
-		s.validationAttempted = true
-		s.validated = false
-	}
-	s.mu.Unlock()
-
-	if !downloaded || store == nil {
-		return status.Error(codes.FailedPrecondition, "no backup downloaded; download a backup first")
-	}
-
-	validationPassed := false
-	defer func() {
-		s.mu.Lock()
-		if s.stagingStore == store && s.downloaded {
-			s.validated = validationPassed
-		}
-		s.validating = false
-		s.mu.Unlock()
-	}()
-
-	// A complete staged checkpoint includes its source persisted config; the
-	// checker independently reads the audit key from the staged store. The
-	// destination may have a different operational cluster ID.
-	persisted, err := query.ReadPersistedConfig(store)
-	if err != nil {
-		return internalGRPCError(stream.Context(), s.logger, fmt.Errorf("reading staged backup config: %w", err))
-	}
-
-	if persisted == nil {
-		return status.Error(codes.FailedPrecondition, "staged backup has no persisted config; cannot validate audit chain")
-	}
-
-	attrs := attributes.New()
-	// No cold reader on this path: it validates a staged backup store, so the
-	// idempotency pass verifies against the full audit history.
-	checker := check.NewChecker(store, attrs, s.logger)
-
-	validationErrors := 0
-	var sendErr error
-	checkErr := checker.Check(stream.Context(), func(event *servicepb.CheckStoreEvent) {
-		var restoreEvent restorepb.ValidateRestoreEvent
-
-		switch t := event.GetType().(type) {
-		case *servicepb.CheckStoreEvent_Progress:
-			restoreEvent.Type = &restorepb.ValidateRestoreEvent_Progress{
-				Progress: &restorepb.ValidateRestoreProgress{
-					LogsChecked: t.Progress.GetLogsChecked(),
-					TotalLogs:   t.Progress.GetTotalLogs(),
-				},
-			}
-		case *servicepb.CheckStoreEvent_Error:
-			validationErrors++
-			restoreEvent.Type = &restorepb.ValidateRestoreEvent_Error{
-				Error: &restorepb.ValidateRestoreError{
-					Message: t.Error.GetMessage(),
-				},
-			}
-		}
-
-		if err := stream.Send(&restoreEvent); err != nil && sendErr == nil {
-			sendErr = err
-			s.logger.WithFields(map[string]any{"error": err}).Errorf("Failed to send validate event")
-		}
-	})
-	if checkErr != nil {
-		return checkErr
-	}
-	if sendErr != nil {
-		return sendErr
-	}
-	if err := stream.Context().Err(); err != nil {
-		return err
-	}
-
-	validationPassed = validationErrors == 0
-
-	return nil
+// ValidateRestore remains on the published RC wire contract. The staged-store
+// checker was removed from restore mode; use CheckStore after normal startup.
+func (*RestoreServiceServerImpl) ValidateRestore(_ *restorepb.ValidateRestoreRequest, _ ggrpc.ServerStreamingServer[restorepb.ValidateRestoreEvent]) error {
+	return status.Error(codes.Unimplemented, "restore validation is unavailable; start normally and run ledgerctl store check")
 }
 
 // PreviewRestore returns a summary of the staged backup data.
@@ -469,24 +367,11 @@ func (s *RestoreServiceServerImpl) FinalizeRestore(ctx context.Context, _ *resto
 	s.mu.Lock()
 	downloaded := s.downloaded
 	store := s.stagingStore
-	validating := s.validating
-	validated := s.validated
-	validationAttempted := s.validationAttempted
 	sourceConfigChecked := s.sourceConfigChecked
 	if !downloaded || store == nil {
 		s.mu.Unlock()
 
 		return nil, status.Error(codes.FailedPrecondition, "no backup downloaded; download a backup first")
-	}
-	if validating {
-		s.mu.Unlock()
-
-		return nil, status.Error(codes.FailedPrecondition, "restore validation is still running")
-	}
-	if validationAttempted && !validated {
-		s.mu.Unlock()
-
-		return nil, status.Error(codes.FailedPrecondition, "requested restore validation has not passed")
 	}
 	if s.finalizing {
 		s.mu.Unlock()

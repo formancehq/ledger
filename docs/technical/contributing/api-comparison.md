@@ -214,14 +214,15 @@ and [client upgrade behavior](../../ops/upgrades.md#metadata-limit-replay-recove
 
 ## Ledger integrity checking
 
-The v3 gRPC `CheckStore` and `ValidateRestore` streams verify canonical and global
-ledger policy rows independently against audited FSM replay, including retained
-tombstones. `CheckStore`'s additive `LEDGER_INFO_MISMATCH` enum value (32) reports identity,
+The v3 gRPC `CheckStore` stream verifies canonical and global ledger policy rows
+independently against audited FSM replay, including retained tombstones.
+`CheckStore`'s additive `LEDGER_INFO_MISMATCH` enum value (32) reports identity,
 deletion-state, mode and mirror-source mismatches; existing field-specific error
 types remain. Protocol revision stays 40. Clients must retain failure semantics
 for unknown numeric error types; refreshed bindings expose the new symbolic name.
-`ValidateRestore` reports the same corruptions through its existing message-only
-`ValidateRestoreError` events, without an error-type enum.
+The published `ValidateRestore` method and messages remain on the RC wire
+contract, but the method now returns `Unimplemented`. Operators can invoke
+`CheckStore` after normal startup and before opening client traffic.
 See [protocol compatibility](../architecture/subsystems/api/protocol-compatibility.md).
 There is no HTTP endpoint or envelope change, and v2 has no equivalent integrity
 stream requiring endpoint parity.

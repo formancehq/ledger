@@ -6,13 +6,12 @@ with history and reports a hash mismatch for a different valid key. The key
 travels with restored history independently of the destination cluster ID;
 see [audit-chain.md](audit-chain.md) for the trust boundary.
 
-The restore-mode `restore validate` command invokes this checker manually on
-staging. It is not run after backup creation or automatically during restore
-finalization. A completed download checks checkpoint format, path confinement,
-file size, and SHA-256; it does not prove audit or business consistency. Large
-checks may exhaust available memory. If an attempted validation fails or is
-interrupted, the same staging generation cannot be finalized until a successful
-retry.
+The checker is not run after backup creation, during restore finalization, or
+by offline bootstrap. After normal startup, an operator may run
+`ledgerctl store check` before opening client traffic. A completed download
+checks checkpoint format, path confinement, file size, and SHA-256; it does not
+prove audit or business consistency. Large checks may exhaust available
+memory. A failed post-restore check does not undo the restore.
 
 The checker (`internal/application/check`) is the integrity verification subsystem. It does **not** sit on the request path — it is invoked on demand via gRPC (`BucketService.CheckStore`) and produces a stream of `CheckStoreEvent`s describing any divergence between the persisted projections and what the audit chain says they should hold.
 

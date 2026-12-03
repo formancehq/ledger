@@ -10,7 +10,7 @@
 #   1. flushed checkpoint backup at the quiesce point (exec ledgerctl in a ledger pod)
 #   2. tear the cluster down: delete the Cluster CR and every PVC
 #   3. re-create the Cluster in restore mode (1 replica), exec
-#      `ledgerctl restore download` + `restore validate` + `restore finalize`
+#      `ledgerctl restore download` + `restore finalize`
 #   4. flip the Cluster back to normal mode: pod 0 self-bootstraps from the
 #      restored store (RESTORED marker), the other replicas join fresh and
 #      snapshot-install the restored state
@@ -157,17 +157,6 @@ download_step() {
 	return 1
 }
 
-# Once validation is requested, finalize refuses the staged backup until it
-# passes. Read success from the CLI's verdict line rather than its exit status:
-# the race-instrumented ledgerctl can exit non-zero after a clean validation.
-validate_step() {
-	local out
-	out=$(exec_ledgerctl "$POD_PREFIX-0" "restore validate" 2>&1)
-	case "$out" in *"Backup is valid"*) return 0 ;; esac
-	log "validate attempt failed: $(step_failure "$out")"
-	return 1
-}
-
 finalize_step() {
 	local out
 	out=$(exec_ledgerctl "$POD_PREFIX-0" "restore finalize --yes" 2>&1) && {
@@ -192,7 +181,7 @@ finalize_step() {
 # restore_commit_proof verifies the server's durable finalization boundary.
 # RESTORED is written only after checkpoints/0 is atomically published, and the
 # restore-mode PVC is fresh for each cycle, so this proof belongs to the backup
-# just downloaded and validated rather than to a stale prior restore.
+# just downloaded rather than to a stale prior restore.
 restore_commit_proof() {
 	local marker
 	marker=$(k exec "$POD_PREFIX-0" -c ledger -- /bin/sh -c \
@@ -208,7 +197,6 @@ restore_from_backup() {
 	wait_pod_running "$POD_PREFIX-0" || { log "restore-mode pod never ran"; return 1; }
 
 	retry 5 download_step || { log "restore download failed"; return 1; }
-	retry 5 validate_step || { log "restore validate failed"; return 1; }
 	retry 5 finalize_step || { log "restore finalize failed"; return 1; }
 
 	k apply -f "$NORMAL_SPEC" || { log "applying normal-mode cluster failed"; return 1; }

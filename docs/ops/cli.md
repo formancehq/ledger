@@ -2383,7 +2383,6 @@ ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/d
 | `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
 | `--bucket-id` | `default` | Namespace prefix for backup files (default: uses cluster-id from config) |
 | `--data-dir` | | Target data directory (required, must be fresh) |
-| `--validate` | `false` | Run integrity checks after download |
 | `-y, --yes` | `false` | Skip confirmation prompt |
 
 **Behavior:**
@@ -2392,11 +2391,10 @@ ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/d
 2. Creates or opens the selected data directory, rejects a symlink or non-directory at `restore-staging/`, removes any old real staging directory through the data-directory root, then creates a fresh staging directory. Downloads checkpoint files sequentially through rooted filesystem operations. Rejects non-local manifest filenames and symlink escapes. Each filename is checked before its parent directories are created or its object is read; file size and sha256 verification still apply.
 3. Rejects manifests with legacy exports or cluster-policy overrides; the checkpoint already contains the complete persisted state
 4. Opens the staging as a read-only Pebble database and displays a preview (ledger count, timestamps)
-5. If `--validate` is set, runs the full integrity checker (same as `store check`); aborts before finalizing if any integrity error is found
-6. Prompts for confirmation (unless `--yes`)
-7. Clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index as the destination genesis boundary (fallback 1 for a genesis checkpoint). Global business and governance state and the attribute zone remain intact
-8. Hard-links staging to `checkpoints/0`, writes `RESTORED` marker
-9. Cleans up the staging directory
+5. Prompts for confirmation (unless `--yes`)
+6. Clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index as the destination genesis boundary (fallback 1 for a genesis checkpoint). Global business and governance state and the attribute zone remain intact
+7. Hard-links staging to `checkpoints/0`, writes `RESTORED` marker
+8. Cleans up the staging directory
 
 Every attempt resets staging before downloading the checkpoint. This command
 requires exclusive offline use of the target directory. Reset failure aborts
@@ -2409,12 +2407,15 @@ writing the `RESTORED` commit marker, then removes staging. A marked restore
 cannot be overwritten by retrying this command.
 
 After bootstrap, start the server with `--bootstrap` to use the restored data.
+If required, keep client traffic blocked and run `ledgerctl store check` against
+the normally started server before opening traffic. This check can use
+substantial memory on large stores.
 
 **Example:**
 
 ```bash
-# Interactive with validation (S3)
-ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-1 --data-dir ./fresh-data --validate
+# Interactive (S3)
+ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-1 --data-dir ./fresh-data
 
 # Non-interactive (scripted)
 ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --data-dir ./fresh-data --yes
@@ -3881,20 +3882,6 @@ ledgerctl restore download --driver azure --azure-account-name myaccount --azure
 | `--poll-interval` | No | Interval between progress polls (default: 3s) |
 | `--rpc-timeout` | No | Per-RPC timeout for Start, status poll, and Cancel (default: 30s) |
 
-#### restore validate
-
-Run integrity checks on the staged backup data (hash chain, volumes, metadata).
-
-```bash
-ledgerctl restore validate
-```
-
-| Flag | Required | Description |
-|------|----------|-------------|
-| `--timeout` | No | Request timeout (default: 50s) |
-
-**Behavior:** This optional manual Checker run exits non-zero if any integrity error is found. Once requested for the current staging generation, validation must succeed before `restore finalize`. A large checkpoint can exhaust the memory available to Checker; a complete download can instead be finalized without requesting validation.
-
 #### restore preview
 
 Display a summary of the staged backup data.
@@ -3911,16 +3898,13 @@ ledgerctl restore preview
 
 Commit the staged backup as live data and shut down the server.
 
-A fully downloaded staged backup can be finalized without running Checker. If
-`restore validate` was attempted on this staging generation, it must succeed
-before finalization; an in-progress, failed, or interrupted validation produces
-a failed-precondition error. See [backup and restore](backup-restore.md#step-2-validate-optional)
-for the guarantees of the download checks and the limits of Checker.
+A fully downloaded staged backup can be finalized without running Checker.
+Download checks verify format, confined paths, file size, and SHA-256, not
+business integrity. After normal startup, an operator can run
+`ledgerctl store check` before opening client traffic; see
+[backup and restore](backup-restore.md#post-restore-checking).
 
 ```bash
-# Optional business integrity check before finalization:
-ledgerctl restore validate
-
 # With confirmation prompt
 ledgerctl restore finalize
 

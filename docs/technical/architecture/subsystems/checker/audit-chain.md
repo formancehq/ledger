@@ -56,10 +56,10 @@ the checker also applies the deterministic attribution validator: the principal
 must be present, authenticated identities need a stable non-empty credential
 source, scopes must be sorted and unique, and system components must be in the
 compiled allowlist. A semantically invalid snapshot is reported as a hash-chain
-mismatch even when an attacker recomputed a matching hash. When an operator
-requests `restore validate`, it uses this same checker path on the staged store.
-`FinalizeRestore` does not run the checker automatically; a complete download
-alone does not verify caller attribution or audit-chain integrity.
+mismatch even when an attacker recomputed a matching hash. An operator may run
+`ledgerctl store check` after normal startup and before opening client traffic.
+`FinalizeRestore` does not run the checker; a complete download alone does not
+verify caller attribution or audit-chain integrity.
 
 ### Per-item payloads
 

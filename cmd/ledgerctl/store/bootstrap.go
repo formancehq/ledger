@@ -18,11 +18,9 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
-	"github.com/formancehq/ledger/v3/internal/application/check"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
-	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -33,7 +31,7 @@ func NewBootstrapCommand() *cobra.Command {
 		Use:   "bootstrap",
 		Short: "Build a data directory from a backup (offline)",
 		Long: `Download backup files from S3 or Azure Blob Storage into a fresh Pebble data
-directory, optionally validate integrity, and finalize with checkpoint + RESTORED marker.
+directory and finalize with checkpoint + RESTORED marker.
 
 This is a purely offline operation — no server needed.`,
 		RunE:              runBootstrap,
@@ -44,7 +42,6 @@ This is a purely offline operation — no server needed.`,
 	cmdutil.AddBackupStorageFlags(cmd)
 	cmd.Flags().String("bucket-id", "", "Namespace prefix for backup files (default: uses cluster-id from config)")
 	cmd.Flags().String("data-dir", "", "Target data directory (required, must be fresh)")
-	cmd.Flags().Bool("validate", false, "Run integrity checks after download")
 	cmd.Flags().BoolP("yes", "y", false, "Skip confirmation prompt")
 
 	_ = cmd.MarkFlagRequired("data-dir")
@@ -56,7 +53,6 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 	var (
 		bucketID, _ = cmd.Flags().GetString("bucket-id")
 		dataDir, _  = cmd.Flags().GetString("data-dir")
-		validate, _ = cmd.Flags().GetBool("validate")
 		yes, _      = cmd.Flags().GetBool("yes")
 	)
 
@@ -155,6 +151,15 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("opening staging store: %w", err)
 	}
+	persisted, err := query.ReadPersistedConfig(store)
+	if err != nil {
+		_ = store.Close()
+		return fmt.Errorf("reading staged backup config: %w", err)
+	}
+	if persisted == nil {
+		_ = store.Close()
+		return errors.New("staged backup has no persisted config")
+	}
 
 	lastAppliedIndex, lastAppliedTimestamp, ledgerNames, err := readBootstrapPreviewData(store)
 	if err != nil {
@@ -167,15 +172,6 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 
 	printBootstrapPreview(lastAppliedIndex, lastAppliedTimestamp, ledgerNames)
 	pterm.Println()
-
-	if validate {
-		err := runBootstrapValidation(cmd.Context(), stagingDir, logger)
-		if err != nil {
-			return err
-		}
-
-		pterm.Println()
-	}
 
 	if !yes {
 		pterm.Warning.Println("This will finalize the data directory for use by the server.")
@@ -339,65 +335,6 @@ func printBootstrapPreview(lastAppliedIndex, lastAppliedTimestamp uint64, ledger
 		WithBoxed(true).
 		WithData(tableData).
 		Render()
-}
-
-// runBootstrapValidation runs the integrity checker on a staging directory.
-func runBootstrapValidation(ctx context.Context, stagingDir string, logger logging.Logger) error {
-	store, err := dal.OpenReadOnly(stagingDir, logger)
-	if err != nil {
-		return fmt.Errorf("opening staging store for validation: %w", err)
-	}
-
-	defer func() { _ = store.Close() }()
-
-	persisted, err := query.ReadPersistedConfig(store)
-	if err != nil {
-		return fmt.Errorf("loading persisted config from staging store: %w", err)
-	}
-
-	if persisted == nil {
-		return errors.New("staging store has no persisted config (incomplete or malformed backup?)")
-	}
-
-	attrs := attributes.New()
-	checker := check.NewChecker(store, attrs, logger)
-
-	pterm.Info.Println("Validating backup integrity...")
-
-	var errorCount int
-
-	err = checker.Check(ctx, func(event *servicepb.CheckStoreEvent) {
-		switch t := event.GetType().(type) {
-		case *servicepb.CheckStoreEvent_Progress:
-			if t.Progress.GetTotalLogs() > 0 {
-				pct := float64(t.Progress.GetLogsChecked()) / float64(t.Progress.GetTotalLogs()) * 100
-				pterm.Printf("\r  Validating backup integrity... %d/%d logs (%.0f%%)",
-					t.Progress.GetLogsChecked(), t.Progress.GetTotalLogs(), pct)
-			}
-		case *servicepb.CheckStoreEvent_Error:
-			errorCount++
-
-			pterm.Printf("\n  %s %s\n", pterm.Red("ERROR"), t.Error.GetMessage())
-		}
-	})
-
-	pterm.Println()
-
-	if err != nil {
-		pterm.Error.Println("Failed to validate backup")
-
-		return fmt.Errorf("running integrity check: %w", err)
-	}
-
-	pterm.Println()
-
-	if err := cmdutil.IntegrityResult("backup validation", errorCount); err != nil {
-		return err
-	}
-
-	pterm.Success.Println("Backup is valid - no integrity errors found")
-
-	return nil
 }
 
 // downloadBootstrapCheckpoint stages untrusted manifest filenames through a root
