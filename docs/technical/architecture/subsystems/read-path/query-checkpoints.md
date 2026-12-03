@@ -8,6 +8,7 @@ Query checkpoints are coordinated point-in-time snapshots of both the main Pebbl
 2. **Query** using `checkpoint_id` on any read RPC. Every read that exposes the
    field honors it: `GetTransaction`, `ListTransactions`, `GetAccount`,
    `ListAccounts`, `GetLedger`, `GetLedgerStats`, `AggregateVolumes`,
+   `BatchAggregateVolumes` (one checkpoint for every item),
    `GetNumscript`, `ListNumscripts`, `GetLog`, `ListLogs`, and `InspectIndex`.
    A non-zero `checkpoint_id` routes the read to a controller bound to the
    checkpoint's main store and read index instead of the live ones.
