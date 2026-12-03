@@ -4404,16 +4404,10 @@ type BackupJob struct {
 	LastLogSequence         uint64 `protobuf:"varint,12,opt,name=last_log_sequence,json=lastLogSequence,proto3" json:"last_log_sequence,omitempty"`
 	LastAuditSequence       uint64 `protobuf:"varint,13,opt,name=last_audit_sequence,json=lastAuditSequence,proto3" json:"last_audit_sequence,omitempty"`
 	LastAppliedIndex        uint64 `protobuf:"varint,14,opt,name=last_applied_index,json=lastAppliedIndex,proto3" json:"last_applied_index,omitempty"`
-	// Short-lived plaintext credentials for a remotely assigned S3 job.
-	// Cleared before writing terminal job history; Raft log and snapshots can
-	// still contain them until their normal retention expires.
-	S3AccessKeyId     string `protobuf:"bytes,15,opt,name=s3_access_key_id,json=s3AccessKeyId,proto3" json:"s3_access_key_id,omitempty"`
-	S3SecretAccessKey string `protobuf:"bytes,16,opt,name=s3_secret_access_key,json=s3SecretAccessKey,proto3" json:"s3_secret_access_key,omitempty"`
 	// Publication intent is durable before the coordinator replaces the S3
 	// manifest. A successor leader reconciles it before releasing the slot.
 	PublicationIntent *BackupPublicationIntent `protobuf:"bytes,17,opt,name=publication_intent,json=publicationIntent,proto3" json:"publication_intent,omitempty"`
-	// Provider-specific credentials for a remotely executable backup. Existing
-	// S3 fields remain readable for jobs committed by earlier RC binaries.
+	// Provider-specific credentials for a remotely executable backup.
 	Credentials   *BackupCredentials `protobuf:"bytes,18,opt,name=credentials,proto3" json:"credentials,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4545,20 +4539,6 @@ func (x *BackupJob) GetLastAppliedIndex() uint64 {
 		return x.LastAppliedIndex
 	}
 	return 0
-}
-
-func (x *BackupJob) GetS3AccessKeyId() string {
-	if x != nil {
-		return x.S3AccessKeyId
-	}
-	return ""
-}
-
-func (x *BackupJob) GetS3SecretAccessKey() string {
-	if x != nil {
-		return x.S3SecretAccessKey
-	}
-	return ""
 }
 
 func (x *BackupJob) GetPublicationIntent() *BackupPublicationIntent {
@@ -4805,9 +4785,6 @@ type BackupOrderStart struct {
 	JobId          uint64                 `protobuf:"fixed64,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
 	Destination    *BackupDestination     `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
 	ExecutorNodeId uint64                 `protobuf:"varint,3,opt,name=executor_node_id,json=executorNodeId,proto3" json:"executor_node_id,omitempty"`
-	// Present only when remote execution is enabled after cluster-wide upgrade.
-	S3AccessKeyId     string `protobuf:"bytes,4,opt,name=s3_access_key_id,json=s3AccessKeyId,proto3" json:"s3_access_key_id,omitempty"`
-	S3SecretAccessKey string `protobuf:"bytes,5,opt,name=s3_secret_access_key,json=s3SecretAccessKey,proto3" json:"s3_secret_access_key,omitempty"`
 	// Emitted only after every voter supports typed backup credentials.
 	Credentials   *BackupCredentials `protobuf:"bytes,6,opt,name=credentials,proto3" json:"credentials,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4863,20 +4840,6 @@ func (x *BackupOrderStart) GetExecutorNodeId() uint64 {
 		return x.ExecutorNodeId
 	}
 	return 0
-}
-
-func (x *BackupOrderStart) GetS3AccessKeyId() string {
-	if x != nil {
-		return x.S3AccessKeyId
-	}
-	return ""
-}
-
-func (x *BackupOrderStart) GetS3SecretAccessKey() string {
-	if x != nil {
-		return x.S3SecretAccessKey
-	}
-	return ""
 }
 
 func (x *BackupOrderStart) GetCredentials() *BackupCredentials {
@@ -6666,7 +6629,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x11AzureBackupTarget\x12!\n" +
 	"\faccount_name\x18\x01 \x01(\tR\vaccountName\x12\x1c\n" +
 	"\tcontainer\x18\x02 \x01(\tR\tcontainer\x12\x1a\n" +
-	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\xe5\x06\n" +
+	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\xbf\x06\n" +
 	"\tBackupJob\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x12$\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x10.raft.BackupKindR\x04kind\x12-\n" +
@@ -6682,11 +6645,9 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x0ffailure_message\x18\v \x01(\tR\x0efailureMessage\x12*\n" +
 	"\x11last_log_sequence\x18\f \x01(\x04R\x0flastLogSequence\x12.\n" +
 	"\x13last_audit_sequence\x18\r \x01(\x04R\x11lastAuditSequence\x12,\n" +
-	"\x12last_applied_index\x18\x0e \x01(\x04R\x10lastAppliedIndex\x12'\n" +
-	"\x10s3_access_key_id\x18\x0f \x01(\tR\rs3AccessKeyId\x12/\n" +
-	"\x14s3_secret_access_key\x18\x10 \x01(\tR\x11s3SecretAccessKey\x12L\n" +
+	"\x12last_applied_index\x18\x0e \x01(\x04R\x10lastAppliedIndex\x12L\n" +
 	"\x12publication_intent\x18\x11 \x01(\v2\x1d.raft.BackupPublicationIntentR\x11publicationIntent\x129\n" +
-	"\vcredentials\x18\x12 \x01(\v2\x17.raft.BackupCredentialsR\vcredentials\"\xf1\x01\n" +
+	"\vcredentials\x18\x12 \x01(\v2\x17.raft.BackupCredentialsR\vcredentialsJ\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11R\x10s3_access_key_idR\x14s3_secret_access_key\"\xf1\x01\n" +
 	"\vBackupOrder\x12.\n" +
 	"\x05start\x18\x01 \x01(\v2\x16.raft.BackupOrderStartH\x00R\x05start\x127\n" +
 	"\bcomplete\x18\x02 \x01(\v2\x19.raft.BackupOrderCompleteH\x00R\bcomplete\x12+\n" +
@@ -6697,14 +6658,12 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x05start\x18\x01 \x01(\v2\x16.raft.BackupOrderStartH\x00R\x05start\x127\n" +
 	"\bcomplete\x18\x02 \x01(\v2\x19.raft.BackupOrderCompleteH\x00R\bcomplete\x12+\n" +
 	"\x04fail\x18\x03 \x01(\v2\x15.raft.BackupOrderFailH\x00R\x04failB\x04\n" +
-	"\x02op\"\xa3\x02\n" +
+	"\x02op\"\xfd\x01\n" +
 	"\x10BackupOrderStart\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x129\n" +
 	"\vdestination\x18\x02 \x01(\v2\x17.raft.BackupDestinationR\vdestination\x12(\n" +
-	"\x10executor_node_id\x18\x03 \x01(\x04R\x0eexecutorNodeId\x12'\n" +
-	"\x10s3_access_key_id\x18\x04 \x01(\tR\rs3AccessKeyId\x12/\n" +
-	"\x14s3_secret_access_key\x18\x05 \x01(\tR\x11s3SecretAccessKey\x129\n" +
-	"\vcredentials\x18\x06 \x01(\v2\x17.raft.BackupCredentialsR\vcredentials\"\x82\x01\n" +
+	"\x10executor_node_id\x18\x03 \x01(\x04R\x0eexecutorNodeId\x129\n" +
+	"\vcredentials\x18\x06 \x01(\v2\x17.raft.BackupCredentialsR\vcredentialsJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x10s3_access_key_idR\x14s3_secret_access_key\"\x82\x01\n" +
 	"\x11BackupCredentials\x12+\n" +
 	"\x02s3\x18\x01 \x01(\v2\x19.raft.S3BackupCredentialsH\x00R\x02s3\x124\n" +
 	"\x05azure\x18\x02 \x01(\v2\x1c.raft.AzureBackupCredentialsH\x00R\x05azureB\n" +

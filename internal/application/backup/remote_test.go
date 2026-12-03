@@ -239,8 +239,9 @@ func TestRemoteFailureFallsBackToLeaderJob(t *testing.T) {
 	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
 	o.SetJobState(state)
 	o.affinityActive = func() (bool, error) { return true, nil }
+	o.typedCredentialsActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
-	result, err := o.RunFull(context.Background(), dst, storage)
+	result, err := o.RunFull(context.Background(), dst, storage, nil)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Len(t, proposer.orders, 4)
@@ -253,6 +254,27 @@ func TestRemoteFailureFallsBackToLeaderJob(t *testing.T) {
 	manifest, err := backupinfra.ReadManifest(context.Background(), storage, backupinfra.ManifestKey(dst.GetBucketId()))
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), manifest.ExecutorNodeID)
+}
+
+func TestBackupBeforeTypedCredentialsStaysOnLeader(t *testing.T) {
+	t.Parallel()
+	dst := testDestination()
+	storage := newRemoteStorage()
+	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()), &backupinfra.Manifest{ExecutorNodeID: 2}))
+	state := &remoteJobState{}
+	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), remoteError: "remote execution must not start"}
+	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
+	o.SetJobState(state)
+	o.affinityActive = func() (bool, error) { return true, nil }
+	o.typedCredentialsActive = func() (bool, error) { return false, nil }
+	o.OnLeadershipChange(true)
+	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "key", SecretAccessKey: "secret"}}}
+	result, err := o.RunFull(t.Context(), dst, storage, credentials)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Len(t, proposer.orders, 2)
+	require.Equal(t, uint64(1), proposer.orders[0].GetStart().GetExecutorNodeId())
+	require.Nil(t, proposer.orders[0].GetStart().GetCredentials())
 }
 
 func TestStalledRemoteStartFallsBackWithoutClientDeadline(t *testing.T) {
@@ -277,8 +299,9 @@ func TestStalledRemoteStartFallsBackWithoutClientDeadline(t *testing.T) {
 	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
 	o.SetJobState(state)
 	o.affinityActive = func() (bool, error) { return true, nil }
+	o.typedCredentialsActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
-	result, err := o.RunFull(t.Context(), dst, storage)
+	result, err := o.RunFull(t.Context(), dst, storage, nil)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	<-workerDone
@@ -295,7 +318,7 @@ func TestBackupStopsWhenCapabilityStateCannotBeRead(t *testing.T) {
 	o.OnLeadershipChange(true)
 	want := errors.New("policy unavailable")
 	o.affinityActive = func() (bool, error) { return false, want }
-	_, err := o.RunFull(context.Background(), testDestination(), newRemoteStorage())
+	_, err := o.RunFull(context.Background(), testDestination(), newRemoteStorage(), nil)
 	require.ErrorIs(t, err, want)
 }
 
@@ -313,14 +336,15 @@ func TestRemoteBackupPublishesAfterFollowerResult(t *testing.T) {
 	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry())
 	o.SetJobState(state)
 	o.OnLeadershipChange(true)
-	got, err := o.runFullOnce(context.Background(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, "key", "secret", false)
+	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "key", SecretAccessKey: "secret"}}}
+	got, err := o.runFullOnce(context.Background(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, false, credentials)
 	require.NoError(t, err)
 	require.Equal(t, result, got)
 	require.Len(t, proposer.orders, 2)
 	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
-	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, proposer.requirements[0])
-	require.Equal(t, "key", proposer.orders[0].GetStart().GetS3AccessKeyId())
-	require.Equal(t, "secret", proposer.orders[0].GetStart().GetS3SecretAccessKey())
+	require.Equal(t, []uint32{uint32(capabilities.BackupTypedCredentials), uint32(capabilities.BackupNodeAffinity)}, proposer.requirements[0])
+	require.Equal(t, "key", proposer.orders[0].GetStart().GetCredentials().GetS3().GetAccessKeyId())
+	require.Equal(t, "secret", proposer.orders[0].GetStart().GetCredentials().GetS3().GetSecretAccessKey())
 	require.NotNil(t, proposer.orders[1].GetComplete())
 	token := ExecutorLease{JobID: proposer.orders[0].GetStart().GetJobId(), StartIndex: 7, ExecutorNode: 2}
 	assignment, err := storage.GetFile(context.Background(), remoteObjectKey(dst.GetBucketId(), token, "assignment"))
@@ -358,10 +382,9 @@ func TestAzureRemoteStartCarriesTypedCredentials(t *testing.T) {
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{
 		Azure: &raftcmdpb.AzureBackupCredentials{AccountKey: "azure-key"},
 	}}
-	_, err := o.RunFullWithProviderCredentials(t.Context(), dst, storage, credentials)
+	_, err := o.RunFull(t.Context(), dst, storage, credentials)
 	require.NoError(t, err)
 	require.Equal(t, "azure-key", proposer.orders[0].GetStart().GetCredentials().GetAzure().GetAccountKey())
-	require.Empty(t, proposer.orders[0].GetStart().GetS3AccessKeyId())
 	require.Equal(t, []uint32{uint32(capabilities.BackupTypedCredentials), uint32(capabilities.BackupNodeAffinity)}, proposer.requirements[0])
 }
 
@@ -378,7 +401,7 @@ func TestRemoteBackupRejectsCheckpointBeforeStart(t *testing.T) {
 	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry())
 	o.SetJobState(state)
 	o.OnLeadershipChange(true)
-	_, err := o.runFullOnce(t.Context(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, "", "", false)
+	_, err := o.runFullOnce(t.Context(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, false)
 	require.ErrorContains(t, err, "does not cover durable Start index 7")
 	require.Len(t, proposer.orders, 2)
 	require.NotNil(t, proposer.orders[1].GetFail())

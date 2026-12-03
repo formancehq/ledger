@@ -753,7 +753,7 @@ func (impl *ClusterServiceServerImpl) Backup(ctx context.Context, req *clusterpb
 		return nil, err
 	}
 
-	result, err := impl.backupOrchestra.RunFullWithProviderCredentials(ctx, dst, storage, backupCredentials(req.GetStorage()))
+	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage, backupCredentials(req.GetStorage()))
 	if err != nil {
 		if errors.Is(err, state.ErrBackupInProgress) {
 			return nil, fmt.Errorf("backup already in progress for this destination: %w", err)
@@ -824,7 +824,7 @@ func (impl *ClusterServiceServerImpl) IncrementalBackup(ctx context.Context, req
 
 	// Preserve the published RPC while making every new backup a checkpoint.
 	// The old response has no file counters; its export counters remain zero.
-	result, err := impl.backupOrchestra.RunFullWithProviderCredentials(ctx, dst, storage, backupCredentials(req.GetStorage()))
+	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage, backupCredentials(req.GetStorage()))
 	if err != nil {
 		if errors.Is(err, state.ErrBackupInProgress) {
 			return nil, fmt.Errorf("backup already in progress for this destination: %w", err)

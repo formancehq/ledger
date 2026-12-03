@@ -204,7 +204,7 @@ func (f *recoveryFixture) seedLedger(seq uint64) {
 }
 
 func (f *recoveryFixture) full() (*infrabackup.Result, error) {
-	return f.orchestrator.RunFull(context.Background(), f.dst, f.storage)
+	return f.orchestrator.RunFull(context.Background(), f.dst, f.storage, nil)
 }
 
 func (f *recoveryFixture) assertActive(jobID uint64) {

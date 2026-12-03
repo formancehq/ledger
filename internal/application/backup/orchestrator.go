@@ -392,35 +392,15 @@ func (o *Orchestrator) runContext(ctx context.Context) (context.Context, context
 // dst carries the destination tuple; the caller is responsible for
 // translating an RPC request into it. storage is the already-configured
 // driver (s3, filesystem...) that the inner runner uploads against.
-func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage) (*backup.Result, error) {
-	return o.RunFullWithCredentials(ctx, dst, storage, "", "")
-}
-
-// RunFullWithCredentials carries explicit S3 credentials in the active Raft
-// job when a follower executes or a successor may need to reconcile an S3
-// publication. They are transient job state, never destination identity.
-func (o *Orchestrator) RunFullWithCredentials(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, accessKeyID, secretAccessKey string) (*backup.Result, error) {
-	return o.runFullWithProviderCredentials(ctx, dst, storage, accessKeyID, secretAccessKey, nil)
-}
-
-// RunFullWithProviderCredentials passes provider credentials to the selected
-// executor without embedding them in the destination identity.
-func (o *Orchestrator) RunFullWithProviderCredentials(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials) (*backup.Result, error) {
-	var access, secret string
-	if s3 := credentials.GetS3(); s3 != nil {
-		access, secret = s3.GetAccessKeyId(), s3.GetSecretAccessKey()
-	}
-
-	return o.runFullWithProviderCredentials(ctx, dst, storage, access, secret, credentials)
-}
-
-func (o *Orchestrator) runFullWithProviderCredentials(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, accessKeyID, secretAccessKey string, credentials *raftcmdpb.BackupCredentials) (*backup.Result, error) {
+// credentials carries the provider authentication for the selected executor
+// without making it part of the destination identity.
+func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials) (*backup.Result, error) {
 	affinityActive, err := o.affinityActive()
 	if err != nil {
 		return nil, err
 	}
 	if !affinityActive {
-		return o.runFullOnce(ctx, dst, storage, nil, nil, "", o.nodeID, "", "", false)
+		return o.runFullOnce(ctx, dst, storage, nil, nil, "", o.nodeID, false)
 	}
 	inventoryActive, err := o.inventoryActive()
 	if err != nil {
@@ -434,7 +414,9 @@ func (o *Orchestrator) runFullWithProviderCredentials(ctx context.Context, dst *
 		}
 	}
 	if !typedActive {
-		credentials = nil
+		// A mixed-version cluster cannot carry explicit credentials to a
+		// follower until the typed envelope is active on every voter.
+		return o.runFullOnce(ctx, dst, storage, nil, nil, "", o.nodeID, false)
 	}
 	// Azure has no legacy remote path. Require both the typed credential
 	// envelope and durable publication intent before selecting a follower.
@@ -474,7 +456,7 @@ func (o *Orchestrator) runFullWithProviderCredentials(ctx context.Context, dst *
 		executor = previous.ExecutorNodeID
 	}
 	o.logger.WithFields(map[string]any{"executorNodeID": executor, "coordinatorNodeID": o.nodeID, "remote": executor != o.nodeID, "bucketID": dst.GetBucketId()}).Infof("backup executor selected")
-	result, err := o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, accessKeyID, secretAccessKey, inventoryActive, credentials)
+	result, err := o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, inventoryActive, credentials)
 	if err == nil || executor == o.nodeID || ctx.Err() != nil {
 		return result, err
 	}
@@ -492,14 +474,10 @@ func (o *Orchestrator) runFullWithProviderCredentials(ctx context.Context, dst *
 		return nil, fmt.Errorf("read manifest before local fallback: %w", err)
 	}
 
-	if !inventoryActive {
-		accessKeyID, secretAccessKey = "", ""
-	}
-
-	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, o.nodeID, accessKeyID, secretAccessKey, inventoryActive, credentials)
+	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, o.nodeID, inventoryActive, credentials)
 }
 
-func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, accessKeyID, secretAccessKey string, inventoryMode bool, typed ...*raftcmdpb.BackupCredentials) (*backup.Result, error) {
+func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, inventoryMode bool, typed ...*raftcmdpb.BackupCredentials) (*backup.Result, error) {
 	jobID := commands.GenerateRandomID()
 
 	// Wrap the caller's ctx so leadership loss cancels the upload
@@ -532,13 +510,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 	// rejections. They flow back as the typed sentinels through
 	// proposeTechnical's apply-error wrapping (%w), so errors.Is at
 	// the caller still recognises them.
-	if executor == o.nodeID && !inventoryMode {
-		accessKeyID, secretAccessKey = "", ""
-	}
-	if len(typed) != 0 && typed[0] != nil {
-		accessKeyID, secretAccessKey = "", ""
-	}
-	start := fullStart(jobID, dst, executor, accessKeyID, secretAccessKey)
+	start := fullStart(jobID, dst, executor)
 	if len(typed) != 0 && typed[0] != nil && (executor != o.nodeID || inventoryMode) {
 		unmarked := start
 		start = func(p *raftcmdpb.Proposal) {
@@ -779,19 +751,12 @@ func wrapFullBackupOrder(order *raftcmdpb.BackupOrder) func(*raftcmdpb.Proposal)
 	}
 }
 
-func fullStart(jobID uint64, dst *raftcmdpb.BackupDestination, executor uint64, credentials ...string) func(*raftcmdpb.Proposal) {
-	var accessKeyID, secretAccessKey string
-	if len(credentials) == 2 {
-		accessKeyID, secretAccessKey = credentials[0], credentials[1]
-	}
-
+func fullStart(jobID uint64, dst *raftcmdpb.BackupDestination, executor uint64) func(*raftcmdpb.Proposal) {
 	return wrapFullBackupOrder(&raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
-			JobId:             jobID,
-			Destination:       dst,
-			ExecutorNodeId:    executor,
-			S3AccessKeyId:     accessKeyID,
-			S3SecretAccessKey: secretAccessKey,
+			JobId:          jobID,
+			Destination:    dst,
+			ExecutorNodeId: executor,
 		}},
 	})
 }

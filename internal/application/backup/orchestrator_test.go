@@ -369,7 +369,7 @@ func TestRunFull_HappyPath(t *testing.T) {
 		},
 	}
 
-	res, err := o.RunFull(context.Background(), dst, storage)
+	res, err := o.RunFull(context.Background(), dst, storage, nil)
 	require.NoError(t, err, "first full backup against an empty store must succeed")
 	require.NotNil(t, res)
 
@@ -409,7 +409,7 @@ func TestRunFull_StartRejectionShortCircuits(t *testing.T) {
 	}
 	storage := &stubStorage{}
 
-	_, err := o.RunFull(context.Background(), dst, storage)
+	_, err := o.RunFull(context.Background(), dst, storage, nil)
 	require.ErrorIs(t, err, state.ErrBackupInProgress)
 	require.Len(t, capture.all(), 1)
 }
