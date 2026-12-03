@@ -48,7 +48,8 @@ type RestoreServiceClient interface {
 	// CancelDownload aborts an in-progress download and wipes the staging area.
 	// Idempotent: cancelling a finished or already-cancelled job is a no-op.
 	CancelDownload(ctx context.Context, in *CancelDownloadRequest, opts ...grpc.CallOption) (*CancelDownloadResponse, error)
-	// ValidateRestore runs integrity checks on the staged backup data.
+	// ValidateRestore is retained for RC wire compatibility but returns
+	// Unimplemented. Run CheckStore after normal startup to check business data.
 	ValidateRestore(ctx context.Context, in *ValidateRestoreRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ValidateRestoreEvent], error)
 	// PreviewRestore returns a summary of the staged backup data.
 	PreviewRestore(ctx context.Context, in *PreviewRestoreRequest, opts ...grpc.CallOption) (*PreviewRestoreResponse, error)
@@ -156,7 +157,8 @@ type RestoreServiceServer interface {
 	// CancelDownload aborts an in-progress download and wipes the staging area.
 	// Idempotent: cancelling a finished or already-cancelled job is a no-op.
 	CancelDownload(context.Context, *CancelDownloadRequest) (*CancelDownloadResponse, error)
-	// ValidateRestore runs integrity checks on the staged backup data.
+	// ValidateRestore is retained for RC wire compatibility but returns
+	// Unimplemented. Run CheckStore after normal startup to check business data.
 	ValidateRestore(*ValidateRestoreRequest, grpc.ServerStreamingServer[ValidateRestoreEvent]) error
 	// PreviewRestore returns a summary of the staged backup data.
 	PreviewRestore(context.Context, *PreviewRestoreRequest) (*PreviewRestoreResponse, error)

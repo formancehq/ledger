@@ -26,6 +26,7 @@ import (
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
 	"github.com/formancehq/ledger/v3/internal/application/admission"
 	"github.com/formancehq/ledger/v3/internal/application/check"
+	"github.com/formancehq/ledger/v3/internal/bootstrap"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
@@ -181,6 +182,11 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 
 				return nil
 			}).AnyTimes()
+			batch = source.OpenWriteSession()
+			require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{
+				NodeId: 1, ClusterId: "source-cluster", StorageSchemaVersion: bootstrap.CurrentStorageSchemaVersion,
+			}))
+			require.NoError(t, batch.Commit())
 			require.NoError(t, source.Flush())
 			_, err = backup.RunBackup(ctx, logger, source, storage, "retry", "full")
 			require.NoError(t, err)

@@ -30,7 +30,8 @@ service RestoreService {
   // Idempotent: cancelling a finished or already-cancelled job is a no-op.
   rpc CancelDownload(CancelDownloadRequest) returns (CancelDownloadResponse);
 
-  // ValidateRestore runs integrity checks on the staged backup data.
+  // ValidateRestore is retained for RC wire compatibility but returns
+  // Unimplemented. Run CheckStore after normal startup to check business data.
   rpc ValidateRestore(ValidateRestoreRequest) returns (stream ValidateRestoreEvent);
 
   // PreviewRestore returns a summary of the staged backup data.

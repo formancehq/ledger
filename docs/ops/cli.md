@@ -2390,7 +2390,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/d
 1. Rejects a `RESTORED` marker, live database or incompatible checkpoint layout; reclaims a lone unmarked `checkpoints/0` left by interrupted finalization.
 2. Creates or opens the selected data directory, rejects a symlink or non-directory at `restore-staging/`, removes any old real staging directory through the data-directory root, then creates a fresh staging directory. Downloads checkpoint files sequentially through rooted filesystem operations. Rejects non-local manifest filenames and symlink escapes. Each filename is checked before its parent directories are created or its object is read; file size and sha256 verification still apply.
 3. Rejects manifests with legacy exports or cluster-policy overrides; the checkpoint already contains the complete persisted state
-4. Opens the staging as a read-only Pebble database and displays a preview (ledger count, timestamps)
+4. Opens the staging as a read-only Pebble database, requires a readable source persisted config, and displays a preview (ledger count, timestamps). This does not verify business integrity
 5. Prompts for confirmation (unless `--yes`)
 6. Clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index as the destination genesis boundary (fallback 1 for a genesis checkpoint). Global business and governance state and the attribute zone remain intact
 7. Hard-links staging to `checkpoints/0`, writes `RESTORED` marker

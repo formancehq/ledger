@@ -357,7 +357,7 @@ func (s *RestoreServiceServerImpl) PreviewRestore(ctx context.Context, _ *restor
 }
 
 // FinalizeRestore prepares the staged backup (Global-zone resets) and commits it as the live data.
-// Checker is optional unless validation was requested for this staging generation.
+// It does not run Checker. Operators can run CheckStore after normal startup.
 func (s *RestoreServiceServerImpl) FinalizeRestore(ctx context.Context, _ *restorepb.FinalizeRestoreRequest) (*restorepb.FinalizeRestoreResponse, error) {
 	if err := s.beginRequest(); err != nil {
 		return nil, err

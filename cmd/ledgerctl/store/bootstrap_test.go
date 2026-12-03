@@ -14,7 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 //go:generate mockgen -typed -write_source_comment=false -write_package_comment=false -source ../../../internal/infra/backup/storage.go -destination bootstrap_generated_test.go -package store
@@ -26,6 +30,27 @@ func bootstrapCheckpointFile(data string) backup.CheckpointFile {
 		Key:  fmt.Sprintf("bucket/data/checkpoint.%x", sha256.Sum256([]byte(data))),
 		Size: int64(len(data)),
 	}
+}
+
+func TestCheckBootstrapSourceConfig(t *testing.T) {
+	t.Parallel()
+
+	store, err := dal.OpenDirect(t.TempDir(), logging.NopZap())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	require.ErrorContains(t, checkBootstrapSourceConfig(store), "staged backup has no persisted config")
+
+	key := []byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetBytes(key, []byte{0xff}))
+	require.NoError(t, batch.Commit())
+	require.ErrorContains(t, checkBootstrapSourceConfig(store), "reading staged backup config")
+
+	batch = store.OpenWriteSession()
+	require.NoError(t, batch.SetProto(key, &commonpb.PersistedConfig{ClusterId: "source-cluster"}))
+	require.NoError(t, batch.Commit())
+	require.NoError(t, checkBootstrapSourceConfig(store))
 }
 
 func TestDownloadBootstrapCheckpointRejectsTraversal(t *testing.T) {

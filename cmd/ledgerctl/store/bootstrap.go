@@ -151,6 +151,11 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("opening staging store: %w", err)
 	}
+	if err := checkBootstrapSourceConfig(store); err != nil {
+		_ = store.Close()
+		return err
+	}
+
 	lastAppliedIndex, lastAppliedTimestamp, ledgerNames, err := readBootstrapPreviewData(store)
 	if err != nil {
 		_ = store.Close()
@@ -256,6 +261,20 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 
 	pterm.Success.Printfln("Bootstrap complete (index=%d, ledgers=%d). Start the server with --bootstrap to use this data.",
 		lastAppliedIndex, len(ledgerNames))
+
+	return nil
+}
+
+// checkBootstrapSourceConfig rejects an incomplete or malformed source
+// checkpoint before preparation deletes its cluster-local config.
+func checkBootstrapSourceConfig(store *dal.Store) error {
+	persisted, err := query.ReadPersistedConfig(store)
+	if err != nil {
+		return fmt.Errorf("reading staged backup config: %w", err)
+	}
+	if persisted == nil {
+		return errors.New("staged backup has no persisted config")
+	}
 
 	return nil
 }
