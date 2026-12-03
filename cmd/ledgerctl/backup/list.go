@@ -45,6 +45,9 @@ func runList(cmd *cobra.Command, _ []string) error {
 		return cmdutil.FormatGRPCError("listing backups failed", err)
 	}
 	entries := resp.GetEntries()
+	if entries == nil {
+		entries = []*clusterpb.BackupHistoryEntry{}
+	}
 	if handled, err := cmdutil.EncodeStructured(cmd, entries); handled || err != nil {
 		return err
 	}
