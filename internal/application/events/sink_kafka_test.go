@@ -123,6 +123,56 @@ func TestScramClient_Begin(t *testing.T) {
 	require.NotEmpty(t, response)
 }
 
+func TestNewKafkaProducerConfig_DurableDelivery(t *testing.T) {
+	t.Parallel()
+
+	saramaCfg, err := newKafkaProducerConfig(KafkaSinkConfig{
+		Brokers: []string{"localhost:9092"},
+		Topic:   "ledger-events",
+	})
+	require.NoError(t, err)
+	require.Equal(t, sarama.WaitForAll, saramaCfg.Producer.RequiredAcks,
+		"the cursor advances on broker ack, so acks must wait for all in-sync replicas")
+	require.True(t, saramaCfg.Producer.Idempotent)
+	require.Equal(t, 1, saramaCfg.Net.MaxOpenRequests)
+	require.True(t, saramaCfg.Producer.Return.Successes)
+	require.True(t, saramaCfg.Producer.Return.Errors)
+	require.Positive(t, saramaCfg.Producer.Retry.Max)
+	require.True(t, saramaCfg.Version.IsAtLeast(sarama.V0_11_0_0),
+		"the idempotent producer requires Kafka protocol 0.11 or later")
+	require.False(t, saramaCfg.Net.TLS.Enable)
+	require.False(t, saramaCfg.Net.SASL.Enable)
+}
+
+func TestNewKafkaProducerConfig_TLSAndSASL(t *testing.T) {
+	t.Parallel()
+
+	saramaCfg, err := newKafkaProducerConfig(KafkaSinkConfig{
+		Brokers:       []string{"localhost:9092"},
+		Topic:         "ledger-events",
+		TLS:           true,
+		SASLMechanism: "SCRAM-SHA-512",
+		SASLUsername:  "user",
+		SASLPassword:  "pass",
+	})
+	require.NoError(t, err)
+	require.True(t, saramaCfg.Net.TLS.Enable)
+	require.True(t, saramaCfg.Net.SASL.Enable)
+	require.Equal(t, sarama.WaitForAll, saramaCfg.Producer.RequiredAcks)
+	require.True(t, saramaCfg.Producer.Idempotent)
+}
+
+func TestNewKafkaProducerConfig_UnsupportedSASL(t *testing.T) {
+	t.Parallel()
+
+	_, err := newKafkaProducerConfig(KafkaSinkConfig{
+		Brokers:       []string{"localhost:9092"},
+		Topic:         "ledger-events",
+		SASLMechanism: "GSSAPI",
+	})
+	require.Error(t, err)
+}
+
 func TestKafkaSinkPublishSanitizesDeliveryError(t *testing.T) {
 	t.Parallel()
 	cfg := sarama.NewConfig()
