@@ -217,6 +217,75 @@ func (x *SignedLog) GetAlgorithm() Algorithm {
 	return Algorithm_ALGORITHM_ED25519
 }
 
+// SignedReadAttestation is the opaque envelope for a server-signed read
+// result (EN-1873). The server serializes a ledger.ReadAttestation and signs
+// "formance.ledger.read-attestation.v1" + 0x00 + payload with its
+// response-signing key, then ships (key_id, signature, payload). Clients
+// verify the signature over the same prefix with the server's public key
+// (obtained via Discovery RPC), then decode payload. The prefix keeps these
+// signatures apart from SignedLog signatures made with the same key: its
+// first byte is not a valid protobuf tag, so no signed Log payload can start
+// with it, and the payload carries client-supplied items.
+type SignedReadAttestation struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	KeyId         string                 `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"` // Identifier (SHA256 fingerprint of server public key)
+	Signature     []byte                 `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`      // Ed25519 signature (64 bytes) over prefix + payload
+	Payload       []byte                 `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`          // Exact serialized ReadAttestation bytes that were signed
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SignedReadAttestation) Reset() {
+	*x = SignedReadAttestation{}
+	mi := &file_signature_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SignedReadAttestation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SignedReadAttestation) ProtoMessage() {}
+
+func (x *SignedReadAttestation) ProtoReflect() protoreflect.Message {
+	mi := &file_signature_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SignedReadAttestation.ProtoReflect.Descriptor instead.
+func (*SignedReadAttestation) Descriptor() ([]byte, []int) {
+	return file_signature_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SignedReadAttestation) GetKeyId() string {
+	if x != nil {
+		return x.KeyId
+	}
+	return ""
+}
+
+func (x *SignedReadAttestation) GetSignature() []byte {
+	if x != nil {
+		return x.Signature
+	}
+	return nil
+}
+
+func (x *SignedReadAttestation) GetPayload() []byte {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
 var File_signature_proto protoreflect.FileDescriptor
 
 const file_signature_proto_rawDesc = "" +
@@ -231,7 +300,11 @@ const file_signature_proto_rawDesc = "" +
 	"\x06key_id\x18\x01 \x01(\tR\x05keyId\x12\x1c\n" +
 	"\tsignature\x18\x02 \x01(\fR\tsignature\x12\x18\n" +
 	"\apayload\x18\x03 \x01(\fR\apayload\x122\n" +
-	"\talgorithm\x18\x04 \x01(\x0e2\x14.signature.AlgorithmR\talgorithm*\"\n" +
+	"\talgorithm\x18\x04 \x01(\x0e2\x14.signature.AlgorithmR\talgorithm\"f\n" +
+	"\x15SignedReadAttestation\x12\x15\n" +
+	"\x06key_id\x18\x01 \x01(\tR\x05keyId\x12\x1c\n" +
+	"\tsignature\x18\x02 \x01(\fR\tsignature\x12\x18\n" +
+	"\apayload\x18\x03 \x01(\fR\apayload*\"\n" +
 	"\tAlgorithm\x12\x15\n" +
 	"\x11ALGORITHM_ED25519\x10\x00B<Z:github.com/formancehq/ledger/v3/internal/proto/signaturepbb\x06proto3"
 
@@ -248,11 +321,12 @@ func file_signature_proto_rawDescGZIP() []byte {
 }
 
 var file_signature_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_signature_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_signature_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_signature_proto_goTypes = []any{
-	(Algorithm)(0),           // 0: signature.Algorithm
-	(*SignedApplyBatch)(nil), // 1: signature.SignedApplyBatch
-	(*SignedLog)(nil),        // 2: signature.SignedLog
+	(Algorithm)(0),                // 0: signature.Algorithm
+	(*SignedApplyBatch)(nil),      // 1: signature.SignedApplyBatch
+	(*SignedLog)(nil),             // 2: signature.SignedLog
+	(*SignedReadAttestation)(nil), // 3: signature.SignedReadAttestation
 }
 var file_signature_proto_depIdxs = []int32{
 	0, // 0: signature.SignedApplyBatch.algorithm:type_name -> signature.Algorithm
@@ -275,7 +349,7 @@ func file_signature_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_signature_proto_rawDesc), len(file_signature_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
