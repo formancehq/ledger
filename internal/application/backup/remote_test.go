@@ -236,9 +236,7 @@ func TestRemoteFailureRecordsFailureWithoutRetry(t *testing.T) {
 	require.NoError(t, backupinfra.WriteManifest(context.Background(), storage, backupinfra.ManifestKey(dst.GetBucketId()), previous))
 	state := &remoteJobState{}
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), remoteError: "executor failed"}
-	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
-	o.SetJobState(state)
-	o.SetMemberIDs(func() []uint64 { return []uint64{1, 2} })
+	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry(), state, func() []uint64 { return []uint64{1, 2} })
 	o.affinityActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "key", SecretAccessKey: "secret"}}}
@@ -263,9 +261,7 @@ func TestRemovedBackupExecutorSelectsLeader(t *testing.T) {
 	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()), &backupinfra.Manifest{ExecutorNodeID: 2}))
 	state := &remoteJobState{}
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), remoteError: "removed executor must not start"}
-	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
-	o.SetJobState(state)
-	o.SetMemberIDs(func() []uint64 { return []uint64{1} })
+	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry(), state, func() []uint64 { return []uint64{1} })
 	o.affinityActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
 	result, err := o.RunFull(t.Context(), dst, storage, nil)
@@ -285,8 +281,7 @@ func TestBackupBeforeAffinityStaysOnLeader(t *testing.T) {
 	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()), &backupinfra.Manifest{ExecutorNodeID: 2}))
 	state := &remoteJobState{}
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), remoteError: "remote execution must not start"}
-	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
-	o.SetJobState(state)
+	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry(), state, nil)
 	o.affinityActive = func() (bool, error) { return false, nil }
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "key", SecretAccessKey: "secret"}}}
@@ -317,8 +312,7 @@ func TestStalledRemoteStartRecordsFailureWithoutClientDeadline(t *testing.T) {
 			worker.executeWithStorage(t.Context(), job, token, storage)
 		}()
 	}
-	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
-	o.SetJobState(state)
+	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry(), state, nil)
 	o.affinityActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
 	result, err := o.RunFull(t.Context(), dst, storage, nil)
@@ -332,7 +326,7 @@ func TestStalledRemoteStartRecordsFailureWithoutClientDeadline(t *testing.T) {
 
 func TestBackupStopsWhenCapabilityStateCannotBeRead(t *testing.T) {
 	t.Parallel()
-	o := NewOrchestrator(nil, nil, logging.Testing(), 1, NewExecutorRegistry())
+	o := NewOrchestrator(nil, nil, logging.Testing(), 1, NewExecutorRegistry(), nil, nil)
 	o.OnLeadershipChange(true)
 	want := errors.New("policy unavailable")
 	o.affinityActive = func() (bool, error) { return false, want }
@@ -351,8 +345,7 @@ func TestRemoteBackupPublishesAfterFollowerResult(t *testing.T) {
 	result := &backupinfra.Result{LastAppliedIndex: 7, TotalFiles: 1}
 	state := &remoteJobState{}
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), manifest: manifest, result: result}
-	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry())
-	o.SetJobState(state)
+	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry(), state, nil)
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "key", SecretAccessKey: "secret"}}}
 	got, err := o.runFullOnce(context.Background(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, false, credentials)
@@ -391,8 +384,7 @@ func TestAzureRemoteStartCarriesTypedCredentials(t *testing.T) {
 	state := &remoteJobState{}
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), manifest: manifest,
 		result: &backupinfra.Result{LastAppliedIndex: 7, TotalFiles: 1}, storeIncarnation: "incarnation"}
-	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry())
-	o.SetJobState(state)
+	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry(), state, nil)
 	o.affinityActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{
@@ -412,8 +404,7 @@ func TestAzureStaysLeaderLocalWithoutBackupAffinity(t *testing.T) {
 	storage := newRemoteStorage()
 	state := &remoteJobState{}
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId()}
-	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
-	o.SetJobState(state)
+	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry(), state, nil)
 	o.affinityActive = func() (bool, error) { return false, nil }
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{
@@ -436,8 +427,7 @@ func TestRemoteBackupRejectsCheckpointBeforeStart(t *testing.T) {
 		manifest: &backupinfra.Manifest{Checkpoint: &backupinfra.CheckpointManifest{LastAppliedIndex: 6}},
 		result:   &backupinfra.Result{LastAppliedIndex: 6},
 	}
-	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry())
-	o.SetJobState(state)
+	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry(), state, nil)
 	o.OnLeadershipChange(true)
 	_, err := o.runFullOnce(t.Context(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, false)
 	require.ErrorContains(t, err, "does not cover durable Start index 7")

@@ -570,11 +570,10 @@ func Module() fx.Option {
 				)
 			},
 			func(builder *plan.Builder, n *node.Node, store *dal.Store, fsm *state.Machine, cfg Config, logger logging.Logger) *backupapp.Orchestrator {
-				orchestrator := backupapp.NewOrchestrator(newBackupProposer(builder, n), store, logger, n.GetNodeID(), backupapp.NewExecutorRegistry())
-				orchestrator.SetJobState(fsm.Registry.BackupJobs)
-				orchestrator.SetMemberIDs(n.MemberIDs)
-
-				return orchestrator
+				return backupapp.NewOrchestrator(
+					newBackupProposer(builder, n), store, logger, n.GetNodeID(),
+					backupapp.NewExecutorRegistry(), fsm.Registry.BackupJobs, n.MemberIDs,
+				)
 			},
 			func(n *node.Node, fsm *state.Machine, store *dal.Store, logger logging.Logger) *backupapp.Worker {
 				return backupapp.NewWorker(fsm.Registry.BackupJobs, n, fsm, store, logger, n.GetNodeID())
