@@ -174,6 +174,15 @@ a read-consistency finding.
 | Checker failure over primary projections | `integrity-verifier-soundness`; peer readiness and served-result consistency stay here. |
 | Conservation and amount arithmetic | `accounting-invariants`; temporal omission/duplication of a correct row stays here. |
 
+`BatchAggregateVolumes` is a direct read over several ledgers at one cut. Trace
+the single handle, the reservation taken only when an item owes alignment, the
+one `AlignedIndexSnapshot` for the first indexed ledger, the `RequireLedgerLive`
+re-check of every other indexed ledger before any item reads, the equality of
+the aligned sequence and `log_sequence`, and the release order after the last
+item. Whether each item's result equals `AggregateVolumes` at that cut belongs
+to `query-semantic-equivalence`. See
+[batch-aggregate-volumes.md](../architecture/subsystems/read-path/batch-aggregate-volumes.md).
+
 Cross-page writes are not generally defects because cursors do not retain a
 snapshot across requests. Unsupported snapshot guarantees, performance/lag
 alone, new query semantics, checker expansion, generic recovery, and test-driver

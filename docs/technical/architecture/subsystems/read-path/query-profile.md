@@ -70,8 +70,9 @@ trip it; the logged breakdown then says which side was slow, which is strictly
 more than a threshold that never fires says.
 
 `first_row_duration_us` is 0 in three distinct cases: an empty streaming result,
-a unary response (all HTTP routes, plus `AggregateVolumes` and
-`ExecutePreparedQuery`), and a streaming read that failed before its first send.
+a unary response (all HTTP routes, plus `AggregateVolumes`,
+`BatchAggregateVolumes` and `ExecutePreparedQuery`), and a streaming read that
+failed before its first send.
 Disambiguate with `items_collected` and the RPC status.
 
 `index_duration_us` and `enrichment_duration_us` are sub-phases of
@@ -178,7 +179,8 @@ row serialisation on **both** surfaces, so the headline number stays comparable.
 | HTTP | `X-Query-Profile` header | `X-Query-Profile-Result` header (base64 protobuf) |
 
 Profiled endpoints: `ListTransactions`, `ListAccounts`, `AggregateVolumes`,
-`ExecutePreparedQuery` — on both surfaces.
+`ExecutePreparedQuery` — on both surfaces — and the gRPC-only
+`BatchAggregateVolumes`, with one profile per batch.
 
 `ledgerctl` requests the trailer with `--analyze` / `--analyse` and renders both
 tables (`cmd/ledgerctl/cmdutil/profile.go`).
@@ -253,9 +255,10 @@ locally-served one.
   out through the `cursor.Cursor` abstraction, and deciding how two phase
   breakdowns compose into one. That is a design question, not a fix.
 - **HTTP body write** is not measurable (see above).
-- **Unary gRPC responses** (`AggregateVolumes`, `ExecutePreparedQuery`) have no
-  delivery phase: the reply is marshalled by the gRPC codec after the handler
-  returns, past the point where the trailer is set.
+- **Unary gRPC responses** (`AggregateVolumes`, `BatchAggregateVolumes`,
+  `ExecutePreparedQuery`) have no delivery phase: the reply is marshalled by
+  the gRPC codec after the handler returns, past the point where the trailer
+  is set.
 - **HTTP reads do not feed the slow-query log.** `--query-profile-threshold`
   drives `emitProfile`, which only the gRPC handlers call. An HTTP read still
   reports its profile on request, but a slow one produces no threshold-triggered

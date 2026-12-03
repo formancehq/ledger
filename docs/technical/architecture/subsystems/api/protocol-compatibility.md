@@ -43,6 +43,15 @@ servers return `Unimplemented` (HTTP `404`) to a new client during a rolling
 upgrade; clients must wait for the server rollout before calling it. The read
 has no persisted, Raft, snapshot, backup, or audit format effect.
 
+The additive `BucketService.BatchAggregateVolumes` RPC (EN-1480) reads several
+`AggregateVolumes` items at one cut through new messages and field numbers.
+Revision 40 remains unchanged, so the revision does not tell a client whether
+a node serves it. Older servers return `Unimplemented` during a rolling
+upgrade; clients either wait for the server rollout or fall back to one
+`AggregateVolumes` call per item, which may observe different cuts. The read
+has no persisted, Raft, snapshot, backup, or audit format effect. See
+[batch-aggregate-volumes.md](../read-path/batch-aggregate-volumes.md).
+
 ## Wire contract and failure behavior
 
 `pkg/grpcprotocol.Version` is the compiled service protocol revision, currently
