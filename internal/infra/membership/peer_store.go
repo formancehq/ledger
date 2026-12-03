@@ -56,10 +56,86 @@ func NewPeerStore(store *dal.Store) *PeerStore {
 	return &PeerStore{store: store}
 }
 
-// SyncWAL makes completed peer and tombstone batches durable before their
-// separate force-removal recovery marker can be cleared.
+// SyncWAL makes completed membership batches durable before Raft membership changes or admission.
 func (p *PeerStore) SyncWAL() error {
 	return p.store.SyncWAL()
+}
+
+// ForceRemoveIntent is leader-local recovery state for an unlogged removal.
+type ForceRemoveIntent struct {
+	NodeID     uint64
+	InstanceID []byte
+	RemovedAt  uint64
+}
+
+var forceRemoveIntentKey = []byte{dal.ZoneClusterPersistent, dal.SubGlobForceRemoveIntent}
+
+func (p *PeerStore) ReadForceRemoveIntent() (*ForceRemoveIntent, error) {
+	value, closer, err := p.store.Get(forceRemoveIntentKey)
+	if errors.Is(err, pebble.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading force-remove intent: %w", err)
+	}
+	defer func() { _ = closer.Close() }()
+	if len(value) != 32 {
+		return nil, fmt.Errorf("invalid force-remove intent length %d", len(value))
+	}
+	intent := &ForceRemoveIntent{NodeID: binary.BigEndian.Uint64(value[:8]), InstanceID: bytes.Clone(value[8:24]), RemovedAt: binary.BigEndian.Uint64(value[24:])}
+	if intent.NodeID == 0 {
+		return nil, errors.New("invalid force-remove intent node ID")
+	}
+	if err := ValidateInstanceID(intent.InstanceID); err != nil {
+		return nil, fmt.Errorf("invalid force-remove intent identity: %w", err)
+	}
+
+	return intent, nil
+}
+
+func (p *PeerStore) WriteForceRemoveIntent(nodeID uint64, instanceID []byte, removedAt uint64) error {
+	if nodeID == 0 {
+		return errors.New("invalid force-remove intent node ID")
+	}
+	if err := ValidateInstanceID(instanceID); err != nil {
+		return err
+	}
+	existing, err := p.ReadForceRemoveIntent()
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		return errors.New("force-remove intent already pending")
+	}
+	var value [32]byte
+	binary.BigEndian.PutUint64(value[:8], nodeID)
+	copy(value[8:24], instanceID)
+	binary.BigEndian.PutUint64(value[24:], removedAt)
+	session := p.store.OpenWriteSession()
+	if err := session.SetBytes(forceRemoveIntentKey, value[:]); err != nil {
+		_ = session.Cancel()
+
+		return err
+	}
+	if err := session.Commit(); err != nil {
+		return err
+	}
+
+	return p.SyncWAL()
+}
+
+func (p *PeerStore) ClearForceRemoveIntent() error {
+	session := p.store.OpenWriteSession()
+	if err := session.DeleteKey(forceRemoveIntentKey); err != nil {
+		_ = session.Cancel()
+
+		return err
+	}
+	if err := session.Commit(); err != nil {
+		return err
+	}
+
+	return p.SyncWAL()
 }
 
 // migrateLegacyServiceAddressesFromPort upgrades RC.4 rows. The local row may

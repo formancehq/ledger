@@ -506,6 +506,26 @@ func (m *Membership) UnregisterAndBlacklist(nodeID uint64, instanceID []byte, re
 		return fmt.Errorf("UnregisterAndBlacklist: %w", err)
 	}
 
+	return m.unregisterAndBlacklist(nodeID, instanceID, removedAt, false)
+}
+
+// CompleteForceRemove atomically consumes the durable intent with the peer deletion and tombstone.
+func (m *Membership) CompleteForceRemove(nodeID uint64, instanceID []byte, removedAt uint64) error {
+	if err := ValidateInstanceID(instanceID); err != nil {
+		return err
+	}
+	intent, err := m.store.ReadForceRemoveIntent()
+	if err != nil {
+		return err
+	}
+	if intent == nil || intent.NodeID != nodeID || !bytes.Equal(intent.InstanceID, instanceID) || intent.RemovedAt != removedAt {
+		return errors.New("force-remove intent does not match removed member")
+	}
+
+	return m.unregisterAndBlacklist(nodeID, instanceID, removedAt, true)
+}
+
+func (m *Membership) unregisterAndBlacklist(nodeID uint64, instanceID []byte, removedAt uint64, consumeIntent bool) error {
 	session := m.store.OpenWriteSession()
 
 	if err := m.store.DeleteInSession(session, nodeID); err != nil {
@@ -525,6 +545,13 @@ func (m *Membership) UnregisterAndBlacklist(nodeID uint64, instanceID []byte, re
 		return fmt.Errorf("writing blacklist entry in force-remove batch: %w", err)
 	}
 
+	if consumeIntent {
+		if err := session.DeleteKey(forceRemoveIntentKey); err != nil {
+			_ = session.Cancel()
+
+			return fmt.Errorf("deleting force-remove intent in batch: %w", err)
+		}
+	}
 	if err := session.Commit(); err != nil {
 		return fmt.Errorf("commit force-remove batch: %w", err)
 	}

@@ -146,6 +146,7 @@ type forceRemoveWAL struct {
 	startOnce    sync.Once
 	release      chan struct{}
 	releaseOnce  sync.Once
+	afterUpdate  func()
 }
 
 type admissionLockProbeTransport struct {
@@ -175,7 +176,14 @@ func (w *forceRemoveWAL) UpdateSnapshotConfState(cs *raftpb.ConfState) error {
 
 	switch w.failureStage {
 	case forceRemoveNoFailure:
-		return w.WAL.UpdateSnapshotConfState(cs)
+		if err := w.WAL.UpdateSnapshotConfState(cs); err != nil {
+			return err
+		}
+		if w.afterUpdate != nil {
+			w.afterUpdate()
+		}
+
+		return nil
 	case forceRemoveBeforeSnapshotPersistence:
 		// Fail the real snapshot-file write after UpdateSnapshotConfState has
 		// replaced its in-memory snapshot. The existing durable file survives.
@@ -519,7 +527,7 @@ func TestForceRemoveNodePebbleFailureRepairsOnRestart(t *testing.T) {
 		manifest := os.Getenv("LEDGER_FORCE_REMOVE_PEBBLE_PATHS")
 		// #nosec G703 -- the parent test supplies this private temp-file path to its child process.
 		require.NoError(t, os.WriteFile(manifest, []byte(h.walDir+"\n"+h.membershipPath), 0600))
-		fault.armed.Store(true)
+		h.injectedWAL.afterUpdate = func() { fault.armed.Store(true) }
 		// Pebble treats a real WAL I/O error as fatal and invokes Logger.Fatalf.
 		// This kills the process before ForceRemoveNode can return an error.
 		_ = h.n.ForceRemoveNode(context.Background(), 3)
@@ -553,11 +561,6 @@ func TestForceRemoveNodePebbleFailureRepairsOnRestart(t *testing.T) {
 			parts := strings.SplitN(string(paths), "\n", 2)
 			require.Len(t, parts, 2)
 			walDir, membershipPath := parts[0], parts[1]
-			marker, err := readForceRemoveMarker(walDir)
-			require.NoError(t, err)
-			require.NotNil(t, marker)
-			require.Equal(t, uint64(3), marker.nodeID)
-			require.Equal(t, []byte("0000000000000003"), marker.instanceID)
 			reopenedWAL, err := wal.New(walDir, logging.Testing(),
 				noop.NewMeterProvider().Meter("force-remove-restart"))
 			require.NoError(t, err)
@@ -586,9 +589,9 @@ func TestForceRemoveNodePebbleFailureRepairsOnRestart(t *testing.T) {
 			removed, err := restarted.IsRemoved(3, []byte("0000000000000003"))
 			require.NoError(t, err)
 			require.True(t, removed)
-			marker, err = readForceRemoveMarker(walDir)
+			intent, err := restarted.PeerStore().ReadForceRemoveIntent()
 			require.NoError(t, err)
-			require.Nil(t, marker)
+			require.Nil(t, intent)
 		})
 	}
 }
