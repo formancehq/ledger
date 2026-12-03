@@ -57,10 +57,6 @@ func validateOrder(order *raftcmdpb.Order) error {
 	if err := validateOrderMirrorSource(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
-	if err := validateOrderSinkConfig(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
-
 	if err := validateOrderSigningKey(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
