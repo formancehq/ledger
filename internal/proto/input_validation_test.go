@@ -32,7 +32,7 @@ func TestGeneratedInputErrorIdentity(t *testing.T) {
 			require.False(t, errors.Is(err, domain.ErrAssetInvalid))
 			message, metadata, public := domain.PublicErrorDetails(err)
 			require.True(t, public)
-			require.Equal(t, "ledger account address must not be empty", message)
+			require.Equal(t, "account address empty", message)
 			require.Empty(t, metadata)
 		})
 	}
