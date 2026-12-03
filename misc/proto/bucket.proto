@@ -205,7 +205,7 @@ message GetAccountRequest {
   string address = 2 [
     (common.input_rules) = {
       non_zero: true
-      error_message: "ledger account address must not be empty"
+      error_message: "account address empty"
       error_code: "ACCOUNT_ADDRESS_EMPTY"
     }
   ];
