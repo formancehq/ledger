@@ -1052,7 +1052,7 @@ message FailureDetails {
     SigningKeyAlreadyExistsDetails signing_key_already_exists = 154 [(failure_reason) = ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS];
     NumscriptDescriptionTooLongDetails numscript_description_too_long = 152 [(failure_reason) = ERROR_REASON_VALIDATION];
     NumscriptDescriptionInvalidCharDetails numscript_description_invalid_char = 153 [(failure_reason) = ERROR_REASON_VALIDATION];
-    MirrorNotCaughtUpDetails mirror_not_caught_up = 154 [(failure_reason) = ERROR_REASON_MIRROR_NOT_CAUGHT_UP];
+    MirrorNotCaughtUpDetails mirror_not_caught_up = 155 [(failure_reason) = ERROR_REASON_MIRROR_NOT_CAUGHT_UP];
   }
 }
 
