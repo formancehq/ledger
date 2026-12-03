@@ -179,7 +179,7 @@ The FSM must use the persisted declaration to select the behavior. It must not
 infer the behavior from the current policy alone. An old order can be replayed
 after the capability becomes active, and it must keep its old semantics.
 
-Capability ID `2`, `MirrorPromotionCatchUp`, marks every newly produced mirror
+Capability ID `3`, `MirrorPromotionCatchUp`, marks every newly produced mirror
 promotion proposal. The FSM applies the source-head, cursor, and sync-error
 precondition only to marked proposals. Unmarked promotions committed by RC.4
 retain their original apply result during Raft replay. Audit replay uses its
@@ -474,8 +474,8 @@ stamp its final persisted proposals, and provide deterministic replay semantics.
 The generic pending-admission fence already covers all audited order batches;
 features must not add a separate activation switch.
 
-`MirrorPromotionCatchUp` is registered as ID `2`. It activates automatically
-after all members advertise support. New promotions require ID `2`; admission
+`MirrorPromotionCatchUp` is registered as ID `3`. It activates automatically
+after all members advertise support. New promotions require ID `3`; admission
 holds audited batches while activation is pending, then applies the catch-up
 rule only to marked proposals. Historical unmarked promotions retain their
 original FSM behavior.

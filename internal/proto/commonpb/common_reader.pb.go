@@ -7049,6 +7049,7 @@ type FailureDetailsReader interface {
 	GetSigningKeyAlreadyExists() SigningKeyAlreadyExistsDetailsReader
 	GetNumscriptDescriptionTooLong() NumscriptDescriptionTooLongDetailsReader
 	GetNumscriptDescriptionInvalidChar() NumscriptDescriptionInvalidCharDetailsReader
+	GetMirrorNotCaughtUp() MirrorNotCaughtUpDetailsReader
 	WhichKind() FailureDetails_KindReaderCase
 	Mutate() *FailureDetails
 }
@@ -8287,6 +8288,14 @@ func (r *failureDetailsReadonly) GetNumscriptDescriptionInvalidChar() NumscriptD
 	return v.NumscriptDescriptionInvalidChar.AsReader()
 }
 
+func (r *failureDetailsReadonly) GetMirrorNotCaughtUp() MirrorNotCaughtUpDetailsReader {
+	v, ok := (*FailureDetails)(r).GetKind().(*FailureDetails_MirrorNotCaughtUp)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.MirrorNotCaughtUp.AsReader()
+}
+
 // FailureDetails_KindReaderCase identifies a selected oneof arm by its protobuf field number.
 type FailureDetails_KindReaderCase int32
 
@@ -8446,6 +8455,7 @@ const (
 	FailureDetails_KindReaderCase_SigningKeyAlreadyExists                  FailureDetails_KindReaderCase = 154
 	FailureDetails_KindReaderCase_NumscriptDescriptionTooLong              FailureDetails_KindReaderCase = 152
 	FailureDetails_KindReaderCase_NumscriptDescriptionInvalidChar          FailureDetails_KindReaderCase = 153
+	FailureDetails_KindReaderCase_MirrorNotCaughtUp                        FailureDetails_KindReaderCase = 155
 )
 
 func (r *failureDetailsReadonly) WhichKind() FailureDetails_KindReaderCase {
@@ -8758,6 +8768,8 @@ func (r *failureDetailsReadonly) WhichKind() FailureDetails_KindReaderCase {
 		return FailureDetails_KindReaderCase_NumscriptDescriptionTooLong
 	case *FailureDetails_NumscriptDescriptionInvalidChar:
 		return FailureDetails_KindReaderCase_NumscriptDescriptionInvalidChar
+	case *FailureDetails_MirrorNotCaughtUp:
+		return FailureDetails_KindReaderCase_MirrorNotCaughtUp
 	default:
 		return FailureDetails_KindReaderCase_Unset
 	}

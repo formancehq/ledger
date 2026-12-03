@@ -231,7 +231,7 @@ func TestPrepareProposalMarksOnlyTransactionInMixedBatch(t *testing.T) {
 	require.Empty(t, proposal.GetRequiredCapabilities())
 }
 
-func TestPrepareProposalMarksPromotionSeparatelyFromStrictTransactions(t *testing.T) {
+func TestPrepareProposalMarksMixedCapabilitiesInIDOrder(t *testing.T) {
 	t.Parallel()
 	promote := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 		Payload: &raftcmdpb.LedgerScopedOrder_PromoteLedger{PromoteLedger: &raftcmdpb.PromoteLedgerOrder{}},
@@ -241,11 +241,14 @@ func TestPrepareProposalMarksPromotionSeparatelyFromStrictTransactions(t *testin
 			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
 		}},
 	}}}
-	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{promote, transaction}}}}
+	registration := &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+		Payload: &raftcmdpb.SystemScopedOrder_RegisterSigningKey{RegisterSigningKey: &raftcmdpb.RegisterSigningKeyOrder{KeyId: "k"}},
+	}}}
+	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{promote, transaction, registration}}}}
 	prepared, err := PrepareProposal(proposal)
 	require.NoError(t, err)
-	require.Equal(t, []CapabilityID{StrictAccountTypes, MirrorPromotionCatchUp}, prepared.RequiredCapabilities())
-	require.Equal(t, []uint32{1, 2}, proposal.GetRequiredCapabilities())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, MirrorPromotionCatchUp}, prepared.RequiredCapabilities())
+	require.Equal(t, []uint32{uint32(StrictAccountTypes), uint32(StrictSigningKeyCreate), uint32(MirrorPromotionCatchUp)}, proposal.GetRequiredCapabilities())
 }
 
 func TestStrictAccountTypesActivation(t *testing.T) {
