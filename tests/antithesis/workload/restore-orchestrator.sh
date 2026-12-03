@@ -157,9 +157,9 @@ download_step() {
 	return 1
 }
 
-# Finalize refuses a staged backup that has not passed validation. Success is
-# read from the CLI's verdict line rather than its exit status: the
-# race-instrumented ledgerctl can exit non-zero after a clean validation.
+# Once validation is requested, finalize refuses the staged backup until it
+# passes. Read success from the CLI's verdict line rather than its exit status:
+# the race-instrumented ledgerctl can exit non-zero after a clean validation.
 validate_step() {
 	local out
 	out=$(exec_ledgerctl "$POD_PREFIX-0" "restore validate" 2>&1)
