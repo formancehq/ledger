@@ -9,6 +9,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 func TestGeneratedInputErrorIdentity(t *testing.T) {
@@ -36,4 +37,41 @@ func TestGeneratedInputErrorIdentity(t *testing.T) {
 			require.Empty(t, metadata)
 		})
 	}
+}
+
+func TestGeneratedMapKeyValidationSelectsSmallestInvalidAddress(t *testing.T) {
+	t.Parallel()
+	order := &raftcmdpb.CreateTransactionOrder{AccountMetadata: map[string]*commonpb.MetadataMap{
+		"bad!": {},
+		"":     {},
+	}}
+	err := order.ValidateInput()
+	require.ErrorIs(t, err, domain.ErrAccountAddressEmpty)
+	var field *proto.FieldError
+	require.ErrorAs(t, err, &field)
+	require.Equal(t, "account_metadata", field.Path)
+	require.Equal(t, "map_key_non_zero", field.Rule)
+}
+
+func TestGeneratedTargetAccountValidation(t *testing.T) {
+	t.Parallel()
+	target := &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "a::b"}}}
+	err := target.ValidateInput()
+	require.ErrorIs(t, err, domain.ErrAccountAddressEmptySegment)
+	var field *proto.FieldError
+	require.ErrorAs(t, err, &field)
+	require.Equal(t, "addr", field.Path)
+}
+
+func TestGeneratedInitialAccountTypeMapValidation(t *testing.T) {
+	t.Parallel()
+	create := &raftcmdpb.CreateLedgerOrder{AccountTypes: map[string]*commonpb.AccountType{
+		"wallet":  {Pattern: "users:{id}"},
+		"missing": nil,
+	}}
+	require.NoError(t, create.ValidateInput())
+	create.AccountTypes["wallet"] = &commonpb.AccountType{Pattern: string(make([]byte, 4097))}
+	require.ErrorIs(t, create.ValidateInput(), domain.ErrAccountTypePatternTooLong)
+	create.AccountTypes = map[string]*commonpb.AccountType{"a": {}, string(make([]byte, 257)): {}}
+	require.ErrorIs(t, create.ValidateInput(), domain.ErrAccountTypeNameTooLong)
 }

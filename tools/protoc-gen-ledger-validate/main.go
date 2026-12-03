@@ -31,6 +31,7 @@ const (
 	oneofErrorMessageExtensionName = "common.oneof_input_error_message"
 	oneofErrorCodeExtensionName    = "common.oneof_input_error_code"
 	inputRulesExtensionName        = "common.input_rules"
+	mapKeyRulesExtensionName       = "common.map_key_input_rules"
 	oneofInputRuleExtensionName    = "common.oneof_input_rule"
 	validateNestedExtensionName    = "common.validate_nested_for_input"
 )
@@ -61,8 +62,14 @@ type urlRule struct {
 type messageRules struct {
 	message *protogen.Message
 	fields  []fieldRule
+	mapKeys []mapKeyRules
 	oneofs  []oneofRule
 	nested  []*protogen.Field
+}
+
+type mapKeyRules struct {
+	field *protogen.Field
+	rules []fieldRule
 }
 
 type oneofRule struct {
@@ -75,7 +82,7 @@ func main() { protogen.Options{}.Run(generate) }
 
 func generate(gen *protogen.Plugin) error {
 	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
-	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, oneofInputRuleExtension, validateNestedExtension protoreflect.ExtensionDescriptor
+	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, mapKeyRulesExtension, oneofInputRuleExtension, validateNestedExtension protoreflect.ExtensionDescriptor
 	for _, file := range gen.Files {
 		for _, candidate := range file.Extensions {
 			switch string(candidate.Desc.FullName()) {
@@ -107,6 +114,8 @@ func generate(gen *protogen.Plugin) error {
 				oneofErrorCodeExtension = candidate.Desc
 			case inputRulesExtensionName:
 				inputRulesExtension = candidate.Desc
+			case mapKeyRulesExtensionName:
+				mapKeyRulesExtension = candidate.Desc
 			case oneofInputRuleExtensionName:
 				oneofInputRuleExtension = candidate.Desc
 			case validateNestedExtensionName:
@@ -135,7 +144,7 @@ func generate(gen *protogen.Plugin) error {
 	if err := resolver.RegisterExtension(dynamicpb.NewExtensionType(nonZeroExtension)); err != nil {
 		return fmt.Errorf("register extension: %w", err)
 	}
-	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, oneofInputRuleExtension, validateNestedExtension} {
+	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, mapKeyRulesExtension, oneofInputRuleExtension, validateNestedExtension} {
 		if extension == nil {
 			continue
 		}
@@ -154,6 +163,7 @@ func generate(gen *protogen.Plugin) error {
 				return nil
 			}
 			var fields []fieldRule
+			var mapKeys []mapKeyRules
 			var nestedFields []*protogen.Field
 			for _, field := range message.Fields {
 				nestedPresent, nested, err := readRule(field, validateNestedExtension, resolver)
@@ -164,10 +174,22 @@ func generate(gen *protogen.Plugin) error {
 					if !nested {
 						return fmt.Errorf("%s: validate_nested_for_input=false is invalid; remove the annotation", field.Desc.FullName())
 					}
-					if field.Desc.Kind() != protoreflect.MessageKind || field.Desc.IsMap() {
-						return fmt.Errorf("%s: validate_nested_for_input requires a message field or repeated message field", field.Desc.FullName())
+					if field.Desc.Kind() != protoreflect.MessageKind || field.Desc.IsMap() && field.Desc.MapValue().Kind() != protoreflect.MessageKind {
+						return fmt.Errorf("%s: validate_nested_for_input requires a message field, repeated message field, or map with message values", field.Desc.FullName())
 					}
 					nestedFields = append(nestedFields, field)
+				}
+				keyRules, err := readStructuredMapKeyRules(field, mapKeyRulesExtension, resolver)
+				if err != nil {
+					return err
+				}
+				if len(keyRules) > 0 {
+					for _, rule := range keyRules {
+						if err := registerErrorCode(field.Desc.FullName(), rule.errorCode, rule.errorMessage, codes, typeNames); err != nil {
+							return err
+						}
+					}
+					mapKeys = append(mapKeys, mapKeyRules{field: field, rules: keyRules})
 				}
 				structured, err := readStructuredFieldRules(field, inputRulesExtension, resolver)
 				if err != nil {
@@ -335,7 +357,7 @@ func generate(gen *protogen.Plugin) error {
 				}
 				oneofs = append(oneofs, oneofRule{oneof, errorMessage, errorCode})
 			}
-			if len(fields) > 0 || len(oneofs) > 0 || len(nestedFields) > 0 {
+			if len(fields) > 0 || len(mapKeys) > 0 || len(oneofs) > 0 || len(nestedFields) > 0 {
 				for _, field := range message.Fields {
 					if field.GoName == "ValidateInput" || field.GoName == "ValidateInputLocal" {
 						return fmt.Errorf("%s: field name collides with generated %s method", field.Desc.FullName(), field.GoName)
@@ -347,8 +369,9 @@ func generate(gen *protogen.Plugin) error {
 					}
 				}
 				slices.SortStableFunc(fields, func(a, b fieldRule) int { return int(a.field.Desc.Number() - b.field.Desc.Number()) })
+				slices.SortFunc(mapKeys, func(a, b mapKeyRules) int { return int(a.field.Desc.Number() - b.field.Desc.Number()) })
 				slices.SortFunc(nestedFields, func(a, b *protogen.Field) int { return int(a.Desc.Number() - b.Desc.Number()) })
-				messages = append(messages, messageRules{message, fields, oneofs, nestedFields})
+				messages = append(messages, messageRules{message, fields, mapKeys, oneofs, nestedFields})
 			}
 			for _, nested := range message.Messages {
 				if err := visit(nested); err != nil {
@@ -372,6 +395,13 @@ func generate(gen *protogen.Plugin) error {
 			for ruleIndex, rule := range item.fields {
 				if rule.regex != "" {
 					g.P("var ", regexVariable(item.message, rule.field, ruleIndex), " = ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "MustCompile", GoImportPath: "regexp"}), "(", fmt.Sprintf("%q", rule.regex), ")")
+				}
+			}
+			for _, mapRule := range item.mapKeys {
+				for ruleIndex, rule := range mapRule.rules {
+					if rule.regex != "" {
+						g.P("var ", regexVariable(item.message, mapRule.field, ruleIndex), " = ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "MustCompile", GoImportPath: "regexp"}), "(", fmt.Sprintf("%q", rule.regex), ")")
+					}
 				}
 			}
 		}
@@ -413,8 +443,8 @@ func generate(gen *protogen.Plugin) error {
 					condition := fmt.Sprintf("!%s(m.Get%s(), %s{Schemes: %#v, AllowEmptyHost: %t, SplitCommas: %t, TrimSpace: %t, ParseWithNetURL: %t})", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidInputURL", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), rule.field.GoName, g.QualifiedGoIdent(protogen.GoIdent{GoName: "InputURLRule", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), url.schemes, url.allowEmptyHost, url.splitCommas, url.trimSpace, url.parseWithNetURL)
 					emitCheck(condition, "url", rule.errorCode, rule.errorMessage)
 				}
-					if rule.regex != "" {
-						emitCheck("!"+regexVariable(item.message, rule.field, ruleIndex)+".MatchString(m.Get"+rule.field.GoName+"())", "regex", rule.regexCode, rule.regexMessage)
+				if rule.regex != "" {
+					emitCheck("!"+regexVariable(item.message, rule.field, ruleIndex)+".MatchString(m.Get"+rule.field.GoName+"())", "regex", rule.regexCode, rule.regexMessage)
 				}
 				if len(rule.forbidden) > 0 {
 					conditions := make([]string, 0, len(rule.forbidden))
@@ -423,6 +453,34 @@ func generate(gen *protogen.Plugin) error {
 					}
 					emitCheck(strings.Join(conditions, " || "), "forbidden_strings", rule.errorCode, rule.errorMessage)
 				}
+			}
+			for _, mapRule := range item.mapKeys {
+				g.P("for _, key := range ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "Sorted", GoImportPath: "slices"}), "(", g.QualifiedGoIdent(protogen.GoIdent{GoName: "Keys", GoImportPath: "maps"}), "(m.Get", mapRule.field.GoName, "())) {")
+				for ruleIndex, rule := range mapRule.rules {
+					condition, errorRule, code, message := "", "", rule.errorCode, rule.errorMessage
+					switch {
+					case rule.nonZero:
+						condition, errorRule = `key == ""`, "map_key_non_zero"
+					case rule.maxBytes > 0:
+						condition, errorRule = fmt.Sprintf("len(key) > %d", rule.maxBytes), "map_key_max_bytes"
+					case rule.exactBytes > 0:
+						condition, errorRule = fmt.Sprintf("len(key) != %d", rule.exactBytes), "map_key_exact_bytes"
+					case rule.url != nil:
+						url := rule.url
+						condition = fmt.Sprintf("!%s(key, %s{Schemes: %#v, AllowEmptyHost: %t, SplitCommas: %t, TrimSpace: %t, ParseWithNetURL: %t})", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidInputURL", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), g.QualifiedGoIdent(protogen.GoIdent{GoName: "InputURLRule", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), url.schemes, url.allowEmptyHost, url.splitCommas, url.trimSpace, url.parseWithNetURL)
+						errorRule = "map_key_url"
+					case rule.regex != "":
+						condition, errorRule, code, message = "!"+regexVariable(item.message, mapRule.field, ruleIndex)+".MatchString(key)", "map_key_regex", rule.regexCode, rule.regexMessage
+					case len(rule.forbidden) > 0:
+						var conditions []string
+						for _, value := range rule.forbidden {
+							conditions = append(conditions, "key == "+fmt.Sprintf("%q", value))
+						}
+						condition, errorRule = strings.Join(conditions, " || "), "map_key_forbidden_strings"
+					}
+					g.P("if ", condition, " { return &", g.QualifiedGoIdent(protogen.GoIdent{GoName: errorTypeName(code), GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{FieldError: ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "FieldError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{Message: ", fmt.Sprintf("%q", item.message.Desc.FullName()), ", Path: ", fmt.Sprintf("%q", mapRule.field.Desc.Name()), ", Rule: ", fmt.Sprintf("%q", errorRule), ", PublicMessage: ", fmt.Sprintf("%q", message), ", Code: ", fmt.Sprintf("%q", code), "}} }")
+				}
+				g.P("}")
 			}
 			for _, rule := range item.oneofs {
 				g.P("if m == nil || m.Get", rule.oneof.GoName, "() == nil {")
@@ -439,7 +497,10 @@ func generate(gen *protogen.Plugin) error {
 			g.P("if err := m.ValidateInputLocal(); err != nil { return err }")
 			g.P("if m == nil { return nil }")
 			for _, field := range item.nested {
-				if field.Desc.IsList() {
+				if field.Desc.IsMap() {
+					g.P("for _, key := range ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "Sorted", GoImportPath: "slices"}), "(", g.QualifiedGoIdent(protogen.GoIdent{GoName: "Keys", GoImportPath: "maps"}), "(m.Get", field.GoName, "())) {")
+					g.P("if child := m.Get", field.GoName, "()[key]; child != nil { if err := child.ValidateInput(); err != nil { return err } }")
+				} else if field.Desc.IsList() {
 					g.P("for _, child := range m.Get", field.GoName, "() {")
 					g.P("if err := child.ValidateInput(); err != nil { return err }")
 				} else {
@@ -579,6 +640,14 @@ func parseURLRule(name protoreflect.FullName, message protoreflect.Message) (*ur
 }
 
 func readStructuredFieldRules(field *protogen.Field, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) ([]fieldRule, error) {
+	return readStructuredRules(field, extension, resolver, false)
+}
+
+func readStructuredMapKeyRules(field *protogen.Field, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) ([]fieldRule, error) {
+	return readStructuredRules(field, extension, resolver, true)
+}
+
+func readStructuredRules(field *protogen.Field, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types, mapKey bool) ([]fieldRule, error) {
 	if extension == nil {
 		return nil, nil
 	}
@@ -586,7 +655,13 @@ func readStructuredFieldRules(field *protogen.Field, extension protoreflect.Exte
 	if err != nil || !present {
 		return nil, err
 	}
-	if field.Desc.IsList() || field.Desc.IsMap() || field.Desc.ContainingOneof() != nil && !field.Desc.ContainingOneof().IsSynthetic() {
+	target := field.Desc
+	if mapKey {
+		if !field.Desc.IsMap() || field.Desc.MapKey().Kind() != protoreflect.StringKind {
+			return nil, fmt.Errorf("%s: map key input rules require a map with string keys", field.Desc.FullName())
+		}
+		target = field.Desc.MapKey()
+	} else if field.Desc.IsList() || field.Desc.IsMap() || field.Desc.ContainingOneof() != nil && !field.Desc.ContainingOneof().IsSynthetic() {
 		return nil, fmt.Errorf("%s: input validation requires a singular field outside a oneof", field.Desc.FullName())
 	}
 	list := value.List()
@@ -611,12 +686,12 @@ func readStructuredFieldRules(field *protogen.Field, extension protoreflect.Exte
 		}
 		switch constraint.Name() {
 		case "required":
-			if !msg.Get(constraint).Bool() || !field.Desc.HasPresence() {
+			if mapKey || !msg.Get(constraint).Bool() || !target.HasPresence() {
 				return nil, fmt.Errorf("%s: required input rule needs true and explicit presence", field.Desc.FullName())
 			}
 			rule.required = true
 		case "non_zero":
-			if !msg.Get(constraint).Bool() || field.Desc.Kind() == protoreflect.MessageKind || field.Desc.Kind() == protoreflect.GroupKind {
+			if !msg.Get(constraint).Bool() || target.Kind() == protoreflect.MessageKind || target.Kind() == protoreflect.GroupKind {
 				return nil, fmt.Errorf("%s: non_zero input rule needs true and a scalar", field.Desc.FullName())
 			}
 			rule.nonZero = true
@@ -624,7 +699,7 @@ func readStructuredFieldRules(field *protogen.Field, extension protoreflect.Exte
 			if constraint.Name() == "max_bytes" && seen["exact_bytes"] || constraint.Name() == "exact_bytes" && seen["max_bytes"] {
 				return nil, fmt.Errorf("%s: max_bytes and exact_bytes cannot be combined", field.Desc.FullName())
 			}
-			if field.Desc.Kind() != protoreflect.StringKind && field.Desc.Kind() != protoreflect.BytesKind || msg.Get(constraint).Uint() == 0 {
+			if target.Kind() != protoreflect.StringKind && target.Kind() != protoreflect.BytesKind || msg.Get(constraint).Uint() == 0 {
 				return nil, fmt.Errorf("%s: byte limit needs a positive value and string or bytes field", field.Desc.FullName())
 			}
 			if constraint.Name() == "max_bytes" {
@@ -634,7 +709,7 @@ func readStructuredFieldRules(field *protogen.Field, extension protoreflect.Exte
 			}
 		case "regex":
 			rule.regex = msg.Get(constraint).String()
-			if field.Desc.Kind() != protoreflect.StringKind || rule.regex == "" {
+			if target.Kind() != protoreflect.StringKind || rule.regex == "" {
 				return nil, fmt.Errorf("%s: regex input rule needs a non-empty pattern and string field", field.Desc.FullName())
 			}
 			if seenRegex[rule.regex] {
@@ -646,7 +721,7 @@ func readStructuredFieldRules(field *protogen.Field, extension protoreflect.Exte
 			}
 			rule.regexMessage, rule.regexCode = rule.errorMessage, rule.errorCode
 		case "url":
-			if field.Desc.Kind() != protoreflect.StringKind {
+			if target.Kind() != protoreflect.StringKind {
 				return nil, fmt.Errorf("%s: URL input rule needs a string field", field.Desc.FullName())
 			}
 			rule.url, err = parseURLRule(field.Desc.FullName(), msg.Get(constraint).Message())
@@ -654,7 +729,7 @@ func readStructuredFieldRules(field *protogen.Field, extension protoreflect.Exte
 				return nil, err
 			}
 		case "forbidden_strings":
-			if field.Desc.Kind() != protoreflect.StringKind {
+			if target.Kind() != protoreflect.StringKind {
 				return nil, fmt.Errorf("%s: forbidden_strings input rule needs a string field", field.Desc.FullName())
 			}
 			values := msg.Get(constraint).Message()

@@ -1,8 +1,6 @@
 package admission
 
 import (
-	"maps"
-	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -38,10 +36,6 @@ func validateOrder(order *raftcmdpb.Order) error {
 	}
 
 	if err := validateOrderMetadata(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
-
-	if err := validateOrderAccountAddresses(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
 
@@ -156,25 +150,11 @@ func validOrderUTF8(root protoreflect.Message) bool {
 	return true
 }
 
-// validateOrderAccountType checks the map keys of initial ledger account types,
-// which cannot carry field annotations. The same bounds run in the FSM for
-// orders received directly from Raft or replayed by the checker.
+// validateOrderAccountType keeps the empty initial account-type name's audited
+// error shape. The generated validator handles map-key and pattern lengths.
 func validateOrderAccountType(order *raftcmdpb.Order) domain.Describable {
-	ledgerScoped := order.GetLedgerScoped()
-	if create, ok := ledgerScoped.GetPayload().(*raftcmdpb.LedgerScopedOrder_CreateLedger); ok {
-		for _, name := range slices.Sorted(maps.Keys(create.CreateLedger.GetAccountTypes())) {
-			if len(name) > domain.MaxAccountTypeNameLength {
-				return domain.ErrAccountTypeNameTooLong
-			}
-			if name == "" {
-				return &domain.ErrInvalidPattern{Pattern: "", Details: "account type name is required"}
-			}
-			if len(create.CreateLedger.GetAccountTypes()[name].GetPattern()) > domain.MaxAccountTypePatternLength {
-				return domain.ErrAccountTypePatternTooLong
-			}
-		}
-
-		return nil
+	if _, exists := order.GetLedgerScoped().GetCreateLedger().GetAccountTypes()[""]; exists {
+		return &domain.ErrInvalidPattern{Pattern: "", Details: "account type name is required"}
 	}
 
 	return nil
@@ -185,36 +165,6 @@ func validateOrderAccountType(order *raftcmdpb.Order) domain.Describable {
 // per command by validateCommandMetadata, which needs the replicated ceilings.
 func validateOrderMetadata(order *raftcmdpb.Order) domain.Describable {
 	return domain.ValidateOrderMetadataShape(order)
-}
-
-// validateOrderAccountAddresses validates metadata targets, including caller
-// transaction account metadata. Resolved transaction postings and merged account
-// metadata are also validated by the processor after Numscript resolution.
-func validateOrderAccountAddresses(order *raftcmdpb.Order) domain.Describable {
-	apply, ok := order.GetLedgerScoped().GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
-	if !ok {
-		return nil
-	}
-	switch d := apply.Apply.GetData().(type) {
-	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		return domain.ValidateAccountMetadataAddresses(d.ExecuteNumscript.GetAccountMetadata())
-	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		return domain.ValidateAccountMetadataAddresses(d.CreateTransaction.GetAccountMetadata())
-	case *raftcmdpb.LedgerApplyOrder_AddMetadata:
-		if t := d.AddMetadata.GetTarget().GetAccount(); t != nil {
-			return domain.ValidateAccountAddress(t.GetAddr())
-		}
-
-		return nil
-	case *raftcmdpb.LedgerApplyOrder_DeleteMetadata:
-		if t := d.DeleteMetadata.GetTarget().GetAccount(); t != nil {
-			return domain.ValidateAccountAddress(t.GetAddr())
-		}
-
-		return nil
-	default:
-		return nil
-	}
 }
 
 // validateOrderContent enforces structural well-formedness on the order
