@@ -240,7 +240,6 @@ func completeKafkaDelivery(msg *sarama.ProducerMessage, producerErr *sarama.Prod
 	delivery <- producerErr
 }
 
-// configureSASL sets up SASL authentication on the sarama config if a mechanism is specified.
 // newKafkaProducerConfig builds the sarama producer configuration for the sink.
 //
 // The emitter advances the sink cursor as soon as Publish returns, so a
@@ -248,6 +247,10 @@ func completeKafkaDelivery(msg *sarama.ProducerMessage, producerErr *sarama.Prod
 // therefore waits for every in-sync replica (acks=all): with sarama's default
 // acks=1, a partition leader failover before replication would drop records
 // whose cursor had already advanced, and they would never be re-emitted.
+// acks=all is necessary but not sufficient: the topic must also set
+// min.insync.replicas >= 2 (the minimum ISR size for accepting a write) with
+// unclean leader election disabled, otherwise a leader alone in the ISR can
+// still acknowledge a record no other replica holds.
 // The idempotent producer, which requires a single in-flight request per
 // broker, keeps sarama's internal retries from duplicating or reordering
 // records within a partition, preserving per-ledger ordering.
@@ -277,6 +280,7 @@ func newKafkaProducerConfig(cfg KafkaSinkConfig) (*sarama.Config, error) {
 	return saramaCfg, nil
 }
 
+// configureSASL sets up SASL authentication on the sarama config if a mechanism is specified.
 func configureSASL(saramaCfg *sarama.Config, cfg KafkaSinkConfig) error {
 	if cfg.SASLMechanism == "" {
 		return nil
