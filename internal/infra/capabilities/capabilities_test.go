@@ -62,7 +62,7 @@ func TestUnifiedClusterConfigRequiresActivatedCapability(t *testing.T) {
 
 func TestSigningAndUnifiedConfigCapabilitiesCoexistDuringRollout(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, UnifiedClusterConfig}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}, SupportedIDs())
 	members := []Member{
 		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()},
 		{NodeID: 2, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}},
@@ -234,7 +234,7 @@ func TestRevertCapabilityUsesDistinctIDAndPreservesStrictDeclaration(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}, prepared.RequiredCapabilities())
 	require.Equal(t, []uint32{1, 3}, proposal.GetRequiredCapabilities())
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}, SupportedIDs())
 }
 
 func TestFromPolicyRoundTrip(t *testing.T) {

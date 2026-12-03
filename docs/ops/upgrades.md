@@ -203,7 +203,7 @@ after all current members advertise support; admission rejects marked reverts
 until that activation commits. Historical unmarked reverts retain their
 original posting order during apply and audit replay.
 
-This target binary also registers `UnifiedClusterConfig` (`0x3340`). Its
+This target binary also registers `UnifiedClusterConfig` (`4`). Its
 activation gates the later move of technical settings into flat `ClusterPolicy` fields;
 keep those flags unchanged during the binary rollout.
 

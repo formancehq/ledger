@@ -135,7 +135,7 @@ entry retains this declaration for replay after WAL compaction. The client
 request and service protocol revision are unchanged. ID 1 remains exclusively
 assigned to `StrictAccountTypes`.
 
-The registry also includes `UnifiedClusterConfig` (`0x3340`). A policy
+The registry also includes `UnifiedClusterConfig` (`4`). A policy
 control carrying the flat technical fields in `ClusterPolicy` declares that capability. Before
 activation, old and new binaries apply legacy cluster-config updates in the
 released way. Activation requires a committed legacy config and imports it
