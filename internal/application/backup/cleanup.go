@@ -247,7 +247,7 @@ func fullFailFenced(jobID uint64, manifestJSON []byte, version string) func(*raf
 		wrapFullBackupOrder(&raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Fail{Fail: &raftcmdpb.BackupOrderFail{
 			JobId: jobID, Message: "orphan: publication fenced after leader change", FencedManifestJson: manifestJSON, FencedManifestVersion: version,
 		}}})(p)
-		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupRaftInventory)}
+		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
 	}
 }
 

@@ -30,13 +30,13 @@ const (
 	TransactionUpdatedAt
 )
 
-// BackupNodeAffinity gates remote backup execution and its provider-specific
-// Raft credential envelope until every cluster member can apply them.
+// BackupNodeAffinity gates remote backup execution, provider credentials,
+// publication intents, and the per-node SST inventory until every cluster
+// member can decode and apply the new Raft fields.
 const BackupNodeAffinity CapabilityID = 7
 
-// BackupRaftInventory gates publication intents and the per-node SST hash
-// inventory until all voters can decode and apply the new Raft fields.
-const BackupRaftInventory CapabilityID = 6
+// IDs 5 and 6 were advertised by unreleased backup builds. Keep them
+// unassigned so development cluster state cannot be reinterpreted later.
 
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
 type PreparedProposal struct {
@@ -50,7 +50,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupNodeAffinity, BackupRaftInventory}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupNodeAffinity}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {

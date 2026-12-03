@@ -1484,8 +1484,8 @@ use the same ambient AWS credential chain on all nodes
 Explicit S3 credentials are copied to the Raft Start order and active job in
 plaintext so the follower can authenticate. They may remain in retained Raft
 logs and snapshots after the job finishes; protect those stores and backups as
-secrets. Azure backups stay on the leader until both `BackupNodeAffinity` and
-`BackupRaftInventory` activate. After that, Azure backups can run on a
+secrets. Azure backups stay on the leader until `BackupNodeAffinity` activates.
+After that, Azure backups can run on a
 follower. Without an explicit Azure account key, configure working ambient
 Azure authentication on every eligible executor node. The first backup for an
 existing destination runs on the leader and records its node ID; later backups
@@ -1496,7 +1496,7 @@ diff computed`, `remote backup prepared`, and `backup completed` logs with
 `executorNodeID`, `filesUploaded`, and `totalFiles` to measure reuse.
 
 S3 backup objects are not pruned after capability activation; the same applies
-to Azure after both of its required capabilities activate. Budget object
+to Azure after its required capability activates. Budget object
 storage for superseded checkpoints and orphaned uploads. After capability
 activation, rollback to a binary that lacks this capability is unsupported:
 cluster capability deactivation is rejected. A forward fix is required if the
