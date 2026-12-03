@@ -275,7 +275,8 @@ type Orchestrator struct {
 
 // NewOrchestrator wires the dependencies. nodeID is stamped onto each
 // Start proposal so operator-facing history shows which node drove the
-// job.
+// job. jobs is the Raft-applied job view; memberIDs supplies committed
+// membership so executor affinity falls back only after node removal.
 //
 // The orchestrator starts in a non-leader state: leaderCtx is an
 // already-cancelled context, so any RunFull called
@@ -283,7 +284,7 @@ type Orchestrator struct {
 // cancellation error. Bootstrap calls OnLeadershipChange on startup
 // (and on every transition thereafter) so the orchestrator's state
 // tracks the node's actual leadership.
-func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger, nodeID uint64, registry *ExecutorRegistry) *Orchestrator {
+func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger, nodeID uint64, registry *ExecutorRegistry, jobs BackupJobState, memberIDs func() []uint64) *Orchestrator {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -293,6 +294,8 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 		logger:       logger.WithField("cmp", "backup-orchestrator"),
 		nodeID:       nodeID,
 		registry:     registry,
+		jobs:         jobs,
+		memberIDs:    memberIDs,
 		leaderCtx:    cancelled,
 		leaderCancel: cancel,
 	}
@@ -314,13 +317,6 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 // Registry exposes the in-memory executor registry. The cleanup loop
 // uses it to tell orphan jobs from live ones.
 func (o *Orchestrator) Registry() *ExecutorRegistry { return o.registry }
-
-// SetJobState connects the Raft-applied job view before the service starts.
-func (o *Orchestrator) SetJobState(jobs BackupJobState) { o.jobs = jobs }
-
-// SetMemberIDs supplies the committed Raft membership used to discard an
-// executor hint only after that node has been removed from the cluster.
-func (o *Orchestrator) SetMemberIDs(memberIDs func() []uint64) { o.memberIDs = memberIDs }
 
 // OnLeadershipChange is wired by bootstrap onto every node leadership
 // transition. On gain: install a fresh leaderCtx so subsequent

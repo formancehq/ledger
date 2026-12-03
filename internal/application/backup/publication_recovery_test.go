@@ -72,7 +72,7 @@ func TestPublishWithIntentCommitsBeforeManifestSwap(t *testing.T) {
 
 		return nil
 	})
-	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry())
+	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry(), nil, nil)
 	report := &remoteResult{Manifest: prepared, Result: &backupinfra.Result{FilesUploaded: 1}, StoreIncarnation: "node-7-store"}
 	version, pending, err := o.publishWithIntent(ctx, storage, job.GetDestination(), &backupinfra.Manifest{}, "", 42, 7, report)
 	require.NoError(t, err)

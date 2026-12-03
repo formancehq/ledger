@@ -69,6 +69,14 @@ data, _ := json.Marshal(obj)
 
 Prefer adding parameters to existing methods over creating separate methods. When adding a boolean mode (dry run, force, preview), add it as a parameter to the existing method rather than creating a new method.
 
+## Dependency Injection
+
+Inject stable dependencies through constructors so an object is ready to use
+when it is returned. Do not use setters to finish wiring a newly constructed
+object. Reserve methods that change fields for genuine runtime state changes
+(for example, reacting to a leadership transition). Keep test construction
+aligned with production construction.
+
 ## No Type Aliases
 
 Never use type aliases (`type X = Y`). Always use the original type directly.
