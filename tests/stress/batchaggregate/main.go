@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -70,7 +71,17 @@ type bench struct {
 	small  []string // ledgers with cfg.accounts accounts each
 	big    []string // ledgers with cfg.bigAccounts accounts each
 	report map[string]any
+	// pprof reads /debug/pprof with a timeout, so a stalled diagnostic
+	// endpoint fails the run instead of hanging it.
+	pprof *http.Client
 }
+
+// pprofTimeout bounds one /debug/pprof read.
+const pprofTimeout = 10 * time.Second
+
+// drainLimit bounds how long the cancel scenario waits for the server to
+// drain the handlers of a cancelled batch.
+const drainLimit = 30 * time.Second
 
 func main() {
 	var cfg config
@@ -113,7 +124,10 @@ func runMain(cfg config) error {
 	}
 	defer func() { _ = conn.Close() }()
 
-	b := &bench{cfg: cfg, client: servicepb.NewBucketServiceClient(conn), report: map[string]any{}}
+	b := &bench{
+		cfg: cfg, client: servicepb.NewBucketServiceClient(conn), report: map[string]any{},
+		pprof: &http.Client{Timeout: pprofTimeout},
+	}
 	ctx := context.Background()
 	if cfg.consistency != "" {
 		// Stale reads skip the ReadIndex barrier, isolating query work.
@@ -162,6 +176,10 @@ func (b *bench) writeReport() error {
 	data, err := json.MarshalIndent(b.report, "", "  ")
 	if err != nil {
 		return err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(b.cfg.out), 0o750); err != nil {
+		return fmt.Errorf("creating the report directory: %w", err)
 	}
 
 	return os.WriteFile(b.cfg.out, data, 0o600)
@@ -624,7 +642,7 @@ func (b *bench) cancel(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	before, err := b.goroutines()
+	before, err := b.goroutines(ctx)
 	if err != nil {
 		return err
 	}
@@ -641,19 +659,23 @@ func (b *bench) cancel(ctx context.Context) error {
 		cancel()
 		codesSeen[status.Code(err).String()]++
 		t := time.Now()
-		for time.Since(t) < 30*time.Second {
-			n, err := b.inFlight()
-			if err != nil {
+		drainCtx, stopDrain := context.WithTimeout(ctx, drainLimit)
+		for drainCtx.Err() == nil {
+			n, err := b.inFlight(drainCtx)
+			if err != nil && drainCtx.Err() == nil {
+				stopDrain()
+
 				return err
 			}
 			if n == 0 {
 				break
 			}
 		}
+		stopDrain()
 		drains = append(drains, time.Since(t))
 	}
 
-	after, err := b.goroutines()
+	after, err := b.goroutines(ctx)
 	if err != nil {
 		return err
 	}
@@ -781,8 +803,8 @@ func (b *bench) sampleRSS(peak *atomic.Int64) func() {
 }
 
 // goroutines reads the server's goroutine count from /debug/pprof.
-func (b *bench) goroutines() (int, error) {
-	body, err := b.pprofGoroutines()
+func (b *bench) goroutines(ctx context.Context) (int, error) {
+	body, err := b.pprofGoroutines(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -798,8 +820,8 @@ func (b *bench) goroutines() (int, error) {
 
 // inFlight counts the server goroutines running a BatchAggregateVolumes
 // handler, from the grouped /debug/pprof goroutine profile.
-func (b *bench) inFlight() (int, error) {
-	body, err := b.pprofGoroutines()
+func (b *bench) inFlight(ctx context.Context) (int, error) {
+	body, err := b.pprofGoroutines(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -818,10 +840,14 @@ func (b *bench) inFlight() (int, error) {
 	return total, nil
 }
 
-func (b *bench) pprofGoroutines() (string, error) {
-	resp, err := http.Get(b.cfg.httpAddr + "/debug/pprof/goroutine?debug=1") //nolint:noctx // local diagnostic endpoint
+func (b *bench) pprofGoroutines(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.cfg.httpAddr+"/debug/pprof/goroutine?debug=1", nil)
 	if err != nil {
 		return "", err
+	}
+	resp, err := b.pprof.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("pprof: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
