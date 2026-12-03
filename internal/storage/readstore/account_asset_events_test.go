@@ -1,6 +1,9 @@
 package readstore
 
 import (
+	"fmt"
+	"math"
+	"slices"
 	"testing"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -47,4 +50,151 @@ func TestAccountAssetEventsPinAndLeaseGC(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, pruned)
 	require.Equal(t, []string{"accounts:a"}, read(11))
+}
+
+func TestAccountAssetHotCellsResolveWithoutWalkingHistory(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	kb := dal.NewKeyBuilder()
+	prefix := AccountByAssetPrefix(kb, "ledger", "USD", 2)
+	batch := store.DB().NewBatch()
+	put := func(account, color string, seq uint64, op byte) {
+		t.Helper()
+		require.NoError(t, batch.Set(AccountByAssetEventKey(kb, "ledger", "USD", 2, account, color, seq, op), nil, nil))
+	}
+	for seq := uint64(1); seq <= 1000; seq++ {
+		put("accounts:a", "", seq, IndexEventAdd)
+	}
+	put("accounts:a:child", "", 900, IndexEventAdd)
+	put("accounts:b", "", 3, IndexEventAdd)
+	// Held through a long history, then evicted.
+	for seq := uint64(1); seq <= 600; seq++ {
+		put("accounts:c", "", seq, IndexEventAdd)
+	}
+	put("accounts:c", "", 601, IndexEventDel)
+	// One cell evicted, another held later.
+	for seq := uint64(1); seq <= 400; seq++ {
+		put("accounts:d", "RED", seq, IndexEventAdd)
+	}
+	put("accounts:d", "RED", 401, IndexEventDel)
+	put("accounts:d", "BLUE", 450, IndexEventAdd)
+	// Evicted, then held again through a long history.
+	put("accounts:e", "", 10, IndexEventAdd)
+	put("accounts:e", "", 11, IndexEventDel)
+	for seq := uint64(700); seq <= 1000; seq++ {
+		put("accounts:e", "", seq, IndexEventAdd)
+	}
+	require.NoError(t, batch.Commit(pebble.NoSync))
+	require.NoError(t, batch.Close())
+
+	for _, tc := range []struct {
+		pin  uint64
+		want []string
+	}{
+		{2, []string{"accounts:a", "accounts:c", "accounts:d"}},
+		{10, []string{"accounts:a", "accounts:b", "accounts:c", "accounts:d", "accounts:e"}},
+		{420, []string{"accounts:a", "accounts:b", "accounts:c"}},
+		{500, []string{"accounts:a", "accounts:b", "accounts:c", "accounts:d"}},
+		{601, []string{"accounts:a", "accounts:b", "accounts:d"}},
+		{900, []string{"accounts:a", "accounts:a:child", "accounts:b", "accounts:d", "accounts:e"}},
+		{math.MaxUint64, []string{"accounts:a", "accounts:a:child", "accounts:b", "accounts:d", "accounts:e"}},
+	} {
+		forward, err := NewAccountAssetResolveIterator(store.DB(), prefix, tc.pin)
+		require.NoError(t, err)
+		var got []string
+		for forward.Next() {
+			got = append(got, string(forward.Current()))
+		}
+		require.NoError(t, forward.Err())
+		require.Less(t, forward.iter.Stats().ForwardStepCount[pebble.InterfaceCall], 20, "pin %d: cell history must be skipped", tc.pin)
+		forward.Close()
+		require.Equal(t, tc.want, got, "forward at pin %d", tc.pin)
+
+		reverse, err := NewReverseAccountAssetResolveIterator(store.DB(), prefix, tc.pin)
+		require.NoError(t, err)
+		got = nil
+		for reverse.Next() {
+			got = append(got, string(reverse.Current()))
+		}
+		require.NoError(t, reverse.Err())
+		require.Less(t, reverse.iter.Stats().ReverseStepCount[pebble.InterfaceCall], 20, "pin %d: cell history must be skipped", tc.pin)
+		reverse.Close()
+		slices.Reverse(tc.want)
+		require.Equal(t, tc.want, got, "reverse at pin %d", tc.pin)
+	}
+}
+
+// One asset slice of the review workload: 1,000 accounts, five assets, and
+// one million total touches means 200,000 event keys for this asset. The
+// benchmark includes pin resolution and iteration but excludes fixture setup.
+func BenchmarkAccountAssetPinnedQueryHotGroups(b *testing.B) {
+	store := newTestStore(b)
+	kb := dal.NewKeyBuilder()
+	prefix := AccountByAssetPrefix(kb, "ledger", "USD", 2)
+	batch := store.DB().NewBatch()
+	for account := range 1000 {
+		name := fmt.Sprintf("accounts:%04d", account)
+		for touch := range 200 {
+			seq := uint64(account*200 + touch + 1)
+			if err := batch.Set(AccountByAssetEventKey(kb, "ledger", "USD", 2, name, "", seq, IndexEventAdd), nil, nil); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	if err := batch.Commit(pebble.NoSync); err != nil {
+		b.Fatal(err)
+	}
+	if err := batch.Close(); err != nil {
+		b.Fatal(err)
+	}
+	if err := store.DB().Flush(); err != nil {
+		b.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		pin  uint64
+		want int
+	}{
+		{"current", 200_000, 1000},
+		{"historical", 100_000, 500},
+	} {
+		b.Run("forward/"+tc.name, func(b *testing.B) {
+			for b.Loop() {
+				it, err := NewAccountAssetResolveIterator(store.DB(), prefix, tc.pin)
+				if err != nil {
+					b.Fatal(err)
+				}
+				count := 0
+				for it.Next() {
+					count++
+				}
+				if err := it.Err(); err != nil {
+					b.Fatal(err)
+				}
+				it.Close()
+				if count != tc.want {
+					b.Fatalf("got %d accounts, want %d", count, tc.want)
+				}
+			}
+		})
+		b.Run("reverse/"+tc.name, func(b *testing.B) {
+			for b.Loop() {
+				it, err := NewReverseAccountAssetResolveIterator(store.DB(), prefix, tc.pin)
+				if err != nil {
+					b.Fatal(err)
+				}
+				count := 0
+				for it.Next() {
+					count++
+				}
+				if err := it.Err(); err != nil {
+					b.Fatal(err)
+				}
+				it.Close()
+				if count != tc.want {
+					b.Fatalf("got %d accounts, want %d", count, tc.want)
+				}
+			}
+		})
+	}
 }

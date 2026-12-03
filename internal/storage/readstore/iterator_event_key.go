@@ -1,7 +1,11 @@
 package readstore
 
 import (
+	"bytes"
 	"encoding/binary"
+	"fmt"
+
+	"github.com/cockroachdb/pebble/v2"
 )
 
 // indexEventRow is one decoded row in an event-backed read index. group aliases
@@ -41,4 +45,19 @@ func parseEventKey(key []byte, prefixLen int) (group []byte, seq uint64, op byte
 	}
 
 	return rest[:tpos], binary.BigEndian.Uint64(rest[tpos+1 : tpos+9]), rest[tpos+9], true
+}
+
+// accountAssetCellRow decodes the row the raw iterator rests on after a move
+// that returned valid, and reports whether it belongs to cell.
+func accountAssetCellRow(iter *pebble.Iterator, valid bool, prefixLen int, cell []byte) (indexEventRow, bool, error) {
+	if !valid {
+		return indexEventRow{}, false, iter.Error()
+	}
+
+	row, ok := parseIndexEventRow(iter.Key(), prefixLen)
+	if !ok {
+		return indexEventRow{}, false, fmt.Errorf("malformed account-asset event key %x", iter.Key())
+	}
+
+	return row, bytes.Equal(row.group, cell), nil
 }

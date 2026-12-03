@@ -34,7 +34,6 @@ type ReverseEventResolveIterator struct {
 	// collapseCells yields the account of a live account\x00color group
 	// once, however many of its cells are live.
 	collapseCells bool
-	lastAccount   []byte
 
 	current   []byte
 	started   bool
@@ -87,6 +86,10 @@ func (it *ReverseEventResolveIterator) settleFrom(seekTarget []byte) bool {
 // then continues to the group's first key so the raw iterator lands on the
 // preceding group.
 func (it *ReverseEventResolveIterator) settle() bool {
+	if it.collapseCells {
+		return it.settleCells()
+	}
+
 	for it.iter.Valid() {
 		row, ok := parseIndexEventRow(it.iter.Key(), it.prefixLen)
 		if !ok {
@@ -123,26 +126,81 @@ func (it *ReverseEventResolveIterator) settle() bool {
 			}
 		}
 
-		if it.collapseCells {
-			account, ok := accountOfAssetCell(group)
-			if !ok {
-				it.err = fmt.Errorf("malformed account-asset event group %x", group)
+		if live {
+			it.current = group
+
+			return true
+		}
+	}
+
+	it.exhausted = true
+
+	return false
+}
+
+// settleCells resolves account-by-asset cells from the last key of a cell.
+// When that key is above the pin, one seek reaches the cell's latest event at
+// or below it, so the cost per cell does not grow with its history. A live
+// cell yields its account and skips the account's remaining cells.
+func (it *ReverseEventResolveIterator) settleCells() bool {
+	for it.iter.Valid() {
+		last, ok := parseIndexEventRow(it.iter.Key(), it.prefixLen)
+		if !ok {
+			it.err = fmt.Errorf("malformed account-asset event key %x", it.iter.Key())
+
+			return false
+		}
+
+		cell := append([]byte(nil), last.group...)
+		account, ok := accountOfAssetCell(cell)
+		if !ok {
+			it.err = fmt.Errorf("malformed account-asset event group %x", cell)
+
+			return false
+		}
+
+		latest, inCell := last, true
+		if last.seq > it.pin {
+			var err error
+			latest, inCell, err = accountAssetCellRow(it.iter, it.iter.SeekLT(accountAssetCellPinBound(it.seekPrefix, cell, it.pin)), it.prefixLen, cell)
+			if err != nil {
+				it.err = err
 
 				return false
 			}
-			if !live || bytes.Equal(account, it.lastAccount) {
-				continue
+		}
+
+		// A cell with nothing at or below the pin already left the iterator
+		// on the preceding cell.
+		if !inCell {
+			continue
+		}
+
+		if latest.op == IndexEventAdd {
+			it.iter.SeekLT(accountAssetStartKey(it.seekPrefix, account))
+			if err := it.iter.Error(); err != nil {
+				it.err = err
+
+				return false
 			}
-			it.lastAccount = account
 			it.current = account
 
 			return true
 		}
 
-		if live {
-			it.current = group
+		_, more, err := accountAssetCellRow(it.iter, it.iter.Prev(), it.prefixLen, cell)
+		if err != nil {
+			it.err = err
 
-			return true
+			return false
+		}
+		if more {
+			it.iter.SeekLT(accountAssetStartKey(it.seekPrefix, cell))
+			if err := it.iter.Error(); err != nil {
+				it.err = err
+
+				return false
+			}
 		}
 	}
 
@@ -197,7 +255,6 @@ func (it *ReverseEventResolveIterator) Seek(target []byte) bool {
 	// exhaustion still finds groups (the body re-seeks from target).
 	it.exhausted = false
 	it.started = true
-	it.lastAccount = nil
 
 	seekKey := make([]byte, 0, len(it.seekPrefix)+len(target)+1)
 	seekKey = append(seekKey, it.seekPrefix...)

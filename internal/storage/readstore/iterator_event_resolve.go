@@ -47,7 +47,6 @@ type EventResolveIterator struct {
 	// collapseCells yields the account of a live account\x00color group
 	// once, however many of its cells are live.
 	collapseCells bool
-	lastAccount   []byte
 
 	current   []byte
 	started   bool
@@ -116,6 +115,10 @@ func (it *EventResolveIterator) settleFrom(seekTarget []byte) bool {
 }
 
 func (it *EventResolveIterator) settle() bool {
+	if it.collapseCells {
+		return it.settleCells()
+	}
+
 	for it.iter.Valid() {
 		row, ok := parseIndexEventRow(it.iter.Key(), it.prefixLen)
 		if !ok {
@@ -150,22 +153,6 @@ func (it *EventResolveIterator) settle() bool {
 			}
 		}
 
-		if it.collapseCells {
-			account, ok := accountOfAssetCell(group)
-			if !ok {
-				it.err = fmt.Errorf("malformed account-asset event group %x", group)
-
-				return false
-			}
-			if !live || bytes.Equal(account, it.lastAccount) {
-				continue
-			}
-			it.lastAccount = account
-			it.current = account
-
-			return true
-		}
-
 		if live {
 			if it.emitOffset > len(group) {
 				it.err = fmt.Errorf("malformed metadata event group %x: shorter than its encoded value", group)
@@ -174,6 +161,78 @@ func (it *EventResolveIterator) settle() bool {
 			}
 
 			it.current = group[it.emitOffset:]
+
+			return true
+		}
+	}
+
+	it.exhausted = true
+
+	return false
+}
+
+// settleCells resolves account-by-asset cells from the first key of a cell.
+// A cell with several events is decided by seeking to its latest event at or
+// below the pin, so the cost per cell does not grow with its history. A live
+// cell yields its account and skips the account's remaining cells.
+func (it *EventResolveIterator) settleCells() bool {
+	for it.iter.Valid() {
+		first, ok := parseIndexEventRow(it.iter.Key(), it.prefixLen)
+		if !ok {
+			it.err = fmt.Errorf("malformed account-asset event key %x", it.iter.Key())
+
+			return false
+		}
+
+		cell := append([]byte(nil), first.group...)
+		account, ok := accountOfAssetCell(cell)
+		if !ok {
+			it.err = fmt.Errorf("malformed account-asset event group %x", cell)
+
+			return false
+		}
+
+		visible := first.seq <= it.pin
+		live := visible && first.op == IndexEventAdd
+
+		_, more, err := accountAssetCellRow(it.iter, it.iter.Next(), it.prefixLen, cell)
+		if err != nil {
+			it.err = err
+
+			return false
+		}
+
+		if more && visible {
+			latest, found, err := accountAssetCellRow(it.iter, it.iter.SeekLT(accountAssetCellPinBound(it.seekPrefix, cell, it.pin)), it.prefixLen, cell)
+			if err != nil {
+				it.err = err
+
+				return false
+			}
+			if !found {
+				it.err = fmt.Errorf("invariant: account-asset cell %x has no event at or below pin %d after its first one", cell, it.pin)
+
+				return false
+			}
+			live = latest.op == IndexEventAdd
+		}
+
+		// A single-event dead cell already left the iterator on the next cell.
+		if more || live {
+			skip := cell
+			if live {
+				skip = account
+			}
+			it.iter.SeekGE(accountAssetSkipKey(it.seekPrefix, skip))
+			if err := it.iter.Error(); err != nil {
+				it.err = err
+
+				return false
+			}
+		}
+
+		if live {
+			it.current = account
 
 			return true
 		}
@@ -227,7 +286,6 @@ func (it *EventResolveIterator) Seek(target []byte) bool {
 	// exhaustion still finds groups (the body re-seeks from target).
 	it.exhausted = false
 	it.started = true
-	it.lastAccount = nil
 
 	seekKey := make([]byte, 0, len(it.seekPrefix)+len(target))
 	seekKey = append(seekKey, it.seekPrefix...)

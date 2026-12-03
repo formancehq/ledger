@@ -71,6 +71,18 @@ direction-specific. A malformed event makes the current GC slice fail without
 committing its queued deletes; the builder retries that zone and reports the
 error until the corrupt row is repaired.
 
+Account-by-asset (`0x0C`) appends one event per touch of a cell, so its
+readers avoid a linear walk through a cell's history. Forward resolution reads
+the first event of a cell and steps once; when the cell has more events it
+seeks to the latest one at or below the pin. Reverse resolution reads the last
+event of a cell and seeks to the latest one at or below the pin only when that
+last event is above it. In both directions a held cell emits its account and
+seeks past the account's remaining cells; an evicted or not-yet-visible cell
+moves to the adjacent cell. Each cell costs at most one step and two seeks,
+independent of the number of touches. This is an iterator-operation bound, not
+a constant disk-I/O guarantee: Pebble seeks still depend on its table layout.
+The generic metadata and exists readers fold all events in each group.
+
 A transition away from a value therefore writes into *two* ranges: an `ADD` in
 the new value's range and a `DEL` in the old value's own range. Without the
 second write, "does E match V at P?" could not be answered from V's range

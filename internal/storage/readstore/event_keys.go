@@ -2,6 +2,7 @@ package readstore
 
 import (
 	"bytes"
+	"encoding/binary"
 
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -147,4 +148,37 @@ func accountOfAssetCell(group []byte) ([]byte, bool) {
 	}
 
 	return group[:i], true
+}
+
+// accountAssetCellPinBound is the exclusive upper bound of a cell's events at
+// or below pin: both event ops sort below it.
+func accountAssetCellPinBound(prefix, cell []byte, pin uint64) []byte {
+	key := make([]byte, 0, len(prefix)+len(cell)+1+indexEventSuffixLen)
+	key = append(key, prefix...)
+	key = append(key, cell...)
+	key = append(key, indexEventTerminator)
+	key = binary.BigEndian.AppendUint64(key, pin)
+
+	return append(key, IndexEventAdd+1)
+}
+
+// accountAssetSkipKey sorts after every event of an account or of one cell,
+// and before any account or color that extends it: accounts and colors
+// contain no byte at or below 0x01.
+func accountAssetSkipKey(prefix, accountOrCell []byte) []byte {
+	key := make([]byte, 0, len(prefix)+len(accountOrCell)+1)
+	key = append(key, prefix...)
+	key = append(key, accountOrCell...)
+
+	return append(key, indexEventTerminator+1)
+}
+
+// accountAssetStartKey sorts at or before every event of an account or of one
+// cell, and after every key of the preceding one.
+func accountAssetStartKey(prefix, accountOrCell []byte) []byte {
+	key := make([]byte, 0, len(prefix)+len(accountOrCell)+1)
+	key = append(key, prefix...)
+	key = append(key, accountOrCell...)
+
+	return append(key, indexEventTerminator)
 }
