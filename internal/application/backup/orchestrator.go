@@ -262,6 +262,7 @@ type Orchestrator struct {
 	registry       *ExecutorRegistry
 	jobs           BackupJobState
 	affinityActive func() (bool, error)
+	memberIDs      func() []uint64
 
 	// mu guards leaderCtx / leaderCancel. RunFull reads
 	// leaderCtx once and derive a child context for the run; the read
@@ -316,6 +317,10 @@ func (o *Orchestrator) Registry() *ExecutorRegistry { return o.registry }
 
 // SetJobState connects the Raft-applied job view before the service starts.
 func (o *Orchestrator) SetJobState(jobs BackupJobState) { o.jobs = jobs }
+
+// SetMemberIDs supplies the committed Raft membership used to discard an
+// executor hint only after that node has been removed from the cluster.
+func (o *Orchestrator) SetMemberIDs(memberIDs func() []uint64) { o.memberIDs = memberIDs }
 
 // OnLeadershipChange is wired by bootstrap onto every node leadership
 // transition. On gain: install a fresh leaderCtx so subsequent
@@ -412,6 +417,15 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	executor := o.nodeID
 	if conditional != nil && o.jobs != nil && previous != nil && previous.ExecutorNodeID != 0 {
 		executor = previous.ExecutorNodeID
+		// A committed removal ends the affinity. An unreachable member remains
+		// selected so its failure is reported instead of hidden by a retry.
+		if o.memberIDs != nil {
+			members := o.memberIDs()
+			if len(members) != 0 && !slices.Contains(members, executor) {
+				o.logger.WithFields(map[string]any{"previousExecutorNodeID": executor, "replacementExecutorNodeID": o.nodeID, "bucketID": dst.GetBucketId()}).Infof("backup executor removed; selecting leader")
+				executor = o.nodeID
+			}
+		}
 	}
 	o.logger.WithFields(map[string]any{"executorNodeID": executor, "coordinatorNodeID": o.nodeID, "remote": executor != o.nodeID, "bucketID": dst.GetBucketId()}).Infof("backup executor selected")
 

@@ -238,6 +238,7 @@ func TestRemoteFailureRecordsFailureWithoutRetry(t *testing.T) {
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), remoteError: "executor failed"}
 	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
 	o.SetJobState(state)
+	o.SetMemberIDs(func() []uint64 { return []uint64{1, 2} })
 	o.affinityActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "key", SecretAccessKey: "secret"}}}
@@ -253,6 +254,28 @@ func TestRemoteFailureRecordsFailureWithoutRetry(t *testing.T) {
 	manifest, err := backupinfra.ReadManifest(context.Background(), storage, backupinfra.ManifestKey(dst.GetBucketId()))
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), manifest.ExecutorNodeID)
+}
+
+func TestRemovedBackupExecutorSelectsLeader(t *testing.T) {
+	t.Parallel()
+	dst := testDestination()
+	storage := newRemoteStorage()
+	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()), &backupinfra.Manifest{ExecutorNodeID: 2}))
+	state := &remoteJobState{}
+	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), remoteError: "removed executor must not start"}
+	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
+	o.SetJobState(state)
+	o.SetMemberIDs(func() []uint64 { return []uint64{1} })
+	o.affinityActive = func() (bool, error) { return true, nil }
+	o.OnLeadershipChange(true)
+	result, err := o.RunFull(t.Context(), dst, storage, nil)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.NotEmpty(t, proposer.orders)
+	require.Equal(t, uint64(1), proposer.orders[0].GetStart().GetExecutorNodeId())
+	manifest, err := backupinfra.ReadManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()))
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), manifest.ExecutorNodeID)
 }
 
 func TestBackupBeforeAffinityStaysOnLeader(t *testing.T) {

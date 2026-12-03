@@ -1490,6 +1490,9 @@ follower. Without an explicit Azure account key, configure working ambient
 Azure authentication on every eligible executor node. The first backup for an
 existing destination runs on the leader and records its node ID; later backups
 prefer that node while it remains available.
+If Raft removes the preferred node, the next backup runs on the leader and
+records it as the new executor. A member that is only unreachable remains the
+preferred node; its backup fails and records the error without a local retry.
 If a remote worker does not report progress for 45 seconds, the leader fails
 that Raft job and returns the error. The next scheduled run can try again.
 Monitor `backup executor selected`, `Backup diff computed`,

@@ -37,8 +37,11 @@ The leader alone validates that result and conditionally publishes the manifest
 using the previous ETag. It then proposes `BackupOrder.Complete`. A follower
 never publishes the manifest or deletes objects. If the selected node cannot
 start, loses its heartbeat, or fails, the leader proposes Fail and returns the
-error. The next scheduled backup may select another node. Azure uses this path
-after `BackupNodeAffinity` activates; until then it remains leader-local. Explicit
+error. An unreachable member remains the preferred executor, so its next
+attempt also fails visibly. Once Raft removes that member, the leader selects
+itself for the next backup; successful publication then records the leader as
+the new preferred executor. Azure uses this path after `BackupNodeAffinity`
+activates; until then it remains leader-local. Explicit
 S3 or Azure credentials are carried in the Start order and active job so the
 assigned follower can use them; V1
 stores them **in plaintext in Raft logs and active transient state**. Terminal
