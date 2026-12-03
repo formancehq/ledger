@@ -173,17 +173,6 @@ func Select(orders []*raftcmdpb.Order, candidates []CapabilityID) []uint32 {
 	return selected
 }
 
-// SelectForPolicy stamps a constructed proposal from a committed policy.
-// Production admission collects the same markers during preload discovery.
-func SelectForPolicy(proposal *raftcmdpb.Proposal, policy *commonpb.ClusterPolicy) error {
-	if proposal == nil {
-		return fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
-	}
-	proposal.RequiredCapabilities = Select(proposals.BatchOrders(proposal), Active(policy))
-
-	return nil
-}
-
 // PrepareProposal stamps all semantic dependencies, regardless of activation.
 // It is used by tests that construct a committed proposal directly.
 func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {

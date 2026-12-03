@@ -6,6 +6,19 @@ client-facing gRPC protocol revision. Before activation commits, producers
 submit unmarked orders with the previous semantics while old and new voters
 coexist.
 
+The force-removal recovery intent is a dedicated local Pebble key in the
+`ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
+It is synced before the live Raft mutation. On startup, it selects repair for
+an identity whose force removal persisted in ConfState but whose Pebble
+tombstone batch failed. Startup deletes the intent in the repair or cleanup
+batch, then syncs Pebble's WAL. The intent survives local restart and
+in-cluster snapshots but is discarded on cross-cluster restore with the source
+cluster membership.
+It changes no FSM apply result, wire payload, or capability declaration, so it
+is backward-compatible with existing Raft entries and needs no capability ID.
+An older binary does not perform this repair; operators must upgrade the node
+before restarting it after a failed force-removal batch.
+
 ## Wire contract
 
 `common.ClusterPolicy` carries the replicated activation state.
@@ -218,6 +231,14 @@ does not change a committed proposal, Raft or snapshot format, or FSM apply
 semantics; mixed-version voters still apply the same entries identically. No
 capability ID or activation step is required. The new member may need one
 checkpoint transfer even when the donor retains the complete log.
+
+The removed-member bootstrap error and auto-promotion log now direct operators
+to replace a removed identity with a new WAL and instance ID instead of naming
+an unavailable recovery command. The exact-tuple rejection, gRPC status,
+proposal payload, persisted state, and deterministic FSM apply are unchanged.
+No capability ID or rolling-upgrade activation is required; mixed-version
+nodes can report different human-readable guidance while enforcing the same
+admission rule.
 
 Rejecting a parsed query-checkpoint cron with no future occurrence happens in
 admission. It does not change the proposal payload or deterministic FSM apply:

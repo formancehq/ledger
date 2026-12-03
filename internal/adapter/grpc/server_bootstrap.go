@@ -219,8 +219,7 @@ func (impl *ClusterBootstrapServiceServerImpl) JoinAsLearner(ctx context.Context
 
 		return nil, status.Errorf(codes.FailedPrecondition,
 			"node %d (instance %x) was previously removed from this cluster; "+
-				"if this is intentional, run: ledgerctl cluster forget-removed %d %x",
-			req.GetNodeId(), req.GetInstanceId(),
+				"stop the removed process; this identity cannot rejoin. Provision a replacement with a new WAL and instance ID",
 			req.GetNodeId(), req.GetInstanceId())
 	}
 
@@ -263,7 +262,7 @@ func (impl *ClusterBootstrapServiceServerImpl) JoinAsLearner(ctx context.Context
 		// bypass the fail-fast entirely. A distinguishing ErrorInfo detail
 		// (reason STALE_RAFT_PROGRESS) is attached so the client can tell
 		// this apart from the removed-member blacklist rejection above,
-		// which is also FailedPrecondition but needs `forget-removed`, not
+		// which is also FailedPrecondition but requires a new identity, not
 		// `remove-node --force`.
 		if errors.Is(err, node.ErrNodeStaleProgress) {
 			st := status.New(codes.FailedPrecondition, fmt.Sprintf(
