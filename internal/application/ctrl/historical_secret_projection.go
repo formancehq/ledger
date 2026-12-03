@@ -4,7 +4,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
-	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -36,14 +36,14 @@ func projectHistoricalLog(log *commonpb.Log) (*commonpb.Log, error) {
 		return nil, nil
 	}
 
-	return sensitive.Redact(log), nil
+	return publicconfig.Redact(log), nil
 }
 
 func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, error) {
 	if entry == nil {
 		return nil, nil
 	}
-	projected := sensitive.Redact(entry)
+	projected := publicconfig.Redact(entry)
 	for _, item := range projected.GetItems() {
 		if len(item.GetSerializedOrder()) == 0 {
 			continue
@@ -54,7 +54,7 @@ func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, err
 
 			continue
 		}
-		redacted := sensitive.Redact(order)
+		redacted := publicconfig.Redact(order)
 		if proto.Equal(order, redacted) {
 			continue
 		}
@@ -74,7 +74,7 @@ func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, err
 
 			return projected, nil
 		}
-		redacted := sensitive.Redact(batch)
+		redacted := publicconfig.Redact(batch)
 		if !proto.Equal(batch, redacted) {
 			encoded, err := proto.Marshal(redacted)
 			if err != nil {
