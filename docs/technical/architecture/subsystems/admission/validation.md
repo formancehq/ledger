@@ -89,6 +89,15 @@ audit entry or freezing an idempotency result. The processor repeats address
 validation on merged caller and script metadata after the metadata limits; this
 keeps committed entries deterministic even when they bypass admission.
 
+The generated order validator checks string map keys on both
+`CreateTransaction.accountMetadata` and `ExecuteNumscript.accountMetadata`.
+It also traverses account metadata targets in add/delete orders and checks
+`TargetAccount.addr`. Initial ledger account-type map keys have a generated
+length check, and their values receive the existing generated pattern-length
+check. Admission retains the special empty account-type map-key check because
+its `ErrInvalidPattern` carries an audited failure shape that a field error
+cannot reproduce. The FSM still validates directly proposed and replayed orders.
+
 ## Shared sentinels
 
 Where admission and the FSM can both reach the same **business** end-state, their errors retain the same validation code. Generated admission errors are distinct types from the FSM's `domain.ErrXxx` sentinels; `errors.Is` matches them through their `ValidationCode`. Both can be wrapped in a `domain.BusinessError`. The gRPC layer maps the business error to a stable gRPC status code, and existing posting annotations retain the domain error's public message.

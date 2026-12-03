@@ -119,6 +119,8 @@ message InputForbiddenStrings {
 
 extend google.protobuf.FieldOptions {
   repeated InputValidationRule input_rules = 71019;
+  // Validate string map keys in sorted order before descending into values.
+  repeated InputValidationRule map_key_input_rules = 71022;
   // Opt in to validating a selected message or each repeated message element.
   // This delegates to the child's ValidateInput method at admission only.
   bool validate_nested_for_input = 71021;
@@ -378,12 +380,33 @@ enum TargetType {
 }
 
 message TargetAccount {
-  string addr = 1;
+  string addr = 1 [
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "account address empty"
+      error_code: "ACCOUNT_ADDRESS_EMPTY"
+    },
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "account address too long"
+      error_code: "ACCOUNT_ADDRESS_TOO_LONG"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9:_-]+$"
+      error_message: "account address invalid char"
+      error_code: "ACCOUNT_ADDRESS_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$"
+      error_message: "account address empty segment"
+      error_code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"
+    }
+  ];
 }
 
 message Target {
   oneof target {
-    TargetAccount account = 1;
+    TargetAccount account = 1 [(common.validate_nested_for_input) = true];
     fixed64 transaction_id = 2;
   }
 }

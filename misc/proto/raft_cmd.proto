@@ -120,7 +120,7 @@ message LedgerScopedOrder {
       error_code: "ORDER_PAYLOAD_REQUIRED"
     };
     LedgerApplyOrder apply = 2 [(common.validate_nested_for_input) = true];
-    CreateLedgerOrder create_ledger = 3;
+    CreateLedgerOrder create_ledger = 3 [(common.validate_nested_for_input) = true];
     DeleteLedgerOrder delete_ledger = 4;
     MirrorIngestOrder mirror_ingest = 5;
     PromoteLedgerOrder promote_ledger = 6;
@@ -296,7 +296,14 @@ message CreateLedgerOrder {
   repeated common.SetMetadataFieldTypeCommand initial_schema = 1;
   common.LedgerMode mode = 2;
   common.MirrorSourceConfig mirror_source = 3;
-  map<string, common.AccountType> account_types = 4;  // Initial account types
+  map<string, common.AccountType> account_types = 4 [
+    (common.map_key_input_rules) = {
+      max_bytes: 256
+      error_message: "account type name exceeds maximum length of 256 bytes"
+      error_code: "ACCOUNT_TYPE_NAME_TOO_LONG"
+    },
+    (common.validate_nested_for_input) = true
+  ]; // Initial account types
   common.ChartEnforcementMode default_enforcement_mode = 5;  // Default enforcement for unmatched accounts
   map<string, common.MetadataValue> metadata = 6; // Initial ledger metadata
 }
@@ -360,9 +367,9 @@ message LedgerApplyOrder {
       error_code: "APPLY_ORDER_DATA_REQUIRED"
     };
     CreateTransactionOrder create_transaction = 1 [(common.validate_nested_for_input) = true];
-    SaveMetadataOrder add_metadata = 2;
+    SaveMetadataOrder add_metadata = 2 [(common.validate_nested_for_input) = true];
     RevertTransactionOrder revert_transaction = 3;
-    DeleteMetadataOrder delete_metadata = 4;
+    DeleteMetadataOrder delete_metadata = 4 [(common.validate_nested_for_input) = true];
     SetMetadataFieldTypeOrder set_metadata_field_type = 5;
     RemoveMetadataFieldTypeOrder remove_metadata_field_type = 6;
     CreateIndexOrder create_index = 7;
@@ -454,7 +461,28 @@ message CreateTransactionOrder {
     }
   ];
   map<string, common.MetadataValue> metadata = 5;
-  map<string, common.MetadataMap> account_metadata = 6;
+  map<string, common.MetadataMap> account_metadata = 6 [
+    (common.map_key_input_rules) = {
+      non_zero: true
+      error_message: "account address empty"
+      error_code: "ACCOUNT_ADDRESS_EMPTY"
+    },
+    (common.map_key_input_rules) = {
+      max_bytes: 256
+      error_message: "account address too long"
+      error_code: "ACCOUNT_ADDRESS_TOO_LONG"
+    },
+    (common.map_key_input_rules) = {
+      regex: "^[a-zA-Z0-9:_-]+$"
+      error_message: "account address invalid char"
+      error_code: "ACCOUNT_ADDRESS_INVALID_CHAR"
+    },
+    (common.map_key_input_rules) = {
+      regex: "^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$"
+      error_message: "account address empty segment"
+      error_code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"
+    }
+  ];
   bool force = 7;  // Skip balance checks when true
   NumscriptReference numscript_reference = 8;
   // inputs_resolution_hash moved to OrderTechnical.inputs_resolution_hash — it is
@@ -467,7 +495,28 @@ message ExecuteNumscriptOrder {
   NumscriptReference numscript_reference = 2;
   common.Timestamp timestamp = 3;
   map<string, common.MetadataValue> metadata = 4;
-  map<string, common.MetadataMap> account_metadata = 5;
+  map<string, common.MetadataMap> account_metadata = 5 [
+    (common.map_key_input_rules) = {
+      non_zero: true
+      error_message: "account address empty"
+      error_code: "ACCOUNT_ADDRESS_EMPTY"
+    },
+    (common.map_key_input_rules) = {
+      max_bytes: 256
+      error_message: "account address too long"
+      error_code: "ACCOUNT_ADDRESS_TOO_LONG"
+    },
+    (common.map_key_input_rules) = {
+      regex: "^[a-zA-Z0-9:_-]+$"
+      error_message: "account address invalid char"
+      error_code: "ACCOUNT_ADDRESS_INVALID_CHAR"
+    },
+    (common.map_key_input_rules) = {
+      regex: "^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$"
+      error_message: "account address empty segment"
+      error_code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"
+    }
+  ];
   string reference = 6 [
     (common.input_rules) = {
       max_bytes: 4096
@@ -490,7 +539,7 @@ message NumscriptReference {
 }
 
 message SaveMetadataOrder {
-  common.Target target = 1;
+  common.Target target = 1 [(common.validate_nested_for_input) = true];
   map<string, common.MetadataValue> metadata = 2;
 }
 
@@ -502,7 +551,7 @@ message RevertTransactionOrder {
 }
 
 message DeleteMetadataOrder {
-  common.Target target = 1;
+  common.Target target = 1 [(common.validate_nested_for_input) = true];
   string key = 2;
 }
 

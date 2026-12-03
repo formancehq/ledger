@@ -24,7 +24,7 @@ message InputURLRule { repeated string schemes = 1; bool allow_empty_host = 2; b
 message InputForbiddenStrings { repeated string values = 1; }
 message InputValidationRule { string error_message = 1; string error_code = 2; oneof constraint { bool required = 3; bool non_zero = 4; uint32 max_bytes = 5; uint32 exact_bytes = 6; string regex = 7; InputURLRule url = 8; InputForbiddenStrings forbidden_strings = 9; } }
 extend google.protobuf.FieldOptions { bool required_for_input = 71006; bool non_zero_for_input = 71007; uint32 max_bytes_for_input = 71008; uint32 exact_bytes_for_input = 71009; string input_error_message = 71010; string input_error_code = 71011; string regex_for_input = 71015; string regex_input_error_message = 71016; string regex_input_error_code = 71017; InputURLRule url_for_input = 71018; }
-extend google.protobuf.FieldOptions { repeated InputValidationRule input_rules = 71019; bool validate_nested_for_input = 71021; }
+extend google.protobuf.FieldOptions { repeated InputValidationRule input_rules = 71019; bool validate_nested_for_input = 71021; repeated InputValidationRule map_key_input_rules = 71022; }
 extend google.protobuf.OneofOptions { bool required_oneof_for_input = 71012; string oneof_input_error_message = 71013; string oneof_input_error_code = 71014; }
 extend google.protobuf.OneofOptions { InputValidationRule oneof_input_rule = 71020; }
 enum Mode { MODE_UNSPECIFIED = 0; MODE_ACTIVE = 1; }
@@ -35,7 +35,10 @@ message Sample { FIELD }
 		{"plain scalar", `string value = 1 [(common.required_for_input) = true];`, "explicit presence"},
 		{"nested scalar", `string value = 1 [(common.validate_nested_for_input) = true];`, "requires a message field"},
 		{"nested false", `google.protobuf.FieldOptions value = 1 [(common.validate_nested_for_input) = false];`, "remove the annotation"},
-		{"nested map", `map<string, google.protobuf.FieldOptions> value = 1 [(common.validate_nested_for_input) = true];`, "requires a message field"},
+		{"nested scalar map", `map<string, string> value = 1 [(common.validate_nested_for_input) = true];`, "requires a message field"},
+		{"map rule on scalar", `string value = 1 [(common.map_key_input_rules) = { non_zero: true error_message: "bad" error_code: "BAD" }];`, "require a map with string keys"},
+		{"map rule on numeric key", `map<int32, string> value = 1 [(common.map_key_input_rules) = { non_zero: true error_message: "bad" error_code: "BAD" }];`, "require a map with string keys"},
+		{"map key presence", `map<string, string> value = 1 [(common.map_key_input_rules) = { required: true error_message: "bad" error_code: "BAD" }];`, "required input rule needs true and explicit presence"},
 		{"repeated", `repeated string value = 1 [(common.required_for_input) = true];`, "singular field"},
 		{"false", `optional string value = 1 [(common.required_for_input) = false];`, "remove the annotation"},
 		{"oneof", `oneof choice { string value = 1 [(common.required_for_input) = true]; }`, "outside a oneof"},
@@ -124,6 +127,7 @@ string reserved = 25 [(common.input_rules) = { forbidden_strings: { values: "_" 
 string address = 26 [(common.input_rules) = { regex: "^[a-z:]+$" error_message: "invalid char" error_code: "ADDRESS_INVALID_CHAR" }, (common.input_rules) = { regex: "^[a-z]+(:[a-z]+)*$" error_message: "empty segment" error_code: "ADDRESS_EMPTY_SEGMENT" }];`
 	fields += `
 repeated Child children = 21 [(common.validate_nested_for_input) = true];
+map<string, Child> named_children = 27 [(common.validate_nested_for_input) = true, (common.map_key_input_rules) = { non_zero: true error_message: "child name required" error_code: "CHILD_NAME_REQUIRED" }, (common.map_key_input_rules) = { regex: "^[a-z]+$" error_message: "child name invalid" error_code: "CHILD_NAME_INVALID" }];
 oneof nested_choice { Child child = 22 [(common.validate_nested_for_input) = true]; }
 Child later = 24 [(common.validate_nested_for_input) = true];
 Child earlier = 23 [(common.validate_nested_for_input) = true];`
@@ -143,7 +147,7 @@ oneof choice { option (common.required_oneof_for_input) = true; option (common.o
 	if earlier, later := strings.Index(string(generated), "m.GetEarlier()"), strings.Index(string(generated), "m.GetLater()"); earlier < 0 || later < 0 || earlier > later {
 		t.Errorf("nested validation must follow field-number order: earlier=%d later=%d", earlier, later)
 	}
-	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`, `m.GetChoice() == nil`, `len(m.Color) > 32`, `ledgerInputRegexSample_Color_`, `ledgerInputRegexSample_Tag_`, `ledgerInputRegexSample_Address_`, `proto.AddressInvalidChar`, `proto.AddressEmptySegment`, `proto.ValidInputURL(m.GetEndpoint()`, `proto.StructuredRequired`, `proto.StructuredTooLong`, `m.GetReserved() == "_" || m.GetReserved() == "_system"`, `func (m *Sample) ValidateInputLocal()`, `for _, child := range m.GetChildren()`, `if child := m.GetChild(); child != nil`, `child.ValidateInput()`} {
+	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`, `m.GetChoice() == nil`, `len(m.Color) > 32`, `ledgerInputRegexSample_Color_`, `ledgerInputRegexSample_Tag_`, `ledgerInputRegexSample_Address_`, `proto.AddressInvalidChar`, `proto.AddressEmptySegment`, `proto.ValidInputURL(m.GetEndpoint()`, `proto.StructuredRequired`, `proto.StructuredTooLong`, `m.GetReserved() == "_" || m.GetReserved() == "_system"`, `func (m *Sample) ValidateInputLocal()`, `for _, child := range m.GetChildren()`, `if child := m.GetChild(); child != nil`, `child.ValidateInput()`, `maps.Keys(m.GetNamedChildren())`, `m.GetNamedChildren()[key]; child != nil`, `Rule: "map_key_non_zero"`, `Rule: "map_key_regex"`} {
 		if !strings.Contains(string(generated), check) {
 			t.Errorf("generated validator missing %q: %s", check, generated)
 		}
