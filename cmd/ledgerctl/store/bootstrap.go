@@ -153,6 +153,7 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 	}
 	if err := checkBootstrapSourceConfig(store); err != nil {
 		_ = store.Close()
+
 		return err
 	}
 
