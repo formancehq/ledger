@@ -20,7 +20,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
-	libtime "github.com/formancehq/go-libs/v5/pkg/types/time"
 
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
 	"github.com/formancehq/ledger/v3/internal/application/check"
@@ -1149,31 +1148,8 @@ func (impl *BucketServiceServerImpl) BatchAggregateVolumes(ctx context.Context, 
 	profile.EnterExecute()
 	result, err := c.BatchAggregateVolumes(ctx, req.GetItems())
 	profile.LeaveExecute()
-	if err != nil {
-		return nil, err
-	}
 
-	if impl.responseSigner != nil {
-		// The node the client called signs, also when the read was forwarded
-		// to the leader: the client verifies with this node's Discovery key.
-		attestation := &servicepb.ReadAttestation{
-			ClusterId:     impl.clusterID,
-			Items:         req.GetItems(),
-			CheckpointId:  req.GetCheckpointId(),
-			Results:       result.GetResults(),
-			LogSequence:   result.GetLogSequence(),
-			AuditSequence: result.GetAuditSequence(),
-			AuditHash:     result.GetAuditHash(),
-			SignedAt:      commonpb.NewTimestamp(libtime.Now()),
-		}
-		payload, err := attestation.MarshalVT()
-		if err != nil {
-			return nil, fmt.Errorf("encoding read attestation: %w", err)
-		}
-		result.Attestation = impl.responseSigner.SignReadAttestation(payload)
-	}
-
-	return result, nil
+	return result, err
 }
 
 func (impl *BucketServiceServerImpl) GetNumscript(ctx context.Context, req *servicepb.GetNumscriptRequest) (*commonpb.NumscriptInfo, error) {

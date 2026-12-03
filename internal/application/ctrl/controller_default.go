@@ -1068,14 +1068,6 @@ func (ctrl *DefaultController) BatchAggregateVolumes(ctx context.Context, items 
 		return nil, fmt.Errorf("reading main-store sequence: %w", err)
 	}
 
-	// The audit-chain head in the same snapshot anchors the cut for a read
-	// attestation (EN-1873). Apply writes a proposal's audit entry in the
-	// same write session as its logs, so the head covers logSequence.
-	auditHead, err := query.ReadLastAuditEntry(handle)
-	if err != nil {
-		return nil, fmt.Errorf("reading audit-chain head: %w", err)
-	}
-
 	ledgers := make(map[string]*commonpb.LedgerInfo, len(items))
 	for _, item := range items {
 		if _, ok := ledgers[item.GetLedger()]; ok {
@@ -1177,10 +1169,8 @@ func (ctrl *DefaultController) BatchAggregateVolumes(ctx context.Context, items 
 	}
 
 	return &servicepb.BatchAggregateVolumesResponse{
-		Results:       results,
-		LogSequence:   logSequence,
-		AuditSequence: auditHead.GetSequence(),
-		AuditHash:     auditHead.GetHash(),
+		Results:     results,
+		LogSequence: logSequence,
 	}, nil
 }
 
