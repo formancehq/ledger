@@ -5,9 +5,14 @@ features deployed with a coordinated stop-and-restart. It is separate from the
 client-facing gRPC protocol revision. This release does not implement a
 mixed-version rolling activation path.
 
-The force-removal recovery marker is local WAL-directory state, not a Raft
-proposal or replicated schema. It selects startup repair for an identity whose
-force removal persisted in ConfState but whose Pebble tombstone batch failed.
+The force-removal recovery intent is a dedicated local Pebble key in the
+`ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
+It is synced before the live Raft mutation. On startup, it selects repair for
+an identity whose force removal persisted in ConfState but whose Pebble
+tombstone batch failed. Startup deletes the intent in the repair or cleanup
+batch, then syncs Pebble's WAL. The intent survives local restart and
+in-cluster snapshots but is discarded on cross-cluster restore with the source
+cluster membership.
 It changes no FSM apply result, wire payload, or capability declaration, so it
 is backward-compatible with existing Raft entries and needs no capability ID.
 An older binary does not perform this repair; operators must upgrade the node
