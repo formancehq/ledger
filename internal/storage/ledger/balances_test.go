@@ -145,6 +145,9 @@ func TestBalancesGet(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, big.NewInt(0), balances["first-use"]["USD"])
 
+		var tx2PID int
+		require.NoError(t, tx2.NewRaw("select pg_backend_pid()").Scan(ctx, &tx2PID))
+
 		type result struct {
 			balances ledger.Balances
 			err      error
@@ -155,10 +158,19 @@ func TestBalancesGet(t *testing.T) {
 			results <- result{balances: balances, err: err}
 		}()
 
+		// tx2 must be waiting on tx1 inside postgres before tx1 commits.
+		require.Eventually(t, func() bool {
+			var waiting bool
+			err := store.GetDB().
+				NewRaw("select coalesce(wait_event_type = 'Lock', false) from pg_stat_activity where pid = ?", tx2PID).
+				Scan(ctx, &waiting)
+			return err == nil && waiting
+		}, 5*libtime.Second, 10*libtime.Millisecond)
+
 		select {
-		case <-libtime.After(500 * time.Millisecond):
 		case <-results:
 			t.Fatalf("parallel tx should have been blocked")
+		default:
 		}
 
 		_, err = store1.UpdateVolumes(ctx, ledger.AccountsVolumes{
