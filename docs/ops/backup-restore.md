@@ -5,7 +5,8 @@
 Each backup publishes a complete, content-deduplicated Pebble checkpoint to S3
 or Azure Blob Storage. The selected executor flushes Pebble memtables, creates
 a checkpoint with `WithFlushedWAL`, uploads missing content-addressed objects,
-and publishes one manifest. With node affinity active, an S3 backup prefers
+and publishes one manifest. Once node affinity and typed credentials are active,
+an S3 backup prefers
 the node that produced the previous checkpoint. Azure gains the same preference
 after the Raft inventory and typed credential capabilities activate. After the
 cluster-wide Raft inventory capability

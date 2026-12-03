@@ -1774,8 +1774,6 @@ func (m *BackupJob) CloneVT() *BackupJob {
 	r.LastLogSequence = m.LastLogSequence
 	r.LastAuditSequence = m.LastAuditSequence
 	r.LastAppliedIndex = m.LastAppliedIndex
-	r.S3AccessKeyId = m.S3AccessKeyId
-	r.S3SecretAccessKey = m.S3SecretAccessKey
 	r.PublicationIntent = m.PublicationIntent.CloneVT()
 	r.Credentials = m.Credentials.CloneVT()
 	if rhs := m.DestinationKey; rhs != nil {
@@ -1905,8 +1903,6 @@ func (m *BackupOrderStart) CloneVT() *BackupOrderStart {
 	r.JobId = m.JobId
 	r.Destination = m.Destination.CloneVT()
 	r.ExecutorNodeId = m.ExecutorNodeId
-	r.S3AccessKeyId = m.S3AccessKeyId
-	r.S3SecretAccessKey = m.S3SecretAccessKey
 	r.Credentials = m.Credentials.CloneVT()
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
@@ -5597,12 +5593,6 @@ func (this *BackupJob) EqualVT(that *BackupJob) bool {
 	if this.LastAppliedIndex != that.LastAppliedIndex {
 		return false
 	}
-	if this.S3AccessKeyId != that.S3AccessKeyId {
-		return false
-	}
-	if this.S3SecretAccessKey != that.S3SecretAccessKey {
-		return false
-	}
 	if !this.PublicationIntent.EqualVT(that.PublicationIntent) {
 		return false
 	}
@@ -5861,12 +5851,6 @@ func (this *BackupOrderStart) EqualVT(that *BackupOrderStart) bool {
 		return false
 	}
 	if this.ExecutorNodeId != that.ExecutorNodeId {
-		return false
-	}
-	if this.S3AccessKeyId != that.S3AccessKeyId {
-		return false
-	}
-	if this.S3SecretAccessKey != that.S3SecretAccessKey {
 		return false
 	}
 	if !this.Credentials.EqualVT(that.Credentials) {
@@ -10862,22 +10846,6 @@ func (m *BackupJob) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x8a
 	}
-	if len(m.S3SecretAccessKey) > 0 {
-		i -= len(m.S3SecretAccessKey)
-		copy(dAtA[i:], m.S3SecretAccessKey)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.S3SecretAccessKey)))
-		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0x82
-	}
-	if len(m.S3AccessKeyId) > 0 {
-		i -= len(m.S3AccessKeyId)
-		copy(dAtA[i:], m.S3AccessKeyId)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.S3AccessKeyId)))
-		i--
-		dAtA[i] = 0x7a
-	}
 	if m.LastAppliedIndex != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.LastAppliedIndex))
 		i--
@@ -11217,20 +11185,6 @@ func (m *BackupOrderStart) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
 		dAtA[i] = 0x32
-	}
-	if len(m.S3SecretAccessKey) > 0 {
-		i -= len(m.S3SecretAccessKey)
-		copy(dAtA[i:], m.S3SecretAccessKey)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.S3SecretAccessKey)))
-		i--
-		dAtA[i] = 0x2a
-	}
-	if len(m.S3AccessKeyId) > 0 {
-		i -= len(m.S3AccessKeyId)
-		copy(dAtA[i:], m.S3AccessKeyId)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.S3AccessKeyId)))
-		i--
-		dAtA[i] = 0x22
 	}
 	if m.ExecutorNodeId != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.ExecutorNodeId))
@@ -14640,14 +14594,6 @@ func (m *BackupJob) SizeVT() (n int) {
 	if m.LastAppliedIndex != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.LastAppliedIndex))
 	}
-	l = len(m.S3AccessKeyId)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	l = len(m.S3SecretAccessKey)
-	if l > 0 {
-		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
 	if m.PublicationIntent != nil {
 		l = m.PublicationIntent.SizeVT()
 		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
@@ -14785,14 +14731,6 @@ func (m *BackupOrderStart) SizeVT() (n int) {
 	}
 	if m.ExecutorNodeId != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.ExecutorNodeId))
-	}
-	l = len(m.S3AccessKeyId)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	l = len(m.S3SecretAccessKey)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	if m.Credentials != nil {
 		l = m.Credentials.SizeVT()
@@ -26008,70 +25946,6 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 15:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field S3AccessKeyId", wireType)
-			}
-			var stringLen uint64
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				stringLen |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			intStringLen := int(stringLen)
-			if intStringLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + intStringLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.S3AccessKeyId = string(dAtA[iNdEx:postIndex])
-			iNdEx = postIndex
-		case 16:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field S3SecretAccessKey", wireType)
-			}
-			var stringLen uint64
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				stringLen |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			intStringLen := int(stringLen)
-			if intStringLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + intStringLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.S3SecretAccessKey = string(dAtA[iNdEx:postIndex])
-			iNdEx = postIndex
 		case 17:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field PublicationIntent", wireType)
@@ -26649,70 +26523,6 @@ func (m *BackupOrderStart) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 4:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field S3AccessKeyId", wireType)
-			}
-			var stringLen uint64
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				stringLen |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			intStringLen := int(stringLen)
-			if intStringLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + intStringLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.S3AccessKeyId = string(dAtA[iNdEx:postIndex])
-			iNdEx = postIndex
-		case 5:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field S3SecretAccessKey", wireType)
-			}
-			var stringLen uint64
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				stringLen |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			intStringLen := int(stringLen)
-			if intStringLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + intStringLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.S3SecretAccessKey = string(dAtA[iNdEx:postIndex])
-			iNdEx = postIndex
 		case 6:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field Credentials", wireType)

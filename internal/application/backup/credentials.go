@@ -7,17 +7,16 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-// storageForJob retains support for active jobs written by older RC binaries.
-// Their S3 credentials occupy the original scalar fields.
+// storageForJob constructs the provider selected by the active backup job.
 func storageForJob(job *raftcmdpb.BackupJob) (backupinfra.Storage, error) {
 	dst := job.GetDestination()
 	switch {
 	case dst.GetS3() != nil:
 		s3 := dst.GetS3()
-		access, secret := job.GetS3AccessKeyId(), job.GetS3SecretAccessKey()
 		if job.GetCredentials() != nil && job.GetCredentials().GetS3() == nil {
 			return nil, errors.New("backup credentials do not match S3 destination")
 		}
+		var access, secret string
 		if typed := job.GetCredentials().GetS3(); typed != nil {
 			access, secret = typed.GetAccessKeyId(), typed.GetSecretAccessKey()
 		}

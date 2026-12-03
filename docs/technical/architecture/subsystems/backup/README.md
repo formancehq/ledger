@@ -14,7 +14,7 @@ leadership loss. A successor reconciles any publication intent before releasing
 the destination slot; jobs without an intent can be failed immediately.
 The FSM records lifecycle orders without blocking on object upload.
 
-Once the `BackupNodeAffinity` Raft capability activates automatically, a
+Once `BackupNodeAffinity` and `BackupTypedCredentials` activate automatically, a
 manifest records the executor node as an optional hint. The next leader prefers
 that node if it is a follower and the request uses explicit credentials or the
 nodes' ambient provider credential chain. The follower observes the applied
@@ -41,9 +41,9 @@ history clears them, but Raft retention and snapshots can retain them. Limit
 access to Raft storage and backups accordingly.
 
 After `BackupTypedCredentials` activates, `BackupOrder.Start` and its active
-`BackupJob` carry a provider-specific `BackupCredentials` oneof. Earlier S3
-jobs retain their original scalar fields and remain readable during recovery;
-new S3 jobs use the oneof. The FSM clones the envelope when it stores the
+`BackupJob` carry a provider-specific `BackupCredentials` oneof. Until then,
+backups run on the leader so explicit credentials are not needed by a follower.
+The FSM clones the envelope when it stores the
 active job and clears it from terminal history. This adds fields to internal
 Raft messages without changing existing field numbers or the public gRPC
 backup request. The manifest format and restore path are unchanged.

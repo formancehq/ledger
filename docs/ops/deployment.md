@@ -1448,8 +1448,9 @@ curl http://localhost:9000/cluster/state
 
 The server automatically activates the `BackupNodeAffinity` Raft capability
 after every cluster member advertises support. There is no deployment flag.
-Until activation, backups use the previous leader-local path so old and new
-voters apply identical job entries during a rolling upgrade. After activation,
+Until both `BackupNodeAffinity` and `BackupTypedCredentials` activate, backups
+use the previous leader-local path so old and new voters apply identical job
+entries during a rolling upgrade. After both activate,
 use the same ambient AWS credential chain on all nodes
 (for example, a pod identity) for follower execution without request credentials.
 Explicit S3 credentials are copied to the Raft Start order and active job in
