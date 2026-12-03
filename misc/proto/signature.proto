@@ -30,3 +30,18 @@ message SignedLog {
   bytes signature = 2;  // Ed25519 signature (64 bytes)
   bytes payload = 3;    // Exact serialized Log bytes that were signed
 }
+
+// SignedReadAttestation is the opaque envelope for a server-signed read
+// result (EN-1873). The server serializes a ledger.ReadAttestation and signs
+// "formance.ledger.read-attestation.v1" + 0x00 + payload with its
+// response-signing key, then ships (key_id, signature, payload). Clients
+// verify the signature over the same prefix with the server's public key
+// (obtained via Discovery RPC), then decode payload. The prefix keeps these
+// signatures apart from SignedLog signatures made with the same key: its
+// first byte is not a valid protobuf tag, so no signed Log payload can start
+// with it, and the payload carries client-supplied items.
+message SignedReadAttestation {
+  string key_id = 1;    // Identifier (SHA256 fingerprint of server public key)
+  bytes signature = 2;  // Ed25519 signature (64 bytes) over prefix + payload
+  bytes payload = 3;    // Exact serialized ReadAttestation bytes that were signed
+}

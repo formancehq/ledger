@@ -10238,6 +10238,9 @@ func NewBatchAggregateVolumesRequestListReader(s []*BatchAggregateVolumesRequest
 type BatchAggregateVolumesResponseReader interface {
 	GetResults() commonpb.AggregateResultListReader
 	GetLogSequence() uint64
+	GetAuditSequence() uint64
+	GetAuditHash() []byte
+	GetAttestation() signaturepb.SignedReadAttestationReader
 	Mutate() *BatchAggregateVolumesResponse
 }
 
@@ -10249,6 +10252,22 @@ func (r *batchAggregateVolumesResponseReadonly) GetResults() commonpb.AggregateR
 
 func (r *batchAggregateVolumesResponseReadonly) GetLogSequence() uint64 {
 	return (*BatchAggregateVolumesResponse)(r).GetLogSequence()
+}
+
+func (r *batchAggregateVolumesResponseReadonly) GetAuditSequence() uint64 {
+	return (*BatchAggregateVolumesResponse)(r).GetAuditSequence()
+}
+
+func (r *batchAggregateVolumesResponseReadonly) GetAuditHash() []byte {
+	return bytes.Clone((*BatchAggregateVolumesResponse)(r).GetAuditHash())
+}
+
+func (r *batchAggregateVolumesResponseReadonly) GetAttestation() signaturepb.SignedReadAttestationReader {
+	v := (*BatchAggregateVolumesResponse)(r).GetAttestation()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
 }
 
 func (r *batchAggregateVolumesResponseReadonly) Mutate() *BatchAggregateVolumesResponse {
@@ -10303,6 +10322,112 @@ func (l batchAggregateVolumesResponseListReadonly) Range(yield func(int, BatchAg
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewBatchAggregateVolumesResponseListReader(s []*BatchAggregateVolumesResponse) BatchAggregateVolumesResponseListReader {
 	return batchAggregateVolumesResponseListReadonly(s)
+}
+
+// ReadAttestationReader provides read-only access to ReadAttestation.
+// Call Mutate() to obtain a mutable clone.
+type ReadAttestationReader interface {
+	GetClusterId() string
+	GetItems() AggregateVolumesItemListReader
+	GetCheckpointId() uint64
+	GetResults() commonpb.AggregateResultListReader
+	GetLogSequence() uint64
+	GetAuditSequence() uint64
+	GetAuditHash() []byte
+	GetSignedAt() commonpb.TimestampReader
+	Mutate() *ReadAttestation
+}
+
+type readAttestationReadonly ReadAttestation
+
+func (r *readAttestationReadonly) GetClusterId() string {
+	return (*ReadAttestation)(r).GetClusterId()
+}
+
+func (r *readAttestationReadonly) GetItems() AggregateVolumesItemListReader {
+	return NewAggregateVolumesItemListReader((*ReadAttestation)(r).GetItems())
+}
+
+func (r *readAttestationReadonly) GetCheckpointId() uint64 {
+	return (*ReadAttestation)(r).GetCheckpointId()
+}
+
+func (r *readAttestationReadonly) GetResults() commonpb.AggregateResultListReader {
+	return commonpb.NewAggregateResultListReader((*ReadAttestation)(r).GetResults())
+}
+
+func (r *readAttestationReadonly) GetLogSequence() uint64 {
+	return (*ReadAttestation)(r).GetLogSequence()
+}
+
+func (r *readAttestationReadonly) GetAuditSequence() uint64 {
+	return (*ReadAttestation)(r).GetAuditSequence()
+}
+
+func (r *readAttestationReadonly) GetAuditHash() []byte {
+	return bytes.Clone((*ReadAttestation)(r).GetAuditHash())
+}
+
+func (r *readAttestationReadonly) GetSignedAt() commonpb.TimestampReader {
+	v := (*ReadAttestation)(r).GetSignedAt()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *readAttestationReadonly) Mutate() *ReadAttestation {
+	return (*ReadAttestation)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this ReadAttestation.
+func (m *ReadAttestation) AsReader() ReadAttestationReader {
+	if m == nil {
+		return nil
+	}
+	return (*readAttestationReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this ReadAttestation.
+func (m *ReadAttestation) Mutate() *ReadAttestation {
+	return m.CloneVT()
+}
+
+// ReadAttestationListReader provides read-only iteration over []*ReadAttestation.
+type ReadAttestationListReader interface {
+	Len() int
+	Get(i int) ReadAttestationReader
+	Range(yield func(int, ReadAttestationReader) bool)
+}
+
+type readAttestationListReadonly []*ReadAttestation
+
+func (l readAttestationListReadonly) Len() int { return len(l) }
+
+func (l readAttestationListReadonly) Get(i int) ReadAttestationReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l readAttestationListReadonly) Range(yield func(int, ReadAttestationReader) bool) {
+	for i, v := range l {
+		var r ReadAttestationReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewReadAttestationListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewReadAttestationListReader(s []*ReadAttestation) ReadAttestationListReader {
+	return readAttestationListReadonly(s)
 }
 
 // QueryProfileReader provides read-only access to QueryProfile.
