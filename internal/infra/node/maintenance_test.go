@@ -188,7 +188,7 @@ func TestDoMaintenanceRetainsEntriesUntilRaftApplyAcked(t *testing.T) {
 	applyResp := &raftpb.Message{
 		Type:    raftpb.MsgStorageApplyResp.Enum(),
 		To:      proto.Uint64(1),
-		From:    proto.Uint64(raft.LocalApplyThread),
+		From:    new(raft.LocalApplyThread),
 		Entries: entries,
 	}
 	orchestrateStop := make(chan struct{})

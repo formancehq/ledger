@@ -54,8 +54,8 @@ func TestProcessReadyPersistsBeforeSendingAndDefersLocalWork(t *testing.T) {
 		Entries:   []*raftpb.Entry{entry}, CommittedEntries: []*raftpb.Entry{entry},
 		Messages: []*raftpb.Message{
 			outbound,
-			{Type: new(raftpb.MsgStorageAppend), To: proto.Uint64(raft.LocalAppendThread), Responses: []*raftpb.Message{appendResp}},
-			{Type: new(raftpb.MsgStorageApply), To: proto.Uint64(raft.LocalApplyThread), Responses: []*raftpb.Message{applyResp}},
+			{Type: new(raftpb.MsgStorageAppend), To: new(raft.LocalAppendThread), Responses: []*raftpb.Message{appendResp}},
+			{Type: new(raftpb.MsgStorageApply), To: new(raft.LocalApplyThread), Responses: []*raftpb.Message{applyResp}},
 		},
 	}
 	result, err := n.processReady(context.Background(), setup.stop, rd)
