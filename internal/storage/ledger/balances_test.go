@@ -120,6 +120,65 @@ func TestBalancesGet(t *testing.T) {
 		}
 	})
 
+	t.Run("concurrent first use of an account must lock and see the committed volumes", func(t *testing.T) {
+		t.Parallel()
+
+		tx1, err := store.GetDB().BeginTx(ctx, &sql.TxOptions{})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_ = tx1.Rollback()
+		})
+		store1 := store.WithDB(tx1)
+
+		tx2, err := store.GetDB().BeginTx(ctx, &sql.TxOptions{})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_ = tx2.Rollback()
+		})
+		store2 := store.WithDB(tx2)
+
+		bq := ledgerstore.BalanceQuery{
+			"first-use": []string{"USD"},
+		}
+
+		balances, err := store1.GetBalances(ctx, bq)
+		require.NoError(t, err)
+		require.Equal(t, big.NewInt(0), balances["first-use"]["USD"])
+
+		type result struct {
+			balances ledger.Balances
+			err      error
+		}
+		results := make(chan result, 1)
+		go func() {
+			balances, err := store2.GetBalances(ctx, bq)
+			results <- result{balances: balances, err: err}
+		}()
+
+		select {
+		case <-libtime.After(500 * time.Millisecond):
+		case <-results:
+			t.Fatalf("parallel tx should have been blocked")
+		}
+
+		_, err = store1.UpdateVolumes(ctx, ledger.AccountsVolumes{
+			Account: "first-use",
+			Asset:   "USD",
+			Input:   new(big.Int),
+			Output:  big.NewInt(100),
+		})
+		require.NoError(t, err)
+		require.NoError(t, tx1.Commit())
+
+		select {
+		case <-libtime.After(5 * time.Second):
+			t.Fatalf("parallel tx should have been unlocked")
+		case r := <-results:
+			require.NoError(t, r.err)
+			require.Equal(t, "-100", r.balances["first-use"]["USD"].String())
+		}
+	})
+
 	t.Run("balance query with empty balance", func(t *testing.T) {
 
 		tx, err := store.GetDB().BeginTx(ctx, &sql.TxOptions{})
