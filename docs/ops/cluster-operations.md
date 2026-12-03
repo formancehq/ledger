@@ -697,7 +697,10 @@ policy is not `Retain` for both `whenDeleted` and `whenScaled`.
 
 Pause the Flux HelmRelease before scaling its operator Deployment to zero.
 Verify that another GitOps controller will not undo the pause. The operator
-pause affects every Cluster it manages.
+pause affects every Cluster it manages. Also suspend the GitOps reconciliation
+that writes this Ledger Cluster CR, and prevent manual changes to its spec until
+the replacement is confirmed as a voter. Pausing the operator release alone
+does not freeze the Cluster CR.
 
 ```bash
 k -n "$OP_NS" patch helmrelease "$RELEASE" --type=merge -p '{"spec":{"suspend":true}}'
@@ -708,10 +711,15 @@ for operator_pod in $OP_PODS; do
   k -n "$OP_NS" wait --for=delete "$operator_pod" --timeout=180s
 done
 k -n "$OP_NS" get pods -l "$OP_SELECTOR"
+k -n "$NS" get cluster "$CLUSTER" -o jsonpath='{.spec.replicas}'
+k -n "$NS" get statefulset "$ST" -o jsonpath='{.spec.replicas}'
 ```
 
 Do not orphan the StatefulSet until the final command shows no operator pods,
 including terminating pods. Investigate any pod that remains after the wait.
+Both replica counts must still be three. Stop if the Cluster spec or the live
+StatefulSet requests another count; restore the intended three-replica spec
+through the normal GitOps workflow before restarting this procedure.
 
 Delete the StatefulSet with orphan propagation. This keeps the surviving pods
 running. Delete only the target pod, without `--force`, and wait for it to
@@ -795,6 +803,8 @@ must show matching applied and commit indexes and normal sync. Check the Cluster
 logs on all nodes for peer transport or replay errors. For a deeper data check,
 use [`ledgerctl store check`](./correctness.md#store-integrity-check) and compare
 application-level counts or known records with a pre-operation baseline.
+Keep the Cluster CR spec frozen until the replacement appears as a voter in the
+leader's membership list. Then resume its normal GitOps reconciliation.
 
 If `spec.suspend` was absent before this procedure, remove the temporary
 field and verify the HelmRelease becomes Ready. If it was explicitly `false`,
