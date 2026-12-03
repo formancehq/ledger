@@ -155,6 +155,7 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 		required = append(required, UnifiedClusterConfig)
 	}
 	proposal.RequiredCapabilities = IDsAsUint32(required)
+
 	return PreparedProposal{required: required}, nil
 }
 
