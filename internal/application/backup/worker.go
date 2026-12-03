@@ -158,7 +158,7 @@ func (w *Worker) executeWithStorage(ctx context.Context, job *raftcmdpb.BackupJo
 	var result *backupinfra.Result
 	runErr := inventoryErr
 	if runErr == nil {
-		manifest, result, runErr = backupinfra.PrepareBackupWithInventory(ctx, w.logger, w.store, storage, dst.GetBucketId(), name, incarnation, inventory)
+		manifest, result, runErr = backupinfra.PrepareBackup(ctx, w.logger, w.store, storage, dst.GetBucketId(), name, incarnation, inventory)
 	}
 	if ctx.Err() != nil {
 		cancelHeartbeat()

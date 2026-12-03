@@ -137,8 +137,10 @@ sees the new variant until all advertise support. Once activated, rollback to a
 binary without ID 3 is not supported; roll forward with a corrected binary.
 
 The released leader-local Start and job encoding has no credential fields.
-The unreleased scalar credential encoding is not supported for recovery; its
-field numbers remain reserved. Azure follower execution requires ID 3, so
+The unreleased scalar credential encoding is not supported for recovery.
+Only its `BackupOrderStart` field numbers 4 and 5 remain reserved; the
+`BackupJob` field numbers 15 and 16 are available. Azure follower execution
+requires ID 3, so
 publication recovery has a durable Raft intent. Terminal history
 clears the typed envelope, while retained Raft entries may still contain
 plaintext credentials.

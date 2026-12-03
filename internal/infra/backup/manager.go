@@ -55,16 +55,11 @@ func RunBackup(
 // PrepareBackup uploads immutable checkpoint objects and returns their complete
 // manifest without publishing it or deleting any object. A coordinator must
 // validate and publish the returned manifest while it owns the destination.
-func PrepareBackup(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName string) (*Manifest, *Result, error) {
-	return PrepareBackupWithInventory(ctx, logger, store, storage, bucketID, checkpointName, "", nil)
-}
-
-// PrepareBackupWithInventory reuses a hash only for the same immutable SST
-// filename and byte size in this node's current store incarnation. The caller
-// must establish that identity from Raft before passing these entries. Pebble
-// compaction emits new numbered SSTs and Checkpoint links or copies the
-// immutable source bytes; a database replacement rotates the incarnation.
-func PrepareBackupWithInventory(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName, incarnation string, inventory map[string]CheckpointFile) (*Manifest, *Result, error) {
+// It reuses a hash only for the same immutable SST filename and byte size in
+// this node's current store incarnation. The caller establishes that identity
+// from Raft. Pebble compaction emits new numbered SSTs and Checkpoint links or
+// copies immutable source bytes; a database replacement rotates the incarnation.
+func PrepareBackup(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName, incarnation string, inventory map[string]CheckpointFile) (*Manifest, *Result, error) {
 	result, manifest, err := runBackupWithInventory(ctx, logger, store, storage, bucketID, checkpointName, true, incarnation, inventory)
 
 	return manifest, result, err

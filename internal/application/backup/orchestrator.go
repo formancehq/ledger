@@ -543,7 +543,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 			incarnation, inventory, runErr = nodeInventory(o.store, o.jobs, o.nodeID)
 		}
 		if runErr == nil {
-			manifest, result, runErr = backup.PrepareBackupWithInventory(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName, incarnation, inventory)
+			manifest, result, runErr = backup.PrepareBackup(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName, incarnation, inventory)
 		}
 		if runErr == nil {
 			if inventoryMode {

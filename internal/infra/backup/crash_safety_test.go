@@ -240,7 +240,7 @@ func TestPrepareBackupUploadsWithoutPublishingOrPruning(t *testing.T) {
 	const bucketID = "prepare-only"
 	store := newBackupTestStore(t)
 	storage, state := newCrashSafetyStorage(t)
-	manifest, result, err := PrepareBackup(t.Context(), logging.Testing(), store, storage, bucketID, "prepared")
+	manifest, result, err := PrepareBackup(t.Context(), logging.Testing(), store, storage, bucketID, "prepared", "", nil)
 	require.NoError(t, err)
 	require.NotNil(t, manifest.Checkpoint)
 	require.NotEmpty(t, manifest.Checkpoint.Files)
