@@ -3,12 +3,18 @@ package raftcmdpb
 
 import (
 	proto "github.com/formancehq/ledger/v3/internal/proto"
+	maps "maps"
 	regexp "regexp"
+	slices "slices"
 )
 
 var ledgerInputRegexLedgerScopedOrder_Ledger_1 = regexp.MustCompile("^[a-zA-Z0-9._:-]*$")
 var ledgerInputRegexUpdatePreparedQueryOrder_Name_1 = regexp.MustCompile("^[ -~]*$")
 var ledgerInputRegexDeletePreparedQueryOrder_Name_1 = regexp.MustCompile("^[ -~]*$")
+var ledgerInputRegexCreateTransactionOrder_AccountMetadata_2 = regexp.MustCompile("^[a-zA-Z0-9:_-]+$")
+var ledgerInputRegexCreateTransactionOrder_AccountMetadata_3 = regexp.MustCompile("^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$")
+var ledgerInputRegexExecuteNumscriptOrder_AccountMetadata_2 = regexp.MustCompile("^[a-zA-Z0-9:_-]+$")
+var ledgerInputRegexExecuteNumscriptOrder_AccountMetadata_3 = regexp.MustCompile("^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$")
 
 // ValidateInputLocal checks declared direct-field input requirements.
 func (m *Order) ValidateInputLocal() proto.ValidationError {
@@ -65,6 +71,11 @@ func (m *LedgerScopedOrder) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetApply(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	if child := m.GetCreateLedger(); child != nil {
 		if err := child.ValidateInput(); err != nil {
 			return err
 		}
@@ -197,6 +208,34 @@ func (m *RegisterSigningKeyOrder) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *CreateLedgerOrder) ValidateInputLocal() proto.ValidationError {
+	for _, key := range slices.Sorted(maps.Keys(m.GetAccountTypes())) {
+		if len(key) > 256 {
+			return &proto.AccountTypeNameTooLong{FieldError: proto.FieldError{Message: "raft.CreateLedgerOrder", Path: "account_types", Rule: "map_key_max_bytes", PublicMessage: "account type name exceeds maximum length of 256 bytes", Code: "ACCOUNT_TYPE_NAME_TOO_LONG"}}
+		}
+	}
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *CreateLedgerOrder) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	for _, key := range slices.Sorted(maps.Keys(m.GetAccountTypes())) {
+		if child := m.GetAccountTypes()[key]; child != nil {
+			if err := child.ValidateInput(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // ValidateInputLocal checks declared input requirements on this message.
 func (m *LedgerApplyOrder) ValidateInputLocal() proto.ValidationError {
 	if m == nil || m.GetData() == nil {
@@ -214,6 +253,16 @@ func (m *LedgerApplyOrder) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetCreateTransaction(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	if child := m.GetAddMetadata(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	if child := m.GetDeleteMetadata(); child != nil {
 		if err := child.ValidateInput(); err != nil {
 			return err
 		}
@@ -270,6 +319,20 @@ func (m *CreateTransactionOrder) ValidateInputLocal() proto.ValidationError {
 	if m == nil || len(m.Reference) > 4096 {
 		return &proto.TransactionReferenceTooLong{FieldError: proto.FieldError{Message: "raft.CreateTransactionOrder", Path: "reference", Rule: "max_bytes", PublicMessage: "transaction reference exceeds maximum length of 4096 bytes", Code: "TRANSACTION_REFERENCE_TOO_LONG"}}
 	}
+	for _, key := range slices.Sorted(maps.Keys(m.GetAccountMetadata())) {
+		if key == "" {
+			return &proto.AccountAddressEmpty{FieldError: proto.FieldError{Message: "raft.CreateTransactionOrder", Path: "account_metadata", Rule: "map_key_non_zero", PublicMessage: "account address empty", Code: "ACCOUNT_ADDRESS_EMPTY"}}
+		}
+		if len(key) > 256 {
+			return &proto.AccountAddressTooLong{FieldError: proto.FieldError{Message: "raft.CreateTransactionOrder", Path: "account_metadata", Rule: "map_key_max_bytes", PublicMessage: "account address too long", Code: "ACCOUNT_ADDRESS_TOO_LONG"}}
+		}
+		if !ledgerInputRegexCreateTransactionOrder_AccountMetadata_2.MatchString(key) {
+			return &proto.AccountAddressInvalidChar{FieldError: proto.FieldError{Message: "raft.CreateTransactionOrder", Path: "account_metadata", Rule: "map_key_regex", PublicMessage: "account address invalid char", Code: "ACCOUNT_ADDRESS_INVALID_CHAR"}}
+		}
+		if !ledgerInputRegexCreateTransactionOrder_AccountMetadata_3.MatchString(key) {
+			return &proto.AccountAddressEmptySegment{FieldError: proto.FieldError{Message: "raft.CreateTransactionOrder", Path: "account_metadata", Rule: "map_key_regex", PublicMessage: "account address empty segment", Code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"}}
+		}
+	}
 	return nil
 }
 
@@ -293,6 +356,62 @@ func (m *CreateTransactionOrder) ValidateInput() proto.ValidationError {
 func (m *ExecuteNumscriptOrder) ValidateInput() proto.ValidationError {
 	if m == nil || len(m.Reference) > 4096 {
 		return &proto.TransactionReferenceTooLong{FieldError: proto.FieldError{Message: "raft.ExecuteNumscriptOrder", Path: "reference", Rule: "max_bytes", PublicMessage: "transaction reference exceeds maximum length of 4096 bytes", Code: "TRANSACTION_REFERENCE_TOO_LONG"}}
+	}
+	for _, key := range slices.Sorted(maps.Keys(m.GetAccountMetadata())) {
+		if key == "" {
+			return &proto.AccountAddressEmpty{FieldError: proto.FieldError{Message: "raft.ExecuteNumscriptOrder", Path: "account_metadata", Rule: "map_key_non_zero", PublicMessage: "account address empty", Code: "ACCOUNT_ADDRESS_EMPTY"}}
+		}
+		if len(key) > 256 {
+			return &proto.AccountAddressTooLong{FieldError: proto.FieldError{Message: "raft.ExecuteNumscriptOrder", Path: "account_metadata", Rule: "map_key_max_bytes", PublicMessage: "account address too long", Code: "ACCOUNT_ADDRESS_TOO_LONG"}}
+		}
+		if !ledgerInputRegexExecuteNumscriptOrder_AccountMetadata_2.MatchString(key) {
+			return &proto.AccountAddressInvalidChar{FieldError: proto.FieldError{Message: "raft.ExecuteNumscriptOrder", Path: "account_metadata", Rule: "map_key_regex", PublicMessage: "account address invalid char", Code: "ACCOUNT_ADDRESS_INVALID_CHAR"}}
+		}
+		if !ledgerInputRegexExecuteNumscriptOrder_AccountMetadata_3.MatchString(key) {
+			return &proto.AccountAddressEmptySegment{FieldError: proto.FieldError{Message: "raft.ExecuteNumscriptOrder", Path: "account_metadata", Rule: "map_key_regex", PublicMessage: "account address empty segment", Code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"}}
+		}
+	}
+	return nil
+}
+
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *SaveMetadataOrder) ValidateInputLocal() proto.ValidationError {
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *SaveMetadataOrder) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetTarget(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *DeleteMetadataOrder) ValidateInputLocal() proto.ValidationError {
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *DeleteMetadataOrder) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetTarget(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
