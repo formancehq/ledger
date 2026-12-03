@@ -63,17 +63,20 @@ func (store *Store) GetBalances(ctx context.Context, query BalanceQuery) (ledger
 				}
 			})
 
-			err := store.db.NewSelect().
-				With(
-					"ins",
-					// Try to insert volumes with 0 values.
-					// This way, if the account has a 0 balance at this point, it will be locked as any other accounts.
-					// It the complete sql transaction fail, the account volumes will not be inserted.
-					store.db.NewInsert().
-						Model(&accountsVolumes).
-						ModelTableExpr(store.GetPrefixedRelationName("accounts_volumes")).
-						On("conflict do nothing"),
-				).
+			// Insert zero volumes in their own statement so the locking select below takes a
+			// fresh snapshot and sees rows committed by concurrent transactions.
+			// If the complete sql transaction fails, the account volumes will not be inserted.
+			_, err := store.db.NewInsert().
+				Model(&accountsVolumes).
+				ModelTableExpr(store.GetPrefixedRelationName("accounts_volumes")).
+				On("conflict do nothing").
+				Exec(ctx)
+			if err != nil {
+				return nil, postgres.ResolveError(err)
+			}
+
+			accountsVolumes = accountsVolumes[:0]
+			err = store.db.NewSelect().
 				Model(&accountsVolumes).
 				ModelTableExpr(store.GetPrefixedRelationName("accounts_volumes")).
 				Column("accounts_address", "asset", "input", "output").
