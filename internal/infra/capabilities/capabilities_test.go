@@ -60,6 +60,32 @@ func TestUnifiedClusterConfigRequiresActivatedCapability(t *testing.T) {
 	require.Empty(t, required, "released policy proposals remain valid before activation")
 }
 
+func TestSigningAndUnifiedConfigCapabilitiesCoexistDuringRollout(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, UnifiedClusterConfig}, SupportedIDs())
+	members := []Member{
+		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()},
+		{NodeID: 2, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}},
+		{NodeID: 3, Role: Learner, Reachable: true, Capabilities: SupportedIDs()},
+	}
+	ready, err := Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}, ready)
+	require.False(t, Evaluate(capabilityState(), []CapabilityID{UnifiedClusterConfig}, true, members).Allowed)
+	members[1].Capabilities = SupportedIDs()
+	ready, err = Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Equal(t, SupportedIDs(), ready)
+
+	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
+		{Id: uint32(StrictSigningKeyCreate), Active: true},
+		{Id: uint32(UnifiedClusterConfig), Active: true},
+	}}
+	require.NoError(t, ValidateSupportedActive(policy, SupportedIDs()))
+	require.Equal(t, []uint32{uint32(StrictSigningKeyCreate), uint32(UnifiedClusterConfig)}, MembershipRequiredIDs(policy))
+	require.True(t, Evaluate(FromPolicy(policy), []CapabilityID{StrictSigningKeyCreate, UnifiedClusterConfig}, true, members).Allowed)
+}
+
 func TestValidateSupportedActiveRefusesDowngrade(t *testing.T) {
 	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
 		{Id: 7, Active: true},
