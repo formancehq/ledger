@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -1759,6 +1760,7 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 	orders := prepared.orders
 	aggregate := plan.NewCoverage()
 	perOrder := make([]*plan.Coverage, len(orders))
+	var required []uint32
 
 	for orderIdx, order := range orders {
 		p := plan.NewCoverage()
@@ -1770,13 +1772,20 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 			extractSystemScopedNeeds(p, orderType.SystemScoped)
 		}
 
+		for _, id := range activeCapabilities {
+			if !slices.Contains(required, uint32(id)) && capabilities.Requires(id, order) {
+				required = append(required, uint32(id))
+			}
+		}
+
 		perOrder[orderIdx] = p
 		aggregate.Merge(p)
 	}
+	slices.Sort(required)
 
 	prepared.needs = aggregate
 	prepared.perOrder = perOrder
-	prepared.requiredCapabilities = capabilities.Select(orders, activeCapabilities)
+	prepared.requiredCapabilities = required
 }
 
 // orderTechnical returns the order's OrderTechnical sub-message, creating it on
