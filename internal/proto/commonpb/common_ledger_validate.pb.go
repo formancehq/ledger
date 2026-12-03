@@ -12,6 +12,8 @@ var ledgerInputRegexPosting_Destination_6 = regexp.MustCompile("^[a-zA-Z0-9:_-]+
 var ledgerInputRegexPosting_Destination_7 = regexp.MustCompile("^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$")
 var ledgerInputRegexPosting_Asset_10 = regexp.MustCompile("^[A-Z][A-Z0-9]{0,16}(/([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]))?$")
 var ledgerInputRegexPosting_Color_12 = regexp.MustCompile("^[A-Z]*$")
+var ledgerInputRegexTargetAccount_Addr_2 = regexp.MustCompile("^[a-zA-Z0-9:_-]+$")
+var ledgerInputRegexTargetAccount_Addr_3 = regexp.MustCompile("^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$")
 var ledgerInputRegexPreparedQuery_Name_1 = regexp.MustCompile("^[ -~]*$")
 
 // ValidateInput checks declared direct-field input requirements.
@@ -54,6 +56,44 @@ func (m *Posting) ValidateInput() proto.ValidationError {
 	}
 	if m == nil || !ledgerInputRegexPosting_Color_12.MatchString(m.GetColor()) {
 		return &proto.ColorInvalid{FieldError: proto.FieldError{Message: "common.Posting", Path: "color", Rule: "regex", PublicMessage: "color invalid", Code: "COLOR_INVALID"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *TargetAccount) ValidateInput() proto.ValidationError {
+	if m == nil || m.Addr == "" {
+		return &proto.AccountAddressEmpty{FieldError: proto.FieldError{Message: "common.TargetAccount", Path: "addr", Rule: "non_zero", PublicMessage: "account address empty", Code: "ACCOUNT_ADDRESS_EMPTY"}}
+	}
+	if m == nil || len(m.Addr) > 256 {
+		return &proto.AccountAddressTooLong{FieldError: proto.FieldError{Message: "common.TargetAccount", Path: "addr", Rule: "max_bytes", PublicMessage: "account address too long", Code: "ACCOUNT_ADDRESS_TOO_LONG"}}
+	}
+	if m == nil || !ledgerInputRegexTargetAccount_Addr_2.MatchString(m.GetAddr()) {
+		return &proto.AccountAddressInvalidChar{FieldError: proto.FieldError{Message: "common.TargetAccount", Path: "addr", Rule: "regex", PublicMessage: "account address invalid char", Code: "ACCOUNT_ADDRESS_INVALID_CHAR"}}
+	}
+	if m == nil || !ledgerInputRegexTargetAccount_Addr_3.MatchString(m.GetAddr()) {
+		return &proto.AccountAddressEmptySegment{FieldError: proto.FieldError{Message: "common.TargetAccount", Path: "addr", Rule: "regex", PublicMessage: "account address empty segment", Code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"}}
+	}
+	return nil
+}
+
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *Target) ValidateInputLocal() proto.ValidationError {
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *Target) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetAccount(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
