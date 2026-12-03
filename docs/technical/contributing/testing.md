@@ -844,6 +844,20 @@ For examples, see `internal/infra/node/node_shutdown_test.go`,
 `internal/bootstrap/node_hook_test.go`, and
 `internal/application/events/manager_startup_retry_test.go`.
 
+### Keep subprocess-starting tests sequential
+
+A child forked by `os/exec` shares the test binary's open file descriptions
+until it execs, so for that window it also holds every `flock` and OFD lock the
+binary owns, such as the etcd WAL segment locks. A concurrent test that closes
+a WAL and reopens it then fails with `fileutil: file already locked`. Go runs
+all sequential top-level tests before it resumes the parallel ones, so a test
+that starts a subprocess must not call `t.Parallel()` at top level. Its
+subtests may still be parallel. `scripts/check-repo-invariants` enforces this
+for root-module test files; see
+[repository invariant gates](../architecture/repository-invariant-gates.md).
+Production WAL opens stay fail-fast: the server never forks, so a lock
+conflict there means another process holds the WAL.
+
 ### Defensive Checks
 
 Always check that IDs are valid before use:

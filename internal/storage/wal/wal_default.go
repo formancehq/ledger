@@ -340,7 +340,7 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 		}
 
 		walOpenStart := time.Now()
-		s.wal, err = openWAL(zapLogger, s.etcdWalDir, snap)
+		s.wal, err = wal.Open(zapLogger, s.etcdWalDir, snap)
 		if err != nil {
 			return nil, fmt.Errorf("opening existing DefaultWAL: %w", err)
 		}
@@ -473,26 +473,6 @@ func writeWALCreationMarker(markerFilePath string) error {
 	return nil
 }
 
-const (
-	walLockRetryInterval = 10 * time.Millisecond
-	walLockRetryTimeout  = 5 * time.Second
-)
-
-// openWAL opens the etcd WAL in dir for writing. A child forked by os/exec
-// shares the parent's open file descriptions until it execs, so a segment
-// flock this process released by closing a WAL may still be held for that
-// window. Lock conflicts are retried until walLockRetryTimeout.
-func openWAL(lg *zap.Logger, dir string, snap *walpb.Snapshot) (*wal.WAL, error) {
-	deadline := time.Now().Add(walLockRetryTimeout)
-	for {
-		w, err := wal.Open(lg, dir, snap)
-		if err == nil || !errors.Is(err, fileutil.ErrLocked) || time.Now().After(deadline) {
-			return w, err
-		}
-		time.Sleep(walLockRetryInterval)
-	}
-}
-
 // replay loads the opened WAL's HardState and entries, repairing a torn tail
 // record left by a crash.
 func (s *DefaultWAL) replay(zapLogger *zap.Logger, snap *walpb.Snapshot) (repaired bool, err error) {
@@ -522,7 +502,7 @@ func (s *DefaultWAL) replay(zapLogger *zap.Logger, snap *walpb.Snapshot) (repair
 		s.logger.Errorf("WAL repair succeeded — re-opening WAL")
 		repaired = true
 
-		s.wal, err = openWAL(zapLogger, s.etcdWalDir, snap)
+		s.wal, err = wal.Open(zapLogger, s.etcdWalDir, snap)
 		if err != nil {
 			return false, fmt.Errorf("opening repaired WAL: %w", err)
 		}
@@ -1060,7 +1040,7 @@ func (s *DefaultWAL) ApplySnapshot(snap *raftpb.Snapshot, readyState *raftpb.Har
 		return fmt.Errorf("switching WAL directory: %w", err)
 	}
 	walsnap := &walpb.Snapshot{Index: new(snapIndex), Term: new(snapTerm)}
-	newWAL, err := openWAL(s.zapLogger, s.etcdWalDir, walsnap)
+	newWAL, err := wal.Open(s.zapLogger, s.etcdWalDir, walsnap)
 	if err != nil {
 		return fmt.Errorf("opening replacement WAL: %w", err)
 	}

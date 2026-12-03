@@ -24,8 +24,6 @@ import (
 // Use the real executable: a test-binary helper would bypass main, service.Execute,
 // and the process signal handlers whose interaction stalled learner registration.
 func TestSIGTERMDuringLearnerRegistrationStopsServerProcess(t *testing.T) {
-	t.Parallel()
-
 	repository, err := filepath.Abs(filepath.Join("..", ".."))
 	require.NoError(t, err)
 	buildDir := filepath.Join(t.TempDir(), "build")

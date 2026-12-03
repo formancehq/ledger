@@ -22,8 +22,6 @@ import (
 )
 
 func TestClickHouseSinkIntegration_AccountMetadataMigration(t *testing.T) {
-	t.Parallel()
-
 	for _, fixture := range []struct {
 		name     string
 		metadata string

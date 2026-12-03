@@ -153,7 +153,16 @@ func checkFile(path string) ([]finding, error) {
 	case path == defaultCIWorkflowPath:
 		return checkModelWorkloadTestReachability(path, source)
 	case strings.HasSuffix(path, ".go"):
-		return checkGoSource(path, source)
+		findings, err := checkGoSource(path, source)
+		if err != nil {
+			return nil, err
+		}
+		parallelFindings, err := checkParallelSubprocessTests(path, source)
+		if err != nil {
+			return nil, err
+		}
+
+		return append(findings, parallelFindings...), nil
 	default:
 		return nil, nil
 	}
