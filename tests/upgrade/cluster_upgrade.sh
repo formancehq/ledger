@@ -412,6 +412,7 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	# Probe the committed policy before issuing this non-idempotent write once.
 	wait_capability_activation "${followers[0]}" 1
 	wait_capability_activation "${followers[0]}" 2
+	wait_capability_activation "${followers[0]}" 3
 	retried_revert="$(cli "${followers[0]}" transactions revert 1 --ledger "$ledger" \
 		--idempotency-key "$historical_revert_key" --yes --json --timeout 120s)"
 	jq -e --argjson original "$historical_revert" '
