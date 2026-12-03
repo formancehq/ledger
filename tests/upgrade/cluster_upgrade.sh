@@ -464,8 +464,8 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 		[ "$(account_balance "$i" upgrade:intermediate)" = 0 ]
 		[ "$(account_balance "$i" upgrade:destination)" = 10 ]
 	done
-	assert_capability_audit "$first_revert_key" '[2]'
-	assert_capability_audit "$chained_revert_key" '[2]'
+	assert_capability_audit "$first_revert_key" '[3]'
+	assert_capability_audit "$chained_revert_key" '[3]'
 	for i in 0 1 2; do cli "$i" store check; done
 	echo 'PASS: published RC.5 and candidate mixed-version writes, leadership transfer, activation, audit and retained data'
 	exit 0

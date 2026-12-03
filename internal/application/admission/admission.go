@@ -894,7 +894,7 @@ func (a *Admission) proposeAdmission(ctx context.Context, cmd *raftcmdpb.Proposa
 			a.proposalGuardDurationHistogram.Record(ctx, runResult.LockHeldDuration.Seconds())
 			a.proposeDurationHistogram.Record(ctx, runResult.ProposeDuration.Seconds())
 		}
-		if errors.Is(err, capabilities.ErrActivationPending) {
+		if errors.Is(err, capabilities.ErrActivationPending) || errors.Is(err, capabilities.ErrCapabilityUnsupported) {
 			return nil, nil, err
 		}
 

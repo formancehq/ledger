@@ -35,7 +35,7 @@ func TestProductionAdmissionDeclaresMixedBatchCapabilitiesOnce(t *testing.T) {
 	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, proposal *node.Proposal) (*futures.Future[state.ApplyResult], error) {
 		decoded := new(raftcmdpb.Proposal)
 		require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
-		require.Equal(t, []uint32{1, 2}, decoded.GetRequiredCapabilities())
+		require.Equal(t, []uint32{1, 3}, decoded.GetRequiredCapabilities())
 		require.Len(t, decoded.GetBatch().GetOrders(), 3)
 		proposal.Resolve(nil, nil)
 		future := futures.New[state.ApplyResult]()

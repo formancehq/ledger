@@ -761,7 +761,7 @@ The fixture also passes the actual forwarded close error to
 | `ALREADY_EXISTS` | Ledger already exists, idempotency key conflict, reference conflict |
 | `INVALID_ARGUMENT` | Invalid request parameters, Numscript parse error, validation error |
 | `FAILED_PRECONDITION` | Insufficient balance, transaction already reverted, balance not found |
-| `UNAVAILABLE` | No leader, local Raft stopped, or a required capability unavailable during upgrade (client should retry) |
+| `UNAVAILABLE` | No leader, local Raft stopped, a required capability unavailable during upgrade, or a request deadline expiring while admission waits for activation (client should retry) |
 | `INTERNAL` | Unrecognized business error |
 
 ### Error Reason Constants
@@ -784,8 +784,11 @@ behavior without changing protobuf fields or protocol revision 40.
 All business errors carry an `ErrorInfo` detail with a machine-readable reason. The reason constants are defined in `internal/domain/processing/errors.go` and shared between server and client.
 
 When activation is pending, admission re-prepares the request until it commits.
-If the request deadline expires first, gRPC reports `UNAVAILABLE` without
-the `CAPABILITY_UNAVAILABLE` reason.
+If the request deadline expires first, the server converts the context deadline
+to gRPC `UNAVAILABLE` without the `CAPABILITY_UNAVAILABLE` reason. A client or
+intermediary may instead observe `DEADLINE_EXCEEDED` when its own deadline
+expires before that server status arrives; either result calls for a retry with
+the original idempotency key after activation.
 
 The caller-attribution guard is not a business error: it is an internal
 trust-boundary violation. It has no `ErrorReason`, `ErrorInfo`, or public

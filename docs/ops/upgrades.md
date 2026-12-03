@@ -117,8 +117,12 @@ Reverse-order reverts use capability ID 3, distinct from ID 1 for STRICT
 account-metadata validation and ID 2 for strict signing-key creation.
 After every member runs a binary that advertises ID 3, its replicated
 activation must commit before new revert proposals can declare ID 3.
-While an older member lacks ID 3, newly prepared reverts are rejected before
-Raft admission with gRPC `Unavailable` and `CAPABILITY_UNAVAILABLE` (HTTP 503).
+During coexistence, an RC.5 leader can still admit unmarked reverts with the
+historical posting order. An upgraded leader prepares reverts with ID 3 and
+rejects them before Raft submission while an RC.5 member lacks support.
+While an older member lacks ID 3, reverts prepared by an upgraded leader are
+rejected before Raft admission with gRPC `Unavailable` and
+`CAPABILITY_UNAVAILABLE` (HTTP 503).
 Once every member advertises ID 3, admission waits and re-prepares until
 activation commits. A request deadline can expire during that wait; retry with
 the original idempotency key after activation. Historical unmarked reverts
@@ -739,7 +743,7 @@ transactions while an RC.5 leader and a candidate voter coexist, transfers
 leadership to the candidate voter, commits another transaction through the RC.5
 node, then upgrades the remaining voters. It verifies a keyed historical
 revert under RC.5 semantics, a frozen retry after activation without another
-audit entry, a fresh chained revert with audit declaration `[2]`, a
+audit entry, a fresh chained revert with audit declaration `[3]`, a
 post-activation write, mixed-version audit entries, equal account state and
 the audit/store checker on all three nodes. The source
 must be a published release and the candidate must contain this harness. Record

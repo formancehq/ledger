@@ -218,6 +218,7 @@ func TestProcessRevertTransaction_ChainedPostingOrder(t *testing.T) {
 			if tc.wantFailure {
 				var insufficient *domain.ErrInsufficientFunds
 				require.ErrorAs(t, err, &insufficient)
+				require.Equal(t, "B", insufficient.Account)
 				require.Nil(t, payload)
 
 				return
