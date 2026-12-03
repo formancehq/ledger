@@ -24,8 +24,12 @@ validates every explicit posting address, amount, asset and color. The generated
 child error keeps its semantic type. `Order.ValidateInput`
 also traverses the explicitly annotated ledger and system branches at the end
 of the admission gate. This centralizes the remaining generated checks for
-signing keys and provides a fallback for annotated descendants without changing
-specialized check order. Sink configuration keeps its dedicated admission gate.
+signing keys and provides a fallback for annotated descendants. Checks moved
+to this final traversal can report an error after a specialized check that
+previously followed them: for example, an invalid mirror rewrite takes
+precedence over an oversized initial account-type key. Shared admission reaches
+sink configuration through this recursive traversal. The HTTP add-sink handler
+also calls `SinkConfig.ValidateInput` before submitting the request to Apply.
 
 | Document | Description |
 |----------|-------------|
