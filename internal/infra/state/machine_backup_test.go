@@ -69,7 +69,7 @@ func TestApplyEntries_BackupPhysicalExclusionCapability(t *testing.T) {
 			}}},
 		}}}
 		if marked {
-			p.RequiredCapabilities = []uint32{2}
+			p.RequiredCapabilities = []uint32{3}
 		}
 
 		return p

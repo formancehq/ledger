@@ -60,7 +60,7 @@ func TestActiveCapabilitiesRemainSupportedTogether(t *testing.T) {
 		{Id: uint32(BackupDestinationAlias), Active: true},
 	}}
 	require.NoError(t, ValidateSupportedActive(policy, SupportedIDs()))
-	require.ErrorContains(t, ValidateSupportedActive(policy, []CapabilityID{StrictAccountTypes}), "active capability 2")
+	require.ErrorContains(t, ValidateSupportedActive(policy, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}), "active capability 3")
 	require.ErrorContains(t, ValidateSupportedActive(policy, []CapabilityID{BackupDestinationAlias}), "active capability 1")
 }
 

@@ -4,8 +4,8 @@ Ledger's capability metadata is the protocol foundation for changing FSM
 semantics after every member supports the new rule. It is separate from the
 client-facing gRPC protocol revision. Before activation commits, producers
 submit unmarked orders with the previous semantics while old and new voters
-coexist. This applies to account metadata capability 1 and backup destination
-capability 2 independently.
+coexist. This applies to account metadata capability 1, signing-key creation
+capability 2, and backup destination capability 3 independently.
 
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
@@ -31,7 +31,7 @@ declared even when they do not add bytes to a proposal.
 The producer reads committed activation state during preparation and derives
 candidate capabilities from its final orders or technical updates. Business
 admission collects capability 1 alongside preload needs; the backup producer
-selects capability 2 for a Start before calling the shared runner. Each writes
+selects capability 3 for a Start before calling the shared runner. Each writes
 the selected declaration into the command before serialization.
 The shared runner preserves this marker when it rebuilds preloads; the proposal
 factory serializes the command once before the proposal guard and carries the
