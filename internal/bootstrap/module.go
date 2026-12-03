@@ -2138,10 +2138,10 @@ func sameClusterPolicyConfiguration(a, b *commonpb.ClusterPolicy) bool {
 	// Older committed policies lack this additive field. Zero has the same
 	// semantics as the default until a higher policy revision sets a limit.
 	if left.GetBackupHistoryLimit() == 0 {
-		left.BackupHistoryLimit = 1000
+		left.BackupHistoryLimit = state.DefaultBackupHistoryLimit
 	}
 	if right.GetBackupHistoryLimit() == 0 {
-		right.BackupHistoryLimit = 1000
+		right.BackupHistoryLimit = state.DefaultBackupHistoryLimit
 	}
 
 	return left.EqualVT(right)

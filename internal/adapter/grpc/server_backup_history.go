@@ -7,6 +7,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -18,7 +19,7 @@ func (impl *ClusterServiceServerImpl) ListBackupHistory(_ context.Context, req *
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read cluster policy: %v", err)
 	}
-	limit := uint64(1000) // Matches the deterministic default for an older policy.
+	limit := state.DefaultBackupHistoryLimit // Matches the deterministic default for an older policy.
 	if policy.GetBackupHistoryLimit() != 0 {
 		limit = policy.GetBackupHistoryLimit()
 	}

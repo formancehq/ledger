@@ -702,10 +702,8 @@ message BackupOrderStart {
   fixed64 job_id = 1;
   BackupDestination destination = 2;
   uint64 executor_node_id = 3;
-  reserved 4, 5;
-  reserved "s3_access_key_id", "s3_secret_access_key";
   // Emitted only after every voter supports typed backup credentials.
-  BackupCredentials credentials = 6;
+  BackupCredentials credentials = 4;
 }
 
 message BackupCredentials {

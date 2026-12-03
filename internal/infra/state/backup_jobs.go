@@ -70,7 +70,7 @@ type BackupJobsState struct {
 	historyKeys [][]byte
 }
 
-const DefaultBackupHistoryLimit uint64 = 1000
+const DefaultBackupHistoryLimit uint64 = 100
 
 func effectiveBackupHistoryLimit(limit uint64) uint64 {
 	if limit == 0 {
