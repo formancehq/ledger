@@ -37,18 +37,20 @@ const (
 )
 
 type fieldRule struct {
-	field        *protogen.Field
-	required     bool
-	nonZero      bool
-	maxBytes     uint64
-	exactBytes   uint64
-	regex        string
-	regexMessage string
-	regexCode    string
-	url          *urlRule
-	forbidden    []string
-	errorMessage string
-	errorCode    string
+	field          *protogen.Field
+	required       bool
+	nonZero        bool
+	maxBytes       uint64
+	exactBytes     uint64
+	regex          string
+	regexMessage   string
+	regexCode      string
+	url            *urlRule
+	forbidden      []string
+	semverOrLatest bool
+	errorMessage   string
+	errorCode      string
+	errorReason    string
 }
 
 type urlRule struct {
@@ -128,6 +130,7 @@ func generate(gen *protogen.Plugin) error {
 	}
 	resolver := &protoregistry.Types{}
 	codes := make(map[string]string)
+	reasons := make(map[string]string)
 	// These declarations share the Go package that receives generated error
 	// types. Reject their names during generation, before emitting invalid Go.
 	typeNames := map[string]string{
@@ -198,6 +201,12 @@ func generate(gen *protogen.Plugin) error {
 				for _, rule := range structured {
 					if err := registerErrorCode(field.Desc.FullName(), rule.errorCode, rule.errorMessage, codes, typeNames); err != nil {
 						return err
+					}
+					if rule.errorReason != "" {
+						if previous := reasons[rule.errorCode]; previous != "" && previous != rule.errorReason {
+							return fmt.Errorf("%s: conflicting public reasons for %s", field.Desc.FullName(), rule.errorCode)
+						}
+						reasons[rule.errorCode] = rule.errorReason
 					}
 					fields = append(fields, rule)
 				}
@@ -453,6 +462,9 @@ func generate(gen *protogen.Plugin) error {
 					}
 					emitCheck(strings.Join(conditions, " || "), "forbidden_strings", rule.errorCode, rule.errorMessage)
 				}
+				if rule.semverOrLatest {
+					emitCheck("!"+g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidInputSemverOrLatest", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"})+"(m.Get"+rule.field.GoName+"())", "semver_or_latest", rule.errorCode, rule.errorMessage)
+				}
 			}
 			for _, mapRule := range item.mapKeys {
 				g.P("for _, key := range ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "Sorted", GoImportPath: "slices"}), "(", g.QualifiedGoIdent(protogen.GoIdent{GoName: "Keys", GoImportPath: "maps"}), "(m.Get", mapRule.field.GoName, "())) {")
@@ -520,6 +532,9 @@ func generate(gen *protogen.Plugin) error {
 		for _, code := range slices.Sorted(maps.Keys(codes)) {
 			name := errorTypeName(code)
 			g.P("type ", name, " struct { FieldError }")
+			if reason := reasons[code]; reason != "" {
+				g.P("func (*", name, ") Reason() string { return ", fmt.Sprintf("%q", reason), " }")
+			}
 			g.P("func (e *", name, ") Unwrap() error { return &e.FieldError }")
 		}
 	}
@@ -681,8 +696,14 @@ func readStructuredRules(field *protogen.Field, extension protoreflect.Extension
 		}
 		seen[constraint.Name()] = true
 		rule := fieldRule{field: field, errorMessage: get("error_message").String(), errorCode: get("error_code").String()}
+		if reasonField := fields.ByName("error_reason"); reasonField != nil {
+			rule.errorReason = msg.Get(reasonField).String()
+		}
 		if rule.errorMessage == "" || rule.errorCode == "" {
 			return nil, fmt.Errorf("%s: input rule requires an error message and code", field.Desc.FullName())
+		}
+		if rule.errorReason != "" && !regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`).MatchString(rule.errorReason) {
+			return nil, fmt.Errorf("%s: input rule error_reason must be UPPER_SNAKE_CASE", field.Desc.FullName())
 		}
 		switch constraint.Name() {
 		case "required":
@@ -746,6 +767,11 @@ func readStructuredRules(field *protogen.Field, extension protoreflect.Extension
 				seenValues[value] = true
 				rule.forbidden = append(rule.forbidden, value)
 			}
+		case "semver_or_latest":
+			if mapKey || target.Kind() != protoreflect.StringKind || !msg.Get(constraint).Bool() {
+				return nil, fmt.Errorf("%s: semver_or_latest input rule needs true and a string field", field.Desc.FullName())
+			}
+			rule.semverOrLatest = true
 		default:
 			return nil, fmt.Errorf("%s: unsupported input constraint %s", field.Desc.FullName(), constraint.Name())
 		}

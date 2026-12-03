@@ -6155,10 +6155,11 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\v2\x15.common.MetadataValueR\x05value:\x028\x01\x1aW\n" +
 	"\x14AccountMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12)\n" +
-	"\x05value\x18\x02 \x01(\v2\x13.common.MetadataMapR\x05value:\x028\x01\"\xb3\x01\n" +
+	"\x05value\x18\x02 \x01(\v2\x13.common.MetadataMapR\x05value:\x028\x01\"\xbd\x02\n" +
 	"\x12NumscriptReference\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\x126\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\xa1\x01\n" +
+	"\aversion\x18\x02 \x01(\tB\x86\x01\xda\xd6\"\x81\x01\n" +
+	"Ginvalid numscript version: must be semver (major.minor.patch) or latest\x12\x19NUMSCRIPT_INVALID_VERSIONZ\x19NUMSCRIPT_INVALID_VERSIONP\x01R\aversion\x126\n" +
 	"\x04vars\x18\x03 \x03(\v2\".raft.NumscriptReference.VarsEntryR\x04vars\x1a7\n" +
 	"\tVarsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +

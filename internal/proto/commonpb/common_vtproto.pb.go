@@ -77,6 +77,7 @@ func (m *InputValidationRule) CloneVT() *InputValidationRule {
 	r := new(InputValidationRule)
 	r.ErrorMessage = m.ErrorMessage
 	r.ErrorCode = m.ErrorCode
+	r.ErrorReason = m.ErrorReason
 	if m.Constraint != nil {
 		r.Constraint = m.Constraint.(interface {
 			CloneVT() isInputValidationRule_Constraint
@@ -153,6 +154,15 @@ func (m *InputValidationRule_ForbiddenStrings) CloneVT() isInputValidationRule_C
 	}
 	r := new(InputValidationRule_ForbiddenStrings)
 	r.ForbiddenStrings = m.ForbiddenStrings.CloneVT()
+	return r
+}
+
+func (m *InputValidationRule_SemverOrLatest) CloneVT() isInputValidationRule_Constraint {
+	if m == nil {
+		return (*InputValidationRule_SemverOrLatest)(nil)
+	}
+	r := new(InputValidationRule_SemverOrLatest)
+	r.SemverOrLatest = m.SemverOrLatest
 	return r
 }
 
@@ -9429,6 +9439,9 @@ func (this *InputValidationRule) EqualVT(that *InputValidationRule) bool {
 	if this.ErrorCode != that.ErrorCode {
 		return false
 	}
+	if this.ErrorReason != that.ErrorReason {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -9570,6 +9583,23 @@ func (this *InputValidationRule_ForbiddenStrings) EqualVT(thatIface isInputValid
 		if !p.EqualVT(q) {
 			return false
 		}
+	}
+	return true
+}
+
+func (this *InputValidationRule_SemverOrLatest) EqualVT(thatIface isInputValidationRule_Constraint) bool {
+	that, ok := thatIface.(*InputValidationRule_SemverOrLatest)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if this.SemverOrLatest != that.SemverOrLatest {
+		return false
 	}
 	return true
 }
@@ -24403,6 +24433,13 @@ func (m *InputValidationRule) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		}
 		i -= size
 	}
+	if len(m.ErrorReason) > 0 {
+		i -= len(m.ErrorReason)
+		copy(dAtA[i:], m.ErrorReason)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ErrorReason)))
+		i--
+		dAtA[i] = 0x5a
+	}
 	if len(m.ErrorCode) > 0 {
 		i -= len(m.ErrorCode)
 		copy(dAtA[i:], m.ErrorCode)
@@ -24528,6 +24565,23 @@ func (m *InputValidationRule_ForbiddenStrings) MarshalToSizedBufferVT(dAtA []byt
 		i--
 		dAtA[i] = 0x4a
 	}
+	return len(dAtA) - i, nil
+}
+func (m *InputValidationRule_SemverOrLatest) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *InputValidationRule_SemverOrLatest) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	i--
+	if m.SemverOrLatest {
+		dAtA[i] = 1
+	} else {
+		dAtA[i] = 0
+	}
+	i--
+	dAtA[i] = 0x50
 	return len(dAtA) - i, nil
 }
 func (m *InputForbiddenStrings) MarshalVT() (dAtA []byte, err error) {
@@ -45551,6 +45605,10 @@ func (m *InputValidationRule) SizeVT() (n int) {
 	if vtmsg, ok := m.Constraint.(interface{ SizeVT() int }); ok {
 		n += vtmsg.SizeVT()
 	}
+	l = len(m.ErrorReason)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -45623,6 +45681,15 @@ func (m *InputValidationRule_ForbiddenStrings) SizeVT() (n int) {
 		l = m.ForbiddenStrings.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
+	return n
+}
+func (m *InputValidationRule_SemverOrLatest) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	n += 2
 	return n
 }
 func (m *InputForbiddenStrings) SizeVT() (n int) {
@@ -54999,6 +55066,59 @@ func (m *InputValidationRule) UnmarshalVT(dAtA []byte) error {
 				}
 				m.Constraint = &InputValidationRule_ForbiddenStrings{ForbiddenStrings: v}
 			}
+			iNdEx = postIndex
+		case 10:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SemverOrLatest", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			b := bool(v != 0)
+			m.Constraint = &InputValidationRule_SemverOrLatest{SemverOrLatest: b}
+		case 11:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ErrorReason", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ErrorReason = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex

@@ -536,7 +536,12 @@ message ExecuteNumscriptOrder {
 // greatest stored semver at apply.
 message NumscriptReference {
   string name = 1;
-  string version = 2;
+  string version = 2 [(common.input_rules) = {
+    semver_or_latest: true
+    error_message: "invalid numscript version: must be semver (major.minor.patch) or latest"
+    error_code: "NUMSCRIPT_INVALID_VERSION"
+    error_reason: "NUMSCRIPT_INVALID_VERSION"
+  }];
   map<string, string> vars = 3;
 }
 

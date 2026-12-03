@@ -128,6 +128,7 @@ func NewMethodAuthPolicyListReader(s []*MethodAuthPolicy) MethodAuthPolicyListRe
 type InputValidationRuleReader interface {
 	GetErrorMessage() string
 	GetErrorCode() string
+	GetErrorReason() string
 	GetRequired() bool
 	GetNonZero() bool
 	GetMaxBytes() uint32
@@ -135,6 +136,7 @@ type InputValidationRuleReader interface {
 	GetRegex() string
 	GetUrl() InputURLRuleReader
 	GetForbiddenStrings() InputForbiddenStringsReader
+	GetSemverOrLatest() bool
 	WhichConstraint() InputValidationRule_ConstraintReaderCase
 	Mutate() *InputValidationRule
 }
@@ -147,6 +149,10 @@ func (r *inputValidationRuleReadonly) GetErrorMessage() string {
 
 func (r *inputValidationRuleReadonly) GetErrorCode() string {
 	return (*InputValidationRule)(r).GetErrorCode()
+}
+
+func (r *inputValidationRuleReadonly) GetErrorReason() string {
+	return (*InputValidationRule)(r).GetErrorReason()
 }
 
 func (r *inputValidationRuleReadonly) GetRequired() bool {
@@ -205,6 +211,14 @@ func (r *inputValidationRuleReadonly) GetForbiddenStrings() InputForbiddenString
 	return v.ForbiddenStrings.AsReader()
 }
 
+func (r *inputValidationRuleReadonly) GetSemverOrLatest() bool {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_SemverOrLatest)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetSemverOrLatest()
+	}
+	return v.SemverOrLatest
+}
+
 // InputValidationRule_ConstraintReaderCase identifies a selected oneof arm by its protobuf field number.
 type InputValidationRule_ConstraintReaderCase int32
 
@@ -217,6 +231,7 @@ const (
 	InputValidationRule_ConstraintReaderCase_Regex            InputValidationRule_ConstraintReaderCase = 7
 	InputValidationRule_ConstraintReaderCase_Url              InputValidationRule_ConstraintReaderCase = 8
 	InputValidationRule_ConstraintReaderCase_ForbiddenStrings InputValidationRule_ConstraintReaderCase = 9
+	InputValidationRule_ConstraintReaderCase_SemverOrLatest   InputValidationRule_ConstraintReaderCase = 10
 )
 
 func (r *inputValidationRuleReadonly) WhichConstraint() InputValidationRule_ConstraintReaderCase {
@@ -235,6 +250,8 @@ func (r *inputValidationRuleReadonly) WhichConstraint() InputValidationRule_Cons
 		return InputValidationRule_ConstraintReaderCase_Url
 	case *InputValidationRule_ForbiddenStrings:
 		return InputValidationRule_ConstraintReaderCase_ForbiddenStrings
+	case *InputValidationRule_SemverOrLatest:
+		return InputValidationRule_ConstraintReaderCase_SemverOrLatest
 	default:
 		return InputValidationRule_ConstraintReaderCase_Unset
 	}
