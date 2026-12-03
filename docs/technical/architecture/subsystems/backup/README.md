@@ -32,8 +32,8 @@ The leader alone validates that result and conditionally publishes the manifest
 using the previous ETag. It then proposes `BackupOrder.Complete`. A follower
 never publishes the manifest or deletes objects. If the selected node cannot
 start, loses its heartbeat, or fails, the leader proposes Fail and starts a new
-local job. Azure uses this path after both `BackupRaftInventory` and
-`BackupNodeAffinity` activate; until then it remains leader-local. Explicit
+local job. Azure uses this path after `BackupNodeAffinity` activates; until
+then it remains leader-local. Explicit
 S3 or Azure credentials are carried in the Start order and active job so the
 assigned follower can use them; V1
 stores them **in plaintext in Raft logs and active transient state**. Terminal
@@ -48,8 +48,8 @@ active job and clears it from terminal history. This adds fields to internal
 Raft messages without changing existing field numbers or the public gRPC
 backup request. The manifest format and restore path are unchanged.
 
-After the separate `BackupRaftInventory` capability activates on every voter,
-Raft also holds the last published manifest and ETag per destination and the
+After `BackupNodeAffinity` activates on every member, Raft also holds the
+last published manifest and ETag per destination and the
 last SST inventory per executor node. Ordinary backups read the previous
 manifest and ETag from that committed state. They read object storage only to
 bootstrap an existing chain without a Raft record, on a remote fallback, or to reconcile a
@@ -185,16 +185,16 @@ need chunking if this limit is reached in production.
 
 ### Rollout and rollback
 
-`BackupNodeAffinity` and `BackupRaftInventory` are advertised by the new
-binary and activated only when all members support each capability. During a
+`BackupNodeAffinity` is advertised by the new binary and activated only when
+all members support it. During a
 rolling upgrade, backups remain leader-local until `BackupNodeAffinity`
 activates, so old and new voters apply the same orders. The S3 manifest read
-and full hashing path remains in use until `BackupRaftInventory` activates.
+and full hashing path remains in use until activation.
 After activation, the first successful backup of each destination
 establishes its Raft publication record and the first backup on each node
 establishes that node's SST inventory. Before activation, a binary rollback
 uses the prior path. After activation, the cluster's committed policy requires
-these capabilities; an older binary cannot safely join or start. Roll forward with
+this capability; an older binary cannot safely join or start. Roll forward with
 a corrected binary if a defect appears after activation. Keep the S3 restore
 point and the current RC snapshot before enabling the new binary in a cluster.
 

@@ -255,14 +255,13 @@ func (r *ExecutorRegistry) IsAliveJob(job *raftcmdpb.BackupJob) bool {
 // while the new leader's cleanup loop frees the destination slot —
 // the second writer race flemzord raised on PR #401.
 type Orchestrator struct {
-	proposer        Proposer
-	store           *dal.Store
-	logger          logging.Logger
-	nodeID          uint64
-	registry        *ExecutorRegistry
-	jobs            BackupJobState
-	affinityActive  func() (bool, error)
-	inventoryActive func() (bool, error)
+	proposer       Proposer
+	store          *dal.Store
+	logger         logging.Logger
+	nodeID         uint64
+	registry       *ExecutorRegistry
+	jobs           BackupJobState
+	affinityActive func() (bool, error)
 
 	// mu guards leaderCtx / leaderCancel. RunFull reads
 	// leaderCtx once and derive a child context for the run; the read
@@ -307,18 +306,6 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 
 		return capabilities.FromPolicy(policy).Activations[capabilities.BackupNodeAffinity], nil
 	}
-	o.inventoryActive = func() (bool, error) {
-		if store == nil {
-			return false, nil
-		}
-		policy, err := query.ReadClusterPolicy(store)
-		if err != nil {
-			return false, fmt.Errorf("read backup inventory capability: %w", err)
-		}
-
-		return capabilities.FromPolicy(policy).Activations[capabilities.BackupRaftInventory], nil
-	}
-
 	return o
 }
 
@@ -391,35 +378,28 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	if !affinityActive {
 		return o.runFullOnce(ctx, dst, storage, nil, nil, "", o.nodeID, false)
 	}
-	inventoryActive, err := o.inventoryActive()
-	if err != nil {
-		return nil, err
-	}
-	// Azure has no legacy remote path. Require durable publication intent
-	// before selecting a follower.
-	azureRemoteReady := inventoryActive
+	// The single capability also gates durable publication intents, so Azure
+	// can select a follower as soon as affinity is active.
 	var previous *backup.Manifest
 	var version string
 	var conditional backup.ConditionalManifestStorage
-	if dst.GetS3() != nil || (azureRemoteReady && dst.GetAzure() != nil) {
+	if dst.GetS3() != nil || dst.GetAzure() != nil {
 		conditional, _ = storage.(backup.ConditionalManifestStorage)
 	}
-	if inventoryActive && (dst.GetS3() != nil || (azureRemoteReady && dst.GetAzure() != nil)) && conditional == nil {
+	if (dst.GetS3() != nil || dst.GetAzure() != nil) && conditional == nil {
 		return nil, errors.New("backup inventory requires conditional manifest storage")
 	}
 	if conditional != nil {
-		if inventoryActive {
-			state, ok := o.jobs.(publishedState)
-			if !ok {
-				return nil, errors.New("backup inventory capability active without Raft publication state")
+		state, ok := o.jobs.(publishedState)
+		if !ok {
+			return nil, errors.New("backup affinity capability active without Raft publication state")
+		}
+		if published := state.PublishedByDestination(dst); published != nil {
+			previous, err = backup.DecodeManifest(published.GetManifestJson())
+			if err != nil {
+				return nil, fmt.Errorf("decode committed backup manifest: %w", err)
 			}
-			if published := state.PublishedByDestination(dst); published != nil {
-				previous, err = backup.DecodeManifest(published.GetManifestJson())
-				if err != nil {
-					return nil, fmt.Errorf("decode committed backup manifest: %w", err)
-				}
-				version = published.GetManifestVersion()
-			}
+			version = published.GetManifestVersion()
 		}
 		if previous == nil {
 			previous, version, err = backup.ReadManifestVersioned(ctx, conditional, backup.ManifestKey(dst.GetBucketId()))
@@ -433,7 +413,7 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 		executor = previous.ExecutorNodeID
 	}
 	o.logger.WithFields(map[string]any{"executorNodeID": executor, "coordinatorNodeID": o.nodeID, "remote": executor != o.nodeID, "bucketID": dst.GetBucketId()}).Infof("backup executor selected")
-	result, err := o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, inventoryActive, credentials)
+	result, err := o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, true, credentials)
 	if err == nil || executor == o.nodeID || ctx.Err() != nil {
 		return result, err
 	}
@@ -451,7 +431,7 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 		return nil, fmt.Errorf("read manifest before local fallback: %w", err)
 	}
 
-	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, o.nodeID, inventoryActive, credentials)
+	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, o.nodeID, true, credentials)
 }
 
 func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, inventoryMode bool, typed ...*raftcmdpb.BackupCredentials) (*backup.Result, error) {
@@ -758,14 +738,14 @@ func fullCompleteWithVersion(jobID uint64, result *backup.Result, version string
 	return func(p *raftcmdpb.Proposal) {
 		base(p)
 		p.GetBatch().TechnicalUpdates[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetComplete().ManifestVersion = version
-		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupRaftInventory)}
+		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
 	}
 }
 
 func fullPublishIntent(intent *raftcmdpb.BackupPublicationIntent) func(*raftcmdpb.Proposal) {
 	return func(p *raftcmdpb.Proposal) {
 		wrapFullBackupOrder(&raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: intent}})(p)
-		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupRaftInventory)}
+		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
 	}
 }
 

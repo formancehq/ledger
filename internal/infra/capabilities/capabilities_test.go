@@ -15,7 +15,7 @@ func capabilityState() State {
 
 func TestCapabilityIDsRemainDistinctAndStable(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []CapabilityID{1, 2, 3, 4}, SupportedIDs())
+	require.Equal(t, []CapabilityID{1, 2, 3}, SupportedIDs())
 	_, err := Normalize(SupportedIDs())
 	require.NoError(t, err)
 }
@@ -320,20 +320,4 @@ func TestBackupNodeAffinityWaitsForEveryMember(t *testing.T) {
 	ready, err = Ready(SupportedIDs(), members)
 	require.NoError(t, err)
 	require.Contains(t, ready, BackupNodeAffinity)
-}
-
-func TestBackupRaftInventoryWaitsForEveryMember(t *testing.T) {
-	t.Parallel()
-	require.Contains(t, SupportedIDs(), BackupRaftInventory)
-	members := []Member{
-		{NodeID: 1, Role: Voter, Capabilities: SupportedIDs()},
-		{NodeID: 2, Role: Voter, Capabilities: []CapabilityID{StrictAccountTypes, BackupNodeAffinity}},
-	}
-	ready, err := Ready(SupportedIDs(), members)
-	require.NoError(t, err)
-	require.NotContains(t, ready, BackupRaftInventory)
-	members[1].Capabilities = SupportedIDs()
-	ready, err = Ready(SupportedIDs(), members)
-	require.NoError(t, err)
-	require.Contains(t, ready, BackupRaftInventory)
 }

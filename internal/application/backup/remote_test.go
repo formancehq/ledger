@@ -244,14 +244,17 @@ func TestRemoteFailureFallsBackToLeaderJob(t *testing.T) {
 	result, err := o.RunFull(context.Background(), dst, storage, credentials)
 	require.NoError(t, err)
 	require.NotNil(t, result)
-	require.Len(t, proposer.orders, 4)
+	require.Len(t, proposer.orders, 5)
 	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
 	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, proposer.requirements[0])
 	require.Equal(t, "key", proposer.orders[0].GetStart().GetCredentials().GetS3().GetAccessKeyId())
 	require.NotNil(t, proposer.orders[1].GetFail())
 	require.Equal(t, uint64(1), proposer.orders[2].GetStart().GetExecutorNodeId())
-	require.Empty(t, proposer.requirements[2])
-	require.NotNil(t, proposer.orders[3].GetComplete())
+	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, proposer.requirements[2])
+	require.NotNil(t, proposer.orders[3].GetPublishIntent())
+	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, proposer.requirements[3])
+	require.NotNil(t, proposer.orders[4].GetComplete())
+	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, proposer.requirements[4])
 	manifest, err := backupinfra.ReadManifest(context.Background(), storage, backupinfra.ManifestKey(dst.GetBucketId()))
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), manifest.ExecutorNodeID)
@@ -304,11 +307,14 @@ func TestStalledRemoteStartFallsBackWithoutClientDeadline(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	<-workerDone
-	require.Len(t, proposer.orders, 4)
+	require.Len(t, proposer.orders, 5)
 	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
 	require.NotNil(t, proposer.orders[1].GetFail())
 	require.Equal(t, uint64(1), proposer.orders[2].GetStart().GetExecutorNodeId())
-	require.NotNil(t, proposer.orders[3].GetComplete())
+	require.NotNil(t, proposer.orders[3].GetPublishIntent())
+	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, proposer.requirements[3])
+	require.NotNil(t, proposer.orders[4].GetComplete())
+	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, proposer.requirements[4])
 }
 
 func TestBackupStopsWhenCapabilityStateCannotBeRead(t *testing.T) {
@@ -375,7 +381,6 @@ func TestAzureRemoteStartCarriesTypedCredentials(t *testing.T) {
 	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry())
 	o.SetJobState(state)
 	o.affinityActive = func() (bool, error) { return true, nil }
-	o.inventoryActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{
 		Azure: &raftcmdpb.AzureBackupCredentials{AccountKey: "azure-key"},
@@ -386,7 +391,7 @@ func TestAzureRemoteStartCarriesTypedCredentials(t *testing.T) {
 	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, proposer.requirements[0])
 }
 
-func TestAzureStaysLeaderLocalWithoutRaftInventory(t *testing.T) {
+func TestAzureStaysLeaderLocalWithoutBackupAffinity(t *testing.T) {
 	t.Parallel()
 	dst := &raftcmdpb.BackupDestination{BucketId: "bucket-test", Target: &raftcmdpb.BackupDestination_Azure{
 		Azure: &raftcmdpb.AzureBackupTarget{AccountName: "account", Container: "container"},
@@ -396,8 +401,7 @@ func TestAzureStaysLeaderLocalWithoutRaftInventory(t *testing.T) {
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId()}
 	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry())
 	o.SetJobState(state)
-	o.affinityActive = func() (bool, error) { return true, nil }
-	o.inventoryActive = func() (bool, error) { return false, nil }
+	o.affinityActive = func() (bool, error) { return false, nil }
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{
 		Azure: &raftcmdpb.AzureBackupCredentials{AccountKey: "azure-key"},
