@@ -91,6 +91,34 @@ var _ = Describe("BatchAggregateVolumes", Ordered, func() {
 		return balanceOf(resp.GetResults()[0]), balanceOf(resp.GetResults()[1]), resp.GetLogSequence()
 	}
 
+	// expectSingleCallResults checks query-semantic equivalence: each batch
+	// item answers exactly as AggregateVolumes on the same ledger, filter and
+	// options. Nothing writes to these ledgers while it runs, so the single
+	// calls read the batch's cut.
+	expectSingleCallResults := func(items []*servicepb.AggregateVolumesItem) {
+		GinkgoHelper()
+		resp, err := sharedClient.BatchAggregateVolumes(sharedCtx, &servicepb.BatchAggregateVolumesRequest{Items: items})
+		Expect(err).To(Succeed())
+		Expect(resp.GetResults()).To(HaveLen(len(items)))
+		for i, item := range items {
+			single, err := sharedClient.AggregateVolumes(sharedCtx, &servicepb.AggregateVolumesRequest{
+				Ledger:          item.GetLedger(),
+				Filter:          item.GetFilter(),
+				UseMaxPrecision: item.GetUseMaxPrecision(),
+				GroupByPrefixes: item.GetGroupByPrefixes(),
+				CollapseColors:  item.GetCollapseColors(),
+			})
+			Expect(err).To(Succeed())
+			read := len(single.GetVolumes())
+			for _, group := range single.GetGroups() {
+				read += len(group.GetVolumes())
+			}
+			Expect(read).To(BeNumerically(">", 0), "item %d on %s must read some volumes", i, item.GetLedger())
+			Expect(resp.GetResults()[i].EqualVT(single)).To(BeTrue(),
+				"item %d on %s: batch %v, single call %v", i, item.GetLedger(), resp.GetResults()[i], single)
+		}
+	}
+
 	BeforeAll(func() {
 		for _, name := range []string{pspLedger, productLedger} {
 			_, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction(name, nil)))
@@ -181,9 +209,48 @@ var _ = Describe("BatchAggregateVolumes", Ordered, func() {
 		Expect(batchSkews).To(BeZero(), "a batch must read every item at one cut")
 	})
 
-	It("rejects an empty batch and an unknown ledger", func() {
+	// No item needs the read index: the batch reserves no reclaim floor, and
+	// its filtered items open a plain index snapshot on demand. The product
+	// ledger appears twice, once without a filter.
+	It("answers items without an indexed filter like the single calls", func() {
+		expectSingleCallResults([]*servicepb.AggregateVolumesItem{
+			{Ledger: productLedger},
+			{Ledger: productLedger, Filter: productFilter, CollapseColors: true},
+			{Ledger: pspLedger, Filter: actions.AddressPrefixFilter("psp:"), GroupByPrefixes: []string{"psp:"}},
+		})
+	})
+
+	// The indexed PSP item aligns the batch's index snapshot; the other
+	// filtered item reuses it, and the PSP ledger appears twice.
+	It("answers a batch mixing indexed, main-store and unfiltered items like the single calls", func() {
+		expectSingleCallResults([]*servicepb.AggregateVolumesItem{
+			{Ledger: pspLedger, Filter: pspFilter},
+			{Ledger: productLedger, Filter: productFilter},
+			{Ledger: pspLedger, UseMaxPrecision: true},
+		})
+	})
+
+	It("rejects an empty, oversized or unnamed batch, an unknown checkpoint and an unknown ledger", func() {
 		_, err := sharedClient.BatchAggregateVolumes(sharedCtx, &servicepb.BatchAggregateVolumesRequest{})
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+
+		oversized := make([]*servicepb.AggregateVolumesItem, 65)
+		for i := range oversized {
+			oversized[i] = &servicepb.AggregateVolumesItem{Ledger: pspLedger}
+		}
+		_, err = sharedClient.BatchAggregateVolumes(sharedCtx, &servicepb.BatchAggregateVolumesRequest{Items: oversized})
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument), "64 items at most")
+
+		_, err = sharedClient.BatchAggregateVolumes(sharedCtx, &servicepb.BatchAggregateVolumesRequest{
+			Items: []*servicepb.AggregateVolumesItem{{Ledger: pspLedger}, {Ledger: ""}},
+		})
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument), "every item names its ledger")
+
+		_, err = sharedClient.BatchAggregateVolumes(sharedCtx, &servicepb.BatchAggregateVolumesRequest{
+			Items:        []*servicepb.AggregateVolumesItem{{Ledger: pspLedger}},
+			CheckpointId: 1 << 62,
+		})
+		Expect(status.Code(err)).To(Equal(codes.NotFound), "an unknown query checkpoint")
 
 		_, err = sharedClient.BatchAggregateVolumes(sharedCtx, &servicepb.BatchAggregateVolumesRequest{
 			Items: []*servicepb.AggregateVolumesItem{
