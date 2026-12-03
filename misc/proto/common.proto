@@ -102,6 +102,8 @@ extend google.protobuf.OneofOptions {
 message InputValidationRule {
   string error_message = 1;
   string error_code = 2;
+  // Optional public reason for an existing non-VALIDATION error contract.
+  string error_reason = 11;
   oneof constraint {
     bool required = 3;
     bool non_zero = 4;
@@ -110,6 +112,7 @@ message InputValidationRule {
     string regex = 7;
     InputURLRule url = 8;
     InputForbiddenStrings forbidden_strings = 9;
+    bool semver_or_latest = 10;
   }
 }
 
