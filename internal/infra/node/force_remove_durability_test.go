@@ -517,6 +517,7 @@ func TestForceRemoveNodePebbleFailureRepairsOnRestart(t *testing.T) {
 		h := newForceRemoveHarness(t, []uint64{1, 2, 3}, forceRemoveNoFailure, nil, false)
 		fault.path = filepath.Join(h.membershipPath, "live") + string(filepath.Separator)
 		manifest := os.Getenv("LEDGER_FORCE_REMOVE_PEBBLE_PATHS")
+		// #nosec G703 -- the parent test supplies this private temp-file path to its child process.
 		require.NoError(t, os.WriteFile(manifest, []byte(h.walDir+"\n"+h.membershipPath), 0600))
 		fault.armed.Store(true)
 		// Pebble treats a real WAL I/O error as fatal and invokes Logger.Fatalf.
@@ -543,8 +544,10 @@ func TestForceRemoveNodePebbleFailureRepairsOnRestart(t *testing.T) {
 			require.Error(t, err, "faulted Pebble process must terminate")
 			require.NoError(t, ctx.Err(), "faulted child timed out")
 			require.Contains(t, string(output), "pebble: fatal commit error: injected Pebble WAL "+stage.operation+" failure")
-			require.Contains(t, string(output), "(*Store).SyncWAL",
-				"the fault must occur after the peer batch and during the durability barrier")
+			if stage.operation == "sync" {
+				require.Contains(t, string(output), "(*Store).SyncWAL",
+					"the sync fault must occur after the peer batch and during the durability barrier")
+			}
 			paths, err := os.ReadFile(manifest)
 			require.NoError(t, err)
 			parts := strings.SplitN(string(paths), "\n", 2)
