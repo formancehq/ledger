@@ -119,25 +119,6 @@ func RequiresStrictSigningKeyCreate(order *raftcmdpb.Order) bool {
 	return order.GetSystemScoped().GetRegisterSigningKey() != nil
 }
 
-// SelectForPolicy stamps a constructed proposal from a committed policy.
-// Production admission collects the same marker during preload discovery.
-func SelectForPolicy(proposal *raftcmdpb.Proposal, policy *commonpb.ClusterPolicy) error {
-	if proposal == nil {
-		return fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
-	}
-	proposal.RequiredCapabilities = nil
-	if FromPolicy(policy).Activations[StrictAccountTypes] {
-		if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
-			proposal.RequiredCapabilities = []uint32{uint32(StrictAccountTypes)}
-		}
-	}
-	if FromPolicy(policy).Activations[StrictSigningKeyCreate] && slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictSigningKeyCreate) {
-		proposal.RequiredCapabilities = append(proposal.RequiredCapabilities, uint32(StrictSigningKeyCreate))
-	}
-
-	return nil
-}
-
 // PrepareProposal stamps all semantic dependencies, regardless of activation.
 // It is used by tests that construct a committed proposal directly.
 func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
