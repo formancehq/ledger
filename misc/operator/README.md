@@ -372,7 +372,7 @@ Static S3 credentials use `spec.destination.s3AccessKeyIdFrom` and
 `spec.destination.s3SecretAccessKeyFrom`, each referencing a Secret name/key in
 the Backup namespace. The kubelet injects them into the Job environment; the
 operator stores no credential values in Backup or workload specs. See
-[S3 credentials for operator backups](../../docs/ops/backup-restore.md#s3-credentials-for-operator-backups)
+[object-store credentials for operator backups](../../docs/ops/backup-restore.md#object-store-credentials-for-operator-backups)
 for runtime delivery, missing-key behavior and ambient authentication.
 
 ## Custom Resources

@@ -1472,7 +1472,7 @@ curl http://localhost:9000/cluster/state
 
 ### Backup
 
-#### S3 backup node affinity
+#### Backup node affinity
 
 The server automatically activates the `BackupNodeAffinity` Raft capability
 after every cluster member advertises support. There is no deployment flag.
@@ -1483,14 +1483,19 @@ use the same ambient AWS credential chain on all nodes
 Explicit S3 credentials are copied to the Raft Start order and active job in
 plaintext so the follower can authenticate. They may remain in retained Raft
 logs and snapshots after the job finishes; protect those stores and backups as
-secrets. Azure backups stay on the leader. The first backup for an existing destination runs on the leader and
-records its node ID; later backups prefer that node while it remains available.
+secrets. Azure backups stay on the leader until both `BackupRaftInventory` and
+`BackupTypedCredentials` activate. After that, Azure backups can run on a
+follower. Without an explicit Azure account key, configure working ambient
+Azure authentication on every eligible executor node. The first backup for an
+existing destination runs on the leader and records its node ID; later backups
+prefer that node while it remains available.
 If a remote worker does not report progress for 45 seconds, the leader fails
 that Raft job and retries locally. Monitor `backup executor selected`, `Backup
 diff computed`, `remote backup prepared`, and `backup completed` logs with
 `executorNodeID`, `filesUploaded`, and `totalFiles` to measure reuse.
 
-S3 backup objects are not pruned after capability activation. Budget object
+S3 backup objects are not pruned after capability activation; the same applies
+to Azure after both of its required capabilities activate. Budget object
 storage for superseded checkpoints and orphaned uploads. After capability
 activation, rollback to a binary that lacks this capability is unsupported:
 cluster capability deactivation is rejected. A forward fix is required if the

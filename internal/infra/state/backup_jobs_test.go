@@ -495,11 +495,17 @@ func TestBackupJobsState_FencedFailureUpdatesDestinationWithoutNodeHashInventory
 	_, _, err := s.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destA(), ExecutorNodeId: 7})
 	require.NoError(t, err)
 	require.NoError(t, s.PublishIntent(nil, &raftcmdpb.BackupPublicationIntent{JobId: 42, ManifestJson: []byte(`{"checkpoint":{}}`), StoreIncarnation: "node-7"}))
-	_, err = s.Fail(nil, 101, &raftcmdpb.BackupOrderFail{JobId: 42, FencedManifestJson: []byte(`{"executorNodeId":3,"checkpoint":{}}`), FencedManifestVersion: "etag-fence"})
+	const fencedManifest = `{"executorNodeId":3,"checkpoint":{}}`
+	fail := &raftcmdpb.BackupOrderFail{JobId: 42, FencedManifestJson: []byte(fencedManifest), FencedManifestVersion: "etag-fence"}
+	_, err = s.Fail(nil, 101, fail)
 	require.NoError(t, err)
+	for i := range fail.FencedManifestJson {
+		fail.FencedManifestJson[i] = 'x'
+	}
 	require.Nil(t, s.ActiveByDestination(destA()))
 	require.Equal(t, uint64(3), s.PublishedByDestination(destA()).GetExecutorNodeId())
 	require.Equal(t, "etag-fence", s.PublishedByDestination(destA()).GetManifestVersion())
+	require.Equal(t, fencedManifest, string(s.PublishedByDestination(destA()).GetManifestJson()))
 	require.Nil(t, s.PublishedByNode(7), "aborted checkpoint must not become node inventory")
 }
 
