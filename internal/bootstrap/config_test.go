@@ -88,7 +88,7 @@ func validBaseConfig() Config {
 		TLSConfig:             TLSConfig{Mode: TLSModeDisabled},
 		ClusterPolicyRevision: 1,
 		QueryCheckpointLimit:  10,
-		BackupHistoryLimit:    1000,
+		BackupHistoryLimit:    100,
 		// The metadata ceilings are required, so the fixture carries the
 		// defaults; a case exercising them sets its own values.
 		MetadataMaxEntriesPerEntity: domain.DefaultMetadataMaxEntriesPerEntity,

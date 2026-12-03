@@ -242,11 +242,13 @@ committed retention limit. Byte totals cover checkpoint files, not object-store
 metadata or older unreferenced objects.
 Incremental exports have zero checkpoint and SST counters; use
 `segments_uploaded` for their upload count.
-`--backup-history-limit` defaults to 1000 entries across all destinations. The
+`--backup-history-limit` defaults to 100 entries across all destinations. The
 leader copies this desired value into `ClusterPolicy`; raise
-`--cluster-policy-revision` when changing the limit. Every node prunes the
+`--cluster-policy-revision` when changing the limit. With the Kubernetes
+Operator, set `Cluster.spec.backupHistoryLimit` and increase
+`Cluster.spec.clusterPolicyRevision` in the same update. Every node prunes the
 oldest entries at the same Raft apply position. A policy from an earlier
-release with no limit uses 1000. This history is cluster-local technical state
+release with no limit uses 100. This history is cluster-local technical state
 and is cleared by cross-cluster restore. It is separate from Kubernetes
 `BackupRun` history and from object-store restore points.
 

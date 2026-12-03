@@ -105,7 +105,7 @@ every voter and learner advertises support.
 It also gates pruning of terminal backup history under the committed
 `ClusterPolicy.backup_history_limit`: before activation, older voters continue
 to retain the records they already know how to write. A policy without that
-field uses the deterministic default of 1000 after activation.
+field uses the deterministic default of 100 after activation.
 Until then, backups remain leader-local with the released Raft job encoding.
 A remote `BackupOrder.Start` declares ID 3 and may carry plaintext provider
 credentials in the typed envelope; the active job retains them only until its
@@ -127,10 +127,9 @@ binary without ID 3 is not supported; roll forward with a corrected binary.
 
 The released leader-local Start and job encoding has no credential fields.
 The unreleased scalar credential encoding is not supported for recovery.
-Only its `BackupOrderStart` field numbers 4 and 5 remain reserved; the
-`BackupJob` field numbers 15 and 16 are available. Azure follower execution
-requires ID 3, so
-publication recovery has a durable Raft intent. Terminal history
+`BackupOrderStart.credentials` uses the next available field number, 4;
+`BackupJob` field numbers 15 and 16 remain available. Azure follower execution
+requires ID 3, so publication recovery has a durable Raft intent. Terminal history
 clears the typed envelope, while retained Raft entries may still contain
 plaintext credentials.
 

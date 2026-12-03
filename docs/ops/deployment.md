@@ -1470,10 +1470,16 @@ that Raft job and returns the error. The next scheduled run can try again.
 Monitor `backup executor selected`, `Backup diff computed`,
 `remote backup prepared`, and `backup completed` logs with
 `executorNodeID`, `filesUploaded`, and `totalFiles` to measure reuse.
-`--backup-history-limit` defaults to 1000 terminal jobs. Change it with a
-higher `--cluster-policy-revision`; the committed policy controls deterministic
+`--backup-history-limit` defaults to 100 terminal jobs. With the Kubernetes
+Operator, set `Cluster.spec.backupHistoryLimit` (minimum 1) and increase
+`Cluster.spec.clusterPolicyRevision` in the same update. When running the server
+directly, change the flag with a higher `--cluster-policy-revision`; the
+committed policy controls deterministic
 pruning on all nodes. Read the bounded summaries through
 `ClusterService.ListBackupHistory` with cluster read access.
+For a cluster that already committed a limit of 1000, increase the policy
+revision when switching to 100. To retain 1000, set that value explicitly in
+the CRD or server flag; keep its desired policy consistent across nodes.
 
 S3 backup objects are not pruned after capability activation; the same applies
 to Azure after its required capability activates. Budget object

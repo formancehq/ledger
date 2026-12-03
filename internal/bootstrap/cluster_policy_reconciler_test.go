@@ -284,8 +284,8 @@ func TestLegacyBackupHistoryLimitMatchesDefaultConfiguration(t *testing.T) {
 	t.Parallel()
 	legacy := &commonpb.ClusterPolicy{Revision: 1, QueryCheckpointLimit: 10}
 	configured := legacy.CloneVT()
-	configured.BackupHistoryLimit = 1000
+	configured.BackupHistoryLimit = 100
 	require.True(t, sameClusterPolicyConfiguration(legacy, configured))
-	configured.BackupHistoryLimit = 2000
+	configured.BackupHistoryLimit = 200
 	require.False(t, sameClusterPolicyConfiguration(legacy, configured))
 }

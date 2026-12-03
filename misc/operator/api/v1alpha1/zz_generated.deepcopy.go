@@ -706,6 +706,11 @@ func (in *ClusterSpec) DeepCopyInto(out *ClusterSpec) {
 		*out = new(int64)
 		**out = **in
 	}
+	if in.BackupHistoryLimit != nil {
+		in, out := &in.BackupHistoryLimit, &out.BackupHistoryLimit
+		*out = new(int64)
+		**out = **in
+	}
 	if in.MetadataMaxEntries != nil {
 		in, out := &in.MetadataMaxEntries, &out.MetadataMaxEntries
 		*out = new(int64)

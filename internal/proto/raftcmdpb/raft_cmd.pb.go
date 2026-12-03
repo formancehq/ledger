@@ -4828,7 +4828,7 @@ type BackupOrderStart struct {
 	Destination    *BackupDestination     `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
 	ExecutorNodeId uint64                 `protobuf:"varint,3,opt,name=executor_node_id,json=executorNodeId,proto3" json:"executor_node_id,omitempty"`
 	// Emitted only after every voter supports typed backup credentials.
-	Credentials   *BackupCredentials `protobuf:"bytes,6,opt,name=credentials,proto3" json:"credentials,omitempty"`
+	Credentials   *BackupCredentials `protobuf:"bytes,4,opt,name=credentials,proto3" json:"credentials,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6821,12 +6821,12 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x05start\x18\x01 \x01(\v2\x16.raft.BackupOrderStartH\x00R\x05start\x127\n" +
 	"\bcomplete\x18\x02 \x01(\v2\x19.raft.BackupOrderCompleteH\x00R\bcomplete\x12+\n" +
 	"\x04fail\x18\x03 \x01(\v2\x15.raft.BackupOrderFailH\x00R\x04failB\x04\n" +
-	"\x02op\"\xfd\x01\n" +
+	"\x02op\"\xc9\x01\n" +
 	"\x10BackupOrderStart\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x129\n" +
 	"\vdestination\x18\x02 \x01(\v2\x17.raft.BackupDestinationR\vdestination\x12(\n" +
 	"\x10executor_node_id\x18\x03 \x01(\x04R\x0eexecutorNodeId\x129\n" +
-	"\vcredentials\x18\x06 \x01(\v2\x17.raft.BackupCredentialsR\vcredentialsJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x10s3_access_key_idR\x14s3_secret_access_key\"\x82\x01\n" +
+	"\vcredentials\x18\x04 \x01(\v2\x17.raft.BackupCredentialsR\vcredentials\"\x82\x01\n" +
 	"\x11BackupCredentials\x12+\n" +
 	"\x02s3\x18\x01 \x01(\v2\x19.raft.S3BackupCredentialsH\x00R\x02s3\x124\n" +
 	"\x05azure\x18\x02 \x01(\v2\x1c.raft.AzureBackupCredentialsH\x00R\x05azureB\n" +
