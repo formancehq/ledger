@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -32,15 +33,14 @@ func TestExecutableReferenceVersionSelector(t *testing.T) {
 	t.Run("rejects a selector that is neither latest nor a full semver", func(t *testing.T) {
 		t.Parallel()
 
-		for _, version := range []string{"", "1", "1.2", "bogus", "1.0.0-rc1", "01.0.0", "LATEST"} {
+		for _, version := range []string{"", "1", "1.2", "bogus", "1.0.0-rc1", "01.0.0", "4294967296.0.0", "LATEST"} {
 			t.Run("version="+version, func(t *testing.T) {
 				t.Parallel()
 
 				err := validateOrder(referenceOrder(testLedgerName, "pay", version))
 
-				var invalid *domain.ErrNumscriptInvalidVersion
+				var invalid *proto.NumscriptInvalidVersion
 				require.ErrorAs(t, err, &invalid, "version %q must be rejected", version)
-				require.Equal(t, version, invalid.Version)
 				require.Equal(t, domain.ErrReasonNumscriptInvalidVersion, invalid.Reason())
 			})
 		}
@@ -69,6 +69,18 @@ func TestExecutableReferenceVersionSelector(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestExecuteNumscriptOrderVersionSelector(t *testing.T) {
+	t.Parallel()
+	order := applyOrder(testLedgerName, &raftcmdpb.LedgerApplyOrder{
+		Data: &raftcmdpb.LedgerApplyOrder_ExecuteNumscript{ExecuteNumscript: &raftcmdpb.ExecuteNumscriptOrder{
+			NumscriptReference: &raftcmdpb.NumscriptReference{Name: "pay", Version: "1.2"},
+		}},
+	})
+	var invalid *proto.NumscriptInvalidVersion
+	require.ErrorAs(t, validateOrder(order), &invalid)
+	require.Equal(t, domain.ErrReasonNumscriptInvalidVersion, invalid.Reason())
 }
 
 // skippableRefRequest builds an Apply request whose CreateTransaction references
@@ -140,9 +152,8 @@ func TestExecutableReferenceVersionSelector_SkippedOrder(t *testing.T) {
 			_, err := admission.Admit(attributedTestContext(context.Background()), servicepb.UnsignedApplyRequest("",
 				skippableRefRequest(testLedgerName, "dup-ref", "pay", version)))
 
-			var invalid *domain.ErrNumscriptInvalidVersion
+			var invalid *proto.NumscriptInvalidVersion
 			require.ErrorAs(t, err, &invalid, "version %q must be rejected on the skip path", version)
-			require.Equal(t, version, invalid.Version)
 		})
 
 		t.Run("same-batch duplicate/version="+version, func(t *testing.T) {
@@ -157,9 +168,8 @@ func TestExecutableReferenceVersionSelector_SkippedOrder(t *testing.T) {
 				postingsRequest(testLedgerName, "r1"),
 				skippableRefRequest(testLedgerName, "r1", "pay", version)))
 
-			var invalid *domain.ErrNumscriptInvalidVersion
+			var invalid *proto.NumscriptInvalidVersion
 			require.ErrorAs(t, err, &invalid, "version %q must be rejected on the skip path", version)
-			require.Equal(t, version, invalid.Version)
 		})
 	}
 }
