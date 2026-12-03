@@ -912,7 +912,8 @@ func TestSubscribeLogsJWTExpiryClosesInstalledGRPCStreams(t *testing.T) {
 	require.Less(t, time.Now(), expiration.Add(2*time.Second), "streams must close at JWT expiry, before the client timeout")
 	close(releaseSecond)
 	select {
-	case <-postExpiryAttempt:
+	case err := <-postExpiryAttempt:
+		require.Error(t, err, "the transport must reject a send after JWT expiry")
 	case <-ctx.Done():
 		t.Fatal("server did not attempt the post-expiry send")
 	}
