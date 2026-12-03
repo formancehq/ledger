@@ -115,7 +115,11 @@ func advertisedCapabilities(cfg Config) []uint32 {
 		return append([]uint32(nil), cfg.RaftConfig.AdvertisedCapabilities...)
 	}
 
-	return []uint32{uint32(capabilities.AccountIncarnationWritesV1)}
+	return []uint32{
+		uint32(capabilities.StrictAccountTypes),
+		uint32(capabilities.StrictSigningKeyCreate),
+		uint32(capabilities.AccountIncarnationWritesV1),
+	}
 }
 
 func provideWAL(cfg node.NodeConfig, logger logging.Logger, meterProvider metric.MeterProvider) (*wal.DefaultWAL, error) {

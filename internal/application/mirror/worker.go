@@ -498,7 +498,13 @@ func (w *Worker) processBatch(ctx context.Context) (bool, error) {
 	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentMirror)
 	preloadStart := time.Now()
 
-	aggregate, perOrder := w.extractMirrorNeeds(cmd, capabilities.IsActive(policy, capabilities.AccountIncarnationWritesV1))
+	incarnationWrites := capabilities.IsActive(policy, capabilities.AccountIncarnationWritesV1)
+	aggregate, perOrder := w.extractMirrorNeeds(cmd, incarnationWrites)
+	if incarnationWrites {
+		if _, touched := aggregate.Attributes[dal.SubAttrAccountIncarnation]; touched {
+			cmd.RequiredCapabilities = append(cmd.RequiredCapabilities, uint32(capabilities.AccountIncarnationWritesV1))
+		}
+	}
 
 	// Merge the source-head/status update into the data proposal to avoid a
 	// second Raft round-trip. The FSM processes TechnicalUpdates on any

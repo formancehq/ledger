@@ -150,7 +150,7 @@ func TestEmptyBootstrapLegacyWritesRequireMigration(t *testing.T) {
 	require.ErrorContains(t, RequireReady(store), "migrate-incarnations")
 	ids, err := AdvertisedIDs(store)
 	require.NoError(t, err)
-	require.Equal(t, []uint32{uint32(capabilities.AccountIncarnationWritesV1)}, ids)
+	require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.StrictSigningKeyCreate), uint32(capabilities.AccountIncarnationWritesV1)}, ids)
 	require.NoError(t, Run(t.Context(), store))
 	require.NoError(t, RequireReady(store))
 	marker, err = ReadMarker(store)
@@ -163,7 +163,7 @@ func TestEmptyBootstrapLegacyWritesRequireMigration(t *testing.T) {
 	require.Equal(t, uint64(200), row.GetUpdatedAt().GetData())
 	ids, err = AdvertisedIDs(store)
 	require.NoError(t, err)
-	require.Equal(t, []uint32{uint32(capabilities.AccountIncarnationWritesV1), uint32(capabilities.AccountIncarnationHistoryCompleteV1)}, ids)
+	require.Equal(t, capabilities.IDsAsUint32(capabilities.SupportedIDs()), ids)
 }
 
 func appendFixture(t *testing.T, store *dal.Store, sequence, timestamp uint64, payload *commonpb.LogPayload) {
@@ -226,7 +226,7 @@ func TestRunBackfillsDatesFromAuditInsteadOfExistingRows(t *testing.T) {
 	require.False(t, marker.Complete)
 	ids, err := AdvertisedIDs(store)
 	require.NoError(t, err)
-	require.Equal(t, []uint32{uint32(capabilities.AccountIncarnationWritesV1)}, ids)
+	require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.StrictSigningKeyCreate), uint32(capabilities.AccountIncarnationWritesV1)}, ids)
 
 	activateWrites(t, store)
 	require.NoError(t, Run(t.Context(), store))
@@ -235,7 +235,7 @@ func TestRunBackfillsDatesFromAuditInsteadOfExistingRows(t *testing.T) {
 	require.True(t, marker.Complete)
 	ids, err = AdvertisedIDs(store)
 	require.NoError(t, err)
-	require.Equal(t, []uint32{uint32(capabilities.AccountIncarnationWritesV1), uint32(capabilities.AccountIncarnationHistoryCompleteV1)}, ids)
+	require.Equal(t, capabilities.IDsAsUint32(capabilities.SupportedIDs()), ids)
 	require.Equal(t, uint64(3), marker.Cursor)
 	require.Equal(t, uint64(7), marker.AppliedIndex)
 	row, err := attrs.AccountIncarnation.Get(store, key.Bytes())

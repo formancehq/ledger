@@ -43,9 +43,11 @@ func SupportedIDs() []CapabilityID {
 	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, AccountIncarnationWritesV1, AccountIncarnationHistoryCompleteV1}
 }
 
-// AutomaticallyActivatedIDs require every member to advertise local migration completion.
+// AutomaticallyActivatedIDs includes the existing protocol capabilities and
+// account incarnations. Incarnation writes are paired with complete history
+// by readyForAutomaticActivation before either is admitted.
 func AutomaticallyActivatedIDs() []CapabilityID {
-	return []CapabilityID{AccountIncarnationWritesV1, AccountIncarnationHistoryCompleteV1}
+	return SupportedIDs()
 }
 
 func IsActive(policy *commonpb.ClusterPolicy, id CapabilityID) bool {

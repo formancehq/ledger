@@ -197,7 +197,9 @@ scan history. Separately, each RC.5 Pod resumes a local audit-history backfill
 of account incarnations under the applied drain before starting Raft. This work
 can extend the stopped-upgrade duration; it requires no external reconstruction.
 Keep the ordinary `ledger run` flags; there is no activation flag.
-The supported registry includes IDs 3 and 4 for account incarnations.
+The supported registry includes IDs 3 and 4 for account incarnations. Existing
+capabilities 1 and 2 remain advertised and can activate independently of the
+local account-history backfill.
 
 This release also registers capability ID 1 for STRICT account-metadata validation
 in CreateTransaction and ExecuteNumscript. Proposals whose preparation observes

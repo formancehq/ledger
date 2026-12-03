@@ -105,7 +105,7 @@ func TestJoinedLearnerPublishesConvertedCheckpointEvidence(t *testing.T) {
 	require.NoError(t, incarnationmigration.Run(t.Context(), store))
 	select {
 	case ids := <-server.requests:
-		require.Equal(t, []uint32{uint32(capabilities.AccountIncarnationWritesV1), uint32(capabilities.AccountIncarnationHistoryCompleteV1)}, ids)
+		require.Equal(t, capabilities.IDsAsUint32(capabilities.SupportedIDs()), ids)
 	case <-time.After(4 * time.Second):
 		t.Fatal("converted learner did not refresh membership evidence")
 	}

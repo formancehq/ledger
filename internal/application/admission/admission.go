@@ -793,6 +793,8 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	if err != nil {
 		return nil, fmt.Errorf("reading committed capability policy: %w", err)
 	}
+	activeCapabilities := capabilities.ActiveIDsReader(policy)
+	incarnationWrites := slices.Contains(activeCapabilities, uint32(capabilities.AccountIncarnationWritesV1))
 	orders, overlay, err := a.requestsToOrders(ctx, batch.requests, batch.sig)
 	if err != nil {
 		return nil, fmt.Errorf("converting requests to orders: %w", err)
@@ -800,7 +802,7 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	prepared := &preparedBatchOrders{orders: orders}
 
 	// Step 1: Extract preload needs and capabilities in one order traversal.
-	a.collectPreloadNeeds(prepared, overlay, capabilities.ActiveIDsReader(policy))
+	a.collectPreloadNeeds(prepared, overlay, activeCapabilities)
 
 	// The batch idempotency key is preloaded once for the whole proposal. It
 	// rides on the first order's needs — idempotency keys are not coverage-gated
@@ -825,10 +827,10 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	stopScripts := a.recordPhaseOnExit(ctx, a.scriptsDurationHistogram)
 	defer stopScripts()
 
-	if err := a.resolveScriptsAndEnrichNeeds(ctx, orders, overlay, prepared.needs, prepared.perOrder, batch.key != ""); err != nil {
+	if err := a.resolveScriptsAndEnrichNeeds(ctx, orders, overlay, prepared.needs, prepared.perOrder, batch.key != "", incarnationWrites); err != nil {
 		return prepared, err
 	}
-	if slices.Contains(capabilities.ActiveIDsReader(policy), uint32(capabilities.AccountIncarnationWritesV1)) {
+	if incarnationWrites {
 		if _, touched := prepared.needs.Attributes[dal.SubAttrAccountIncarnation]; touched {
 			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.AccountIncarnationWritesV1))
 			slices.Sort(prepared.requiredCapabilities)
@@ -1752,6 +1754,7 @@ func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder)
 // collectPreloadNeeds records coverage and capability dependencies in one pass.
 func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *bulkOverlay, activeCapabilities []uint32) {
 	orders := prepared.orders
+	incarnationWrites := slices.Contains(activeCapabilities, uint32(capabilities.AccountIncarnationWritesV1))
 	aggregate := plan.NewCoverage()
 	perOrder := make([]*plan.Coverage, len(orders))
 
