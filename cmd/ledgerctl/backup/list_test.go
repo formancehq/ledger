@@ -17,6 +17,7 @@ import (
 
 type historyTestServer struct {
 	clusterpb.UnimplementedClusterServiceServer
+
 	limits chan uint32
 	empty  bool
 }
@@ -26,6 +27,7 @@ func (s *historyTestServer) ListBackupHistory(_ context.Context, req *clusterpb.
 	if s.empty {
 		return &clusterpb.ListBackupHistoryResponse{}, nil
 	}
+
 	return &clusterpb.ListBackupHistoryResponse{Entries: []*clusterpb.BackupHistoryEntry{{
 		JobId: 7, Kind: "full", Status: "complete", BucketId: "backup-destination",
 		ExecutorNodeId: 3, SstFiles: 10, SstFilesUploaded: 2,
