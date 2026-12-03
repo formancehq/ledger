@@ -6,6 +6,19 @@ client-facing gRPC protocol revision. Before activation commits, producers
 submit unmarked orders with the previous semantics while old and new voters
 coexist.
 
+The force-removal recovery intent is a dedicated local Pebble key in the
+`ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
+It is synced before the live Raft mutation. On startup, it selects repair for
+an identity whose force removal persisted in ConfState but whose Pebble
+tombstone batch failed. Startup deletes the intent in the repair or cleanup
+batch, then syncs Pebble's WAL. The intent survives local restart and
+in-cluster snapshots but is discarded on cross-cluster restore with the source
+cluster membership.
+It changes no FSM apply result, wire payload, or capability declaration, so it
+is backward-compatible with existing Raft entries and needs no capability ID.
+An older binary does not perform this repair; operators must upgrade the node
+before restarting it after a failed force-removal batch.
+
 ## Wire contract
 
 `common.ClusterPolicy` carries the replicated activation state.

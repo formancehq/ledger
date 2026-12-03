@@ -336,6 +336,9 @@ const (
 	// cluster membership directory.
 	SubGlobMembershipFormat byte = 0x17
 	SubGlobCapabilityState  byte = 0x18
+	// SubGlobForceRemoveIntent stores the leader-local recovery intent before
+	// an unlogged force removal mutates Raft membership.
+	SubGlobForceRemoveIntent byte = 0x19
 )
 
 // ClusterTransient sub-prefixes (zone 0x07).
