@@ -1968,8 +1968,12 @@ message MirrorSourceConfig {
 	option (ledger_json) = true;
   string ledger_name = 1;  // Source ledger name (common to all source types)
   oneof type {
-    HttpMirrorSourceConfig http = 2;
-    PostgresMirrorSourceConfig postgres = 3;
+    HttpMirrorSourceConfig http = 2 [
+      (common.validate_nested_for_input) = true
+    ];
+    PostgresMirrorSourceConfig postgres = 3 [
+      (common.validate_nested_for_input) = true
+    ];
   }
   uint32 batch_size = 4;  // Max logs per batch (0 = default 100). Client's responsibility to avoid saturating the instance.
   // Ordered rewrite rules applied to every mirror log entry as v2 logs are
@@ -2238,7 +2242,9 @@ message PostgresMirrorSourceConfig {
   // (IRSA, instance profile, env vars, profile) are loaded via the default
   // AWS SDK chain; this message only carries the region needed to sign the
   // token, which must match the RDS instance's region.
-  PostgresAwsIamAuth aws_iam_auth = 2;
+  PostgresAwsIamAuth aws_iam_auth = 2 [
+    (common.validate_nested_for_input) = true
+  ];
 }
 
 message PostgresAwsIamAuth {

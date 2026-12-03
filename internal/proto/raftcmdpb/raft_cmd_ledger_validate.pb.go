@@ -226,6 +226,11 @@ func (m *CreateLedgerOrder) ValidateInput() proto.ValidationError {
 	if m == nil {
 		return nil
 	}
+	if child := m.GetMirrorSource(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
 	for _, key := range slices.Sorted(maps.Keys(m.GetAccountTypes())) {
 		if child := m.GetAccountTypes()[key]; child != nil {
 			if err := child.ValidateInput(); err != nil {

@@ -6019,11 +6019,11 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x14restored_from_backup\x18\x05 \x01(\bR\x12restoredFromBackup\"5\n" +
 	"\x1fSetQueryCheckpointScheduleOrder\x12\x12\n" +
 	"\x04cron\x18\x01 \x01(\tR\x04cron\"$\n" +
-	"\"DeleteQueryCheckpointScheduleOrder\"\xbe\x05\n" +
+	"\"DeleteQueryCheckpointScheduleOrder\"\xc4\x05\n" +
 	"\x11CreateLedgerOrder\x12J\n" +
 	"\x0einitial_schema\x18\x01 \x03(\v2#.common.SetMetadataFieldTypeCommandR\rinitialSchema\x12&\n" +
-	"\x04mode\x18\x02 \x01(\x0e2\x12.common.LedgerModeR\x04mode\x12?\n" +
-	"\rmirror_source\x18\x03 \x01(\v2\x1a.common.MirrorSourceConfigR\fmirrorSource\x12\xae\x01\n" +
+	"\x04mode\x18\x02 \x01(\x0e2\x12.common.LedgerModeR\x04mode\x12E\n" +
+	"\rmirror_source\x18\x03 \x01(\v2\x1a.common.MirrorSourceConfigB\x04\xe8\xd6\"\x01R\fmirrorSource\x12\xae\x01\n" +
 	"\raccount_types\x18\x04 \x03(\v2).raft.CreateLedgerOrder.AccountTypesEntryB^\xe8\xd6\"\x01\xf2\xd6\"V\n" +
 	"5account type name exceeds maximum length of 256 bytes\x12\x1aACCOUNT_TYPE_NAME_TOO_LONG(\x80\x02R\faccountTypes\x12V\n" +
 	"\x18default_enforcement_mode\x18\x05 \x01(\x0e2\x1c.common.ChartEnforcementModeR\x16defaultEnforcementMode\x12A\n" +

@@ -377,33 +377,8 @@ func validateOrderMirrorSource(order *raftcmdpb.Order) domain.Describable {
 		return &mirrorAssetMappingError{cause: err}
 	}
 
-	if http := src.GetHttp(); http != nil {
-		if err := http.ValidateInput(); err != nil {
-			return err
-		}
-	}
-
-	pg := src.GetPostgres()
-	if pg == nil {
-		return nil
-	}
-
-	// Admission only: older committed configurations retain their runtime and
-	// replay semantics during mixed-version upgrades.
-	if err := pg.ValidateInput(); err != nil {
-		return err
-	}
-
-	iam := pg.GetAwsIamAuth()
-	if iam == nil {
-		return nil
-	}
-
-	if err := iam.ValidateInput(); err != nil {
-		return err
-	}
-
-	// Driver option and IAM TLS validation belong to source construction. The
-	// worker refuses unsafe TLS settings before installing IAM credentials.
+	// The root generated validator checks HTTP, PostgreSQL and IAM input shape
+	// after this gate. Historical configurations keep their apply semantics.
+	// Driver option and IAM TLS checks belong to source construction.
 	return nil
 }

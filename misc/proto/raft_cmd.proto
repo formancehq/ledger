@@ -295,7 +295,9 @@ message DeleteQueryCheckpointScheduleOrder {}
 message CreateLedgerOrder {
   repeated common.SetMetadataFieldTypeCommand initial_schema = 1;
   common.LedgerMode mode = 2;
-  common.MirrorSourceConfig mirror_source = 3;
+  common.MirrorSourceConfig mirror_source = 3 [
+    (common.validate_nested_for_input) = true
+  ];
   map<string, common.AccountType> account_types = 4 [
     (common.map_key_input_rules) = {
       max_bytes: 256
