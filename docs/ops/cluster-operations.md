@@ -720,6 +720,10 @@ done
 k -n "$OP_NS" get pods -l "$OP_SELECTOR"
 k -n "$NS" get cluster "$CLUSTER" -o jsonpath='{.spec.replicas}'
 k -n "$NS" get statefulset "$ST" -o jsonpath='{.spec.replicas}'
+ORIGINAL_REVISION=$(k -n "$NS" get statefulset "$ST" -o jsonpath='{.status.updateRevision}')
+k -n "$NS" get statefulset "$ST" -o jsonpath='{.status.currentRevision}'
+k -n "$NS" get statefulset "$ST" -o json | jq -r '.spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"] // "absent"'
+k -n "$NS" get pod "$LEADER_POD" "$OTHER_POD" -o 'custom-columns=NAME:.metadata.name,REVISION:.metadata.labels.controller-revision-hash'
 ```
 
 Do not orphan the StatefulSet until the final command shows no operator pods,
@@ -727,6 +731,13 @@ including terminating pods. Investigate any pod that remains after the wait.
 Both replica counts must still be three. Stop if the Cluster spec or the live
 StatefulSet requests another count; restore the intended three-replica spec
 through the normal GitOps workflow before restarting this procedure.
+The StatefulSet's current revision and both surviving pods' revision labels
+must equal `ORIGINAL_REVISION`, and its pod template must have no
+`kubectl.kubernetes.io/restartedAt` annotation. Stop if any check differs: the
+operator rebuilds the template from the Cluster CR when the StatefulSet is
+absent, and a lost restart stamp can trigger a rolling update of the surviving
+voters before the replacement joins. Keep the operator version, Cluster spec,
+and referenced pod-template inputs fixed until the replacement is a voter.
 
 Delete the StatefulSet with orphan propagation. This keeps the surviving pods
 running. Delete only the target pod, without `--force`, and wait for it to
