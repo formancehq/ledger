@@ -376,7 +376,7 @@ func (s *BackupJobsState) Fail(
 		if err := json.Unmarshal(fail.GetFencedManifestJson(), &hint); err != nil {
 			return nil, fmt.Errorf("decoding fenced manifest executor hint: %w", err)
 		}
-		record := &raftcmdpb.BackupPublishedCheckpoint{ManifestJson: fail.GetFencedManifestJson(), ManifestVersion: fail.GetFencedManifestVersion(), ExecutorNodeId: hint.ExecutorNodeID}
+		record := &raftcmdpb.BackupPublishedCheckpoint{ManifestJson: bytes.Clone(fail.GetFencedManifestJson()), ManifestVersion: fail.GetFencedManifestVersion(), ExecutorNodeId: hint.ExecutorNodeID}
 		data, err := record.MarshalVT()
 		if err != nil {
 			return nil, err
