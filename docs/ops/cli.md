@@ -330,6 +330,7 @@ collection is bounded by design:
 | `events list` | Raft-state cluster-wide sink config; cardinality bounded by deployment topology. |
 | `queries list` | Raft-state per-ledger prepared queries; cardinality bounded by ledger config. |
 | `querycheckpoint list` | Replicated state; cardinality bounded by retention policy. |
+| `backup list` | Terminal backup jobs retained by cluster policy (100 by default). |
 
 These commands still honor `--json` / `--yaml`.
 
@@ -5451,6 +5452,24 @@ ledgerctl upgrade --channel stable
 # Force upgrade even if already up to date
 ledgerctl upgrade --force
 ```
+
+### backup list
+
+List terminal backup jobs in the cluster's retained history, newest first:
+
+```bash
+ledgerctl backup list
+ledgerctl backup list --limit 20 --json
+```
+
+`--limit 0` (the default) returns all retained entries; a larger limit is
+capped by the committed backup history limit. The table shows the job ID,
+backup kind, status, destination bucket, executor node, reused/total SST
+count for full backups, and bytes uploaded by that job. `--json` and `--yaml`
+include all recorded counters, applied indexes, and failure messages.
+Incremental exports have no SST counters. History is cluster-local and does
+not enumerate restorable object-store backups; see
+[backup retention](backup-restore.md#long-term-retention).
 
 ### query-checkpoint
 
