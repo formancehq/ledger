@@ -149,10 +149,7 @@ func TestReconcileRejectsSkippedRCWhenStatefulSetIsBeingRecreated(t *testing.T) 
 			Name:      resourceName(cluster.Name) + "-0",
 			Namespace: cluster.Namespace,
 		},
-		Spec: corev1.PodSpec{Volumes: []corev1.Volume{
-			{Name: "wal", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "wal-" + resourceName(cluster.Name) + "-0"}}},
-			{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "data-" + resourceName(cluster.Name) + "-0"}}},
-		}, Containers: []corev1.Container{{
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{
 			Name: "ledger", Image: "ghcr.io/formancehq/ledger:v3.0.0-rc.1",
 		}}},
 	}
