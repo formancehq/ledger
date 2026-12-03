@@ -138,8 +138,8 @@ func TestNewKafkaProducerConfig_DurableDelivery(t *testing.T) {
 	require.True(t, saramaCfg.Producer.Return.Successes)
 	require.True(t, saramaCfg.Producer.Return.Errors)
 	require.Positive(t, saramaCfg.Producer.Retry.Max)
-	require.True(t, saramaCfg.Version.IsAtLeast(sarama.V0_11_0_0),
-		"the idempotent producer requires Kafka protocol 0.11 or later")
+	require.Equal(t, sarama.V2_1_0_0, saramaCfg.Version,
+		"the documented minimum broker version is Kafka 2.1; change the docs with this pin")
 	require.False(t, saramaCfg.Net.TLS.Enable)
 	require.False(t, saramaCfg.Net.SASL.Enable)
 }

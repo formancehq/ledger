@@ -254,8 +254,15 @@ func completeKafkaDelivery(msg *sarama.ProducerMessage, producerErr *sarama.Prod
 // The idempotent producer, which requires a single in-flight request per
 // broker, keeps sarama's internal retries from duplicating or reordering
 // records within a partition, preserving per-ledger ordering.
+//
+// The protocol version is pinned to Kafka 2.1, the minimum supported broker
+// version documented in the events architecture page, rather than inherited
+// from sarama's default, so a dependency bump cannot silently change it.
+// Sarama still negotiates each request down to the versions a broker
+// advertises.
 func newKafkaProducerConfig(cfg KafkaSinkConfig) (*sarama.Config, error) {
 	saramaCfg := sarama.NewConfig()
+	saramaCfg.Version = sarama.V2_1_0_0
 	saramaCfg.Producer.Return.Successes = true
 	saramaCfg.Producer.Return.Errors = true
 	saramaCfg.Producer.RequiredAcks = sarama.WaitForAll
