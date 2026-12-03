@@ -669,9 +669,9 @@ procedure.
 For an upgrade from published RC.4 to a build containing the mirror promotion
 catch-up check, complete the coordinated stop and restart with the existing
 volumes. Wait until every voter and learner runs the new binary and its
-committed membership record advertises capability ID `2`. The leader then
+committed membership record advertises capability ID `3`. The leader then
 activates the capability automatically through a separate durable control.
-Audited writes wait while activation is pending. Confirm that capability ID `2`
+Audited writes wait while activation is pending. Confirm that capability ID `3`
 is active before an administrator promotes a mirror. Historical unmarked RC.4
 promotions retain their original FSM apply behavior during Raft replay. No
 Operator field, server flag, or cluster-policy revision bump is required for
