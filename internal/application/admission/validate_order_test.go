@@ -1685,6 +1685,49 @@ func TestValidateOrder_RejectsInvalidPostingColor(t *testing.T) {
 	}
 }
 
+func TestValidateOrder_PostingPublicMessagesMatchDomainErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		change  func(*commonpb.Posting)
+		want    error
+		message string
+	}{
+		{"empty source", func(p *commonpb.Posting) { p.Source = "" }, domain.ErrAccountAddressEmpty, "account address empty"},
+		{"long destination", func(p *commonpb.Posting) { p.Destination = strings.Repeat("a", 257) }, domain.ErrAccountAddressTooLong, "account address too long"},
+		{"invalid character", func(p *commonpb.Posting) { p.Source = "users:alice/" }, domain.ErrAccountAddressInvalidChar, "account address invalid char"},
+		{"empty segment", func(p *commonpb.Posting) { p.Source = "users::alice" }, domain.ErrAccountAddressEmptySegment, "account address empty segment"},
+		{"invalid asset", func(p *commonpb.Posting) { p.Asset = "usd" }, domain.ErrAssetInvalid, "asset invalid"},
+		{"invalid color", func(p *commonpb.Posting) { p.Color = "red" }, domain.ErrColorInvalid, "color invalid"},
+		{"long color", func(p *commonpb.Posting) { p.Color = strings.Repeat("A", 33) }, domain.ErrColorTooLong, "color too long"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			posting := commonpb.NewColoredPosting("world", "users:alice", "USD/2", "", big.NewInt(100))
+			tt.change(posting)
+			order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Ledger: "default",
+				Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+					Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+						Postings: []*commonpb.Posting{posting},
+					}},
+				}},
+			}}}
+
+			err := validateOrder(order)
+			require.ErrorIs(t, err, tt.want)
+			var describable domain.Describable
+			require.ErrorAs(t, err, &describable)
+			message, _, overridden := domain.PublicErrorDetails(describable)
+			require.True(t, overridden)
+			require.Equal(t, tt.message, message)
+		})
+	}
+}
+
 // Admission never resolves driver defaults from the local environment; the
 // runtime regression TestBuildPgxPoolConfig_IAMRejectsDSNWithoutExplicitSSLMode
 // independently guards the IAM TLS boundary before credentials are installed.

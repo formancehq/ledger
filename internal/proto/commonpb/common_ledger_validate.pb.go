@@ -17,43 +17,43 @@ var ledgerInputRegexPreparedQuery_Name_1 = regexp.MustCompile("^[ -~]*$")
 // ValidateInput checks declared direct-field input requirements.
 func (m *Posting) ValidateInput() proto.ValidationError {
 	if m == nil || m.Source == "" {
-		return &proto.AccountAddressEmpty{FieldError: proto.FieldError{Message: "common.Posting", Path: "source", Rule: "non_zero", PublicMessage: "ledger account address must not be empty", Code: "ACCOUNT_ADDRESS_EMPTY"}}
+		return &proto.AccountAddressEmpty{FieldError: proto.FieldError{Message: "common.Posting", Path: "source", Rule: "non_zero", PublicMessage: "account address empty", Code: "ACCOUNT_ADDRESS_EMPTY"}}
 	}
 	if m == nil || len(m.Source) > 256 {
-		return &proto.AccountAddressTooLong{FieldError: proto.FieldError{Message: "common.Posting", Path: "source", Rule: "max_bytes", PublicMessage: "ledger account address exceeds maximum length of 256 bytes", Code: "ACCOUNT_ADDRESS_TOO_LONG"}}
+		return &proto.AccountAddressTooLong{FieldError: proto.FieldError{Message: "common.Posting", Path: "source", Rule: "max_bytes", PublicMessage: "account address too long", Code: "ACCOUNT_ADDRESS_TOO_LONG"}}
 	}
 	if m == nil || !ledgerInputRegexPosting_Source_2.MatchString(m.GetSource()) {
-		return &proto.AccountAddressInvalidChar{FieldError: proto.FieldError{Message: "common.Posting", Path: "source", Rule: "regex", PublicMessage: "ledger account address must contain only letters, digits, colons, underscores, and hyphens", Code: "ACCOUNT_ADDRESS_INVALID_CHAR"}}
+		return &proto.AccountAddressInvalidChar{FieldError: proto.FieldError{Message: "common.Posting", Path: "source", Rule: "regex", PublicMessage: "account address invalid char", Code: "ACCOUNT_ADDRESS_INVALID_CHAR"}}
 	}
 	if m == nil || !ledgerInputRegexPosting_Source_3.MatchString(m.GetSource()) {
-		return &proto.AccountAddressEmptySegment{FieldError: proto.FieldError{Message: "common.Posting", Path: "source", Rule: "regex", PublicMessage: "ledger account address must not contain empty segments (no leading, trailing, or consecutive colons)", Code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"}}
+		return &proto.AccountAddressEmptySegment{FieldError: proto.FieldError{Message: "common.Posting", Path: "source", Rule: "regex", PublicMessage: "account address empty segment", Code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"}}
 	}
 	if m == nil || m.Destination == "" {
-		return &proto.AccountAddressEmpty{FieldError: proto.FieldError{Message: "common.Posting", Path: "destination", Rule: "non_zero", PublicMessage: "ledger account address must not be empty", Code: "ACCOUNT_ADDRESS_EMPTY"}}
+		return &proto.AccountAddressEmpty{FieldError: proto.FieldError{Message: "common.Posting", Path: "destination", Rule: "non_zero", PublicMessage: "account address empty", Code: "ACCOUNT_ADDRESS_EMPTY"}}
 	}
 	if m == nil || len(m.Destination) > 256 {
-		return &proto.AccountAddressTooLong{FieldError: proto.FieldError{Message: "common.Posting", Path: "destination", Rule: "max_bytes", PublicMessage: "ledger account address exceeds maximum length of 256 bytes", Code: "ACCOUNT_ADDRESS_TOO_LONG"}}
+		return &proto.AccountAddressTooLong{FieldError: proto.FieldError{Message: "common.Posting", Path: "destination", Rule: "max_bytes", PublicMessage: "account address too long", Code: "ACCOUNT_ADDRESS_TOO_LONG"}}
 	}
 	if m == nil || !ledgerInputRegexPosting_Destination_6.MatchString(m.GetDestination()) {
-		return &proto.AccountAddressInvalidChar{FieldError: proto.FieldError{Message: "common.Posting", Path: "destination", Rule: "regex", PublicMessage: "ledger account address must contain only letters, digits, colons, underscores, and hyphens", Code: "ACCOUNT_ADDRESS_INVALID_CHAR"}}
+		return &proto.AccountAddressInvalidChar{FieldError: proto.FieldError{Message: "common.Posting", Path: "destination", Rule: "regex", PublicMessage: "account address invalid char", Code: "ACCOUNT_ADDRESS_INVALID_CHAR"}}
 	}
 	if m == nil || !ledgerInputRegexPosting_Destination_7.MatchString(m.GetDestination()) {
-		return &proto.AccountAddressEmptySegment{FieldError: proto.FieldError{Message: "common.Posting", Path: "destination", Rule: "regex", PublicMessage: "ledger account address must not contain empty segments (no leading, trailing, or consecutive colons)", Code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"}}
+		return &proto.AccountAddressEmptySegment{FieldError: proto.FieldError{Message: "common.Posting", Path: "destination", Rule: "regex", PublicMessage: "account address empty segment", Code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"}}
 	}
 	if m == nil || m.Amount == nil {
 		return &proto.PostingAmountRequired{FieldError: proto.FieldError{Message: "common.Posting", Path: "amount", Rule: "required", PublicMessage: "posting amount is required", Code: "POSTING_AMOUNT_REQUIRED"}}
 	}
 	if m == nil || m.Asset == "" {
-		return &proto.AssetInvalid{FieldError: proto.FieldError{Message: "common.Posting", Path: "asset", Rule: "non_zero", PublicMessage: "asset must match [A-Z][A-Z0-9]{0,16}(/[1-9][0-9]{0,2})? with precision in [1, 255]", Code: "ASSET_INVALID"}}
+		return &proto.AssetInvalid{FieldError: proto.FieldError{Message: "common.Posting", Path: "asset", Rule: "non_zero", PublicMessage: "asset invalid", Code: "ASSET_INVALID"}}
 	}
 	if m == nil || !ledgerInputRegexPosting_Asset_10.MatchString(m.GetAsset()) {
-		return &proto.AssetInvalid{FieldError: proto.FieldError{Message: "common.Posting", Path: "asset", Rule: "regex", PublicMessage: "asset must match [A-Z][A-Z0-9]{0,16}(/[1-9][0-9]{0,2})? with precision in [1, 255]", Code: "ASSET_INVALID"}}
+		return &proto.AssetInvalid{FieldError: proto.FieldError{Message: "common.Posting", Path: "asset", Rule: "regex", PublicMessage: "asset invalid", Code: "ASSET_INVALID"}}
 	}
 	if m == nil || len(m.Color) > 32 {
-		return &proto.ColorTooLong{FieldError: proto.FieldError{Message: "common.Posting", Path: "color", Rule: "max_bytes", PublicMessage: "color exceeds maximum length of 32 bytes", Code: "COLOR_TOO_LONG"}}
+		return &proto.ColorTooLong{FieldError: proto.FieldError{Message: "common.Posting", Path: "color", Rule: "max_bytes", PublicMessage: "color too long", Code: "COLOR_TOO_LONG"}}
 	}
 	if m == nil || !ledgerInputRegexPosting_Color_12.MatchString(m.GetColor()) {
-		return &proto.ColorInvalid{FieldError: proto.FieldError{Message: "common.Posting", Path: "color", Rule: "regex", PublicMessage: "color must match ^[A-Z]*$ (uppercase letters only)", Code: "COLOR_INVALID"}}
+		return &proto.ColorInvalid{FieldError: proto.FieldError{Message: "common.Posting", Path: "color", Rule: "regex", PublicMessage: "color invalid", Code: "COLOR_INVALID"}}
 	}
 	return nil
 }

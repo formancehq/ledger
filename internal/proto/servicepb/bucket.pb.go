@@ -9283,12 +9283,12 @@ var File_bucket_proto protoreflect.FileDescriptor
 
 const file_bucket_proto_rawDesc = "" +
 	"\n" +
-	"\fbucket.proto\x12\x06ledger\x1a\fcommon.proto\x1a\vaudit.proto\x1a\x0fsignature.proto\x1a google/protobuf/descriptor.proto\"\x93\x02\n" +
+	"\fbucket.proto\x12\x06ledger\x1a\fcommon.proto\x1a\vaudit.proto\x1a\x0fsignature.proto\x1a google/protobuf/descriptor.proto\"\x80\x02\n" +
 	"\x11GetAccountRequest\x12M\n" +
 	"\x06ledger\x18\x01 \x01(\tB5\xda\xd6\"1\n" +
-	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12a\n" +
-	"\aaddress\x18\x02 \x01(\tBG\xda\xd6\"C\n" +
-	"(ledger account address must not be empty\x12\x15ACCOUNT_ADDRESS_EMPTY \x01R\aaddress\x12#\n" +
+	"\x17ledger name is required\x12\x14LEDGER_NAME_REQUIRED \x01R\x06ledger\x12N\n" +
+	"\aaddress\x18\x02 \x01(\tB4\xda\xd6\"0\n" +
+	"\x15account address empty\x12\x15ACCOUNT_ADDRESS_EMPTY \x01R\aaddress\x12#\n" +
 	"\rcheckpoint_id\x18\x03 \x01(\x06R\fcheckpointId\x12'\n" +
 	"\x0fcollapse_colors\x18\x04 \x01(\bR\x0ecollapseColors\"\xb2\x01\n" +
 	"\x15GetTransactionRequest\x12M\n" +
