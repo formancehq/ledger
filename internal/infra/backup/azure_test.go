@@ -27,15 +27,17 @@ func TestAzureConditionalManifest(t *testing.T) {
 		if r.Method == http.MethodGet {
 			w.Header().Set("ETag", oldETag)
 			_, _ = io.WriteString(w, "manifest")
+
 			return
 		}
 		observed = append(observed, r.Header.Get("If-Match")+"/"+r.Header.Get("If-None-Match"))
 		if r.Header.Get("If-Match") == oldETag {
 			w.Header().Set("ETag", `"next"`)
 			w.WriteHeader(http.StatusCreated)
+
 			return
 		}
-		w.Header().Set("x-ms-error-code", string(bloberror.ConditionNotMet))
+		w.Header().Set("X-Ms-Error-Code", string(bloberror.ConditionNotMet))
 		w.WriteHeader(http.StatusPreconditionFailed)
 	}))
 	defer server.Close()
