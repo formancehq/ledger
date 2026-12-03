@@ -5,9 +5,9 @@ protobuf contracts. Leader admission now returns the existing busy-destination
 failure for scheme/host aliases of a running backup, before accessing storage.
 The public protobuf contract and persisted destination keys are unchanged.
 Unmarked backup Starts retain the released FSM behavior during a mixed-version
-rollout. Starts marked with capability 2 select physical-destination exclusion
-and require a binary that supports capability 2 for replay; after activation,
-rollback to a binary without that capability is unsupported. Older leaders
+rollout. Starts marked with capability 3 select physical-destination exclusion
+and require a binary that supports capability 3 for replay; after activation,
+rollback requires a binary supporting every active capability ID. Older leaders
 retain the defect;
 see [backup deployment precautions](../../../../ops/backup-restore.md#endpoint-case-and-rolling-deployment).
 
