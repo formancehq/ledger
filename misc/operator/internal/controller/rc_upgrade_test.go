@@ -212,6 +212,8 @@ func TestRCVolumeClaimRecreationWaitsForRollout(t *testing.T) {
 	old.Spec.Image.Tag = "v3.0.0-rc.1"
 	sts := rcStatefulSet("ghcr.io/formancehq/ledger:v3.0.0-rc.1", true)
 	sts.Spec = buildStatefulSetSpec(old, "old", nil, "disabled")
+	// An extra legacy template is the remaining name-drift case after
+	// WAL/data backend changes became immutable.
 	sts.Spec.VolumeClaimTemplates = append(sts.Spec.VolumeClaimTemplates, corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "legacy"}})
 	sts.Name = resourceName(cluster.Name)
 	sts.Namespace = cluster.Namespace

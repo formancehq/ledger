@@ -250,6 +250,12 @@ func (r *ClusterReconciler) reconcileStatefulSetWithExec(ctx context.Context, le
 			}
 		}
 		if volumeClaimTemplatesChanged(existing.Spec.VolumeClaimTemplates, desired.VolumeClaimTemplates) {
+			// Supported RCs use only wal/data template names, so ordinary size and
+			// profile changes use alignedClaimTemplates above. Keep this guarded
+			// path for an owned StatefulSet with unexpected extra legacy templates:
+			// it must not be deleted during an RC rollout or without a fresh
+			// ownership/identity check. The backend guard already rejected any
+			// WAL/data storage switch before reaching this point.
 			if scalingDown || deferRCVolumeClaimRecreation(ledger.Spec.Image.Tag, existing) {
 				logger.Info("deferring StatefulSet recreation until RC rollout converges")
 				desired.Template = preserveExistingStorageWiring(existing.Spec.Template, desired.Template)
