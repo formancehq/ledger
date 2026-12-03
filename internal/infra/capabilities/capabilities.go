@@ -187,6 +187,7 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	for _, attr := range proposal.GetExecutionPlan().GetAttributes() {
 		if attr.GetAttrCode() == uint32(dal.SubAttrAccountIncarnation) {
 			required = append(required, AccountIncarnationWritesV1)
+
 			break
 		}
 	}
