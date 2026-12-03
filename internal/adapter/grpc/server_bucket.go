@@ -7,6 +7,7 @@ import (
 	"io"
 	"sort"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -75,6 +76,7 @@ type BucketServiceServerImpl struct {
 	applyDuration         metric.Float64Histogram
 	forwarder             nodeForwarder
 	checkpointStores      checkpointStoreCache
+	checkStoreActive      atomic.Bool
 }
 
 func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info) servicepb.BucketServiceServer {
@@ -781,6 +783,11 @@ func (impl *BucketServiceServerImpl) ListIndexes(req *servicepb.ListIndexesReque
 }
 
 func (impl *BucketServiceServerImpl) CheckStore(_ *servicepb.CheckStoreRequest, stream servicepb.BucketService_CheckStoreServer) error {
+	if !impl.checkStoreActive.CompareAndSwap(false, true) {
+		return status.Error(codes.ResourceExhausted, "store integrity check already in progress on this node")
+	}
+	defer impl.checkStoreActive.Store(false)
+
 	checker := check.NewChecker(impl.store, impl.attrs, impl.logger)
 
 	return checker.Check(stream.Context(), func(event *servicepb.CheckStoreEvent) {

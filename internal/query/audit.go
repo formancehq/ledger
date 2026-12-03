@@ -8,7 +8,6 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
@@ -302,7 +301,7 @@ func ReadAuditItems(ctx context.Context, reader dal.PebbleReader, auditSequence 
 		}
 
 		item := &auditpb.AuditItem{}
-		if unmarshalErr := proto.Unmarshal(value, item); unmarshalErr != nil {
+		if unmarshalErr := item.UnmarshalVT(value); unmarshalErr != nil {
 			return nil, fmt.Errorf("unmarshaling audit item: %w", unmarshalErr)
 		}
 

@@ -367,6 +367,14 @@ Old and new voters therefore exchange the same individual messages during a
 rolling upgrade, and committed entries retain the same FSM and replay
 semantics. This transport-only size bound requires no capability ID.
 
+## Internal processing optimizations
+
+Pooling keyed BLAKE3 hashers inside `blake3HashGenerator.Compute`
+(`internal/domain/processing/hash_blake3.go`) is a pure allocation optimization
+that produces byte-identical digests for every input. It changes no wire
+payload, persisted format, FSM apply result, or capability declaration, so it
+is backward-compatible with existing Raft entries and requires no capability ID.
+
 ## Restart refresh
 
 The rc.4-to-rc.5 peer service port migration changes the endpoint stored in

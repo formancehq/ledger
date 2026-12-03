@@ -1,6 +1,8 @@
 package processing
 
 import (
+	"sync"
+
 	"github.com/zeebo/blake3"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -12,24 +14,36 @@ import (
 const blake3AuditKeyContext = "audit-hash:blake3:v1:"
 
 type blake3HashGenerator struct {
-	key [32]byte
+	key  [32]byte
+	pool sync.Pool
 }
 
 func newBLAKE3HashGenerator(auditKey string) *blake3HashGenerator {
-	return &blake3HashGenerator{
+	g := &blake3HashGenerator{
 		key: blake3.Sum256([]byte(blake3AuditKeyContext + auditKey)),
 	}
+	g.pool.New = func() any {
+		// NewKeyed only errors on key-length mismatch, impossible here
+		// because g.key is a [32]byte and Sum256 always produces 32 bytes.
+		h, _ := blake3.NewKeyed(g.key[:])
+
+		return h
+	}
+
+	return g
 }
 
 func (g *blake3HashGenerator) Compute(buf []byte, lastHash []byte, slices [][]byte) ([]byte, []byte) {
 	buf = serializeAuditPayload(buf, lastHash, slices)
 
-	// NewKeyed only errors on key-length mismatch, impossible here
-	// because g.key is a [32]byte and Sum256 always produces 32 bytes.
-	hasher, _ := blake3.NewKeyed(g.key[:])
+	hasher := g.pool.Get().(*blake3.Hasher)
+	hasher.Reset()
 	_, _ = hasher.Write(buf)
+	var out [32]byte
+	sum := hasher.Sum(out[:0])
+	g.pool.Put(hasher)
 
-	return buf, hasher.Sum(nil)
+	return buf, sum
 }
 
 func (g *blake3HashGenerator) Algorithm() commonpb.HashAlgorithm {

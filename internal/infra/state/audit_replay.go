@@ -8,6 +8,7 @@ import (
 
 	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
+	"google.golang.org/protobuf/proto"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
@@ -21,15 +22,44 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/pebblecfg"
 )
 
 // AuditReplayer executes chain-verified orders against an isolated empty FSM
 // state. It is used by the store checker to derive logs and projections from
 // the audit chain instead of treating the persisted Log projection as truth.
 type AuditReplayer struct {
-	machine *Machine
-	store   *dal.Store
-	dir     string
+	machine   *Machine
+	store     *dal.Store
+	dir       string
+	replaySeq uint64
+}
+
+// attachAuditReplayFallback wires a Pebble read-through loader onto a
+// KeyStore in the isolated AuditReplayer so its dual-generation cache can
+// rotate and bound memory without losing previously committed state.
+func attachAuditReplayFallback[K attributes.Key, V proto.Message](
+	entry *CacheAwareEntry[K, V],
+	store *dal.Store,
+	loadOldOnPut bool,
+	bloomBytes int,
+) {
+	attr := entry.Attr()
+	entry.KeyStore().SetFallbackLoader(func(canonical []byte) (V, bool, error) {
+		val, err := attr.Get(store, canonical)
+		if err != nil {
+			var zero V
+
+			return zero, false, err
+		}
+		if any(val) == nil || !val.ProtoReflect().IsValid() {
+			var zero V
+
+			return zero, false, nil
+		}
+
+		return val, true, nil
+	}, loadOldOnPut, bloomBytes)
 }
 
 type auditReplayScopeFactory struct{ scope processing.Scope }
@@ -69,7 +99,25 @@ func NewAuditReplayer(logger logging.Logger, auditKey string) (*AuditReplayer, e
 	// recovery source after a process restart. Avoiding a WAL prevents a failed
 	// WAL rotation from taking down CheckStore while preserving same-process
 	// read-after-write semantics for the replay.
+	// Size its Pebble resources for a short-lived scratch store rather than the
+	// primary production store (which defaults to a 1 GiB block cache and 256 MiB
+	// memtables).
 	storeConfig.DisableWAL = true
+	storeConfig.CacheSize = 16 << 20
+	storeConfig.MemTableSize = 16 << 20
+	storeConfig.MemTableStopWritesThreshold = 2
+	storeConfig.TargetFileSize = 16 << 20
+	storeConfig.LBaseMaxBytes = 64 << 20
+	storeConfig.MaxConcurrentCompactions = 1
+	storeConfig.Compression = pebblecfg.LevelCompression{
+		pebblecfg.NoCompression,
+		pebblecfg.NoCompression,
+		pebblecfg.NoCompression,
+		pebblecfg.NoCompression,
+		pebblecfg.NoCompression,
+		pebblecfg.NoCompression,
+		pebblecfg.NoCompression,
+	}
 	store, err := dal.NewStore(dir, logger, meter, storeConfig)
 	if err != nil {
 		_ = os.RemoveAll(dir)
@@ -77,7 +125,7 @@ func NewAuditReplayer(logger logging.Logger, auditKey string) (*AuditReplayer, e
 		return nil, fmt.Errorf("creating audit replay store: %w", err)
 	}
 
-	c, err := cache.New(1000, meter)
+	c, err := cache.New(5000, meter)
 	if err != nil {
 		_ = store.Close()
 		_ = os.RemoveAll(dir)
@@ -86,6 +134,21 @@ func NewAuditReplayer(logger logging.Logger, auditKey string) (*AuditReplayer, e
 	}
 
 	registry := NewStateRegistry(c, attributes.New())
+	// Fixed-size Bloom filters (~1.9 MiB total) prevent cache misses on
+	// never-written keys (especially unique transaction references) from hitting
+	// Pebble during replay, while cache rotation bounds live heap memory.
+	attachAuditReplayFallback(registry.Volumes, store, true, 256<<10)
+	attachAuditReplayFallback(registry.AccountMetadata, store, false, 256<<10)
+	attachAuditReplayFallback(registry.References, store, false, 1<<20)
+	attachAuditReplayFallback(registry.Ledgers, store, false, 16<<10)
+	attachAuditReplayFallback(registry.Boundaries, store, false, 16<<10)
+	attachAuditReplayFallback(registry.SinkConfigs, store, false, 16<<10)
+	attachAuditReplayFallback(registry.NumscriptVersions, store, false, 16<<10)
+	attachAuditReplayFallback(registry.Transactions, store, false, 256<<10)
+	attachAuditReplayFallback(registry.NumscriptContents, store, false, 16<<10)
+	attachAuditReplayFallback(registry.PreparedQueries, store, false, 16<<10)
+	attachAuditReplayFallback(registry.LedgerMetadata, store, false, 16<<10)
+	attachAuditReplayFallback(registry.Indexes, store, false, 16<<10)
 	machine, err := NewMachine(
 		logger,
 		registry,
@@ -263,6 +326,13 @@ func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order
 	if err := batch.Commit(); err != nil {
 		return nil, fmt.Errorf("committing audited orders: %w", err)
 	}
+
+	// Rotate the replayer's isolated dual-generation cache periodically so
+	// committed entries do not accumulate unboundedly in RAM across long audit
+	// histories. Any evicted entry is transparently reloaded from r.store
+	// through the fallback loader.
+	r.replaySeq++
+	r.machine.Registry.Cache.CheckRotationNeeded(r.replaySeq)
 
 	return result.CreatedLogs, nil
 }

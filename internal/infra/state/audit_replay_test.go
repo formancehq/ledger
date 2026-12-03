@@ -47,6 +47,73 @@ func TestAuditReplayerFinishTransfersTemporaryLogStore(t *testing.T) {
 	require.ErrorIs(t, err, io.EOF)
 }
 
+func TestAuditReplayerCacheRotationReloadsFromScratchStore(t *testing.T) {
+	t.Parallel()
+
+	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{
+		createLedgerOrderWithAccountTypes("ledger", nil),
+	})
+	require.NoError(t, err)
+
+	// Force two cache rotations so the ledger/boundary/volume rows are evicted
+	// from both Gen0 and Gen1 and must be reloaded through the Pebble fallback.
+	replayer.machine.Registry.Cache.CheckRotationNeeded(10000)
+	replayer.machine.Registry.Cache.CheckRotationNeeded(20000)
+
+	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 2}, []*raftcmdpb.Order{{
+		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+			Ledger: "ledger",
+			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+				Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+					Reference: "ref-1",
+					Postings: []*commonpb.Posting{{
+						Source:      "world",
+						Destination: "users:alice",
+						Asset:       "USD/2",
+						Amount:      commonpb.NewUint256FromUint64(100),
+					}},
+				}},
+			}},
+		}},
+	}})
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+
+	// Evict again and send a second posting to the same account to prove
+	// volume accumulation reloads the persisted value rather than resetting to 0.
+	replayer.machine.Registry.Cache.CheckRotationNeeded(30000)
+	replayer.machine.Registry.Cache.CheckRotationNeeded(40000)
+
+	logs, err = replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{{
+		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+			Ledger: "ledger",
+			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+				Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+					Reference: "ref-2",
+					Postings: []*commonpb.Posting{{
+						Source:      "world",
+						Destination: "users:alice",
+						Asset:       "USD/2",
+						Amount:      commonpb.NewUint256FromUint64(50),
+					}},
+				}},
+			}},
+		}},
+	}})
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	pcv := logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostCommitVolumes()
+	aliceVol := pcv.GetVolumesByAccount()["users:alice"].FindVolume("USD/2", "")
+	require.NotNil(t, aliceVol)
+	gotIn, err := aliceVol.GetInput().ToBigInt()
+	require.NoError(t, err)
+	require.Equal(t, "150", gotIn.String())
+}
+
 func TestAuditReplayerDisablesWAL(t *testing.T) {
 	t.Parallel()
 

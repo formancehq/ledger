@@ -53,10 +53,10 @@ func readVolume(t *testing.T, rs *replayStore, canonicalKey []byte) *raftcmdpb.V
 	require.NoError(t, err)
 	defer func() { _ = closer.Close() }()
 
-	var pair raftcmdpb.VolumePair
-	require.NoError(t, pair.UnmarshalVT(val))
+	pair, err := decodeReplayVolumePair(val)
+	require.NoError(t, err)
 
-	return &pair
+	return pair
 }
 
 // readTransaction reads the merged TransactionState for the given canonical key.

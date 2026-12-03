@@ -31,21 +31,33 @@ a write happens; the full key and replay bytes still determine what is
 written. A read of an absent volume does not create a row. A read or write
 failure aborts the check.
 
-Volume, account metadata and transaction comparisons merge the live and replay
-iterators in physical key order. Both stores sort by the same key bytes after
-their fixed prefixes. The checker compares the two current rows, including
-rows present on only one side, then advances the appropriate iterator. A
-decodable alias cannot stand in for the expected key. This removes the three
+Volume, account metadata, transaction and reference comparisons merge the live
+and replay iterators in physical key order. Both stores sort by the same key
+bytes after their fixed prefixes. The checker compares the two current rows,
+including rows present on only one side, then advances the appropriate iterator.
+A decodable alias cannot stand in for the expected key. This removes the
 whole-projection maps from each pass. Findings within these passes now follow
 key order and can be emitted before a later iterator failure; the failure
 itself is still reported.
 
-The two disposable Pebble stores coexist during log replay. Budget temporary
+The audit replayer sizes its disposable Pebble store as a scratch store (small
+block cache and memtables, no WAL, no compression) and rotates its isolated
+dual-generation cache periodically. Cache misses fall back to the replayer's
+temporary Pebble store, gated by fixed-size Bloom filters so never-written keys
+do not hit disk. `verifyAuditHashChain` also streams `AuditItem` rows through a
+single iterator, filters `expectedIdem` to keys still present in `SubIdempKeys`,
+and omits the O(N) chain-bound metadata and reference timelines when no audited
+order opts into `METADATA_NOT_FOUND` or `TRANSACTION_REFERENCE_CONFLICT` skips.
+`BucketService.CheckStore` allows at most one active check per node and rejects
+concurrent calls with `ResourceExhausted`.
+
+The replay store is opened only after `verifyCheckAudit` completes, so the two
+disposable Pebble stores coexist only during `replayLogs`. Budget temporary
 disk space for both; this changes neither the primary store format nor the
-snapshot or backup contract. Audit-side indexes and other checker passes can
-still grow with the workload. To evaluate memory changes, measure the
-container peak, temporary disk peak and time to the end of the stream, then
-compare client latency and committed throughput under the same offered load.
+snapshot or backup contract. Other checker passes can still grow with the
+workload. To evaluate memory changes, measure the container peak, temporary
+disk peak and time to the end of the stream, then compare client latency and
+committed throughput under the same offered load.
 
 ## Numscript projection ownership
 

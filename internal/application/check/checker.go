@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math/big"
 	"math/bits"
 	"slices"
 	"sort"
@@ -165,17 +164,23 @@ func (c *Checker) Check(ctx context.Context, callback func(*servicepb.CheckStore
 		return err
 	}
 	defer func() { _ = snap.Close() }()
-	// Allocate replay storage before the audit walk, as in the original check.
+	chainBound, folds, auditExpected, err := c.verifyCheckAudit(ctx, snap, callback)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if auditExpected.logs.source != nil {
+			_ = auditExpected.logs.source.Close()
+		}
+	}()
+
+	// Allocate replay storage after the audit walk so both disposable Pebble
+	// stores do not coexist during audit verification.
 	replay, err := newReplayStore()
 	if err != nil {
 		return fmt.Errorf("creating replay store: %w", err)
 	}
 	defer func() { _ = replay.Close() }()
-
-	chainBound, folds, auditExpected, err := c.verifyCheckAudit(ctx, snap, callback)
-	if err != nil {
-		return err
-	}
 
 	state, err := c.replayLogs(ctx, snap, replay, storedMaxLogSeq, auditExpected, chainBound, folds.bounds, callback)
 	if err != nil {
@@ -265,9 +270,12 @@ func (c *Checker) verifyCheckAudit(ctx context.Context, snap dal.PebbleReader, c
 	if auditHead != nil && auditKey == nil {
 		return nil, chainVerifierFolds{}, nil, errors.New("audit key missing while history exists")
 	}
-	if err := c.verifyAuditItems(ctx, snap, callback); err != nil {
+	skipFilter, err := c.verifyAuditItemsWithFilter(ctx, snap, callback)
+	if err != nil {
 		return nil, chainVerifierFolds{}, nil, fmt.Errorf("verifying audit item membership: %w", err)
 	}
+	chainBound.skipMetadataTimeline = !skipFilter.trackMetadata
+	chainBound.skipReferenceTimeline = !skipFilter.trackReferences
 	replayer, err := state.NewAuditReplayer(c.logger, string(auditKey))
 	if err != nil {
 		return nil, chainVerifierFolds{}, nil, fmt.Errorf("creating audit-derived replay: %w", err)
@@ -295,8 +303,12 @@ func (c *Checker) verifyCheckAudit(ctx context.Context, snap dal.PebbleReader, c
 // by the projection checks. The audit-derived logs remain the business oracle.
 func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay *replayStore, storedMaxLogSeq uint64, auditExpected *auditVerification, chainBound *chainBoundState, bounds *logBoundsVerifier, callback func(*servicepb.CheckStoreEvent)) (_ *checkReplayState, retErr error) {
 	defer func() {
-		if err := auditExpected.logs.source.Close(); err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("closing audit-derived log stream: %w", err))
+		if auditExpected.logs.source != nil {
+			err := auditExpected.logs.source.Close()
+			auditExpected.logs.source = nil
+			if err != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("closing audit-derived log stream: %w", err))
+			}
 		}
 	}()
 	expectedSkippable := auditExpected.skippable
@@ -1641,8 +1653,9 @@ func compareTransactionPostCommitVolumes(
 	// Every touched tuple must be present and equal to the replayed volume.
 	expected := make(map[tupleKey]struct{})
 
+	var keyBuf []byte
 	for _, posting := range tx.GetPostings() {
-		for _, account := range []string{posting.GetSource(), posting.GetDestination()} {
+		for _, account := range [2]string{posting.GetSource(), posting.GetDestination()} {
 			k := tupleKey{account: account, asset: posting.GetAsset(), color: posting.GetColor()}
 			if _, seen := expected[k]; seen {
 				continue
@@ -1650,22 +1663,11 @@ func compareTransactionPostCommitVolumes(
 
 			expected[k] = struct{}{}
 
-			keyBytes := domain.NewVolumeKey(ledgerName, account, posting.GetAsset(), posting.GetColor()).Bytes()
+			keyBuf = domain.NewVolumeKey(ledgerName, account, posting.GetAsset(), posting.GetColor()).AppendBytes(keyBuf[:0])
 
-			pair, err := replay.getPostCommitVolume(keyBytes)
+			wantInput, wantOutput, _, err := replay.getPostCommitVolumeU256(keyBuf)
 			if err != nil {
 				return fmt.Errorf("reading replay volume for post-commit check tx %d: %w", tx.GetId(), err)
-			}
-
-			// Expected = the replayed cumulative volume. A missing replay
-			// entry is the zero volume, matching the FSM's readVolumeOrZero
-			// when it built the snapshot.
-			wantInput := big.NewInt(0)
-			wantOutput := big.NewInt(0)
-
-			if pair != nil {
-				wantInput.Add(wantInput, pair.GetInput().ToBigInt())
-				wantOutput.Add(wantOutput, pair.GetOutput().ToBigInt())
 			}
 
 			stored, ok := storedByTuple[k]
@@ -1685,14 +1687,18 @@ func compareTransactionPostCommitVolumes(
 				continue
 			}
 
-			// Validate() has already confirmed input and output are present and
-			// canonical, so ToBigInt() cannot fail here.
-			gotInput, _ := stored.GetInput().ToBigInt()
-			gotOutput, _ := stored.GetOutput().ToBigInt()
-			if gotInput.Cmp(wantInput) != 0 || gotOutput.Cmp(wantOutput) != 0 {
+			var wantInBuf, wantOutBuf [32]byte
+			wantInput.PutUint256(wantInBuf[:])
+			wantOutput.PutUint256(wantOutBuf[:])
+			wantInMag := bytes.TrimLeft(wantInBuf[:], "\x00")
+			wantOutMag := bytes.TrimLeft(wantOutBuf[:], "\x00")
+
+			if !bytes.Equal(stored.GetInput().GetMagnitude(), wantInMag) || !bytes.Equal(stored.GetOutput().GetMagnitude(), wantOutMag) {
+				gotInput, _ := stored.GetInput().ToBigInt()
+				gotOutput, _ := stored.GetOutput().ToBigInt()
 				emit(k.account, k.asset, k.color,
 					fmt.Sprintf("mismatch: stored(input=%s output=%s) != expected(input=%s output=%s)",
-						gotInput, gotOutput, wantInput, wantOutput))
+						gotInput, gotOutput, wantInput.ToBig(), wantOutput.ToBig()))
 			}
 		}
 	}
@@ -1799,6 +1805,20 @@ func (c *Checker) verifyAuditHashChain(
 
 	defer func() { _ = auditCursor.Close() }()
 
+	itemStream, err := newAuditItemStream(reader)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = itemStream.Close() }()
+
+	// Collect live frozen idempotency keys up front so expectedIdem only
+	// retains outcomes for keys still present in SubIdempKeys (bounded by
+	// TTL rather than total audit history).
+	liveIdemKeys, err := collectLiveIdempotencyKeys(reader)
+	if err != nil {
+		return nil, err
+	}
+
 	var (
 		lastHash                []byte
 		hashBuf                 []byte
@@ -1806,8 +1826,8 @@ func (c *Checker) verifyAuditHashChain(
 		lastExpectedLogSequence uint64
 		generators              = make(map[uint32]processing.HashGenerator, 2)
 		// Frozen idempotency outcomes the projection should hold, re-derived
-		// from each verified audit entry and compared to SubIdempKeys below.
-		expectedIdem = make(map[idemExpectedKey]expectedIdempotency)
+		// only for keys still present in SubIdempKeys.
+		expectedIdem = make(map[idemExpectedKey]expectedIdempotency, len(liveIdemKeys))
 		// Per-log-sequence skippable_reasons whitelist plus reason-specific
 		// correlator (e.g. reference for TRANSACTION_REFERENCE_CONFLICT),
 		// re-derived from the chain-bound Order. Consumed by
@@ -1875,7 +1895,7 @@ func (c *Checker) verifyAuditHashChain(
 		// AuditEntry field via state.BuildHashedHeaderPayload), the hash
 		// pre-image is reconstructed from the stored fields — no proto
 		// re-marshalling, immune to vtprotobuf and Order schema drift.
-		items, itemsErr := query.ReadAuditItems(ctx, reader, entry.GetSequence())
+		items, itemsErr := itemStream.Read(entry.GetSequence())
 		if itemsErr != nil {
 			return nil, fmt.Errorf("reading audit items for sequence %d: %w", entry.GetSequence(), itemsErr)
 		}
@@ -1973,14 +1993,19 @@ func (c *Checker) verifyAuditHashChain(
 		}
 
 		// Now that the entry is chain-verified, re-derive the idempotency
-		// outcome a keyed proposal would have frozen under it. items carries
-		// the serialized orders, reused to recompute the proposal hash.
-		if key := entry.GetIdempotency().GetKey(); key != "" {
-			if exp, ok := expectedIdempotencyOutcome(entry, items); ok {
-				expectedIdem[idemExpectedKey{
+		// outcome a keyed proposal would have frozen under it, if that
+		// (keyHash, createdAt) is still live in SubIdempKeys.
+		if len(liveIdemKeys) > 0 {
+			if key := entry.GetIdempotency().GetKey(); key != "" {
+				idemKey := idemExpectedKey{
 					keyHash:   state.HashIdempotencyKey(key),
 					createdAt: entry.GetTimestamp().GetData(),
-				}] = exp
+				}
+				if _, needed := liveIdemKeys[idemKey]; needed {
+					if exp, ok := expectedIdempotencyOutcome(entry, items); ok {
+						expectedIdem[idemKey] = exp
+					}
+				}
 			}
 		}
 
@@ -2149,13 +2174,15 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 				if next := chainBound.nextTxID[ledger]; next > 1 {
 					chainBound.nextTxID[ledger] = next - 1
 				}
-				for account, metadata := range create.GetAccountMetadata() {
-					for key := range metadata.GetValues() {
-						target := metadataTimelineTarget(false, account)
-						mutations := chainBound.metadata[ledger][target][key]
-						chainBound.metadata[ledger][target][key] = slices.DeleteFunc(mutations, func(m chainBoundMutation) bool {
-							return m.seq == items[i].GetLogSequence()
-						})
+				if !chainBound.skipMetadataTimeline {
+					for account, metadata := range create.GetAccountMetadata() {
+						for key := range metadata.GetValues() {
+							target := metadataTimelineTarget(false, account)
+							mutations := chainBound.metadata[ledger][target][key]
+							chainBound.metadata[ledger][target][key] = slices.DeleteFunc(mutations, func(m chainBoundMutation) bool {
+								return m.seq == items[i].GetLogSequence()
+							})
+						}
 					}
 				}
 			}
@@ -2169,13 +2196,15 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 			if next := chainBound.nextTxID[ledger]; next > 1 {
 				chainBound.nextTxID[ledger] = next - 1
 			}
-			for account, metadata := range execution.GetAccountMetadata() {
-				for key := range metadata.GetValues() {
-					target := metadataTimelineTarget(false, account)
-					mutations := chainBound.metadata[ledger][target][key]
-					chainBound.metadata[ledger][target][key] = slices.DeleteFunc(mutations, func(m chainBoundMutation) bool {
-						return m.seq == items[i].GetLogSequence()
-					})
+			if !chainBound.skipMetadataTimeline {
+				for account, metadata := range execution.GetAccountMetadata() {
+					for key := range metadata.GetValues() {
+						target := metadataTimelineTarget(false, account)
+						mutations := chainBound.metadata[ledger][target][key]
+						chainBound.metadata[ledger][target][key] = slices.DeleteFunc(mutations, func(m chainBoundMutation) bool {
+							return m.seq == items[i].GetLogSequence()
+						})
+					}
 				}
 			}
 
@@ -2187,15 +2216,21 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 		// same entry consumes no FSM transaction id, so the speculative
 		// allocation is one too high for every later create.
 		if tx := log.GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction(); tx != nil {
-			if execution := order.GetLedgerScoped().GetApply().GetExecuteNumscript(); execution != nil && execution.GetReference() != "" {
-				rememberReferenceClaim(chainBound.references, ledger, execution.GetReference(), items[i].GetLogSequence())
+			if !chainBound.skipReferenceTimeline {
+				if execution := order.GetLedgerScoped().GetApply().GetExecuteNumscript(); execution != nil && execution.GetReference() != "" {
+					rememberReferenceClaim(chainBound.references, ledger, execution.GetReference(), items[i].GetLogSequence())
+				}
 			}
 			if _, anchored := chainBound.ledgerCreationSeen[ledger]; anchored {
-				rememberReferenceTxID(chainBound.referenceTxIDs, ledger, tx.GetReference(), tx.GetId())
+				if !chainBound.skipReferenceTimeline {
+					rememberReferenceTxID(chainBound.referenceTxIDs, ledger, tx.GetReference(), tx.GetId())
+				}
 
-				target := metadataTimelineTarget(true, strconv.FormatUint(tx.GetId(), 10))
-				for key := range tx.GetMetadata() {
-					appendMetadataMutation(chainBound.metadata, ledger, target, key, items[i].GetLogSequence(), true)
+				if !chainBound.skipMetadataTimeline && len(tx.GetMetadata()) > 0 {
+					target := metadataTimelineTarget(true, strconv.FormatUint(tx.GetId(), 10))
+					for key := range tx.GetMetadata() {
+						appendMetadataMutation(chainBound.metadata, ledger, target, key, items[i].GetLogSequence(), true)
+					}
 				}
 			}
 
@@ -2203,10 +2238,12 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 		}
 
 		if tx := log.GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction(); tx != nil {
-			if _, anchored := chainBound.ledgerCreationSeen[ledger]; anchored {
-				target := metadataTimelineTarget(true, strconv.FormatUint(tx.GetId(), 10))
-				for key := range tx.GetMetadata() {
-					appendMetadataMutation(chainBound.metadata, ledger, target, key, items[i].GetLogSequence(), true)
+			if !chainBound.skipMetadataTimeline && len(tx.GetMetadata()) > 0 {
+				if _, anchored := chainBound.ledgerCreationSeen[ledger]; anchored {
+					target := metadataTimelineTarget(true, strconv.FormatUint(tx.GetId(), 10))
+					for key := range tx.GetMetadata() {
+						appendMetadataMutation(chainBound.metadata, ledger, target, key, items[i].GetLogSequence(), true)
+					}
 				}
 			}
 
@@ -2220,9 +2257,11 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 		if next, ok := chainBound.nextTxID[ledger]; ok && next > 1 {
 			chainBound.nextTxID[ledger] = next - 1
 		}
-		for account, metadata := range payload.GetAccountMetadata() {
-			for key := range metadata.GetValues() {
-				appendMetadataMutation(chainBound.metadata, ledger, metadataTimelineTarget(false, account), key, items[i].GetLogSequence(), true)
+		if !chainBound.skipMetadataTimeline {
+			for account, metadata := range payload.GetAccountMetadata() {
+				for key := range metadata.GetValues() {
+					appendMetadataMutation(chainBound.metadata, ledger, metadataTimelineTarget(false, account), key, items[i].GetLogSequence(), true)
+				}
 			}
 		}
 	}
@@ -2346,6 +2385,13 @@ type chainBoundState struct {
 	// stored <): the FSM enforces a contiguous applied prefix, so at rest the two
 	// must be exactly equal. There is no at-or-below exemption (EN-1550).
 	maxMirrorV2LogID map[string]uint64
+	// skipMetadataTimeline and skipReferenceTimeline disable retaining O(N)
+	// per-key metadata and reference timelines when the audit scan proved no
+	// audited order opts into METADATA_NOT_FOUND or
+	// TRANSACTION_REFERENCE_CONFLICT skips. Both default to false so direct
+	// unit tests of chainBoundState observe full timelines.
+	skipMetadataTimeline  bool
+	skipReferenceTimeline bool
 }
 
 type chainBoundSavedMetadata struct {
@@ -2646,8 +2692,10 @@ func collectExpectedSkippable(
 		// the same way processCreateTransaction does, so the verifier
 		// would otherwise false-positive on a legitimate skip that
 		// conflicts with a mirror-ingested reference.
-		if ref := ct.GetReference(); ref != "" {
-			rememberReferenceClaim(chainBound.references, ledger, ref, logSeq)
+		if !chainBound.skipReferenceTimeline {
+			if ref := ct.GetReference(); ref != "" {
+				rememberReferenceClaim(chainBound.references, ledger, ref, logSeq)
+			}
 		}
 
 		if mi := ls.GetMirrorIngest(); mi != nil {
@@ -2790,20 +2838,22 @@ func recordChainBoundMutations(
 		return nil
 	}
 
-	if am := apply.GetAddMetadata(); am != nil {
-		target := metadataTimelineTargetFromProto(am.GetTarget())
-		if target != "" {
-			for key := range am.GetMetadata() {
-				appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, true)
+	if !chainBound.skipMetadataTimeline {
+		if am := apply.GetAddMetadata(); am != nil {
+			target := metadataTimelineTargetFromProto(am.GetTarget())
+			if target != "" {
+				for key := range am.GetMetadata() {
+					appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, true)
+				}
 			}
 		}
-	}
 
-	if dm := apply.GetDeleteMetadata(); dm != nil {
-		target := metadataTimelineTargetFromProto(dm.GetTarget())
-		key := dm.GetKey()
-		if target != "" && key != "" {
-			appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, false)
+		if dm := apply.GetDeleteMetadata(); dm != nil {
+			target := metadataTimelineTargetFromProto(dm.GetTarget())
+			key := dm.GetKey()
+			if target != "" && key != "" {
+				appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, false)
+			}
 		}
 	}
 
@@ -2846,13 +2896,15 @@ func recordChainBoundMutations(
 			// seeding an unconfirmed create's account_metadata as present
 			// would false-positive a later legitimate METADATA_NOT_FOUND
 			// skip on that key).
-			for account, mm := range ct.GetAccountMetadata() {
-				if account == "" {
-					continue
-				}
+			if !chainBound.skipMetadataTimeline {
+				for account, mm := range ct.GetAccountMetadata() {
+					if account == "" {
+						continue
+					}
 
-				for key := range mm.GetValues() {
-					appendMetadataMutation(chainBound.metadata, ledger, metadataTimelineTarget(false, account), key, logSeq, true)
+					for key := range mm.GetValues() {
+						appendMetadataMutation(chainBound.metadata, ledger, metadataTimelineTarget(false, account), key, logSeq, true)
+					}
 				}
 			}
 
@@ -2868,9 +2920,11 @@ func recordChainBoundMutations(
 
 	if execution := apply.GetExecuteNumscript(); execution != nil {
 		// Speculative writes are removed by replay reconciliation if skipped.
-		for account, mm := range execution.GetAccountMetadata() {
-			for key := range mm.GetValues() {
-				appendMetadataMutation(chainBound.metadata, ledger, metadataTimelineTarget(false, account), key, logSeq, true)
+		if !chainBound.skipMetadataTimeline {
+			for account, mm := range execution.GetAccountMetadata() {
+				for key := range mm.GetValues() {
+					appendMetadataMutation(chainBound.metadata, ledger, metadataTimelineTarget(false, account), key, logSeq, true)
+				}
 			}
 		}
 		// The order does not reveal whether the script emitted postings. The
@@ -3075,40 +3129,44 @@ func recordMirrorIngestMutations(
 	}
 
 	if mct := entry.GetCreatedTransaction(); mct != nil {
-		if ref := mct.GetReference(); ref != "" {
-			rememberReferenceClaim(chainBound.references, ledger, ref, logSeq)
-			// Mirror ingestion preserves the source ledger's tx id, so the
-			// owning tx id for a mirror-claimed reference is carried on the
-			// entry — record it for existingTransactionId verification.
-			rememberReferenceTxID(chainBound.referenceTxIDs, ledger, ref, mct.GetTransactionId())
+		if !chainBound.skipReferenceTimeline {
+			if ref := mct.GetReference(); ref != "" {
+				rememberReferenceClaim(chainBound.references, ledger, ref, logSeq)
+				// Mirror ingestion preserves the source ledger's tx id, so the
+				// owning tx id for a mirror-claimed reference is carried on the
+				// entry — record it for existingTransactionId verification.
+				rememberReferenceTxID(chainBound.referenceTxIDs, ledger, ref, mct.GetTransactionId())
+			}
 		}
 
 		// account_metadata: applied by processMirrorCreatedTransaction via
 		// AccountMetadata().Put — seed each (account, key) as present so a
 		// later forged METADATA_NOT_FOUND skip on a mirror-applied key is
 		// caught by the live presence witness (invariant #8).
-		for account, mm := range mct.GetAccountMetadata() {
-			if account == "" {
-				continue
-			}
-
-			for key := range mm.GetValues() {
-				appendMetadataMutation(chainBound.metadata, ledger, metadataTimelineTarget(false, account), key, logSeq, true)
-			}
-		}
-
-		// tx-scoped metadata: applied by processMirrorCreatedTransaction via
-		// TransactionState.Metadata. The target is the entry-carried tx id
-		// (not the chain-bound counter), so it is reliable regardless of
-		// ledger anchoring.
-		if txID := mct.GetTransactionId(); txID != 0 {
-			target := metadataTimelineTarget(true, strconv.FormatUint(txID, 10))
-			for key := range mct.GetMetadata() {
-				if key == "" {
+		if !chainBound.skipMetadataTimeline {
+			for account, mm := range mct.GetAccountMetadata() {
+				if account == "" {
 					continue
 				}
 
-				appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, true)
+				for key := range mm.GetValues() {
+					appendMetadataMutation(chainBound.metadata, ledger, metadataTimelineTarget(false, account), key, logSeq, true)
+				}
+			}
+
+			// tx-scoped metadata: applied by processMirrorCreatedTransaction via
+			// TransactionState.Metadata. The target is the entry-carried tx id
+			// (not the chain-bound counter), so it is reliable regardless of
+			// ledger anchoring.
+			if txID := mct.GetTransactionId(); txID != 0 {
+				target := metadataTimelineTarget(true, strconv.FormatUint(txID, 10))
+				for key := range mct.GetMetadata() {
+					if key == "" {
+						continue
+					}
+
+					appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, true)
+				}
 			}
 		}
 	}
@@ -3117,20 +3175,22 @@ func recordMirrorIngestMutations(
 		rememberFirstRevert(chainBound.reverted, ledger, mrt.GetRevertedTransactionId(), logSeq)
 	}
 
-	if msm := entry.GetSavedMetadata(); msm != nil {
-		target := metadataTimelineTargetFromProto(msm.GetTarget())
-		if target != "" {
-			for key := range msm.GetMetadata() {
-				appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, true)
+	if !chainBound.skipMetadataTimeline {
+		if msm := entry.GetSavedMetadata(); msm != nil {
+			target := metadataTimelineTargetFromProto(msm.GetTarget())
+			if target != "" {
+				for key := range msm.GetMetadata() {
+					appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, true)
+				}
 			}
 		}
-	}
 
-	if mdm := entry.GetDeletedMetadata(); mdm != nil {
-		target := metadataTimelineTargetFromProto(mdm.GetTarget())
-		key := mdm.GetKey()
-		if target != "" && key != "" {
-			appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, false)
+		if mdm := entry.GetDeletedMetadata(); mdm != nil {
+			target := metadataTimelineTargetFromProto(mdm.GetTarget())
+			key := mdm.GetKey()
+			if target != "" && key != "" {
+				appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, false)
+			}
 		}
 	}
 }
@@ -3966,6 +4026,42 @@ func expectedIdempotencyOutcome(entry *auditpb.AuditEntry, items []*auditpb.Audi
 	return exp, true
 }
 
+// collectLiveIdempotencyKeys scans SubIdempKeys and returns the set of
+// (keyHash, createdAt) pairs currently stored in the projection. Malformed
+// keys are left to compareIdempotencyOutcomes to report; iterator or unmarshal
+// errors fail fast.
+func collectLiveIdempotencyKeys(reader dal.PebbleReader) (map[idemExpectedKey]struct{}, error) {
+	iter, err := reader.NewIter(&pebble.IterOptions{
+		LowerBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys},
+		UpperBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys + 1},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("scanning idempotency keys: %w", err)
+	}
+	defer func() { _ = iter.Close() }()
+
+	keys := make(map[idemExpectedKey]struct{})
+	for iter.First(); iter.Valid(); iter.Next() {
+		key := iter.Key()
+		if len(key) != 2+16 {
+			continue
+		}
+		var stored commonpb.IdempotencyKeyValue
+		if err := stored.UnmarshalVT(iter.Value()); err != nil {
+			return nil, fmt.Errorf("unmarshalling idempotency value: %w", err)
+		}
+		keys[idemExpectedKey{
+			keyHash:   attributes.U128FromBytes(key[2:18]),
+			createdAt: stored.GetCreatedAt(),
+		}] = struct{}{}
+	}
+	if err := iter.Error(); err != nil {
+		return nil, fmt.Errorf("iterating idempotency keys: %w", err)
+	}
+
+	return keys, nil
+}
+
 // compareIdempotencyOutcomes scans the frozen idempotency entries
 // (SubIdempKeys) and verifies each against the outcome re-derived from the
 // hash-chained audit entry that wrote it. A divergence is a tampered replay
@@ -4650,107 +4746,42 @@ func (c *Checker) compareReferences(ctx context.Context, reader dal.PebbleReader
 		return rk, true
 	}
 
-	// expected = the replayed reference set.
-	expected := make(map[string]uint64)
+	err := mergeProjection(ctx, reader, c.attrs.References, replay, replayPrefixReference, "reference", decodeReplayReference,
+		func(rawKey []byte, actual, expected *commonpb.TransactionReferenceValue) {
+			rk, ok := parseKey(rawKey)
+			if !ok {
+				return
+			}
 
-	replayIter, err := replay.newPrefixIter(replayPrefixReference)
+			_, known := knownLedgers[rk.LedgerName]
+			if !known {
+				if actual != nil {
+					callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH,
+						fmt.Sprintf("stored reference %q for non-live ledger %q (transaction %d): DeleteLedger removes reference rows at apply, so this is an unaudited leftover",
+							rk.Reference, rk.LedgerName, actual.GetTransactionId()), 0, rk.LedgerName, "", ""))
+				}
+
+				return
+			}
+
+			switch {
+			case expected != nil && actual == nil:
+				callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH,
+					fmt.Sprintf("reference %q on ledger %q is missing from the store (audit assigned it to transaction %d)",
+						rk.Reference, rk.LedgerName, expected.GetTransactionId()), 0, rk.LedgerName, "", ""))
+			case expected == nil && actual != nil:
+				callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH,
+					fmt.Sprintf("stored reference %q on ledger %q (transaction %d) was never assigned by the audit",
+						rk.Reference, rk.LedgerName, actual.GetTransactionId()), 0, rk.LedgerName, "", ""))
+			case expected != nil && actual != nil && actual.GetTransactionId() != expected.GetTransactionId():
+				callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH,
+					fmt.Sprintf("reference %q on ledger %q points at transaction %d, audit assigned it to %d",
+						rk.Reference, rk.LedgerName, actual.GetTransactionId(), expected.GetTransactionId()), 0, rk.LedgerName, "", ""))
+			}
+		})
 	if err != nil {
-		return fmt.Errorf("creating replay reference iter: %w", err)
+		return err
 	}
 
-	for replayIter.First(); replayIter.Valid(); replayIter.Next() {
-		value, err := replayIter.ValueAndErr()
-		if err != nil {
-			_ = replayIter.Close()
-
-			return fmt.Errorf("reading replay reference: %w", err)
-		}
-
-		if len(value) != 8 {
-			_ = replayIter.Close()
-
-			return fmt.Errorf("replay reference value has %d bytes, want 8", len(value))
-		}
-
-		expected[string(replayIter.Key()[1:])] = binary.BigEndian.Uint64(value)
-	}
-
-	if err := replayIter.Close(); err != nil {
-		return fmt.Errorf("closing replay reference iter: %w", err)
-	}
-
-	stored := make(map[string]uint64)
-
-	liveIter, err := c.attrs.References.NewStreamingIter(reader, nil)
-	if err != nil {
-		return fmt.Errorf("creating stored reference iter: %w", err)
-	}
-
-	for liveIter.Next() {
-		entry := liveIter.Entry()
-		stored[string(entry.CanonicalKey)] = entry.Value.GetTransactionId()
-	}
-
-	if err := liveIter.Close(); err != nil {
-		return fmt.Errorf("closing stored reference iter: %w", err)
-	}
-
-	if err := liveIter.Err(); err != nil {
-		return fmt.Errorf("stored reference iter error: %w", err)
-	}
-
-	for key, expTxID := range expected {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-
-		rk, ok := parseKey([]byte(key))
-		if !ok {
-			continue
-		}
-
-		if _, known := knownLedgers[rk.LedgerName]; !known {
-			continue
-		}
-
-		storedTxID, ok := stored[key]
-		if !ok {
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH,
-				fmt.Sprintf("reference %q on ledger %q is missing from the store (audit assigned it to transaction %d)",
-					rk.Reference, rk.LedgerName, expTxID), 0, rk.LedgerName, "", ""))
-
-			continue
-		}
-
-		if storedTxID != expTxID {
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH,
-				fmt.Sprintf("reference %q on ledger %q points at transaction %d, audit assigned it to %d",
-					rk.Reference, rk.LedgerName, storedTxID, expTxID), 0, rk.LedgerName, "", ""))
-		}
-	}
-
-	for key, storedTxID := range stored {
-		rk, ok := parseKey([]byte(key))
-		if !ok {
-			continue
-		}
-
-		if _, known := knownLedgers[rk.LedgerName]; !known {
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH,
-				fmt.Sprintf("stored reference %q for non-live ledger %q (transaction %d): DeleteLedger removes reference rows at apply, so this is an unaudited leftover",
-					rk.Reference, rk.LedgerName, storedTxID), 0, rk.LedgerName, "", ""))
-
-			continue
-		}
-
-		if _, ok := expected[key]; ok {
-			continue
-		}
-
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH,
-			fmt.Sprintf("stored reference %q on ledger %q (transaction %d) was never assigned by the audit",
-				rk.Reference, rk.LedgerName, storedTxID), 0, rk.LedgerName, "", ""))
-	}
-
-	return nil
+	return ctx.Err()
 }

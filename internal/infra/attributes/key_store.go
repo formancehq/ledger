@@ -47,12 +47,64 @@ func (kh *KeyHasher) MakeKey(canonical []byte) (U128, uint64) {
 	return NewU128(u.Hi, u.Lo), tag
 }
 
+// keyBloom is a fixed-size Bloom filter keyed off the already-computed
+// (U128, tag) hashes. Used exclusively by KeyStore when an offline fallback
+// loader is attached (AuditReplayer) to skip Pebble lookups for keys never
+// written during the replay. Zero false negatives by construction.
+type keyBloom struct {
+	bits []uint64
+	mask uint64 // len(bits)*64 - 1 (power of two minus one)
+}
+
+func newKeyBloom(sizeBytes int) *keyBloom {
+	if sizeBytes <= 0 {
+		return nil
+	}
+	words := uint64(1)
+	targetWords := uint64(sizeBytes / 8)
+	for words < targetWords {
+		words <<= 1
+	}
+
+	return &keyBloom{
+		bits: make([]uint64, words),
+		mask: words*64 - 1,
+	}
+}
+
+func (b *keyBloom) add(id U128, tag uint64) {
+	b.setBit(id.Lo() & b.mask)
+	b.setBit(id.Hi() & b.mask)
+	b.setBit(tag & b.mask)
+}
+
+func (b *keyBloom) mayContain(id U128, tag uint64) bool {
+	return b.hasBit(id.Lo()&b.mask) &&
+		b.hasBit(id.Hi()&b.mask) &&
+		b.hasBit(tag&b.mask)
+}
+
+func (b *keyBloom) setBit(pos uint64) {
+	b.bits[pos>>6] |= 1 << (pos & 63)
+}
+
+func (b *keyBloom) hasBit(pos uint64) bool {
+	return b.bits[pos>>6]&(1<<(pos&63)) != 0
+}
+
 // Store is a thin wrapper around map[U128]Entry[T] that enforces
 // the (u128, tag64) collision check on Get/Put.
 type KeyStore[K Key, T any] struct {
 	hasher  *KeyHasher
 	M       kv.KV[U128, Entry[T]]
 	scratch []byte // reusable buffer for GetKey — single-goroutine use only
+	// fallback is an optional read-through loader used ONLY by the offline
+	// AuditReplayer so its isolated cache can rotate and bound memory without
+	// losing persisted entries. Live FSM nodes keep fallback nil (invariant #3:
+	// no Pebble reads in the FSM hot path).
+	fallback      func(canonical []byte) (T, bool, error)
+	fallbackOnPut bool
+	fallbackBloom *keyBloom
 }
 
 func NewKeyStore[K Key, T any](m kv.KV[U128, Entry[T]]) *KeyStore[K, T] {
@@ -60,6 +112,20 @@ func NewKeyStore[K Key, T any](m kv.KV[U128, Entry[T]]) *KeyStore[K, T] {
 		hasher: NewKeyHasher(),
 		M:      m,
 	}
+}
+
+// SetFallbackLoader configures a read-through loader consulted on cache miss.
+// When loadOldOnPut is true, Put also consults the loader on cache miss so
+// Update.Old reflects persisted presence (needed for Volumes partitioning).
+// When bloomBytes > 0, a fixed-size Bloom filter tracks keys written through
+// Put (valid only when the backing store starts empty, as in AuditReplayer) so
+// lookups for never-written keys avoid hitting the backing store.
+// Reserved for isolated offline replay (AuditReplayer); must never be set on a
+// live Raft FSM.
+func (s *KeyStore[K, T]) SetFallbackLoader(fn func(canonical []byte) (T, bool, error), loadOldOnPut bool, bloomBytes int) {
+	s.fallback = fn
+	s.fallbackOnPut = loadOldOnPut
+	s.fallbackBloom = newKeyBloom(bloomBytes)
 }
 
 // GetKey retrieves a value by typed key, reusing an internal scratch buffer
@@ -87,7 +153,20 @@ func (s *KeyStore[K, T]) Put(canonical []byte, value T) (oldValue kv.Optional[T]
 	if existed && existing.Tag != tag {
 		return kv.None[T](), IDWithTag{}, newErrCollisionDetected(canonical, existing.Tag, tag)
 	}
+	if !existed && s.fallback != nil && s.fallbackOnPut && (s.fallbackBloom == nil || s.fallbackBloom.mayContain(id, tag)) {
+		loaded, found, err := s.fallback(canonical)
+		if err != nil {
+			return kv.None[T](), IDWithTag{}, err
+		}
+		if found {
+			existing = Entry[T]{Tag: tag, Data: loaded}
+			existed = true
+		}
+	}
 
+	if s.fallbackBloom != nil {
+		s.fallbackBloom.add(id, tag)
+	}
 	s.M.Put(id, newEntry)
 	if existed {
 		if existing.Deleted {
@@ -118,6 +197,20 @@ func (s *KeyStore[K, T]) Get(canonical []byte) (value T, id U128, err error) {
 
 	entry, ok := s.M.Get(id)
 	if !ok {
+		if s.fallback != nil && (s.fallbackBloom == nil || s.fallbackBloom.mayContain(id, tag)) {
+			loaded, found, err := s.fallback(canonical)
+			if err != nil {
+				var zero T
+
+				return zero, id, err
+			}
+			if found {
+				s.M.Put(id, Entry[T]{Tag: tag, Data: loaded})
+
+				return loaded, id, nil
+			}
+		}
+
 		var zero T
 
 		return zero, id, domain.ErrNotFound
@@ -184,6 +277,19 @@ func (s *KeyStore[K, T]) Tombstone(canonical []byte) (id U128, tag uint64, err e
 
 	entry, ok := s.M.Get(id)
 	if !ok {
+		if s.fallback != nil && (s.fallbackBloom == nil || s.fallbackBloom.mayContain(id, tag)) {
+			_, found, err := s.fallback(canonical)
+			if err != nil {
+				return id, tag, err
+			}
+			if found {
+				var zero T
+				s.M.Put(id, Entry[T]{Tag: tag, Data: zero, Deleted: true})
+
+				return id, tag, nil
+			}
+		}
+
 		return id, tag, domain.ErrNotFound
 	}
 

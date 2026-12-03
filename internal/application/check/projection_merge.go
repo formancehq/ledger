@@ -3,6 +3,7 @@ package check
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 
 	"google.golang.org/protobuf/proto"
@@ -123,8 +124,8 @@ func mergeProjection[T proto.Message](
 }
 
 func decodeReplayVolume(_ []byte, raw []byte) (*raftcmdpb.VolumePair, bool, error) {
-	pair := &raftcmdpb.VolumePair{}
-	if err := pair.UnmarshalVT(raw); err != nil {
+	pair, err := decodeReplayVolumePair(raw)
+	if err != nil {
 		return nil, false, fmt.Errorf("unmarshaling replay volume: %w", err)
 	}
 
@@ -157,4 +158,14 @@ func decodeReplayTransaction(key, raw []byte) (*commonpb.TransactionState, bool,
 	}
 
 	return state, true, nil
+}
+
+func decodeReplayReference(_ []byte, raw []byte) (*commonpb.TransactionReferenceValue, bool, error) {
+	if len(raw) != 8 {
+		return nil, false, fmt.Errorf("replay reference value has %d bytes, want 8", len(raw))
+	}
+
+	return &commonpb.TransactionReferenceValue{
+		TransactionId: binary.BigEndian.Uint64(raw),
+	}, true, nil
 }

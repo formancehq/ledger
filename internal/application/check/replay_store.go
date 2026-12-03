@@ -134,25 +134,37 @@ func (s *replayStore) deleteLedgerData(ledgerName string) error {
 }
 
 // addVolumeDelta merges a volume delta without reading existing state.
+func decodeReplayVolumePair(val []byte) (*raftcmdpb.VolumePair, error) {
+	if len(val) != 64 {
+		return nil, fmt.Errorf("invalid replay volume length: %d", len(val))
+	}
+	var in, out uint256.Int
+	in.SetBytes32(val[:32])
+	out.SetBytes32(val[32:64])
+
+	return &raftcmdpb.VolumePair{
+		Input:  commonpb.NewUint256(&in),
+		Output: commonpb.NewUint256(&out),
+	}, nil
+}
+
+func encodeReplayVolumePair(in, out *uint256.Int) [64]byte {
+	var buf [64]byte
+	in.PutUint256(buf[:32])
+	out.PutUint256(buf[32:64])
+
+	return buf
+}
+
 func (s *replayStore) AddVolumeDelta(canonicalKey []byte, inputDelta, outputDelta *big.Int) error {
 	key := replayKey(replayPrefixVolume, canonicalKey)
 
 	var u256Input, u256Output uint256.Int
-
 	u256Input.SetFromBig(inputDelta)
 	u256Output.SetFromBig(outputDelta)
+	buf := encodeReplayVolumePair(&u256Input, &u256Output)
 
-	pair := &raftcmdpb.VolumePair{
-		Input:  commonpb.NewUint256(&u256Input),
-		Output: commonpb.NewUint256(&u256Output),
-	}
-
-	data, err := pair.MarshalVT()
-	if err != nil {
-		return fmt.Errorf("marshaling volume delta: %w", err)
-	}
-
-	return s.db.Merge(key, data, pebble.NoSync)
+	return s.db.Merge(key, buf[:], pebble.NoSync)
 }
 
 // GetVolume reads the current accumulated volume without updating the store.
@@ -182,8 +194,8 @@ func (s *replayStore) readReplayVolume(canonicalKey []byte, materialize bool) (*
 
 	defer func() { _ = closer.Close() }() // Retain the borrowed value through Set.
 
-	pair := &raftcmdpb.VolumePair{}
-	if err := pair.UnmarshalVT(val); err != nil {
+	pair, err := decodeReplayVolumePair(val)
+	if err != nil {
 		return nil, fmt.Errorf("unmarshaling volume: %w", err)
 	}
 	if materialize && s.volumeReadCounters.shouldFold(key) {
@@ -195,6 +207,37 @@ func (s *replayStore) readReplayVolume(canonicalKey []byte, materialize bool) (*
 	}
 
 	return pair, nil
+}
+
+// getPostCommitVolumeU256 reads the current accumulated volume as two uint256
+// values without protobuf or big.Int allocation. Returns found=false if absent.
+func (s *replayStore) getPostCommitVolumeU256(canonicalKey []byte) (in, out uint256.Int, found bool, err error) {
+	key := replayKey(replayPrefixVolume, canonicalKey)
+
+	val, closer, err := s.db.Get(key)
+	if err != nil {
+		if errors.Is(err, pebble.ErrNotFound) {
+			return uint256.Int{}, uint256.Int{}, false, nil
+		}
+
+		return uint256.Int{}, uint256.Int{}, false, fmt.Errorf("reading volume: %w", err)
+	}
+
+	defer func() { _ = closer.Close() }() // Retain the borrowed value through Set.
+
+	if len(val) != 64 {
+		return uint256.Int{}, uint256.Int{}, false, fmt.Errorf("unmarshaling volume: invalid length %d", len(val))
+	}
+	in.SetBytes32(val[:32])
+	out.SetBytes32(val[32:64])
+
+	if s.volumeReadCounters.shouldFold(key) {
+		if err := s.db.Set(key, val, pebble.NoSync); err != nil {
+			return uint256.Int{}, uint256.Int{}, false, fmt.Errorf("materializing replay volume: %w", err)
+		}
+	}
+
+	return in, out, true, nil
 }
 
 const replayVolumeReadsPerFold = 16
@@ -516,8 +559,8 @@ var replayMerger = &pebble.Merger{
 // --- Volume merger: additive accumulation ---
 
 type volumeMerger struct {
-	input  big.Int
-	output big.Int
+	input  uint256.Int
+	output uint256.Int
 }
 
 func newVolumeMerger(value []byte) (*volumeMerger, error) {
@@ -527,13 +570,15 @@ func newVolumeMerger(value []byte) (*volumeMerger, error) {
 }
 
 func (m *volumeMerger) add(value []byte) error {
-	var pair raftcmdpb.VolumePair
-	if err := pair.UnmarshalVT(value); err != nil {
-		return fmt.Errorf("unmarshaling volume in merge: %w", err)
+	if len(value) != 64 {
+		return fmt.Errorf("unmarshaling volume in merge: invalid length %d", len(value))
 	}
 
-	m.input.Add(&m.input, pair.GetInput().ToBigInt())
-	m.output.Add(&m.output, pair.GetOutput().ToBigInt())
+	var in, out uint256.Int
+	in.SetBytes32(value[:32])
+	out.SetBytes32(value[32:64])
+	m.input.Add(&m.input, &in)
+	m.output.Add(&m.output, &out)
 
 	return nil
 }
@@ -542,22 +587,9 @@ func (m *volumeMerger) MergeNewer(value []byte) error { return m.add(value) }
 func (m *volumeMerger) MergeOlder(value []byte) error { return m.add(value) }
 
 func (m *volumeMerger) Finish(_ bool) ([]byte, io.Closer, error) {
-	var u256In, u256Out uint256.Int
+	buf := encodeReplayVolumePair(&m.input, &m.output)
 
-	u256In.SetFromBig(&m.input)
-	u256Out.SetFromBig(&m.output)
-
-	result := &raftcmdpb.VolumePair{
-		Input:  commonpb.NewUint256(&u256In),
-		Output: commonpb.NewUint256(&u256Out),
-	}
-
-	data, err := result.MarshalVT()
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return data, nil, nil
+	return buf[:], nil, nil
 }
 
 // --- Transaction merger: ops-based replay ---
