@@ -99,6 +99,13 @@ ForceRemoveNode is an emergency exception: it uses raw Raft leadership without
 WaitLeaderReady. It shares the membership coordinator with activation and
 serializes peer removal with final proposal admission. Previously admitted
 proposals may commit after the removal.
+Trace its synced Pebble force-removal intent before the live tracker mutation,
+then the snapshot-file replacement, WAL snapshot record, atomic Pebble peer
+deletion/tombstone/intent-deletion batch, and final Pebble WAL sync. A failed
+batch or sync must stop the process; restart repairs the named identity if
+durable ConfState excludes it, or clears an aborted intent if it includes it. A snapshot ConfState that
+lags a later committed add must not cause an unmarked peer to be tombstoned.
+Compare the old and fresh identities at the reused ordinal after restart.
 Self routing refreshes on restart or snapshot install must not add positive
 support evidence. Require the leader's own ConfChange refresh before automatic
 activation, including single-member recovery and transient refresh failures.
@@ -204,14 +211,16 @@ drain-state reconstruction and the cross-cluster restore discard rule.
 Force removal is not a quorum-safe alternative to normal removal. Verify its
 documented preconditions and the exact sequence:
 
-1. leader-local live `ApplyConfChange`;
-2. durable snapshot-file replacement and WAL snapshot-record update for the
+1. synced identity-specific recovery intent in Pebble;
+2. leader-local live `ApplyConfChange`;
+3. durable snapshot-file replacement and WAL snapshot-record update for the
    reduced `ConfState`;
-3. peer deletion and, when identity exists, tombstone persistence in Pebble;
-4. follower convergence through a later Raft snapshot.
+4. atomic peer deletion, tombstone write, and intent deletion in Pebble,
+   followed by Pebble WAL sync;
+5. follower convergence through a later Raft snapshot.
 
 At each injectable failure, compare live state, snapshot-file authority, WAL
-authority, Pebble membership/tombstone state, queued command results, process
+authority, Pebble membership/tombstone/intent state, queued command results, process
 terminal state, and restart result. Because the live tracker transition cannot
 be rolled back safely, any persistence-error path that continues serving is
 material. The documented short window with reduced durable ConfState but stale

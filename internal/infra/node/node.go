@@ -693,6 +693,12 @@ func NewNode(
 		}
 	}
 
+	// Force removal bypasses the Raft log. Its Pebble intent names the identity to
+	// repair if ConfState was persisted but the Pebble batch was not.
+	if err := recoverForceRemoveIntent(initialConfState, membership); err != nil {
+		return nil, err
+	}
+
 	// EN-1413: drop any Pebble peer row whose NodeID is no longer in the
 	// durable ConfState. Covers two crash windows: an interrupted
 	// ForceRemoveNode (ConfState updated, Unregister not yet committed)
@@ -1042,7 +1048,18 @@ func (node *Node) doMaintenance() error {
 
 	// 1. WAL snapshot + compact.
 	snapshotUsable := capturedIndex <= lastSnap.GetMetadata().GetIndex()
-	if err := node.wal.CreateSnapshot(capturedIndex, node.confState.Load(), nil); err != nil {
+	// Force removal publishes ConfState outside the Raft log. Keep its
+	// ConfState update and this snapshot publication in the same critical
+	// section so an older value cannot overwrite the removed membership.
+	// A membership operation may be waiting on the orchestrator while Run
+	// joins maintenance during shutdown. Retry on the next tick instead of
+	// blocking task shutdown behind that operation.
+	if !node.confChangeMu.TryLock() {
+		return nil
+	}
+	err = node.wal.CreateSnapshot(capturedIndex, node.confState.Load(), nil)
+	node.confChangeMu.Unlock()
+	if err != nil {
 		// The WAL directory is gone: every later acknowledgement is unrecoverable,
 		// so the next tick has nothing to retry.
 		if errors.Is(err, wal.ErrWALDirectoryMissing) {
@@ -3849,6 +3866,10 @@ func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 		if err := membership.ValidateInstanceID(instanceID); err != nil {
 			return fmt.Errorf("invariant: raft member %d has invalid identity: %w", nodeID, err)
 		}
+		removedAt := uint64(time.Now().UnixMicro())
+		if err := node.membership.PeerStore().WriteForceRemoveIntent(nodeID, instanceID, removedAt); err != nil {
+			return fmt.Errorf("persisting force-remove intent: %w", err)
+		}
 
 		// Apply the ConfChange directly (bypasses consensus).
 		cc := &raftpb.ConfChangeV2{
@@ -3885,8 +3906,13 @@ func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 		// row delete in a single Pebble batch.
 		node.proposalAdmissionMu.Lock()
 		defer node.proposalAdmissionMu.Unlock()
-		if err := node.membership.UnregisterAndBlacklist(nodeID, instanceID, uint64(time.Now().UnixMicro())); err != nil {
-			return fmt.Errorf("force-remove atomic batch: %w", err)
+		if err := node.membership.CompleteForceRemove(nodeID, instanceID, removedAt); err != nil {
+			// ConfState is already durable and the removed identity has no
+			// tombstone. Stop admission until startup can repair the stale row.
+			return &terminalNodeError{cause: fmt.Errorf("force-remove atomic batch: %w", err)}
+		}
+		if err := node.membership.PeerStore().SyncWAL(); err != nil {
+			return &terminalNodeError{cause: fmt.Errorf("syncing force-remove tombstone: %w", err)}
 		}
 
 		node.logger.WithFields(map[string]any{
@@ -3988,7 +4014,7 @@ func (node *Node) checkAndPromoteLearners() error {
 				node.logger.WithFields(map[string]any{
 					"node_id":    id,
 					"instanceID": hex.EncodeToString(instanceID),
-				}).Infof("Auto-promote: refusing blacklisted learner (EN-1045); operator must forget-removed to re-admit")
+				}).Infof("Auto-promote: refusing blacklisted learner (EN-1045); removed identity cannot rejoin; provision a replacement with a new WAL and instance ID")
 
 				continue
 			}
