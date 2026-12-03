@@ -1079,16 +1079,25 @@ func (ctrl *DefaultController) BatchAggregateVolumes(ctx context.Context, items 
 	// ledger. A live view read after the snapshot opened is at or ahead of it,
 	// so re-checking the other ledgers here keeps requireLedgerLive's proof.
 	var (
-		alignedSnap *pebble.Snapshot
-		mainSeq     uint64
+		indexSnap    *pebble.Snapshot
+		mainSeq      uint64
+		releaseLease func()
 	)
+	defer func() {
+		if indexSnap != nil {
+			_ = indexSnap.Close()
+		}
+		if releaseLease != nil {
+			releaseLease()
+		}
+	}()
 	if len(alignedLedgers) > 0 {
-		snap, alignedMainSeq, releaseLease, alignErr := query.AlignedIndexSnapshot(ctx, ctrl.readStore, handle, alignedLedgers[0], releaseHold)
+		snap, alignedMainSeq, leaseRelease, alignErr := query.AlignedIndexSnapshot(ctx, ctrl.readStore, handle, alignedLedgers[0], releaseHold)
 		if alignErr != nil {
 			return nil, alignErr
 		}
-		defer releaseLease()
-		defer func() { _ = snap.Close() }()
+		indexSnap = snap
+		releaseLease = leaseRelease
 
 		if alignedMainSeq != logSequence {
 			assert.Unreachable("ctrl: aligned batch sequence differs from its handle", map[string]any{
@@ -1104,18 +1113,10 @@ func (ctrl *DefaultController) BatchAggregateVolumes(ctx context.Context, items 
 			}
 		}
 
-		alignedSnap = snap
 		mainSeq = alignedMainSeq
 	} else {
 		releaseHold()
 	}
-
-	var unalignedSnap *pebble.Snapshot
-	defer func() {
-		if unalignedSnap != nil {
-			_ = unalignedSnap.Close()
-		}
-	}()
 
 	results := make([]*commonpb.AggregateResult, 0, len(items))
 	for i, item := range items {
@@ -1131,26 +1132,24 @@ func (ctrl *DefaultController) BatchAggregateVolumes(ctx context.Context, items 
 		}
 
 		var result *commonpb.AggregateResult
-		switch {
-		case item.GetFilter() == nil:
+		if item.GetFilter() == nil {
 			result, err = query.AggregateAllVolumes(handle, ctrl.attrs.Volume, ledgerInfo.GetName(), opts)
-		case query.AlignmentOwed(item.GetFilter(), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS):
-			result, err = ctrl.aggregateFiltered(handle, ledgerInfo, item.GetFilter(), opts,
-				alignedSnap,
-				ctrl.readStore.PinnedVersionResolver(alignedSnap, ledgerInfo.GetName(), mainSeq),
-				mainSeq,
-				query.MainHorizonKeep(commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, handle, alignedSnap, ledgerInfo.GetName(), mainSeq),
-				profile)
-		default:
-			// Main-store-only filters read nothing from the projection; the
-			// snapshot only serves Compile's validation, as in AggregateVolumes.
-			if unalignedSnap == nil {
-				unalignedSnap = ctrl.readStore.NewSnapshot()
+		} else {
+			// Open an index snapshot only when a filtered item needs one. If
+			// another item already required alignment, reuse its certified view.
+			if indexSnap == nil {
+				indexSnap = ctrl.readStore.NewSnapshot()
+			}
+			versionFor := ctrl.readStore.SnapshotVersionResolver(indexSnap, ledgerInfo.GetName())
+			var horizonKeep func([]byte) (bool, error)
+			itemMainSeq := uint64(0)
+			if query.AlignmentOwed(item.GetFilter(), commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS) {
+				versionFor = ctrl.readStore.PinnedVersionResolver(indexSnap, ledgerInfo.GetName(), mainSeq)
+				horizonKeep = query.MainHorizonKeep(commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, handle, indexSnap, ledgerInfo.GetName(), mainSeq)
+				itemMainSeq = mainSeq
 			}
 			result, err = ctrl.aggregateFiltered(handle, ledgerInfo, item.GetFilter(), opts,
-				unalignedSnap,
-				ctrl.readStore.SnapshotVersionResolver(unalignedSnap, ledgerInfo.GetName()),
-				0, nil, profile)
+				indexSnap, versionFor, itemMainSeq, horizonKeep, profile)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("items[%d] (ledger %s): %w", i, item.GetLedger(), err)
