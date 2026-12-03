@@ -20,7 +20,6 @@ The bug this addresses is tracked as [EN-1045](https://formance-team.atlassian.n
 ## Non-Goals
 
 - Not a general access-control mechanism. The registry only tracks members removed via the normal removal paths; it is not a policy engine for who may join.
-- Not a replacement for `--unsafe-skip-config-validation`. An operator can still clear the registry manually via `ledgerctl` if they know what they are doing.
 - Not a fix for the operator scale-down deadlock (companion issue, tracked separately). This document is scoped to the auto-promote loop.
 
 ## Core Mechanism
@@ -51,7 +50,7 @@ RemovedMemberEntry {
     NodeID       uint64
     InstanceID   [16]byte
     RemovedAt    uint64    // wall-clock microseconds since epoch — audit trail only; force path only, consensus path leaves it 0
-    Reason       string    // "consensus" | "force" | manual override
+    Reason       string    // "consensus" | "force"
 }
 ```
 
@@ -107,7 +106,7 @@ if the in-memory peer or WAL ConfState already changed. Startup replay and
 membership rehydration recover the committed result. RawNode mutation is not
 part of the Pebble transaction.
 
-On the leader serving `RemoveNode`, `ProposalID` — together with the expected node ID and ConfChange type — selects the exact pending future, which then carries the committed Raft entry index. A canceled proposal that commits late cannot resolve a newer operation for the same node. Every removal waits on `Machine.WaitForApplied(index)` rather than polling Pebble against a fixed wall-clock deadline. If the caller stops waiting after commit but before durable apply, Ledger returns `UNAVAILABLE` with `ErrorInfo.reason=RAFT_NODE_REMOVAL_COMMITTED` and the `nodeId` / `committedIndex` metadata. Observing the committed ConfChange installs a node-local admission barrier for `(nodeID, instanceID)` before the caller's future can be resolved or discarded. A node-lifecycle-bound background waiter starts from that commit observation, waits for apply, verifies the same durable tombstone invariant as the foreground path, and only then clears that exact barrier; the replicated tombstone remains authoritative and can later be removed deliberately through `forget-removed`. Protection therefore does not depend on the RPC winning its cancellation race, while cancellation cannot leave a permanent node-local block after a valid tombstone apply.
+On the leader serving `RemoveNode`, `ProposalID` — together with the expected node ID and ConfChange type — selects the exact pending future, which then carries the committed Raft entry index. A canceled proposal that commits late cannot resolve a newer operation for the same node. Every removal waits on `Machine.WaitForApplied(index)` rather than polling Pebble against a fixed wall-clock deadline. If the caller stops waiting after commit but before durable apply, Ledger returns `UNAVAILABLE` with `ErrorInfo.reason=RAFT_NODE_REMOVAL_COMMITTED` and the `nodeId` / `committedIndex` metadata. Observing the committed ConfChange installs a node-local admission barrier for `(nodeID, instanceID)` before the caller's future can be resolved or discarded. A node-lifecycle-bound background waiter starts from that commit observation, waits for apply, verifies the same durable tombstone invariant as the foreground path, and only then clears that exact barrier; the replicated tombstone remains authoritative across restarts. Protection therefore does not depend on the RPC winning its cancellation race, while cancellation cannot leave a permanent node-local block after a valid tombstone apply.
 
 #### Historical replay and pending removal events
 
@@ -221,7 +220,7 @@ Followers do not apply the leader's local `ApplyConfChange` — force is leader-
 
 Two paths must consult the registry:
 
-1. **`JoinAsLearner` admission** (`internal/adapter/grpc/server_bootstrap.go`): the RPC now carries the caller's `instanceID`. Before proposing `ConfChangeAddLearnerNode`, the leader checks `RemovedMembers[nodeID, instanceID]`. On a match → return `codes.FailedPrecondition` with a message pointing at the manual override procedure.
+1. **`JoinAsLearner` admission** (`internal/adapter/grpc/server_bootstrap.go`): the RPC carries the caller's `instanceID`. Before proposing `ConfChangeAddLearnerNode`, the leader checks `RemovedMembers[nodeID, instanceID]`. A match returns `codes.FailedPrecondition` and does not admit the removed identity. The server error tells the operator to stop the removed process and provision a replacement with a new WAL and instance ID.
 
 2. **`checkAndPromoteLearners`** (`internal/infra/node/node.go`): before proposing `ConfChangeAddNode` for a caught-up learner, the promotion loop checks the same registry. Belt-and-suspenders — a learner should never be present in the ConfState if it was blacklisted at `JoinAsLearner`, but if for any reason it slipped in through an unforeseen path, promotion still refuses.
 
@@ -314,7 +313,7 @@ sequenceDiagram
     P->>L: JoinAsLearner{nodeID=3, instanceID=X}
     L->>L: Read RemovedMembers[3, X]
     alt entry exists
-        L-->>P: FailedPrecondition: nodeID 3 (instance X) was removed at t;<br/>if this is intentional run: ledgerctl cluster forget-removed 3 X
+        L-->>P: FailedPrecondition: nodeID 3 (instance X) was removed
     else no entry
         L->>L: propose ConfChangeAddLearnerNode
         L-->>P: OK
@@ -335,14 +334,22 @@ sequenceDiagram
     L-->>P: OK
 ```
 
-## `ledgerctl` Additions
+## Recovery after removal
 
-Two new subcommands under `ledgerctl cluster`:
+The registry blocks the exact removed `(nodeID, instanceID)` tuple. Ledger does
+not support readmitting that identity. A node with its old WAL retains the
+`CLUSTER_JOINED` marker and uses `RefreshMembership` on restart; that path
+requires the node ID to remain in the committed Raft membership. Deleting a
+tombstone alone would not make this restart a supported join.
 
-- **`list-removed`** — dumps the registry for auditing. Output: `nodeID  instanceID  removedAt  reason`.
-- **`forget-removed <nodeID> <instanceID>`** — proposes a `RemovedMemberEntryDelete` FSM entry that removes the given tuple from the registry. Intended for exceptional operator recovery (e.g., a WAL was accidentally wiped and the peer needs to rejoin under the same identity). Requires the same auth as `remove-node`.
-
-Both commands are documented in `docs/ops/cli.md`.
+To reuse a nonzero Kubernetes ordinal after removal, stop the removed process
+and provision a new WAL/PVC. The replacement receives a new `instanceID` and
+joins through normal learner registration while ordinal 0 remains the seed.
+Confirm that the old node ID is absent from `cluster status` before starting
+the replacement. Do not reuse the removed member's WAL or clear its tombstone
+as a recovery step. A fresh ordinal 0 takes the operator's `--bootstrap` path;
+if other members survive, replacing it requires an explicit join to a
+surviving peer. The operator does not select that path automatically.
 
 ## Testing
 
@@ -382,13 +389,11 @@ Rejected. No sensible TTL exists: too short → the removed pod is still alive a
 
 ### Operator-Coordinated Explicit Unblacklist
 
-An alternative where the operator, on scale-up, calls `forget-removed` before letting new pods boot. Rejected as the **primary** mechanism because:
+An alternative where the operator, on scale-up, clears the tombstone before letting new pods boot. Rejected because:
 
 - Adds a new coordination step on every scale-up.
-- External tools (fctl, GitOps direct) that bypass the operator would need to remember this step; forgetting it leaves pods in `CrashLoopBackOff` at boot.
-- The `instanceID` mechanism achieves the same result with zero operator changes.
-
-Kept as an **operational escape hatch** under the `ledgerctl cluster forget-removed` command, for manual recovery.
+- Clearing the tombstone before the removed process is fenced could admit that old identity again.
+- The `instanceID` mechanism admits a fresh replacement without changing the removed member's tombstone.
 
 ### Change the Identity Model Entirely (etcd-style random `memberID`)
 

@@ -194,6 +194,14 @@ semantics; mixed-version voters still apply the same entries identically. No
 capability ID or activation step is required. The new member may need one
 checkpoint transfer even when the donor retains the complete log.
 
+The removed-member bootstrap error and auto-promotion log now direct operators
+to replace a removed identity with a new WAL and instance ID instead of naming
+an unavailable recovery command. The exact-tuple rejection, gRPC status,
+proposal payload, persisted state, and deterministic FSM apply are unchanged.
+No capability ID or rolling-upgrade activation is required; mixed-version
+nodes can report different human-readable guidance while enforcing the same
+admission rule.
+
 Rejecting a parsed query-checkpoint cron with no future occurrence happens in
 admission. It does not change the proposal payload or deterministic FSM apply:
 an order committed by an older leader still applies and replays identically.
