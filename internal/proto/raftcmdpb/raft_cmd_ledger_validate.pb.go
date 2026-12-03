@@ -379,6 +379,14 @@ func (m *ExecuteNumscriptOrder) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInput checks declared direct-field input requirements.
+func (m *NumscriptReference) ValidateInput() proto.ValidationError {
+	if m == nil || !proto.ValidInputSemverOrLatest(m.GetVersion()) {
+		return &proto.NumscriptInvalidVersion{FieldError: proto.FieldError{Message: "raft.NumscriptReference", Path: "version", Rule: "semver_or_latest", PublicMessage: "invalid numscript version: must be semver (major.minor.patch) or latest", Code: "NUMSCRIPT_INVALID_VERSION"}}
+	}
+	return nil
+}
+
 // ValidateInputLocal checks declared direct-field input requirements.
 func (m *SaveMetadataOrder) ValidateInputLocal() proto.ValidationError {
 	return nil

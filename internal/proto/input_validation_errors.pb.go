@@ -81,6 +81,11 @@ type MirrorPostgresUrlInvalid struct{ FieldError }
 
 func (e *MirrorPostgresUrlInvalid) Unwrap() error { return &e.FieldError }
 
+type NumscriptInvalidVersion struct{ FieldError }
+
+func (*NumscriptInvalidVersion) Reason() string  { return "NUMSCRIPT_INVALID_VERSION" }
+func (e *NumscriptInvalidVersion) Unwrap() error { return &e.FieldError }
+
 type NumscriptNameRequired struct{ FieldError }
 
 func (e *NumscriptNameRequired) Unwrap() error { return &e.FieldError }
