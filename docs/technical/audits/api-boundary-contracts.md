@@ -421,7 +421,9 @@ Trace POST and DELETE under `/v3/_/events-sinks` through the registered
 `ledger:WriteOps` route guards and unsigned Apply requests. POST accepts a
 direct protobuf JSON configuration with a name and one sink variant; verify
 full-body limits, strict JSON decoding and field preservation for all five
-variants. Its default acknowledgement includes only the committed name; compact mode
+variants. Trace the generated order validation in
+`internal/proto/raftcmdpb/raft_cmd_ledger_validate.pb.go` at shared admission.
+Its default acknowledgement includes only the committed name; compact mode
 returns only the global sequence. GET retains
 its existing envelope and config/status shape. DELETE decodes the path segment
 once and forwards optional `controllerId` exactly as a gRPC removal

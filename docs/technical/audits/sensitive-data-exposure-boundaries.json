@@ -81,7 +81,7 @@
     "internal/pkg/sensitive/**",
     "internal/pkg/sensitive/**",
     "internal/pkg/connectionurl/**",
-    "internal/application/admission/validate_order_sink_config.go",
+    "internal/proto/commonpb/common_ledger_validate.pb.go",
     "internal/application/admission/connection_url_test.go",
     "internal/application/admission/integration_config_error.go",
     "internal/adapter/http/ledger_info_contract_test.go",

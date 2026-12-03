@@ -25,7 +25,7 @@
     "tests/e2e/business/posting_amount_required_test.go",
     "internal/application/admission/validate_order.go",
     "internal/application/admission/posting_amount_required.go",
-    "internal/application/admission/validate_order_sink_config.go",
+    "internal/proto/raftcmdpb/raft_cmd_ledger_validate.pb.go",
     "tests/schemathesis/**",
     "tests/sdk/**",
     "tools/buf-plugin-ledger/**",
