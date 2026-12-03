@@ -141,7 +141,12 @@ func newCapabilityActivationReconciler(admission *admission.Admission, store *da
 		if !raftNode.IsLeader() {
 			return
 		}
-		if err := raftNode.RefreshSelfMembership(ctx, capabilities.IDsAsUint32(capabilities.SupportedIDs())); err != nil {
+		// A refresh needs quorum and holds confChangeMu while retrying. Bound
+		// this background attempt so force-removal can acquire the same lock
+		// after quorum is lost; the reconciler retries on its next tick.
+		refreshCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if err := raftNode.RefreshSelfMembership(refreshCtx, capabilities.IDsAsUint32(capabilities.SupportedIDs())); err != nil {
 			logger.WithFields(map[string]any{"error": err}).Errorf("Capability evidence refresh failed; activation will retry")
 
 			return

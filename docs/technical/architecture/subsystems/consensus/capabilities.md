@@ -63,6 +63,9 @@ Restart and snapshot self-address refreshes cannot add support IDs: they retain
 only the intersection of the persisted same-incarnation evidence and the local
 binary's supported IDs. The activation worker first commits any missing leader
 self evidence through RefreshMembership, including in a single-member cluster.
+A background self refresh has a bounded attempt. If quorum is unavailable,
+it releases the membership change lock so an operator can force-remove the
+unreachable voters; the worker retries on its next reconciliation tick.
 A failed or merely proposed refresh cannot make an activation ready. Address
 refresh still writes routing before publishing its cache; a failed write leaves
 the old cache unchanged. Snapshot refresh intersects the newly installed rows,
