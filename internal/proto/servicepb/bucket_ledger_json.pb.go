@@ -2175,8 +2175,11 @@ func (x *BatchAggregateVolumesRequest) MarshalJSON() ([]byte, error) {
 
 func (x *BatchAggregateVolumesResponse) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
-		Results     any    `json:"results"`
-		LogSequence uint64 `json:"logSequence"`
+		Results       any    `json:"results"`
+		LogSequence   uint64 `json:"logSequence"`
+		AuditSequence uint64 `json:"auditSequence"`
+		AuditHash     []byte `json:"auditHash"`
+		Attestation   any    `json:"attestation,omitempty,omitzero"`
 	}{
 		Results: func() any {
 			if x.Results == nil {
@@ -2184,7 +2187,42 @@ func (x *BatchAggregateVolumesResponse) MarshalJSON() ([]byte, error) {
 			}
 			return x.Results
 		}(),
-		LogSequence: x.LogSequence,
+		LogSequence:   x.LogSequence,
+		AuditSequence: x.AuditSequence,
+		AuditHash:     x.AuditHash,
+		Attestation:   x.Attestation,
+	})
+}
+
+func (x *ReadAttestation) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		ClusterId     string `json:"clusterId"`
+		Items         any    `json:"items"`
+		CheckpointId  uint64 `json:"checkpointId"`
+		Results       any    `json:"results"`
+		LogSequence   uint64 `json:"logSequence"`
+		AuditSequence uint64 `json:"auditSequence"`
+		AuditHash     []byte `json:"auditHash"`
+		SignedAt      any    `json:"signedAt,omitempty,omitzero"`
+	}{
+		ClusterId: x.ClusterId,
+		Items: func() any {
+			if x.Items == nil {
+				return []any{}
+			}
+			return x.Items
+		}(),
+		CheckpointId: x.CheckpointId,
+		Results: func() any {
+			if x.Results == nil {
+				return []any{}
+			}
+			return x.Results
+		}(),
+		LogSequence:   x.LogSequence,
+		AuditSequence: x.AuditSequence,
+		AuditHash:     x.AuditHash,
+		SignedAt:      x.SignedAt,
 	})
 }
 
