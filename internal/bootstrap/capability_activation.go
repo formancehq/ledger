@@ -34,6 +34,8 @@ func activateReadyCapabilities(ctx context.Context, admit func(context.Context, 
 	}
 	for _, id := range ready {
 		if !states[uint32(id)] {
+			// TODO(next RC): Reassess the legacy-state prerequisite after proving
+			// every supported upgrade source has a committed config to import.
 			if id == capabilities.UnifiedClusterConfig {
 				if policy.GetRevision() == 0 {
 					continue

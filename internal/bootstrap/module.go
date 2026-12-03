@@ -1932,6 +1932,8 @@ func generateAuditKey() ([]byte, error) {
 // and proposes an update if the CLI-desired config differs. Called when the
 // node becomes leader and on each leader reconciliation tick until the unified
 // configuration capability is active. An activation fences in-flight updates.
+// TODO(next RC): Revisit this legacy proposal path only after every supported
+// direct rolling-upgrade source can activate UnifiedClusterConfig without it.
 func proposeClusterConfigIfNeeded(parent context.Context, n plan.Proposer, builder *plan.Builder, store *dal.Store, cfg Config, logger logging.Logger) {
 	policy, err := query.ReadClusterPolicy(store)
 	if err != nil {
@@ -2039,6 +2041,9 @@ func reconcileClusterPolicy(ctx context.Context, admission ctrl.Admission, store
 			}
 		}
 	}
+	// TODO(next RC): Remove this pre-activation omission only if the supported
+	// rolling-upgrade matrix no longer includes voters that cannot read the
+	// unified technical fields in a policy proposal.
 	if capabilities.UnifiedClusterConfigActive(applied) {
 		cfg.RaftConfig.SetDefaults()
 		technical := cfg.BloomConfig.CloneVT()

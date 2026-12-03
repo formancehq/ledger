@@ -1440,6 +1440,8 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		// Activation is ordered after the legacy configuration entry on every
 		// voter. Import that value into the existing policy revision, so the
 		// upgrade itself does not consume an operator revision.
+		// TODO(next RC): Remove this import only with a tested migration for
+		// released states and a direct rolling path from every supported RC.
 		if activation, ok := proposal.GetPayload().(*raftcmdpb.Proposal_CapabilityActivation); ok &&
 			activation.CapabilityActivation.GetId() == uint32(capabilities.UnifiedClusterConfig) &&
 			!fsm.State.ClusterPolicy.GetTechnicalConfigPresent() {

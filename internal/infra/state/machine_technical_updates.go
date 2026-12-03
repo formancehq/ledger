@@ -99,6 +99,9 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 				fsm.sharedState.SetDrainReleased(raftIndex)
 			}
 		case *raftcmdpb.TechnicalUpdate_ClusterConfig:
+			// TODO(next RC): Keep decoding and fencing released Raft entries
+			// until replay and direct rolling upgrades from every supported RC
+			// are covered by a tested migration or compatibility proof.
 			// A proposal admitted just before activation may be ordered after it.
 			// Once the unified policy owns configuration, this legacy update is
 			// inert so it cannot undo a later revision.
