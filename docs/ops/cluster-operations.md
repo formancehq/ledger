@@ -674,7 +674,7 @@ k() { kubectl --context "$KCTX" "$@"; }
 k -n "$NS" get cluster "$CLUSTER"
 k -n "$NS" get statefulset "$ST" -o jsonpath='{.spec.persistentVolumeClaimRetentionPolicy}'
 k -n "$NS" get pod "$POD" -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,STATUS:.status.phase
-k -n "$NS" get pvc "wal-${POD}" "data-${POD}" -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,PV:.spec.volumeName,STATUS:.status.phase'
+k -n "$NS" get pvc "wal-${LEADER_POD}" "data-${LEADER_POD}" "wal-${OTHER_POD}" "data-${OTHER_POD}" "wal-${POD}" "data-${POD}" -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,PV:.spec.volumeName,STATUS:.status.phase'
 k -n "$OP_NS" get helmrelease "$RELEASE" -o jsonpath='{.spec.suspend}'
 k get validatingadmissionpolicybinding ledger-volume-protection-pvc
 k get validatingadmissionpolicy ledger-volume-protection-pvc -o jsonpath='{.spec.validations[0].message}'
@@ -685,7 +685,8 @@ printf 'Operator replicas: %s; selector: %s; pods: %s\n' "$OP_REPLICAS" "$OP_SEL
 k -n "$NS" exec "$LEADER_POD" -c ledger -- ./ledgerctl cluster status
 ```
 
-Record the target pod UID, both PVC UIDs, both bound PV names, the HelmRelease
+Record the target pod UID and the names, UIDs, and bound PVs of all six PVCs,
+including both survivors' WAL and data claims. Also record the HelmRelease
 `spec.suspend` value, and the operator Deployment replica count. Read the active
 PVC policy's deletion message and set `PVC_DELETE_ANNOTATION` to the exact key
 it requires; the policy may belong to another operator release with a non-default
@@ -807,15 +808,16 @@ k -n "$NS" wait --for=create "statefulset/${ST}" --timeout=120s
 k -n "$NS" wait --for=create "pod/${POD}" --timeout=120s
 k -n "$NS" wait --for=condition=Ready "pod/${POD}" --timeout=180s
 k -n "$NS" rollout status "statefulset/${ST}" --timeout=300s
-k -n "$NS" get pvc "wal-${POD}" "data-${POD}" -o wide
+k -n "$NS" get pvc "wal-${LEADER_POD}" "data-${LEADER_POD}" "wal-${OTHER_POD}" "data-${OTHER_POD}" "wal-${POD}" "data-${POD}" -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,PV:.spec.volumeName,STATUS:.status.phase'
 k -n "$NS" exec "$POD" -c ledger -- ./ledgerctl cluster status
 k -n "$NS" exec "$LEADER_POD" -c ledger -- ./ledgerctl cluster status --node-id "$LEADER_NODE_ID"
 k -n "$NS" exec "$OTHER_POD" -c ledger -- ./ledgerctl cluster status --node-id "$OTHER_NODE_ID"
 k -n "$NS" exec "$POD" -c ledger -- ./ledgerctl cluster status --node-id "$NODE_ID"
 ```
 
-Confirm the new PVC UIDs differ from the recorded target UIDs. Confirm the
-surviving PVC UIDs did not change. The leader's membership list must show every
+Compare all six PVC rows with the preflight record. The target WAL and data
+UIDs and bound PVs must be new; both survivors' WAL and data UIDs and bound PVs
+must be unchanged. The leader's membership list must show every
 expected node as a voter with full replication. The explicit per-node queries
 must show matching applied and commit indexes and normal sync. Check the Cluster
 `Ready` condition, pod restart counts, and recent
