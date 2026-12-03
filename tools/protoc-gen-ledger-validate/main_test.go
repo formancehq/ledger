@@ -72,6 +72,7 @@ message Sample { FIELD }
 		{"oneof invalid code", `oneof choice { option (common.required_oneof_for_input) = true; option (common.oneof_input_error_message) = "choice required"; option (common.oneof_input_error_code) = "bad_code"; string value = 1; }`, "UPPER_SNAKE_CASE"},
 		{"structured missing constraint", `string value = 1 [(common.input_rules) = { error_message: "bad" error_code: "BAD" }];`, "requires a constraint"},
 		{"structured duplicate constraint", `string value = 1 [(common.input_rules) = { non_zero: true error_message: "bad" error_code: "BAD" }, (common.input_rules) = { non_zero: true error_message: "bad" error_code: "BAD" }];`, "duplicate input constraint"},
+		{"structured duplicate regex", `string value = 1 [(common.input_rules) = { regex: "^a$" error_message: "bad" error_code: "BAD" }, (common.input_rules) = { regex: "^a$" error_message: "bad" error_code: "BAD" }];`, "duplicate regex input rule"},
 		{"structured missing error", `string value = 1 [(common.input_rules) = { non_zero: true error_code: "BAD" }];`, "requires an error message and code"},
 		{"structured mixed legacy", `string value = 1 [(common.input_rules) = { non_zero: true error_message: "bad" error_code: "BAD" }, (common.non_zero_for_input) = true];`, "cannot mix input_rules"},
 		{"structured conflicting limits", `string value = 1 [(common.input_rules) = { max_bytes: 8 error_message: "bad" error_code: "BAD" }, (common.input_rules) = { exact_bytes: 8 error_message: "bad" error_code: "BAD" }];`, "cannot be combined"},
@@ -120,6 +121,8 @@ string structured = 20 [(common.input_rules) = { non_zero: true error_message: "
 	fields += `
 string reserved = 25 [(common.input_rules) = { forbidden_strings: { values: "_" values: "_system" } error_message: "reserved value" error_code: "RESERVED_VALUE" }];`
 	fields += `
+string address = 26 [(common.input_rules) = { regex: "^[a-z:]+$" error_message: "invalid char" error_code: "ADDRESS_INVALID_CHAR" }, (common.input_rules) = { regex: "^[a-z]+(:[a-z]+)*$" error_message: "empty segment" error_code: "ADDRESS_EMPTY_SEGMENT" }];`
+	fields += `
 repeated Child children = 21 [(common.validate_nested_for_input) = true];
 oneof nested_choice { Child child = 22 [(common.validate_nested_for_input) = true]; }
 Child later = 24 [(common.validate_nested_for_input) = true];
@@ -140,7 +143,7 @@ oneof choice { option (common.required_oneof_for_input) = true; option (common.o
 	if earlier, later := strings.Index(string(generated), "m.GetEarlier()"), strings.Index(string(generated), "m.GetLater()"); earlier < 0 || later < 0 || earlier > later {
 		t.Errorf("nested validation must follow field-number order: earlier=%d later=%d", earlier, later)
 	}
-	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`, `m.GetChoice() == nil`, `len(m.Color) > 32`, `ledgerInputRegexSample_Color.MatchString(m.GetColor())`, `ledgerInputRegexSample_Tag.MatchString(m.GetTag())`, `proto.ValidInputURL(m.GetEndpoint()`, `proto.StructuredRequired`, `proto.StructuredTooLong`, `m.GetReserved() == "_" || m.GetReserved() == "_system"`, `func (m *Sample) ValidateInputLocal()`, `for _, child := range m.GetChildren()`, `if child := m.GetChild(); child != nil`, `child.ValidateInput()`} {
+	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`, `m.GetChoice() == nil`, `len(m.Color) > 32`, `ledgerInputRegexSample_Color_`, `ledgerInputRegexSample_Tag_`, `ledgerInputRegexSample_Address_`, `proto.AddressInvalidChar`, `proto.AddressEmptySegment`, `proto.ValidInputURL(m.GetEndpoint()`, `proto.StructuredRequired`, `proto.StructuredTooLong`, `m.GetReserved() == "_" || m.GetReserved() == "_system"`, `func (m *Sample) ValidateInputLocal()`, `for _, child := range m.GetChildren()`, `if child := m.GetChild(); child != nil`, `child.ValidateInput()`} {
 		if !strings.Contains(string(generated), check) {
 			t.Errorf("generated validator missing %q: %s", check, generated)
 		}
