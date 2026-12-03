@@ -128,9 +128,11 @@ activation commits. A request deadline can expire during that wait; retry with
 the original idempotency key after activation. Historical unmarked reverts
 replay with their original posting order,
 including their recorded audit result; the declaration does not rewrite stored
-transaction states, snapshots, backups, or audit entries. A rollback to the
-published RC.5 binary after ID 3 activation commits is unsafe even before a
-marked revert: boot rejects an active capability absent from its registry.
+transaction states, snapshots, backups, or audit entries. Rollback to the
+published RC.5 binary closes as soon as the first unsupported capability
+activation (ID 1, 2, or 3) commits, even before an ID 3 revert: RC.5 boots
+with an empty capability registry and rejects any active capability absent
+from that registry. IDs 1 and 2 can activate before ID 3.
 Every explicit-target `UpdatePreparedQuery` order must wait until the stopped
 `rc.3` to `rc.4` upgrade completes. Even when the target value is unchanged,
 the new processor records target fields in the audit log, so old and new voters
