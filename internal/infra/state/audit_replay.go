@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -15,8 +16,10 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
+	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -118,10 +121,46 @@ func NewAuditReplayer(logger logging.Logger, auditKey string) (*AuditReplayer, e
 }
 
 func (r *AuditReplayer) Close() error {
-	err := r.store.Close()
-	_ = os.RemoveAll(r.dir)
+	if r.store == nil {
+		return nil
+	}
+	err := errors.Join(r.store.Close(), os.RemoveAll(r.dir))
+	r.store, r.machine, r.dir = nil, nil, ""
 
 	return err
+}
+
+type auditReplayLogCursor struct {
+	cursor.Cursor[*commonpb.Log]
+
+	reader *dal.ReadHandle
+	store  *dal.Store
+	dir    string
+}
+
+func (c *auditReplayLogCursor) Close() error {
+	return errors.Join(c.Cursor.Close(), c.reader.Close(), c.store.Close(), os.RemoveAll(c.dir))
+}
+
+// Finish returns the logs already written by Replay in sequence order. The
+// cursor owns the temporary store and removes it on Close. After Finish succeeds,
+// the replayer releases its FSM and can no longer be used for replay.
+func (r *AuditReplayer) Finish(ctx context.Context) (cursor.Cursor[*commonpb.Log], error) {
+	if r.store == nil {
+		return nil, errors.New("audit replayer no longer owns its store")
+	}
+	reader, err := r.store.NewDirectReadHandle()
+	if err != nil {
+		return nil, err
+	}
+	logs, err := query.ReadLogsSince(ctx, reader, 0)
+	if err != nil {
+		return nil, errors.Join(err, reader.Close())
+	}
+	result := &auditReplayLogCursor{Cursor: logs, reader: reader, store: r.store, dir: r.dir}
+	r.store, r.machine, r.dir = nil, nil, ""
+
+	return result, nil
 }
 
 // LedgerInfos returns the persisted ledger policies produced solely by the
@@ -172,6 +211,7 @@ func (r *AuditReplayer) LedgerBoundaries() (map[string]*raftcmdpb.LedgerBoundari
 
 // Replay applies one successful audited proposal and returns the exact logs
 // produced by the canonical request processor. Call proposals in audit order.
+// The returned logs are read-only and only valid until the next Replay call.
 func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order, requiredCapabilities ...uint32) ([]*commonpb.Log, error) {
 	buffer := r.machine.writeSet
 	buffer.Reset(at)
@@ -224,10 +264,5 @@ func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order
 		return nil, fmt.Errorf("committing audited orders: %w", err)
 	}
 
-	logs := make([]*commonpb.Log, len(result.CreatedLogs))
-	for i, log := range result.CreatedLogs {
-		logs[i] = log.CloneVT()
-	}
-
-	return logs, nil
+	return result.CreatedLogs, nil
 }

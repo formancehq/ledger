@@ -142,7 +142,7 @@ func TestVerifyAuditHashChain_SigningFoldIgnoresLegacyReplayReferences(t *testin
 	folds := newChainVerifierFolds()
 	folds.signing = verifier
 
-	_, err = checker.verifyAuditHashChain(context.Background(), handle, checkerTestAuditKey, newChainBoundState(), folds, func(*servicepb.CheckStoreEvent) {})
+	_, err = checker.verifyAuditHashChain(context.Background(), handle, checkerTestAuditKey, newCheckerTestAuditReplayer(t), newChainBoundState(), folds, func(*servicepb.CheckStoreEvent) {})
 	require.NoError(t, err)
 
 	require.NotContains(t, verifier.keys, "legacy-key",

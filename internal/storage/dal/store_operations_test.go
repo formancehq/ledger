@@ -3,9 +3,11 @@ package dal
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cockroachdb/pebble/v2"
+	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
 
@@ -185,6 +187,57 @@ func TestStore_RestoreCheckpoint(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []byte("should-exist"), val)
 	require.NoError(t, closer.Close())
+}
+
+func TestStore_BlockCacheLifetime(t *testing.T) {
+	// Pebble reports process-wide cache-map allocations. Run serially so
+	// other tests opening or closing Pebble databases cannot change the probe.
+	probe, err := pebble.Open("probe", &pebble.Options{FS: vfs.NewMem()})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, probe.Close()) })
+	mapUsage := func(t *testing.T) string {
+		t.Helper()
+		_, manualMemory, ok := strings.Cut(probe.Metrics().String(), "Cgo memory usage:")
+		require.True(t, ok, "Pebble metrics must report manual allocations")
+		_, cacheMapField, ok := strings.Cut(manualMemory, "maps: ")
+		require.True(t, ok, "Pebble metrics must report block cache map allocations")
+		usage, _, ok := strings.Cut(cacheMapField, ",")
+		require.True(t, ok, "Pebble metrics must delimit the cache map field")
+
+		return usage
+	}
+	baseline := mapUsage(t)
+
+	t.Run("release after checkpoint restore and terminal close", func(t *testing.T) {
+		s := newTestStore(t)
+		require.NotEqual(t, baseline, mapUsage(t), "the open store must contribute measurable cache map memory")
+		key := []byte("checkpoint-key")
+		batch := s.OpenWriteSession()
+		require.NoError(t, batch.SetBytes(key, []byte("checkpoint-value")))
+		require.NoError(t, batch.Commit())
+		checkpointID, err := s.CreateSnapshot()
+		require.NoError(t, err)
+		require.NoError(t, s.RestoreCheckpoint(checkpointID))
+		value, closer, err := s.Get(key)
+		require.NoError(t, err)
+		require.Equal(t, []byte("checkpoint-value"), value)
+		require.NoError(t, closer.Close())
+
+		require.NoError(t, s.Close())
+		require.Equal(t, baseline, mapUsage(t), "terminal close must free the block cache maps")
+		require.NoError(t, s.Close())
+		require.ErrorIs(t, s.RestoreCheckpoint(checkpointID), ErrStoreClosed)
+	})
+
+	t.Run("release after constructor failure", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "not-a-directory")
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+		cfg := DefaultConfig()
+		cfg.WALFailoverDir = path
+		_, err := NewStore(t.TempDir(), logging.Testing(), noop.NewMeterProvider().Meter("test"), cfg)
+		require.ErrorContains(t, err, "creating WAL failover directory")
+		require.Equal(t, baseline, mapUsage(t), "a failed open must free the block cache maps")
+	})
 }
 
 func TestStore_RestoreCheckpoint_NonExistent(t *testing.T) {

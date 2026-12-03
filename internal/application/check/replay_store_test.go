@@ -8,6 +8,7 @@ import (
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -102,6 +103,77 @@ func TestReplayStoreVolumeAccumulation(t *testing.T) {
 	pair := readVolume(t, rs, key)
 	require.Equal(t, "150", pair.GetInput().ToBigInt().String())
 	require.Equal(t, "100", pair.GetOutput().ToBigInt().String())
+}
+
+func TestReplayStoreMaterializedVolumeStillAcceptsDeltasMovesAndDeletes(t *testing.T) {
+	t.Parallel()
+
+	rs := newTestReplayStore(t)
+	key := domain.NewVolumeKey("ledger", "old", "USD", "").Bytes()
+	moved := domain.NewVolumeKey("ledger", "new", "USD", "").Bytes()
+	readSteps := func(key []byte) int {
+		t.Helper()
+		iter, err := rs.db.NewIter(nil)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, iter.Close()) }()
+		rawKey := replayKey(replayPrefixVolume, key)
+		found := iter.SeekGE(rawKey)
+		require.NoError(t, iter.Error())
+		require.True(t, found)
+		require.Equal(t, rawKey, iter.Key())
+
+		return iter.Stats().ForwardStepCount[pebble.InternalIterCall]
+	}
+	fold := func(key []byte) *raftcmdpb.VolumePair {
+		t.Helper()
+		for range replayVolumeReadsPerFold - 1 {
+			_, err := rs.getPostCommitVolume(key)
+			require.NoError(t, err)
+		}
+		// In the active memtable, resolving a merge walks back over older
+		// entries. A materialized value stops at the initial seek. Check
+		// before flushing, which could collapse the operands on its own.
+		require.Positive(t, readSteps(key), "reads below the threshold still resolve merge operands")
+		value, err := rs.getPostCommitVolume(key)
+		require.NoError(t, err)
+		require.Zero(t, readSteps(key), "the threshold read must shadow the older merge operands")
+
+		return value
+	}
+	value, err := rs.getPostCommitVolume(key)
+	require.NoError(t, err)
+	require.Nil(t, value)
+
+	require.NoError(t, rs.AddVolumeDelta(key, big.NewInt(100), big.NewInt(10)))
+	require.NoError(t, rs.AddVolumeDelta(key, big.NewInt(5), big.NewInt(20)))
+	value = fold(key)
+	require.Equal(t, "105", value.GetInput().ToBigInt().String())
+	require.Equal(t, "30", value.GetOutput().ToBigInt().String())
+
+	require.NoError(t, rs.db.Flush())
+	require.NoError(t, rs.AddVolumeDelta(key, big.NewInt(3), big.NewInt(7)))
+	require.NoError(t, rs.AddVolumeDelta(moved, big.NewInt(11), big.NewInt(2)))
+	require.NoError(t, rs.MoveVolume(key, moved))
+	value = fold(moved)
+	require.Equal(t, "119", value.GetInput().ToBigInt().String())
+	require.Equal(t, "39", value.GetOutput().ToBigInt().String())
+
+	value, err = rs.GetVolume(key)
+	require.NoError(t, err)
+	require.Nil(t, value, "a moved volume must not reappear")
+	require.NoError(t, rs.DeleteVolume(moved))
+	value, err = rs.getPostCommitVolume(moved)
+	require.NoError(t, err)
+	require.Nil(t, value, "reading an absent volume must not recreate it")
+
+	require.NoError(t, rs.AddVolumeDelta(moved, big.NewInt(2), big.NewInt(0)))
+	value = fold(moved)
+	require.Equal(t, "2", value.GetInput().ToBigInt().String())
+	require.NoError(t, rs.deleteLedgerData("ledger"))
+	require.NoError(t, rs.AddVolumeDelta(moved, big.NewInt(3), big.NewInt(0)))
+	value, err = rs.GetVolume(moved)
+	require.NoError(t, err)
+	require.Equal(t, "3", value.GetInput().ToBigInt().String(), "a new ledger volume must not inherit the deleted base")
 }
 
 func TestReplayStoreVolumeMultipleKeys(t *testing.T) {

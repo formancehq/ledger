@@ -8,6 +8,45 @@ Its job is to verify audit-bound business truth and the persisted projections de
 
 `Checker.Check` runs four ordered phases: `pinCheckSnapshot` pins the primary-store snapshot and reads the log head from the primary Log key; `verifyCheckAudit` verifies the audit chain and builds the business oracle even when there are no logs; `replayLogs` scans logs once, emits replay findings and progress, and derives expected state; `compareProjections` checks stored rows against that state. The replay store and primary snapshot stay open through the projection phase. This ordering is part of the streamed event contract: audit findings precede replay progress, and projection findings follow it.
 
+## Replay memory and temporary storage
+
+The audit replayer already writes each reconstructed log to its disposable
+Pebble store as part of applying a verified proposal. When the audit walk ends,
+the replayer releases its FSM and passes ownership of the store to a log
+cursor. During `replayLogs`, the checker advances that cursor alongside the
+stored log keys and retains at most one expected log for comparison. Missing
+live rows do not shift the comparison to another sequence. Only the verified
+prefix can replace stored logs; after the prefix, the existing stored-log
+fallback and incomplete-verification findings still apply. The checker closes
+the cursor and removes the audit store on completion or failure of `replayLogs`.
+
+During post-commit volume verification, the independent replay reads the
+cumulative value after applying the current log's deltas and before any
+proposal-boundary purge. After 16 successful reads of a tracked key, it
+writes that same value back to its disposable store as the base for future
+deltas. The next verification folds only newer deltas instead of repeatedly
+merging the account's history. A fixed 256 KiB table tracks reuse so a one-off
+key normally needs no extra write. Collisions and replacement can shift when
+a write happens; the full key and replay bytes still determine what is
+written. A read of an absent volume does not create a row. A read or write
+failure aborts the check.
+
+Volume, account metadata and transaction comparisons merge the live and replay
+iterators in physical key order. Both stores sort by the same key bytes after
+their fixed prefixes. The checker compares the two current rows, including
+rows present on only one side, then advances the appropriate iterator. A
+decodable alias cannot stand in for the expected key. This removes the three
+whole-projection maps from each pass. Findings within these passes now follow
+key order and can be emitted before a later iterator failure; the failure
+itself is still reported.
+
+The two disposable Pebble stores coexist during log replay. Budget temporary
+disk space for both; this changes neither the primary store format nor the
+snapshot or backup contract. Audit-side indexes and other checker passes can
+still grow with the workload. To evaluate memory changes, measure the
+container peak, temporary disk peak and time to the end of the stream, then
+compare client latency and committed throughput under the same offered load.
+
 ## Numscript projection ownership
 
 `numscriptProjection` in `internal/application/check/numscript_projection.go`
@@ -54,7 +93,12 @@ message CheckStoreEvent {
 }
 ```
 
-The request is empty (the check always runs over the entire cluster state, single-pass). The response is streamed so errors surface immediately and large clusters don't have to wait for completion to see early signal. A single hash mismatch stops the walk for that branch (the chain is irrecoverably broken from that point); all other mismatches are non-fatal and the pass continues.
+The request is empty. The checker verifies the cluster state in the phases
+above and streams findings as it detects them. A hash mismatch truncates the
+verified audit prefix; see the ordering rule below for how later phases use
+that prefix. The checker reports read failures; the ordered projection
+comparisons report iterator failures as findings and stop comparing that
+projection.
 
 Entry point: `NewChecker(...).Check(ctx, callback)` (`Check()` in `internal/application/check/checker.go`). The checker takes a single Pebble read handle (`store.NewReadHandle()`) on the **main store**, so every pass observes a consistent point-in-time snapshot of it.
 
@@ -103,7 +147,13 @@ Notes:
 - **Physical key identity:** ledger metadata and both Numscript projections compare each decoded key's re-encoding with its stored bytes before using it as evidence for an expected row. In particular, a nonzero byte after the first NUL in the fixed-width ledger-name padding cannot stand in for the canonical row. The checker reports the alias and the missing canonical row in physical scan order followed by sorted missing keys. This adds one linear comparison per scanned row and does not change the persisted key format or normal readers.
 - **`compareIdempotencyOutcomes`** consumes a side-effect of `verifyAuditHashChain` (the expected-outcome map). The two are coupled by design — re-deriving the idempotency outcome means re-walking the chain anyway. `signingVerifier` is coupled the same way: its live-range fold rides inside the chain walk, which already classifies entries as successful or failed, rather than iterating the audit range a second time.
 - **`compareMirrorV2LogID` is a full equality check.** The FSM enforces a contiguous applied prefix (`processMirrorIngest` rejects any `v2LogId` gap with `ErrMirrorV2LogIDGap`), so at rest the stored EN-1550 high-water mark must be exactly `max(audited v2_log_id)`. Any divergence is flagged: `stored > max` claims a source log the audit never recorded; `stored < max` means the projection lost applied ground. A never-mirrored ledger has stored `0` and max `0` → equal → clean. There is no legacy/no-backfill leniency — pre-field clusters are unsupported. The comparison is driven from the **union** of stored boundary rows and audited-mirror ledgers, so a mirror ledger whose `Boundary` row is absent while it still has audited ingests (audited max > 0, no row) is treated as stored `0` and flagged — not silently skipped. The absent-row branch is suppressed only for a ledger audited as **deleted** (a `DeleteLedger` log replayed in the verified range, `deletedInReplay`): the DeleteLedger apply legitimately removes the boundary row, so its missing row is expected. Present-row equality still applies to every ledger.
-- **Order matters**: `verifyAuditHashChain` runs **first** among the chain-derived passes. A broken chain stops the walk before any downstream pass — running them with a tampered chain would produce noise from already-detected corruption.
+- **Order matters**: `verifyAuditHashChain` runs first among the chain-derived
+  passes. A hash break emits `HASH_MISMATCH` and stops the audit walk at the
+  verified prefix. Log replay continues: it uses the reconstructed log for
+  each sequence with a verified expectation and falls back to the stored log
+  otherwise. Passes that need a complete audit or replay report incomplete
+  verification or skip their final-state comparison, according to their
+  coverage contracts.
 
 ### Signing keys and signing config
 
@@ -427,9 +477,12 @@ A short list, because it matters for the threat model:
 
 ## Performance
 
-Single-pass forward iteration over the audit chain and the per-ledger log rows. Replay accumulates into a Pebble-backed scratch. There is no "fast" vs "thorough" mode toggle — the chain check is non-optional, and once you've paid for it, the projection compares are cheap by comparison.
-
-Cost is dominated by Pebble I/O over the audit and ledger-log ranges; expect it to scale linearly with the number of audit entries plus the number of replayed log payloads.
+The checker verifies the audit chain, replays the log stream, and scans the
+persisted projections. The audit and log replays use separate temporary Pebble
+stores. Transaction, volume and account metadata comparison reads each side in
+key order, so it does not load all projection rows into memory at once. Cost also
+depends on the number of projection rows and on storage contention with live
+traffic. See [replay memory and temporary storage](#replay-memory-and-temporary-storage).
 
 ## Adding a new projection
 

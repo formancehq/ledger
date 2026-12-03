@@ -2,6 +2,7 @@ package state
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,36 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
+
+func TestAuditReplayerFinishTransfersTemporaryLogStore(t *testing.T) {
+	t.Parallel()
+
+	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+	dir := replayer.store.DataDir()
+	for i, ledger := range []string{"first", "second"} {
+		_, err := replayer.Replay(&commonpb.Timestamp{Data: uint64(i + 1)}, []*raftcmdpb.Order{
+			createLedgerOrderWithAccountTypes(ledger, nil),
+		})
+		require.NoError(t, err)
+	}
+	logs, err := replayer.Finish(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, logs.Close())
+		require.NoDirExists(t, dir)
+	})
+	require.NoError(t, replayer.Close(), "the log cursor now owns the store")
+	for i, ledger := range []string{"first", "second"} {
+		log, err := logs.Next()
+		require.NoError(t, err)
+		require.Equal(t, uint64(i+1), log.GetSequence())
+		require.Equal(t, ledger, log.GetPayload().GetCreateLedger().GetName())
+	}
+	_, err = logs.Next()
+	require.ErrorIs(t, err, io.EOF)
+}
 
 func TestAuditReplayerDisablesWAL(t *testing.T) {
 	t.Parallel()

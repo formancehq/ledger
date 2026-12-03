@@ -75,13 +75,27 @@ until the independent [challenge](../contributing/ai-audit-challenge.md) at the
 same SHA tries to disprove it. Preserve stable finding identities and keep one
 root cause across multiple affected passes or callers.
 
+The ordered audit log cursor is backed only by the disposable store of the
+isolated replay. With a missing interior live row, require both the gap signal
+and correct matching of the next row by sequence. With a late audit break,
+require the independent log-payload signal in the verified prefix and no
+audit-derived substitution past it. The projection merge must join on raw
+keys, retain unmatched rows on either side, and distinguish iterator failure
+from an exhausted side. Compare diagnostics within each pass without assuming
+their historical order.
+
+Post-commit verification may persist a new merge base only in the disposable
+replay store. Require that it use the cumulative replay bytes before the
+proposal-boundary purge, independent of the stored snapshot under test. Probe
+later deltas, moves and deletes, and confirm a missing volume stays absent.
+
 ## Production source map
 
 | Boundary | Sources and required evidence |
 | --- | --- |
 | Pass selection and verdict | `internal/application/check/checker.go`: trace `Check`, every comparison and early exit. Inventory current calls, not a frozen count from the documentation table. `Check` returns execution errors and emits corruption through its callback; progress and a nil return are not alone a healthy verdict. |
 | Source chain and bounds | `verifyAuditHashChain`, `newProposalBoundaryReader`, `internal/query/audit.go`, `log.go`, `applied_proposal.go`, `internal/infra/state/audit_envelope.go`, `batch.go`, `machine.go`: identify entry/item/log/proposal key ranges and cardinalities, hash inputs and the verified source of replay inputs. Include first/last inclusivity and iterator terminal errors. |
-| Reconstruction | `checker.go`, `replay_store.go`, `internal/domain/replay/`, `internal/domain/processing/processor*.go`: establish order-to-log-to-projection provenance. Inspect producer code to establish semantics and correlated defects, without treating producer agreement as an independent oracle. |
+| Reconstruction | `checker.go`, `audit_expectation.go`, `projection_merge.go`, `replay_store.go`, `internal/domain/replay/`, `internal/domain/processing/processor*.go`: establish order-to-log-to-projection provenance. Inspect producer code to establish semantics and correlated defects, without treating producer agreement as an independent oracle. |
 | Projection coverage | Inventory volumes, metadata, transactions and post-commit volumes, reversions, exclusions, idempotency outcomes, indexes, mirror position, numscript content/latest pointers, ledger presence/schema/account types/boundaries/references, signing and query checkpoints from actual calls. For query checkpoints include live rows, the next-ID allocator and schedule; derive the allocator from all audited creations even after deletion, and fold schedule set/delete in order. Map each field to expected-source and stored-row scans, including deletion and unmatched rows. This discovery list must be refreshed on the audited SHA. |
 | Storage boundary | `internal/storage/dal/`, `internal/infra/attributes/`: primary snapshot and cursor semantics. The checker does not read peer-store data for a verdict. Broad globs are counterevidence sources, not a general storage or index audit. |
 | Result consumption | `internal/adapter/grpc/server_bucket.go` (`CheckStore`), `server_restore.go` (`CheckRestore`), `cmd/ledgerctl/store/check.go`, `bootstrap.go`: trace events, transport errors and final decisions. A staged store has no peer readstore; it cannot certify peer contents. Restore correctness itself belongs to the persistence domain. |

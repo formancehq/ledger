@@ -288,6 +288,13 @@ The `Store` (`internal/storage/dal/store.go`) manages the Pebble database lifecy
 - **Audit**: `ListAuditEntries`
 - **Snapshots**: `CreateSnapshot`, `CreateBackup`
 
+`NewStore` creates a `Store` that owns one reference to its Pebble block cache.
+Each open database holds its own reference. The store keeps its reference across
+checkpoint restore, including a failed reopen that leaves it without an open
+database. Constructor failures release the initial reference; terminal `Close`
+closes the database and releases the store's reference once. `RestoreCheckpoint`
+on a closed store returns `ErrStoreClosed` without touching the directories.
+
 The `Batch` (`internal/storage/dal/batch.go`) provides atomic write operations:
 
 - `SetAppliedIndex` / `SetLastAppliedTimestamp` — Raft progress tracking

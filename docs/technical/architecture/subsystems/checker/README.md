@@ -8,6 +8,11 @@ see [audit-chain.md](audit-chain.md) for the trust boundary.
 
 The checker (`internal/application/check`) is the integrity verification subsystem. It does **not** sit on the request path — it is invoked on demand via gRPC (`BucketService.CheckStore`) and produces a stream of `CheckStoreEvent`s describing any divergence between the persisted projections and what the audit chain says they should hold.
 
+The checker reads reconstructed audit logs from its disposable Pebble store
+and compares transactions, volumes and account metadata with ordered
+iterators. See [replay memory and temporary storage](checker.md#replay-memory-and-temporary-storage)
+for the lifetime of those stores and the resource trade-off.
+
 Account metadata and transaction comparison report malformed canonical keys as
 typed mismatch events, including surplus rows with valid protobuf values; see
 [the verification passes](checker.md#the-verification-passes).

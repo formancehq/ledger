@@ -12,6 +12,7 @@ import (
 
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/holiman/uint256"
+	"github.com/zeebo/xxh3"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -45,13 +46,13 @@ const (
 	txOpBatch      = 0x05 // [txOpBatch][(uint32 len)(op)]* — ordered ops deferred by a partial merge (includesBase=false)
 )
 
-// replayStore is a temporary Pebble DB that stores replay state (volumes,
-// metadata, transactions) on disk instead of in memory. This prevents OOM
-// with large datasets and uses Pebble merge operators to avoid read-modify-write
-// during replay — all writes are append-only.
+// replayStore keeps replay projections in a temporary Pebble DB. Merge
+// operators apply deltas without a read; post-commit verification periodically
+// materializes the cumulative value of frequently read volumes.
 type replayStore struct {
-	db      *pebble.DB
-	tempDir string
+	volumeReadCounters replayVolumeReadCounters
+	db                 *pebble.DB
+	tempDir            string
 }
 
 func newReplayStore() (*replayStore, error) {
@@ -154,9 +155,20 @@ func (s *replayStore) AddVolumeDelta(canonicalKey []byte, inputDelta, outputDelt
 	return s.db.Merge(key, data, pebble.NoSync)
 }
 
-// getVolume reads the current accumulated volume for a canonical key.
+// GetVolume reads the current accumulated volume without updating the store.
 // Returns nil if the key does not exist.
 func (s *replayStore) GetVolume(canonicalKey []byte) (*raftcmdpb.VolumePair, error) {
+	return s.readReplayVolume(canonicalKey, false)
+}
+
+// getPostCommitVolume can materialize the cumulative replay value as the base
+// for future deltas. Only sequential post-commit verification takes this path.
+// The value comes from the replay store, not the log snapshot being checked.
+func (s *replayStore) getPostCommitVolume(canonicalKey []byte) (*raftcmdpb.VolumePair, error) {
+	return s.readReplayVolume(canonicalKey, true)
+}
+
+func (s *replayStore) readReplayVolume(canonicalKey []byte, materialize bool) (*raftcmdpb.VolumePair, error) {
 	key := replayKey(replayPrefixVolume, canonicalKey)
 
 	val, closer, err := s.db.Get(key)
@@ -168,14 +180,58 @@ func (s *replayStore) GetVolume(canonicalKey []byte) (*raftcmdpb.VolumePair, err
 		return nil, fmt.Errorf("reading volume: %w", err)
 	}
 
-	defer func() { _ = closer.Close() }()
+	defer func() { _ = closer.Close() }() // Retain the borrowed value through Set.
 
 	pair := &raftcmdpb.VolumePair{}
 	if err := pair.UnmarshalVT(val); err != nil {
 		return nil, fmt.Errorf("unmarshaling volume: %w", err)
 	}
+	if materialize && s.volumeReadCounters.shouldFold(key) {
+		// Set copies these bytes and shadows older operands. A later Get
+		// only folds the deltas written since this materialization.
+		if err := s.db.Set(key, val, pebble.NoSync); err != nil {
+			return nil, fmt.Errorf("materializing replay volume: %w", err)
+		}
+	}
 
 	return pair, nil
+}
+
+const replayVolumeReadsPerFold = 16
+
+// The fixed 256 KiB table keeps only hashes and visit counts. Collisions and
+// replacement can affect when a value is folded, never which key or value is
+// read or written. Low reuse does not justify an extra scratch write.
+type replayVolumeReadCounters [4096][4]replayVolumeReadCounter
+
+type replayVolumeReadCounter struct {
+	hash  uint64
+	reads uint8
+}
+
+func (c *replayVolumeReadCounters) shouldFold(key []byte) bool {
+	hash := xxh3.Hash(key)
+	bucket := &c[hash&uint64(len(c)-1)]
+	replace := 0
+	for i := range bucket {
+		entry := &bucket[i]
+		if entry.reads != 0 && entry.hash == hash {
+			entry.reads++
+			if entry.reads == replayVolumeReadsPerFold {
+				entry.reads = 0
+
+				return true
+			}
+
+			return false
+		}
+		if entry.reads < bucket[replace].reads {
+			replace = i
+		}
+	}
+	bucket[replace] = replayVolumeReadCounter{hash: hash, reads: 1}
+
+	return false
 }
 
 // deleteVolume removes a volume entry from the replay store.

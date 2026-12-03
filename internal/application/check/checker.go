@@ -117,12 +117,14 @@ func auditComparableLog(log *commonpb.Log, sequence uint64) *commonpb.Log {
 // This makes downstream projection checks compare the stored checkpoint row to
 // its source Log row instead of to the audit replayer's necessarily-zero value.
 func auditReplayLogWithExecutionMetadata(expected, stored *commonpb.Log) *commonpb.Log {
-	ret := expected.CloneVT()
-	if expectedCP := ret.GetPayload().GetCreatedQueryCheckpoint(); expectedCP != nil {
-		if storedCP := stored.GetPayload().GetCreatedQueryCheckpoint(); storedCP != nil {
-			expectedCP.AppliedIndex = storedCP.GetAppliedIndex()
-		}
+	expectedCP := expected.GetPayload().GetCreatedQueryCheckpoint()
+	storedCP := stored.GetPayload().GetCreatedQueryCheckpoint()
+	if expectedCP == nil || storedCP == nil || expectedCP.GetAppliedIndex() == storedCP.GetAppliedIndex() {
+		// Other replay readers treat the log as immutable.
+		return expected
 	}
+	ret := expected.CloneVT()
+	ret.GetPayload().GetCreatedQueryCheckpoint().AppliedIndex = storedCP.GetAppliedIndex()
 
 	return ret
 }
@@ -236,7 +238,7 @@ func (c *Checker) pinCheckSnapshot() (*dal.ReadHandle, uint64, error) {
 
 // verifyCheckAudit verifies the complete audit chain, including histories
 // containing only rejected proposals and no log rows.
-func (c *Checker) verifyCheckAudit(ctx context.Context, snap dal.PebbleReader, callback func(*servicepb.CheckStoreEvent)) (*chainBoundState, chainVerifierFolds, *auditVerification, error) {
+func (c *Checker) verifyCheckAudit(ctx context.Context, snap dal.PebbleReader, callback func(*servicepb.CheckStoreEvent)) (_ *chainBoundState, _ chainVerifierFolds, _ *auditVerification, retErr error) {
 	// chainBound aggregates the audit-derived state feeding
 	// verifySkippedOrder: references, reverted, metadata timeline,
 	// account-type timeline, per-ledger nextTxID counter, and the set
@@ -266,17 +268,37 @@ func (c *Checker) verifyCheckAudit(ctx context.Context, snap dal.PebbleReader, c
 	if err := c.verifyAuditItems(ctx, snap, callback); err != nil {
 		return nil, chainVerifierFolds{}, nil, fmt.Errorf("verifying audit item membership: %w", err)
 	}
-	auditExpected, err := c.verifyAuditHashChain(ctx, snap, string(auditKey), chainBound, folds, callback)
+	replayer, err := state.NewAuditReplayer(c.logger, string(auditKey))
+	if err != nil {
+		return nil, chainVerifierFolds{}, nil, fmt.Errorf("creating audit-derived replay: %w", err)
+	}
+	defer func() {
+		// Finish transfers ownership of the temporary store on success.
+		if err := replayer.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("closing audit-derived replay: %w", err))
+		}
+	}()
+	auditExpected, err := c.verifyAuditHashChain(ctx, snap, string(auditKey), replayer, chainBound, folds, callback)
 	if err != nil {
 		return nil, chainVerifierFolds{}, nil, fmt.Errorf("verifying audit hash chain: %w", err)
 	}
+	logs, err := replayer.Finish(ctx)
+	if err != nil {
+		return nil, chainVerifierFolds{}, nil, fmt.Errorf("opening audit-derived log stream: %w", err)
+	}
+	auditExpected.logs.source = logs
 
 	return chainBound, folds, auditExpected, nil
 }
 
 // replayLogs scans the pinned primary snapshot once and derives the state used
 // by the projection checks. The audit-derived logs remain the business oracle.
-func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay *replayStore, storedMaxLogSeq uint64, auditExpected *auditVerification, chainBound *chainBoundState, bounds *logBoundsVerifier, callback func(*servicepb.CheckStoreEvent)) (*checkReplayState, error) {
+func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay *replayStore, storedMaxLogSeq uint64, auditExpected *auditVerification, chainBound *chainBoundState, bounds *logBoundsVerifier, callback func(*servicepb.CheckStoreEvent)) (_ *checkReplayState, retErr error) {
+	defer func() {
+		if err := auditExpected.logs.source.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("closing audit-derived log stream: %w", err))
+		}
+	}()
 	expectedSkippable := auditExpected.skippable
 
 	proposalBoundaries, err := c.newProposalBoundaryReader(ctx, snap)
@@ -537,8 +559,15 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		// only the audit-derived log below when building expected projections.
 		// This prevents a coordinated edit of a Log payload and its derived rows
 		// from validating itself circularly.
-		if expectedLog, ok := auditExpected.logs[seq]; ok {
-			if !auditComparableLog(storedLog, seq).EqualVT(auditComparableLog(expectedLog, seq)) {
+		expectedLog, err := auditExpected.logs.find(ctx, seq)
+		if err != nil {
+			return nil, fmt.Errorf("reading audit-derived log at sequence %d: %w", seq, err)
+		}
+		if expectedLog != nil {
+			// Exact matches already agree on all audit-comparable fields. Only
+			// normalize rows that differ, so a healthy log usually needs no
+			// copies just for comparison.
+			if !storedLog.EqualVT(expectedLog) && !auditComparableLog(storedLog, seq).EqualVT(auditComparableLog(expectedLog, seq)) {
 				callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH,
 					fmt.Sprintf("stored log %d payload differs from the log derived from its chain-verified audit order", seq),
 					seq, "", "", ""))
@@ -820,6 +849,9 @@ func (c *Checker) compareProjections(ctx context.Context, snap dal.PebbleReader,
 	c.compareVolumes(ctx, snap, replay, excluded, callback)
 	c.compareMetadata(ctx, snap, replay, callback)
 	c.compareTransactions(ctx, snap, replay, callback)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	c.compareIndexes(compareIndexesScope{
 		reader:          snap,
@@ -885,7 +917,7 @@ func (c *Checker) compareProjections(ctx context.Context, snap dal.PebbleReader,
 		}
 	}
 
-	return nil
+	return ctx.Err()
 }
 
 // compareQueryCheckpointControls checks the allocator and scheduler values
@@ -1391,162 +1423,43 @@ func (e excludedVolumesSet) contains(key domain.VolumeKey) bool {
 // purged and never re-funded, and any live row for it is reported.
 func (c *Checker) compareVolumes(ctx context.Context, reader dal.PebbleReader, replay *replayStore, excluded excludedVolumesSet, callback func(*servicepb.CheckStoreEvent)) int {
 	errorCount := 0
-
-	// Collect live volumes
-	liveVolumes := make(map[string]*raftcmdpb.VolumePair)
-
-	liveIter, err := c.attrs.Volume.NewStreamingIter(reader, nil)
-	if err != nil {
+	emit := func(message string, key domain.VolumeKey) {
 		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-			fmt.Sprintf("failed to create live volume iterator: %v", err), 0, "", "", ""))
-
-		return 1
+			message, 0, key.LedgerName, key.Account, key.Asset))
+		errorCount++
 	}
 
-	for liveIter.Next() {
-		e := liveIter.Entry()
-		liveVolumes[string(e.CanonicalKey)] = e.Value
-	}
+	err := mergeProjection(ctx, reader, c.attrs.Volume, replay, replayPrefixVolume, "volume", decodeReplayVolume,
+		func(rawKey []byte, actual, expected *raftcmdpb.VolumePair) {
+			var key domain.VolumeKey
+			if err := key.Unmarshal(rawKey); err != nil {
+				emit(fmt.Sprintf("unparseable volume projection key %x: %v", rawKey, err), domain.VolumeKey{})
 
-	if err := liveIter.Close(); err != nil {
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-			fmt.Sprintf("closing live volume iterator: %v", err), 0, "", "", ""))
-
-		return 1
-	}
-
-	if err := liveIter.Err(); err != nil {
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-			fmt.Sprintf("live volume iterator error: %v", err), 0, "", "", ""))
-
-		return 1
-	}
-
-	// Collect replay volume deltas
-	replayDeltas := make(map[string]*raftcmdpb.VolumePair)
-
-	replayIter, err := replay.newPrefixIter(replayPrefixVolume)
-	if err != nil {
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-			fmt.Sprintf("failed to create replay volume iterator: %v", err), 0, "", "", ""))
-
-		return 1
-	}
-
-	for replayIter.First(); replayIter.Valid(); replayIter.Next() {
-		canonicalKey := replayIter.Key()[1:] // strip prefix byte
-
-		valBytes, valErr := replayIter.ValueAndErr()
-		if valErr != nil {
-			_ = replayIter.Close()
-
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-				fmt.Sprintf("reading replay volume: %v", valErr), 0, "", "", ""))
-
-			return 1
-		}
-
-		pair := &raftcmdpb.VolumePair{}
-		if err := pair.UnmarshalVT(valBytes); err != nil {
-			_ = replayIter.Close()
-
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-				fmt.Sprintf("unmarshaling replay volume: %v", err), 0, "", "", ""))
-
-			return 1
-		}
-
-		replayDeltas[string(canonicalKey)] = pair
-	}
-
-	if err := replayIter.Close(); err != nil {
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-			fmt.Sprintf("closing replay volume iterator: %v", err), 0, "", "", ""))
-
-		return 1
-	}
-
-	// Collect all keys
-	allKeys := make(map[string]struct{})
-	for k := range liveVolumes {
-		allKeys[k] = struct{}{}
-	}
-
-	for k := range replayDeltas {
-		allKeys[k] = struct{}{}
-	}
-
-	// Compare: expected = replayed state
-	for key := range allKeys {
-		if ctx.Err() != nil {
-			return errorCount
-		}
-
-		var vk domain.VolumeKey
-
-		if err := vk.Unmarshal([]byte(key)); err != nil {
-			// A persisted volume-projection key that no longer unmarshals is a
-			// corruption/tampering signal, not something to skip: silently
-			// continuing would let the malformed row escape verification entirely
-			// (invariant #7 — an impossible-by-design state must fail loudly). Emit
-			// a store error and move on; the key is unparseable, so there is no
-			// (ledger, account, asset) to compute an expectation against.
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-				fmt.Sprintf("unparseable volume projection key %x: %v", key, err), 0, "", "", ""))
-
-			errorCount++
-
-			continue
-		}
-
-		if replayDeltas[key] == nil && excluded.contains(vk) {
-			if actual := liveVolumes[key]; actual != nil {
-				callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-					fmt.Sprintf("volume row survives replay purge for %s/%s: got %s/%s",
-						vk.Account, vk.Asset, actual.GetInput().ToBigInt().String(), actual.GetOutput().ToBigInt().String()),
-					0, vk.LedgerName, vk.Account, vk.Asset))
-
-				errorCount++
+				return
 			}
 
-			continue
-		}
+			if expected == nil && excluded.contains(key) {
+				if actual != nil {
+					emit(fmt.Sprintf("volume row survives replay purge for %s/%s: got %s/%s",
+						key.Account, key.Asset, actual.GetInput().ToBigInt().String(), actual.GetOutput().ToBigInt().String()), key)
+				}
 
-		// Compute expected input/output
-		expectedInput := big.NewInt(0)
-		expectedOutput := big.NewInt(0)
+				return
+			}
 
-		if delta := replayDeltas[key]; delta != nil {
-			expectedInput = delta.GetInput().ToBigInt()
-			expectedOutput = delta.GetOutput().ToBigInt()
-		}
-
-		// Get actual
-		actualInput := big.NewInt(0)
-		actualOutput := big.NewInt(0)
-
-		if actual := liveVolumes[key]; actual != nil {
-			actualInput = actual.GetInput().ToBigInt()
-			actualOutput = actual.GetOutput().ToBigInt()
-		}
-
-		if expectedInput.Cmp(actualInput) != 0 {
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-				fmt.Sprintf("input mismatch for %s/%s: expected %s, got %s",
-					vk.Account, vk.Asset, expectedInput.String(), actualInput.String()),
-				0, vk.LedgerName, vk.Account, vk.Asset))
-
-			errorCount++
-		}
-
-		if expectedOutput.Cmp(actualOutput) != 0 {
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
-				fmt.Sprintf("output mismatch for %s/%s: expected %s, got %s",
-					vk.Account, vk.Asset, expectedOutput.String(), actualOutput.String()),
-				0, vk.LedgerName, vk.Account, vk.Asset))
-
-			errorCount++
-		}
+			expectedInput, expectedOutput := expected.GetInput().ToBigInt(), expected.GetOutput().ToBigInt()
+			actualInput, actualOutput := actual.GetInput().ToBigInt(), actual.GetOutput().ToBigInt()
+			if expectedInput.Cmp(actualInput) != 0 {
+				emit(fmt.Sprintf("input mismatch for %s/%s: expected %s, got %s",
+					key.Account, key.Asset, expectedInput.String(), actualInput.String()), key)
+			}
+			if expectedOutput.Cmp(actualOutput) != 0 {
+				emit(fmt.Sprintf("output mismatch for %s/%s: expected %s, got %s",
+					key.Account, key.Asset, expectedOutput.String(), actualOutput.String()), key)
+			}
+		})
+	if err != nil {
+		emit(err.Error(), domain.VolumeKey{})
 	}
 
 	return errorCount
@@ -1586,319 +1499,79 @@ func metaValueDisplay(v *commonpb.MetadataValue) string {
 // mismatch even when the renderings agree.
 func (c *Checker) compareMetadata(ctx context.Context, reader dal.PebbleReader, replay *replayStore, callback func(*servicepb.CheckStoreEvent)) int {
 	errorCount := 0
-
-	// Collect live metadata
-	liveMetadata := make(map[string]*commonpb.MetadataValue)
-
-	liveIter, err := c.attrs.Metadata.NewStreamingIter(reader, nil)
-	if err != nil {
+	emit := func(message string, key domain.MetadataKey) {
 		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-			fmt.Sprintf("failed to create live metadata iterator: %v", err), 0, "", "", ""))
-
-		return 1
+			message, 0, key.LedgerName, key.Account, ""))
+		errorCount++
 	}
 
-	for liveIter.Next() {
-		e := liveIter.Entry()
-		liveMetadata[string(e.CanonicalKey)] = e.Value
-	}
+	err := mergeProjection(ctx, reader, c.attrs.Metadata, replay, replayPrefixMetadata, "metadata", decodeReplayMetadata,
+		func(rawKey []byte, actual, expected *commonpb.MetadataValue) {
+			var key domain.MetadataKey
+			if err := key.Unmarshal(rawKey); err != nil {
+				emit(fmt.Sprintf("unparseable metadata projection key %x: %v", rawKey, err), domain.MetadataKey{})
 
-	if err := liveIter.Close(); err != nil {
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-			fmt.Sprintf("closing live metadata iterator: %v", err), 0, "", "", ""))
-
-		return 1
-	}
-
-	if err := liveIter.Err(); err != nil {
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-			fmt.Sprintf("live metadata iterator error: %v", err), 0, "", "", ""))
-
-		return 1
-	}
-
-	// Collect replay metadata state
-	type replayMeta struct {
-		deleted bool
-		value   *commonpb.MetadataValue // only valid when !deleted
-	}
-
-	replayEntries := make(map[string]replayMeta)
-
-	replayIter, err := replay.newPrefixIter(replayPrefixMetadata)
-	if err != nil {
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-			fmt.Sprintf("failed to create replay metadata iterator: %v", err), 0, "", "", ""))
-
-		return 1
-	}
-
-	for replayIter.First(); replayIter.Valid(); replayIter.Next() {
-		canonicalKey := replayIter.Key()[1:] // strip prefix byte
-
-		valBytes, valErr := replayIter.ValueAndErr()
-		if valErr != nil {
-			_ = replayIter.Close()
-
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-				fmt.Sprintf("reading replay metadata: %v", valErr), 0, "", "", ""))
-
-			return 1
-		}
-
-		if len(valBytes) == 0 {
-			continue
-		}
-
-		if valBytes[0] == metaFlagDeleted {
-			replayEntries[string(canonicalKey)] = replayMeta{deleted: true}
-		} else {
-			mv := &commonpb.MetadataValue{}
-			if err := mv.UnmarshalVT(valBytes[1:]); err != nil {
-				_ = replayIter.Close()
-
-				callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-					fmt.Sprintf("unmarshaling replay metadata value: %v", err), 0, "", "", ""))
-
-				return 1
+				return
 			}
 
-			replayEntries[string(canonicalKey)] = replayMeta{value: mv}
-		}
-	}
-
-	if err := replayIter.Close(); err != nil {
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-			fmt.Sprintf("closing replay metadata iterator: %v", err), 0, "", "", ""))
-
-		return 1
-	}
-
-	// Collect all keys
-	allKeys := make(map[string]struct{})
-	for k := range liveMetadata {
-		allKeys[k] = struct{}{}
-	}
-
-	for k := range replayEntries {
-		allKeys[k] = struct{}{}
-	}
-
-	// Compare
-	for key := range allKeys {
-		if ctx.Err() != nil {
-			return errorCount
-		}
-
-		var mk domain.MetadataKey
-
-		if err := mk.Unmarshal([]byte(key)); err != nil {
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-				fmt.Sprintf("unparseable metadata projection key %x: %v", key, err), 0, "", "", ""))
-
-			errorCount++
-
-			continue
-		}
-
-		// Compute expected value
-		var expectedValue *commonpb.MetadataValue
-		expectedExists := false
-
-		if rm, hasReplay := replayEntries[key]; hasReplay && !rm.deleted {
-			expectedValue = rm.value
-			expectedExists = true
-		}
-
-		// Get actual
-		actualValue, actualExists := liveMetadata[key]
-
-		if expectedExists != actualExists {
-			if expectedExists {
-				callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-					fmt.Sprintf("metadata missing for %s/%s: expected %s",
-						mk.Account, mk.Key, metaValueDisplay(expectedValue)),
-					0, mk.LedgerName, mk.Account, ""))
-			} else {
-				callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-					fmt.Sprintf("unexpected metadata for %s/%s: got %s",
-						mk.Account, mk.Key, metaValueDisplay(actualValue)),
-					0, mk.LedgerName, mk.Account, ""))
+			switch {
+			case expected != nil && actual == nil:
+				emit(fmt.Sprintf("metadata missing for %s/%s: expected %s", key.Account, key.Key, metaValueDisplay(expected)), key)
+			case expected == nil && actual != nil:
+				emit(fmt.Sprintf("unexpected metadata for %s/%s: got %s", key.Account, key.Key, metaValueDisplay(actual)), key)
+			case expected != nil && !expected.EqualVT(actual):
+				emit(fmt.Sprintf("metadata mismatch for %s/%s: expected %s, got %s",
+					key.Account, key.Key, metaValueDisplay(expected), metaValueDisplay(actual)), key)
 			}
-
-			errorCount++
-		} else if expectedExists && !expectedValue.EqualVT(actualValue) {
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-				fmt.Sprintf("metadata mismatch for %s/%s: expected %s, got %s",
-					mk.Account, mk.Key, metaValueDisplay(expectedValue), metaValueDisplay(actualValue)),
-				0, mk.LedgerName, mk.Account, ""))
-
-			errorCount++
-		}
+		})
+	if err != nil {
+		emit(err.Error(), domain.MetadataKey{})
 	}
 
 	return errorCount
 }
 
-// compareTransactions compares replayed transaction states against the live
-// rows.
-//
-// Compared to compareVolumes / compareMetadata, this pass historically only
-// iterated the replay set, so a transaction present in the live store
-// without a matching log entry (fabricated state, corruption, FSM bug) went
-// undetected. The fix in #347 widens allKeys to the union with live and
-// instruments every abort path with an error event so that swallowed
-// iterator/unmarshal failures cannot make the check look clean.
+// compareTransactions compares the union of replayed and live transaction
+// states. A live-only row has no matching audited transaction; a replay-only
+// row is missing from the primary store. Read failures emit a finding too.
 func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleReader, replay *replayStore, callback func(*servicepb.CheckStoreEvent)) int {
 	errorCount := 0
-
-	emitErr := func(msg string) {
-		callback(errorEventWithTx(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH, msg, "", 0))
+	emit := func(message string, key domain.TransactionKey) {
+		callback(errorEventWithTx(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH,
+			message, key.LedgerName, key.ID))
+		errorCount++
 	}
 
-	// Collect live transaction states up-front so that fabricated entries
-	// (live without replay) are part of allKeys.
-	liveTx := make(map[string]*commonpb.TransactionState)
+	err := mergeProjection(ctx, reader, c.attrs.Transaction, replay, replayPrefixTransaction, "transaction", decodeReplayTransaction,
+		func(rawKey []byte, actual, expected *commonpb.TransactionState) {
+			var key domain.TransactionKey
+			if err := key.Unmarshal(rawKey); err != nil {
+				emit(fmt.Sprintf("unparseable transaction projection key %x: %v", rawKey, err), domain.TransactionKey{})
 
-	liveIter, err := c.attrs.Transaction.NewStreamingIter(reader, nil)
-	if err != nil {
-		emitErr(fmt.Sprintf("failed to create live transaction iterator: %v", err))
-
-		return 1
-	}
-
-	for liveIter.Next() {
-		e := liveIter.Entry()
-		liveTx[string(e.CanonicalKey)] = e.Value
-	}
-
-	if err := liveIter.Close(); err != nil {
-		emitErr(fmt.Sprintf("closing live transaction iterator: %v", err))
-
-		return 1
-	}
-
-	if err := liveIter.Err(); err != nil {
-		emitErr(fmt.Sprintf("live transaction iterator error: %v", err))
-
-		return 1
-	}
-
-	// Collect replay transaction states.
-	replayTx := make(map[string]*commonpb.TransactionState)
-
-	replayIter, err := replay.newPrefixIter(replayPrefixTransaction)
-	if err != nil {
-		emitErr(fmt.Sprintf("failed to create replay transaction iterator: %v", err))
-
-		return 1
-	}
-
-	for replayIter.First(); replayIter.Valid(); replayIter.Next() {
-		canonicalKey := replayIter.Key()[1:]
-
-		valBytes, valErr := replayIter.ValueAndErr()
-		if valErr != nil {
-			_ = replayIter.Close()
-			emitErr(fmt.Sprintf("reading replay transaction value: %v", valErr))
-
-			return 1
-		}
-
-		// Values are prefixed with txOpFinalized tag from the merger's Finish output.
-		if len(valBytes) == 0 || valBytes[0] != txOpFinalized {
-			_ = replayIter.Close()
-			emitErr(fmt.Sprintf("malformed replay transaction tag at key %x", canonicalKey))
-
-			return 1
-		}
-
-		state := &commonpb.TransactionState{}
-		if err := state.UnmarshalVT(valBytes[1:]); err != nil {
-			_ = replayIter.Close()
-			emitErr(fmt.Sprintf("unmarshaling replay transaction at key %x: %v", canonicalKey, err))
-
-			return 1
-		}
-
-		replayTx[string(canonicalKey)] = state
-	}
-
-	if err := replayIter.Close(); err != nil {
-		emitErr(fmt.Sprintf("closing replay transaction iterator: %v", err))
-
-		return 1
-	}
-
-	// Collect all keys to check: replay ∪ live.
-	allKeys := make(map[string]struct{})
-	for k := range replayTx {
-		allKeys[k] = struct{}{}
-	}
-
-	for k := range liveTx {
-		allKeys[k] = struct{}{}
-	}
-
-	for key := range allKeys {
-		if ctx.Err() != nil {
-			return errorCount
-		}
-
-		var tk domain.TransactionKey
-		if err := tk.Unmarshal([]byte(key)); err != nil {
-			emitErr(fmt.Sprintf("unparseable transaction projection key %x: %v", key, err))
-
-			errorCount++
-
-			continue
-		}
-
-		// Expected: the replayed state. Stays nil when only the live store has
-		// the entry (fabricated state).
-		var expected *commonpb.TransactionState
-		if rs, ok := replayTx[key]; ok {
-			expected = rs
-		}
-
-		actualState := liveTx[key]
-
-		if expected == nil {
-			if actualState != nil {
-				callback(errorEventWithTx(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH,
-					fmt.Sprintf("unexpected transaction in live store for tx %d (no matching log)", tk.ID),
-					tk.LedgerName, tk.ID))
-
-				errorCount++
+				return
 			}
 
-			continue
-		}
+			if expected == nil {
+				emit(fmt.Sprintf("unexpected transaction in live store for tx %d (no matching log)", key.ID), key)
 
-		if actualState == nil {
-			callback(errorEventWithTx(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH,
-				fmt.Sprintf("transaction state missing for tx %d", tk.ID),
-				tk.LedgerName, tk.ID))
+				return
+			}
+			if actual == nil {
+				emit(fmt.Sprintf("transaction state missing for tx %d", key.ID), key)
 
-			errorCount++
+				return
+			}
 
-			continue
-		}
-
-		// Normalize empty metadata map to nil so that proto.Equal does not
-		// treat nil vs empty map as a mismatch.
-		// todo: this should be handled at source
-		normalizeTransactionState(expected)
-		normalizeTransactionState(actualState)
-
-		if !proto.Equal(expected, actualState) {
-			callback(errorEventWithTx(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH,
-				fmt.Sprintf("transaction state mismatch for tx %d: expected %s, got %s",
-					tk.ID, expected.String(), actualState.String()),
-				tk.LedgerName, tk.ID))
-
-			errorCount++
-		}
+			// Protobuf comparison treats nil and empty metadata as equal after normalization.
+			normalizeTransactionState(expected)
+			normalizeTransactionState(actual)
+			if !proto.Equal(expected, actual) {
+				emit(fmt.Sprintf("transaction state mismatch for tx %d: expected %s, got %s",
+					key.ID, expected.String(), actual.String()), key)
+			}
+		})
+	if err != nil {
+		emit(err.Error(), domain.TransactionKey{})
 	}
 
 	return errorCount
@@ -1917,8 +1590,8 @@ func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleRead
 //
 // A missing, extra, duplicated, unparsable, or divergent row is tampering (or
 // an FSM projection bug) and emits CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH.
-// Returns a non-nil error only on a replay-store read failure (checker
-// infrastructure fault), which the caller surfaces as fatal.
+// Returns a non-nil error on replay-store read or write failure, which the
+// caller surfaces as a fatal checker error.
 func compareTransactionPostCommitVolumes(
 	ledgerName string,
 	seq uint64,
@@ -1979,7 +1652,7 @@ func compareTransactionPostCommitVolumes(
 
 			keyBytes := domain.NewVolumeKey(ledgerName, account, posting.GetAsset(), posting.GetColor()).Bytes()
 
-			pair, err := replay.GetVolume(keyBytes)
+			pair, err := replay.getPostCommitVolume(keyBytes)
 			if err != nil {
 				return fmt.Errorf("reading replay volume for post-commit check tx %d: %w", tx.GetId(), err)
 			}
@@ -2107,13 +1780,14 @@ type auditBoundaryExpectation struct {
 type auditVerification struct {
 	boundaries auditBoundaryExpectation
 	skippable  map[uint64]*expectedSkippableOrder
-	logs       map[uint64]*commonpb.Log
+	logs       auditExpectedLogs
 }
 
 func (c *Checker) verifyAuditHashChain(
 	ctx context.Context,
 	reader dal.PebbleReader,
 	auditKey string,
+	replayer *state.AuditReplayer,
 	chainBound *chainBoundState,
 	folds chainVerifierFolds,
 	callback func(*servicepb.CheckStoreEvent),
@@ -2125,17 +1799,12 @@ func (c *Checker) verifyAuditHashChain(
 
 	defer func() { _ = auditCursor.Close() }()
 
-	replayer, err := state.NewAuditReplayer(c.logger, auditKey)
-	if err != nil {
-		return nil, fmt.Errorf("creating audit-derived replay: %w", err)
-	}
-	defer func() { _ = replayer.Close() }()
-
 	var (
-		lastHash   []byte
-		hashBuf    []byte
-		checked    uint64
-		generators = make(map[uint32]processing.HashGenerator, 2)
+		lastHash                []byte
+		hashBuf                 []byte
+		checked                 uint64
+		lastExpectedLogSequence uint64
+		generators              = make(map[uint32]processing.HashGenerator, 2)
 		// Frozen idempotency outcomes the projection should hold, re-derived
 		// from each verified audit entry and compared to SubIdempKeys below.
 		expectedIdem = make(map[idemExpectedKey]expectedIdempotency)
@@ -2144,14 +1813,13 @@ func (c *Checker) verifyAuditHashChain(
 		// re-derived from the chain-bound Order. Consumed by
 		// verifySkippedOrder during the log iteration loop.
 		expectedSkippable = make(map[uint64]*expectedSkippableOrder)
-		expectedLogs      = make(map[uint64]*commonpb.Log)
 		// hasVerifiedRange records whether the audit range is usable for the
 		// idempotency comparison. An empty audit history is a complete,
 		// verified range too: it legitimately has no expected outcomes, so
 		// every stored outcome is fabricated and must be reported.
 		hasVerifiedRange = true
 	)
-	result := &auditVerification{skippable: expectedSkippable, logs: expectedLogs}
+	result := &auditVerification{skippable: expectedSkippable}
 
 	for {
 		entry, err := auditCursor.Next()
@@ -2364,10 +2032,10 @@ func (c *Checker) verifyAuditHashChain(
 				}
 				reconcileReplayedChainBound(items, orders, logs, chainBound)
 				for _, log := range logs {
-					if _, duplicate := expectedLogs[log.GetSequence()]; duplicate {
-						return nil, fmt.Errorf("invariant: audit replay produced duplicate log sequence %d", log.GetSequence())
+					if log.GetSequence() <= lastExpectedLogSequence {
+						return nil, fmt.Errorf("invariant: audit replay produced log sequence %d after %d", log.GetSequence(), lastExpectedLogSequence)
 					}
-					expectedLogs[log.GetSequence()] = log
+					lastExpectedLogSequence = log.GetSequence()
 				}
 			} else {
 				// An incomplete replay cannot substantiate final ledger policy.

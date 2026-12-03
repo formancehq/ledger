@@ -144,7 +144,7 @@ type Store struct {
 	dbMu              sync.RWMutex // protects DB lifecycle (RestoreCheckpoint, Close)
 	snapshotMu        sync.Mutex   // serializes checkpoint creation (currentCheckPoint counter)
 	db                *pebble.DB
-	opts              *pebble.Options
+	opts              *pebble.Options // owns Cache when provided; nil after terminal Close
 	logger            logging.Logger
 	dataDir           string
 	currentCheckPoint uint64
@@ -439,6 +439,13 @@ func NewStore(
 ) (*Store, error) {
 	stallState := NewWriteStallState()
 	pebbleLogger := NewPebbleLogger(logger)
+	blockCache := pebble.NewCache(cfg.CacheSize)
+	storeOwnsCache := false
+	defer func() {
+		if !storeOwnsCache {
+			blockCache.Unref()
+		}
+	}()
 
 	opts := &pebble.Options{
 		Logger:             pebbleLogger,
@@ -452,7 +459,7 @@ func NewStore(
 		L0CompactionThreshold: cfg.L0CompactionThreshold,
 		L0StopWritesThreshold: cfg.L0StopWritesThreshold,
 		LBaseMaxBytes:         cfg.LBaseMaxBytes,
-		Cache:                 pebble.NewCache(cfg.CacheSize),
+		Cache:                 blockCache,
 
 		// 3) Table sizes and compression (per-level, configurable).
 		TargetFileSizes: cfg.BuildTargetFileSizes(),
@@ -632,6 +639,8 @@ func NewStore(
 
 	// Clean up any partial incoming checkpoint left by a crash during follower sync
 	store.cleanupIncomingRestore()
+
+	storeOwnsCache = true
 
 	return store, nil
 }
@@ -821,10 +830,17 @@ func CloseSafe(closeFn func() error) (err error) {
 	return closeFn()
 }
 
-// Close closes the Pebble database.
+// Close permanently closes the store and releases any block cache it owns.
 func (s *Store) Close() error {
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
+
+	opts := s.opts
+	s.opts = nil
+	if opts != nil && opts.Cache != nil {
+		// Keep the Store's reference until Pebble has dropped the DB's reference.
+		defer opts.Cache.Unref()
+	}
 
 	db := s.db
 	if db != nil {
@@ -1481,6 +1497,12 @@ func reconcileLiveAfterRestore(dataDir string, logger logging.Logger) error {
 func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
+
+	// A failed restore can leave db nil while retaining the options and cache
+	// for a retry. Terminal Close releases them and cannot be reversed here.
+	if s.opts == nil {
+		return ErrStoreClosed
+	}
 
 	checkpointDir := filepath.Join(s.dataDir, checkpointsDir, strconv.FormatUint(checkpointID, 10))
 
