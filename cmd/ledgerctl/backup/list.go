@@ -53,6 +53,7 @@ func runList(cmd *cobra.Command, _ []string) error {
 	}
 	if len(entries) == 0 {
 		pterm.Info.Println("No backup history found.")
+
 		return nil
 	}
 
