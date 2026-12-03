@@ -18,7 +18,7 @@ import (
 func TestSliceFlagPrecedenceThroughServiceExecute(t *testing.T) {
 	const helper = "LEDGER_SLICE_PRECEDENCE_HELPER"
 	if os.Getenv(helper) == "1" {
-		root := NewServiceRootCommand()
+		root := NewRootCommand()
 		run, _, err := root.Find([]string{"run"})
 		require.NoError(t, err)
 		run.RunE = func(cmd *cobra.Command, _ []string) error {

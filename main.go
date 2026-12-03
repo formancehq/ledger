@@ -7,6 +7,6 @@ import (
 )
 
 func main() {
-	rootCmd := server.NewServiceRootCommand()
+	rootCmd := server.NewRootCommand()
 	service.Execute(rootCmd)
 }
