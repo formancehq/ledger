@@ -661,6 +661,7 @@ ORDINAL=1 # Example: pod ordinal 1 is Raft node ID 2.
 OP_NS="REPLACE_WITH_OPERATOR_NAMESPACE"
 OP_DEPLOY="REPLACE_WITH_OPERATOR_DEPLOYMENT"
 RELEASE="REPLACE_WITH_OPERATOR_HELMRELEASE"
+PVC_DELETE_ANNOTATION="REPLACE_WITH_ACTIVE_PVC_ALLOW_DELETION_ANNOTATION"
 LEADER_POD="REPLACE_WITH_SURVIVING_LEADER_POD"
 OTHER_POD="REPLACE_WITH_OTHER_SURVIVING_POD"
 LEADER_NODE_ID="REPLACE_WITH_SURVIVING_LEADER_NODE_ID"
@@ -675,6 +676,8 @@ k -n "$NS" get statefulset "$ST" -o jsonpath='{.spec.persistentVolumeClaimRetent
 k -n "$NS" get pod "$POD" -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,STATUS:.status.phase
 k -n "$NS" get pvc "wal-${POD}" "data-${POD}" -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,PV:.spec.volumeName,STATUS:.status.phase'
 k -n "$OP_NS" get helmrelease "$RELEASE" -o jsonpath='{.spec.suspend}'
+k get validatingadmissionpolicybinding ledger-volume-protection-pvc
+k get validatingadmissionpolicy ledger-volume-protection-pvc -o jsonpath='{.spec.validations[0].message}'
 OP_REPLICAS=$(k -n "$OP_NS" get deployment "$OP_DEPLOY" -o jsonpath='{.spec.replicas}')
 OP_SELECTOR=$(k -n "$OP_NS" get deployment "$OP_DEPLOY" -o json | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')
 OP_PODS=$(k -n "$OP_NS" get pods -l "$OP_SELECTOR" -o name)
@@ -683,8 +686,12 @@ k -n "$NS" exec "$LEADER_POD" -c ledger -- ./ledgerctl cluster status
 ```
 
 Record the target pod UID, both PVC UIDs, both bound PV names, the HelmRelease
-`spec.suspend` value, and the operator Deployment replica count. Confirm the
-recorded operator selector matches its pods and `OP_REPLICAS` is greater than
+`spec.suspend` value, and the operator Deployment replica count. Read the active
+PVC policy's deletion message and set `PVC_DELETE_ANNOTATION` to the exact key
+it requires; the policy may belong to another operator release with a non-default
+Helm value. Stop if the active binding or required key cannot be verified before
+Raft removal. Confirm the recorded operator selector matches its pods and
+`OP_REPLICAS` is greater than
 zero; if it starts at zero, restore the operator through its normal deployment
 workflow before using this procedure. Record both surviving node IDs from the
 leader's membership list and confirm they match the selected pods. Confirm the
@@ -766,7 +773,7 @@ policy is `Retain`, leave the released PVs for separate storage cleanup; never
 reattach them to the replacement node.
 
 ```bash
-k -n "$NS" annotate pvc "wal-${POD}" "data-${POD}" formance.com/allow-deletion=true --overwrite
+k -n "$NS" annotate pvc "wal-${POD}" "data-${POD}" "${PVC_DELETE_ANNOTATION}=true" --overwrite
 k -n "$NS" delete pvc "wal-${POD}" "data-${POD}" --wait=true
 k -n "$NS" get pvc "wal-${POD}" "data-${POD}" --ignore-not-found
 ```
