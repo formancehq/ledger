@@ -804,6 +804,7 @@ target pod with `--join`. Wait for the target to catch up and become a voter.
 k -n "$OP_NS" scale deployment "$OP_DEPLOY" --replicas="$OP_REPLICAS"
 k -n "$OP_NS" rollout status deployment "$OP_DEPLOY"
 k -n "$NS" wait --for=create "statefulset/${ST}" --timeout=120s
+k -n "$NS" wait --for=create "pod/${POD}" --timeout=120s
 k -n "$NS" wait --for=condition=Ready "pod/${POD}" --timeout=180s
 k -n "$NS" rollout status "statefulset/${ST}" --timeout=300s
 k -n "$NS" get pvc "wal-${POD}" "data-${POD}" -o wide
