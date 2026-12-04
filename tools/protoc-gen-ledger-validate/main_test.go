@@ -141,6 +141,12 @@ Child later = 24 [(common.validate_nested_for_input) = true];
 Child earlier = 23 [(common.validate_nested_for_input) = true];`
 	fields += `
 oneof choice { option (common.required_oneof_for_input) = true; option (common.oneof_input_error_message) = "choice is required"; option (common.oneof_input_error_code) = "CHOICE_REQUIRED"; string text = 15; int32 number = 16; }`
+	fields += `
+oneof enum_choice {
+  option (common.oneof_input_rule) = { required: true error_message: "choice is required" error_code: "CHOICE_REQUIRED" };
+  Mode selected_mode = 30 [(common.input_rules) = { allowed_enum_values: { names: "MODE_ACTIVE" } error_message: "unsupported mode" error_code: "MODE_UNSUPPORTED" }];
+  Child selected_child = 31 [(common.input_rules) = { required: true error_message: "child value required" error_code: "CHILD_VALUE_REQUIRED" }, (common.validate_nested_for_input) = true];
+}`
 	if err := os.WriteFile(fixture, []byte(strings.Replace(definitions, "FIELD", fields, 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}

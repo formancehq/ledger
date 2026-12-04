@@ -568,12 +568,9 @@ func TestValidateOrder_LedgerName(t *testing.T) {
 	}
 }
 
-// TestValidateOrder_CreateIndexTarget pins EN-1472: a CreateIndex order must
-// target an IndexID the builder can backfill. ParseCanonical decodes any
-// well-formed IndexID (e.g. "metadata:TARGET_TYPE_LEDGER:<key>",
-// "account_builtin:ACCT_BUILTIN_INDEX_UNSPECIFIED"), so admission is the gate
-// that stops a permanently-unbuilt index from being persisted (from gRPC or
-// HTTP alike). Covers metadata targets and builtin enum values.
+// TestValidateOrder_CreateIndexTarget covers the generated admission gate for
+// IndexIDs the builder can backfill. ParseCanonical decodes unsupported IDs,
+// so admission must reject them before they are persisted.
 func TestValidateOrder_CreateIndexTarget(t *testing.T) {
 	t.Parallel()
 
@@ -599,6 +596,10 @@ func TestValidateOrder_CreateIndexTarget(t *testing.T) {
 		id      *commonpb.IndexID
 		wantErr error
 	}{
+		{name: "missing index ID is rejected", wantErr: ErrIndexTargetUnsupported},
+		{name: "missing index kind is rejected", id: &commonpb.IndexID{}, wantErr: ErrIndexTargetUnsupported},
+		{name: "nil metadata index is rejected", id: &commonpb.IndexID{Kind: &commonpb.IndexID_Metadata{}}, wantErr: ErrIndexTargetUnsupported},
+		{name: "unknown transaction builtin is rejected", id: indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex(999)), wantErr: ErrIndexTargetUnsupported},
 		{
 			name: "metadata index on ACCOUNT is valid",
 			id:   indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, "color"),

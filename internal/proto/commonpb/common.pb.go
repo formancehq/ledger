@@ -23039,18 +23039,36 @@ const file_common_proto_rawDesc = "" +
 	"\vtarget_type\x18\x01 \x01(\x0e2\x12.common.TargetTypeR\n" +
 	"targetType\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12(\n" +
-	"\x04type\x18\x03 \x01(\x0e2\x14.common.MetadataTypeR\x04type\"U\n" +
-	"\x0fMetadataIndexID\x12*\n" +
-	"\x06target\x18\x01 \x01(\x0e2\x12.common.TargetTypeR\x06target\x12\x10\n" +
-	"\x03key\x18\x02 \x01(\tR\x03key:\x04\xd8\xd5\"\x01\"\x94\x02\n" +
-	"\aIndexID\x12@\n" +
+	"\x04type\x18\x03 \x01(\x0e2\x14.common.MetadataTypeR\x04type\"\x8f\x02\n" +
+	"\x0fMetadataIndexID\x12\xe3\x01\n" +
+	"\x06target\x18\x01 \x01(\x0e2\x12.common.TargetTypeB\xb6\x01\xda\xd6\"\xb1\x01\n" +
+	"eindex target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)\x12\x18INDEX_TARGET_UNSUPPORTEDb.\n" +
+	"\x13TARGET_TYPE_ACCOUNT\n" +
+	"\x17TARGET_TYPE_TRANSACTIONR\x06target\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key:\x04\xd8\xd5\"\x01\"\xf1\t\n" +
+	"\aIndexID\x12\xb6\x03\n" +
 	"\n" +
-	"tx_builtin\x18\x01 \x01(\x0e2\x1f.common.TransactionBuiltinIndexH\x00R\ttxBuiltin\x12:\n" +
-	"\vlog_builtin\x18\x02 \x01(\x0e2\x17.common.LogBuiltinIndexH\x00R\n" +
-	"logBuiltin\x12F\n" +
-	"\x0faccount_builtin\x18\x03 \x01(\x0e2\x1b.common.AccountBuiltinIndexH\x00R\x0eaccountBuiltin\x125\n" +
-	"\bmetadata\x18\x04 \x01(\v2\x17.common.MetadataIndexIDH\x00R\bmetadata:\x04\xd8\xd5\"\x01B\x06\n" +
-	"\x04kind\"\xb2\x01\n" +
+	"tx_builtin\x18\x01 \x01(\x0e2\x1f.common.TransactionBuiltinIndexB\xf3\x02\xda\xd6\"\xee\x02\n" +
+	"eindex target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)\x12\x18INDEX_TARGET_UNSUPPORTEDb\xea\x01\n" +
+	"\x1aTX_BUILTIN_INDEX_REFERENCE\n" +
+	"\x1aTX_BUILTIN_INDEX_TIMESTAMP\n" +
+	"\x13TX_BUILTIN_INDEX_ID\n" +
+	"\x18TX_BUILTIN_INDEX_ADDRESS\n" +
+	"\x1fTX_BUILTIN_INDEX_SOURCE_ADDRESS\n" +
+	"$TX_BUILTIN_INDEX_DESTINATION_ADDRESS\n" +
+	"\x1cTX_BUILTIN_INDEX_INSERTED_AT\n" +
+	"\x1cTX_BUILTIN_INDEX_REVERTED_ATH\x00R\ttxBuiltin\x12\xdd\x01\n" +
+	"\vlog_builtin\x18\x02 \x01(\x0e2\x17.common.LogBuiltinIndexB\xa0\x01\xda\xd6\"\x9b\x01\n" +
+	"eindex target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)\x12\x18INDEX_TARGET_UNSUPPORTEDb\x18\n" +
+	"\x16LOG_BUILTIN_INDEX_DATEH\x00R\n" +
+	"logBuiltin\x12\xeb\x01\n" +
+	"\x0faccount_builtin\x18\x03 \x01(\x0e2\x1b.common.AccountBuiltinIndexB\xa2\x01\xda\xd6\"\x9d\x01\n" +
+	"eindex target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)\x12\x18INDEX_TARGET_UNSUPPORTEDb\x1a\n" +
+	"\x18ACCT_BUILTIN_INDEX_ASSETH\x00R\x0eaccountBuiltin\x12\xc4\x01\n" +
+	"\bmetadata\x18\x04 \x01(\v2\x17.common.MetadataIndexIDB\x8c\x01\xda\xd6\"\x83\x01\n" +
+	"eindex target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)\x12\x18INDEX_TARGET_UNSUPPORTED\x18\x01\xe8\xd6\"\x01H\x00R\bmetadata:\x04\xd8\xd5\"\x01B\x91\x01\n" +
+	"\x04kind\x12\x88\x01\xe2\xd6\"\x83\x01\n" +
+	"eindex target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)\x12\x18INDEX_TARGET_UNSUPPORTED\x18\x01\"\xb2\x01\n" +
 	"\x05Index\x12\x1f\n" +
 	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDR\x02id\x120\n" +
 	"\n" +

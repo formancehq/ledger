@@ -279,6 +279,11 @@ func (m *LedgerApplyOrder) ValidateInput() proto.ValidationError {
 			return err
 		}
 	}
+	if child := m.GetCreateIndex(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
 	if child := m.GetAddAccountType(); child != nil {
 		if err := child.ValidateInput(); err != nil {
 			return err
@@ -290,6 +295,30 @@ func (m *LedgerApplyOrder) ValidateInput() proto.ValidationError {
 		}
 	}
 	if child := m.GetExecuteNumscript(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *CreateIndexOrder) ValidateInputLocal() proto.ValidationError {
+	if m == nil || m.Id == nil {
+		return &proto.IndexTargetUnsupported{FieldError: proto.FieldError{Message: "raft.CreateIndexOrder", Path: "id", Rule: "required", PublicMessage: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)", Code: "INDEX_TARGET_UNSUPPORTED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *CreateIndexOrder) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetId(); child != nil {
 		if err := child.ValidateInput(); err != nil {
 			return err
 		}

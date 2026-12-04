@@ -9,7 +9,6 @@ import (
 	v2 "github.com/formancehq/ledger/v3/internal/adapter/v2"
 	"github.com/formancehq/ledger/v3/internal/adapter/v2/celrewrite"
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -44,10 +43,6 @@ func validateOrder(order *raftcmdpb.Order) error {
 	if err := validateOrderPreparedQuery(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
-	if err := validateOrderCreateIndex(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
-
 	if err := validateOrderMirrorSource(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
@@ -222,31 +217,6 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 		if err := o.GetNumscriptReference().ValidateInput(); err != nil {
 			return err
 		}
-	}
-
-	return nil
-}
-
-// validateOrderCreateIndex rejects a CreateIndex order for an IndexID the
-// builder has no backfill path for — which would otherwise be persisted as a
-// registry entry whose backfill never runs or completes. ParseCanonical
-// decodes any well-formed IndexID reachable from an HTTP/gRPC create body,
-// including unsupported enum values (e.g. metadata:TARGET_TYPE_LEDGER:<key>,
-// account_builtin:ACCT_BUILTIN_INDEX_UNSPECIFIED, log_builtin:...UNSPECIFIED),
-// so this gate covers every index kind via indexes.Supported.
-func validateOrderCreateIndex(order *raftcmdpb.Order) domain.Describable {
-	apply, ok := order.GetLedgerScoped().GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
-	if !ok {
-		return nil
-	}
-
-	ci, ok := apply.Apply.GetData().(*raftcmdpb.LedgerApplyOrder_CreateIndex)
-	if !ok {
-		return nil
-	}
-
-	if !indexes.Supported(ci.CreateIndex.GetId()) {
-		return ErrIndexTargetUnsupported
 	}
 
 	return nil
