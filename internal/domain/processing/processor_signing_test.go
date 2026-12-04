@@ -58,7 +58,7 @@ func TestProcessRegisterSigningKeyStrictCreate(t *testing.T) {
 			scope := NewMockScope(gomock.NewController(t))
 			scope.EXPECT().HasSigningKey("key-001").Return(existing)
 			if !existing {
-				scope.EXPECT().AddSigningKey("key-001", []byte{0xAB}, "parent")
+				scope.EXPECT().AddSigningKey("key-001", signaturepb.Algorithm_ALGORITHM_ED25519, []byte{0xAB}, "parent")
 			}
 			ctx := &Context{Scope: scope, requiredCapabilities: []uint32{uint32(capabilities.StrictSigningKeyCreate)}}
 			payload, processErr := processRegisterSigningKey(&raftcmdpb.RegisterSigningKeyOrder{

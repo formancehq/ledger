@@ -46,6 +46,7 @@ func verifierFor(algorithm signaturepb.Algorithm) (verifier, bool) {
 // so envelopes written by v3.0 remain valid without rewriting.
 func Supported(algorithm signaturepb.Algorithm) bool {
 	_, ok := verifierFor(algorithm)
+
 	return ok
 }
 
@@ -53,6 +54,7 @@ func Supported(algorithm signaturepb.Algorithm) bool {
 // algorithms are never treated as Ed25519, even if they use 32-byte keys.
 func ValidPublicKey(algorithm signaturepb.Algorithm, publicKey []byte) bool {
 	v, ok := verifierFor(algorithm)
+
 	return ok && v.validPublicKey(publicKey)
 }
 

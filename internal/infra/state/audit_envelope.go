@@ -180,7 +180,7 @@ func buildSignaturePayload(sb *signaturepb.SignedApplyBatch) []byte {
 	buf = appendLenBytes(buf, sb.GetSignature())
 	buf = appendLenBytes(buf, sb.GetPayload())
 	if sb.GetAlgorithm() != signaturepb.Algorithm_ALGORITHM_ED25519 {
-		buf = appendU32(buf, uint32(sb.GetAlgorithm()))
+		buf = appendU32(buf, uint32(sb.GetAlgorithm())) // #nosec G115 -- preserve all int32 enum bits in the audit preimage, including invalid values.
 	}
 
 	return buf

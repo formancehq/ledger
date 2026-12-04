@@ -348,6 +348,19 @@ proposal admission on the receiving server, so an older server may reject a
 new index-only token during a rolling upgrade, but mixed voters execute any
 accepted order identically. No capability ID or persisted migration is needed.
 
+Signature algorithm fields added to `RegisterSigningKeyOrder` and its audit log
+default to zero, which is the released Ed25519 encoding. Current admission
+rejects every nonzero registration algorithm, so it cannot produce a new
+committed key order. Mixed-version voters therefore apply all reachable
+registrations and existing audit entries identically. The versioned key prefix
+is only written by a nonzero order, and no such order is admitted in this
+change. A future algorithm activation must add a consensus capability or an
+equivalent stopped-upgrade boundary before it can commit a nonzero order; it
+must also prove replay, rollback, and retained-proof compatibility. The
+additive client envelope and response selector are handled before proposal
+submission and do not change this apply contract. No capability ID is needed
+for this preparatory change.
+
 Removing `FailureDetails()` from uncommitted failures changes only Go types in
 order processing. Every committed entry applies identically on old and new
 voters: the same order fails with the same reason, an uncommitted failure still

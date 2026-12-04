@@ -19,7 +19,7 @@ func TestVersionedRowRoundTripAndTruncation(t *testing.T) {
 	require.Equal(t, key, decoded)
 	require.Equal(t, "parent", parent)
 
-	for length := range len(row) {
+	for length := range row {
 		_, _, err := DecodeVersionedRow(row[:length])
 		require.ErrorIs(t, err, ErrInvalidVersionedRow)
 	}

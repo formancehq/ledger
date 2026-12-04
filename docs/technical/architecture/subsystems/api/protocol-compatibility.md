@@ -47,6 +47,17 @@ servers return `Unimplemented` (HTTP `404`) to a new client during a rolling
 upgrade; clients must wait for the server rollout before calling it. The read
 has no persisted, Raft, snapshot, backup, or audit format effect.
 
+The additive signature algorithm fields also retain revision 40. An absent or
+zero selector means Ed25519 in released envelopes and key records. Current
+servers reject nonzero algorithms before executing Apply or registering a key;
+no second algorithm is enabled. Discovery's repeated response-key list can
+advertise future signers while the singular field remains Ed25519 for older
+clients. An older server may ignore a nonzero response-algorithm request and
+answer with Ed25519 or no signature. A client requiring another algorithm must
+check the returned signed envelope and reject a mismatch. Future activation
+needs its own persisted-format and rolling-upgrade assessment before the first
+nonzero key or signature is committed.
+
 ## Wire contract and failure behavior
 
 `pkg/grpcprotocol.Version` is the compiled service protocol revision, currently
