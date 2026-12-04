@@ -744,7 +744,7 @@
       "description": "LedgerCRDStatus defines the observed state of a Ledger.",
       "properties": {
         "appliedIndexes": {
-          "description": "AppliedIndexes is the set of index identifiers (canonical form) the\noperator has created on this ledger, reconstructed from successful audit\ncreations attributed to this resource UID and matching the current index.\nThis is an observation, not deletion authority. Managed indexes must be\nchanged through spec.indexes, not manually replaced during reconciliation.",
+          "description": "AppliedIndexes is the observed set of CRD-supported index identifiers\n(canonical form), adjusted for successful commands in the last pass.\nThe current registry and spec, not this status field, determine mutations.",
           "items": {
             "type": "string"
           },
