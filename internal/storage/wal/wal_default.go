@@ -258,8 +258,9 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 	}
 
 	snap := &walpb.Snapshot{}
+	fresh := err != nil
 
-	if err == nil {
+	if !fresh {
 		s.logger.Infof("WAL creation completed, opening existing DefaultWAL")
 
 		// List valid snapshot records from the etcd WAL (source of truth).
@@ -399,81 +400,29 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 			return nil, fmt.Errorf("removing existing DefaultWAL directory: %w", err)
 		}
 
-		w, err := wal.Create(zapLogger, s.etcdWalDir, nil)
+		// The created WAL is used directly: it is ready for appending and holds
+		// no state to replay. Closing and reopening it would release the
+		// segment flock, which a child forked concurrently (os/exec) keeps
+		// holding until it execs, failing the reopen with fileutil.ErrLocked.
+		created, err := wal.Create(zapLogger, s.etcdWalDir, nil)
 		if err != nil {
 			return nil, fmt.Errorf("creating new DefaultWAL: %w", err)
 		}
 
-		// Close the DefaultWAL created by wal.Create() and reopen it with wal.Open()
-		// This is necessary because wal.Create() returns a DefaultWAL in write mode,
-		// and ReadAll() requires a DefaultWAL opened with wal.Open()
-		if err := w.Close(); err != nil {
-			return nil, fmt.Errorf("closing newly created DefaultWAL: %w", err)
+		if err := writeWALCreationMarker(markerFilePath); err != nil {
+			return nil, errors.Join(err, created.Close())
 		}
 
-		f, err := os.Create(markerFilePath) // #nosec G304 G703 -- A fixed marker name under the configured local WAL directory.
-		if err != nil {
-			return nil, fmt.Errorf("creating DefaultWAL creation completion marker: %w", err)
-		}
-
-		if err := f.Sync(); err != nil {
-			return nil, fmt.Errorf("syncing DefaultWAL creation completion marker: %w", err)
-		}
-
-		if err := f.Close(); err != nil {
-			return nil, fmt.Errorf("closing DefaultWAL creation completion marker: %w", err)
-		}
-
-		s.wal, err = wal.Open(zapLogger, s.etcdWalDir, snap)
-		if err != nil {
-			return nil, fmt.Errorf("opening newly created DefaultWAL: %w", err)
-		}
+		s.wal = created
 	}
 
 	readAllStart := time.Now()
 	repaired := false
-	s.logger.Infof("Loading WAL entries into memory")
-	_, s.hardState, s.entries, err = s.wal.ReadAll()
-	if err != nil {
-		if !errors.Is(err, io.ErrUnexpectedEOF) {
-			return nil, fmt.Errorf("reading DefaultWAL entries: %w", err)
-		}
-
-		// WAL has a partially written record from a crash (OOMKill, SIGKILL, power loss).
-		// The incomplete entries were never committed by Raft, so truncating is safe.
-		s.logger.Errorf("========================================")
-		s.logger.Errorf("WAL CORRUPTED: unexpected EOF detected")
-		s.logger.Errorf("Attempting automatic repair by truncating incomplete records...")
-		s.logger.Errorf("========================================")
-
-		closeErr := s.wal.Close()
-		if closeErr != nil {
-			s.logger.WithFields(map[string]any{"error": closeErr}).Errorf("Failed to close corrupted WAL before repair")
-		}
-
-		if !wal.Repair(zapLogger, s.etcdWalDir) {
-			return nil, errors.New("WAL repair failed after unexpected EOF — manual intervention required")
-		}
-
-		s.logger.Errorf("WAL repair succeeded — re-opening WAL")
-		repaired = true
-
-		s.wal, err = wal.Open(zapLogger, s.etcdWalDir, snap)
+	if !fresh {
+		repaired, err = s.replay(zapLogger, snap)
 		if err != nil {
-			return nil, fmt.Errorf("opening repaired WAL: %w", err)
+			return nil, err
 		}
-
-		_, s.hardState, s.entries, err = s.wal.ReadAll()
-		if err != nil {
-			return nil, fmt.Errorf("reading repaired WAL entries: %w", err)
-		}
-
-		s.logger.Errorf("========================================")
-		s.logger.Errorf("WAL recovery complete — %d entries recovered", len(s.entries))
-		s.logger.Errorf("========================================")
-	}
-	if s.hardState == nil {
-		s.hardState = &raftpb.HardState{}
 	}
 	// etcd WAL replay starts immediately after the latest durable full
 	// snapshot. That snapshot is therefore the compacted-prefix boundary after
@@ -505,6 +454,73 @@ func New(dataDir string, logger logging.Logger, meter metric.Meter, opts ...Opti
 	s.purgeDone, _ = fileutil.PurgeFileWithDoneNotify(zap.NewNop(), s.etcdWalDir, ".wal", 1, s.purgeInterval, s.stopPurge)
 
 	return s, nil
+}
+
+func writeWALCreationMarker(markerFilePath string) error {
+	f, err := os.Create(markerFilePath) // #nosec G304 G703 -- A fixed marker name under the configured local WAL directory.
+	if err != nil {
+		return fmt.Errorf("creating DefaultWAL creation completion marker: %w", err)
+	}
+
+	if err := f.Sync(); err != nil {
+		return errors.Join(fmt.Errorf("syncing DefaultWAL creation completion marker: %w", err), f.Close())
+	}
+
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("closing DefaultWAL creation completion marker: %w", err)
+	}
+
+	return nil
+}
+
+// replay loads the opened WAL's HardState and entries, repairing a torn tail
+// record left by a crash.
+func (s *DefaultWAL) replay(zapLogger *zap.Logger, snap *walpb.Snapshot) (repaired bool, err error) {
+	s.logger.Infof("Loading WAL entries into memory")
+	_, s.hardState, s.entries, err = s.wal.ReadAll()
+	if err != nil {
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			return false, fmt.Errorf("reading DefaultWAL entries: %w", err)
+		}
+
+		// WAL has a partially written record from a crash (OOMKill, SIGKILL, power loss).
+		// The incomplete entries were never committed by Raft, so truncating is safe.
+		s.logger.Errorf("========================================")
+		s.logger.Errorf("WAL CORRUPTED: unexpected EOF detected")
+		s.logger.Errorf("Attempting automatic repair by truncating incomplete records...")
+		s.logger.Errorf("========================================")
+
+		closeErr := s.wal.Close()
+		if closeErr != nil {
+			s.logger.WithFields(map[string]any{"error": closeErr}).Errorf("Failed to close corrupted WAL before repair")
+		}
+
+		if !wal.Repair(zapLogger, s.etcdWalDir) {
+			return false, errors.New("WAL repair failed after unexpected EOF — manual intervention required")
+		}
+
+		s.logger.Errorf("WAL repair succeeded — re-opening WAL")
+		repaired = true
+
+		s.wal, err = wal.Open(zapLogger, s.etcdWalDir, snap)
+		if err != nil {
+			return false, fmt.Errorf("opening repaired WAL: %w", err)
+		}
+
+		_, s.hardState, s.entries, err = s.wal.ReadAll()
+		if err != nil {
+			return false, fmt.Errorf("reading repaired WAL entries: %w", err)
+		}
+
+		s.logger.Errorf("========================================")
+		s.logger.Errorf("WAL recovery complete — %d entries recovered", len(s.entries))
+		s.logger.Errorf("========================================")
+	}
+	if s.hardState == nil {
+		s.hardState = &raftpb.HardState{}
+	}
+
+	return repaired, nil
 }
 
 // recoverConfStateFromWALRecords scans WAL snapshot records from newest to

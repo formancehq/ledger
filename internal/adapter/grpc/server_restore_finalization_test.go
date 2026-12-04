@@ -294,6 +294,11 @@ func TestFinalizeRestorePublishesCompleteCheckpoint(t *testing.T) {
 	batch := source.OpenWriteSession()
 	require.NoError(t, state.SaveLedger(batch, "restored-ledger", &commonpb.LedgerInfo{Name: "restored-ledger"}))
 	require.NoError(t, state.SaveLedger(batch, "delta-ledger", &commonpb.LedgerInfo{Name: "delta-ledger"}))
+	signingMaterial := make([]byte, 32)
+	for i := range signingMaterial {
+		signingMaterial[i] = 0x5a
+	}
+	require.NoError(t, state.SaveSigningKey(batch, "strict-restored", signingMaterial, "root-b"))
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterTransient, dal.SubTransientDrainState}, &raftcmdpb.DrainState{
 		Epoch: "source-epoch", Index: 1, Members: []uint64{1, 2, 3}, PriorEpochs: []string{"released-source-epoch"},
 	}))
@@ -320,6 +325,14 @@ func TestFinalizeRestorePublishesCompleteCheckpoint(t *testing.T) {
 	drain, err := query.ReadDrainState(checkpoint)
 	require.NoError(t, err)
 	require.Nil(t, drain, "the published restore must discard the source cluster's drain state")
+	signingHandle, err := checkpoint.NewDirectReadHandle()
+	require.NoError(t, err)
+	signingKeys, malformed, err := query.ReadSigningKeys(signingHandle)
+	require.NoError(t, err)
+	require.Empty(t, malformed)
+	require.Equal(t, query.SigningKeyEntry{PublicKey: signingMaterial, ParentKeyID: "root-b"}, signingKeys["strict-restored"],
+		"FinalizeRestore must preserve the checkpoint's signing authority")
+	require.NoError(t, signingHandle.Close())
 	for _, name := range []string{"restored-ledger", "delta-ledger"} {
 		info, queryErr := query.GetLedgerByName(t.Context(), checkpoint, name)
 		require.NoError(t, queryErr)

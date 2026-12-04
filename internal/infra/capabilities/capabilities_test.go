@@ -13,6 +13,28 @@ func capabilityState() State {
 	return State{Activations: map[CapabilityID]bool{}}
 }
 
+func TestStrictSigningKeyCreateWaitsForEveryMember(t *testing.T) {
+	t.Parallel()
+	members := []Member{
+		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictSigningKeyCreate}},
+		{NodeID: 2, Role: Voter, Reachable: true}, // old binary during rolling upgrade
+		{NodeID: 3, Role: Learner, Reachable: true, Capabilities: []CapabilityID{StrictSigningKeyCreate}},
+	}
+	ready, err := Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Empty(t, ready)
+	state := State{Activations: map[CapabilityID]bool{}}
+	require.False(t, Evaluate(state, []CapabilityID{StrictSigningKeyCreate}, true, members).Allowed)
+	// Old unmarked proposals remain admissible and keep their replay semantics.
+	require.True(t, Evaluate(state, nil, true, members).Allowed)
+	members[1].Capabilities = []CapabilityID{StrictSigningKeyCreate}
+	ready, err = Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Equal(t, []CapabilityID{StrictSigningKeyCreate}, ready)
+	state.Activations[StrictSigningKeyCreate] = true
+	require.True(t, Evaluate(state, []CapabilityID{StrictSigningKeyCreate}, true, members).Allowed)
+}
+
 func TestMembershipRequiredIDsIncludesOnlyActive(t *testing.T) {
 	t.Parallel()
 	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
@@ -151,6 +173,26 @@ func TestStrictAccountTypesActivation(t *testing.T) {
 	require.True(t, Evaluate(state, []CapabilityID{StrictAccountTypes}, true, []Member{member}).Allowed)
 	member.Capabilities = nil
 	require.False(t, Evaluate(state, []CapabilityID{StrictAccountTypes}, true, []Member{member}).Allowed)
+}
+
+func TestRevertCapabilityUsesDistinctIDAndPreservesStrictDeclaration(t *testing.T) {
+	t.Parallel()
+	revert := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: &raftcmdpb.RevertTransactionOrder{}},
+		}},
+	}}}
+	transaction := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
+		}},
+	}}}
+	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{revert, transaction}}}}
+	prepared, err := PrepareProposal(proposal)
+	require.NoError(t, err)
+	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}, prepared.RequiredCapabilities())
+	require.Equal(t, []uint32{1, 3}, proposal.GetRequiredCapabilities())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder}, SupportedIDs())
 }
 
 func TestFromPolicyRoundTrip(t *testing.T) {

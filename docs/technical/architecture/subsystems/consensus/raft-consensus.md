@@ -30,6 +30,28 @@ change. Existing Raft and peer-row formats do not change; rolling upgrades
 must keep the old member rows intact. A replica that already lost the bootstrap
 row before upgrading cannot infer its identity from the historical Raft log.
 
+A joining member with no persisted cluster configuration fetches a donor
+checkpoint before applying retained Raft entries, regardless of its WAL
+snapshot index. This remains true if Raft promotes it to voter before
+synchronization or if it restarts after rejecting a checkpoint that predates
+the first committed configuration. The sole bootstrap voter has no donor and
+establishes its initial state locally. A learner that already installed a
+checkpoint with the committed configuration
+can restart without another transfer. If the checkpoint predates the first
+committed `ClusterConfig`, the member stays out of sync and retries. A usable
+checkpoint supplies the persisted cache epoch; replaying the first
+`ClusterConfig` against a node-local startup threshold
+could otherwise produce a different epoch and reject later committed proposals.
+Established members continue local WAL replay. This changes no persisted or
+Raft format and needs no RC data migration. It adds a checkpoint transfer for
+each new learner even when the donor retains the full log. A failed transfer
+leaves the learner out of sync and is retried; it does not apply that log.
+The FSM's historical first-`ClusterConfig` replay rule is unchanged for mixed
+RC voters. Directly replaying an old cluster's complete log into an empty FSM
+without the join protocol can still derive a different cache epoch; that is
+not a supported way to add a member. Existing members continue to restore
+their persisted epoch on restart.
+
 Every configured member carries a mandatory 16-byte `instanceID`, including
 the bootstrap seed and peers learned through discovery. Membership admission,
 ConfChange apply, persisted-row loading, removal, and promotion all validate
@@ -340,6 +362,19 @@ retain their own completion paths.
 `internal/infra/node/transport.go` manages communication between nodes:
 
 - Send Raft messages
+- Build each peer/priority stream request incrementally and flush it before
+  its serialized protobuf size exceeds the shared 64 MiB gRPC limit. This
+  preserves Raft message order and the existing priority queues while a
+  lagging follower emits many append messages in one Ready. Each flushed
+  request gives a due liveness probe a chance to run before the next flush,
+  so a long Ready does not starve the connection watchdog. Each flushed
+  request has its own pending response registrations; a failed send reports
+  the peer unreachable and the connection retry path drains outstanding
+  registrations. A single Raft message larger than the limit cannot be split
+  here and is reported as unreachable. This changes transport framing only:
+  Raft entries, snapshots, and the gRPC protocol remain unchanged. Raft
+  `MaxSizePerMsg` and `MaxInflightMsgs` still control the upstream load but do
+  not guarantee the serialized transport request size.
 - Receive Raft messages
 - Detect unreachable nodes
 - Detect silently stalled outbound streams: one high-priority ping may be

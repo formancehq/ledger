@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+env:
+  GO_TEST_REPORT_DIR: ${{ github.workspace }}/build/test-results
+  GO_TEST_RETRY: '1'
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -83,6 +87,10 @@ jobs:
           path: build/coverage/unit.out
           retention-days: 7
           if-no-files-found: ignore
+      - name: Upload Go test outcomes
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/upload-test-results
 
   Tests-Internal:
     runs-on: namespace-profile-linux-amd64-4vcpu
@@ -106,6 +114,10 @@ jobs:
           path: build/coverage/internal.out
           retention-days: 7
           if-no-files-found: ignore
+      - name: Upload Go test outcomes
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/upload-test-results
 
   Tests-Store:
     runs-on: namespace-profile-linux-amd64-4vcpu
@@ -129,6 +141,10 @@ jobs:
           path: build/coverage/store.out
           retention-days: 7
           if-no-files-found: ignore
+      - name: Upload Go test outcomes
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/upload-test-results
 
   Tests-Postgres-Mirror:
     runs-on: namespace-profile-linux-amd64-4vcpu
@@ -152,6 +168,10 @@ jobs:
           path: build/coverage/postgres-mirror.out
           retention-days: 7
           if-no-files-found: ignore
+      - name: Upload Go test outcomes
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/upload-test-results
 
   Tests-Antithesis-Assertions:
     runs-on: namespace-profile-linux-amd64-4vcpu
@@ -175,6 +195,10 @@ jobs:
           path: build/coverage/antithesis.out
           retention-days: 7
           if-no-files-found: ignore
+      - name: Upload Go test outcomes
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/upload-test-results
 
   # Preserve the existing Tests status check while the suites run independently.
   Tests:
@@ -211,14 +235,17 @@ jobs:
         uses: ./.github/actions/default
       - name: Run operator unit tests
         run: >
-          nix develop .#ci --command bash -c "unset GOROOT;
-          cd misc/operator && go test ./..."
+          nix develop .#ci --command just operator-test
       - name: Run Ledger target admission regressions
         run: >
           nix develop .#operator-tests --command just operator-test-admission
       - name: Run all operator integration regressions
         run: >
           nix develop .#operator-tests --command just operator-test-integration
+      - name: Upload Go test outcomes
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/upload-test-results
 
   Tests-E2E-Business:
     runs-on: namespace-profile-linux-amd64-4vcpu
@@ -232,8 +259,10 @@ jobs:
       - name: Setup Env
         uses: ./.github/actions/default
       - name: Run Business E2E tests with coverage
+        env:
+          GO_TEST_GINKGO: TestBusiness
         run: >
-          nix develop .#ci --command just test-e2e-coverage './tests/e2e/business/...' e2e-business.out
+          nix develop .#ci --command just test-e2e-coverage ./tests/e2e/business e2e-business.out
       - name: Upload Business coverage profile
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -242,6 +271,10 @@ jobs:
           path: build/coverage/e2e-business.out
           retention-days: 7
           if-no-files-found: error
+      - name: Upload Go test outcomes
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/upload-test-results
 
   Tests-E2E-Cluster:
     runs-on: namespace-profile-linux-amd64-4vcpu
@@ -255,8 +288,10 @@ jobs:
       - name: Setup Env
         uses: ./.github/actions/default
       - name: Run Cluster E2E tests with coverage
+        env:
+          GO_TEST_GINKGO: TestCluster
         run: >
-          nix develop .#ci --command just test-e2e-coverage './tests/e2e/cluster/...' e2e-cluster.out
+          nix develop .#ci --command just test-e2e-coverage ./tests/e2e/cluster e2e-cluster.out
       - name: Upload Cluster coverage profile
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -265,6 +300,10 @@ jobs:
           path: build/coverage/e2e-cluster.out
           retention-days: 7
           if-no-files-found: error
+      - name: Upload Go test outcomes
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/upload-test-results
 
   Tests-Scenarios:
     runs-on: namespace-profile-linux-amd64-4vcpu
@@ -288,6 +327,10 @@ jobs:
           path: build/coverage/scenario.out
           retention-days: 7
           if-no-files-found: ignore
+      - name: Upload Go test outcomes
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/upload-test-results
 
   Tests-Antithesis-Workload:
     runs-on: namespace-profile-linux-amd64-4vcpu
@@ -302,14 +345,17 @@ jobs:
         uses: ./.github/actions/default
       - name: Run deterministic model workload tests with race detection
         run: >
-          nix develop .#ci --command go -C tests/antithesis/workload test -race
-          -tags enable_antithesis_sdk ./...
+          nix develop .#ci --command just test-antithesis-workload
       - name: Verify Hegel in the Debian workload runtime
         run: nix develop .#ci --command just --justfile tests/antithesis/Justfile hegel-smoke
       - name: Build the complete instrumented Antithesis workload
         run: >-
           nix develop .#ci --command just --justfile tests/antithesis/Justfile
           workload-build-check ledger-antithesis-workload-ci:${{ github.sha }}
+      - name: Upload Go test outcomes
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/upload-test-results
 
   Tests-Model:
     runs-on: namespace-profile-linux-amd64-4vcpu
@@ -325,6 +371,44 @@ jobs:
       - name: Run in-memory model checker (3-node cluster, rolling restarts)
         run: >
           nix develop .#ci --command just test-model-cluster 180
+
+  Tests-Flaky-Report:
+    if: always() && !cancelled() && (github.run_attempt > 1 || contains(needs.*.result, 'failure'))
+    needs:
+      - Tests-Unit
+      - Tests-Internal
+      - Tests-Store
+      - Tests-Postgres-Mirror
+      - Tests-Antithesis-Assertions
+      - Tests-Operator
+      - Tests-E2E-Business
+      - Tests-E2E-Cluster
+      - Tests-Scenarios
+      - Tests-Antithesis-Workload
+    runs-on: namespace-profile-linux-amd64-4vcpu
+    permissions:
+      actions: read
+      contents: read
+    continue-on-error: true
+    steps:
+      - uses: namespacelabs/nscloud-checkout-action@c79409f8642d7fca9c1169a97f84d7ada5de1f9e # v9
+        with:
+          dissociate: true
+      - name: Set up Nix store cache
+        uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
+        with:
+          path: /nix
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Download Go test outcomes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          pattern: go-test-results-*
+          path: build/flake-input
+      - name: Summarize flaky tests
+        run: nix develop .#ci --command just go-test-flakes build/flake-input "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
 
   Coverage:
     if: always() && github.event_name != 'merge_group'

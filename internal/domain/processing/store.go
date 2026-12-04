@@ -64,6 +64,7 @@ type Scope interface {
 
 	// Signing key operations
 	AddSigningKey(keyID string, publicKey []byte, parentKeyID string)
+	HasSigningKey(keyID string) bool
 	RemoveSigningKey(keyID string)
 	GetSigningKeyChildren(keyID string) []string
 	SetRequireSignatures(require bool)

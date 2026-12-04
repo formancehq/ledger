@@ -59,7 +59,7 @@ Condition: metadata[key] == value
          | exists transaction <reference>
 ```
 
-The reserved words are only the structural operators: `and`, `or`, `not`, `in`, `between`. Field/noun words (`metadata`, `address`, `source`, `destination`, `ledger`, `audit`, `exists`, `has`, `asset`) and the boolean literals (`true`, `false`) are ordinary identifiers — they act as field selectors at condition position but are otherwise usable as plain keys/values. A bare identifier is plain-alphanumeric (`[a-zA-Z_][a-zA-Z0-9_]*`); any key or value containing a special character (`-`, `:`, `.`, `/`, spaces, …) must be quoted (e.g. `metadata["x-request-id"] == "user:42"`). The one structured exception is the asset reference in `has asset BASE/PRECISION` (e.g. `USD/2`), whose `/` is part of the grammar. Nesting depth is capped at 200 tokens to keep parsing bounded.
+The structural operators `and`, `or`, `not`, `in`, and `between` cannot be bare values. Field/noun words (`metadata`, `address`, `source`, `destination`, `ledger`, `exists`) and boolean literals (`true`, `false`) can be bare values in the positions the grammar permits. Every keyword can be a parameter name after `$`. A bare identifier is plain-alphanumeric (`[a-zA-Z_][a-zA-Z0-9_]*`); any key or value containing a special character (`-`, `:`, `.`, `/`, spaces, …) must be quoted (e.g. `metadata["x-request-id"] == "user:42"`). The one structured exception is the asset reference in `has asset BASE/PRECISION` (e.g. `USD/2`), whose `/` is part of the grammar. Nesting depth is capped at 200 tokens to keep parsing bounded.
 
 The parser produces a `*commonpb.QueryFilter` — a typed proto that the FSM stores verbatim. The compiler (`internal/query/compile.go:90`) turns that proto into an iterator tree at execution time, gated through `requireIndexReady` so an index in mid-rewrite returns `ErrIndexBuilding` rather than producing partial results.
 
@@ -206,20 +206,26 @@ arm cannot silently drop a filter. The full DSL is documented under `QueryFilter
 
 The codec itself accepts any non-empty `$param` name, but creating or updating a
 prepared query refuses a name the textual grammar cannot read back as a single
-`$name` reference: it must match `[a-zA-Z_][a-zA-Z0-9_]*` and must not be a
-grammar keyword (`commonpb.IsTextualFilterParamName`, which shares
-`commonpb.FilterGrammarKeywords` with the lexer). A param arm set with an
+`$name` reference: it must match `[a-zA-Z_][a-zA-Z0-9_]*`.
+The textual grammar accepts keywords after `$`, including `$address`, while
+retaining their structural meaning elsewhere. A param arm set with an
 empty name is refused too. The same admission gate refuses a `logId`
 condition with no range. A range that is set but has no bound stays valid: it
 is a supported unbounded scan. These checks live in
 `domain.ValidateFilterAdmissionShape` and run at admission only. The FSM still
 re-runs `ValidateFilterForTarget`, which accepts both shapes, so a voter on this
 release applies an entry an older voter admitted exactly as that voter does.
-A prepared query stored before the gate can still hold these shapes. The
-formatter renders them as `$<invalid param "...">` and `<field> <uint?>` (also
+A prepared query stored before the gate can still hold invalid names or ranges.
+The formatter renders them as `$<invalid param "...">` and `<field> <uint?>` (also
 the rendering of an unbounded range, which has no textual form), which
 the parser refuses, so `ledgerctl ledgers configuration export` keeps working
 and a later `apply` fails loudly instead of re-creating a wider filter.
+
+Existing clients may continue binding a parameter named `address`; no request
+field, protobuf number, or protocol revision changes. During a rolling RC
+upgrade, an older server may still reject creation or update of this definition
+at admission. Both versions apply an admitted committed definition identically:
+the FSM validation and persisted filter encoding are unchanged.
 
 The textual String token has no escapes, so the formatter single-quotes a
 string value that contains `"`. A value that contains both quote kinds has no

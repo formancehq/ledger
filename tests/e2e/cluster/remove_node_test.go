@@ -7,7 +7,15 @@ import (
 	"fmt"
 	"math/big"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
+	"github.com/formancehq/ledger/v3/internal/infra/node"
+	"github.com/formancehq/ledger/v3/internal/proto/clusterbootstrappb"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -54,13 +62,46 @@ var _ = Describe("Remove node", func() {
 			lid := *leaderID
 			// Pick a follower to remove
 			followerID := uint64(((lid) % countInstances) + 1)
+			state, err := servers[lid-1].ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{NodeId: lid})
+			Expect(err).To(Succeed())
+			var leaderRaftAddress string
+			for _, peer := range state.GetNodes() {
+				if peer.GetId() == lid {
+					leaderRaftAddress = peer.GetRaftAddress()
+				}
+			}
+			Expect(leaderRaftAddress).NotTo(BeEmpty())
+			bootstrapConn, err := grpc.NewClient(leaderRaftAddress, grpc.WithTransportCredentials(insecure.NewCredentials()))
+			Expect(err).To(Succeed())
+			DeferCleanup(func() { Expect(bootstrapConn.Close()).To(Succeed()) })
+			bootstrapClient := clusterbootstrappb.NewClusterBootstrapServiceClient(bootstrapConn)
+			bootstrapCtx := metadata.AppendToOutgoingContext(ctx, node.MetadataKeyClusterID, "test-cluster")
+			peers, err := bootstrapClient.GetPeers(bootstrapCtx, &clusterbootstrappb.GetPeersRequest{})
+			Expect(err).To(Succeed())
+			var removedPeer *clusterbootstrappb.PeerInfo
+			for _, peer := range peers.GetPeers() {
+				if peer.GetId() == followerID {
+					removedPeer = peer
+				}
+			}
+			Expect(removedPeer).NotTo(BeNil())
 
-			_, err := servers[lid-1].ClusterClient.RemoveNode(ctx, &clusterpb.RemoveNodeRequest{
+			_, err = servers[lid-1].ClusterClient.RemoveNode(ctx, &clusterpb.RemoveNodeRequest{
 				NodeId: followerID,
 			})
 			Expect(err).To(Succeed())
 
 			waitForNodeRemoved(servers[lid-1].ClusterClient, lid, followerID)
+			_, err = bootstrapClient.JoinAsLearner(bootstrapCtx, &clusterbootstrappb.JoinAsLearnerRequest{
+				NodeId:         followerID,
+				RaftAddress:    removedPeer.GetRaftAddress(),
+				ServiceAddress: removedPeer.GetServiceAddress(),
+				InstanceId:     removedPeer.GetInstanceId(),
+			})
+			Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+			Expect(status.Convert(err).Message()).To(ContainSubstring(fmt.Sprintf("node %d (instance %x) was previously removed", followerID, removedPeer.GetInstanceId())))
+			Expect(status.Convert(err).Message()).To(ContainSubstring("Provision a replacement with a new WAL and instance ID"))
+			Expect(status.Convert(err).Message()).NotTo(ContainSubstring("forget-removed"))
 		})
 
 		It("should have 2 nodes after removal", func() {

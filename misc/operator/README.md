@@ -329,8 +329,9 @@ resumes reconciliation. This validation runs during reconciliation, so the CR
 may be accepted by Kubernetes and its generated cluster identity may already
 have been persisted before validation fails.
 
-`spec.extraEnv` retains its override precedence. The server validates the final
-selected interval at startup, including values supplied through that override.
+`spec.extraEnv` may set `HEALTH_CHECK_INTERVAL` when `spec.health.interval` is
+unset. If the typed interval is set, the Operator rejects the duplicate name
+through `ConfigValid=False` before changing the workload.
 
 ## Backup scheduling
 
@@ -403,6 +404,49 @@ explicitly only when attaching data whose persisted identity must be reused;
 Ledger rejects an ID mismatch on boot. A deleted Cluster recreated with fresh
 storage receives a new ID. Inspect `kubectl get cluster my-ledger -o
 jsonpath='{.spec.clusterID}'` to discover the resolved value.
+
+### Reversible suspension
+
+Set `Cluster.spec.disabled: true` to stop a Ledger v3 cluster without deleting
+its Cluster resource or changing its Raft voter set. The operator first commits
+replicated maintenance mode, waits for a commit barrier to be durably persisted by every
+original voter, checks that the WAL and data PVCs are bound, detaches any stale
+StatefulSet PVC owner references, and changes only StatefulSet replicas to zero
+with both PVC retention policies set to `Retain`. It reports `Suspended` only
+after every Pod has disappeared. `spec.replicas` and `spec.clusterID` stay
+unchanged. Failed prerequisites before scale-to-zero leave the Pods running;
+resume failures can leave them stopped. Both report `SuspensionBlocked` with
+the reason in `status.suspension.error`.
+
+Set `spec.disabled: false` to restart the original StatefulSet template and
+replica count. The operator checks that all original PVCs remain bound, waits
+for every original voter and the elected leader, and only then disables the
+maintenance gate it enabled. If maintenance was already enabled before the
+suspension, it remains enabled. Stack defers image and replica changes until
+this original cluster reaches `Running`. Direct Cluster spec edits during the
+transition block resume until the pinned spec is restored.
+Before restarting Pods, the operator refreshes their mounted auth-key ConfigMap
+from current Credentials. It removes the stopped template's static-key boot
+setting if keys disappeared, retaining any existing mount and volume. If keys
+reappear, it restores the setting and adds the mount and volume if absent. A
+cluster with no key and no OIDC issuer remains blocked. Unresolved keys block
+resume. BackupRun admission reserves the Cluster status before creating a Job,
+and suspension waits for reserved runs to finish before stopping Pods.
+
+Suspension is rejected for hostPath volumes and `retentionPolicy` values of
+`Delete`. A running BackupRun finishes before the stop barrier; new and
+scheduled runs wait for resume. EventSink, declarative Ledger, and volume
+expansion reconciliation also wait. The Raft WAL synchronizes new entries
+before they can be applied; Pebble WAL synchronization precedes Raft WAL
+compaction, so a crash after the barrier can replay any still-unsynced Pebble
+batch from the retained Raft log. The operator does not delete or rebuild
+volumes during this operation.
+
+Install the CRD and a Ledger operator that understands `spec.disabled` before
+deploying a Stack operator that requests it. Do not roll back either operator
+to a version that ignores suspension while a Cluster is suspended: an old
+Ledger operator may scale the StatefulSet back up, and an old Stack operator
+may delete the Cluster and its identity.
 
 ```yaml
 apiVersion: ledger.formance.com/v1alpha1

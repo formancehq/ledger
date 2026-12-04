@@ -47,6 +47,44 @@ func TestReconcile_EvenReplicas(t *testing.T) {
 	assert.True(t, apierrors.IsNotFound(err), "StatefulSet should not be created with even replicas: %v", err)
 }
 
+func TestReconcile_InitiallyDisabledRequiresRunningCluster(t *testing.T) {
+	ns := createTestNamespace(t)
+	cluster := newCluster("initial-disabled", ns)
+	cluster.Spec.Disabled = true
+	require.NoError(t, k8sClient.Create(ctx, cluster))
+
+	updated := &ledgerv1alpha1.Cluster{}
+	requireEventually(t, func() bool {
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: cluster.Name, Namespace: ns}, updated); err != nil {
+			return false
+		}
+		condition := meta.FindStatusCondition(updated.Status.Conditions, "ConfigValid")
+		return condition != nil && condition.Status == metav1.ConditionFalse && updated.Status.Phase == "Error"
+	}, "initially disabled Cluster should report a validation error")
+	condition := meta.FindStatusCondition(updated.Status.Conditions, "ConfigValid")
+	require.Equal(t, "ValidationFailed", condition.Reason)
+	require.Contains(t, condition.Message, "create it enabled, then disable it")
+	require.True(t, apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Name: "ledger-" + cluster.Name, Namespace: ns}, &appsv1.StatefulSet{})))
+
+	require.NoError(t, retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: cluster.Name, Namespace: ns}, updated); err != nil {
+			return err
+		}
+		updated.Spec.Disabled = false
+		return k8sClient.Update(ctx, updated)
+	}))
+	requireEventually(t, func() bool {
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: cluster.Name, Namespace: ns}, updated); err != nil {
+			return false
+		}
+		condition := meta.FindStatusCondition(updated.Status.Conditions, "ConfigValid")
+		return condition != nil && condition.Status == metav1.ConditionTrue
+	}, "enabling the Cluster should clear the validation error")
+	requireEventually(t, func() bool {
+		return k8sClient.Get(ctx, types.NamespacedName{Name: "ledger-" + cluster.Name, Namespace: ns}, &appsv1.StatefulSet{}) == nil
+	}, "enabling the Cluster should provision its StatefulSet")
+}
+
 func TestReconcile_IngressEnabledNoHosts(t *testing.T) {
 	ns := createTestNamespace(t)
 	ls := newCluster("ing-nohosts", ns)

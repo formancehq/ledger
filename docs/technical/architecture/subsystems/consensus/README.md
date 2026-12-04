@@ -2,6 +2,8 @@
 
 The replication and ordering layer (`internal/infra/node`, `internal/infra/transport`). A single Raft group orders every mutation across the cluster; the global log enables system-level atomic bulk operations over multiple ledgers; the hybrid logical clock provides monotonic timestamps across leader changes. Membership retries retain their operation's committed waiter through WAL persistence and durable FSM application. Committed peer routing retains its endpoint and Raft retry owner even when an initial optional-TLS probe precedes the joining listener. WAL compaction follows the acknowledged Raft apply cursor as well as durable FSM state, preserving entries still needed by election scans.
 
+Joining members without a durable cluster config synchronize a donor checkpoint before retained-log apply, even if Raft has already promoted them or a nonzero Raft snapshot was installed before restart, so cache epoch recovery does not depend on their startup threshold.
+
 ## Documents
 
 | Document | Description |
@@ -11,9 +13,10 @@ The replication and ordering layer (`internal/infra/node`, `internal/infra/trans
 | [global-log.md](global-log.md) | Two-level log architecture enabling system-level atomic bulk operations. |
 | [log-integrity.md](log-integrity.md) | Continuous cross-replica comparison of persisted global log results at a shared durable Raft horizon. |
 | [hybrid-logical-clock.md](hybrid-logical-clock.md) | Monotonic HLC timestamps across leader changes and clock skew. |
-| [removed-member-registry.md](removed-member-registry.md) | Universal member-identity invariant, committed-only peer routing, and replicated `(nodeID, instanceID)` set that prevents a removed member from silently rejoining and being auto-promoted; replay-safe per-event admission barriers, lookup costs, removal write ordering and durable restart states. |
+| [removed-member-registry.md](removed-member-registry.md) | Universal member-identity invariant, committed-only peer routing, and replicated `(nodeID, instanceID)` set that prevents a removed member from silently rejoining and being auto-promoted; replay-safe per-event admission barriers, Pebble force-removal recovery intent, lookup costs, removal write ordering and durable restart states. |
 | [controlled-shutdown.md](controlled-shutdown.md) | Raft-ordered admission cutoff, local persistence confirmation, restart behavior, rolling-upgrade capability gate, and operator completion contract. |
-| [capabilities.md](capabilities.md) | Stable capability declarations, single-commit automatic activation and creation fence, persisted policy, membership evidence, mixed-version rollout boundaries, and capability 1 for STRICT transaction account metadata. |
+| [capabilities.md](capabilities.md) | Stable capability declarations, automatic activation, persisted policy, membership evidence, mixed-version rollout boundaries, capability 1 for STRICT transaction account metadata, capability 2 for signing-key creation, and capability 3 for reverse-order reverts. |
+| [operator-suspension.md](operator-suspension.md) | Reversible Ledger v3 stop/start without Raft membership or identity changes, safety gates, and rollout constraints. |
 
 ## Related
 

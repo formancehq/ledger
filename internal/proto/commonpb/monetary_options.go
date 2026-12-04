@@ -8,9 +8,21 @@ import (
 // These options and callbacks are immutable. Sharing them reuses json/v2's
 // type dispatch cache; each encoder still carries its own selected mode.
 var (
-	bigIntegerNumbers = jsonv2.WithMarshalers(bigIntegerMarshalers(false))
-	bigIntegerStrings = jsonv2.WithMarshalers(bigIntegerMarshalers(true))
+	bigIntegerNumberMarshalers = bigIntegerMarshalers(false)
+	bigIntegerStringMarshalers = bigIntegerMarshalers(true)
+	bigIntegerNumbers          = jsonv2.WithMarshalers(bigIntegerNumberMarshalers)
+	bigIntegerStrings          = jsonv2.WithMarshalers(bigIntegerStringMarshalers)
 )
+
+// BigIntegerMarshalers returns the immutable numeric or quoted marshalers for
+// composition with other response-specific marshalers.
+func BigIntegerMarshalers(quoted bool) *jsonv2.Marshalers {
+	if quoted {
+		return bigIntegerStringMarshalers
+	}
+
+	return bigIntegerNumberMarshalers
+}
 
 // BigIntegersAsNumbers renders arbitrary-precision integers as exact
 // decimal JSON number tokens. Legacy marshaling outside HTTP remains unchanged.

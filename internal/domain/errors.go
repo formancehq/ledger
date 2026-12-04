@@ -345,6 +345,7 @@ const (
 	ErrReasonPreparedQueryAlreadyExists    = "PREPARED_QUERY_ALREADY_EXISTS"
 	ErrReasonPreparedQueryNotFound         = "PREPARED_QUERY_NOT_FOUND"
 	ErrReasonIndexAlreadyExists            = "INDEX_ALREADY_EXISTS"
+	ErrReasonSigningKeyAlreadyExists       = "SIGNING_KEY_ALREADY_EXISTS"
 	ErrReasonIndexNotFound                 = "INDEX_NOT_FOUND"
 	ErrReasonIndexBuilding                 = "INDEX_BUILDING"
 	ErrReasonIndexInconsistent             = "INDEX_INCONSISTENT"
@@ -1074,6 +1075,13 @@ type ErrIndexAlreadyExists struct {
 func (e *ErrIndexAlreadyExists) Error() string { return "index already exists: " + e.Index }
 func (*ErrIndexAlreadyExists) Kind() ErrorKind { return KindAlreadyExists }
 func (*ErrIndexAlreadyExists) Reason() string  { return ErrReasonIndexAlreadyExists }
+
+// ErrSigningKeyAlreadyExists rejects a registration without changing the key.
+type ErrSigningKeyAlreadyExists struct{ KeyID string }
+
+func (e *ErrSigningKeyAlreadyExists) Error() string { return "signing key already exists: " + e.KeyID }
+func (*ErrSigningKeyAlreadyExists) Kind() ErrorKind { return KindAlreadyExists }
+func (*ErrSigningKeyAlreadyExists) Reason() string  { return ErrReasonSigningKeyAlreadyExists }
 
 // ErrIndexNotFound — query references an index that does not exist.
 type ErrIndexNotFound struct {

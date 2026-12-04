@@ -100,7 +100,8 @@ func KindForReason(code commonpb.ErrorReason) ErrorKind {
 		commonpb.ErrorReason_ERROR_REASON_SINK_ALREADY_EXISTS,
 		commonpb.ErrorReason_ERROR_REASON_PREPARED_QUERY_ALREADY_EXISTS,
 		commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_VERSION_ALREADY_EXISTS,
-		commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS:
+		commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS,
+		commonpb.ErrorReason_ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS:
 		return KindAlreadyExists
 	case commonpb.ErrorReason_ERROR_REASON_LEDGER_DELETED,
 		commonpb.ErrorReason_ERROR_REASON_SINK_CONTROLLER_MISMATCH,

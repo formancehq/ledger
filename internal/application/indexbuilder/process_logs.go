@@ -508,7 +508,7 @@ func (b *Builder) purgeDeletedLedger(batch *dal.WriteSession, name string) error
 	if err := b.observeDeletedLedger(name); err != nil {
 		return err
 	}
-	b.markLedgerDeletedInBatch(name)
+	b.clearAccountAssetDedupAfterLedgerDelete()
 
 	return nil
 }

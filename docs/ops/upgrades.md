@@ -53,6 +53,19 @@ and test a safe migration when a format changes. A full data wipe or external
 reconstruction is not an acceptable release upgrade. Beta and development
 revisions before `v3.0.0-rc.1` remain outside this guarantee.
 
+### Account-by-asset read-index format after RC.5
+
+RC.5 stored each account/asset first touch as a plain read-index key with an
+eight-byte sequence value. The subsequent event-key format keeps the read
+store online during the upgrade: new writes append ADD events, while forward
+and reverse readers treat an RC.5 row as an ADD at its stored sequence. The
+background event GC converts live RC.5 rows to event keys in bounded atomic
+batches. An interrupted pass can repeat safely; the old row remains readable
+until its conversion commits. Frozen query-checkpoint read stores are read-only
+and retain their RC.5 rows, so their reads continue to use the dual decoder
+for the checkpoint's lifetime. No read-index wipe or external rebuild is
+required for this format transition.
+
 **Maintainer-approved backup artifact exception (PR #2600):** the
 checkpoint-only backup release does not restore incremental export manifests
 published by earlier RCs. This exception applies only to object-store backup
@@ -74,7 +87,13 @@ the effective requested image tag: `spec.image.tag`, or `LEDGER_IMAGE_TAG`
 from the operator deployment when that field is omitted (`latest` if neither
 sets it). It rejects an unknown or non-adjacent source, or an incomplete
 source rollout, before changing cluster resources. The current image must have
-a canonical RC tag; an untagged digest does not establish its release version.
+a canonical RC tag or a CI development tag of the form
+`vX.Y.Z-rc.N.dev.B.gSHA`; an untagged digest does not establish its release
+version. RC adjacency uses the development tag's `vX.Y.Z-rc.N` baseline, while
+rollout checks retain the complete image tag. Changes between builds of one RC,
+or between its development and published tags, require the current rollout to
+finish. Moving to the next RC, including a development build of that RC, still
+requires adjacency and any mandatory stopped upgrade.
 If the StatefulSet is temporarily absent during recreation, restore the image
 tag still used by its orphaned Pods before requesting the next RC. If only PVCs
 remain, restore the source StatefulSet before changing the image tag.
@@ -106,6 +125,27 @@ The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
 barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service
 port and Membership address migration first ship after the published `rc.4`.
+Keep the original PVCs and committed history.
+Reverse-order reverts use capability ID 3, distinct from ID 1 for STRICT
+account-metadata validation and ID 2 for strict signing-key creation.
+After every member runs a binary that advertises ID 3, its replicated
+activation must commit before new revert proposals can declare ID 3.
+During coexistence, an RC.5 leader can still admit unmarked reverts with the
+historical posting order. An upgraded leader prepares reverts with ID 3 and
+rejects them before Raft submission while an RC.5 member lacks support.
+While an older member lacks ID 3, reverts prepared by an upgraded leader are
+rejected before Raft admission with gRPC `Unavailable` and
+`CAPABILITY_UNAVAILABLE` (HTTP 503).
+Once every member advertises ID 3, admission waits and re-prepares until
+activation commits. A request deadline can expire during that wait; retry with
+the original idempotency key after activation. Historical unmarked reverts
+replay with their original posting order,
+including their recorded audit result; the declaration does not rewrite stored
+transaction states, snapshots, backups, or audit entries. Rollback to the
+published RC.5 binary closes as soon as the first unsupported capability
+activation (ID 1, 2, or 3) commits, even before an ID 3 revert: RC.5 boots
+with an empty capability registry and rejects any active capability absent
+from that registry. IDs 1 and 2 can activate before ID 3.
 Every explicit-target `UpdatePreparedQuery` order must wait until the stopped
 `rc.3` to `rc.4` upgrade completes. Even when the target value is unchanged,
 the new processor records target fields in the audit log, so old and new voters
@@ -171,6 +211,10 @@ historical audit replay keeps the pre-RC.5 creation rule only for unmarked
 entries. Marked entries use the strengthened validation, including when
 CreateLedger and a transaction share a batch. The ID activates only after all
 current members advertise support.
+Capability ID 3 controls reverse-order reverts. It activates independently
+after all current members advertise support; admission rejects marked reverts
+until that activation commits. Historical unmarked reverts retain their
+original posting order during apply and audit replay.
 
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Ordinary configuration keeps its own
@@ -269,9 +313,9 @@ While the workload is stopped, reconciliation still repairs the headless Service
 needed to reach voters, the ServiceAccount, and the TLS cluster Secret and
 auth-key ConfigMap needed by replacement Pods. It keeps an existing auth-key
 ConfigMap until normal workload reconciliation resumes.
-Keep `spec.headlessService.enabled` true for this upgrade. The operator rejects
-the transition if it is disabled and preserves the Service if it is switched off
-after the stopped upgrade starts.
+The operator always creates the headless Service. Remove the obsolete
+`spec.headlessService.enabled` field from Cluster manifests before upgrading;
+it is no longer part of the Cluster API.
 The operator then changes `whenDeleted` and `whenScaled` PVC retention to
 `Retain`, waits for the StatefulSet controller to observe that generation,
 removes the existing claims' owner references, and verifies their UIDs and bound
@@ -561,13 +605,23 @@ validation passes. For RC.1 to RC.2, follow the
 [maintenance-barrier rolling procedure](#account-metadata-address-validation).
 For an upgrade that crosses a listed boundary, use the [operator-required stopped restart](#operator-required-stopped-restart).
 
-Capability metadata is the prerequisite for any future incompatible Raft entry,
-execution-plan, replay, or snapshot format. This release does not support
-mixed-version activation: stop every Ledger node, deploy the barrier-aware
-binary everywhere, and restart the complete cluster. Once every voter and
-learner has committed support evidence, the leader automatically requests and
-activates each supported capability. There is no activation flag or extra
-operator setting. See the [capability contract](../technical/architecture/subsystems/consensus/capabilities.md).
+Capability metadata is the prerequisite for incompatible Raft entry,
+execution-plan, replay, or snapshot changes. A feature without a replay-safe
+persisted semantic marker still needs its documented stopped boundary. EN-2012
+uses the existing proposal capability declaration. Once every voter and learner has committed
+support evidence, the leader automatically requests and activates each
+supported capability. There is no activation flag or extra operator setting.
+See the [capability contract](../technical/architecture/subsystems/consensus/capabilities.md).
+
+EN-2012 adds capability 2 for strict signing-key creation on top of capability
+1 from EN-2941. Before ID 2 activates, new leaders submit unmarked
+registration proposals with historical upsert semantics. Once all voters and
+learners advertise support, automatic activation commits; subsequently
+prepared registration proposals carry ID 2 and reject duplicate IDs. A
+proposal prepared before activation stays unmarked even if it commits later.
+Historical unmarked registrations continue to replay as upserts. No
+signing-key row migration is required. A downgraded binary cannot join after
+activation.
 
 Use this for RC updates after the mixed-version validation above passes:
 
@@ -702,9 +756,11 @@ UPGRADE_ROLLING_CAPABILITY=1 just test-rolling-upgrade v3.0.0-rc.5 <candidate-sh
 This mode replaces voters one at a time without maintenance. It commits
 transactions while an RC.5 leader and a candidate voter coexist, transfers
 leadership to the candidate voter, commits another transaction through the RC.5
-node, then upgrades the remaining voters. It verifies a post-activation write,
-unmarked mixed-version audit entries, a marked post-activation audit entry,
-equal account state and the audit/store checker on all three nodes. The source
+node, then upgrades the remaining voters. It verifies a keyed historical
+revert under RC.5 semantics, a frozen retry after activation without another
+audit entry, a fresh chained revert with audit declaration `[3]`, a
+post-activation write, mixed-version audit entries, equal account state and
+the audit/store checker on all three nodes. The source
 must be a published release and the candidate must contain this harness. Record
 the command and retained evidence in the RC.6 release validation report before
 claiming rolling compatibility; adding the test alone is not that evidence.

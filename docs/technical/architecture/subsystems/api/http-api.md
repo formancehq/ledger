@@ -29,6 +29,39 @@ The endpoint retains its 10-second header read timeout and 120-second idle timeo
 
 ## HTTP REST API
 
+### Explicit metadata values
+
+HTTP metadata writes accept the existing scalar JSON values by default. A
+client that needs to retain the gRPC `MetadataValue` variant can supply an
+object for each value using the protobuf JSON oneof shape shared with atomic
+Apply: `{"stringValue":"42"}`, `{"intValue":"42"}`,
+`{"uintValue":"42"}`, `{"datetimeValue":"1577836800000000"}`,
+`{"boolValue":true}`, or `{"nullValue":{"original":"unparseable"}}`.
+Integer and datetime variants use decimal strings so clients retain all 64
+bits; datetime values are microseconds since the Unix epoch. The empty object
+`{}` is a present protobuf value with no oneof variant, distinct from a typed
+null, an omitted key, and deletion. Unknown or malformed variants return 400.
+
+The same input form applies to ledger, account and transaction metadata saves,
+ledger creation, transaction creation and revert, and bulk actions. A plain
+JSON `null` retains the existing omission behavior on writes; an absent key is
+also omitted. A typed null is an actual metadata value carrying its `original`
+string. Explicit deletion still uses the dedicated DELETE operation.
+
+Responses remain scalar JSON unless the caller sends
+`Accept: application/vnd.formance.typed-metadata+json`. The media type may
+appear in an Accept list with parameters and positive quality. When ordinary
+JSON has a higher quality, it remains selected.
+Wildcard ranges contribute to ordinary JSON's effective quality, with an exact
+range taking precedence over `application/*` and `*/*`; a wildcard alone does
+not opt in to typed metadata. Metadata values in account, transaction, ledger,
+log and mutation responses use the explicit objects above. Other response
+fields retain their existing JSON shape. The response Content-Type echoes the
+selected media type.
+This changes only the HTTP adapter's JSON projection; gRPC, Raft, audit and
+persisted representations are unchanged, and the service protocol revision
+remains 40.
+
 `POST /v3/numscripts/analyze` accepts JSON `{ "source": "...", "version": "v1" }`
 under query-read authorization. A valid source returns its sorted external
 inputs; invalid source or version returns typed diagnostics in a 200 response.
@@ -739,8 +772,10 @@ normalise, so `handleError` answers it from its kind directly, with the coarse
 error code it already uses for a reason-less classified status
 (`INVALID_REQUEST`, `UNAVAILABLE`, …). `KindInternal` still goes to the
 sanitizer. A bulk element takes its status and message from the same
-`classifyError` dispatch, but its `errorCode` is the generic `ERROR` for every
-failure without a reason.
+`classifyError` dispatch. Its `errorCode` is the generic `ERROR` for failures
+without a reason, except capability refusals: local and forwarded refusals
+use `CAPABILITY_UNAVAILABLE` so clients can recognize the retryable upgrade
+condition within a bulk response.
 
 Client signing refusals sit outside this contract. They carry no domain
 `Reason`; their public code is the `ledger.signing` reason, which
@@ -858,7 +893,7 @@ The `Retry-After` header is used to indicate when a client should retry a reques
 
 #### When It's Returned
 
-`handleError` (`internal/adapter/http/error_handler.go`) maps four error families to `503` + `Retry-After`:
+`handleError` (`internal/adapter/http/error_handler.go`) maps five error families to `503` + `Retry-After`:
 
 1. **No leader** (`errorCode: NO_LEADER`) — the Raft cluster has no elected leader: an election is in progress, a partition or insufficient nodes prevent a quorum, or the cluster is still starting up.
 
@@ -867,6 +902,8 @@ The `Retry-After` header is used to indicate when a client should retry a reques
 3. **`KindUnavailable` domain errors** (`errorCode` = the error's `Reason()`) — the whole kind shares the contract: an index still building, writes blocked on clock skew, a node syncing. Anything `kindToHTTPStatus` maps to `503` gets the header.
 
 4. **gRPC `Unavailable` statuses** (`errorCode: UNAVAILABLE`) — an internal forwarding failure surfaced by the read path: a forwarded stream torn down mid-transfer (peer connection churn during a syncing follower's leader fallback), or a peer connection missing from the pool. `errorMessage` uses a generic public message.
+
+5. **Capability unavailable during upgrade** (`errorCode: CAPABILITY_UNAVAILABLE`) — a newly prepared revert requires capability ID 3 while an older member still lacks it. Once every member advertises ID 3, admission waits for activation; the request may instead reach its deadline. Retry the same request and idempotency key after activation.
 
 #### Response Format
 
