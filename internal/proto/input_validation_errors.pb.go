@@ -49,6 +49,11 @@ type IdRequired struct{ FieldError }
 
 func (e *IdRequired) Unwrap() error { return &e.FieldError }
 
+type InvalidPattern struct{ FieldError }
+
+func (*InvalidPattern) Reason() string  { return "INVALID_PATTERN" }
+func (e *InvalidPattern) Unwrap() error { return &e.FieldError }
+
 type LedgerNameInvalidChar struct{ FieldError }
 
 func (e *LedgerNameInvalidChar) Unwrap() error { return &e.FieldError }

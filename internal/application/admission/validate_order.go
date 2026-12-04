@@ -45,14 +45,13 @@ func validateOrder(order *raftcmdpb.Order) error {
 	if err := validateOrderPreparedQuery(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
-	if err := validateOrderAccountType(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
-
 	if err := validateOrderCreateIndex(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
 
+	if err := validateMirrorAccountTypePersistence(order); err != nil {
+		return &domain.BusinessError{Err: err}
+	}
 	if err := validateOrderMirrorSource(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
@@ -153,13 +152,9 @@ func validOrderUTF8(root protoreflect.Message) bool {
 	return true
 }
 
-// validateOrderAccountType keeps the empty initial account-type name's audited
-// error shape. The generated validator handles map-key and pattern lengths.
-func validateOrderAccountType(order *raftcmdpb.Order) domain.Describable {
+// validateMirrorAccountTypePersistence rejects transient account types on mirrors.
+func validateMirrorAccountTypePersistence(order *raftcmdpb.Order) domain.Describable {
 	create := order.GetLedgerScoped().GetCreateLedger()
-	if _, exists := create.GetAccountTypes()[""]; exists {
-		return &domain.ErrInvalidPattern{Pattern: "", Details: "account type name is required"}
-	}
 	if create.GetMode() == commonpb.LedgerMode_LEDGER_MODE_MIRROR {
 		for _, accountType := range create.GetAccountTypes() {
 			if accountType.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
