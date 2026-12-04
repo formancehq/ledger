@@ -34,6 +34,9 @@ This readiness wait is limited to 30 seconds. Heartbeats begin only after it
 succeeds; on timeout the follower reports failure and the leader records a
 failed job. If the failure report cannot be written, the unrenewed
 45-second lease expires instead.
+The follower retries object-store client initialization up to three times,
+one second apart. If all attempts fail, it sends no heartbeat or result;
+the leader's 45-second lease expires and the leader fails the job.
 The leader alone validates that result and conditionally publishes the manifest
 using the previous ETag. Before committing the publication intent, it checks
 every referenced object key with at most 16 concurrent existence requests; a
