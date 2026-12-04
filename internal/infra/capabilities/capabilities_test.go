@@ -26,6 +26,7 @@ func TestCapabilityIDsAreStable(t *testing.T) {
 		{"RevertReversePostingOrder", RevertReversePostingOrder, 3},
 		{"UnifiedClusterConfig", UnifiedClusterConfig, 4},
 		{"TransactionUpdatedAt", TransactionUpdatedAt, 5},
+		{"BackupNodeAffinity", BackupNodeAffinity, 7},
 	}
 	ids := make([]CapabilityID, 0, len(pinned))
 	for _, p := range pinned {
