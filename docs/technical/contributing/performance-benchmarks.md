@@ -54,9 +54,11 @@ and separate io2 data/WAL volumes of 500 GiB and 15 GiB per node. Only metrics
 are exported; logs and traces must not overload the shared collector.
 
 The CI Cluster profile and manual ACME stack omit `auth` because neither run
-uses user authentication. The operator treats omitted `auth.enabled` and
-explicit `auth.enabled: false` alike: matching Credentials do not enable
-authentication or block an unauthenticated Cluster.
+uses user authentication. Omitting `auth.enabled` and setting it to `false`
+both leave the Cluster unauthenticated. Matching Credentials can still
+distribute Secret replicas to the Cluster namespace, but their keys are not
+projected into the Cluster's authentication configuration and they neither
+enable authentication nor block reconciliation.
 
 The k6 archive keeps local `shared` imports, excludes system environment values
 and is rejected above 900 KiB. Keep the runtime/initializer image version aligned
