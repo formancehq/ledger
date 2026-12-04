@@ -597,6 +597,14 @@ off-cluster backup instead. See
 
 **How it works:**
 
+`ForceRemoveNode` first takes the membership lock. If a consensus-based
+membership change holds that lock while waiting for the lost quorum, the force
+path cancels it rather than waiting. A capability-reconciler refresh and a
+pending `remove-node` without `--force` are both examples. A cancelled
+`remove-node` call fails with `Unavailable` and can be retried. A pending
+cluster policy activation is not cancelled, so the force path waits for it to
+apply. The force path then:
+
 1. `ForceRemoveNode` validates the required member identity and durably records it and the removal timestamp in a dedicated, synced Pebble intent key, then directly calls `rawNode.ApplyConfChange()` on the leader, bypassing the Raft log. This immediately recalculates the live quorum and can advance the live commit index before persistence.
 2. The updated `ConfState` is persisted to the WAL snapshot immediately (before the peer row is deleted, so a crash between the two heals to "voter absent, orphan address" rather than "voter present, unreachable")
 3. `Membership.CompleteForceRemove` atomically deletes the peer row and intent from Pebble and writes its removed-member tombstone, then drops the peer from the in-memory cache + transport + service pool in lockstep

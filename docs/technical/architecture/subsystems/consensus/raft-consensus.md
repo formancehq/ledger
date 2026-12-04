@@ -652,6 +652,44 @@ serialized membership operation, rather than allocating one per attempt. It
 changes no Raft entry, persisted format, quorum, or apply behavior, so mixed
 release-candidate versions continue to apply identical committed entries.
 
+#### Force removal preempts consensus-based membership changes
+
+Consensus-based membership changes (`AddLearner`, `RemoveNode`,
+`PromoteLearner`, and `RefreshMembership`, which the leader's capability
+activation reconciler calls on its own every second) hold the membership
+coordinator lock until their ConfChange commits and applies. Without a quorum,
+that commit never happens. The reconciler's context has no deadline, so before
+preemption it could hold the lock indefinitely, and the emergency
+`ForceRemoveNode`, the documented way to restore a quorum, queued behind it.
+
+`retryConfChange` therefore acquires the lock with
+`Coordinator.LockPreemptible`, and `ForceRemoveNode` acquires it with
+`Coordinator.LockPreempting`. The force path does the following, in order:
+
+1. If the lock is free, it takes it.
+2. If a consensus-based change holds the lock, it cancels that change's context
+   with `membership.ErrConfChangePreempted`. It cancels every preemptible holder
+   it finds, including one that acquired the lock after a previous attempt.
+3. It retries every 10 ms until it holds the lock or its own context ends.
+
+The preempted call returns an error that wraps both
+`ErrConfChangePreempted` and `context.Canceled`, so gRPC callers receive
+`Unavailable` and may retry. Like any cancelled membership wait, the preempted
+ConfChange may already be in the leader's log and can still commit once the
+force removal restores a quorum. Retrying it reuses the existing idempotency
+checks.
+
+Cluster policy holders are not preemptible. The lock stays held until a
+submitted capability activation applies (see [capabilities](capabilities.md)),
+so the force path still waits for that apply. Without a quorum, that wait can
+block until the leader stops or loses leadership. The short `TryLock` holders
+(maintenance snapshots, learner auto-promotion, and drain preflight) are not
+preempted either.
+
+Preemption is leader-local admission behavior. It changes no Raft entry,
+persisted format, or apply path, so mixed versions still apply committed
+entries identically.
+
 ### Why a Partition Cannot Commit Two Histories
 
 A voter grants at most one vote per term, a candidate needs a majority to
