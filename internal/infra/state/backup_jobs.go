@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,6 +42,10 @@ var ErrBackupJobNotFound = errors.New("backup: no active job matches the supplie
 // introduces a non-random source.
 var ErrBackupJobIDCollision = errors.New("backup: job_id already active on a different destination")
 
+// ErrBackupPublicationMustBeFenced rejects a stale Fail after publication
+// intent has committed. The caller must reconcile the manifest first.
+var ErrBackupPublicationMustBeFenced = errors.New("backup: publication intent must be fenced before failing job")
+
 // BackupJobsState is the FSM-managed view of every in-flight backup
 // job, keyed by destination_key. It mirrors
 // [ZoneClusterTransient][SubTransientBackupJob][destination_key] on
@@ -60,14 +66,30 @@ var ErrBackupJobIDCollision = errors.New("backup: job_id already active on a dif
 // staleness; it is observed in-memory on the leader. See
 // internal/application/backup/cleanup.go for the rationale.
 type BackupJobsState struct {
-	mu     sync.RWMutex
-	active map[string]*raftcmdpb.BackupJob
+	mu        sync.RWMutex
+	active    map[string]*raftcmdpb.BackupJob
+	published map[string]*raftcmdpb.BackupPublishedCheckpoint
+	byNode    map[uint64]*raftcmdpb.BackupPublishedCheckpoint
+	// Sorted Pebble keys; rebuilt during recovery so apply never scans storage.
+	historyKeys [][]byte
+}
+
+const DefaultBackupHistoryLimit uint64 = 100
+
+func effectiveBackupHistoryLimit(limit uint64) uint64 {
+	if limit == 0 {
+		return DefaultBackupHistoryLimit
+	}
+
+	return limit
 }
 
 // NewBackupJobsState returns an empty BackupJobsState.
 func NewBackupJobsState() *BackupJobsState {
 	return &BackupJobsState{
-		active: make(map[string]*raftcmdpb.BackupJob),
+		active:    make(map[string]*raftcmdpb.BackupJob),
+		published: make(map[string]*raftcmdpb.BackupPublishedCheckpoint),
+		byNode:    make(map[uint64]*raftcmdpb.BackupPublishedCheckpoint),
 	}
 }
 
@@ -228,7 +250,9 @@ func (s *BackupJobsState) Start(
 		Destination:           start.GetDestination().CloneVT(),
 		DestinationKey:        key,
 		ExecutorNodeId:        start.GetExecutorNodeId(),
+		RemoteExecution:       start.GetRemoteExecution(),
 		StartedAtAppliedIndex: raftIndex,
+		Credentials:           start.GetCredentials().CloneVT(),
 	}
 
 	if err := writeBackupJob(batch, key, job); err != nil {
@@ -238,6 +262,51 @@ func (s *BackupJobsState) Start(
 	s.active[string(key)] = job
 
 	return job, true, nil
+}
+
+// PublishIntent makes an external manifest write recoverable across leader
+// changes. The intent is committed in the active job before S3 is touched.
+func (s *BackupJobsState) PublishIntent(batch *dal.WriteSession, intent *raftcmdpb.BackupPublicationIntent) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job := s.findActiveByJobID(intent.GetJobId())
+	if job == nil {
+		return ErrBackupJobNotFound
+	}
+	if job.GetKind() != raftcmdpb.BackupKind_BACKUP_KIND_FULL || job.GetPublicationIntent() != nil || len(intent.GetManifestJson()) == 0 || intent.GetStoreIncarnation() == "" {
+		return errors.New("backup: invalid or duplicate publication intent")
+	}
+	intentCopy := intent.CloneVT()
+	updated := job.CloneVT()
+	updated.PublicationIntent = intentCopy
+	if err := writeBackupJob(batch, job.GetDestinationKey(), updated); err != nil {
+		return err
+	}
+	s.active[string(job.GetDestinationKey())] = updated
+
+	return nil
+}
+
+// PublishedByDestination and PublishedByNode return detached committed
+// metadata. The latter is useful only if its store incarnation still matches.
+func (s *BackupJobsState) PublishedByDestination(dst *raftcmdpb.BackupDestination) *raftcmdpb.BackupPublishedCheckpoint {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if p := s.published[string(CanonicalDestinationKey(dst))]; p != nil {
+		return p.CloneVT()
+	}
+
+	return nil
+}
+
+func (s *BackupJobsState) PublishedByNode(nodeID uint64) *raftcmdpb.BackupPublishedCheckpoint {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if p := s.byNode[nodeID]; p != nil {
+		return p.CloneVT()
+	}
+
+	return nil
 }
 
 // Complete moves the job from the active map to the history store and
@@ -251,6 +320,7 @@ func (s *BackupJobsState) Complete(
 	batch *dal.WriteSession,
 	raftIndex uint64,
 	complete *raftcmdpb.BackupOrderComplete,
+	historyLimit uint64,
 ) (*raftcmdpb.BackupJob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -258,6 +328,31 @@ func (s *BackupJobsState) Complete(
 	job := s.findActiveByJobID(complete.GetJobId())
 	if job == nil {
 		return nil, ErrBackupJobNotFound
+	}
+	if intent := job.GetPublicationIntent(); intent != nil {
+		if complete.GetManifestVersion() == "" {
+			return nil, errors.New("backup: published manifest version is missing")
+		}
+		record := &raftcmdpb.BackupPublishedCheckpoint{
+			ManifestJson:     intent.GetManifestJson(),
+			ManifestVersion:  complete.GetManifestVersion(),
+			ExecutorNodeId:   job.GetExecutorNodeId(),
+			StoreIncarnation: intent.GetStoreIncarnation(),
+		}
+		data, err := record.MarshalVT()
+		if err != nil {
+			return nil, fmt.Errorf("marshal published backup state: %w", err)
+		}
+		if batch != nil {
+			if err := batch.SetBytes(publishedDestinationKey(job.GetDestinationKey()), data); err != nil {
+				return nil, err
+			}
+			if err := batch.SetBytes(publishedNodeKey(job.GetExecutorNodeId()), data); err != nil {
+				return nil, err
+			}
+		}
+		s.published[string(job.GetDestinationKey())] = record
+		s.byNode[job.GetExecutorNodeId()] = record
 	}
 
 	job.Status = raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_COMPLETE
@@ -267,8 +362,15 @@ func (s *BackupJobsState) Complete(
 	job.LastAppliedIndex = complete.GetLastAppliedIndex()
 	job.FilesUploaded = complete.GetFilesUploaded()
 	job.SegmentsUploaded = complete.GetSegmentsUploaded()
+	job.TotalFiles = complete.GetTotalFiles()
+	job.SstFiles = complete.GetSstFiles()
+	job.SstFilesUploaded = complete.GetSstFilesUploaded()
+	job.TotalBytes = complete.GetTotalBytes()
+	job.BytesUploaded = complete.GetBytesUploaded()
+	job.SstBytes = complete.GetSstBytes()
+	job.SstBytesUploaded = complete.GetSstBytesUploaded()
 
-	if err := s.terminate(batch, job); err != nil {
+	if err := s.terminate(batch, job, historyLimit); err != nil {
 		return nil, err
 	}
 
@@ -280,6 +382,7 @@ func (s *BackupJobsState) Fail(
 	batch *dal.WriteSession,
 	raftIndex uint64,
 	fail *raftcmdpb.BackupOrderFail,
+	historyLimit uint64,
 ) (*raftcmdpb.BackupJob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -288,12 +391,36 @@ func (s *BackupJobsState) Fail(
 	if job == nil {
 		return nil, ErrBackupJobNotFound
 	}
+	if job.GetPublicationIntent() != nil {
+		if fail.GetFencedManifestVersion() == "" {
+			return nil, ErrBackupPublicationMustBeFenced
+		}
+		var hint struct {
+			ExecutorNodeID uint64 `json:"executorNodeId"`
+		}
+		if len(fail.GetFencedManifestJson()) != 0 {
+			if err := json.Unmarshal(fail.GetFencedManifestJson(), &hint); err != nil {
+				return nil, fmt.Errorf("decoding fenced manifest executor hint: %w", err)
+			}
+		}
+		record := &raftcmdpb.BackupPublishedCheckpoint{ManifestJson: bytes.Clone(fail.GetFencedManifestJson()), ManifestVersion: fail.GetFencedManifestVersion(), ExecutorNodeId: hint.ExecutorNodeID}
+		data, err := record.MarshalVT()
+		if err != nil {
+			return nil, err
+		}
+		if batch != nil {
+			if err := batch.SetBytes(publishedDestinationKey(job.GetDestinationKey()), data); err != nil {
+				return nil, err
+			}
+		}
+		s.published[string(job.GetDestinationKey())] = record
+	}
 
 	job.Status = raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_FAILED
 	job.CompletedAtAppliedIndex = raftIndex
 	job.FailureMessage = fail.GetMessage()
 
-	if err := s.terminate(batch, job); err != nil {
+	if err := s.terminate(batch, job, historyLimit); err != nil {
 		return nil, err
 	}
 
@@ -302,14 +429,30 @@ func (s *BackupJobsState) Fail(
 
 // terminate persists the job to history, deletes the active entry, and
 // drops it from the in-memory map. Called by Complete and Fail.
-func (s *BackupJobsState) terminate(batch *dal.WriteSession, job *raftcmdpb.BackupJob) error {
-	if err := writeBackupJobHistory(batch, job); err != nil {
+func (s *BackupJobsState) terminate(batch *dal.WriteSession, job *raftcmdpb.BackupJob, historyLimit uint64) error {
+	// Keep the live job's credentials until both durable writes succeed, so a
+	// failed transition does not strand a still-active follower. Terminal
+	// history must not retain them (the Raft log still contains Start).
+	history := job.CloneVT()
+	history.Credentials = nil
+	// The terminal history is an operator summary, not another permanent copy
+	// of every SST digest. Current destination/node records retain the data.
+	history.PublicationIntent = nil
+	if err := writeBackupJobHistory(batch, history); err != nil {
 		return err
 	}
 
 	if err := deleteBackupJob(batch, job.GetDestinationKey()); err != nil {
 		return err
 	}
+	s.historyKeys = append(s.historyKeys, backupJobHistoryKey(job.GetCompletedAtAppliedIndex(), job.GetDestinationKey()))
+	sort.Slice(s.historyKeys, func(i, j int) bool { return bytes.Compare(s.historyKeys[i], s.historyKeys[j]) < 0 })
+	if historyLimit != 0 {
+		if err := s.pruneHistoryLocked(batch, historyLimit); err != nil {
+			return err
+		}
+	}
+	job.Credentials = nil
 
 	delete(s.active, string(job.GetDestinationKey()))
 
@@ -381,6 +524,9 @@ func (s *BackupJobsState) Reset() {
 	defer s.mu.Unlock()
 
 	s.active = make(map[string]*raftcmdpb.BackupJob)
+	s.published = make(map[string]*raftcmdpb.BackupPublishedCheckpoint)
+	s.byNode = make(map[uint64]*raftcmdpb.BackupPublishedCheckpoint)
+	s.historyKeys = nil
 }
 
 // RestoreFromStore scans [ZoneClusterTransient][SubTransientBackupJob]
@@ -405,6 +551,9 @@ func (s *BackupJobsState) RestoreFromStore(reader dal.PebbleReader) error {
 	defer s.mu.Unlock()
 
 	s.active = make(map[string]*raftcmdpb.BackupJob)
+	s.published = make(map[string]*raftcmdpb.BackupPublishedCheckpoint)
+	s.byNode = make(map[uint64]*raftcmdpb.BackupPublishedCheckpoint)
+	s.historyKeys = nil
 
 	for iter.First(); iter.Valid(); iter.Next() {
 		key := iter.Key()
@@ -430,8 +579,101 @@ func (s *BackupJobsState) RestoreFromStore(reader dal.PebbleReader) error {
 	if err := iter.Error(); err != nil {
 		return fmt.Errorf("iterating backup-job entries: %w", err)
 	}
+	if err := s.restoreHistoryKeys(reader); err != nil {
+		return err
+	}
+	if err := s.restorePublished(reader, dal.SubTransientBackupPublishedDestination, func(key []byte, p *raftcmdpb.BackupPublishedCheckpoint) {
+		s.published[string(key)] = p
+	}); err != nil {
+		return err
+	}
+	if err := s.restorePublished(reader, dal.SubTransientBackupPublishedNode, func(key []byte, p *raftcmdpb.BackupPublishedCheckpoint) {
+		s.byNode[binary.BigEndian.Uint64(key)] = p
+	}); err != nil {
+		return err
+	}
 
 	return nil
+}
+
+func (s *BackupJobsState) restoreHistoryKeys(reader dal.PebbleReader) error {
+	prefix := []byte{dal.ZoneClusterTransient, dal.SubTransientBackupJobHistory}
+	iter, err := reader.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: []byte{dal.ZoneClusterTransient, dal.SubTransientBackupJobHistory + 1}})
+	if err != nil {
+		return fmt.Errorf("creating backup history iterator: %w", err)
+	}
+	defer func() { _ = iter.Close() }()
+	for iter.First(); iter.Valid(); iter.Next() {
+		if len(iter.Key()) != 2+8+sha256.Size {
+			return fmt.Errorf("invalid backup history key length %d", len(iter.Key()))
+		}
+		s.historyKeys = append(s.historyKeys, bytes.Clone(iter.Key()))
+	}
+
+	return iter.Error()
+}
+
+// PruneHistory applies a committed policy decrease without reading Pebble.
+func (s *BackupJobsState) PruneHistory(batch *dal.WriteSession, limit uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.pruneHistoryLocked(batch, limit)
+}
+
+func (s *BackupJobsState) pruneHistoryLocked(batch *dal.WriteSession, limit uint64) error {
+	if limit == 0 {
+		return nil
+	}
+	toDelete := uint64(len(s.historyKeys)) - min(uint64(len(s.historyKeys)), limit)
+	for i := range toDelete {
+		if batch != nil {
+			if err := batch.DeleteKey(s.historyKeys[i]); err != nil {
+				return fmt.Errorf("pruning backup history: %w", err)
+			}
+		}
+	}
+	s.historyKeys = s.historyKeys[toDelete:]
+
+	return nil
+}
+
+func (s *BackupJobsState) restorePublished(reader dal.PebbleReader, sub byte, add func([]byte, *raftcmdpb.BackupPublishedCheckpoint)) error {
+	prefix := []byte{dal.ZoneClusterTransient, sub}
+	iter, err := reader.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: []byte{dal.ZoneClusterTransient, sub + 1}})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = iter.Close() }()
+	for iter.First(); iter.Valid(); iter.Next() {
+		key := iter.Key()[2:]
+		if (sub == dal.SubTransientBackupPublishedDestination && len(key) != sha256.Size) || (sub == dal.SubTransientBackupPublishedNode && len(key) != 8) {
+			return fmt.Errorf("invalid published backup key length %d for sub-prefix %x", len(key), sub)
+		}
+		value, err := iter.ValueAndErr()
+		if err != nil {
+			return err
+		}
+		p := &raftcmdpb.BackupPublishedCheckpoint{}
+		if err := p.UnmarshalVT(value); err != nil {
+			return err
+		}
+		add(bytes.Clone(key), p)
+	}
+
+	return iter.Error()
+}
+
+func publishedDestinationKey(key []byte) []byte {
+	return append([]byte{dal.ZoneClusterTransient, dal.SubTransientBackupPublishedDestination}, key...)
+}
+
+func publishedNodeKey(nodeID uint64) []byte {
+	key := make([]byte, 10)
+	key[0], key[1] = dal.ZoneClusterTransient, dal.SubTransientBackupPublishedNode
+	binary.BigEndian.PutUint64(key[2:], nodeID)
+
+	return key
 }
 
 // backupJobKey builds the Pebble key for a destination's active entry.

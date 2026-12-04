@@ -94,6 +94,11 @@ service ClusterService {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_WRITE };
   }
 
+  // ListBackupHistory reads terminal jobs retained in cluster technical state.
+  rpc ListBackupHistory(ListBackupHistoryRequest) returns (ListBackupHistoryResponse) {
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_READ };
+  }
+
   // IncrementalBackup exports new log and audit entries since the last export.
   // Can run on any node (log/audit sequences are identical across replicas).
   rpc IncrementalBackup(IncrementalBackupRequest) returns (IncrementalBackupResponse) {
@@ -321,6 +326,38 @@ message BackupRequest {
   string base_path = 1;             // Reserved for future use
   string bucket_id = 2;             // Namespace prefix for backup files (default: cluster-id)
   common.BackupStorage storage = 3; // Backup storage backend (s3 or azure)
+}
+
+message ListBackupHistoryRequest {
+  // Zero returns all retained entries, newest first.
+  uint32 limit = 1;
+}
+
+message ListBackupHistoryResponse {
+  repeated BackupHistoryEntry entries = 1;
+}
+
+message BackupHistoryEntry {
+  fixed64 job_id = 1;
+  string bucket_id = 2;
+  uint64 executor_node_id = 3;
+  string status = 4;
+  string failure_message = 5;
+  uint64 started_at_applied_index = 6;
+  uint64 completed_at_applied_index = 7;
+  uint64 files_uploaded = 8;
+  uint64 total_files = 9;
+  uint64 sst_files = 10;
+  uint64 sst_files_uploaded = 11;
+  int64 total_bytes = 12;
+  int64 bytes_uploaded = 13;
+  int64 sst_bytes = 14;
+  int64 sst_bytes_uploaded = 15;
+  uint64 last_log_sequence = 16;
+  uint64 last_audit_sequence = 17;
+  uint64 last_applied_index = 18;
+  uint64 segments_uploaded = 19;
+  string kind = 20;
 }
 
 message BackupResponse {

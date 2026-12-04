@@ -1444,6 +1444,56 @@ curl http://localhost:9000/cluster/state
 
 ### Backup
 
+#### Backup node affinity
+
+The server automatically activates the `BackupNodeAffinity` Raft capability
+after every cluster member advertises support. There is no deployment flag.
+Until `BackupNodeAffinity` activates, backups
+use the previous leader-local path so old and new voters apply identical job
+entries during a rolling upgrade. After it activates,
+use the same ambient AWS credential chain on all nodes
+(for example, a pod identity) for follower execution without request credentials.
+Explicit S3 credentials are copied to the Raft Start order and active job in
+plaintext so the follower can authenticate. They may remain in retained Raft
+logs and snapshots after the job finishes; protect those stores and backups as
+secrets. Azure backups stay on the leader until `BackupNodeAffinity` activates.
+After that, Azure backups can run on a
+follower. Without an explicit Azure account key, configure working ambient
+Azure authentication on every eligible executor node. The first backup for an
+existing destination runs on the leader and records its node ID; later backups
+prefer that node while it remains available.
+If Raft removes the preferred node, the next backup runs on the leader and
+records it as the new executor. A member that is only unreachable remains the
+preferred node; its backup fails and records the error without a local retry.
+If a remote worker does not report progress for 45 seconds, the leader fails
+that Raft job and returns the error. The next scheduled run can try again.
+Monitor `backup executor selected`, `Backup diff computed`,
+`remote backup prepared`, and `backup completed` logs with
+`executorNodeID`, `filesUploaded`, and `totalFiles` to measure reuse.
+`--backup-history-limit` defaults to 100 terminal jobs. With the Kubernetes
+Operator, set `Cluster.spec.backupHistoryLimit` (minimum 1) and increase
+`Cluster.spec.clusterPolicyRevision` in the same update, **after** every voter
+has upgraded and `BackupNodeAffinity` has activated. During a mixed-version
+rollout, an older leader can commit the higher policy revision while ignoring
+the new limit. If this already happened, increase the revision again after
+activation so the limit is applied. When running the server
+directly, change the flag with a higher `--cluster-policy-revision` after the
+same activation point; the
+committed policy controls deterministic
+pruning on all nodes. Read the bounded summaries through
+`ClusterService.ListBackupHistory` with cluster read access.
+For a cluster that already committed a limit of 1000, increase the policy
+revision when switching to 100. To retain 1000, set that value explicitly in
+the CRD or server flag; keep its desired policy consistent across nodes.
+
+S3 backup objects are not pruned after capability activation; the same applies
+to Azure after its required capability activates. Budget object
+storage for superseded checkpoints and orphaned uploads. After capability
+activation, rollback to a binary that lacks this capability is unsupported:
+cluster capability deactivation is rejected. A forward fix is required if the
+new backup path fails. Existing manifests remain restorable; the optional
+executor hint is ignored by older backup readers.
+
 #### Raft Data Backup
 
 ```bash

@@ -139,7 +139,12 @@ func newCapabilityActivationReconciler(admission *admission.Admission, store *da
 		if !raftNode.IsLeader() {
 			return
 		}
-		if err := raftNode.RefreshSelfMembership(ctx, capabilities.IDsAsUint32(capabilities.SupportedIDs())); err != nil {
+		// A refresh needs quorum and holds confChangeMu while retrying. Bound
+		// this background attempt so force-removal can acquire the same lock
+		// after quorum is lost; the reconciler retries on its next tick.
+		refreshCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if err := raftNode.RefreshSelfMembership(refreshCtx, capabilities.IDsAsUint32(capabilities.SupportedIDs())); err != nil {
 			logger.WithFields(map[string]any{"error": err}).Errorf("Capability evidence refresh failed; activation will retry")
 
 			return
@@ -564,8 +569,14 @@ func Module() fx.Option {
 					cfg.PeerServiceAdvertiseAddr(),
 				)
 			},
-			func(builder *plan.Builder, n *node.Node, store *dal.Store, cfg Config, logger logging.Logger) *backupapp.Orchestrator {
-				return backupapp.NewOrchestrator(newBackupProposer(builder, n), store, logger, n.GetNodeID(), backupapp.NewExecutorRegistry())
+			func(builder *plan.Builder, n *node.Node, store *dal.Store, fsm *state.Machine, cfg Config, logger logging.Logger) *backupapp.Orchestrator {
+				return backupapp.NewOrchestrator(
+					newBackupProposer(builder, n), store, logger, n.GetNodeID(),
+					backupapp.NewExecutorRegistry(), fsm.Registry.BackupJobs, n.MemberIDs,
+				)
+			},
+			func(n *node.Node, fsm *state.Machine, store *dal.Store, logger logging.Logger) *backupapp.Worker {
+				return backupapp.NewWorker(fsm.Registry.BackupJobs, n, fsm, store, logger, n.GetNodeID())
 			},
 			func(builder *plan.Builder, n *node.Node, fsm *state.Machine, orchestrator *backupapp.Orchestrator, logger logging.Logger) *backupapp.Cleanup {
 				return backupapp.NewCleanup(fsm.Registry.BackupJobs, newBackupProposer(builder, n), n, orchestrator.Registry(), logger)
@@ -963,6 +974,27 @@ func Module() fx.Option {
 						case <-done:
 						case <-stopCtx.Done():
 							logger.Infof("backup cleanup loop did not exit before stop deadline")
+						}
+
+						return nil
+					},
+				})
+			},
+			func(lc fx.Lifecycle, worker *backupapp.Worker, logger logging.Logger) {
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan struct{})
+				lc.Append(fx.Hook{
+					OnStart: func(_ context.Context) error {
+						go func() { defer close(done); worker.Run(ctx) }()
+
+						return nil
+					},
+					OnStop: func(stopCtx context.Context) error {
+						cancel()
+						select {
+						case <-done:
+						case <-stopCtx.Done():
+							logger.Infof("backup worker did not exit before stop deadline")
 						}
 
 						return nil
@@ -2044,7 +2076,7 @@ func reconcileClusterPolicy(ctx context.Context, admission ctrl.Admission, store
 		// Same revision must carry the same payload; a divergence means the
 		// control plane assigned one revision to two policies. Surface it and do
 		// not re-propose (the FSM would reject it as a revision conflict).
-		if applied != nil && !applied.EqualVT(desired) {
+		if applied != nil && !sameClusterPolicyConfiguration(applied, desired) {
 			logger.Errorf("cluster policy revision %d is already applied with a different payload; bump --cluster-policy-revision to change it", appliedRev)
 		}
 
@@ -2077,6 +2109,14 @@ func sameClusterPolicyConfiguration(a, b *commonpb.ClusterPolicy) bool {
 	right.Revision = 0
 	left.CapabilityActivations = nil
 	right.CapabilityActivations = nil
+	// Older committed policies lack this additive field. Zero has the same
+	// semantics as the default until a higher policy revision sets a limit.
+	if left.GetBackupHistoryLimit() == 0 {
+		left.BackupHistoryLimit = state.DefaultBackupHistoryLimit
+	}
+	if right.GetBackupHistoryLimit() == 0 {
+		right.BackupHistoryLimit = state.DefaultBackupHistoryLimit
+	}
 
 	return left.EqualVT(right)
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -35,6 +36,8 @@ func (fsm *Machine) applyBackupOrder(
 		return fsm.dispatchBackupStart(batch, raftIndex, kind, op.Start)
 	case *raftcmdpb.BackupOrder_Complete:
 		return fsm.dispatchBackupComplete(batch, raftIndex, op.Complete)
+	case *raftcmdpb.BackupOrder_PublishIntent:
+		return fsm.Registry.BackupJobs.PublishIntent(batch, op.PublishIntent)
 	case *raftcmdpb.BackupOrder_Fail:
 		return fsm.dispatchBackupFail(batch, raftIndex, op.Fail)
 	case nil:
@@ -99,7 +102,7 @@ func (fsm *Machine) dispatchBackupStart(batch *dal.WriteSession, raftIndex uint6
 }
 
 func (fsm *Machine) dispatchBackupComplete(batch *dal.WriteSession, raftIndex uint64, complete *raftcmdpb.BackupOrderComplete) error {
-	if _, err := fsm.Registry.BackupJobs.Complete(batch, raftIndex, complete); err != nil {
+	if _, err := fsm.Registry.BackupJobs.Complete(batch, raftIndex, complete, fsm.backupHistoryLimit()); err != nil {
 		return err
 	}
 
@@ -107,9 +110,18 @@ func (fsm *Machine) dispatchBackupComplete(batch *dal.WriteSession, raftIndex ui
 }
 
 func (fsm *Machine) dispatchBackupFail(batch *dal.WriteSession, raftIndex uint64, fail *raftcmdpb.BackupOrderFail) error {
-	if _, err := fsm.Registry.BackupJobs.Fail(batch, raftIndex, fail); err != nil {
+	if _, err := fsm.Registry.BackupJobs.Fail(batch, raftIndex, fail, fsm.backupHistoryLimit()); err != nil {
 		return err
 	}
 
 	return nil
+}
+
+func (fsm *Machine) backupHistoryLimit() uint64 {
+	policy := fsm.State.ClusterPolicy
+	if !capabilities.FromPolicy(policy).Activations[capabilities.BackupNodeAffinity] {
+		return 0
+	}
+
+	return effectiveBackupHistoryLimit(policy.GetBackupHistoryLimit())
 }

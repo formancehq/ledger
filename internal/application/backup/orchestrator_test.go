@@ -17,6 +17,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -105,7 +106,7 @@ func extractFullOrder(p *raftcmdpb.Proposal) *raftcmdpb.BackupOrder {
 }
 
 func newOrchestrator(prop Proposer, store *dal.Store) *Orchestrator {
-	o := NewOrchestrator(prop, store, logging.Testing(), 1, NewExecutorRegistry())
+	o := NewOrchestrator(prop, store, logging.Testing(), 1, NewExecutorRegistry(), nil, nil)
 	o.OnLeadershipChange(true)
 
 	return o
@@ -139,6 +140,17 @@ func TestProposalBuilders_Full(t *testing.T) {
 	require.Equal(t, uint64(500), complete.GetLastAuditSequence())
 	require.Equal(t, uint64(7_500), complete.GetLastAppliedIndex())
 	require.Equal(t, uint64(12), complete.GetFilesUploaded())
+
+	p = commands.NewTechnicalCommand()
+	fullCompleteLegacy(7, &backup.Result{LastLogSequence: 1_000, FilesUploaded: 12, TotalBytes: 100})(p)
+	require.Empty(t, p.GetRequiredCapabilities())
+	require.Zero(t, extractFullOrder(p).GetComplete().GetFilesUploaded(), "old voters must see legacy counters")
+	require.Zero(t, extractFullOrder(p).GetComplete().GetTotalBytes())
+
+	p = commands.NewTechnicalCommand()
+	fullCompleteWithCapability(7, &backup.Result{FilesUploaded: 12})(p)
+	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, p.GetRequiredCapabilities())
+	require.Equal(t, uint64(12), extractFullOrder(p).GetComplete().GetFilesUploaded())
 
 	p = commands.NewTechnicalCommand()
 	fullFail(7, "boom")(p)
@@ -243,7 +255,7 @@ func TestOrchestrator_NonLeaderRunCtxStartsCancelled(t *testing.T) {
 		// Construct the orchestrator directly (not via newOrchestrator,
 		// which would call OnLeadershipChange(true)) so leaderCtx is the
 		// constructor's already-cancelled context.
-		o := NewOrchestrator(nil, nil, logging.Testing(), 1, NewExecutorRegistry())
+		o := NewOrchestrator(nil, nil, logging.Testing(), 1, NewExecutorRegistry(), nil, nil)
 
 		runCtx, cancel := o.runContext(context.Background())
 		defer cancel()
@@ -263,15 +275,16 @@ func TestExecutorRegistry(t *testing.T) {
 	t.Parallel()
 
 	r := NewExecutorRegistry()
-	require.False(t, r.IsAlive(42))
+	job := &raftcmdpb.BackupJob{JobId: 42}
+	require.False(t, r.IsAliveJob(job))
 	require.True(t, r.tryRegister(42), "first registrar must win")
-	require.True(t, r.IsAlive(42))
+	require.True(t, r.IsAliveJob(job))
 
 	require.False(t, r.tryRegister(42), "second registrar must observe the existing entry")
-	require.True(t, r.IsAlive(42), "loser's no-op call leaves the marker intact")
+	require.True(t, r.IsAliveJob(job), "loser's no-op call leaves the marker intact")
 
 	r.deregister(42)
-	require.False(t, r.IsAlive(42))
+	require.False(t, r.IsAliveJob(job))
 
 	// Re-registration after deregister works — the slot is fully free.
 	require.True(t, r.tryRegister(42))
@@ -369,7 +382,7 @@ func TestRunFull_HappyPath(t *testing.T) {
 		},
 	}
 
-	res, err := o.RunFull(context.Background(), dst, storage)
+	res, err := o.RunFull(context.Background(), dst, storage, nil)
 	require.NoError(t, err, "first full backup against an empty store must succeed")
 	require.NotNil(t, res)
 
@@ -382,6 +395,9 @@ func TestRunFull_HappyPath(t *testing.T) {
 
 	require.NotNil(t, extractFullOrder(all[1]).GetComplete(), "last proposal must be Complete")
 	require.Equal(t, start.GetJobId(), extractFullOrder(all[1]).GetComplete().GetJobId())
+	require.Positive(t, res.FilesUploaded)
+	require.Zero(t, extractFullOrder(all[1]).GetComplete().GetFilesUploaded(), "legacy execution must not persist new counters before activation")
+	require.Empty(t, all[1].GetRequiredCapabilities())
 
 	// Manifest landed.
 	storage.mu.Lock()
@@ -390,7 +406,7 @@ func TestRunFull_HappyPath(t *testing.T) {
 	require.True(t, wroteManifest)
 
 	// Registry deregistered post-Complete.
-	require.False(t, o.Registry().IsAlive(start.GetJobId()))
+	require.False(t, o.Registry().IsAliveJob(&raftcmdpb.BackupJob{JobId: start.GetJobId()}))
 }
 
 // TestRunFull_StartRejectionShortCircuits checks destination contention.
@@ -409,7 +425,7 @@ func TestRunFull_StartRejectionShortCircuits(t *testing.T) {
 	}
 	storage := &stubStorage{}
 
-	_, err := o.RunFull(context.Background(), dst, storage)
+	_, err := o.RunFull(context.Background(), dst, storage, nil)
 	require.ErrorIs(t, err, state.ErrBackupInProgress)
 	require.Len(t, capture.all(), 1)
 }

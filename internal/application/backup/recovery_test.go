@@ -154,9 +154,9 @@ func (f *recoveryFixture) propose(_ context.Context, proposal *raftcmdpb.Proposa
 		f.starts = append(f.starts, start.GetJobId())
 		job, _, err = f.jobs.Start(batch, f.index, kind, start)
 	case complete != nil:
-		job, err = f.jobs.Complete(batch, f.index, complete)
+		job, err = f.jobs.Complete(batch, f.index, complete, 0)
 	case fail != nil:
-		job, err = f.jobs.Fail(batch, f.index, fail)
+		job, err = f.jobs.Fail(batch, f.index, fail, 0)
 	default:
 		f.t.Fatal("proposal has no lifecycle operation")
 	}
@@ -204,7 +204,7 @@ func (f *recoveryFixture) seedLedger(seq uint64) {
 }
 
 func (f *recoveryFixture) full() (*infrabackup.Result, error) {
-	return f.orchestrator.RunFull(context.Background(), f.dst, f.storage)
+	return f.orchestrator.RunFull(context.Background(), f.dst, f.storage, nil)
 }
 
 func (f *recoveryFixture) assertActive(jobID uint64) {
@@ -219,7 +219,7 @@ func (f *recoveryFixture) assertActive(jobID uint64) {
 	reloaded := state.NewBackupJobsState()
 	require.NoError(f.t, reloaded.RestoreFromStore(reader))
 	require.Equal(f.t, f.jobs.Snapshot(), reloaded.Snapshot(), "RUNNING must be durable, not just in memory")
-	require.False(f.t, f.orchestrator.Registry().IsAlive(jobID), "returned attempt has no live executor")
+	require.False(f.t, f.orchestrator.Registry().IsAliveJob(&raftcmdpb.BackupJob{JobId: jobID}), "returned attempt has no live executor")
 }
 
 func (f *recoveryFixture) assertBusy(jobID uint64) {
@@ -257,7 +257,7 @@ func (f *recoveryFixture) assertFinished() {
 	require.NoError(f.t, reloaded.RestoreFromStore(reader))
 	require.Empty(f.t, reloaded.Snapshot(), "no durable active slot survives terminal commit")
 	for _, jobID := range f.starts {
-		require.False(f.t, f.orchestrator.Registry().IsAlive(jobID))
+		require.False(f.t, f.orchestrator.Registry().IsAliveJob(&raftcmdpb.BackupJob{JobId: jobID}))
 		_, exists := f.store.TemporaryCheckpointPath(fmt.Sprintf("backup-%016x", jobID))
 		require.False(f.t, exists, "temporary checkpoint must be removed for job %d", jobID)
 	}

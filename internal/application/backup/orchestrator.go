@@ -22,15 +22,20 @@ package backup
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -43,6 +48,18 @@ import (
 // stuck RUNNING until cleanup eventually fails it. The bounded
 // background context covers both gaps with a single budget.
 const TerminalProposeTimeout = 30 * time.Second
+
+type backupStartFailure struct{ cause error }
+
+func (e *backupStartFailure) Error() string { return fmt.Sprintf("propose backup start: %v", e.cause) }
+func (e *backupStartFailure) Unwrap() error { return e.cause }
+
+type backupCompleteFailure struct{ cause error }
+
+func (e *backupCompleteFailure) Error() string {
+	return fmt.Sprintf("propose backup complete: %v", e.cause)
+}
+func (e *backupCompleteFailure) Unwrap() error { return e.cause }
 
 //go:generate mockgen -typed -write_source_comment=false -write_package_comment=false -source=orchestrator.go -destination=orchestrator_generated_test.go -package=backup
 
@@ -61,26 +78,106 @@ type Proposer interface {
 	Propose(ctx context.Context, cmd *raftcmdpb.Proposal) error
 }
 
-// ExecutorRegistry tracks which backup jobs have a live driver
-// goroutine inside this leader process. We make it explicit because backups are
-// RPC-driven, not channel-driven, and the cleanup loop needs to ask
-// "is anyone still working on this job_id?" from a different
-// goroutine.
+// ExecutorRegistry tracks local driver goroutines and leader-observed remote
+// leases. Cleanup asks it whether a job still has a live executor. Remote
+// expiry is only a liveness hint; it cannot authorize object-store writes.
 //
-// The registry is leader-local: on leadership transition the new
-// leader sees an empty map, so every RUNNING entry inherited from the
-// previous leader's BackupJobsState looks orphaned and gets failed by
-// the next cleanup tick. That is exactly the behaviour we want — the
-// previous leader's executor goroutine cannot survive a leadership
-// change, so any RUNNING entry without a live executor IS orphaned.
+// The registry remains leader-local. A leadership transition clears remote
+// leases; the new leader must re-establish ownership before preserving any
+// inherited RUNNING job.
 type ExecutorRegistry struct {
-	mu   sync.RWMutex
-	jobs map[uint64]struct{}
+	mu     sync.RWMutex
+	jobs   map[uint64]struct{}
+	remote map[uint64]remoteExecutorLease
+	now    func() time.Time
+}
+
+// ExecutorLease identifies one Raft-accepted backup execution. The applied
+// index distinguishes a later job even if a job ID is ever reused.
+type ExecutorLease struct {
+	JobID        uint64
+	StartIndex   uint64
+	ExecutorNode uint64
+}
+
+type remoteExecutorLease struct {
+	token     ExecutorLease
+	expiresAt time.Time
 }
 
 // NewExecutorRegistry returns an empty registry.
 func NewExecutorRegistry() *ExecutorRegistry {
-	return &ExecutorRegistry{jobs: map[uint64]struct{}{}}
+	return &ExecutorRegistry{
+		jobs:   map[uint64]struct{}{},
+		remote: map[uint64]remoteExecutorLease{},
+		now:    time.Now,
+	}
+}
+
+// PromoteRemote atomically replaces the temporary local Start marker with the
+// remote lease, so cleanup never sees an unowned RUNNING job between them.
+func (r *ExecutorRegistry) PromoteRemote(token ExecutorLease, ttl time.Duration) bool {
+	if token.JobID == 0 || token.StartIndex == 0 || token.ExecutorNode == 0 || ttl <= 0 {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.jobs[token.JobID]; !ok {
+		return false
+	}
+	delete(r.jobs, token.JobID)
+	r.remote[token.JobID] = remoteExecutorLease{token: token, expiresAt: r.now().Add(ttl)}
+
+	return true
+}
+
+// RenewRemote accepts a heartbeat only for the exact current generation.
+func (r *ExecutorRegistry) RenewRemote(token ExecutorLease, ttl time.Duration) bool {
+	if ttl <= 0 {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	lease, ok := r.remote[token.JobID]
+	if !ok || lease.token != token || !r.now().Before(lease.expiresAt) {
+		return false
+	}
+	lease.expiresAt = r.now().Add(ttl)
+	r.remote[token.JobID] = lease
+
+	return true
+}
+
+// TakeOverRemote transfers a completed follower's lease to the coordinator
+// while it validates, publishes and commits the result. Heartbeats stop once
+// the follower reports completion, but cleanup must still see a live owner.
+func (r *ExecutorRegistry) TakeOverRemote(token ExecutorLease) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	lease, ok := r.remote[token.JobID]
+	if !ok || lease.token != token || !r.now().Before(lease.expiresAt) {
+		return false
+	}
+	delete(r.remote, token.JobID)
+	r.jobs[token.JobID] = struct{}{}
+
+	return true
+}
+
+// RevokeRemote cannot remove a later generation that reused the job ID.
+func (r *ExecutorRegistry) RevokeRemote(token ExecutorLease) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if lease, ok := r.remote[token.JobID]; ok && lease.token == token {
+		delete(r.remote, token.JobID)
+	}
+}
+
+// ClearRemote invalidates heartbeats from a previous leadership term.
+func (r *ExecutorRegistry) ClearRemote() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	clear(r.remote)
 }
 
 // tryRegister adds jobID to the live set and returns true if the
@@ -116,14 +213,19 @@ func (r *ExecutorRegistry) deregister(jobID uint64) {
 	delete(r.jobs, jobID)
 }
 
-// IsAlive reports whether the given job has a driver goroutine in this
-// leader process. Read-locked; cheap to call from the cleanup tick.
-func (r *ExecutorRegistry) IsAlive(jobID uint64) bool {
+// IsAliveJob accepts a local coordinator marker or a remote lease matching
+// the Raft job's full generation. A stale remote lease cannot suppress cleanup.
+func (r *ExecutorRegistry) IsAliveJob(job *raftcmdpb.BackupJob) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	_, ok := r.jobs[jobID]
+	if _, ok := r.jobs[job.GetJobId()]; ok {
+		return true
+	}
+	lease, ok := r.remote[job.GetJobId()]
 
-	return ok
+	return ok && lease.token == (ExecutorLease{
+		JobID: job.GetJobId(), StartIndex: job.GetStartedAtAppliedIndex(), ExecutorNode: job.GetExecutorNodeId(),
+	}) && r.now().Before(lease.expiresAt)
 }
 
 // Orchestrator drives the FSM lifecycle of a backup job. The caller
@@ -138,11 +240,14 @@ func (r *ExecutorRegistry) IsAlive(jobID uint64) bool {
 // while the new leader's cleanup loop frees the destination slot —
 // the second writer race flemzord raised on PR #401.
 type Orchestrator struct {
-	proposer Proposer
-	store    *dal.Store
-	logger   logging.Logger
-	nodeID   uint64
-	registry *ExecutorRegistry
+	proposer       Proposer
+	store          *dal.Store
+	logger         logging.Logger
+	nodeID         uint64
+	registry       *ExecutorRegistry
+	jobs           BackupJobState
+	affinityActive func() (bool, error)
+	memberIDs      func() []uint64
 
 	// mu guards leaderCtx / leaderCancel. RunFull reads
 	// leaderCtx once and derive a child context for the run; the read
@@ -155,7 +260,8 @@ type Orchestrator struct {
 
 // NewOrchestrator wires the dependencies. nodeID is stamped onto each
 // Start proposal so operator-facing history shows which node drove the
-// job.
+// job. jobs is the Raft-applied job view; memberIDs supplies committed
+// membership so executor affinity falls back only after node removal.
 //
 // The orchestrator starts in a non-leader state: leaderCtx is an
 // already-cancelled context, so any RunFull called
@@ -163,19 +269,34 @@ type Orchestrator struct {
 // cancellation error. Bootstrap calls OnLeadershipChange on startup
 // (and on every transition thereafter) so the orchestrator's state
 // tracks the node's actual leadership.
-func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger, nodeID uint64, registry *ExecutorRegistry) *Orchestrator {
+func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger, nodeID uint64, registry *ExecutorRegistry, jobs BackupJobState, memberIDs func() []uint64) *Orchestrator {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	return &Orchestrator{
+	o := &Orchestrator{
 		proposer:     proposer,
 		store:        store,
 		logger:       logger.WithField("cmp", "backup-orchestrator"),
 		nodeID:       nodeID,
 		registry:     registry,
+		jobs:         jobs,
+		memberIDs:    memberIDs,
 		leaderCtx:    cancelled,
 		leaderCancel: cancel,
 	}
+	o.affinityActive = func() (bool, error) {
+		if store == nil {
+			return false, nil
+		}
+		policy, err := query.ReadClusterPolicy(store)
+		if err != nil {
+			return false, fmt.Errorf("read backup affinity capability: %w", err)
+		}
+
+		return capabilities.FromPolicy(policy).Activations[capabilities.BackupNodeAffinity], nil
+	}
+
+	return o
 }
 
 // Registry exposes the in-memory executor registry. The cleanup loop
@@ -197,6 +318,7 @@ func (o *Orchestrator) OnLeadershipChange(isLeader bool) {
 	defer o.mu.Unlock()
 
 	o.leaderCancel()
+	o.registry.ClearRemote()
 
 	if isLeader {
 		o.leaderCtx, o.leaderCancel = context.WithCancel(context.Background())
@@ -233,7 +355,65 @@ func (o *Orchestrator) runContext(ctx context.Context) (context.Context, context
 // dst carries the destination tuple; the caller is responsible for
 // translating an RPC request into it. storage is the already-configured
 // driver (s3, filesystem...) that the inner runner uploads against.
-func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage) (*backup.Result, error) {
+// credentials carries the provider authentication for the selected executor
+// without making it part of the destination identity.
+func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials) (*backup.Result, error) {
+	affinityActive, err := o.affinityActive()
+	if err != nil {
+		return nil, err
+	}
+	if !affinityActive {
+		return o.runFullOnce(ctx, dst, storage, nil, nil, "", o.nodeID, false)
+	}
+	// The single capability also gates durable publication intents, so Azure
+	// can select a follower as soon as affinity is active.
+	var previous *backup.Manifest
+	var version string
+	var conditional backup.ConditionalManifestStorage
+	if dst.GetS3() != nil || dst.GetAzure() != nil {
+		conditional, _ = storage.(backup.ConditionalManifestStorage)
+	}
+	if (dst.GetS3() != nil || dst.GetAzure() != nil) && conditional == nil {
+		return nil, errors.New("backup inventory requires conditional manifest storage")
+	}
+	if conditional != nil {
+		state, ok := o.jobs.(publishedState)
+		if !ok {
+			return nil, errors.New("backup affinity capability active without Raft publication state")
+		}
+		if published := state.PublishedByDestination(dst); published != nil && len(published.GetManifestJson()) != 0 {
+			previous, err = backup.DecodeManifest(published.GetManifestJson())
+			if err != nil {
+				return nil, fmt.Errorf("decode committed backup manifest: %w", err)
+			}
+			version = published.GetManifestVersion()
+		}
+		if previous == nil {
+			previous, version, err = backup.ReadManifestVersioned(ctx, conditional, backup.ManifestKey(dst.GetBucketId()))
+			if err != nil {
+				return nil, fmt.Errorf("read previous backup manifest: %w", err)
+			}
+		}
+	}
+	executor := o.nodeID
+	if conditional != nil && o.jobs != nil && previous != nil && previous.ExecutorNodeID != 0 {
+		executor = previous.ExecutorNodeID
+		// A committed removal ends the affinity. An unreachable member remains
+		// selected so its failure is reported instead of hidden by a retry.
+		if o.memberIDs != nil {
+			members := o.memberIDs()
+			if len(members) != 0 && !slices.Contains(members, executor) {
+				o.logger.WithFields(map[string]any{"previousExecutorNodeID": executor, "replacementExecutorNodeID": o.nodeID, "bucketID": dst.GetBucketId()}).Infof("backup executor removed; selecting leader")
+				executor = o.nodeID
+			}
+		}
+	}
+	o.logger.WithFields(map[string]any{"executorNodeID": executor, "coordinatorNodeID": o.nodeID, "remote": executor != o.nodeID, "bucketID": dst.GetBucketId()}).Infof("backup executor selected")
+
+	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, true, credentials)
+}
+
+func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, inventoryMode bool, typed ...*raftcmdpb.BackupCredentials) (*backup.Result, error) {
 	jobID := commands.GenerateRandomID()
 
 	// Wrap the caller's ctx so leadership loss cancels the upload
@@ -266,8 +446,27 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	// rejections. They flow back as the typed sentinels through
 	// proposeTechnical's apply-error wrapping (%w), so errors.Is at
 	// the caller still recognises them.
-	if err := o.proposeAndWait(runCtx, fullStart(jobID, dst, o.nodeID)); err != nil {
-		return nil, fmt.Errorf("propose backup start: %w", err)
+	start := fullStart(jobID, dst, executor)
+	if len(typed) != 0 && typed[0] != nil && (executor != o.nodeID || inventoryMode) {
+		unmarked := start
+		start = func(p *raftcmdpb.Proposal) {
+			unmarked(p)
+			p.GetBatch().GetTechnicalUpdates()[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetStart().Credentials = typed[0].CloneVT()
+			p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
+		}
+	}
+	if executor != o.nodeID {
+		unmarked := start
+		start = func(p *raftcmdpb.Proposal) {
+			unmarked(p)
+			p.GetBatch().GetTechnicalUpdates()[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetStart().RemoteExecution = true
+			if !slices.Contains(p.GetRequiredCapabilities(), uint32(capabilities.BackupNodeAffinity)) {
+				p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
+			}
+		}
+	}
+	if err := o.proposeAndWait(runCtx, start); err != nil {
+		return nil, &backupStartFailure{cause: err}
 	}
 
 	// Per-job checkpoint name so two parallel backups to different
@@ -277,8 +476,95 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	// shared.
 	checkpointName := fmt.Sprintf("backup-%016x", jobID)
 
-	result, runErr := backup.RunBackup(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName)
+	var result *backup.Result
+	var runErr error
+	var publishedVersion string
+	var publicationPending bool
+	switch {
+	case executor != o.nodeID:
+		job := o.jobs.ActiveByDestination(dst)
+		if job == nil || job.GetJobId() != jobID || job.GetExecutorNodeId() != executor {
+			runErr = errors.New("remote backup Start was not visible in applied state")
+		} else {
+			token := ExecutorLease{JobID: jobID, StartIndex: job.GetStartedAtAppliedIndex(), ExecutorNode: executor}
+			if !o.registry.PromoteRemote(token, remoteLeaseTimeout) {
+				runErr = errors.New("could not establish remote backup lease")
+			} else {
+				deregisterOnExit = false
+				defer o.registry.RevokeRemote(token)
+				var report *remoteResult
+				report, runErr = o.awaitRemote(runCtx, storage, dst.GetBucketId(), token)
+				if runErr == nil {
+					if !o.registry.TakeOverRemote(token) {
+						runErr = errors.New("remote backup lease expired before coordinator took ownership")
+					} else {
+						deregisterOnExit = true
+					}
+				}
+				if runErr == nil && report.Error != "" {
+					runErr = fmt.Errorf("remote backup executor: %s", report.Error)
+				}
+				if runErr == nil && (report.Manifest == nil || report.Result == nil) {
+					runErr = errors.New("remote backup executor returned incomplete result")
+				}
+				if runErr == nil && (report.Manifest.Checkpoint == nil || report.Manifest.Checkpoint.LastAppliedIndex < token.StartIndex || report.Result.LastAppliedIndex != report.Manifest.Checkpoint.LastAppliedIndex) {
+					runErr = fmt.Errorf("remote checkpoint does not cover durable Start index %d", token.StartIndex)
+				}
+				if runErr == nil {
+					result = report.Result
+					if inventoryMode {
+						publishedVersion, publicationPending, runErr = o.publishWithIntent(runCtx, storage, dst, previous, version, jobID, executor, report)
+					} else {
+						runErr = backup.PublishPreparedBackup(runCtx, storage, dst.GetBucketId(), previous, version, report.Manifest, executor)
+					}
+				}
+			}
+		}
+	case conditional != nil:
+		var manifest *backup.Manifest
+		var incarnation string
+		var inventory map[string]backup.CheckpointFile
+		if inventoryMode {
+			incarnation, inventory, runErr = nodeInventory(o.store, o.jobs, o.nodeID)
+		}
+		if runErr == nil {
+			manifest, result, runErr = backup.PrepareBackup(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName, incarnation, inventory)
+		}
+		if runErr == nil {
+			if inventoryMode {
+				job := o.jobs.ActiveByDestination(dst)
+				if job == nil || job.GetJobId() != jobID {
+					runErr = errors.New("local backup Start was not visible in applied state")
+				} else {
+					report := remoteResult{Token: ExecutorLease{JobID: jobID, StartIndex: job.GetStartedAtAppliedIndex(), ExecutorNode: executor}, Manifest: manifest, Result: result, StoreIncarnation: incarnation}
+					runErr = writeRemoteResult(runCtx, storage, dst.GetBucketId(), report)
+					if runErr == nil {
+						var stored *remoteResult
+						stored, runErr = readRemoteResult(runCtx, storage, dst.GetBucketId(), report.Token)
+						if runErr == nil && stored == nil {
+							runErr = errors.New("local prepared result missing from object storage")
+						}
+						if runErr == nil {
+							report = *stored
+						}
+					}
+					if runErr == nil {
+						publishedVersion, publicationPending, runErr = o.publishWithIntent(runCtx, storage, dst, previous, version, jobID, executor, &report)
+					}
+				}
+			} else {
+				runErr = backup.PublishPreparedBackup(runCtx, storage, dst.GetBucketId(), previous, version, manifest, executor)
+			}
+		}
+	default:
+		result, runErr = backup.RunBackup(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName)
+	}
 	if runErr != nil {
+		if publicationPending {
+			// The S3 write may have succeeded despite a transport error. The
+			// durable intent keeps the destination locked for reconciliation.
+			return nil, &backupCompleteFailure{cause: runErr}
+		}
 		o.proposeTerminal(fullFail(jobID, runErr.Error()), jobID, "fail")
 
 		return nil, runErr
@@ -287,16 +573,84 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	termCtx, cancel := context.WithTimeout(context.Background(), TerminalProposeTimeout)
 	defer cancel()
 
-	if err := o.proposeAndWait(termCtx, fullComplete(jobID, result)); err != nil {
+	var complete func(*raftcmdpb.Proposal)
+	switch {
+	case !inventoryMode:
+		complete = fullCompleteLegacy(jobID, result)
+	case conditional != nil:
+		complete = fullCompleteWithVersion(jobID, result, publishedVersion)
+	default:
+		complete = fullCompleteWithCapability(jobID, result)
+	}
+	if err := o.proposeAndWait(termCtx, complete); err != nil {
 		o.logger.WithFields(map[string]any{
 			"jobID": jobID,
 			"error": err,
 		}).Errorf("propose backup complete failed (job stays RUNNING until cleanup)")
 
-		return nil, fmt.Errorf("propose backup complete: %w", err)
+		return nil, &backupCompleteFailure{cause: err}
 	}
+	o.logger.WithFields(map[string]any{"jobID": jobID, "executorNodeID": executor, "filesUploaded": result.FilesUploaded, "totalFiles": result.TotalFiles}).Infof("backup completed")
 
 	return result, nil
+}
+
+// publishWithIntent closes the S3/Raft gap by committing enough information
+// to recover the publication before touching the manifest. The returned bool
+// means an intent exists and Fail must not release this destination.
+func (o *Orchestrator) publishWithIntent(ctx context.Context, storage backup.Storage, dst *raftcmdpb.BackupDestination, previous *backup.Manifest, expectedVersion string, jobID, executor uint64, report *remoteResult) (string, bool, error) {
+	conditional, ok := storage.(backup.ConditionalManifestStorage)
+	if !ok {
+		return "", false, errors.New("backup storage has no conditional manifest operations")
+	}
+	if report == nil || report.Manifest == nil || report.Result == nil || report.StoreIncarnation == "" {
+		return "", false, errors.New("prepared backup has no store incarnation or result")
+	}
+	if err := backup.ValidatePreparedBackup(ctx, storage, dst.GetBucketId(), previous, report.Manifest, executor); err != nil {
+		return "", false, fmt.Errorf("validate prepared backup before Raft intent: %w", err)
+	}
+	report.Manifest.ExecutorNodeID = executor
+	data, err := json.Marshal(report.Manifest)
+	if err != nil {
+		return "", false, fmt.Errorf("marshal prepared manifest for Raft: %w", err)
+	}
+	intent := &raftcmdpb.BackupPublicationIntent{
+		JobId: jobID, ManifestJson: data, ExpectedManifestVersion: expectedVersion,
+		StoreIncarnation: report.StoreIncarnation,
+		FilesUploaded:    uint64(report.Result.FilesUploaded),    // #nosec G115 -- A successful upload count cannot be negative.
+		TotalFiles:       uint64(report.Result.TotalFiles),       // #nosec G115 -- A successful file count cannot be negative.
+		SstFiles:         uint64(report.Result.SSTFiles),         // #nosec G115 -- A successful file count cannot be negative.
+		SstFilesUploaded: uint64(report.Result.SSTFilesUploaded), // #nosec G115 -- A successful upload count cannot be negative.
+		TotalBytes:       report.Result.TotalBytes,
+		BytesUploaded:    report.Result.BytesUploaded,
+		SstBytes:         report.Result.SSTBytes,
+		SstBytesUploaded: report.Result.SSTBytesUploaded,
+	}
+	if err := o.proposeAndWait(ctx, fullPublishIntent(intent)); err != nil {
+		// A timeout can mean the intent committed but its acknowledgement was
+		// lost. Do not release the destination or start a fallback writer.
+		return "", true, fmt.Errorf("commit backup publication intent: %w", err)
+	}
+	// The manifest's exact object keys were checked before the intent commit.
+	// Rechecking them here would double the remote requests for every SST.
+	// Prepared backups do not prune objects, and recovery either completes the
+	// published intent or fences this conditional write.
+	if err := backup.WriteManifestIfVersion(ctx, conditional, backup.ManifestKey(dst.GetBucketId()), report.Manifest, expectedVersion); err != nil {
+		return "", true, fmt.Errorf("publish prepared backup after Raft intent: %w", err)
+	}
+	published, version, err := backup.ReadManifestVersioned(ctx, conditional, backup.ManifestKey(dst.GetBucketId()))
+	if err != nil {
+		return "", true, fmt.Errorf("read published manifest version: %w", err)
+	}
+	publishedBytes, err := json.Marshal(published)
+	if err != nil {
+		return "", true, err
+	}
+	if version == "" || string(publishedBytes) != string(data) {
+		return "", true, errors.New("published manifest differs from committed intent")
+	}
+
+	return version, true, nil
 }
 
 // proposeTerminal submits a Fail order after an upload error. Its bounded
@@ -374,9 +728,55 @@ func fullComplete(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal)
 			LastLogSequence:   result.LastLogSequence,
 			LastAuditSequence: result.LastAuditSequence,
 			LastAppliedIndex:  result.LastAppliedIndex,
-			FilesUploaded:     uint64(result.FilesUploaded), // #nosec G115 -- The result counts successful file uploads and cannot be negative.
+			FilesUploaded:     uint64(result.FilesUploaded),    // #nosec G115 -- The result counts successful file uploads and cannot be negative.
+			TotalFiles:        uint64(result.TotalFiles),       // #nosec G115 -- A successful file count cannot be negative.
+			SstFiles:          uint64(result.SSTFiles),         // #nosec G115 -- A successful file count cannot be negative.
+			SstFilesUploaded:  uint64(result.SSTFilesUploaded), // #nosec G115 -- A successful upload count cannot be negative.
+			TotalBytes:        result.TotalBytes,
+			BytesUploaded:     result.BytesUploaded,
+			SstBytes:          result.SSTBytes,
+			SstBytesUploaded:  result.SSTBytesUploaded,
 		}},
 	})
+}
+
+// Old voters do not persist upload counters. Keep the legacy order wire
+// identical until the capability has been committed cluster-wide.
+func fullCompleteLegacy(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal) {
+	return wrapFullBackupOrder(&raftcmdpb.BackupOrder{
+		Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{
+			JobId:             jobID,
+			LastLogSequence:   result.LastLogSequence,
+			LastAuditSequence: result.LastAuditSequence,
+			LastAppliedIndex:  result.LastAppliedIndex,
+		}},
+	})
+}
+
+func fullCompleteWithCapability(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal) {
+	base := fullComplete(jobID, result)
+
+	return func(p *raftcmdpb.Proposal) {
+		base(p)
+		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
+	}
+}
+
+func fullCompleteWithVersion(jobID uint64, result *backup.Result, version string) func(*raftcmdpb.Proposal) {
+	base := fullComplete(jobID, result)
+
+	return func(p *raftcmdpb.Proposal) {
+		base(p)
+		p.GetBatch().TechnicalUpdates[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetComplete().ManifestVersion = version
+		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
+	}
+}
+
+func fullPublishIntent(intent *raftcmdpb.BackupPublicationIntent) func(*raftcmdpb.Proposal) {
+	return func(p *raftcmdpb.Proposal) {
+		wrapFullBackupOrder(&raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: intent}})(p)
+		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
+	}
 }
 
 func fullFail(jobID uint64, message string) func(*raftcmdpb.Proposal) {

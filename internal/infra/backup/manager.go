@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
@@ -23,6 +24,12 @@ type Result struct {
 	FilesDeleted      int
 	OrphansDeleted    int
 	TotalFiles        int
+	TotalBytes        int64
+	BytesUploaded     int64
+	SSTFiles          int
+	SSTFilesUploaded  int
+	SSTBytes          int64
+	SSTBytesUploaded  int64
 	LastLogSequence   uint64
 	LastAuditSequence uint64
 	LastAppliedIndex  uint64
@@ -46,58 +53,117 @@ func RunBackup(
 	bucketID string,
 	checkpointName string,
 ) (*Result, error) {
+	result, _, err := runBackup(ctx, logger, store, storage, bucketID, checkpointName, false)
+
+	return result, err
+}
+
+// PrepareBackup uploads immutable checkpoint objects and returns their complete
+// manifest without publishing it or deleting any object. A coordinator must
+// validate and publish the returned manifest while it owns the destination.
+// It reuses a hash only for the same immutable SST filename and byte size in
+// this node's current store incarnation. The caller establishes that identity
+// from Raft. Pebble compaction emits new numbered SSTs and Checkpoint links or
+// copies immutable source bytes; a database replacement rotates the incarnation.
+func PrepareBackup(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName, incarnation string, inventory map[string]CheckpointFile) (*Manifest, *Result, error) {
+	result, manifest, err := runBackupWithInventory(ctx, logger, store, storage, bucketID, checkpointName, true, incarnation, inventory)
+
+	return manifest, result, err
+}
+
+func runBackup(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName string, prepareOnly bool) (*Result, *Manifest, error) {
+	return runBackupWithInventory(ctx, logger, store, storage, bucketID, checkpointName, prepareOnly, "", nil)
+}
+
+func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *dal.Store, storage Storage, bucketID, checkpointName string, prepareOnly bool, incarnation string, inventory map[string]CheckpointFile) (*Result, *Manifest, error) {
 	start := time.Now()
 	key, err := query.ReadAuditKey(store)
 	if err != nil {
-		return nil, fmt.Errorf("reading audit key before full backup: %w", err)
+		return nil, nil, fmt.Errorf("reading audit key before full backup: %w", err)
 	}
 	if key == nil {
-		return nil, errors.New("full backup requires a committed audit key")
+		return nil, nil, errors.New("full backup requires a committed audit key")
 	}
+	// This executor starts prehashing future SSTs after its first backup.
+	// Pause callbacks during a backup so its own flush does not duplicate hash IO.
+	store.PauseSSTPrehash()
+	defer store.ResumeSSTPrehash()
 
 	manifestKey := ManifestKey(bucketID)
+	preflightDone := time.Now()
 
 	// 1. Flush committed memtables for a portable backup, then create a
 	// temporary checkpoint. Follower sync also uses CreateTemporaryCheckpoint
 	// but does not require this extra flush.
 	if err := store.Flush(); err != nil {
-		return nil, fmt.Errorf("flushing store before backup checkpoint: %w", err)
+		return nil, nil, fmt.Errorf("flushing store before backup checkpoint: %w", err)
 	}
+	flushDone := time.Now()
 	// Concurrent writes after the flush remain safe: WithFlushedWAL includes
 	// the Pebble WAL in the checkpoint when required, and the upload includes
 	// every checkpoint file.
 	checkpointPath, err := store.CreateTemporaryCheckpoint(checkpointName)
 	if err != nil {
-		return nil, fmt.Errorf("creating checkpoint: %w", err)
+		return nil, nil, fmt.Errorf("creating checkpoint: %w", err)
 	}
+	checkpointDone := time.Now()
 
 	defer func() {
 		_ = store.RemoveTemporaryCheckpoint(checkpointName)
 	}()
-
-	// 2. List files in the checkpoint, hashing each so its stored key is
-	// content-addressed (see CheckpointFile / CheckpointFileKey). The hash both
-	// makes the object immutable per content and lets us skip re-uploading files
-	// already present under the same key.
-	checkpointFiles, err := listCheckpointFiles(bucketID, checkpointPath)
-	if err != nil {
-		return nil, fmt.Errorf("listing checkpoint files: %w", err)
+	if incarnation != "" {
+		current, err := store.StoreIncarnation()
+		if err != nil {
+			return nil, nil, fmt.Errorf("read store incarnation after checkpoint: %w", err)
+		}
+		if current != incarnation {
+			inventory = nil
+		}
 	}
 
-	// 3. Read existing manifest. It is used for two things: logging the upload
+	// 2. List every checkpoint file and obtain a content hash from the published
+	// inventory, a matching physical prehash, or a fresh read of the file.
+	// The hash makes the object key immutable per content.
+	checkpointFiles, cached, prehashed, err := listCheckpointFilesWithInventory(bucketID, checkpointPath, inventory, store.LookupPrehashedSST)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing checkpoint files: %w", err)
+	}
+	hashDone := time.Now()
+	var hashedBytes, prehashedBytes int64
+	for name, file := range checkpointFiles {
+		if _, computed := prehashed[name]; computed {
+			prehashedBytes += file.Size
+		} else if _, reused := cached[name]; !reused {
+			hashedBytes += file.Size
+		}
+	}
+
+	// 3. A directly published backup reads the existing manifest. It is used
+	// for two things: logging the upload
 	// delta, and classifying which objects the post-manifest prune (step 8)
 	// removes — objects the previous manifest referenced are stale checkpoint
 	// files this run superseded (normal churn, counted as FilesDeleted), objects
 	// it did not are true orphans leaked by a crashed run (OrphansDeleted).
+	// Prepared S3 backups receive the previous manifest from Raft at the
+	// coordinator and do not need an S3 manifest read during preparation.
 	// Correctness of the upload no longer depends on diffing sizes — the
 	// content-addressed key is the diff.
-	prevManifest, err := ReadManifestOrEmpty(ctx, logger, storage, manifestKey)
-	if err != nil {
-		return nil, err
+	prevManifest := &Manifest{}
+	previousVersion := ""
+	if !prepareOnly {
+		if conditional, ok := storage.(ConditionalManifestStorage); ok {
+			prevManifest, previousVersion, err = ReadManifestVersioned(ctx, conditional, manifestKey)
+		} else {
+			prevManifest, err = ReadManifestOrEmpty(ctx, logger, storage, manifestKey)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
 	prevCheckpointKeys := checkpointKeySet(prevManifest)
 	prevExportKeys := exportKeySet(prevManifest)
+	manifestReadDone := time.Now()
 
 	// 4. Determine which files still need uploading. A file whose
 	// content-addressed key already exists on storage is byte-identical to what
@@ -113,16 +179,43 @@ func RunBackup(
 	// against the returned set locally.
 	existingKeys, err := listKeySet(ctx, storage, CheckpointPrefix(bucketID))
 	if err != nil {
-		return nil, fmt.Errorf("listing existing checkpoint objects: %w", err)
+		return nil, nil, fmt.Errorf("listing existing checkpoint objects: %w", err)
 	}
+	// Never upload under a cached digest if the corresponding object is absent.
+	// Rehash the local file first: an unexpected replacement must not be given
+	// the old object's key, even if its filename and size happen to match.
+	rehashMissingStart := time.Now()
+	rehashedBytes, err := rehashMissingCachedFiles(bucketID, checkpointPath, checkpointFiles, cached, existingKeys)
+	if err != nil {
+		return nil, nil, err
+	}
+	hashedBytes += rehashedBytes
+	rehashMissingDone := time.Now()
+	logger.WithFields(map[string]any{"sstHashesReused": len(cached), "sstPrehashHits": len(prehashed)}).Infof("Backup SST hash inventory applied")
+	storageListDone := time.Now()
 
 	var toUpload []string
+	var uploadedBytes int64
+	var totalBytes, sstBytes, sstUploadedBytes int64
+	var sstFiles, sstFilesUploaded int
 
 	for filename, cf := range checkpointFiles {
+		totalBytes += cf.Size
+		isSST := strings.HasSuffix(filename, ".sst")
+		if isSST {
+			sstFiles++
+			sstBytes += cf.Size
+		}
 		if _, exists := existingKeys[cf.Key]; !exists {
 			toUpload = append(toUpload, filename)
+			uploadedBytes += cf.Size
+			if isSST {
+				sstFilesUploaded++
+				sstUploadedBytes += cf.Size
+			}
 		}
 	}
+	diffDone := time.Now()
 
 	logger.WithFields(map[string]any{
 		"totalFiles": len(checkpointFiles),
@@ -144,33 +237,34 @@ func RunBackup(
 	// a half-written or deleted object.
 	for _, filename := range toUpload {
 		if err := uploadFile(ctx, storage, checkpointPath, checkpointFiles[filename].Key, filename); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
+	uploadDone := time.Now()
 
 	// 6. Read sequences from the checkpoint to record in manifest
 	checkpointStore, err := dal.OpenReadOnly(checkpointPath, logger)
 	if err != nil {
-		return nil, fmt.Errorf("opening checkpoint for reading sequences: %w", err)
+		return nil, nil, fmt.Errorf("opening checkpoint for reading sequences: %w", err)
 	}
 
 	defer func() { _ = checkpointStore.Close() }()
 
 	readHandle, handleErr := checkpointStore.NewDirectReadHandle()
 	if handleErr != nil {
-		return nil, fmt.Errorf("creating read handle: %w", handleErr)
+		return nil, nil, fmt.Errorf("creating read handle: %w", handleErr)
 	}
 
 	defer func() { _ = readHandle.Close() }()
 
 	lastAppliedIndex, err := query.ReadLastAppliedIndex(readHandle)
 	if err != nil {
-		return nil, fmt.Errorf("reading last applied index from checkpoint: %w", err)
+		return nil, nil, fmt.Errorf("reading last applied index from checkpoint: %w", err)
 	}
 
 	lastLog, err := query.ReadLastLog(readHandle)
 	if err != nil {
-		return nil, fmt.Errorf("reading last log from checkpoint: %w", err)
+		return nil, nil, fmt.Errorf("reading last log from checkpoint: %w", err)
 	}
 
 	var lastLogSeq uint64
@@ -180,7 +274,7 @@ func RunBackup(
 
 	lastAuditSeq, err := query.ReadLastAuditSequence(readHandle)
 	if err != nil {
-		return nil, fmt.Errorf("reading last audit sequence from checkpoint: %w", err)
+		return nil, nil, fmt.Errorf("reading last audit sequence from checkpoint: %w", err)
 	}
 
 	// 7. Write updated manifest with new checkpoint and empty exports
@@ -194,9 +288,51 @@ func RunBackup(
 		},
 		Exports: nil,
 	}
+	preparationDone := time.Now()
+	logger.WithFields(map[string]any{
+		"preflightMs":      preflightDone.Sub(start).Milliseconds(),
+		"flushMs":          flushDone.Sub(preflightDone).Milliseconds(),
+		"checkpointMs":     checkpointDone.Sub(flushDone).Milliseconds(),
+		"hashMs":           hashDone.Sub(checkpointDone).Milliseconds(),
+		"rehashMissingMs":  rehashMissingDone.Sub(rehashMissingStart).Milliseconds(),
+		"sstHashesReused":  len(cached),
+		"sstPrehashHits":   len(prehashed),
+		"sstPrehashBytes":  prehashedBytes,
+		"manifestReadMs":   manifestReadDone.Sub(hashDone).Milliseconds(),
+		"storageListMs":    storageListDone.Sub(manifestReadDone).Milliseconds(),
+		"diffMs":           diffDone.Sub(rehashMissingDone).Milliseconds(),
+		"uploadMs":         uploadDone.Sub(diffDone).Milliseconds(),
+		"checkpointReadMs": preparationDone.Sub(uploadDone).Milliseconds(),
+		"preparationMs":    preparationDone.Sub(start).Milliseconds(),
+		"filesHashed":      len(checkpointFiles) - len(cached) - len(prehashed),
+		"bytesHashed":      hashedBytes,
+		"filesUploaded":    len(toUpload),
+		"bytesUploaded":    uploadedBytes,
+	}).Infof("Backup preparation phases completed")
+	if prepareOnly {
+		return &Result{
+			FilesUploaded:     len(toUpload),
+			TotalFiles:        len(checkpointFiles),
+			TotalBytes:        totalBytes,
+			BytesUploaded:     uploadedBytes,
+			SSTFiles:          sstFiles,
+			SSTFilesUploaded:  sstFilesUploaded,
+			SSTBytes:          sstBytes,
+			SSTBytesUploaded:  sstUploadedBytes,
+			LastLogSequence:   lastLogSeq,
+			LastAuditSequence: lastAuditSeq,
+			LastAppliedIndex:  lastAppliedIndex,
+			Duration:          time.Since(start),
+		}, newManifest, nil
+	}
 
-	if err := WriteManifest(ctx, storage, manifestKey, newManifest); err != nil {
-		return nil, fmt.Errorf("writing manifest: %w", err)
+	if conditional, ok := storage.(ConditionalManifestStorage); ok {
+		err = WriteManifestIfVersion(ctx, conditional, manifestKey, newManifest, previousVersion)
+	} else {
+		err = WriteManifest(ctx, storage, manifestKey, newManifest)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("writing manifest: %w", err)
 	}
 
 	// 8. Prune orphans now that the new manifest is committed. The manifest is
@@ -267,11 +403,17 @@ func RunBackup(
 		FilesDeleted:      filesDeleted,
 		OrphansDeleted:    orphansDeleted,
 		TotalFiles:        len(checkpointFiles),
+		TotalBytes:        totalBytes,
+		BytesUploaded:     uploadedBytes,
+		SSTFiles:          sstFiles,
+		SSTFilesUploaded:  sstFilesUploaded,
+		SSTBytes:          sstBytes,
+		SSTBytesUploaded:  sstUploadedBytes,
 		LastLogSequence:   lastLogSeq,
 		LastAuditSequence: lastAuditSeq,
 		LastAppliedIndex:  lastAppliedIndex,
 		Duration:          duration,
-	}, nil
+	}, newManifest, nil
 }
 
 // keyspace is one object namespace a backup chain owns: the listing root, and
@@ -439,14 +581,13 @@ func uploadFile(ctx context.Context, storage Storage, checkpointPath, key, filen
 	return nil
 }
 
-// listCheckpointFiles walks the checkpoint directory and returns, per local
-// filename, its size and content-addressed storage key. Each file is hashed
-// (sha256 over its bytes) so its key embeds the content: a file whose bytes
-// change between checkpoints — notably Pebble's same-named MANIFEST-NNNNNN that
-// grows in place — maps to a different key and is uploaded as a new object
-// instead of overwriting the one the currently published manifest references.
-func listCheckpointFiles(bucketID, dir string) (map[string]CheckpointFile, error) {
+// listCheckpointFilesWithInventory walks the checkpoint directory, hashing
+// mutable files and returning published and precomputed SST hits separately.
+// Only published hits need rehashing when their expected object is missing.
+func listCheckpointFilesWithInventory(bucketID, dir string, inventory map[string]CheckpointFile, lookupPrehash func(string, os.FileInfo) (string, bool)) (map[string]CheckpointFile, map[string]struct{}, map[string]struct{}, error) {
 	files := make(map[string]CheckpointFile)
+	cached := make(map[string]struct{})
+	prehashed := make(map[string]struct{})
 
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -462,13 +603,32 @@ func listCheckpointFiles(bucketID, dir string) (map[string]CheckpointFile, error
 			return err
 		}
 
+		name := filepath.ToSlash(relPath)
+		if filepath.Ext(name) == ".sst" {
+			if known, ok := inventory[name]; ok && known.Size == info.Size() {
+				if hash, valid := checkpointKeyHash(known.Key); valid && strings.HasSuffix(known.Key, "/data/"+name+"."+hash) {
+					known.Key = CheckpointFileKey(bucketID, name, hash)
+					files[name] = known
+					cached[name] = struct{}{}
+
+					return nil
+				}
+			}
+			if lookupPrehash != nil {
+				if hash, ok := lookupPrehash(name, info); ok {
+					files[name] = CheckpointFile{Size: info.Size(), Key: CheckpointFileKey(bucketID, name, hash)}
+					prehashed[name] = struct{}{}
+
+					return nil
+				}
+			}
+		}
 		hash, err := hashFile(path)
 		if err != nil {
 			return fmt.Errorf("hashing %s: %w", relPath, err)
 		}
 
 		// Normalize to forward slashes for consistent keys across platforms.
-		name := filepath.ToSlash(relPath)
 		files[name] = CheckpointFile{
 			Size: info.Size(),
 			Key:  CheckpointFileKey(bucketID, name, hash),
@@ -477,7 +637,27 @@ func listCheckpointFiles(bucketID, dir string) (map[string]CheckpointFile, error
 		return nil
 	})
 
-	return files, err
+	return files, cached, prehashed, err
+}
+
+func rehashMissingCachedFiles(bucketID, dir string, files map[string]CheckpointFile, cached map[string]struct{}, existing map[string]struct{}) (int64, error) {
+	var rehashedBytes int64
+	for name := range cached {
+		if _, exists := existing[files[name].Key]; exists {
+			continue
+		}
+		hash, err := hashFile(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil {
+			return 0, fmt.Errorf("rehashing missing cached SST %s: %w", name, err)
+		}
+		file := files[name]
+		file.Key = CheckpointFileKey(bucketID, name, hash)
+		files[name] = file
+		rehashedBytes += file.Size
+		delete(cached, name)
+	}
+
+	return rehashedBytes, nil
 }
 
 // hashFile returns the hex-encoded sha256 of a file's contents, streamed so

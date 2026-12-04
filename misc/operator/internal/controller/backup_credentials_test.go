@@ -135,6 +135,9 @@ func TestBackupCredentialCRDSchema(t *testing.T) {
 			require.NoError(t, yaml.Unmarshal(data, &crd))
 			for _, version := range crd.Spec.Versions {
 				dest := version.Schema.OpenAPIV3Schema.Properties["spec"].Properties["destination"]
+				require.Len(t, dest.Properties["driver"].Enum, 2)
+				require.JSONEq(t, `"s3"`, string(dest.Properties["driver"].Enum[0].Raw))
+				require.JSONEq(t, `"azure"`, string(dest.Properties["driver"].Enum[1].Raw))
 				require.NotContains(t, dest.Properties, "s3AccessKeyId")
 				require.NotContains(t, dest.Properties, "s3SecretAccessKey")
 				for _, field := range []string{"s3AccessKeyIdFrom", "s3SecretAccessKeyFrom"} {
@@ -143,6 +146,12 @@ func TestBackupCredentialCRDSchema(t *testing.T) {
 					require.ElementsMatch(t, []string{"name", "key"}, ref.Required)
 					require.Len(t, ref.Properties, 2)
 				}
+				azure := dest.Properties["azure"]
+				require.Equal(t, "object", azure.Type)
+				require.ElementsMatch(t, []string{"accountName", "container"}, azure.Required)
+				ref := dest.Properties["azureAccountKeyFrom"]
+				require.Equal(t, "object", ref.Type)
+				require.ElementsMatch(t, []string{"name", "key"}, ref.Required)
 			}
 		})
 	}

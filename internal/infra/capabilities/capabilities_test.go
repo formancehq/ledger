@@ -13,6 +13,13 @@ func capabilityState() State {
 	return State{Activations: map[CapabilityID]bool{}}
 }
 
+func TestCapabilityIDsRemainDistinctAndStable(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, []CapabilityID{1, 2, 3, 4, 7}, SupportedIDs())
+	_, err := Normalize(SupportedIDs())
+	require.NoError(t, err)
+}
+
 func TestStrictSigningKeyCreateWaitsForEveryMember(t *testing.T) {
 	t.Parallel()
 	members := []Member{
@@ -64,7 +71,7 @@ func TestUnifiedClusterConfigProposalDeclaresCapability(t *testing.T) {
 
 func TestSigningAndUnifiedConfigCapabilitiesCoexistDuringRollout(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, BackupNodeAffinity}, SupportedIDs())
 	members := []Member{
 		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()},
 		{NodeID: 2, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}},
@@ -236,7 +243,7 @@ func TestRevertCapabilityUsesDistinctIDAndPreservesStrictDeclaration(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}, prepared.RequiredCapabilities())
 	require.Equal(t, []uint32{1, 3}, proposal.GetRequiredCapabilities())
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, BackupNodeAffinity}, SupportedIDs())
 }
 
 func TestFromPolicyRoundTrip(t *testing.T) {
@@ -297,4 +304,20 @@ func TestReadyIgnoresUnsupportedAdvertisedIDs(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{1}, ready)
+}
+
+func TestBackupNodeAffinityWaitsForEveryMember(t *testing.T) {
+	t.Parallel()
+	require.Contains(t, SupportedIDs(), BackupNodeAffinity)
+	members := []Member{
+		{NodeID: 1, Role: Voter, Capabilities: SupportedIDs()},
+		{NodeID: 2, Role: Voter, Capabilities: []CapabilityID{StrictAccountTypes}},
+	}
+	ready, err := Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.NotContains(t, ready, BackupNodeAffinity)
+	members[1].Capabilities = SupportedIDs()
+	ready, err = Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Contains(t, ready, BackupNodeAffinity)
 }

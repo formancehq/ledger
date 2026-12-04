@@ -729,7 +729,7 @@ func (impl *ClusterServiceServerImpl) Backup(ctx context.Context, req *clusterpb
 		return nil, err
 	}
 
-	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage)
+	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage, backupCredentials(req.GetStorage()))
 	if err != nil {
 		if errors.Is(err, state.ErrBackupInProgress) {
 			return nil, fmt.Errorf("backup already in progress for this destination: %w", err)
@@ -748,6 +748,22 @@ func (impl *ClusterServiceServerImpl) Backup(ctx context.Context, req *clusterpb
 		LastAuditSequence: result.LastAuditSequence,
 		LastAppliedIndex:  result.LastAppliedIndex,
 	}, nil
+}
+
+// backupCredentials maps the public provider oneof into the Raft job envelope.
+func backupCredentials(storage *commonpb.BackupStorage) *raftcmdpb.BackupCredentials {
+	if s3 := storage.GetS3(); s3 != nil {
+		return &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{
+			AccessKeyId: s3.GetAccessKeyId(), SecretAccessKey: s3.GetSecretAccessKey(),
+		}}}
+	}
+	if azure := storage.GetAzure(); azure != nil {
+		return &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{Azure: &raftcmdpb.AzureBackupCredentials{
+			AccountKey: azure.GetAccountKey(),
+		}}}
+	}
+
+	return nil
 }
 
 // backupFileCount preserves the published uint32 response fields without
@@ -784,7 +800,7 @@ func (impl *ClusterServiceServerImpl) IncrementalBackup(ctx context.Context, req
 
 	// Preserve the published RPC while making every new backup a checkpoint.
 	// The old response has no file counters; its export counters remain zero.
-	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage)
+	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage, backupCredentials(req.GetStorage()))
 	if err != nil {
 		if errors.Is(err, state.ErrBackupInProgress) {
 			return nil, fmt.Errorf("backup already in progress for this destination: %w", err)

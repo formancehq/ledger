@@ -45,6 +45,32 @@ func TestBackupServerAddr(t *testing.T) {
 	}
 }
 
+func TestBuildBackupJobAzureCredentials(t *testing.T) {
+	t.Parallel()
+	cluster := &ledgerv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "ledger", Namespace: "test"},
+		Spec: ledgerv1alpha1.ClusterSpec{Image: ledgerv1alpha1.ImageSpec{Repository: "ledger", Tag: "test"}}}
+	backup := &ledgerv1alpha1.Backup{ObjectMeta: metav1.ObjectMeta{Name: "backup", Namespace: "test"},
+		Spec: ledgerv1alpha1.BackupSpec{ClusterRef: "ledger", Destination: ledgerv1alpha1.BackupDestination{
+			Driver: "azure", Azure: &ledgerv1alpha1.AzureBackupConfig{AccountName: "account", Container: "container", Endpoint: "http://azurite/account"},
+			AzureAccountKeyFrom: &ledgerv1alpha1.SecretKeyRef{Name: "azure-key", Key: "key"},
+		}}}
+	run := &ledgerv1alpha1.BackupRun{ObjectMeta: metav1.ObjectMeta{Name: "run", Namespace: "test"}}
+	job, err := buildBackupJob(run, backup, cluster, tlsModeDisabled, "ledger:test")
+	require.NoError(t, err)
+	container := job.Spec.Template.Spec.Containers[0]
+	require.Contains(t, container.Command[2], "'--driver' 'azure'")
+	require.Contains(t, container.Command[2], "'--azure-account-name' 'account'")
+	require.Contains(t, container.Command[2], "'--azure-container' 'container'")
+	require.Contains(t, container.Command[2], "'--azure-endpoint' 'http://azurite/account'")
+	require.NotContains(t, container.Command[2], "--azure-account-key")
+	require.Contains(t, container.Env, secretKeyEnv("LEDGERCTL_AZURE_ACCOUNT_KEY", "azure-key", "key"))
+	backupCopy := backup.DeepCopy()
+	backupCopy.Spec.Destination.Azure.AccountName = "changed"
+	backupCopy.Spec.Destination.AzureAccountKeyFrom.Key = "changed"
+	require.Equal(t, "account", backup.Spec.Destination.Azure.AccountName)
+	require.Equal(t, "key", backup.Spec.Destination.AzureAccountKeyFrom.Key)
+}
+
 func TestBuildBackupJob_CheckpointWithTLS(t *testing.T) {
 	t.Parallel()
 	enabled := true

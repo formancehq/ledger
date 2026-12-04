@@ -1459,6 +1459,11 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 				return nil, fmt.Errorf("applying unified cluster configuration: %w", err)
 			}
 		}
+		if limit := fsm.backupHistoryLimit(); limit != 0 {
+			if err := fsm.Registry.BackupJobs.PruneHistory(batch, limit); err != nil {
+				return nil, err
+			}
+		}
 
 		return result, nil
 	}
@@ -1483,13 +1488,15 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 		// Backup lifecycle handlers (BackupOrder / IncrementalBackupOrder)
 		// surface per-job rejections (ErrBackupInProgress, ErrBackupJobNotFound,
-		// ErrBackupJobIDCollision) as the typed sentinels. The caller wants
+		// ErrBackupJobIDCollision, ErrBackupPublicationMustBeFenced) as typed
+		// sentinels. The caller wants
 		// these back as proposal-level errors (so the orchestrator can decide
 		// whether to retry, abort, etc.) — same model as planInvariantFailure
 		// above. Anything else returned from a TU handler is FSM-fatal.
 		if errors.Is(err, ErrBackupInProgress) ||
 			errors.Is(err, ErrBackupJobIDCollision) ||
-			errors.Is(err, ErrBackupJobNotFound) {
+			errors.Is(err, ErrBackupJobNotFound) ||
+			errors.Is(err, ErrBackupPublicationMustBeFenced) {
 			return &ApplyResult{
 				ProposalID: proposal.GetId(),
 				Error:      err,

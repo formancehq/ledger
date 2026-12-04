@@ -88,6 +88,7 @@ func validBaseConfig() Config {
 		TLSConfig:             TLSConfig{Mode: TLSModeDisabled},
 		ClusterPolicyRevision: 1,
 		QueryCheckpointLimit:  10,
+		BackupHistoryLimit:    100,
 		// The metadata ceilings are required, so the fixture carries the
 		// defaults; a case exercising them sets its own values.
 		MetadataMaxEntriesPerEntity: domain.DefaultMetadataMaxEntriesPerEntity,
@@ -255,6 +256,13 @@ func TestValidateClusterPolicyFields(t *testing.T) {
 		cfg := validBaseConfig()
 		cfg.QueryCheckpointLimit = 0
 		require.ErrorContains(t, cfg.Validate(), "--query-checkpoint-limit must be greater than zero")
+	})
+
+	t.Run("zero backup history limit rejected", func(t *testing.T) {
+		t.Parallel()
+		cfg := validBaseConfig()
+		cfg.BackupHistoryLimit = 0
+		require.ErrorContains(t, cfg.Validate(), "--backup-history-limit must be greater than zero")
 	})
 
 	t.Run("negative idempotency TTL rejected", func(t *testing.T) {

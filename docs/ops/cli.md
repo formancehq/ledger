@@ -308,6 +308,7 @@ collection is bounded by design:
 | `events list` | Raft-state cluster-wide sink config; cardinality bounded by deployment topology. |
 | `queries list` | Raft-state per-ledger prepared queries; cardinality bounded by ledger config. |
 | `querycheckpoint list` | Replicated state; cardinality bounded by retention policy. |
+| `backup list` | Terminal backup jobs retained by cluster policy (100 by default). |
 
 These commands still honor `--json` / `--yaml`.
 
@@ -2279,7 +2280,7 @@ ledgerctl s cp
 
 #### store backup
 
-Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader because SST file numbering is node-local.
+Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader, which coordinates the Raft backup job. With server-side node affinity enabled, an S3 follower may prepare the checkpoint; local SST file numbers remain node-specific.
 
 Both `store backup` and `store incremental-backup` accept static S3 credentials
 through `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, the existing environment
@@ -4088,6 +4089,7 @@ The cluster policy is a Raft-replicated record of settings that must apply ident
 |------|------|---------|-------------|
 | `--cluster-policy-revision` | uint64 | `1` | Desired revision of all flag-derived cluster settings. After unified-config activation, bump it for changes to cache rotation, Bloom settings, or the hash algorithm as well as the policy limits. Must be greater than zero. |
 | `--query-checkpoint-limit` | uint64 | `10` | Maximum number of live query checkpoints, carried in the cluster policy. Must be greater than zero. |
+| `--backup-history-limit` | uint64 | `100` | Maximum number of terminal backup jobs retained across destinations, carried in the cluster policy. Must be greater than zero. |
 | `--metadata-max-entries` | uint64 | `128` | Maximum metadata entries one command may carry for a single entity (transaction, account or ledger). Must be greater than zero. |
 | `--metadata-max-key-bytes` | uint64 | `256` | Maximum metadata key size in bytes. Must be greater than zero and not exceed `--metadata-max-entity-bytes`. |
 | `--metadata-max-value-bytes` | uint64 | `16384` | Maximum metadata value size in bytes. Must be greater than zero and not exceed `--metadata-max-entity-bytes`. |
@@ -5390,6 +5392,24 @@ ledgerctl upgrade --channel stable
 # Force upgrade even if already up to date
 ledgerctl upgrade --force
 ```
+
+### backup list
+
+List terminal backup jobs in the cluster's retained history, newest first:
+
+```bash
+ledgerctl backup list
+ledgerctl backup list --limit 20 --json
+```
+
+`--limit 0` (the default) returns all retained entries; a larger limit is
+capped by the committed backup history limit. The table shows the job ID,
+backup kind, status, destination bucket, executor node, reused/total SST
+count for full backups, and bytes uploaded by that job. `--json` and `--yaml`
+include all recorded counters, applied indexes, and failure messages.
+Incremental exports have no SST counters. History is cluster-local and does
+not enumerate restorable object-store backups; see
+[backup retention](backup-restore.md#long-term-retention).
 
 ### query-checkpoint
 

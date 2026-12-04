@@ -53,6 +53,9 @@ Restart and snapshot self-address refreshes cannot add support IDs: they retain
 only the intersection of the persisted same-incarnation evidence and the local
 binary's supported IDs. The activation worker first commits any missing leader
 self evidence through RefreshMembership, including in a single-member cluster.
+A background self refresh has a bounded attempt. If quorum is unavailable,
+it releases the membership change lock so an operator can force-remove the
+unreachable voters; the worker retries on its next reconciliation tick.
 A failed or merely proposed refresh cannot make an activation ready. Address
 refresh still writes routing before publishing its cache; a failed write leaves
 the old cache unchanged. Snapshot refresh intersects the newly installed rows,
@@ -97,6 +100,43 @@ readiness barrier before admission: inherited activation is either applied or
 absent, then current membership is reevaluated. Lost responses and restart never
 cause a committed activation to be undone. No intermediate `requested` state is
 needed; the unreleased draft field is removed without reassigning its number.
+
+Capability ID 7 (`BackupNodeAffinity`) activates the S3 and Azure backup
+coordinator, follower flow, provider-specific credential envelope, Raft-held
+destination publication metadata, and per-node SST inventories after
+every voter and learner advertises support.
+It also gates pruning of terminal backup history under the committed
+`ClusterPolicy.backup_history_limit`: before activation, older voters continue
+to retain the records they already know how to write. A policy without that
+field uses the deterministic default of 100 after activation.
+Until then, backups remain leader-local with the released Raft job encoding.
+A remote `BackupOrder.Start` declares ID 7 and sets `remote_execution=true`,
+authorizing only the named follower to prepare the checkpoint after durable
+local application. An absent or false mode retains leader-local behavior. The
+Start may carry plaintext provider credentials in the typed envelope; the
+active job retains them only until its terminal transition.
+The leader reads committed activation before choosing the backup path. An
+unreadable policy fails the backup rather than allowing legacy GC after a new
+manifest might have been published. Activation cannot be reversed, so an old
+binary cannot rejoin after ID 7 activates.
+
+After activation, new `PublishIntent`, versioned `Complete`, and fenced `Fail`
+proposals declare ID 7. The intent is an explicit persisted order variant:
+replay dispatches from
+that variant and the optional completion/failure fields, never from the current
+policy or node-local state. Old Start/Complete/Fail entries retain their
+released behavior. The new state lives in `ZoneClusterTransient` and is removed
+by cross-cluster restore. This ID also guards mixed-version rollout: no voter
+sees the new variant until all advertise support. Once activated, rollback to a
+binary without ID 7 is not supported; roll forward with a corrected binary.
+
+The released leader-local Start and job encoding has no credential fields.
+The unreleased scalar credential encoding is not supported for recovery.
+`BackupOrderStart.credentials` uses the next available field number, 4;
+`BackupJob` field numbers 15 and 16 remain available. Azure follower execution
+requires ID 7, so publication recovery has a durable Raft intent. Terminal history
+clears the typed envelope, while retained Raft entries may still contain
+plaintext credentials.
 
 Capability ID 1 (`StrictAccountTypes`) marks CreateTransaction and
 ExecuteNumscript proposals when preparation observes committed activation. For
@@ -278,6 +318,13 @@ also serves non-FSM reads. For example, the exact aggregate totals change
 (EN-3332) retypes the `AggregatedVolume` response totals, which the mirror
 stored-asset inventory also reads through `plan.Builder.AggregateVolumes`. No
 order, proposal, or apply rule changes.
+
+The `Node.Propose` enqueue deadline is also a local admission boundary. Starting
+its 10 ms budget after the store-backed policy check prevents that check from
+consuming the queue budget; caller cancellation is checked after the policy
+check returns, while a full proposal queue still times out locally.
+Neither path changes proposal bytes or how an accepted entry applies on old or
+new voters. No capability or persisted-state migration is needed.
 
 The gosec annotations in order processing, plan coverage, and node read-index
 tracing preserve the existing conversions. The restore marker keeps the same
