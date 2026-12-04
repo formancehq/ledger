@@ -1,8 +1,12 @@
 # Signing (Ed25519)
 
+The protocol names the signing algorithm explicitly. Ed25519 is currently the only supported value, including for newly registered keys. Existing clients omit the field and continue to use Ed25519. An unsupported request or key-registration algorithm is rejected; it is never interpreted as Ed25519. A client that requests a future response algorithm must verify the returned algorithm before consuming the response.
+
+The server can read algorithm-bound key records and audit proofs in preparation for a later algorithm. No operator setting enables another algorithm today. After an algorithm is implemented, deploy its readers and verifiers to every voter before admitting its first key or signature. Block rollback to a v3.0 binary after that first write: it cannot read the versioned key rows and might mistake a cluster with only those rows for a fresh unsigned-bootstrap cluster. Keep the Ed25519 response signer configured for existing clients.
+
 The ledger supports Ed25519 signing in two directions:
 
-- **Request signing** (client → server): the client signs the whole **batch** (an `ApplyBatch` — its ordered requests plus idempotency key), guaranteeing **authenticity** (who issued the batch), **integrity** (detect any modification in transit, including reordering, regrouping, or dropping requests), and **non-repudiation** (the batch signature is stored with every log the batch commits, for audit). Signing the batch — rather than each request — is what makes the *composition and ordering* of the atomic operation provable.
+- **Request signing** (client → server): the client signs the whole **batch** (an `ApplyBatch` — its ordered requests plus idempotency key), providing **authenticity** and **integrity** for that batch. The original signed envelope is retained on its audit entry and linked to resulting logs through audit items. Signing the batch makes the composition and ordering provable.
 - **Response signing** (server → client): guarantees that response logs truly come from the server and haven't been tampered with.
 
 ## Request Signing

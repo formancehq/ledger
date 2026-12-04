@@ -10,6 +10,30 @@ Signing is **optional by default** and can be made mandatory cluster-wide via `s
 
 **Ed25519** throughout. Public keys are 32 B, private seeds are 32 B, signatures are 64 B. The `internal/domain/crypto/signing` package wraps Go's stdlib `crypto/ed25519` — no custom curve work.
 
+### Algorithm selection and compatibility
+
+`signature.Algorithm` currently has one implemented value: `ALGORITHM_ED25519 = 0`. The zero value deliberately identifies every v3.0 envelope and key registration, whose wire encoding omitted an algorithm field. `SignedApplyBatch`, `SignedLog`, and `RegisterSigningKeyRequest` carry additive algorithm fields. The corresponding internal order and registration log carry the same field. The in-memory key store binds each key ID to its algorithm and bytes; admission rejects an envelope whose algorithm differs from its registered key. `signing.verifierFor` centralizes algorithm-specific key length, signature length, and verification. New clients may request a response-signature algorithm through `ApplyRequest.response_signature_algorithm`; zero keeps the Ed25519 behavior used by old clients. Discovery keeps its legacy Ed25519 `response_signing` field and lists available signing keys in `response_signing_keys`.
+
+Admission rejects an unsupported key-registration algorithm before Raft. Request verification rejects an unsupported envelope algorithm before checking the signature. The public Apply handler rejects an unsupported response algorithm before execution. A client asking for a future algorithm must also require a signed response and verify the returned envelope's algorithm; an old server can ignore an additive request field and still return Ed25519 or an unsigned response. There is no fallback from an unsupported algorithm to Ed25519 on a current server.
+
+A future client registering a nonzero-algorithm key must check the returned
+`RegisteredSigningKeyLog.algorithm` before trusting the registration: an older
+server can ignore the additive registration field and store a same-sized key as
+Ed25519. The same rule applies to requested response algorithms. Admission
+prevents an active key ID or two registrations in one batch from changing
+algorithm; a durable historical key-ID reuse fence must be implemented before
+enabling a second algorithm if key IDs must remain unique after revocation.
+
+This change does **not** enable another algorithm or change persisted Ed25519 bytes. Ed25519 keys still use `SubGlobSigningKey` with `[32-byte public key][parent key ID]`. A nonzero-algorithm key uses the separate `SubGlobSigningKeyV2` prefix (`0x1A`) and a versioned, length-framed algorithm/key/parent value. An in-value magic prefix cannot distinguish the formats because any Ed25519 public key can start with those bytes. Recovery and listing read both prefixes, reject duplicate IDs across them, and retain an unknown algorithm's bytes without authorizing its use. The checker compares the algorithm and bytes against audited registration orders. The current checkpoint-only backup preserves the persisted rows and audit history together; incremental export replay is no longer supported.
+
+The audit signature payload for Ed25519 remains the length-prefixed key ID, signature, and payload. A nonzero algorithm appends its four-byte algorithm number; this binds the selector into the hash without changing any historical Ed25519 proof. Historical registrations retain their original public key and algorithm in the audit log, even after the active key is revoked. Verifiers must retain each algorithm's verification implementation for the full audit retention period; revocation only stops new admission. The first nonzero key or signature must wait until every voter understands the format and the deployment has a rollback fence against v3.0 binaries, which cannot read the new key prefix and might reopen unsigned bootstrap if no legacy key remains. That first write is the rollback boundary. Adding an algorithm still requires its verifier and signer, client/SDK/CLI support, key provisioning, and size/latency/retention benchmarks.
+
+Server response signatures are node-local response artifacts. Ledger does not
+persist their signing keys or those envelopes in the audit history. A client
+retaining a response as evidence must retain the trusted server public key and
+the original signed envelope. Request-batch audit proofs follow the retained
+registration history described above.
+
 ## What is signed
 
 ### Request signature: the whole batch, opaque
@@ -105,9 +129,9 @@ The signature is propagated all the way into the audit chain:
 
 - `Proposal.Signature` carries the client's signature.
 - The header payload that gets hashed by `BuildHashedHeaderPayload` includes the signature (see [audit-chain.md](../checker/audit-chain.md)).
-- The signature ends up on each `Log` produced by the proposal as well, so an auditor reading a single log row can re-verify it independently against the client's public key.
+- `AuditEntry.signature` retains the original signed batch; `AuditItem` relates its orders to log sequences. An auditor needs the audit entry and historical registration to verify a log's client provenance.
 
-This means tampering with a stored `Log.Signature` is detectable by the checker — it would break the audit-chain hash, not just the signature.
+The client batch signature is not copied into each `Log` row. A `Log.response_signature`, when present, is a separate node-local response proof and is excluded from the persisted audit hash.
 
 ## Key management
 
@@ -117,10 +141,11 @@ Public keys and signing config live under Pebble zone `Global`:
 
 | Sub | Content |
 |-----|---------|
-| `SubSigningKey` | Public key entries (per key ID, parent, status). |
-| `SubSigningConfig` | Cluster-wide signing config (`require_signatures`, etc.). |
+| `SubGlobSigningKey` | Legacy Ed25519 public key and parent per active key ID. |
+| `SubGlobSigningKeyV2` | Versioned algorithm, full public key and parent for a future nonzero algorithm. |
+| `SubGlobSigningConfig` | Cluster-wide `require_signatures` flag. |
 
-An in-memory `KeyStore` mirrors the on-disk rows for hot lookups during admission. The mirror is rebuilt on boot by replaying the relevant log range.
+An in-memory `KeyStore` mirrors the on-disk rows for hot lookups during admission. Recovery reads both persisted key prefixes; checkpoint-only cross-cluster restore carries their original rows and audit history.
 
 ### Lifecycle
 

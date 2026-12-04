@@ -838,6 +838,7 @@ type ApplyRequestReader interface {
 	GetSigned() signaturepb.SignedApplyBatchReader
 	GetForwardedCallerSnapshot() commonpb.CallerSnapshotReader
 	GetSkipResponse() bool
+	GetResponseSignatureAlgorithm() signaturepb.Algorithm
 	WhichVariant() ApplyRequest_VariantReaderCase
 	Mutate() *ApplyRequest
 }
@@ -870,6 +871,10 @@ func (r *applyRequestReadonly) GetForwardedCallerSnapshot() commonpb.CallerSnaps
 
 func (r *applyRequestReadonly) GetSkipResponse() bool {
 	return (*ApplyRequest)(r).GetSkipResponse()
+}
+
+func (r *applyRequestReadonly) GetResponseSignatureAlgorithm() signaturepb.Algorithm {
+	return (*ApplyRequest)(r).GetResponseSignatureAlgorithm()
 }
 
 // ApplyRequest_VariantReaderCase identifies a selected oneof arm by its protobuf field number.
@@ -2001,6 +2006,7 @@ func NewRemoveEventsSinkRequestListReader(s []*RemoveEventsSinkRequest) RemoveEv
 type RegisterSigningKeyRequestReader interface {
 	GetKeyId() string
 	GetPublicKey() []byte
+	GetAlgorithm() signaturepb.Algorithm
 	Mutate() *RegisterSigningKeyRequest
 }
 
@@ -2012,6 +2018,10 @@ func (r *registerSigningKeyRequestReadonly) GetKeyId() string {
 
 func (r *registerSigningKeyRequestReadonly) GetPublicKey() []byte {
 	return bytes.Clone((*RegisterSigningKeyRequest)(r).GetPublicKey())
+}
+
+func (r *registerSigningKeyRequestReadonly) GetAlgorithm() signaturepb.Algorithm {
+	return (*RegisterSigningKeyRequest)(r).GetAlgorithm()
 }
 
 func (r *registerSigningKeyRequestReadonly) Mutate() *RegisterSigningKeyRequest {
@@ -3955,6 +3965,7 @@ type DiscoveryResponseReader interface {
 	GetResponseSigning() ResponseSigningInfoReader
 	GetServerInfo() ServerInfoReader
 	GetClusterPolicy() commonpb.ClusterPolicyReader
+	GetResponseSigningKeys() ResponseSigningInfoListReader
 	Mutate() *DiscoveryResponse
 }
 
@@ -3982,6 +3993,10 @@ func (r *discoveryResponseReadonly) GetClusterPolicy() commonpb.ClusterPolicyRea
 		return nil
 	}
 	return v.AsReader()
+}
+
+func (r *discoveryResponseReadonly) GetResponseSigningKeys() ResponseSigningInfoListReader {
+	return NewResponseSigningInfoListReader((*DiscoveryResponse)(r).GetResponseSigningKeys())
 }
 
 func (r *discoveryResponseReadonly) Mutate() *DiscoveryResponse {
@@ -4043,6 +4058,7 @@ func NewDiscoveryResponseListReader(s []*DiscoveryResponse) DiscoveryResponseLis
 type ResponseSigningInfoReader interface {
 	GetPublicKey() []byte
 	GetKeyId() string
+	GetAlgorithm() signaturepb.Algorithm
 	Mutate() *ResponseSigningInfo
 }
 
@@ -4054,6 +4070,10 @@ func (r *responseSigningInfoReadonly) GetPublicKey() []byte {
 
 func (r *responseSigningInfoReadonly) GetKeyId() string {
 	return (*ResponseSigningInfo)(r).GetKeyId()
+}
+
+func (r *responseSigningInfoReadonly) GetAlgorithm() signaturepb.Algorithm {
+	return (*ResponseSigningInfo)(r).GetAlgorithm()
 }
 
 func (r *responseSigningInfoReadonly) Mutate() *ResponseSigningInfo {

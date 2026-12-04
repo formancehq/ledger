@@ -30,6 +30,22 @@ func TestCallerSnapshotPayloadPreservesRC1ScopeNames(t *testing.T) {
 	require.False(t, bytes.Contains(oldPayload, []byte("ledger:ReadTransaction")))
 }
 
+func TestSignaturePayloadBindsFutureAlgorithmWithoutChangingEd25519(t *testing.T) {
+	t.Parallel()
+	legacy := &signaturepb.SignedApplyBatch{
+		KeyId: "key", Signature: []byte("signature"), Payload: []byte("batch"),
+	}
+	legacyBytes := goldenBuildSignature(legacy)
+	require.Equal(t, legacyBytes, buildSignaturePayload(legacy))
+
+	future := &signaturepb.SignedApplyBatch{
+		KeyId: legacy.KeyId, Signature: legacy.Signature, Payload: legacy.Payload,
+		Algorithm: signaturepb.Algorithm(1),
+	}
+	want := append(bytes.Clone(legacyBytes), 0, 0, 0, 1)
+	require.Equal(t, want, buildSignaturePayload(future))
+}
+
 // TestHashChain_Envelope_Golden pins the WHOLE chain spec — both the
 // envelope encoding rules (header + per-item) AND the keyed BLAKE3
 // formula — by reproducing the hash by hand for a realistic

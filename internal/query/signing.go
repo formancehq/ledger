@@ -4,21 +4,23 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// SigningKeyEntry holds a signing key's public key and optional parent key ID.
+// SigningKeyEntry holds a signing key's algorithm, public key and optional parent.
 type SigningKeyEntry struct {
+	Algorithm   signaturepb.Algorithm
 	PublicKey   []byte
 	ParentKeyID string
 }
 
-// MalformedSigningKeyRow describes a SubGlobSigningKey row whose value is too
-// short to hold an Ed25519 public key. Only SaveSigningKey writes these rows and
-// it always writes at least the full public key, so a short value means
-// corruption, tampering, or a partial write.
+// MalformedSigningKeyRow describes an undecodable legacy or versioned row, or
+// a duplicate key ID across the two formats. The normal writers never produce
+// these states; they indicate corruption, tampering, or a partial write.
 //
 // The rows are skipped rather than fatal: this decode runs on the boot path
 // (state.Recovery), and panicking there crash-loops every replica because the
@@ -37,9 +39,9 @@ const ed25519PublicKeySize = 32
 
 // ReadSigningKeys loads all signing keys from the given reader.
 // Returns a map of keyID → SigningKeyEntry.
-// Backward-compatible: values of exactly 32 bytes have no parent (root keys).
-// Rows whose value is too short to hold a public key are skipped and reported
-// in the malformed slice rather than decoded.
+// Backward-compatible: legacy values of exactly 32 bytes have no parent (root
+// keys). Versioned rows identify their algorithm and lengths explicitly. Rows
+// that cannot be decoded safely are skipped and reported in malformed.
 func ReadSigningKeys(reader dal.PebbleReader) (map[string]SigningKeyEntry, []MalformedSigningKeyRow, error) {
 	lowerBound := []byte{dal.ZoneGlobal, dal.SubGlobSigningKey}
 	upperBound := []byte{dal.ZoneGlobal, dal.SubGlobSigningKey + 1}
@@ -79,6 +81,7 @@ func ReadSigningKeys(reader dal.PebbleReader) (map[string]SigningKeyEntry, []Mal
 		}
 
 		entry := SigningKeyEntry{
+			Algorithm: signaturepb.Algorithm_ALGORITHM_ED25519,
 			PublicKey: make([]byte, ed25519PublicKeySize),
 		}
 		copy(entry.PublicKey, value[:ed25519PublicKeySize])
@@ -89,6 +92,45 @@ func ReadSigningKeys(reader dal.PebbleReader) (map[string]SigningKeyEntry, []Mal
 		}
 
 		keys[keyID] = entry
+	}
+
+	// Non-Ed25519 keys use a separate prefix. The legacy row's first 32 bytes
+	// can contain any value, so an in-value version marker would be ambiguous.
+	v2Lower := []byte{dal.ZoneGlobal, dal.SubGlobSigningKeyV2}
+	v2Upper := []byte{dal.ZoneGlobal, dal.SubGlobSigningKeyV2 + 1}
+	v2Iter, err := dal.NewBoundedIter(reader, v2Lower, v2Upper)
+	if err != nil {
+		return nil, nil, fmt.Errorf("creating iterator for versioned signing keys: %w", err)
+	}
+	defer func() { _ = v2Iter.Close() }()
+	for v2Iter.First(); v2Iter.Valid(); v2Iter.Next() {
+		key := v2Iter.Key()
+		keyID := string(key[2:])
+		value, err := v2Iter.ValueAndErr()
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading versioned signing key value: %w", err)
+		}
+		addMalformed := func(reason string) {
+			malformed = append(malformed, MalformedSigningKeyRow{
+				KeyID: keyID, Key: append([]byte(nil), key...),
+				ValueLength: len(value), Reason: reason,
+			})
+		}
+		if _, duplicate := keys[keyID]; duplicate {
+			delete(keys, keyID)
+			addMalformed("duplicate key ID across legacy and versioned signing key rows")
+			continue
+		}
+		publicKey, parentKeyID, err := keystore.DecodeVersionedRow(value)
+		if err != nil {
+			addMalformed(err.Error())
+			continue
+		}
+		keys[keyID] = SigningKeyEntry{
+			Algorithm:   publicKey.Algorithm,
+			PublicKey:   publicKey.Bytes,
+			ParentKeyID: parentKeyID,
+		}
 	}
 
 	return keys, malformed, nil
@@ -111,6 +153,7 @@ func ReadSigningKeysCursor(ctx context.Context, reader dal.PebbleReader) (cursor
 	items := make([]*commonpb.SigningKey, 0, len(keys))
 	for keyID, entry := range keys {
 		items = append(items, &commonpb.SigningKey{
+			Algorithm:   entry.Algorithm,
 			KeyId:       keyID,
 			PublicKey:   entry.PublicKey,
 			ParentKeyId: entry.ParentKeyID,

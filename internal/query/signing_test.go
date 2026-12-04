@@ -1,14 +1,56 @@
 package query_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+func TestReadVersionedSigningKeyPreservesAlgorithmAndLargeKey(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	key := keystore.PublicKey{Algorithm: signaturepb.Algorithm(1), Bytes: bytes.Repeat([]byte{0xa5}, 2048)}
+	batch := store.OpenWriteSession()
+	require.NoError(t, state.SaveVersionedSigningKey(batch, "future-key", key, "parent"))
+	require.NoError(t, batch.Commit())
+
+	handle, err := store.NewDirectReadHandle()
+	require.NoError(t, err)
+	defer func() { _ = handle.Close() }()
+	keys, malformed, err := query.ReadSigningKeys(handle)
+	require.NoError(t, err)
+	require.Empty(t, malformed)
+	require.Equal(t, signaturepb.Algorithm(1), keys["future-key"].Algorithm)
+	require.Equal(t, key.Bytes, keys["future-key"].PublicKey)
+	require.Equal(t, "parent", keys["future-key"].ParentKeyID)
+}
+
+func TestReadSigningKeysRejectsCrossFormatDuplicate(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	batch := store.OpenWriteSession()
+	require.NoError(t, state.SaveSigningKey(batch, "same-id", bytes.Repeat([]byte{0x11}, 32), ""))
+	versionedRow, err := keystore.EncodeVersionedRow(keystore.PublicKey{
+		Algorithm: signaturepb.Algorithm(1), Bytes: bytes.Repeat([]byte{0x22}, 2048),
+	}, "")
+	require.NoError(t, err)
+	require.NoError(t, batch.SetBytes(append([]byte{dal.ZoneGlobal, dal.SubGlobSigningKeyV2}, "same-id"...), versionedRow))
+	require.NoError(t, batch.Commit())
+	handle, err := store.NewDirectReadHandle()
+	require.NoError(t, err)
+	defer func() { _ = handle.Close() }()
+	keys, malformed, err := query.ReadSigningKeys(handle)
+	require.NoError(t, err)
+	require.NotContains(t, keys, "same-id")
+	require.Len(t, malformed, 1)
+}
 
 func deleteAllSigningKeys(b *dal.WriteSession) error {
 	return b.DeleteRangeNoSync(

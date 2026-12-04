@@ -173,6 +173,15 @@ func TestVerifyInvalidSignatureLength(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidSignature)
 }
 
+func TestVerifyRejectsUnknownAlgorithm(t *testing.T) {
+	t.Parallel()
+	pub, priv := generateTestKeypair(t)
+	sr, err := Sign(createLedgerBatch("", "ledger"), "key-1", priv)
+	require.NoError(t, err)
+	sr.Algorithm = signaturepb.Algorithm(1)
+	require.ErrorIs(t, Verify(sr, pub), ErrUnsupportedAlgorithm)
+}
+
 func TestExtractBatchNil(t *testing.T) {
 	t.Parallel()
 

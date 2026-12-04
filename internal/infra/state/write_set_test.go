@@ -221,7 +221,7 @@ func TestWriteSetSigningKeyOperations(t *testing.T) {
 	buf, machine, _ := newTestBuffer(t)
 
 	// AddSigningKey queues an addition
-	buf.AddSigningKey("key-1", []byte("pub1"), "")
+	buf.AddSigningKey("key-1", 0, []byte("pub1"), "")
 	require.Len(t, buf.pendingSigningKeyUpdates, 1)
 	require.False(t, buf.pendingSigningKeyUpdates[0].remove)
 
@@ -242,7 +242,7 @@ func TestWriteSetSigningKeyOperations(t *testing.T) {
 	require.Contains(t, children, "child")
 
 	// Add a pending child
-	buf2.AddSigningKey("child-2", []byte("pub-child-2"), "parent")
+	buf2.AddSigningKey("child-2", 0, []byte("pub-child-2"), "parent")
 	children = buf2.GetSigningKeyChildren("parent")
 	require.Contains(t, children, "child")
 	require.Contains(t, children, "child-2")
@@ -292,7 +292,7 @@ func TestWriteSetSigningKeyChildrenFoldsUpdatesInOrder(t *testing.T) {
 		buf.Reset(&commonpb.Timestamp{Data: 1700000000})
 
 		buf.RemoveSigningKey("child")
-		buf.AddSigningKey("child", []byte("pub-child-v2"), "parent")
+		buf.AddSigningKey("child", 0, []byte("pub-child-v2"), "parent")
 
 		require.Equal(t, []string{"child"}, buf.GetSigningKeyChildren("parent"),
 			"the removal is not the last word on the key, so the cascade must still see it")
@@ -304,7 +304,7 @@ func TestWriteSetSigningKeyChildrenFoldsUpdatesInOrder(t *testing.T) {
 		buf := NewWriteSet(machine)
 		buf.Reset(&commonpb.Timestamp{Data: 1700000000})
 
-		buf.AddSigningKey("child", []byte("pub-child-v2"), "parent")
+		buf.AddSigningKey("child", 0, []byte("pub-child-v2"), "parent")
 		buf.RemoveSigningKey("child")
 
 		require.Empty(t, buf.GetSigningKeyChildren("parent"))
@@ -316,7 +316,7 @@ func TestWriteSetSigningKeyChildrenFoldsUpdatesInOrder(t *testing.T) {
 		buf := NewWriteSet(machine)
 		buf.Reset(&commonpb.Timestamp{Data: 1700000000})
 
-		buf.AddSigningKey("child", []byte("pub-child-v2"), "other")
+		buf.AddSigningKey("child", 0, []byte("pub-child-v2"), "other")
 
 		require.Empty(t, buf.GetSigningKeyChildren("parent"),
 			"the reassignment moved the key out of the old parent's subtree")
@@ -329,9 +329,9 @@ func TestWriteSetSigningKeyChildrenFoldsUpdatesInOrder(t *testing.T) {
 		buf := NewWriteSet(machine)
 		buf.Reset(&commonpb.Timestamp{Data: 1700000000})
 
-		buf.AddSigningKey("fresh", []byte("pub-fresh"), "parent")
-		buf.AddSigningKey("fresh", []byte("pub-fresh"), "parent")
-		buf.AddSigningKey("fresh", []byte("pub-fresh"), "parent")
+		buf.AddSigningKey("fresh", 0, []byte("pub-fresh"), "parent")
+		buf.AddSigningKey("fresh", 0, []byte("pub-fresh"), "parent")
+		buf.AddSigningKey("fresh", 0, []byte("pub-fresh"), "parent")
 
 		require.Equal(t, []string{"child", "fresh"}, buf.GetSigningKeyChildren("parent"),
 			"cascaded_key_ids is chain-hashed, so duplicates would diverge the audit payload")
@@ -343,8 +343,8 @@ func TestWriteSetSigningKeyChildrenFoldsUpdatesInOrder(t *testing.T) {
 		buf := NewWriteSet(machine)
 		buf.Reset(&commonpb.Timestamp{Data: 1700000000})
 
-		buf.AddSigningKey("zeta", []byte("pub-zeta"), "parent")
-		buf.AddSigningKey("alpha", []byte("pub-alpha"), "parent")
+		buf.AddSigningKey("zeta", 0, []byte("pub-zeta"), "parent")
+		buf.AddSigningKey("alpha", 0, []byte("pub-alpha"), "parent")
 
 		// Committed children come back sorted and the pending ones follow in slice
 		// order, so the sequence is fixed by the applied proposal rather than by map
@@ -493,7 +493,7 @@ func TestWriteSetResetIsolation(t *testing.T) {
 	)
 
 	// Pending slices
-	buf.AddSigningKey("key-leak", []byte("pub"), "")
+	buf.AddSigningKey("key-leak", 0, []byte("pub"), "")
 	buf.SetMaintenanceMode(true)
 	buf.SetRequireSignatures(true)
 	buf.Absorb(&raftcmdpb.Order{}, &commonpb.Log{Payload: &commonpb.LogPayload{

@@ -37,6 +37,7 @@ import (
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
 	"github.com/formancehq/ledger/v3/internal/adapter/grpcerr"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
@@ -568,6 +569,12 @@ func classifyGRPCError(ctx context.Context, err error, logger logging.Logger) er
 	// Preserve signing rejection identity across a follower forwarding hop.
 	if st := grpcerr.SigningStatus(err); st != nil {
 		return st.Err()
+	}
+	if errors.Is(err, signing.ErrKeyAlgorithmMismatch) {
+		return status.Error(codes.PermissionDenied, err.Error())
+	}
+	if errors.Is(err, signing.ErrUnsupportedAlgorithm) {
+		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 
 	// A RemoveNode response can outlive the Raft mutation it initiated: the
