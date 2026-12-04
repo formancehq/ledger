@@ -16,12 +16,22 @@ func (m *GetAccountRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *GetAccountRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *GetTransactionRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.GetTransactionRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
 	}
 	return nil
+}
+
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *GetTransactionRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
 }
 
 // ValidateInput checks declared direct-field input requirements.
@@ -32,6 +42,11 @@ func (m *ListTransactionsRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *ListTransactionsRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *ListAccountsRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
@@ -40,12 +55,22 @@ func (m *ListAccountsRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *ListAccountsRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *GetLedgerRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.GetLedgerRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
 	}
 	return nil
+}
+
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *GetLedgerRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
 }
 
 // ValidateInput checks declared direct-field input requirements.
@@ -59,12 +84,22 @@ func (m *GetNumscriptRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *GetNumscriptRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *ListNumscriptsRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.ListNumscriptsRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
 	}
 	return nil
+}
+
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *ListNumscriptsRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
 }
 
 // ValidateInput checks declared direct-field input requirements.
@@ -78,6 +113,11 @@ func (m *ListNumscriptVersionsRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *ListNumscriptVersionsRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *GetTemplateUsageRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
@@ -89,12 +129,22 @@ func (m *GetTemplateUsageRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *GetTemplateUsageRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *ListLogsRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.ListLogsRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
 	}
 	return nil
+}
+
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *ListLogsRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
 }
 
 // ValidateInput checks declared direct-field input requirements.
@@ -105,12 +155,22 @@ func (m *GetMetadataSchemaStatusRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *GetMetadataSchemaStatusRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *AnalyzeAccountsRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.AnalyzeAccountsRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
 	}
 	return nil
+}
+
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *AnalyzeAccountsRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
 }
 
 // ValidateInput checks declared direct-field input requirements.
@@ -121,6 +181,11 @@ func (m *AnalyzeTransactionsRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *AnalyzeTransactionsRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *UpdatePreparedQueryRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Target == nil {
@@ -129,12 +194,22 @@ func (m *UpdatePreparedQueryRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *UpdatePreparedQueryRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *ListPreparedQueriesRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.ListPreparedQueriesRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
 	}
 	return nil
+}
+
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *ListPreparedQueriesRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
 }
 
 // ValidateInput checks declared direct-field input requirements.
@@ -148,12 +223,22 @@ func (m *ExecutePreparedQueryRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *ExecutePreparedQueryRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *GetIndexRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Id == nil {
 		return &proto.IdRequired{FieldError: proto.FieldError{Message: "ledger.GetIndexRequest", Path: "id", Rule: "required", PublicMessage: "id is required", Code: "ID_REQUIRED"}}
 	}
 	return nil
+}
+
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *GetIndexRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
 }
 
 // ValidateInput checks declared direct-field input requirements.
@@ -164,6 +249,11 @@ func (m *GetIndexEntryStatusRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *GetIndexEntryStatusRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *GetLedgerStatsRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
@@ -172,12 +262,22 @@ func (m *GetLedgerStatsRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *GetLedgerStatsRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *AggregateVolumesRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Ledger == "" {
 		return &proto.LedgerNameRequired{FieldError: proto.FieldError{Message: "ledger.AggregateVolumesRequest", Path: "ledger", Rule: "non_zero", PublicMessage: "ledger name is required", Code: "LEDGER_NAME_REQUIRED"}}
 	}
 	return nil
+}
+
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *AggregateVolumesRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
 }
 
 // ValidateInput checks declared direct-field input requirements.
@@ -189,4 +289,9 @@ func (m *InspectIndexRequest) ValidateInput() proto.ValidationError {
 		return &proto.MetadataKeyRequired{FieldError: proto.FieldError{Message: "ledger.InspectIndexRequest", Path: "metadata_key", Rule: "non_zero", PublicMessage: "key is required", Code: "METADATA_KEY_REQUIRED"}}
 	}
 	return nil
+}
+
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *InspectIndexRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
 }

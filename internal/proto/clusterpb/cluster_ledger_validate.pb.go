@@ -16,6 +16,11 @@ func (m *BeginDrainRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *BeginDrainRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *EndDrainRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Epoch == "" {
@@ -27,10 +32,20 @@ func (m *EndDrainRequest) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *EndDrainRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *TransferLeadershipRequest) ValidateInput() proto.ValidationError {
 	if m == nil || m.Transferee == 0 {
 		return &proto.TransfereeNodeIdRequired{FieldError: proto.FieldError{Message: "cluster.TransferLeadershipRequest", Path: "transferee", Rule: "non_zero", PublicMessage: "transferee node ID must be non-zero", Code: "TRANSFEREE_NODE_ID_REQUIRED"}}
 	}
 	return nil
+}
+
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *TransferLeadershipRequest) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
 }
