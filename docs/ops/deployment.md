@@ -858,6 +858,10 @@ The cluster secret is never used as a `ledgerctl` user token. When
 StatefulSet rollouts. The `headlessService.enabled` field has been removed;
 remove it from existing Cluster manifests before upgrading the operator.
 
+When `spec.auth.enabled` is omitted or `false`, the Cluster remains
+unauthenticated even if a cluster-scoped `Credentials` selector matches it.
+Credentials only provide user keys when authentication is explicitly enabled.
+
 ### Disk Space Limiting
 
 The cluster monitors disk usage across all nodes and rejects write operations when usage exceeds configurable thresholds. See [Disk Space Limiting](./disk-space.md) for detailed architecture documentation.

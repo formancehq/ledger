@@ -53,11 +53,10 @@ Ledger replicas with 8 CPUs and 16 GiB each, the dedicated `ledger-m8a` pool,
 and separate io2 data/WAL volumes of 500 GiB and 15 GiB per node. Only metrics
 are exported; logs and traces must not overload the shared collector.
 
-The CI Cluster profile and manual ACME stack omit `auth`. For current Cluster
-specs, the operator treats an omitted `auth.enabled` as the no-auth default and
-ignores matching Credentials. An explicit `auth.enabled: false` fails
-`ConfigValid` if a cluster-scoped Credentials selector matches the Cluster
-(including selector `{}`).
+The CI Cluster profile and manual ACME stack omit `auth` because neither run
+uses user authentication. The operator treats omitted `auth.enabled` and
+explicit `auth.enabled: false` alike: matching Credentials do not enable
+authentication or block an unauthenticated Cluster.
 
 The k6 archive keeps local `shared` imports, excludes system environment values
 and is rejected above 900 KiB. Keep the runtime/initializer image version aligned

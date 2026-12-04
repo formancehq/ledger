@@ -15,7 +15,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -49,8 +48,6 @@ type ClusterReconciler struct {
 }
 
 const operatorCredentialsFinalizer = "ledger.formance.com/operator-credentials"
-
-var errCredentialsAuthValidationUnavailable = errors.New("credentials auth validation unavailable")
 
 // +kubebuilder:rbac:groups=ledger.formance.com,resources=clusters,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=ledger.formance.com,resources=clusters/status,verbs=get;update;patch
@@ -233,22 +230,6 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 		ledger.Status.Phase = "Error"
 
 		return ctrl.Result{}, nil // Don't requeue; wait for spec change.
-	}
-	if err := r.validateCredentialsAuthCompatibility(ctx, ledger); err != nil {
-		if errors.Is(err, errCredentialsAuthValidationUnavailable) {
-			return ctrl.Result{}, err
-		}
-
-		meta.SetStatusCondition(&ledger.Status.Conditions, metav1.Condition{
-			Type:               "ConfigValid",
-			Status:             metav1.ConditionFalse,
-			Reason:             "ValidationFailed",
-			Message:            err.Error(),
-			ObservedGeneration: ledger.Generation,
-		})
-		ledger.Status.Phase = "Error"
-
-		return ctrl.Result{}, nil
 	}
 
 	// Check the live image before reconciling any resource. The Cluster API has
@@ -589,39 +570,6 @@ func (r *ClusterReconciler) reconcilePendingOperatorCredentials(ctx context.Cont
 	}
 
 	return ctrl.Result{RequeueAfter: authKeysPendingRequeueInterval}, nil
-}
-
-// validateCredentialsAuthCompatibility rejects an explicit auth opt-out when
-// a user Credentials resource selects the Cluster. An omitted auth.enabled
-// field is a deliberate no-auth default: matching Credentials are ignored by
-// reconcileAuthKeys and must not auto-enable the server.
-func (r *ClusterReconciler) validateCredentialsAuthCompatibility(ctx context.Context, ledger *ledgerv1alpha1.Cluster) error {
-	if ledger.Spec.Auth == nil || ledger.Spec.Auth.Enabled == nil || *ledger.Spec.Auth.Enabled {
-		return nil
-	}
-
-	var list ledgerv1alpha1.CredentialsList
-	if err := r.List(ctx, &list); err != nil {
-		return fmt.Errorf("%w: listing Credentials for auth validation: %w", errCredentialsAuthValidationUnavailable, err)
-	}
-
-	clusterLabels := labels.Set(ledger.Labels)
-	operatorSelector := operatorCredentialsSelectorValue(ledger)
-	for i := range list.Items {
-		credentials := &list.Items[i]
-		if credentials.Labels[labelOperatorCredential] == operatorSelector && ownedOperatorCredentials(credentials, ledger) {
-			continue
-		}
-		selector, err := metav1.LabelSelectorAsSelector(&credentials.Spec.Selector)
-		if err != nil {
-			continue
-		}
-		if selector.Matches(clusterLabels) {
-			return fmt.Errorf("auth.enabled=false conflicts with Credentials %q selecting this Cluster; remove the Credentials or enable authentication", credentials.Name)
-		}
-	}
-
-	return nil
 }
 
 func validatePeerPortImmutability(ledger *ledgerv1alpha1.Cluster, statefulSet *appsv1.StatefulSet) error {
