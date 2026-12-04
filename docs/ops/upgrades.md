@@ -182,7 +182,8 @@ exclusion. New leaders emit unmarked backup Starts until every member has
 committed support evidence and activation has applied. Starts prepared after
 activation carry ID 3; older unmarked Starts retain their released replay
 behavior. Pause backups while an older leader can accept them. A rollback
-binary must support both active IDs.
+binary must support every active capability ID, including IDs 1, 2, and 3
+when activated.
 
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Ordinary configuration keeps its own
