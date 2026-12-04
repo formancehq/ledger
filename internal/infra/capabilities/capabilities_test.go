@@ -13,6 +13,13 @@ func capabilityState() State {
 	return State{Activations: map[CapabilityID]bool{}}
 }
 
+func TestCapabilityIDsRemainDistinctAndStable(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, []CapabilityID{1, 2, 3, 4, 5}, SupportedIDs())
+	_, err := Normalize(SupportedIDs())
+	require.NoError(t, err)
+}
+
 func TestStrictSigningKeyCreateWaitsForEveryMember(t *testing.T) {
 	t.Parallel()
 	members := []Member{

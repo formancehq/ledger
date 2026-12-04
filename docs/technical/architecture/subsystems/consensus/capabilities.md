@@ -98,28 +98,36 @@ absent, then current membership is reevaluated. Lost responses and restart never
 cause a committed activation to be undone. No intermediate `requested` state is
 needed; the unreleased draft field is removed without reassigning its number.
 
-Capability ID 2 (`BackupNodeAffinity`) activates the S3 backup coordinator and
+Capability ID 3 (`BackupNodeAffinity`) activates the S3 backup coordinator and
 follower flow automatically after every voter and learner advertises support.
 Until then, backups remain leader-local with the released Raft job encoding.
-A remote `BackupOrder.Start` declares ID 2 and may carry plaintext S3
+A remote `BackupOrder.Start` declares ID 3 and may carry plaintext S3
 credentials; the active job retains them only until its terminal transition.
 The leader reads committed activation before choosing the backup path. An
 unreadable policy fails the backup rather than allowing legacy GC after a new
 manifest might have been published. Activation cannot be reversed, so an old
-binary cannot rejoin after ID 2 activates.
+binary cannot rejoin after ID 3 activates.
 
-Capability ID 3 (`BackupRaftInventory`) activates Raft-held destination
+Capability ID 4 (`BackupRaftInventory`) activates Raft-held destination
 publication metadata and per-node SST inventories after every member supports
 the new `BackupOrder` variants. Before activation, S3 affinity still reads the
 previous manifest and hashes every checkpoint file. After activation, new
 `PublishIntent`, versioned `Complete`, and fenced `Fail` proposals declare ID
-3. The intent is an explicit persisted order variant: replay dispatches from
+4. The intent is an explicit persisted order variant: replay dispatches from
 that variant and the optional completion/failure fields, never from the current
 policy or node-local state. Old Start/Complete/Fail entries retain their
 released behavior. The new state lives in `ZoneClusterTransient` and is removed
 by cross-cluster restore. This ID also guards mixed-version rollout: no voter
 sees the new variant until all advertise support. Once activated, rollback to a
-binary without ID 3 is not supported; roll forward with a corrected binary.
+binary without ID 4 is not supported; roll forward with a corrected binary.
+
+Capability ID 5 (`BackupTypedCredentials`) enables the provider-specific
+credential envelope in `BackupOrder.Start` and its active job. It is emitted
+only after all members advertise support. Earlier S3 jobs retain their legacy
+scalar fields; new jobs use the oneof. Azure follower execution additionally
+requires ID 4, so publication recovery has a durable Raft intent. Terminal
+history clears the envelope, while retained Raft entries may still contain
+plaintext credentials.
 
 Capability ID 1 (`StrictAccountTypes`) marks CreateTransaction and
 ExecuteNumscript proposals when preparation observes committed activation. For
