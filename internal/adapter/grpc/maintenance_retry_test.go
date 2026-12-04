@@ -22,6 +22,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/adapter/grpcerr"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
@@ -32,6 +33,25 @@ type retryBoundaryServer struct {
 
 	attempts atomic.Int32
 	failure  func(int32) error
+}
+
+func TestApplyRetriesMixedMemberCapabilityRejection(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		server := &retryBoundaryServer{failure: func(attempt int32) error {
+			if attempt == 1 {
+				return fmt.Errorf("mixed RC.5 member: %w", capabilities.ErrCapabilityUnsupported)
+			}
+
+			return nil
+		}}
+		client := retryBoundaryClient(t, server)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		_, err := client.Apply(ctx, &servicepb.ApplyRequest{})
+		require.NoError(t, err)
+		require.EqualValues(t, 2, server.attempts.Load(), "the public Apply RPC must expose a retryable status")
+	})
 }
 
 func (s *retryBoundaryServer) Apply(context.Context, *servicepb.ApplyRequest) (*servicepb.ApplyResponse, error) {

@@ -108,7 +108,7 @@ func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, propo
 			return err
 		}
 
-		b.markLedgerDeletedInBatch(name)
+		b.clearAccountAssetDedupAfterLedgerDelete()
 
 		return nil
 	}
@@ -482,9 +482,9 @@ func (b *Builder) writeAccountByAssetDedup(kb *dal.KeyBuilder, ledger, account, 
 	return nil
 }
 
-// markLedgerDeletedInBatch clears in-batch touch dedup after ledger deletion.
-func (b *Builder) markLedgerDeletedInBatch(name string) {
-	b.deletedThisBatch[name] = struct{}{}
+// clearAccountAssetDedupAfterLedgerDelete lets a same-batch ledger recreate
+// emit fresh touch events after the range delete.
+func (b *Builder) clearAccountAssetDedupAfterLedgerDelete() {
 	b.seenAcctAsset = make(map[string]struct{})
 }
 

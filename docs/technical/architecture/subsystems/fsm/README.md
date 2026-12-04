@@ -9,6 +9,13 @@ loads the key from the primary store and checks it against the genesis hash
 before swapping FSM state; an audit history without a matching key is an
 invariant failure.
 
+Revert posting order is selected by the persisted proposal capability declaration.
+New capability-3 proposals apply compensating postings from last to first, so
+funds from a chain's destination reach an intermediate account before it is
+debited. Historical proposals without ID 3 retain their original order on WAL
+and audit replay. The processor reads the declaration, never from node-local
+configuration or the current capability policy.
+
 Numscript-generated transaction metadata is validated in ascending key order at
 apply. If several entries are invalid, the first selected error becomes the
 authoritative audit failure (including its reason, code, and facts), so selection
@@ -43,6 +50,11 @@ Changing this selection from unordered traversal requires the
 when upgrading affected releases. Existing stored audit failures are preserved.
 
 ## Documents
+
+Signing-key registration uses the committed key store plus the proposal's
+ordered pending signing-key updates. A strict, capability-marked registration
+rejects an existing ID before staging any mutation or emitting a success log;
+historical unmarked registrations retain their replay semantics.
 
 | Document | Description |
 |----------|-------------|

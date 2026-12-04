@@ -5,12 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
@@ -21,10 +25,107 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
 type forceRemoveFailureStage int
+
+// pebbleWALFaultFS injects an error into Pebble's real WAL write or sync.
+// It is installed only by this test.
+type pebbleWALFaultFS struct {
+	vfs.FS
+
+	path  string
+	stage string
+	armed atomic.Bool
+	hits  atomic.Int32
+	err   error
+}
+
+func (fs *pebbleWALFaultFS) wrap(name string, file vfs.File) vfs.File {
+	if strings.HasSuffix(name, ".log") {
+		return &pebbleWALFaultFile{File: file, fault: fs, name: name}
+	}
+
+	return file
+}
+
+func (fs *pebbleWALFaultFS) Create(name string, category vfs.DiskWriteCategory) (vfs.File, error) {
+	file, err := fs.FS.Create(name, category)
+	if err != nil {
+		return nil, err
+	}
+
+	return fs.wrap(name, file), nil
+}
+
+func (fs *pebbleWALFaultFS) OpenReadWrite(name string, category vfs.DiskWriteCategory, opts ...vfs.OpenOption) (vfs.File, error) {
+	file, err := fs.FS.OpenReadWrite(name, category, opts...)
+	if err != nil {
+		return nil, err
+	}
+
+	return fs.wrap(name, file), nil
+}
+
+func (fs *pebbleWALFaultFS) ReuseForWrite(oldname, newname string, category vfs.DiskWriteCategory) (vfs.File, error) {
+	file, err := fs.FS.ReuseForWrite(oldname, newname, category)
+	if err != nil {
+		return nil, err
+	}
+
+	return fs.wrap(newname, file), nil
+}
+
+type pebbleWALFaultFile struct {
+	vfs.File
+
+	fault *pebbleWALFaultFS
+	name  string
+}
+
+func (f *pebbleWALFaultFile) fail(stage string) error {
+	if f.fault.stage == stage && strings.HasPrefix(f.name, f.fault.path) && f.fault.armed.CompareAndSwap(true, false) {
+		f.fault.hits.Add(1)
+
+		return f.fault.err
+	}
+
+	return nil
+}
+
+func (f *pebbleWALFaultFile) Write(p []byte) (int, error) {
+	if err := f.fail("write"); err != nil {
+		return 0, err
+	}
+
+	return f.File.Write(p)
+}
+
+func (f *pebbleWALFaultFile) Sync() error {
+	if err := f.fail("sync"); err != nil {
+		return err
+	}
+
+	return f.File.Sync()
+}
+
+func (f *pebbleWALFaultFile) SyncData() error {
+	if err := f.fail("sync"); err != nil {
+		return err
+	}
+
+	return f.File.SyncData()
+}
+
+func (f *pebbleWALFaultFile) SyncTo(length int64) (bool, error) {
+	if err := f.fail("sync"); err != nil {
+		return false, err
+	}
+
+	return f.File.SyncTo(length)
+}
 
 const (
 	forceRemoveNoFailure forceRemoveFailureStage = iota
@@ -45,6 +146,7 @@ type forceRemoveWAL struct {
 	startOnce    sync.Once
 	release      chan struct{}
 	releaseOnce  sync.Once
+	afterUpdate  func()
 }
 
 type admissionLockProbeTransport struct {
@@ -74,7 +176,14 @@ func (w *forceRemoveWAL) UpdateSnapshotConfState(cs *raftpb.ConfState) error {
 
 	switch w.failureStage {
 	case forceRemoveNoFailure:
-		return w.WAL.UpdateSnapshotConfState(cs)
+		if err := w.WAL.UpdateSnapshotConfState(cs); err != nil {
+			return err
+		}
+		if w.afterUpdate != nil {
+			w.afterUpdate()
+		}
+
+		return nil
 	case forceRemoveBeforeSnapshotPersistence:
 		// Fail the real snapshot-file write after UpdateSnapshotConfState has
 		// replaced its in-memory snapshot. The existing durable file survives.
@@ -126,10 +235,12 @@ func (w *forceRemoveWAL) updateCount() int {
 
 type forceRemoveHarness struct {
 	n               *Node
+	setup           *testApplierSetup
 	rawNode         *raft.RawNode
 	durableWAL      wal.WAL
 	injectedWAL     *forceRemoveWAL
 	membership      *membership.Membership
+	membershipPath  string
 	walDir          string
 	baselineCommit  uint64
 	stagedIndex     uint64
@@ -152,11 +263,8 @@ func newForceRemoveTransport(t *testing.T) Transport {
 }
 
 func newForceRemoveHarness(
-	t *testing.T,
-	voters []uint64,
-	failureStage forceRemoveFailureStage,
-	updateErr error,
-	blockUpdate bool,
+	t *testing.T, voters []uint64, failureStage forceRemoveFailureStage,
+	updateErr error, blockUpdate bool,
 	peerTransports ...membership.Transport,
 ) *forceRemoveHarness {
 	t.Helper()
@@ -225,7 +333,7 @@ func newForceRemoveHarness(
 			"two acknowledgements are not a quorum of four")
 	}
 
-	m := newTestMembership(t, peerTransports...)
+	m, _, membershipPath := newTestMembershipWithStore(t, peerTransports...)
 	for _, id := range voters {
 		require.NoError(t, m.Register(
 			id,
@@ -253,7 +361,7 @@ func newForceRemoveHarness(
 		wal:              injectedWAL,
 		fsm:              setup.fsm,
 		transport:        newForceRemoveTransport(t),
-		config:           NodeConfig{NodeID: 1, TickInterval: time.Hour},
+		config:           NodeConfig{NodeID: 1, WalDir: setup.walDir, TickInterval: time.Hour},
 		proposeCh:        make(chan *Proposal, 16),
 		clusterCommandCh: make(chan *clusterCommand, 16),
 		readyTerminated:  make(chan readyResult),
@@ -267,10 +375,12 @@ func newForceRemoveHarness(
 
 	h := &forceRemoveHarness{
 		n:               n,
+		setup:           setup,
 		rawNode:         rawNode,
 		durableWAL:      setup.wal,
 		injectedWAL:     injectedWAL,
 		membership:      m,
+		membershipPath:  membershipPath,
 		walDir:          setup.walDir,
 		baselineCommit:  baselineCommit,
 		stagedIndex:     stagedIndex,
@@ -406,9 +516,88 @@ func (h *forceRemoveHarness) restartedState(t *testing.T) (*raftpb.HardState, ma
 	return hardState, restarted.Status().Config.Voters.IDs()
 }
 
+func TestForceRemoveNodePebbleFailureRepairsOnRestart(t *testing.T) {
+	if stage := os.Getenv("LEDGER_FORCE_REMOVE_PEBBLE_FAULT"); stage != "" {
+		injected := errors.New("injected Pebble WAL " + stage + " failure")
+		originalFS := vfs.Default
+		fault := &pebbleWALFaultFS{FS: originalFS, stage: stage, err: injected}
+		vfs.Default = fault
+		h := newForceRemoveHarness(t, []uint64{1, 2, 3}, forceRemoveNoFailure, nil, false)
+		fault.path = filepath.Join(h.membershipPath, "live") + string(filepath.Separator)
+		manifest := os.Getenv("LEDGER_FORCE_REMOVE_PEBBLE_PATHS")
+		// #nosec G703 -- the parent test supplies this private temp-file path to its child process.
+		require.NoError(t, os.WriteFile(manifest, []byte(h.walDir+"\n"+h.membershipPath), 0600))
+		h.injectedWAL.afterUpdate = func() { fault.armed.Store(true) }
+		// Pebble treats a real WAL I/O error as fatal and invokes Logger.Fatalf.
+		// This kills the process before ForceRemoveNode can return an error.
+		_ = h.n.ForceRemoveNode(context.Background(), 3)
+		t.Fatal("Pebble accepted the injected WAL failure")
+	}
+
+	for _, stage := range []struct{ name, operation string }{
+		{"WAL write", "write"},
+		{"WAL sync", "sync"},
+	} {
+		t.Run(stage.name, func(t *testing.T) {
+			childDir := t.TempDir()
+			manifest := filepath.Join(childDir, "paths")
+			binary, err := os.Executable()
+			require.NoError(t, err)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, binary, "-test.run=^TestForceRemoveNodePebbleFailureRepairsOnRestart$")
+			cmd.Env = append(os.Environ(), "LEDGER_FORCE_REMOVE_PEBBLE_FAULT="+stage.operation,
+				"LEDGER_FORCE_REMOVE_PEBBLE_PATHS="+manifest, "TMPDIR="+childDir)
+			output, err := cmd.CombinedOutput()
+			require.Error(t, err, "faulted Pebble process must terminate")
+			require.NoError(t, ctx.Err(), "faulted child timed out")
+			require.Contains(t, string(output), "pebble: fatal commit error: injected Pebble WAL "+stage.operation+" failure")
+			if stage.operation == "sync" {
+				require.Contains(t, string(output), "(*Store).SyncWAL",
+					"the sync fault must occur after the peer batch and during the durability barrier")
+			}
+			paths, err := os.ReadFile(manifest)
+			require.NoError(t, err)
+			parts := strings.SplitN(string(paths), "\n", 2)
+			require.Len(t, parts, 2)
+			walDir, membershipPath := parts[0], parts[1]
+			reopenedWAL, err := wal.New(walDir, logging.Testing(),
+				noop.NewMeterProvider().Meter("force-remove-restart"))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reopenedWAL.Close()) })
+			_, recoveredConfState, err := reopenedWAL.InitialState()
+			require.NoError(t, err)
+			require.Equal(t, []uint64{1, 2}, recoveredConfState.GetVoters())
+			store, err := dal.NewStore(membershipPath, logging.Testing(),
+				noop.NewMeterProvider().Meter("force-remove-restart"), dal.DefaultConfig())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			restarted, err := membership.NewMembership(membership.NewPeerStore(store),
+				noopMemTransport{}, noopMemPool{}, 42, "self:7777", "self:8888",
+				[]byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
+			require.NoError(t, err)
+			setup := newTestApplierSetup(t)
+			_, err = NewNode(NodeConfig{
+				NodeID: 1, WalDir: walDir, AdvertiseAddr: "self:7777",
+				ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id"),
+			}, newForceRemoveTransport(t), setup.applier, logging.Testing(),
+				noop.NewMeterProvider().Meter("force-remove-restart"), reopenedWAL,
+				setup.fsm, setup.applier.recovery, setup.applier.synchronizer,
+				restarted, make(LocalResponses, 16))
+			require.NoError(t, err)
+			require.NotContains(t, restarted.PeerAddresses(), uint64(3))
+			removed, err := restarted.IsRemoved(3, []byte("0000000000000003"))
+			require.NoError(t, err)
+			require.True(t, removed)
+			intent, err := restarted.PeerStore().ReadForceRemoveIntent()
+			require.NoError(t, err)
+			require.Nil(t, intent)
+		})
+	}
+}
+
 func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 	t.Parallel()
-
 	t.Run("validation failure happens before live mutation", func(t *testing.T) {
 		t.Parallel()
 

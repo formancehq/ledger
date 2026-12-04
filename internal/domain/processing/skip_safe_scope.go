@@ -134,6 +134,10 @@ func (s *skipSafeScope) GetSigningKeyChildren(keyID string) []string {
 	return s.inner.GetSigningKeyChildren(keyID)
 }
 
+func (s *skipSafeScope) HasSigningKey(keyID string) bool {
+	return s.inner.HasSigningKey(keyID)
+}
+
 func (s *skipSafeScope) SetRequireSignatures(require bool) {
 	trapUnbuffered("SetRequireSignatures", map[string]any{"require": require})
 }

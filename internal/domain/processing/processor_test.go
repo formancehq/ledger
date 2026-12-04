@@ -7,6 +7,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -177,6 +178,25 @@ func TestHashOrders_MatchesHashProposal(t *testing.T) {
 
 	require.Equal(t, processor.HashProposal(&raftcmdpb.Proposal{Orders: orders}), HashOrders(orders),
 		"HashOrders must be byte-identical to HashProposal so the checker re-derives the frozen hash")
+}
+
+func TestHashOrders_RevertRetryAcrossPostingOrderUpgrade(t *testing.T) {
+	t.Parallel()
+
+	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
+		LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "L", Payload: &raftcmdpb.LedgerScopedOrder_Apply{
+			Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{
+				RevertTransaction: &raftcmdpb.RevertTransactionOrder{TransactionId: 7},
+			}},
+		}},
+	}}
+	historical := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}}
+	upgraded := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}, RequiredCapabilities: []uint32{uint32(capabilities.RevertReversePostingOrder)}}
+	processor, err := NewRequestProcessor(nil, 0)
+	require.NoError(t, err)
+	require.Equal(t, processor.HashProposal(historical), processor.HashProposal(upgraded),
+		"proposal capability declaration must not change keyed request identity")
+	require.Equal(t, MarshalOrderBusinessIntent(historical.GetOrders()[0], nil), MarshalOrderBusinessIntent(upgraded.GetOrders()[0], nil))
 }
 
 func TestProcessOrders_WithoutIdempotencyKey(t *testing.T) {

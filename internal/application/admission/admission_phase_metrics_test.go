@@ -2,6 +2,7 @@ package admission
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/health"
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
@@ -105,6 +107,43 @@ func recordedPhaseCounts(t *testing.T, reader *sdkmetric.ManualReader) map[strin
 	}
 
 	return counts
+}
+
+func TestCapabilityRefusalDoesNotCountAsQueueOverflow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int64
+	}{
+		{name: "unsupported capability", err: capabilities.ErrCapabilityUnsupported},
+		{name: "queue failure", err: errors.New("queue full"), want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			proposer := NewMockProposer(gomock.NewController(t))
+			proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).Return(nil, tc.err)
+			a, reader := createTestAdmissionWithReader(t, createTestStore(t), proposer)
+			_, err := a.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("", &servicepb.Request{
+				Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{Name: "queue-metric"}},
+			}))
+			require.ErrorIs(t, err, tc.err)
+			var metrics metricdata.ResourceMetrics
+			require.NoError(t, reader.Collect(t.Context(), &metrics))
+			var overflows int64
+			for _, scope := range metrics.ScopeMetrics {
+				for _, metric := range scope.Metrics {
+					if metric.Name != "admission.propose_queue.overflows" {
+						continue
+					}
+					for _, point := range metric.Data.(metricdata.Sum[int64]).DataPoints {
+						overflows += point.Value
+					}
+				}
+			}
+			require.Equal(t, tc.want, overflows)
+		})
+	}
 }
 
 // TestAdmitRecordsEnteredPhasesOnFailure asserts the P2 invariant flemzord

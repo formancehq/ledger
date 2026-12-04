@@ -548,7 +548,7 @@ func TestIndexPostingAddressMappingsAccountByAssetSurvivesInBatchDelete(t *testi
 		b.initBatch(batch2)
 		b.wb.SetEventSequence(2)
 		require.NoError(t, readstore.DeleteLedgerIndexes(b.wb.Batch(), "test"))
-		b.markLedgerDeletedInBatch("test")
+		b.clearAccountAssetDedupAfterLedgerDelete()
 		require.NoError(t, b.indexPostingAddressMappings(
 			b.kb, cfg, "test", 2, "accounts:alice", "accounts:carol", "USD/2", "",
 			false, false, false, nil,
@@ -592,7 +592,7 @@ func TestIndexPostingAddressMappingsAccountByAssetSurvivesInBatchDelete(t *testi
 		// ... the ledger is deleted in the same batch (range delete queued,
 		// seenAcctAsset invalidated) ...
 		require.NoError(t, readstore.DeleteLedgerIndexes(b.wb.Batch(), "test"))
-		b.markLedgerDeletedInBatch("test")
+		b.clearAccountAssetDedupAfterLedgerDelete()
 		// ... and the recreated ledger re-touches alice. Without clearing
 		// seenAcctAsset on delete, this Put would be skipped and lost.
 		require.NoError(t, b.indexPostingAddressMappings(

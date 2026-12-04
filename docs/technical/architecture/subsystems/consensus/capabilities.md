@@ -6,6 +6,19 @@ client-facing gRPC protocol revision. Before activation commits, producers
 submit unmarked orders with the previous semantics while old and new voters
 coexist.
 
+The force-removal recovery intent is a dedicated local Pebble key in the
+`ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
+It is synced before the live Raft mutation. On startup, it selects repair for
+an identity whose force removal persisted in ConfState but whose Pebble
+tombstone batch failed. Startup deletes the intent in the repair or cleanup
+batch, then syncs Pebble's WAL. The intent survives local restart and
+in-cluster snapshots but is discarded on cross-cluster restore with the source
+cluster membership.
+It changes no FSM apply result, wire payload, or capability declaration, so it
+is backward-compatible with existing Raft entries and needs no capability ID.
+An older binary does not perform this repair; operators must upgrade the node
+before restarting it after a failed force-removal batch.
+
 ## Wire contract
 
 `common.ClusterPolicy` carries the replicated activation state.
@@ -110,16 +123,25 @@ marker before one marshal. The read is outside the shared proposal lock; the
 admission gate still reads current policy for its final membership and
 activation check. There is no second decode of the serialized proposal.
 
+Capability ID 3 (`RevertReversePostingOrder`) is declared by every new proposal
+containing a revert, including a batch that also declares ID 1 for strict
+account types. Apply selects the posting sequence from the persisted proposal
+declaration: ID 3 swaps directions and reverses the sequence; historical
+proposals without ID 3 swap directions in their original sequence. The audit
+entry retains this declaration for replay after WAL compaction. The client
+request and service protocol revision are unchanged. ID 1 remains exclusively
+assigned to `StrictAccountTypes`.
+
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.
-2. The order declares the capability that selects the behavior during FSM
-   apply.
+2. The proposal declares the capability that selects the behavior during FSM
+   apply and audit replay.
 
-The serialized proposal currently carries `required_capabilities` at proposal
-scope. That is sufficient only when every order in the proposal has the same
-semantic contract. A proposal can batch multiple orders, so a future change
-that mixes old and new semantics must either add a persisted marker to each
-order (and dispatch apply from that marker) or reject mixed-semantic batches.
+The serialized proposal carries `required_capabilities` at proposal scope. ID 1
+selects the account-metadata rule for applicable orders, while ID 3 selects the
+posting sequence for reverts. A mixed batch can declare both. A future change
+whose orders need different versions of the same semantic rule must add a
+persisted per-order marker or reject that mixed batch.
 The conceptual marker for a homogeneous proposal is:
 
 ```text
@@ -136,6 +158,23 @@ compatible or add an explicit semantic version to the order. A capability by
 itself is an admission barrier; it is not a historical replay version.
 
 ## Adding a protocol-breaking capability
+
+### Signing-key strict creation (ID 2)
+
+EN-2012 allocates capability ID 2 (`StrictSigningKeyCreate`) to
+`RegisterSigningKey`. Like ID 1, production admission selects ID 2 only after
+observing committed activation during order preparation, and stores it in
+`Proposal.required_capabilities` before serialization. A batch containing both
+transaction metadata and signing-key registration may carry IDs 1 and 2.
+The processor applies strict creation to every registration in a proposal
+carrying ID 2. An unmarked proposal retains historical upsert semantics even
+when replayed after activation. The ordered write set tests committed key
+presence and prior additions/removals in the batch before staging a new key.
+Duplicate failure preserves the public key, parent, signing authority and
+success projection; the audit and idempotency failure record the typed reason.
+The signing-key row format and successful log format are unchanged.
+
+### Workflow
 
 Use this workflow when a change can make an order apply differently on two
 binary versions.
@@ -167,6 +206,23 @@ binary versions.
 Do not add a capability for a bug fix that restores the intended behavior when
 the old behavior was invalid. Add one when valid historical orders need to keep
 their old behavior while new orders use a different rule.
+
+EN-3393 changes only fresh-member recovery. A member with an index-0 WAL
+snapshot and no persisted `ClusterConfig` fetches a donor checkpoint before
+replaying retained entries, so it restores the donor's persisted cache epoch
+and rotation threshold. Established members keep their WAL replay path. This
+does not change a committed proposal, Raft or snapshot format, or FSM apply
+semantics; mixed-version voters still apply the same entries identically. No
+capability ID or activation step is required. The new member may need one
+checkpoint transfer even when the donor retains the complete log.
+
+The removed-member bootstrap error and auto-promotion log now direct operators
+to replace a removed identity with a new WAL and instance ID instead of naming
+an unavailable recovery command. The exact-tuple rejection, gRPC status,
+proposal payload, persisted state, and deterministic FSM apply are unchanged.
+No capability ID or rolling-upgrade activation is required; mixed-version
+nodes can report different human-readable guidance while enforcing the same
+admission rule.
 
 Rejecting a parsed query-checkpoint cron with no future occurrence happens in
 admission. It does not change the proposal payload or deterministic FSM apply:
@@ -272,9 +328,12 @@ No capability ID, migration, wire revision, or stopped upgrade is needed.
 
 ## Rollout and recovery
 
-Deploy the barrier-aware binary to every member, stop the cluster, and restart
-the complete cluster before enabling an incompatible feature. An old leader
-cannot be made safe by upgrading only the other nodes. Restart, snapshot
+For capability ID 3, upgrade RC.5 to RC.6 one member at a time. The leader
+activates ID 3 only after every current member advertises support; marked
+reverts wait for that activation. Follow the [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
+Other incompatible features may require a stopped upgrade as listed in the
+runbook. An old leader cannot be made safe by upgrading only the other nodes
+when a stopped boundary is required. Restart, snapshot
 install, restore, and downgrade code must preserve the policy. Membership
 changes are not used as a rolling activation mechanism. `Node.Propose` evaluates the authoritative
 policy while holding the proposal and index-tracker guards, before reserving a
@@ -316,6 +375,15 @@ rerun it and include the result in the change review. A regression must be
 explained against the `m*r` bound; if the bound no longer fits the admission
 budget, move decoding/snapshot preparation outside the serialized section and
 pass an immutable admission snapshot instead of widening the lock.
+
+## Raft transport size bound
+
+The EN-3444 Raft transport limit splits an oversized local `Ready` batch into
+multiple gRPC `SendMessageRequest` envelopes. It preserves the order and bytes
+of every Raft message, as well as the existing request and response schema.
+Old and new voters therefore exchange the same individual messages during a
+rolling upgrade, and committed entries retain the same FSM and replay
+semantics. This transport-only size bound requires no capability ID.
 
 ## Restart refresh
 

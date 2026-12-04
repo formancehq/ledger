@@ -36,6 +36,14 @@ at 40. A committed marker adds internal Raft and cluster-transient state but
 does not change audit or business data formats. See
 [controlled shutdown](../architecture/subsystems/consensus/controlled-shutdown.md).
 
+During the RC.5 to RC.6 rolling upgrade, a newly prepared revert requiring
+capability ID 3 receives gRPC `Unavailable` with `CAPABILITY_UNAVAILABLE` or
+HTTP 503 with the same code while an older member lacks ID 3. Once all members
+advertise it, admission waits and re-prepares until activation commits; a
+request may reach its deadline during that wait. Callers can retry with the same
+idempotency key after activation.
+This v3 cluster capability boundary has no v2 revert endpoint equivalent.
+
 HTTP typed metadata preserves exact integer values, including signed 64-bit
 bounds and values above 2^53, for metadata writes, transaction creation and
 reversal (unitary and bulk). Integral decimal/exponent spellings are accepted;
@@ -43,6 +51,17 @@ fractions and out-of-range values are rejected before submission. The OpenAPI
 integer schema spans `-9223372036854775808` through `18446744073709551615`,
 matching signed negative and unsigned nonnegative metadata values. See
 [Metadata number decoding](../architecture/subsystems/api/http-api.md#metadata-number-decoding).
+
+Scalar HTTP metadata cannot distinguish a datetime from a string, a positive
+signed integer from an unsigned integer, or a typed null from an omitted value.
+Explicit protobuf JSON oneof objects now preserve these gRPC variants on HTTP writes; callers
+request the same representation on HTTP reads with
+`Accept: application/vnd.formance.typed-metadata+json`. Existing scalar JSON
+remains the default. An empty oneof value is represented by `{}` and remains
+distinct from `{"nullValue":{"original":""}}` and an omitted key. The
+contract covers ledger, account and transaction
+metadata, creation, revert and bulk; see
+[Explicit metadata values](../architecture/subsystems/api/http-api.md#explicit-metadata-values).
 
 ## REST and gRPC input compatibility
 
@@ -126,6 +145,16 @@ with a non-JSON or missing content type also returns 415. Bulk 401/403
 cannot be suppressed by `continueOnFailure`, and all processing outcomes remain available. JWT authentication/scopes remain separate.
 Forwarded signing failures use dedicated validated `ledger.signing` ErrorInfo
 details; bare/foreign gRPC auth failures retain the existing 500 contract.
+
+After signing-key strict-create capability 2 activates, a fresh
+`RegisterSigningKey` for an existing ID returns gRPC `AlreadyExists` with
+`SIGNING_KEY_ALREADY_EXISTS` (HTTP 409 through the public error mapping),
+including a duplicate later in one batch. It leaves the original public key,
+parent, and signing authority unchanged. A replay of an idempotent batch retains
+its frozen outcome; revocation followed by registration may reuse the ID.
+This is a behavior change under protocol revision 40. The proposal's existing
+capability declaration carries ID 2; the failure reason is an additive wire field. Existing service methods and fields
+retain their identities.
 
 The 4 MiB body budget includes the whole wrapper and base64, reducing usable
 signed capacity. Upgrade receiving HTTP nodes before clients opt in. No protobuf,
@@ -419,6 +448,7 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | Audit log (success + failure) | ✅ | ❌ | Replicated via Raft, stored in Pebble |
 | List audit entries | ✅ | ❌ | `GET /v3/_/audit-entries` (HTTP) + gRPC stream. Bucket-wide; `pageSize`/`cursor`/`reverse` ([pagination](#pagination)) + a bare-audit-field filter expression (`outcome`, `ledger`, `seq`, `proposal_id`, `timestamp`, `log_seq`, `caller_subject`, `order_type`, `idempotency_key`; the last supports `==`, `in`, and `^=` prefix matching), resolved against the audit query target in both the textual and the structured JSON form (`{"$match":{"outcome":"failure"}}`; the `^=` prefix is textual-only) — EN-1549 replaced the old `audit[...]` namespaced syntax — see [Filter input formats](#filter-input-formats-dual-format-contract-en-1511) |
 | Get audit entry by sequence | ✅ | ❌ | `GET /v3/_/audit-entries/{sequence}` (HTTP) + gRPC. Populates per-order `items` |
+| Historical audit and system-log secret projection | ✅ | ❌ | Get/list responses redact annotated connection credentials, including serialized orders and signed batches; redacted responses are not original audit evidence. |
 | Audit log disable/enable | ❌ | ❌ | Not implemented |
 | **Error Handling** |
 | Structured gRPC error codes | ✅ | ✅ | BusinessError with ErrorInfo details |
@@ -606,7 +636,7 @@ See [Numscript Guide](./numscript.md) for complete documentation.
 - ✅ Standard revert
 - ✅ `force` option (ignore insufficient balances)
 - ✅ `atEffectiveDate` option (use original transaction timestamp)
-- ✅ Revert metadata (typed values — string, integer, boolean — preserved losslessly; unsupported values rejected with `400 INVALID_REQUEST`)
+- ✅ Revert metadata (scalar JSON infers string, signed or unsigned integer, and boolean values; explicit oneof objects also preserve datetime, typed null, and an unset variant; malformed or unsupported values return `400 INVALID_REQUEST`)
 - ✅ Verification that transaction is not already reverted
 
 **Optional HTTP body.** A missing or empty revert body keeps the default options.
@@ -1408,11 +1438,14 @@ also keyed per `(account, asset, color)` while `first_usage` is per address.
 
 ### 3. Posting Order in Revert
 
-**POC:** Postings are reversed (source ↔ destination) AND the order is reversed.
+**V3:** New reverts swap source and destination and apply postings in reverse order. Historical committed reverts retain their original order during replay.
+
+The persisted proposal capability declaration (ID 3) selects reverse-order
+reverts and is recorded in the audit header; client request formats are unchanged.
 
 **Original:** Same behavior.
 
-**Status:** ✅ Compliant
+**Status:** ✅ Compliant after capability activation
 
 ### 4. Idempotency
 
@@ -1599,6 +1632,44 @@ Prepared queries replace schema-defined v2 query templates, executed through
 `POST /v2/{ledger}/queries/{id}/run`. Their explicit targets, execution modes and
 cursor envelopes retain intentional v3 semantics. The LIST policy follows the
 existing v3 paged-list default/cap rather than introducing a rejection limit.
+
+#### Migrating v2.4 query-template variables
+
+V2.4 interpolated both `$name` and `${name}` within string filter values. V3
+prepared queries bind a parameter to an entire value: in a structured filter use
+`{"$param":"name"}`, and in a textual filter use an unquoted `$name` operand.
+Quoted strings, including `"$name"`, `"${name}"` and `"banks:${iban}:"`, are
+literal strings in v3. Copying an old template without translating its variables can
+therefore create a valid query that matches the wrong data.
+
+Keep interpolation in the client. For a whole-value reference, translate
+`{"$match":{"address":"${account}"}}` to
+`{"$match":{"address":{"$param":"account"}}}` and supply the complete
+address as the `account` execution parameter. For inline interpolation, translate
+`{"$match":{"address":"banks:${iban}"}}` to
+`{"$match":{"address":{"$param":"full_address"}}}`. Construct the `full_address`
+parameter as `"banks:" + iban` in the client before execution.
+
+Check whether the old address filter matched exactly or by prefix. In the
+structured JSON form, a parameterized address match is exact; a trailing `:`
+denotes a prefix only for a hardcoded value. For a dynamic prefix such as
+`"banks:${iban}:"`, create one REST prepared query with the textual filter
+`address ^= $prefix`. At execution, construct the complete `prefix` parameter
+as `"banks:" + iban + ":"` in the client. The textual `^=` operator retains
+prefix matching without changing the prepared query for each value. This query
+can execute through REST, but `GET /prepared-queries` cannot serialize its
+parameterized prefix and fails for the ledger. Use the gRPC
+`ListPreparedQueries` response to inspect such definitions, or use a hardcoded
+prefix filter when REST listing is required.
+
+Review every v2 string value containing `$name` or `${name}` before migrating a
+template, including metadata, address, source, destination and reference conditions.
+An unquoted `$name` operand in a v3 textual filter is a parameter reference;
+`"$name"` in a quoted textual filter or JSON string is a literal.
+V3 does not expand inline placeholders or reject legacy-looking strings. Keep
+literal values containing `$`, `$name` or `${name}` valid; a blanket rejection would
+change the meaning of legitimate filters. Migrate old templates explicitly
+instead of relying on server-side detection.
 
 A page token is relative to the requested order, so every page of a walk
 repeats the same `reverse` and filter.

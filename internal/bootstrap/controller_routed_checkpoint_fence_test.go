@@ -223,6 +223,10 @@ func seedRoutedCheckpointMetadata(t *testing.T, store *dal.Store, applied, check
 	t.Helper()
 	batch := store.OpenWriteSession()
 	t.Cleanup(func() { require.NoError(t, batch.Cancel()) })
+	// This fixture represents established voters at a nonzero applied index.
+	// Their first committed config is durable before a restart or routed read.
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig},
+		&commonpb.PersistedClusterState{Config: &commonpb.ClusterConfig{RotationThreshold: 1000}, CacheEpoch: 1}))
 	require.NoError(t, state.SaveLedger(batch, "L", &commonpb.LedgerInfo{Name: "L", Id: 1, CreatedAt: &commonpb.Timestamp{Data: 1}, DefaultEnforcementMode: mode}))
 	require.NoError(t, state.SaveQueryCheckpoint(batch, &raftcmdpb.QueryCheckpointState{CheckpointId: checkpoint, MaxSequence: applied}))
 	require.NoError(t, state.SaveQueryCheckpointSchedule(batch, cron))

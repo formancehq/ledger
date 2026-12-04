@@ -1,6 +1,6 @@
 set dotenv-load
 
-pre-commit: fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
+pre-commit: test-go-test-results fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
 pc: pre-commit
 
 # Compare the service contract with the current PR or merge-queue target.
@@ -33,8 +33,9 @@ lint:
     # golangci-lint otherwise takes a lock in $TMPDIR and fails after 5s when
     # another run holds it. Validation shares one TMPDIR across concurrent
     # worktrees, and the shared lint cache is safe for parallel runners.
+    # Limit root analysis workers to fit the 4-vCPU Dirty runner's memory.
     echo "==> golangci-lint (.)"
-    golangci-lint run --allow-parallel-runners --fix --build-tags it,local,enable_antithesis_sdk,{{all_tags}} --timeout 5m
+    golangci-lint run --allow-parallel-runners --concurrency 1 --fix --build-tags it,local,enable_antithesis_sdk,{{all_tags}} --timeout 20m
     echo "==> golangci-lint (operator)"
     (cd misc/operator && golangci-lint run --allow-parallel-runners --fix --timeout 5m)
     echo "==> golangci-lint (model workload)"
@@ -497,7 +498,7 @@ operator-install-plugin:
 
 # Run operator unit tests
 operator-test:
-    cd misc/operator && go test ./...
+    env -u GOROOT python3 scripts/go-test-results.py capture operator-unit go -C misc/operator test ./...
 
 # Run operator admission, trace-sampling, and backup recovery regressions in the operator-tests Nix shell.
 operator-test-admission:
@@ -506,8 +507,7 @@ operator-test-admission:
     unset GOROOT
     KUBEBUILDER_ASSETS=$(setup-envtest use 1.32.x -p path)
     export KUBEBUILDER_ASSETS
-    cd misc/operator
-    go test -race -tags integration ./internal/controller -run '^(TestLedgerAdmission|TestClusterPolicyRevisionAdmission|TestTraceSampling|TestExtraEnv|TestBackupRunAdmission|TestBackupRunParentSelectorIntegration$|TestBackupRunCommittedCreateLostResponseIntegration$|TestBackupRunManualAssociationIntegration$)' -count=1 -timeout 3m
+    python3 scripts/go-test-results.py capture operator-admission go -C misc/operator test -race -tags integration ./internal/controller -run '^(TestLedgerAdmission|TestClusterPolicyRevisionAdmission|TestTraceSampling|TestExtraEnv|TestBackupRunAdmission|TestBackupRunParentSelectorIntegration$|TestBackupRunCommittedCreateLostResponseIntegration$|TestBackupRunManualAssociationIntegration$)' -count=1 -timeout 3m
 
 # Run all operator API-server integration regressions in the operator-tests Nix shell.
 operator-test-integration:
@@ -516,8 +516,7 @@ operator-test-integration:
     unset GOROOT
     KUBEBUILDER_ASSETS=$(setup-envtest use 1.32.x -p path)
     export KUBEBUILDER_ASSETS
-    cd misc/operator
-    go test -race -tags integration ./... -count=1 -parallel 4 -timeout 20m
+    python3 scripts/go-test-results.py capture operator-integration go -C misc/operator test -race -tags integration ./... -count=1 -parallel 4 -timeout 20m
 
 # Run operator pre-commit checks (generate + tidy + build)
 operator-pre-commit: operator-generate
@@ -638,3 +637,14 @@ test-sdk-bigint:
     npm --prefix "$sdk_dir" ci --ignore-scripts --no-audit --no-fund
     (cd "$sdk_dir" && node node_modules/typescript/bin/tsc)
     LEDGER_SDK_TEST="$sdk_dir/esm/ledger-bigint-test.js" go test -tags sdk ./internal/adapter/http -run ^TestBigintOperations$ -count=1 -timeout=2m
+
+# Summarize test outcomes from attempt-specific GitHub Actions artifacts.
+go-test-flakes directory attempt:
+    python3 scripts/go-test-results.py report "{{directory}}" "{{attempt}}"
+
+# Run the instrumented workload tests with the CI test outcome recorder.
+test-antithesis-workload:
+    python3 scripts/go-test-results.py capture workload go -C tests/antithesis/workload test -race -tags enable_antithesis_sdk ./...
+
+test-go-test-results:
+    python3 scripts/test_go_test_results.py

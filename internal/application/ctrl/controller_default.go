@@ -767,6 +767,9 @@ func (ctrl *DefaultController) AnalyzeTransactions(ctx context.Context, ledgerNa
 		)
 
 		next := func() (analysis.CompactTransaction, error) {
+			if err := ctx.Err(); err != nil {
+				return analysis.CompactTransaction{}, err
+			}
 			if done {
 				return analysis.CompactTransaction{}, io.EOF
 			}
@@ -780,59 +783,12 @@ func (ctrl *DefaultController) AnalyzeTransactions(ctx context.Context, ledgerNa
 				}
 			}
 
-			for {
-				log, err := cursor.Next()
-				if errors.Is(err, io.EOF) {
-					done = true
-
-					return analysis.CompactTransaction{}, io.EOF
-				}
-
-				if err != nil {
-					return analysis.CompactTransaction{}, fmt.Errorf("reading log for analysis: %w", err)
-				}
-
-				if log.GetPayload() == nil {
-					continue
-				}
-
-				applyLog, ok := log.GetPayload().GetType().(*commonpb.LogPayload_Apply)
-				if !ok {
-					continue
-				}
-
-				if applyLog.Apply.GetLedgerName() != ledgerName {
-					continue
-				}
-
-				ledgerLog := applyLog.Apply.GetLog()
-				if ledgerLog == nil || ledgerLog.GetData() == nil {
-					continue
-				}
-
-				switch p := ledgerLog.GetData().GetPayload().(type) {
-				case *commonpb.LedgerLogPayload_CreatedTransaction:
-					if p.CreatedTransaction.GetTransaction() == nil {
-						continue
-					}
-
-					return analysis.ExtractCompactTransaction(p.CreatedTransaction.GetTransaction()), nil
-
-				case *commonpb.LedgerLogPayload_RevertedTransaction:
-					// Count reverted during pass 1 only
-					if !pass1Done {
-						totalReverted++
-					}
-
-					if p.RevertedTransaction.GetRevertTransaction() != nil {
-						return analysis.ExtractCompactTransaction(p.RevertedTransaction.GetRevertTransaction()), nil
-					}
-
-					continue
-				default:
-					continue
-				}
+			ct, err := nextAnalysisTransaction(ctx, cursor, ledgerName, pass1Done, &totalReverted)
+			if errors.Is(err, io.EOF) {
+				done = true
 			}
+
+			return ct, err
 		}
 		cleanup := func() {
 			if cursor != nil {
@@ -861,6 +817,51 @@ func (ctrl *DefaultController) AnalyzeTransactions(ctx context.Context, ledgerNa
 	}
 
 	return analysis.AnalyzeTransactionsFromIterators(wrappedPass1, pass2Fn, func() uint64 { return totalReverted }, variableThreshold, onProgress)
+}
+
+// nextAnalysisTransaction checks cancellation on every log, including logs
+// skipped while searching for the next transaction in the requested ledger.
+func nextAnalysisTransaction(ctx context.Context, logs cursor.Cursor[*commonpb.Log], ledgerName string, pass1Done bool, totalReverted *uint64) (analysis.CompactTransaction, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return analysis.CompactTransaction{}, err
+		}
+		log, err := logs.Next()
+		if errors.Is(err, io.EOF) {
+			return analysis.CompactTransaction{}, io.EOF
+		}
+		if err != nil {
+			return analysis.CompactTransaction{}, fmt.Errorf("reading log for analysis: %w", err)
+		}
+		if log.GetPayload() == nil {
+			continue
+		}
+		applyLog, ok := log.GetPayload().GetType().(*commonpb.LogPayload_Apply)
+		if !ok || applyLog.Apply.GetLedgerName() != ledgerName {
+			continue
+		}
+		ledgerLog := applyLog.Apply.GetLog()
+		if ledgerLog == nil || ledgerLog.GetData() == nil {
+			continue
+		}
+		switch p := ledgerLog.GetData().GetPayload().(type) {
+		case *commonpb.LedgerLogPayload_CreatedTransaction:
+			if p.CreatedTransaction.GetTransaction() == nil {
+				continue
+			}
+
+			return analysis.ExtractCompactTransaction(p.CreatedTransaction.GetTransaction()), nil
+		case *commonpb.LedgerLogPayload_RevertedTransaction:
+			if !pass1Done {
+				*totalReverted++
+			}
+			if p.RevertedTransaction.GetRevertTransaction() != nil {
+				return analysis.ExtractCompactTransaction(p.RevertedTransaction.GetRevertTransaction()), nil
+			}
+		default:
+			continue
+		}
+	}
 }
 
 // AggregateVolumes returns per-asset aggregated volumes for filtered accounts.
@@ -1692,7 +1693,7 @@ func (ctrl *DefaultController) ListLogs(ctx context.Context, ledgerName string, 
 		return nil, fmt.Errorf("reading ledger logs: %w", err)
 	}
 
-	return cursor.NewClosingCursor(c, releasingCloser{handle: handle, release: releaseHold}), nil
+	return &historicalCursor[*commonpb.Log]{inner: cursor.NewClosingCursor(c, releasingCloser{handle: handle, release: releaseHold}), project: projectHistoricalLog}, nil
 }
 
 // paginateLogIDs compiles filter over the ledger's logs in the requested
@@ -1906,10 +1907,10 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 
 	closeHandle = false
 	if auditSnap != nil {
-		return cursor.NewClosingCursor(c, joinedCloser{auditSnap, handle}), nil
+		return &historicalCursor[*auditpb.AuditEntry]{inner: cursor.NewClosingCursor(c, joinedCloser{auditSnap, handle}), project: projectHistoricalAudit}, nil
 	}
 
-	return cursor.NewClosingCursor(c, handle), nil
+	return &historicalCursor[*auditpb.AuditEntry]{inner: cursor.NewClosingCursor(c, handle), project: projectHistoricalAudit}, nil
 }
 
 // GetLog returns a single system log by sequence number.
@@ -1930,7 +1931,7 @@ func (ctrl *DefaultController) GetLog(ctx context.Context, sequence uint64) (*co
 		return nil, commonpb.NewNotFoundError("log %d not found", sequence)
 	}
 
-	return log, nil
+	return projectHistoricalLog(log)
 }
 
 // GetAuditEntry returns a single audit entry by sequence number, with items populated.
@@ -1958,7 +1959,7 @@ func (ctrl *DefaultController) GetAuditEntry(ctx context.Context, sequence uint6
 
 	entry.Items = items
 
-	return entry, nil
+	return projectHistoricalAudit(entry)
 }
 
 // ListSigningKeys returns a cursor over all registered signing keys.

@@ -23,6 +23,52 @@ func TestValidateActiveRejectsIncompleteMembership(t *testing.T) {
 	require.ErrorIs(t, err, capabilities.ErrCapabilityUnsupported)
 }
 
+func TestStrictSigningKeyCreateRollingAdmission(t *testing.T) {
+	t.Parallel()
+	command := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{{
+		Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{Payload: &raftcmdpb.SystemScopedOrder_RegisterSigningKey{
+			RegisterSigningKey: &raftcmdpb.RegisterSigningKeyOrder{KeyId: "k"},
+		}}},
+	}}}}}
+	_, err := capabilities.PrepareProposal(command)
+	require.NoError(t, err)
+	proposal, err := node.NewProposal(1, command)
+	require.NoError(t, err)
+	supported := []capabilities.CapabilityID{capabilities.StrictAccountTypes, capabilities.StrictSigningKeyCreate}
+	preexisting := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}}}
+	members := []capabilities.Member{
+		{NodeID: 1, Role: capabilities.Voter, Reachable: true, Capabilities: supported},
+		{NodeID: 2, Role: capabilities.Voter, Reachable: true, Capabilities: []capabilities.CapabilityID{capabilities.StrictAccountTypes}},
+	}
+	require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(preexisting, proposal, members, supported), capabilities.ErrCapabilityUnsupported)
+	members[1].Capabilities = supported
+	require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(preexisting, proposal, members, supported), capabilities.ErrActivationPending)
+	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}, {Id: uint32(capabilities.StrictSigningKeyCreate), Active: true}}}
+	require.NoError(t, validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, supported))
+}
+
+func TestRevertProposalRejectsMixedMemberBeforeRaft(t *testing.T) {
+	t.Parallel()
+	command := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{
+		LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{
+			Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{
+				RevertTransaction: &raftcmdpb.RevertTransactionOrder{TransactionId: 1},
+			}},
+		}},
+	}}}}
+	command.RequiredCapabilities = []uint32{uint32(capabilities.RevertReversePostingOrder)}
+	proposal, err := node.NewProposal(1, command)
+	require.NoError(t, err)
+	supported := capabilities.SupportedIDs()
+	members := []capabilities.Member{
+		{NodeID: 1, Role: capabilities.Voter, Reachable: true, Capabilities: supported},
+		{NodeID: 2, Role: capabilities.Voter, Reachable: true, Capabilities: []capabilities.CapabilityID{capabilities.StrictAccountTypes}},
+	}
+	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}}}
+	require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, supported), capabilities.ErrCapabilityUnsupported)
+	require.Equal(t, []capabilities.CapabilityID{capabilities.RevertReversePostingOrder}, proposal.RequiredCapabilities())
+}
+
 func TestValidateActiveAcceptsNoActivation(t *testing.T) {
 	t.Parallel()
 
@@ -33,7 +79,8 @@ func TestProposalCapabilityAdmissionRecoversActiveWithoutIntent(t *testing.T) {
 	t.Parallel()
 	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}}}
 	command := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{capabilityTransactionOrder("l")}}
-	require.NoError(t, capabilities.SelectForPolicy(command, policy))
+	_, err := capabilities.PrepareProposal(command)
+	require.NoError(t, err)
 	proposal, err := node.NewProposal(1, command)
 	require.NoError(t, err)
 	supported := []capabilities.CapabilityID{capabilities.StrictAccountTypes}
@@ -82,7 +129,6 @@ func TestCapabilityActivationBarrierUntilCommitAfterDrain(t *testing.T) {
 	}}}
 	supported := []capabilities.CapabilityID{capabilities.StrictAccountTypes}
 	for _, role := range []capabilities.MemberRole{capabilities.Voter, capabilities.Learner} {
-		require.NoError(t, capabilities.SelectForPolicy(command, nil))
 		proposal, err := node.NewProposal(1, command)
 		require.NoError(t, err)
 		members := []capabilities.Member{{NodeID: 1, Role: capabilities.Voter, Reachable: true, Capabilities: supported}, {NodeID: 2, Role: role, Reachable: true}}
@@ -112,17 +158,14 @@ func TestCapabilityActivationBarrierUntilCommitAfterDrain(t *testing.T) {
 		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, supported), capabilities.ErrActivationPending, "submission does not release the barrier before commit")
 		inactive.CapabilityActivations[0].Active = true
 		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, supported), "a prepared unmarked proposal retains its selected semantics")
-		require.NoError(t, capabilities.SelectForPolicy(command, inactive))
-		proposal, err = node.NewProposal(1, command)
+		marked := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{capabilityTransactionOrder("ledger")}}
+		_, err = capabilities.PrepareProposal(marked)
 		require.NoError(t, err)
-		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, supported))
-		require.Equal(t, supported, proposal.RequiredCapabilities())
-		decoded = new(raftcmdpb.Proposal)
-		require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
-		require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes)}, decoded.GetRequiredCapabilities())
+		activeProposal, err := node.NewProposal(4, marked)
+		require.NoError(t, err)
+		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, activeProposal, members, supported))
 		members[1].Capabilities = nil
-		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, supported), capabilities.ErrCapabilityUnsupported)
-		members[1].Capabilities = supported
+		require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(inactive, activeProposal, members, supported), capabilities.ErrCapabilityUnsupported)
 	}
 }
 

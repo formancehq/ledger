@@ -122,10 +122,6 @@ type Builder struct {
 	// later live event has committed.
 	seenAcctAsset map[string]struct{}
 
-	// deletedThisBatch tracks ledger range deletes so in-batch dedup state can
-	// be cleared before a same-name ledger is indexed again.
-	deletedThisBatch map[string]struct{}
-
 	// batchSchema is the per-batch memoization layer over FSM Pebble
 	// LedgerInfo lookups. Set at the top of each indexer batch
 	// (processLogs / processBackfill), reset to nil at the end via defer.
@@ -729,7 +725,6 @@ func NewBuilder(
 func (b *Builder) initBatch(batch *dal.WriteSession) {
 	b.wb.Init(batch)
 	b.seenAcctAsset = make(map[string]struct{})
-	b.deletedThisBatch = make(map[string]struct{})
 }
 
 func (b *Builder) initFoldBatch(batch *dal.WriteSession) {

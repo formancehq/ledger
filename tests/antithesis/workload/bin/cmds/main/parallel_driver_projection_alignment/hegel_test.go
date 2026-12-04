@@ -12,6 +12,7 @@ import (
 	"github.com/formancehq/invariants"
 	"github.com/formancehq/ledger/v3/internal/domain"
 
+	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal"
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal/drivertest"
 	"github.com/formancehq/ledger/v3/tests/antithesis/workload/internal/generation"
 )
@@ -82,7 +83,13 @@ func TestProjectionFixedAndGeneratedWitnesses(t *testing.T) {
 					}
 					require.NotEqual(t, "USD/2", fmt.Sprintf("%s/%d", base, precision))
 				}
-				ctx, client := drivertest.StartServer(t)
+				ctx, _ := drivertest.StartServer(t)
+				// The real workload client retries transient setup responses. Use the
+				// same client here so a temporary refusal cannot skip the oracle.
+				t.Setenv("LEDGER_NO_RETRY", "")
+				client, conn, err := internal.NewClient()
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, conn.Close()) })
 				runProjectionAlignment(ctx, client, base, precision)
 			}, func(records []drivertest.Assertion) {
 				found := false
