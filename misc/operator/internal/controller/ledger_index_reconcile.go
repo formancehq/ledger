@@ -119,35 +119,20 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	if err != nil {
 		return false, err
 	}
-	currentDates, err := currentIndexCreationDates(listOut, ledgerName)
-	if err != nil {
-		return false, err
+	initialPrefix := "operator-ledger-create:" + string(ledger.UID) + ":"
+	attributedOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--initial-creation-key-prefix", initialPrefix)
+	oldAuditCLI := err != nil && strings.Contains(err.Error(), "unknown flag: --initial-creation-key-prefix")
+	if oldAuditCLI {
+		// An older pod can still attribute singleton creates. Keep initial
+		// attribution pending until the upgraded CLI is available.
+		attributedOut, err = exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix)
 	}
-
-	attributedOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix)
 	if err != nil {
 		return false, err
 	}
 	attributed, err := parseActualIndexes(attributedOut)
 	if err != nil {
 		return false, err
-	}
-	initialPrefix := "operator-ledger-create:" + string(ledger.UID) + ":"
-	initialOut, err := exec("audit", "list", "--filter", "idempotency_key ^= \""+initialPrefix+"\"", "--all", "--expand", "--decode-orders", "--json")
-	// During an Operator-first upgrade, the old pod's ledgerctl lacks these
-	// audit flags. Keep singleton attribution working until the Ledger rolls.
-	oldAuditCLI := err != nil && (strings.Contains(err.Error(), "unknown flag: --all") || strings.Contains(err.Error(), "unknown flag: --decode-orders"))
-	if err != nil && !oldAuditCLI {
-		return false, err
-	}
-	if !oldAuditCLI {
-		initial, err := initialIndexesFromAudit(initialOut, ledgerName, initialPrefix, currentDates)
-		if err != nil {
-			return false, err
-		}
-		for canonical := range initial {
-			attributed[canonical] = true
-		}
 	}
 	for canonical := range attributed {
 		applied = append(applied, canonical)

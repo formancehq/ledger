@@ -981,6 +981,11 @@ reference        -            -          READY
 timestamp        -            -          BUILDING (starting...)
 ```
 
+`--creation-key-prefix` attributes current indexes to successful single-index
+creation batches. `--initial-creation-key-prefix` additionally attributes indexes
+from a successful initial ledger-create batch. Both options use audit evidence
+and current creation dates; they are attribution aids, not authorization.
+
 #### indexes inspect
 
 Inspect a metadata index to see distinct values, facets (value + count), or a summary (cardinality, min, max, existence counts).

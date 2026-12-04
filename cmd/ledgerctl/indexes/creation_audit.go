@@ -14,12 +14,9 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
-// filterIndexesByCreationKey uses the idempotency-key index on the audit
-// projection to find creation records whose key shares the operator prefix,
-// then applies attributedIndex to confirm each entry really matches the tracked
-// registry row. The index eliminates the full audit scan; a prefix operand is
-// safe because each attempt appends a unique suffix after the UID segment.
-func filterIndexesByCreationKey(ctx context.Context, client servicepb.BucketServiceClient, ledger, prefix string, entries []*commonpb.Index) ([]*commonpb.Index, error) {
+// filterIndexesByCreationKeys queries the audit index for each supplied
+// idempotency-key prefix and returns only current rows proved by audit.
+func filterIndexesByCreationKeys(ctx context.Context, client servicepb.BucketServiceClient, ledger, singletonPrefix, initialPrefix string, entries []*commonpb.Index) ([]*commonpb.Index, error) {
 	if len(entries) == 0 {
 		return []*commonpb.Index{}, nil
 	}
@@ -30,6 +27,32 @@ func filterIndexesByCreationKey(ctx context.Context, client servicepb.BucketServ
 	}
 
 	matched := make(map[string]bool)
+	for _, query := range []struct {
+		prefix  string
+		initial bool
+	}{
+		{prefix: singletonPrefix},
+		{prefix: initialPrefix, initial: true},
+	} {
+		if query.prefix == "" {
+			continue
+		}
+		if err := collectCreationMatches(ctx, client, ledger, query.prefix, query.initial, current, matched); err != nil {
+			return nil, err
+		}
+	}
+
+	result := make([]*commonpb.Index, 0, len(matched))
+	for _, entry := range entries {
+		if matched[indexes.Canonical(entry.GetId())] {
+			result = append(result, entry)
+		}
+	}
+
+	return result, nil
+}
+
+func collectCreationMatches(ctx context.Context, client servicepb.BucketServiceClient, ledger, prefix string, initial bool, current map[string]*commonpb.Index, matched map[string]bool) error {
 	cursor := ""
 	seen := make(map[string]bool)
 
@@ -53,28 +76,39 @@ func filterIndexesByCreationKey(ctx context.Context, client servicepb.BucketServ
 			},
 		})
 		if err != nil {
-			return nil, fmt.Errorf("listing creation audit: %w", err)
+			return fmt.Errorf("listing creation audit: %w", err)
 		}
 		page, err := cmdutil.CollectStream(stream)
 		if err != nil {
-			return nil, fmt.Errorf("receiving creation audit: %w", err)
+			return fmt.Errorf("receiving creation audit: %w", err)
 		}
 		for _, header := range page {
-			// The index pre-filters by prefix; still verify the key matches and
-			// the entry is a successful singleton, before fetching the full body.
-			if !strings.HasPrefix(header.GetIdempotency().GetKey(), prefix) || header.GetSuccess() == nil || header.GetOrderCount() != 1 {
+			// The index pre-filters by prefix; verify the key and shape before
+			// fetching the full entry and its serialized orders.
+			if !strings.HasPrefix(header.GetIdempotency().GetKey(), prefix) || header.GetSuccess() == nil || (!initial && header.GetOrderCount() != 1) || (initial && header.GetOrderCount() < 2) {
 				continue
 			}
 			full, err := client.GetAuditEntry(ctx, &servicepb.GetAuditEntryRequest{Sequence: header.GetSequence()})
 			if err != nil {
-				return nil, fmt.Errorf("reading creation audit %d: %w", header.GetSequence(), err)
+				return fmt.Errorf("reading creation audit %d: %w", header.GetSequence(), err)
 			}
 			if full.GetSequence() != header.GetSequence() {
-				return nil, fmt.Errorf("creation audit sequence mismatch: requested %d, received %d", header.GetSequence(), full.GetSequence())
+				return fmt.Errorf("creation audit sequence mismatch: requested %d, received %d", header.GetSequence(), full.GetSequence())
+			}
+			if initial {
+				canonicals, err := attributedInitialIndexes(full, ledger, prefix, current)
+				if err != nil {
+					return err
+				}
+				for _, canonical := range canonicals {
+					matched[canonical] = true
+				}
+
+				continue
 			}
 			canonical, err := attributedIndex(full, ledger, prefix, current)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if canonical != "" {
 				matched[canonical] = true
@@ -85,20 +119,13 @@ func filterIndexesByCreationKey(ctx context.Context, client servicepb.BucketServ
 			break
 		}
 		if seen[next] {
-			return nil, errors.New("creation audit pagination repeated cursor")
+			return errors.New("creation audit pagination repeated cursor")
 		}
 		seen[next] = true
 		cursor = next
 	}
 
-	result := make([]*commonpb.Index, 0, len(matched))
-	for _, entry := range entries {
-		if matched[indexes.Canonical(entry.GetId())] {
-			result = append(result, entry)
-		}
-	}
-
-	return result, nil
+	return nil
 }
 
 func attributedIndex(entry *auditpb.AuditEntry, ledger, prefix string, current map[string]*commonpb.Index) (string, error) {
@@ -127,4 +154,60 @@ func attributedIndex(entry *auditpb.AuditEntry, ledger, prefix string, current m
 	}
 
 	return canonical, nil
+}
+
+// attributedInitialIndexes accepts only a complete successful ledger-create
+// batch. Its timestamp must still identify each current registry row.
+func attributedInitialIndexes(entry *auditpb.AuditEntry, ledger, prefix string, current map[string]*commonpb.Index) ([]string, error) {
+	success := entry.GetSuccess()
+	items := entry.GetItems()
+	if prefix == "" || !strings.HasPrefix(entry.GetIdempotency().GetKey(), prefix) || success == nil || entry.GetTimestamp() == nil || len(items) < 2 || uint64(len(items)) != uint64(entry.GetOrderCount()) {
+		return nil, nil
+	}
+	minSequence := success.GetMinLogSequence()
+	maxSequence := success.GetMaxLogSequence()
+	if minSequence == 0 || maxSequence < minSequence || maxSequence-minSequence+1 != uint64(len(items)) {
+		return nil, nil
+	}
+
+	batch := make(map[string]bool, len(items)-1)
+	for i, item := range items {
+		if uint64(item.GetOrderIndex()) != uint64(i) || item.GetLogSequence() != minSequence+uint64(i) {
+			return nil, nil
+		}
+		order := &raftcmdpb.Order{}
+		if err := order.UnmarshalVT(item.GetSerializedOrder()); err != nil {
+			return nil, fmt.Errorf("decoding initial creation audit %d order %d: %w", entry.GetSequence(), i, err)
+		}
+		scoped := order.GetLedgerScoped()
+		if scoped == nil || scoped.GetLedger() != ledger {
+			return nil, nil
+		}
+		if i == 0 {
+			if scoped.GetCreateLedger() == nil {
+				return nil, nil
+			}
+
+			continue
+		}
+		create := scoped.GetApply().GetCreateIndex()
+		if create == nil || !indexes.Supported(create.GetId()) {
+			return nil, nil
+		}
+		canonical := indexes.Canonical(create.GetId())
+		if batch[canonical] {
+			return nil, nil
+		}
+		batch[canonical] = true
+	}
+
+	result := make([]string, 0, len(batch))
+	for canonical := range batch {
+		idx := current[canonical]
+		if idx != nil && idx.GetCreatedAt() != nil && entry.GetTimestamp().GetData() == idx.GetCreatedAt().GetData() {
+			result = append(result, canonical)
+		}
+	}
+
+	return result, nil
 }

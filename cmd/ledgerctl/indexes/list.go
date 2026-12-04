@@ -35,6 +35,7 @@ Examples:
 
 	cmdutil.AddLedgerFlag(cmd)
 	cmd.Flags().String("creation-key-prefix", "", "Filter by audited singleton creation key prefix (attribution only, not authorization; uses the idempotency-key audit index)")
+	cmd.Flags().String("initial-creation-key-prefix", "", "Also attribute indexes from a successful ledger-create batch with this idempotency-key prefix")
 	cmdutil.AddOutputFlags(cmd)
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 
@@ -84,13 +85,19 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 	}
 
 	prefix, _ := cmd.Flags().GetString("creation-key-prefix")
+	initialPrefix, _ := cmd.Flags().GetString("initial-creation-key-prefix")
 	if cmd.Flags().Changed("creation-key-prefix") && prefix == "" {
 		_ = spinner.Stop()
 
 		return errors.New("creation-key-prefix must not be empty")
 	}
-	if prefix != "" {
-		entries, err = filterIndexesByCreationKey(ctx, client, ledgerName, prefix, entries)
+	if cmd.Flags().Changed("initial-creation-key-prefix") && initialPrefix == "" {
+		_ = spinner.Stop()
+
+		return errors.New("initial-creation-key-prefix must not be empty")
+	}
+	if prefix != "" || initialPrefix != "" {
+		entries, err = filterIndexesByCreationKeys(ctx, client, ledgerName, prefix, initialPrefix, entries)
 		if err != nil {
 			_ = spinner.Stop()
 

@@ -37,25 +37,30 @@ outcomes without a fresh creation, unrelated orders and multi-order batches
 cannot establish attribution.
 
 Indexes included in the original ledger-create proposal use a different key:
-`operator-ledger-create:<Ledger CR UID>:<generation>`. The operator also queries
-`audit list --filter 'idempotency_key ^= "operator-ledger-create:<UID>:"' --all --expand --decode-orders --json` for that UID. The audit command returns generic decoded orders; the operator applies the ownership rule. The prefix is the sole server-side predicate so the query scans only this CR's attempts; the operator checks success after retrieval. It accepts
-only a successful, fresh batch whose first order creates the named ledger and
-whose remaining orders create supported indexes for that same ledger. The
-orders and log sequences must cover the whole successful batch in order. Each
-current index must retain the batch timestamp as its creation date. The UID
-prevents a recreated CR from claiming a previous CR's indexes; date matching
-excludes known replacements. An audit read failure other than the old-CLI
-compatibility case prevents all drops. Initial
-ownership is reconstructed even when Kubernetes status was lost and the spec
-is explicitly empty. An absent spec remains unmanaged.
+`operator-ledger-create:<Ledger CR UID>:<generation>`. The operator passes its
+UID prefix as `indexes list --initial-creation-key-prefix` alongside the existing
+singleton prefix. The CLI queries each idempotency-key prefix through the audit
+secondary index, decodes orders as typed messages, and returns one combined set
+of attributable current indexes. The original `--creation-key-prefix` remains
+singleton-only when used by itself.
 
-During an Operator-first upgrade, an older Ledger pod may reject `--all` or
-`--decode-orders`. The operator then continues singleton index attribution and
-defers initial-batch attribution until the Ledger pod is upgraded. It keeps
-`IndexesSynced=False` and requeues after the usual delay even when singleton
-indexes need no changes. The compatibility case may still drop independently
-attributed singleton indexes. Other audit errors stop reconciliation before
-any index drop.
+For the initial prefix, the CLI accepts only a successful, fresh batch whose
+first order creates the named ledger and whose remaining orders create distinct,
+supported indexes for the same ledger. The item indexes and nonzero log
+sequences must cover the whole successful batch in order. Each current index
+must retain the batch timestamp as its creation date. The UID prevents a
+recreated CR from claiming a previous CR's indexes; date matching excludes
+known replacements. The whole batch must be valid, but an individually replaced
+index is excluded without discarding other still-owned indexes. A failed audit
+read prevents all drops. Initial ownership is reconstructed even when Kubernetes
+status was lost and the spec is explicitly empty. An absent spec remains
+unmanaged.
+
+During an Operator-first upgrade, an older Ledger pod may reject
+`--initial-creation-key-prefix`. The operator retries the existing singleton-only
+command, keeps `IndexesSynced=False`, and requeues until the Ledger pod is
+upgraded. Independently attributed singleton indexes may still be dropped.
+Other attribution errors stop reconciliation before any index drop.
 
 The FSM's effective timestamp advances strictly between proposals. The dedicated
 creation batch matters because multiple orders in one proposal share a date.
