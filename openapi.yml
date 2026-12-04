@@ -1497,6 +1497,7 @@ paths:
         '204': {description: Value stored}
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413':
           description: Value exceeds 1 MiB (`BODY_TOO_LARGE`)
           content:
@@ -1524,6 +1525,7 @@ paths:
         '204': {description: Key absent}
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /v3/{ledgerName}/metadata:
     post:
