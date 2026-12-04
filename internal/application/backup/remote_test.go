@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -144,6 +145,51 @@ func TestFollowerOnlyStartsExplicitRemoteJob(t *testing.T) {
 	job.RemoteExecution = true
 	require.True(t, assignedRemoteJob(job, 2), "a follower can start from Raft without an assignment object")
 	require.False(t, assignedRemoteJob(job, 3), "only the named executor may start")
+}
+
+func TestRetryStorageForJobAfterTransientInitializationFailure(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		want := newRemoteStorage()
+		attempts := 0
+		storage, err := retryStorageForJob(context.Background(), &raftcmdpb.BackupJob{}, func(*raftcmdpb.BackupJob) (backupinfra.Storage, error) {
+			attempts++
+			if attempts == 1 {
+				return nil, errors.New("temporary credential lookup failure")
+			}
+
+			return want, nil
+		})
+		require.NoError(t, err)
+		require.Same(t, want, storage)
+		require.Equal(t, 2, attempts)
+	})
+}
+
+func TestRetryStorageForJobStopsAfterBoundOrCancellation(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		attempts := 0
+		failure := errors.New("invalid provider configuration")
+		_, err := retryStorageForJob(context.Background(), &raftcmdpb.BackupJob{}, func(*raftcmdpb.BackupJob) (backupinfra.Storage, error) {
+			attempts++
+
+			return nil, failure
+		})
+		require.ErrorIs(t, err, failure)
+		require.Equal(t, remoteStorageInitAttempts, attempts)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		attempts = 0
+		_, err = retryStorageForJob(ctx, &raftcmdpb.BackupJob{}, func(*raftcmdpb.BackupJob) (backupinfra.Storage, error) {
+			attempts++
+			cancel()
+
+			return nil, failure
+		})
+		require.ErrorIs(t, err, context.Canceled)
+		require.Equal(t, 1, attempts)
+	})
 }
 
 func TestRemoteWorkerReadinessTimeoutReportsFailureWithoutHeartbeat(t *testing.T) {

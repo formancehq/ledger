@@ -40,6 +40,11 @@ type workerRun struct {
 	cancel context.CancelFunc
 }
 
+const (
+	remoteStorageInitAttempts = 3
+	remoteStorageRetryDelay   = time.Second
+)
+
 // Run watches the Raft-applied job state. Polling is bounded and does not
 // modify the FSM; loss of the Start job cancels checkpoint work.
 func (w *Worker) Run(ctx context.Context) {
@@ -98,13 +103,42 @@ func assignedRemoteJob(job *raftcmdpb.BackupJob, nodeID uint64) bool {
 }
 
 func (w *Worker) execute(ctx context.Context, job *raftcmdpb.BackupJob, token ExecutorLease) {
-	storage, err := storageForJob(job)
+	storage, err := retryStorageForJob(ctx, job, storageForJob)
 	if err != nil {
-		w.logger.WithField("error", err).Errorf("remote backup storage initialization failed")
+		if ctx.Err() == nil {
+			w.logger.WithField("error", err).Errorf("remote backup storage initialization failed")
+		}
 
 		return
 	}
 	w.executeWithStorage(ctx, job, token, storage)
+}
+
+func retryStorageForJob(ctx context.Context, job *raftcmdpb.BackupJob, open func(*raftcmdpb.BackupJob) (backupinfra.Storage, error)) (backupinfra.Storage, error) {
+	var lastErr error
+	for attempt := range remoteStorageInitAttempts {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		storage, err := open(job)
+		if err == nil {
+			return storage, nil
+		}
+		lastErr = err
+		if attempt+1 == remoteStorageInitAttempts {
+			break
+		}
+		timer := time.NewTimer(remoteStorageRetryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+
+	return nil, fmt.Errorf("remote backup storage initialization failed after %d attempts: %w", remoteStorageInitAttempts, lastErr)
 }
 
 func (w *Worker) executeWithStorage(ctx context.Context, job *raftcmdpb.BackupJob, token ExecutorLease, storage backupinfra.Storage) {
