@@ -101,16 +101,10 @@ func TestHandleErrorForwardedFromLeader(t *testing.T) {
 			expectedCode:   domain.ErrReasonMirrorNotCaughtUp,
 		},
 		{
-			name:           "unsupported capability keeps its precondition classification",
-			leaderErr:      leaderStatus(t, codes.FailedPrecondition, "capability is unsupported by a cluster member", grpcerr.CapabilityUnsupportedReason),
-			expectedStatus: http.StatusBadRequest,
-			expectedCode:   grpcerr.CapabilityUnsupportedReason,
-		},
-		{
-			name:           "pending capability activation stays retryable",
-			leaderErr:      leaderStatus(t, codes.Unavailable, "capability activation is pending", grpcerr.CapabilityActivationPendingReason),
+			name:           "capability unavailable during upgrade stays retryable",
+			leaderErr:      leaderStatus(t, codes.Unavailable, "required capability is unavailable during cluster upgrade", "CAPABILITY_UNAVAILABLE"),
 			expectedStatus: http.StatusServiceUnavailable,
-			expectedCode:   grpcerr.CapabilityActivationPendingReason,
+			expectedCode:   "CAPABILITY_UNAVAILABLE",
 			checkRetry:     true,
 		},
 		{

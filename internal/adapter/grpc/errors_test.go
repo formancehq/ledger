@@ -586,15 +586,15 @@ func TestConvertToGRPCError_InactiveCapability(t *testing.T) {
 		reason string
 		kind   domain.ErrorKind
 	}{
-		{"unsupported", capabilities.ErrCapabilityUnsupported, codes.FailedPrecondition, grpcerr.CapabilityUnsupportedReason, domain.KindPrecondition},
-		{"activation pending", capabilities.ErrActivationPending, codes.Unavailable, grpcerr.CapabilityActivationPendingReason, domain.KindUnavailable},
+		{"unsupported", capabilities.ErrCapabilityUnsupported, codes.Unavailable, "CAPABILITY_UNAVAILABLE", domain.KindUnavailable},
+		{"activation pending", capabilities.ErrActivationPending, codes.Unavailable, "CAPABILITY_UNAVAILABLE", domain.KindUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			encoded := convertToGRPCError(fmt.Errorf("mirror promotion: %w", tc.err), testLogger())
 			st := status.Convert(encoded)
 			require.Equal(t, tc.code, st.Code())
-			require.Equal(t, tc.err.Error(), st.Message())
+			require.Equal(t, "required capability is unavailable during cluster upgrade", st.Message())
 			require.Len(t, st.Details(), 1)
 			info, ok := st.Details()[0].(*errdetails.ErrorInfo)
 			require.True(t, ok)
