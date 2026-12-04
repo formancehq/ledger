@@ -75,8 +75,12 @@ The call proposes nothing through Raft and writes nothing.
 
 ## Cancellation and lock hold
 
-The batch has a 30-second server-side deadline, including setup and all items.
-The caller's earlier deadline still applies. The context is checked before each
+The gRPC handler starts a 30-second server-side deadline before routing or
+checkpoint selection; direct controller calls apply the same maximum to their
+own execution. The caller's earlier deadline still applies. Exceeding the
+server limit returns terminal gRPC `DeadlineExceeded`, not retryable
+`Unavailable`: retrying the same expensive batch would allocate a fresh
+budget. The context is checked before each
 item, between filtered accounts, and every 256 volume entries in both filtered
 and unfiltered scans. A cancelled scan returns the context error and releases
 its iterator before the batch releases its snapshot and handle. An individual

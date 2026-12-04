@@ -828,6 +828,7 @@ func (b *bench) waitDrain(ctx context.Context) (time.Duration, bool, error) {
 			if err := ctx.Err(); err != nil {
 				return 0, false, err
 			}
+
 			return time.Since(start), false, nil
 		}
 	}
