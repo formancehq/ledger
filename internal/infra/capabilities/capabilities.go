@@ -23,7 +23,7 @@ const (
 	StrictAccountTypes        CapabilityID = 1
 	StrictSigningKeyCreate    CapabilityID = 2
 	RevertReversePostingOrder CapabilityID = 3
-	MirrorPromotionCatchUp     CapabilityID = 5
+	MirrorPromotionCatchUp    CapabilityID = 5
 )
 
 // UnifiedClusterConfig fences policy controls from legacy config updates.
