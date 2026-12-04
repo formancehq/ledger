@@ -214,8 +214,11 @@ retaining their structural meaning elsewhere. A param arm set with an
 empty name is refused too. The same admission gate refuses a `logId`
 condition with no range. A range that is set but has no bound stays valid: it
 is a supported unbounded scan. These checks live in
-`domain.ValidateFilterAdmissionShape` and run at admission only. The FSM still
-re-runs `ValidateFilterForTarget`, which accepts both shapes, so a voter on this
+`domain.ValidateFilterAdmissionShape`. `QueryFilter` declares a custom protobuf
+input validator; admission registers the domain check and generated
+`ValidateInputWith` calls it through the prepared-query message. The hook runs
+at admission only. The FSM still re-runs `ValidateFilterForTarget`, which
+accepts both shapes, so a voter on this
 release applies an entry an older voter admitted exactly as that voter does.
 A prepared query stored before the gate can still hold invalid names or ranges.
 The formatter renders them as `$<invalid param "...">` and `<field> <uint?>` (also

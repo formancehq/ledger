@@ -1893,6 +1893,9 @@ func TestValidateOrder_PreparedQueryRejectsLogIdWithoutCondition(t *testing.T) {
 			},
 		}}}
 		require.ErrorContains(t, validateOrder(create), "logId condition has no value", "create %s", name)
+		require.ErrorContains(t, create.ValidateInputWith(domain.AdmissionInputValidators()), "logId condition has no value", "generated create %s", name)
+		var missing *proto.InputValidatorUnavailable
+		require.ErrorAs(t, create.ValidateInput(), &missing)
 
 		update := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery{
@@ -1900,6 +1903,7 @@ func TestValidateOrder_PreparedQueryRejectsLogIdWithoutCondition(t *testing.T) {
 			},
 		}}}
 		require.ErrorContains(t, validateOrder(update), "logId condition has no value", "update %s", name)
+		require.ErrorContains(t, update.ValidateInputWith(domain.AdmissionInputValidators()), "logId condition has no value", "generated update %s", name)
 	}
 }
 

@@ -14,6 +14,10 @@ var ledgerInputRegexPosting_Asset_10 = regexp.MustCompile("^[A-Z][A-Z0-9]{0,16}(
 var ledgerInputRegexPosting_Color_12 = regexp.MustCompile("^[A-Z]*$")
 var ledgerInputRegexTargetAccount_Addr_2 = regexp.MustCompile("^[a-zA-Z0-9:_-]+$")
 var ledgerInputRegexTargetAccount_Addr_3 = regexp.MustCompile("^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$")
+
+// QueryFilterInputValidator names the custom input check for this message.
+const QueryFilterInputValidator = "query_filter_admission_shape"
+
 var ledgerInputRegexPreparedQuery_Name_1 = regexp.MustCompile("^[ -~]*$")
 
 // ValidateInput checks declared direct-field input requirements.
@@ -60,6 +64,11 @@ func (m *Posting) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *Posting) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *TargetAccount) ValidateInput() proto.ValidationError {
 	if m == nil || m.Addr == "" {
@@ -77,13 +86,23 @@ func (m *TargetAccount) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *TargetAccount) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInputLocal checks declared direct-field input requirements.
 func (m *Target) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *Target) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *Target) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -91,7 +110,7 @@ func (m *Target) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetAccount(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -104,6 +123,11 @@ func (m *MetadataIndexID) ValidateInput() proto.ValidationError {
 		return &proto.IndexTargetUnsupported{FieldError: proto.FieldError{Message: "common.MetadataIndexID", Path: "target", Rule: "allowed_enum_values", PublicMessage: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)", Code: "INDEX_TARGET_UNSUPPORTED"}}
 	}
 	return nil
+}
+
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *MetadataIndexID) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
 }
 
 // ValidateInputLocal checks declared input requirements on this message.
@@ -134,8 +158,13 @@ func (m *IndexID) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *IndexID) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *IndexID) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -143,7 +172,7 @@ func (m *IndexID) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetMetadata(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -161,8 +190,13 @@ func (m *SinkConfig) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *SinkConfig) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *SinkConfig) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -170,12 +204,12 @@ func (m *SinkConfig) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetNats(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetClickhouse(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -190,6 +224,11 @@ func (m *NatsSinkConfig) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *NatsSinkConfig) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *ClickHouseSinkConfig) ValidateInput() proto.ValidationError {
 	if m == nil || !proto.ValidInputURL(m.GetDsn(), proto.InputURLRule{Schemes: []string{"clickhouse", "http", "https"}, AllowEmptyHost: false, SplitCommas: false, TrimSpace: false, ParseWithNetURL: false}) {
@@ -198,13 +237,23 @@ func (m *ClickHouseSinkConfig) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *ClickHouseSinkConfig) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInputLocal checks declared direct-field input requirements.
 func (m *MirrorSourceConfig) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *MirrorSourceConfig) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *MirrorSourceConfig) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -212,12 +261,12 @@ func (m *MirrorSourceConfig) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetHttp(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetPostgres(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -232,6 +281,11 @@ func (m *HttpMirrorSourceConfig) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *HttpMirrorSourceConfig) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInputLocal checks declared direct-field input requirements.
 func (m *PostgresMirrorSourceConfig) ValidateInputLocal() proto.ValidationError {
 	if m == nil || !proto.ValidInputURL(m.GetDsn(), proto.InputURLRule{Schemes: []string(nil), AllowEmptyHost: true, SplitCommas: false, TrimSpace: false, ParseWithNetURL: false}) {
@@ -240,8 +294,13 @@ func (m *PostgresMirrorSourceConfig) ValidateInputLocal() proto.ValidationError 
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *PostgresMirrorSourceConfig) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *PostgresMirrorSourceConfig) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -249,7 +308,7 @@ func (m *PostgresMirrorSourceConfig) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetAwsIamAuth(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -264,6 +323,11 @@ func (m *PostgresAwsIamAuth) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *PostgresAwsIamAuth) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *AccountType) ValidateInput() proto.ValidationError {
 	if m == nil || len(m.Name) > 256 {
@@ -275,8 +339,37 @@ func (m *AccountType) ValidateInput() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks declared direct-field input requirements.
-func (m *PreparedQuery) ValidateInput() proto.ValidationError {
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *AccountType) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *QueryFilter) ValidateInputLocal() proto.ValidationError {
+	return nil
+}
+
+// ValidateInput checks this message without registered custom validators.
+func (m *QueryFilter) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *QueryFilter) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if err := validators.Validate(QueryFilterInputValidator, m); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *PreparedQuery) ValidateInputLocal() proto.ValidationError {
 	if m == nil || m.Name == "" {
 		return &proto.PreparedQueryNameRequired{FieldError: proto.FieldError{Message: "common.PreparedQuery", Path: "name", Rule: "non_zero", PublicMessage: "prepared query name is required", Code: "PREPARED_QUERY_NAME_REQUIRED"}}
 	}
@@ -288,6 +381,27 @@ func (m *PreparedQuery) ValidateInput() proto.ValidationError {
 	}
 	if m == nil || m.GetTarget() != QueryTarget_QUERY_TARGET_ACCOUNTS && m.GetTarget() != QueryTarget_QUERY_TARGET_TRANSACTIONS && m.GetTarget() != QueryTarget_QUERY_TARGET_LOGS {
 		return &proto.PreparedQueryTargetUnsupported{FieldError: proto.FieldError{Message: "common.PreparedQuery", Path: "target", Rule: "allowed_enum_values", PublicMessage: "prepared query target is not supported (use ACCOUNTS, TRANSACTIONS or LOGS)", Code: "PREPARED_QUERY_TARGET_UNSUPPORTED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks this message without registered custom validators.
+func (m *PreparedQuery) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *PreparedQuery) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetFilter(); child != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
+			return err
+		}
 	}
 	return nil
 }

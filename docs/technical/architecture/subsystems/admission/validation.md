@@ -6,7 +6,20 @@ Generated `ValidateInput` errors carry a protobuf message identity, field path,
 rule, and public message declared beside the rule in the schema. Admission
 returns generated semantic error types from `internal/proto` directly, without a field lookup table.
 The adapter retains the validation reason, public presentation, and existing
-sentinel comparisons. A new rule must declare its public message explicitly.
+sentinel comparisons. A new generated field or oneof rule must declare its
+public message explicitly.
+
+For domain-owned structural checks, a message can declare
+`common.custom_input_validator`. Admission passes an immutable registry to
+generated `ValidateInputWith`, which carries it through annotated child
+messages. `QueryFilter` uses this path for its bounded, admission-only shape
+walk. A missing registration is an internal error rather than a skipped check.
+The FSM continues to validate target-specific filter conditions during apply.
+The registry contains one immutable handler and is constructed once. The
+filter shape walk runs once through the root order validator, visits at most
+the submitted tree, and rejects a path at the compiler's existing depth limit
+of 100. Orders without a prepared-query filter do not run the custom walk;
+this adds no storage reads, proposal bytes, or FSM work.
 
 Every write request is validated **twice**: once at admission (before consensus), once at the FSM (after consensus). The two layers don't duplicate each other — they catch different things, on purpose.
 

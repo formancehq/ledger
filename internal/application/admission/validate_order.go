@@ -44,7 +44,7 @@ func validateOrder(order *raftcmdpb.Order) error {
 	if err := validateOrderMirrorSource(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
-	if err := order.ValidateInput(); err != nil {
+	if err := order.ValidateInputWith(domain.AdmissionInputValidators()); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
 
@@ -219,7 +219,7 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 			return err
 		}
 		q := p.CreatePreparedQuery.GetQuery()
-		if err := q.ValidateInput(); err != nil {
+		if err := q.ValidateInputLocal(); err != nil {
 			return err
 		}
 
@@ -228,9 +228,9 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 			return err
 		}
 
-		return domain.ValidateFilterAdmissionShape(q.GetFilter())
+		return nil
 	case *raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery:
-		if err := p.UpdatePreparedQuery.ValidateInput(); err != nil {
+		if err := p.UpdatePreparedQuery.ValidateInputLocal(); err != nil {
 			return err
 		}
 		// New requests have an explicit target. Keep the nil path for historical
@@ -241,7 +241,7 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 			}
 		}
 
-		return domain.ValidateFilterAdmissionShape(p.UpdatePreparedQuery.GetFilter())
+		return nil
 	case *raftcmdpb.LedgerScopedOrder_DeletePreparedQuery:
 		if err := p.DeletePreparedQuery.ValidateInput(); err != nil {
 			return err

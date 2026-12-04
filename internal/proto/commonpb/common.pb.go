@@ -23205,6 +23205,14 @@ var file_common_proto_extTypes = []protoimpl.ExtensionInfo{
 		Filename:      "common.proto",
 	},
 	{
+		ExtendedType:  (*descriptorpb.MessageOptions)(nil),
+		ExtensionType: (*string)(nil),
+		Field:         71023,
+		Name:          "common.custom_input_validator",
+		Tag:           "bytes,71023,opt,name=custom_input_validator",
+		Filename:      "common.proto",
+	},
+	{
 		ExtendedType:  (*descriptorpb.FieldOptions)(nil),
 		ExtensionType: (*bool)(nil),
 		Field:         71006,
@@ -23402,6 +23410,11 @@ var (
 	E_LedgerJson = &file_common_proto_extTypes[1]
 	// optional bool ledger_json_manual = 71005;
 	E_LedgerJsonManual = &file_common_proto_extTypes[3]
+	// Admission-only validator supplied explicitly by the caller. The generated
+	// ValidateInputWith method resolves this identifier from its registry.
+	//
+	// optional string custom_input_validator = 71023;
+	E_CustomInputValidator = &file_common_proto_extTypes[4]
 )
 
 // Extension fields to descriptorpb.FileOptions.
@@ -23413,76 +23426,76 @@ var (
 // Extension fields to descriptorpb.FieldOptions.
 var (
 	// optional bool required_for_input = 71006;
-	E_RequiredForInput = &file_common_proto_extTypes[4]
+	E_RequiredForInput = &file_common_proto_extTypes[5]
 	// optional bool non_zero_for_input = 71007;
-	E_NonZeroForInput = &file_common_proto_extTypes[5]
+	E_NonZeroForInput = &file_common_proto_extTypes[6]
 	// optional uint32 max_bytes_for_input = 71008;
-	E_MaxBytesForInput = &file_common_proto_extTypes[6]
+	E_MaxBytesForInput = &file_common_proto_extTypes[7]
 	// optional uint32 exact_bytes_for_input = 71009;
-	E_ExactBytesForInput = &file_common_proto_extTypes[7]
+	E_ExactBytesForInput = &file_common_proto_extTypes[8]
 	// optional string input_error_message = 71010;
-	E_InputErrorMessage = &file_common_proto_extTypes[8]
+	E_InputErrorMessage = &file_common_proto_extTypes[9]
 	// optional string input_error_code = 71011;
-	E_InputErrorCode = &file_common_proto_extTypes[9]
+	E_InputErrorCode = &file_common_proto_extTypes[10]
 	// optional string regex_for_input = 71015;
-	E_RegexForInput = &file_common_proto_extTypes[10]
+	E_RegexForInput = &file_common_proto_extTypes[11]
 	// optional string regex_input_error_message = 71016;
-	E_RegexInputErrorMessage = &file_common_proto_extTypes[11]
+	E_RegexInputErrorMessage = &file_common_proto_extTypes[12]
 	// optional string regex_input_error_code = 71017;
-	E_RegexInputErrorCode = &file_common_proto_extTypes[12]
+	E_RegexInputErrorCode = &file_common_proto_extTypes[13]
 	// optional common.InputURLRule url_for_input = 71018;
-	E_UrlForInput = &file_common_proto_extTypes[13]
+	E_UrlForInput = &file_common_proto_extTypes[14]
 	// repeated common.InputValidationRule input_rules = 71019;
-	E_InputRules = &file_common_proto_extTypes[17]
+	E_InputRules = &file_common_proto_extTypes[18]
 	// Validate string map keys in sorted order before descending into values.
 	//
 	// repeated common.InputValidationRule map_key_input_rules = 71022;
-	E_MapKeyInputRules = &file_common_proto_extTypes[18]
+	E_MapKeyInputRules = &file_common_proto_extTypes[19]
 	// Opt in to validating a selected message or each repeated message element.
 	// This delegates to the child's ValidateInput method at admission only.
 	//
 	// optional bool validate_nested_for_input = 71021;
-	E_ValidateNestedForInput = &file_common_proto_extTypes[19]
+	E_ValidateNestedForInput = &file_common_proto_extTypes[20]
 	// repeated common.QueryTarget allowed_query_targets = 50123;
-	E_AllowedQueryTargets = &file_common_proto_extTypes[21]
+	E_AllowedQueryTargets = &file_common_proto_extTypes[22]
 	// valid_on_no_query_target declares that an arm is intentionally valid on no
 	// QueryTarget (rejected everywhere). It is the EXPLICIT opt-in the generator
 	// requires instead of inferring "valid nowhere" from a missing annotation.
 	//
 	// optional bool valid_on_no_query_target = 50124;
-	E_ValidOnNoQueryTarget = &file_common_proto_extTypes[22]
+	E_ValidOnNoQueryTarget = &file_common_proto_extTypes[23]
 	// ledger_log_is_history is mandatory on every LedgerLogPayload.payload arm.
 	// Explicit false classifies CONTROL; true classifies HISTORY. The generator
 	// rejects a missing annotation, so proto's false default cannot classify by
 	// accident.
 	//
 	// optional bool ledger_log_is_history = 50125;
-	E_LedgerLogIsHistory = &file_common_proto_extTypes[23]
+	E_LedgerLogIsHistory = &file_common_proto_extTypes[24]
 	// Sensitive projections reuse the detached public-view contract from EN-1632.
 	// Strings are masked; other field kinds are cleared. Never use for persistence.
 	//
 	// optional bool sensitive = 50126;
-	E_Sensitive = &file_common_proto_extTypes[24]
+	E_Sensitive = &file_common_proto_extTypes[25]
 	// Mask credentials in URL or PostgreSQL keyword/value connection strings.
 	//
 	// optional bool sensitive_url = 50127;
-	E_SensitiveUrl = &file_common_proto_extTypes[25]
+	E_SensitiveUrl = &file_common_proto_extTypes[26]
 	// Allowed coarse reasons for each typed audited failure variant.
 	//
 	// optional common.ErrorReason failure_reason = 50128;
-	E_FailureReason = &file_common_proto_extTypes[26]
+	E_FailureReason = &file_common_proto_extTypes[27]
 )
 
 // Extension fields to descriptorpb.OneofOptions.
 var (
 	// optional bool required_oneof_for_input = 71012;
-	E_RequiredOneofForInput = &file_common_proto_extTypes[14]
+	E_RequiredOneofForInput = &file_common_proto_extTypes[15]
 	// optional string oneof_input_error_message = 71013;
-	E_OneofInputErrorMessage = &file_common_proto_extTypes[15]
+	E_OneofInputErrorMessage = &file_common_proto_extTypes[16]
 	// optional string oneof_input_error_code = 71014;
-	E_OneofInputErrorCode = &file_common_proto_extTypes[16]
+	E_OneofInputErrorCode = &file_common_proto_extTypes[17]
 	// optional common.InputValidationRule oneof_input_rule = 71020;
-	E_OneofInputRule = &file_common_proto_extTypes[20]
+	E_OneofInputRule = &file_common_proto_extTypes[21]
 )
 
 var File_common_proto protoreflect.FileDescriptor
@@ -24909,7 +24922,7 @@ const file_common_proto_rawDesc = "" +
 	"\x15RemovedAccountTypeLog\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name:\x04\xd8\xd5\"\x01\"q\n" +
 	" UpdatedDefaultEnforcementModeLog\x12G\n" +
-	"\x10enforcement_mode\x18\x01 \x01(\x0e2\x1c.common.ChartEnforcementModeR\x0fenforcementMode:\x04\xd8\xd5\"\x01\"\xb9\x06\n" +
+	"\x10enforcement_mode\x18\x01 \x01(\x0e2\x1c.common.ChartEnforcementModeR\x0fenforcementMode:\x04\xd8\xd5\"\x01\"\xdb\x06\n" +
 	"\vQueryFilter\x126\n" +
 	"\x05field\x18\x01 \x01(\v2\x16.common.FieldConditionB\x06ڼ\x18\x02\x00\x01H\x00R\x05field\x128\n" +
 	"\aaddress\x18\x02 \x01(\v2\x14.common.AddressMatchB\x06ڼ\x18\x02\x00\x01H\x00R\aaddress\x12/\n" +
@@ -24924,7 +24937,7 @@ const file_common_proto_rawDesc = "" +
 	" \x01(\v2\x1f.common.LogBuiltinUintConditionB\x05ڼ\x18\x01\x02H\x00R\x0elogBuiltinUint\x12U\n" +
 	"\x11account_has_asset\x18\v \x01(\v2 .common.AccountHasAssetConditionB\x05ڼ\x18\x01\x00H\x00R\x0faccountHasAsset\x12>\n" +
 	"\breverted\x18\f \x01(\v2\x19.common.RevertedConditionB\x05ڼ\x18\x01\x01H\x00R\breverted\x125\n" +
-	"\x05audit\x18\r \x01(\v2\x16.common.AuditConditionB\x05ڼ\x18\x01\x03H\x00R\x05auditB\b\n" +
+	"\x05audit\x18\r \x01(\v2\x16.common.AuditConditionB\x05ڼ\x18\x01\x03H\x00R\x05audit: \xfa\xd6\"\x1cquery_filter_admission_shapeB\b\n" +
 	"\x06filter\"A\n" +
 	"\x12ReferenceCondition\x12+\n" +
 	"\x04cond\x18\x01 \x01(\v2\x17.common.StringConditionR\x04cond\")\n" +
@@ -25004,13 +25017,13 @@ const file_common_proto_rawDesc = "" +
 	"\vparam_exact\x18\x04 \x01(\tH\x00R\n" +
 	"paramExact\x12'\n" +
 	"\x04role\x18\x05 \x01(\x0e2\x13.common.AddressRoleR\x04roleB\a\n" +
-	"\x05match\"\xd9\x04\n" +
+	"\x05match\"\xdf\x04\n" +
 	"\rPreparedQuery\x12\xad\x02\n" +
 	"\x04name\x18\x01 \x01(\tB\x98\x02\xda\xd6\"A\n" +
 	"\x1fprepared query name is required\x12\x1cPREPARED_QUERY_NAME_REQUIRED \x01\xda\xd6\"q\n" +
 	"Cprepared query name must contain only printable ASCII (0x20–0x7E)\x12 PREPARED_QUERY_NAME_INVALID_CHAR:\b^[ -~]*$\xda\xd6\"Z\n" +
-	"7prepared query name exceeds maximum length of 256 bytes\x12\x1cPREPARED_QUERY_NAME_TOO_LONG(\x80\x02R\x04name\x12+\n" +
-	"\x06filter\x18\x02 \x01(\v2\x13.common.QueryFilterR\x06filter\x12\xea\x01\n" +
+	"7prepared query name exceeds maximum length of 256 bytes\x12\x1cPREPARED_QUERY_NAME_TOO_LONG(\x80\x02R\x04name\x121\n" +
+	"\x06filter\x18\x02 \x01(\v2\x13.common.QueryFilterB\x04\xe8\xd6\"\x01R\x06filter\x12\xea\x01\n" +
 	"\x06target\x18\x03 \x01(\x0e2\x13.common.QueryTargetB\xbc\x01\xda\xd6\"\xb7\x01\n" +
 	"Kprepared query target is not supported (use ACCOUNTS, TRANSACTIONS or LOGS)\x12!PREPARED_QUERY_TARGET_UNSUPPORTEDbE\n" +
 	"\x15QUERY_TARGET_ACCOUNTS\n" +
@@ -25303,7 +25316,8 @@ const file_common_proto_rawDesc = "" +
 	"\vledger_json\x12\x1f.google.protobuf.MessageOptions\x18۪\x04 \x01(\bR\n" +
 	"ledgerJson:N\n" +
 	"\x13ledger_json_default\x12\x1c.google.protobuf.FileOptions\x18ܪ\x04 \x01(\bR\x11ledgerJsonDefault:O\n" +
-	"\x12ledger_json_manual\x12\x1f.google.protobuf.MessageOptions\x18ݪ\x04 \x01(\bR\x10ledgerJsonManual:M\n" +
+	"\x12ledger_json_manual\x12\x1f.google.protobuf.MessageOptions\x18ݪ\x04 \x01(\bR\x10ledgerJsonManual:W\n" +
+	"\x16custom_input_validator\x12\x1f.google.protobuf.MessageOptions\x18\xef\xaa\x04 \x01(\tR\x14customInputValidator:M\n" +
 	"\x12required_for_input\x12\x1d.google.protobuf.FieldOptions\x18ު\x04 \x01(\bR\x10requiredForInput:L\n" +
 	"\x12non_zero_for_input\x12\x1d.google.protobuf.FieldOptions\x18ߪ\x04 \x01(\bR\x0fnonZeroForInput:N\n" +
 	"\x13max_bytes_for_input\x12\x1d.google.protobuf.FieldOptions\x18\xe0\xaa\x04 \x01(\rR\x10maxBytesForInput:R\n" +
@@ -26167,40 +26181,41 @@ var file_common_proto_depIdxs = []int32{
 	363, // 451: common.ledger_json:extendee -> google.protobuf.MessageOptions
 	364, // 452: common.ledger_json_default:extendee -> google.protobuf.FileOptions
 	363, // 453: common.ledger_json_manual:extendee -> google.protobuf.MessageOptions
-	365, // 454: common.required_for_input:extendee -> google.protobuf.FieldOptions
-	365, // 455: common.non_zero_for_input:extendee -> google.protobuf.FieldOptions
-	365, // 456: common.max_bytes_for_input:extendee -> google.protobuf.FieldOptions
-	365, // 457: common.exact_bytes_for_input:extendee -> google.protobuf.FieldOptions
-	365, // 458: common.input_error_message:extendee -> google.protobuf.FieldOptions
-	365, // 459: common.input_error_code:extendee -> google.protobuf.FieldOptions
-	365, // 460: common.regex_for_input:extendee -> google.protobuf.FieldOptions
-	365, // 461: common.regex_input_error_message:extendee -> google.protobuf.FieldOptions
-	365, // 462: common.regex_input_error_code:extendee -> google.protobuf.FieldOptions
-	365, // 463: common.url_for_input:extendee -> google.protobuf.FieldOptions
-	366, // 464: common.required_oneof_for_input:extendee -> google.protobuf.OneofOptions
-	366, // 465: common.oneof_input_error_message:extendee -> google.protobuf.OneofOptions
-	366, // 466: common.oneof_input_error_code:extendee -> google.protobuf.OneofOptions
-	365, // 467: common.input_rules:extendee -> google.protobuf.FieldOptions
-	365, // 468: common.map_key_input_rules:extendee -> google.protobuf.FieldOptions
-	365, // 469: common.validate_nested_for_input:extendee -> google.protobuf.FieldOptions
-	366, // 470: common.oneof_input_rule:extendee -> google.protobuf.OneofOptions
-	365, // 471: common.allowed_query_targets:extendee -> google.protobuf.FieldOptions
-	365, // 472: common.valid_on_no_query_target:extendee -> google.protobuf.FieldOptions
-	365, // 473: common.ledger_log_is_history:extendee -> google.protobuf.FieldOptions
-	365, // 474: common.sensitive:extendee -> google.protobuf.FieldOptions
-	365, // 475: common.sensitive_url:extendee -> google.protobuf.FieldOptions
-	365, // 476: common.failure_reason:extendee -> google.protobuf.FieldOptions
-	18,  // 477: common.auth_policy:type_name -> common.MethodAuthPolicy
-	341, // 478: common.url_for_input:type_name -> common.InputURLRule
-	19,  // 479: common.input_rules:type_name -> common.InputValidationRule
-	19,  // 480: common.map_key_input_rules:type_name -> common.InputValidationRule
-	19,  // 481: common.oneof_input_rule:type_name -> common.InputValidationRule
-	16,  // 482: common.allowed_query_targets:type_name -> common.QueryTarget
-	11,  // 483: common.failure_reason:type_name -> common.ErrorReason
-	484, // [484:484] is the sub-list for method output_type
-	484, // [484:484] is the sub-list for method input_type
-	477, // [477:484] is the sub-list for extension type_name
-	450, // [450:477] is the sub-list for extension extendee
+	363, // 454: common.custom_input_validator:extendee -> google.protobuf.MessageOptions
+	365, // 455: common.required_for_input:extendee -> google.protobuf.FieldOptions
+	365, // 456: common.non_zero_for_input:extendee -> google.protobuf.FieldOptions
+	365, // 457: common.max_bytes_for_input:extendee -> google.protobuf.FieldOptions
+	365, // 458: common.exact_bytes_for_input:extendee -> google.protobuf.FieldOptions
+	365, // 459: common.input_error_message:extendee -> google.protobuf.FieldOptions
+	365, // 460: common.input_error_code:extendee -> google.protobuf.FieldOptions
+	365, // 461: common.regex_for_input:extendee -> google.protobuf.FieldOptions
+	365, // 462: common.regex_input_error_message:extendee -> google.protobuf.FieldOptions
+	365, // 463: common.regex_input_error_code:extendee -> google.protobuf.FieldOptions
+	365, // 464: common.url_for_input:extendee -> google.protobuf.FieldOptions
+	366, // 465: common.required_oneof_for_input:extendee -> google.protobuf.OneofOptions
+	366, // 466: common.oneof_input_error_message:extendee -> google.protobuf.OneofOptions
+	366, // 467: common.oneof_input_error_code:extendee -> google.protobuf.OneofOptions
+	365, // 468: common.input_rules:extendee -> google.protobuf.FieldOptions
+	365, // 469: common.map_key_input_rules:extendee -> google.protobuf.FieldOptions
+	365, // 470: common.validate_nested_for_input:extendee -> google.protobuf.FieldOptions
+	366, // 471: common.oneof_input_rule:extendee -> google.protobuf.OneofOptions
+	365, // 472: common.allowed_query_targets:extendee -> google.protobuf.FieldOptions
+	365, // 473: common.valid_on_no_query_target:extendee -> google.protobuf.FieldOptions
+	365, // 474: common.ledger_log_is_history:extendee -> google.protobuf.FieldOptions
+	365, // 475: common.sensitive:extendee -> google.protobuf.FieldOptions
+	365, // 476: common.sensitive_url:extendee -> google.protobuf.FieldOptions
+	365, // 477: common.failure_reason:extendee -> google.protobuf.FieldOptions
+	18,  // 478: common.auth_policy:type_name -> common.MethodAuthPolicy
+	341, // 479: common.url_for_input:type_name -> common.InputURLRule
+	19,  // 480: common.input_rules:type_name -> common.InputValidationRule
+	19,  // 481: common.map_key_input_rules:type_name -> common.InputValidationRule
+	19,  // 482: common.oneof_input_rule:type_name -> common.InputValidationRule
+	16,  // 483: common.allowed_query_targets:type_name -> common.QueryTarget
+	11,  // 484: common.failure_reason:type_name -> common.ErrorReason
+	485, // [485:485] is the sub-list for method output_type
+	485, // [485:485] is the sub-list for method input_type
+	478, // [478:485] is the sub-list for extension type_name
+	450, // [450:478] is the sub-list for extension extendee
 	0,   // [0:450] is the sub-list for field type_name
 }
 
@@ -26669,7 +26684,7 @@ func file_common_proto_init() {
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_common_proto_rawDesc), len(file_common_proto_rawDesc)),
 			NumEnums:      18,
 			NumMessages:   343,
-			NumExtensions: 27,
+			NumExtensions: 28,
 			NumServices:   0,
 		},
 		GoTypes:           file_common_proto_goTypes,

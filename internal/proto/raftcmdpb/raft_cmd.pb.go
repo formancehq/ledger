@@ -5967,13 +5967,13 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\apayload\"\x90\x01\n" +
 	"\x18CreatePreparedQueryOrder\x12t\n" +
 	"\x05query\x18\x01 \x01(\v2\x15.common.PreparedQueryBG\xda\xd6\"?\n" +
-	"\"prepared query payload is required\x12\x17PREPARED_QUERY_REQUIRED\x18\x01\xe8\xd6\"\x01R\x05query\"\xf4\x04\n" +
+	"\"prepared query payload is required\x12\x17PREPARED_QUERY_REQUIRED\x18\x01\xe8\xd6\"\x01R\x05query\"\xfa\x04\n" +
 	"\x18UpdatePreparedQueryOrder\x12\xad\x02\n" +
 	"\x04name\x18\x01 \x01(\tB\x98\x02\xda\xd6\"A\n" +
 	"\x1fprepared query name is required\x12\x1cPREPARED_QUERY_NAME_REQUIRED \x01\xda\xd6\"q\n" +
 	"Cprepared query name must contain only printable ASCII (0x20–0x7E)\x12 PREPARED_QUERY_NAME_INVALID_CHAR:\b^[ -~]*$\xda\xd6\"Z\n" +
-	"7prepared query name exceeds maximum length of 256 bytes\x12\x1cPREPARED_QUERY_NAME_TOO_LONG(\x80\x02R\x04name\x12+\n" +
-	"\x06filter\x18\x02 \x01(\v2\x13.common.QueryFilterR\x06filter\x12\xef\x01\n" +
+	"7prepared query name exceeds maximum length of 256 bytes\x12\x1cPREPARED_QUERY_NAME_TOO_LONG(\x80\x02R\x04name\x121\n" +
+	"\x06filter\x18\x02 \x01(\v2\x13.common.QueryFilterB\x04\xe8\xd6\"\x01R\x06filter\x12\xef\x01\n" +
 	"\x06target\x18\x04 \x01(\x0e2\x13.common.QueryTargetB\xbc\x01\xda\xd6\"\xb7\x01\n" +
 	"Kprepared query target is not supported (use ACCOUNTS, TRANSACTIONS or LOGS)\x12!PREPARED_QUERY_TARGET_UNSUPPORTEDbE\n" +
 	"\x15QUERY_TARGET_ACCOUNTS\n" +
