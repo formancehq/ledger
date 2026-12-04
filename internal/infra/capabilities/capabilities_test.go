@@ -182,7 +182,22 @@ func TestStrictAccountTypesActivation(t *testing.T) {
 func TestRevertCapabilityUsesDistinctID(t *testing.T) {
 	t.Parallel()
 	require.NotEqual(t, RevertReversePostingOrder, TransactionUpdatedAt)
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}, SupportedIDs())
+	revert := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: &raftcmdpb.RevertTransactionOrder{}},
+		}},
+	}}}
+	transaction := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
+		}},
+	}}}
+	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{revert, transaction}}}}
+	prepared, err := PrepareProposal(proposal)
+	require.NoError(t, err)
+	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder, TransactionUpdatedAt}, prepared.RequiredCapabilities())
+	require.Equal(t, []uint32{1, 3, 5}, proposal.GetRequiredCapabilities())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupNodeAffinity}, SupportedIDs())
 }
 
 func TestFromPolicyRoundTrip(t *testing.T) {

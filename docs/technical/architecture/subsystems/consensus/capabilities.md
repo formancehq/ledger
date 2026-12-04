@@ -116,7 +116,7 @@ absent, then current membership is reevaluated. Lost responses and restart never
 cause a committed activation to be undone. No intermediate `requested` state is
 needed; the unreleased draft field is removed without reassigning its number.
 
-Capability ID 3 (`BackupNodeAffinity`) activates the S3 and Azure backup
+Capability ID 4 (`BackupNodeAffinity`) activates the S3 and Azure backup
 coordinator, follower flow, provider-specific credential envelope, Raft-held
 destination publication metadata, and per-node SST inventories after
 every voter and learner advertises support.
@@ -125,29 +125,29 @@ It also gates pruning of terminal backup history under the committed
 to retain the records they already know how to write. A policy without that
 field uses the deterministic default of 100 after activation.
 Until then, backups remain leader-local with the released Raft job encoding.
-A remote `BackupOrder.Start` declares ID 3 and may carry plaintext provider
+A remote `BackupOrder.Start` declares ID 4 and may carry plaintext provider
 credentials in the typed envelope; the active job retains them only until its
 terminal transition.
 The leader reads committed activation before choosing the backup path. An
 unreadable policy fails the backup rather than allowing legacy GC after a new
 manifest might have been published. Activation cannot be reversed, so an old
-binary cannot rejoin after ID 3 activates.
+binary cannot rejoin after ID 4 activates.
 
 After activation, new `PublishIntent`, versioned `Complete`, and fenced `Fail`
-proposals declare ID 3. The intent is an explicit persisted order variant:
+proposals declare ID 4. The intent is an explicit persisted order variant:
 replay dispatches from
 that variant and the optional completion/failure fields, never from the current
 policy or node-local state. Old Start/Complete/Fail entries retain their
 released behavior. The new state lives in `ZoneClusterTransient` and is removed
 by cross-cluster restore. This ID also guards mixed-version rollout: no voter
 sees the new variant until all advertise support. Once activated, rollback to a
-binary without ID 3 is not supported; roll forward with a corrected binary.
+binary without ID 4 is not supported; roll forward with a corrected binary.
 
 The released leader-local Start and job encoding has no credential fields.
 The unreleased scalar credential encoding is not supported for recovery.
 `BackupOrderStart.credentials` uses the next available field number, 4;
 `BackupJob` field numbers 15 and 16 remain available. Azure follower execution
-requires ID 3, so publication recovery has a durable Raft intent. Terminal history
+requires ID 4, so publication recovery has a durable Raft intent. Terminal history
 clears the typed envelope, while retained Raft entries may still contain
 plaintext credentials.
 
