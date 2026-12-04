@@ -563,11 +563,11 @@ func Module() fx.Option {
 					cfg.PeerServiceAdvertiseAddr(),
 				)
 			},
-			func(builder *plan.Builder, n *node.Node, store *dal.Store, cfg Config, logger logging.Logger) *backupapp.Orchestrator {
-				return backupapp.NewOrchestrator(newBackupProposer(builder, n), store, logger, n.GetNodeID(), backupapp.NewExecutorRegistry())
+			func(builder *plan.Builder, n *node.Node, store *dal.Store, fsm *state.Machine, cfg Config, logger logging.Logger) *backupapp.Orchestrator {
+				return backupapp.NewOrchestrator(newBackupProposer(builder, n, store), store, logger, n.GetNodeID(), backupapp.NewExecutorRegistry(), fsm.Registry.BackupJobs, n.WaitLeaderReady)
 			},
-			func(builder *plan.Builder, n *node.Node, fsm *state.Machine, orchestrator *backupapp.Orchestrator, logger logging.Logger) *backupapp.Cleanup {
-				return backupapp.NewCleanup(fsm.Registry.BackupJobs, newBackupProposer(builder, n), n, orchestrator.Registry(), logger)
+			func(builder *plan.Builder, n *node.Node, store *dal.Store, fsm *state.Machine, orchestrator *backupapp.Orchestrator, logger logging.Logger) *backupapp.Cleanup {
+				return backupapp.NewCleanup(fsm.Registry.BackupJobs, newBackupProposer(builder, n, store), n, orchestrator.Registry(), logger)
 			},
 			fx.Annotate(func(n *node.Node, raftTransport *node.DefaultTransport, servicePool *transport.ConnectionPool, collector *diskusage.Collector, store *dal.Store, c *cache.Cache, ss *state.SharedState, ib *indexbuilder.Builder, rs *readstore.Store, ms *membership.Service, bo *backupapp.Orchestrator, logger logging.Logger, cfg Config, info version.Info) clusterpb.ClusterServiceServer {
 				return grpcadp.NewClusterServiceServer(n, raftTransport, servicePool, collector, store, c, ss, ib, rs, ms, bo, logger,

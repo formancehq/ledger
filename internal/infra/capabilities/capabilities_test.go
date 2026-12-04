@@ -53,6 +53,17 @@ func TestValidateSupportedActiveRefusesDowngrade(t *testing.T) {
 	require.ErrorContains(t, ValidateSupportedActive(policy, nil), "active capability 7")
 }
 
+func TestActiveCapabilitiesRemainSupportedTogether(t *testing.T) {
+	t.Parallel()
+	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
+		{Id: uint32(StrictAccountTypes), Active: true},
+		{Id: uint32(BackupDestinationAlias), Active: true},
+	}}
+	require.NoError(t, ValidateSupportedActive(policy, SupportedIDs()))
+	require.ErrorContains(t, ValidateSupportedActive(policy, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}), "active capability 3")
+	require.ErrorContains(t, ValidateSupportedActive(policy, []CapabilityID{BackupDestinationAlias}), "active capability 1")
+}
+
 func TestValidateSupportedActiveAllowsUnsupportedInactiveCapability(t *testing.T) {
 	t.Parallel()
 	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 7}}}

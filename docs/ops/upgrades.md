@@ -177,6 +177,13 @@ historical audit replay keeps the pre-RC.5 creation rule only for unmarked
 entries. Marked entries use the strengthened validation, including when
 CreateLedger and a transaction share a batch. The ID activates only after all
 current members advertise support.
+The same binary also registers capability ID 3 for physical backup destination
+exclusion. New leaders emit unmarked backup Starts until every member has
+committed support evidence and activation has applied. Starts prepared after
+activation carry ID 3; older unmarked Starts retain their released replay
+behavior. Pause backups while an older leader can accept them. A rollback
+binary must support every active capability ID, including IDs 1, 2, and 3
+when activated.
 
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Ordinary configuration keeps its own
@@ -583,7 +590,9 @@ prepared registration proposals carry ID 2 and reject duplicate IDs. A
 proposal prepared before activation stays unmarked even if it commits later.
 Historical unmarked registrations continue to replay as upserts. No
 signing-key row migration is required. A downgraded binary cannot join after
-activation.
+activation. Backup destination exclusion uses capability ID 3; pause backups
+while an older leader can accept them because its destination admission still
+has the released aliasing defect.
 
 Use this for RC updates after the mixed-version validation above passes:
 

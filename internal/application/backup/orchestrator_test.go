@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -17,6 +19,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -105,10 +108,100 @@ func extractFullOrder(p *raftcmdpb.Proposal) *raftcmdpb.BackupOrder {
 }
 
 func newOrchestrator(prop Proposer, store *dal.Store) *Orchestrator {
-	o := NewOrchestrator(prop, store, logging.Testing(), 1, NewExecutorRegistry())
+	o := NewOrchestrator(prop, store, logging.Testing(), 1, NewExecutorRegistry(), state.NewBackupJobsState(), nil)
 	o.OnLeadershipChange(true)
 
 	return o
+}
+
+func TestRunFull_KeepsDestinationReservedUntilStartOutcomeAfterCallerCancellation(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	proposer := NewMockProposer(gomock.NewController(t))
+	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).Times(1).DoAndReturn(
+		func(ctx context.Context, cmd *raftcmdpb.Proposal) error {
+			require.Equal(t, []uint32{uint32(capabilities.BackupDestinationAlias)}, cmd.GetRequiredCapabilities())
+			close(entered)
+			<-release
+			require.NoError(t, ctx.Err(), "Start must outlive caller cancellation")
+
+			return state.ErrBackupInProgress
+		},
+	)
+	o := newOrchestrator(proposer, nil)
+	first := testDestination()
+	first.GetS3().Endpoint = "http://localhost:9000"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := o.RunFull(ctx, first, nil)
+		done <- err
+	}()
+	<-entered
+	cancel()
+	alias := first.CloneVT()
+	alias.GetS3().Endpoint = "HTTP://LOCALHOST:9000"
+	_, err := o.RunFull(t.Context(), alias, nil)
+	require.ErrorIs(t, err, state.ErrBackupInProgress)
+	select {
+	case err := <-done:
+		t.Fatalf("first Start returned before its outcome was known: %v", err)
+	default:
+	}
+	close(release)
+	require.ErrorIs(t, <-done, state.ErrBackupInProgress)
+}
+
+func TestLeadershipCancellationDoesNotWaitForDestinationAdmission(t *testing.T) {
+	t.Parallel()
+	o := newOrchestrator(nil, nil)
+	o.destinationMu.Lock()
+	defer o.destinationMu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		o.OnLeadershipChange(false)
+		close(done)
+	}()
+	require.Eventually(t, func() bool {
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	}, time.Second, time.Millisecond, "leadership callback waited for destination admission")
+}
+
+func TestActiveDestinationScanCostShape(t *testing.T) {
+	t.Parallel()
+	for _, count := range []int{0, 10, 100} {
+		matches := []int{-1}
+		if count > 0 {
+			matches = append(matches, 0, count/2, count-1)
+		}
+		for _, match := range matches {
+			t.Run(fmt.Sprintf("jobs-%d-match-%d", count, match), func(t *testing.T) {
+				destinations := make([]*raftcmdpb.BackupDestination, count)
+				for i := range destinations {
+					destinations[i] = &raftcmdpb.BackupDestination{BucketId: fmt.Sprintf("job-%d", i)}
+				}
+				calls := 0
+				found := activeDestinationMatches(destinations, fmt.Sprintf("job-%d", match), func(dst *raftcmdpb.BackupDestination) string {
+					calls++
+
+					return dst.GetBucketId()
+				})
+				require.Equal(t, match >= 0, found)
+				want := count
+				if match >= 0 {
+					want = match + 1
+				}
+				require.Equal(t, want, calls, "identity work must stop at the first match")
+			})
+		}
+	}
 }
 
 func TestProposalBuilders_Full(t *testing.T) {
@@ -220,7 +313,7 @@ func TestOrchestrator_LeadershipChangeCancelsRunCtx(t *testing.T) {
 		o := newOrchestrator(nil, nil)
 		o.OnLeadershipChange(true)
 
-		runCtx, cancel := o.runContext(context.Background())
+		runCtx, cancel, _ := o.runContext(context.Background())
 		defer cancel()
 		require.NoError(t, runCtx.Err(), "runCtx must be live while we are leader")
 
@@ -243,9 +336,9 @@ func TestOrchestrator_NonLeaderRunCtxStartsCancelled(t *testing.T) {
 		// Construct the orchestrator directly (not via newOrchestrator,
 		// which would call OnLeadershipChange(true)) so leaderCtx is the
 		// constructor's already-cancelled context.
-		o := NewOrchestrator(nil, nil, logging.Testing(), 1, NewExecutorRegistry())
+		o := NewOrchestrator(nil, nil, logging.Testing(), 1, NewExecutorRegistry(), state.NewBackupJobsState(), nil)
 
-		runCtx, cancel := o.runContext(context.Background())
+		runCtx, cancel, _ := o.runContext(context.Background())
 		defer cancel()
 
 		synctest.Wait()

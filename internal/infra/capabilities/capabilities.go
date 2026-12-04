@@ -19,8 +19,11 @@ import (
 // The wire representation remains uint32 at protobuf and Raft JSON boundaries.
 type CapabilityID uint32
 
-const StrictAccountTypes CapabilityID = 1
-const StrictSigningKeyCreate CapabilityID = 2
+const (
+	StrictAccountTypes     CapabilityID = 1
+	StrictSigningKeyCreate CapabilityID = 2
+	BackupDestinationAlias CapabilityID = 3
+)
 
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
 type PreparedProposal struct {
@@ -34,7 +37,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, BackupDestinationAlias}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
@@ -119,6 +122,41 @@ func RequiresStrictSigningKeyCreate(order *raftcmdpb.Order) bool {
 	return order.GetSystemScoped().GetRegisterSigningKey() != nil
 }
 
+// RequiresBackupDestinationAlias identifies Starts whose destination exclusion
+// semantics are selected by capability 3. It reads only proposal payload.
+func RequiresBackupDestinationAlias(proposal *raftcmdpb.Proposal) bool {
+	for _, update := range proposals.TechnicalUpdates(proposal) {
+		if update.GetBackupOrder().GetStart() != nil || update.GetIncrementalBackupOrder().GetStart() != nil {
+			return true
+		}
+	}
+
+	return false
+}
+
+// SelectForPolicy stamps a constructed proposal from a committed policy.
+// Production admission collects the same marker during preload discovery.
+func SelectForPolicy(proposal *raftcmdpb.Proposal, policy *commonpb.ClusterPolicy) error {
+	if proposal == nil {
+		return fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
+	}
+	proposal.RequiredCapabilities = nil
+	active := FromPolicy(policy).Activations
+	if active[StrictAccountTypes] {
+		if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
+			proposal.RequiredCapabilities = append(proposal.RequiredCapabilities, uint32(StrictAccountTypes))
+		}
+	}
+	if FromPolicy(policy).Activations[StrictSigningKeyCreate] && slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictSigningKeyCreate) {
+		proposal.RequiredCapabilities = append(proposal.RequiredCapabilities, uint32(StrictSigningKeyCreate))
+	}
+	if active[BackupDestinationAlias] && RequiresBackupDestinationAlias(proposal) {
+		proposal.RequiredCapabilities = append(proposal.RequiredCapabilities, uint32(BackupDestinationAlias))
+	}
+
+	return nil
+}
+
 // PrepareProposal stamps all semantic dependencies, regardless of activation.
 // It is used by tests that construct a committed proposal directly.
 func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
@@ -132,6 +170,9 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	}
 	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictSigningKeyCreate) {
 		required = append(required, StrictSigningKeyCreate)
+	}
+	if RequiresBackupDestinationAlias(proposal) {
+		required = append(required, BackupDestinationAlias)
 	}
 	proposal.RequiredCapabilities = IDsAsUint32(required)
 
