@@ -23,7 +23,7 @@ const (
 	StrictAccountTypes        CapabilityID = 1
 	StrictSigningKeyCreate    CapabilityID = 2
 	RevertReversePostingOrder CapabilityID = 3
-	TransactionUpdatedAt      CapabilityID = 4
+	TransactionUpdatedAt      CapabilityID = 6
 )
 
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.

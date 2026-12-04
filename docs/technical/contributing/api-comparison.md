@@ -869,7 +869,7 @@ omitted v3 mappings need the explicit repair described in
 
 **`updatedAt`.** A transaction's `updatedAt` starts at its insertion date and
 moves to the date of each later metadata save, metadata delete or revert of
-that transaction. Changes committed before capability 4 activated leave the
+that transaction. Changes committed before capability 6 activated leave the
 insertion date in place (see
 [capabilities](../architecture/subsystems/consensus/capabilities.md)). As in
 `release/v2.4` (`internal/storage/ledger/transactions.go`), a save that only

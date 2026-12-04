@@ -137,7 +137,7 @@ entry retains this declaration for replay after WAL compaction. The client
 request and service protocol revision are unchanged. ID 1 remains exclusively
 assigned to `StrictAccountTypes`.
 
-Capability ID 4 (`TransactionUpdatedAt`) marks proposals that change an
+Capability ID 6 (`TransactionUpdatedAt`) marks proposals that change an
 existing transaction: a transaction-target SaveMetadata or DeleteMetadata, a
 RevertTransaction, and the mirror SavedMetadata, DeletedMetadata and
 RevertedTransaction entries. A marked order stamps
@@ -153,9 +153,9 @@ The capability exists because binaries without it do not write the field: an
 unmarked proposal applies identically on old and new voters. The checker
 re-derives the stamp from the chain-bound order of each marked audit entry.
 
-IDs 1 and 4 are each selected from their own committed activation: a proposal
+IDs 1 and 6 are each selected from their own committed activation: a proposal
 carrying both a transaction create and a transaction update declares ID 1
-only when ID 1 is active and ID 4 only when ID 4 is active.
+only when ID 1 is active and ID 6 only when ID 6 is active.
 
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.

@@ -437,7 +437,7 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	wait_capability_activation "${followers[0]}" 1
 	wait_capability_activation "${followers[0]}" 2
 	wait_capability_activation "${followers[0]}" 3
-	wait_capability_activation "${followers[0]}" 4
+	wait_capability_activation "${followers[0]}" 6
 	retried_revert="$(cli "${followers[0]}" transactions revert 1 --ledger "$ledger" \
 		--idempotency-key "$historical_revert_key" --yes --json --timeout 120s)"
 	jq -e --argjson original "$historical_revert" '
@@ -490,8 +490,8 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 		[ "$(account_balance "$i" upgrade:intermediate)" = 0 ]
 		[ "$(account_balance "$i" upgrade:destination)" = 10 ]
 	done
-	assert_capability_audit "$first_revert_key" '[3,4]'
-	assert_capability_audit "$chained_revert_key" '[3,4]'
+	assert_capability_audit "$first_revert_key" '[3,6]'
+	assert_capability_audit "$chained_revert_key" '[3,6]'
 	cli "${followers[0]}" transactions set-metadata "$tx_id" --ledger "$ledger" \
 		--metadata phase=target --idempotency-key "$after_activation_metadata_key" --timeout 120s
 	wait_consistent false
@@ -500,9 +500,9 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	[ "$(jq -n --argjson u "$(epoch "$(jq -r .updatedAt <<<"$tx")")" --argjson i "$(epoch "$(jq -r .insertedAt <<<"$tx")")" '$u > $i')" = true ] || {
 		echo "marked metadata change did not move updatedAt: $tx" >&2; exit 1;
 	}
-	assert_capability_audit "$after_activation_metadata_key" '[4]'
+	assert_capability_audit "$after_activation_metadata_key" '[6]'
 	for i in 0 1 2; do cli "$i" store check; done
-	echo 'PASS: published RC.5 and candidate mixed-version writes, leadership transfer, activation of capabilities 1 to 4, audit and retained data'
+	echo 'PASS: published RC.5 and candidate mixed-version writes, leadership transfer, activation of capabilities 1, 2, 3 and 6, audit and retained data'
 	exit 0
 fi
 

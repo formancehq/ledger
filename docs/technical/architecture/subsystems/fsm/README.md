@@ -27,7 +27,7 @@ metadata. The committed proposal marker selects this rule; older proposals
 retain their original behavior during replay. Validation visits accounts in
 ascending address order before staging metadata writes.
 
-Capability 4 stamps `TransactionState.updated_at` with the scope date (the
+Capability 6 stamps `TransactionState.updated_at` with the scope date (the
 source v2 log date for mirror ingests) when a marked order changes a
 transaction's metadata (a save that adds a key or changes a value, a delete
 that removes a key) or reverts it. Unmarked orders leave the field unchanged. See [capabilities](../consensus/capabilities.md).

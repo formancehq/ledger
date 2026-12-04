@@ -45,7 +45,7 @@ entries use the strengthened validation. The RC.5 to RC.6 boundary requires
 the published-RC rolling validation below before RC.6 can be released. Do not
 activate the capability on a partially upgraded cluster.
 
-Capability 4 makes a transaction's `updatedAt` follow later metadata saves,
+Capability 6 makes a transaction's `updatedAt` follow later metadata saves,
 metadata deletes and reverts. It activates under the same rule. Changes
 committed before activation stay unmarked and leave `updatedAt` at the
 transaction's insertion date; existing transactions are not rewritten.
@@ -208,7 +208,7 @@ after all current members advertise support; admission rejects marked reverts
 until that activation commits. Historical unmarked reverts retain their
 original posting order during apply and audit replay.
 
-Capability ID 4 stamps a transaction's `updatedAt` on later metadata saves,
+Capability ID 6 stamps a transaction's `updatedAt` on later metadata saves,
 metadata deletes and reverts; unmarked historical changes keep the insertion
 date.
 
@@ -753,9 +753,9 @@ This mode replaces voters one at a time without maintenance. It commits
 transactions and a transaction metadata change while an RC.5 leader and a
 candidate voter coexist, transfers leadership to the candidate voter, commits
 another transaction through the RC.5 node, then upgrades the remaining voters
-and waits for capabilities 1 to 4 to activate. It verifies a keyed historical
-revert under RC.5 semantics, a frozen retry after activation without another
-audit entry, a fresh chained revert with audit declaration `[3,4]`, a
+and waits for capabilities 1, 2, 3 and 6 to activate. It verifies a keyed
+historical revert under RC.5 semantics, a frozen retry after activation without
+another audit entry, a fresh chained revert with audit declaration `[3,6]`, a
 post-activation transaction and metadata change, unmarked mixed-version audit
 entries, a mixed-version `updatedAt` left at the insertion date and a
 post-activation one moved past it, equal account and transaction state and the

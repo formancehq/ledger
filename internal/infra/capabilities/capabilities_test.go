@@ -192,7 +192,7 @@ func TestRevertCapabilityUsesDistinctIDAndPreservesStrictDeclaration(t *testing.
 	prepared, err := PrepareProposal(proposal)
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder, TransactionUpdatedAt}, prepared.RequiredCapabilities())
-	require.Equal(t, []uint32{1, 3, 4}, proposal.GetRequiredCapabilities())
+	require.Equal(t, []uint32{1, 3, 6}, proposal.GetRequiredCapabilities())
 	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, TransactionUpdatedAt}, SupportedIDs())
 }
 
