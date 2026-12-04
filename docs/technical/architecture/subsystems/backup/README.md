@@ -23,12 +23,13 @@ Once `BackupNodeAffinity` activates automatically, a
 manifest records the executor node as an optional hint. The next leader prefers
 that node if it is a follower and the request uses explicit credentials or the
 nodes' ambient provider credential chain. The follower observes the applied
-`BackupOrder.Start`, waits for a generation-specific object-store assignment
-marker, then prepares the checkpoint and writes its result to object storage.
-Before checkpoint creation, the follower waits for the Start index to be
-durably committed locally; observing the active job alone is insufficient
-because the FSM exposes it while its Pebble batch is still pending. The leader
-rejects a remote checkpoint below that index before publishing its manifest.
+`BackupOrder.Start` with `remote_execution=true`, waits for durable local
+application of that Start index, then prepares the checkpoint and writes its
+result to object storage. An absent or false mode is leader-local, so a former
+leader cannot restart its own job when it becomes a follower. Observing the
+active job alone is insufficient because the FSM exposes it while its Pebble
+batch is still pending. The leader rejects a remote checkpoint below that index
+before publishing its manifest.
 This readiness wait is limited to 30 seconds. Heartbeats begin only after it
 succeeds; on timeout the follower reports failure and the leader records a
 failed job. If the failure report cannot be written, the unrenewed
@@ -100,8 +101,8 @@ cadence. It is not permission to publish; the conditional manifest write is
 the object-store fence. Leadership changes clear the observation. A new leader
 reconciles an inherited publication intent or fails a job without one; the
 client may retry after the slot is free. An old leader's late upload cannot
-overwrite a fenced or newer manifest. The assignment marker prevents an old
-leader that has become a follower from restarting its former local job.
+overwrite a fenced or newer manifest. The Start mode prevents an old leader
+that has become a follower from restarting its former local job.
 
 `RunBackup` requires the committed audit key. It calls `Store.Flush` before
 `Store.CreateTemporaryCheckpoint`, which calls

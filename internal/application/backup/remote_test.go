@@ -115,10 +115,9 @@ func TestRemoteWorkerWaitsForDurableStart(t *testing.T) {
 	dst := testDestination()
 	storage := newRemoteStorage()
 	token := ExecutorLease{JobID: 42, StartIndex: 7, ExecutorNode: 2}
-	require.NoError(t, writeRemoteAssignment(t.Context(), storage, dst.GetBucketId(), token))
 	waiter := &blockedAppliedWaiter{entered: make(chan uint64, 1), release: make(chan struct{})}
 	worker := NewWorker(nil, nil, waiter, newTempStore(t), logging.Testing(), 2)
-	job := &raftcmdpb.BackupJob{JobId: token.JobID, Destination: dst}
+	job := &raftcmdpb.BackupJob{JobId: token.JobID, Destination: dst, RemoteExecution: true}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -137,16 +136,25 @@ func TestRemoteWorkerWaitsForDurableStart(t *testing.T) {
 	require.NotNil(t, result)
 }
 
+func TestFollowerOnlyStartsExplicitRemoteJob(t *testing.T) {
+	t.Parallel()
+	job := &raftcmdpb.BackupJob{JobId: 42, Kind: raftcmdpb.BackupKind_BACKUP_KIND_FULL,
+		Destination: testDestination(), ExecutorNodeId: 2, StartedAtAppliedIndex: 7}
+	require.False(t, assignedRemoteJob(job, 2), "a former leader must not restart its local job as a follower")
+	job.RemoteExecution = true
+	require.True(t, assignedRemoteJob(job, 2), "a follower can start from Raft without an assignment object")
+	require.False(t, assignedRemoteJob(job, 3), "only the named executor may start")
+}
+
 func TestRemoteWorkerReadinessTimeoutReportsFailureWithoutHeartbeat(t *testing.T) {
 	t.Parallel()
 	dst := testDestination()
 	storage := newRemoteStorage()
 	token := ExecutorLease{JobID: 43, StartIndex: 8, ExecutorNode: 2}
-	require.NoError(t, writeRemoteAssignment(t.Context(), storage, dst.GetBucketId(), token))
 	waiter := &blockedAppliedWaiter{entered: make(chan uint64, 1), release: make(chan struct{})}
 	worker := NewWorker(nil, nil, waiter, newTempStore(t), logging.Testing(), 2)
 	worker.readinessTimeout = 20 * time.Millisecond
-	job := &raftcmdpb.BackupJob{JobId: token.JobID, Destination: dst}
+	job := &raftcmdpb.BackupJob{JobId: token.JobID, Destination: dst, RemoteExecution: true}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -204,7 +212,7 @@ func (p *remoteProposer) Propose(ctx context.Context, cmd *raftcmdpb.Proposal) e
 	p.requirements = append(p.requirements, slices.Clone(cmd.GetRequiredCapabilities()))
 	if start := order.GetStart(); start != nil {
 		p.state.mu.Lock()
-		p.state.job = &raftcmdpb.BackupJob{JobId: start.GetJobId(), Kind: raftcmdpb.BackupKind_BACKUP_KIND_FULL, Destination: start.GetDestination(), ExecutorNodeId: start.GetExecutorNodeId(), StartedAtAppliedIndex: 7}
+		p.state.job = &raftcmdpb.BackupJob{JobId: start.GetJobId(), Kind: raftcmdpb.BackupKind_BACKUP_KIND_FULL, Destination: start.GetDestination(), ExecutorNodeId: start.GetExecutorNodeId(), RemoteExecution: start.GetRemoteExecution(), StartedAtAppliedIndex: 7}
 		p.state.mu.Unlock()
 		token := ExecutorLease{JobID: start.GetJobId(), StartIndex: 7, ExecutorNode: start.GetExecutorNodeId()}
 		if start.GetExecutorNodeId() != 1 {
@@ -306,7 +314,7 @@ func TestStalledRemoteStartRecordsFailureWithoutClientDeadline(t *testing.T) {
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId()}
 	proposer.onStart = func(start *raftcmdpb.BackupOrderStart) {
 		token := ExecutorLease{JobID: start.GetJobId(), StartIndex: 7, ExecutorNode: 2}
-		job := &raftcmdpb.BackupJob{JobId: token.JobID, Destination: dst}
+		job := &raftcmdpb.BackupJob{JobId: token.JobID, Destination: dst, RemoteExecution: true}
 		go func() {
 			defer close(workerDone)
 			worker.executeWithStorage(t.Context(), job, token, storage)
@@ -353,14 +361,14 @@ func TestRemoteBackupPublishesAfterFollowerResult(t *testing.T) {
 	require.Equal(t, result, got)
 	require.Len(t, proposer.orders, 2)
 	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
+	require.True(t, proposer.orders[0].GetStart().GetRemoteExecution())
 	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, proposer.requirements[0])
 	require.Equal(t, "key", proposer.orders[0].GetStart().GetCredentials().GetS3().GetAccessKeyId())
 	require.Equal(t, "secret", proposer.orders[0].GetStart().GetCredentials().GetS3().GetSecretAccessKey())
 	require.NotNil(t, proposer.orders[1].GetComplete())
 	token := ExecutorLease{JobID: proposer.orders[0].GetStart().GetJobId(), StartIndex: 7, ExecutorNode: 2}
-	assignment, err := storage.GetFile(context.Background(), remoteObjectKey(dst.GetBucketId(), token, "assignment"))
-	require.NoError(t, err)
-	require.NoError(t, assignment.Close())
+	_, err = storage.GetFile(context.Background(), remoteObjectKey(dst.GetBucketId(), token, "assignment"))
+	require.ErrorIs(t, err, backupinfra.ErrFileNotFound)
 	published, err := backupinfra.ReadManifest(context.Background(), storage, backupinfra.ManifestKey(dst.GetBucketId()))
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), published.ExecutorNodeID)

@@ -209,6 +209,18 @@ func TestStart_ClonesDestination(t *testing.T) {
 	require.NotEqual(t, "tampered", stored.GetDestination().GetS3().GetBucket())
 }
 
+func TestStart_RetainsRemoteExecutionMode(t *testing.T) {
+	t.Parallel()
+	jobs := NewBackupJobsState()
+	remote, ok, err := jobs.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
+		JobId: 42, Destination: destA(), ExecutorNodeId: 7, RemoteExecution: true,
+	})
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.True(t, remote.GetRemoteExecution())
+	require.True(t, jobs.ActiveByDestination(destA()).GetRemoteExecution())
+}
+
 // TestCanonicalDestinationKey_AzureEndpointForms guards against the
 // drift between three spellings of the same Azure default endpoint —
 // empty, default URL with trailing slash, default URL without trailing

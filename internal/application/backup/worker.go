@@ -57,9 +57,7 @@ func (w *Worker) Run(ctx context.Context) {
 		active := map[uint64]*raftcmdpb.BackupJob{}
 		if !w.leader.IsLeader() {
 			w.jobs.ForEachActive(func(job *raftcmdpb.BackupJob) {
-				remoteDestination := job.GetDestination().GetS3() != nil ||
-					(job.GetDestination().GetAzure() != nil && job.GetCredentials().GetAzure() != nil)
-				if job.GetKind() == raftcmdpb.BackupKind_BACKUP_KIND_FULL && job.GetExecutorNodeId() == w.nodeID && remoteDestination {
+				if assignedRemoteJob(job, w.nodeID) {
 					active[job.GetJobId()] = job.CloneVT()
 				}
 			})
@@ -90,6 +88,15 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
+func assignedRemoteJob(job *raftcmdpb.BackupJob, nodeID uint64) bool {
+	if job.GetKind() != raftcmdpb.BackupKind_BACKUP_KIND_FULL || !job.GetRemoteExecution() || job.GetExecutorNodeId() != nodeID {
+		return false
+	}
+
+	return job.GetDestination().GetS3() != nil ||
+		(job.GetDestination().GetAzure() != nil && job.GetCredentials().GetAzure() != nil)
+}
+
 func (w *Worker) execute(ctx context.Context, job *raftcmdpb.BackupJob, token ExecutorLease) {
 	storage, err := storageForJob(job)
 	if err != nil {
@@ -102,14 +109,7 @@ func (w *Worker) execute(ctx context.Context, job *raftcmdpb.BackupJob, token Ex
 
 func (w *Worker) executeWithStorage(ctx context.Context, job *raftcmdpb.BackupJob, token ExecutorLease, storage backupinfra.Storage) {
 	dst := job.GetDestination()
-	if err := awaitRemoteAssignment(ctx, storage, dst.GetBucketId(), token); err != nil {
-		if ctx.Err() == nil {
-			w.logger.WithField("error", err).Errorf("remote backup assignment lookup failed")
-		}
-
-		return
-	}
-	w.logger.WithFields(map[string]any{"jobID": token.JobID, "executorNodeID": token.ExecutorNode, "bucketID": dst.GetBucketId()}).Infof("remote backup assignment accepted")
+	w.logger.WithFields(map[string]any{"jobID": token.JobID, "executorNodeID": token.ExecutorNode, "bucketID": dst.GetBucketId()}).Infof("remote backup Start observed")
 	// A restart may observe a still-active job after the result was written.
 	if existing, readErr := readRemoteResult(ctx, storage, dst.GetBucketId(), token); readErr == nil && existing != nil {
 		return
