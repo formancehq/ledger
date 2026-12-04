@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -25,6 +27,18 @@ func publicationTestJob(t *testing.T, expectedVersion string) (*raftcmdpb.Backup
 	require.NoError(t, err)
 
 	return &raftcmdpb.BackupJob{JobId: 42, Kind: raftcmdpb.BackupKind_BACKUP_KIND_FULL, Destination: &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "test"}}}, StartedAtAppliedIndex: 10, PublicationIntent: &raftcmdpb.BackupPublicationIntent{JobId: 42, ManifestJson: data, ExpectedManifestVersion: expectedVersion, FilesUploaded: 2}}, manifest
+}
+
+type checkpointGetStorage struct {
+	*remoteStorage
+	checkpointGets int
+}
+
+func (s *checkpointGetStorage) GetFile(ctx context.Context, key string) (io.ReadCloser, error) {
+	if strings.HasPrefix(key, backupinfra.CheckpointPrefix("bucket")) {
+		s.checkpointGets++
+	}
+	return s.remoteStorage.GetFile(ctx, key)
 }
 
 func TestPublicationRecoveryCompletesManifestAlreadyPublished(t *testing.T) {
@@ -51,7 +65,7 @@ func TestPublicationRecoveryCompletesManifestAlreadyPublished(t *testing.T) {
 func TestPublishWithIntentCommitsBeforeManifestSwap(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	storage := newRemoteStorage()
+	storage := &checkpointGetStorage{remoteStorage: newRemoteStorage()}
 	job, prepared := publicationTestJob(t, "")
 	for _, file := range prepared.Checkpoint.Files {
 		require.NoError(t, storage.PutFile(ctx, file.Key, bytes.NewReader([]byte("sst")), 3))
@@ -81,6 +95,7 @@ func TestPublishWithIntentCommitsBeforeManifestSwap(t *testing.T) {
 	published, _, err := backupinfra.ReadManifestVersioned(ctx, storage, backupinfra.ManifestKey("bucket"))
 	require.NoError(t, err)
 	require.Equal(t, uint64(7), published.ExecutorNodeID)
+	require.Equal(t, len(prepared.Checkpoint.Files), storage.checkpointGets, "each object must be checked once before the Raft intent")
 }
 
 func TestPublicationRecoveryFencesDelayedPreviousLeader(t *testing.T) {
