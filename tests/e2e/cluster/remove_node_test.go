@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"os"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -259,23 +261,29 @@ var _ = Describe("Remove node", func() {
 
 		It("should restore quorum by force-removing both stopped followers", func() {
 			lid := *leaderID
+			fmt.Fprintf(os.Stderr, "force-remove quorum recovery: leader=%d contextError=%v\n", lid, ctx.Err())
 
 			// Stop both followers
 			var followerIDs []uint64
 			for _, srv := range servers {
 				if srv.NodeID != lid {
 					followerIDs = append(followerIDs, srv.NodeID)
+					fmt.Fprintf(os.Stderr, "force-remove quorum recovery: stopping follower=%d\n", srv.NodeID)
 					testutil.StopNode(ctx, srv)
+					fmt.Fprintf(os.Stderr, "force-remove quorum recovery: stopped follower=%d\n", srv.NodeID)
 				}
 			}
 			Expect(followerIDs).To(HaveLen(2))
 
 			// Force-remove both stopped followers
 			for _, fid := range followerIDs {
+				started := time.Now()
+				fmt.Fprintf(os.Stderr, "force-remove quorum recovery: requesting leader=%d target=%d contextError=%v\n", lid, fid, ctx.Err())
 				_, err := servers[lid-1].ClusterClient.RemoveNode(ctx, &clusterpb.RemoveNodeRequest{
 					NodeId: fid,
 					Force:  true,
 				})
+				fmt.Fprintf(os.Stderr, "force-remove quorum recovery: completed leader=%d target=%d elapsed=%s error=%v\n", lid, fid, time.Since(started), err)
 				Expect(err).To(Succeed())
 			}
 
