@@ -62,9 +62,12 @@ jq -r '
         map(select(.path | startswith("misc/proto/") and endswith(".proto"))) | length;
     (.manifest.coverage // {}) as $coverage |
     (($coverage.completed // []) + ($coverage.reused // [])) as $covered |
+    (($coverage.failed // []) | map(select(.classification == "budget"))) as $budget_failed |
     (.comments // []) as $comments |
     "Status: " + ((.manifest.terminal_state // .status // "unknown") | tostring | @html),
-    (if .summary.budget_exceeded then "OCR reached its token budget." else empty end),
+    (if ($budget_failed | length) > 0 then
+        "OCR reported budget failures for \($budget_failed | length) selected file(s), including \($budget_failed | proto_files) Protobuf file(s)."
+     else empty end),
     (if $coverage.selected then
         "Files covered: \($covered | length) of \($coverage.selected | length) selected.",
         "Protobuf files covered: \($covered | proto_files) of \($coverage.selected | proto_files) selected by OCR."

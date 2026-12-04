@@ -11,7 +11,8 @@ requests targeting `main` that change a `misc/proto/**/*.proto` file. It runs on
 opening, reopening, marking ready for review, pushing new commits, and
 retargeting a pull request to `main`. Git checks the full diff before starting
 OCR. The job summary records the reviewed commits, Protobuf and overall
-coverage when reported, and findings.
+coverage when reported, and findings. If OCR reports budget failures, the
+summary counts the affected files, including how many are Protobuf files.
 The workflow is separate from the required service protocol compatibility check.
 
 The workflow checks out the PR base commit and reads the candidate from Git.
