@@ -42,7 +42,7 @@ regression covers its existing spec validator independently.
 
 ## Structure — blocked filter
 
-Each filter is a **blocked** bloom filter (`internal/infra/bloom/filter.go:72-98`). Memory is laid out as fixed-size 512-bit blocks (one cache-line each), with `k` hash functions chosen via the standard `c · ln(2)` formula against the target false-positive rate.
+The [shared blocked Bloom filter](../../../../../internal/pkg/blockedbloom/filter.go) lays out memory in fixed-size 512-bit blocks (one cache line each).
 
 For each key:
 
@@ -52,7 +52,7 @@ For each key:
 
 A `MayContain` lookup is the same shape, with atomic loads on the bit words.
 
-`optimize()` (`filter.go:201-252`) computes `nbits` from the target false-positive rate and the expected key count, then derives `nhashes`. Concrete sizing is per-attribute.
+The production filter's [sizing code](../../../../../internal/infra/bloom/filter.go) uses `optimize` to compute `nbits` from the target false-positive rate and expected key count, then derive `nhashes` using `c · ln(2)`. Sizing is per attribute.
 
 ## Concurrency model
 
