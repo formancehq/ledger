@@ -20,11 +20,16 @@ import (
 func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, firstSource string
-		capability        bool
+		name             string
+		expectedPostings []*commonpb.Posting
+		capability       bool
 	}{
-		{name: "historical proposal", firstSource: "A"},
-		{name: "reverse posting order proposal", firstSource: "B", capability: true},
+		{name: "historical proposal", expectedPostings: []*commonpb.Posting{
+			newPosting("A", "world", "USD", 10), newPosting("B", "A", "USD", 10),
+		}},
+		{name: "reverse posting order proposal", expectedPostings: []*commonpb.Posting{
+			newPosting("B", "A", "USD", 10), newPosting("A", "world", "USD", 10),
+		}, capability: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -40,7 +45,7 @@ func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
 			require.NoError(t, result.Results[0].Error)
 			created := result.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
 			revert := revertObservedTransactionOrder(ledger, created.GetId(), created.GetPostings())
-			revert.GetLedgerScoped().GetApply().GetRevertTransaction().Force = !tc.capability
+			revert.GetLedgerScoped().GetApply().GetRevertTransaction().Force = true
 			proposal := makeProposal(2, revert)
 			proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{initial.GetOrders()[1]})...)
 			if tc.capability {
@@ -71,7 +76,7 @@ func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
 				if sequence == 2 {
 					require.Equal(t, proposal.GetRequiredCapabilities(), entry.GetRequiredCapabilities())
 					got := logs[0].GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction().GetPostings()
-					require.Equal(t, tc.firstSource, got[0].GetSource())
+					require.Equal(t, tc.expectedPostings, got)
 				}
 			}
 		})

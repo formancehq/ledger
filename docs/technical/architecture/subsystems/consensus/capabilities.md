@@ -322,9 +322,12 @@ No capability ID, migration, wire revision, or stopped upgrade is needed.
 
 ## Rollout and recovery
 
-Deploy the barrier-aware binary to every member, stop the cluster, and restart
-the complete cluster before enabling an incompatible feature. An old leader
-cannot be made safe by upgrading only the other nodes. Restart, snapshot
+For capability ID 3, upgrade RC.5 to RC.6 one member at a time. The leader
+activates ID 3 only after every current member advertises support; marked
+reverts wait for that activation. Follow the [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
+Other incompatible features may require a stopped upgrade as listed in the
+runbook. An old leader cannot be made safe by upgrading only the other nodes
+when a stopped boundary is required. Restart, snapshot
 install, restore, and downgrade code must preserve the policy. Membership
 changes are not used as a rolling activation mechanism. `Node.Propose` evaluates the authoritative
 policy while holding the proposal and index-tracker guards, before reserving a
