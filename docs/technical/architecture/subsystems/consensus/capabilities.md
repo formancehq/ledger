@@ -95,7 +95,7 @@ absent, then current membership is reevaluated. Lost responses and restart never
 cause a committed activation to be undone. No intermediate `requested` state is
 needed; the unreleased draft field is removed without reassigning its number.
 
-Capability ID 1 (`StrictAccountTypes`) marks CreateTransaction and
+`StrictAccountTypes` marks CreateTransaction and
 ExecuteNumscript proposals when preparation observes committed activation. For
 marked transactions and Numscript executions, the FSM checks the account type
 of every merged account-metadata address after syntax and metadata-budget
@@ -106,8 +106,8 @@ retain the historical behavior. The audit
 entry stores the declaration, and checker replay passes it to the processor;
 changing the currently active policy never changes replay of an old proposal.
 The marker is proposal-wide: each marked transaction or Numscript order uses
-the account-metadata validation rule. A batch with either order declares ID 1
-once. Proposals prepared after activation is observed carry ID 1 even without
+the account-metadata validation rule. A batch with either order declares `StrictAccountTypes`
+once. Proposals prepared after activation is observed carry it even without
 account metadata, because Numscript can produce metadata during
 apply. The admission producer chooses the declaration from committed policy
 observed during order preparation. The shared plan runner serializes the command once before acquiring
@@ -123,23 +123,21 @@ marker before one marshal. The read is outside the shared proposal lock; the
 admission gate still reads current policy for its final membership and
 activation check. There is no second decode of the serialized proposal.
 
-Capability ID 3 (`RevertReversePostingOrder`) is declared by every new proposal
-containing a revert, including a batch that also declares ID 1 for strict
-account types. Apply selects the posting sequence from the persisted proposal
-declaration: ID 3 swaps directions and reverses the sequence; historical
-proposals without ID 3 swap directions in their original sequence. The audit
+`RevertReversePostingOrder` is declared by every new proposal
+containing a revert, including a batch that also declares `StrictAccountTypes`. Apply selects the posting sequence from the persisted proposal
+declaration: `RevertReversePostingOrder` swaps directions and reverses the
+sequence; historical proposals without it swap directions in their original sequence. The audit
 entry retains this declaration for replay after WAL compaction. The client
-request and service protocol revision are unchanged. ID 1 remains exclusively
-assigned to `StrictAccountTypes`.
+request and service protocol revision are unchanged.
 
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.
 2. The proposal declares the capability that selects the behavior during FSM
    apply and audit replay.
 
-The serialized proposal carries `required_capabilities` at proposal scope. ID 1
-selects the account-metadata rule for applicable orders, while ID 3 selects the
-posting sequence for reverts. A mixed batch can declare both. A future change
+The serialized proposal carries `required_capabilities` at proposal scope.
+`StrictAccountTypes` selects the account-metadata rule for applicable orders,
+while `RevertReversePostingOrder` selects the posting sequence for reverts. A mixed batch can declare both. A future change
 whose orders need different versions of the same semantic rule must add a
 persisted per-order marker or reject that mixed batch.
 The conceptual marker for a homogeneous proposal is:
@@ -159,15 +157,15 @@ itself is an admission barrier; it is not a historical replay version.
 
 ## Adding a protocol-breaking capability
 
-### Signing-key strict creation (ID 2)
+### Signing-key strict creation
 
-EN-2012 allocates capability ID 2 (`StrictSigningKeyCreate`) to
-`RegisterSigningKey`. Like ID 1, production admission selects ID 2 only after
+EN-2012 allocates `StrictSigningKeyCreate` to `RegisterSigningKey`. Like
+`StrictAccountTypes`, production admission selects it only after
 observing committed activation during order preparation, and stores it in
 `Proposal.required_capabilities` before serialization. A batch containing both
-transaction metadata and signing-key registration may carry IDs 1 and 2.
+transaction metadata and signing-key registration may carry both.
 The processor applies strict creation to every registration in a proposal
-carrying ID 2. An unmarked proposal retains historical upsert semantics even
+carrying `StrictSigningKeyCreate`. An unmarked proposal retains historical upsert semantics even
 when replayed after activation. The ordered write set tests committed key
 presence and prior additions/removals in the batch before staging a new key.
 Duplicate failure preserves the public key, parent, signing authority and
@@ -182,8 +180,7 @@ binary versions.
 1. Name the semantic contract. Describe the old behavior, the new behavior,
    and the orders that use each behavior.
 2. Allocate a new capability ID as described in
-   [Choosing an ID](#choosing-an-id). Never reuse an ID for a different
-   contract.
+   [Allocating an ID](#allocating-an-id).
 3. Add the capability to the binary registry. During producer-side preparation,
    read committed policy once and select the capability while collecting preload
    needs for orders that require it. Stamp the selected declaration on the
@@ -246,8 +243,8 @@ Live `CreateLedger` apply validates segment constraints and conflicting initial
 patterns for both marked and unmarked proposals, matching the rule shipped in
 RC.5. An RC.5 leader can still commit an unmarked proposal during a rolling
 upgrade, so a new voter must apply that proposal identically. Historical audit
-replay retains the earlier creation rule for unmarked entries. ID 1 is required
-for the new transaction and Numscript metadata rule, not for `CreateLedger`.
+replay retains the earlier creation rule for unmarked entries. `StrictAccountTypes` is
+required for the new transaction and Numscript metadata rule, not for `CreateLedger`.
 
 Forwarded preload gaps also change apply at the same boundary without a
 capability. RC.4 rejects a keyed batch carrying an order marked
@@ -322,27 +319,24 @@ the FSM call, acknowledgment and client-result order, and the persisted index
 used for replay. Mixed-version voters still apply the same entries identically.
 No capability ID, migration, wire revision, or stopped upgrade is needed.
 
-### Choosing an ID
+### Allocating an ID
 
-Pick the lowest positive ID that is neither a `CapabilityID` constant in
-`internal/infra/capabilities/capabilities.go` on `main` nor claimed by an open
-pull request. List the IDs claimed by open pull requests:
+Append the constant at the end of the `iota` block in
+`internal/infra/capabilities/capabilities.go`, add it to `SupportedIDs()`, and
+pin its value in `TestCapabilityIDsAreStable`. Never reorder or remove a
+constant: the values are persisted in Raft entries, cluster policy, and audit
+records.
 
-```bash
-for n in $(gh pr list --repo formancehq/ledger --state open --limit 200 --json number -q '.[].number'); do gh pr diff $n --repo formancehq/ledger | grep -E '^\+.*CapabilityID = [0-9]+' | sed "s/^/#$n: /"; done
-```
-
-Gaps in the sequence are safe. Code compares IDs by set membership, and policy
-validation rejects only ID 0 and duplicates; nothing counts IDs or iterates over
-a contiguous range. An ID left unused by an abandoned pull request may be taken
-by a later one, because no binary has shipped it. Two pull requests that pick
-the same ID still conflict at merge, since both edit the constant block and
-`SupportedIDs()`; renumber the one that merges second.
+The ID is final only once the pull request merges. If another capability
+merges first, the rebase conflicts on the constant block: keep `main`'s
+constants first, append yours, and renumber its pin. Documentation names a
+capability by its constant, never by its number, so it stays valid when the
+number changes.
 
 ## Rollout and recovery
 
-For capability ID 3, upgrade RC.5 to RC.6 one member at a time. The leader
-activates ID 3 only after every current member advertises support; marked
+For `RevertReversePostingOrder`, upgrade RC.5 to RC.6 one member at a time. The
+leader activates it only after every current member advertises support; marked
 reverts wait for that activation. Follow the [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
 Other incompatible features may require a stopped upgrade as listed in the
 runbook. An old leader cannot be made safe by upgrading only the other nodes

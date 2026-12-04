@@ -30,11 +30,16 @@ protocol revision 40 are unchanged.
 
 ## Release requirement from v3.0.0-rc.1
 
+This guide names capabilities by their constants in
+[`capabilities.go`](../../internal/infra/capabilities/capabilities.go), which
+maps each one to the number shown in error messages.
+
 The new transaction and Numscript account-metadata validation activates with
-capability 1 after all members advertise support. Before activation commits,
+`StrictAccountTypes` after all members advertise support. Before activation commits,
 CreateTransaction and ExecuteNumscript proposals remain unmarked and retain
 their original metadata validation. A proposal whose preparation observes
-committed activation carries ID 1 in the Raft proposal and audit entry.
+committed activation carries `StrictAccountTypes` in the Raft proposal and
+audit entry.
 An in-flight proposal prepared just before activation commits can still be
 submitted unmarked afterward; its marker determines apply and replay behavior.
 Historical unmarked proposals retain their original validation.
@@ -126,26 +131,29 @@ barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service
 port and Membership address migration first ship after the published `rc.4`.
 Keep the original PVCs and committed history.
-Reverse-order reverts use capability ID 3, distinct from ID 1 for STRICT
-account-metadata validation and ID 2 for strict signing-key creation.
-After every member runs a binary that advertises ID 3, its replicated
-activation must commit before new revert proposals can declare ID 3.
+Reverse-order reverts use `RevertReversePostingOrder`, distinct from
+`StrictAccountTypes` for STRICT account-metadata validation and
+`StrictSigningKeyCreate` for strict signing-key creation.
+After every member runs a binary that advertises `RevertReversePostingOrder`,
+its replicated activation must commit before new revert proposals can declare
+it.
 During coexistence, an RC.5 leader can still admit unmarked reverts with the
-historical posting order. An upgraded leader prepares reverts with ID 3 and
+historical posting order. An upgraded leader prepares reverts with `RevertReversePostingOrder` and
 rejects them before Raft submission while an RC.5 member lacks support.
-While an older member lacks ID 3, reverts prepared by an upgraded leader are
+While an older member lacks `RevertReversePostingOrder`, reverts prepared by an upgraded leader are
 rejected before Raft admission with gRPC `Unavailable` and
 `CAPABILITY_UNAVAILABLE` (HTTP 503).
-Once every member advertises ID 3, admission waits and re-prepares until
+Once every member advertises `RevertReversePostingOrder`, admission waits and re-prepares until
 activation commits. A request deadline can expire during that wait; retry with
 the original idempotency key after activation. Historical unmarked reverts
 replay with their original posting order,
 including their recorded audit result; the declaration does not rewrite stored
 transaction states, snapshots, backups, or audit entries. Rollback to the
 published RC.5 binary closes as soon as the first unsupported capability
-activation (ID 1, 2, or 3) commits, even before an ID 3 revert: RC.5 boots
-with an empty capability registry and rejects any active capability absent
-from that registry. IDs 1 and 2 can activate before ID 3.
+activation commits, even before a marked revert: RC.5 boots with an empty
+capability registry and rejects any active capability absent from that
+registry. `StrictAccountTypes` and `StrictSigningKeyCreate` can activate before
+`RevertReversePostingOrder`.
 Every explicit-target `UpdatePreparedQuery` order must wait until the stopped
 `rc.3` to `rc.4` upgrade completes. Even when the target value is unchanged,
 the new processor records target fields in the audit log, so old and new voters
@@ -201,17 +209,17 @@ stop all RC.4 voters and learners before starting RC.5 on the retained volumes.
 Startup migrates schema 2 to 3 atomically, then synchronizes the WAL before
 recovery, workers or listeners start. No history scan or external reconstruction
 is required. Keep the ordinary `ledger run` flags; there is no activation flag.
-This release registers capability ID 1 for STRICT account-metadata validation
+This release registers `StrictAccountTypes` for STRICT account-metadata validation
 in CreateTransaction and ExecuteNumscript. Proposals whose preparation observes
-committed activation carry ID 1. Pre-activation proposals, including those
+committed activation carry it. Pre-activation proposals, including those
 submitted after activation, remain unmarked and retain their original metadata
 validation. The persisted marker selects apply and replay behavior.
-CreateLedger retains the RC.5 live validation rule without requiring ID 1;
+CreateLedger retains the RC.5 live validation rule without requiring it;
 historical audit replay keeps the pre-RC.5 creation rule only for unmarked
 entries. Marked entries use the strengthened validation, including when
-CreateLedger and a transaction share a batch. The ID activates only after all
+CreateLedger and a transaction share a batch. The capability activates only after all
 current members advertise support.
-Capability ID 3 controls reverse-order reverts. It activates independently
+`RevertReversePostingOrder` controls reverse-order reverts. It activates independently
 after all current members advertise support; admission rejects marked reverts
 until that activation commits. Historical unmarked reverts retain their
 original posting order during apply and audit replay.
@@ -613,11 +621,11 @@ support evidence, the leader automatically requests and activates each
 supported capability. There is no activation flag or extra operator setting.
 See the [capability contract](../technical/architecture/subsystems/consensus/capabilities.md).
 
-EN-2012 adds capability 2 for strict signing-key creation on top of capability
-1 from EN-2941. Before ID 2 activates, new leaders submit unmarked
+EN-2012 adds `StrictSigningKeyCreate` for strict signing-key creation on top of
+`StrictAccountTypes` from EN-2941. Before it activates, new leaders submit unmarked
 registration proposals with historical upsert semantics. Once all voters and
 learners advertise support, automatic activation commits; subsequently
-prepared registration proposals carry ID 2 and reject duplicate IDs. A
+prepared registration proposals carry it and reject duplicate IDs. A
 proposal prepared before activation stays unmarked even if it commits later.
 Historical unmarked registrations continue to replay as upserts. No
 signing-key row migration is required. A downgraded binary cannot join after

@@ -774,9 +774,9 @@ This status correction preserves protocol revision 40 and changes no protobuf
 fields, committed state, audit records, snapshots, or backups. During a rolling
 upgrade, older nodes can still return `UNKNOWN` for this shutdown condition.
 
-A revert prepared while a cluster member lacks capability ID 3 returns
+A revert prepared while a cluster member lacks `RevertReversePostingOrder` returns
 `UNAVAILABLE` with `ErrorInfo.reason` set to `CAPABILITY_UNAVAILABLE` before
-Raft submission. Once all members advertise ID 3, admission waits for
+Raft submission. Once all members advertise it, admission waits for
 activation; its request deadline may expire during that wait. Retry the same
 request and idempotency key after activation commits. This changes status
 behavior without changing protobuf fields or protocol revision 40.

@@ -903,7 +903,7 @@ The `Retry-After` header is used to indicate when a client should retry a reques
 
 4. **gRPC `Unavailable` statuses** (`errorCode: UNAVAILABLE`) — an internal forwarding failure surfaced by the read path: a forwarded stream torn down mid-transfer (peer connection churn during a syncing follower's leader fallback), or a peer connection missing from the pool. `errorMessage` uses a generic public message.
 
-5. **Capability unavailable during upgrade** (`errorCode: CAPABILITY_UNAVAILABLE`) — a newly prepared revert requires capability ID 3 while an older member still lacks it. Once every member advertises ID 3, admission waits for activation; the request may instead reach its deadline. Retry the same request and idempotency key after activation.
+5. **Capability unavailable during upgrade** (`errorCode: CAPABILITY_UNAVAILABLE`) — a newly prepared revert requires `RevertReversePostingOrder` while an older member still lacks it. Once every member advertises it, admission waits for activation; the request may instead reach its deadline. Retry the same request and idempotency key after activation.
 
 #### Response Format
 
