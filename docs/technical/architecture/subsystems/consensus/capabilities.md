@@ -86,6 +86,11 @@ checkpoints. Native configuration and capability controls bypass this barrier. T
 conservative MVP avoids feature-specific admission predicates and closes the
 drain-release interval for every future capability. Admission retries only a
 pre-submission activation-pending rejection, after releasing preparation guards.
+A marked proposal blocked only by the proposing node's own evidence, for
+capabilities its binary implements, is also rejected as activation-pending. A
+restore discards cluster-local membership, so the restored leader has no
+committed evidence until its activation reconciler commits it through
+`RefreshSelfMembership`; marked writes wait for that commit instead of failing.
 New membership announcements must support active IDs. Before activation is
 submitted, an incompatible membership change may win serialization; the final
 support check then refuses activation. After submission, membership waits for
@@ -131,6 +136,26 @@ proposals without ID 3 swap directions in their original sequence. The audit
 entry retains this declaration for replay after WAL compaction. The client
 request and service protocol revision are unchanged. ID 1 remains exclusively
 assigned to `StrictAccountTypes`.
+
+Capability ID 6 (`TransactionUpdatedAt`) marks proposals that change an
+existing transaction: a transaction-target SaveMetadata or DeleteMetadata, a
+RevertTransaction, and the mirror SavedMetadata, DeletedMetadata and
+RevertedTransaction entries. A marked order stamps
+`TransactionState.updated_at` on the changed transaction with the proposal's
+effective date, or with the source v2 log date for a mirror entry. As in v2,
+only a change stamps: a save must add a key or change a value, and a mirror
+delete must remove an existing key. A marked mirror metadata entry on a
+transaction without a source date is rejected. Reads serve the stamp as the
+transaction's `updatedAt` and fall back to the creation log value when it is
+absent. Unmarked orders never stamp, so a change committed before activation
+leaves `updatedAt` at the creation stamp; existing data is not backfilled.
+The capability exists because binaries without it do not write the field: an
+unmarked proposal applies identically on old and new voters. The checker
+re-derives the stamp from the chain-bound order of each marked audit entry.
+
+IDs 1 and 6 are each selected from their own committed activation: a proposal
+carrying both a transaction create and a transaction update declares ID 1
+only when ID 1 is active and ID 6 only when ID 6 is active.
 
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.

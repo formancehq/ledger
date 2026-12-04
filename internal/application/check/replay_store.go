@@ -43,6 +43,10 @@ const (
 	txOpSetMeta    = 0x03 // [txOpSetMeta][key\x00][marshaledMetadataValue]
 	txOpDeleteMeta = 0x04 // [txOpDeleteMeta][key string]
 	txOpBatch      = 0x05 // [txOpBatch][(uint32 len)(op)]* — ordered ops deferred by a partial merge (includesBase=false)
+	txOpUpdatedAt  = 0x06 // [txOpUpdatedAt][uint64 updatedAt]
+	// Metadata ops that also stamp updatedAt when they change the transaction.
+	txOpSetMetaStamped    = 0x07 // [txOpSetMetaStamped][uint64 updatedAt][key\x00][marshaledMetadataValue]
+	txOpDeleteMetaStamped = 0x08 // [txOpDeleteMetaStamped][uint64 updatedAt][key string]
 )
 
 // replayStore is a temporary Pebble DB that stores replay state (volumes,
@@ -351,8 +355,10 @@ func (s *replayStore) SetRevertedBy(canonicalKey []byte, revertTxID uint64, reve
 	return s.db.Merge(key, buf, pebble.NoSync)
 }
 
-// SaveTxMetadata records a metadata upsert on a transaction via merge (no read).
-func (s *replayStore) SaveTxMetadata(canonicalKey []byte, metadata map[string]*commonpb.MetadataValue) error {
+// SaveTxMetadata records a metadata upsert on a transaction via merge (no
+// read). A non-nil updatedAt is stamped by the fold when a key is new or its
+// value differs.
+func (s *replayStore) SaveTxMetadata(canonicalKey []byte, metadata map[string]*commonpb.MetadataValue, updatedAt *commonpb.Timestamp) error {
 	key := replayKey(replayPrefixTransaction, canonicalKey)
 
 	for metaKey, metaValue := range metadata {
@@ -366,12 +372,16 @@ func (s *replayStore) SaveTxMetadata(canonicalKey []byte, metadata map[string]*c
 			}
 		}
 
-		// [txOpSetMeta][key\x00][marshaledMetadataValue]
-		buf := make([]byte, 1+len(metaKey)+1+len(valueBytes))
-		buf[0] = txOpSetMeta
-		copy(buf[1:], metaKey)
-		buf[1+len(metaKey)] = 0x00
-		copy(buf[1+len(metaKey)+1:], valueBytes)
+		buf := make([]byte, 0, 1+8+len(metaKey)+1+len(valueBytes))
+		if updatedAt == nil {
+			buf = append(buf, txOpSetMeta)
+		} else {
+			buf = append(buf, txOpSetMetaStamped)
+			buf = binary.BigEndian.AppendUint64(buf, updatedAt.GetData())
+		}
+		buf = append(buf, metaKey...)
+		buf = append(buf, 0x00)
+		buf = append(buf, valueBytes...)
 
 		if err := s.db.Merge(key, buf, pebble.NoSync); err != nil {
 			return err
@@ -381,13 +391,30 @@ func (s *replayStore) SaveTxMetadata(canonicalKey []byte, metadata map[string]*c
 	return nil
 }
 
-// deleteTxMetadata records a metadata deletion on a transaction via merge (no read).
-func (s *replayStore) DeleteTxMetadata(canonicalKey []byte, metaKey string) error {
+// DeleteTxMetadata records a metadata deletion on a transaction via merge (no
+// read). A non-nil updatedAt is stamped by the fold when the key exists.
+func (s *replayStore) DeleteTxMetadata(canonicalKey []byte, metaKey string, updatedAt *commonpb.Timestamp) error {
 	key := replayKey(replayPrefixTransaction, canonicalKey)
 
-	buf := make([]byte, 1+len(metaKey))
-	buf[0] = txOpDeleteMeta
-	copy(buf[1:], metaKey)
+	buf := make([]byte, 0, 1+8+len(metaKey))
+	if updatedAt == nil {
+		buf = append(buf, txOpDeleteMeta)
+	} else {
+		buf = append(buf, txOpDeleteMetaStamped)
+		buf = binary.BigEndian.AppendUint64(buf, updatedAt.GetData())
+	}
+	buf = append(buf, metaKey...)
+
+	return s.db.Merge(key, buf, pebble.NoSync)
+}
+
+// SetTxUpdatedAt records the date of a later change to a transaction via merge (no read).
+func (s *replayStore) SetTxUpdatedAt(canonicalKey []byte, updatedAt *commonpb.Timestamp) error {
+	key := replayKey(replayPrefixTransaction, canonicalKey)
+
+	buf := make([]byte, 1+8)
+	buf[0] = txOpUpdatedAt
+	binary.BigEndian.PutUint64(buf[1:], updatedAt.GetData())
 
 	return s.db.Merge(key, buf, pebble.NoSync)
 }
@@ -612,9 +639,14 @@ func (m *txMerger) Finish(includesBase bool) ([]byte, io.Closer, error) {
 				state.RevertedAt = &commonpb.Timestamp{Data: binary.BigEndian.Uint64(op[10:18])}
 			}
 
-		case txOpSetMeta:
-			// Wire format: [key\x00][marshaledMetadataValue]
-			payload := op[1:]
+		case txOpSetMeta, txOpSetMetaStamped:
+			// Wire format: [key\x00][marshaledMetadataValue], after the
+			// updatedAt of a stamped op.
+			payload, updatedAt, err := splitStampedTxOp(op, txOpSetMetaStamped)
+			if err != nil {
+				return nil, nil, err
+			}
+
 			before, after, ok := bytes.Cut(payload, []byte{0x00})
 			if !ok {
 				return nil, nil, errors.New("txOpSetMeta missing null separator")
@@ -630,16 +662,36 @@ func (m *txMerger) Finish(includesBase bool) ([]byte, io.Closer, error) {
 				}
 			}
 
+			if old, exists := state.GetMetadata()[metaKey]; updatedAt != nil && (!exists || !old.EqualVT(value)) {
+				state.UpdatedAt = updatedAt
+			}
+
 			if state.Metadata == nil {
 				state.Metadata = make(map[string]*commonpb.MetadataValue)
 			}
 
 			state.Metadata[metaKey] = value
 
-		case txOpDeleteMeta:
-			metaKey := string(op[1:])
+		case txOpDeleteMeta, txOpDeleteMetaStamped:
+			payload, updatedAt, err := splitStampedTxOp(op, txOpDeleteMetaStamped)
+			if err != nil {
+				return nil, nil, err
+			}
+
+			metaKey := string(payload)
+
+			if _, exists := state.GetMetadata()[metaKey]; updatedAt != nil && exists {
+				state.UpdatedAt = updatedAt
+			}
 
 			delete(state.GetMetadata(), metaKey)
+
+		case txOpUpdatedAt:
+			if len(op) < 9 {
+				return nil, nil, fmt.Errorf("txOpUpdatedAt too short: %d bytes", len(op))
+			}
+
+			state.UpdatedAt = &commonpb.Timestamp{Data: binary.BigEndian.Uint64(op[1:9])}
 
 		case txOpFinalized:
 			// A resolved snapshot supersedes every older operand, so reset before
@@ -668,6 +720,20 @@ func (m *txMerger) Finish(includesBase bool) ([]byte, io.Closer, error) {
 	copy(result[1:], data)
 
 	return result, nil, nil
+}
+
+// splitStampedTxOp returns op's payload and, when op carries the stamped tag,
+// the updatedAt that precedes the payload.
+func splitStampedTxOp(op []byte, stampedTag byte) ([]byte, *commonpb.Timestamp, error) {
+	if op[0] != stampedTag {
+		return op[1:], nil, nil
+	}
+
+	if len(op) < 9 {
+		return nil, nil, fmt.Errorf("stamped tx op 0x%02x too short: %d bytes", stampedTag, len(op))
+	}
+
+	return op[9:], &commonpb.Timestamp{Data: binary.BigEndian.Uint64(op[1:9])}, nil
 }
 
 // flattenTxOps expands any txOpBatch operand into its constituent ops in order,

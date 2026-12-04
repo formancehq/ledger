@@ -51,6 +51,7 @@ func (t *txRecord) Timestamp() *commonpb.Timestamp               { return t.time
 func (t *txRecord) InsertedAt() *commonpb.Timestamp              { return t.insertedAt }
 func (t *txRecord) RevertedBy() uint64                           { return t.revertedBy }
 func (t *txRecord) RevertedAt() *commonpb.Timestamp              { return t.revertedAt }
+func (t *txRecord) Changed() bool                                { return t.changed }
 func (t *txRecord) RevertsTransaction() uint64                   { return t.revertsTransaction }
 func (t *txRecord) Scripted() bool                               { return t.scripted }
 func (t *txRecord) Template() string                             { return t.template }

@@ -274,7 +274,7 @@ func TestReplayStoreTransactionSaveMeta(t *testing.T) {
 	key := []byte("ledger\x00tx:1")
 
 	require.NoError(t, rs.CreateTransaction(key, 1, nil, nil, nil, 0))
-	require.NoError(t, rs.SaveTxMetadata(key, strMetaMap("env", "staging")))
+	require.NoError(t, rs.SaveTxMetadata(key, strMetaMap("env", "staging"), nil))
 
 	state := readTransaction(t, rs, key)
 	require.Len(t, state.GetMetadata(), 1)
@@ -290,7 +290,7 @@ func TestReplayStoreTransactionSaveMetaOverwrite(t *testing.T) {
 	meta := strMetaMap("env", "dev")
 
 	require.NoError(t, rs.CreateTransaction(key, 1, nil, meta, nil, 0))
-	require.NoError(t, rs.SaveTxMetadata(key, strMetaMap("env", "prod")))
+	require.NoError(t, rs.SaveTxMetadata(key, strMetaMap("env", "prod"), nil))
 
 	state := readTransaction(t, rs, key)
 	require.Len(t, state.GetMetadata(), 1)
@@ -306,7 +306,7 @@ func TestReplayStoreTransactionDeleteMeta(t *testing.T) {
 	meta := strMetaMap("env", "prod", "region", "eu")
 
 	require.NoError(t, rs.CreateTransaction(key, 1, nil, meta, nil, 0))
-	require.NoError(t, rs.DeleteTxMetadata(key, "env"))
+	require.NoError(t, rs.DeleteTxMetadata(key, "env", nil))
 
 	state := readTransaction(t, rs, key)
 	require.Len(t, state.GetMetadata(), 1)
@@ -323,13 +323,13 @@ func TestReplayStoreTransactionFullLifecycle(t *testing.T) {
 	require.NoError(t, rs.CreateTransaction(key, 1, nil, strMetaMap("type", "payment"), nil, 0))
 
 	// Add metadata
-	require.NoError(t, rs.SaveTxMetadata(key, strMetaMap("status", "pending")))
+	require.NoError(t, rs.SaveTxMetadata(key, strMetaMap("status", "pending"), nil))
 
 	// Overwrite metadata
-	require.NoError(t, rs.SaveTxMetadata(key, strMetaMap("status", "completed")))
+	require.NoError(t, rs.SaveTxMetadata(key, strMetaMap("status", "completed"), nil))
 
 	// Delete metadata
-	require.NoError(t, rs.DeleteTxMetadata(key, "type"))
+	require.NoError(t, rs.DeleteTxMetadata(key, "type", nil))
 
 	// Revert
 	revertedAt := &commonpb.Timestamp{Data: 1_800_000_000_000_000}
@@ -451,11 +451,48 @@ func TestReplayStoreDeleteSurvivesCompaction(t *testing.T) {
 		append([]byte{txOpFinalized}, baseData...), pebble.NoSync))
 	require.NoError(t, rs.db.Flush())
 
-	require.NoError(t, rs.DeleteTxMetadata(txKey, "k0"))
+	require.NoError(t, rs.DeleteTxMetadata(txKey, "k0", nil))
 	require.NoError(t, rs.db.Flush())
 
 	require.NoError(t, rs.db.Compact(context.Background(), []byte{replayPrefixTransaction}, []byte{replayPrefixTransaction + 1}, true))
 
 	state := readTransaction(t, rs, txKey)
 	require.Empty(t, state.GetMetadata(), "the delete of k0 must survive flush + compaction")
+}
+
+// Stamped metadata ops set updated_at only when they change the transaction.
+func TestReplayStoreStampedTxMetadata(t *testing.T) {
+	t.Parallel()
+
+	rs, err := newReplayStore()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rs.Close() })
+
+	key := []byte("tx-stamped")
+	require.NoError(t, rs.CreateTransaction(key, 1, nil, strMetaMap("k", "v"), nil, 0))
+
+	stamp := func(n uint64) *commonpb.Timestamp { return &commonpb.Timestamp{Data: n} }
+	read := func() *commonpb.TransactionState {
+		t.Helper()
+		value, closer, err := rs.db.Get(replayKey(replayPrefixTransaction, key))
+		require.NoError(t, err)
+		defer func() { _ = closer.Close() }()
+		require.Equal(t, byte(txOpFinalized), value[0])
+		state := &commonpb.TransactionState{}
+		require.NoError(t, state.UnmarshalVT(value[1:]))
+
+		return state
+	}
+
+	require.NoError(t, rs.SaveTxMetadata(key, strMetaMap("k", "v"), stamp(10)))
+	require.Nil(t, read().GetUpdatedAt(), "saving the current value changes nothing")
+
+	require.NoError(t, rs.DeleteTxMetadata(key, "absent", stamp(11)))
+	require.Nil(t, read().GetUpdatedAt(), "deleting an absent key changes nothing")
+
+	require.NoError(t, rs.SaveTxMetadata(key, strMetaMap("k", "w"), stamp(12)))
+	require.Equal(t, uint64(12), read().GetUpdatedAt().GetData())
+
+	require.NoError(t, rs.DeleteTxMetadata(key, "k", stamp(13)))
+	require.Equal(t, uint64(13), read().GetUpdatedAt().GetData())
 }

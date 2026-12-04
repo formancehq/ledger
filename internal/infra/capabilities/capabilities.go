@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -23,21 +22,12 @@ const (
 	StrictAccountTypes        CapabilityID = 1
 	StrictSigningKeyCreate    CapabilityID = 2
 	RevertReversePostingOrder CapabilityID = 3
+	TransactionUpdatedAt      CapabilityID = 6
 )
-
-// PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
-type PreparedProposal struct {
-	required []CapabilityID
-}
-
-// RequiredCapabilities returns a defensive copy of the derived declaration.
-func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
-	return slices.Clone(p.required)
-}
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, TransactionUpdatedAt}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
@@ -127,26 +117,43 @@ func RequiresRevertReversePostingOrder(order *raftcmdpb.Order) bool {
 	return order.GetLedgerScoped().GetApply().GetRevertTransaction() != nil
 }
 
-// PrepareProposal stamps all semantic dependencies, regardless of activation.
-// It is used by tests that construct a committed proposal directly.
-func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
-	if proposal == nil {
-		return PreparedProposal{}, fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
+// UpdatesExistingTransaction identifies orders that rewrite the state of a
+// transaction created by an earlier order.
+func UpdatesExistingTransaction(order *raftcmdpb.Order) bool {
+	ledgerScoped := order.GetLedgerScoped()
+	apply := ledgerScoped.GetApply()
+	if apply.GetRevertTransaction() != nil ||
+		targetsTransaction(apply.GetAddMetadata().GetTarget()) ||
+		targetsTransaction(apply.GetDeleteMetadata().GetTarget()) {
+		return true
 	}
-	proposal.RequiredCapabilities = nil
-	var required []CapabilityID
-	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
-		required = append(required, StrictAccountTypes)
-	}
-	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictSigningKeyCreate) {
-		required = append(required, StrictSigningKeyCreate)
-	}
-	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresRevertReversePostingOrder) {
-		required = append(required, RevertReversePostingOrder)
-	}
-	proposal.RequiredCapabilities = IDsAsUint32(required)
+	entry := ledgerScoped.GetMirrorIngest().GetEntry()
 
-	return PreparedProposal{required: required}, nil
+	return entry.GetRevertedTransaction() != nil ||
+		targetsTransaction(entry.GetSavedMetadata().GetTarget()) ||
+		targetsTransaction(entry.GetDeletedMetadata().GetTarget())
+}
+
+func targetsTransaction(target *commonpb.Target) bool {
+	_, ok := target.GetTarget().(*commonpb.Target_TransactionId)
+
+	return ok
+}
+
+// Requires reports whether order may need the marked apply rule of id.
+func Requires(id CapabilityID, order *raftcmdpb.Order) bool {
+	switch id {
+	case StrictAccountTypes:
+		return RequiresStrictAccountTypes(order)
+	case StrictSigningKeyCreate:
+		return RequiresStrictSigningKeyCreate(order)
+	case RevertReversePostingOrder:
+		return RequiresRevertReversePostingOrder(order)
+	case TransactionUpdatedAt:
+		return UpdatesExistingTransaction(order)
+	default:
+		return false
+	}
 }
 
 func (s State) Validate() error {
@@ -182,6 +189,18 @@ func ActiveIDs(policy *commonpb.ClusterPolicy) []uint32 {
 		}
 	}
 	slices.Sort(active)
+
+	return active
+}
+
+// Active returns the typed active capability IDs from a committed policy in
+// ascending order.
+func Active(policy *commonpb.ClusterPolicy) []CapabilityID {
+	ids := ActiveIDs(policy)
+	active := make([]CapabilityID, len(ids))
+	for i, id := range ids {
+		active[i] = CapabilityID(id)
+	}
 
 	return active
 }

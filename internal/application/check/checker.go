@@ -26,6 +26,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	domainreplay "github.com/formancehq/ledger/v3/internal/domain/replay"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
@@ -627,7 +628,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 					if payload.Apply.GetLog() != nil && payload.Apply.GetLog().GetData() != nil {
 						verifySavedMetadataAgainstAuditedOrder(ledgerName, seq, payload.Apply.GetLog().GetData(), chainBound, callback)
 
-						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, payload.Apply.GetLog().GetData(), payload.Apply.GetLog().GetDate(), replayWriter, rawLedgerTypes, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
+						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, payload.Apply.GetLog().GetData(), payload.Apply.GetLog().GetDate(), auditExpected.transactionUpdatedAt[seq], replayWriter, rawLedgerTypes, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
 							return nil, fmt.Errorf("replaying log %d: %w", seq, err)
 						}
 
@@ -819,7 +820,9 @@ func (c *Checker) compareProjections(ctx context.Context, snap dal.PebbleReader,
 	// deleted from the replay store must be absent from the live store too.
 	c.compareVolumes(ctx, snap, replay, excluded, callback)
 	c.compareMetadata(ctx, snap, replay, callback)
-	c.compareTransactions(ctx, snap, replay, callback)
+	// A truncated audit fold yields no updated_at expectation past the break.
+	_, auditComplete := bounds.auditedBound()
+	c.compareTransactions(ctx, snap, replay, auditComplete, callback)
 
 	c.compareIndexes(compareIndexesScope{
 		reader:          snap,
@@ -1749,7 +1752,11 @@ func (c *Checker) compareMetadata(ctx context.Context, reader dal.PebbleReader, 
 // undetected. The fix in #347 widens allKeys to the union with live and
 // instruments every abort path with an error event so that swallowed
 // iterator/unmarshal failures cannot make the check look clean.
-func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleReader, replay *replayStore, callback func(*servicepb.CheckStoreEvent)) int {
+//
+// compareUpdatedAt is false when the audit fold is incomplete: updated_at is
+// then excluded on both sides because its expectation comes from the audit
+// chain alone.
+func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleReader, replay *replayStore, compareUpdatedAt bool, callback func(*servicepb.CheckStoreEvent)) int {
 	errorCount := 0
 
 	emitErr := func(msg string) {
@@ -1890,6 +1897,9 @@ func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleRead
 		// todo: this should be handled at source
 		normalizeTransactionState(expected)
 		normalizeTransactionState(actualState)
+		if !compareUpdatedAt {
+			expected.UpdatedAt, actualState.UpdatedAt = nil, nil
+		}
 
 		if !proto.Equal(expected, actualState) {
 			callback(errorEventWithTx(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH,
@@ -2108,6 +2118,10 @@ type auditVerification struct {
 	boundaries auditBoundaryExpectation
 	skippable  map[uint64]*expectedSkippableOrder
 	logs       map[uint64]*commonpb.Log
+	// transactionUpdatedAt is the updated_at each log's chain-bound order
+	// stamps on the existing transaction it changes, keyed by log sequence.
+	// Only orders marked with capability TransactionUpdatedAt stamp one.
+	transactionUpdatedAt map[uint64]*commonpb.Timestamp
 }
 
 func (c *Checker) verifyAuditHashChain(
@@ -2151,7 +2165,7 @@ func (c *Checker) verifyAuditHashChain(
 		// every stored outcome is fabricated and must be reported.
 		hasVerifiedRange = true
 	)
-	result := &auditVerification{skippable: expectedSkippable, logs: expectedLogs}
+	result := &auditVerification{skippable: expectedSkippable, logs: expectedLogs, transactionUpdatedAt: make(map[uint64]*commonpb.Timestamp)}
 
 	for {
 		entry, err := auditCursor.Next()
@@ -2373,6 +2387,10 @@ func (c *Checker) verifyAuditHashChain(
 				// An incomplete replay cannot substantiate final ledger policy.
 				folds.ledgerPolicy.liveTruncated = true
 				markUnreplayedExecutionMetadata(items, decoded, chainBound)
+			}
+
+			if slices.Contains(entry.GetRequiredCapabilities(), uint32(capabilities.TransactionUpdatedAt)) {
+				collectTransactionUpdatedAt(items, decoded, success, entry.GetTimestamp(), result.transactionUpdatedAt)
 			}
 
 			// Fold signing orders from this successful entry, over the SAME fresh-log
@@ -2714,6 +2732,29 @@ func newChainBoundState() *chainBoundState {
 		nextTxID:                    make(map[string]uint64),
 		ledgerCreationSeen:          make(map[string]struct{}),
 		maxMirrorV2LogID:            make(map[string]uint64),
+	}
+}
+
+// collectTransactionUpdatedAt records, for each fresh log of a marked entry,
+// the updated_at its order stamps on the existing transaction it changes: the
+// proposal date for a native order and the source v2 log date for a mirror
+// ingest.
+func collectTransactionUpdatedAt(items []*auditpb.AuditItem, decoded []*raftcmdpb.Order, success *auditpb.AuditSuccess, proposalDate *commonpb.Timestamp, out map[uint64]*commonpb.Timestamp) {
+	for i, item := range items {
+		logSeq := item.GetLogSequence()
+		if logSeq == 0 || logSeq < success.GetMinLogSequence() || logSeq > success.GetMaxLogSequence() {
+			continue
+		}
+
+		if !capabilities.UpdatesExistingTransaction(decoded[i]) {
+			continue
+		}
+
+		if mirror := decoded[i].GetLedgerScoped().GetMirrorIngest(); mirror != nil {
+			out[logSeq] = mirror.GetEntry().GetDate()
+		} else {
+			out[logSeq] = proposalDate
+		}
 	}
 }
 

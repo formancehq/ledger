@@ -34,6 +34,7 @@ Examples:
 
 	cmdutil.AddLedgerFlag(cmd)
 	cmd.Flags().StringArrayP("metadata", "m", nil, "Metadata key=value pairs (can be repeated)")
+	cmd.Flags().String("idempotency-key", "", "Batch idempotency key, recorded in the audit entry")
 	cmdutil.AddOutputFlags(cmd)
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 

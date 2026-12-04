@@ -469,5 +469,50 @@ var _ = Describe("Metadata", Ordered, func() {
 			Expect(originalTx.Transaction.Reverted).To(BeTrue())
 			Expect(commonpb.MetadataToGoMap(originalTx.Transaction.Metadata)["original"]).To(Equal("true"))
 		})
+
+		It("Should move updatedAt to the date of each later change to the transaction", func() {
+			applyOne := func(req *servicepb.Request) *commonpb.LedgerLog {
+				resp, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("", req))
+				Expect(err).To(Succeed())
+				Expect(resp.Logs).To(HaveLen(1))
+				return resp.Logs[0].GetPayload().GetApply().GetLog()
+			}
+			readBack := func(id uint64) *commonpb.Transaction {
+				resp, err := sharedClient.GetTransaction(sharedCtx, &servicepb.GetTransactionRequest{
+					Ledger:        ledgerName,
+					TransactionId: id,
+				})
+				Expect(err).To(Succeed())
+				return resp.Transaction
+			}
+
+			created := applyOne(actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{
+				actions.NewPosting("world", "updated-at", big.NewInt(100), "USD"),
+			}, nil, nil))
+			txID := created.GetData().GetCreatedTransaction().GetTransaction().GetId()
+			insertedAt := readBack(txID).GetInsertedAt().AsTime()
+			Expect(insertedAt).To(Equal(created.GetDate().AsTime()))
+
+			updatedAt := insertedAt
+			for _, step := range []struct {
+				name      string
+				req       *servicepb.Request
+				unchanged bool
+			}{
+				{name: "save metadata", req: actions.SaveTransactionMetadataAction(ledgerName, txID, map[string]string{"k": "v"})},
+				{name: "save the same value", req: actions.SaveTransactionMetadataAction(ledgerName, txID, map[string]string{"k": "v"}), unchanged: true},
+				{name: "delete metadata", req: actions.DeleteTransactionMetadataAction(ledgerName, txID, "k")},
+				{name: "revert", req: actions.RevertTransactionAction(ledgerName, txID, false, false, nil)},
+			} {
+				written := applyOne(step.req)
+				if !step.unchanged {
+					updatedAt = written.GetDate().AsTime()
+				}
+				tx := readBack(txID)
+				Expect(tx.GetInsertedAt().AsTime()).To(Equal(insertedAt), step.name)
+				Expect(tx.GetUpdatedAt().AsTime()).To(Equal(updatedAt), step.name)
+				Expect(tx.GetUpdatedAt().AsTime().Time).To(BeTemporally(">", insertedAt.Time), step.name)
+			}
+		})
 	})
 })

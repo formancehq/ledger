@@ -174,6 +174,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	// compensating transaction and the effective time it was reverted.
 	origState.RevertedByTransaction = revertTxID
 	origState.RevertedAt = revertTimestamp
+	ctx.stampTransactionUpdate(origState)
 	s.TransactionStates().Put(txKey, origState)
 
 	// Store the revert transaction's state (include metadata from the revert

@@ -12,6 +12,8 @@ import (
 // ReplayLedgerLog updates expected state in the writer based on a ledger log payload.
 // date is the enclosing LedgerLog's date — the apply-time effective date a
 // replayed CreateIndex stamps on its registry row.
+// transactionUpdatedAt is the updated_at the log's order stamped on the
+// existing transaction it changed, or nil when it stamped none.
 // rawLedgerTypes tracks the raw account type map for add/remove mutations.
 // ledgerAccountTypes tracks pre-compiled account types for ephemeral purge simulation.
 //
@@ -22,6 +24,7 @@ func ReplayLedgerLog(
 	seq uint64,
 	payload *commonpb.LedgerLogPayload,
 	date *commonpb.Timestamp,
+	transactionUpdatedAt *commonpb.Timestamp,
 	w Writer,
 	rawLedgerTypes map[string]map[string]*commonpb.AccountType,
 	ledgerAccountTypes map[string][]accounttype.CompiledType,
@@ -144,6 +147,12 @@ func ReplayLedgerLog(
 			return fmt.Errorf("putting revert marker for tx %d: %w", p.RevertedTransaction.GetRevertedTransactionId(), err)
 		}
 
+		if transactionUpdatedAt != nil {
+			if err := w.SetTxUpdatedAt(origTxCanonical, transactionUpdatedAt); err != nil {
+				return fmt.Errorf("setting updated_at for tx %d: %w", p.RevertedTransaction.GetRevertedTransactionId(), err)
+			}
+		}
+
 		revertTxCanonical := domain.TransactionKey{LedgerName: ledger, ID: revertTx.GetId()}.Bytes()
 
 		if err := w.CreateTransaction(revertTxCanonical, seq, revertTx.GetTimestamp(), revertTx.GetMetadata(), revertTx.GetPostings(), p.RevertedTransaction.GetRevertedTransactionId()); err != nil {
@@ -184,7 +193,7 @@ func ReplayLedgerLog(
 			if len(p.SavedMetadata.GetMetadata()) > 0 {
 				txCanonical := domain.TransactionKey{LedgerName: ledger, ID: target.TransactionId}.Bytes()
 
-				if err := w.SaveTxMetadata(txCanonical, p.SavedMetadata.GetMetadata()); err != nil {
+				if err := w.SaveTxMetadata(txCanonical, p.SavedMetadata.GetMetadata(), transactionUpdatedAt); err != nil {
 					return fmt.Errorf("saving tx metadata for tx %d: %w", target.TransactionId, err)
 				}
 			}
@@ -211,7 +220,7 @@ func ReplayLedgerLog(
 		case *commonpb.Target_TransactionId:
 			txCanonical := domain.TransactionKey{LedgerName: ledger, ID: target.TransactionId}.Bytes()
 
-			if err := w.DeleteTxMetadata(txCanonical, p.DeletedMetadata.GetKey()); err != nil {
+			if err := w.DeleteTxMetadata(txCanonical, p.DeletedMetadata.GetKey(), transactionUpdatedAt); err != nil {
 				return fmt.Errorf("deleting tx metadata for tx %d: %w", target.TransactionId, err)
 			}
 		}

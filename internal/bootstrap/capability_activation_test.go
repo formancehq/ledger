@@ -121,7 +121,7 @@ func TestCapabilityActivationRechecksMembershipAfterDiscovery(t *testing.T) {
 		policy, err := query.ReadClusterPolicy(store)
 		require.NoError(t, err)
 
-		return nil, validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, supported)
+		return nil, validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, 1, supported)
 	}
 	err := activateReadyCapabilities(t.Context(), admit, store, func() bool { return true }, func() []capabilities.Member { return members }, supported)
 	require.ErrorIs(t, err, capabilities.ErrCapabilityUnsupported)
