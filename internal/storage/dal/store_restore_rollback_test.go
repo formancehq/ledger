@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/cockroachdb/pebble/v2"
 	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -33,6 +34,30 @@ func (f *failOnceOnLiveLock) Lock(name string) (io.Closer, error) {
 	return f.FS.Lock(name)
 }
 
+func TestStoreWithBlockCacheKeepsIndependentReference(t *testing.T) {
+	t.Parallel()
+
+	cache := pebble.NewCache(1 << 20)
+	logger := logging.FromContext(logging.TestingContext())
+	meter := noop.NewMeterProvider().Meter("test")
+	first, firstErr := NewStore(t.TempDir(), logger, meter, DefaultConfig(), WithBlockCache(cache))
+	// The second constructor must be able to use the caller's reference
+	// after the first store closes.
+	if firstErr != nil {
+		cache.Unref()
+		require.NoError(t, firstErr)
+	}
+	require.NoError(t, first.Close())
+	require.NoError(t, first.Close())
+
+	second, secondErr := NewStore(t.TempDir(), logger, meter, DefaultConfig(), WithBlockCache(cache))
+	cache.Unref()
+	require.NoError(t, secondErr)
+	t.Cleanup(func() { require.NoError(t, second.Close()) })
+	require.Same(t, cache, second.reopenOptions.Cache)
+	require.NoError(t, second.Flush())
+}
+
 func TestRestoreCheckpoint_RetriesAfterPublishedReopenFails(t *testing.T) {
 	t.Parallel()
 
@@ -45,9 +70,9 @@ func TestRestoreCheckpoint_RetriesAfterPublishedReopenFails(t *testing.T) {
 	checkpointID, err := s.CreateSnapshot()
 	require.NoError(t, err)
 
-	require.True(t, s.opts.IsDefined())
-	opts := s.opts.Value()
-	blockCache := opts.Cache
+	require.False(t, s.closed)
+	opts := s.reopenOptions
+	blockCache := s.ownedBlockCache
 	require.NotNil(t, blockCache)
 	reopenErr := errors.New("injected post-publish reopen failure")
 	fs := &failOnceOnLiveLock{
@@ -63,8 +88,9 @@ func TestRestoreCheckpoint_RetriesAfterPublishedReopenFails(t *testing.T) {
 	require.True(t, fs.fired)
 	_, _, err = s.Get(key)
 	require.ErrorIs(t, err, ErrStoreClosed, "the attempted reopen left no active database")
-	require.True(t, s.opts.IsDefined(), "the restore remains retryable")
-	require.Same(t, blockCache, s.opts.Value().Cache, "the store still owns its cache")
+	require.False(t, s.closed, "the restore remains retryable")
+	require.Same(t, opts, s.reopenOptions)
+	require.Same(t, blockCache, s.ownedBlockCache, "the store still owns its cache")
 
 	require.NoError(t, s.RestoreCheckpoint(checkpointID))
 	got, closer, err := s.Get(key)
@@ -75,7 +101,8 @@ func TestRestoreCheckpoint_RetriesAfterPublishedReopenFails(t *testing.T) {
 	require.NoDirExists(t, filepath.Join(s.DataDir(), liveDiscardDir))
 
 	require.NoError(t, s.Close())
-	require.False(t, s.opts.IsDefined(), "terminal close consumes the options")
+	require.True(t, s.closed)
+	require.Nil(t, s.ownedBlockCache)
 	require.NoError(t, s.Close())
 	require.ErrorIs(t, s.RestoreCheckpoint(checkpointID), ErrStoreClosed)
 }

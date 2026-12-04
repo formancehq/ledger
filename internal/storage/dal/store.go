@@ -25,7 +25,6 @@ import (
 	"github.com/formancehq/invariants"
 
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
-	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 )
 
 // ErrStoreClosed is returned when a store operation is attempted after the
@@ -145,7 +144,9 @@ type Store struct {
 	dbMu              sync.RWMutex // protects DB lifecycle (RestoreCheckpoint, Close)
 	snapshotMu        sync.Mutex   // serializes checkpoint creation (currentCheckPoint counter)
 	db                *pebble.DB
-	opts              kv.Optional[*pebble.Options] // Some owns the provided Cache and permits a restore retry even with no open DB
+	reopenOptions     *pebble.Options // retained during restore, even when db is nil
+	ownedBlockCache   *pebble.Cache   // one Store reference, separate from the open DB
+	closed            bool            // terminal; guarded by dbMu
 	logger            logging.Logger
 	dataDir           string
 	currentCheckPoint uint64
@@ -439,16 +440,41 @@ func ZonePrefixUpperBound(zone, sub byte) []byte {
 	return PrefixUpperBound([]byte{zone, sub})
 }
 
-// NewStore creates a new Store instance.
+// StoreOption configures construction of a managed Pebble store.
+type StoreOption func(*storeConfig)
+
+type storeConfig struct {
+	blockCache *pebble.Cache
+}
+
+// WithBlockCache uses a caller-provided Pebble block cache. The store acquires
+// its own reference; the caller remains responsible for its original reference.
+// A nil cache uses the default selected by Config.CacheSize.
+func WithBlockCache(cache *pebble.Cache) StoreOption {
+	return func(cfg *storeConfig) { cfg.blockCache = cache }
+}
+
+// NewStore opens the managed Pebble store at dataDir.
 func NewStore(
 	dataDir string,
 	logger logging.Logger,
 	meter metric.Meter,
 	cfg Config,
+	options ...StoreOption,
 ) (*Store, error) {
+	var construction storeConfig
+	for _, option := range options {
+		option(&construction)
+	}
+
 	stallState := NewWriteStallState()
 	pebbleLogger := NewPebbleLogger(logger)
-	blockCache := pebble.NewCache(cfg.CacheSize)
+	blockCache := construction.blockCache
+	if blockCache == nil {
+		blockCache = pebble.NewCache(cfg.CacheSize)
+	} else {
+		blockCache.Ref()
+	}
 	storeOwnsCache := false
 	defer func() {
 		if !storeOwnsCache {
@@ -624,7 +650,8 @@ func NewStore(
 	}
 
 	store := &Store{
-		opts:                    kv.Some(opts),
+		reopenOptions:           opts,
+		ownedBlockCache:         blockCache,
 		logger:                  logger.WithField("cmp", "pebble"),
 		dataDir:                 dataDir,
 		currentCheckPoint:       latestCheckpointID,
@@ -844,13 +871,15 @@ func (s *Store) Close() error {
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
 
-	owned := s.opts
-	s.opts = kv.None[*pebble.Options]()
-	if owned.IsDefined() {
-		if cache := owned.Value().Cache; cache != nil {
-			// Release the Store's reference once, after closing the active DB.
-			defer cache.Unref()
-		}
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	s.reopenOptions = nil
+	if cache := s.ownedBlockCache; cache != nil {
+		// Release the Store's reference once, after closing the active DB.
+		s.ownedBlockCache = nil
+		defer cache.Unref()
 	}
 
 	db := s.db
@@ -1511,10 +1540,10 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 
 	// A failed restore can leave db nil while retaining the options and cache
 	// for a retry. Terminal Close releases them and cannot be reversed here.
-	if !s.opts.IsDefined() {
+	if s.closed {
 		return ErrStoreClosed
 	}
-	opts := s.opts.Value()
+	opts := s.reopenOptions
 
 	checkpointDir := filepath.Join(s.dataDir, checkpointsDir, strconv.FormatUint(checkpointID, 10))
 

@@ -589,8 +589,7 @@ func TestStore_OpenReadOnly(t *testing.T) {
 	// must stay capped so Pebble does not warm up table metadata for every
 	// SST in large stores (observed pushing pods past their memory limit
 	// on a 290 GB checkpoint).
-	require.True(t, roStore.opts.IsDefined())
-	require.Equal(t, 32, roStore.opts.Value().MaxOpenFiles,
+	require.Equal(t, 32, roStore.reopenOptions.MaxOpenFiles,
 		"OpenReadOnly must bound MaxOpenFiles to keep the secondary store's table-metadata footprint small")
 }
 
