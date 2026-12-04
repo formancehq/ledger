@@ -191,6 +191,12 @@ func generate(gen *protogen.Plugin) error {
 						if err := registerErrorCode(field.Desc.FullName(), rule.errorCode, rule.errorMessage, codes, typeNames); err != nil {
 							return err
 						}
+						if rule.errorReason != "" {
+							if previous := reasons[rule.errorCode]; previous != "" && previous != rule.errorReason {
+								return fmt.Errorf("%s: conflicting public reasons for %s", field.Desc.FullName(), rule.errorCode)
+							}
+							reasons[rule.errorCode] = rule.errorReason
+						}
 					}
 					mapKeys = append(mapKeys, mapKeyRules{field: field, rules: keyRules})
 				}
