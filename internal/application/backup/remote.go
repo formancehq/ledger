@@ -20,6 +20,8 @@ const (
 	remoteLeaseTimeout      = 45 * time.Second
 )
 
+var errInvalidRemoteResult = errors.New("remote backup result is invalid")
+
 // BackupJobState is the read-only Raft-applied view used by both coordinator
 // and follower worker. It never participates in deterministic FSM apply.
 type BackupJobState interface {
@@ -50,10 +52,10 @@ func readRemoteResult(ctx context.Context, storage backupinfra.Storage, bucketID
 	defer func() { _ = reader.Close() }()
 	var result remoteResult
 	if err := json.NewDecoder(io.LimitReader(reader, 64<<20)).Decode(&result); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: decode: %w", errInvalidRemoteResult, err)
 	}
 	if result.Token != token {
-		return nil, errors.New("remote backup result has wrong Raft generation")
+		return nil, fmt.Errorf("%w: wrong Raft generation", errInvalidRemoteResult)
 	}
 
 	return &result, nil
@@ -79,10 +81,15 @@ func (o *Orchestrator) awaitRemote(ctx context.Context, storage backupinfra.Stor
 	ticker := time.NewTicker(remotePollInterval)
 	defer ticker.Stop()
 	lastHeartbeat := ""
+	var lastReadErr error
 	for {
+		var pollErr error
 		result, err := readRemoteResult(ctx, storage, bucketID, token)
 		if err != nil {
-			return nil, fmt.Errorf("read remote backup result: %w", err)
+			if errors.Is(err, errInvalidRemoteResult) {
+				return nil, fmt.Errorf("read remote backup result: %w", err)
+			}
+			pollErr = fmt.Errorf("read remote backup result: %w", err)
 		}
 		if result != nil {
 			return result, nil
@@ -97,9 +104,13 @@ func (o *Orchestrator) awaitRemote(ctx context.Context, storage backupinfra.Stor
 				}
 			}
 		} else if !errors.Is(err, backupinfra.ErrFileNotFound) {
-			return nil, fmt.Errorf("read remote heartbeat: %w", err)
+			pollErr = fmt.Errorf("read remote heartbeat: %w", err)
 		}
+		lastReadErr = pollErr
 		if !o.registry.IsAliveJob(&raftcmdpb.BackupJob{JobId: token.JobID, StartedAtAppliedIndex: token.StartIndex, ExecutorNodeId: token.ExecutorNode}) {
+			if lastReadErr != nil {
+				return nil, fmt.Errorf("remote backup heartbeat timed out after storage read failure: %w", lastReadErr)
+			}
 			return nil, errors.New("remote backup heartbeat timed out")
 		}
 		select {

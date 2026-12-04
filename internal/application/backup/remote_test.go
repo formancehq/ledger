@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -29,6 +30,7 @@ type remoteStorage struct {
 func newRemoteStorage() *remoteStorage {
 	return &remoteStorage{objects: map[string][]byte{}, versions: map[string]int{}}
 }
+
 func (s *remoteStorage) PutFile(_ context.Context, key string, data io.Reader, _ int64) error {
 	body, err := io.ReadAll(data)
 	if err != nil {
@@ -89,6 +91,123 @@ func (s *remoteStorage) ListFiles(_ context.Context, prefix string) ([]string, e
 	}
 
 	return keys, nil
+}
+
+type flakyCoordinatorReads struct {
+	*remoteStorage
+	resultFailures    int
+	heartbeatFailures int
+	resultReads       int
+	heartbeatReads    int
+	reportAfterBeat   *remoteResult
+}
+
+func (s *flakyCoordinatorReads) GetFile(ctx context.Context, key string) (io.ReadCloser, error) {
+	if strings.HasSuffix(key, ".result.json") {
+		s.resultReads++
+		if s.resultReads <= s.resultFailures {
+			return nil, errors.New("temporary result GET failure")
+		}
+	}
+
+	return s.remoteStorage.GetFile(ctx, key)
+}
+
+func (s *flakyCoordinatorReads) GetVersionedFile(ctx context.Context, key string) (io.ReadCloser, string, error) {
+	if strings.HasSuffix(key, ".heartbeat") {
+		s.heartbeatReads++
+		if s.heartbeatReads <= s.heartbeatFailures {
+			return nil, "", errors.New("temporary heartbeat GET failure")
+		}
+		if s.reportAfterBeat != nil {
+			if err := writeRemoteResult(ctx, s.remoteStorage, "bucket-test", *s.reportAfterBeat); err != nil {
+				return nil, "", err
+			}
+			s.reportAfterBeat = nil
+		}
+	}
+
+	return s.remoteStorage.GetVersionedFile(ctx, key)
+}
+
+func TestCoordinatorRetriesTransientRemoteReads(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"result", "heartbeat"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				token := ExecutorLease{JobID: 42, StartIndex: 7, ExecutorNode: 2}
+				report := remoteResult{Token: token, Result: &backupinfra.Result{LastAppliedIndex: 7}}
+				storage := &flakyCoordinatorReads{remoteStorage: newRemoteStorage()}
+				if kind == "result" {
+					storage.resultFailures = 1
+					require.NoError(t, writeRemoteResult(t.Context(), storage.remoteStorage, "bucket-test", report))
+				} else {
+					storage.heartbeatFailures = 1
+					storage.reportAfterBeat = &report
+					require.NoError(t, writeHeartbeat(t.Context(), storage.remoteStorage, "bucket-test", token, 1))
+				}
+				registry := NewExecutorRegistry()
+				require.True(t, registry.tryRegister(token.JobID))
+				require.True(t, registry.PromoteRemote(token, remoteLeaseTimeout))
+				o := NewOrchestrator(nil, nil, logging.Testing(), 1, registry, nil, nil)
+				got, err := o.awaitRemote(t.Context(), storage, "bucket-test", token)
+				require.NoError(t, err)
+				require.Equal(t, report.Result.LastAppliedIndex, got.Result.LastAppliedIndex)
+				if kind == "result" {
+					require.Equal(t, 2, storage.resultReads)
+				} else {
+					require.Equal(t, 2, storage.heartbeatReads)
+				}
+			})
+		})
+	}
+}
+
+func TestCoordinatorRejectsMalformedAndWrongGenerationResults(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"malformed", "wrong-generation"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			token := ExecutorLease{JobID: 42, StartIndex: 7, ExecutorNode: 2}
+			storage := newRemoteStorage()
+			if kind == "malformed" {
+				require.NoError(t, storage.PutFile(t.Context(), remoteObjectKey("bucket-test", token, "result.json"), bytes.NewReader([]byte("{")), 1))
+			} else {
+				require.NoError(t, writeRemoteResult(t.Context(), storage, "bucket-test", remoteResult{Token: ExecutorLease{JobID: 43, StartIndex: 7, ExecutorNode: 2}}))
+				wrongKey := remoteObjectKey("bucket-test", ExecutorLease{JobID: 43, StartIndex: 7, ExecutorNode: 2}, "result.json")
+				reader, err := storage.GetFile(t.Context(), wrongKey)
+				require.NoError(t, err)
+				body, err := io.ReadAll(reader)
+				require.NoError(t, err)
+				require.NoError(t, reader.Close())
+				require.NoError(t, storage.PutFile(t.Context(), remoteObjectKey("bucket-test", token, "result.json"), bytes.NewReader(body), int64(len(body))))
+			}
+			registry := NewExecutorRegistry()
+			require.True(t, registry.tryRegister(token.JobID))
+			require.True(t, registry.PromoteRemote(token, remoteLeaseTimeout))
+			o := NewOrchestrator(nil, nil, logging.Testing(), 1, registry, nil, nil)
+			_, err := o.awaitRemote(t.Context(), storage, "bucket-test", token)
+			require.ErrorIs(t, err, errInvalidRemoteResult)
+		})
+	}
+}
+
+func TestCoordinatorTransientReadsStopAtLeaseExpiry(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		token := ExecutorLease{JobID: 42, StartIndex: 7, ExecutorNode: 2}
+		storage := &flakyCoordinatorReads{remoteStorage: newRemoteStorage(), resultFailures: 1000, heartbeatFailures: 1000}
+		registry := NewExecutorRegistry()
+		require.True(t, registry.tryRegister(token.JobID))
+		require.True(t, registry.PromoteRemote(token, remoteLeaseTimeout))
+		o := NewOrchestrator(nil, nil, logging.Testing(), 1, registry, nil, nil)
+		start := time.Now()
+		_, err := o.awaitRemote(t.Context(), storage, "bucket-test", token)
+		require.ErrorContains(t, err, "heartbeat timed out after storage read failure")
+		require.GreaterOrEqual(t, time.Since(start), remoteLeaseTimeout)
+		require.LessOrEqual(t, storage.resultReads, 1+int(remoteLeaseTimeout/remotePollInterval))
+	})
 }
 
 type remoteJobState struct {
