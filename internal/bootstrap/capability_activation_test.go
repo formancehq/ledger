@@ -113,6 +113,7 @@ func TestCapabilityActivationWaitsForIncarnationHistory(t *testing.T) {
 	advertised := []capabilities.CapabilityID{
 		capabilities.StrictAccountTypes,
 		capabilities.StrictSigningKeyCreate,
+		capabilities.RevertReversePostingOrder,
 		capabilities.AccountIncarnationWritesV1,
 	}
 	members := []capabilities.Member{
@@ -126,14 +127,14 @@ func TestCapabilityActivationWaitsForIncarnationHistory(t *testing.T) {
 	}
 
 	require.NoError(t, activateReadyCapabilities(t.Context(), admit, store, func() bool { return true }, func() []capabilities.Member { return members }, capabilities.AutomaticallyActivatedIDs()))
-	require.Equal(t, []uint32{1, 2}, activated)
+	require.Equal(t, []uint32{1, 2, 3}, activated)
 
 	for i := range members {
 		members[i].Capabilities = append(advertised, capabilities.AccountIncarnationHistoryCompleteV1)
 	}
 	activated = nil
 	require.NoError(t, activateReadyCapabilities(t.Context(), admit, store, func() bool { return true }, func() []capabilities.Member { return members }, capabilities.AutomaticallyActivatedIDs()))
-	require.Equal(t, []uint32{1, 2, 3, 4}, activated)
+	require.Equal(t, []uint32{1, 2, 3, 4, 5}, activated)
 }
 
 func TestCapabilityActivationRechecksMembershipAfterDiscovery(t *testing.T) {

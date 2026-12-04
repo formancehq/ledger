@@ -34,8 +34,8 @@ func TestDormantRestoredCheckpointKeepsBusinessAdmissionOpen(t *testing.T) {
 	require.False(t, marker.Complete)
 	ids, err := incarnationmigration.AdvertisedIDs(restored)
 	require.NoError(t, err)
-	require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.StrictSigningKeyCreate), uint32(capabilities.AccountIncarnationWritesV1)}, ids)
-	member := capabilities.Member{NodeID: 1, Role: capabilities.Voter, Capabilities: []capabilities.CapabilityID{capabilities.StrictAccountTypes, capabilities.StrictSigningKeyCreate, capabilities.AccountIncarnationWritesV1}}
+	require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.StrictSigningKeyCreate), uint32(capabilities.RevertReversePostingOrder), uint32(capabilities.AccountIncarnationWritesV1)}, ids)
+	member := capabilities.Member{NodeID: 1, Role: capabilities.Voter, Capabilities: []capabilities.CapabilityID{capabilities.StrictAccountTypes, capabilities.StrictSigningKeyCreate, capabilities.RevertReversePostingOrder, capabilities.AccountIncarnationWritesV1}}
 	proposal, err := node.NewProposal(2, &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 		Ledger: "restored", Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
 	}}}}})
@@ -43,9 +43,10 @@ func TestDormantRestoredCheckpointKeepsBusinessAdmissionOpen(t *testing.T) {
 	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
 		{Id: uint32(capabilities.StrictAccountTypes), Active: true},
 		{Id: uint32(capabilities.StrictSigningKeyCreate), Active: true},
+		{Id: uint32(capabilities.RevertReversePostingOrder), Active: true},
 	}}
 	require.NoError(t, validateProposalCapabilityAdmission(policy, proposal, []capabilities.Member{member}))
-	require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes, capabilities.StrictSigningKeyCreate}, mustReadyForAutomaticActivation(t, []capabilities.Member{member}))
+	require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes, capabilities.StrictSigningKeyCreate, capabilities.RevertReversePostingOrder}, mustReadyForAutomaticActivation(t, []capabilities.Member{member}))
 
 	member.Capabilities = capabilities.SupportedIDs()
 	require.ErrorIs(t, validateProposalCapabilityAdmission(policy, proposal, []capabilities.Member{member}), capabilities.ErrActivationPending)
@@ -146,6 +147,7 @@ func TestHistoryActivationBlocksBusinessWritesUntilCommit(t *testing.T) {
 	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
 		{Id: uint32(capabilities.StrictAccountTypes), Active: true},
 		{Id: uint32(capabilities.StrictSigningKeyCreate), Active: true},
+		{Id: uint32(capabilities.RevertReversePostingOrder), Active: true},
 		{Id: uint32(capabilities.AccountIncarnationWritesV1), Active: true},
 	}}
 	members := []capabilities.Member{{NodeID: 1, Role: capabilities.Voter, Capabilities: capabilities.SupportedIDs()}}

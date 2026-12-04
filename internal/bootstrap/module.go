@@ -118,6 +118,7 @@ func advertisedCapabilities(cfg Config) []uint32 {
 	return []uint32{
 		uint32(capabilities.StrictAccountTypes),
 		uint32(capabilities.StrictSigningKeyCreate),
+		uint32(capabilities.RevertReversePostingOrder),
 		uint32(capabilities.AccountIncarnationWritesV1),
 	}
 }

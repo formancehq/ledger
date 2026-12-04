@@ -81,6 +81,7 @@ func AdvertisedIDs(reader dal.PebbleGetter) ([]uint32, error) {
 	ids := []uint32{
 		uint32(capabilities.StrictAccountTypes),
 		uint32(capabilities.StrictSigningKeyCreate),
+		uint32(capabilities.RevertReversePostingOrder),
 		uint32(capabilities.AccountIncarnationWritesV1),
 	}
 	if marker.Complete {

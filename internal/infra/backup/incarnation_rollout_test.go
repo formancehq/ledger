@@ -50,7 +50,7 @@ func TestDormantCheckpointRestoreCanCommitLegacyBusinessWrite(t *testing.T) {
 	require.False(t, marker.Complete)
 	ids, err := incarnationmigration.AdvertisedIDs(restored)
 	require.NoError(t, err)
-	require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.StrictSigningKeyCreate), uint32(capabilities.AccountIncarnationWritesV1)}, ids)
+	require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.StrictSigningKeyCreate), uint32(capabilities.RevertReversePostingOrder), uint32(capabilities.AccountIncarnationWritesV1)}, ids)
 	restarted := newScriptedNode(t, restored)
 	restarted.apply(actions.CreateLedgerAction("after-restore", nil))
 	ledger, err := query.GetLedgerByName(ctx, restored, "after-restore")

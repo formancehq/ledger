@@ -150,7 +150,7 @@ func TestEmptyBootstrapLegacyWritesRequireMigration(t *testing.T) {
 	require.ErrorContains(t, RequireReady(store), "migrate-incarnations")
 	ids, err := AdvertisedIDs(store)
 	require.NoError(t, err)
-	require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.StrictSigningKeyCreate), uint32(capabilities.AccountIncarnationWritesV1)}, ids)
+	require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.StrictSigningKeyCreate), uint32(capabilities.RevertReversePostingOrder), uint32(capabilities.AccountIncarnationWritesV1)}, ids)
 	require.NoError(t, Run(t.Context(), store))
 	require.NoError(t, RequireReady(store))
 	marker, err = ReadMarker(store)
@@ -226,7 +226,7 @@ func TestRunBackfillsDatesFromAuditInsteadOfExistingRows(t *testing.T) {
 	require.False(t, marker.Complete)
 	ids, err := AdvertisedIDs(store)
 	require.NoError(t, err)
-	require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.StrictSigningKeyCreate), uint32(capabilities.AccountIncarnationWritesV1)}, ids)
+	require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.StrictSigningKeyCreate), uint32(capabilities.RevertReversePostingOrder), uint32(capabilities.AccountIncarnationWritesV1)}, ids)
 
 	activateWrites(t, store)
 	require.NoError(t, Run(t.Context(), store))

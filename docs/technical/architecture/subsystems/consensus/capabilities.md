@@ -11,9 +11,10 @@ member completes its local audit backfill before joining Raft; the leader
 activates its write and history capabilities only after every member advertises
 completion. Mixed-version activation remains unsupported.
 The existing `StrictAccountTypes` and `StrictSigningKeyCreate` capabilities
-retain IDs 1 and 2. Account incarnations use IDs 3 and 4; local membership
-advertises support for 1 and 2 independently of the incarnation migration
-marker, so their activation is not delayed by the account-history backfill.
+retain IDs 1 and 2. Reverse-order reverts use ID 3. Account incarnations use
+IDs 4 and 5; local membership advertises support for IDs 1, 2, and 3
+independently of the incarnation migration marker, so their activation is not
+delayed by the account-history backfill.
 
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
