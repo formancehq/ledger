@@ -5950,7 +5950,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x15update_prepared_query\x18\v \x01(\v2\x1e.raft.UpdatePreparedQueryOrderB\x04\xe8\xd6\"\x01H\x00R\x13updatePreparedQuery\x12Z\n" +
 	"\x15delete_prepared_query\x18\f \x01(\v2\x1e.raft.DeletePreparedQueryOrderB\x04\xe8\xd6\"\x01H\x00R\x13deletePreparedQueryBD\n" +
 	"\apayload\x129\xe2\xd6\"5\n" +
-	"\x19order payload is required\x12\x16ORDER_PAYLOAD_REQUIRED\x18\x01\"\xe5\a\n" +
+	"\x19order payload is required\x12\x16ORDER_PAYLOAD_REQUIRED\x18\x01\"\xeb\a\n" +
 	"\x11SystemScopedOrder\x12W\n" +
 	"\x14register_signing_key\x18\x01 \x01(\v2\x1d.raft.RegisterSigningKeyOrderB\x04\xe8\xd6\"\x01H\x00R\x12registerSigningKey\x12K\n" +
 	"\x12revoke_signing_key\x18\x02 \x01(\v2\x1b.raft.RevokeSigningKeyOrderH\x00R\x10revokeSigningKey\x12K\n" +
@@ -5959,8 +5959,8 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x12remove_events_sink\x18\x05 \x01(\v2\x1b.raft.RemoveEventsSinkOrderH\x00R\x10removeEventsSink\x12Q\n" +
 	"\x14set_maintenance_mode\x18\x06 \x01(\v2\x1d.raft.SetMaintenanceModeOrderH\x00R\x12setMaintenanceMode\x12Z\n" +
 	"\x17create_query_checkpoint\x18\a \x01(\v2 .raft.CreateQueryCheckpointOrderH\x00R\x15createQueryCheckpoint\x12Z\n" +
-	"\x17delete_query_checkpoint\x18\b \x01(\v2 .raft.DeleteQueryCheckpointOrderH\x00R\x15deleteQueryCheckpoint\x12j\n" +
-	"\x1dset_query_checkpoint_schedule\x18\t \x01(\v2%.raft.SetQueryCheckpointScheduleOrderH\x00R\x1asetQueryCheckpointSchedule\x12s\n" +
+	"\x17delete_query_checkpoint\x18\b \x01(\v2 .raft.DeleteQueryCheckpointOrderH\x00R\x15deleteQueryCheckpoint\x12p\n" +
+	"\x1dset_query_checkpoint_schedule\x18\t \x01(\v2%.raft.SetQueryCheckpointScheduleOrderB\x04\xe8\xd6\"\x01H\x00R\x1asetQueryCheckpointSchedule\x12s\n" +
 	" delete_query_checkpoint_schedule\x18\n" +
 	" \x01(\v2(.raft.DeleteQueryCheckpointScheduleOrderH\x00R\x1ddeleteQueryCheckpointSchedule\x12O\n" +
 	"\x12set_cluster_policy\x18\v \x01(\v2\x1b.raft.SetClusterPolicyOrderB\x02\x18\x01H\x00R\x10setClusterPolicyB\t\n" +
@@ -6020,9 +6020,10 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x03 \x01(\v2\x11.common.TimestampR\tcreatedAt\x12#\n" +
 	"\rapplied_index\x18\x04 \x01(\x06R\fappliedIndex\x120\n" +
-	"\x14restored_from_backup\x18\x05 \x01(\bR\x12restoredFromBackup\"5\n" +
-	"\x1fSetQueryCheckpointScheduleOrder\x12\x12\n" +
-	"\x04cron\x18\x01 \x01(\tR\x04cron\"$\n" +
+	"\x14restored_from_backup\x18\x05 \x01(\bR\x12restoredFromBackup\"\x88\x01\n" +
+	"\x1fSetQueryCheckpointScheduleOrder\x12e\n" +
+	"\x04cron\x18\x01 \x01(\tBQ\xda\xd6\"M\n" +
+	"\x17invalid cron expression\x12\x17INVALID_CRON_EXPRESSIONZ\x17INVALID_CRON_EXPRESSIONh\x01R\x04cron\"$\n" +
 	"\"DeleteQueryCheckpointScheduleOrder\"\xa0\x06\n" +
 	"\x11CreateLedgerOrder\x12J\n" +
 	"\x0einitial_schema\x18\x01 \x03(\v2#.common.SetMetadataFieldTypeCommandR\rinitialSchema\x12&\n" +

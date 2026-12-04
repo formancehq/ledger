@@ -138,6 +138,7 @@ type InputValidationRuleReader interface {
 	GetForbiddenStrings() InputForbiddenStringsReader
 	GetSemverOrLatest() bool
 	GetAllowedEnumValues() InputAllowedEnumValuesReader
+	GetCronNextOccurrence() bool
 	WhichConstraint() InputValidationRule_ConstraintReaderCase
 	Mutate() *InputValidationRule
 }
@@ -228,20 +229,29 @@ func (r *inputValidationRuleReadonly) GetAllowedEnumValues() InputAllowedEnumVal
 	return v.AllowedEnumValues.AsReader()
 }
 
+func (r *inputValidationRuleReadonly) GetCronNextOccurrence() bool {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_CronNextOccurrence)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetCronNextOccurrence()
+	}
+	return v.CronNextOccurrence
+}
+
 // InputValidationRule_ConstraintReaderCase identifies a selected oneof arm by its protobuf field number.
 type InputValidationRule_ConstraintReaderCase int32
 
 const (
-	InputValidationRule_ConstraintReaderCase_Unset             InputValidationRule_ConstraintReaderCase = 0
-	InputValidationRule_ConstraintReaderCase_Required          InputValidationRule_ConstraintReaderCase = 3
-	InputValidationRule_ConstraintReaderCase_NonZero           InputValidationRule_ConstraintReaderCase = 4
-	InputValidationRule_ConstraintReaderCase_MaxBytes          InputValidationRule_ConstraintReaderCase = 5
-	InputValidationRule_ConstraintReaderCase_ExactBytes        InputValidationRule_ConstraintReaderCase = 6
-	InputValidationRule_ConstraintReaderCase_Regex             InputValidationRule_ConstraintReaderCase = 7
-	InputValidationRule_ConstraintReaderCase_Url               InputValidationRule_ConstraintReaderCase = 8
-	InputValidationRule_ConstraintReaderCase_ForbiddenStrings  InputValidationRule_ConstraintReaderCase = 9
-	InputValidationRule_ConstraintReaderCase_SemverOrLatest    InputValidationRule_ConstraintReaderCase = 10
-	InputValidationRule_ConstraintReaderCase_AllowedEnumValues InputValidationRule_ConstraintReaderCase = 12
+	InputValidationRule_ConstraintReaderCase_Unset              InputValidationRule_ConstraintReaderCase = 0
+	InputValidationRule_ConstraintReaderCase_Required           InputValidationRule_ConstraintReaderCase = 3
+	InputValidationRule_ConstraintReaderCase_NonZero            InputValidationRule_ConstraintReaderCase = 4
+	InputValidationRule_ConstraintReaderCase_MaxBytes           InputValidationRule_ConstraintReaderCase = 5
+	InputValidationRule_ConstraintReaderCase_ExactBytes         InputValidationRule_ConstraintReaderCase = 6
+	InputValidationRule_ConstraintReaderCase_Regex              InputValidationRule_ConstraintReaderCase = 7
+	InputValidationRule_ConstraintReaderCase_Url                InputValidationRule_ConstraintReaderCase = 8
+	InputValidationRule_ConstraintReaderCase_ForbiddenStrings   InputValidationRule_ConstraintReaderCase = 9
+	InputValidationRule_ConstraintReaderCase_SemverOrLatest     InputValidationRule_ConstraintReaderCase = 10
+	InputValidationRule_ConstraintReaderCase_AllowedEnumValues  InputValidationRule_ConstraintReaderCase = 12
+	InputValidationRule_ConstraintReaderCase_CronNextOccurrence InputValidationRule_ConstraintReaderCase = 13
 )
 
 func (r *inputValidationRuleReadonly) WhichConstraint() InputValidationRule_ConstraintReaderCase {
@@ -264,6 +274,8 @@ func (r *inputValidationRuleReadonly) WhichConstraint() InputValidationRule_Cons
 		return InputValidationRule_ConstraintReaderCase_SemverOrLatest
 	case *InputValidationRule_AllowedEnumValues:
 		return InputValidationRule_ConstraintReaderCase_AllowedEnumValues
+	case *InputValidationRule_CronNextOccurrence:
+		return InputValidationRule_ConstraintReaderCase_CronNextOccurrence
 	default:
 		return InputValidationRule_ConstraintReaderCase_Unset
 	}

@@ -175,6 +175,15 @@ func (m *InputValidationRule_AllowedEnumValues) CloneVT() isInputValidationRule_
 	return r
 }
 
+func (m *InputValidationRule_CronNextOccurrence) CloneVT() isInputValidationRule_Constraint {
+	if m == nil {
+		return (*InputValidationRule_CronNextOccurrence)(nil)
+	}
+	r := new(InputValidationRule_CronNextOccurrence)
+	r.CronNextOccurrence = m.CronNextOccurrence
+	return r
+}
+
 func (m *InputForbiddenStrings) CloneVT() *InputForbiddenStrings {
 	if m == nil {
 		return (*InputForbiddenStrings)(nil)
@@ -9655,6 +9664,23 @@ func (this *InputValidationRule_AllowedEnumValues) EqualVT(thatIface isInputVali
 		if !p.EqualVT(q) {
 			return false
 		}
+	}
+	return true
+}
+
+func (this *InputValidationRule_CronNextOccurrence) EqualVT(thatIface isInputValidationRule_Constraint) bool {
+	that, ok := thatIface.(*InputValidationRule_CronNextOccurrence)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if this.CronNextOccurrence != that.CronNextOccurrence {
+		return false
 	}
 	return true
 }
@@ -24681,6 +24707,23 @@ func (m *InputValidationRule_AllowedEnumValues) MarshalToSizedBufferVT(dAtA []by
 		i--
 		dAtA[i] = 0x62
 	}
+	return len(dAtA) - i, nil
+}
+func (m *InputValidationRule_CronNextOccurrence) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *InputValidationRule_CronNextOccurrence) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	i--
+	if m.CronNextOccurrence {
+		dAtA[i] = 1
+	} else {
+		dAtA[i] = 0
+	}
+	i--
+	dAtA[i] = 0x68
 	return len(dAtA) - i, nil
 }
 func (m *InputForbiddenStrings) MarshalVT() (dAtA []byte, err error) {
@@ -45845,6 +45888,15 @@ func (m *InputValidationRule_AllowedEnumValues) SizeVT() (n int) {
 	}
 	return n
 }
+func (m *InputValidationRule_CronNextOccurrence) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	n += 2
+	return n
+}
 func (m *InputForbiddenStrings) SizeVT() (n int) {
 	if m == nil {
 		return 0
@@ -55330,6 +55382,27 @@ func (m *InputValidationRule) UnmarshalVT(dAtA []byte) error {
 				m.Constraint = &InputValidationRule_AllowedEnumValues{AllowedEnumValues: v}
 			}
 			iNdEx = postIndex
+		case 13:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field CronNextOccurrence", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			b := bool(v != 0)
+			m.Constraint = &InputValidationRule_CronNextOccurrence{CronNextOccurrence: b}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

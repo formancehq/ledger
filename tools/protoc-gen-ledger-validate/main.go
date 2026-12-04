@@ -37,21 +37,22 @@ const (
 )
 
 type fieldRule struct {
-	field          *protogen.Field
-	required       bool
-	nonZero        bool
-	maxBytes       uint64
-	exactBytes     uint64
-	regex          string
-	regexMessage   string
-	regexCode      string
-	url            *urlRule
-	forbidden      []string
-	allowedEnum    []protogen.GoIdent
-	semverOrLatest bool
-	errorMessage   string
-	errorCode      string
-	errorReason    string
+	field              *protogen.Field
+	required           bool
+	nonZero            bool
+	maxBytes           uint64
+	exactBytes         uint64
+	regex              string
+	regexMessage       string
+	regexCode          string
+	url                *urlRule
+	forbidden          []string
+	allowedEnum        []protogen.GoIdent
+	semverOrLatest     bool
+	cronNextOccurrence bool
+	errorMessage       string
+	errorCode          string
+	errorReason        string
 }
 
 type urlRule struct {
@@ -495,6 +496,11 @@ func generate(gen *protogen.Plugin) error {
 				if rule.semverOrLatest {
 					emitCheck("!"+g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidInputSemverOrLatest", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"})+"(m.Get"+rule.field.GoName+"())", "semver_or_latest", rule.errorCode, rule.errorMessage)
 				}
+				if rule.cronNextOccurrence {
+					g.P("if details := ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "InputCronNextOccurrenceDetails", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "(m.Get", rule.field.GoName, "()); details != \"\" {")
+					g.P("return &", g.QualifiedGoIdent(protogen.GoIdent{GoName: errorTypeName(rule.errorCode), GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{FieldError: ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "FieldError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{Message: ", fmt.Sprintf("%q", item.message.Desc.FullName()), ", Path: ", fmt.Sprintf("%q", rule.field.Desc.Name()), ", Rule: \"cron_next_occurrence\", PublicMessage: ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "Sprintf", GoImportPath: "fmt"}), "(\"%s: expression=%q\", ", fmt.Sprintf("%q", rule.errorMessage), ", m.Get", rule.field.GoName, "()), DiagnosticMessage: ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "Sprintf", GoImportPath: "fmt"}), "(\"%s %q: %s\", ", fmt.Sprintf("%q", rule.errorMessage), ", m.Get", rule.field.GoName, "(), details), PublicFacts: map[string]string{\"expression\": m.Get", rule.field.GoName, "()}, Code: ", fmt.Sprintf("%q", rule.errorCode), "}}")
+					g.P("}")
+				}
 				if oneof != nil && !oneof.IsSynthetic() {
 					g.P("}")
 				}
@@ -808,6 +814,11 @@ func readStructuredRules(field *protogen.Field, extension protoreflect.Extension
 				return nil, fmt.Errorf("%s: semver_or_latest input rule needs true and a string field", field.Desc.FullName())
 			}
 			rule.semverOrLatest = true
+		case "cron_next_occurrence":
+			if mapKey || target.Kind() != protoreflect.StringKind || !msg.Get(constraint).Bool() {
+				return nil, fmt.Errorf("%s: cron_next_occurrence input rule needs true and a string field", field.Desc.FullName())
+			}
+			rule.cronNextOccurrence = true
 		case "allowed_enum_values":
 			if mapKey || target.Kind() != protoreflect.EnumKind {
 				return nil, fmt.Errorf("%s: allowed_enum_values input rule needs an enum field", field.Desc.FullName())

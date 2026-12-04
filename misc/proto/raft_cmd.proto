@@ -146,7 +146,7 @@ message SystemScopedOrder {
     SetMaintenanceModeOrder set_maintenance_mode = 6;
     CreateQueryCheckpointOrder create_query_checkpoint = 7;
     DeleteQueryCheckpointOrder delete_query_checkpoint = 8;
-    SetQueryCheckpointScheduleOrder set_query_checkpoint_schedule = 9;
+    SetQueryCheckpointScheduleOrder set_query_checkpoint_schedule = 9 [(common.validate_nested_for_input) = true];
     DeleteQueryCheckpointScheduleOrder delete_query_checkpoint_schedule = 10;
     SetClusterPolicyOrder set_cluster_policy = 11 [deprecated = true];
   }
@@ -295,7 +295,14 @@ message QueryCheckpointState {
 }
 
 message SetQueryCheckpointScheduleOrder {
-  string cron = 1;
+  string cron = 1 [
+    (common.input_rules) = {
+      cron_next_occurrence: true
+      error_message: "invalid cron expression"
+      error_code: "INVALID_CRON_EXPRESSION"
+      error_reason: "INVALID_CRON_EXPRESSION"
+    }
+  ];
 }
 
 message DeleteQueryCheckpointScheduleOrder {}

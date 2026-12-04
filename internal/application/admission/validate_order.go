@@ -1,7 +1,6 @@
 package admission
 
 import (
-	"time"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -9,15 +8,14 @@ import (
 	v2 "github.com/formancehq/ledger/v3/internal/adapter/v2"
 	"github.com/formancehq/ledger/v3/internal/adapter/v2/celrewrite"
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 // validateOrder validates request safety on a fully-constructed order before it
-// enters the Raft pipeline, including clock-dependent cron viability that must
-// not run during apply. This is the single validation gate for all write paths
-// (gRPC, HTTP, bulk). Cron syntax failures remain audited FSM outcomes.
+// enters the Raft pipeline. This is the single validation gate for all write
+// paths (gRPC, HTTP, bulk). Generated cron viability checks run only here;
+// cron syntax failures remain audited FSM outcomes.
 func validateOrder(order *raftcmdpb.Order) error {
 	// VT unmarshalling does not guarantee valid UTF-8 for protobuf strings.
 	// Reject malformed input before it can become an audited failure fact:
@@ -45,21 +43,6 @@ func validateOrder(order *raftcmdpb.Order) error {
 	}
 	if err := validateOrderMirrorSource(order); err != nil {
 		return &domain.BusinessError{Err: err}
-	}
-	if scheduleOrder := order.GetSystemScoped().GetSetQueryCheckpointSchedule(); scheduleOrder != nil {
-		schedule, err := processing.CronParser.Parse(scheduleOrder.GetCron())
-		if err == nil && processing.NonPositiveCronInterval(scheduleOrder.GetCron()) {
-			return &domain.BusinessError{Err: &domain.ErrInvalidCronExpression{
-				Expression: scheduleOrder.GetCron(),
-				Details:    "schedule interval must be positive",
-			}}
-		}
-		if err == nil && schedule.Next(time.Now()).IsZero() {
-			return &domain.BusinessError{Err: &domain.ErrInvalidCronExpression{
-				Expression: scheduleOrder.GetCron(),
-				Details:    "schedule never fires",
-			}}
-		}
 	}
 	if err := order.ValidateInput(); err != nil {
 		return &domain.BusinessError{Err: err}

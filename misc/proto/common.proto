@@ -114,6 +114,7 @@ message InputValidationRule {
     InputForbiddenStrings forbidden_strings = 9;
     bool semver_or_latest = 10;
     InputAllowedEnumValues allowed_enum_values = 12;
+    bool cron_next_occurrence = 13;
   }
 }
 
