@@ -28,6 +28,7 @@ import (
 // Ledger HTTP router. Only the controller is mocked, so this covers request
 // decoding, header negotiation, response encoding, and generated SDK codecs.
 func TestBigintOperations(t *testing.T) {
+	t.Parallel()
 	script := os.Getenv("LEDGER_SDK_TEST")
 	require.NotEmpty(t, script, "run through just test-sdk-bigint")
 	const exact = "340282366920938463463374607431768211457"

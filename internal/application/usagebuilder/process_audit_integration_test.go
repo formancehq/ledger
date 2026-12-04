@@ -614,6 +614,8 @@ func TestUsageStoreAbruptStopReplaysOnlyUnflushedTail(t *testing.T) {
 		os.Exit(0)
 	}
 
+	t.Parallel()
+
 	primary, _ := newUsageTestStores(t)
 	const ledger = "l1"
 	seedAuditData(t, primary, []seedAuditEntry{

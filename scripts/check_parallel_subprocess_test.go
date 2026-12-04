@@ -6,7 +6,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestParallelSubprocessRejectsParallelSpawningTests(t *testing.T) {
+const walTestMain = `package p
+import ("os"; "testing"; "github.com/formancehq/ledger/v3/internal/storage/wal/waltest")
+func TestMain(m *testing.M) {
+	waltest.UseSmallSegments()
+	os.Exit(m.Run())
+}`
+
+func TestParallelSubprocessRejectsParallelSpawningTestsInWALBinaries(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -41,36 +48,53 @@ func TestSpawn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			findings, err := checkParallelSubprocessTests("internal/p/p_test.go", []byte(tc.source))
+			findings, err := checkParallelSubprocessIn(map[string][]byte{
+				"internal/p/testmain_test.go": []byte(walTestMain),
+				"internal/p/p_test.go":        []byte(tc.source),
+			})
 			require.NoError(t, err)
 			require.Len(t, findings, 1)
+			require.Equal(t, "internal/p/p_test.go", findings[0].path)
 			require.Equal(t, parallelSubprocessMessage, findings[0].message)
 			require.Equal(t, 4, findings[0].line)
 		})
 	}
 }
 
-func TestParallelSubprocessAcceptsSequentialSpawningTests(t *testing.T) {
+func TestParallelSubprocessAcceptsOtherTests(t *testing.T) {
 	t.Parallel()
 
+	parallelSpawn := `package p
+import ("os/exec"; "testing")
+func TestSpawn(t *testing.T) {
+	t.Parallel()
+	_ = exec.Command("true").Run()
+}`
 	for _, tc := range []struct {
-		name   string
-		path   string
-		source string
+		name    string
+		sources map[string]string
 	}{
-		{"parallel subtests of a sequential test", "cmd/p/p_test.go", `package p
+		{"parallel subtests of a sequential test", map[string]string{
+			"cmd/p/testmain_test.go": walTestMain,
+			"cmd/p/p_test.go": `package p
 import ("os/exec"; "testing")
 func TestSpawn(t *testing.T) {
 	t.Run("child", func(t *testing.T) {
 		t.Parallel()
 		_ = exec.Command("true").Run()
 	})
-}`},
-		{"parallel test that does not spawn", "cmd/p/p_test.go", `package p
+}`,
+		}},
+		{"parallel test that does not spawn", map[string]string{
+			"cmd/p/testmain_test.go": walTestMain,
+			"cmd/p/p_test.go": `package p
 import ("os/exec"; "testing")
 func TestNoSpawn(t *testing.T) { t.Parallel() }
-func TestSpawn(t *testing.T) { _ = exec.Command("true").Run() }`},
-		{"local variable shadowing exec", "pkg/p/p_test.go", `package p
+func TestSpawn(t *testing.T) { _ = exec.Command("true").Run() }`,
+		}},
+		{"local variable shadowing exec", map[string]string{
+			"pkg/p/testmain_test.go": walTestMain,
+			"pkg/p/p_test.go": `package p
 import ("os/exec"; "testing")
 type runner struct{}
 func (runner) Command(string) error { return nil }
@@ -79,24 +103,30 @@ func TestNoSpawn(t *testing.T) {
 	t.Parallel()
 	exec := runner{}
 	_ = exec.Command("true")
-}`},
-		{"out of scope", "scripts/p/p_test.go", `package p
-import ("os/exec"; "testing")
-func TestSpawn(t *testing.T) {
-	t.Parallel()
-	_ = exec.Command("true").Run()
-}`},
-		{"not a test file", "internal/p/p.go", `package p
-import ("os/exec"; "testing")
-func TestSpawn(t *testing.T) {
-	t.Parallel()
-	_ = exec.Command("true").Run()
-}`},
+}`,
+		}},
+		{"binary without a WAL TestMain", map[string]string{
+			"internal/p/p_test.go": parallelSpawn,
+		}},
+		{"WAL TestMain in another package", map[string]string{
+			"internal/q/testmain_test.go": walTestMain,
+			"internal/p/p_test.go":        parallelSpawn,
+		}},
+		{"UseSmallSegments outside TestMain", map[string]string{
+			"internal/p/segments_test.go": `package p
+import ("testing"; "github.com/formancehq/ledger/v3/internal/storage/wal/waltest")
+func TestSegments(t *testing.T) { waltest.UseSmallSegments() }`,
+			"internal/p/p_test.go": parallelSpawn,
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			findings, err := checkParallelSubprocessTests(tc.path, []byte(tc.source))
+			sources := map[string][]byte{}
+			for path, source := range tc.sources {
+				sources[path] = []byte(source)
+			}
+			findings, err := checkParallelSubprocessIn(sources)
 			require.NoError(t, err)
 			require.Empty(t, findings)
 		})

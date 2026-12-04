@@ -41,13 +41,16 @@ The current rules are:
    have a `go test ./...` command in the resolved `pre-commit` recipe. The
    `scripts/check-tools-test-reachability` gate enforces this inventory so
    adding a tested generator cannot leave its tests outside validation.
-6. A root-module test function (root package, `cmd/`, `internal/` or `pkg/`)
-   that starts a subprocess through `exec.Command`, `exec.CommandContext`,
-   `os.StartProcess`, `syscall.ForkExec` or `syscall.StartProcess` must not call
-   `t.Parallel()` on its own `t`. The forked child holds the binary's file locks
-   until it execs, which fails a concurrent close-then-reopen. Its subtests
-   may be parallel. Only calls lexically inside the test function count: a
-   helper that starts a process is not followed.
+6. In a test binary that opens etcd WALs, a test function that starts a
+   subprocess through `exec.Command`, `exec.CommandContext`,
+   `os.StartProcess`, `syscall.ForkExec` or `syscall.StartProcess` must not
+   call `t.Parallel()` on its own `t`. The forked child holds the WAL segment
+   locks until it execs, which fails a concurrent close-then-reopen. Its
+   subtests may be parallel. A binary opens WALs when a `TestMain` in its
+   directory calls `waltest.UseSmallSegments`, which the
+   [testing guide](../contributing/testing.md) requires of every such binary.
+   Only calls lexically inside the test function count: a helper that starts a
+   process is not followed.
 
 The FSM boundary is recursive and consists of:
 

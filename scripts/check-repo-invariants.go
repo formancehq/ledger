@@ -62,6 +62,7 @@ func main() {
 			{"STRICT_SOMETIMES", func() ([]finding, error) { return checkStrictSometimes(files) }},
 			{"armed coverage", func() ([]finding, error) { return checkArmedCoverage(files) }},
 			{"the SDK pin", checkSDKPin},
+			{"subprocess tests in WAL binaries", func() ([]finding, error) { return checkParallelSubprocess(files) }},
 		} {
 			checkFindings, err := check.run()
 			if err != nil {
@@ -153,16 +154,7 @@ func checkFile(path string) ([]finding, error) {
 	case path == defaultCIWorkflowPath:
 		return checkModelWorkloadTestReachability(path, source)
 	case strings.HasSuffix(path, ".go"):
-		findings, err := checkGoSource(path, source)
-		if err != nil {
-			return nil, err
-		}
-		parallelFindings, err := checkParallelSubprocessTests(path, source)
-		if err != nil {
-			return nil, err
-		}
-
-		return append(findings, parallelFindings...), nil
+		return checkGoSource(path, source)
 	default:
 		return nil, nil
 	}
