@@ -119,7 +119,8 @@ func NewKeyStore[K Key, T any](m kv.KV[U128, Entry[T]]) *KeyStore[K, T] {
 // Update.Old reflects persisted presence (needed for Volumes partitioning).
 // When bloomBytes > 0, a fixed-size Bloom filter tracks keys written through
 // Put (valid only when the backing store starts empty, as in AuditReplayer) so
-// lookups for never-written keys avoid hitting the backing store.
+// lookups for never-written keys avoid most fallback reads (false positives
+// still invoke the loader).
 // Reserved for isolated offline replay (AuditReplayer); must never be set on a
 // live Raft FSM.
 func (s *KeyStore[K, T]) SetFallbackLoader(fn func(canonical []byte) (T, bool, error), loadOldOnPut bool, bloomBytes int) {

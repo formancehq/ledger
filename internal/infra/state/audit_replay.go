@@ -134,9 +134,10 @@ func NewAuditReplayer(logger logging.Logger, auditKey string) (*AuditReplayer, e
 	}
 
 	registry := NewStateRegistry(c, attributes.New())
-	// Fixed-size Bloom filters (~1.9 MiB total) prevent cache misses on
-	// never-written keys (especially unique transaction references) from hitting
-	// Pebble during replay, while cache rotation bounds live heap memory.
+	// Fixed-size Bloom filters (~1.9 MiB total) let cache misses on
+	// never-written keys (especially unique transaction references) avoid most
+	// fallback Pebble reads during replay (false positives still consult
+	// Pebble), while cache rotation bounds live heap memory.
 	attachAuditReplayFallback(registry.Volumes, store, true, 256<<10)
 	attachAuditReplayFallback(registry.AccountMetadata, store, false, 256<<10)
 	attachAuditReplayFallback(registry.References, store, false, 1<<20)
