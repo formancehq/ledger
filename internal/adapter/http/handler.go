@@ -346,7 +346,7 @@ func (c chiLogFormatter) NewLogEntry(r *http.Request) middleware.LogEntry {
 	}
 
 	return chiLogEntry{
-		logger: c.logger.WithFields(fields),
+		logger: c.logger.WithContext(r.Context()).WithFields(fields),
 		ctx:    r.Context(),
 	}
 }

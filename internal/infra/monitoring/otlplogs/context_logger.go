@@ -16,6 +16,7 @@ type contextLogger struct {
 	logging.Logger
 
 	sugar *zap.SugaredLogger
+	ctx   context.Context
 }
 
 func newContextLogger(sugar *zap.SugaredLogger) logging.Logger {
@@ -23,11 +24,12 @@ func newContextLogger(sugar *zap.SugaredLogger) logging.Logger {
 }
 
 func (l *contextLogger) WithContext(ctx context.Context) logging.Logger {
-	return newContextLogger(l.sugar.With(zap.Any(otelContextField, ctx)))
+	return &contextLogger{Logger: l.Logger, sugar: l.sugar, ctx: ctx}
 }
 
 func (l *contextLogger) WithField(key string, value any) logging.Logger {
-	return newContextLogger(l.sugar.With(key, value))
+	sugar := l.sugar.With(key, value)
+	return &contextLogger{Logger: logging.NewZap(sugar), sugar: sugar, ctx: l.ctx}
 }
 
 func (l *contextLogger) WithFields(fields map[string]any) logging.Logger {
@@ -36,11 +38,31 @@ func (l *contextLogger) WithFields(fields map[string]any) logging.Logger {
 		kvs = append(kvs, key, value)
 	}
 
-	return newContextLogger(l.sugar.With(kvs...))
+	sugar := l.sugar.With(kvs...)
+	return &contextLogger{Logger: logging.NewZap(sugar), sugar: sugar, ctx: l.ctx}
 }
+
+func (l *contextLogger) atWrite() logging.Logger {
+	if l.ctx == nil {
+		return l.Logger
+	}
+	return logging.NewZap(l.sugar.With(zap.Any(otelContextField, l.ctx)))
+}
+
+func (l *contextLogger) Tracef(format string, args ...any) { l.atWrite().Tracef(format, args...) }
+func (l *contextLogger) Debugf(format string, args ...any) { l.atWrite().Debugf(format, args...) }
+func (l *contextLogger) Infof(format string, args ...any)  { l.atWrite().Infof(format, args...) }
+func (l *contextLogger) Errorf(format string, args ...any) { l.atWrite().Errorf(format, args...) }
+func (l *contextLogger) Trace(args ...any)                 { l.atWrite().Trace(args...) }
+func (l *contextLogger) Debug(args ...any)                 { l.atWrite().Debug(args...) }
+func (l *contextLogger) Info(args ...any)                  { l.atWrite().Info(args...) }
+func (l *contextLogger) Error(args ...any)                 { l.atWrite().Error(args...) }
 
 // Zap preserves the underlying logger capability used by the WAL adapter.
 func (l *contextLogger) Zap() *zap.Logger {
+	if l.ctx != nil {
+		return l.sugar.With(zap.Any(otelContextField, l.ctx)).Desugar()
+	}
 	return l.sugar.Desugar()
 }
 

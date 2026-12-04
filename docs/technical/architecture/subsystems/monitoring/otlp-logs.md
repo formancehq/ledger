@@ -6,7 +6,9 @@ through `--otel-logs-exporter-otlp-mode`; an unknown mode fails logger startup.
 Both transports use a `host:port` endpoint and the existing insecure flag to
 disable TLS. The default remains gRPC.
 
-`Logger.WithContext` carries the context as a zap field to the OTLP bridge.
+`Logger.WithContext` retains the context on a lightweight logger wrapper and
+attaches it as a zap field when a record is emitted. HTTP and gRPC request
+loggers bind their request context, including access and internal-error logs.
 The bridge uses the span context to populate native OTLP `traceId` and `spanId`.
 The console branch removes that field before encoding, so context values do not
 appear in local logs. A valid span context correlates logs even when the span

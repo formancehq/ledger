@@ -133,6 +133,7 @@ func TestLoggerExportsNativeSpanIdentity(t *testing.T) {
 	traceID, spanID := spanContext.TraceID(), spanContext.SpanID()
 	remote := trace.NewSpanContext(trace.SpanContextConfig{TraceID: spanContext.TraceID(), SpanID: spanContext.SpanID(), TraceFlags: spanContext.TraceFlags()})
 	logger.WithContext(trace.ContextWithSpanContext(t.Context(), remote)).Info("non-recording-span")
+	logger.WithField("request", "before-context").WithContext(ctx).Info("field-before-context")
 	logger.Info("ordinary-log")
 	flushCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -140,13 +141,13 @@ func TestLoggerExportsNativeSpanIdentity(t *testing.T) {
 	select {
 	case request := <-receiver.received:
 		records := request.GetResourceLogs()[0].GetScopeLogs()[0].GetLogRecords()
-		require.Len(t, records, 3)
-		for _, record := range records[:2] {
+		require.Len(t, records, 4)
+		for _, record := range records[:3] {
 			require.Equal(t, traceID[:], record.GetTraceId())
 			require.Equal(t, spanID[:], record.GetSpanId())
 		}
-		require.Empty(t, records[2].GetTraceId())
-		require.Empty(t, records[2].GetSpanId())
+		require.Empty(t, records[3].GetTraceId())
+		require.Empty(t, records[3].GetSpanId())
 	case <-flushCtx.Done():
 		t.Fatal(flushCtx.Err())
 	}

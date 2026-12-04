@@ -7,9 +7,35 @@ import (
 	"strings"
 	"testing"
 
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/stretchr/testify/require"
 )
+
+type contextCaptureLogger struct {
+	logging.Logger
+	contexts []context.Context
+}
+
+func (l *contextCaptureLogger) WithContext(ctx context.Context) logging.Logger {
+	l.contexts = append(l.contexts, ctx)
+	return l
+}
+
+func TestHTTPLoggersBindRequestContext(t *testing.T) {
+	t.Parallel()
+	logger := &contextCaptureLogger{Logger: logging.NopZap()}
+	ctx := context.WithValue(t.Context(), middleware.RequestIDKey, "request-context")
+	r := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+	loggerMiddleware(logger)(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+		require.Same(t, logger, logging.FromContext(request.Context()))
+	})).ServeHTTP(httptest.NewRecorder(), r)
+	_ = (chiLogFormatter{logger: logger}).NewLogEntry(r)
+	require.Len(t, logger.contexts, 2)
+	for _, bound := range logger.contexts {
+		require.Same(t, ctx, bound)
+	}
+}
 
 func TestCorrelationID_ReusesRequestID(t *testing.T) {
 	t.Parallel()

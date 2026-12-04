@@ -24,6 +24,39 @@ const (
 	streamLogMarker = "logger-interceptor-stream-marker"
 )
 
+type contextCaptureLogger struct {
+	logging.Logger
+	contexts []context.Context
+}
+
+func (l *contextCaptureLogger) WithContext(ctx context.Context) logging.Logger {
+	l.contexts = append(l.contexts, ctx)
+	return l
+}
+
+func (l *contextCaptureLogger) WithFields(map[string]any) logging.Logger { return l }
+
+func TestGRPCLoggersBindRequestContext(t *testing.T) {
+	t.Parallel()
+	logger := &contextCaptureLogger{Logger: logging.NopZap()}
+	ctx := context.WithValue(t.Context(), struct{}{}, "request-context")
+	info := &ggrpc.UnaryServerInfo{FullMethod: "/test/Call"}
+	_, err := loggerInterceptor(logger)(ctx, nil, info, func(requestCtx context.Context, _ any) (any, error) {
+		require.Same(t, logger, logging.FromContext(requestCtx))
+		return nil, nil
+	})
+	require.NoError(t, err)
+	_, err = loggingInterceptor(logger, time.Hour)(ctx, nil, info, func(context.Context, any) (any, error) {
+		return nil, context.Canceled
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	_ = recordGRPCInternalError(ctx, logger, context.Canceled)
+	require.Len(t, logger.contexts, 3)
+	for _, bound := range logger.contexts {
+		require.Same(t, ctx, bound)
+	}
+}
+
 // contextLoggingHealth logs through logging.FromContext on every RPC so the
 // test can prove the request context carries the injected app logger rather
 // than degrading to go-libs' bare stderr fallback.

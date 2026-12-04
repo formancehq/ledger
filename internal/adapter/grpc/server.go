@@ -430,16 +430,17 @@ func loggingInterceptor(logger logging.Logger, slowThreshold time.Duration) ggrp
 			"duration": duration.String(),
 			"code":     status.Code(err).String(),
 		}
+		requestLogger := logger.WithContext(ctx)
 		switch {
 		case err != nil:
 			fields["error"] = err.Error()
-			logger.WithFields(fields).Errorf("gRPC call failed")
+			requestLogger.WithFields(fields).Errorf("gRPC call failed")
 		case duration > slowThreshold:
 			fields["slow"] = true
-			logger.WithFields(fields).Infof("gRPC call slow")
+			requestLogger.WithFields(fields).Infof("gRPC call slow")
 		default:
 			if logger.Enabled(logging.TraceLevel) {
-				logger.WithFields(fields).Tracef("gRPC call")
+				requestLogger.WithFields(fields).Tracef("gRPC call")
 			}
 		}
 
@@ -460,21 +461,22 @@ func loggingStreamInterceptor(logger logging.Logger, slowThreshold time.Duration
 			"duration": duration.String(),
 			"code":     code.String(),
 		}
+		requestLogger := logger.WithContext(ss.Context())
 		switch {
 		case err != nil && code != codes.Canceled && code != codes.DeadlineExceeded:
 			fields["error"] = err.Error()
-			logger.WithFields(fields).Errorf("gRPC stream failed")
+			requestLogger.WithFields(fields).Errorf("gRPC stream failed")
 		case err != nil:
 			if logger.Enabled(logging.TraceLevel) {
 				fields["error"] = err.Error()
-				logger.WithFields(fields).Tracef("gRPC stream canceled")
+				requestLogger.WithFields(fields).Tracef("gRPC stream canceled")
 			}
 		case duration > slowThreshold:
 			fields["slow"] = true
-			logger.WithFields(fields).Infof("gRPC stream slow")
+			requestLogger.WithFields(fields).Infof("gRPC stream slow")
 		default:
 			if logger.Enabled(logging.TraceLevel) {
-				logger.WithFields(fields).Tracef("gRPC stream")
+				requestLogger.WithFields(fields).Tracef("gRPC stream")
 			}
 		}
 
@@ -754,7 +756,7 @@ func recordGRPCInternalError(ctx context.Context, logger logging.Logger, err err
 	correlationID := newCorrelationID()
 	fields := apitrace.Fields(ctx)
 	fields["correlation_id"] = correlationID
-	logger.WithFields(fields).Errorf("Internal gRPC handler error: %v", err)
+	logger.WithContext(ctx).WithFields(fields).Errorf("Internal gRPC handler error: %v", err)
 	apitrace.Stamp(ctx, correlationID, err)
 
 	return correlationID
