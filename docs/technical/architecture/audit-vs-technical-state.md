@@ -215,8 +215,8 @@ Because the apply path cannot read Pebble (invariant #3), the value comes from t
 cache the preload seeded — never from the order.
 
 **Revert is the canonical example.** `RevertTransactionOrder` carries only
-`transaction_id`, `force`, `at_effective_date`, and `metadata`. Capability ID 3
-is selected when the final proposal contains a revert, persists in the audit
+`transaction_id`, `force`, `at_effective_date`, and `metadata`.
+`RevertReversePostingOrder` is selected when the final proposal contains a revert, persists in the audit
 header, and selects the same posting sequence on replay.
 The original postings the FSM reverses are **not** on the order: admission
 preloads the target `TransactionState` (`addTransactionTargetNeeds`) and

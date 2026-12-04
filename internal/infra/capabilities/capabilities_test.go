@@ -13,6 +13,25 @@ func capabilityState() State {
 	return State{Activations: map[CapabilityID]bool{}}
 }
 
+func TestCapabilityIDsAreStable(t *testing.T) {
+	t.Parallel()
+	pinned := []struct {
+		name string
+		id   CapabilityID
+		want uint32
+	}{
+		{"StrictAccountTypes", StrictAccountTypes, 1},
+		{"StrictSigningKeyCreate", StrictSigningKeyCreate, 2},
+		{"RevertReversePostingOrder", RevertReversePostingOrder, 3},
+	}
+	ids := make([]CapabilityID, 0, len(pinned))
+	for _, p := range pinned {
+		require.Equal(t, p.want, uint32(p.id), p.name)
+		ids = append(ids, p.id)
+	}
+	require.ElementsMatch(t, SupportedIDs(), ids, "every supported capability must be pinned")
+}
+
 func TestStrictSigningKeyCreateWaitsForEveryMember(t *testing.T) {
 	t.Parallel()
 	members := []Member{
