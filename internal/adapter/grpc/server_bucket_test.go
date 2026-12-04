@@ -14,6 +14,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
 func TestBatchAggregateVolumesDeadlineStartsAtIngress(t *testing.T) {
@@ -61,6 +62,22 @@ func TestBatchAggregateLimitErrorIsTerminal(t *testing.T) {
 	err := batchAggregateLimitError(callerCtx, batchCtx, context.DeadlineExceeded)
 	require.Equal(t, codes.DeadlineExceeded, status.Code(err))
 	require.Equal(t, codes.DeadlineExceeded, status.Code(convertToGRPCError(err, testLogger())))
+}
+
+func TestBatchAggregateVolumesUnsignedNodeClearsForwardedAttestation(t *testing.T) {
+	t.Parallel()
+	controller := NewMockController(gomock.NewController(t))
+	items := []*servicepb.AggregateVolumesItem{{Ledger: "ledger"}}
+	controller.EXPECT().BatchAggregateVolumes(gomock.Any(), items).Return(
+		&servicepb.BatchAggregateVolumesResponse{
+			Results:     []*commonpb.AggregateResult{{}},
+			Attestation: &signaturepb.SignedReadAttestation{KeyId: "leader"},
+		}, nil,
+	)
+	server := &BucketServiceServerImpl{ctrl: controller}
+	response, err := server.BatchAggregateVolumes(t.Context(), &servicepb.BatchAggregateVolumesRequest{Items: items})
+	require.NoError(t, err)
+	require.Nil(t, response.GetAttestation())
 }
 
 // TestAdoptForwardedSnapshotIfTrusted_TrustsClusterInternal verifies that
