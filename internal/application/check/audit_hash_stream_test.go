@@ -51,7 +51,16 @@ func TestAuditHashStreamDropsOversizedItemGroupAndPreservesDigest(t *testing.T) 
 		require.Nil(t, items)
 	}
 
-	reloaded, err := stream.Read(sequence)
-	require.NoError(t, err)
-	require.Len(t, reloaded, len(chunks)-1)
+	visit := authenticatedAuditItems(t.Context(), stream, sequence, nil, false)
+	for range 2 {
+		var count uint32
+		require.NoError(t, visit(func(item *auditpb.AuditItem) error {
+			require.Equal(t, count, item.GetOrderIndex())
+			require.Equal(t, order, item.GetSerializedOrder())
+			count++
+
+			return nil
+		}))
+		require.Len(t, chunks, int(count)+1)
+	}
 }

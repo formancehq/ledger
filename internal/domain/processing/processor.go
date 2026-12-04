@@ -3,6 +3,7 @@ package processing
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
@@ -243,16 +244,25 @@ func (r *OrdersResult) recordCreatedLog(log *commonpb.Log) bool {
 // requiredCapabilities is the declaration persisted on the proposal; nil
 // retains historical unmarked behavior.
 func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
-	return p.processOrders(orders, scopeFactory, sink, false, requiredCapabilities)
+	return p.processOrders(orders, scopeFactory, sink, requiredCapabilities)
 }
 
-// ProcessAuditedOrders replays recorded business effects under their persisted
-// capability declaration. Operational quotas are live apply concerns.
-func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
-	return p.processOrders(orders, scopeFactory, sink, true, requiredCapabilities)
+func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
+	var metadataBytes uint64
+	for _, order := range orders {
+		metadataBytes += domain.OrderMetadataSize(order)
+	}
+
+	return p.processOrderStream(slices.All(orders), len(orders), metadataBytes, scopeFactory, sink, false, requiredCapabilities)
 }
 
-func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
+// ProcessAuditedOrderStream consumes a preflighted proposal while preserving
+// one proposal context, one set of staged writes and the original order indexes.
+func (p *RequestProcessor) ProcessAuditedOrderStream(orders iter.Seq2[int, *raftcmdpb.Order], count int, metadataBytes uint64, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
+	return p.processOrderStream(orders, count, metadataBytes, scopeFactory, sink, true, requiredCapabilities)
+}
+
+func (p *RequestProcessor) processOrderStream(orders iter.Seq2[int, *raftcmdpb.Order], count int, metadataBytes uint64, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
 	clear(p.compiledTypesCache)
 	clear(p.assetCache)
 
@@ -269,13 +279,10 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		batchInitialNextTxID: make(map[string]uint64),
 	}
 
-	ctx.metadataBudget = &commandMetadataBudget{}
-	for _, order := range orders {
-		ctx.metadataBudget.bytes += domain.OrderMetadataSize(order)
-	}
+	ctx.metadataBudget = &commandMetadataBudget{bytes: metadataBytes}
 
 	result := &OrdersResult{
-		Logs: make([]*raftcmdpb.CreatedLogOrReference, len(orders)),
+		Logs: make([]*raftcmdpb.CreatedLogOrReference, count),
 	}
 	logs := result.Logs
 	stagedTransactions := 0
@@ -398,7 +405,7 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 
 			if assert.Enabled {
 				assert.Sometimes(stagedTransactions > 0, "atomic proposal rejected after staging an earlier transaction", map[string]any{
-					"orderCount": len(orders), "failingOrderIndex": i, "stagedTransactions": stagedTransactions,
+					"orderCount": count, "failingOrderIndex": i, "stagedTransactions": stagedTransactions,
 				})
 			}
 
@@ -491,11 +498,17 @@ func (p *RequestProcessor) HashProposal(proposal *raftcmdpb.Proposal) []byte {
 // proposal's hash from its persisted audit orders. It must stay byte-identical
 // to HashProposal so the recomputed hash matches what the FSM stored.
 func HashOrders(orders []*raftcmdpb.Order) []byte {
+	return HashOrderStream(slices.Values(orders))
+}
+
+// HashOrderStream hashes a proposal one order at a time using the same
+// business-intent encoding as HashProposal.
+func HashOrderStream(orders iter.Seq[*raftcmdpb.Order]) []byte {
 	h := blake3.New()
 
 	var buf []byte
 
-	for _, order := range orders {
+	for order := range orders {
 		var oh []byte
 		oh, buf = hashOrder(order, buf)
 		_, _ = h.Write(oh)

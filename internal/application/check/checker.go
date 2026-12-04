@@ -1504,130 +1504,14 @@ func (c *Checker) verifyAuditHashChain(
 			continue
 		}
 
-		if !buffered {
-			items, err = itemStream.Read(entry.GetSequence())
-			if err != nil {
-				return nil, fmt.Errorf("reading authenticated audit items for sequence %d: %w", entry.GetSequence(), err)
-			}
-		}
-		if err := idempotency.observe(entry, items); err != nil {
+		visit := authenticatedAuditItems(ctx, itemStream, entry.GetSequence(), items, buffered)
+		if err := idempotency.observe(entry, visit); err != nil {
 			return nil, err
 		}
 
-		// Per-order skippable_reasons whitelist + chain-bound references
-		// re-derived from each chain-verified order. Each fresh item carries
-		// its own LogSequence, set by buildAuditItems from the order's fresh
-		// CreatedLog. On CURRENT stores a replay writes NO audit entry (see
-		// state.machine's `if replayed { return }`), so every item is a fresh
-		// apply. On UPGRADED stores, legacy pre-f9ee1e829 entries can carry
-		// per-order replay REFERENCE items whose LogSequence points at an
-		// earlier entry's log; collectExpectedSkippable filters those out via
-		// the success [Min,Max] range so each referenced log is folded once.
-		// Failure-side entries get LogSequence=0 and contribute nothing.
 		if success := entry.GetSuccess(); success != nil {
-			// Widen the expected log bound with this entry's fresh-log range,
-			// before anything below can fail: the range is a property of the
-			// entry the hash just verified. `items` goes with it — the range is
-			// a claim about which logs the orders produced, and the items are
-			// the only evidence of that claim the hash also covers.
-			folds.bounds.observeSuccess(entry, items)
-
-			// The decoded orders come back so the signing fold below reuses them
-			// instead of unmarshalling the whole live audit range a second time.
-			// Parallel to `items` by index; nil where the bytes did not decode.
-			decoded, err := collectExpectedSkippable(items, success.GetMinLogSequence(), success.GetMaxLogSequence(), nil, chainBound)
-			if err != nil {
-				return result, fmt.Errorf("rebuild chain-bound state: %w", err)
-			}
-
-			_, replaySound := folds.bounds.auditedBound()
-			orders := make([]*raftcmdpb.Order, len(decoded))
-			for i, order := range decoded {
-				if order == nil || order.Type == nil {
-					callback(errorEvent(
-						servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH,
-						fmt.Sprintf("audit entry %d item %d has no decodable order type; final ledger policy and boundary verification is incomplete", entry.GetSequence(), items[i].GetOrderIndex()),
-						items[i].GetLogSequence(), "", "", "",
-					))
-					replaySound = false
-
-					break
-				}
-				orders[i] = order
-			}
-			if replaySound {
-				logs, replayErr := replayer.Replay(entry.GetTimestamp(), orders, entry.GetRequiredCapabilities()...)
-				if replayErr != nil {
-					return nil, fmt.Errorf("replaying chain-verified audit entry %d: %w", entry.GetSequence(), replayErr)
-				}
-				if err := reconcileReplayedChainBound(items, orders, logs, chainBound); err != nil {
-					return nil, err
-				}
-				for _, log := range logs {
-					if log.GetSequence() <= lastExpectedLogSequence {
-						return nil, fmt.Errorf("invariant: audit replay produced log sequence %d after %d", log.GetSequence(), lastExpectedLogSequence)
-					}
-					lastExpectedLogSequence = log.GetSequence()
-				}
-			} else {
-				// An incomplete replay cannot substantiate final ledger policy.
-				folds.ledgerPolicy.liveTruncated = true
-				if err := markUnreplayedExecutionMetadata(items, decoded, chainBound); err != nil {
-					return nil, err
-				}
-			}
-
-			// Fold signing orders from this successful entry, over the SAME fresh-log
-			// window collectExpectedSkippable uses. AuditSuccess.{Min,Max}LogSequence
-			// are computed only over freshly-created logs, never over reference
-			// sequences, so `min <= logSeq <= max` admits exactly this entry's own
-			// logs and excludes a legacy pre-f9ee1e829 per-order REFERENCE item
-			// pointing back at a log an earlier entry already folded. (A pure-replay
-			// entry has min==max==0, so every nonzero logSeq falls outside and is
-			// skipped.)
-			//
-			// The window is load-bearing, not defensive tidiness: register(K) at log
-			// 5, revoke(K) at log 10, then a legacy reference item pointing back at
-			// log 5 would re-apply the register AFTER the revoke, put K back in the
-			// expected set and report a false SIGNING_KEY_MISMATCH against a healthy
-			// store. Idempotence does not save it — the orders are individually
-			// idempotent, but replaying one out of order is not.
-			//
-			// Duplicate-sequence items need no dedup here, unlike the nextTxID fold:
-			// two items sharing a LogSequence inside [Min,Max] carry the same order,
-			// and register (upsert), revoke (delete) and setConfig (assign) all reach
-			// the same state applied twice.
-			// One entry is one proposal, which is the boundary the FSM's notion of
-			// "committed" is defined against (WriteSet.Reset runs once per proposal).
-			// The signing cascade needs it to reproduce GetSigningKeyChildren.
-			for i, item := range items {
-				logSeq := item.GetLogSequence()
-				if logSeq == 0 {
-					continue
-				}
-
-				if logSeq < success.GetMinLogSequence() || logSeq > success.GetMaxLogSequence() {
-					continue
-				}
-
-				order := decoded[i]
-				if order == nil {
-					// Chain-bound bytes whose entry hash already verified, so a decode
-					// failure is impossible by design (invariant #7): fail loudly.
-					// collectExpectedSkippable left this element nil for exactly that
-					// reason and soft-skipped it, which is right for a whitelist that
-					// simply gains no entry; the signing fold cannot skip it, because a
-					// dropped order silently changes the expected key set.
-					return nil, fmt.Errorf("invariant: decoding chain-verified order from audit item at log %d",
-						logSeq)
-				}
-
-				if err := folds.signing.applyOrder(ctx, order); err != nil {
-					return nil, err
-				}
-				if err := folds.ledgerMetadata.applyOrder(order); err != nil {
-					return nil, err
-				}
+			if err := replayAuthenticatedAuditProposal(ctx, entry, success, authenticatedAuditOrders(visit, len(items)), replayer, chainBound, folds, &lastExpectedLogSequence, callback); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -1645,7 +1529,7 @@ func (c *Checker) verifyAuditHashChain(
 	return result, nil
 }
 
-// reconcileReplayedChainBound corrects order-derived checker projections using
+// reconcileReplayedAuditOrder corrects order-derived checker projections using
 // the replayed log for each order. Skipped creates, skipped executions, and
 // metadata-only scripts consume no transaction ID; skipped orders also write
 // no account metadata.
@@ -1653,53 +1537,20 @@ func (c *Checker) verifyAuditHashChain(
 // while a created transaction confirms an ExecuteNumscript reference claim.
 // Metadata-only scripts contribute their emitted account metadata instead of
 // a speculative transaction slot.
-func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb.Order, logs []*commonpb.Log, chainBound *chainBoundState) error {
-	bySequence := make(map[uint64]*commonpb.Log, len(logs))
-	for _, log := range logs {
-		if log != nil {
-			bySequence[log.GetSequence()] = log
-		}
+func reconcileReplayedAuditOrder(seq uint64, order *raftcmdpb.Order, log *commonpb.Log, chainBound *chainBoundState) error {
+	if log == nil {
+		return nil
 	}
-	for i, order := range orders {
-		if i >= len(items) || order == nil {
-			continue
-		}
-		seq := items[i].GetLogSequence()
-		log := bySequence[seq]
-		if log == nil {
-			continue
-		}
 
-		ledger := order.GetLedgerScoped().GetLedger()
-		if create := order.GetLedgerScoped().GetApply().GetCreateTransaction(); create != nil &&
-			log.GetPayload().GetApply().GetLog().GetData().GetOrderSkipped() != nil {
-			if _, speculative := chainBound.speculativeCreateTxIDs[seq]; speculative {
-				if err := chainBound.rollbackTransactionSlot(ledger); err != nil {
-					return err
-				}
-				if !chainBound.skipMetadataTimeline {
-					for account, metadata := range create.GetAccountMetadata() {
-						for key := range metadata.GetValues() {
-							target := metadataTimelineTarget(false, account)
-							if err := chainBound.removeMetadata(ledger, target, key, seq); err != nil {
-								return err
-							}
-						}
-					}
-				}
-			}
-
-			continue
-		}
-		if execution := order.GetLedgerScoped().GetApply().GetExecuteNumscript(); execution != nil &&
-			log.GetPayload().GetApply().GetLog().GetData().GetOrderSkipped() != nil {
-			// The order scan could not know the script's outcome. A skipped
-			// execution neither consumes a transaction ID nor writes metadata.
+	ledger := order.GetLedgerScoped().GetLedger()
+	if create := order.GetLedgerScoped().GetApply().GetCreateTransaction(); create != nil &&
+		log.GetPayload().GetApply().GetLog().GetData().GetOrderSkipped() != nil {
+		if _, speculative := chainBound.speculativeCreateTxIDs[seq]; speculative {
 			if err := chainBound.rollbackTransactionSlot(ledger); err != nil {
 				return err
 			}
 			if !chainBound.skipMetadataTimeline {
-				for account, metadata := range execution.GetAccountMetadata() {
+				for account, metadata := range create.GetAccountMetadata() {
 					for key := range metadata.GetValues() {
 						target := metadataTimelineTarget(false, account)
 						if err := chainBound.removeMetadata(ledger, target, key, seq); err != nil {
@@ -1708,78 +1559,98 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 					}
 				}
 			}
-
-			continue
 		}
 
-		// Seed transaction-scoped predicates from the replayed transaction, not
-		// from the order-derived counter: a metadata-only order earlier in the
-		// same entry consumes no FSM transaction id, so the speculative
-		// allocation is one too high for every later create.
-		if tx := log.GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction(); tx != nil {
-			if !chainBound.skipReferenceTimeline {
-				if execution := order.GetLedgerScoped().GetApply().GetExecuteNumscript(); execution != nil && execution.GetReference() != "" {
-					if err := chainBound.observeClaim(ledger, execution.GetReference(), seq); err != nil {
+		return nil
+	}
+	if execution := order.GetLedgerScoped().GetApply().GetExecuteNumscript(); execution != nil &&
+		log.GetPayload().GetApply().GetLog().GetData().GetOrderSkipped() != nil {
+		// The order scan could not know the script's outcome. A skipped
+		// execution neither consumes a transaction ID nor writes metadata.
+		if err := chainBound.rollbackTransactionSlot(ledger); err != nil {
+			return err
+		}
+		if !chainBound.skipMetadataTimeline {
+			for account, metadata := range execution.GetAccountMetadata() {
+				for key := range metadata.GetValues() {
+					target := metadataTimelineTarget(false, account)
+					if err := chainBound.removeMetadata(ledger, target, key, seq); err != nil {
 						return err
 					}
 				}
 			}
+		}
+
+		return nil
+	}
+
+	// Seed transaction-scoped predicates from the replayed transaction, not
+	// from the order-derived counter: a metadata-only order earlier in the
+	// same entry consumes no FSM transaction id, so the speculative
+	// allocation is one too high for every later create.
+	if tx := log.GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction(); tx != nil {
+		if !chainBound.skipReferenceTimeline {
+			if execution := order.GetLedgerScoped().GetApply().GetExecuteNumscript(); execution != nil && execution.GetReference() != "" {
+				if err := chainBound.observeClaim(ledger, execution.GetReference(), seq); err != nil {
+					return err
+				}
+			}
+		}
+		anchored, err := chainBound.ledgerCreationWitnessed(ledger)
+		if err != nil {
+			return err
+		}
+		if anchored {
+			if !chainBound.skipReferenceTimeline {
+				if err := chainBound.observeOwner(ledger, tx.GetReference(), tx.GetId()); err != nil {
+					return err
+				}
+			}
+
+			if !chainBound.skipMetadataTimeline && len(tx.GetMetadata()) > 0 {
+				target := metadataTimelineTarget(true, strconv.FormatUint(tx.GetId(), 10))
+				for key := range tx.GetMetadata() {
+					if err := chainBound.appendMetadata(ledger, target, key, seq, true); err != nil {
+						return err
+					}
+				}
+			}
+		}
+
+		return nil
+	}
+
+	if tx := log.GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction(); tx != nil {
+		if !chainBound.skipMetadataTimeline && len(tx.GetMetadata()) > 0 {
 			anchored, err := chainBound.ledgerCreationWitnessed(ledger)
 			if err != nil {
 				return err
 			}
 			if anchored {
-				if !chainBound.skipReferenceTimeline {
-					if err := chainBound.observeOwner(ledger, tx.GetReference(), tx.GetId()); err != nil {
+				target := metadataTimelineTarget(true, strconv.FormatUint(tx.GetId(), 10))
+				for key := range tx.GetMetadata() {
+					if err := chainBound.appendMetadata(ledger, target, key, seq, true); err != nil {
 						return err
 					}
 				}
-
-				if !chainBound.skipMetadataTimeline && len(tx.GetMetadata()) > 0 {
-					target := metadataTimelineTarget(true, strconv.FormatUint(tx.GetId(), 10))
-					for key := range tx.GetMetadata() {
-						if err := chainBound.appendMetadata(ledger, target, key, seq, true); err != nil {
-							return err
-						}
-					}
-				}
 			}
-
-			continue
 		}
 
-		if tx := log.GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction(); tx != nil {
-			if !chainBound.skipMetadataTimeline && len(tx.GetMetadata()) > 0 {
-				anchored, err := chainBound.ledgerCreationWitnessed(ledger)
-				if err != nil {
+		return nil
+	}
+
+	payload := log.GetPayload().GetApply().GetLog().GetData().GetAccountMetadataUpdated()
+	if payload == nil {
+		return nil
+	}
+	if err := chainBound.rollbackTransactionSlot(ledger); err != nil {
+		return err
+	}
+	if !chainBound.skipMetadataTimeline {
+		for account, metadata := range payload.GetAccountMetadata() {
+			for key := range metadata.GetValues() {
+				if err := chainBound.appendMetadata(ledger, metadataTimelineTarget(false, account), key, seq, true); err != nil {
 					return err
-				}
-				if anchored {
-					target := metadataTimelineTarget(true, strconv.FormatUint(tx.GetId(), 10))
-					for key := range tx.GetMetadata() {
-						if err := chainBound.appendMetadata(ledger, target, key, seq, true); err != nil {
-							return err
-						}
-					}
-				}
-			}
-
-			continue
-		}
-
-		payload := log.GetPayload().GetApply().GetLog().GetData().GetAccountMetadataUpdated()
-		if payload == nil {
-			continue
-		}
-		if err := chainBound.rollbackTransactionSlot(ledger); err != nil {
-			return err
-		}
-		if !chainBound.skipMetadataTimeline {
-			for account, metadata := range payload.GetAccountMetadata() {
-				for key := range metadata.GetValues() {
-					if err := chainBound.appendMetadata(ledger, metadataTimelineTarget(false, account), key, seq, true); err != nil {
-						return err
-					}
 				}
 			}
 		}
@@ -1788,30 +1659,25 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 	return nil
 }
 
-// markUnreplayedExecutionMetadata records where the order scan cannot tell
+// markUnreplayedAuditOrder records where the order scan cannot tell
 // whether an execution wrote caller account metadata or was skipped.
-func markUnreplayedExecutionMetadata(items []*auditpb.AuditItem, orders []*raftcmdpb.Order, chainBound *chainBoundState) error {
-	for i, order := range orders {
-		if order == nil || order.GetLedgerScoped() == nil || i >= len(items) {
-			continue
-		}
-		seq := items[i].GetLogSequence()
-		if seq == 0 {
-			continue
-		}
-		ls := order.GetLedgerScoped()
-		apply := ls.GetApply()
-		execution := apply.GetExecuteNumscript()
-		if execution == nil || execution.GetReference() == "" ||
-			!slices.Contains(apply.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT) {
-			continue
-		}
-		for account, metadata := range execution.GetAccountMetadata() {
-			for key := range metadata.GetValues() {
-				identity := metadataTimelineKey{ledger: ls.GetLedger(), target: metadataTimelineTarget(false, account), key: key}
-				if err := chainBound.observeUncertainMetadata(identity, seq); err != nil {
-					return err
-				}
+func markUnreplayedAuditOrder(seq uint64, order *raftcmdpb.Order, chainBound *chainBoundState) error {
+	if order.GetLedgerScoped() == nil || seq == 0 {
+		return nil
+	}
+
+	ls := order.GetLedgerScoped()
+	apply := ls.GetApply()
+	execution := apply.GetExecuteNumscript()
+	if execution == nil || execution.GetReference() == "" ||
+		!slices.Contains(apply.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT) {
+		return nil
+	}
+	for account, metadata := range execution.GetAccountMetadata() {
+		for key := range metadata.GetValues() {
+			identity := metadataTimelineKey{ledger: ls.GetLedger(), target: metadataTimelineTarget(false, account), key: key}
+			if err := chainBound.observeUncertainMetadata(identity, seq); err != nil {
+				return err
 			}
 		}
 	}
@@ -1821,7 +1687,7 @@ func markUnreplayedExecutionMetadata(items []*auditpb.AuditItem, orders []*raftc
 
 // chainBoundState aggregates the audit-derived state the verifier consults
 // to prove each per-reason skip is legitimate. Every entry is populated by
-// collectExpectedSkippable during the audit chain scan — projections
+// foldExpectedSkippable during the audit chain scan — projections
 // (LedgerLog) never influence any of these maps, so a tampered log cannot
 // forge a false "underlying condition was true" answer.
 //
@@ -1832,7 +1698,7 @@ func markUnreplayedExecutionMetadata(items []*auditpb.AuditItem, orders []*raftc
 //   - reverted: per-ledger first-seen sequence of every audit-bound
 //     RevertTransactionOrder that produced a Success outcome (a successful
 //     revert; skipped ALREADY_REVERTED reverts are also recorded because
-//     they imply a prior success — see collectExpectedSkippable). Verifies
+//     they imply a prior success — see foldExpectedSkippable). Verifies
 //     "was tx already reverted at seq X?" for TRANSACTION_ALREADY_REVERTED.
 //
 //   - metadata: per-(ledger, target, key) chronological list of state
@@ -1905,7 +1771,7 @@ type chainBoundState struct {
 }
 
 // chainBoundMutation records one presence-flip observed on the audit
-// chain. Order-of-append matches order-of-seq (collectExpectedSkippable
+// chain. Order-of-append matches order-of-seq (foldExpectedSkippable
 // iterates items in seq order), so the last entry with seq < X gives the
 // state as of X's predecessor.
 type chainBoundMutation struct {
@@ -1918,7 +1784,7 @@ type metadataTimelineKey struct {
 }
 
 // newChainBoundState allocates the four maps with empty top-level entries;
-// per-ledger sub-maps are added on demand as collectExpectedSkippable
+// per-ledger sub-maps are added on demand as foldExpectedSkippable
 // observes each ledger.
 func newChainBoundState() *chainBoundState {
 	return &chainBoundState{
@@ -2020,198 +1886,123 @@ type expectedSkippableOrder struct {
 	isAccountTypeOrder bool
 }
 
-// collectExpectedSkippable populates expectedSkippable and the four
-// chainBoundState maps from the chain-verified items of a successful
-// audit entry. Every entry consumes item.SerializedOrder — a projection
-// (LedgerLog) is never trusted, so a tampered log cannot poison the
-// maps the verifier consults.
-//
-//   - expectedSkippable: per-log skippable_reasons whitelist + correlator
-//     for orders that opted into skip. Each item maps to the log at
-//     item.LogSequence, which buildAuditItems copies from the order's
-//     fresh CreatedLog sequence. Always read this per-item field rather
-//     than computing seq + i: buildAuditItems can leave gaps (e.g. an
-//     order that produced no log carries LogSequence=0), so orders are
-//     not guaranteed sequentially adjacent. Idempotency replays never
-//     appear here — they return the frozen outcome without writing an
-//     audit entry (see state.machine's `if replayed { return }`), so
-//     every persisted item is a fresh apply.
-//
-//   - chainBound.references: per-ledger first-seen sequence of every
-//     CreateTransactionOrder reference. Feeds the CONFLICT replay.
-//
-//   - chainBound.reverted: per-ledger first-seen sequence of every
-//     RevertTransactionOrder (regardless of skip). Feeds the
-//     ALREADY_REVERTED replay: "was the tx already reverted before seq?".
-//     A skipped ALREADY_REVERTED revert implies a prior successful
-//     revert by construction, so appending it here is safe — the
-//     first-seen wins semantic keeps the earliest seq.
-//
-//   - chainBound.metadata / accountTypes: chronological presence-flip
-//     lists (SetMetadata / AddAccountType → exists=true, Delete /
-//     Remove → exists=false). Feeds the NOT_FOUND / ALREADY_EXISTS
-//     replay. Conflating skipped-delete with successful-delete is safe
-//     because a skipped-delete implies the key was already absent — the
-//     transition it records is redundant but correct.
-//
-// It RETURNS the decoded orders, one element per item in `items` and nil where
-// the bytes did not decode, so the callers that need the same orders — the signing
-// fold in verifyAuditHashChain — do not decode the whole live audit range a second
-// time. The result is returned rather than taken as an out-parameter so the many
-// call sites that only want the fold keep working unchanged; a Go call used as a
-// statement may discard its result.
-func collectExpectedSkippable(
-	items []*auditpb.AuditItem,
+// foldExpectedSkippable records the evidence for one fresh log.
+func foldExpectedSkippable(
+	item *auditpb.AuditItem,
+	order *raftcmdpb.Order,
 	minLogSeq, maxLogSeq uint64,
 	expectedSkippable map[uint64]*expectedSkippableOrder,
 	chainBound *chainBoundState,
-) ([]*raftcmdpb.Order, error) {
-	// Reconciliation only needs allocations from this entry's order scan.
-	clear(chainBound.speculativeCreateTxIDs)
-	// Parallel to `items` by index, which is what lets a caller pair an order back
-	// to the item it came from — the filters below are per-item and each caller
-	// applies its own, so a compacted slice would not line up.
-	decoded := make([]*raftcmdpb.Order, len(items))
+	foldedLogSeqs map[uint64]struct{},
+) error {
+	logSeq := item.GetLogSequence()
+	if logSeq == 0 {
+		// Failure-side audit items get LogSequence=0 (no log was
+		// produced); they do not feed either output map.
+		return nil
+	}
 
-	// Legacy per-order idempotency (pre-f9ee1e829) could produce TWO items
-	// carrying the SAME LogSequence WITHIN this entry's fresh [Min,Max]
-	// range: two identical per-order requests sharing an idempotency key in
-	// one proposal, where the first created log N + stored the key and the
-	// second observed the key and emitted ReferenceSequence=N. Both items
-	// then have LogSequence=N inside [Min,Max], so the range guard below
-	// admits both. Folding N twice double-bumps nextTxID and duplicates the
-	// metadata timeline for that log — a forged METADATA_NOT_FOUND on a
-	// mis-attributed tx id would then slip through. Each fresh log must be
-	// folded EXACTLY ONCE per entry, so track the sequences already folded
-	// here and skip repeats. (Post-f9ee1e829 stores never persist such
-	// duplicate-sequence items, so this set stays a singleton for them.)
-	foldedLogSeqs := make(map[uint64]struct{}, len(items))
+	// Upgrade-compat guard for LEGACY idempotency-replay items. Before
+	// idempotency moved to per-batch keying (state commit f9ee1e829),
+	// ProcessOrders emitted a per-order ReferenceSequence for an
+	// idempotent replay, buildAuditItems persisted that referenced
+	// sequence into AuditItem.LogSequence, and the success path STILL
+	// wrote an audit entry. So an upgraded store can hold chain-verified
+	// AuditItems whose LogSequence is a back-reference to a log created by
+	// an EARLIER entry — NOT a fresh log of this entry. The original entry
+	// already folded that order into nextTxID + the metadata timeline;
+	// re-folding the replay reference here would double-count the counter
+	// and re-seed the timeline, letting a forged METADATA_NOT_FOUND on the
+	// real tx id slip through (post-f9ee1e829 stores never persist such
+	// items, so this is dead for them — see the AuditItem.log_sequence
+	// proto contract "Zero if the order was an idempotent replay").
+	//
+	// Discriminant: AuditSuccess.{Min,Max}LogSequence are computed ONLY
+	// over freshly-created logs (IncrementNextSequenceID), never over
+	// reference sequences — true in both the old and current processors.
+	// So a fresh log of THIS entry always satisfies min <= logSeq <= max
+	// (min is the first fresh seq, always > 0 when any fresh log exists),
+	// while a legacy replay reference (to an earlier log) falls below min.
+	// A pure-replay entry has min==max==0, so every nonzero logSeq is
+	// > max and skipped. Fold each referenced log exactly once — at its
+	// own originating entry — by skipping out-of-range items here.
+	if logSeq < minLogSeq || logSeq > maxLogSeq {
+		return nil
+	}
 
-	for i, item := range items {
-		order := &raftcmdpb.Order{}
-		if err := order.UnmarshalVT(item.GetSerializedOrder()); err != nil {
-			// An item that fails to unmarshal cannot tell us what its order
-			// authorised; verifySkippedOrder will see no whitelist and
-			// surface an INVALID_SKIP if a skip log claims this sequence.
-			// decoded[i] stays nil, which is how a caller sees the same failure.
-			continue
-		}
+	// Fold each in-range log sequence exactly once per entry (see the
+	// foldedLogSeqs comment above): a legacy dup-key replay item shares
+	// LogSequence=N with the fresh apply of the same log, and re-folding
+	// N would double-count nextTxID and duplicate the metadata timeline.
+	if _, folded := foldedLogSeqs[logSeq]; folded {
+		return nil
+	}
+	foldedLogSeqs[logSeq] = struct{}{}
 
-		// Recorded before every filter below: the skips that follow are this
-		// function's own concerns (failure-side items, legacy out-of-range
-		// references, duplicate sequences), and a caller applying different
-		// filters still needs the order.
-		decoded[i] = order
+	ls := order.GetLedgerScoped()
+	if ls == nil {
+		return nil
+	}
 
-		logSeq := item.GetLogSequence()
-		if logSeq == 0 {
-			// Failure-side audit items get LogSequence=0 (no log was
-			// produced); they do not feed either output map.
-			continue
-		}
+	ledger := ls.GetLedger()
 
-		// Upgrade-compat guard for LEGACY idempotency-replay items. Before
-		// idempotency moved to per-batch keying (state commit f9ee1e829),
-		// ProcessOrders emitted a per-order ReferenceSequence for an
-		// idempotent replay, buildAuditItems persisted that referenced
-		// sequence into AuditItem.LogSequence, and the success path STILL
-		// wrote an audit entry. So an upgraded store can hold chain-verified
-		// AuditItems whose LogSequence is a back-reference to a log created by
-		// an EARLIER entry — NOT a fresh log of this entry. The original entry
-		// already folded that order into nextTxID + the metadata timeline;
-		// re-folding the replay reference here would double-count the counter
-		// and re-seed the timeline, letting a forged METADATA_NOT_FOUND on the
-		// real tx id slip through (post-f9ee1e829 stores never persist such
-		// items, so this is dead for them — see the AuditItem.log_sequence
-		// proto contract "Zero if the order was an idempotent replay").
-		//
-		// Discriminant: AuditSuccess.{Min,Max}LogSequence are computed ONLY
-		// over freshly-created logs (IncrementNextSequenceID), never over
-		// reference sequences — true in both the old and current processors.
-		// So a fresh log of THIS entry always satisfies min <= logSeq <= max
-		// (min is the first fresh seq, always > 0 when any fresh log exists),
-		// while a legacy replay reference (to an earlier log) falls below min.
-		// A pure-replay entry has min==max==0, so every nonzero logSeq is
-		// > max and skipped. Fold each referenced log exactly once — at its
-		// own originating entry — by skipping out-of-range items here.
-		if logSeq < minLogSeq || logSeq > maxLogSeq {
-			continue
-		}
+	apply := ls.GetApply()
+	ct := apply.GetCreateTransaction()
 
-		// Fold each in-range log sequence exactly once per entry (see the
-		// foldedLogSeqs comment above): a legacy dup-key replay item shares
-		// LogSequence=N with the fresh apply of the same log, and re-folding
-		// N would double-count nextTxID and duplicate the metadata timeline.
-		if _, folded := foldedLogSeqs[logSeq]; folded {
-			continue
-		}
-		foldedLogSeqs[logSeq] = struct{}{}
-
-		ls := order.GetLedgerScoped()
-		if ls == nil {
-			continue
-		}
-
-		ledger := ls.GetLedger()
-
-		apply := ls.GetApply()
-		ct := apply.GetCreateTransaction()
-
-		if hasSavedMetadataEvidence(ls) {
-			if err := chainBound.logEvidence.record(replayPrefixSavedMetadataEvidence, logSeq, item.GetSerializedOrder()); err != nil {
-				return decoded, err
-			}
-		}
-
-		// Track chain-bound reference claims on this ledger, not just
-		// the ones from orders that opted into skip. CreateTransaction
-		// and MirrorIngest reveal their claims in the order; ExecuteNumscript
-		// claims are confirmed from replayed CreatedTransaction logs later.
-		// The order-derived claimants are:
-		//   - LedgerApplyOrder_CreateTransaction (regular path)
-		//   - LedgerScopedOrder_MirrorIngest carrying a
-		//     MirrorCreatedTransaction (mirror ingestion after a mirror
-		//     promotion replays the source ledger's reference claims)
-		// processMirrorCreatedTransaction calls PutTransactionReference
-		// the same way processCreateTransaction does, so the verifier
-		// would otherwise false-positive on a legitimate skip that
-		// conflicts with a mirror-ingested reference.
-		if !chainBound.skipReferenceTimeline {
-			if ref := ct.GetReference(); ref != "" {
-				if err := chainBound.observeClaim(ledger, ref, logSeq); err != nil {
-					return decoded, err
-				}
-			}
-		}
-
-		if mi := ls.GetMirrorIngest(); mi != nil {
-			if err := recordMirrorIngestMutations(mi.GetEntry(), ledger, logSeq, chainBound); err != nil {
-				return decoded, err
-			}
-		}
-
-		// Audit-derived state timelines for the non-CreateTransaction
-		// reasons. Recorded from serialized_order regardless of whether
-		// the emitting order opted into skip — a later skip on the same
-		// key/id needs the full prior history to answer "was the
-		// underlying condition true?".
-		if err := recordChainBoundMutations(ls, ledger, logSeq, chainBound); err != nil {
-			return decoded, err
-		}
-
-		if len(apply.GetSkippableReasons()) == 0 {
-			continue
-		}
-
-		if err := chainBound.logEvidence.record(replayPrefixSkipEvidence, logSeq, item.GetSerializedOrder()); err != nil {
-			return decoded, err
-		}
-		if expectedSkippable != nil {
-			expectedSkippable[logSeq] = skippableEvidence(ls)
+	if hasSavedMetadataEvidence(ls) {
+		if err := chainBound.logEvidence.record(replayPrefixSavedMetadataEvidence, logSeq, item.GetSerializedOrder()); err != nil {
+			return err
 		}
 	}
 
-	return decoded, nil
+	// Track chain-bound reference claims on this ledger, not just
+	// the ones from orders that opted into skip. CreateTransaction
+	// and MirrorIngest reveal their claims in the order; ExecuteNumscript
+	// claims are confirmed from replayed CreatedTransaction logs later.
+	// The order-derived claimants are:
+	//   - LedgerApplyOrder_CreateTransaction (regular path)
+	//   - LedgerScopedOrder_MirrorIngest carrying a
+	//     MirrorCreatedTransaction (mirror ingestion after a mirror
+	//     promotion replays the source ledger's reference claims)
+	// processMirrorCreatedTransaction calls PutTransactionReference
+	// the same way processCreateTransaction does, so the verifier
+	// would otherwise false-positive on a legitimate skip that
+	// conflicts with a mirror-ingested reference.
+	if !chainBound.skipReferenceTimeline {
+		if ref := ct.GetReference(); ref != "" {
+			if err := chainBound.observeClaim(ledger, ref, logSeq); err != nil {
+				return err
+			}
+		}
+	}
+
+	if mi := ls.GetMirrorIngest(); mi != nil {
+		if err := recordMirrorIngestMutations(mi.GetEntry(), ledger, logSeq, chainBound); err != nil {
+			return err
+		}
+	}
+
+	// Audit-derived state timelines for the non-CreateTransaction
+	// reasons. Recorded from serialized_order regardless of whether
+	// the emitting order opted into skip — a later skip on the same
+	// key/id needs the full prior history to answer "was the
+	// underlying condition true?".
+	if err := recordChainBoundMutations(ls, ledger, logSeq, chainBound); err != nil {
+		return err
+	}
+
+	if len(apply.GetSkippableReasons()) == 0 {
+		return nil
+	}
+
+	if err := chainBound.logEvidence.record(replayPrefixSkipEvidence, logSeq, item.GetSerializedOrder()); err != nil {
+		return err
+	}
+	if expectedSkippable != nil {
+		expectedSkippable[logSeq] = skippableEvidence(ls)
+	}
+
+	return nil
 }
 
 func skippableEvidence(ls *raftcmdpb.LedgerScopedOrder) *expectedSkippableOrder {
@@ -2288,7 +2079,7 @@ func skippableEvidence(ls *raftcmdpb.LedgerScopedOrder) *expectedSkippableOrder 
 //   - RemoveAccountType → chainBound.accountTypes (exists=false).
 //
 //   - CreateTransaction.metadata is seeded into chainBound.metadata by
-//     reconcileReplayedChainBound from the replayed CreatedTransaction's
+//     reconcileReplayedAuditOrder from the replayed CreatedTransaction's
 //     authoritative ID. It is intentionally not recorded from this order
 //     fold, whose nextTxID allocation cannot identify metadata-only creates.
 //

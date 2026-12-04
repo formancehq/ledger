@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -137,10 +138,24 @@ func newReplayer(logger logging.Logger, meter metric.Meter, c *cache.Cache, setu
 // Replay executes a verified proposal. Logs are read-only and borrowed until
 // the next call. The checker spools them before rotating the cache.
 func (r *Replayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order, requiredCapabilities ...uint32) ([]*commonpb.Log, error) {
+	return r.ReplayStream(at, func(yield func(*raftcmdpb.Order) bool) error {
+		slices.Values(orders)(yield)
+
+		return nil
+	}, requiredCapabilities...)
+}
+
+// OrderVisit reads the proposal from the beginning on each call. It stops
+// when yield returns false and propagates errors encountered while reading.
+type OrderVisit func(yield func(*raftcmdpb.Order) bool) error
+
+// ReplayStream replays an authenticated proposal without retaining its input
+// orders. Both passes must read the same pinned source in proposal order.
+func (r *Replayer) ReplayStream(at *commonpb.Timestamp, visit OrderVisit, requiredCapabilities ...uint32) ([]*commonpb.Log, error) {
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
-	logs, err := r.executor.execute(at, orders, requiredCapabilities...)
+	logs, err := r.executor.executeStream(at, visit, requiredCapabilities...)
 	if err != nil {
 		return nil, err
 	}

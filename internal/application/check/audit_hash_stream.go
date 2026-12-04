@@ -41,7 +41,7 @@ func (s *auditHashStream) hasher(version uint32) hash.Hash {
 
 // read hashes a whole item group before the checker uses it as proposal input.
 // The digest is borrowed until the next call. When buffered is false, the
-// caller may read the entire group again only after authentication succeeds.
+// caller may stream the rows again only after authentication succeeds.
 func (s *auditHashStream) read(ctx context.Context, rows *auditItemStream, entry *auditpb.AuditEntry, header, previous []byte) (items []*auditpb.AuditItem, digest []byte, buffered bool, err error) {
 	h := s.hasher(entry.GetHashVersion())
 	h.Reset()

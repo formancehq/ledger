@@ -2808,3 +2808,61 @@ func TestRecordChainBoundMutations_NonConflictSkippableCreateSeedsUnconditionall
 	events := captureEventsState(t, "L", 60, payload, expected, chainBound)
 	requireInvalidSkipEvent(t, events, 60)
 }
+
+func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb.Order, logs []*commonpb.Log, chainBound *chainBoundState) error {
+	bySequence := make(map[uint64]*commonpb.Log, len(logs))
+	for _, log := range logs {
+		if log != nil {
+			bySequence[log.GetSequence()] = log
+		}
+	}
+	for i, order := range orders {
+		if i >= len(items) || order == nil {
+			continue
+		}
+		seq := items[i].GetLogSequence()
+		if err := reconcileReplayedAuditOrder(seq, order, bySequence[seq], chainBound); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func markUnreplayedExecutionMetadata(items []*auditpb.AuditItem, orders []*raftcmdpb.Order, chainBound *chainBoundState) error {
+	for i, order := range orders {
+		if i >= len(items) {
+			continue
+		}
+		if err := markUnreplayedAuditOrder(items[i].GetLogSequence(), order, chainBound); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// Adapt the per-order fold for fixtures that construct audit items in memory.
+func collectExpectedSkippable(
+	items []*auditpb.AuditItem,
+	minLogSeq, maxLogSeq uint64,
+	expectedSkippable map[uint64]*expectedSkippableOrder,
+	chainBound *chainBoundState,
+) ([]*raftcmdpb.Order, error) {
+	clear(chainBound.speculativeCreateTxIDs)
+	decoded := make([]*raftcmdpb.Order, len(items))
+	foldedLogSeqs := make(map[uint64]struct{}, len(items))
+
+	for i, item := range items {
+		order := decodeAuditOrder(item)
+		if order == nil {
+			continue
+		}
+		decoded[i] = order
+		if err := foldExpectedSkippable(item, order, minLogSeq, maxLogSeq, expectedSkippable, chainBound, foldedLogSeqs); err != nil {
+			return decoded, err
+		}
+	}
+
+	return decoded, nil
+}

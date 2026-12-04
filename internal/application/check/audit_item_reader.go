@@ -42,19 +42,8 @@ func (s *auditItemStream) Close() error {
 	return s.iter.Close()
 }
 
-func (s *auditItemStream) Read(auditSequence uint64) ([]*auditpb.AuditItem, error) {
-	var items []*auditpb.AuditItem
-	err := s.Visit(auditSequence, func(item *auditpb.AuditItem) error {
-		items = append(items, item)
-
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return items, nil
-}
+// auditItemVisit can replay one authenticated group from the pinned snapshot.
+type auditItemVisit func(func(*auditpb.AuditItem) error) error
 
 // Visit decodes the rows for one sequence without retaining the group.
 func (s *auditItemStream) Visit(auditSequence uint64, visit func(*auditpb.AuditItem) error) error {

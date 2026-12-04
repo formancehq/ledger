@@ -94,10 +94,14 @@ much of the write journal stays in memory before it spills.
 The hash consumes each row's canonical header and order bytes separately.
 It retains decoded items under a 4 MiB accounting budget before
 authentication. If a group exceeds that budget, it drops the buffered items,
-finishes hashing, and reads the group again only if the hash matches. The
-checker still loads one physical row at a time and replays one authenticated
-proposal at a time. Unknown hash version numbers use the same BLAKE3 hasher
-instead of allocating a cache entry for each number.
+finishes hashing, and streams the group from the same snapshot only after
+the hash matches. Idempotency hashing, evidence collection, canonical order
+execution, and reconciliation consume oversized input one row and one decoded
+order at a time. Canonical execution uses one write set for the proposal,
+preserving cross-order reads and commit semantics. Its staged state, logs,
+and per-proposal sequence bookkeeping can still grow with the size of one
+proposal. Unknown hash version numbers use the same BLAKE3 hasher instead of
+allocating a cache entry for each number.
 The checker writes skip and saved-metadata evidence to a temporary on-disk
 hash table keyed by physical log sequence. Replay reads only the evidence for
 the current log. Reference claims, reference owners, first reverts and the
@@ -378,7 +382,7 @@ The checker joins stored and expected rows in physical key order. It writes any 
 
 **A hash chain break truncates the fold.** `verifyAuditHashChain` emits `HASH_MISMATCH` and returns early at each of its three non-error exits — an entry carrying embedded items in its persisted value, a header that cannot be re-hashed, a computed hash that differs from the stored one — so `Check()` can still surface the other projections. The signing fold runs inside that same loop, so it stops at the break. Each exit therefore calls `signing.markLiveTruncated()`. The contrast with the other outputs of that walk is the point: `expectedSkippable` and the chain-bound maps are consulted *per log sequence*, so an absent entry simply yields no expectation, whereas the signing comparison is over whole key **sets** in both directions — a prefix reports every registration past the break as injected and every revocation past it as a lost row, piling false positives on top of the one event that describes the store's actual problem. A new early exit added to that walk must mark the fold truncated.
 
-**The fold is bounded by the entry's fresh-log window.** Items are folded only when `success.MinLogSequence <= AuditItem.LogSequence <= success.MaxLogSequence` — the same discriminant `collectExpectedSkippable` uses, and sound because those two fields are computed only over freshly-created logs, never over reference sequences. On stores upgraded from before state commit `f9ee1e829`, a per-order idempotency replay persisted the *referenced* log sequence into `AuditItem.LogSequence`, so a successful entry can carry an item pointing back at a log an earlier entry already folded. Re-applying it replays that order out of sequence: register(K) at log 5, revoke(K) at log 10, then a reference back to log 5 puts K back into the expected set and reports a false `SIGNING_KEY_MISMATCH` against a healthy store. The individual orders are idempotent — register upserts, revoke deletes — but the *ordering* is not, so idempotence is not an argument for dropping the window. Duplicate-sequence items inside the window need no dedup, unlike the `nextTxID` fold: they carry the same order, and upsert, delete and assign all converge when applied twice.
+**The fold is bounded by the entry's fresh-log window.** Items are folded only when `success.MinLogSequence <= AuditItem.LogSequence <= success.MaxLogSequence` — the same discriminant `foldExpectedSkippable` uses, and sound because those two fields are computed only over freshly-created logs, never over reference sequences. On stores upgraded from before state commit `f9ee1e829`, a per-order idempotency replay persisted the *referenced* log sequence into `AuditItem.LogSequence`, so a successful entry can carry an item pointing back at a log an earlier entry already folded. Re-applying it replays that order out of sequence: register(K) at log 5, revoke(K) at log 10, then a reference back to log 5 puts K back into the expected set and reports a false `SIGNING_KEY_MISMATCH` against a healthy store. The individual orders are idempotent — register upserts, revoke deletes — but the *ordering* is not, so idempotence is not an argument for dropping the window. Duplicate-sequence items inside the window need no dedup, unlike the `nextTxID` fold: they carry the same order, and upsert, delete and assign all converge when applied twice.
 
 Public-key **bytes never appear in an event message**. The key ID plus the name of the diverging field identifies the problem completely, and the material is sensitive-adjacent.
 

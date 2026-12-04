@@ -40,28 +40,38 @@ func TestAuditItemStreamSequentialAndOutOfOrderSeek(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, stream.Close()) })
 
-	got, err := stream.Read(1)
+	read := func(seq uint64) ([]*auditpb.AuditItem, error) {
+		var got []*auditpb.AuditItem
+		err := stream.Visit(seq, func(item *auditpb.AuditItem) error {
+			got = append(got, item)
+
+			return nil
+		})
+
+		return got, err
+	}
+	got, err := read(1)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	require.Equal(t, []byte("a0"), got[0].GetSerializedOrder())
 	require.Equal(t, []byte("a1"), got[1].GetSerializedOrder())
 
 	// Missing sequence returns empty without skipping seq 3.
-	got, err = stream.Read(2)
+	got, err = read(2)
 	require.NoError(t, err)
 	require.Empty(t, got)
 
-	got, err = stream.Read(3)
+	got, err = read(3)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, []byte("c0"), got[0].GetSerializedOrder())
 
 	// Out-of-order request falls back to SeekGE and stays accurate.
-	got, err = stream.Read(1)
+	got, err = read(1)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 
-	got, err = stream.Read(5)
+	got, err = read(5)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, []byte("e0"), got[0].GetSerializedOrder())

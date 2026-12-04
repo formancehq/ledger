@@ -1,6 +1,7 @@
 package auditreplay
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -164,4 +165,33 @@ func createLedgerOrder(name string) *raftcmdpb.Order {
 			CreateLedger: &raftcmdpb.CreateLedgerOrder{},
 		},
 	}}}
+}
+
+func TestAuditReplayerStreamReadFailureDoesNotCommit(t *testing.T) {
+	t.Parallel()
+
+	replayer, _, err := newInDirectory(t.Context(), logging.Testing(), DefaultConfig(), t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+
+	at := &commonpb.Timestamp{Data: 1}
+	const ledger = "stream-failure"
+	readErr := errors.New("injected audit row read error")
+	passes := 0
+	_, err = replayer.ReplayStream(at, func(yield func(*raftcmdpb.Order) bool) error {
+		passes++
+		require.True(t, yield(createLedgerOrder(ledger)))
+		if passes == 2 {
+			return readErr
+		}
+
+		return nil
+	})
+	require.ErrorIs(t, err, readErr)
+	require.Equal(t, 2, passes)
+
+	logs, err := replayer.Replay(at, []*raftcmdpb.Order{createLedgerOrder(ledger)})
+	require.NoError(t, err, "the failed stream must not leave the ledger committed")
+	require.Len(t, logs, 1)
+	require.Equal(t, uint64(1), logs[0].GetSequence())
 }

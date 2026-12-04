@@ -90,7 +90,7 @@ func (s *idempotencyExpectations) collectLive(ctx context.Context, reader dal.Pe
 	return nil
 }
 
-func (s *idempotencyExpectations) observe(entry *auditpb.AuditEntry, items []*auditpb.AuditItem) error {
+func (s *idempotencyExpectations) observe(entry *auditpb.AuditEntry, visit auditItemVisit) error {
 	key := entry.GetIdempotency().GetKey()
 	if s.index == nil || key == "" {
 		return nil
@@ -105,7 +105,10 @@ func (s *idempotencyExpectations) observe(entry *auditpb.AuditEntry, items []*au
 		return nil
 	}
 
-	value, ok := state.IdempotencyValueFromAudit(entry, items)
+	value, ok, err := state.IdempotencyValueFromAuditStream(entry, visit)
+	if err != nil {
+		return fmt.Errorf("hashing authenticated idempotency orders: %w", err)
+	}
 	if !ok {
 		return nil
 	}

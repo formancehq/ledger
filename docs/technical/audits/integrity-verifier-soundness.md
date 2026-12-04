@@ -133,7 +133,14 @@ this manifest.
   were removed. A partial fold can emit a mismatch/incomplete signal and stop;
   the contract does not demand every corruption be enumerated after failure.
 
-## Audit replay cache evidence
+## Audit replay input and cache evidence
+
+Read `audit_hash_stream.go` and `audit_proposal_stream.go` under
+`internal/application/check`. A group that exceeds the hash buffer is
+read again from the same pinned snapshot only after authentication. Check
+that each consumer releases prior input rows and decoded orders, that a
+read error during execution prevents proposal commit, and that replay
+keeps one write set and one order-index sequence for the entire proposal.
 
 Trace the replay-specific backend in `internal/application/check/auditreplay`
 from the checker-owned scratch store and cache configuration through the

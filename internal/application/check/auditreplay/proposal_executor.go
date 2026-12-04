@@ -146,12 +146,9 @@ func (f auditReplayScopeFactory) NewProposalScope() (processing.Scope, error) {
 	return f.scope, nil
 }
 
-// execute applies one successful audited proposal and returns its log headers
-// and payloads. A configured cascade store holds revocation descendants out of
-// line; the caller can read them by sequence after execution. Execute proposals
-// in audit order.
-// The returned logs are read-only and only valid until the next Execute call.
-func (r *proposalExecutor) execute(at *commonpb.Timestamp, orders []*raftcmdpb.Order, requiredCapabilities ...uint32) (_ []*commonpb.Log, retErr error) {
+// executeStream applies exactly one proposal with a common write set. The
+// returned logs are read-only and only valid until the next execution.
+func (r *proposalExecutor) executeStream(at *commonpb.Timestamp, visit OrderVisit, requiredCapabilities ...uint32) (_ []*commonpb.Log, retErr error) {
 	if r.terminalErr != nil {
 		return nil, r.terminalErr
 	}
@@ -162,27 +159,45 @@ func (r *proposalExecutor) execute(at *commonpb.Timestamp, orders []*raftcmdpb.O
 	// and older audit rows predate some of them. Reconstruct a missing revert
 	// observation from the audit-derived replay state so the current processor
 	// can execute the historical business order.
-	for _, order := range orders {
+	var (
+		count         int
+		metadataBytes uint64
+		revertDigests map[int][]byte
+		preflightErr  error
+	)
+	if err := visit(func(order *raftcmdpb.Order) bool {
+		index := count
+		count++
+		metadataBytes += domain.OrderMetadataSize(order)
 		ls := order.GetLedgerScoped()
 		revert := ls.GetApply().GetRevertTransaction()
 		if revert == nil || len(order.GetTechnical().GetRevertTargetDigest()) != 0 {
-			continue
+			return true
 		}
 		stored, err := buffer.TransactionStates().Get(domain.TransactionKey{
 			LedgerName: ls.GetLedger(),
 			ID:         revert.GetTransactionId(),
 		})
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
-			return nil, fmt.Errorf("reading audit replay revert target: %w", err)
-		}
-		if order.GetTechnical() == nil {
-			order.Technical = &raftcmdpb.OrderTechnical{}
+			preflightErr = fmt.Errorf("reading audit replay revert target: %w", err)
+
+			return false
 		}
 		var postings []*commonpb.Posting
 		if stored != nil {
 			postings = stored.Mutate().GetPostings()
 		}
-		order.Technical.RevertTargetDigest = domain.RevertTargetDigest(postings, stored != nil)
+		if revertDigests == nil {
+			revertDigests = make(map[int][]byte)
+		}
+		revertDigests[index] = domain.RevertTargetDigest(postings, stored != nil)
+
+		return true
+	}); err != nil {
+		return nil, err
+	}
+	if preflightErr != nil {
+		return nil, preflightErr
 	}
 
 	cascades, _ := r.signingIndex.(auditReplaySigningCascades)
@@ -202,9 +217,38 @@ func (r *proposalExecutor) execute(at *commonpb.Timestamp, orders []*raftcmdpb.O
 			}
 		}
 	}()
-	var result *processing.OrdersResult
-	var processErr domain.Describable
-	result, processErr = r.processor.ProcessAuditedOrders(orders, auditReplayScopeFactory{scope: scope}, scope, requiredCapabilities)
+	var readErr error
+	result, processErr := r.processor.ProcessAuditedOrderStream(func(yield func(int, *raftcmdpb.Order) bool) {
+		index := 0
+		extra, stopped := false, false
+		readErr = visit(func(order *raftcmdpb.Order) bool {
+			if index >= count {
+				extra = true
+
+				return false
+			}
+			if digest, ok := revertDigests[index]; ok {
+				if order.GetTechnical() == nil {
+					order.Technical = &raftcmdpb.OrderTechnical{}
+				}
+				order.Technical.RevertTargetDigest = digest
+			}
+			i := index
+			index++
+
+			stopped = !yield(i, order)
+
+			return !stopped
+		})
+		if readErr == nil && extra {
+			readErr = errors.New("audit order stream grew after preflight")
+		} else if readErr == nil && !stopped && index != count {
+			readErr = fmt.Errorf("audit order stream ended after %d of %d orders", index, count)
+		}
+	}, count, metadataBytes, auditReplayScopeFactory{scope: scope}, scope, requiredCapabilities)
+	if readErr != nil {
+		return nil, readErr
+	}
 	if scope.signingReadErr != nil {
 		return nil, fmt.Errorf("reading audit replay signing index: %w", scope.signingReadErr)
 	}
