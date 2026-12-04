@@ -31,6 +31,7 @@ func publicationTestJob(t *testing.T, expectedVersion string) (*raftcmdpb.Backup
 
 type checkpointGetStorage struct {
 	*remoteStorage
+
 	checkpointGets int
 }
 
@@ -38,6 +39,7 @@ func (s *checkpointGetStorage) GetFile(ctx context.Context, key string) (io.Read
 	if strings.HasPrefix(key, backupinfra.CheckpointPrefix("bucket")) {
 		s.checkpointGets++
 	}
+
 	return s.remoteStorage.GetFile(ctx, key)
 }
 
