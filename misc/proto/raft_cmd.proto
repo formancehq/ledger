@@ -308,6 +308,12 @@ message CreateLedgerOrder {
   ];
   map<string, common.AccountType> account_types = 4 [
     (common.map_key_input_rules) = {
+      non_zero: true
+      error_message: "invalid pattern \"\": account type name is required"
+      error_code: "INVALID_PATTERN"
+      error_reason: "INVALID_PATTERN"
+    },
+    (common.map_key_input_rules) = {
       max_bytes: 256
       error_message: "account type name exceeds maximum length of 256 bytes"
       error_code: "ACCOUNT_TYPE_NAME_TOO_LONG"

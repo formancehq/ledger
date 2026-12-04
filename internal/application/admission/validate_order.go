@@ -45,10 +45,6 @@ func validateOrder(order *raftcmdpb.Order) error {
 	if err := validateOrderPreparedQuery(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
-	if err := validateOrderAccountType(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
-
 	if err := validateOrderCreateIndex(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
@@ -143,16 +139,6 @@ func validOrderUTF8(root protoreflect.Message) bool {
 	}
 
 	return true
-}
-
-// validateOrderAccountType keeps the empty initial account-type name's audited
-// error shape. The generated validator handles map-key and pattern lengths.
-func validateOrderAccountType(order *raftcmdpb.Order) domain.Describable {
-	if _, exists := order.GetLedgerScoped().GetCreateLedger().GetAccountTypes()[""]; exists {
-		return &domain.ErrInvalidPattern{Pattern: "", Details: "account type name is required"}
-	}
-
-	return nil
 }
 
 // validateOrderMetadata validates that all metadata keys and values in the order
