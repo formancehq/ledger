@@ -117,8 +117,6 @@ Key format: `[0x03][SubPL][ledgerID BE 4B][...]`
 | `0x02` | Prepared queries (per-ledger) |
 | `0x03` | Mirror source head |
 | `0x04` | Mirror status |
-| `0x03` | Mirror source head |
-| `0x04` | Mirror status |
 
 #### History zone (`0x04`)
 

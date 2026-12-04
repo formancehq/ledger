@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
@@ -272,7 +273,7 @@ func idempotencyMismatch(stored *commonpb.IdempotencyKeyValue, exp *commonpb.Ide
 			return fmt.Sprintf("failure reason %s does not match audit %s", f.GetReason(), failure.GetReason())
 		case f.GetCode() != failure.GetCode():
 			return "failure code does not match the audit"
-		case !metadataEqual(f.GetFacts(), failure.GetFacts()):
+		case !maps.Equal(f.GetFacts(), failure.GetFacts()):
 			return "failure facts do not match the audit"
 		default:
 			return ""
@@ -288,20 +289,4 @@ func idempotencyMismatch(stored *commonpb.IdempotencyKeyValue, exp *commonpb.Ide
 	default:
 		return ""
 	}
-}
-
-// metadataEqual compares two fact maps treating nil and empty as equal.
-// Protobuf can decode an empty map as nil in either failure projection.
-func metadataEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-
-	for k, v := range a {
-		if b[k] != v {
-			return false
-		}
-	}
-
-	return true
 }
