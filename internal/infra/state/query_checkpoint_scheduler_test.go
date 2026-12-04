@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -12,6 +13,79 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 )
+
+func TestQueryCheckpointSchedulerLeaseProposal(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		type leaseKey struct{}
+		lease := &struct{}{}
+		var enabled atomic.Bool
+		var calls atomic.Int32
+		s := NewQueryCheckpointScheduler(logging.Testing(), func() bool { return true },
+			func() string { return "* * * * * *" }, func() error {
+				t.Fatal("legacy proposal called")
+
+				return nil
+			}, signal.New())
+		s.SetLeaseProposal(func() context.Context {
+			if !enabled.Load() {
+				return nil
+			}
+
+			return context.WithValue(context.Background(), leaseKey{}, lease)
+		}, func(ctx context.Context) error {
+			require.Same(t, lease, ctx.Value(leaseKey{}))
+			calls.Add(1)
+
+			return nil
+		})
+		s.Start()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		require.Zero(t, calls.Load())
+		enabled.Store(true)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(2), calls.Load())
+		s.Stop()
+	})
+}
+
+func TestQueryCheckpointSchedulerStopCancelsAdmission(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		leaseCtx := context.Background()
+		entered := make(chan struct{})
+		cancelled := make(chan struct{})
+		s := NewQueryCheckpointScheduler(logging.Testing(), func() bool { return true },
+			func() string { return "* * * * * *" }, func() error {
+				t.Fatal("legacy proposal called")
+
+				return nil
+			}, signal.New())
+		s.SetLeaseProposal(func() context.Context { return leaseCtx }, func(ctx context.Context) error {
+			close(entered)
+			<-ctx.Done()
+			close(cancelled)
+
+			return ctx.Err()
+		})
+		s.Start()
+		time.Sleep(time.Second)
+		<-entered
+		stopped := make(chan struct{})
+		go func() { s.Stop(); close(stopped) }()
+		<-stopped
+		select {
+		case <-cancelled:
+		default:
+			t.Fatal("admission was not cancelled")
+		}
+		require.NoError(t, leaseCtx.Err())
+	})
+}
 
 func TestQueryCheckpointSchedulerStartStop(t *testing.T) {
 	t.Parallel()

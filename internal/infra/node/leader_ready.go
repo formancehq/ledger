@@ -13,6 +13,7 @@ type leaderReadyGeneration struct {
 	cancel   context.CancelFunc
 	stopOnce sync.Once
 	mu       sync.Mutex
+	lease    *LeadershipLease
 }
 
 func newLeaderReadyGeneration(parent context.Context) *leaderReadyGeneration {
@@ -55,8 +56,17 @@ func (generation *leaderReadyGeneration) run(
 		return err
 	}
 
+	if generation.lease != nil {
+		// Only the channel publication needs the lease gate. Observers may
+		// block and must run after releasing it so revocation can cancel
+		// their context; cancelAndWait still orders the loss event after them.
+		if !generation.lease.Authorize(func() { close(generation.ready) }) {
+			return context.Canceled
+		}
+	} else {
+		close(generation.ready)
+	}
 	emit()
-	close(generation.ready)
 
 	return nil
 }
