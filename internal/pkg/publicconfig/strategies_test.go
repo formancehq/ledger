@@ -36,10 +36,11 @@ func TestServiceRequiresUnambiguousOwnerRegistration(t *testing.T) {
 	require.Panics(t, func() {
 		publicconfig.NewService(sensitive.Registry{field: nil})
 	})
-	source := &commonpb.HttpSinkConfig{Endpoint: "https://user:canary@host/path"}
+	credentialURL := (&url.URL{Scheme: "https", User: url.UserPassword("user", "canary"), Host: "host", Path: "/path"}).String()
+	source := &commonpb.HttpSinkConfig{Endpoint: credentialURL}
 	require.Equal(t, sensitive.Marker, publicconfig.Redact(publicconfig.NewService(), source).GetEndpoint())
 	require.Equal(t, sensitive.Marker, publicconfig.Redact[*commonpb.HttpSinkConfig](nil, source).GetEndpoint())
-	require.Equal(t, "https://user:canary@host/path", source.GetEndpoint())
+	require.Equal(t, credentialURL, source.GetEndpoint())
 }
 
 // Exercise real generated field declarations through the public projection.

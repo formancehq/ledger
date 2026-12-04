@@ -142,9 +142,13 @@ configuration test preserves the accepted non-IAM trigger.
 
 ## Explicit connection-format projection oracle
 
-Each format package under `internal/pkg/publicconfig/` declares its own
-full-field-identity registrations. `internal/pkg/publicconfig/strategies.go`
-assembles the PostgreSQL, NATS, ClickHouse and HTTP(S) registries. Enumerate all `sensitive_url`
+`internal/application/events/public_redaction.go` declares the NATS,
+ClickHouse and HTTP sink field registrations;
+`internal/application/mirror/public_redaction.go` declares the PostgreSQL and
+HTTP mirror field registrations. At startup, `internal/bootstrap/module.go`
+passes both `PublicRedactionStrategies` registries to
+`publicconfig.NewService`, which rejects duplicate or nil strategies.
+Enumerate all `sensitive_url`
 declarations independently and require a safe representative output for each;
 an unregistered annotated field must be fully masked. PostgreSQL keyword syntax
 is unsupported by projection and must be fully masked for every field. New
