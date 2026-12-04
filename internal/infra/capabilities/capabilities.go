@@ -19,8 +19,11 @@ import (
 // The wire representation remains uint32 at protobuf and Raft JSON boundaries.
 type CapabilityID uint32
 
-const StrictAccountTypes CapabilityID = 1
-const StrictSigningKeyCreate CapabilityID = 2
+const (
+	StrictAccountTypes        CapabilityID = 1
+	StrictSigningKeyCreate    CapabilityID = 2
+	RevertReversePostingOrder CapabilityID = 3
+)
 
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
 type PreparedProposal struct {
@@ -34,7 +37,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
@@ -119,6 +122,11 @@ func RequiresStrictSigningKeyCreate(order *raftcmdpb.Order) bool {
 	return order.GetSystemScoped().GetRegisterSigningKey() != nil
 }
 
+// RequiresRevertReversePostingOrder identifies the persisted per-order marker.
+func RequiresRevertReversePostingOrder(order *raftcmdpb.Order) bool {
+	return order.GetLedgerScoped().GetApply().GetRevertTransaction() != nil
+}
+
 // PrepareProposal stamps all semantic dependencies, regardless of activation.
 // It is used by tests that construct a committed proposal directly.
 func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
@@ -132,6 +140,9 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	}
 	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictSigningKeyCreate) {
 		required = append(required, StrictSigningKeyCreate)
+	}
+	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresRevertReversePostingOrder) {
+		required = append(required, RevertReversePostingOrder)
 	}
 	proposal.RequiredCapabilities = IDsAsUint32(required)
 

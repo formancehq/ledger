@@ -123,16 +123,25 @@ marker before one marshal. The read is outside the shared proposal lock; the
 admission gate still reads current policy for its final membership and
 activation check. There is no second decode of the serialized proposal.
 
+Capability ID 3 (`RevertReversePostingOrder`) is declared by every new proposal
+containing a revert, including a batch that also declares ID 1 for strict
+account types. Apply selects the posting sequence from the persisted proposal
+declaration: ID 3 swaps directions and reverses the sequence; historical
+proposals without ID 3 swap directions in their original sequence. The audit
+entry retains this declaration for replay after WAL compaction. The client
+request and service protocol revision are unchanged. ID 1 remains exclusively
+assigned to `StrictAccountTypes`.
+
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.
-2. The order declares the capability that selects the behavior during FSM
-   apply.
+2. The proposal declares the capability that selects the behavior during FSM
+   apply and audit replay.
 
-The serialized proposal currently carries `required_capabilities` at proposal
-scope. That is sufficient only when every order in the proposal has the same
-semantic contract. A proposal can batch multiple orders, so a future change
-that mixes old and new semantics must either add a persisted marker to each
-order (and dispatch apply from that marker) or reject mixed-semantic batches.
+The serialized proposal carries `required_capabilities` at proposal scope. ID 1
+selects the account-metadata rule for applicable orders, while ID 3 selects the
+posting sequence for reverts. A mixed batch can declare both. A future change
+whose orders need different versions of the same semantic rule must add a
+persisted per-order marker or reject that mixed batch.
 The conceptual marker for a homogeneous proposal is:
 
 ```text
@@ -313,9 +322,12 @@ No capability ID, migration, wire revision, or stopped upgrade is needed.
 
 ## Rollout and recovery
 
-Deploy the barrier-aware binary to every member, stop the cluster, and restart
-the complete cluster before enabling an incompatible feature. An old leader
-cannot be made safe by upgrading only the other nodes. Restart, snapshot
+For capability ID 3, upgrade RC.5 to RC.6 one member at a time. The leader
+activates ID 3 only after every current member advertises support; marked
+reverts wait for that activation. Follow the [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
+Other incompatible features may require a stopped upgrade as listed in the
+runbook. An old leader cannot be made safe by upgrading only the other nodes
+when a stopped boundary is required. Restart, snapshot
 install, restore, and downgrade code must preserve the policy. Membership
 changes are not used as a rolling activation mechanism. `Node.Propose` evaluates the authoritative
 policy while holding the proposal and index-tracker guards, before reserving a

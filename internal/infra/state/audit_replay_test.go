@@ -16,6 +16,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -42,6 +43,72 @@ func newTestAuditReplayerWithInterval(t *testing.T, interval uint64) (*AuditRepl
 	}
 
 	return replayer, err
+}
+
+func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		expectedPostings []*commonpb.Posting
+		capability       bool
+	}{
+		{name: "historical proposal", expectedPostings: []*commonpb.Posting{
+			newPosting("A", "world", "USD", 10), newPosting("B", "A", "USD", 10),
+		}},
+		{name: "reverse posting order proposal", expectedPostings: []*commonpb.Posting{
+			newPosting("B", "A", "USD", 10), newPosting("A", "world", "USD", 10),
+		}, capability: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			machine, store, _ := newTestMachine(t)
+			const ledger = "revert-audit"
+			postings := []*commonpb.Posting{
+				newPosting("world", "A", "USD", 10),
+				newPosting("A", "B", "USD", 10),
+			}
+			initial := makeProposal(1, createLedgerOrder(ledger), createTransactionOrder(ledger, false, postings...))
+			result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, initial))
+			require.NoError(t, err)
+			require.NoError(t, result.Results[0].Error)
+			created := result.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+			revert := revertObservedTransactionOrder(ledger, created.GetId(), created.GetPostings())
+			revert.GetLedgerScoped().GetApply().GetRevertTransaction().Force = true
+			proposal := makeProposal(2, revert)
+			proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{initial.GetOrders()[1]})...)
+			if tc.capability {
+				proposal.RequiredCapabilities = []uint32{uint32(capabilities.RevertReversePostingOrder)}
+			}
+			result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal))
+			require.NoError(t, err)
+			require.NoError(t, result.Results[0].Error)
+
+			handle, err := store.NewDirectReadHandle()
+			require.NoError(t, err)
+			defer func() { _ = handle.Close() }()
+			replayer, err := newTestAuditReplayer(t)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, replayer.Close()) }()
+			for sequence := uint64(1); sequence <= 2; sequence++ {
+				entry, err := query.ReadAuditEntry(t.Context(), handle, sequence)
+				require.NoError(t, err)
+				items, err := query.ReadAuditItems(t.Context(), handle, sequence)
+				require.NoError(t, err)
+				orders := make([]*raftcmdpb.Order, len(items))
+				for i, item := range items {
+					orders[i] = new(raftcmdpb.Order)
+					require.NoError(t, orders[i].UnmarshalVT(item.GetSerializedOrder()))
+				}
+				logs, err := replayer.Replay(entry.GetTimestamp(), orders, entry.GetRequiredCapabilities()...)
+				require.NoError(t, err)
+				if sequence == 2 {
+					require.Equal(t, proposal.GetRequiredCapabilities(), entry.GetRequiredCapabilities())
+					got := logs[0].GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction().GetPostings()
+					require.Equal(t, tc.expectedPostings, got)
+				}
+			}
+		})
+	}
 }
 
 func TestAuditReplayerRotatesSuppliedCache(t *testing.T) {

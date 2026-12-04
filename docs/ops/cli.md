@@ -1726,6 +1726,7 @@ ledgerctl transactions revert [transaction-id] [flags]
 |------|---------|-------------|
 | `--ledger` | *(required)* | Name of the ledger |
 | `--force` | `false` | Force revert even if funds have been spent |
+| `--idempotency-key` | | Batch key recorded in the audit entry; reuse it when retrying |
 | `--at-effective-date` | `false` | Use the original transaction timestamp for the revert |
 | `--metadata` | | Metadata for the revert transaction (key=value) |
 | `-y, --yes` | `false` | Skip confirmation prompt |

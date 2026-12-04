@@ -112,6 +112,27 @@ The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
 barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service
 port and Membership address migration first ship after the published `rc.4`.
+Keep the original PVCs and committed history.
+Reverse-order reverts use capability ID 3, distinct from ID 1 for STRICT
+account-metadata validation and ID 2 for strict signing-key creation.
+After every member runs a binary that advertises ID 3, its replicated
+activation must commit before new revert proposals can declare ID 3.
+During coexistence, an RC.5 leader can still admit unmarked reverts with the
+historical posting order. An upgraded leader prepares reverts with ID 3 and
+rejects them before Raft submission while an RC.5 member lacks support.
+While an older member lacks ID 3, reverts prepared by an upgraded leader are
+rejected before Raft admission with gRPC `Unavailable` and
+`CAPABILITY_UNAVAILABLE` (HTTP 503).
+Once every member advertises ID 3, admission waits and re-prepares until
+activation commits. A request deadline can expire during that wait; retry with
+the original idempotency key after activation. Historical unmarked reverts
+replay with their original posting order,
+including their recorded audit result; the declaration does not rewrite stored
+transaction states, snapshots, backups, or audit entries. Rollback to the
+published RC.5 binary closes as soon as the first unsupported capability
+activation (ID 1, 2, or 3) commits, even before an ID 3 revert: RC.5 boots
+with an empty capability registry and rejects any active capability absent
+from that registry. IDs 1 and 2 can activate before ID 3.
 Every explicit-target `UpdatePreparedQuery` order must wait until the stopped
 `rc.3` to `rc.4` upgrade completes. Even when the target value is unchanged,
 the new processor records target fields in the audit log, so old and new voters
@@ -177,6 +198,10 @@ historical audit replay keeps the pre-RC.5 creation rule only for unmarked
 entries. Marked entries use the strengthened validation, including when
 CreateLedger and a transaction share a batch. The ID activates only after all
 current members advertise support.
+Capability ID 3 controls reverse-order reverts. It activates independently
+after all current members advertise support; admission rejects marked reverts
+until that activation commits. Historical unmarked reverts retain their
+original posting order during apply and audit replay.
 
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Ordinary configuration keeps its own
@@ -718,9 +743,11 @@ UPGRADE_ROLLING_CAPABILITY=1 just test-rolling-upgrade v3.0.0-rc.5 <candidate-sh
 This mode replaces voters one at a time without maintenance. It commits
 transactions while an RC.5 leader and a candidate voter coexist, transfers
 leadership to the candidate voter, commits another transaction through the RC.5
-node, then upgrades the remaining voters. It verifies a post-activation write,
-unmarked mixed-version audit entries, a marked post-activation audit entry,
-equal account state and the audit/store checker on all three nodes. The source
+node, then upgrades the remaining voters. It verifies a keyed historical
+revert under RC.5 semantics, a frozen retry after activation without another
+audit entry, a fresh chained revert with audit declaration `[3]`, a
+post-activation write, mixed-version audit entries, equal account state and
+the audit/store checker on all three nodes. The source
 must be a published release and the candidate must contain this harness. Record
 the command and retained evidence in the RC.6 release validation report before
 claiming rolling compatibility; adding the test alone is not that evidence.
