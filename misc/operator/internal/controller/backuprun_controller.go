@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -244,25 +245,35 @@ func (r *BackupRunReconciler) reserveClusterBackup(ctx context.Context, clusterN
 	if reader == nil {
 		reader = r.Client
 	}
-	cluster := &ledgerv1alpha1.Cluster{}
-	if err := reader.Get(ctx, types.NamespacedName{Name: clusterName, Namespace: run.Namespace}, cluster); err != nil {
-		return false, err
-	}
-	if backupRunReserved(cluster, run) {
-		return true, nil
-	}
-	if suspensionActive(cluster) {
-		return false, nil
-	}
-	if cluster.Status.BackupReservations == nil {
-		cluster.Status.BackupReservations = make(map[string]string)
-	}
-	cluster.Status.BackupReservations[run.Name] = string(run.UID)
-	if err := r.Status().Update(ctx, cluster); err != nil {
-		return false, err
-	}
+	admitted := false
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		// Re-read suspension on every conflict: a competing status writer may
+		// have started quiescing after the previous reservation attempt.
+		cluster := &ledgerv1alpha1.Cluster{}
+		if err := reader.Get(ctx, types.NamespacedName{Name: clusterName, Namespace: run.Namespace}, cluster); err != nil {
+			return err
+		}
+		if backupRunReserved(cluster, run) {
+			admitted = true
 
-	return true, nil
+			return nil
+		}
+		if suspensionActive(cluster) {
+			return nil
+		}
+		if cluster.Status.BackupReservations == nil {
+			cluster.Status.BackupReservations = make(map[string]string)
+		}
+		cluster.Status.BackupReservations[run.Name] = string(run.UID)
+		if err := r.Status().Update(ctx, cluster); err != nil {
+			return err
+		}
+		admitted = true
+
+		return nil
+	})
+
+	return admitted, err
 }
 
 func (r *BackupRunReconciler) releaseClusterBackupReservation(ctx context.Context, run *ledgerv1alpha1.BackupRun) error {

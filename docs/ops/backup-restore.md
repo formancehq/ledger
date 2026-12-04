@@ -147,6 +147,10 @@ controller first checks for a Running sibling, then persists this run as Running
 before attempting Job creation. If that status write fails, it does not submit
 Create. Running therefore includes provisioning and reserves the execution slot
 while a creation outcome is unknown.
+Cluster admission uses a status resource-version fence with suspension. If a
+concurrent Cluster update wins, admission rereads the Cluster and retries only
+while suspension remains inactive; it never creates a Job from a stale
+admission decision.
 
 A timeout or connection failure after Create may mean the API server committed
 the Job but its response was lost. The run remains nonterminal and Running, so

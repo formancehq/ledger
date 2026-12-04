@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 
@@ -255,6 +256,51 @@ func TestBackupRunReservationMustPersistBeforeCreate(t *testing.T) {
 	require.Equal(t, 3, attempts, "Cluster admission and BackupRun execution both persist before Job creation")
 	require.NoError(t, c.List(ctx, &jobs))
 	require.Len(t, jobs.Items, 1)
+}
+
+func TestBackupRunReservationRechecksConcurrentClusterUpdate(t *testing.T) {
+	t.Parallel()
+	for _, disabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("disabled=%t", disabled), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			c, run := backupRunRecoveryFixture(t)
+			updates := 0
+			wrapped := interceptor.NewClient(c, interceptor.Funcs{SubResourceUpdate: func(ctx context.Context, inner client.Client, name string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+				if _, ok := obj.(*ledgerv1alpha1.Cluster); ok {
+					updates++
+					if updates == 1 {
+						latest := &ledgerv1alpha1.Cluster{}
+						require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(obj), latest))
+						if disabled {
+							latest.Spec.Disabled = true
+							require.NoError(t, c.Update(ctx, latest))
+						} else {
+							latest.Status.Phase = "concurrent Cluster update"
+							require.NoError(t, c.Status().Update(ctx, latest))
+						}
+					}
+				}
+
+				return inner.SubResource(name).Update(ctx, obj, opts...)
+			}})
+			r := &BackupRunReconciler{Client: wrapped, APIReader: wrapped}
+			admitted, err := r.reserveClusterBackup(ctx, "cluster", run)
+			require.NoError(t, err)
+			require.Equal(t, !disabled, admitted)
+			latest := &ledgerv1alpha1.Cluster{}
+			require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: run.Namespace, Name: "cluster"}, latest))
+			require.Equal(t, disabled, latest.Spec.Disabled)
+			if disabled {
+				require.Empty(t, latest.Status.BackupReservations)
+				require.Equal(t, 1, updates)
+			} else {
+				require.Equal(t, string(run.UID), latest.Status.BackupReservations[run.Name])
+				require.Equal(t, "concurrent Cluster update", latest.Status.Phase)
+				require.Equal(t, 2, updates)
+			}
+		})
+	}
 }
 
 func TestBackupRunRejectsForeignJob(t *testing.T) {
