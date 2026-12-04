@@ -24,6 +24,7 @@ func TestReconcileIndexesCreateConflictRelists(t *testing.T) {
 		if args[1] == "list" {
 			return "[]", nil
 		}
+
 		return "", conflict
 	})
 	require.ErrorIs(t, err, conflict)
@@ -31,6 +32,7 @@ func TestReconcileIndexesCreateConflictRelists(t *testing.T) {
 	require.Equal(t, 2, calls)
 	synced, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 		require.Equal(t, []string{"indexes", "list", "--ledger", "L", "--json"}, args)
+
 		return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}]`, nil
 	})
 	require.NoError(t, err)
@@ -52,6 +54,7 @@ func TestReconcileIndexesRecordsPartialCreateBeforeConflict(t *testing.T) {
 		if args[1] == "create" && args[5] == "reference" {
 			return "", nil
 		}
+
 		return "", conflict
 	})
 	require.ErrorIs(t, err, conflict)
@@ -64,6 +67,7 @@ func TestReconcileIndexesRequiresUID(t *testing.T) {
 	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
 	_, err := reconcileIndexesWithExec(t.Context(), ledger, func(...string) (string, error) {
 		t.Fatal("must not execute a command without a resource UID")
+
 		return "", nil
 	})
 	require.EqualError(t, err, "index reconciliation requires a persisted Ledger UID")
@@ -81,6 +85,7 @@ func TestReconcileIndexesDropsExternalSupportedIndex(t *testing.T) {
 		if args[1] == "list" {
 			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}},{"id":{"txBuiltin":"TX_BUILTIN_INDEX_ID"}}]`, nil
 		}
+
 		return "", nil
 	})
 	require.NoError(t, err)
@@ -106,6 +111,7 @@ func TestReconcileIndexesListFailurePreventsDrop(t *testing.T) {
 				if name == "read error" {
 					return "", errors.New("registry unavailable")
 				}
+
 				return response, nil
 			})
 			require.Error(t, err)

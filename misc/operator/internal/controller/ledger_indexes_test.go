@@ -248,6 +248,7 @@ func canonicalsOf(indexes []managedIndex) []string {
 	for _, mi := range indexes {
 		out = append(out, mi.canonical)
 	}
+
 	return out
 }
 
