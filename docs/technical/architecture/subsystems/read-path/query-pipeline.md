@@ -80,7 +80,7 @@ share the same input defaults and the same compiler.
 
 Forward and reverse compilation are one recursion, generic over the direction
 `D`. Only the leaf constructors (`leaves[D]` in `internal/query/leaves.go`) and
-the profile labels (`dirName`, which adds the `Reverse` qualifier) depend on
+the profile labels (`labelsFor`, a table of per-direction label formats) depend on
 `D`. Direction-independent leaf preparation has shared owners: `resolveAddressMatch` classifies literal
 and parameter exact/prefix addresses and gates the selected transaction role
 index; `resolveReferenceCondition` gates and resolves reference prefixes;

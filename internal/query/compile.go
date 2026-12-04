@@ -109,7 +109,7 @@ func compileEntry[D readstore.Direction](filter *commonpb.QueryFilter, options C
 // guards against malicious deeply-nested QueryFilter protos (#341).
 //
 // Every compile* function is generic over the page direction D. Only the leaf
-// constructors in leaves[D] and the profile labels (dirName) depend on it;
+// constructors in leaves[D] and the profile labels (labelsFor) depend on it;
 // validation, bound resolution and composition are the same code for both
 // directions.
 func compile[D readstore.Direction](ctx *compileCtx, filter *commonpb.QueryFilter) (readstore.Iterator[D], error) {
@@ -201,8 +201,8 @@ func compileUniverse[D readstore.Direction](ctx *compileCtx) (readstore.Iterator
 		}
 
 		return track[D](iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("%s(%s)", dirName[D]("PebbleAccountIterator"), ctx.ledgerName),
-			Kind:   dirName[D]("PebbleAccount"),
+			Label:  fmt.Sprintf(labelsFor[D]().accountUniverse, ctx.ledgerName),
+			Kind:   labelsFor[D]().accountKind,
 			Prefix: "pebble:attributes",
 		}), nil
 
@@ -213,8 +213,8 @@ func compileUniverse[D readstore.Direction](ctx *compileCtx) (readstore.Iterator
 		}
 
 		return track[D](iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("%s(%s)", dirName[D]("PebbleTxIterator"), ctx.ledgerName),
-			Kind:   dirName[D]("PebbleTx"),
+			Label:  fmt.Sprintf(labelsFor[D]().txUniverse, ctx.ledgerName),
+			Kind:   labelsFor[D]().txKind,
 			Prefix: "pebble:txupdate",
 		}), nil
 
@@ -225,8 +225,8 @@ func compileUniverse[D readstore.Direction](ctx *compileCtx) (readstore.Iterator
 		}
 
 		return track[D](iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("%s(%s)", dirName[D]("LedgerLogIterator"), ctx.ledgerName),
-			Kind:   dirName[D]("LedgerLog"),
+			Label:  fmt.Sprintf(labelsFor[D]().logUniverse, ctx.ledgerName),
+			Kind:   labelsFor[D]().logKind,
 			Prefix: "llog",
 		}), nil
 
@@ -301,7 +301,7 @@ func compileAnd[D readstore.Direction](ctx *compileCtx, and *commonpb.AndFilter)
 	andIter := readstore.And(children...)
 
 	stats := &IteratorStats{
-		Label:    dirName[D]("AndIterator"),
+		Label:    labelsFor[D]().and,
 		Kind:     "And",
 		Children: childStats,
 	}
@@ -345,7 +345,7 @@ func compileOr[D readstore.Direction](ctx *compileCtx, or *commonpb.OrFilter) (r
 	orIter := readstore.Or(children...)
 
 	return track[D](orIter, ctx.profile, &IteratorStats{
-		Label:    dirName[D]("OrIterator"),
+		Label:    labelsFor[D]().or,
 		Kind:     "Or",
 		Children: childStats,
 	}), nil
@@ -378,7 +378,7 @@ func compileNot[D readstore.Direction](ctx *compileCtx, not *commonpb.NotFilter)
 	notIter := readstore.Not(universe, child)
 
 	return track[D](notIter, ctx.profile, &IteratorStats{
-		Label:    dirName[D]("NotIterator"),
+		Label:    labelsFor[D]().not,
 		Kind:     "Not",
 		Children: []*IteratorStats{universeStats, childStats},
 	}), nil
@@ -397,7 +397,7 @@ func compileRevertedCondition[D readstore.Direction](ctx *compileCtx, cond *comm
 	}
 
 	revertedStats := &IteratorStats{
-		Label:  fmt.Sprintf("%s(reversions:%s)", dirName[D]("BitsetIterator"), ctx.ledgerName),
+		Label:  fmt.Sprintf(labelsFor[D]().reversions, ctx.ledgerName),
 		Kind:   "Bitset",
 		Prefix: "pebble:reversions",
 	}
@@ -427,7 +427,7 @@ func compileRevertedCondition[D readstore.Direction](ctx *compileCtx, cond *comm
 	notIter := readstore.Not(universe, reverted)
 
 	return track[D](notIter, ctx.profile, &IteratorStats{
-		Label:    dirName[D]("NotIterator"),
+		Label:    labelsFor[D]().not,
 		Kind:     "Not",
 		Children: []*IteratorStats{universeStats, childStats},
 	}), nil
@@ -545,7 +545,7 @@ func compileStringCondition[D readstore.Direction](ctx *compileCtx, mc *metadata
 	}
 
 	return track[D](iter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("%s(midx:%s:%s:%s=string)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
+		Label:  fmt.Sprintf(labelsFor[D]().metaString, ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:   "EventResolve",
 		Prefix: "midx",
 	}), nil
@@ -710,7 +710,7 @@ func compileIntCondition[D readstore.Direction](ctx *compileCtx, mc *metadataCtx
 		}
 
 		return track[D](iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("%s(midx:%s:%s:%s=int)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
+			Label:  fmt.Sprintf(labelsFor[D]().metaInt, ctx.ledgerName, mc.namespace, mc.metaKey),
 			Kind:   "EventResolve",
 			Prefix: "midx",
 		}), nil
@@ -727,7 +727,7 @@ func compileIntCondition[D readstore.Direction](ctx *compileCtx, mc *metadataCtx
 	}
 
 	stats := &IteratorStats{
-		Label:  fmt.Sprintf("%s(midx:%s:%s:%s=int range)", dirName[D]("SliceIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
+		Label:  fmt.Sprintf(labelsFor[D]().metaIntRange, ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:   "Range",
 		Prefix: "midx",
 	}
@@ -854,7 +854,7 @@ func compileUintCondition[D readstore.Direction](ctx *compileCtx, mc *metadataCt
 		}
 
 		return track[D](iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("%s(midx:%s:%s:%s=uint)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
+			Label:  fmt.Sprintf(labelsFor[D]().metaUint, ctx.ledgerName, mc.namespace, mc.metaKey),
 			Kind:   "EventResolve",
 			Prefix: "midx",
 		}), nil
@@ -869,7 +869,7 @@ func compileUintCondition[D readstore.Direction](ctx *compileCtx, mc *metadataCt
 	}
 
 	stats := &IteratorStats{
-		Label:  fmt.Sprintf("%s(midx:%s:%s:%s=uint range)", dirName[D]("SliceIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
+		Label:  fmt.Sprintf(labelsFor[D]().metaUintRange, ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:   "Range",
 		Prefix: "midx",
 	}
@@ -894,7 +894,7 @@ func compileBoolCondition[D readstore.Direction](ctx *compileCtx, mc *metadataCt
 	}
 
 	return track[D](iter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("%s(midx:%s:%s:%s=bool)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
+		Label:  fmt.Sprintf(labelsFor[D]().metaBool, ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:   "EventResolve",
 		Prefix: "midx",
 	}), nil
@@ -912,7 +912,7 @@ func compileExistsCondition[D readstore.Direction](ctx *compileCtx, mc *metadata
 		}
 
 		return track[D](iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("%s(eidx:%s:%s:%s non-null)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
+			Label:  fmt.Sprintf(labelsFor[D]().metaNonNull, ctx.ledgerName, mc.namespace, mc.metaKey),
 			Kind:   "EventResolve",
 			Prefix: "eidx",
 		}), nil
@@ -932,7 +932,7 @@ func compileExistsCondition[D readstore.Direction](ctx *compileCtx, mc *metadata
 	}
 
 	nonNullTracked := track[D](nonNullIter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("%s(eidx:%s:%s:%s non-null)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
+		Label:  fmt.Sprintf(labelsFor[D]().metaNonNull, ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:   "EventResolve",
 		Prefix: "eidx",
 	})
@@ -943,7 +943,7 @@ func compileExistsCondition[D readstore.Direction](ctx *compileCtx, mc *metadata
 	}
 
 	nullTracked := track[D](nullIter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("%s(eidx:%s:%s:%s null)", dirName[D]("EventResolveIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
+		Label:  fmt.Sprintf(labelsFor[D]().metaNull, ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:   "EventResolve",
 		Prefix: "eidx",
 	})
@@ -956,7 +956,7 @@ func compileExistsCondition[D readstore.Direction](ctx *compileCtx, mc *metadata
 	orIter := readstore.Or[D](nonNullTracked, nullTracked)
 
 	return track[D](orIter, ctx.profile, &IteratorStats{
-		Label:    fmt.Sprintf("%s(eidx:%s:%s:%s exists)", dirName[D]("OrIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
+		Label:    fmt.Sprintf(labelsFor[D]().metaExists, ctx.ledgerName, mc.namespace, mc.metaKey),
 		Kind:     "Or",
 		Prefix:   "eidx",
 		Children: []*IteratorStats{nonNullStats, nullStats},
@@ -1009,8 +1009,8 @@ func compileAddressPrefix[D readstore.Direction](ctx *compileCtx, addrPrefix str
 		}
 
 		return track[D](iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("%s(%s:%s*)", dirName[D]("PebbleAccountIterator"), ctx.ledgerName, addrPrefix),
-			Kind:   dirName[D]("PebbleAccount"),
+			Label:  fmt.Sprintf(labelsFor[D]().accountPrefix, ctx.ledgerName, addrPrefix),
+			Kind:   labelsFor[D]().accountKind,
 			Prefix: "pebble:attributes",
 		}), nil
 	}
@@ -1022,8 +1022,8 @@ func compileAddressPrefix[D readstore.Direction](ctx *compileCtx, addrPrefix str
 	}
 
 	trackedAccount := track[D](accountIter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("%s(%s:%s*)", dirName[D]("PebbleAccountIterator"), ctx.ledgerName, addrPrefix),
-		Kind:   dirName[D]("PebbleAccount"),
+		Label:  fmt.Sprintf(labelsFor[D]().accountPrefix, ctx.ledgerName, addrPrefix),
+		Kind:   labelsFor[D]().accountKind,
 		Prefix: "pebble:attributes",
 	})
 
@@ -1035,7 +1035,7 @@ func compileAddressPrefix[D readstore.Direction](ctx *compileCtx, addrPrefix str
 	addrTxIter := readstore.AddressTx[D](ctx.indexReader, ctx.kb, ctx.ledgerName, trackedAccount, addressRolePrefix(role))
 
 	return track[D](addrTxIter, ctx.profile, &IteratorStats{
-		Label:    fmt.Sprintf("%s(%s)", dirName[D]("AddressTxIterator"), ctx.ledgerName),
+		Label:    fmt.Sprintf(labelsFor[D]().addressTx, ctx.ledgerName),
 		Kind:     "AddressTx",
 		Prefix:   addressRoleBucketLabel(role),
 		Children: []*IteratorStats{accountStats},
@@ -1058,14 +1058,14 @@ func compileAddressExact[D readstore.Direction](ctx *compileCtx, exactAddr strin
 		iter := readstore.Slice[D]([][]byte{[]byte(exactAddr)})
 
 		return track[D](iter, ctx.profile, &IteratorStats{
-			Label: fmt.Sprintf("%s(exact:%s)", dirName[D]("SliceIterator"), exactAddr),
+			Label: fmt.Sprintf(labelsFor[D]().exactAddress, exactAddr),
 			Kind:  "Slice",
 		}), nil
 	}
 	// TRANSACTIONS target: wrap single account in the account→tx union.
 	singleIter := readstore.Slice[D]([][]byte{[]byte(exactAddr)})
 	trackedSingle := track[D](singleIter, ctx.profile, &IteratorStats{
-		Label: fmt.Sprintf("%s(exact:%s)", dirName[D]("SliceIterator"), exactAddr),
+		Label: fmt.Sprintf(labelsFor[D]().exactAddress, exactAddr),
 		Kind:  "Slice",
 	})
 
@@ -1077,7 +1077,7 @@ func compileAddressExact[D readstore.Direction](ctx *compileCtx, exactAddr strin
 	addrTxIter := readstore.AddressTx[D](ctx.indexReader, ctx.kb, ctx.ledgerName, trackedSingle, addressRolePrefix(role))
 
 	return track[D](addrTxIter, ctx.profile, &IteratorStats{
-		Label:    fmt.Sprintf("%s(%s)", dirName[D]("AddressTxIterator"), ctx.ledgerName),
+		Label:    fmt.Sprintf(labelsFor[D]().addressTx, ctx.ledgerName),
 		Kind:     "AddressTx",
 		Prefix:   addressRoleBucketLabel(role),
 		Children: []*IteratorStats{singleStats},
@@ -1100,7 +1100,7 @@ func compileReferenceCondition[D readstore.Direction](ctx *compileCtx, rc *commo
 	}
 
 	return track[D](iter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("%s(txref:%s:%s)", dirName[D]("PrefixIterator"), ctx.ledgerName, value),
+		Label:  fmt.Sprintf(labelsFor[D]().reference, ctx.ledgerName, value),
 		Kind:   "Prefix",
 		Prefix: "txref",
 	}), nil
@@ -1135,7 +1135,7 @@ func compileAccountHasAssetCondition[D readstore.Direction](ctx *compileCtx, c *
 	}
 
 	return track[D](iter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("%s(abya:%s:%s/%d)", dirName[D]("PrefixIterator"), ctx.ledgerName, c.GetAssetBase(), c.GetPrecision()),
+		Label:  fmt.Sprintf(labelsFor[D]().hasAsset, ctx.ledgerName, c.GetAssetBase(), c.GetPrecision()),
 		Kind:   "Prefix",
 		Prefix: "abya",
 	}), nil
@@ -1177,7 +1177,7 @@ func compileTxIDCondition[D readstore.Direction](ctx *compileCtx, cond *commonpb
 		iter := readstore.Slice[D]([][]byte{txIDBytes})
 
 		return track[D](iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("%s(pebble:%s:tx:id=%d)", dirName[D]("SliceIterator"), ctx.ledgerName, bounds.min),
+			Label:  fmt.Sprintf(labelsFor[D]().txID, ctx.ledgerName, bounds.min),
 			Kind:   "Slice",
 			Prefix: "pebble:txupdate",
 		}), nil
@@ -1192,7 +1192,7 @@ func compileTxIDCondition[D readstore.Direction](ctx *compileCtx, cond *commonpb
 	}
 
 	return track[D](rangeIter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("%s(%s:id range)", dirName[D]("PebbleTxRangeIterator"), ctx.ledgerName),
+		Label:  fmt.Sprintf(labelsFor[D]().txIDRange, ctx.ledgerName),
 		Kind:   "PebbleTxRange",
 		Prefix: "pebble:txupdate",
 	}), nil
@@ -1296,7 +1296,7 @@ func compileTimestampRangeCondition[D readstore.Direction](
 	}
 
 	stats := &IteratorStats{
-		Label:  fmt.Sprintf("%s(%s:%s range)", dirName[D]("SliceIterator"), bucketLabel, ctx.ledgerName),
+		Label:  fmt.Sprintf(labelsFor[D]().dateRange, bucketLabel, ctx.ledgerName),
 		Kind:   "Range",
 		Prefix: bucketLabel,
 	}
@@ -1327,7 +1327,7 @@ func compileLogBuiltinUintCondition[D readstore.Direction](ctx *compileCtx, cond
 		return nil, creatingErr[D]("log date iterator", err)
 	}
 
-	return track[D](iter, ctx.profile, &IteratorStats{Label: fmt.Sprintf("%s(lldt:%s range)", dirName[D]("MonotoneDateIterator"), ctx.ledgerName), Kind: "Range", Prefix: arm.bucket}), nil
+	return track[D](iter, ctx.profile, &IteratorStats{Label: fmt.Sprintf(labelsFor[D]().logDateRange, ctx.ledgerName), Kind: "Range", Prefix: arm.bucket}), nil
 }
 
 // compileLogIdCondition filters logs by ledger-local log ID using the ledger logs index.
@@ -1364,7 +1364,7 @@ func compileLogIdCondition[D readstore.Direction](ctx *compileCtx, cond *commonp
 		iter := readstore.Slice[D]([][]byte{logIDBytes})
 
 		return track[D](iter, ctx.profile, &IteratorStats{
-			Label:  fmt.Sprintf("%s(llog:%s:id=%d)", dirName[D]("SliceIterator"), ctx.ledgerName, bounds.min),
+			Label:  fmt.Sprintf(labelsFor[D]().logID, ctx.ledgerName, bounds.min),
 			Kind:   "Slice",
 			Prefix: "llog",
 		}), nil
@@ -1383,7 +1383,7 @@ func compileLogIdCondition[D readstore.Direction](ctx *compileCtx, cond *commonp
 	}
 
 	return track[D](iter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("%s(%s:id range)", dirName[D]("LedgerLogRangeIterator"), ctx.ledgerName),
+		Label:  fmt.Sprintf(labelsFor[D]().logIDRange, ctx.ledgerName),
 		Kind:   "LedgerLogRange",
 		Prefix: "llog",
 	}), nil

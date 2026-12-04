@@ -2,7 +2,6 @@ package query
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -171,18 +170,115 @@ func isDesc[D readstore.Direction]() bool {
 	return desc
 }
 
-// dirName is the profile name of a directional iterator: descending names
-// carry "Reverse" after any "Pebble" qualifier.
-func dirName[D readstore.Direction](name string) string {
-	if !isDesc[D]() {
-		return name
+// profileLabels holds the profile label and kind strings that differ by
+// direction. Labels with operands are Sprintf formats; keeping them whole
+// keeps label building as cheap as a constant format.
+type profileLabels struct {
+	accountUniverse string
+	accountKind     string
+	txUniverse      string
+	txKind          string
+	logUniverse     string
+	logKind         string
+	and             string
+	or              string
+	not             string
+	reversions      string
+	metaString      string
+	metaInt         string
+	metaIntRange    string
+	metaUint        string
+	metaUintRange   string
+	metaBool        string
+	metaNonNull     string
+	metaNull        string
+	metaExists      string
+	accountPrefix   string
+	addressTx       string
+	exactAddress    string
+	reference       string
+	hasAsset        string
+	txID            string
+	txIDRange       string
+	dateRange       string
+	logDateRange    string
+	logID           string
+	logIDRange      string
+}
+
+var ascLabels = profileLabels{
+	accountUniverse: "PebbleAccountIterator(%s)",
+	accountKind:     "PebbleAccount",
+	txUniverse:      "PebbleTxIterator(%s)",
+	txKind:          "PebbleTx",
+	logUniverse:     "LedgerLogIterator(%s)",
+	logKind:         "LedgerLog",
+	and:             "AndIterator",
+	or:              "OrIterator",
+	not:             "NotIterator",
+	reversions:      "BitsetIterator(reversions:%s)",
+	metaString:      "EventResolveIterator(midx:%s:%s:%s=string)",
+	metaInt:         "EventResolveIterator(midx:%s:%s:%s=int)",
+	metaIntRange:    "SliceIterator(midx:%s:%s:%s=int range)",
+	metaUint:        "EventResolveIterator(midx:%s:%s:%s=uint)",
+	metaUintRange:   "SliceIterator(midx:%s:%s:%s=uint range)",
+	metaBool:        "EventResolveIterator(midx:%s:%s:%s=bool)",
+	metaNonNull:     "EventResolveIterator(eidx:%s:%s:%s non-null)",
+	metaNull:        "EventResolveIterator(eidx:%s:%s:%s null)",
+	metaExists:      "OrIterator(eidx:%s:%s:%s exists)",
+	accountPrefix:   "PebbleAccountIterator(%s:%s*)",
+	addressTx:       "AddressTxIterator(%s)",
+	exactAddress:    "SliceIterator(exact:%s)",
+	reference:       "PrefixIterator(txref:%s:%s)",
+	hasAsset:        "PrefixIterator(abya:%s:%s/%d)",
+	txID:            "SliceIterator(pebble:%s:tx:id=%d)",
+	txIDRange:       "PebbleTxRangeIterator(%s:id range)",
+	dateRange:       "SliceIterator(%s:%s range)",
+	logDateRange:    "MonotoneDateIterator(lldt:%s range)",
+	logID:           "SliceIterator(llog:%s:id=%d)",
+	logIDRange:      "LedgerLogRangeIterator(%s:id range)",
+}
+
+var descLabels = profileLabels{
+	accountUniverse: "PebbleReverseAccountIterator(%s)",
+	accountKind:     "PebbleReverseAccount",
+	txUniverse:      "PebbleReverseTxIterator(%s)",
+	txKind:          "PebbleReverseTx",
+	logUniverse:     "ReverseLedgerLogIterator(%s)",
+	logKind:         "ReverseLedgerLog",
+	and:             "ReverseAndIterator",
+	or:              "ReverseOrIterator",
+	not:             "ReverseNotIterator",
+	reversions:      "ReverseBitsetIterator(reversions:%s)",
+	metaString:      "ReverseEventResolveIterator(midx:%s:%s:%s=string)",
+	metaInt:         "ReverseEventResolveIterator(midx:%s:%s:%s=int)",
+	metaIntRange:    "ReverseSliceIterator(midx:%s:%s:%s=int range)",
+	metaUint:        "ReverseEventResolveIterator(midx:%s:%s:%s=uint)",
+	metaUintRange:   "ReverseSliceIterator(midx:%s:%s:%s=uint range)",
+	metaBool:        "ReverseEventResolveIterator(midx:%s:%s:%s=bool)",
+	metaNonNull:     "ReverseEventResolveIterator(eidx:%s:%s:%s non-null)",
+	metaNull:        "ReverseEventResolveIterator(eidx:%s:%s:%s null)",
+	metaExists:      "ReverseOrIterator(eidx:%s:%s:%s exists)",
+	accountPrefix:   "PebbleReverseAccountIterator(%s:%s*)",
+	addressTx:       "ReverseAddressTxIterator(%s)",
+	exactAddress:    "ReverseSliceIterator(exact:%s)",
+	reference:       "ReversePrefixIterator(txref:%s:%s)",
+	hasAsset:        "ReversePrefixIterator(abya:%s:%s/%d)",
+	txID:            "ReverseSliceIterator(pebble:%s:tx:id=%d)",
+	txIDRange:       "PebbleReverseTxRangeIterator(%s:id range)",
+	dateRange:       "ReverseSliceIterator(%s:%s range)",
+	logDateRange:    "ReverseMonotoneDateIterator(lldt:%s range)",
+	logID:           "ReverseSliceIterator(llog:%s:id=%d)",
+	logIDRange:      "ReverseLedgerLogRangeIterator(%s:id range)",
+}
+
+// labelsFor returns the profile labels for direction D.
+func labelsFor[D readstore.Direction]() *profileLabels {
+	if isDesc[D]() {
+		return &descLabels
 	}
 
-	if rest, ok := strings.CutPrefix(name, "Pebble"); ok {
-		return "PebbleReverse" + rest
-	}
-
-	return "Reverse" + name
+	return &ascLabels
 }
 
 // creatingErr wraps a failure to build a directional leaf.

@@ -2,6 +2,8 @@ package query
 
 import (
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,33 +11,34 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
-// Profile labels and kinds are user-visible in query profiles, so every name
-// the compiler passes through dirName is pinned in both directions.
-func TestDirName(t *testing.T) {
+// Profile labels and kinds are user-visible in query profiles: every
+// descending entry is its ascending twin with "Reverse" after any "Pebble"
+// qualifier.
+func TestProfileLabels(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct{ asc, desc string }{
-		{"PebbleAccountIterator", "PebbleReverseAccountIterator"},
-		{"PebbleAccount", "PebbleReverseAccount"},
-		{"PebbleTxIterator", "PebbleReverseTxIterator"},
-		{"PebbleTx", "PebbleReverseTx"},
-		{"PebbleTxRangeIterator", "PebbleReverseTxRangeIterator"},
-		{"LedgerLogIterator", "ReverseLedgerLogIterator"},
-		{"LedgerLog", "ReverseLedgerLog"},
-		{"LedgerLogRangeIterator", "ReverseLedgerLogRangeIterator"},
-		{"AndIterator", "ReverseAndIterator"},
-		{"OrIterator", "ReverseOrIterator"},
-		{"NotIterator", "ReverseNotIterator"},
-		{"BitsetIterator", "ReverseBitsetIterator"},
-		{"EventResolveIterator", "ReverseEventResolveIterator"},
-		{"SliceIterator", "ReverseSliceIterator"},
-		{"PrefixIterator", "ReversePrefixIterator"},
-		{"AddressTxIterator", "ReverseAddressTxIterator"},
-		{"MonotoneDateIterator", "ReverseMonotoneDateIterator"},
-	} {
-		require.Equal(t, tc.asc, dirName[readstore.Asc](tc.asc))
-		require.Equal(t, tc.desc, dirName[readstore.Desc](tc.asc))
+	require.Same(t, &ascLabels, labelsFor[readstore.Asc]())
+	require.Same(t, &descLabels, labelsFor[readstore.Desc]())
+
+	asc := reflect.ValueOf(ascLabels)
+	desc := reflect.ValueOf(descLabels)
+
+	for i := range asc.NumField() {
+		name := asc.Type().Field(i).Name
+		a, d := asc.Field(i).String(), desc.Field(i).String()
+
+		require.NotEmpty(t, a, name)
+
+		want := "Reverse" + a
+		if rest, ok := strings.CutPrefix(a, "Pebble"); ok {
+			want = "PebbleReverse" + rest
+		}
+
+		require.Equal(t, want, d, name)
 	}
+
+	require.Equal(t, "PebbleReverseAccountIterator(%s)", descLabels.accountUniverse)
+	require.Equal(t, "ReverseEventResolveIterator(midx:%s:%s:%s=string)", descLabels.metaString)
 }
 
 func TestCreatingErr(t *testing.T) {
