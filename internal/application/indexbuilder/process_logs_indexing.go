@@ -29,16 +29,7 @@ func (b *Builder) indexPayload(
 	case *commonpb.LedgerLogPayload_SavedMetadata:
 		return b.indexSavedMetadata(kb, cfg, ledgerName, p.SavedMetadata)
 	case *commonpb.LedgerLogPayload_AccountMetadataUpdated:
-		for account, metadata := range p.AccountMetadataUpdated.GetAccountMetadata() {
-			if err := b.indexSavedMetadata(kb, cfg, ledgerName, &commonpb.SavedMetadata{
-				Target:   &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: account}}},
-				Metadata: metadata.GetValues(),
-			}); err != nil {
-				return err
-			}
-		}
-
-		return nil
+		return b.indexAccountMetadataUpdated(kb, cfg, ledgerName, p.AccountMetadataUpdated)
 	case *commonpb.LedgerLogPayload_DeletedMetadata:
 		return b.indexDeletedMetadata(kb, cfg, ledgerName, p.DeletedMetadata)
 	case *commonpb.LedgerLogPayload_SetMetadataFieldType:
@@ -158,18 +149,61 @@ func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, propo
 	case *commonpb.LedgerLogPayload_SavedMetadata:
 		return b.indexSavedMetadata(b.kb, cfg, ledgerName, p.SavedMetadata)
 	case *commonpb.LedgerLogPayload_AccountMetadataUpdated:
-		for account, metadata := range p.AccountMetadataUpdated.GetAccountMetadata() {
-			if err := b.indexSavedMetadata(b.kb, cfg, ledgerName, &commonpb.SavedMetadata{
-				Target:   &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: account}}},
-				Metadata: metadata.GetValues(),
-			}); err != nil {
+		return b.indexAccountMetadataUpdated(b.kb, cfg, ledgerName, p.AccountMetadataUpdated)
+	case *commonpb.LedgerLogPayload_DeletedMetadata:
+		return b.indexDeletedMetadata(b.kb, cfg, ledgerName, p.DeletedMetadata)
+	}
+
+	return nil
+}
+
+// indexAccountMetadataUpdated handles the log of a metadata-only Numscript
+// execution: its writes are indexed like a SavedMetadata log per account, and
+// its deletions like a DeletedMetadata log.
+func (b *Builder) indexAccountMetadataUpdated(
+	kb *dal.KeyBuilder,
+	cfg *ledgerIndexConfig,
+	ledger string,
+	updated *commonpb.AccountMetadataUpdated,
+) error {
+	for account, metadata := range updated.GetAccountMetadata() {
+		if err := b.indexSavedMetadata(kb, cfg, ledger, &commonpb.SavedMetadata{
+			Target:   &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: account}}},
+			Metadata: metadata.GetValues(),
+		}); err != nil {
+			return err
+		}
+	}
+
+	return b.indexDeletedAccountMetadata(kb, cfg, ledger, updated.GetDeletedAccountMetadata())
+}
+
+// indexDeletedAccountMetadata removes the account-metadata keys a Numscript
+// program deleted, exactly as a DeletedMetadata log does.
+func (b *Builder) indexDeletedAccountMetadata(
+	kb *dal.KeyBuilder,
+	cfg *ledgerIndexConfig,
+	ledger string,
+	deleted map[string]*commonpb.MetadataKeys,
+) error {
+	for account, keys := range deleted {
+		for _, key := range keys.GetKeys() {
+			if !cfg.isMetadataIndexed(commonpb.TargetType_TARGET_TYPE_ACCOUNT, key) {
+				continue
+			}
+
+			if err := b.dualDeleteMetadataEntry(
+				kb,
+				ledger, readstore.NamespaceAccount, key,
+				commonpb.TargetType_TARGET_TYPE_ACCOUNT,
+				[]byte(account),
+				func(version uint32) []byte {
+					return readstore.AccountReverseMapKeyV(kb, ledger, account, key, version)
+				},
+			); err != nil {
 				return err
 			}
 		}
-
-		return nil
-	case *commonpb.LedgerLogPayload_DeletedMetadata:
-		return b.indexDeletedMetadata(b.kb, cfg, ledgerName, p.DeletedMetadata)
 	}
 
 	return nil
@@ -239,6 +273,10 @@ func (b *Builder) indexCreatedTransaction(
 				}
 			}
 		}
+	}
+
+	if err := b.indexDeletedAccountMetadata(kb, cfg, ledger, ct.GetDeletedAccountMetadata()); err != nil {
+		return err
 	}
 
 	// Transaction metadata is the first index write for this transaction ID.

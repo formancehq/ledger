@@ -320,6 +320,18 @@ the FSM call, acknowledgment and client-result order, and the persisted index
 used for replay. Mixed-version voters still apply the same entries identically.
 No capability ID, migration, wire revision, or stopped upgrade is needed.
 
+Script account-metadata deletions add `deleted_account_metadata` to the
+`CreatedTransaction` and `AccountMetadataUpdated` logs, and the processor code
+that deletes those keys. The bundled Numscript library does not implement
+`delete_account_metadata`, so no execution reports a deletion and the fields
+stay empty. Every committed order therefore applies identically on old and new
+voters, and every existing log decodes and replays as before. No capability
+ID, migration, or stopped-upgrade boundary is needed for this change. The
+library release that makes a script produce a deletion does change apply: an
+older voter would run the same committed script differently. That release must
+allocate a capability ID, or ship behind a mandatory stopped upgrade, before
+any such script is admitted.
+
 ## Rollout and recovery
 
 For capability ID 3, upgrade RC.5 to RC.6 one member at a time. The leader

@@ -31,10 +31,15 @@ func processExecuteNumscript(ledger string, execution *raftcmdpb.ExecuteNumscrip
 		return nil, err
 	}
 	if len(staged.result.Postings) == 0 {
-		if (len(staged.result.TransactionMetadata) > 0 || len(execution.GetMetadata()) > 0) && (hasScriptAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(execution.GetAccountMetadata())) {
+		// A script deletion is an account-metadata effect like a write: a
+		// script that only deletes keys takes the metadata-only path.
+		updatesAccountMetadata := hasScriptAccountMetadataUpdates(staged.result.AccountsMetadata) ||
+			len(staged.result.AccountsMetadataDeleted) > 0 ||
+			hasAccountMetadataUpdates(execution.GetAccountMetadata())
+		if (len(staged.result.TransactionMetadata) > 0 || len(execution.GetMetadata()) > 0) && updatesAccountMetadata {
 			return nil, domain.ErrMetadataOnlyTransactionMetadata
 		}
-		if hasScriptAccountMetadataUpdates(staged.result.AccountsMetadata) || hasAccountMetadataUpdates(execution.GetAccountMetadata()) {
+		if updatesAccountMetadata {
 			return processMetadataOnly(ledger, execution, staged.result, ctx)
 		}
 
@@ -297,6 +302,11 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 		return nil, err
 	}
 
+	deletedAccountMetadata := scriptAccountMetadataDeletions(result.AccountsMetadataDeleted, accountMetadata)
+	if err := domain.ValidateAccountMetadataAddresses(deletedAccountMetadata); err != nil {
+		return nil, err
+	}
+
 	// Stored values are immutable; the FSM does not coerce on write and no
 	// longer captures previous values into the log. The indexer resolves
 	// the old encoded value via the reverse map on overwrite.
@@ -309,6 +319,10 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 
 			s.AccountMetadata().Put(metaKey, value)
 		}
+	}
+
+	if err := deleteAccountMetadata(s, ledger, deletedAccountMetadata); err != nil {
+		return nil, err
 	}
 
 	// Store transaction reference if provided
@@ -342,7 +356,8 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 					UpdatedAt:         s.GetDate().Mutate(),
 					PostCommitVolumes: postCommitVolumes,
 				},
-				AccountMetadata: accountMetadata,
+				AccountMetadata:        accountMetadata,
+				DeletedAccountMetadata: deletedAccountMetadata,
 			},
 		},
 	}, nil
@@ -359,7 +374,8 @@ func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *prod
 	}
 
 	accountMetadata := mergeAccountMetadata(result.AccountsMetadata, order.GetAccountMetadata())
-	if !hasAccountMetadataUpdates(accountMetadata) {
+	deletedAccountMetadata := scriptAccountMetadataDeletions(result.AccountsMetadataDeleted, accountMetadata)
+	if !hasAccountMetadataUpdates(accountMetadata) && len(deletedAccountMetadata) == 0 {
 		return nil, domain.ErrEmptyTransaction
 	}
 	if order.GetReference() != "" {
@@ -381,14 +397,23 @@ func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *prod
 	if err := validateTransactionAccountMetadataAddresses(ledger, accountMetadata, ctx); err != nil {
 		return nil, err
 	}
+	if err := domain.ValidateAccountMetadataAddresses(deletedAccountMetadata); err != nil {
+		return nil, err
+	}
 	for account, mm := range accountMetadata {
 		for key, value := range mm.GetValues() {
 			ctx.Scope.AccountMetadata().Put(domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}, value)
 		}
 	}
+	if err := deleteAccountMetadata(ctx.Scope, ledger, deletedAccountMetadata); err != nil {
+		return nil, err
+	}
 	ctx.metadataBudget.bytes = total
 
-	return &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{AccountMetadata: accountMetadata}}}, nil
+	return &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{
+		AccountMetadata:        accountMetadata,
+		DeletedAccountMetadata: deletedAccountMetadata,
+	}}}, nil
 }
 
 func validateTransactionAccountMetadataAddresses(ledger string, metadata map[string]*commonpb.MetadataMap, ctx *Context) domain.Describable {
@@ -446,6 +471,59 @@ func hasScriptAccountMetadataUpdates(accountMetadata map[string]map[string]*comm
 	}
 
 	return false
+}
+
+// scriptAccountMetadataDeletions returns the account-metadata keys a script
+// deleted, minus every key this transaction also sets: caller metadata wins
+// over a script deletion, as it wins over a script write. Keys are sorted so
+// the logged list is identical on every node.
+func scriptAccountMetadataDeletions(
+	deleted map[string]map[string]struct{},
+	accountMetadata map[string]*commonpb.MetadataMap,
+) map[string]*commonpb.MetadataKeys {
+	var result map[string]*commonpb.MetadataKeys
+	for account, keys := range deleted {
+		var kept []string
+		for key := range keys {
+			if _, set := accountMetadata[account].GetValues()[key]; !set {
+				kept = append(kept, key)
+			}
+		}
+
+		if len(kept) == 0 {
+			continue
+		}
+
+		slices.Sort(kept)
+
+		if result == nil {
+			result = make(map[string]*commonpb.MetadataKeys)
+		}
+
+		result[account] = &commonpb.MetadataKeys{Keys: kept}
+	}
+
+	return result
+}
+
+// deleteAccountMetadata removes the keys a script deleted. Deleting an absent
+// key is a no-op. Accounts are visited in sorted order so a failure is the
+// same on every node.
+func deleteAccountMetadata(s Scope, ledger string, deleted map[string]*commonpb.MetadataKeys) domain.Describable {
+	for _, account := range slices.Sorted(maps.Keys(deleted)) {
+		for _, key := range deleted[account].GetKeys() {
+			metaKey := domain.MetadataKey{
+				AccountKey: domain.AccountKey{LedgerName: ledger, Account: account},
+				Key:        key,
+			}
+
+			if err := s.AccountMetadata().Delete(metaKey); err != nil {
+				return domain.StoreFailure("deleting account metadata", err)
+			}
+		}
+	}
+
+	return nil
 }
 
 // validateMergedAccountMetadata checks every account's merged metadata map
@@ -514,9 +592,10 @@ func validatePostings(postings []*commonpb.Posting) domain.SerializableError {
 // produceResult holds the result of producing postings from an order.
 // It includes the postings and any metadata set by the script.
 type produceResult struct {
-	Postings            []*commonpb.Posting
-	TransactionMetadata map[string]*commonpb.MetadataValue            // Metadata from set_tx_meta in Numscript
-	AccountsMetadata    map[string]map[string]*commonpb.MetadataValue // Metadata from set_account_meta in Numscript
+	Postings                []*commonpb.Posting
+	TransactionMetadata     map[string]*commonpb.MetadataValue            // Metadata from set_tx_meta in Numscript
+	AccountsMetadata        map[string]map[string]*commonpb.MetadataValue // Metadata from set_account_meta in Numscript
+	AccountsMetadataDeleted map[string]map[string]struct{}                // Keys from delete_account_metadata in Numscript
 }
 
 type stdPostingProducer struct {

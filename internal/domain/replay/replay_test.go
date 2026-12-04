@@ -23,6 +23,7 @@ type writerStub struct {
 	createTransaction func(postings []*commonpb.Posting) error
 
 	removedFieldTypes int
+	deletedMetadata   [][]byte
 }
 
 func (w *writerStub) AddVolumeDelta([]byte, *big.Int, *big.Int) error { return nil }
@@ -36,7 +37,11 @@ func (w *writerStub) SetMetadata(key []byte, value *commonpb.MetadataValue) erro
 
 	return nil
 }
-func (w *writerStub) DeleteMetadata([]byte) error       { return nil }
+func (w *writerStub) DeleteMetadata(canonicalKey []byte) error {
+	w.deletedMetadata = append(w.deletedMetadata, canonicalKey)
+
+	return nil
+}
 func (w *writerStub) MoveMetadata([]byte, []byte) error { return nil }
 func (w *writerStub) CreateTransaction(_ []byte, _ uint64, _ *commonpb.Timestamp, _ map[string]*commonpb.MetadataValue, postings []*commonpb.Posting, _ uint64) error {
 	if w.createTransaction != nil {
@@ -289,4 +294,55 @@ func TestReplayLedgerLog_RemovedFieldTypeCascade(t *testing.T) {
 			},
 		},
 	}), boom)
+}
+
+// TestReplayLedgerLog_CreatedTransactionDeletesAccountMetadata pins that a
+// rebuild removes the account-metadata keys a Numscript transaction deleted.
+func TestReplayLedgerLog_CreatedTransactionDeletesAccountMetadata(t *testing.T) {
+	t.Parallel()
+
+	w := &writerStub{}
+	require.NoError(t, replayOne(t, w, &commonpb.Timestamp{Data: 1}, &commonpb.LedgerLogPayload{
+		Payload: &commonpb.LedgerLogPayload_CreatedTransaction{
+			CreatedTransaction: &commonpb.CreatedTransaction{
+				Transaction: &commonpb.Transaction{Id: 1},
+				DeletedAccountMetadata: map[string]*commonpb.MetadataKeys{
+					"users:001": {Keys: []string{"a", "b"}},
+				},
+			},
+		},
+	}))
+
+	metaKey := func(key string) []byte {
+		return domain.MetadataKey{
+			AccountKey: domain.AccountKey{LedgerName: "ledger", Account: "users:001"},
+			Key:        key,
+		}.Bytes()
+	}
+	require.Equal(t, [][]byte{metaKey("a"), metaKey("b")}, w.deletedMetadata)
+}
+
+// TestReplayLedgerLog_AccountMetadataUpdatedDeletesAccountMetadata pins the
+// same removal for the log of a metadata-only Numscript execution.
+func TestReplayLedgerLog_AccountMetadataUpdatedDeletesAccountMetadata(t *testing.T) {
+	t.Parallel()
+
+	w := &writerStub{}
+	require.NoError(t, replayOne(t, w, &commonpb.Timestamp{Data: 1}, &commonpb.LedgerLogPayload{
+		Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{
+			AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{
+				DeletedAccountMetadata: map[string]*commonpb.MetadataKeys{
+					"users:001": {Keys: []string{"a", "b"}},
+				},
+			},
+		},
+	}))
+
+	metaKey := func(key string) []byte {
+		return domain.MetadataKey{
+			AccountKey: domain.AccountKey{LedgerName: "ledger", Account: "users:001"},
+			Key:        key,
+		}.Bytes()
+	}
+	require.Equal(t, [][]byte{metaKey("a"), metaKey("b")}, w.deletedMetadata)
 }

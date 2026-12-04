@@ -103,6 +103,10 @@ func ReplayLedgerLog(
 			}
 		}
 
+		if err := replayDeletedAccountMetadata(ledger, p.CreatedTransaction.GetDeletedAccountMetadata(), w); err != nil {
+			return err
+		}
+
 	case *commonpb.LedgerLogPayload_AccountMetadataUpdated:
 		if p.AccountMetadataUpdated == nil {
 			return nil
@@ -120,6 +124,10 @@ func ReplayLedgerLog(
 					return fmt.Errorf("setting metadata-only account metadata: %w", err)
 				}
 			}
+		}
+
+		if err := replayDeletedAccountMetadata(ledger, p.AccountMetadataUpdated.GetDeletedAccountMetadata(), w); err != nil {
+			return err
 		}
 
 	case *commonpb.LedgerLogPayload_RevertedTransaction:
@@ -493,6 +501,22 @@ func SimulateEphemeralPurge(
 						collector(ledger, addr, p.GetAsset(), p.GetColor())
 					}
 				}
+			}
+		}
+	}
+
+	return nil
+}
+
+// replayDeletedAccountMetadata removes the account-metadata keys a Numscript
+// program deleted. It runs after the same log's metadata writes; the two key
+// sets are disjoint.
+func replayDeletedAccountMetadata(ledger string, deleted map[string]*commonpb.MetadataKeys, w Writer) error {
+	for account, keys := range deleted {
+		for _, key := range keys.GetKeys() {
+			mk := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}
+			if err := w.DeleteMetadata(mk.Bytes()); err != nil {
+				return fmt.Errorf("deleting account metadata: %w", err)
 			}
 		}
 	}
