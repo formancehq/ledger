@@ -27,7 +27,7 @@ func (s *Server) handleAddEventsSink(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	if err := config.ValidateInput(); err != nil {
+	if err := config.ValidateInputLocal(); err != nil {
 		writeBadRequest(w, "INVALID_REQUEST", err)
 
 		return

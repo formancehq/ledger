@@ -73,6 +73,36 @@ func TestHandleAddEventsSink_InvalidJSON(t *testing.T) {
 	}
 }
 
+func TestHandleAddEventsSink_InvalidConnectorURLUsesAdmissionError(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"NATS", `{"name":"sink","nats":{"url":"nats://alice:canary@db/%zz","topic":"events"}}`},
+		{"ClickHouse", `{"name":"sink","clickhouse":{"dsn":"clickhouse://alice:canary@db/%zz"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			backend := NewMockBackend(gomock.NewController(t))
+			backend.EXPECT().Apply(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, req *servicepb.ApplyRequest) (*domain.ApplyResult, error) {
+				config := req.GetUnsigned().GetRequests()[0].GetAddEventsSink().GetConfig()
+				require.NoError(t, config.ValidateInputLocal())
+				err := config.ValidateInput()
+				require.Error(t, err)
+
+				return nil, &domain.BusinessError{Err: err}
+			})
+			w := httptest.NewRecorder()
+			newTestServer(t, backend).handleAddEventsSink(w, newRequest(t, http.MethodPost, "/_/events-sinks", strings.NewReader(tc.body), nil))
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			require.Contains(t, w.Body.String(), `"errorCode":"VALIDATION"`)
+			require.NotContains(t, w.Body.String(), "INVALID_REQUEST")
+			require.NotContains(t, w.Body.String(), "canary")
+		})
+	}
+}
+
 func TestHandleAddEventsSink_Errors(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
