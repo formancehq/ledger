@@ -15,10 +15,13 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/application/events"
+	"github.com/formancehq/ledger/v3/internal/application/mirror"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -28,6 +31,16 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
+
+var historicalTestRedactor = publicconfig.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
+
+func testProjectHistoricalLog(log *commonpb.Log) (*commonpb.Log, error) {
+	return projectHistoricalLog(historicalTestRedactor, log)
+}
+
+func testProjectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, error) {
+	return projectHistoricalAudit(historicalTestRedactor, entry)
+}
 
 func TestDefaultControllerGetLogReturnsProjectionWithoutMutatingStore(t *testing.T) {
 	t.Parallel()
@@ -282,7 +295,7 @@ func TestProjectAuditEntryForReadRedactsOrdersAndSignedPayload(t *testing.T) {
 	}
 	original := entry.CloneVT()
 
-	projected, err := projectHistoricalAudit(entry)
+	projected, err := testProjectHistoricalAudit(entry)
 	require.NoError(t, err)
 	require.True(t, proto.Equal(original, entry), "read projection must not mutate authoritative audit data")
 	require.Empty(t, projected.GetSignature().GetSignature(), "signature does not cover projected bytes")
@@ -335,7 +348,7 @@ func TestProjectAuditEntryForReadPreservesVerifiableEvidenceWithoutCredentials(t
 		},
 	}
 
-	projected, err := projectHistoricalAudit(entry)
+	projected, err := testProjectHistoricalAudit(entry)
 	require.NoError(t, err)
 	require.True(t, proto.Equal(entry, projected))
 	require.Equal(t, serializedOrder, projected.GetItems()[0].GetSerializedOrder())
@@ -350,7 +363,7 @@ func TestProjectAuditEntryForReadOmitsUnparseableSecretContainers(t *testing.T) 
 		Items:     []*auditpb.AuditItem{{SerializedOrder: []byte{0xff}}},
 		Signature: &signaturepb.SignedApplyBatch{Payload: []byte{0xff}, Signature: []byte("signature")},
 	}
-	projected, err := projectHistoricalAudit(entry)
+	projected, err := testProjectHistoricalAudit(entry)
 	require.NoError(t, err)
 	require.Empty(t, projected.GetItems()[0].GetSerializedOrder())
 	require.Empty(t, projected.GetSignature().GetPayload())
@@ -409,7 +422,7 @@ func TestProjectLogForReadRedactsEveryCredentialVariant(t *testing.T) {
 		}}}
 		original := log.CloneVT()
 
-		projected, err := projectHistoricalLog(log)
+		projected, err := testProjectHistoricalLog(log)
 		require.NoError(t, err)
 		require.True(t, proto.Equal(original, log))
 		require.NotContains(t, projected.String(), sinkSecrets[i])
@@ -422,13 +435,13 @@ func TestProjectLogForReadRedactsEveryCredentialVariant(t *testing.T) {
 		}}}
 		original := log.CloneVT()
 
-		projected, err := projectHistoricalLog(log)
+		projected, err := testProjectHistoricalLog(log)
 		require.NoError(t, err)
 		require.True(t, proto.Equal(original, log))
 		require.NotContains(t, projected.String(), mirrorSecrets[i])
 	}
 	// The OAuth token endpoint is an independently credential-bearing URL.
-	projected, err := projectHistoricalLog(&commonpb.Log{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
+	projected, err := testProjectHistoricalLog(&commonpb.Log{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{
 		CreateLedger: &commonpb.CreatedLedgerLog{MirrorSource: mirrorSources[len(mirrorSources)-1]},
 	}}})
 	require.NoError(t, err)
@@ -439,7 +452,7 @@ func TestProjectingCursorPreservesItemsAndClose(t *testing.T) {
 	t.Parallel()
 
 	upstream := &projectionTestCursor{items: []*commonpb.Log{{Sequence: 1}}}
-	projected := &historicalCursor[*commonpb.Log]{inner: upstream, project: projectHistoricalLog}
+	projected := &historicalCursor[*commonpb.Log]{inner: upstream, project: testProjectHistoricalLog}
 
 	item, err := projected.Next()
 	require.NoError(t, err)

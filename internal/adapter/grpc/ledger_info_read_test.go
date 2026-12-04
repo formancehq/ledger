@@ -9,8 +9,11 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/application/ctrl"
+	"github.com/formancehq/ledger/v3/internal/application/events"
+	"github.com/formancehq/ledger/v3/internal/application/mirror"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -41,7 +44,8 @@ func TestLedgerInfoGRPCReadCredentialsCurrentAndCheckpoint(t *testing.T) {
 				require.NoError(t, state.SaveLedger(batch, "mirror", ledger))
 				require.NoError(t, batch.Commit())
 			})
-			impl.localCtrl = ctrl.NewDefaultController(nil, impl.store, impl.logger, attributes.New(), impl.readStore, nil, noop.NewMeterProvider().Meter("test"))
+			impl.redactor = publicconfig.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
+			impl.localCtrl = ctrl.NewDefaultController(nil, impl.store, impl.logger, attributes.New(), impl.readStore, nil, noop.NewMeterProvider().Meter("test"), impl.redactor)
 			impl.ctrl = impl.localCtrl
 			for _, checkpoint := range []uint64{0, gateCheckpointID} {
 				t.Run(fmt.Sprintf("checkpoint-%d", checkpoint), func(t *testing.T) {
@@ -49,10 +53,17 @@ func TestLedgerInfoGRPCReadCredentialsCurrentAndCheckpoint(t *testing.T) {
 					got, err := impl.GetLedger(t.Context(), &servicepb.GetLedgerRequest{Ledger: "mirror", Read: read})
 					require.NoError(t, err)
 					assertSafeLedgerRead(t, got)
+					if index < 3 {
+						require.Contains(t, got.GetMirrorSource().GetHttp().GetBaseUrl(), "source.example")
+						require.Contains(t, got.GetMirrorSource().GetHttp().GetOauth2ClientCredentials().GetTokenEndpoint(), "auth.example")
+					}
 					stream := newFakeServerStream[commonpb.LedgerInfo](t)
 					require.NoError(t, impl.ListLedgers(&servicepb.ListLedgersRequest{Options: &commonpb.ListOptions{Read: read}}, stream))
 					require.Len(t, stream.sent, 1)
 					assertSafeLedgerRead(t, stream.sent[0])
+					if index < 3 {
+						require.Contains(t, stream.sent[0].GetMirrorSource().GetHttp().GetBaseUrl(), "source.example")
+					}
 				})
 			}
 			// The same unprojected query used by internal consumers retains secrets.

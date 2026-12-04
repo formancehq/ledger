@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/formancehq/ledger/v3/internal/adapter/json"
-	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
@@ -23,8 +23,8 @@ func (s *Server) handleGetEventsSinks(w http.ResponseWriter, r *http.Request) {
 
 	// Marshal through the generated standard-library projection so
 	// SinkConfig/SinkStatus and nested oneof sink configs use protobuf JSON names.
-	for i, s := range sinks {
-		sinks[i] = sensitive.Redact(s)
+	for i, sink := range sinks {
+		sinks[i] = publicconfig.Redact(s.redactor, sink)
 	}
 	raw, err := jsonv2.Marshal(&servicepb.GetEventsSinksResponse{
 		Sinks:        sinks,

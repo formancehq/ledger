@@ -91,5 +91,5 @@ func (s *Server) serveAtomicApply(w http.ResponseWriter, r *http.Request, servic
 
 		return
 	}
-	writeOKChecked(w, r, atomicApplyResponse(response))
+	writeOKChecked(w, r, atomicApplyResponse(response, s.redactor))
 }

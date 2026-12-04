@@ -4,7 +4,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
-	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -31,19 +31,19 @@ func (c *historicalCursor[T]) Next() (T, error) {
 
 func (c *historicalCursor[T]) Close() error { return c.inner.Close() }
 
-func projectHistoricalLog(log *commonpb.Log) (*commonpb.Log, error) {
+func projectHistoricalLog(redactor *publicconfig.Service, log *commonpb.Log) (*commonpb.Log, error) {
 	if log == nil {
 		return nil, nil
 	}
 
-	return sensitive.Redact(log), nil
+	return publicconfig.Redact(redactor, log), nil
 }
 
-func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, error) {
+func projectHistoricalAudit(redactor *publicconfig.Service, entry *auditpb.AuditEntry) (*auditpb.AuditEntry, error) {
 	if entry == nil {
 		return nil, nil
 	}
-	projected := sensitive.Redact(entry)
+	projected := publicconfig.Redact(redactor, entry)
 	for _, item := range projected.GetItems() {
 		if len(item.GetSerializedOrder()) == 0 {
 			continue
@@ -54,7 +54,7 @@ func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, err
 
 			continue
 		}
-		redacted := sensitive.Redact(order)
+		redacted := publicconfig.Redact(redactor, order)
 		if proto.Equal(order, redacted) {
 			continue
 		}
@@ -74,7 +74,7 @@ func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, err
 
 			return projected, nil
 		}
-		redacted := sensitive.Redact(batch)
+		redacted := publicconfig.Redact(redactor, batch)
 		if !proto.Equal(batch, redacted) {
 			encoded, err := proto.Marshal(redacted)
 			if err != nil {
