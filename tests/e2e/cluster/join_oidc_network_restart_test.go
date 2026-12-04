@@ -83,12 +83,11 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 		const clusterSecret = "oidc-network-restart-cluster-secret"
 		leaderWAL, leaderData := GinkgoT().TempDir(), GinkgoT().TempDir()
 		joinerWAL, joinerData := GinkgoT().TempDir(), GinkgoT().TempDir()
-		out := &synchronizedOutput{}
 
 		common := func(id int, lease *testserver.NodeLease, walDir, dataDir string) []testservice.Instrumentation {
 			return append(testserver.DefaultTestInstruments(testserver.TestNodeConfig{
 				NodeID: id, ClusterID: "oidc-network-restart", Ports: lease.Ports(),
-				WalDir: walDir, DataDir: dataDir, Output: out, TickInterval: 100 * time.Millisecond,
+				WalDir: walDir, DataDir: dataDir, Output: GinkgoWriter, TickInterval: 100 * time.Millisecond,
 			}),
 				testserver.WithTLSMode("required"),
 				testserver.WithTLSCertFile(certs.ServerCertFile),
@@ -123,9 +122,19 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 		buildOutput, err := build.CombinedOutput()
 		Expect(err).To(Succeed(), string(buildOutput))
 
-		httpAddr := testserver.AllocateDeadAddress()
-		raftAddr := testserver.AllocateDeadAddress()
-		grpcAddr := testserver.AllocateDeadAddress()
+		// The child process will listen on these ports. Release each temporary
+		// listener before starting it, then reuse the same addresses on restart.
+		joinerListeners := make([]net.Listener, 3)
+		for i := range joinerListeners {
+			joinerListeners[i], err = net.Listen("tcp", "127.0.0.1:0")
+			Expect(err).To(Succeed())
+		}
+		httpAddr := joinerListeners[0].Addr().String()
+		raftAddr := joinerListeners[1].Addr().String()
+		grpcAddr := joinerListeners[2].Addr().String()
+		for _, listener := range joinerListeners {
+			Expect(listener.Close()).To(Succeed())
+		}
 		_, httpPort, err := net.SplitHostPort(httpAddr)
 		Expect(err).To(Succeed())
 		_, raftPort, err := net.SplitHostPort(raftAddr)
@@ -146,9 +155,12 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 			"--join", fmt.Sprintf("127.0.0.1:%d", leaderLease.Ports().Raft()),
 			"--auth-enabled", "--auth-issuer", issuer.URL, "--auth-service", "ledger",
 		}
-		first := exec.Command(binary, joinerArgs...)
+		firstCtx, cancelFirst := context.WithTimeout(ctx, 30*time.Second)
+		defer cancelFirst()
+		first := exec.CommandContext(firstCtx, binary, joinerArgs...)
 		firstOutput, firstErr := first.CombinedOutput()
 		fmt.Fprintln(GinkgoWriter, "First joiner output:\n", string(firstOutput))
+		Expect(firstCtx.Err()).NotTo(HaveOccurred(), "first joiner timed out:\n%s", string(firstOutput))
 		Expect(firstErr).To(HaveOccurred(), string(firstOutput))
 		Expect(string(firstOutput)).To(ContainSubstring("discovering OIDC configuration"))
 		// The learner now waits for a donor checkpoint before replay, so the
