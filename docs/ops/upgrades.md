@@ -582,7 +582,7 @@ See [the replay contract](../technical/architecture/subsystems/admission/idempot
 ## Skipped-script replay recovery
 
 RC.5 leaders plan the Numscript of every transaction the FSM can skip on its
-reference: a create that carries a `reference` and lists
+reference: a create or Numscript execution that carries a `reference` and lists
 `TRANSACTION_REFERENCE_CONFLICT` in `skippableReasons`. They plan the script
 even when they predict the skip. A planning failure goes to the FSM when the
 skip is predicted or the request carries an idempotency key (a keyed

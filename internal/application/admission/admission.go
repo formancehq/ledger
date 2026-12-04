@@ -1999,13 +1999,9 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		// resolve — fold their effects and move on. A predecessor that would be
 		// skipped folds nothing (skip parity above).
 		switch applyData := applyPayload.Apply.GetData().(type) {
-		case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-			if skip {
-				continue
-			}
-		case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
+		case *raftcmdpb.LedgerApplyOrder_CreateTransaction, *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
 			// Handled below (script resolution + effect folding). A predicted
-			// skip is planned like any other create, because only the FSM
+			// skip is planned like any other script, because only the FSM
 			// decides the skip. It contributes no effects.
 		case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
 			if skip {

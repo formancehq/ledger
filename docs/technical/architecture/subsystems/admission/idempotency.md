@@ -187,7 +187,7 @@ relies on the RC.4 to RC.5 stopped upgrade; see
 
 ## Replay after a skipped scripted transaction
 
-A `CreateTransaction` that carries a `reference` and lists
+A `CreateTransaction` or `ExecuteNumscript` that carries a `reference` and lists
 `TRANSACTION_REFERENCE_CONFLICT` in `skippable_reasons` is skipped by the FSM
 when the reference exists. The FSM checks the reference before it looks at the
 script, so a skipped order commits whatever its script is. The reference

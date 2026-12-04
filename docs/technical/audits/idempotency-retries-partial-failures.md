@@ -151,7 +151,7 @@ See [the admission contract](../architecture/subsystems/admission/idempotency.md
 
 ## Skipped scripted transactions and retained recovery
 
-A scripted create that carries a reference and whitelists
+A scripted create or Numscript execution that carries a reference and whitelists
 `TRANSACTION_REFERENCE_CONFLICT` commits through a skip whatever its script is,
 and must replay that outcome after the reference registry changes, including a
 ledger deletion that purges it. Admission plans the script whether or not it

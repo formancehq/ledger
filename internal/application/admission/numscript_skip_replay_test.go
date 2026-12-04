@@ -44,6 +44,26 @@ func skipReplayCreate(reference string, skippable bool, transaction *servicepb.C
 	return &servicepb.Request{Type: &servicepb.Request_Apply{Apply: apply}}
 }
 
+func skipReplayExecute(reference string, skippable bool, transaction *servicepb.CreateTransactionPayload) *servicepb.Request {
+	request := skipReplayCreate(reference, skippable, transaction)
+	apply := request.GetApply()
+	apply.Action = &servicepb.LedgerAction{Data: &servicepb.LedgerAction_ExecuteNumscript{ExecuteNumscript: &servicepb.ExecuteNumscriptPayload{
+		Script:    transaction.GetScript(),
+		Reference: transaction.GetReference(),
+	}}}
+
+	return request
+}
+
+type skipReplayAction func(reference string, skippable bool, transaction *servicepb.CreateTransactionPayload) *servicepb.Request
+
+// skipReplayActions are the scripted actions the FSM can skip on their
+// transaction reference.
+var skipReplayActions = map[string]skipReplayAction{
+	"create transaction": skipReplayCreate,
+	"execute numscript":  skipReplayExecute,
+}
+
 func skipReplayPosting(source, destination string) *servicepb.CreateTransactionPayload {
 	return &servicepb.CreateTransactionPayload{
 		Postings: []*commonpb.Posting{{Source: source, Destination: destination, Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(100)}},
@@ -85,10 +105,10 @@ func nextPendingApply[T any](t *testing.T, h *metadataReplayHarness, done <-chan
 
 // admissionRefusal returns what admission answers for the transaction when no
 // FSM branch can skip it: the reference verdict a forwarded order must match.
-func admissionRefusal(t *testing.T, transaction *servicepb.CreateTransactionPayload) domain.SerializableError {
+func admissionRefusal(t *testing.T, action skipReplayAction, transaction *servicepb.CreateTransactionPayload) domain.SerializableError {
 	t.Helper()
 	h := newMetadataReplayHarness(t)
-	_, err := h.admission.Admit(attributedTestContext(context.Background()), numscriptReplayBatch("reference-verdict", skipReplayCreate("unused", false, transaction)))
+	_, err := h.admission.Admit(attributedTestContext(context.Background()), numscriptReplayBatch("reference-verdict", action("unused", false, transaction)))
 	require.Empty(t, h.proposals, "without a skippable reference the refusal is admission's")
 	var failure domain.SerializableError
 	require.ErrorAs(t, err, &failure)
@@ -102,43 +122,45 @@ func admissionRefusal(t *testing.T, transaction *servicepb.CreateTransactionPayl
 // must replay the retained outcome although the script cannot be planned.
 func TestAdmitSkippedScriptReplaysAfterLedgerDelete(t *testing.T) {
 	t.Parallel()
-	for name, transaction := range map[string]func() *servicepb.CreateTransactionPayload{
-		"before any read": skipReplayUnplannable,
-		"after a read":    skipReplayUnplannableAfterRead,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			h := newMetadataReplayHarness(t)
-			ctx := attributedTestContext(context.Background())
-			_, err := h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("r1", false, skipReplayPosting("world", "alice"))))
-			require.NoError(t, err)
+	for actionName, action := range skipReplayActions {
+		for name, transaction := range map[string]func() *servicepb.CreateTransactionPayload{
+			"before any read": skipReplayUnplannable,
+			"after a read":    skipReplayUnplannableAfterRead,
+		} {
+			t.Run(actionName+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				h := newMetadataReplayHarness(t)
+				ctx := attributedTestContext(context.Background())
+				_, err := h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("r1", false, skipReplayPosting("world", "alice"))))
+				require.NoError(t, err)
 
-			request := numscriptReplayBatch("original", skipReplayCreate("r1", true, transaction()))
-			original, err := h.admission.Admit(ctx, request)
-			require.NoError(t, err)
-			require.False(t, original.Replayed)
-			require.Len(t, original.Logs, 1)
-			require.True(t, lastProposedOrder(t, h).GetTechnical().GetNumscriptPlanningFailed(), "a predicted skip is still planned")
+				request := numscriptReplayBatch("original", action("r1", true, transaction()))
+				original, err := h.admission.Admit(ctx, request)
+				require.NoError(t, err)
+				require.False(t, original.Replayed)
+				require.Len(t, original.Logs, 1)
+				require.True(t, lastProposedOrder(t, h).GetTechnical().GetNumscriptPlanningFailed(), "a predicted skip is still planned")
 
-			_, err = h.admission.Admit(ctx, numscriptReplayBatch("", &servicepb.Request{Type: &servicepb.Request_DeleteLedger{DeleteLedger: &servicepb.DeleteLedgerRequest{Name: numscriptReplayLedger}}}))
-			require.NoError(t, err)
+				_, err = h.admission.Admit(ctx, numscriptReplayBatch("", &servicepb.Request{Type: &servicepb.Request_DeleteLedger{DeleteLedger: &servicepb.DeleteLedgerRequest{Name: numscriptReplayLedger}}}))
+				require.NoError(t, err)
 
-			audit, sequence := h.machine.State.NextAuditSequenceID, h.machine.State.NextSequenceID
-			replay, err := h.admission.Admit(ctx, request)
-			require.NoError(t, err)
-			require.True(t, replay.Replayed)
-			require.Len(t, replay.Logs, 1)
-			require.True(t, proto.Equal(original.Logs[0], replay.Logs[0]))
-			require.NotNil(t, replay.Logs[0].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())
-			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
-			require.Equal(t, sequence, h.machine.State.NextSequenceID)
+				audit, sequence := h.machine.State.NextAuditSequenceID, h.machine.State.NextSequenceID
+				replay, err := h.admission.Admit(ctx, request)
+				require.NoError(t, err)
+				require.True(t, replay.Replayed)
+				require.Len(t, replay.Logs, 1)
+				require.True(t, proto.Equal(original.Logs[0], replay.Logs[0]))
+				require.NotNil(t, replay.Logs[0].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())
+				require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+				require.Equal(t, sequence, h.machine.State.NextSequenceID)
 
-			request.GetUnsigned().IdempotencyKey = "fresh"
-			_, err = h.admission.Admit(ctx, request)
-			var failure domain.SerializableError
-			require.ErrorAs(t, err, &failure)
-			require.Equal(t, domain.ErrReasonLedgerDeleted, failure.Reason())
-		})
+				request.GetUnsigned().IdempotencyKey = "fresh"
+				_, err = h.admission.Admit(ctx, request)
+				var failure domain.SerializableError
+				require.ErrorAs(t, err, &failure)
+				require.Equal(t, domain.ErrReasonLedgerDeleted, failure.Reason())
+			})
+		}
 	}
 }
 
@@ -148,36 +170,38 @@ func TestAdmitSkippedScriptReplaysAfterLedgerDelete(t *testing.T) {
 // refusal is audited and frozen under the key.
 func TestAdmitUnplannableSkippableScriptIsRefusedAtApply(t *testing.T) {
 	t.Parallel()
-	for name, transaction := range map[string]func() *servicepb.CreateTransactionPayload{
-		"before any read": skipReplayUnplannable,
-		"after a read":    skipReplayUnplannableAfterRead,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			want := admissionRefusal(t, transaction())
+	for actionName, action := range skipReplayActions {
+		for name, transaction := range map[string]func() *servicepb.CreateTransactionPayload{
+			"before any read": skipReplayUnplannable,
+			"after a read":    skipReplayUnplannableAfterRead,
+		} {
+			t.Run(actionName+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				want := admissionRefusal(t, action, transaction())
 
-			h := newMetadataReplayHarness(t)
-			ctx := attributedTestContext(context.Background())
-			request := numscriptReplayBatch("key", skipReplayCreate("fresh-reference", true, transaction()))
-			audit, sequence := h.machine.State.NextAuditSequenceID, h.machine.State.NextSequenceID
+				h := newMetadataReplayHarness(t)
+				ctx := attributedTestContext(context.Background())
+				request := numscriptReplayBatch("key", action("fresh-reference", true, transaction()))
+				audit, sequence := h.machine.State.NextAuditSequenceID, h.machine.State.NextSequenceID
 
-			result, err := h.admission.Admit(ctx, request)
-			require.Nil(t, result)
-			var failure domain.SerializableError
-			require.ErrorAs(t, err, &failure)
-			require.Equal(t, want.Reason(), failure.Reason())
-			require.Equal(t, domain.FailureFactsOf(want), domain.FailureFactsOf(failure))
-			require.Len(t, h.proposals, 1, "the refusal must be decided at apply")
-			require.True(t, lastProposedOrder(t, h).GetTechnical().GetNumscriptPlanningFailed())
-			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
-			require.Equal(t, sequence, h.machine.State.NextSequenceID)
+				result, err := h.admission.Admit(ctx, request)
+				require.Nil(t, result)
+				var failure domain.SerializableError
+				require.ErrorAs(t, err, &failure)
+				require.Equal(t, want.Reason(), failure.Reason())
+				require.Equal(t, domain.FailureFactsOf(want), domain.FailureFactsOf(failure))
+				require.Len(t, h.proposals, 1, "the refusal must be decided at apply")
+				require.True(t, lastProposedOrder(t, h).GetTechnical().GetNumscriptPlanningFailed())
+				require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+				require.Equal(t, sequence, h.machine.State.NextSequenceID)
 
-			_, err = h.admission.Admit(ctx, request)
-			var replay *domain.ReplayedFailure
-			require.ErrorAs(t, err, &replay)
-			require.Equal(t, want.Reason(), replay.Reason())
-			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
-		})
+				_, err = h.admission.Admit(ctx, request)
+				var replay *domain.ReplayedFailure
+				require.ErrorAs(t, err, &replay)
+				require.Equal(t, want.Reason(), replay.Reason())
+				require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+			})
+		}
 	}
 }
 

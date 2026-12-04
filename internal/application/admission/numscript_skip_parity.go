@@ -47,20 +47,13 @@ func (a *Admission) predictOrderSkip(order *raftcmdpb.Order, ledgerName string, 
 	}
 
 	switch data := order.GetLedgerScoped().GetApply().GetData().(type) {
-	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		if !skipsOnReferenceConflict(order.GetLedgerScoped().GetApply()) {
+	case *raftcmdpb.LedgerApplyOrder_CreateTransaction, *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+		apply := order.GetLedgerScoped().GetApply()
+		if !skipsOnReferenceConflict(apply) {
 			return false, nil
 		}
 
-		return a.referenceExists(ledgerName, data.CreateTransaction.GetReference(), effects)
-
-	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		ref := data.ExecuteNumscript.GetReference()
-		if ref == "" || !slices.Contains(allowed, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT) {
-			return false, nil
-		}
-
-		return a.referenceExists(ledgerName, ref, effects)
+		return a.referenceExists(ledgerName, transactionReference(apply), effects)
 
 	case *raftcmdpb.LedgerApplyOrder_RevertTransaction:
 		if !slices.Contains(allowed, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED) {
@@ -90,11 +83,22 @@ func (a *Admission) predictOrderSkip(order *raftcmdpb.Order, ledgerName string, 
 
 // skipsOnReferenceConflict reports whether the FSM can skip this order on its
 // transaction reference, which it checks before it looks at the script: a
-// CreateTransaction that carries a reference and whitelists
-// TRANSACTION_REFERENCE_CONFLICT.
+// CreateTransaction or ExecuteNumscript that carries a reference and
+// whitelists TRANSACTION_REFERENCE_CONFLICT.
 func skipsOnReferenceConflict(apply *raftcmdpb.LedgerApplyOrder) bool {
-	return apply.GetCreateTransaction().GetReference() != "" &&
+	return transactionReference(apply) != "" &&
 		slices.Contains(apply.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)
+}
+
+func transactionReference(apply *raftcmdpb.LedgerApplyOrder) string {
+	switch data := apply.GetData().(type) {
+	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
+		return data.CreateTransaction.GetReference()
+	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+		return data.ExecuteNumscript.GetReference()
+	default:
+		return ""
+	}
 }
 
 // referenceExists reports whether a transaction reference is already registered,

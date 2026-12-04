@@ -152,7 +152,7 @@ and a retained outcome replays. See
 [the replay contract](idempotency.md#replay-after-a-referenced-script-is-removed).
 
 An order the FSM can skip before it reaches its script is planned whatever
-`predictOrderSkip` answers: a `CreateTransaction` with a `reference` and
+`predictOrderSkip` answers: a `CreateTransaction` or `ExecuteNumscript` with a `reference` and
 `TRANSACTION_REFERENCE_CONFLICT` in `skippable_reasons`. The prediction only
 decides whether the order's effects feed later orders of the batch. If its
 planning fails and the skip is predicted, or the order is keyed and the
