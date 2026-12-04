@@ -106,6 +106,22 @@ func TestBatchAggregateLimitErrorIsTerminal(t *testing.T) {
 	require.Equal(t, codes.DeadlineExceeded, status.Code(convertToGRPCError(err, testLogger())))
 }
 
+func TestBatchAggregateVolumesUnsignedNodeClearsForwardedAttestation(t *testing.T) {
+	t.Parallel()
+	controller := NewMockController(gomock.NewController(t))
+	items := []*servicepb.AggregateVolumesItem{{Ledger: "ledger"}}
+	controller.EXPECT().BatchAggregateVolumes(gomock.Any(), items).Return(
+		&servicepb.BatchAggregateVolumesResponse{
+			Results:     []*commonpb.AggregateResult{{}},
+			Attestation: &signaturepb.SignedReadAttestation{KeyId: "leader"},
+		}, nil,
+	)
+	server := &BucketServiceServerImpl{ctrl: controller}
+	response, err := server.BatchAggregateVolumes(t.Context(), &servicepb.BatchAggregateVolumesRequest{Items: items})
+	require.NoError(t, err)
+	require.Nil(t, response.GetAttestation())
+}
+
 // TestAdoptForwardedSnapshotIfTrusted_TrustsClusterInternal verifies that
 // when the request authenticated via the cluster-secret (peer-to-peer trust
 // boundary), the leader picks up the forwarded caller snapshot so the audit

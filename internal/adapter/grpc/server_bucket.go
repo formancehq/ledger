@@ -1206,6 +1206,9 @@ func (impl *BucketServiceServerImpl) BatchAggregateVolumes(ctx context.Context, 
 		return nil, aggregateLimitError(callerCtx, ctx, err, "batch aggregate")
 	}
 
+	// A forwarded controller may return the leader's envelope. Only the
+	// serving node's key is advertised by its Discovery response.
+	result.Attestation = nil
 	if impl.responseSigner != nil {
 		// The node the client called signs, also when the read was forwarded
 		// to the leader: the client verifies with this node's Discovery key.
