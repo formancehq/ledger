@@ -137,6 +137,7 @@ type InputValidationRuleReader interface {
 	GetUrl() InputURLRuleReader
 	GetForbiddenStrings() InputForbiddenStringsReader
 	GetSemverOrLatest() bool
+	GetAllowedEnumValues() InputAllowedEnumValuesReader
 	WhichConstraint() InputValidationRule_ConstraintReaderCase
 	Mutate() *InputValidationRule
 }
@@ -219,19 +220,28 @@ func (r *inputValidationRuleReadonly) GetSemverOrLatest() bool {
 	return v.SemverOrLatest
 }
 
+func (r *inputValidationRuleReadonly) GetAllowedEnumValues() InputAllowedEnumValuesReader {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_AllowedEnumValues)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.AllowedEnumValues.AsReader()
+}
+
 // InputValidationRule_ConstraintReaderCase identifies a selected oneof arm by its protobuf field number.
 type InputValidationRule_ConstraintReaderCase int32
 
 const (
-	InputValidationRule_ConstraintReaderCase_Unset            InputValidationRule_ConstraintReaderCase = 0
-	InputValidationRule_ConstraintReaderCase_Required         InputValidationRule_ConstraintReaderCase = 3
-	InputValidationRule_ConstraintReaderCase_NonZero          InputValidationRule_ConstraintReaderCase = 4
-	InputValidationRule_ConstraintReaderCase_MaxBytes         InputValidationRule_ConstraintReaderCase = 5
-	InputValidationRule_ConstraintReaderCase_ExactBytes       InputValidationRule_ConstraintReaderCase = 6
-	InputValidationRule_ConstraintReaderCase_Regex            InputValidationRule_ConstraintReaderCase = 7
-	InputValidationRule_ConstraintReaderCase_Url              InputValidationRule_ConstraintReaderCase = 8
-	InputValidationRule_ConstraintReaderCase_ForbiddenStrings InputValidationRule_ConstraintReaderCase = 9
-	InputValidationRule_ConstraintReaderCase_SemverOrLatest   InputValidationRule_ConstraintReaderCase = 10
+	InputValidationRule_ConstraintReaderCase_Unset             InputValidationRule_ConstraintReaderCase = 0
+	InputValidationRule_ConstraintReaderCase_Required          InputValidationRule_ConstraintReaderCase = 3
+	InputValidationRule_ConstraintReaderCase_NonZero           InputValidationRule_ConstraintReaderCase = 4
+	InputValidationRule_ConstraintReaderCase_MaxBytes          InputValidationRule_ConstraintReaderCase = 5
+	InputValidationRule_ConstraintReaderCase_ExactBytes        InputValidationRule_ConstraintReaderCase = 6
+	InputValidationRule_ConstraintReaderCase_Regex             InputValidationRule_ConstraintReaderCase = 7
+	InputValidationRule_ConstraintReaderCase_Url               InputValidationRule_ConstraintReaderCase = 8
+	InputValidationRule_ConstraintReaderCase_ForbiddenStrings  InputValidationRule_ConstraintReaderCase = 9
+	InputValidationRule_ConstraintReaderCase_SemverOrLatest    InputValidationRule_ConstraintReaderCase = 10
+	InputValidationRule_ConstraintReaderCase_AllowedEnumValues InputValidationRule_ConstraintReaderCase = 12
 )
 
 func (r *inputValidationRuleReadonly) WhichConstraint() InputValidationRule_ConstraintReaderCase {
@@ -252,6 +262,8 @@ func (r *inputValidationRuleReadonly) WhichConstraint() InputValidationRule_Cons
 		return InputValidationRule_ConstraintReaderCase_ForbiddenStrings
 	case *InputValidationRule_SemverOrLatest:
 		return InputValidationRule_ConstraintReaderCase_SemverOrLatest
+	case *InputValidationRule_AllowedEnumValues:
+		return InputValidationRule_ConstraintReaderCase_AllowedEnumValues
 	default:
 		return InputValidationRule_ConstraintReaderCase_Unset
 	}
@@ -376,6 +388,73 @@ func (l inputForbiddenStringsListReadonly) Range(yield func(int, InputForbiddenS
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewInputForbiddenStringsListReader(s []*InputForbiddenStrings) InputForbiddenStringsListReader {
 	return inputForbiddenStringsListReadonly(s)
+}
+
+// InputAllowedEnumValuesReader provides read-only access to InputAllowedEnumValues.
+// Call Mutate() to obtain a mutable clone.
+type InputAllowedEnumValuesReader interface {
+	GetNames() []string
+	Mutate() *InputAllowedEnumValues
+}
+
+type inputAllowedEnumValuesReadonly InputAllowedEnumValues
+
+func (r *inputAllowedEnumValuesReadonly) GetNames() []string {
+	return slices.Clone((*InputAllowedEnumValues)(r).GetNames())
+}
+
+func (r *inputAllowedEnumValuesReadonly) Mutate() *InputAllowedEnumValues {
+	return (*InputAllowedEnumValues)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this InputAllowedEnumValues.
+func (m *InputAllowedEnumValues) AsReader() InputAllowedEnumValuesReader {
+	if m == nil {
+		return nil
+	}
+	return (*inputAllowedEnumValuesReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this InputAllowedEnumValues.
+func (m *InputAllowedEnumValues) Mutate() *InputAllowedEnumValues {
+	return m.CloneVT()
+}
+
+// InputAllowedEnumValuesListReader provides read-only iteration over []*InputAllowedEnumValues.
+type InputAllowedEnumValuesListReader interface {
+	Len() int
+	Get(i int) InputAllowedEnumValuesReader
+	Range(yield func(int, InputAllowedEnumValuesReader) bool)
+}
+
+type inputAllowedEnumValuesListReadonly []*InputAllowedEnumValues
+
+func (l inputAllowedEnumValuesListReadonly) Len() int { return len(l) }
+
+func (l inputAllowedEnumValuesListReadonly) Get(i int) InputAllowedEnumValuesReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l inputAllowedEnumValuesListReadonly) Range(yield func(int, InputAllowedEnumValuesReader) bool) {
+	for i, v := range l {
+		var r InputAllowedEnumValuesReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewInputAllowedEnumValuesListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewInputAllowedEnumValuesListReader(s []*InputAllowedEnumValues) InputAllowedEnumValuesListReader {
+	return inputAllowedEnumValuesListReadonly(s)
 }
 
 // TimestampReader provides read-only access to Timestamp.

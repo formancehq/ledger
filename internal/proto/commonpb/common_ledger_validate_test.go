@@ -31,3 +31,23 @@ func TestPostingValidateInputPresence(t *testing.T) {
 		t.Fatalf("explicit zero must pass: %v", err)
 	}
 }
+
+func TestPreparedQueryValidateInputTarget(t *testing.T) {
+	t.Parallel()
+	for _, target := range []QueryTarget{
+		QueryTarget_QUERY_TARGET_ACCOUNTS,
+		QueryTarget_QUERY_TARGET_TRANSACTIONS,
+		QueryTarget_QUERY_TARGET_LOGS,
+	} {
+		if err := (&PreparedQuery{Name: "q", Target: target}).ValidateInput(); err != nil {
+			t.Errorf("valid target %v: %v", target, err)
+		}
+	}
+	for _, target := range []QueryTarget{QueryTarget_QUERY_TARGET_AUDIT, QueryTarget(999)} {
+		err := (&PreparedQuery{Name: "q", Target: target}).ValidateInput()
+		var typed *proto.PreparedQueryTargetUnsupported
+		if !errors.As(err, &typed) || typed.Path != "target" || typed.Rule != "allowed_enum_values" {
+			t.Errorf("invalid target %v: expected typed target error, got %v", target, err)
+		}
+	}
+}

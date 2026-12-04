@@ -47,6 +47,7 @@ type fieldRule struct {
 	regexCode      string
 	url            *urlRule
 	forbidden      []string
+	allowedEnum    []protogen.GoIdent
 	semverOrLatest bool
 	errorMessage   string
 	errorCode      string
@@ -468,6 +469,17 @@ func generate(gen *protogen.Plugin) error {
 					}
 					emitCheck(strings.Join(conditions, " || "), "forbidden_strings", rule.errorCode, rule.errorMessage)
 				}
+				if len(rule.allowedEnum) > 0 {
+					conditions := make([]string, 0, len(rule.allowedEnum))
+					for _, value := range rule.allowedEnum {
+						conditions = append(conditions, "m.Get"+rule.field.GoName+"() != "+g.QualifiedGoIdent(value))
+					}
+					condition := strings.Join(conditions, " && ")
+					if rule.field.Desc.HasPresence() {
+						condition = "m." + rule.field.GoName + " != nil && (" + condition + ")"
+					}
+					emitCheck(condition, "allowed_enum_values", rule.errorCode, rule.errorMessage)
+				}
 				if rule.semverOrLatest {
 					emitCheck("!"+g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidInputSemverOrLatest", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"})+"(m.Get"+rule.field.GoName+"())", "semver_or_latest", rule.errorCode, rule.errorMessage)
 				}
@@ -778,6 +790,33 @@ func readStructuredRules(field *protogen.Field, extension protoreflect.Extension
 				return nil, fmt.Errorf("%s: semver_or_latest input rule needs true and a string field", field.Desc.FullName())
 			}
 			rule.semverOrLatest = true
+		case "allowed_enum_values":
+			if mapKey || target.Kind() != protoreflect.EnumKind {
+				return nil, fmt.Errorf("%s: allowed_enum_values input rule needs an enum field", field.Desc.FullName())
+			}
+			values := msg.Get(constraint).Message()
+			names := values.Get(values.Descriptor().Fields().ByName("names")).List()
+			if names.Len() == 0 {
+				return nil, fmt.Errorf("%s: allowed_enum_values input rule needs at least one name", field.Desc.FullName())
+			}
+			seenNumbers := make(map[protoreflect.EnumNumber]bool, names.Len())
+			for i := 0; i < names.Len(); i++ {
+				name := protoreflect.Name(names.Get(i).String())
+				value := target.Enum().Values().ByName(name)
+				if value == nil {
+					return nil, fmt.Errorf("%s: unknown enum value %q", field.Desc.FullName(), name)
+				}
+				if seenNumbers[value.Number()] {
+					return nil, fmt.Errorf("%s: duplicate allowed enum value %q", field.Desc.FullName(), name)
+				}
+				seenNumbers[value.Number()] = true
+				for _, enumValue := range field.Enum.Values {
+					if enumValue.Desc.Name() == name {
+						rule.allowedEnum = append(rule.allowedEnum, enumValue.GoIdent)
+						break
+					}
+				}
+			}
 		default:
 			return nil, fmt.Errorf("%s: unsupported input constraint %s", field.Desc.FullName(), constraint.Name())
 		}
