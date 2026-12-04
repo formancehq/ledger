@@ -32,6 +32,13 @@ type Storage interface {
 	ListFiles(ctx context.Context, prefix string) ([]string, error)
 }
 
+// FileExistenceStorage checks one exact object key without downloading its
+// contents. Prepared backup publication uses this when the backend supports it
+// so validation cost depends on the checkpoint, not destination history.
+type FileExistenceStorage interface {
+	FileExists(ctx context.Context, key string) (bool, error)
+}
+
 // ConditionalManifestStorage is required when a backup is prepared on another
 // node. The version is an opaque object-store ETag. Empty means that the object
 // did not exist when observed; PutFileIfVersion must then create it only if it

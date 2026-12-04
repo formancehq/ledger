@@ -60,6 +60,22 @@ func (s *S3Storage) GetFile(ctx context.Context, key string) (io.ReadCloser, err
 	return output.Body, nil
 }
 
+func (s *S3Storage) FileExists(ctx context.Context, key string) (bool, error) {
+	_, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		if _, ok := errors.AsType[*types.NotFound](err); ok {
+			return false, nil
+		}
+
+		return false, fmt.Errorf("s3 HeadObject %s: %w", key, err)
+	}
+
+	return true, nil
+}
+
 func (s *S3Storage) GetVersionedFile(ctx context.Context, key string) (io.ReadCloser, string, error) {
 	output, err := s.getObject(ctx, key)
 	if err != nil {
@@ -157,6 +173,7 @@ func (s *S3Storage) ListFiles(ctx context.Context, prefix string) ([]string, err
 }
 
 var _ Storage = (*S3Storage)(nil)
+var _ FileExistenceStorage = (*S3Storage)(nil)
 
 // NewS3BackupStorage creates a Storage backed by S3.
 func NewS3BackupStorage(bucket, region, endpoint, accessKeyID, secretAccessKey string) (Storage, error) {

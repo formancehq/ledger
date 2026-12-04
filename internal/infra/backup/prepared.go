@@ -42,19 +42,39 @@ func ValidatePreparedBackup(ctx context.Context, storage Storage, bucketID strin
 				next.LastAppliedIndex, old.LastAppliedIndex, next.LastLogSequence, old.LastLogSequence, next.LastAuditSequence, old.LastAuditSequence)
 		}
 	}
-	keys, err := listKeySet(ctx, storage, CheckpointPrefix(bucketID))
-	if err != nil {
-		return fmt.Errorf("listing prepared checkpoint objects: %w", err)
-	}
 	for name, file := range prepared.Checkpoint.Files {
 		hash, hasHash := checkpointKeyHash(file.Key)
 		if !filepath.IsLocal(filepath.FromSlash(name)) || !hasHash || file.Key != CheckpointFileKey(bucketID, name, hash) || file.Size < 0 {
 			return fmt.Errorf("invalid prepared checkpoint file %q", name)
 		}
-		if _, exists := keys[file.Key]; !exists {
+		exists, err := preparedFileExists(ctx, storage, file.Key)
+		if err != nil {
+			return fmt.Errorf("checking prepared checkpoint object %q: %w", file.Key, err)
+		}
+		if !exists {
 			return fmt.Errorf("prepared checkpoint object %q is missing", file.Key)
 		}
 	}
 
 	return nil
+}
+
+func preparedFileExists(ctx context.Context, storage Storage, key string) (bool, error) {
+	if checker, ok := storage.(FileExistenceStorage); ok {
+		return checker.FileExists(ctx, key)
+	}
+	// Other Storage implementations can verify exact keys through GetFile.
+	// Close without reading; the prepared manifest contains the content hash.
+	file, err := storage.GetFile(ctx, key)
+	if errors.Is(err, ErrFileNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := file.Close(); err != nil {
+		return false, err
+	}
+
+	return true, nil
 }
