@@ -1,6 +1,7 @@
 package capabilities
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -247,7 +248,7 @@ func mirrorOrder(entry *raftcmdpb.MirrorLogEntry) *raftcmdpb.Order {
 	return ledgerScopedOrder(&raftcmdpb.LedgerScopedOrder{Payload: &raftcmdpb.LedgerScopedOrder_MirrorIngest{MirrorIngest: &raftcmdpb.MirrorIngestOrder{Entry: entry}}})
 }
 
-func TestSelectMarksTransactionUpdates(t *testing.T) {
+func TestRequiresMarksTransactionUpdates(t *testing.T) {
 	t.Parallel()
 	txTarget := &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: 1}}
 	accountTarget := &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "alice"}}}
@@ -272,7 +273,13 @@ func TestSelectMarksTransactionUpdates(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tc.want, Select(tc.orders, SupportedIDs()))
+			var got []uint32
+			for _, id := range SupportedIDs() {
+				if slices.ContainsFunc(tc.orders, func(order *raftcmdpb.Order) bool { return Requires(id, order) }) {
+					got = append(got, uint32(id))
+				}
+			}
+			require.Equal(t, tc.want, got)
 		})
 	}
 }

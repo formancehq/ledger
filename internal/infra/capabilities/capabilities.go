@@ -159,31 +159,24 @@ func Requires(id CapabilityID, order *raftcmdpb.Order) bool {
 	}
 }
 
-// Select returns, in ascending order, the capabilities among candidates that
-// one of orders requires.
-func Select(orders []*raftcmdpb.Order, candidates []CapabilityID) []uint32 {
-	candidates = slices.Sorted(slices.Values(candidates))
-	var selected []uint32
-	for _, id := range candidates {
-		if slices.ContainsFunc(orders, func(order *raftcmdpb.Order) bool { return Requires(id, order) }) {
-			selected = append(selected, uint32(id))
-		}
-	}
-
-	return selected
-}
-
 // PrepareProposal stamps all semantic dependencies, regardless of activation.
 // It is used by tests that construct a committed proposal directly.
 func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	if proposal == nil {
 		return PreparedProposal{}, fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
 	}
-	proposal.RequiredCapabilities = Select(proposals.BatchOrders(proposal), SupportedIDs())
+	proposal.RequiredCapabilities = nil
 	var required []CapabilityID
-	for _, id := range proposal.GetRequiredCapabilities() {
-		required = append(required, CapabilityID(id))
+	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
+		required = append(required, StrictAccountTypes)
 	}
+	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictSigningKeyCreate) {
+		required = append(required, StrictSigningKeyCreate)
+	}
+	if slices.ContainsFunc(proposals.BatchOrders(proposal), UpdatesExistingTransaction) {
+		required = append(required, TransactionUpdatedAt)
+	}
+	proposal.RequiredCapabilities = IDsAsUint32(required)
 
 	return PreparedProposal{required: required}, nil
 }

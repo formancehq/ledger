@@ -96,7 +96,7 @@ func applyUpdatedAtProposal(t *testing.T, machine *state.Machine, store *dal.Sto
 		ExecutionPlan: &raftcmdpb.ExecutionPlan{Attributes: plans},
 	}
 	if marked {
-		proposal.RequiredCapabilities = capabilities.Select(orders, []capabilities.CapabilityID{capabilities.TransactionUpdatedAt})
+		proposal.RequiredCapabilities = []uint32{uint32(capabilities.TransactionUpdatedAt)}
 	}
 
 	data, err := proto.Marshal(proposal)
@@ -157,12 +157,12 @@ func TestCheckerFSMTransactionUpdatedAt(t *testing.T) {
 			t.Parallel()
 			machine, store, attrs := newTombstoneFSMMachine(t)
 
-			applyUpdatedAtProposal(t, machine, store, attrs, 1, marked, nil,
+			applyUpdatedAtProposal(t, machine, store, attrs, 1, false, nil,
 				&raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 					Ledger:  "ledger",
 					Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
 				}}})
-			created := applyUpdatedAtProposal(t, machine, store, attrs, 2, marked, nil,
+			created := applyUpdatedAtProposal(t, machine, store, attrs, 2, false, nil,
 				tombstoneFSMTransactionOrder("world", "alice", 10))
 			txID := created.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId()
 			require.Nil(t, readUpdatedAtTransaction(t, store, attrs, txID).GetUpdatedAt())
@@ -216,12 +216,12 @@ func TestCheckerFSMDetectsTamperedTransactionUpdatedAt(t *testing.T) {
 	t.Parallel()
 	machine, store, attrs := newTombstoneFSMMachine(t)
 
-	applyUpdatedAtProposal(t, machine, store, attrs, 1, true, nil,
+	applyUpdatedAtProposal(t, machine, store, attrs, 1, false, nil,
 		&raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger:  "ledger",
 			Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
 		}}})
-	created := applyUpdatedAtProposal(t, machine, store, attrs, 2, true, nil, tombstoneFSMTransactionOrder("world", "alice", 10))
+	created := applyUpdatedAtProposal(t, machine, store, attrs, 2, false, nil, tombstoneFSMTransactionOrder("world", "alice", 10))
 	txID := created.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId()
 	applyUpdatedAtProposal(t, machine, store, attrs, 3, true, []uint64{txID}, tombstoneFSMApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{
 		AddMetadata: &raftcmdpb.SaveMetadataOrder{
@@ -247,12 +247,12 @@ func TestCheckerFSMTransactionUpdatedAtAfterAuditBreak(t *testing.T) {
 	t.Parallel()
 	machine, store, attrs := newTombstoneFSMMachine(t)
 
-	applyUpdatedAtProposal(t, machine, store, attrs, 1, true, nil,
+	applyUpdatedAtProposal(t, machine, store, attrs, 1, false, nil,
 		&raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger:  "ledger",
 			Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
 		}}})
-	created := applyUpdatedAtProposal(t, machine, store, attrs, 2, true, nil, tombstoneFSMTransactionOrder("world", "alice", 10))
+	created := applyUpdatedAtProposal(t, machine, store, attrs, 2, false, nil, tombstoneFSMTransactionOrder("world", "alice", 10))
 	txID := created.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId()
 	applyUpdatedAtProposal(t, machine, store, attrs, 3, true, []uint64{txID}, tombstoneFSMApplyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{
 		AddMetadata: &raftcmdpb.SaveMetadataOrder{
