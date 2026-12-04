@@ -3,7 +3,7 @@ package server
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/application/check/auditreplay"
 	"github.com/formancehq/ledger/v3/internal/pkg/bytesize"
 )
 
@@ -19,7 +19,7 @@ const (
 )
 
 func registerAuditReplayFlags(cmd *cobra.Command) {
-	cfg := state.DefaultAuditReplayConfig()
+	cfg := auditreplay.DefaultConfig()
 	sizeFlag := func(name string, size uint64, usage string) {
 		bytesize.ByteSizeVar(cmd, new(bytesize.ByteSize), name, bytesize.ByteSize(size), usage) // #nosec G115 -- The hard-coded replay defaults are under 1 GiB.
 	}
@@ -34,17 +34,17 @@ func registerAuditReplayFlags(cmd *cobra.Command) {
 	sizeFlag(auditReplayOtherBloomFlag, cfg.OtherBloomBytes, "Checker audit replay Bloom filter size per remaining attribute type (0 disables)")
 }
 
-func loadAuditReplayConfig(cmd *cobra.Command) (state.AuditReplayConfig, error) {
+func loadAuditReplayConfig(cmd *cobra.Command) (auditreplay.Config, error) {
 	if cmd.Flags().Lookup(auditReplayRotationFlag) == nil {
-		return state.DefaultAuditReplayConfig(), nil
+		return auditreplay.DefaultConfig(), nil
 	}
 
 	rotation, err := cmd.Flags().GetUint64(auditReplayRotationFlag)
 	if err != nil {
-		return state.AuditReplayConfig{}, err
+		return auditreplay.Config{}, err
 	}
 
-	return state.AuditReplayConfig{
+	return auditreplay.Config{
 		BlockCacheBytes:           bytesize.Get(cmd, auditReplayBlockCacheFlag).Int64(),
 		MemTableBytes:             bytesize.Get(cmd, auditReplayMemTableFlag).Uint64(),
 		RotationInterval:          rotation,

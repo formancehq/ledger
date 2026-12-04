@@ -1,27 +1,72 @@
 package state
 
 import (
-	"fmt"
 	"io"
+	"math"
 	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+func newTestAuditReplayer(t *testing.T) (*AuditReplayer, error) {
+	t.Helper()
+
+	return newTestAuditReplayerWithInterval(t, math.MaxUint64)
+}
+
+func newTestAuditReplayerWithInterval(t *testing.T, interval uint64) (*AuditReplayer, error) {
+	t.Helper()
+
+	dir := t.TempDir()
+	meter := noop.NewMeterProvider().Meter("test")
+	c, err := cache.New(interval, meter)
+	require.NoError(t, err)
+	store, err := dal.NewStore(dir, logging.Testing(), meter, dal.DefaultConfig())
+	require.NoError(t, err)
+	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster", store, c, nil, func() error {
+		return os.RemoveAll(dir)
+	})
+	if err != nil {
+		require.NoError(t, store.Close())
+	}
+
+	return replayer, err
+}
+
+func TestAuditReplayerRotatesSuppliedCache(t *testing.T) {
+	t.Parallel()
+
+	replayer, err := newTestAuditReplayerWithInterval(t, 1)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+
+	for i, ledger := range []string{"first", "second", "third"} {
+		_, err := replayer.Replay(&commonpb.Timestamp{Data: uint64(i + 1)}, []*raftcmdpb.Order{
+			createLedgerOrderWithAccountTypes(ledger, nil),
+		})
+		require.NoError(t, err)
+	}
+
+	require.Equal(t, uint64(2), replayer.machine.Registry.Cache.CurrentGeneration())
+	_, _, err = replayer.machine.Registry.Ledgers.GetKey(domain.LedgerKey{Name: "first"})
+	require.ErrorIs(t, err, domain.ErrNotFound)
+}
 
 func TestAuditReplayerFinishTransfersTemporaryLogStore(t *testing.T) {
 	t.Parallel()
 
-	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+	replayer, err := newTestAuditReplayer(t)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 	dir := replayer.store.DataDir()
@@ -48,111 +93,6 @@ func TestAuditReplayerFinishTransfersTemporaryLogStore(t *testing.T) {
 	require.ErrorIs(t, err, io.EOF)
 }
 
-func TestAuditReplayerCacheRotationReloadsFromScratchStore(t *testing.T) {
-	t.Parallel()
-
-	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
-
-	_, err = replayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{
-		createLedgerOrderWithAccountTypes("ledger", nil),
-	})
-	require.NoError(t, err)
-
-	// Force two cache rotations so the ledger/boundary/volume rows are evicted
-	// from both Gen0 and Gen1 and must be reloaded through the Pebble fallback.
-	replayer.machine.Registry.Cache.CheckRotationNeeded(10000)
-	replayer.machine.Registry.Cache.CheckRotationNeeded(20000)
-
-	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 2}, []*raftcmdpb.Order{{
-		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-			Ledger: "ledger",
-			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
-				Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
-					Reference: "ref-1",
-					Postings: []*commonpb.Posting{{
-						Source:      "world",
-						Destination: "users:alice",
-						Asset:       "USD/2",
-						Amount:      commonpb.NewUint256FromUint64(100),
-					}},
-				}},
-			}},
-		}},
-	}})
-	require.NoError(t, err)
-	require.Len(t, logs, 1)
-
-	// Evict again and send a second posting to the same account to prove
-	// volume accumulation reloads the persisted value rather than resetting to 0.
-	replayer.machine.Registry.Cache.CheckRotationNeeded(30000)
-	replayer.machine.Registry.Cache.CheckRotationNeeded(40000)
-
-	logs, err = replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{{
-		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-			Ledger: "ledger",
-			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
-				Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
-					Reference: "ref-2",
-					Postings: []*commonpb.Posting{{
-						Source:      "world",
-						Destination: "users:alice",
-						Asset:       "USD/2",
-						Amount:      commonpb.NewUint256FromUint64(50),
-					}},
-				}},
-			}},
-		}},
-	}})
-	require.NoError(t, err)
-	require.Len(t, logs, 1)
-	pcv := logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostCommitVolumes()
-	aliceVol := pcv.GetVolumesByAccount()["users:alice"].FindVolume("USD/2", "")
-	require.NotNil(t, aliceVol)
-	gotIn, err := aliceVol.GetInput().ToBigInt()
-	require.NoError(t, err)
-	require.Equal(t, "150", gotIn.String())
-}
-
-func TestAuditReplayerDisablesWAL(t *testing.T) {
-	t.Parallel()
-
-	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		require.NoError(t, replayer.Close())
-	})
-	replayDir := replayer.store.DataDir()
-
-	_, err = replayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{{
-		Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
-			Payload: &raftcmdpb.SystemScopedOrder_CreateQueryCheckpoint{
-				CreateQueryCheckpoint: &raftcmdpb.CreateQueryCheckpointOrder{},
-			},
-		}},
-	}})
-	require.NoError(t, err)
-
-	err = filepath.WalkDir(replayDir, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".log") {
-			info, err := entry.Info()
-			if err != nil {
-				return err
-			}
-			if info.Size() != 0 {
-				return fmt.Errorf("unexpected WAL contents in %s", path)
-			}
-		}
-
-		return nil
-	})
-	require.NoError(t, err)
-}
-
 // Successful creations from before the strengthened rule remain valid business
 // history, even when their initial types are rejected for new orders.
 func TestAuditReplayerPreservesLegacyCreateLedgerAccountTypes(t *testing.T) {
@@ -173,7 +113,7 @@ func TestAuditReplayerPreservesLegacyCreateLedgerAccountTypes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+			replayer, err := newTestAuditReplayer(t)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 
@@ -183,7 +123,7 @@ func TestAuditReplayerPreservesLegacyCreateLedgerAccountTypes(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, logs, 1)
 			require.Len(t, logs[0].GetPayload().GetCreateLedger().GetAccountTypes(), len(tc.types))
-			strictReplayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+			strictReplayer, err := newTestAuditReplayer(t)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, strictReplayer.Close()) })
 			_, err = strictReplayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{
@@ -197,7 +137,7 @@ func TestAuditReplayerPreservesLegacyCreateLedgerAccountTypes(t *testing.T) {
 func TestAuditReplayerUsesRecoveredQueryCheckpointCounter(t *testing.T) {
 	t.Parallel()
 
-	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+	replayer, err := newTestAuditReplayer(t)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 
@@ -247,7 +187,7 @@ func TestAuditReplayerCompilesScriptsItself(t *testing.T) {
 		require.Equal(t, amount, postings[0].GetAmount().ToBigInt().Uint64())
 	}
 
-	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+	replayer, err := newTestAuditReplayer(t)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 
@@ -297,7 +237,7 @@ send $amt (
 func TestAuditReplayerLedgerBoundaries(t *testing.T) {
 	t.Parallel()
 
-	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+	replayer, err := newTestAuditReplayer(t)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 
@@ -370,7 +310,7 @@ func TestAuditReplayerLedgerBoundaries(t *testing.T) {
 
 func TestAuditReplayerPreservesAccountMetadataCapabilityEra(t *testing.T) {
 	t.Parallel()
-	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+	replayer, err := newTestAuditReplayer(t)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 	create := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
@@ -398,30 +338,4 @@ func TestAuditReplayerPreservesAccountMetadataCapabilityEra(t *testing.T) {
 	require.Len(t, logs, 1)
 	_, err = replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{transaction()}, 1)
 	require.ErrorContains(t, err, "account does not match any account type pattern: rogue:1")
-}
-
-func TestAuditReplayerConfiguredRotation(t *testing.T) {
-	t.Parallel()
-
-	cfg := DefaultAuditReplayConfig()
-	cfg.RotationInterval = 1
-	cfg.OtherBloomBytes = 0
-	replayer, err := NewAuditReplayerWithConfig(logging.Testing(), "test-cluster", cfg)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
-
-	for i, ledger := range []string{"first", "second", "third"} {
-		_, err := replayer.Replay(&commonpb.Timestamp{Data: uint64(i + 1)}, []*raftcmdpb.Order{
-			createLedgerOrderWithAccountTypes(ledger, nil),
-		})
-		require.NoError(t, err)
-	}
-
-	require.Equal(t, uint64(2), replayer.machine.Registry.Cache.CurrentGeneration())
-	key := domain.LedgerKey{Name: "first"}
-	_, _, err = replayer.machine.Registry.Ledgers.GetKey(key)
-	require.ErrorIs(t, err, domain.ErrNotFound)
-	ledger, err := replayer.writeSet.Derived.Ledgers.Get(key)
-	require.NoError(t, err)
-	require.Equal(t, "first", ledger.GetName())
 }

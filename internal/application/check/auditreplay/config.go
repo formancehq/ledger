@@ -1,4 +1,4 @@
-package state
+package auditreplay
 
 import (
 	"fmt"
@@ -6,8 +6,8 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/blockedbloom"
 )
 
-// AuditReplayConfig sizes the checker's disposable audit replay resources.
-type AuditReplayConfig struct {
+// Config sizes the checker's disposable audit replay resources.
+type Config struct {
 	BlockCacheBytes           int64
 	MemTableBytes             uint64
 	RotationInterval          uint64
@@ -18,8 +18,8 @@ type AuditReplayConfig struct {
 	OtherBloomBytes           uint64
 }
 
-func DefaultAuditReplayConfig() AuditReplayConfig {
-	return AuditReplayConfig{
+func DefaultConfig() Config {
+	return Config{
 		BlockCacheBytes:           16 << 20,
 		MemTableBytes:             16 << 20,
 		RotationInterval:          5000,
@@ -31,7 +31,7 @@ func DefaultAuditReplayConfig() AuditReplayConfig {
 	}
 }
 
-func (c AuditReplayConfig) Validate() error {
+func (c Config) Validate() error {
 	const (
 		minPebbleBytes      = 1 << 20
 		maxPebbleBytes      = 1 << 30

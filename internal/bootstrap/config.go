@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/formancehq/ledger/v3/internal/application/check/auditreplay"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
-	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -180,7 +180,7 @@ type Config struct {
 	Restore                bool
 	// AuditReplayConfig tunes the checker scratch store only. A nil value
 	// requests the defaults for callers constructing Config without flags.
-	AuditReplayConfig *state.AuditReplayConfig
+	AuditReplayConfig *auditreplay.Config
 	// RestoreListen is the bind host for restore-mode servers (gRPC + HTTP).
 	// Defaults (via EffectiveRestoreListen) to "127.0.0.1" so the destructive
 	// restore RPCs are not exposed on the public network unless the operator
@@ -259,9 +259,9 @@ func (c Config) EffectiveRestoreListen() string {
 
 // EffectiveAuditReplayConfig returns the node-local resource settings used
 // when the checker replays audited orders into a disposable store.
-func (c Config) EffectiveAuditReplayConfig() state.AuditReplayConfig {
+func (c Config) EffectiveAuditReplayConfig() auditreplay.Config {
 	if c.AuditReplayConfig == nil {
-		return state.DefaultAuditReplayConfig()
+		return auditreplay.DefaultConfig()
 	}
 
 	return *c.AuditReplayConfig

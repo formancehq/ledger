@@ -40,9 +40,12 @@ whole-projection maps from each pass. Findings within these passes now follow
 key order and can be emitted before a later iterator failure; the failure
 itself is still reported.
 
-The audit replayer uses a disposable Pebble store without a WAL or compression.
-Its own `WriteSet` reads through to that store on a cache miss. The live FSM's
-`KeyStore` remains memory-only. Replay reuses the blocked Bloom filter core
+The checker owns the disposable Pebble store settings, cache sizing, and
+read-through policy in `internal/application/check/auditreplay`. It opens the
+store without a WAL or compression and supplies its cache and derived-store
+configuration to the isolated replayer. The replayer keeps the machine and
+`WriteSet` private in `internal/infra/state`. The live FSM's `KeyStore`
+remains memory-only. Replay reuses the blocked Bloom filter core
 without production persistence or metrics. Each filter starts empty with the
 scratch store and records written keys across cache rotations. A cached
 tombstone shadows the disk row; a Bloom false positive can cause an extra

@@ -8,13 +8,14 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/application/check/auditreplay"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
 func newCheckerTestAuditReplayer(t *testing.T) *state.AuditReplayer {
 	t.Helper()
-	replayer, err := state.NewAuditReplayer(logging.Testing(), checkerTestAuditKey)
+	replayer, err := auditreplay.New(logging.Testing(), checkerTestAuditKey, auditreplay.DefaultConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 

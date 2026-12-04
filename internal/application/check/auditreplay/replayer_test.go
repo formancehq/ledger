@@ -1,0 +1,162 @@
+package auditreplay
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
+	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+)
+
+func TestAuditReplayerCacheRotationReloadsFromScratchStore(t *testing.T) {
+	t.Parallel()
+
+	cfg := DefaultConfig()
+	cfg.RotationInterval = 1
+	replayer, err := New(logging.Testing(), "test-cluster", cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{
+		createLedgerOrder("ledger"),
+	})
+	require.NoError(t, err)
+
+	// Two proposals on other ledgers rotate both generations of the cache.
+	advanceReplay(t, replayer, 2, "first", "second")
+
+	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 4}, []*raftcmdpb.Order{{
+		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+			Ledger: "ledger",
+			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+				Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+					Reference: "ref-1",
+					Postings: []*commonpb.Posting{{
+						Source:      "world",
+						Destination: "users:alice",
+						Asset:       "USD/2",
+						Amount:      commonpb.NewUint256FromUint64(100),
+					}},
+				}},
+			}},
+		}},
+	}})
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+
+	// Rotate again before updating the same volume; its old value is on disk.
+	advanceReplay(t, replayer, 5, "third", "fourth")
+
+	logs, err = replayer.Replay(&commonpb.Timestamp{Data: 7}, []*raftcmdpb.Order{{
+		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+			Ledger: "ledger",
+			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+				Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+					Reference: "ref-2",
+					Postings: []*commonpb.Posting{{
+						Source:      "world",
+						Destination: "users:alice",
+						Asset:       "USD/2",
+						Amount:      commonpb.NewUint256FromUint64(50),
+					}},
+				}},
+			}},
+		}},
+	}})
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	pcv := logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostCommitVolumes()
+	aliceVol := pcv.GetVolumesByAccount()["users:alice"].FindVolume("USD/2", "")
+	require.NotNil(t, aliceVol)
+	gotIn, err := aliceVol.GetInput().ToBigInt()
+	require.NoError(t, err)
+	require.Equal(t, "150", gotIn.String())
+}
+
+func TestAuditReplayerDisablesWAL(t *testing.T) {
+	t.Parallel()
+
+	replayDir := t.TempDir()
+	replayer, err := newInDirectory(logging.Testing(), "test-cluster", DefaultConfig(), replayDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{{
+		Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+			Payload: &raftcmdpb.SystemScopedOrder_CreateQueryCheckpoint{
+				CreateQueryCheckpoint: &raftcmdpb.CreateQueryCheckpointOrder{},
+			},
+		}},
+	}})
+	require.NoError(t, err)
+
+	err = filepath.WalkDir(replayDir, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".log") {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if info.Size() != 0 {
+				return fmt.Errorf("unexpected WAL contents in %s", path)
+			}
+		}
+
+		return nil
+	})
+	require.NoError(t, err)
+}
+
+func TestAuditReplayerConfiguredRotationWithoutBloom(t *testing.T) {
+	t.Parallel()
+
+	cfg := DefaultConfig()
+	cfg.RotationInterval = 1
+	cfg.OtherBloomBytes = 0
+	replayer, err := New(logging.Testing(), "test-cluster", cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+
+	advanceReplay(t, replayer, 1, "first", "second", "third")
+	// At this point "first" is evicted from both generations. Deleting it
+	// needs its persisted ledger info even when the Bloom filter is disabled.
+	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 4}, []*raftcmdpb.Order{{
+		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+			Ledger: "first",
+			Payload: &raftcmdpb.LedgerScopedOrder_DeleteLedger{
+				DeleteLedger: &raftcmdpb.DeleteLedgerOrder{},
+			},
+		}},
+	}})
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	require.NotNil(t, logs[0].GetPayload().GetDeleteLedger())
+}
+
+func advanceReplay(t *testing.T, replayer *state.AuditReplayer, at uint64, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		_, err := replayer.Replay(&commonpb.Timestamp{Data: at}, []*raftcmdpb.Order{createLedgerOrder(name)})
+		require.NoError(t, err)
+		at++
+	}
+}
+
+func createLedgerOrder(name string) *raftcmdpb.Order {
+	return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Ledger: name,
+		Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{
+			CreateLedger: &raftcmdpb.CreateLedgerOrder{},
+		},
+	}}}
+}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
 	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -21,7 +20,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
-	"github.com/formancehq/ledger/v3/internal/storage/pebblecfg"
 )
 
 // AuditReplayer executes chain-verified orders against an isolated empty FSM
@@ -31,7 +29,7 @@ type AuditReplayer struct {
 	machine   *Machine
 	writeSet  *WriteSet
 	store     *dal.Store
-	dir       string
+	cleanup   func() error
 	replaySeq uint64
 }
 
@@ -55,68 +53,25 @@ type auditReplayNotifier struct{}
 func (auditReplayNotifier) NotifyLogsCommitted(uint64) {}
 func (auditReplayNotifier) NotifyConfigChanged()       {}
 
-// NewAuditReplayer creates an isolated replay engine. Coverage bits are
-// deliberately ignored: they are an admission/performance contract, while the
-// checker already has the complete chain-bound orders and must reproduce their
-// business effects without consulting the live projections.
-func NewAuditReplayer(logger logging.Logger, auditKey string) (*AuditReplayer, error) {
-	return NewAuditReplayerWithConfig(logger, auditKey, DefaultAuditReplayConfig())
-}
-
-// NewAuditReplayerWithConfig creates an isolated replay engine with the given
-// scratch-store, rotation and Bloom filter settings.
-func NewAuditReplayerWithConfig(logger logging.Logger, auditKey string, config AuditReplayConfig) (*AuditReplayer, error) {
-	if err := config.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid audit replay configuration: %w", err)
-	}
-
-	dir, err := os.MkdirTemp("", "checker-audit-replay-*")
-	if err != nil {
-		return nil, fmt.Errorf("creating audit replay directory: %w", err)
-	}
-
+// NewAuditReplayer creates a replay engine backed by an isolated, empty store
+// and cache. Coverage is ignored only for chain-verified orders. The optional
+// configure callback may select derived stores before the write set is created;
+// neither the machine nor the write set is exposed to the caller.
+// If the cache can rotate, the derived stores must reconstruct evicted entries.
+//
+// On success the replayer owns the store. Its Close, or the cursor returned by
+// Finish, closes the store and then calls cleanup if supplied. On failure the
+// caller retains ownership.
+func NewAuditReplayer(
+	logger logging.Logger,
+	auditKey string,
+	store *dal.Store,
+	replayCache *cache.Cache,
+	configure func(*StateRegistry, *DerivedRegistry),
+	cleanup func() error,
+) (*AuditReplayer, error) {
 	meterProvider := noop.NewMeterProvider()
-	meter := meterProvider.Meter("checker.audit_replay")
-	storeConfig := dal.DefaultConfig()
-	// The audit replayer is disposable: it is never reopened or used as a
-	// recovery source after a process restart. Avoiding a WAL prevents a failed
-	// WAL rotation from taking down CheckStore while preserving same-process
-	// read-after-write semantics for the replay.
-	// Size its Pebble resources for a short-lived scratch store rather than the
-	// primary production store (which defaults to a 1 GiB block cache and 256 MiB
-	// memtables).
-	storeConfig.DisableWAL = true
-	storeConfig.CacheSize = config.BlockCacheBytes
-	storeConfig.MemTableSize = config.MemTableBytes
-	storeConfig.MemTableStopWritesThreshold = 2
-	storeConfig.TargetFileSize = 16 << 20
-	storeConfig.LBaseMaxBytes = 64 << 20
-	storeConfig.MaxConcurrentCompactions = 1
-	storeConfig.Compression = pebblecfg.LevelCompression{
-		pebblecfg.NoCompression,
-		pebblecfg.NoCompression,
-		pebblecfg.NoCompression,
-		pebblecfg.NoCompression,
-		pebblecfg.NoCompression,
-		pebblecfg.NoCompression,
-		pebblecfg.NoCompression,
-	}
-	store, err := dal.NewStore(dir, logger, meter, storeConfig)
-	if err != nil {
-		_ = os.RemoveAll(dir)
-
-		return nil, fmt.Errorf("creating audit replay store: %w", err)
-	}
-
-	c, err := cache.New(config.RotationInterval, meter)
-	if err != nil {
-		_ = store.Close()
-		_ = os.RemoveAll(dir)
-
-		return nil, fmt.Errorf("creating audit replay cache: %w", err)
-	}
-
-	registry := NewStateRegistry(c, attributes.New())
+	registry := NewStateRegistry(replayCache, attributes.New())
 	machine, err := NewMachine(
 		logger,
 		registry,
@@ -133,26 +88,25 @@ func NewAuditReplayerWithConfig(logger logging.Logger, auditKey string, config A
 		func(_ *raftpb.Entry, _ *dal.WriteSession) error { return nil }, NoopCapabilityPolicyCommitHandler,
 	)
 	if err != nil {
-		_ = store.Close()
-		_ = os.RemoveAll(dir)
-
 		return nil, fmt.Errorf("creating audit replay machine: %w", err)
 	}
 	if err := NewRecovery(machine, store).RecoverState(); err != nil {
-		_ = store.Close()
-		_ = os.RemoveAll(dir)
-
 		return nil, fmt.Errorf("initializing audit replay state: %w", err)
 	}
 	if auditKey != "" {
 		machine.State.InstallAuditKey([]byte(auditKey))
 	}
 
+	derived := NewDerivedRegistry(registry)
+	if configure != nil {
+		configure(registry, derived)
+	}
+
 	return &AuditReplayer{
 		machine:  machine,
-		writeSet: newWriteSet(machine, newAuditReplayDerivedRegistry(registry, store, config)),
+		writeSet: newWriteSet(machine, derived),
 		store:    store,
-		dir:      dir,
+		cleanup:  cleanup,
 	}, nil
 }
 
@@ -160,8 +114,17 @@ func (r *AuditReplayer) Close() error {
 	if r.store == nil {
 		return nil
 	}
-	err := errors.Join(r.store.Close(), os.RemoveAll(r.dir))
-	r.store, r.machine, r.writeSet, r.dir = nil, nil, nil, ""
+	err := closeReplayStore(r.store, r.cleanup)
+	r.store, r.machine, r.writeSet, r.cleanup = nil, nil, nil, nil
+
+	return err
+}
+
+func closeReplayStore(store *dal.Store, cleanup func() error) error {
+	err := store.Close()
+	if cleanup != nil {
+		return errors.Join(err, cleanup())
+	}
 
 	return err
 }
@@ -169,17 +132,17 @@ func (r *AuditReplayer) Close() error {
 type auditReplayLogCursor struct {
 	cursor.Cursor[*commonpb.Log]
 
-	reader *dal.ReadHandle
-	store  *dal.Store
-	dir    string
+	reader  *dal.ReadHandle
+	store   *dal.Store
+	cleanup func() error
 }
 
 func (c *auditReplayLogCursor) Close() error {
-	return errors.Join(c.Cursor.Close(), c.reader.Close(), c.store.Close(), os.RemoveAll(c.dir))
+	return errors.Join(c.Cursor.Close(), c.reader.Close(), closeReplayStore(c.store, c.cleanup))
 }
 
 // Finish returns the logs already written by Replay in sequence order. The
-// cursor owns the temporary store and removes it on Close. After Finish succeeds,
+// cursor owns the store and its cleanup. After Finish succeeds,
 // the replayer releases its FSM and can no longer be used for replay.
 func (r *AuditReplayer) Finish(ctx context.Context) (cursor.Cursor[*commonpb.Log], error) {
 	if r.store == nil {
@@ -193,8 +156,8 @@ func (r *AuditReplayer) Finish(ctx context.Context) (cursor.Cursor[*commonpb.Log
 	if err != nil {
 		return nil, errors.Join(err, reader.Close())
 	}
-	result := &auditReplayLogCursor{Cursor: logs, reader: reader, store: r.store, dir: r.dir}
-	r.store, r.machine, r.writeSet, r.dir = nil, nil, nil, ""
+	result := &auditReplayLogCursor{Cursor: logs, reader: reader, store: r.store, cleanup: r.cleanup}
+	r.store, r.machine, r.writeSet, r.cleanup = nil, nil, nil, nil
 
 	return result, nil
 }
@@ -300,10 +263,8 @@ func (r *AuditReplayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order
 		return nil, fmt.Errorf("committing audited orders: %w", err)
 	}
 
-	// Rotate the replayer's isolated dual-generation cache periodically so
-	// committed entries do not accumulate unboundedly in RAM across long audit
-	// histories. Any evicted entry is transparently reloaded from r.store
-	// through the fallback loader.
+	// Only callers that can reconstruct evicted entries should configure
+	// a finite rotation interval for this isolated cache.
 	r.replaySeq++
 	r.machine.Registry.Cache.CheckRotationNeeded(r.replaySeq)
 

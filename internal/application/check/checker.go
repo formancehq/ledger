@@ -18,6 +18,7 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/application/check/auditreplay"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/domain/attribution"
@@ -43,18 +44,18 @@ type Checker struct {
 	store             *dal.Store
 	attrs             *attributes.Attributes
 	logger            logging.Logger
-	auditReplayConfig state.AuditReplayConfig
+	auditReplayConfig auditreplay.Config
 }
 
 // NewChecker creates a new Checker. Audit verification reads the committed
 // secret from the same pinned store snapshot as the history.
 func NewChecker(store *dal.Store, attrs *attributes.Attributes, logger logging.Logger) *Checker {
-	return NewCheckerWithAuditReplayConfig(store, attrs, logger, state.DefaultAuditReplayConfig())
+	return NewCheckerWithAuditReplayConfig(store, attrs, logger, auditreplay.DefaultConfig())
 }
 
 // NewCheckerWithAuditReplayConfig selects the resource settings for the
 // disposable audit replay store.
-func NewCheckerWithAuditReplayConfig(store *dal.Store, attrs *attributes.Attributes, logger logging.Logger, config state.AuditReplayConfig) *Checker {
+func NewCheckerWithAuditReplayConfig(store *dal.Store, attrs *attributes.Attributes, logger logging.Logger, config auditreplay.Config) *Checker {
 	return &Checker{
 		store:             store,
 		attrs:             attrs,
@@ -284,7 +285,7 @@ func (c *Checker) verifyCheckAudit(ctx context.Context, snap dal.PebbleReader, c
 	}
 	chainBound.skipMetadataTimeline = !skipFilter.trackMetadata
 	chainBound.skipReferenceTimeline = !skipFilter.trackReferences
-	replayer, err := state.NewAuditReplayerWithConfig(c.logger, string(auditKey), c.auditReplayConfig)
+	replayer, err := auditreplay.New(c.logger, string(auditKey), c.auditReplayConfig)
 	if err != nil {
 		return nil, chainVerifierFolds{}, nil, fmt.Errorf("creating audit-derived replay: %w", err)
 	}

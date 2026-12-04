@@ -12,7 +12,8 @@ The checker reads reconstructed audit logs from its disposable Pebble store
 and compares transactions, volumes and account metadata with ordered
 iterators. See [replay memory and temporary storage](checker.md#replay-memory-and-temporary-storage)
 for the lifetime of those stores, the isolated cache, and the server settings
-that tune replay resource use.
+that tune replay resource use. The checker owns the scratch-store resource
+settings and read-through policy in `internal/application/check/auditreplay`.
 
 Account metadata and transaction comparison report malformed canonical keys as
 typed mismatch events, including surplus rows with valid protobuf values; see

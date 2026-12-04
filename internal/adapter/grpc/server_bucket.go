@@ -24,6 +24,7 @@ import (
 
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
 	"github.com/formancehq/ledger/v3/internal/application/check"
+	"github.com/formancehq/ledger/v3/internal/application/check/auditreplay"
 	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/attribution"
@@ -77,14 +78,14 @@ type BucketServiceServerImpl struct {
 	forwarder             nodeForwarder
 	checkpointStores      checkpointStoreCache
 	checkStoreActive      atomic.Bool
-	auditReplayConfig     state.AuditReplayConfig
+	auditReplayConfig     auditreplay.Config
 }
 
 // BucketServiceOption configures a bucket service at construction.
 type BucketServiceOption func(*BucketServiceServerImpl)
 
 // WithBucketAuditReplayConfig configures the disposable audit replay store used by CheckStore.
-func WithBucketAuditReplayConfig(config state.AuditReplayConfig) BucketServiceOption {
+func WithBucketAuditReplayConfig(config auditreplay.Config) BucketServiceOption {
 	return func(server *BucketServiceServerImpl) {
 		server.auditReplayConfig = config
 	}
@@ -114,7 +115,7 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		info:                  info,
 		applyDuration:         applyDuration,
 		forwarder:             nodeForwarder{node: n, servicePool: servicePool},
-		auditReplayConfig:     state.DefaultAuditReplayConfig(),
+		auditReplayConfig:     auditreplay.DefaultConfig(),
 	}
 	for _, option := range options {
 		option(server)

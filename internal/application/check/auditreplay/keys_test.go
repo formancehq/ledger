@@ -1,4 +1,4 @@
-package state
+package auditreplay
 
 import (
 	"errors"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
@@ -41,7 +42,7 @@ func TestAuditReplayKeysReadThrough(t *testing.T) {
 		return kv.NewShardedMap[attributes.U128, attributes.Entry[*commonpb.MetadataValue]](attributes.U128.Lo)
 	}
 	mem := attributes.NewKeyStore[domain.LedgerMetadataKey](newCache())
-	entry := NewCacheAwareEntry(mem, attributes.New().LedgerMetadata, 0)
+	entry := state.NewCacheAwareEntry(mem, attributes.New().LedgerMetadata, 0)
 	disk := &replayKeyDisk{}
 	keys := newAuditReplayKeyStore(entry, disk, true, 1024)
 	key := []byte("replayed-key")

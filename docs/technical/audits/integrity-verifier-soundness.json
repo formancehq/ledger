@@ -32,7 +32,8 @@
     "tests/e2e/cluster/**",
     "internal/query/query_checkpoint.go",
     "internal/query/config.go",
-    "internal/infra/state/audit_replay*.go",
+    "internal/infra/state/audit_replay.go",
+    "internal/infra/state/audit_replay_test.go",
     "internal/pkg/blockedbloom/filter.go"
   ],
   "related_docs": [

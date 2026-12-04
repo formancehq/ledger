@@ -17,9 +17,9 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/application/check"
+	"github.com/formancehq/ledger/v3/internal/application/check/auditreplay"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
-	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -120,7 +120,7 @@ type RestoreServiceServerImpl struct {
 	validating     bool
 	validated      bool
 
-	auditReplayConfig state.AuditReplayConfig
+	auditReplayConfig auditreplay.Config
 
 	// finalizing claims the staged generation before preparation and remains set
 	// until publication and cleanup return. It is protected by mu.
@@ -169,7 +169,7 @@ type FinalizationObserver func(FinalizationEvent)
 type RestoreServiceOption func(*RestoreServiceServerImpl)
 
 // WithRestoreAuditReplayConfig configures the disposable audit replay store used by ValidateRestore.
-func WithRestoreAuditReplayConfig(config state.AuditReplayConfig) RestoreServiceOption {
+func WithRestoreAuditReplayConfig(config auditreplay.Config) RestoreServiceOption {
 	return func(server *RestoreServiceServerImpl) {
 		server.auditReplayConfig = config
 	}
@@ -195,7 +195,7 @@ func NewRestoreServiceServer(dataDir, clusterID string, parallelism int, logger 
 		clusterID:            clusterID,
 		parallelism:          clampParallelism(parallelism),
 		logger:               logger,
-		auditReplayConfig:    state.DefaultAuditReplayConfig(),
+		auditReplayConfig:    auditreplay.DefaultConfig(),
 		lifetimeCtx:          lifetimeCtx,
 		lifetimeCancel:       lifetimeCancel,
 		finalizationObserver: func(FinalizationEvent) {},

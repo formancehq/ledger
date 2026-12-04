@@ -1,10 +1,11 @@
-package state
+package auditreplay
 
 import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/blockedbloom"
 	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -25,7 +26,7 @@ type auditReplayKeys[K attributes.Key, V proto.Message] struct {
 }
 
 func newAuditReplayKeyStore[K attributes.Key, V proto.Message](
-	entry *CacheAwareEntry[K, V],
+	entry *state.CacheAwareEntry[K, V],
 	store dal.PebbleGetter,
 	loadOldOnPut bool,
 	bloomBytes uint64,
@@ -126,29 +127,25 @@ func (s *auditReplayKeys[K, V]) Tombstone(canonical []byte) (attributes.U128, ui
 	return s.KeyStore.Tombstone(canonical)
 }
 
-// newAuditReplayDerivedRegistry wires read-through only into the audit
-// replayer's WriteSet. NewDerivedRegistry continues to use in-memory KeyStores.
-func newAuditReplayDerivedRegistry(reg *StateRegistry, store *dal.Store, config AuditReplayConfig) *DerivedRegistry {
-	return &DerivedRegistry{
-		Volumes:           newAuditReplayDerivedKeys(reg.Volumes, store, true, config.VolumeBloomBytes),
-		AccountMetadata:   newAuditReplayDerivedKeys(reg.AccountMetadata, store, false, config.AccountMetadataBloomBytes),
-		Idempotency:       NewDerivedIdempotencyStore(reg.Idempotency),
-		References:        newAuditReplayDerivedKeys(reg.References, store, false, config.ReferenceBloomBytes),
-		Ledgers:           newAuditReplayDerivedKeys(reg.Ledgers, store, false, config.OtherBloomBytes),
-		Boundaries:        newAuditReplayDerivedKeys(reg.Boundaries, store, false, config.OtherBloomBytes),
-		SinkConfigs:       newAuditReplayDerivedKeys(reg.SinkConfigs, store, false, config.OtherBloomBytes),
-		NumscriptVersions: newAuditReplayDerivedKeys(reg.NumscriptVersions, store, false, config.OtherBloomBytes),
-		Transactions:      newAuditReplayDerivedKeys(reg.Transactions, store, false, config.TransactionBloomBytes),
-		NumscriptContents: newAuditReplayDerivedKeys(reg.NumscriptContents, store, false, config.OtherBloomBytes),
-		PreparedQueries:   newAuditReplayDerivedKeys(reg.PreparedQueries, store, false, config.OtherBloomBytes),
-		LedgerMetadata:    newAuditReplayDerivedKeys(reg.LedgerMetadata, store, false, config.OtherBloomBytes),
-		Indexes:           newAuditReplayDerivedKeys(reg.Indexes, store, false, config.OtherBloomBytes),
-		parent:            reg,
-	}
+// useScratchReadThrough installs the checker policy on an offline derived
+// registry before its write set is built. The live registry is unaffected.
+func useScratchReadThrough(reg *state.StateRegistry, derived *state.DerivedRegistry, store *dal.Store, config Config) {
+	derived.Volumes = newAuditReplayDerivedKeys(reg.Volumes, store, true, config.VolumeBloomBytes)
+	derived.AccountMetadata = newAuditReplayDerivedKeys(reg.AccountMetadata, store, false, config.AccountMetadataBloomBytes)
+	derived.References = newAuditReplayDerivedKeys(reg.References, store, false, config.ReferenceBloomBytes)
+	derived.Ledgers = newAuditReplayDerivedKeys(reg.Ledgers, store, false, config.OtherBloomBytes)
+	derived.Boundaries = newAuditReplayDerivedKeys(reg.Boundaries, store, false, config.OtherBloomBytes)
+	derived.SinkConfigs = newAuditReplayDerivedKeys(reg.SinkConfigs, store, false, config.OtherBloomBytes)
+	derived.NumscriptVersions = newAuditReplayDerivedKeys(reg.NumscriptVersions, store, false, config.OtherBloomBytes)
+	derived.Transactions = newAuditReplayDerivedKeys(reg.Transactions, store, false, config.TransactionBloomBytes)
+	derived.NumscriptContents = newAuditReplayDerivedKeys(reg.NumscriptContents, store, false, config.OtherBloomBytes)
+	derived.PreparedQueries = newAuditReplayDerivedKeys(reg.PreparedQueries, store, false, config.OtherBloomBytes)
+	derived.LedgerMetadata = newAuditReplayDerivedKeys(reg.LedgerMetadata, store, false, config.OtherBloomBytes)
+	derived.Indexes = newAuditReplayDerivedKeys(reg.Indexes, store, false, config.OtherBloomBytes)
 }
 
 func newAuditReplayDerivedKeys[K attributes.Key, V proto.Message](
-	entry *CacheAwareEntry[K, V],
+	entry *state.CacheAwareEntry[K, V],
 	store *dal.Store,
 	loadOldOnPut bool,
 	bloomBytes uint64,

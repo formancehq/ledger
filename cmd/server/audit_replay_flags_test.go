@@ -7,7 +7,7 @@ import (
 
 	"github.com/formancehq/go-libs/v5/pkg/service"
 
-	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/application/check/auditreplay"
 )
 
 func TestLoadConfigAuditReplayDefaultsAndOverrides(t *testing.T) {
@@ -16,11 +16,11 @@ func TestLoadConfigAuditReplayDefaultsAndOverrides(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		args []string
-		want state.AuditReplayConfig
+		want auditreplay.Config
 	}{
 		{
 			name: "defaults",
-			want: state.AuditReplayConfig{
+			want: auditreplay.Config{
 				BlockCacheBytes:           16 << 20,
 				MemTableBytes:             16 << 20,
 				RotationInterval:          5000,
@@ -43,7 +43,7 @@ func TestLoadConfigAuditReplayDefaultsAndOverrides(t *testing.T) {
 				"--checker-audit-replay-transaction-bloom-size=32Ki",
 				"--checker-audit-replay-other-bloom-size=64",
 			},
-			want: state.AuditReplayConfig{
+			want: auditreplay.Config{
 				BlockCacheBytes:           8 << 20,
 				MemTableBytes:             4 << 20,
 				RotationInterval:          20,
