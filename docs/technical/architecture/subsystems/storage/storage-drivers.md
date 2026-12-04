@@ -342,8 +342,11 @@ cache sized by `Config.CacheSize`. `WithBlockCache` instead takes a separate
 reference to a caller-provided cache; the caller still owns its own reference.
 Each open database holds its own reference. The store retains its reopen
 configuration and cache across checkpoint restore, including a failed reopen
-that leaves it without an open database. A later restore can retry. Constructor
-failures release the store's reference. Under the lifecycle lock, `Close` marks
+that leaves it without an open database. Before it closes the live database,
+the store records its validated layout. The rename from staging to live commits
+the restore; the store then records the newly published layout before reopening
+Pebble. A retry uses that layout when no database is open, so it cannot replace
+a fragmented checkpoint with a legacy one. Constructor failures release the store's reference. Under the lifecycle lock, `Close` marks
 the store permanently closed, closes any active database, then releases the
 store's cache reference once.
 `RestoreCheckpoint` on a terminally closed store returns `ErrStoreClosed`

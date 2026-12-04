@@ -107,6 +107,49 @@ func TestRestoreCheckpoint_RetriesAfterPublishedReopenFails(t *testing.T) {
 	require.ErrorIs(t, s.RestoreCheckpoint(checkpointID), ErrStoreClosed)
 }
 
+func TestRestoreCheckpoint_RejectsLayoutDowngradeAfterPublishedReopenFails(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	legacyID, err := s.CreateSnapshot()
+	require.NoError(t, err)
+
+	source := newTestStore(t)
+	key, value := []byte("fragmented-checkpoint-key"), []byte("keep")
+	batch := source.OpenWriteSession()
+	require.NoError(t, batch.SetBytes(key, value))
+	require.NoError(t, batch.PublishFragmentedStorage())
+	require.NoError(t, batch.Commit())
+	fragmentedID := legacyID + 1
+	require.NoError(t, source.Checkpoint(filepath.Join(s.DataDir(), checkpointsDir, strconv.FormatUint(fragmentedID, 10))))
+
+	reopenErr := errors.New("injected fragmented live reopen failure")
+	fs := &failOnceOnLiveLock{
+		FS: s.reopenOptions.FS, path: filepath.Join(s.DataDir(), liveDir, "LOCK"), err: reopenErr,
+	}
+	s.reopenOptions.FS = fs
+
+	err = s.RestoreCheckpoint(fragmentedID)
+	require.ErrorIs(t, err, reopenErr)
+	require.ErrorContains(t, err, "reopening published live directory")
+	require.Nil(t, s.db)
+
+	require.ErrorContains(t, s.RestoreCheckpoint(legacyID), "would downgrade the published storage layout")
+	layout, err := ReadStorageLayout(s)
+	require.NoError(t, err)
+	require.Equal(t, FragmentedStorageLayout, layout)
+	got, err := GetValue(s, key)
+	require.NoError(t, err)
+	require.Equal(t, value, got)
+
+	require.NoError(t, s.RestoreCheckpoint(fragmentedID))
+	got, err = GetValue(s, key)
+	require.NoError(t, err)
+	require.Equal(t, value, got)
+	require.NoDirExists(t, filepath.Join(s.DataDir(), liveStagingDir))
+	require.NoDirExists(t, filepath.Join(s.DataDir(), liveDiscardDir))
+}
+
 // TestRestoreCheckpoint_RollsBackWhenReopenFails seeds a store, takes a
 // checkpoint, then forces the post-rename reopen to fail by replacing
 // the checkpoint directory with a broken file just before the restore.

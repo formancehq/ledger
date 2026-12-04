@@ -147,6 +147,7 @@ type Store struct {
 	reopenOptions     *pebble.Options // retained during restore, even when db is nil
 	ownedBlockCache   *pebble.Cache   // one Store reference, separate from the open DB
 	closed            bool            // terminal; guarded by dbMu
+	restoreLiveLayout StorageLayout   // last validated or published live layout, guarded by dbMu
 	logger            logging.Logger
 	dataDir           string
 	currentCheckPoint uint64
@@ -1579,7 +1580,7 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	oldDB := s.db
 
 	var preservedConfig []byte
-	liveLayout := LegacyStorageLayout
+	liveLayout := s.restoreLiveLayout
 
 	if oldDB != nil {
 		var err error
@@ -1587,6 +1588,7 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 		if err != nil {
 			return fmt.Errorf("validating live storage layout before checkpoint restore: %w", err)
 		}
+		s.restoreLiveLayout = liveLayout
 		if value, closer, getErr := oldDB.Get([]byte{ZoneClusterPersistent, SubGlobPersistedConfig}); getErr == nil {
 			preservedConfig = append([]byte(nil), value...)
 			_ = closer.Close()
@@ -1730,6 +1732,10 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	if err := os.Rename(stagingDirectory, liveDirectory); err != nil {
 		return rollback(fmt.Errorf("publishing live.staging to live: %w", err))
 	}
+
+	// The rename published this layout even if reopening live fails. Keep it
+	// as the baseline for retries with no active DB handle.
+	s.restoreLiveLayout = stagedLayout
 
 	// Restore committed — past this point any failure is non-fatal for
 	// correctness; the worst case is a stale live.discard/ that boot

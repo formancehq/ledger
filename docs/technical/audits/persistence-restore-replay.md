@@ -68,6 +68,10 @@ injects one failure after the publish rename, before Pebble can reopen the
 live directory. Verify that the store has no active database but retains its
 options and block-cache reference, that retry reads the checkpoint bytes, and
 that terminal `Close` consumes the options and refuses another restore.
+`TestRestoreCheckpoint_RejectsLayoutDowngradeAfterPublishedReopenFails`
+starts from legacy live, publishes a fragmented checkpoint and fails the first
+reopen. The retry must reject the legacy checkpoint and retain the fragmented
+bytes; a retry of the fragmented checkpoint must succeed.
 
 This domain owns failures in durable persistence, checkpoint publication, and
 checkpoint restore. The checker domain owns whether its verification algorithm
