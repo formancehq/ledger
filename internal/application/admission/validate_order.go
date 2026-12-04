@@ -1,11 +1,6 @@
 package admission
 
 import (
-	"crypto/ed25519"
-	"maps"
-	"net/url"
-	"slices"
-	"time"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -13,18 +8,14 @@ import (
 	v2 "github.com/formancehq/ledger/v3/internal/adapter/v2"
 	"github.com/formancehq/ledger/v3/internal/adapter/v2/celrewrite"
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/indexes"
-	"github.com/formancehq/ledger/v3/internal/domain/processing"
-	"github.com/formancehq/ledger/v3/internal/pkg/connectionurl"
-	"github.com/formancehq/ledger/v3/internal/pkg/semver"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 // validateOrder validates request safety on a fully-constructed order before it
-// enters the Raft pipeline, including clock-dependent cron viability that must
-// not run during apply. This is the single validation gate for all write paths
-// (gRPC, HTTP, bulk). Cron syntax failures remain audited FSM outcomes.
+// enters the Raft pipeline. This is the single validation gate for all write
+// paths (gRPC, HTTP, bulk). Generated cron viability checks run only here;
+// cron syntax failures remain audited FSM outcomes.
 func validateOrder(order *raftcmdpb.Order) error {
 	// VT unmarshalling does not guarantee valid UTF-8 for protobuf strings.
 	// Reject malformed input before it can become an audited failure fact:
@@ -33,15 +24,13 @@ func validateOrder(order *raftcmdpb.Order) error {
 		return &domain.BusinessError{Err: invalidUTF8Order{}}
 	}
 
-	if err := validateOrderLedgerName(order); err != nil {
-		return &domain.BusinessError{Err: err}
+	if ls := order.GetLedgerScoped(); ls != nil {
+		if err := ls.ValidateInputLocal(); err != nil {
+			return &domain.BusinessError{Err: err}
+		}
 	}
 
 	if err := validateOrderMetadata(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
-
-	if err := validateOrderAccountAddresses(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
 
@@ -52,43 +41,11 @@ func validateOrder(order *raftcmdpb.Order) error {
 	if err := validateOrderPreparedQuery(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
-	if err := validateOrderAccountType(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
-
-	if err := validateOrderCreateIndex(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
-
 	if err := validateOrderMirrorSource(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
-
-	if err := validateOrderSinkConfig(order); err != nil {
+	if err := order.ValidateInputWith(domain.AdmissionInputValidators()); err != nil {
 		return &domain.BusinessError{Err: err}
-	}
-
-	if err := validateOrderPostingColors(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
-
-	if err := validateOrderSigningKey(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
-	if scheduleOrder := order.GetSystemScoped().GetSetQueryCheckpointSchedule(); scheduleOrder != nil {
-		schedule, err := processing.CronParser.Parse(scheduleOrder.GetCron())
-		if err == nil && processing.NonPositiveCronInterval(scheduleOrder.GetCron()) {
-			return &domain.BusinessError{Err: &domain.ErrInvalidCronExpression{
-				Expression: scheduleOrder.GetCron(),
-				Details:    "schedule interval must be positive",
-			}}
-		}
-		if err == nil && schedule.Next(time.Now()).IsZero() {
-			return &domain.BusinessError{Err: &domain.ErrInvalidCronExpression{
-				Expression: scheduleOrder.GetCron(),
-				Details:    "schedule never fires",
-			}}
-		}
 	}
 
 	return nil
@@ -161,104 +118,6 @@ func validOrderUTF8(root protoreflect.Message) bool {
 	return true
 }
 
-// validateOrderAccountType rejects identifiers that could later become
-// oversized audited failure facts. The same bounds run in the FSM for orders
-// received directly from Raft or replayed by the checker.
-func validateOrderAccountType(order *raftcmdpb.Order) domain.Describable {
-	ledgerScoped := order.GetLedgerScoped()
-	if create, ok := ledgerScoped.GetPayload().(*raftcmdpb.LedgerScopedOrder_CreateLedger); ok {
-		for _, name := range slices.Sorted(maps.Keys(create.CreateLedger.GetAccountTypes())) {
-			if len(name) > domain.MaxAccountTypeNameLength {
-				return domain.ErrAccountTypeNameTooLong
-			}
-			if name == "" {
-				return &domain.ErrInvalidPattern{Pattern: "", Details: "account type name is required"}
-			}
-			if len(create.CreateLedger.GetAccountTypes()[name].GetPattern()) > domain.MaxAccountTypePatternLength {
-				return domain.ErrAccountTypePatternTooLong
-			}
-		}
-
-		return nil
-	}
-
-	apply, ok := ledgerScoped.GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
-	if !ok {
-		return nil
-	}
-	switch d := apply.Apply.GetData().(type) {
-	case *raftcmdpb.LedgerApplyOrder_AddAccountType:
-		at := d.AddAccountType.GetAccountType()
-		if len(at.GetName()) > domain.MaxAccountTypeNameLength {
-			return domain.ErrAccountTypeNameTooLong
-		}
-		if len(at.GetPattern()) > domain.MaxAccountTypePatternLength {
-			return domain.ErrAccountTypePatternTooLong
-		}
-	case *raftcmdpb.LedgerApplyOrder_RemoveAccountType:
-		if len(d.RemoveAccountType.GetName()) > domain.MaxAccountTypeNameLength {
-			return domain.ErrAccountTypeNameTooLong
-		}
-	}
-
-	return nil
-}
-
-// validateOrderPostingColors validates Color on every direct Posting attached
-// to a CreateTransaction order, BEFORE admission extracts preload needs from
-// those postings.
-//
-// Color flows directly from the request into the volume-key tuple admission
-// uses for preload extraction, so a malformed value (e.g. `Color="A\x00B"`)
-// would otherwise materialize a corrupted cache key before the FSM's own
-// ValidateColor rejected the order. Validating here closes that window.
-//
-// Revert orders need no check here: their reversed postings inherit colors
-// from the original transaction (via the coverage-gated TransactionState),
-// already validated when that transaction was created.
-//
-// Postings produced by Numscript still get their second-pass validation in
-// the FSM (`validatePostings` in processor_transaction.go); the FSM stays the
-// audit-trail enforcement layer for script-resolved postings. This admission
-// check only covers the direct-postings shape that bypasses the producer.
-func validateOrderPostingColors(order *raftcmdpb.Order) domain.Describable {
-	apply, ok := order.GetLedgerScoped().GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
-	if !ok {
-		return nil
-	}
-
-	if d, ok := apply.Apply.GetData().(*raftcmdpb.LedgerApplyOrder_CreateTransaction); ok {
-		for _, p := range d.CreateTransaction.GetPostings() {
-			if err := domain.ValidateColor(p.GetColor()); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-// validateOrderLedgerName validates the ledger name carried by the LedgerScopedOrder
-// wrapper. System-scoped orders have no ledger to validate.
-func validateOrderLedgerName(order *raftcmdpb.Order) domain.Describable {
-	ls := order.GetLedgerScoped()
-	if ls == nil {
-		return nil
-	}
-
-	if err := domain.ValidateLedgerName(ls.GetLedger()); err != nil {
-		return err
-	}
-
-	// Reserve exact system names across all ledger-scoped orders.
-	// "_" belongs to HTTP system routes; "_system" denotes system events.
-	if ls.GetLedger() == "_" || ls.GetLedger() == "_system" {
-		return ErrLedgerNameReservedPrefix
-	}
-
-	return nil
-}
-
 // validateOrderMetadata validates that all metadata keys and values in the order
 // are safe for Pebble key encoding. Shape only — the size contract is enforced
 // per command by validateCommandMetadata, which needs the replicated ceilings.
@@ -266,43 +125,16 @@ func validateOrderMetadata(order *raftcmdpb.Order) domain.Describable {
 	return domain.ValidateOrderMetadataShape(order)
 }
 
-// validateOrderAccountAddresses validates metadata targets, including caller
-// transaction account metadata. Resolved transaction postings and merged account
-// metadata are also validated by the processor after Numscript resolution.
-func validateOrderAccountAddresses(order *raftcmdpb.Order) domain.Describable {
-	apply, ok := order.GetLedgerScoped().GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
-	if !ok {
-		return nil
-	}
-
-	switch d := apply.Apply.GetData().(type) {
-	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
-		return domain.ValidateAccountMetadataAddresses(d.ExecuteNumscript.GetAccountMetadata())
-	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
-		return domain.ValidateAccountMetadataAddresses(d.CreateTransaction.GetAccountMetadata())
-	case *raftcmdpb.LedgerApplyOrder_AddMetadata:
-		if t := d.AddMetadata.GetTarget().GetAccount(); t != nil {
-			return domain.ValidateAccountAddress(t.GetAddr())
-		}
-
-		return nil
-	case *raftcmdpb.LedgerApplyOrder_DeleteMetadata:
-		if t := d.DeleteMetadata.GetTarget().GetAccount(); t != nil {
-			return domain.ValidateAccountAddress(t.GetAddr())
-		}
-
-		return nil
-	default:
-		return nil
-	}
-}
-
 // validateOrderContent enforces structural well-formedness on the order
 // payload (currently CreateTransaction). It rejects orders that declare no
 // content source (no postings, no inline script, no script reference) and
 // orders that combine explicit postings with a script — both shapes silently
 // produce an unintended transaction at the FSM (#452).
-// Explicit postings must carry an amount; a present zero is valid.
+// Explicit postings must carry an amount, source, destination and asset; a
+// present zero amount is valid. Their address, asset and color formats are
+// checked by the generated method before preload extracts volume keys. The
+// FSM repeats the address and asset checks for Numscript-produced postings
+// and historical orders.
 //
 // The "result must contain ≥1 posting" invariant — needed to catch numscripts
 // that execute fine but emit no postings — lives on the FSM
@@ -312,20 +144,30 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 	if !ok {
 		return nil
 	}
+	if err := apply.Apply.ValidateInputLocal(); err != nil {
+		return err
+	}
 
 	var o *raftcmdpb.CreateTransactionOrder
 	var execute bool
 	switch data := apply.Apply.GetData().(type) {
 	case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
 		o = data.CreateTransaction
+		if o != nil {
+			if err := o.ValidateInputLocal(); err != nil {
+				return err
+			}
+		}
 	case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
 		execute = true
+		if data.ExecuteNumscript != nil {
+			if err := data.ExecuteNumscript.ValidateInput(); err != nil {
+				return err
+			}
+		}
 		o = &raftcmdpb.CreateTransactionOrder{Script: data.ExecuteNumscript.GetScript(), NumscriptReference: data.ExecuteNumscript.GetNumscriptReference(), Reference: data.ExecuteNumscript.GetReference()}
 	default:
 		return nil
-	}
-	if len(o.GetReference()) > domain.MaxTransactionReferenceLength {
-		return domain.ErrTransactionReferenceTooLong
 	}
 	hasPostings := len(o.GetPostings()) > 0
 	hasInlineScript := o.GetScript() != nil && o.GetScript().GetPlain() != ""
@@ -348,49 +190,16 @@ func validateOrderContent(order *raftcmdpb.Order) domain.Describable {
 	case !hasPostings && !hasInlineScript && !refValid:
 		return domain.ErrEmptyTransaction
 	}
-
-	for _, posting := range o.GetPostings() {
-		if posting.GetAmount() == nil {
-			return ErrPostingAmountRequired
-		}
+	if err := apply.Apply.ValidateInput(); err != nil {
+		return err
 	}
 
-	// An executable reference's selector — the literal "latest" or a full semver
-	// (omitted and partial selectors are read-only) — is state-independent, so it
-	// is gated structurally for every accepted order. Script resolution runs far
-	// later, and is short-circuited for an order the fold loop predicts the FSM
-	// will skip, so a selector reaching the audit chain is decided here.
+	// Validate a selector only for a named reference. An unnamed reference
+	// alongside an inline script does not select a stored Numscript.
 	if refValid {
-		if v := o.GetNumscriptReference().GetVersion(); v != "latest" {
-			if _, err := semver.Parse(v); err != nil {
-				return &domain.ErrNumscriptInvalidVersion{Version: v}
-			}
+		if err := o.GetNumscriptReference().ValidateInput(); err != nil {
+			return err
 		}
-	}
-
-	return nil
-}
-
-// validateOrderCreateIndex rejects a CreateIndex order for an IndexID the
-// builder has no backfill path for — which would otherwise be persisted as a
-// registry entry whose backfill never runs or completes. ParseCanonical
-// decodes any well-formed IndexID reachable from an HTTP/gRPC create body,
-// including unsupported enum values (e.g. metadata:TARGET_TYPE_LEDGER:<key>,
-// account_builtin:ACCT_BUILTIN_INDEX_UNSPECIFIED, log_builtin:...UNSPECIFIED),
-// so this gate covers every index kind via indexes.Supported.
-func validateOrderCreateIndex(order *raftcmdpb.Order) domain.Describable {
-	apply, ok := order.GetLedgerScoped().GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
-	if !ok {
-		return nil
-	}
-
-	ci, ok := apply.Apply.GetData().(*raftcmdpb.LedgerApplyOrder_CreateIndex)
-	if !ok {
-		return nil
-	}
-
-	if !indexes.Supported(ci.CreateIndex.GetId()) {
-		return ErrIndexTargetUnsupported
 	}
 
 	return nil
@@ -406,49 +215,39 @@ func validateOrderCreateIndex(order *raftcmdpb.Order) domain.Describable {
 func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 	switch p := order.GetLedgerScoped().GetPayload().(type) {
 	case *raftcmdpb.LedgerScopedOrder_CreatePreparedQuery:
-		q := p.CreatePreparedQuery.GetQuery()
-		if q == nil {
-			return domain.ErrPreparedQueryRequired
+		if err := p.CreatePreparedQuery.ValidateInputLocal(); err != nil {
+			return err
 		}
-
-		if err := domain.ValidatePreparedQueryName(q.GetName()); err != nil {
+		q := p.CreatePreparedQuery.GetQuery()
+		if err := q.ValidateInputLocal(); err != nil {
 			return err
 		}
 
-		// Reject a target the prepared-query executor cannot run (AUDIT, and any
-		// non-executable value a gRPC caller could set directly) before it is
-		// persisted, and validate each filter condition against that specific
-		// target — not the union of REST targets — so an ACCOUNTS query cannot
-		// store transaction-only conditions. Both gates share the commonpb
-		// validity table with the compile layer (EN-1504).
-		if !domain.IsPreparedQueryExecutableTarget(q.GetTarget()) {
-			return domain.ErrPreparedQueryTargetUnsupported
-		}
-
+		// Validate filter conditions against the selected executable target.
 		if err := domain.ValidateFilterForTarget(q.GetFilter(), q.GetTarget()); err != nil {
 			return err
 		}
 
-		return domain.ValidateFilterAdmissionShape(q.GetFilter())
+		return nil
 	case *raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery:
-		if err := domain.ValidatePreparedQueryName(p.UpdatePreparedQuery.GetName()); err != nil {
+		if err := p.UpdatePreparedQuery.ValidateInputLocal(); err != nil {
 			return err
 		}
-
 		// New requests have an explicit target. Keep the nil path for historical
 		// targetless orders, whose stored target the FSM validates during replay.
 		if p.UpdatePreparedQuery.Target != nil {
-			if !domain.IsPreparedQueryExecutableTarget(p.UpdatePreparedQuery.GetTarget()) {
-				return domain.ErrPreparedQueryTargetUnsupported
-			}
 			if err := domain.ValidateFilterForTarget(p.UpdatePreparedQuery.GetFilter(), p.UpdatePreparedQuery.GetTarget()); err != nil {
 				return err
 			}
 		}
 
-		return domain.ValidateFilterAdmissionShape(p.UpdatePreparedQuery.GetFilter())
+		return nil
 	case *raftcmdpb.LedgerScopedOrder_DeletePreparedQuery:
-		return domain.ValidatePreparedQueryName(p.DeletePreparedQuery.GetName())
+		if err := p.DeletePreparedQuery.ValidateInput(); err != nil {
+			return err
+		}
+
+		return nil
 	default:
 		return nil
 	}
@@ -499,52 +298,8 @@ func validateOrderMirrorSource(order *raftcmdpb.Order) domain.Describable {
 		return &mirrorAssetMappingError{cause: err}
 	}
 
-	if http := src.GetHttp(); http != nil {
-		u, err := url.Parse(http.GetBaseUrl())
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-			return ErrMirrorHTTPURLInvalid
-		}
-	}
-
-	pg := src.GetPostgres()
-	if pg == nil {
-		return nil
-	}
-
-	// Admission only: older committed configurations retain their runtime and
-	// replay semantics during mixed-version upgrades.
-	if _, ok := connectionurl.ParseShape(pg.GetDsn(), true); !ok {
-		return ErrMirrorPostgresURLInvalid
-	}
-
-	iam := pg.GetAwsIamAuth()
-	if iam == nil {
-		return nil
-	}
-
-	if iam.GetRegion() == "" {
-		return ErrMirrorIAMRegionRequired
-	}
-
-	// Driver option and IAM TLS validation belong to source construction. The
-	// worker refuses unsafe TLS settings before installing IAM credentials.
-	return nil
-}
-
-// validateOrderSigningKey rejects a signing-key registration whose public key is
-// not a well-formed Ed25519 public key. The stored value layout is
-// [publicKey 32B][parentKeyID variable] (state.SaveSigningKey), and the reader
-// splits at a hard-coded 32, so any other length either mis-parses the parent ID
-// boundary or makes the row undecodable.
-func validateOrderSigningKey(order *raftcmdpb.Order) domain.Describable {
-	reg, ok := order.GetSystemScoped().GetPayload().(*raftcmdpb.SystemScopedOrder_RegisterSigningKey)
-	if !ok {
-		return nil
-	}
-
-	if len(reg.RegisterSigningKey.GetPublicKey()) != ed25519.PublicKeySize {
-		return ErrSigningKeyInvalidLength
-	}
-
+	// The root generated validator checks HTTP, PostgreSQL and IAM input shape
+	// after this gate. Historical configurations keep their apply semantics.
+	// Driver option and IAM TLS checks belong to source construction.
 	return nil
 }

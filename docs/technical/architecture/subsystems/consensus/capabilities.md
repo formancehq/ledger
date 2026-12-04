@@ -297,6 +297,19 @@ proposal admission on the receiving server, so an older server may reject a
 new index-only token during a rolling upgrade, but mixed voters execute any
 accepted order identically. No capability ID or persisted migration is needed.
 
+The `common.input_rules` field option declares `required`, `non_zero`, byte-limit,
+regex, and URL constraints on request, shared, and order messages.
+`common.oneof_input_rule` declares required oneofs, while
+`common.validate_nested_for_input` selects child messages for recursive checks.
+These annotations change descriptor metadata and generate Go `ValidateInput`
+methods without changing field numbers, wire types, or serialized message
+bytes. Admission invokes the generated checks for new input and returns their
+typed errors directly; stable codes retain matching with existing sentinels.
+Raft apply and historical replay do not invoke them. Old and new voters
+therefore apply every committed order identically, including historical
+postings with nil amounts. No capability, migration, or stopped-upgrade
+boundary is needed.
+
 Removing `FailureDetails()` from uncommitted failures changes only Go types in
 order processing. Every committed entry applies identically on old and new
 voters: the same order fails with the same reason, an uncommitted failure still

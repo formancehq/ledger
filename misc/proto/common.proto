@@ -73,6 +73,74 @@ extend google.protobuf.FileOptions {
 
 extend google.protobuf.MessageOptions {
   bool ledger_json_manual = 71005;
+  // Admission-only validator supplied explicitly by the caller. The generated
+  // ValidateInputWith method resolves this identifier from its registry.
+  string custom_input_validator = 71023;
+}
+
+// Legacy input rules retained for descriptor compatibility. New annotations
+// use input_rules below. Decoding historical records never invokes either.
+extend google.protobuf.FieldOptions {
+  bool required_for_input = 71006;
+  bool non_zero_for_input = 71007;
+  uint32 max_bytes_for_input = 71008;
+  uint32 exact_bytes_for_input = 71009;
+  string input_error_message = 71010;
+  string input_error_code = 71011;
+  string regex_for_input = 71015;
+  string regex_input_error_message = 71016;
+  string regex_input_error_code = 71017;
+  InputURLRule url_for_input = 71018;
+}
+
+// Legacy oneof presence rule retained for descriptor compatibility.
+extend google.protobuf.OneofOptions {
+  bool required_oneof_for_input = 71012;
+  string oneof_input_error_message = 71013;
+  string oneof_input_error_code = 71014;
+}
+
+// Each input constraint owns its public error. Rules are evaluated in their
+// declaration order; the generator rejects invalid or duplicate constraints.
+message InputValidationRule {
+  string error_message = 1;
+  string error_code = 2;
+  // Optional public reason for an existing non-VALIDATION error contract.
+  string error_reason = 11;
+  oneof constraint {
+    bool required = 3;
+    bool non_zero = 4;
+    uint32 max_bytes = 5;
+    uint32 exact_bytes = 6;
+    string regex = 7;
+    InputURLRule url = 8;
+    InputForbiddenStrings forbidden_strings = 9;
+    bool semver_or_latest = 10;
+    InputAllowedEnumValues allowed_enum_values = 12;
+    bool cron_next_occurrence = 13;
+  }
+}
+
+message InputForbiddenStrings {
+  repeated string values = 1;
+}
+
+message InputAllowedEnumValues {
+  // Symbolic names from the annotated field's enum.
+  repeated string names = 1;
+}
+
+extend google.protobuf.FieldOptions {
+  repeated InputValidationRule input_rules = 71019;
+  // Validate string map keys in sorted order before descending into values.
+  repeated InputValidationRule map_key_input_rules = 71022;
+  // Opt in to validating a selected message or each repeated message element.
+  // This delegates to the child's ValidateInput method at admission only.
+  bool validate_nested_for_input = 71021;
+}
+
+extend google.protobuf.OneofOptions {
+  InputValidationRule oneof_input_rule = 71020;
 }
 
 // ============================================================================
@@ -128,14 +196,85 @@ message Uint256 {
 
 // Posting represents a single posting in a transaction
 message Posting {
-  string source = 1;
-  string destination = 2;
-  Uint256 amount = 3;
-  string asset = 4;
+  string source = 1 [
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "account address empty"
+      error_code: "ACCOUNT_ADDRESS_EMPTY"
+    },
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "account address too long"
+      error_code: "ACCOUNT_ADDRESS_TOO_LONG"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9:_-]+$"
+      error_message: "account address invalid char"
+      error_code: "ACCOUNT_ADDRESS_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$"
+      error_message: "account address empty segment"
+      error_code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"
+    }
+  ];
+  string destination = 2 [
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "account address empty"
+      error_code: "ACCOUNT_ADDRESS_EMPTY"
+    },
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "account address too long"
+      error_code: "ACCOUNT_ADDRESS_TOO_LONG"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9:_-]+$"
+      error_message: "account address invalid char"
+      error_code: "ACCOUNT_ADDRESS_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$"
+      error_message: "account address empty segment"
+      error_code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"
+    }
+  ];
+  Uint256 amount = 3 [
+    (common.input_rules) = {
+      required: true
+      error_message: "posting amount is required"
+      error_code: "POSTING_AMOUNT_REQUIRED"
+    }
+  ];
+  string asset = 4 [
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "asset invalid"
+      error_code: "ASSET_INVALID"
+    },
+    (common.input_rules) = {
+      regex: "^[A-Z][A-Z0-9]{0,16}(/([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]))?$"
+      error_message: "asset invalid"
+      error_code: "ASSET_INVALID"
+    }
+  ];
   // Color of the funds being moved. The empty string is the "uncolored" bucket
   // and is treated as just another color from a segregation standpoint.
-  // Color values are constrained to ^[A-Z]*$ at admission time.
-  string color = 5;
+  // Empty selects the uncolored bucket. The FSM retains the same check for
+  // script-produced postings and historical orders.
+  string color = 5 [
+    (common.input_rules) = {
+      max_bytes: 32
+      error_message: "color too long"
+      error_code: "COLOR_TOO_LONG"
+    },
+    (common.input_rules) = {
+      regex: "^[A-Z]*$"
+      error_message: "color invalid"
+      error_code: "COLOR_INVALID"
+    }
+  ];
 }
 
 // Transaction represents a transaction
@@ -254,12 +393,33 @@ enum TargetType {
 }
 
 message TargetAccount {
-  string addr = 1;
+  string addr = 1 [
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "account address empty"
+      error_code: "ACCOUNT_ADDRESS_EMPTY"
+    },
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "account address too long"
+      error_code: "ACCOUNT_ADDRESS_TOO_LONG"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9:_-]+$"
+      error_message: "account address invalid char"
+      error_code: "ACCOUNT_ADDRESS_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$"
+      error_message: "account address empty segment"
+      error_code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"
+    }
+  ];
 }
 
 message Target {
   oneof target {
-    TargetAccount account = 1;
+    TargetAccount account = 1 [(common.validate_nested_for_input) = true];
     fixed64 transaction_id = 2;
   }
 }
@@ -334,7 +494,11 @@ enum LogBuiltinIndex {
 // MetadataIndexID identifies a metadata-key index by its target entity and key.
 message MetadataIndexID {
 	option (ledger_json) = true;
-  TargetType target = 1;
+  TargetType target = 1 [(common.input_rules) = {
+    allowed_enum_values: { names: "TARGET_TYPE_ACCOUNT" names: "TARGET_TYPE_TRANSACTION" }
+    error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+    error_code: "INDEX_TARGET_UNSUPPORTED"
+  }];
   string key = 2;
 }
 
@@ -344,10 +508,39 @@ message MetadataIndexID {
 message IndexID {
 	option (ledger_json) = true;
   oneof kind {
-    TransactionBuiltinIndex tx_builtin = 1;
-    LogBuiltinIndex log_builtin = 2;
-    AccountBuiltinIndex account_builtin = 3;
-    MetadataIndexID metadata = 4;
+    option (common.oneof_input_rule) = {
+      required: true
+      error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+      error_code: "INDEX_TARGET_UNSUPPORTED"
+    };
+    TransactionBuiltinIndex tx_builtin = 1 [(common.input_rules) = {
+      allowed_enum_values: {
+        names: "TX_BUILTIN_INDEX_REFERENCE" names: "TX_BUILTIN_INDEX_TIMESTAMP"
+        names: "TX_BUILTIN_INDEX_ID" names: "TX_BUILTIN_INDEX_ADDRESS"
+        names: "TX_BUILTIN_INDEX_SOURCE_ADDRESS" names: "TX_BUILTIN_INDEX_DESTINATION_ADDRESS"
+        names: "TX_BUILTIN_INDEX_INSERTED_AT" names: "TX_BUILTIN_INDEX_REVERTED_AT"
+      }
+      error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+      error_code: "INDEX_TARGET_UNSUPPORTED"
+    }];
+    LogBuiltinIndex log_builtin = 2 [(common.input_rules) = {
+      allowed_enum_values: { names: "LOG_BUILTIN_INDEX_DATE" }
+      error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+      error_code: "INDEX_TARGET_UNSUPPORTED"
+    }];
+    AccountBuiltinIndex account_builtin = 3 [(common.input_rules) = {
+      allowed_enum_values: { names: "ACCT_BUILTIN_INDEX_ASSET" }
+      error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+      error_code: "INDEX_TARGET_UNSUPPORTED"
+    }];
+    MetadataIndexID metadata = 4 [
+      (common.input_rules) = {
+        required: true
+        error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+        error_code: "INDEX_TARGET_UNSUPPORTED"
+      },
+      (common.validate_nested_for_input) = true
+    ];
   }
 }
 
@@ -710,10 +903,22 @@ message DeletedQueryCheckpointLog {
 // SinkConfig wraps a single sink configuration with per-sink settings.
 message SinkConfig {
 	option (ledger_json) = true;
-  string name = 1;  // Stable identifier for per-sink cursor and status keys
+  // Stable identifier for per-sink cursor and status keys.
+  string name = 1 [
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "sink name and one sink type are required"
+      error_code: "SINK_CONFIG_INCOMPLETE"
+    }
+  ];
   oneof type {
-    NatsSinkConfig nats = 2;
-    ClickHouseSinkConfig clickhouse = 3;
+    option (oneof_input_rule) = {
+      required: true
+      error_message: "sink name and one sink type are required"
+      error_code: "SINK_CONFIG_INCOMPLETE"
+    };
+    NatsSinkConfig nats = 2 [(common.validate_nested_for_input) = true];
+    ClickHouseSinkConfig clickhouse = 3 [(common.validate_nested_for_input) = true];
     KafkaSinkConfig kafka = 4;
     HttpSinkConfig http = 5;
     DatabricksSinkConfig databricks = 6;
@@ -743,14 +948,40 @@ message SinkError {
 // NatsSinkConfig holds NATS JetStream sink configuration.
 message NatsSinkConfig {
 	option (ledger_json) = true;
-  string url = 1 [(sensitive_url) = true];  // may embed a token in the userinfo position
+  string url = 1 [
+    (sensitive_url) = true,
+    (common.input_rules) = {
+      url: {
+        schemes: "nats"
+        schemes: "tls"
+        schemes: "ws"
+        schemes: "wss"
+        allow_empty_host: true
+        split_commas: true
+        trim_space: true
+      }
+      error_message: "sink.nats.url must contain explicit nats://, tls://, ws:// or wss:// server URLs"
+      error_code: "SINK_NATS_URL_INVALID"
+    }
+  ]; // may embed a token in the userinfo position
   string topic = 2;
 }
 
 // ClickHouseSinkConfig holds ClickHouse sink configuration.
 message ClickHouseSinkConfig {
 	option (ledger_json) = true;
-  string dsn = 1 [(sensitive_url) = true];    // e.g. "clickhouse://user:pass@host:9000/db"
+  string dsn = 1 [
+    (sensitive_url) = true,
+    (common.input_rules) = {
+      url: {
+        schemes: "clickhouse"
+        schemes: "http"
+        schemes: "https"
+      }
+      error_message: "sink.clickhouse.dsn must be a clickhouse://, http:// or https:// URL with a host"
+      error_code: "SINK_CLICKHOUSE_URL_INVALID"
+    }
+  ]; // e.g. "clickhouse://user:pass@host:9000/db"
   string table = 2;  // Table name (default: "ledger_events")
 }
 
@@ -1783,8 +2014,12 @@ message MirrorSourceConfig {
 	option (ledger_json) = true;
   string ledger_name = 1;  // Source ledger name (common to all source types)
   oneof type {
-    HttpMirrorSourceConfig http = 2;
-    PostgresMirrorSourceConfig postgres = 3;
+    HttpMirrorSourceConfig http = 2 [
+      (common.validate_nested_for_input) = true
+    ];
+    PostgresMirrorSourceConfig postgres = 3 [
+      (common.validate_nested_for_input) = true
+    ];
   }
   uint32 batch_size = 4;  // Max logs per batch (0 = default 100). Client's responsibility to avoid saturating the instance.
   // Ordered rewrite rules applied to every mirror log entry as v2 logs are
@@ -2013,7 +2248,18 @@ message DropAction {
 
 message HttpMirrorSourceConfig {
 	option (ledger_json) = true;
-  string base_url = 1 [(sensitive_url) = true];
+  string base_url = 1 [
+    (sensitive_url) = true,
+    (common.input_rules) = {
+      url: {
+        schemes: "http"
+        schemes: "https"
+        parse_with_net_url: true
+      }
+      error_message: "mirrorSource.http.baseUrl must be a valid absolute HTTP(S) URL with a host"
+      error_code: "MIRROR_HTTP_URL_INVALID"
+    }
+  ];
   OAuth2ClientCredentials oauth2_client_credentials = 2;
 }
 
@@ -2027,18 +2273,35 @@ message OAuth2ClientCredentials {
 
 message PostgresMirrorSourceConfig {
 	option (ledger_json) = true;
-  string dsn = 1 [(sensitive_url) = true];  // e.g. "postgres://user:pass@host:5432/ledger?sslmode=disable"
+  string dsn = 1 [
+    (sensitive_url) = true,
+    (common.input_rules) = {
+      url: {
+        allow_empty_host: true
+      }
+      error_message: "mirrorSource.postgres.dsn must be a hierarchical URL with an explicit scheme"
+      error_code: "MIRROR_POSTGRES_URL_INVALID"
+    }
+  ]; // e.g. "postgres://user:pass@host:5432/ledger?sslmode=disable"
   // When set, the DSN password is overridden by a freshly minted AWS RDS IAM
   // authentication token on every new pool connection. Ambient AWS credentials
   // (IRSA, instance profile, env vars, profile) are loaded via the default
   // AWS SDK chain; this message only carries the region needed to sign the
   // token, which must match the RDS instance's region.
-  PostgresAwsIamAuth aws_iam_auth = 2;
+  PostgresAwsIamAuth aws_iam_auth = 2 [
+    (common.validate_nested_for_input) = true
+  ];
 }
 
 message PostgresAwsIamAuth {
 	option (ledger_json) = true;
-  string region = 1;  // AWS region of the RDS instance (e.g. "eu-west-1"); required for SigV4 signing
+  string region = 1 [
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "mirrorSource.postgres.awsIamAuth.region is required when awsIamAuth is set"
+      error_code: "MIRROR_IAM_REGION_REQUIRED"
+    }
+  ];  // AWS region of the RDS instance (e.g. "eu-west-1"); required for SigV4 signing
   // Optional STS role ARN to assume before minting the RDS IAM token. When
   // set, the mirror calls sts:AssumeRole on this ARN and signs the RDS token
   // with the assumed credentials, decoupling the per-mirror IAM identity from
@@ -2364,8 +2627,20 @@ message BytesConstraint {
 // AccountType defines a single account address pattern for a ledger.
 message AccountType {
 	option (ledger_json) = true;
-  string name = 1;                           // Unique identifier: "user-checking"
-  string pattern = 2;                        // Address pattern: "users:{id}:checking"
+  string name = 1 [
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "account type name exceeds maximum length of 256 bytes"
+      error_code: "ACCOUNT_TYPE_NAME_TOO_LONG"
+    }
+  ]; // Unique identifier: "user-checking"
+  string pattern = 2 [
+    (common.input_rules) = {
+      max_bytes: 4096
+      error_message: "account type pattern exceeds maximum length of 4096 bytes"
+      error_code: "ACCOUNT_TYPE_PATTERN_TOO_LONG"
+    }
+  ]; // Address pattern: "users:{id}:checking"
   AccountTypePersistence persistence = 3;    // How volumes are stored (replaces bool ephemeral)
   map<string, SegmentType> segment_types = 4;  // variable_name -> type constraint
 }
@@ -2434,6 +2709,8 @@ extend google.protobuf.FieldOptions {
 }
 
 message QueryFilter {
+  option (common.custom_input_validator) = "query_filter_admission_shape";
+
   oneof filter {
     // Metadata field conditions ($match/$gt/$exists on metadata[<key>]) are
     // valid on ACCOUNTS and TRANSACTIONS, which have a populated metadata index.
@@ -2721,11 +2998,35 @@ enum QueryMode {
 // (where the query is being created or invoked) on the surrounding request /
 // LedgerScopedOrder; it is intentionally NOT a field on the value itself.
 message PreparedQuery {
-  string name = 1;
+  string name = 1 [
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "prepared query name is required"
+      error_code: "PREPARED_QUERY_NAME_REQUIRED"
+    },
+    (common.input_rules) = {
+      regex: "^[ -~]*$"
+      error_message: "prepared query name must contain only printable ASCII (0x20–0x7E)"
+      error_code: "PREPARED_QUERY_NAME_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "prepared query name exceeds maximum length of 256 bytes"
+      error_code: "PREPARED_QUERY_NAME_TOO_LONG"
+    }
+  ];
   // Nil means match all entities in target. Empty/conditionless messages are
   // invalid and must not be used as a match-all representation.
-  QueryFilter filter = 2;
-  QueryTarget target = 3;
+  QueryFilter filter = 2 [(common.validate_nested_for_input) = true];
+  QueryTarget target = 3 [(common.input_rules) = {
+    allowed_enum_values: {
+      names: "QUERY_TARGET_ACCOUNTS"
+      names: "QUERY_TARGET_TRANSACTIONS"
+      names: "QUERY_TARGET_LOGS"
+    }
+    error_message: "prepared query target is not supported (use ACCOUNTS, TRANSACTIONS or LOGS)"
+    error_code: "PREPARED_QUERY_TARGET_UNSUPPORTED"
+  }];
 }
 
 // AggregatedVolume represents aggregated input/output volumes for a single
@@ -2939,4 +3240,16 @@ message CapabilityActivation {
 // no transaction ID, postings, or TransactionState are created.
 message AccountMetadataUpdated {
   map<string, MetadataMap> account_metadata = 1;
+}
+
+// URL syntax is checked only at input admission. A comma-separated list is
+// parsed member by member; scheme handling follows the selected parser.
+message InputURLRule {
+  repeated string schemes = 1;
+  bool allow_empty_host = 2;
+  bool split_commas = 3;
+  bool trim_space = 4;
+  // Match net/url.Parse for existing HTTP mirror admission semantics. Other
+  // integrations use the stricter hierarchical connection URL parser.
+  bool parse_with_net_url = 5;
 }

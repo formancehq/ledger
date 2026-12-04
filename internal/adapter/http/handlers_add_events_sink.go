@@ -27,12 +27,11 @@ func (s *Server) handleAddEventsSink(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	if config.GetName() == "" || config.GetType() == nil {
-		writeBadRequest(w, "INVALID_REQUEST", errors.New("sink name and one sink type are required"))
+	if err := config.ValidateInputLocal(); err != nil {
+		writeBadRequest(w, "INVALID_REQUEST", err)
 
 		return
 	}
-
 	logs, err := s.applyUnsigned(r.Context(), r.Header.Get("Idempotency-Key"), &servicepb.Request{
 		Type: &servicepb.Request_AddEventsSink{AddEventsSink: &servicepb.AddEventsSinkRequest{Config: config}},
 	})

@@ -4,6 +4,38 @@ Admission (`internal/application/admission`) prepares Raft proposals. Client `Ap
 
 ## Documents
 
+Admission invokes generated `ValidateInput` checks for ledger-scoped order
+name presence, characters, length and payload selection, explicit posting amounts, addresses and assets, prepared-query update targets, query presence and name shape,
+posting colors, sink configuration presence, names and selected URL syntax,
+mirror source URL syntax and IAM regions, query-checkpoint cron viability, transaction reference
+lengths, account-type removal names, and signing public-key lengths before proposing
+new orders. Admission returns the generated semantic errors directly; their
+`proto.FieldError` supplies classification, public presentation, and stable
+code-based matching with existing validation sentinels. Validators on order messages
+run only in admission; the FSM does not invoke them, so historical orders retain
+their replay semantics. The FSM continues to validate postings produced by
+Numscript and historical orders after resolution. Cron syntax errors also keep
+their audited FSM path; the generated admission rule checks only parseable
+schedules for a positive interval and a next occurrence.
+
+`LedgerApplyOrder.ValidateInput` checks its required action oneof and delegates
+to annotated action messages. `CreateTransactionOrder` delegates to each
+explicit posting. Admission calls the generated local checks before comparing
+transaction content sources, then calls the recursive method. That method
+validates every explicit posting address, amount, asset and color. The generated
+child error keeps its semantic type. `Order.ValidateInputWith` carries the
+admission validator registry through annotated children, including prepared
+query filters; their domain-owned shape check runs only at admission. The order
+validator also traverses the explicitly annotated ledger and system branches
+at the end of the admission gate. This centralizes the remaining generated checks for
+signing keys and provides a fallback for annotated descendants. Checks moved
+to this final traversal can report an error after a specialized check that
+previously followed them: for example, an invalid mirror rewrite takes
+precedence over an oversized initial account-type key. Shared admission reaches
+sink configuration through this recursive traversal. The HTTP add-sink handler
+checks only `SinkConfig.ValidateInputLocal` before Apply: malformed connector
+URLs reach admission and retain the `VALIDATION` HTTP response.
+
 | Document | Description |
 |----------|-------------|
 | [pipeline.md](pipeline.md) | End-to-end pipeline from gRPC request to Raft proposal: gate, signature, order conversion, numscript, preload, proposal guard, predicted-index trick. |

@@ -25,8 +25,8 @@ import "signature.proto";
 // to an idempotent skip semantic.
 message Order {
   oneof type {
-    LedgerScopedOrder ledger_scoped = 1;
-    SystemScopedOrder system_scoped = 2;
+    LedgerScopedOrder ledger_scoped = 1 [(common.validate_nested_for_input) = true];
+    SystemScopedOrder system_scoped = 2 [(common.validate_nested_for_input) = true];
   }
   // technical carries admission-derived fields (the coverage gate and the
   // Numscript inputs-resolution hash) that must ride in the Raft entry for the
@@ -91,19 +91,45 @@ message OrderTechnical {
 // attribution and admission scope checks; payload sub-messages must not carry
 // their own ledger field.
 message LedgerScopedOrder {
-  string ledger = 1;
+  string ledger = 1 [
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "ledger name is required"
+      error_code: "LEDGER_NAME_REQUIRED"
+    },
+    (common.input_rules) = {
+      regex: "^[a-zA-Z0-9._:-]*$"
+      error_message: "ledger name must match [a-zA-Z0-9._:-]"
+      error_code: "LEDGER_NAME_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      max_bytes: 64
+      error_message: "ledger name exceeds maximum length of 64 bytes"
+      error_code: "LEDGER_NAME_TOO_LONG"
+    },
+    (common.input_rules) = {
+      forbidden_strings: { values: "_" values: "_system" }
+      error_message: "ledger names \"_\" and \"_system\" are reserved for system use"
+      error_code: "LEDGER_NAME_RESERVED_PREFIX"
+    }
+  ];
   oneof payload {
-    LedgerApplyOrder apply = 2;
-    CreateLedgerOrder create_ledger = 3;
+    option (common.oneof_input_rule) = {
+      required: true
+      error_message: "order payload is required"
+      error_code: "ORDER_PAYLOAD_REQUIRED"
+    };
+    LedgerApplyOrder apply = 2 [(common.validate_nested_for_input) = true];
+    CreateLedgerOrder create_ledger = 3 [(common.validate_nested_for_input) = true];
     DeleteLedgerOrder delete_ledger = 4;
     MirrorIngestOrder mirror_ingest = 5;
     PromoteLedgerOrder promote_ledger = 6;
     SaveLedgerMetadataOrder save_ledger_metadata = 7;
     DeleteLedgerMetadataOrder delete_ledger_metadata = 8;
     SaveNumscriptOrder save_numscript = 9;
-    CreatePreparedQueryOrder create_prepared_query = 10;
-    UpdatePreparedQueryOrder update_prepared_query = 11;
-    DeletePreparedQueryOrder delete_prepared_query = 12;
+    CreatePreparedQueryOrder create_prepared_query = 10 [(common.validate_nested_for_input) = true];
+    UpdatePreparedQueryOrder update_prepared_query = 11 [(common.validate_nested_for_input) = true];
+    DeletePreparedQueryOrder delete_prepared_query = 12 [(common.validate_nested_for_input) = true];
   }
 }
 
@@ -112,38 +138,92 @@ message LedgerScopedOrder {
 // ledger name to the audit entry.
 message SystemScopedOrder {
   oneof payload {
-    RegisterSigningKeyOrder register_signing_key = 1;
+    RegisterSigningKeyOrder register_signing_key = 1 [(common.validate_nested_for_input) = true];
     RevokeSigningKeyOrder revoke_signing_key = 2;
     SetSigningConfigOrder set_signing_config = 3;
-    AddEventsSinkOrder add_events_sink = 4;
+    AddEventsSinkOrder add_events_sink = 4 [(common.validate_nested_for_input) = true];
     RemoveEventsSinkOrder remove_events_sink = 5;
     SetMaintenanceModeOrder set_maintenance_mode = 6;
     CreateQueryCheckpointOrder create_query_checkpoint = 7;
     DeleteQueryCheckpointOrder delete_query_checkpoint = 8;
-    SetQueryCheckpointScheduleOrder set_query_checkpoint_schedule = 9;
+    SetQueryCheckpointScheduleOrder set_query_checkpoint_schedule = 9 [(common.validate_nested_for_input) = true];
     DeleteQueryCheckpointScheduleOrder delete_query_checkpoint_schedule = 10;
     SetClusterPolicyOrder set_cluster_policy = 11 [deprecated = true];
   }
 }
 
 message CreatePreparedQueryOrder {
-  common.PreparedQuery query = 1;
+  common.PreparedQuery query = 1 [
+    (common.input_rules) = {
+      required: true
+      error_message: "prepared query payload is required"
+      error_code: "PREPARED_QUERY_REQUIRED"
+    },
+    (common.validate_nested_for_input) = true
+  ];
 }
 
 message UpdatePreparedQueryOrder {
-  string name = 1;
-  common.QueryFilter filter = 2;
+  string name = 1 [
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "prepared query name is required"
+      error_code: "PREPARED_QUERY_NAME_REQUIRED"
+    },
+    (common.input_rules) = {
+      regex: "^[ -~]*$"
+      error_message: "prepared query name must contain only printable ASCII (0x20–0x7E)"
+      error_code: "PREPARED_QUERY_NAME_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "prepared query name exceeds maximum length of 256 bytes"
+      error_code: "PREPARED_QUERY_NAME_TOO_LONG"
+    }
+  ];
+  common.QueryFilter filter = 2 [(common.validate_nested_for_input) = true];
   // Omitted by historical orders and existing clients, in which case the
   // stored target is retained. New updates may replace the target atomically.
-  optional common.QueryTarget target = 4;
+  optional common.QueryTarget target = 4 [(common.input_rules) = {
+    allowed_enum_values: {
+      names: "QUERY_TARGET_ACCOUNTS"
+      names: "QUERY_TARGET_TRANSACTIONS"
+      names: "QUERY_TARGET_LOGS"
+    }
+    error_message: "prepared query target is not supported (use ACCOUNTS, TRANSACTIONS or LOGS)"
+    error_code: "PREPARED_QUERY_TARGET_UNSUPPORTED"
+  }];
 }
 
 message DeletePreparedQueryOrder {
-  string name = 1;
+  string name = 1 [
+    (common.input_rules) = {
+      non_zero: true
+      error_message: "prepared query name is required"
+      error_code: "PREPARED_QUERY_NAME_REQUIRED"
+    },
+    (common.input_rules) = {
+      regex: "^[ -~]*$"
+      error_message: "prepared query name must contain only printable ASCII (0x20–0x7E)"
+      error_code: "PREPARED_QUERY_NAME_INVALID_CHAR"
+    },
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "prepared query name exceeds maximum length of 256 bytes"
+      error_code: "PREPARED_QUERY_NAME_TOO_LONG"
+    }
+  ];
 }
 
 message AddEventsSinkOrder {
-  common.SinkConfig config = 1;
+  common.SinkConfig config = 1 [
+    (common.input_rules) = {
+      required: true
+      error_message: "sink name and one sink type are required"
+      error_code: "SINK_CONFIG_INCOMPLETE"
+    },
+    (common.validate_nested_for_input) = true
+  ];
 }
 
 message RemoveEventsSinkOrder {
@@ -154,7 +234,13 @@ message RemoveEventsSinkOrder {
 // Signing key management orders
 message RegisterSigningKeyOrder {
   string key_id = 1;
-  bytes public_key = 2;
+  bytes public_key = 2 [
+    (common.input_rules) = {
+      exact_bytes: 32
+      error_message: "signing key public_key must be exactly 32 bytes (Ed25519)"
+      error_code: "SIGNING_KEY_INVALID_LENGTH"
+    }
+  ];
   string parent_key_id = 3;
 }
 
@@ -209,7 +295,14 @@ message QueryCheckpointState {
 }
 
 message SetQueryCheckpointScheduleOrder {
-  string cron = 1;
+  string cron = 1 [
+    (common.input_rules) = {
+      cron_next_occurrence: true
+      error_message: "invalid cron expression"
+      error_code: "INVALID_CRON_EXPRESSION"
+      error_reason: "INVALID_CRON_EXPRESSION"
+    }
+  ];
 }
 
 message DeleteQueryCheckpointScheduleOrder {}
@@ -217,8 +310,23 @@ message DeleteQueryCheckpointScheduleOrder {}
 message CreateLedgerOrder {
   repeated common.SetMetadataFieldTypeCommand initial_schema = 1;
   common.LedgerMode mode = 2;
-  common.MirrorSourceConfig mirror_source = 3;
-  map<string, common.AccountType> account_types = 4;  // Initial account types
+  common.MirrorSourceConfig mirror_source = 3 [
+    (common.validate_nested_for_input) = true
+  ];
+  map<string, common.AccountType> account_types = 4 [
+    (common.map_key_input_rules) = {
+      non_zero: true
+      error_message: "invalid pattern \"\": account type name is required"
+      error_code: "INVALID_PATTERN"
+      error_reason: "INVALID_PATTERN"
+    },
+    (common.map_key_input_rules) = {
+      max_bytes: 256
+      error_message: "account type name exceeds maximum length of 256 bytes"
+      error_code: "ACCOUNT_TYPE_NAME_TOO_LONG"
+    },
+    (common.validate_nested_for_input) = true
+  ]; // Initial account types
   common.ChartEnforcementMode default_enforcement_mode = 5;  // Default enforcement for unmatched accounts
   map<string, common.MetadataValue> metadata = 6; // Initial ledger metadata
 }
@@ -276,18 +384,23 @@ message DeleteLedgerOrder {}
 
 message LedgerApplyOrder {
   oneof data {
-    CreateTransactionOrder create_transaction = 1;
-    SaveMetadataOrder add_metadata = 2;
+    option (common.oneof_input_rule) = {
+      required: true
+      error_message: "apply order action is required"
+      error_code: "APPLY_ORDER_DATA_REQUIRED"
+    };
+    CreateTransactionOrder create_transaction = 1 [(common.validate_nested_for_input) = true];
+    SaveMetadataOrder add_metadata = 2 [(common.validate_nested_for_input) = true];
     RevertTransactionOrder revert_transaction = 3;
-    DeleteMetadataOrder delete_metadata = 4;
+    DeleteMetadataOrder delete_metadata = 4 [(common.validate_nested_for_input) = true];
     SetMetadataFieldTypeOrder set_metadata_field_type = 5;
     RemoveMetadataFieldTypeOrder remove_metadata_field_type = 6;
-    CreateIndexOrder create_index = 7;
+    CreateIndexOrder create_index = 7 [(common.validate_nested_for_input) = true];
     DropIndexOrder drop_index = 8;
-    AddAccountTypeOrder add_account_type = 9;
-    RemoveAccountTypeOrder remove_account_type = 10;
+    AddAccountTypeOrder add_account_type = 9 [(common.validate_nested_for_input) = true];
+    RemoveAccountTypeOrder remove_account_type = 10 [(common.validate_nested_for_input) = true];
     UpdateDefaultEnforcementModeOrder update_default_enforcement_mode = 11;
-    ExecuteNumscriptOrder execute_numscript = 13;
+    ExecuteNumscriptOrder execute_numscript = 13 [(common.validate_nested_for_input) = true];
   }
   // skippable_reasons opts the apply order into a "continue-on-failure"
   // mode: when the FSM produces a business error whose `Reason()`
@@ -318,7 +431,14 @@ message LedgerApplyOrder {
 
 // CreateIndexOrder requests the creation of a new index.
 message CreateIndexOrder {
-  common.IndexID id = 1;
+  common.IndexID id = 1 [
+    (common.input_rules) = {
+      required: true
+      error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+      error_code: "INDEX_TARGET_UNSUPPORTED"
+    },
+    (common.validate_nested_for_input) = true
+  ];
 }
 
 // DropIndexOrder requests the removal of an index.
@@ -328,12 +448,18 @@ message DropIndexOrder {
 
 // AddAccountTypeOrder adds a new account type to the ledger.
 message AddAccountTypeOrder {
-  common.AccountType account_type = 1;
+  common.AccountType account_type = 1 [(common.validate_nested_for_input) = true];
 }
 
 // RemoveAccountTypeOrder removes an account type from the ledger.
 message RemoveAccountTypeOrder {
-  string name = 1;
+  string name = 1 [
+    (common.input_rules) = {
+      max_bytes: 256
+      error_message: "account type name exceeds maximum length of 256 bytes"
+      error_code: "ACCOUNT_TYPE_NAME_TOO_LONG"
+    }
+  ];
 }
 
 // UpdateDefaultEnforcementModeOrder updates the ledger's default enforcement mode for unmatched accounts.
@@ -354,12 +480,39 @@ message RemoveMetadataFieldTypeOrder {
 }
 
 message CreateTransactionOrder {
-  repeated common.Posting postings = 1;
+  repeated common.Posting postings = 1 [(common.validate_nested_for_input) = true];
   common.Script script = 2;
   common.Timestamp timestamp = 3;
-  string reference = 4;
+  string reference = 4 [
+    (common.input_rules) = {
+      max_bytes: 4096
+      error_message: "transaction reference exceeds maximum length of 4096 bytes"
+      error_code: "TRANSACTION_REFERENCE_TOO_LONG"
+    }
+  ];
   map<string, common.MetadataValue> metadata = 5;
-  map<string, common.MetadataMap> account_metadata = 6;
+  map<string, common.MetadataMap> account_metadata = 6 [
+    (common.map_key_input_rules) = {
+      non_zero: true
+      error_message: "account address empty"
+      error_code: "ACCOUNT_ADDRESS_EMPTY"
+    },
+    (common.map_key_input_rules) = {
+      max_bytes: 256
+      error_message: "account address too long"
+      error_code: "ACCOUNT_ADDRESS_TOO_LONG"
+    },
+    (common.map_key_input_rules) = {
+      regex: "^[a-zA-Z0-9:_-]+$"
+      error_message: "account address invalid char"
+      error_code: "ACCOUNT_ADDRESS_INVALID_CHAR"
+    },
+    (common.map_key_input_rules) = {
+      regex: "^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$"
+      error_message: "account address empty segment"
+      error_code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"
+    }
+  ];
   bool force = 7;  // Skip balance checks when true
   NumscriptReference numscript_reference = 8;
   // inputs_resolution_hash moved to OrderTechnical.inputs_resolution_hash — it is
@@ -372,8 +525,35 @@ message ExecuteNumscriptOrder {
   NumscriptReference numscript_reference = 2;
   common.Timestamp timestamp = 3;
   map<string, common.MetadataValue> metadata = 4;
-  map<string, common.MetadataMap> account_metadata = 5;
-  string reference = 6;
+  map<string, common.MetadataMap> account_metadata = 5 [
+    (common.map_key_input_rules) = {
+      non_zero: true
+      error_message: "account address empty"
+      error_code: "ACCOUNT_ADDRESS_EMPTY"
+    },
+    (common.map_key_input_rules) = {
+      max_bytes: 256
+      error_message: "account address too long"
+      error_code: "ACCOUNT_ADDRESS_TOO_LONG"
+    },
+    (common.map_key_input_rules) = {
+      regex: "^[a-zA-Z0-9:_-]+$"
+      error_message: "account address invalid char"
+      error_code: "ACCOUNT_ADDRESS_INVALID_CHAR"
+    },
+    (common.map_key_input_rules) = {
+      regex: "^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$"
+      error_message: "account address empty segment"
+      error_code: "ACCOUNT_ADDRESS_EMPTY_SEGMENT"
+    }
+  ];
+  string reference = 6 [
+    (common.input_rules) = {
+      max_bytes: 4096
+      error_message: "transaction reference exceeds maximum length of 4096 bytes"
+      error_code: "TRANSACTION_REFERENCE_TOO_LONG"
+    }
+  ];
 }
 
 // NumscriptReference identifies a numscript from the library to use for a
@@ -384,12 +564,17 @@ message ExecuteNumscriptOrder {
 // greatest stored semver at apply.
 message NumscriptReference {
   string name = 1;
-  string version = 2;
+  string version = 2 [(common.input_rules) = {
+    semver_or_latest: true
+    error_message: "invalid numscript version: must be semver (major.minor.patch) or latest"
+    error_code: "NUMSCRIPT_INVALID_VERSION"
+    error_reason: "NUMSCRIPT_INVALID_VERSION"
+  }];
   map<string, string> vars = 3;
 }
 
 message SaveMetadataOrder {
-  common.Target target = 1;
+  common.Target target = 1 [(common.validate_nested_for_input) = true];
   map<string, common.MetadataValue> metadata = 2;
 }
 
@@ -401,7 +586,7 @@ message RevertTransactionOrder {
 }
 
 message DeleteMetadataOrder {
-  common.Target target = 1;
+  common.Target target = 1 [(common.validate_nested_for_input) = true];
   string key = 2;
 }
 

@@ -123,6 +123,352 @@ func NewMethodAuthPolicyListReader(s []*MethodAuthPolicy) MethodAuthPolicyListRe
 	return methodAuthPolicyListReadonly(s)
 }
 
+// InputValidationRuleReader provides read-only access to InputValidationRule.
+// Call Mutate() to obtain a mutable clone.
+type InputValidationRuleReader interface {
+	GetErrorMessage() string
+	GetErrorCode() string
+	GetErrorReason() string
+	GetRequired() bool
+	GetNonZero() bool
+	GetMaxBytes() uint32
+	GetExactBytes() uint32
+	GetRegex() string
+	GetUrl() InputURLRuleReader
+	GetForbiddenStrings() InputForbiddenStringsReader
+	GetSemverOrLatest() bool
+	GetAllowedEnumValues() InputAllowedEnumValuesReader
+	GetCronNextOccurrence() bool
+	WhichConstraint() InputValidationRule_ConstraintReaderCase
+	Mutate() *InputValidationRule
+}
+
+type inputValidationRuleReadonly InputValidationRule
+
+func (r *inputValidationRuleReadonly) GetErrorMessage() string {
+	return (*InputValidationRule)(r).GetErrorMessage()
+}
+
+func (r *inputValidationRuleReadonly) GetErrorCode() string {
+	return (*InputValidationRule)(r).GetErrorCode()
+}
+
+func (r *inputValidationRuleReadonly) GetErrorReason() string {
+	return (*InputValidationRule)(r).GetErrorReason()
+}
+
+func (r *inputValidationRuleReadonly) GetRequired() bool {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_Required)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetRequired()
+	}
+	return v.Required
+}
+
+func (r *inputValidationRuleReadonly) GetNonZero() bool {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_NonZero)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetNonZero()
+	}
+	return v.NonZero
+}
+
+func (r *inputValidationRuleReadonly) GetMaxBytes() uint32 {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_MaxBytes)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetMaxBytes()
+	}
+	return v.MaxBytes
+}
+
+func (r *inputValidationRuleReadonly) GetExactBytes() uint32 {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_ExactBytes)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetExactBytes()
+	}
+	return v.ExactBytes
+}
+
+func (r *inputValidationRuleReadonly) GetRegex() string {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_Regex)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetRegex()
+	}
+	return v.Regex
+}
+
+func (r *inputValidationRuleReadonly) GetUrl() InputURLRuleReader {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_Url)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.Url.AsReader()
+}
+
+func (r *inputValidationRuleReadonly) GetForbiddenStrings() InputForbiddenStringsReader {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_ForbiddenStrings)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.ForbiddenStrings.AsReader()
+}
+
+func (r *inputValidationRuleReadonly) GetSemverOrLatest() bool {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_SemverOrLatest)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetSemverOrLatest()
+	}
+	return v.SemverOrLatest
+}
+
+func (r *inputValidationRuleReadonly) GetAllowedEnumValues() InputAllowedEnumValuesReader {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_AllowedEnumValues)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.AllowedEnumValues.AsReader()
+}
+
+func (r *inputValidationRuleReadonly) GetCronNextOccurrence() bool {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_CronNextOccurrence)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetCronNextOccurrence()
+	}
+	return v.CronNextOccurrence
+}
+
+// InputValidationRule_ConstraintReaderCase identifies a selected oneof arm by its protobuf field number.
+type InputValidationRule_ConstraintReaderCase int32
+
+const (
+	InputValidationRule_ConstraintReaderCase_Unset              InputValidationRule_ConstraintReaderCase = 0
+	InputValidationRule_ConstraintReaderCase_Required           InputValidationRule_ConstraintReaderCase = 3
+	InputValidationRule_ConstraintReaderCase_NonZero            InputValidationRule_ConstraintReaderCase = 4
+	InputValidationRule_ConstraintReaderCase_MaxBytes           InputValidationRule_ConstraintReaderCase = 5
+	InputValidationRule_ConstraintReaderCase_ExactBytes         InputValidationRule_ConstraintReaderCase = 6
+	InputValidationRule_ConstraintReaderCase_Regex              InputValidationRule_ConstraintReaderCase = 7
+	InputValidationRule_ConstraintReaderCase_Url                InputValidationRule_ConstraintReaderCase = 8
+	InputValidationRule_ConstraintReaderCase_ForbiddenStrings   InputValidationRule_ConstraintReaderCase = 9
+	InputValidationRule_ConstraintReaderCase_SemverOrLatest     InputValidationRule_ConstraintReaderCase = 10
+	InputValidationRule_ConstraintReaderCase_AllowedEnumValues  InputValidationRule_ConstraintReaderCase = 12
+	InputValidationRule_ConstraintReaderCase_CronNextOccurrence InputValidationRule_ConstraintReaderCase = 13
+)
+
+func (r *inputValidationRuleReadonly) WhichConstraint() InputValidationRule_ConstraintReaderCase {
+	switch (*InputValidationRule)(r).GetConstraint().(type) {
+	case *InputValidationRule_Required:
+		return InputValidationRule_ConstraintReaderCase_Required
+	case *InputValidationRule_NonZero:
+		return InputValidationRule_ConstraintReaderCase_NonZero
+	case *InputValidationRule_MaxBytes:
+		return InputValidationRule_ConstraintReaderCase_MaxBytes
+	case *InputValidationRule_ExactBytes:
+		return InputValidationRule_ConstraintReaderCase_ExactBytes
+	case *InputValidationRule_Regex:
+		return InputValidationRule_ConstraintReaderCase_Regex
+	case *InputValidationRule_Url:
+		return InputValidationRule_ConstraintReaderCase_Url
+	case *InputValidationRule_ForbiddenStrings:
+		return InputValidationRule_ConstraintReaderCase_ForbiddenStrings
+	case *InputValidationRule_SemverOrLatest:
+		return InputValidationRule_ConstraintReaderCase_SemverOrLatest
+	case *InputValidationRule_AllowedEnumValues:
+		return InputValidationRule_ConstraintReaderCase_AllowedEnumValues
+	case *InputValidationRule_CronNextOccurrence:
+		return InputValidationRule_ConstraintReaderCase_CronNextOccurrence
+	default:
+		return InputValidationRule_ConstraintReaderCase_Unset
+	}
+}
+
+func (r *inputValidationRuleReadonly) Mutate() *InputValidationRule {
+	return (*InputValidationRule)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this InputValidationRule.
+func (m *InputValidationRule) AsReader() InputValidationRuleReader {
+	if m == nil {
+		return nil
+	}
+	return (*inputValidationRuleReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this InputValidationRule.
+func (m *InputValidationRule) Mutate() *InputValidationRule {
+	return m.CloneVT()
+}
+
+// InputValidationRuleListReader provides read-only iteration over []*InputValidationRule.
+type InputValidationRuleListReader interface {
+	Len() int
+	Get(i int) InputValidationRuleReader
+	Range(yield func(int, InputValidationRuleReader) bool)
+}
+
+type inputValidationRuleListReadonly []*InputValidationRule
+
+func (l inputValidationRuleListReadonly) Len() int { return len(l) }
+
+func (l inputValidationRuleListReadonly) Get(i int) InputValidationRuleReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l inputValidationRuleListReadonly) Range(yield func(int, InputValidationRuleReader) bool) {
+	for i, v := range l {
+		var r InputValidationRuleReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewInputValidationRuleListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewInputValidationRuleListReader(s []*InputValidationRule) InputValidationRuleListReader {
+	return inputValidationRuleListReadonly(s)
+}
+
+// InputForbiddenStringsReader provides read-only access to InputForbiddenStrings.
+// Call Mutate() to obtain a mutable clone.
+type InputForbiddenStringsReader interface {
+	GetValues() []string
+	Mutate() *InputForbiddenStrings
+}
+
+type inputForbiddenStringsReadonly InputForbiddenStrings
+
+func (r *inputForbiddenStringsReadonly) GetValues() []string {
+	return slices.Clone((*InputForbiddenStrings)(r).GetValues())
+}
+
+func (r *inputForbiddenStringsReadonly) Mutate() *InputForbiddenStrings {
+	return (*InputForbiddenStrings)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this InputForbiddenStrings.
+func (m *InputForbiddenStrings) AsReader() InputForbiddenStringsReader {
+	if m == nil {
+		return nil
+	}
+	return (*inputForbiddenStringsReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this InputForbiddenStrings.
+func (m *InputForbiddenStrings) Mutate() *InputForbiddenStrings {
+	return m.CloneVT()
+}
+
+// InputForbiddenStringsListReader provides read-only iteration over []*InputForbiddenStrings.
+type InputForbiddenStringsListReader interface {
+	Len() int
+	Get(i int) InputForbiddenStringsReader
+	Range(yield func(int, InputForbiddenStringsReader) bool)
+}
+
+type inputForbiddenStringsListReadonly []*InputForbiddenStrings
+
+func (l inputForbiddenStringsListReadonly) Len() int { return len(l) }
+
+func (l inputForbiddenStringsListReadonly) Get(i int) InputForbiddenStringsReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l inputForbiddenStringsListReadonly) Range(yield func(int, InputForbiddenStringsReader) bool) {
+	for i, v := range l {
+		var r InputForbiddenStringsReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewInputForbiddenStringsListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewInputForbiddenStringsListReader(s []*InputForbiddenStrings) InputForbiddenStringsListReader {
+	return inputForbiddenStringsListReadonly(s)
+}
+
+// InputAllowedEnumValuesReader provides read-only access to InputAllowedEnumValues.
+// Call Mutate() to obtain a mutable clone.
+type InputAllowedEnumValuesReader interface {
+	GetNames() []string
+	Mutate() *InputAllowedEnumValues
+}
+
+type inputAllowedEnumValuesReadonly InputAllowedEnumValues
+
+func (r *inputAllowedEnumValuesReadonly) GetNames() []string {
+	return slices.Clone((*InputAllowedEnumValues)(r).GetNames())
+}
+
+func (r *inputAllowedEnumValuesReadonly) Mutate() *InputAllowedEnumValues {
+	return (*InputAllowedEnumValues)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this InputAllowedEnumValues.
+func (m *InputAllowedEnumValues) AsReader() InputAllowedEnumValuesReader {
+	if m == nil {
+		return nil
+	}
+	return (*inputAllowedEnumValuesReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this InputAllowedEnumValues.
+func (m *InputAllowedEnumValues) Mutate() *InputAllowedEnumValues {
+	return m.CloneVT()
+}
+
+// InputAllowedEnumValuesListReader provides read-only iteration over []*InputAllowedEnumValues.
+type InputAllowedEnumValuesListReader interface {
+	Len() int
+	Get(i int) InputAllowedEnumValuesReader
+	Range(yield func(int, InputAllowedEnumValuesReader) bool)
+}
+
+type inputAllowedEnumValuesListReadonly []*InputAllowedEnumValues
+
+func (l inputAllowedEnumValuesListReadonly) Len() int { return len(l) }
+
+func (l inputAllowedEnumValuesListReadonly) Get(i int) InputAllowedEnumValuesReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l inputAllowedEnumValuesListReadonly) Range(yield func(int, InputAllowedEnumValuesReader) bool) {
+	for i, v := range l {
+		var r InputAllowedEnumValuesReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewInputAllowedEnumValuesListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewInputAllowedEnumValuesListReader(s []*InputAllowedEnumValues) InputAllowedEnumValuesListReader {
+	return inputAllowedEnumValuesListReadonly(s)
+}
+
 // TimestampReader provides read-only access to Timestamp.
 // Call Mutate() to obtain a mutable clone.
 type TimestampReader interface {
@@ -27462,4 +27808,91 @@ func (m accountMetadataUpdated_accountMetadataMapReadonly) Range(yield func(stri
 			return
 		}
 	}
+}
+
+// InputURLRuleReader provides read-only access to InputURLRule.
+// Call Mutate() to obtain a mutable clone.
+type InputURLRuleReader interface {
+	GetSchemes() []string
+	GetAllowEmptyHost() bool
+	GetSplitCommas() bool
+	GetTrimSpace() bool
+	GetParseWithNetUrl() bool
+	Mutate() *InputURLRule
+}
+
+type inputURLRuleReadonly InputURLRule
+
+func (r *inputURLRuleReadonly) GetSchemes() []string {
+	return slices.Clone((*InputURLRule)(r).GetSchemes())
+}
+
+func (r *inputURLRuleReadonly) GetAllowEmptyHost() bool {
+	return (*InputURLRule)(r).GetAllowEmptyHost()
+}
+
+func (r *inputURLRuleReadonly) GetSplitCommas() bool {
+	return (*InputURLRule)(r).GetSplitCommas()
+}
+
+func (r *inputURLRuleReadonly) GetTrimSpace() bool {
+	return (*InputURLRule)(r).GetTrimSpace()
+}
+
+func (r *inputURLRuleReadonly) GetParseWithNetUrl() bool {
+	return (*InputURLRule)(r).GetParseWithNetUrl()
+}
+
+func (r *inputURLRuleReadonly) Mutate() *InputURLRule {
+	return (*InputURLRule)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this InputURLRule.
+func (m *InputURLRule) AsReader() InputURLRuleReader {
+	if m == nil {
+		return nil
+	}
+	return (*inputURLRuleReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this InputURLRule.
+func (m *InputURLRule) Mutate() *InputURLRule {
+	return m.CloneVT()
+}
+
+// InputURLRuleListReader provides read-only iteration over []*InputURLRule.
+type InputURLRuleListReader interface {
+	Len() int
+	Get(i int) InputURLRuleReader
+	Range(yield func(int, InputURLRuleReader) bool)
+}
+
+type inputURLRuleListReadonly []*InputURLRule
+
+func (l inputURLRuleListReadonly) Len() int { return len(l) }
+
+func (l inputURLRuleListReadonly) Get(i int) InputURLRuleReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l inputURLRuleListReadonly) Range(yield func(int, InputURLRuleReader) bool) {
+	for i, v := range l {
+		var r InputURLRuleReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewInputURLRuleListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewInputURLRuleListReader(s []*InputURLRule) InputURLRuleListReader {
+	return inputURLRuleListReadonly(s)
 }
