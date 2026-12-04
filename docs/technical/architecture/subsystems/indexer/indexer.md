@@ -26,9 +26,9 @@ flowchart LR
 The ticker is intentional: an indexer that wakes only on signal would stall on signal-channel loss or under heavy GC pressure. The 100 ms cap bounds query-staleness even in the worst case.
 
 Event-history GC uses the same wakes but is edge-triggered rather than periodic.
-Each metadata (`0x01`) and entity-exists (`0x02`) zone records the stable
+Each metadata (`0x01`), entity-exists (`0x02`), and account-asset (`0x0C`) zone records the stable
 `(lease-bounded watermark, committed write epoch)` tuple covered by its last
-complete traversal. Once both zones complete, idle ticks perform no event-zone
+complete traversal. Once all zones complete, idle ticks perform no event-zone
 iteration until the watermark advances or a successfully committed batch adds
 an event to the affected zone. The write epochs are per-zone, so a
 metadata-only event does not rescan entity existence.
@@ -146,12 +146,18 @@ uses current exclusions for has-asset and historical exclusions for ANY, SOURCE
 and DESTINATION mappings, in live folding and both backfill engines. Cached
 proposal TRANSIENT sets remain immutable.
 
-The account-by-asset row stores the sequence of the account's earliest known
-touch, not merely membership. A live fold can populate a row while a newly
-created index is still replaying history; when backfill reaches an older touch,
-its deduplication compares stamps and keeps the minimum. This preserves the
-first-touch horizon used by aligned account reads without adding a write when a
-steady-state live fold already has an equal or earlier stamp.
+The account-by-asset index (`0x0C`) stores append-only ADD events keyed by
+ledger, asset base, precision, account, and fold sequence. The writer deduplicates
+identical events within a batch and never probes committed membership. A late
+historical backfill can append an earlier sequence after a live fold; readers
+resolve the latest event at or below their pin. The event GC uses the same
+lease watermark and committed-write epoch as metadata events, retaining the
+latest ADD below the watermark. Ledger deletion range-deletes the entire zone.
+The live GC also converts RC.5 first-touch rows to equivalent ADD events in
+bounded atomic batches, converting multiple independent account groups within
+each key budget. It revisits them after commit before pruning.
+The reader accepts both formats because frozen query checkpoints keep their
+read-only copies of the old rows.
 
 The work stays linear in posting count, with constant-time membership probes and
 at most four historical puts per posting (two ANY, one SOURCE, one DESTINATION)
@@ -451,10 +457,11 @@ the old row at commit.
 The other ledger-scoped prefixes are deleted with plain range tombstones. No
 fold path reads them through committed state after the purge in the same batch:
 the forward metadata and entity-exists events follow the reverse-map lookup,
-and account-by-asset deduplication skips its committed-state read for a ledger
-deleted in the batch. Every range delete counts as a batch write, so a batch
-whose only writes are a repeated `DeleteLedger` commits instead of being
-cancelled as empty.
+while account-by-asset writes append sequence-keyed events without a committed
+membership read. Deletion clears the in-batch account-by-asset deduplication
+set, so later events for that ledger are not suppressed. Every range delete
+counts as a batch write, so a batch whose only writes are a repeated
+`DeleteLedger` commits instead of being cancelled as empty.
 The main-store checker does not scan `0x03`; readstore corruption detection and repair remain index-builder work (EN-1514 / EN-1323).
 
 ### Recovery and observability

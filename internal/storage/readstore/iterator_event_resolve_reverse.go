@@ -2,6 +2,7 @@ package readstore
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -10,7 +11,8 @@ import (
 )
 
 // ReverseEventResolveIterator is the descending twin of
-// EventResolveIterator's POINT form: it reads a metadata / exists index event
+// EventResolveIterator's POINT form: it reads a metadata, exists, or
+// account-by-asset index event
 // range at a pinned raft sequence and yields, in descending key order, every
 // group whose latest event at or below the pin is an ADD (see event_keys.go).
 //
@@ -30,6 +32,7 @@ type ReverseEventResolveIterator struct {
 	seekPrefix []byte // the scan prefix, prepended to seek targets
 	prefixLen  int    // key bytes before the group identity
 	pin        uint64
+	assetMode  bool
 
 	current   []byte
 	started   bool
@@ -38,9 +41,9 @@ type ReverseEventResolveIterator struct {
 	err       error
 }
 
-// NewReverseEventResolveIterator scans the event range under prefix (built by
-// MetadataIndexEventValuePrefixV or an EntityExists*PrefixV) as of pin,
-// descending.
+// NewReverseEventResolveIterator scans metadata, exists, or account-by-asset
+// groups at the pin, descending. It accepts RC.5 first-touch rows in the
+// account-by-asset zone for live migration and frozen query checkpoints.
 func NewReverseEventResolveIterator(reader dal.PebbleReader, prefix []byte, pin uint64) (*ReverseEventResolveIterator, error) {
 	iter, err := reader.NewIter(&pebble.IterOptions{
 		LowerBound: prefix,
@@ -50,7 +53,7 @@ func NewReverseEventResolveIterator(reader dal.PebbleReader, prefix []byte, pin 
 		return nil, err
 	}
 
-	return &ReverseEventResolveIterator{iter: iter, seekPrefix: prefix, prefixLen: len(prefix), pin: pin}, nil
+	return &ReverseEventResolveIterator{iter: iter, seekPrefix: prefix, prefixLen: len(prefix), pin: pin, assetMode: len(prefix) > 0 && prefix[0] == PrefixAccountByAsset}, nil
 }
 
 // settleFrom resolves groups backwards from the raw iterator's position until
@@ -71,34 +74,38 @@ func (it *ReverseEventResolveIterator) settleFrom(seekTarget []byte) bool {
 // then continues to the group's first key so the raw iterator lands on the
 // preceding group.
 func (it *ReverseEventResolveIterator) settle() bool {
+	if it.assetMode {
+		return it.settleAsset()
+	}
+
 	for it.iter.Valid() {
-		g, _, _, ok := parseEventKey(it.iter.Key(), it.prefixLen)
+		row, ok := parseIndexEventRow(it.iter, it.prefixLen)
 		if !ok {
 			it.err = fmt.Errorf("malformed metadata event key %x", it.iter.Key())
 
 			return false
 		}
 
-		group := append([]byte(nil), g...)
+		group := append([]byte(nil), row.group...)
 		live := false
 		decided := false
 
 		for it.iter.Valid() {
-			g, seq, op, ok := parseEventKey(it.iter.Key(), it.prefixLen)
+			row, ok := parseIndexEventRow(it.iter, it.prefixLen)
 			if !ok {
 				it.err = fmt.Errorf("malformed metadata event key %x", it.iter.Key())
 
 				return false
 			}
 
-			if !bytes.Equal(g, group) {
+			if !bytes.Equal(row.group, group) {
 				break
 			}
 
 			// Walking backwards, the first event at or below the pin is the
 			// LATEST such event — the one the forward pass settles on.
-			if !decided && seq <= it.pin {
-				live = op == MetadataEventAdd
+			if !decided && row.seq <= it.pin {
+				live = row.op == IndexEventAdd
 				decided = true
 			}
 
@@ -114,6 +121,63 @@ func (it *ReverseEventResolveIterator) settle() bool {
 		}
 	}
 
+	it.exhausted = true
+
+	return false
+}
+
+// For ADD-only account/asset groups, seek directly to the greatest event at
+// or below the pin, then jump to the preceding account. The legacy plain row
+// sorts before all events and is checked with its value-carried sequence.
+func (it *ReverseEventResolveIterator) settleAsset() bool {
+	for it.iter.Valid() {
+		row, ok := parseIndexEventRow(it.iter, it.prefixLen)
+		if !ok {
+			it.err = fmt.Errorf("malformed account/asset event key %x", it.iter.Key())
+
+			return false
+		}
+		group := append([]byte(nil), row.group...)
+		if row.seq > it.pin && !row.legacy {
+			// SeekLT(seq pin+1) lands on the latest visible event or
+			// the legacy row. The current row is above pin, so pin+1
+			// cannot overflow here.
+			bound := make([]byte, 0, it.prefixLen+len(group)+1+8)
+			bound = append(bound, it.seekPrefix...)
+			bound = append(bound, group...)
+			bound = append(bound, indexEventTerminator)
+			bound = binary.BigEndian.AppendUint64(bound, it.pin+1)
+			it.iter.SeekLT(bound)
+			if err := it.iter.Error(); err != nil {
+				it.err = err
+
+				return false
+			}
+			if it.iter.Valid() {
+				row, ok = parseIndexEventRow(it.iter, it.prefixLen)
+				if !ok {
+					it.err = fmt.Errorf("malformed account/asset event key %x", it.iter.Key())
+
+					return false
+				}
+			}
+		}
+		live := it.iter.Valid() && bytes.Equal(row.group, group) && row.seq <= it.pin
+		previous := make([]byte, 0, it.prefixLen+len(group))
+		previous = append(previous, it.seekPrefix...)
+		previous = append(previous, group...)
+		it.iter.SeekLT(previous)
+		if err := it.iter.Error(); err != nil {
+			it.err = err
+
+			return false
+		}
+		if live {
+			it.current = group
+
+			return true
+		}
+	}
 	it.exhausted = true
 
 	return false
@@ -169,7 +233,7 @@ func (it *ReverseEventResolveIterator) Seek(target []byte) bool {
 	seekKey := make([]byte, 0, len(it.seekPrefix)+len(target)+1)
 	seekKey = append(seekKey, it.seekPrefix...)
 	seekKey = append(seekKey, target...)
-	seekKey = append(seekKey, metadataEventTerminator+1)
+	seekKey = append(seekKey, indexEventTerminator+1)
 
 	if it.iter.SeekGE(seekKey) {
 		if !it.iter.Prev() {

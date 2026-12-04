@@ -1470,7 +1470,7 @@ func (b *Builder) processBackfill(ctx context.Context, stop <-chan struct{}, tas
 
 						return err
 					}
-					b.markLedgerDeletedInBatch(task.ledger)
+					b.clearAccountAssetDedupAfterLedgerDelete()
 				}
 
 				continue

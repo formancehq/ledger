@@ -151,7 +151,7 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 			// version/cursor/tracker state and unrelated READY indexes. The
 			// narrow purge still prevents a same-name recreate from retaining
 			// stale account-by-asset (or address-mapping) rows. The following
-			// markLedgerDeletedInBatch call invalidates the in-batch
+			// clearAccountAssetDedupAfterLedgerDelete call invalidates the in-batch
 			// dedup state so the recreate's writes — queued after the range
 			// delete and ordered after it at commit — are not suppressed.
 			// processCreateLedger rejects a create under a soft-deleted name,
@@ -164,7 +164,7 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 						return err
 					}
 
-					b.markLedgerDeletedInBatch(parsed.DeletedLedger)
+					b.clearAccountAssetDedupAfterLedgerDelete()
 				}
 
 				continue
