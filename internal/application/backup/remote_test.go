@@ -95,6 +95,7 @@ func (s *remoteStorage) ListFiles(_ context.Context, prefix string) ([]string, e
 
 type flakyCoordinatorReads struct {
 	*remoteStorage
+
 	resultFailures    int
 	heartbeatFailures int
 	resultReads       int
