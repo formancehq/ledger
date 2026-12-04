@@ -33,7 +33,7 @@ func runPut(cmd *cobra.Command, args []string) error {
 	path, _ := cmd.Flags().GetString("file")
 	var input = cmd.InOrStdin()
 	if path != "" {
-		file, err := os.Open(path)
+		file, err := os.Open(path) // #nosec G304 -- The local CLI caller explicitly selects the KV value file.
 		if err != nil {
 			return fmt.Errorf("opening file %q: %w", path, err)
 		}
