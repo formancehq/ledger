@@ -1,10 +1,10 @@
 package otlplogs
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,10 +114,10 @@ func TestLoggerExportsNativeSpanIdentity(t *testing.T) {
 	go func() { served <- server.Serve(listener) }()
 	t.Cleanup(func() { server.Stop(); require.NoError(t, <-served) })
 
-	var output bytes.Buffer
+	output := &threadSafeBuf{}
 	logger, err := Logger(ModuleConfig{Exporter: OTLPExporter,
 		OTLPConfig: &OTLPConfig{Mode: "grpc", Endpoint: listener.Addr().String(), Insecure: true},
-		Output:     &output, FormatJSON: true, Level: logging.InfoLevel})
+		Output:     output, FormatJSON: true, Level: logging.InfoLevel})
 	require.NoError(t, err)
 	provider := otel.GetLoggerProvider().(*sdklog.LoggerProvider)
 	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
@@ -134,6 +134,9 @@ func TestLoggerExportsNativeSpanIdentity(t *testing.T) {
 	remote := trace.NewSpanContext(trace.SpanContextConfig{TraceID: spanContext.TraceID(), SpanID: spanContext.SpanID(), TraceFlags: spanContext.TraceFlags()})
 	logger.WithContext(trace.ContextWithSpanContext(t.Context(), remote)).Info("non-recording-span")
 	logger.WithField("request", "before-context").WithContext(ctx).Info("field-before-context")
+	_, err = logger.WithContext(ctx).Writer().Write([]byte("panic-stack-record\n"))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return strings.Contains(output.String(), "panic-stack-record") }, 5*time.Second, 10*time.Millisecond)
 	logger.Info("ordinary-log")
 	flushCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -141,13 +144,13 @@ func TestLoggerExportsNativeSpanIdentity(t *testing.T) {
 	select {
 	case request := <-receiver.received:
 		records := request.GetResourceLogs()[0].GetScopeLogs()[0].GetLogRecords()
-		require.Len(t, records, 4)
-		for _, record := range records[:3] {
+		require.Len(t, records, 5)
+		for _, record := range records[:4] {
 			require.Equal(t, traceID[:], record.GetTraceId())
 			require.Equal(t, spanID[:], record.GetSpanId())
 		}
-		require.Empty(t, records[3].GetTraceId())
-		require.Empty(t, records[3].GetSpanId())
+		require.Empty(t, records[4].GetTraceId())
+		require.Empty(t, records[4].GetSpanId())
 	case <-flushCtx.Done():
 		t.Fatal(flushCtx.Err())
 	}

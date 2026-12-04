@@ -2,6 +2,7 @@ package otlplogs
 
 import (
 	"context"
+	"io"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -29,6 +30,7 @@ func (l *contextLogger) WithContext(ctx context.Context) logging.Logger {
 
 func (l *contextLogger) WithField(key string, value any) logging.Logger {
 	sugar := l.sugar.With(key, value)
+
 	return &contextLogger{Logger: logging.NewZap(sugar), sugar: sugar, ctx: l.ctx}
 }
 
@@ -39,6 +41,7 @@ func (l *contextLogger) WithFields(fields map[string]any) logging.Logger {
 	}
 
 	sugar := l.sugar.With(kvs...)
+
 	return &contextLogger{Logger: logging.NewZap(sugar), sugar: sugar, ctx: l.ctx}
 }
 
@@ -46,6 +49,7 @@ func (l *contextLogger) atWrite() logging.Logger {
 	if l.ctx == nil {
 		return l.Logger
 	}
+
 	return logging.NewZap(l.sugar.With(zap.Any(otelContextField, l.ctx)))
 }
 
@@ -58,11 +62,15 @@ func (l *contextLogger) Debug(args ...any)                 { l.atWrite().Debug(a
 func (l *contextLogger) Info(args ...any)                  { l.atWrite().Info(args...) }
 func (l *contextLogger) Error(args ...any)                 { l.atWrite().Error(args...) }
 
+// Writer must use the context-enriched logger for records emitted by adapters.
+func (l *contextLogger) Writer() io.Writer { return l.atWrite().Writer() }
+
 // Zap preserves the underlying logger capability used by the WAL adapter.
 func (l *contextLogger) Zap() *zap.Logger {
 	if l.ctx != nil {
 		return l.sugar.With(zap.Any(otelContextField, l.ctx)).Desugar()
 	}
+
 	return l.sugar.Desugar()
 }
 

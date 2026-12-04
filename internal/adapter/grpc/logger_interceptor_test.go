@@ -24,13 +24,17 @@ const (
 	streamLogMarker = "logger-interceptor-stream-marker"
 )
 
+type requestContextKey struct{}
+
 type contextCaptureLogger struct {
 	logging.Logger
+
 	contexts []context.Context
 }
 
 func (l *contextCaptureLogger) WithContext(ctx context.Context) logging.Logger {
 	l.contexts = append(l.contexts, ctx)
+
 	return l
 }
 
@@ -39,10 +43,11 @@ func (l *contextCaptureLogger) WithFields(map[string]any) logging.Logger { retur
 func TestGRPCLoggersBindRequestContext(t *testing.T) {
 	t.Parallel()
 	logger := &contextCaptureLogger{Logger: logging.NopZap()}
-	ctx := context.WithValue(t.Context(), struct{}{}, "request-context")
+	ctx := context.WithValue(t.Context(), requestContextKey{}, "request-context")
 	info := &ggrpc.UnaryServerInfo{FullMethod: "/test/Call"}
 	_, err := loggerInterceptor(logger)(ctx, nil, info, func(requestCtx context.Context, _ any) (any, error) {
 		require.Same(t, logger, logging.FromContext(requestCtx))
+
 		return nil, nil
 	})
 	require.NoError(t, err)
