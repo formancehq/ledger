@@ -392,6 +392,9 @@ func TestCIProfiles(t *testing.T) {
 			}
 			resources := spec["resources"].([]any)
 			cluster := resources[0].(map[string]any)["manifest"].(map[string]any)["spec"].(map[string]any)
+			if _, present := cluster["auth"]; present {
+				t.Fatal("ACME CI Cluster must omit auth to preserve the operator's no-auth default")
+			}
 			image := cluster["image"].(map[string]any)
 			if image["repository"].(string)+":"+image["tag"].(string) != run.Image {
 				t.Fatal("image digest lost")
@@ -417,6 +420,29 @@ func TestCIProfiles(t *testing.T) {
 				t.Fatal("missing asynchronous submission metadata")
 			}
 		})
+	}
+}
+
+func TestManualACMEProfileOmitsAuth(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("Pulumi.acme.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stack map[string]any
+	if err := yaml.Unmarshal(data, &stack); err != nil {
+		t.Fatal(err)
+	}
+	config := stack["config"].(map[string]any)["perf:benchmark"].(map[string]any)
+	resources := config["resources"].([]any)
+	cluster := resources[0].(map[string]any)["manifest"].(map[string]any)["spec"].(map[string]any)
+	if _, present := cluster["auth"]; present {
+		t.Fatal("manual ACME Cluster must omit auth")
+	}
+	if legacyConfig, ok := cluster["config"].(map[string]any); ok {
+		if _, present := legacyConfig["auth"]; present {
+			t.Fatal("manual ACME Cluster config must omit auth")
+		}
 	}
 }
 

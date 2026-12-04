@@ -47,8 +47,6 @@ resources:
         resources:
           requests: {cpu: '8', memory: 16Gi}
           limits: {cpu: '8', memory: 16Gi}
-        auth:
-          enabled: false
         pebble:
           memTableSize: 536870912
           memTableStopWritesThreshold: 4
