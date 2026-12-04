@@ -122,6 +122,57 @@ func TestAggregateVolumes_OpensAccountAndVolumeIterators(t *testing.T) {
 		"the per-account strategy also opens two account-enumeration iterators")
 }
 
+type cancelAfterChecks struct {
+	context.Context
+
+	checks int
+}
+
+func (c *cancelAfterChecks) Err() error {
+	c.checks++
+	if c.checks >= 2 {
+		return context.Canceled
+	}
+
+	return nil
+}
+
+func TestAggregateScanCancellationDuringItem(t *testing.T) {
+	t.Parallel()
+
+	seed := make([]seededVolume, 0, 300)
+	for i := range 300 {
+		seed = append(seed, seededVolume{account: "a", asset: fmt.Sprintf("ASSET%d/2", i), input: 1})
+	}
+	store := newTestStore(t)
+	registerLedger(t, store, "l")
+	attrs := attributes.New()
+	seedVolumes(t, store, attrs, "l", seed...)
+
+	handle, err := store.NewReadHandle()
+	require.NoError(t, err)
+	defer func() { _ = handle.Close() }()
+
+	t.Run("unfiltered", func(t *testing.T) {
+		ctx := &cancelAfterChecks{Context: t.Context()}
+		result, err := query.AggregateAllVolumesWithContext(ctx, handle, attrs.Volume, "l", query.AggregateOptions{})
+		require.ErrorIs(t, err, context.Canceled)
+		require.Nil(t, result)
+		require.GreaterOrEqual(t, ctx.checks, 2)
+	})
+	t.Run("filtered", func(t *testing.T) {
+		iter, err := readstore.NewPebbleAccountIterator(handle, "l")
+		require.NoError(t, err)
+		defer iter.Close()
+
+		ctx := &cancelAfterChecks{Context: t.Context()}
+		result, err := query.AggregateVolumesWithContext(ctx, handle, attrs.Volume, "l", iter, query.AggregateOptions{})
+		require.ErrorIs(t, err, context.Canceled)
+		require.Nil(t, result)
+		require.GreaterOrEqual(t, ctx.checks, 2)
+	})
+}
+
 type aggBenchFixture struct {
 	store  *dal.Store
 	rs     *readstore.Store

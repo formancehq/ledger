@@ -32,9 +32,10 @@ There is no HTTP route.
 
 ## Routing
 
-Routing runs once per batch. A default read pays one `ReadIndex` barrier for
-all items, and `x-consistency: stale` skips it, as for any read. The batch runs
-on one node and is never split across nodes. A non-zero `checkpoint_id` binds
+Routing runs once per batch. A default live read pays one `ReadIndex` barrier
+for all items; `x-consistency: stale` skips it. A checkpoint read uses its
+frozen stores and does not pay a live `ReadIndex` barrier. The batch runs on
+one node and is never split across nodes. A non-zero `checkpoint_id` binds
 the whole batch to the checkpoint's main store and read index.
 
 ## Execution
@@ -74,20 +75,21 @@ The call proposes nothing through Raft and writes nothing.
 
 ## Cancellation and lock hold
 
-The context is checked before each item. A cancelled or expired call stops at
-the next item boundary and returns the context error.
-
-A scan in progress cannot be interrupted: `query.AggregateVolumes` and
-`query.AggregateAllVolumes` take no context, as for a single `AggregateVolumes`
-call. After a cancellation, the server therefore keeps working for up to one
-item's scan.
+The batch has a 30-second server-side deadline, including setup and all items.
+The caller's earlier deadline still applies. The context is checked before each
+item, between filtered accounts, and every 256 volume entries in both filtered
+and unfiltered scans. A cancelled scan returns the context error and releases
+its iterator before the batch releases its snapshot and handle. An individual
+Pebble iterator or filter-compilation operation is not interruptible, so
+cleanup follows the current operation and the next context check.
 
 The `ReadHandle` holds the main store's `dbMu` read lock until the call
 returns. A batch holds it for the sum of its items' work, which can be many
 times a single call. For that time, `RestoreCheckpoint` and store `Close`
 wait, and once one of them waits, every new read queued behind it waits too.
-The 64-item limit bounds the number of items, not the work per item. A
-per-call work bound is an open design point.
+The 64-item limit bounds the number of items; the 30-second deadline caps
+cancellable work while the shared read lock is held. An in-progress storage or
+filter-compilation operation can extend the lock hold beyond that deadline.
 
 ## Rolling upgrades
 
@@ -100,8 +102,9 @@ those reads may observe different cuts. See
 
 ## Query profile
 
-The transport records one query profile per batch. Index and enrichment
-durations add up across items. The response is unary, so the profile has no
+The transport records one query profile per batch. Index durations add up
+across filtered items, and enrichment durations add up across both filtered and
+unfiltered items. The response is unary, so the profile has no
 delivery phase (see [query-profile.md](query-profile.md)).
 
 ## Tests
