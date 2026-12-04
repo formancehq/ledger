@@ -805,6 +805,8 @@ func (b *bench) waitDrain(ctx context.Context) (time.Duration, bool, error) {
 	start := time.Now()
 	drainCtx, stop := context.WithTimeout(ctx, b.cfg.drainLimit)
 	defer stop()
+	poll := time.NewTicker(100 * time.Millisecond)
+	defer poll.Stop()
 	for {
 		n, err := b.inFlight(drainCtx)
 		switch {
@@ -816,6 +818,17 @@ func (b *bench) waitDrain(ctx context.Context) (time.Duration, bool, error) {
 			return time.Since(start), false, nil
 		case err != nil:
 			return 0, false, err
+		}
+		// Reset after a nonzero observation so a slow profile read does not
+		// cause an immediate second full profile request.
+		poll.Reset(100 * time.Millisecond)
+		select {
+		case <-poll.C:
+		case <-drainCtx.Done():
+			if err := ctx.Err(); err != nil {
+				return 0, false, err
+			}
+			return time.Since(start), false, nil
 		}
 	}
 }
