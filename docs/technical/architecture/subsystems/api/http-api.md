@@ -529,7 +529,11 @@ token, or a key that is not a valid position for the endpoint, is
 - `409 Conflict`: Conflict (ex: resource already exists)
 - `429 Too Many Requests`: Write admission or authoritative allocator exhaustion;
   inspect `errorCode` before deciding whether retrying can help (see below)
-- `503 Service Unavailable`: the server cannot serve the request right now but a retry can succeed — no leader elected, admission cache horizon exceeded, any `KindUnavailable` domain error (index still building, writes blocked on clock skew, node syncing), or an internal forwarding failure surfaced as gRPC `Unavailable` (always with `Retry-After` header)
+- `503 Service Unavailable`: the server cannot serve the request right now but a
+  retry can succeed — no leader elected, admission cache horizon exceeded,
+  `CAPABILITY_UNAVAILABLE`, any `KindUnavailable` domain error (index
+  still building, writes blocked on clock skew, node syncing), or an internal
+  forwarding failure surfaced as gRPC `Unavailable` (always with `Retry-After`)
 - `500 Internal Server Error`: Server error
 
 ### Resource-exhaustion response matrix
@@ -716,7 +720,7 @@ so a layer commits only to what it can actually honour (EN-2081):
 
 | Interface | Adds | Who implements it | What an adapter does with it |
 |---|---|---|---|
-| `Classifiable` | `Kind() ErrorKind` | anything that names no business outcome — the gRPC envelope guard, the admission idempotency-key and checkpoint-order guards, the read path's prepared-query argument checks | selects the status code; sends no `ErrorInfo` and no `errorCode` beyond the coarse kind-level one (a bulk element answers the generic `ERROR`) |
+| `Classifiable` | `Kind() ErrorKind` | anything that names no business outcome — the gRPC envelope guard, the admission idempotency-key and checkpoint-order guards, the read path's prepared-query argument checks | selects the status code and coarse kind-level `errorCode` (a bulk element answers the generic `ERROR`); sends no `ErrorInfo` |
 | `Describable` | `Reason() string` | every domain business error | adds the `ErrorInfo` / `errorCode` clients pattern-match on |
 | `SerializableError` | `FailureDetails()` | audited FSM rejections | supplies the typed details persisted in the audit chain and idempotency registry |
 
@@ -845,10 +849,11 @@ one code, because every enum reason reaches the wire through
 nothing else. The check stays reason-keyed rather than kind-keyed so a reason
 that must travel under a second code can be widened on its own, as the removed
 `READ_INDEX_NOT_CAUGHT_UP` did, without relaxing the kind mapping the encoder
-shares. The three reasons the server hand-builds an `ErrorInfo` for
-(`EXTERNAL_SERVICE_ERROR`, `RAFT_NODE_NOT_IN_CLUSTER`,
-`RAFT_NODE_REMOVAL_COMMITTED`) are not enum members, so they take the
-unknown-reason path and are never validated here.
+shares. The gRPC adapters also hand-build `ErrorInfo` for
+`EXTERNAL_SERVICE_ERROR`, `RAFT_NODE_NOT_IN_CLUSTER`,
+`RAFT_NODE_REMOVAL_COMMITTED`, `STALE_RAFT_PROGRESS`,
+`CAPABILITY_UNAVAILABLE`. These are not
+enum members, so they take the unknown-reason path and are never validated here.
 
 A reason arriving under a code outside its allowed set is a **protocol fault**,
 not a business outcome — the peer is not speaking this contract. The decoder
@@ -901,9 +906,9 @@ The `Retry-After` header is used to indicate when a client should retry a reques
 
 3. **`KindUnavailable` domain errors** (`errorCode` = the error's `Reason()`) — the whole kind shares the contract: an index still building, writes blocked on clock skew, a node syncing. Anything `kindToHTTPStatus` maps to `503` gets the header.
 
-4. **gRPC `Unavailable` statuses** (`errorCode: UNAVAILABLE`) — an internal forwarding failure surfaced by the read path: a forwarded stream torn down mid-transfer (peer connection churn during a syncing follower's leader fallback), or a peer connection missing from the pool. `errorMessage` uses a generic public message.
+4. **Capability unavailable during upgrade** (`errorCode: CAPABILITY_UNAVAILABLE`) — a promotion or revert needs a capability that a current member does not yet support, or replicated activation has not committed. The refusal is gRPC `Unavailable` and HTTP `503` on both local and forwarded requests. Retry the same request and idempotency key after activation.
 
-5. **Capability unavailable during upgrade** (`errorCode: CAPABILITY_UNAVAILABLE`) — a newly prepared revert requires capability ID 3 while an older member still lacks it. Once every member advertises ID 3, admission waits for activation; the request may instead reach its deadline. Retry the same request and idempotency key after activation.
+5. **Bare gRPC `Unavailable` statuses** (`errorCode: UNAVAILABLE`) — an internal forwarding failure surfaced by the read path: a forwarded stream torn down mid-transfer (peer connection churn during a syncing follower's leader fallback), or a peer connection missing from the pool. `errorMessage` uses a generic public message.
 
 #### Response Format
 

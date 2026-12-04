@@ -64,7 +64,7 @@ func TestUnifiedClusterConfigProposalDeclaresCapability(t *testing.T) {
 
 func TestSigningAndUnifiedConfigCapabilitiesCoexistDuringRollout(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, MirrorPromotionCatchUp}, SupportedIDs())
 	members := []Member{
 		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()},
 		{NodeID: 2, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}},
@@ -208,6 +208,31 @@ func TestPrepareProposalMarksOnlyTransactionInMixedBatch(t *testing.T) {
 	require.Empty(t, proposal.GetRequiredCapabilities())
 }
 
+func TestPrepareProposalMarksMixedCapabilitiesInIDOrder(t *testing.T) {
+	t.Parallel()
+	promote := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Payload: &raftcmdpb.LedgerScopedOrder_PromoteLedger{PromoteLedger: &raftcmdpb.PromoteLedgerOrder{}},
+	}}}
+	transaction := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
+		}},
+	}}}
+	registration := &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+		Payload: &raftcmdpb.SystemScopedOrder_RegisterSigningKey{RegisterSigningKey: &raftcmdpb.RegisterSigningKeyOrder{KeyId: "k"}},
+	}}}
+	revert := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: &raftcmdpb.RevertTransactionOrder{}},
+		}},
+	}}}
+	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{promote, transaction, registration, revert}}}}
+	prepared, err := PrepareProposal(proposal)
+	require.NoError(t, err)
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, MirrorPromotionCatchUp}, prepared.RequiredCapabilities())
+	require.Equal(t, []uint32{1, 2, 3, 5}, proposal.GetRequiredCapabilities())
+}
+
 func TestStrictAccountTypesActivation(t *testing.T) {
 	t.Parallel()
 	member := Member{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()}
@@ -236,7 +261,7 @@ func TestRevertCapabilityUsesDistinctIDAndPreservesStrictDeclaration(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}, prepared.RequiredCapabilities())
 	require.Equal(t, []uint32{1, 3}, proposal.GetRequiredCapabilities())
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, MirrorPromotionCatchUp}, SupportedIDs())
 }
 
 func TestFromPolicyRoundTrip(t *testing.T) {
