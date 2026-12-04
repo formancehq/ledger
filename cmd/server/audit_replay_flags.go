@@ -8,15 +8,14 @@ import (
 )
 
 const (
-	auditReplayFlagPrefix         = "checker-audit-replay-"
-	auditReplayBlockCacheFlag     = auditReplayFlagPrefix + "block-cache-size"
-	auditReplayMemTableFlag       = auditReplayFlagPrefix + "memtable-size"
-	auditReplayRotationFlag       = auditReplayFlagPrefix + "rotation-interval"
-	auditReplayVolumeBloomFlag    = auditReplayFlagPrefix + "volume-bloom-size"
-	auditReplayMetadataBloomFlag  = auditReplayFlagPrefix + "account-metadata-bloom-size"
-	auditReplayReferenceBloomFlag = auditReplayFlagPrefix + "reference-bloom-size"
-	auditReplayTxnBloomFlag       = auditReplayFlagPrefix + "transaction-bloom-size"
-	auditReplayOtherBloomFlag     = auditReplayFlagPrefix + "other-bloom-size"
+	auditReplayBlockCacheFlag     = "checker-audit-replay-block-cache-size"
+	auditReplayMemTableFlag       = "checker-audit-replay-memtable-size"
+	auditReplayRotationFlag       = "checker-audit-replay-rotation-interval"
+	auditReplayVolumeBloomFlag    = "checker-audit-replay-volume-bloom-size"
+	auditReplayMetadataBloomFlag  = "checker-audit-replay-account-metadata-bloom-size"
+	auditReplayReferenceBloomFlag = "checker-audit-replay-reference-bloom-size"
+	auditReplayTxnBloomFlag       = "checker-audit-replay-transaction-bloom-size"
+	auditReplayOtherBloomFlag     = "checker-audit-replay-other-bloom-size"
 )
 
 func registerAuditReplayFlags(cmd *cobra.Command) {
