@@ -96,11 +96,12 @@ func (s *remoteStorage) ListFiles(_ context.Context, prefix string) ([]string, e
 type flakyCoordinatorReads struct {
 	*remoteStorage
 
-	resultFailures    int
-	heartbeatFailures int
-	resultReads       int
-	heartbeatReads    int
-	reportAfterBeat   *remoteResult
+	resultFailures     int
+	resultBodyFailures int
+	heartbeatFailures  int
+	resultReads        int
+	heartbeatReads     int
+	reportAfterBeat    *remoteResult
 }
 
 func (s *flakyCoordinatorReads) GetFile(ctx context.Context, key string) (io.ReadCloser, error) {
@@ -109,9 +110,18 @@ func (s *flakyCoordinatorReads) GetFile(ctx context.Context, key string) (io.Rea
 		if s.resultReads <= s.resultFailures {
 			return nil, errors.New("temporary result GET failure")
 		}
+		if s.resultReads <= s.resultFailures+s.resultBodyFailures {
+			return io.NopCloser(io.MultiReader(strings.NewReader("{"), failedResultBody{})), nil
+		}
 	}
 
 	return s.remoteStorage.GetFile(ctx, key)
+}
+
+type failedResultBody struct{}
+
+func (failedResultBody) Read([]byte) (int, error) {
+	return 0, errors.New("temporary result body failure")
 }
 
 func (s *flakyCoordinatorReads) GetVersionedFile(ctx context.Context, key string) (io.ReadCloser, string, error) {
@@ -133,15 +143,19 @@ func (s *flakyCoordinatorReads) GetVersionedFile(ctx context.Context, key string
 
 func TestCoordinatorRetriesTransientRemoteReads(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"result", "heartbeat"} {
+	for _, kind := range []string{"result", "result-body", "heartbeat"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				token := ExecutorLease{JobID: 42, StartIndex: 7, ExecutorNode: 2}
 				report := remoteResult{Token: token, Result: &backupinfra.Result{LastAppliedIndex: 7}}
 				storage := &flakyCoordinatorReads{remoteStorage: newRemoteStorage()}
-				if kind == "result" {
-					storage.resultFailures = 1
+				if kind == "result" || kind == "result-body" {
+					if kind == "result" {
+						storage.resultFailures = 1
+					} else {
+						storage.resultBodyFailures = 1
+					}
 					require.NoError(t, writeRemoteResult(t.Context(), storage.remoteStorage, "bucket-test", report))
 				} else {
 					storage.heartbeatFailures = 1
@@ -155,7 +169,7 @@ func TestCoordinatorRetriesTransientRemoteReads(t *testing.T) {
 				got, err := o.awaitRemote(t.Context(), storage, "bucket-test", token)
 				require.NoError(t, err)
 				require.Equal(t, report.Result.LastAppliedIndex, got.Result.LastAppliedIndex)
-				if kind == "result" {
+				if kind == "result" || kind == "result-body" {
 					require.Equal(t, 2, storage.resultReads)
 				} else {
 					require.Equal(t, 2, storage.heartbeatReads)
