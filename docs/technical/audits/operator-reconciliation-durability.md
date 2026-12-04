@@ -67,24 +67,19 @@ Ledger process restart and cluster-level availability from recovery of the
 intended PVC/node. Record inspected areas and untested boundaries in residual
 risk rather than claiming exhaustive coverage.
 
-## Initial index ownership boundary
+## Managed index set
 
-The ledger-create proposal may include CreateIndex orders. Its audit key uses
-`operator-ledger-create:<CR UID>:<generation>`, so the singleton index-create
-prefix query cannot recover those indexes. For an explicitly empty managed
-spec, a fresh controller must recover ownership from a successful, fresh
-same-ledger creation batch and matching current creation dates before dropping
-initial indexes. A missing status observation must not erase this evidence.
-An absent spec stays unmanaged. Wrong UID, failed or replayed batches, unrelated
-orders, replacement dates and audit-read failure must not authorize a drop.
-Use a filter-faithful fake and, where available, the real Ledger/CLI to test
-the creation and withdrawal path.
-Each CLI attribution query must use its CR key prefix as its sole audit-index
-predicate; adding an outcome predicate can scan all successful audit entries
-before intersection. During an Operator-first upgrade, an older Ledger CLI can
-reject `--initial-creation-key-prefix`. The operator retries the singleton-only
-query while initial-batch attribution waits for the new CLI. Other audit
-failures must still stop drops.
+When `Ledger.spec.indexes` is present, the Operator owns the complete set of
+CRD-supported indexes in the registry. Test manual additions, initial-batch
+indexes, and indexes left by a previous CR UID as drop candidates when absent
+from the declaration. An explicitly empty spec drops all supported entries;
+a nil spec makes no index calls. Unrepresentable builtin and metadata kinds
+remain untouched. A failed or malformed registry list must prevent mutation.
+A lost create response or status write must converge by listing current state
+on retry. `status.appliedIndexes` is an observation, not drop authority.
+Run fake exec tests for command ordering and real Ledger/CLI tests for effects;
+keep Operator-first upgrade compatibility with the preceding `indexes list`
+command.
 
 ## Mirror promotion recovery boundary
 

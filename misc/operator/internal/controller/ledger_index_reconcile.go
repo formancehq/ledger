@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"sort"
-	"strings"
 
 	"github.com/google/uuid"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -47,7 +46,7 @@ func (r *LedgerReconciler) handleIndexReconcile(ctx context.Context, ledger *led
 			Type:               conditionIndexesSynced,
 			Status:             metav1.ConditionFalse,
 			Reason:             "InProgress",
-			Message:            "index set changed or initial index attribution pending; awaiting convergence",
+			Message:            "index set changed; awaiting convergence",
 			ObservedGeneration: ledger.Generation,
 		})
 
@@ -74,8 +73,8 @@ func (r *LedgerReconciler) handleIndexReconcile(ctx context.Context, ledger *led
 	return baseResult
 }
 
-// reconcileIndexes converges the operator-owned index set on a managed ledger
-// to spec.Indexes and records the owned set in status.appliedIndexes. It
+// reconcileIndexes converges the supported index set on a managed ledger
+// to spec.Indexes and records the observed set in status.appliedIndexes. It
 // returns synced=true only when the ledger already matched the spec (no
 // create/drop/schema change issued this pass). Callers must have verified
 // spec.Indexes != nil.
@@ -102,7 +101,7 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	}
 	creationPrefix := "ledger-operator/index/" + string(ledger.UID) + "/"
 	var createdOK, droppedOK []managedIndex
-	// Status is an observation reconstructed from the audit, never authority.
+	// Status is an observation; the current registry and spec determine drops.
 	var applied []string
 	defer func() {
 		ledger.Status.AppliedIndexes = nextAppliedIndexes(applied, indexDiff{toCreate: createdOK, toDrop: droppedOK})
@@ -119,22 +118,7 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	if err != nil {
 		return false, err
 	}
-	initialPrefix := "operator-ledger-create:" + string(ledger.UID) + ":"
-	attributedOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--initial-creation-key-prefix", initialPrefix)
-	oldAuditCLI := err != nil && strings.Contains(err.Error(), "unknown flag: --initial-creation-key-prefix")
-	if oldAuditCLI {
-		// An older pod can still attribute singleton creates. Keep initial
-		// attribution pending until the upgraded CLI is available.
-		attributedOut, err = exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix)
-	}
-	if err != nil {
-		return false, err
-	}
-	attributed, err := parseActualIndexes(attributedOut)
-	if err != nil {
-		return false, err
-	}
-	for canonical := range attributed {
+	for canonical := range actual {
 		applied = append(applied, canonical)
 	}
 	sort.Strings(applied)
@@ -173,7 +157,7 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		}
 	}
 
-	diff := diffIndexes(desired, actual, applied)
+	diff := diffIndexes(desired, actual)
 
 	for _, mi := range diff.toCreate {
 		if _, createErr := exec(append(mi.createArgs(ledgerName), "--idempotency-key", creationPrefix+uuid.NewString())...); createErr != nil {
@@ -186,29 +170,15 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	}
 
 	for _, mi := range diff.toDrop {
-		// Attribution was checked against the current creation in Ledger. A manual
-		// replacement after that check can race this unguarded drop; operator-managed
-		// indexes must only be changed through the Kubernetes declaration.
-		// Issue a drop command only for indexes still present; ones already
-		// gone out-of-band need no command but must still be relinquished from
-		// ownership below so a later external recreate is not mistaken as ours.
-		if actual[mi.canonical] {
-			if _, dropErr := exec(mi.dropArgs(ledgerName)...); dropErr != nil && !isLedgerNotFound(dropErr) {
-				return false, dropErr
-			}
-
-			log.Info("dropped index", "ledger", ledgerName, "index", mi.canonical)
-			changed = true
+		if _, dropErr := exec(mi.dropArgs(ledgerName)...); dropErr != nil && !isLedgerNotFound(dropErr) {
+			return false, dropErr
 		}
+		log.Info("dropped index", "ledger", ledgerName, "index", mi.canonical)
+		changed = true
 
 		droppedOK = append(droppedOK, mi)
 	}
 
-	// ledger.Status.AppliedIndexes is written by the deferred func above from
-	// createdOK/droppedOK, so partial progress on an error path is still
-	// recorded. A desired index already present without matching creation audit
-	// evidence is not adopted. The next pass reconstructs attribution again.
-	// An older CLI cannot establish initial-batch ownership. Even if singleton
-	// reconciliation made no changes, retry until the upgraded pod can answer.
-	return !changed && !oldAuditCLI, nil
+	// Status records partial progress, but the next pass relists the registry.
+	return !changed, nil
 }

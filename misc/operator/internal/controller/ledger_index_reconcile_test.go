@@ -2,7 +2,6 @@ package controller
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 
@@ -12,72 +11,51 @@ import (
 	ledgerv1alpha1 "github.com/formancehq/ledger/misc/operator/api/v1alpha1"
 )
 
-func TestReconcileIndexes_CreateConflictDoesNotAdopt(t *testing.T) {
+func TestReconcileIndexesCreateConflictRelists(t *testing.T) {
 	t.Parallel()
-
-	for _, firstCreated := range []bool{false, true} {
-		name := "first create conflicts"
-		if firstCreated {
-			name = "preserves earlier successful create"
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.Spec.Name = "L"
+	ledger.UID = "resource-uid"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}}
+	conflict := errors.New("index already exists")
+	calls := 0
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		calls++
+		if args[1] == "list" {
+			return "[]", nil
 		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+		return "", conflict
+	})
+	require.ErrorIs(t, err, conflict)
+	require.False(t, synced)
+	require.Equal(t, 2, calls)
+	synced, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		require.Equal(t, []string{"indexes", "list", "--ledger", "L", "--json"}, args)
+		return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}]`, nil
+	})
+	require.NoError(t, err)
+	require.True(t, synced)
+	require.Equal(t, []string{"reference"}, ledger.Status.AppliedIndexes)
+}
 
-			ledger := &ledgerv1alpha1.Ledger{}
-			ledger.Spec.Name = "L"
-			ledger.UID = "resource-uid"
-			ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"timestamp"}}
-			if firstCreated {
-				ledger.Spec.Indexes.Transaction = []string{"reference", "timestamp"}
-			}
-
-			conflict := errors.New("ledgerctl indexes: index already exists: tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP")
-			var commands [][]string
-			synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
-				commands = append(commands, args)
-				if args[1] == "list" {
-					return "[]", nil
-				}
-				if slices.Contains(args, "reference") {
-					return "", nil
-				}
-
-				return "", conflict
-			})
-			require.ErrorIs(t, err, conflict)
-			require.False(t, synced)
-			if firstCreated {
-				require.Equal(t, []string{"reference"}, ledger.Status.AppliedIndexes)
-				require.Len(t, commands, 4)
-			} else {
-				require.Empty(t, ledger.Status.AppliedIndexes)
-				require.Len(t, commands, 3)
-			}
-
-			// The next reconciliation observes the externally created index and
-			// converges without retrying creation or claiming it as owned.
-			commands = nil
-			synced, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
-				commands = append(commands, args)
-				require.Equal(t, []string{"indexes", "list", "--ledger", "L", "--json"}, args[:5])
-				if slices.Contains(args, "--creation-key-prefix") {
-					require.Equal(t, "ledger-operator/index/resource-uid/", args[6])
-					require.Equal(t, "operator-ledger-create:resource-uid:", args[8])
-					if firstCreated {
-						return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}]`, nil
-					}
-
-					return "[]", nil
-				}
-
-				return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"}}, {"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}]`, nil
-			})
-			require.NoError(t, err)
-			require.True(t, synced)
-			require.Len(t, commands, 2)
-			require.NotContains(t, ledger.Status.AppliedIndexes, "timestamp")
-		})
-	}
+func TestReconcileIndexesRecordsPartialCreateBeforeConflict(t *testing.T) {
+	t.Parallel()
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.Spec.Name = "L"
+	ledger.UID = "resource-uid"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference", "timestamp"}}
+	conflict := errors.New("index already exists")
+	_, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		if args[1] == "list" {
+			return "[]", nil
+		}
+		if args[1] == "create" && args[5] == "reference" {
+			return "", nil
+		}
+		return "", conflict
+	})
+	require.ErrorIs(t, err, conflict)
+	require.Equal(t, []string{"reference"}, ledger.Status.AppliedIndexes)
 }
 
 func TestReconcileIndexesRequiresUID(t *testing.T) {
@@ -86,89 +64,52 @@ func TestReconcileIndexesRequiresUID(t *testing.T) {
 	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
 	_, err := reconcileIndexesWithExec(t.Context(), ledger, func(...string) (string, error) {
 		t.Fatal("must not execute a command without a resource UID")
-
 		return "", nil
 	})
 	require.EqualError(t, err, "index reconciliation requires a persisted Ledger UID")
 }
 
-func TestReconcileIndexesOldAuditCLI(t *testing.T) {
+func TestReconcileIndexesDropsExternalSupportedIndex(t *testing.T) {
 	t.Parallel()
 	ledger := &ledgerv1alpha1.Ledger{}
-	ledger.UID = "resource-uid"
 	ledger.Spec.Name = "L"
+	ledger.UID = "resource-uid"
 	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
 	var commands [][]string
 	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 		commands = append(commands, args)
-		if slices.Contains(args, "--initial-creation-key-prefix") {
-			return "", errors.New("unknown flag: --initial-creation-key-prefix")
-		}
-		if slices.Contains(args, "--creation-key-prefix") {
-			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L"}]`, nil
-		}
 		if args[1] == "list" {
-			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L"},{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"},"ledger":"L"}]`, nil
+			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}},{"id":{"txBuiltin":"TX_BUILTIN_INDEX_ID"}}]`, nil
 		}
-
 		return "", nil
 	})
 	require.NoError(t, err)
 	require.False(t, synced)
-	require.Len(t, commands, 4, "fallback drops only the singleton-owned index")
-	require.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "reference"}, commands[3])
+	require.Len(t, commands, 2)
+	require.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "reference"}, commands[1])
 	require.Empty(t, ledger.Status.AppliedIndexes)
 }
 
-func TestReconcileIndexesOldAuditCLIKeepsAttributionPending(t *testing.T) {
+func TestReconcileIndexesListFailurePreventsDrop(t *testing.T) {
 	t.Parallel()
-	ledger := &ledgerv1alpha1.Ledger{}
-	ledger.UID = "resource-uid"
-	ledger.Spec.Name = "L"
-	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
-	var commands [][]string
-	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
-		commands = append(commands, args)
-		if slices.Contains(args, "--initial-creation-key-prefix") {
-			return "", errors.New("unknown flag: --initial-creation-key-prefix")
-		}
-		if slices.Contains(args, "--creation-key-prefix") {
-			return `[]`, nil
-		}
-
-		return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"},"ledger":"L"}]`, nil
-	})
-	require.NoError(t, err)
-	require.False(t, synced)
-	require.Len(t, commands, 3)
-}
-
-func TestReconcileIndexesAuditFailureDoesNotUseStaleStatus(t *testing.T) {
-	t.Parallel()
-	for _, malformed := range []bool{false, true} {
-		t.Run(map[bool]string{false: "read error", true: "malformed response"}[malformed], func(t *testing.T) {
+	for name, response := range map[string]string{"read error": "", "malformed response": "broken-json"} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ledger := &ledgerv1alpha1.Ledger{}
+			ledger.Spec.Name = "L"
 			ledger.UID = "resource-uid"
 			ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
-			ledger.Status.AppliedIndexes = []string{"reference"}
 			calls := 0
 			_, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 				calls++
-				require.Equal(t, "list", args[1], "audit failure must never permit a drop")
-				if slices.Contains(args, "--creation-key-prefix") {
-					if malformed {
-						return "broken-json", nil
-					}
-
-					return "", errors.New("audit unavailable")
+				require.Equal(t, "list", args[1])
+				if name == "read error" {
+					return "", errors.New("registry unavailable")
 				}
-
-				return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}]`, nil
+				return response, nil
 			})
 			require.Error(t, err)
-			require.Equal(t, 2, calls)
-			require.Empty(t, ledger.Status.AppliedIndexes)
+			require.Equal(t, 1, calls)
 		})
 	}
 }

@@ -663,11 +663,9 @@ spec:
             properties:
               appliedIndexes:
                 description: |-
-                  AppliedIndexes is the set of index identifiers (canonical form) the
-                  operator has created on this ledger, reconstructed from successful audit
-                  creations attributed to this resource UID and matching the current index.
-                  This is an observation, not deletion authority. Managed indexes must be
-                  changed through spec.indexes, not manually replaced during reconciliation.
+                  AppliedIndexes is the observed set of CRD-supported index identifiers
+                  (canonical form), adjusted for successful commands in the last pass.
+                  The current registry and spec, not this status field, determine mutations.
                 items:
                   type: string
                 type: array
