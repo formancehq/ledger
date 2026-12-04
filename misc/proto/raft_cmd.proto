@@ -188,7 +188,7 @@ message UpdatePreparedQueryOrder {
       error_code: "PREPARED_QUERY_NAME_TOO_LONG"
     }
   ];
-  common.QueryFilter filter = 2;
+  common.QueryFilter filter = 2 [(common.validate_nested_for_input) = true];
   common.QueryTarget target = 3 [(common.input_rules) = {
     allowed_enum_values: {
       names: "QUERY_TARGET_ACCOUNTS"
