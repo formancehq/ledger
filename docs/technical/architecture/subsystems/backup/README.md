@@ -44,7 +44,9 @@ missing object or failed check prevents publication. It then proposes
 `BackupOrder.Complete`. After the follower reports its result, the coordinator
 owns the liveness marker until publication and terminal apply finish. A stale
 orphan `Fail` submitted after `PublishIntent` is a proposal rejection, not an
-FSM failure. A follower never publishes the manifest or deletes
+FSM failure. Transient result or heartbeat read errors are retried while the
+45-second lease is live; malformed and wrong-generation results fail
+immediately. A follower never publishes the manifest or deletes
 objects. If the selected node cannot start, loses its heartbeat, or fails, the
 leader proposes Fail and returns the
 error. An unreachable member remains the preferred executor, so its next
