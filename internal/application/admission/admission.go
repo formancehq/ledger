@@ -1787,7 +1787,6 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 	}
 
 	prepared.needs = aggregate
-	slices.Sort(prepared.requiredCapabilities)
 	prepared.perOrder = perOrder
 	slices.Sort(prepared.requiredCapabilities)
 }
