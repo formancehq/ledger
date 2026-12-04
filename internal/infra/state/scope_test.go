@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"encoding/hex"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -439,6 +440,60 @@ func TestValidateAbsenceExpectations(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			require.NotNil(t, validateAbsenceExpectations(&raftcmdpb.ExecutionPlan{AbsenceExpectations: expectations}, 2))
+		})
+	}
+}
+
+func TestIndexAbsences(t *testing.T) {
+	t.Parallel()
+
+	at := func(order uint32) *raftcmdpb.AbsenceExpectation {
+		return &raftcmdpb.AbsenceExpectation{OrderIndex: order}
+	}
+	absences := []*raftcmdpb.AbsenceExpectation{at(3), at(1), at(3), at(0), at(1)}
+	starts, index := indexAbsences(absences)
+	group := func(order int) []int { return index[starts[order]:starts[order+1]] }
+
+	require.Equal(t, []int{3}, group(0))
+	require.Equal(t, []int{1, 4}, group(1))
+	require.Empty(t, group(2))
+	require.Equal(t, []int{0, 2}, group(3), "plan order is kept within an order")
+	require.Len(t, starts, 5)
+
+	starts, index = indexAbsences(nil)
+	require.Nil(t, starts)
+	require.Nil(t, index)
+}
+
+// BenchmarkNewOrderScopeAbsenceBinding reports the binding cost per order,
+// which stays flat as the batch grows: each order reads only its own
+// expectations.
+func BenchmarkNewOrderScopeAbsenceBinding(b *testing.B) {
+	key := domain.NumscriptEntryKey{LedgerName: "l", Name: "ns", Version: "1.0.0"}
+	id, tag := attributes.MakeKey(key.Bytes())
+	for _, orders := range []int{64, 1024, 16384} {
+		b.Run(strconv.Itoa(orders), func(b *testing.B) {
+			absences := make([]*raftcmdpb.AbsenceExpectation, orders)
+			for o := range absences {
+				absences[o] = &raftcmdpb.AbsenceExpectation{
+					OrderIndex: uint32(o),
+					AttrCode:   uint32(dal.SubAttrNumscriptContent),
+					Id:         &raftcmdpb.AttributeID{Id: id.Bytes(), Tag: tag},
+				}
+			}
+			for b.Loop() {
+				g := &gatedScope{
+					plans:    []*raftcmdpb.AttributeCoverage{declareTestPlan(id, dal.SubAttrNumscriptContent)},
+					absences: absences,
+				}
+				g.absenceStarts, g.absenceIndex = indexAbsences(absences)
+				for o := range orders {
+					if _, err := g.NewOrderScope(o, []byte{0b1}); err != nil {
+						b.Fatal(err)
+					}
+				}
+			}
+			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*orders), "ns/order")
 		})
 	}
 }

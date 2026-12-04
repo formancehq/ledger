@@ -210,8 +210,9 @@ the guard. The binding is per order, not per plan: a later order in the same
 batch can observe the key present, for example after a same-batch save.
 
 The FSM validates them before preload: the order exists, the key is well formed,
-and no expectation repeats. `ScopeFactory.NewOrderScope` binds an order's
-expectations and rejects one outside that order's coverage as
+and no expectation repeats. The scope factory groups them by order once per
+proposal, so `ScopeFactory.NewOrderScope` reads only the bound order's
+expectations. It rejects one outside that order's coverage as
 `INVALID_EXECUTION_PLAN`. The coverage gate enforces them on every gated read
 of that order: a read that finds an expected-absent key present fails with
 `STALE_INPUTS_RESOLUTION`, since the plan did not account for its value, and

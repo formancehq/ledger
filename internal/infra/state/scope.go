@@ -92,6 +92,10 @@ type gatedScope struct {
 	// truncate/append cycle stays cache-resident.
 	coverage coverageSlots
 	absences []*raftcmdpb.AbsenceExpectation
+	// absenceIndex lists order o's positions in absences at
+	// absenceIndex[absenceStarts[o]:absenceStarts[o+1]].
+	absenceStarts []int
+	absenceIndex  []int
 	// absent holds the current order's expected-absent ids; empty outside
 	// NewOrderScope.
 	absent    []absentID
@@ -321,6 +325,7 @@ func NewScopeFactory(
 		miss:      missCounter,
 		raftIndex: raftIndex,
 	}
+	g.absenceStarts, g.absenceIndex = indexAbsences(g.absences)
 
 	g.gatedLedgers = newGatedAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader](inner.ledgers, g, dal.SubAttrLedger)
 	g.gatedBoundaries = newGatedAccessor[domain.LedgerKey, *raftcmdpb.LedgerBoundaries, raftcmdpb.LedgerBoundariesReader](inner.boundaries, g, dal.SubAttrBoundary)
@@ -369,10 +374,11 @@ func (g *gatedScope) NewOrderScope(orderIndex int, coverageBits []byte) (process
 		return nil, err
 	}
 
-	for i, absence := range g.absences {
-		if int(absence.GetOrderIndex()) != orderIndex {
-			continue
-		}
+	if orderIndex+1 >= len(g.absenceStarts) {
+		return g, nil
+	}
+	for _, i := range g.absenceIndex[g.absenceStarts[orderIndex]:g.absenceStarts[orderIndex+1]] {
+		absence := g.absences[i]
 		code := byte(absence.GetAttrCode())
 		id := attributes.U128FromBytes(absence.GetId().GetId())
 		if slot := coverageSlotIndex[code]; slot < 0 || !slices.Contains(g.coverage[slot], id) {
@@ -384,6 +390,37 @@ func (g *gatedScope) NewOrderScope(orderIndex int, coverageBits []byte) (process
 	}
 
 	return g, nil
+}
+
+// indexAbsences groups expectation positions by order with a counting sort,
+// so binding one order costs only its own expectations. The expectations
+// must have passed validateAbsenceExpectations, which bounds order_index by
+// the batch size.
+func indexAbsences(absences []*raftcmdpb.AbsenceExpectation) (starts, index []int) {
+	if len(absences) == 0 {
+		return nil, nil
+	}
+
+	orders := 0
+	for _, absence := range absences {
+		orders = max(orders, int(absence.GetOrderIndex())+1)
+	}
+	starts = make([]int, orders+1)
+	for _, absence := range absences {
+		starts[absence.GetOrderIndex()+1]++
+	}
+	for o := 1; o <= orders; o++ {
+		starts[o] += starts[o-1]
+	}
+	next := slices.Clone(starts[:orders])
+	index = make([]int, len(absences))
+	for i, absence := range absences {
+		order := absence.GetOrderIndex()
+		index[next[order]] = i
+		next[order]++
+	}
+
+	return starts, index
 }
 
 // NewProposalScope reconfigures the scope to admit every AttributeCoverage
