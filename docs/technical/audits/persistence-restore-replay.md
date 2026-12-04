@@ -32,8 +32,12 @@ exercises this composition.
 
 Both gRPC restore and offline bootstrap reject old manifests containing exports
 or a separate cluster-policy override. Staging reset, path containment, file
-size/hash validation, validation before activation, and failure residue remain
-part of the restore contract. The legacy export application code is removed;
+size/hash validation, source persisted-config presence, and failure residue
+remain part of the restore contract. Neither entry point runs Checker before
+activation. Operators may run `CheckStore` after normal startup and before
+opening client traffic. Audit parity evidence still runs `CheckStore` as an
+independent oracle; it is not an activation gate. The legacy export application
+code is removed;
 the Raft FSM still applies committed legacy backup orders during a rolling
 upgrade, but new backup and restore entry points do not use the export format.
 The rejection is the maintainer-approved PR #2600 RC artifact exception, not

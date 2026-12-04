@@ -95,6 +95,61 @@ func newBootstrapRetryAdmission(t *testing.T, store *dal.Store) *admission.Admis
 		builder, meters, gate, keys, shared, attrs, numscript.NewNumscriptCache(0), func(context.Context) error { return nil })
 }
 
+func TestBootstrapRejectsCheckpointWithoutSourceConfig(t *testing.T) {
+	t.Parallel()
+	logger := logging.NopZap()
+	source, err := dal.NewStore(t.TempDir(), logger, noop.NewMeterProvider().Meter("bootstrap-missing-config"), dal.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, source.Close()) })
+	batch := source.OpenWriteSession()
+	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte("0123456789abcdef0123456789abcdef")))
+	require.NoError(t, batch.Commit())
+	require.NoError(t, source.Flush())
+
+	objects := map[string][]byte{}
+	storage := NewMockStorage(gomock.NewController(t))
+	storage.EXPECT().PutFile(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, key string, r io.Reader, _ int64) error {
+		data, readErr := io.ReadAll(r)
+		if readErr == nil {
+			objects[key] = data
+		}
+
+		return readErr
+	}).AnyTimes()
+	storage.EXPECT().GetFile(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, key string) (io.ReadCloser, error) {
+		data, ok := objects[key]
+		if !ok {
+			return nil, backup.ErrFileNotFound
+		}
+
+		return io.NopCloser(bytes.NewReader(data)), nil
+	}).AnyTimes()
+	storage.EXPECT().ListFiles(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+	storage.EXPECT().DeleteFile(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	_, err = backup.RunBackup(t.Context(), logger, source, storage, "missing-config", "checkpoint")
+	require.NoError(t, err)
+
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, ok := objects[strings.TrimPrefix(r.URL.Path, "/objects/")]
+		if !ok {
+			http.NotFound(w, r)
+
+			return
+		}
+		_, _ = w.Write(data)
+	}))
+	t.Cleanup(endpoint.Close)
+	dataDir := t.TempDir()
+	cmd := NewBootstrapCommand()
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	cmd.SetArgs([]string{"--data-dir", dataDir, "--bucket-id", "missing-config", "--s3-bucket", "objects", "--s3-region", "us-east-1", "--s3-endpoint", endpoint.URL, "--s3-access-key-id", "test", "--s3-secret-access-key", "test", "--yes"})
+	err = cmd.ExecuteContext(t.Context())
+	require.ErrorContains(t, err, "staged backup has no persisted config")
+	require.NoDirExists(t, filepath.Join(dataDir, "checkpoints", "0"))
+	require.NoFileExists(t, filepath.Join(dataDir, "RESTORED"))
+}
+
 // TestBootstrapRetryCheckpoint starts both attempts through the offline command.
 // A failed download or confirmation must leave the next attempt able to restore
 // the complete second checkpoint without duplicating business state.
