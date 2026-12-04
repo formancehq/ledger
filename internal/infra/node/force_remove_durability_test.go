@@ -553,8 +553,8 @@ func TestForceRemoveNodePebbleFailureRepairsOnRestart(t *testing.T) {
 			require.NoError(t, ctx.Err(), "faulted child timed out")
 			require.Contains(t, string(output), "pebble: fatal commit error: injected Pebble WAL "+stage.operation+" failure")
 			if stage.operation == "sync" {
-				require.Contains(t, string(output), "(*Store).SyncWAL",
-					"the sync fault must occur after the peer batch and during the durability barrier")
+				require.Contains(t, string(output), "(*WriteSession).commit",
+					"the sync fault must occur in the durable peer batch")
 			}
 			paths, err := os.ReadFile(manifest)
 			require.NoError(t, err)
