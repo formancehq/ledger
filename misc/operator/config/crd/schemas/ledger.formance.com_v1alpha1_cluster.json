@@ -1083,6 +1083,74 @@
           },
           "type": "object"
         },
+        "checkerAuditReplay": {
+          "additionalProperties": false,
+          "description": "CheckerAuditReplay configures the disposable audit replay store and cache.\nThese settings are node-local and do not affect production Bloom filters or Raft.",
+          "properties": {
+            "accountMetadataBloomBytes": {
+              "description": "AccountMetadataBloomBytes is the replay Bloom filter size for account metadata. Zero disables it.",
+              "format": "int64",
+              "maximum": 67108864,
+              "minimum": 0,
+              "multipleOf": 64,
+              "type": "integer"
+            },
+            "blockCacheBytes": {
+              "description": "BlockCacheBytes is the scratch Pebble block cache size in bytes.",
+              "format": "int64",
+              "maximum": 1073741824,
+              "minimum": 1048576,
+              "type": "integer"
+            },
+            "memTableBytes": {
+              "description": "MemTableBytes is the size of one scratch Pebble memtable in bytes.",
+              "format": "int64",
+              "maximum": 1073741824,
+              "minimum": 1048576,
+              "type": "integer"
+            },
+            "otherBloomBytes": {
+              "description": "OtherBloomBytes is the replay Bloom filter size per remaining attribute type. Zero disables those filters.",
+              "format": "int64",
+              "maximum": 67108864,
+              "minimum": 0,
+              "multipleOf": 64,
+              "type": "integer"
+            },
+            "referenceBloomBytes": {
+              "description": "ReferenceBloomBytes is the replay Bloom filter size for transaction references. Zero disables it.",
+              "format": "int64",
+              "maximum": 67108864,
+              "minimum": 0,
+              "multipleOf": 64,
+              "type": "integer"
+            },
+            "rotationInterval": {
+              "description": "RotationInterval is the number of replayed proposals between cache rotations.",
+              "format": "int64",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "transactionBloomBytes": {
+              "description": "TransactionBloomBytes is the replay Bloom filter size for transaction states. Zero disables it.",
+              "format": "int64",
+              "maximum": 67108864,
+              "minimum": 0,
+              "multipleOf": 64,
+              "type": "integer"
+            },
+            "volumeBloomBytes": {
+              "description": "VolumeBloomBytes is the replay Bloom filter size for volumes. Zero disables it.",
+              "format": "int64",
+              "maximum": 67108864,
+              "minimum": 0,
+              "multipleOf": 64,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
         "clusterID": {
           "description": "ClusterID for inter-node communication validation. When omitted, the\noperator generates and persists a UUID before creating workloads.",
           "type": "string",

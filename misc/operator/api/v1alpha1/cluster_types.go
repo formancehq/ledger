@@ -261,6 +261,11 @@ type ClusterSpec struct {
 	// +optional
 	Bloom *BloomConfig `json:"bloom,omitempty"`
 
+	// CheckerAuditReplay configures the disposable audit replay store and cache.
+	// These settings are node-local and do not affect production Bloom filters or Raft.
+	// +optional
+	CheckerAuditReplay *CheckerAuditReplayConfig `json:"checkerAuditReplay,omitempty"`
+
 	// TLS configuration for gRPC connections.
 	// +optional
 	TLS *TLSConfig `json:"tls,omitempty"`
@@ -1508,6 +1513,63 @@ type EndpointsStatus struct {
 
 	// External is true when endpoints are externally reachable (via Ingress).
 	External bool `json:"external"`
+}
+
+// CheckerAuditReplayConfig tunes the checker's disposable audit replay resources.
+// Omitted fields use the server defaults.
+type CheckerAuditReplayConfig struct {
+	// BlockCacheBytes is the scratch Pebble block cache size in bytes.
+	// +kubebuilder:validation:Minimum=1048576
+	// +kubebuilder:validation:Maximum=1073741824
+	// +optional
+	BlockCacheBytes *int64 `json:"blockCacheBytes,omitempty"`
+
+	// MemTableBytes is the size of one scratch Pebble memtable in bytes.
+	// +kubebuilder:validation:Minimum=1048576
+	// +kubebuilder:validation:Maximum=1073741824
+	// +optional
+	MemTableBytes *int64 `json:"memTableBytes,omitempty"`
+
+	// RotationInterval is the number of replayed proposals between cache rotations.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000000000
+	// +optional
+	RotationInterval *int64 `json:"rotationInterval,omitempty"`
+
+	// VolumeBloomBytes is the replay Bloom filter size for volumes. Zero disables it.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=67108864
+	// +kubebuilder:validation:MultipleOf=64
+	// +optional
+	VolumeBloomBytes *int64 `json:"volumeBloomBytes,omitempty"`
+
+	// AccountMetadataBloomBytes is the replay Bloom filter size for account metadata. Zero disables it.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=67108864
+	// +kubebuilder:validation:MultipleOf=64
+	// +optional
+	AccountMetadataBloomBytes *int64 `json:"accountMetadataBloomBytes,omitempty"`
+
+	// ReferenceBloomBytes is the replay Bloom filter size for transaction references. Zero disables it.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=67108864
+	// +kubebuilder:validation:MultipleOf=64
+	// +optional
+	ReferenceBloomBytes *int64 `json:"referenceBloomBytes,omitempty"`
+
+	// TransactionBloomBytes is the replay Bloom filter size for transaction states. Zero disables it.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=67108864
+	// +kubebuilder:validation:MultipleOf=64
+	// +optional
+	TransactionBloomBytes *int64 `json:"transactionBloomBytes,omitempty"`
+
+	// OtherBloomBytes is the replay Bloom filter size per remaining attribute type. Zero disables those filters.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=67108864
+	// +kubebuilder:validation:MultipleOf=64
+	// +optional
+	OtherBloomBytes *int64 `json:"otherBloomBytes,omitempty"`
 }
 
 // BloomConfig holds bloom filter configuration per attribute type.

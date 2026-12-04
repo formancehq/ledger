@@ -1163,6 +1163,51 @@ The ServiceMonitor scrapes metrics from the `/metrics` endpoint on the HTTP port
 
 ## Advanced Configuration
 
+### Checker Audit Replay Resources
+
+Set `spec.checkerAuditReplay` to tune the disposable audit replay store used
+by `CheckStore` and restore validation. These settings are local to each
+server. They do not change the production attribute filters in `spec.bloom`,
+the primary Pebble store, or Raft state.
+
+```yaml
+spec:
+  checkerAuditReplay:
+    blockCacheBytes: 33554432
+    rotationInterval: 2500
+    referenceBloomBytes: 2097152
+    otherBloomBytes: 0
+```
+
+| Field under `spec.checkerAuditReplay` | Server default | Accepted integer values |
+|---|---:|---|
+| `blockCacheBytes` | 16 MiB | 1 MiB to 1 GiB, in bytes |
+| `memTableBytes` | 16 MiB | 1 MiB to 1 GiB per memtable, in bytes |
+| `rotationInterval` | 5,000 | 1 to 1,000,000,000 applied audit proposals |
+| `volumeBloomBytes` | 256 KiB | Bloom filter size for volumes |
+| `accountMetadataBloomBytes` | 256 KiB | Bloom filter size for account metadata |
+| `referenceBloomBytes` | 1 MiB | Bloom filter size for transaction references |
+| `transactionBloomBytes` | 256 KiB | Bloom filter size for transaction states |
+| `otherBloomBytes` | 16 KiB | Bloom filter size per remaining attribute type |
+
+Bloom sizes must be a multiple of 64 bytes, up to 64 MiB per filter. Zero
+disables the corresponding filter, so cache misses for that type read
+scratch Pebble. `otherBloomBytes` applies to ledgers, boundaries, sink
+configs, Numscript versions, Numscript contents, prepared queries, ledger
+metadata, and indexes.
+
+The operator passes supplied fields to the
+[server flags](cli.md#checker-audit-replay-flags) through the corresponding
+environment variables, in both normal and restore mode. It rolls the pods
+when the typed settings change. An omitted field leaves the server default
+in place unless its environment variable is already set through
+`spec.extraEnv`. When moving an existing setting to a typed field, remove
+that variable from `spec.extraEnv` in the same update. The operator rejects
+the duplicate instead of choosing one source.
+
+Install the matching Cluster CRD, operator, and Ledger server release before
+using these fields. Existing Cluster specs that omit them need no change.
+
 ### Raft Parameters
 
 #### Timeouts

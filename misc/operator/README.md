@@ -333,6 +333,17 @@ have been persisted before validation fails.
 unset. If the typed interval is set, the Operator rejects the duplicate name
 through `ConfigValid=False` before changing the workload.
 
+## Checker audit replay resources
+
+Use `spec.checkerAuditReplay` to tune the scratch Pebble block cache and
+memtable, cache rotation interval, and replay Bloom filter sizes. These
+settings apply to integrity checks and restore validation. They are separate
+from the production filters in `spec.bloom`. Omit a field to retain its server
+default or existing raw environment setting. Set a Bloom size to zero to
+disable that filter. A supplied typed field conflicts with its corresponding
+entry in `spec.extraEnv`. See [deployment](../../docs/ops/deployment.md#checker-audit-replay-resources)
+for the field reference, ranges, and an example.
+
 ## Backup scheduling
 
 `Backup.spec.schedule` is one optional cron string for checkpoint backups.

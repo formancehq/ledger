@@ -246,6 +246,24 @@ exercise both first creation and existing-workload preservation, followed by a
 real invalid-to-valid reconcile sequence. These checks do not prove recovery
 across process death or Kubernetes admission rejection.
 
+## Checker audit replay resources
+
+Trace `spec.checkerAuditReplay` from the generated Cluster schema and
+`validateCheckerAuditReplay` through the operator's environment and the
+server's flag binder into the disposable audit replay config. The same
+environment builder serves normal and restore modes. An omitted field does not
+emit an environment variable or override an existing `extraEnv` value. An
+explicit zero for a replay Bloom size disables that filter and still conflicts
+with a duplicate `extraEnv` name. The CRD and operator accept the same size
+bounds and 64-byte alignment as server validation. These settings have no
+effect on production attribute Bloom filters or replicated state.
+
+`TestCheckerAuditReplay*` covers the validation and rendering of typed
+settings and their interaction with `extraEnv`.
+`TestLedgerAdmissionCheckerAuditReplay` exercises the generated schema with a
+real API server in envtest. The server audit replay configuration tests cover
+binding and validation; operator rendering alone is not proof of server startup.
+
 ## Standard trace sampler configuration
 
 Follow server `--trace-sampler` / `--trace-sampler-arg` and the corresponding
