@@ -4576,12 +4576,13 @@ components:
 
     ServiceUnavailable:
       description: >-
-        Service unavailable — the server cannot serve the request right now
-        but an immediate retry can succeed. The `errorCode` field
+        Service unavailable — the server cannot serve the request right now.
+        Retry timing depends on the cause. The `errorCode` field
         discriminates the cause: `NO_LEADER` (no elected Raft leader),
         `CACHE_HORIZON_EXCEEDED` (admission snapshot too old, retry against a
-        fresh one), `CAPABILITY_UNAVAILABLE` (a required capability is unsupported
-        by a cluster member or its activation has not yet committed), `UNAVAILABLE`
+        fresh one), `CAPABILITY_UNAVAILABLE` (wait until every cluster member
+        supports the required capability and its activation commits before
+        retrying), `UNAVAILABLE`
         (an internal forwarded stream was torn down mid-transfer), or the
         reason of any domain error of the unavailable kind (e.g.
         `INDEX_BUILDING`).
