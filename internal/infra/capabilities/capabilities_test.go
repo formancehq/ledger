@@ -221,11 +221,16 @@ func TestPrepareProposalMarksMixedCapabilitiesInIDOrder(t *testing.T) {
 	registration := &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
 		Payload: &raftcmdpb.SystemScopedOrder_RegisterSigningKey{RegisterSigningKey: &raftcmdpb.RegisterSigningKeyOrder{KeyId: "k"}},
 	}}}
-	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{promote, transaction, registration}}}}
+	revert := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: &raftcmdpb.RevertTransactionOrder{}},
+		}},
+	}}}
+	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{promote, transaction, registration, revert}}}}
 	prepared, err := PrepareProposal(proposal)
 	require.NoError(t, err)
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, MirrorPromotionCatchUp}, prepared.RequiredCapabilities())
-	require.Equal(t, []uint32{uint32(StrictAccountTypes), uint32(StrictSigningKeyCreate), uint32(MirrorPromotionCatchUp)}, proposal.GetRequiredCapabilities())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, MirrorPromotionCatchUp}, prepared.RequiredCapabilities())
+	require.Equal(t, []uint32{1, 2, 3, 4}, proposal.GetRequiredCapabilities())
 }
 
 func TestStrictAccountTypesActivation(t *testing.T) {
@@ -256,7 +261,7 @@ func TestRevertCapabilityUsesDistinctIDAndPreservesStrictDeclaration(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}, prepared.RequiredCapabilities())
 	require.Equal(t, []uint32{1, 3}, proposal.GetRequiredCapabilities())
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, MirrorPromotionCatchUp}, SupportedIDs())
 }
 
 func TestFromPolicyRoundTrip(t *testing.T) {

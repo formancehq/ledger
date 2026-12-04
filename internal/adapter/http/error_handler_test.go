@@ -72,14 +72,15 @@ func TestHandleError(t *testing.T) {
 		{
 			name:           "unsupported capability wrapped by admission",
 			err:            fmt.Errorf("mirror promotion: %w", capabilities.ErrCapabilityUnsupported),
-			expectedStatus: http.StatusBadRequest,
-			expectedCode:   "CAPABILITY_UNSUPPORTED",
+			expectedStatus: http.StatusServiceUnavailable,
+			expectedCode:   "CAPABILITY_UNAVAILABLE",
+			checkRetry:     true,
 		},
 		{
 			name:           "capability activation pending wrapped by admission",
 			err:            fmt.Errorf("mirror promotion: %w", capabilities.ErrActivationPending),
 			expectedStatus: http.StatusServiceUnavailable,
-			expectedCode:   "CAPABILITY_ACTIVATION_PENDING",
+			expectedCode:   "CAPABILITY_UNAVAILABLE",
 			checkRetry:     true,
 		},
 		{
