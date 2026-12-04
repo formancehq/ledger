@@ -176,8 +176,10 @@ cancelled or timed-out request or a recovered Numscript panic. A keyed order
 that admission does not predict to skip and whose planning failure is
 state-dependent (after a balance or metadata read, or on a `latest` library
 reference) keeps the `preload_unavailable` path instead: after
-the idempotency lookup, the FSM rejects the whole batch with the retryable
-`PRELOAD_UNAVAILABLE` before any order runs, even if the reference now exists.
+the idempotency lookup, the FSM fails the batch at that order's position with
+the retryable `PRELOAD_UNAVAILABLE`, before the order's reference or skip
+check, even if the reference now exists. A definitive failure of an earlier
+order still wins and is audited and frozen.
 See
 [the replay contract](idempotency.md#replay-after-a-skipped-scripted-transaction).
 
