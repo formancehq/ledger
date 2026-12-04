@@ -33,7 +33,7 @@ func (s *Server) handleListAllLedgers(w http.ResponseWriter, r *http.Request) {
 
 	ledgers, links := pageSorted(page, ledgers, name)
 	for i, ledger := range ledgers {
-		ledgers[i] = publicconfig.Redact(ledger)
+		ledgers[i] = publicconfig.Redact(s.redactor, ledger)
 	}
 	writePageOK(w, r, ledgers, links)
 }

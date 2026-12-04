@@ -7,12 +7,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/formancehq/ledger/v3/internal/application/mirror"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/eventspb"
 )
 
 func TestOutboundEventRedactsCredentialBearingLogs(t *testing.T) {
 	t.Parallel()
+	redactor := publicconfig.NewService(PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
 
 	tests := []struct {
 		name   string
@@ -34,7 +37,7 @@ func TestOutboundEventRedactsCredentialBearingLogs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			original := proto.Clone(tc.log)
-			event := LogToEvent(tc.log)
+			event := LogToEvent(tc.log, redactor)
 			require.Equal(t, commonpb.EventType_CREATED_LEDGER, event.GetType())
 			require.Equal(t, tc.log.GetPayload().GetCreateLedger().GetName(), event.GetLog().GetPayload().GetCreateLedger().GetName())
 			mirror := event.GetLog().GetPayload().GetCreateLedger().GetMirrorSource()
@@ -60,7 +63,7 @@ func TestOutboundEventRedactsCredentialBearingLogs(t *testing.T) {
 				if format == FormatProto {
 					require.NoError(t, decoded.UnmarshalVT(data))
 					require.Equal(t, tc.log.GetSequence(), decoded.GetLogSequence())
-					require.Equal(t, LogToEvent(tc.log).GetType(), decoded.GetType())
+					require.Equal(t, LogToEvent(tc.log, redactor).GetType(), decoded.GetType())
 				}
 			}
 			require.True(t, proto.Equal(original, tc.log))

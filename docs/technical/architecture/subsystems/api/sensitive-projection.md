@@ -2,12 +2,15 @@
 
 Public configuration reads must remove credentials while preserving supported
 connection hosts, paths and harmless options. `internal/pkg/sensitive.Redact` builds a detached public view when given
-a field-to-strategy registry. `internal/pkg/publicconfig.Redact` supplies the
-configuration registry at public read boundaries before wire encoding. It is used by HTTP ledger
+a field-to-strategy registry. Bootstrap constructs one `publicconfig.Service`
+from registrations supplied by the events sink and mirror configuration owners.
+It injects the service into HTTP and gRPC servers, historical reads, and the
+event emitter. Each public boundary passes the service to `publicconfig.Redact`
+before wire encoding. It is used by HTTP ledger
 get/list and sink reads, service gRPC ledger get/list (including checkpoints)
-and sink reads, atomic Apply sink and mirror-ledger creation logs, outbound event
-logs, and the CLI
-HTTP sink configuration renderer. Atomic Apply omits response signatures for
+and sink reads, atomic Apply sink and mirror-ledger creation logs, and outbound
+event logs. The CLI HTTP sink renderer uses the same HTTP URL masking helper
+for its own display contract. Atomic Apply omits response signatures for
 these projected logs because the signed payload retains the original credentials.
 
 ## Descriptor traversal and ownership
@@ -28,10 +31,13 @@ sanitization and CLI connector-specific formatting retain their own contracts.
 
 ## Explicit connection formats
 
-Each connector format package under `internal/pkg/publicconfig/` declares its annotated
-fields and redaction strategy. `publicconfig` assembles their registries for public
-projection, while `internal/pkg/connectionurl/redaction` shares URL masking
-mechanics. There is no runtime registration or plugin loading:
+`internal/application/events` declares the NATS, ClickHouse and HTTP sink
+fields; `internal/application/mirror` declares the PostgreSQL and HTTP mirror
+fields, including the mirror OAuth token endpoint. Each owner supplies its
+field-to-strategy registry when the service is constructed. The service rejects
+duplicate or nil strategies, while an unregistered annotated URL is masked in
+full. `internal/pkg/connectionurl/redaction` shares URL masking mechanics.
+There is no plugin loading or mutable process-wide registry:
 
 | Protobuf field | Format |
 | --- | --- |
@@ -86,7 +92,7 @@ field is fully masked. New PostgreSQL mirror and NATS/ClickHouse sink
 configurations require URL form at admission; see [the validation contract](../admission/validation.md#connector-url-admission).
 Routes, envelopes and worker behavior are unchanged. No protobuf/wire or
 persisted format changes;
-protocol revision 40 remains unchanged and no migration is required. The registry and policies preserve the existing public output during a rolling
+protocol revision 40 remains unchanged and no migration is required. The registrations and policies preserve the existing public output during a rolling
 upgrade.
 
 Projection work is bounded by returned configuration size: deep cloning and

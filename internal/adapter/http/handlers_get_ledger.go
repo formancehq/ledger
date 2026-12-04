@@ -21,5 +21,5 @@ func (s *Server) handleGetLedger(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Return ledger info wrapped in BaseResponse
-	writeOKChecked(w, r, publicconfig.Redact(ledgerInfo))
+	writeOKChecked(w, r, publicconfig.Redact(s.redactor, ledgerInfo))
 }

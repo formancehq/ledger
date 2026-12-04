@@ -12,6 +12,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/pkg/worker"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -39,6 +40,7 @@ type Manager struct {
 	proposer       Proposer
 	builder        *plan.Builder
 	logger         logging.Logger
+	redactor       *publicconfig.Service
 	notifications  *signal.Notifications
 
 	mu                  sync.Mutex
@@ -59,13 +61,18 @@ type Manager struct {
 }
 
 // NewManager creates a new event Manager.
-func NewManager(store *dal.Store, attrs *attributes.Attributes, proposer Proposer, builder *plan.Builder, logger logging.Logger, notifications *signal.Notifications) *Manager {
+func NewManager(store *dal.Store, attrs *attributes.Attributes, proposer Proposer, builder *plan.Builder, logger logging.Logger, notifications *signal.Notifications, redactors ...*publicconfig.Service) *Manager {
+	var redactor *publicconfig.Service
+	if len(redactors) > 0 {
+		redactor = redactors[0]
+	}
 	return &Manager{
 		store:          store,
 		sinkConfigAttr: attrs.SinkConfig,
 		proposer:       proposer,
 		builder:        builder,
 		logger:         logger.WithFields(map[string]any{"cmp": "event-manager"}),
+		redactor:       redactor,
 		notifications:  notifications,
 		emitters:       make(map[string]*managedSink),
 		retries:        make(map[string]struct{}),
@@ -324,7 +331,7 @@ func (m *Manager) startSink(sc *commonpb.SinkConfig, generation uint64) *managed
 		return nil
 	}
 
-	emitter := NewEmitter(m.store, sink, sc.GetName(), m.proposer, m.builder, m.logger, emitterCfg)
+	emitter := NewEmitter(m.store, sink, sc.GetName(), m.proposer, m.builder, m.logger, emitterCfg, m.redactor)
 	if m.readSinkCursor != nil {
 		emitter.readCursor = m.readSinkCursor
 	}
@@ -432,7 +439,7 @@ func (m *Manager) reportStartupError(name string, startupErr error, generation u
 	}}
 	ctx, cancel := context.WithTimeout(leaderContext, deliveredCursorUpdateTimeout)
 	defer cancel()
-	if err := NewEmitter(m.store, nil, name, m.proposer, m.builder, m.logger, DefaultEmitterConfig()).proposeSinkUpdate(ctx, update); err != nil {
+	if err := NewEmitter(m.store, nil, name, m.proposer, m.builder, m.logger, DefaultEmitterConfig(), m.redactor).proposeSinkUpdate(ctx, update); err != nil {
 		m.logger.Errorf("Failed to report startup error for sink %q: %v", name, err)
 	}
 }
@@ -474,7 +481,7 @@ func (m *Manager) synchronizeSinkStatus(name string, generation uint64) error {
 	ctx, cancel := context.WithTimeout(leaderContext, deliveredCursorUpdateTimeout)
 	defer cancel()
 
-	return NewEmitter(m.store, nil, name, m.proposer, m.builder, m.logger, DefaultEmitterConfig()).proposeSinkUpdate(ctx,
+	return NewEmitter(m.store, nil, name, m.proposer, m.builder, m.logger, DefaultEmitterConfig(), m.redactor).proposeSinkUpdate(ctx,
 		&raftcmdpb.EventsSinkUpdate{SinkName: name})
 }
 
