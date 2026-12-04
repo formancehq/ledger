@@ -1807,8 +1807,8 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 		if payload == nil {
 			continue
 		}
-		if next, ok := chainBound.nextTxID[ledger]; ok && next > 1 {
-			chainBound.nextTxID[ledger] = next - 1
+		if err := chainBound.rollbackTransactionSlot(ledger); err != nil {
+			return err
 		}
 		if !chainBound.skipMetadataTimeline {
 			for account, metadata := range payload.GetAccountMetadata() {

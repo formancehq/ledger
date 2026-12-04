@@ -1518,6 +1518,39 @@ func TestReconcileMetadataOnlyChainBound_UsesReplayedTransactionID(t *testing.T)
 	requireInvalidSkipEvent(t, events, 40)
 }
 
+func TestReconcileMetadataOnlyChainBound_RestoresDiskTransactionSlot(t *testing.T) {
+	t.Parallel()
+
+	const ledger = "L"
+	execution := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
+		LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+			Ledger: ledger,
+			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+				Data: &raftcmdpb.LedgerApplyOrder_ExecuteNumscript{ExecuteNumscript: &raftcmdpb.ExecuteNumscriptOrder{}},
+			}},
+		},
+	}}
+	item := buildAuditItem(t, 20, execution)
+	items := []*auditpb.AuditItem{buildCreateLedgerItem(t, ledger, 10), item}
+	chainBound := newChainBoundState()
+	chainBound.logEvidence.replay = newTestReplayStore(t)
+	requireCollectExpectedSkippable(t, items, 1, 20, nil, chainBound)
+
+	next, found, err := chainBound.nextTransaction(ledger)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.EqualValues(t, 2, next, "the order fold provisionally allocates a transaction")
+
+	log := applyLog(20, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{
+		AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{},
+	}})
+	require.NoError(t, reconcileReplayedChainBound([]*auditpb.AuditItem{item}, []*raftcmdpb.Order{execution}, []*commonpb.Log{log}, chainBound))
+
+	id, err := allocateChainBoundTxID(ledger, chainBound)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, id, "metadata-only execution must leave the transaction ID available")
+}
+
 func TestReconcileMetadataOnlyChainBound_SortsReplayMutationsBySequence(t *testing.T) {
 	t.Parallel()
 
