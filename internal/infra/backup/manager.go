@@ -149,8 +149,13 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	// Correctness of the upload no longer depends on diffing sizes — the
 	// content-addressed key is the diff.
 	prevManifest := &Manifest{}
+	previousVersion := ""
 	if !prepareOnly {
-		prevManifest, err = ReadManifestOrEmpty(ctx, logger, storage, manifestKey)
+		if conditional, ok := storage.(ConditionalManifestStorage); ok {
+			prevManifest, previousVersion, err = ReadManifestVersioned(ctx, conditional, manifestKey)
+		} else {
+			prevManifest, err = ReadManifestOrEmpty(ctx, logger, storage, manifestKey)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -321,7 +326,12 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 		}, newManifest, nil
 	}
 
-	if err := WriteManifest(ctx, storage, manifestKey, newManifest); err != nil {
+	if conditional, ok := storage.(ConditionalManifestStorage); ok {
+		err = WriteManifestIfVersion(ctx, conditional, manifestKey, newManifest, previousVersion)
+	} else {
+		err = WriteManifest(ctx, storage, manifestKey, newManifest)
+	}
+	if err != nil {
 		return nil, nil, fmt.Errorf("writing manifest: %w", err)
 	}
 

@@ -113,20 +113,34 @@ func TestPublicationRecoveryFencesDelayedPreviousLeader(t *testing.T) {
 		fail := p.GetBatch().GetTechnicalUpdates()[0].GetBackupOrder().GetFail()
 		require.NotNil(t, fail)
 		require.Equal(t, "C", fail.GetFencedManifestVersion())
-		var fenced backupinfra.Manifest
-		require.NoError(t, json.Unmarshal(fail.GetFencedManifestJson(), &fenced))
-		require.NotEmpty(t, fenced.PublicationFence)
-		require.Equal(t, old.Checkpoint.Files, fenced.Checkpoint.Files)
+		require.Empty(t, fail.GetFencedManifestJson(), "the Raft order must stay bounded regardless of manifest size")
 
 		return nil
 	})
 	c := NewCleanup(nil, proposer, nil, nil, logging.Testing())
 	require.NoError(t, c.reconcilePublicationWithStorage(ctx, job, storage))
-	_, version, err := backupinfra.ReadManifestVersioned(ctx, storage, backupinfra.ManifestKey("bucket"))
+	fenced, version, err := backupinfra.ReadManifestVersioned(ctx, storage, backupinfra.ManifestKey("bucket"))
 	require.NoError(t, err)
 	require.Equal(t, "C", version)
+	require.NotEmpty(t, fenced.PublicationFence)
+	require.Equal(t, old.Checkpoint.Files, fenced.Checkpoint.Files)
 	err = backupinfra.WriteManifestIfVersion(ctx, storage, backupinfra.ManifestKey("bucket"), &backupinfra.Manifest{}, "B")
 	require.ErrorIs(t, err, backupinfra.ErrManifestVersionChanged, "delayed prior leader must be fenced")
+}
+
+func TestPublicationRecoveryFencedFailStaysBelowRaftFrame(t *testing.T) {
+	storage := newRemoteStorage()
+	old := &backupinfra.Manifest{Checkpoint: &backupinfra.CheckpointManifest{Timestamp: strings.Repeat("x", 65<<20)}}
+	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey("bucket"), old))
+	job, _ := publicationTestJob(t, "B")
+	proposer := NewMockProposer(gomock.NewController(t))
+	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, p *raftcmdpb.Proposal) error {
+		require.NotNil(t, p.GetBatch().GetTechnicalUpdates()[0].GetBackupOrder().GetFail())
+		require.Less(t, p.SizeVT(), 64<<20, "fenced failure must fit the peer frame despite a large previous manifest")
+
+		return nil
+	})
+	require.NoError(t, NewCleanup(nil, proposer, nil, nil, logging.Testing()).reconcilePublicationWithStorage(t.Context(), job, storage))
 }
 
 func TestPublicationRecoveryFencesMissingFirstManifest(t *testing.T) {

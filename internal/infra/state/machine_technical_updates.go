@@ -31,7 +31,8 @@ import (
 //
 // Backup lifecycle handlers (BackupOrder / IncrementalBackupOrder) return
 // the typed sentinels ErrBackupInProgress / ErrBackupJobNotFound /
-// ErrBackupJobIDCollision directly; machine.applyProposal recognises
+// ErrBackupJobIDCollision / ErrBackupPublicationMustBeFenced directly;
+// machine.applyProposal recognises
 // those and converts them into ApplyResult.Error so the proposer learns
 // about the rejection without an FSM-level abort.
 func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, batch *dal.WriteSession, raftIndex uint64, proposal *raftcmdpb.Proposal) error {

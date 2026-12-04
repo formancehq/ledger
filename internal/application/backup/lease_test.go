@@ -22,8 +22,9 @@ func TestExecutorRegistryRemoteLeaseGenerationAndExpiry(t *testing.T) {
 	stale := ExecutorLease{JobID: 7, StartIndex: 41, ExecutorNode: 2}
 	job := &raftcmdpb.BackupJob{JobId: token.JobID, StartedAtAppliedIndex: token.StartIndex, ExecutorNodeId: token.ExecutorNode}
 
-	require.True(t, r.GrantRemote(token, 10*time.Second))
-	require.False(t, r.GrantRemote(token, 10*time.Second))
+	require.True(t, r.tryRegister(token.JobID))
+	require.True(t, r.PromoteRemote(token, 10*time.Second))
+	require.False(t, r.PromoteRemote(token, 10*time.Second))
 	require.True(t, r.IsAliveJob(job))
 	require.False(t, r.RenewRemote(stale, 10*time.Second))
 	r.RevokeRemote(stale)
@@ -38,6 +39,25 @@ func TestExecutorRegistryRemoteLeaseGenerationAndExpiry(t *testing.T) {
 	require.False(t, r.IsAliveJob(job))
 }
 
+func TestExecutorRegistryCoordinatorOwnsCompletedRemoteJob(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(100, 0)
+	r := NewExecutorRegistry()
+	r.now = func() time.Time { return now }
+	token := ExecutorLease{JobID: 7, StartIndex: 42, ExecutorNode: 2}
+	job := &raftcmdpb.BackupJob{JobId: token.JobID, StartedAtAppliedIndex: token.StartIndex, ExecutorNodeId: token.ExecutorNode}
+	require.True(t, r.tryRegister(token.JobID))
+	require.True(t, r.PromoteRemote(token, 10*time.Second))
+	require.False(t, r.TakeOverRemote(ExecutorLease{JobID: 7, StartIndex: 41, ExecutorNode: 2}))
+	require.True(t, r.TakeOverRemote(token))
+	now = now.Add(time.Hour)
+	require.True(t, r.IsAliveJob(job), "coordinator remains live after follower heartbeat expires")
+	r.RevokeRemote(token)
+	require.True(t, r.IsAliveJob(job))
+	r.deregister(token.JobID)
+	require.False(t, r.IsAliveJob(job))
+}
+
 func TestExecutorRegistryRemoteLeaseClearedOnLeadershipChange(t *testing.T) {
 	t.Parallel()
 	r := NewExecutorRegistry()
@@ -45,7 +65,8 @@ func TestExecutorRegistryRemoteLeaseClearedOnLeadershipChange(t *testing.T) {
 	o.OnLeadershipChange(true)
 	token := ExecutorLease{JobID: 7, StartIndex: 42, ExecutorNode: 2}
 	job := &raftcmdpb.BackupJob{JobId: token.JobID, StartedAtAppliedIndex: token.StartIndex, ExecutorNodeId: token.ExecutorNode}
-	require.True(t, r.GrantRemote(token, time.Hour))
+	require.True(t, r.tryRegister(token.JobID))
+	require.True(t, r.PromoteRemote(token, time.Hour))
 	require.True(t, r.IsAliveJob(job))
 	o.OnLeadershipChange(false)
 	require.False(t, r.IsAliveJob(job))
@@ -55,7 +76,8 @@ func TestExecutorRegistryRemoteLeaseClearedOnLeadershipChange(t *testing.T) {
 func TestCleanupKeepsLiveRemoteExecutor(t *testing.T) {
 	t.Parallel()
 	r := NewExecutorRegistry()
-	require.True(t, r.GrantRemote(ExecutorLease{JobID: 7, StartIndex: 42, ExecutorNode: 2}, time.Hour))
+	require.True(t, r.tryRegister(7))
+	require.True(t, r.PromoteRemote(ExecutorLease{JobID: 7, StartIndex: 42, ExecutorNode: 2}, time.Hour))
 	ctrl := gomock.NewController(t)
 	provider := NewMockStaleProvider(ctrl)
 	job := runningJob(7, raftcmdpb.BackupKind_BACKUP_KIND_FULL)
@@ -71,7 +93,8 @@ func TestCleanupKeepsLiveRemoteExecutor(t *testing.T) {
 func TestCleanupFailsJobWithStaleRemoteGeneration(t *testing.T) {
 	t.Parallel()
 	r := NewExecutorRegistry()
-	require.True(t, r.GrantRemote(ExecutorLease{JobID: 7, StartIndex: 41, ExecutorNode: 2}, time.Hour))
+	require.True(t, r.tryRegister(7))
+	require.True(t, r.PromoteRemote(ExecutorLease{JobID: 7, StartIndex: 41, ExecutorNode: 2}, time.Hour))
 	ctrl := gomock.NewController(t)
 	provider := NewMockStaleProvider(ctrl)
 	job := runningJob(7, raftcmdpb.BackupKind_BACKUP_KIND_FULL)

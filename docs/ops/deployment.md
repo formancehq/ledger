@@ -1472,8 +1472,13 @@ Monitor `backup executor selected`, `Backup diff computed`,
 `executorNodeID`, `filesUploaded`, and `totalFiles` to measure reuse.
 `--backup-history-limit` defaults to 100 terminal jobs. With the Kubernetes
 Operator, set `Cluster.spec.backupHistoryLimit` (minimum 1) and increase
-`Cluster.spec.clusterPolicyRevision` in the same update. When running the server
-directly, change the flag with a higher `--cluster-policy-revision`; the
+`Cluster.spec.clusterPolicyRevision` in the same update, **after** every voter
+has upgraded and `BackupNodeAffinity` has activated. During a mixed-version
+rollout, an older leader can commit the higher policy revision while ignoring
+the new limit. If this already happened, increase the revision again after
+activation so the limit is applied. When running the server
+directly, change the flag with a higher `--cluster-policy-revision` after the
+same activation point; the
 committed policy controls deterministic
 pruning on all nodes. Read the bounded summaries through
 `ClusterService.ListBackupHistory` with cluster read access.
