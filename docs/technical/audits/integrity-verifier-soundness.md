@@ -95,7 +95,7 @@ later deltas, moves and deletes, and confirm a missing volume stays absent.
 | --- | --- |
 | Pass selection and verdict | `internal/application/check/checker.go`: trace `Check`, every comparison and early exit. Inventory current calls, not a frozen count from the documentation table. `Check` returns execution errors and emits corruption through its callback; progress and a nil return are not alone a healthy verdict. |
 | Source chain and bounds | `verifyAuditHashChain`, `newProposalBoundaryReader`, `internal/query/audit.go`, `log.go`, `applied_proposal.go`, `internal/infra/state/audit_envelope.go`, `batch.go`, `machine.go`: identify entry/item/log/proposal key ranges and cardinalities, hash inputs and the verified source of replay inputs. Include first/last inclusivity and iterator terminal errors. |
-| Reconstruction | `checker.go`, `audit_expectation.go`, `projection_merge.go`, `replay_store.go`, `internal/domain/replay/`, `internal/domain/processing/processor*.go`: establish order-to-log-to-projection provenance. Inspect producer code to establish semantics and correlated defects, without treating producer agreement as an independent oracle. |
+| Reconstruction | `checker.go`, `audit_expectation.go`, `projection_merge.go`, `replay_store.go`, `auditreplay/replayer.go`, `internal/infra/state/isolated_order_executor.go`, `internal/domain/replay/`, `internal/domain/processing/processor*.go`: establish order-to-log-to-projection provenance. Inspect producer code to establish semantics and correlated defects, without treating producer agreement as an independent oracle. |
 | Projection coverage | Inventory volumes, metadata, transactions and post-commit volumes, reversions, exclusions, idempotency outcomes, indexes, mirror position, numscript content/latest pointers, ledger presence/schema/account types/boundaries/references, signing and query checkpoints from actual calls. For query checkpoints include live rows, the next-ID allocator and schedule; derive the allocator from all audited creations even after deletion, and fold schedule set/delete in order. Map each field to expected-source and stored-row scans, including deletion and unmatched rows. This discovery list must be refreshed on the audited SHA. |
 | Storage boundary | `internal/storage/dal/`, `internal/infra/attributes/`: primary snapshot and cursor semantics. The checker does not read peer-store data for a verdict. Broad globs are counterevidence sources, not a general storage or index audit. |
 | Result consumption | `internal/adapter/grpc/server_bucket.go` (`CheckStore`), `server_restore.go` (`CheckRestore`), `cmd/ledgerctl/store/check.go`, `bootstrap.go`: trace events, transport errors and final decisions. A staged store has no peer readstore; it cannot certify peer contents. Restore correctness itself belongs to the persistence domain. |
@@ -137,10 +137,10 @@ this manifest.
 
 Trace the replay-specific backend in `internal/application/check/auditreplay`
 from the checker-owned scratch store and cache configuration through the
-isolated replayer's derived-store initialization. The `WriteSet` remains private
+`IsolatedOrderExecutor` derived-store initialization. The `WriteSet` remains private
 to `internal/infra/state`. Follow the default live `WriteSet` too:
 its `KeyStore` must not acquire scratch-store read-through. Filter sizing and
-replay rotation affect only resource use; Bloom positives still consult Pebble,
+replay rotation affect only resource use; Bloom positives still consult the ordered scratch store,
 and a negative result is sound only for an initially empty scratch store whose
 successful writes are all tracked across rotations. Use the rotation fixtures
 in `auditreplay/replayer_test.go` and the read-through fixture in
@@ -224,10 +224,11 @@ format, snapshot or peer-store read, and leaves alignment rules unchanged.
 ## Ledger policy evidence
 
 `internal/application/check/ledger_policy.go` verifies canonical `SubAttrLedger`
-and global `SubGlobLedgerInfo` separately against ledger information exported
-by `internal/infra/state/audit_replay.go`. The existing isolated FSM replay is
-fed successful chain-verified audit proposals; stored logs and either stored
-ledger projection are not its policy oracle. Record actual persisted keys as
+and global `SubGlobLedgerInfo` separately against the canonical scratch policy
+read through `auditreplay.Result.Reader`. `auditreplay.Replayer` submits
+successful chain-verified proposals to `state.IsolatedOrderExecutor`, which
+commits their projections through the canonical write set. Neither stored
+logs nor either stored ledger projection seed the expected policy. Record actual persisted keys as
 well as embedded names. Agreement between the two stored copies is insufficient
 when both are corrupted.
 
@@ -258,8 +259,8 @@ changes verification only, with no persisted format or apply-semantic change.
 ## Allocation-boundary and audit-item evidence
 
 `compareBoundaries` must receive `nextTransactionId` and `nextLogId` solely from
-the completed existing `AuditReplayer` store after successful chain-verified
-history. Stored logs, live boundaries and a separate unchecked serialized-order
+ordered scratch rows read through `auditreplay.Result.Reader` after
+successful chain-verified history. Stored logs, live boundaries and a separate unchecked serialized-order
 scan are not allocation oracles. An incomplete chain or replay suppresses final
 boundary comparison rather than comparing prefix state with the final store.
 A successful chain-verified entry with an undecodable or typeless order must
@@ -294,8 +295,8 @@ incomplete replay and cancellation.
 
 The operational budget is one linear retained-item traversal, with one parent
 lookup per distinct encountered sequence and only the previous parent cached,
-plus `O(ledgers)` boundary export from the existing replay. Check deterministic
-cost shape and representative benchmark evidence; an extreme sparse parent
+plus a streaming merge of the live and scratch boundary rows. Check
+deterministic cost shape and representative benchmark evidence; an extreme sparse parent
 sequence must not induce absent-sequence enumeration. No additional business
 replay, persisted/wire/hash change or migration is authorized, and protocol
 revision remains `40`. Bare-prefix boundary-row coverage and stream send-error
