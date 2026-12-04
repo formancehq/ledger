@@ -137,7 +137,11 @@ var _ = Describe("Read attestation", Ordered, func() {
 		Expect(signing.VerifyReadAttestation(forged, publicKey)).To(MatchError(ContainSubstring("verification failed")))
 
 		altered := attestation.CloneVT()
-		altered.LogSequence++
+		Expect(altered.GetResults()).NotTo(BeEmpty())
+		Expect(altered.GetResults()[0].GetVolumes()).NotTo(BeEmpty())
+		amount := altered.GetResults()[0].GetVolumes()[0].GetInput().GetMagnitude()
+		Expect(amount).NotTo(BeEmpty())
+		amount[0] ^= 1 // Only the aggregate changes; request and cut stay fixed.
 		payload, err = altered.MarshalVT()
 		Expect(err).To(Succeed())
 		forged.Payload = payload

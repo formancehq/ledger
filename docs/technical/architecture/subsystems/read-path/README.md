@@ -24,7 +24,7 @@ their general materializing path.
 | [read-snapshot-consistency.md](read-snapshot-consistency.md) | Single-snapshot rule for controller reads that stitch LedgerInfo with attribute data. |
 | [readstore-event-keys.md](readstore-event-keys.md) | Shared decoding and pinned resolution of metadata, existence, and account-by-asset events; lease-bounded reclamation and edge-triggered GC cycles. |
 | [prepared-queries.md](prepared-queries.md) | Named pre-validated query templates: atomic target/filter updates, filter DSL, execution, shared LIST page-size limits, unfiltered volume aggregation, bloom acceleration. |
-| [batch-aggregate-volumes.md](batch-aggregate-volumes.md) | `BatchAggregateVolumes`: several AggregateVolumes items, on any ledgers of the bucket, at one cut. Shared handle and index snapshot, per-ledger liveness re-check, cancellation and lock hold, rolling upgrades. |
+| [batch-aggregate-volumes.md](batch-aggregate-volumes.md) | `BatchAggregateVolumes`: several aggregate items at one cut, shared handle and index snapshot, cancellation, optional signed read attestation, and rolling upgrades. |
 | [query-checkpoints.md](query-checkpoints.md) | Point-in-time snapshots, per-replica readiness, historical replay results, concurrent deletion, and safe cron scheduling. |
 | [typed-metadata.md](typed-metadata.md) | Typed values, immutable primary metadata, declared schemas, and versioned index coercion. |
 | [query-filter.md](query-filter.md) | Canonical HTTP QueryFilter surface: dual-format filter, parameter classification, textual/structured field parity and operator asymmetries, date coercion, AND-combination, audit field resolution. |
