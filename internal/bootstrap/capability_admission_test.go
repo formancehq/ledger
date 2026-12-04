@@ -30,8 +30,7 @@ func TestStrictSigningKeyCreateRollingAdmission(t *testing.T) {
 			RegisterSigningKey: &raftcmdpb.RegisterSigningKeyOrder{KeyId: "k"},
 		}}},
 	}}}}}
-	_, err := capabilities.PrepareProposal(command)
-	require.NoError(t, err)
+	command.RequiredCapabilities = []uint32{uint32(capabilities.StrictSigningKeyCreate)}
 	proposal, err := node.NewProposal(1, command)
 	require.NoError(t, err)
 	supported := []capabilities.CapabilityID{capabilities.StrictAccountTypes, capabilities.StrictSigningKeyCreate}
@@ -79,8 +78,7 @@ func TestProposalCapabilityAdmissionRecoversActiveWithoutIntent(t *testing.T) {
 	t.Parallel()
 	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}}}
 	command := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{capabilityTransactionOrder("l")}}
-	_, err := capabilities.PrepareProposal(command)
-	require.NoError(t, err)
+	command.RequiredCapabilities = []uint32{uint32(capabilities.StrictAccountTypes)}
 	proposal, err := node.NewProposal(1, command)
 	require.NoError(t, err)
 	supported := []capabilities.CapabilityID{capabilities.StrictAccountTypes}
@@ -160,8 +158,7 @@ func TestCapabilityActivationBarrierUntilCommitAfterDrain(t *testing.T) {
 		inactive.CapabilityActivations[0].Active = true
 		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, proposal, members, 1, supported), "a prepared unmarked proposal retains its selected semantics")
 		marked := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{capabilityTransactionOrder("ledger")}}
-		_, err = capabilities.PrepareProposal(marked)
-		require.NoError(t, err)
+		marked.RequiredCapabilities = []uint32{uint32(capabilities.StrictAccountTypes)}
 		activeProposal, err := node.NewProposal(4, marked)
 		require.NoError(t, err)
 		require.NoError(t, validateProposalCapabilityAdmissionWithSupported(inactive, activeProposal, members, 1, supported))

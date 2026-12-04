@@ -46,8 +46,7 @@ func TestProposalSerializesPreparedCapabilityAfterPredictedIndex(t *testing.T) {
 			}},
 		}},
 	}}}
-	_, err := capabilities.PrepareProposal(command)
-	require.NoError(t, err)
+	command.RequiredCapabilities = []uint32{uint32(capabilities.StrictAccountTypes)}
 	proposal, err := NewProposal(1, command)
 	require.NoError(t, err)
 	proposal.SetPredictedIndex(42)

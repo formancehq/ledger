@@ -117,54 +117,6 @@ func TestEvaluateAllowsActiveCapabilityWhenAllMembersAdvertiseAndReachIt(t *test
 	require.Empty(t, decision.Blockers)
 }
 
-func TestPrepareProposalClearsFutureDeclarations(t *testing.T) {
-	proposal := &raftcmdpb.Proposal{RequiredCapabilities: []uint32{99}}
-	prepared, err := PrepareProposal(proposal)
-	require.NoError(t, err)
-	require.Empty(t, prepared.RequiredCapabilities())
-	require.Empty(t, proposal.GetRequiredCapabilities())
-}
-
-func TestPrepareProposalMarksTransactionSemantics(t *testing.T) {
-	t.Parallel()
-	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
-			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
-		}},
-	}}}
-	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}}}
-	prepared, err := PrepareProposal(proposal)
-	require.NoError(t, err)
-	require.Equal(t, []CapabilityID{StrictAccountTypes}, prepared.RequiredCapabilities())
-	require.Equal(t, []uint32{uint32(StrictAccountTypes)}, proposal.GetRequiredCapabilities())
-	order.GetLedgerScoped().GetApply().Data = &raftcmdpb.LedgerApplyOrder_ExecuteNumscript{ExecuteNumscript: &raftcmdpb.ExecuteNumscriptOrder{}}
-	prepared, err = PrepareProposal(proposal)
-	require.NoError(t, err)
-	require.Equal(t, []CapabilityID{StrictAccountTypes}, prepared.RequiredCapabilities())
-}
-
-func TestPrepareProposalMarksOnlyTransactionInMixedBatch(t *testing.T) {
-	t.Parallel()
-	create := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-		Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
-	}}}
-	transaction := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
-			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
-		}},
-	}}}
-	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{create, transaction}}}}
-	prepared, err := PrepareProposal(proposal)
-	require.NoError(t, err)
-	require.Equal(t, []CapabilityID{StrictAccountTypes}, prepared.RequiredCapabilities())
-	require.Equal(t, []uint32{1}, proposal.GetRequiredCapabilities())
-	proposal.GetBatch().Orders = []*raftcmdpb.Order{create}
-	prepared, err = PrepareProposal(proposal)
-	require.NoError(t, err)
-	require.Empty(t, prepared.RequiredCapabilities())
-	require.Empty(t, proposal.GetRequiredCapabilities())
-}
-
 func TestStrictAccountTypesActivation(t *testing.T) {
 	t.Parallel()
 	member := Member{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()}
@@ -176,23 +128,9 @@ func TestStrictAccountTypesActivation(t *testing.T) {
 	require.False(t, Evaluate(state, []CapabilityID{StrictAccountTypes}, true, []Member{member}).Allowed)
 }
 
-func TestRevertCapabilityUsesDistinctIDAndPreservesStrictDeclaration(t *testing.T) {
+func TestRevertCapabilityUsesDistinctID(t *testing.T) {
 	t.Parallel()
-	revert := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
-			Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: &raftcmdpb.RevertTransactionOrder{}},
-		}},
-	}}}
-	transaction := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-		Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
-			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
-		}},
-	}}}
-	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{revert, transaction}}}}
-	prepared, err := PrepareProposal(proposal)
-	require.NoError(t, err)
-	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder, TransactionUpdatedAt}, prepared.RequiredCapabilities())
-	require.Equal(t, []uint32{1, 3, 6}, proposal.GetRequiredCapabilities())
+	require.NotEqual(t, RevertReversePostingOrder, TransactionUpdatedAt)
 	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, TransactionUpdatedAt}, SupportedIDs())
 }
 

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -25,16 +24,6 @@ const (
 	RevertReversePostingOrder CapabilityID = 3
 	TransactionUpdatedAt      CapabilityID = 6
 )
-
-// PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
-type PreparedProposal struct {
-	required []CapabilityID
-}
-
-// RequiredCapabilities returns a defensive copy of the derived declaration.
-func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
-	return slices.Clone(p.required)
-}
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
@@ -165,31 +154,6 @@ func Requires(id CapabilityID, order *raftcmdpb.Order) bool {
 	default:
 		return false
 	}
-}
-
-// PrepareProposal stamps all semantic dependencies, regardless of activation.
-// It is used by tests that construct a committed proposal directly.
-func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
-	if proposal == nil {
-		return PreparedProposal{}, fmt.Errorf("%w: nil proposal", ErrInvalidDeclaration)
-	}
-	proposal.RequiredCapabilities = nil
-	var required []CapabilityID
-	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictAccountTypes) {
-		required = append(required, StrictAccountTypes)
-	}
-	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictSigningKeyCreate) {
-		required = append(required, StrictSigningKeyCreate)
-	}
-	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresRevertReversePostingOrder) {
-		required = append(required, RevertReversePostingOrder)
-	}
-	if slices.ContainsFunc(proposals.BatchOrders(proposal), UpdatesExistingTransaction) {
-		required = append(required, TransactionUpdatedAt)
-	}
-	proposal.RequiredCapabilities = IDsAsUint32(required)
-
-	return PreparedProposal{required: required}, nil
 }
 
 func (s State) Validate() error {

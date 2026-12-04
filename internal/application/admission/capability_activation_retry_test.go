@@ -26,7 +26,10 @@ func TestProductionAdmissionDeclaresMixedBatchCapabilitiesOnce(t *testing.T) {
 	store := createTestStore(t)
 	policy, err := query.ReadClusterPolicy(store)
 	require.NoError(t, err)
-	policy.CapabilityActivations = []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}}
+	policy.CapabilityActivations = []*commonpb.CapabilityActivation{
+		{Id: uint32(capabilities.StrictAccountTypes), Active: true},
+		{Id: uint32(capabilities.TransactionUpdatedAt), Active: true},
+	}
 	batch := store.OpenWriteSession()
 	require.NoError(t, state.SaveClusterPolicy(batch, policy))
 	require.NoError(t, batch.Commit())
@@ -35,7 +38,7 @@ func TestProductionAdmissionDeclaresMixedBatchCapabilitiesOnce(t *testing.T) {
 	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, proposal *node.Proposal) (*futures.Future[state.ApplyResult], error) {
 		decoded := new(raftcmdpb.Proposal)
 		require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
-		require.Equal(t, []uint32{1, 3}, decoded.GetRequiredCapabilities())
+		require.Equal(t, []uint32{1, 3, 6}, decoded.GetRequiredCapabilities())
 		require.Len(t, decoded.GetBatch().GetOrders(), 3)
 		proposal.Resolve(nil, nil)
 		future := futures.New[state.ApplyResult]()
