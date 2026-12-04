@@ -123,6 +123,10 @@ type PreparedQueryTargetRequired struct{ FieldError }
 
 func (e *PreparedQueryTargetRequired) Unwrap() error { return &e.FieldError }
 
+type PreparedQueryTargetUnsupported struct{ FieldError }
+
+func (e *PreparedQueryTargetUnsupported) Unwrap() error { return &e.FieldError }
+
 type SigningKeyInvalidLength struct{ FieldError }
 
 func (e *SigningKeyInvalidLength) Unwrap() error { return &e.FieldError }
