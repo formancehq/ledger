@@ -30,9 +30,12 @@ succeeds; on timeout the follower reports failure and the leader records a
 failed job. If the failure report cannot be written, the unrenewed
 45-second lease expires instead.
 The leader alone validates that result and conditionally publishes the manifest
-using the previous ETag. It then proposes `BackupOrder.Complete`. A follower
-never publishes the manifest or deletes objects. If the selected node cannot
-start, loses its heartbeat, or fails, the leader proposes Fail and returns the
+using the previous ETag. Before committing the publication intent, it checks
+every referenced object key with at most 16 concurrent existence requests; a
+missing object or failed check prevents publication. It then proposes
+`BackupOrder.Complete`. A follower never publishes the manifest or deletes
+objects. If the selected node cannot start, loses its heartbeat, or fails, the
+leader proposes Fail and returns the
 error. An unreachable member remains the preferred executor, so its next
 attempt also fails visibly. Once Raft removes that member, the leader selects
 itself for the next backup; successful publication then records the leader as
