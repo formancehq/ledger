@@ -19,21 +19,6 @@ type AndIterator[D Direction] struct {
 	onSkip func()
 }
 
-func newAndIterator[D Direction](children []Iterator[D]) *AndIterator[D] {
-	return &AndIterator[D]{children: children, cmp: comparator[D]()}
-}
-
-// NewAndIterator creates an ascending AND over the given children.
-// At least two children are expected.
-func NewAndIterator(children ...EntityIterator) *AndIterator[Asc] {
-	return newAndIterator(children)
-}
-
-// NewReverseAndIterator creates a descending AND over the given children.
-func NewReverseAndIterator(children ...ReverseIterator) *AndIterator[Desc] {
-	return newAndIterator(children)
-}
-
 // SetOnSkip registers a callback fired each time the converge loop discards
 // a candidate (a row held by some child that was not present in all others).
 // Nil disables the callback.
@@ -177,12 +162,10 @@ func (it *AndIterator[D]) converge() bool {
 	}
 }
 
-// And creates an AND over children travelling in D's direction. It is the
-// entry point the direction-generic query compiler uses; NewAndIterator and
-// NewReverseAndIterator are the non-generic spellings for callers that know
-// their direction statically.
-func And[D Direction](children []Iterator[D]) *AndIterator[D] {
-	return newAndIterator(children)
+// And creates an AND over children travelling in D's direction. At least two
+// children are expected.
+func And[D Direction](children ...Iterator[D]) *AndIterator[D] {
+	return &AndIterator[D]{children: children, cmp: comparator[D]()}
 }
 
 // Direction is the compile-time direction witness; see Iterator.Direction.

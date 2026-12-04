@@ -298,7 +298,7 @@ func compileAnd[D readstore.Direction](ctx *compileCtx, and *commonpb.AndFilter)
 		return children[0], nil
 	}
 
-	andIter := readstore.And(children)
+	andIter := readstore.And(children...)
 
 	stats := &IteratorStats{
 		Label:    dirName[D]("AndIterator"),
@@ -342,7 +342,7 @@ func compileOr[D readstore.Direction](ctx *compileCtx, or *commonpb.OrFilter) (r
 		return children[0], nil
 	}
 
-	orIter := readstore.Or(children)
+	orIter := readstore.Or(children...)
 
 	return track[D](orIter, ctx.profile, &IteratorStats{
 		Label:    dirName[D]("OrIterator"),
@@ -953,7 +953,7 @@ func compileExistsCondition[D readstore.Direction](ctx *compileCtx, mc *metadata
 		nullStats = ctx.profile.Root
 	}
 
-	orIter := readstore.Or([]readstore.Iterator[D]{nonNullTracked, nullTracked})
+	orIter := readstore.Or[D](nonNullTracked, nullTracked)
 
 	return track[D](orIter, ctx.profile, &IteratorStats{
 		Label:    fmt.Sprintf("%s(eidx:%s:%s:%s exists)", dirName[D]("OrIterator"), ctx.ledgerName, mc.namespace, mc.metaKey),
@@ -1015,16 +1015,15 @@ func compileAddressPrefix[D readstore.Direction](ctx *compileCtx, addrPrefix str
 		}), nil
 	}
 
-	// TRANSACTIONS target: translate matching accounts -> transaction IDs. The
-	// union materializes, so its account input is ascending in both directions.
-	accountIter, err := readstore.NewPebbleAccountPrefixIterator(ctx.pebbleReader, ctx.ledgerName, addrPrefix)
+	// TRANSACTIONS target: translate matching accounts -> transaction IDs.
+	accountIter, err := leavesFor[D]().accountPrefix(ctx, addrPrefix)
 	if err != nil {
-		return nil, fmt.Errorf("creating account prefix iterator: %w", err)
+		return nil, creatingErr[D]("account prefix iterator", err)
 	}
 
-	trackedAccount := track[readstore.Asc](accountIter, ctx.profile, &IteratorStats{
-		Label:  fmt.Sprintf("PebbleAccountIterator(%s:%s*)", ctx.ledgerName, addrPrefix),
-		Kind:   "PebbleAccount",
+	trackedAccount := track[D](accountIter, ctx.profile, &IteratorStats{
+		Label:  fmt.Sprintf("%s(%s:%s*)", dirName[D]("PebbleAccountIterator"), ctx.ledgerName, addrPrefix),
+		Kind:   dirName[D]("PebbleAccount"),
 		Prefix: "pebble:attributes",
 	})
 
@@ -1033,7 +1032,7 @@ func compileAddressPrefix[D readstore.Direction](ctx *compileCtx, addrPrefix str
 		accountStats = ctx.profile.Root
 	}
 
-	addrTxIter := leavesFor[D]().addressTx(ctx, trackedAccount, addressRolePrefix(role))
+	addrTxIter := readstore.AddressTx[D](ctx.indexReader, ctx.kb, ctx.ledgerName, trackedAccount, addressRolePrefix(role))
 
 	return track[D](addrTxIter, ctx.profile, &IteratorStats{
 		Label:    fmt.Sprintf("%s(%s)", dirName[D]("AddressTxIterator"), ctx.ledgerName),
@@ -1064,9 +1063,9 @@ func compileAddressExact[D readstore.Direction](ctx *compileCtx, exactAddr strin
 		}), nil
 	}
 	// TRANSACTIONS target: wrap single account in the account→tx union.
-	singleIter := readstore.NewSliceIterator([][]byte{[]byte(exactAddr)})
-	trackedSingle := track[readstore.Asc](singleIter, ctx.profile, &IteratorStats{
-		Label: fmt.Sprintf("SliceIterator(exact:%s)", exactAddr),
+	singleIter := readstore.Slice[D]([][]byte{[]byte(exactAddr)})
+	trackedSingle := track[D](singleIter, ctx.profile, &IteratorStats{
+		Label: fmt.Sprintf("%s(exact:%s)", dirName[D]("SliceIterator"), exactAddr),
 		Kind:  "Slice",
 	})
 
@@ -1075,7 +1074,7 @@ func compileAddressExact[D readstore.Direction](ctx *compileCtx, exactAddr strin
 		singleStats = ctx.profile.Root
 	}
 
-	addrTxIter := leavesFor[D]().addressTx(ctx, trackedSingle, addressRolePrefix(role))
+	addrTxIter := readstore.AddressTx[D](ctx.indexReader, ctx.kb, ctx.ledgerName, trackedSingle, addressRolePrefix(role))
 
 	return track[D](addrTxIter, ctx.profile, &IteratorStats{
 		Label:    fmt.Sprintf("%s(%s)", dirName[D]("AddressTxIterator"), ctx.ledgerName),

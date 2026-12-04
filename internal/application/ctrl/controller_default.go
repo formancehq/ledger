@@ -961,7 +961,7 @@ func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName 
 
 	var iter = compiled
 	if horizonKeep != nil {
-		iter = readstore.NewFilterIterator(compiled, horizonKeep)
+		iter = readstore.Filter(compiled, horizonKeep)
 	}
 	defer iter.Close()
 
@@ -1730,7 +1730,7 @@ func (ctrl *DefaultController) paginateLogIDs(handle *dal.ReadHandle, snap *pebb
 			return nil, fmt.Errorf("compiling log filter: %w", err)
 		}
 
-		iter := readstore.NewFilterReverseIterator(compiled, keep)
+		iter := readstore.Filter(compiled, keep)
 		defer iter.Close()
 
 		logIDs, _, err := readstore.PaginateReverse(iter, pageSize, after)
@@ -1746,7 +1746,7 @@ func (ctrl *DefaultController) paginateLogIDs(handle *dal.ReadHandle, snap *pebb
 		return nil, fmt.Errorf("compiling log filter: %w", err)
 	}
 
-	iter := readstore.NewFilterIterator(compiled, keep)
+	iter := readstore.Filter(compiled, keep)
 	defer iter.Close()
 
 	logIDs, _, err := readstore.PaginateForward(iter, pageSize, after)

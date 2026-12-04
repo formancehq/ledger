@@ -19,22 +19,6 @@ type NotIterator[D Direction] struct {
 	exhausted bool
 }
 
-func newNotIterator[D Direction](universe, child Iterator[D]) *NotIterator[D] {
-	return &NotIterator[D]{universe: universe, child: child, cmp: comparator[D]()}
-}
-
-// NewNotIterator creates an ascending NOT.
-// universe is the full set of entities (e.g. existence index); child is the
-// set to exclude.
-func NewNotIterator(universe, child EntityIterator) *NotIterator[Asc] {
-	return newNotIterator[Asc](universe, child)
-}
-
-// NewReverseNotIterator creates a descending NOT.
-func NewReverseNotIterator(universe, child ReverseIterator) *NotIterator[Desc] {
-	return newNotIterator[Desc](universe, child)
-}
-
 // catchUpChild advances child until it is no longer behind uv.
 func (it *NotIterator[D]) catchUpChild(uv []byte) {
 	for !it.childDone && it.cmp(it.childVal, uv) < 0 {
@@ -147,10 +131,11 @@ func (it *NotIterator[D]) Close() {
 	it.child.Close()
 }
 
-// Not creates a NOT over operands travelling in D's direction. See And for
-// why both a generic and a named spelling exist.
+// Not creates a NOT over operands travelling in D's direction. universe is
+// the full set of entities (e.g. existence index); child is the set to
+// exclude.
 func Not[D Direction](universe, child Iterator[D]) *NotIterator[D] {
-	return newNotIterator[D](universe, child)
+	return &NotIterator[D]{universe: universe, child: child, cmp: comparator[D]()}
 }
 
 // Direction is the compile-time direction witness; see Iterator.Direction.

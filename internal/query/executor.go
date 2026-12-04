@@ -206,7 +206,7 @@ func Execute(
 
 		var iter = compiled
 		if keep != nil {
-			iter = readstore.NewFilterReverseIterator(compiled, keep)
+			iter = readstore.Filter(compiled, keep)
 		}
 		defer iter.Close()
 
@@ -222,7 +222,7 @@ func Execute(
 
 	var iter = compiled
 	if keep != nil {
-		iter = readstore.NewFilterIterator(compiled, keep)
+		iter = readstore.Filter(compiled, keep)
 	}
 	defer iter.Close()
 

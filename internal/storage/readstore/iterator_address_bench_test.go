@@ -66,7 +66,7 @@ func benchmarkAddressTxUnion(b *testing.B, cfg addressTxUnionBench) {
 	b.ReportAllocs()
 
 	for b.Loop() {
-		it := NewAddressTxIterator(s.DB(), kb, "l", newAliasingIter(addrs...), cfg.prefix)
+		it := AddressTx[Asc](s.DB(), kb, "l", newAliasingIter(addrs...), cfg.prefix)
 
 		read := 0
 		for read < addressTxPageSize && it.Next() {

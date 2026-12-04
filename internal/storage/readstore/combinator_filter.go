@@ -21,16 +21,9 @@ type FilterIterator[D Direction] struct {
 	err   error
 }
 
-// NewFilterIterator wraps an ascending inner so only entities admitted by
-// keep surface.
-func NewFilterIterator(inner EntityIterator, keep func(entity []byte) (bool, error)) *FilterIterator[Asc] {
-	return &FilterIterator[Asc]{inner: inner, keep: keep}
-}
-
-// NewFilterReverseIterator wraps a descending inner so only entities admitted
-// by keep surface.
-func NewFilterReverseIterator(inner ReverseIterator, keep func(entity []byte) (bool, error)) *FilterIterator[Desc] {
-	return &FilterIterator[Desc]{inner: inner, keep: keep}
+// Filter wraps inner so only entities admitted by keep surface.
+func Filter[D Direction](inner Iterator[D], keep func(entity []byte) (bool, error)) *FilterIterator[D] {
+	return &FilterIterator[D]{inner: inner, keep: keep}
 }
 
 // settle advances inner until it rests on an admitted entity. ok is the

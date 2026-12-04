@@ -92,7 +92,7 @@ func newMergedAccountIterator(reader dal.PebbleReader, ledgerName string, addrPr
 		return nil, err
 	}
 
-	return NewOrIterator(vIter, mIter), nil
+	return Or[Asc](vIter, mIter), nil
 }
 
 func (it *PebbleAccountIterator) Next() bool {
@@ -288,7 +288,7 @@ func NewPebbleReverseAccountPrefixIterator(reader dal.PebbleReader, ledgerName s
 		return nil, err
 	}
 
-	return NewReverseOrIterator(vIter, mIter), nil
+	return Or[Desc](vIter, mIter), nil
 }
 
 func (it *PebbleReverseAccountIterator) Next() bool {

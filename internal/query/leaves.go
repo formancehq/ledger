@@ -31,10 +31,6 @@ type leaves[D readstore.Direction] interface {
 
 	// accountPrefix is every account under a chart-of-accounts prefix.
 	accountPrefix(ctx *compileCtx, addrPrefix string) (readstore.Iterator[D], error)
-	// addressTx is the account→transaction union for the accounts produced by
-	// accounts. The union materializes, so its input is ascending in both
-	// directions.
-	addressTx(ctx *compileCtx, accounts readstore.EntityIterator, rolePrefix byte) readstore.Iterator[D]
 
 	// eventResolve resolves the latest metadata event at or below the
 	// reader's pin for every entity under prefix.
@@ -81,10 +77,6 @@ func (ascLeaves) accountPrefix(ctx *compileCtx, addrPrefix string) (readstore.It
 	return readstore.NewPebbleAccountPrefixIterator(ctx.pebbleReader, ctx.ledgerName, addrPrefix)
 }
 
-func (ascLeaves) addressTx(ctx *compileCtx, accounts readstore.EntityIterator, rolePrefix byte) readstore.Iterator[readstore.Asc] {
-	return readstore.NewAddressTxIterator(ctx.indexReader, ctx.kb, ctx.ledgerName, accounts, rolePrefix)
-}
-
 func (ascLeaves) eventResolve(ctx *compileCtx, prefix []byte) (readstore.Iterator[readstore.Asc], error) {
 	return readstore.NewEventResolveIterator(ctx.indexReader, prefix, ctx.pin)
 }
@@ -128,10 +120,6 @@ func (descLeaves) logUniverse(ctx *compileCtx) (readstore.Iterator[readstore.Des
 
 func (descLeaves) accountPrefix(ctx *compileCtx, addrPrefix string) (readstore.Iterator[readstore.Desc], error) {
 	return readstore.NewPebbleReverseAccountPrefixIterator(ctx.pebbleReader, ctx.ledgerName, addrPrefix)
-}
-
-func (descLeaves) addressTx(ctx *compileCtx, accounts readstore.EntityIterator, rolePrefix byte) readstore.Iterator[readstore.Desc] {
-	return readstore.NewReverseAddressTxIterator(ctx.indexReader, ctx.kb, ctx.ledgerName, accounts, rolePrefix)
 }
 
 func (descLeaves) eventResolve(ctx *compileCtx, prefix []byte) (readstore.Iterator[readstore.Desc], error) {

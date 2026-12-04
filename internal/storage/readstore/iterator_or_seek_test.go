@@ -11,7 +11,7 @@ import (
 func TestOrIterator_SeekRepositionsAfterExhaustion(t *testing.T) {
 	t.Parallel()
 
-	it := NewOrIterator(newAliasingIter("a", "c"), newAliasingIter("b"))
+	it := Or[Asc](newAliasingIter("a", "c"), newAliasingIter("b"))
 	defer it.Close()
 
 	var got []string
@@ -36,7 +36,7 @@ func TestOrIterator_SeekRepositionsAfterExhaustion(t *testing.T) {
 func TestReverseOrIterator_SeekRepositionsAfterExhaustion(t *testing.T) {
 	t.Parallel()
 
-	it := NewReverseOrIterator(newReverseAliasingIter("a", "c"), newReverseAliasingIter("b"))
+	it := Or[Desc](newReverseAliasingIter("a", "c"), newReverseAliasingIter("b"))
 	defer it.Close()
 
 	var got []string

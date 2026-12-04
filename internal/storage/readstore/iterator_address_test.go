@@ -45,7 +45,7 @@ func newAddressTxFixtureForPrefix(
 		}
 	}
 
-	return NewAddressTxIterator(s.DB(), dal.NewKeyBuilder(), "l", newAliasingIter(addrs...), prefix)
+	return AddressTx[Asc](s.DB(), dal.NewKeyBuilder(), "l", newAliasingIter(addrs...), prefix)
 }
 
 // drainIDs consumes the iterator and returns the decoded transaction IDs.
@@ -122,7 +122,7 @@ func TestAndIterator_AddressTxChildKeepsIntersection(t *testing.T) {
 		string(txIDBytes(1)), string(txIDBytes(2)), string(txIDBytes(3)),
 	)
 
-	it := NewAndIterator(addrTx, other)
+	it := And[Asc](addrTx, other)
 	defer it.Close()
 
 	require.True(t, it.Seek(txIDBytes(1)))
@@ -155,7 +155,7 @@ func TestNotIterator_AddressTxChildExcludesAfterExhaustion(t *testing.T) {
 		string(txIDBytes(1)), string(txIDBytes(2)), string(txIDBytes(3)), string(txIDBytes(4)),
 	)
 
-	it := NewNotIterator(universe, addrTx)
+	it := Not[Asc](universe, addrTx)
 	defer it.Close()
 
 	// Forward pass: 1-3 are excluded; reaching 4 drives the child past its
@@ -342,7 +342,7 @@ func TestAddressTxIterator_AddressRoleBucketsAreIsolated(t *testing.T) {
 	kb := dal.NewKeyBuilder()
 	require.NoError(t, s.DB().Set(AccountTxKey(kb, PrefixSourceAccountTx, "l", "acc:1", 1), nil, pebble.NoSync))
 
-	it := NewAddressTxIterator(
+	it := AddressTx[Asc](
 		s.DB(), dal.NewKeyBuilder(), "l", newAliasingIter("acc:1"), PrefixDestinationAccountTx,
 	)
 	defer it.Close()

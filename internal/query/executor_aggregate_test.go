@@ -264,7 +264,7 @@ func TestAggregateRoutes_UseMaxPrecisionFactorAbove2Pow256(t *testing.T) {
 				}
 				defer func() { _ = handle.Close() }()
 
-				accounts := readstore.NewSliceIterator([][]byte{[]byte("users:alice"), []byte("users:bob")})
+				accounts := readstore.Slice[readstore.Asc]([][]byte{[]byte("users:alice"), []byte("users:bob")})
 
 				return query.AggregateVolumes(handle, attrs.Volume, "l", accounts, query.AggregateOptions{UseMaxPrecision: true})
 			},
