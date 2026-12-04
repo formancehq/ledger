@@ -79,11 +79,12 @@ An absent spec stays unmanaged. Wrong UID, failed or replayed batches, unrelated
 orders, replacement dates and audit-read failure must not authorize a drop.
 Use a filter-faithful fake and, where available, the real Ledger/CLI to test
 the creation and withdrawal path.
-The audit query must use the CR key prefix as its sole index predicate; adding
-an outcome predicate can scan all successful audit entries before intersection.
-During an Operator-first upgrade, an older Ledger CLI can reject the new audit
-flags. Singleton attribution continues, while initial-batch attribution waits
-for the new CLI. Other audit failures must still stop drops.
+Each CLI attribution query must use its CR key prefix as its sole audit-index
+predicate; adding an outcome predicate can scan all successful audit entries
+before intersection. During an Operator-first upgrade, an older Ledger CLI can
+reject `--initial-creation-key-prefix`. The operator retries the singleton-only
+query while initial-batch attribution waits for the new CLI. Other audit
+failures must still stop drops.
 
 ## Mirror promotion recovery boundary
 
