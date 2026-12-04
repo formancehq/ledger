@@ -629,8 +629,8 @@ func (b *bench) writes(ctx context.Context) error {
 // cancel: a batch whose client deadline expires mid-way. The client returns
 // at its deadline whatever the server does, so the server-side drain is read
 // from /debug/pprof: the time until no BatchAggregateVolumes handler is still
-// running. Cancellation is checked between items, so the drain is bounded by
-// one item's work.
+// running. A drain observation that reaches the limit is inconclusive: no
+// handler count was obtained at that point.
 func (b *bench) cancel(ctx context.Context) error {
 	items := make([]*servicepb.AggregateVolumesItem, 0, 64)
 	for i := range 64 {
@@ -647,9 +647,9 @@ func (b *bench) cancel(ctx context.Context) error {
 
 	const attempts = 40
 	var (
-		codesSeen = map[string]int{}
-		drains    []time.Duration
-		undrained int
+		codesSeen         = map[string]int{}
+		drains            []time.Duration
+		unconfirmedDrains int
 	)
 	for i := range attempts {
 		deadline := full * time.Duration(1+i%9) / 10 // 10%..90% of a full batch
@@ -662,7 +662,7 @@ func (b *bench) cancel(ctx context.Context) error {
 			return err
 		}
 		if !drained {
-			undrained++
+			unconfirmedDrains++
 
 			continue
 		}
@@ -682,10 +682,10 @@ func (b *bench) cancel(ctx context.Context) error {
 	}
 	ds := summarize(drains)
 	perItem := ms(full) / float64(len(items))
-	fmt.Printf("full batch %s (%d items, %.1fms/item); %d cancelled attempts: codes=%v; server drain after client deadline p50=%.1fms p99=%.1fms max=%.1fms over %d drained, %d still running after %s; goroutines %d -> %d\n",
-		full.Round(time.Millisecond), len(items), perItem, attempts, codesSeen, ds.P50, ds.P99, ds.Max, ds.N, undrained, b.cfg.drainLimit, before, after)
+	fmt.Printf("full batch %s (%d items, %.1fms/item); %d cancelled attempts: codes=%v; server drain after client deadline p50=%.1fms p99=%.1fms max=%.1fms over %d confirmed drains, %d not confirmed drained within %s; goroutines %d -> %d\n",
+		full.Round(time.Millisecond), len(items), perItem, attempts, codesSeen, ds.P50, ds.P99, ds.Max, ds.N, unconfirmedDrains, b.cfg.drainLimit, before, after)
 	b.report["cancel"] = map[string]any{"fullBatchMs": ms(full), "items": len(items), "msPerItem": perItem, "attempts": attempts,
-		"codes": codesSeen, "serverDrain": ds, "undrained": undrained, "drainLimitMs": ms(b.cfg.drainLimit),
+		"codes": codesSeen, "serverDrain": ds, "unconfirmedDrains": unconfirmedDrains, "drainLimitMs": ms(b.cfg.drainLimit),
 		"goroutinesBefore": before, "goroutinesAfter": after}
 
 	return nil
