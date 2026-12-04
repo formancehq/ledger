@@ -280,16 +280,7 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 			return err
 		}
 
-		// Reject a target the prepared-query executor cannot run (AUDIT, and any
-		// non-executable value a gRPC caller could set directly) before it is
-		// persisted, and validate each filter condition against that specific
-		// target — not the union of REST targets — so an ACCOUNTS query cannot
-		// store transaction-only conditions. Both gates share the commonpb
-		// validity table with the compile layer (EN-1504).
-		if !domain.IsPreparedQueryExecutableTarget(q.GetTarget()) {
-			return domain.ErrPreparedQueryTargetUnsupported
-		}
-
+		// Validate filter conditions against the selected executable target.
 		if err := domain.ValidateFilterForTarget(q.GetFilter(), q.GetTarget()); err != nil {
 			return err
 		}
@@ -298,9 +289,6 @@ func validateOrderPreparedQuery(order *raftcmdpb.Order) domain.Describable {
 	case *raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery:
 		if err := p.UpdatePreparedQuery.ValidateInput(); err != nil {
 			return err
-		}
-		if !domain.IsPreparedQueryExecutableTarget(p.UpdatePreparedQuery.GetTarget()) {
-			return domain.ErrPreparedQueryTargetUnsupported
 		}
 		if err := domain.ValidateFilterForTarget(p.UpdatePreparedQuery.GetFilter(), p.UpdatePreparedQuery.GetTarget()); err != nil {
 			return err

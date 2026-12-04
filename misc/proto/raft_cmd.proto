@@ -189,7 +189,15 @@ message UpdatePreparedQueryOrder {
     }
   ];
   common.QueryFilter filter = 2;
-  common.QueryTarget target = 3;
+  common.QueryTarget target = 3 [(common.input_rules) = {
+    allowed_enum_values: {
+      names: "QUERY_TARGET_ACCOUNTS"
+      names: "QUERY_TARGET_TRANSACTIONS"
+      names: "QUERY_TARGET_LOGS"
+    }
+    error_message: "prepared query target is not supported (use ACCOUNTS, TRANSACTIONS or LOGS)"
+    error_code: "PREPARED_QUERY_TARGET_UNSUPPORTED"
+  }];
 }
 
 message DeletePreparedQueryOrder {
