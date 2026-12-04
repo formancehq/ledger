@@ -111,6 +111,7 @@ func (o *Orchestrator) awaitRemote(ctx context.Context, storage backupinfra.Stor
 			if lastReadErr != nil {
 				return nil, fmt.Errorf("remote backup heartbeat timed out after storage read failure: %w", lastReadErr)
 			}
+
 			return nil, errors.New("remote backup heartbeat timed out")
 		}
 		select {
