@@ -39,6 +39,11 @@ func (l *contextLogger) WithFields(fields map[string]any) logging.Logger {
 	return newContextLogger(l.sugar.With(kvs...))
 }
 
+// Zap preserves the underlying logger capability used by the WAL adapter.
+func (l *contextLogger) Zap() *zap.Logger {
+	return l.sugar.Desugar()
+}
+
 // consoleContextCore removes the context field from the console branch of the
 // tee. The OTLP branch still receives the original field and uses its span.
 type consoleContextCore struct{ zapcore.Core }

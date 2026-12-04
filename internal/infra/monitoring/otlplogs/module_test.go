@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 )
@@ -33,6 +34,21 @@ func (b *threadSafeBuf) String() string {
 	defer b.mu.Unlock()
 
 	return b.buf.String()
+}
+
+func TestLoggerPreservesZapForWAL(t *testing.T) {
+	t.Parallel()
+
+	out := &threadSafeBuf{}
+	logger, err := Logger(ModuleConfig{Output: out, Level: logging.InfoLevel, FormatJSON: true})
+	require.NoError(t, err)
+
+	walLogger := logger.WithFields(map[string]any{"cmp": "wal"})
+	zapProvider, ok := walLogger.(interface{ Zap() *zap.Logger })
+	require.True(t, ok, "WAL requires the Zap capability after WithFields")
+	zapProvider.Zap().Info("wal-record")
+	assert.Contains(t, out.String(), `"msg":"wal-record"`)
+	assert.Contains(t, out.String(), `"cmp":"wal"`)
 }
 
 func TestLogger_TraceEmittedWhenLevelTrace(t *testing.T) {

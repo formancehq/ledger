@@ -12,3 +12,7 @@ The console branch removes that field before encoding, so context values do not
 appear in local logs. A valid span context correlates logs even when the span
 is not recording; ordinary logs have no native span identity. The resource
 passed to `Logger` remains shared with traces and metrics.
+
+The logger also exposes its underlying Zap logger after field enrichment. The
+WAL uses this capability for etcd WAL diagnostics; losing it silently disables
+those diagnostics.
