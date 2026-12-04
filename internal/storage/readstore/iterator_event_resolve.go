@@ -142,8 +142,8 @@ func (it *EventResolveIterator) settle() bool {
 				break
 			}
 
-			// Event keys are seq-ascending: the last one at or below the pin
-			// decides.
+			// Metadata and exists event keys are seq-ascending; the
+			// latest event at or below the pin decides this group.
 			if row.seq <= it.pin {
 				live = row.op == IndexEventAdd
 			}
