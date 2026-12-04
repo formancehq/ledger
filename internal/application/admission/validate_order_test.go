@@ -274,6 +274,15 @@ func TestValidateOrder_AccountTypeFactBounds(t *testing.T) {
 	require.ErrorIs(t, validateOrder(create), domain.ErrAccountTypeNameTooLong)
 
 	create.GetLedgerScoped().GetCreateLedger().AccountTypes = map[string]*commonpb.AccountType{
+		"": {Pattern: "wallet:{id}"},
+	}
+	err = validateOrder(create)
+	var invalidPattern *proto.InvalidPattern
+	require.ErrorAs(t, err, &invalidPattern)
+	require.Equal(t, domain.ErrReasonInvalidPattern, invalidPattern.Reason())
+	require.Equal(t, "invalid pattern \"\": account type name is required", err.Error())
+
+	create.GetLedgerScoped().GetCreateLedger().AccountTypes = map[string]*commonpb.AccountType{
 		"wallet": {Pattern: strings.Repeat("a", 4097)},
 	}
 	require.ErrorIs(t, validateOrder(create), domain.ErrAccountTypePatternTooLong)

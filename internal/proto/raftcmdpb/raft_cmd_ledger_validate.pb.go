@@ -211,6 +211,9 @@ func (m *RegisterSigningKeyOrder) ValidateInput() proto.ValidationError {
 // ValidateInputLocal checks declared direct-field input requirements.
 func (m *CreateLedgerOrder) ValidateInputLocal() proto.ValidationError {
 	for _, key := range slices.Sorted(maps.Keys(m.GetAccountTypes())) {
+		if key == "" {
+			return &proto.InvalidPattern{FieldError: proto.FieldError{Message: "raft.CreateLedgerOrder", Path: "account_types", Rule: "map_key_non_zero", PublicMessage: "invalid pattern \"\": account type name is required", Code: "INVALID_PATTERN"}}
+		}
 		if len(key) > 256 {
 			return &proto.AccountTypeNameTooLong{FieldError: proto.FieldError{Message: "raft.CreateLedgerOrder", Path: "account_types", Rule: "map_key_max_bytes", PublicMessage: "account type name exceeds maximum length of 256 bytes", Code: "ACCOUNT_TYPE_NAME_TOO_LONG"}}
 		}

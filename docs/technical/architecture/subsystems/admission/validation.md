@@ -93,11 +93,11 @@ keeps committed entries deterministic even when they bypass admission.
 The generated order validator checks string map keys on both
 `CreateTransaction.accountMetadata` and `ExecuteNumscript.accountMetadata`.
 It also traverses account metadata targets in add/delete orders and checks
-`TargetAccount.addr`. Initial ledger account-type map keys have a generated
-length check, and their values receive the existing generated pattern-length
-check. Admission retains the special empty account-type map-key check because
-its `ErrInvalidPattern` carries an audited failure shape that a field error
-cannot reproduce. The FSM still validates directly proposed and replayed orders.
+`TargetAccount.addr`. Initial ledger account-type map keys have generated
+nonempty and length checks, and their values receive the existing generated
+pattern-length check. The generated nonempty check retains the `INVALID_PATTERN`
+reason and public message. The FSM still validates directly proposed and replayed
+orders and keeps its audited failure details.
 
 ## Shared sentinels
 
