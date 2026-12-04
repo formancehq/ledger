@@ -234,5 +234,8 @@ func (m *PreparedQuery) ValidateInput() proto.ValidationError {
 	if m == nil || len(m.Name) > 256 {
 		return &proto.PreparedQueryNameTooLong{FieldError: proto.FieldError{Message: "common.PreparedQuery", Path: "name", Rule: "max_bytes", PublicMessage: "prepared query name exceeds maximum length of 256 bytes", Code: "PREPARED_QUERY_NAME_TOO_LONG"}}
 	}
+	if m == nil || m.GetTarget() != QueryTarget_QUERY_TARGET_ACCOUNTS && m.GetTarget() != QueryTarget_QUERY_TARGET_TRANSACTIONS && m.GetTarget() != QueryTarget_QUERY_TARGET_LOGS {
+		return &proto.PreparedQueryTargetUnsupported{FieldError: proto.FieldError{Message: "common.PreparedQuery", Path: "target", Rule: "allowed_enum_values", PublicMessage: "prepared query target is not supported (use ACCOUNTS, TRANSACTIONS or LOGS)", Code: "PREPARED_QUERY_TARGET_UNSUPPORTED"}}
+	}
 	return nil
 }

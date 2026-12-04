@@ -166,6 +166,15 @@ func (m *InputValidationRule_SemverOrLatest) CloneVT() isInputValidationRule_Con
 	return r
 }
 
+func (m *InputValidationRule_AllowedEnumValues) CloneVT() isInputValidationRule_Constraint {
+	if m == nil {
+		return (*InputValidationRule_AllowedEnumValues)(nil)
+	}
+	r := new(InputValidationRule_AllowedEnumValues)
+	r.AllowedEnumValues = m.AllowedEnumValues.CloneVT()
+	return r
+}
+
 func (m *InputForbiddenStrings) CloneVT() *InputForbiddenStrings {
 	if m == nil {
 		return (*InputForbiddenStrings)(nil)
@@ -184,6 +193,27 @@ func (m *InputForbiddenStrings) CloneVT() *InputForbiddenStrings {
 }
 
 func (m *InputForbiddenStrings) CloneMessageVT() proto.Message {
+	return m.CloneVT()
+}
+
+func (m *InputAllowedEnumValues) CloneVT() *InputAllowedEnumValues {
+	if m == nil {
+		return (*InputAllowedEnumValues)(nil)
+	}
+	r := new(InputAllowedEnumValues)
+	if rhs := m.Names; rhs != nil {
+		tmpContainer := make([]string, len(rhs))
+		copy(tmpContainer, rhs)
+		r.Names = tmpContainer
+	}
+	if len(m.unknownFields) > 0 {
+		r.unknownFields = make([]byte, len(m.unknownFields))
+		copy(r.unknownFields, m.unknownFields)
+	}
+	return r
+}
+
+func (m *InputAllowedEnumValues) CloneMessageVT() proto.Message {
 	return m.CloneVT()
 }
 
@@ -9608,6 +9638,31 @@ func (this *InputValidationRule_SemverOrLatest) EqualVT(thatIface isInputValidat
 	return true
 }
 
+func (this *InputValidationRule_AllowedEnumValues) EqualVT(thatIface isInputValidationRule_Constraint) bool {
+	that, ok := thatIface.(*InputValidationRule_AllowedEnumValues)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if p, q := this.AllowedEnumValues, that.AllowedEnumValues; p != q {
+		if p == nil {
+			p = &InputAllowedEnumValues{}
+		}
+		if q == nil {
+			q = &InputAllowedEnumValues{}
+		}
+		if !p.EqualVT(q) {
+			return false
+		}
+	}
+	return true
+}
+
 func (this *InputForbiddenStrings) EqualVT(that *InputForbiddenStrings) bool {
 	if this == that {
 		return true
@@ -9628,6 +9683,31 @@ func (this *InputForbiddenStrings) EqualVT(that *InputForbiddenStrings) bool {
 
 func (this *InputForbiddenStrings) EqualMessageVT(thatMsg proto.Message) bool {
 	that, ok := thatMsg.(*InputForbiddenStrings)
+	if !ok {
+		return false
+	}
+	return this.EqualVT(that)
+}
+func (this *InputAllowedEnumValues) EqualVT(that *InputAllowedEnumValues) bool {
+	if this == that {
+		return true
+	} else if this == nil || that == nil {
+		return false
+	}
+	if len(this.Names) != len(that.Names) {
+		return false
+	}
+	for i, vx := range this.Names {
+		vy := that.Names[i]
+		if vx != vy {
+			return false
+		}
+	}
+	return string(this.unknownFields) == string(that.unknownFields)
+}
+
+func (this *InputAllowedEnumValues) EqualMessageVT(thatMsg proto.Message) bool {
+	that, ok := thatMsg.(*InputAllowedEnumValues)
 	if !ok {
 		return false
 	}
@@ -24600,6 +24680,25 @@ func (m *InputValidationRule_SemverOrLatest) MarshalToSizedBufferVT(dAtA []byte)
 	dAtA[i] = 0x50
 	return len(dAtA) - i, nil
 }
+func (m *InputValidationRule_AllowedEnumValues) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *InputValidationRule_AllowedEnumValues) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.AllowedEnumValues != nil {
+		size, err := m.AllowedEnumValues.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x62
+	}
+	return len(dAtA) - i, nil
+}
 func (m *InputForbiddenStrings) MarshalVT() (dAtA []byte, err error) {
 	if m == nil {
 		return nil, nil
@@ -24635,6 +24734,48 @@ func (m *InputForbiddenStrings) MarshalToSizedBufferVT(dAtA []byte) (int, error)
 			i -= len(m.Values[iNdEx])
 			copy(dAtA[i:], m.Values[iNdEx])
 			i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.Values[iNdEx])))
+			i--
+			dAtA[i] = 0xa
+		}
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *InputAllowedEnumValues) MarshalVT() (dAtA []byte, err error) {
+	if m == nil {
+		return nil, nil
+	}
+	size := m.SizeVT()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *InputAllowedEnumValues) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *InputAllowedEnumValues) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	if m == nil {
+		return 0, nil
+	}
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.unknownFields != nil {
+		i -= len(m.unknownFields)
+		copy(dAtA[i:], m.unknownFields)
+	}
+	if len(m.Names) > 0 {
+		for iNdEx := len(m.Names) - 1; iNdEx >= 0; iNdEx-- {
+			i -= len(m.Names[iNdEx])
+			copy(dAtA[i:], m.Names[iNdEx])
+			i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.Names[iNdEx])))
 			i--
 			dAtA[i] = 0xa
 		}
@@ -45736,6 +45877,18 @@ func (m *InputValidationRule_SemverOrLatest) SizeVT() (n int) {
 	n += 2
 	return n
 }
+func (m *InputValidationRule_AllowedEnumValues) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.AllowedEnumValues != nil {
+		l = m.AllowedEnumValues.SizeVT()
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	return n
+}
 func (m *InputForbiddenStrings) SizeVT() (n int) {
 	if m == nil {
 		return 0
@@ -45744,6 +45897,22 @@ func (m *InputForbiddenStrings) SizeVT() (n int) {
 	_ = l
 	if len(m.Values) > 0 {
 		for _, s := range m.Values {
+			l = len(s)
+			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+		}
+	}
+	n += len(m.unknownFields)
+	return n
+}
+
+func (m *InputAllowedEnumValues) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if len(m.Names) > 0 {
+		for _, s := range m.Names {
 			l = len(s)
 			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 		}
@@ -55177,6 +55346,47 @@ func (m *InputValidationRule) UnmarshalVT(dAtA []byte) error {
 			}
 			m.ErrorReason = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
+		case 12:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field AllowedEnumValues", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if oneof, ok := m.Constraint.(*InputValidationRule_AllowedEnumValues); ok {
+				if err := oneof.AllowedEnumValues.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+			} else {
+				v := &InputAllowedEnumValues{}
+				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+				m.Constraint = &InputValidationRule_AllowedEnumValues{AllowedEnumValues: v}
+			}
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -55259,6 +55469,89 @@ func (m *InputForbiddenStrings) UnmarshalVT(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			m.Values = append(m.Values, string(dAtA[iNdEx:postIndex]))
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *InputAllowedEnumValues) UnmarshalVT(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return protohelpers.ErrIntOverflow
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: InputAllowedEnumValues: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: InputAllowedEnumValues: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Names", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Names = append(m.Names, string(dAtA[iNdEx:postIndex]))
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
