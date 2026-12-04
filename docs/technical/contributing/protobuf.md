@@ -62,7 +62,7 @@ This reads `.proto` files, generates Go code using `protoc-gen-go`, `protoc-gen-
   The `semver_or_latest` constraint accepts `latest` or a canonical full
   `major.minor.patch` version with `uint32` components. An optional
   `error_reason` preserves an established public reason other than `VALIDATION`.
-- **`common.map_key_input_rules`** — applies the same value constraints to each string key of a map. Presence rules do not apply to map keys. Keys are visited in lexicographic order, and each key is checked in rule declaration order, so the first invalid key is deterministic. The generated error identifies the map field and rule without echoing the key. Direct field rules run before map-key rules, followed by oneof rules.
+- **`common.map_key_input_rules`** — supports `non_zero`, `max_bytes`, `exact_bytes`, `regex`, `url`, and `forbidden_strings` on string map keys. Presence, `semver_or_latest`, and `allowed_enum_values` do not apply to map keys. Keys are visited in lexicographic order, and each key is checked in rule declaration order, so the first invalid key is deterministic. The generated error identifies the map field and rule without echoing the key. Direct field rules run before map-key rules, followed by oneof rules.
 - **`common.oneof_input_rule`** — requires a real oneof with `required: true` and its own error declaration. A selected arm passes even when its value is zero. `SinkConfig.type`, `LedgerScopedOrder.payload`, and `LedgerApplyOrder.data` use this rule.
 - **`common.validate_nested_for_input`** — opts a message field, repeated message field, or map with message values into generated child validation. An absent or nil singular message is skipped, including a selected oneof arm with a nil value; selection alone is covered by `oneof_input_rule`. Repeated elements are checked in order, including nil elements. Non-nil map values are checked in lexicographic key order; nil values are skipped like absent singular children. The child must have a generated `ValidateInput()` method. Only messages with nested rules also receive `ValidateInputLocal()` for their own field, map-key, and oneof rules, so admission can compare fields before descending. `ValidateInput()` runs local rules first, then annotated children in field-number order. Delegation returns the child's typed error unchanged; its message identity and field path describe the child rather than an indexed path from the root. `Order` delegates through its annotated ledger or system branch; only explicitly annotated payloads and descendants are followed. Admission calls the root method after specialized checks. The relative order of independent validation errors is not a fixed client contract. Numscript-produced postings and FSM replay do not use input validation.
 - **Read and write boundaries** — admission invokes generated checks for posting amount, address, asset and color, prepared-query and sink configuration, ledger-scoped order payload selection, mirror URLs and other annotated fields. The gRPC adapter checks annotated read requests. The FSM keeps its checks for Numscript output and historical committed orders. Mirrored transaction ID zero, audit sequence zero and global log sequence zero remain valid and unannotated.
@@ -90,9 +90,11 @@ rules. Codes shared by multiple rules must share the same public message.
 The root `internal/proto` package owns the
 lightweight error kind so generated errors implement the existing domain
 classification interface directly. Existing domain validation sentinels expose
-their stable code for `errors.Is` compatibility. HTTP event-sink validation
-retains its `INVALID_REQUEST` response, and the drain RPCs retain
-`InvalidArgument`. A zero-transferee `TransferLeadership` request previously
+their stable code for `errors.Is` compatibility. The HTTP event-sink handler
+returns `INVALID_REQUEST` for malformed JSON and local name/type failures.
+Nested NATS and ClickHouse URL-syntax failures reach admission and return
+`VALIDATION`; successful creation does not prove connectivity. The drain RPCs
+retain `InvalidArgument`. A zero-transferee `TransferLeadership` request previously
 reached the unclassified gRPC fallback (`Unknown` with a sanitized message and
 correlation ID); its generated error now returns `InvalidArgument` with reason
 `VALIDATION` and the existing validation message. Generated validation still runs only
