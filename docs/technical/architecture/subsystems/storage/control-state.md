@@ -34,7 +34,8 @@ consume that revision. The old `PersistedClusterState` row remains as the
 cache-epoch carrier and a derived copy of the technical settings; it is not a
 second source of desired configuration after activation.
 
-The new binary advertises capability `3`. Until every voter and learner
+The new binary advertises `UnifiedClusterConfig` capability ID `4` (ID `3`
+belongs to reverse-order reverts). Until every voter and learner
 advertises it, policy proposals omit the flat technical fields and the legacy technical update
 retains its released apply semantics. The leader retries that update on its
 periodic reconciliation tick. Activation waits for a committed legacy config,
@@ -42,7 +43,7 @@ then copies that exact applied value into the flat `ClusterPolicy` fields in the
 Raft apply batch without changing the policy revision. No node-local flag is
 consulted during the copy. A legacy config proposal ordered after activation
 is inert, including one admitted before the activation entry. New policy
-policy proposals with `technical_config_present=true` carry the flat technical
+proposals with `technical_config_present=true` carry the flat technical
 fields, declare the capability, and can commit only after
 activation. The active capability prevents an old member from joining.
 
