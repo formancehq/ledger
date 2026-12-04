@@ -772,8 +772,10 @@ normalise, so `handleError` answers it from its kind directly, with the coarse
 error code it already uses for a reason-less classified status
 (`INVALID_REQUEST`, `UNAVAILABLE`, …). `KindInternal` still goes to the
 sanitizer. A bulk element takes its status and message from the same
-`classifyError` dispatch, but its `errorCode` is the generic `ERROR` for every
-failure without a reason.
+`classifyError` dispatch. Its `errorCode` is the generic `ERROR` for failures
+without a reason, except capability refusals: local and forwarded refusals
+use `CAPABILITY_UNAVAILABLE` so clients can recognize the retryable upgrade
+condition within a bulk response.
 
 Client signing refusals sit outside this contract. They carry no domain
 `Reason`; their public code is the `ledger.signing` reason, which
