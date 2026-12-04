@@ -28,8 +28,9 @@ extend google.protobuf.FieldOptions { bool required_for_input = 71006; bool non_
 extend google.protobuf.FieldOptions { repeated InputValidationRule input_rules = 71019; bool validate_nested_for_input = 71021; repeated InputValidationRule map_key_input_rules = 71022; }
 extend google.protobuf.OneofOptions { bool required_oneof_for_input = 71012; string oneof_input_error_message = 71013; string oneof_input_error_code = 71014; }
 extend google.protobuf.OneofOptions { InputValidationRule oneof_input_rule = 71020; }
+extend google.protobuf.MessageOptions { string custom_input_validator = 71023; }
 enum Mode { MODE_UNSPECIFIED = 0; MODE_ACTIVE = 1; }
-message Child { string value = 1 [(common.input_rules) = { non_zero: true error_message: "child value required" error_code: "CHILD_VALUE_REQUIRED" }]; }
+message Child { option (common.custom_input_validator) = "child_shape"; string value = 1 [(common.input_rules) = { non_zero: true error_message: "child value required" error_code: "CHILD_VALUE_REQUIRED" }]; }
 message Sample { FIELD }
 `
 	for _, tc := range []struct{ name, field, want string }{
@@ -46,6 +47,9 @@ message Sample { FIELD }
 		{"method collision", `optional string value = 1 [(common.required_for_input) = true, (common.input_error_message) = "value is required", (common.input_error_code) = "VALUE_IS_REQUIRED"]; string validate_input = 2;`, "collides with generated ValidateInput"},
 		{"required oneof method collision", `oneof validate_input { option (common.required_oneof_for_input) = true; option (common.oneof_input_error_message) = "choice required"; option (common.oneof_input_error_code) = "CHOICE_REQUIRED"; string value = 1; }`, "oneof name collides with generated ValidateInput"},
 		{"unannotated oneof method collision", `optional string value = 1 [(common.required_for_input) = true, (common.input_error_message) = "value is required", (common.input_error_code) = "VALUE_IS_REQUIRED"]; oneof validate_input { string choice = 2; }`, "oneof name collides with generated ValidateInput"},
+		{"custom validator method collision", `option (common.custom_input_validator) = "shape"; string validate_input_with = 1;`, "collides with generated ValidateInputWith"},
+		{"empty custom validator", `option (common.custom_input_validator) = "";`, "non-empty snake_case identifier"},
+		{"invalid custom validator", `option (common.custom_input_validator) = "domain.Validate";`, "non-empty snake_case identifier"},
 		{"nonzero message", `google.protobuf.FieldOptions value = 1 [(common.non_zero_for_input) = true];`, "requires a scalar field"},
 		{"nonzero repeated", `repeated string value = 1 [(common.non_zero_for_input) = true];`, "singular field"},
 		{"nonzero false", `string value = 1 [(common.non_zero_for_input) = false];`, "remove the annotation"},
@@ -163,7 +167,7 @@ string cron = 32 [(common.input_rules) = { cron_next_occurrence: true error_mess
 	if earlier, later := strings.Index(string(generated), "m.GetEarlier()"), strings.Index(string(generated), "m.GetLater()"); earlier < 0 || later < 0 || earlier > later {
 		t.Errorf("nested validation must follow field-number order: earlier=%d later=%d", earlier, later)
 	}
-	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`, `m.GetChoice() == nil`, `len(m.Color) > 32`, `ledgerInputRegexSample_Color_`, `ledgerInputRegexSample_Tag_`, `ledgerInputRegexSample_Address_`, `proto.AddressInvalidChar`, `proto.AddressEmptySegment`, `proto.ValidInputURL(m.GetEndpoint()`, `proto.StructuredRequired`, `proto.StructuredTooLong`, `m.GetReserved() == "_" || m.GetReserved() == "_system"`, `m.GetAllowedMode() != Mode_MODE_UNSPECIFIED && m.GetAllowedMode() != Mode_MODE_ACTIVE`, `m.OptionalAllowedMode != nil && (m.GetOptionalAllowedMode() != Mode_MODE_ACTIVE)`, `func (m *Sample) ValidateInputLocal()`, `for _, child := range m.GetChildren()`, `if child := m.GetChild(); child != nil`, `child.ValidateInput()`, `maps.Keys(m.GetNamedChildren())`, `m.GetNamedChildren()[key]; child != nil`, `Rule: "map_key_non_zero"`, `Rule: "map_key_regex"`, `Rule: "allowed_enum_values"`} {
+	for _, check := range []string{`m.Name == ""`, `len(m.Key) == 0`, `m.Count == 0`, `!m.Enabled`, `m.Limit == nil || *m.Limit == 0`, `m.Mode == 0`, `len(m.Reference) > 4096`, `len(m.PublicKey) != 32`, `len(m.GetOptionalMax()) > 4`, `len(m.GetOptionalExact()) != 3`, `m.Epoch == ""`, `len(m.Epoch) > 128`, `m.OptionalName == nil`, `m.OptionalName == nil || *m.OptionalName == ""`, `len(m.GetOptionalName()) > 8`, `len(m.Digest) == 0`, `len(m.Digest) != 32`, `m.GetChoice() == nil`, `len(m.Color) > 32`, `ledgerInputRegexSample_Color_`, `ledgerInputRegexSample_Tag_`, `ledgerInputRegexSample_Address_`, `proto.AddressInvalidChar`, `proto.AddressEmptySegment`, `proto.ValidInputURL(m.GetEndpoint()`, `proto.StructuredRequired`, `proto.StructuredTooLong`, `m.GetReserved() == "_" || m.GetReserved() == "_system"`, `m.GetAllowedMode() != Mode_MODE_UNSPECIFIED && m.GetAllowedMode() != Mode_MODE_ACTIVE`, `m.OptionalAllowedMode != nil && (m.GetOptionalAllowedMode() != Mode_MODE_ACTIVE)`, `func (m *Sample) ValidateInputLocal()`, `for _, child := range m.GetChildren()`, `if child := m.GetChild(); child != nil`, `child.ValidateInputWith(validators)`, `const ChildInputValidator = "child_shape"`, `validators.Validate(ChildInputValidator, m)`, `maps.Keys(m.GetNamedChildren())`, `m.GetNamedChildren()[key]; child != nil`, `Rule: "map_key_non_zero"`, `Rule: "map_key_regex"`, `Rule: "allowed_enum_values"`} {
 		if !strings.Contains(string(generated), check) {
 			t.Errorf("generated validator missing %q: %s", check, generated)
 		}
@@ -202,6 +206,13 @@ string cron = 32 [(common.input_rules) = { cron_next_occurrence: true error_mess
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(errorDir, "input_validation.go"), errorSource, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	registrySource, err := os.ReadFile("../../internal/proto/input_validators.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(errorDir, "input_validators.go"), registrySource, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	kindSource, err := os.ReadFile("../../internal/proto/error_kind.go")

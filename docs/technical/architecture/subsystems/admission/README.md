@@ -23,9 +23,11 @@ to annotated action messages. `CreateTransactionOrder` delegates to each
 explicit posting. Admission calls the generated local checks before comparing
 transaction content sources, then calls the recursive method. That method
 validates every explicit posting address, amount, asset and color. The generated
-child error keeps its semantic type. `Order.ValidateInput`
-also traverses the explicitly annotated ledger and system branches at the end
-of the admission gate. This centralizes the remaining generated checks for
+child error keeps its semantic type. `Order.ValidateInputWith` carries the
+admission validator registry through annotated children, including prepared
+query filters; their domain-owned shape check runs only at admission. The order
+validator also traverses the explicitly annotated ledger and system branches
+at the end of the admission gate. This centralizes the remaining generated checks for
 signing keys and provides a fallback for annotated descendants. Checks moved
 to this final traversal can report an error after a specialized check that
 previously followed them: for example, an invalid mirror rewrite takes

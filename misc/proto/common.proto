@@ -73,6 +73,9 @@ extend google.protobuf.FileOptions {
 
 extend google.protobuf.MessageOptions {
   bool ledger_json_manual = 71005;
+  // Admission-only validator supplied explicitly by the caller. The generated
+  // ValidateInputWith method resolves this identifier from its registry.
+  string custom_input_validator = 71023;
 }
 
 // Legacy input rules retained for descriptor compatibility. New annotations
@@ -2720,6 +2723,8 @@ extend google.protobuf.FieldOptions {
 }
 
 message QueryFilter {
+  option (common.custom_input_validator) = "query_filter_admission_shape";
+
   oneof filter {
     // Metadata field conditions ($match/$gt/$exists on metadata[<key>]) are
     // valid on ACCOUNTS and TRANSACTIONS, which have a populated metadata index.
@@ -3029,7 +3034,7 @@ message PreparedQuery {
   ];
   // Nil means match all entities in target. Empty/conditionless messages are
   // invalid and must not be used as a match-all representation.
-  QueryFilter filter = 2;
+  QueryFilter filter = 2 [(common.validate_nested_for_input) = true];
   QueryTarget target = 3 [(common.input_rules) = {
     allowed_enum_values: {
       names: "QUERY_TARGET_ACCOUNTS"

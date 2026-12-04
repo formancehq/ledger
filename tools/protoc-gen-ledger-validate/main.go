@@ -34,6 +34,7 @@ const (
 	mapKeyRulesExtensionName       = "common.map_key_input_rules"
 	oneofInputRuleExtensionName    = "common.oneof_input_rule"
 	validateNestedExtensionName    = "common.validate_nested_for_input"
+	customInputExtensionName       = "common.custom_input_validator"
 )
 
 type fieldRule struct {
@@ -69,6 +70,7 @@ type messageRules struct {
 	mapKeys []mapKeyRules
 	oneofs  []oneofRule
 	nested  []*protogen.Field
+	custom  string
 }
 
 type mapKeyRules struct {
@@ -86,7 +88,7 @@ func main() { protogen.Options{}.Run(generate) }
 
 func generate(gen *protogen.Plugin) error {
 	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
-	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, mapKeyRulesExtension, oneofInputRuleExtension, validateNestedExtension protoreflect.ExtensionDescriptor
+	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, mapKeyRulesExtension, oneofInputRuleExtension, validateNestedExtension, customInputExtension protoreflect.ExtensionDescriptor
 	for _, file := range gen.Files {
 		for _, candidate := range file.Extensions {
 			switch string(candidate.Desc.FullName()) {
@@ -124,6 +126,8 @@ func generate(gen *protogen.Plugin) error {
 				oneofInputRuleExtension = candidate.Desc
 			case validateNestedExtensionName:
 				validateNestedExtension = candidate.Desc
+			case customInputExtensionName:
+				customInputExtension = candidate.Desc
 			}
 		}
 	}
@@ -149,7 +153,7 @@ func generate(gen *protogen.Plugin) error {
 	if err := resolver.RegisterExtension(dynamicpb.NewExtensionType(nonZeroExtension)); err != nil {
 		return fmt.Errorf("register extension: %w", err)
 	}
-	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, mapKeyRulesExtension, oneofInputRuleExtension, validateNestedExtension} {
+	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, mapKeyRulesExtension, oneofInputRuleExtension, validateNestedExtension, customInputExtension} {
 		if extension == nil {
 			continue
 		}
@@ -166,6 +170,19 @@ func generate(gen *protogen.Plugin) error {
 		visit = func(message *protogen.Message) error {
 			if message.Desc.IsMapEntry() {
 				return nil
+			}
+			var custom string
+			if customInputExtension != nil {
+				present, value, err := readStringOption(message.Desc, customInputExtension, resolver)
+				if err != nil {
+					return err
+				}
+				if present {
+					if !regexp.MustCompile(`^[a-z][a-z0-9_]*$`).MatchString(value) {
+						return fmt.Errorf("%s.custom_input_validator: must be a non-empty snake_case identifier", message.Desc.FullName())
+					}
+					custom = value
+				}
 			}
 			var fields []fieldRule
 			var mapKeys []mapKeyRules
@@ -374,21 +391,21 @@ func generate(gen *protogen.Plugin) error {
 				}
 				oneofs = append(oneofs, oneofRule{oneof, errorMessage, errorCode})
 			}
-			if len(fields) > 0 || len(mapKeys) > 0 || len(oneofs) > 0 || len(nestedFields) > 0 {
+			if len(fields) > 0 || len(mapKeys) > 0 || len(oneofs) > 0 || len(nestedFields) > 0 || custom != "" {
 				for _, field := range message.Fields {
-					if field.GoName == "ValidateInput" || field.GoName == "ValidateInputLocal" {
+					if field.GoName == "ValidateInput" || field.GoName == "ValidateInputLocal" || field.GoName == "ValidateInputWith" {
 						return fmt.Errorf("%s: field name collides with generated %s method", field.Desc.FullName(), field.GoName)
 					}
 				}
 				for _, oneof := range message.Oneofs {
-					if !oneof.Desc.IsSynthetic() && (oneof.GoName == "ValidateInput" || oneof.GoName == "ValidateInputLocal") {
+					if !oneof.Desc.IsSynthetic() && (oneof.GoName == "ValidateInput" || oneof.GoName == "ValidateInputLocal" || oneof.GoName == "ValidateInputWith") {
 						return fmt.Errorf("%s: oneof name collides with generated %s method", oneof.Desc.FullName(), oneof.GoName)
 					}
 				}
 				slices.SortStableFunc(fields, func(a, b fieldRule) int { return int(a.field.Desc.Number() - b.field.Desc.Number()) })
 				slices.SortFunc(mapKeys, func(a, b mapKeyRules) int { return int(a.field.Desc.Number() - b.field.Desc.Number()) })
 				slices.SortFunc(nestedFields, func(a, b *protogen.Field) int { return int(a.Desc.Number() - b.Desc.Number()) })
-				messages = append(messages, messageRules{message, fields, mapKeys, oneofs, nestedFields})
+				messages = append(messages, messageRules{message, fields, mapKeys, oneofs, nestedFields, custom})
 			}
 			for _, nested := range message.Messages {
 				if err := visit(nested); err != nil {
@@ -409,6 +426,10 @@ func generate(gen *protogen.Plugin) error {
 		g.P("// Code generated by protoc-gen-ledger-validate. DO NOT EDIT.")
 		g.P("package ", file.GoPackageName)
 		for _, item := range messages {
+			if item.custom != "" {
+				g.P("// ", item.message.GoIdent.GoName, "InputValidator names the custom input check for this message.")
+				g.P("const ", item.message.GoIdent.GoName, "InputValidator = ", fmt.Sprintf("%q", item.custom))
+			}
 			for ruleIndex, rule := range item.fields {
 				if rule.regex != "" {
 					g.P("var ", regexVariable(item.message, rule.field, ruleIndex), " = ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "MustCompile", GoImportPath: "regexp"}), "(", fmt.Sprintf("%q", rule.regex), ")")
@@ -424,7 +445,7 @@ func generate(gen *protogen.Plugin) error {
 		}
 		for _, item := range messages {
 			localMethod := "ValidateInput"
-			if len(item.nested) > 0 {
+			if len(item.nested) > 0 || item.custom != "" {
 				localMethod = "ValidateInputLocal"
 			}
 			if len(item.oneofs) > 0 {
@@ -540,23 +561,32 @@ func generate(gen *protogen.Plugin) error {
 			}
 			g.P("return nil")
 			g.P("}")
-			if len(item.nested) == 0 {
+			registryType := g.QualifiedGoIdent(protogen.GoIdent{GoName: "InputValidators", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"})
+			errorType := g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidationError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"})
+			if len(item.nested) == 0 && item.custom == "" {
+				g.P("// ValidateInputWith checks this message with an explicit validator registry.")
+				g.P("func (m *", item.message.GoIdent.GoName, ") ValidateInputWith(_ ", registryType, ") ", errorType, " { return m.ValidateInput() }")
 				continue
 			}
-			g.P("// ValidateInput checks this message and explicitly selected child messages.")
-			g.P("func (m *", item.message.GoIdent.GoName, ") ValidateInput() ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidationError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), " {")
+			g.P("// ValidateInput checks this message without registered custom validators.")
+			g.P("func (m *", item.message.GoIdent.GoName, ") ValidateInput() ", errorType, " { return m.ValidateInputWith(", registryType, "{}) }")
+			g.P("// ValidateInputWith checks this message and selected child messages with registered validators.")
+			g.P("func (m *", item.message.GoIdent.GoName, ") ValidateInputWith(validators ", registryType, ") ", errorType, " {")
 			g.P("if err := m.ValidateInputLocal(); err != nil { return err }")
 			g.P("if m == nil { return nil }")
+			if item.custom != "" {
+				g.P("if err := validators.Validate(", item.message.GoIdent.GoName, "InputValidator, m); err != nil { return err }")
+			}
 			for _, field := range item.nested {
 				if field.Desc.IsMap() {
 					g.P("for _, key := range ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "Sorted", GoImportPath: "slices"}), "(", g.QualifiedGoIdent(protogen.GoIdent{GoName: "Keys", GoImportPath: "maps"}), "(m.Get", field.GoName, "())) {")
-					g.P("if child := m.Get", field.GoName, "()[key]; child != nil { if err := child.ValidateInput(); err != nil { return err } }")
+					g.P("if child := m.Get", field.GoName, "()[key]; child != nil { if err := child.ValidateInputWith(validators); err != nil { return err } }")
 				} else if field.Desc.IsList() {
 					g.P("for _, child := range m.Get", field.GoName, "() {")
-					g.P("if err := child.ValidateInput(); err != nil { return err }")
+					g.P("if err := child.ValidateInputWith(validators); err != nil { return err }")
 				} else {
 					g.P("if child := m.Get", field.GoName, "(); child != nil {")
-					g.P("if err := child.ValidateInput(); err != nil { return err }")
+					g.P("if err := child.ValidateInputWith(validators); err != nil { return err }")
 				}
 				g.P("}")
 			}

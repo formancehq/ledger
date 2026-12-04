@@ -23,8 +23,13 @@ func (m *Order) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *Order) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *Order) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -32,12 +37,12 @@ func (m *Order) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetLedgerScoped(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetSystemScoped(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -64,8 +69,13 @@ func (m *LedgerScopedOrder) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *LedgerScopedOrder) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *LedgerScopedOrder) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -73,27 +83,27 @@ func (m *LedgerScopedOrder) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetApply(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetCreateLedger(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetCreatePreparedQuery(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetUpdatePreparedQuery(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetDeletePreparedQuery(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -105,8 +115,13 @@ func (m *SystemScopedOrder) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *SystemScopedOrder) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *SystemScopedOrder) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -114,17 +129,17 @@ func (m *SystemScopedOrder) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetRegisterSigningKey(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetAddEventsSink(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetSetQueryCheckpointSchedule(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -139,8 +154,13 @@ func (m *CreatePreparedQueryOrder) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *CreatePreparedQueryOrder) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *CreatePreparedQueryOrder) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -148,15 +168,15 @@ func (m *CreatePreparedQueryOrder) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetQuery(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// ValidateInput checks declared direct-field input requirements.
-func (m *UpdatePreparedQueryOrder) ValidateInput() proto.ValidationError {
+// ValidateInputLocal checks declared direct-field input requirements.
+func (m *UpdatePreparedQueryOrder) ValidateInputLocal() proto.ValidationError {
 	if m == nil || m.Name == "" {
 		return &proto.PreparedQueryNameRequired{FieldError: proto.FieldError{Message: "raft.UpdatePreparedQueryOrder", Path: "name", Rule: "non_zero", PublicMessage: "prepared query name is required", Code: "PREPARED_QUERY_NAME_REQUIRED"}}
 	}
@@ -168,6 +188,27 @@ func (m *UpdatePreparedQueryOrder) ValidateInput() proto.ValidationError {
 	}
 	if m == nil || m.Target != nil && (m.GetTarget() != commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS && m.GetTarget() != commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS && m.GetTarget() != commonpb.QueryTarget_QUERY_TARGET_LOGS) {
 		return &proto.PreparedQueryTargetUnsupported{FieldError: proto.FieldError{Message: "raft.UpdatePreparedQueryOrder", Path: "target", Rule: "allowed_enum_values", PublicMessage: "prepared query target is not supported (use ACCOUNTS, TRANSACTIONS or LOGS)", Code: "PREPARED_QUERY_TARGET_UNSUPPORTED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks this message without registered custom validators.
+func (m *UpdatePreparedQueryOrder) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *UpdatePreparedQueryOrder) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetFilter(); child != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -186,6 +227,11 @@ func (m *DeletePreparedQueryOrder) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *DeletePreparedQueryOrder) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInputLocal checks declared direct-field input requirements.
 func (m *AddEventsSinkOrder) ValidateInputLocal() proto.ValidationError {
 	if m == nil || m.Config == nil {
@@ -194,8 +240,13 @@ func (m *AddEventsSinkOrder) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *AddEventsSinkOrder) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *AddEventsSinkOrder) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -203,7 +254,7 @@ func (m *AddEventsSinkOrder) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetConfig(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -218,12 +269,22 @@ func (m *RegisterSigningKeyOrder) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *RegisterSigningKeyOrder) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *SetQueryCheckpointScheduleOrder) ValidateInput() proto.ValidationError {
 	if details := proto.InputCronNextOccurrenceDetails(m.GetCron()); details != "" {
 		return &proto.InvalidCronExpression{FieldError: proto.FieldError{Message: "raft.SetQueryCheckpointScheduleOrder", Path: "cron", Rule: "cron_next_occurrence", PublicMessage: fmt.Sprintf("%s: expression=%q", "invalid cron expression", m.GetCron()), DiagnosticMessage: fmt.Sprintf("%s %q: %s", "invalid cron expression", m.GetCron(), details), PublicFacts: map[string]string{"expression": m.GetCron()}, Code: "INVALID_CRON_EXPRESSION"}}
 	}
 	return nil
+}
+
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *SetQueryCheckpointScheduleOrder) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
 }
 
 // ValidateInputLocal checks declared direct-field input requirements.
@@ -239,8 +300,13 @@ func (m *CreateLedgerOrder) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *CreateLedgerOrder) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *CreateLedgerOrder) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -248,13 +314,13 @@ func (m *CreateLedgerOrder) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetMirrorSource(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(m.GetAccountTypes())) {
 		if child := m.GetAccountTypes()[key]; child != nil {
-			if err := child.ValidateInput(); err != nil {
+			if err := child.ValidateInputWith(validators); err != nil {
 				return err
 			}
 		}
@@ -270,8 +336,13 @@ func (m *LedgerApplyOrder) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *LedgerApplyOrder) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *LedgerApplyOrder) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -279,37 +350,37 @@ func (m *LedgerApplyOrder) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetCreateTransaction(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetAddMetadata(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetDeleteMetadata(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetCreateIndex(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetAddAccountType(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetRemoveAccountType(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
 	if child := m.GetExecuteNumscript(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -324,8 +395,13 @@ func (m *CreateIndexOrder) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *CreateIndexOrder) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *CreateIndexOrder) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -333,7 +409,7 @@ func (m *CreateIndexOrder) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetId(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -345,8 +421,13 @@ func (m *AddAccountTypeOrder) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *AddAccountTypeOrder) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *AddAccountTypeOrder) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -354,7 +435,7 @@ func (m *AddAccountTypeOrder) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetAccountType(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -367,6 +448,11 @@ func (m *RemoveAccountTypeOrder) ValidateInput() proto.ValidationError {
 		return &proto.AccountTypeNameTooLong{FieldError: proto.FieldError{Message: "raft.RemoveAccountTypeOrder", Path: "name", Rule: "max_bytes", PublicMessage: "account type name exceeds maximum length of 256 bytes", Code: "ACCOUNT_TYPE_NAME_TOO_LONG"}}
 	}
 	return nil
+}
+
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *RemoveAccountTypeOrder) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
 }
 
 // ValidateInputLocal checks declared direct-field input requirements.
@@ -391,8 +477,13 @@ func (m *CreateTransactionOrder) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *CreateTransactionOrder) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *CreateTransactionOrder) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -400,7 +491,7 @@ func (m *CreateTransactionOrder) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	for _, child := range m.GetPostings() {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -429,6 +520,11 @@ func (m *ExecuteNumscriptOrder) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *ExecuteNumscriptOrder) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInput checks declared direct-field input requirements.
 func (m *NumscriptReference) ValidateInput() proto.ValidationError {
 	if m == nil || !proto.ValidInputSemverOrLatest(m.GetVersion()) {
@@ -437,13 +533,23 @@ func (m *NumscriptReference) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInputWith checks this message with an explicit validator registry.
+func (m *NumscriptReference) ValidateInputWith(_ proto.InputValidators) proto.ValidationError {
+	return m.ValidateInput()
+}
+
 // ValidateInputLocal checks declared direct-field input requirements.
 func (m *SaveMetadataOrder) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *SaveMetadataOrder) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *SaveMetadataOrder) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -451,7 +557,7 @@ func (m *SaveMetadataOrder) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetTarget(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}
@@ -463,8 +569,13 @@ func (m *DeleteMetadataOrder) ValidateInputLocal() proto.ValidationError {
 	return nil
 }
 
-// ValidateInput checks this message and explicitly selected child messages.
+// ValidateInput checks this message without registered custom validators.
 func (m *DeleteMetadataOrder) ValidateInput() proto.ValidationError {
+	return m.ValidateInputWith(proto.InputValidators{})
+}
+
+// ValidateInputWith checks this message and selected child messages with registered validators.
+func (m *DeleteMetadataOrder) ValidateInputWith(validators proto.InputValidators) proto.ValidationError {
 	if err := m.ValidateInputLocal(); err != nil {
 		return err
 	}
@@ -472,7 +583,7 @@ func (m *DeleteMetadataOrder) ValidateInput() proto.ValidationError {
 		return nil
 	}
 	if child := m.GetTarget(); child != nil {
-		if err := child.ValidateInput(); err != nil {
+		if err := child.ValidateInputWith(validators); err != nil {
 			return err
 		}
 	}

@@ -188,7 +188,7 @@ message UpdatePreparedQueryOrder {
       error_code: "PREPARED_QUERY_NAME_TOO_LONG"
     }
   ];
-  common.QueryFilter filter = 2;
+  common.QueryFilter filter = 2 [(common.validate_nested_for_input) = true];
   // Omitted by historical orders and existing clients, in which case the
   // stored target is retained. New updates may replace the target atomically.
   optional common.QueryTarget target = 4 [(common.input_rules) = {
