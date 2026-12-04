@@ -101,7 +101,7 @@ absent, then current membership is reevaluated. Lost responses and restart never
 cause a committed activation to be undone. No intermediate `requested` state is
 needed; the unreleased draft field is removed without reassigning its number.
 
-Capability ID 4 (`BackupNodeAffinity`) activates the S3 and Azure backup
+Capability ID 7 (`BackupNodeAffinity`) activates the S3 and Azure backup
 coordinator, follower flow, provider-specific credential envelope, Raft-held
 destination publication metadata, and per-node SST inventories after
 every voter and learner advertises support.
@@ -110,7 +110,7 @@ It also gates pruning of terminal backup history under the committed
 to retain the records they already know how to write. A policy without that
 field uses the deterministic default of 100 after activation.
 Until then, backups remain leader-local with the released Raft job encoding.
-A remote `BackupOrder.Start` declares ID 4 and sets `remote_execution=true`,
+A remote `BackupOrder.Start` declares ID 7 and sets `remote_execution=true`,
 authorizing only the named follower to prepare the checkpoint after durable
 local application. An absent or false mode retains leader-local behavior. The
 Start may carry plaintext provider credentials in the typed envelope; the
@@ -118,7 +118,7 @@ active job retains them only until its terminal transition.
 The leader reads committed activation before choosing the backup path. An
 unreadable policy fails the backup rather than allowing legacy GC after a new
 manifest might have been published. Activation cannot be reversed, so an old
-binary cannot rejoin after ID 4 activates.
+binary cannot rejoin after ID 7 activates.
 
 After activation, new `PublishIntent`, versioned `Complete`, and fenced `Fail`
 proposals declare ID 4. The intent is an explicit persisted order variant:

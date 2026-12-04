@@ -15,7 +15,7 @@ func capabilityState() State {
 
 func TestCapabilityIDsRemainDistinctAndStable(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []CapabilityID{1, 2, 3, 4}, SupportedIDs())
+	require.Equal(t, []CapabilityID{1, 2, 3, 4, 7}, SupportedIDs())
 	_, err := Normalize(SupportedIDs())
 	require.NoError(t, err)
 }
@@ -71,7 +71,7 @@ func TestUnifiedClusterConfigProposalDeclaresCapability(t *testing.T) {
 
 func TestSigningAndUnifiedConfigCapabilitiesCoexistDuringRollout(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, BackupNodeAffinity}, SupportedIDs())
 	members := []Member{
 		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()},
 		{NodeID: 2, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}},
