@@ -562,3 +562,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
           DEV_VERSION: ${{ steps.dev-version.outputs.version-number }}
+      # <version>.main: the build Kargo may deploy on eks-formance-staging-euw1-01,
+      # once every test this job needs passed.
+      - name: Add the deploy tag
+        uses: formancehq/ci/actions/deploy-tag@891d4b6b91d45bf6f690468f716cd1141e8316cd # v1.0.5
+        with:
+          images: ${{ env.IMAGE_REPOSITORY }}
+          version: ${{ steps.dev-version.outputs.version }}
+          token: ${{ secrets.NUMARY_GITHUB_TOKEN }}
+          login-username: NumaryBot
