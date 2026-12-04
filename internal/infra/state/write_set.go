@@ -870,10 +870,14 @@ func (b *WriteSet) finalizeMerge(batch *dal.WriteSession) error {
 }
 
 func NewWriteSet(fsm *Machine) *WriteSet {
+	return newWriteSet(fsm, NewDerivedRegistry(fsm.Registry))
+}
+
+func newWriteSet(fsm *Machine, derived *DerivedRegistry) *WriteSet {
 	ws := &WriteSet{
 		fsm:     fsm,
 		attrs:   fsm.Registry.Attrs,
-		Derived: NewDerivedRegistry(fsm.Registry),
+		Derived: derived,
 	}
 
 	ws.ledgers = newRawAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader](ws.Derived.Ledgers)

@@ -6,7 +6,9 @@ A bloom filter sits in front of each attribute cache. Its job is to **short-circ
 
 The bloom filter is a **preload-time performance optimisation** that materially reduces the load on Pebble for workloads dominated by writes to fresh accounts (the common case). The system is correct without consulting it, but a filter published as ready must be a superset of the installed attribute store: admission trusts a negative result and skips the Pebble read. Lifecycle transitions therefore keep readiness false whenever completeness is uncertain.
 
-Source: `internal/infra/bloom/bloom.go`.
+Source: `internal/infra/bloom/bloom.go`. The in-memory block algorithm lives in
+`internal/pkg/blockedbloom` and is shared with the checker. The production
+persistence format, dirty-block tracking, and metrics stay in `internal/infra/bloom`.
 
 ## Per-attribute filters
 

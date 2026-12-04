@@ -11,6 +11,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -177,6 +178,9 @@ type Config struct {
 	AuthConfig             AuthFlagConfig
 	ClusterSecret          string
 	Restore                bool
+	// AuditReplayConfig tunes the checker scratch store only. A nil value
+	// requests the defaults for callers constructing Config without flags.
+	AuditReplayConfig *state.AuditReplayConfig
 	// RestoreListen is the bind host for restore-mode servers (gRPC + HTTP).
 	// Defaults (via EffectiveRestoreListen) to "127.0.0.1" so the destructive
 	// restore RPCs are not exposed on the public network unless the operator
@@ -251,6 +255,16 @@ func (c Config) EffectiveRestoreListen() string {
 	}
 
 	return c.RestoreListen
+}
+
+// EffectiveAuditReplayConfig returns the node-local resource settings used
+// when the checker replays audited orders into a disposable store.
+func (c Config) EffectiveAuditReplayConfig() state.AuditReplayConfig {
+	if c.AuditReplayConfig == nil {
+		return state.DefaultAuditReplayConfig()
+	}
+
+	return *c.AuditReplayConfig
 }
 
 // RedactedSecretPlaceholder replaces inline secret values when the config is
@@ -332,6 +346,10 @@ func (c Config) Validate() error {
 
 	if err := c.validateBloomConfig(); err != nil {
 		return err
+	}
+
+	if err := c.EffectiveAuditReplayConfig().Validate(); err != nil {
+		return fmt.Errorf("checker audit replay: %w", err)
 	}
 
 	// The reconciler only proposes when the desired revision exceeds the applied

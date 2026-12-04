@@ -40,11 +40,23 @@ whole-projection maps from each pass. Findings within these passes now follow
 key order and can be emitted before a later iterator failure; the failure
 itself is still reported.
 
-The audit replayer sizes its disposable Pebble store as a scratch store (small
-block cache and memtables, no WAL, no compression) and rotates its isolated
-dual-generation cache periodically. Cache misses fall back to the replayer's
-temporary Pebble store, gated by fixed-size Bloom filters so absent-key lookups
-avoid most fallback Pebble reads (false positives still fall through to Pebble).
+The audit replayer uses a disposable Pebble store without a WAL or compression.
+Its own `WriteSet` reads through to that store on a cache miss. The live FSM's
+`KeyStore` remains memory-only. Replay reuses the blocked Bloom filter core
+without production persistence or metrics. Each filter starts empty with the
+scratch store and records written keys across cache rotations. A cached
+tombstone shadows the disk row; a Bloom false positive can cause an extra
+Pebble read. Volume writes reload an evicted previous value before partitioning,
+and scratch read errors propagate rather than being treated as missing keys.
+
+Replay publishes cache changes and records written keys while merging the
+proposal, commits the scratch Pebble batch, then considers a rotation. If the
+merge or commit fails, verification stops and discards the scratch store
+instead of retrying against the partially updated cache. The [server flags](../../../../ops/cli.md#checker-audit-replay-flags)
+set the scratch block cache and memtable sizes, the proposal count between
+rotations, and the per-attribute Bloom sizes. They affect resource use during
+verification without changing the audit, stored data or Raft apply.
+
 `verifyAuditHashChain` also streams `AuditItem` rows through a
 single iterator, filters `expectedIdem` to keys still present in `SubIdempKeys`,
 and omits the O(N) chain-bound metadata and reference timelines when no audited

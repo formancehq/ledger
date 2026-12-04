@@ -19,6 +19,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/application/check"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/restorepb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -118,6 +119,9 @@ type RestoreServiceServerImpl struct {
 	downloaded     bool
 	validating     bool
 	validated      bool
+
+	auditReplayConfig state.AuditReplayConfig
+
 	// finalizing claims the staged generation before preparation and remains set
 	// until publication and cleanup return. It is protected by mu.
 	finalizing           bool
@@ -164,6 +168,13 @@ type FinalizationObserver func(FinalizationEvent)
 // RestoreServiceOption configures a restore service at construction.
 type RestoreServiceOption func(*RestoreServiceServerImpl)
 
+// WithRestoreAuditReplayConfig configures the disposable audit replay store used by ValidateRestore.
+func WithRestoreAuditReplayConfig(config state.AuditReplayConfig) RestoreServiceOption {
+	return func(server *RestoreServiceServerImpl) {
+		server.auditReplayConfig = config
+	}
+}
+
 // WithFinalizationObserver sets the observer for finalization lifecycle events.
 func WithFinalizationObserver(observer FinalizationObserver) RestoreServiceOption {
 	return func(server *RestoreServiceServerImpl) {
@@ -184,6 +195,7 @@ func NewRestoreServiceServer(dataDir, clusterID string, parallelism int, logger 
 		clusterID:            clusterID,
 		parallelism:          clampParallelism(parallelism),
 		logger:               logger,
+		auditReplayConfig:    state.DefaultAuditReplayConfig(),
 		lifetimeCtx:          lifetimeCtx,
 		lifetimeCancel:       lifetimeCancel,
 		finalizationObserver: func(FinalizationEvent) {},
@@ -335,7 +347,7 @@ func (s *RestoreServiceServerImpl) ValidateRestore(_ *restorepb.ValidateRestoreR
 	attrs := attributes.New()
 	// No cold reader on this path: it validates a staged backup store, so the
 	// idempotency pass verifies against the full audit history.
-	checker := check.NewChecker(store, attrs, s.logger)
+	checker := check.NewCheckerWithAuditReplayConfig(store, attrs, s.logger, s.auditReplayConfig)
 
 	validationErrors := 0
 	var sendErr error

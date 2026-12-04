@@ -77,9 +77,20 @@ type BucketServiceServerImpl struct {
 	forwarder             nodeForwarder
 	checkpointStores      checkpointStoreCache
 	checkStoreActive      atomic.Bool
+	auditReplayConfig     state.AuditReplayConfig
 }
 
-func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info) servicepb.BucketServiceServer {
+// BucketServiceOption configures a bucket service at construction.
+type BucketServiceOption func(*BucketServiceServerImpl)
+
+// WithBucketAuditReplayConfig configures the disposable audit replay store used by CheckStore.
+func WithBucketAuditReplayConfig(config state.AuditReplayConfig) BucketServiceOption {
+	return func(server *BucketServiceServerImpl) {
+		server.auditReplayConfig = config
+	}
+}
+
+func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, options ...BucketServiceOption) servicepb.BucketServiceServer {
 	meter := meterProvider.Meter("grpc")
 	applyDuration, _ := meter.Float64Histogram("grpc.apply.duration",
 		metric.WithUnit("s"),
@@ -89,7 +100,7 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		),
 	)
 
-	return &BucketServiceServerImpl{
+	server := &BucketServiceServerImpl{
 		logger:                logger,
 		ctrl:                  c,
 		localCtrl:             localCtrl,
@@ -103,7 +114,13 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		info:                  info,
 		applyDuration:         applyDuration,
 		forwarder:             nodeForwarder{node: n, servicePool: servicePool},
+		auditReplayConfig:     state.DefaultAuditReplayConfig(),
 	}
+	for _, option := range options {
+		option(server)
+	}
+
+	return server
 }
 
 func (impl *BucketServiceServerImpl) Apply(ctx context.Context, req *servicepb.ApplyRequest) (resp *servicepb.ApplyResponse, err error) {
@@ -788,7 +805,7 @@ func (impl *BucketServiceServerImpl) CheckStore(_ *servicepb.CheckStoreRequest, 
 	}
 	defer impl.checkStoreActive.Store(false)
 
-	checker := check.NewChecker(impl.store, impl.attrs, impl.logger)
+	checker := check.NewCheckerWithAuditReplayConfig(impl.store, impl.attrs, impl.logger, impl.auditReplayConfig)
 
 	return checker.Check(stream.Context(), func(event *servicepb.CheckStoreEvent) {
 		_ = stream.Send(event)

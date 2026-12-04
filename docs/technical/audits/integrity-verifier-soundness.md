@@ -133,6 +133,19 @@ this manifest.
   were removed. A partial fold can emit a mismatch/incomplete signal and stop;
   the contract does not demand every corruption be enumerated after failure.
 
+## Audit replay cache evidence
+
+Trace the replay-specific backend in `audit_replay_keys.go` from the replay
+`WriteSet` to the disposable store. Follow the default live `WriteSet` too:
+its `KeyStore` must not acquire scratch-store read-through. Filter sizing and
+replay rotation affect only resource use; Bloom positives still consult Pebble,
+and a negative result is sound only for an initially empty scratch store whose
+successful writes are all tracked across rotations. Use the rotation fixtures
+in `audit_replay_test.go` and the read-through fixture in
+`audit_replay_keys_test.go` to check cache refill, the evicted volume's previous
+value, tombstone shadowing, and read errors. A scratch read error must not
+silently become a missing row or a healthy verdict.
+
 ## Numscript lifecycle evidence
 
 Trace `numscript_projection.go` together with the selected-log hook in

@@ -233,6 +233,8 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 	// Bloom filter per-attribute-type configuration
 	registerBloomFlags(runCmd)
 
+	registerAuditReplayFlags(runCmd)
+
 	// Hash algorithm for log chain integrity
 	runCmd.Flags().String("hash-algorithm", "blake3", "Hash algorithm for log chain (blake3 or xxh3)")
 
@@ -551,6 +553,12 @@ func LoadConfig(ctx context.Context, cmd *cobra.Command) (*bootstrap.Config, err
 
 	// Load Pebble configuration with defaults
 	cfg.PebbleConfig = loadPebbleConfig(cmd)
+
+	auditReplayConfig, err := loadAuditReplayConfig(cmd)
+	if err != nil {
+		return nil, fmt.Errorf("loading checker audit replay configuration: %w", err)
+	}
+	cfg.AuditReplayConfig = &auditReplayConfig
 
 	// Parse transport reception queues.
 	// Priority-0 is heartbeats + high-priority raft traffic (votes, MsgApp

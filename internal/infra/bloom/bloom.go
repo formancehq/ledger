@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/pkg/blockedbloom"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -86,7 +87,7 @@ func BloomConfigEqual(a, b *commonpb.ClusterConfig) bool {
 // Filter wraps a blocked bloom filter with lock-free atomic operations and
 // dirty-block tracking for incremental Pebble persistence.
 type Filter struct {
-	filter *blockedFilter
+	filter *blockedbloom.Filter
 
 	// attrCode is the AttributeCode* byte used as Pebble key component.
 	attrCode byte
@@ -175,7 +176,7 @@ func (f *Filter) PersistDirtyBlocks(batch *dal.WriteSession) error {
 func (f *Filter) PersistAllBlocks(batch *dal.WriteSession) error {
 	for blockIdx := range f.filter.BlockCount() {
 		blk := f.filter.GetBlock(blockIdx)
-		if blk == (block{}) {
+		if blk == (blockedbloom.Block{}) {
 			continue
 		}
 		key := make([]byte, 2+1+8)
@@ -196,8 +197,8 @@ func (f *Filter) PersistAllBlocks(batch *dal.WriteSession) error {
 
 // dirtyBlocks returns an iterator over (blockIndex, block) pairs for all
 // blocks that have been modified since the last flush.
-func (f *Filter) dirtyBlocks() iter.Seq2[uint64, block] {
-	return func(yield func(uint64, block) bool) {
+func (f *Filter) dirtyBlocks() iter.Seq2[uint64, blockedbloom.Block] {
+	return func(yield func(uint64, blockedbloom.Block) bool) {
 		for wi := range f.dirty {
 			word := atomic.LoadUint64(&f.dirty[wi])
 			if word == 0 {

@@ -4435,6 +4435,37 @@ ledger run --cache-rotation-threshold 5000 [other flags...]
 
 ---
 
+### Checker Audit Replay Flags
+
+These node-local `ledger run` settings tune the disposable audit replay store
+used by `CheckStore` and restore validation. They do not change the live Raft
+FSM, its cache, the primary Pebble store, or the checker's separate projection
+replay store. Change them on the node that runs the check. The defaults preserve
+the existing resource settings.
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--checker-audit-replay-block-cache-size` | ByteSize | `16Mi` | Pebble block cache size, from 1 MiB to 1 GiB |
+| `--checker-audit-replay-memtable-size` | ByteSize | `16Mi` | Size of one Pebble memtable, from 1 MiB to 1 GiB |
+| `--checker-audit-replay-rotation-interval` | uint64 | `5000` | Applied audit proposals between cache rotations, from 1 to 1,000,000,000 |
+| `--checker-audit-replay-volume-bloom-size` | ByteSize | `256Ki` | Bloom filter for volumes |
+| `--checker-audit-replay-account-metadata-bloom-size` | ByteSize | `256Ki` | Bloom filter for account metadata |
+| `--checker-audit-replay-reference-bloom-size` | ByteSize | `1Mi` | Bloom filter for transaction references |
+| `--checker-audit-replay-transaction-bloom-size` | ByteSize | `256Ki` | Bloom filter for transaction states |
+| `--checker-audit-replay-other-bloom-size` | ByteSize | `16Ki` | Size per remaining attribute type: ledgers, boundaries, sink configs, Numscript versions, Numscript contents, prepared queries, ledger metadata, and indexes |
+
+Bloom sizes must be a multiple of 64 bytes from 64 bytes to 64 MiB, or zero to
+disable that filter. Disabling a filter sends all misses for that type to scratch
+Pebble. Smaller filters use less memory but can increase Pebble reads. A shorter
+rotation interval generally holds fewer entries in memory but can increase
+cache misses. Invalid values stop the server at startup.
+
+To set a flag through the environment, uppercase the name and replace hyphens
+with underscores, for example `CHECKER_AUDIT_REPLAY_MEMTABLE_SIZE=8Mi`. A
+command-line value takes precedence.
+
+---
+
 ### Server gRPC Flags
 
 Configure gRPC server behavior.

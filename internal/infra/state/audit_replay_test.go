@@ -12,6 +12,7 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -397,4 +398,30 @@ func TestAuditReplayerPreservesAccountMetadataCapabilityEra(t *testing.T) {
 	require.Len(t, logs, 1)
 	_, err = replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{transaction()}, 1)
 	require.ErrorContains(t, err, "account does not match any account type pattern: rogue:1")
+}
+
+func TestAuditReplayerConfiguredRotation(t *testing.T) {
+	t.Parallel()
+
+	cfg := DefaultAuditReplayConfig()
+	cfg.RotationInterval = 1
+	cfg.OtherBloomBytes = 0
+	replayer, err := NewAuditReplayerWithConfig(logging.Testing(), "test-cluster", cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+
+	for i, ledger := range []string{"first", "second", "third"} {
+		_, err := replayer.Replay(&commonpb.Timestamp{Data: uint64(i + 1)}, []*raftcmdpb.Order{
+			createLedgerOrderWithAccountTypes(ledger, nil),
+		})
+		require.NoError(t, err)
+	}
+
+	require.Equal(t, uint64(2), replayer.machine.Registry.Cache.CurrentGeneration())
+	key := domain.LedgerKey{Name: "first"}
+	_, _, err = replayer.machine.Registry.Ledgers.GetKey(key)
+	require.ErrorIs(t, err, domain.ErrNotFound)
+	ledger, err := replayer.writeSet.Derived.Ledgers.Get(key)
+	require.NoError(t, err)
+	require.Equal(t, "first", ledger.GetName())
 }

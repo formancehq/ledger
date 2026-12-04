@@ -52,7 +52,8 @@ func RestoreModule() fx.Option {
 					listenerOptions(bindings.Service)...)
 			},
 			func(cfg Config, logger logging.Logger) *grpcadp.RestoreServiceServerImpl {
-				return grpcadp.NewRestoreServiceServer(cfg.DataDir, cfg.ClusterID, cfg.RestoreDownloadParallelism, logger)
+				return grpcadp.NewRestoreServiceServer(cfg.DataDir, cfg.ClusterID, cfg.RestoreDownloadParallelism, logger,
+					grpcadp.WithRestoreAuditReplayConfig(cfg.EffectiveAuditReplayConfig()))
 			},
 		),
 		fx.Invoke(
