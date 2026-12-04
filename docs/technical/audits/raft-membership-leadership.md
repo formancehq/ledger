@@ -101,7 +101,12 @@ reopen, and an incompatible membership change winning before final admission.
 ForceRemoveNode is an emergency exception: it uses raw Raft leadership without
 WaitLeaderReady. It shares the membership coordinator with activation and
 serializes peer removal with final proposal admission. Previously admitted
-proposals may commit after the removal.
+proposals may commit after the removal. A consensus-based membership change
+that waits for a lost quorum must not block it: the force path cancels such a
+holder with `ErrConfChangePreempted` and the caller receives a retryable
+error. A cluster policy holder is never preempted. Check that a preempted
+ConfChange committing later, against the reduced configuration, still passes
+its idempotency and identity checks.
 Trace its synced Pebble force-removal intent before the live tracker mutation,
 then the snapshot-file replacement, WAL snapshot record, and synchronized
 Pebble peer-deletion/tombstone/intent-deletion batch. A failed batch write or

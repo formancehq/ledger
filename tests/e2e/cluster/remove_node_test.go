@@ -2,12 +2,11 @@
 
 package cluster
 
-import "time"
-
 import (
 	"context"
 	"fmt"
 	"math/big"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -280,7 +279,9 @@ var _ = Describe("Remove node", func() {
 			}
 			Expect(followerIDs).To(HaveLen(2))
 
-			// Force-remove both stopped followers
+			// Force-remove both stopped followers. A membership change still
+			// waiting for the lost quorum must not block the force path, so a
+			// regression fails here instead of consuming the suite timeout.
 			for _, fid := range followerIDs {
 				removeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				_, err := servers[lid-1].ClusterClient.RemoveNode(removeCtx, &clusterpb.RemoveNodeRequest{
