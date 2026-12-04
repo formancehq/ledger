@@ -127,9 +127,8 @@ func (it *EventResolveIterator) settle() bool {
 				break
 			}
 
-			// Event keys are seq-ascending. An RC.5 plain row sorts first
-			// regardless of its stamp, but 0x0C only has ADD events, so any
-			// visible row makes that account a member at the pin.
+			// Metadata and exists event keys are seq-ascending; the
+			// latest event at or below the pin decides this group.
 			if row.seq <= it.pin {
 				live = row.op == IndexEventAdd
 			}
