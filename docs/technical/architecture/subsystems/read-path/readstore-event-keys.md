@@ -25,9 +25,9 @@ with the null flag in place of the encoded value. The account-by-asset key is
 its group is one volume cell, `account\x00color`. A posting appends `ADD` when
 its cell is still held once the proposal commits and `DEL` when the proposal
 evicted it (`LedgerLog.purged_volumes` or `ephemeral_volumes`); TRANSIENT cells
-that were never persisted append nothing. A cell persisted before its account
-type became TRANSIENT is kept until drained, then purged, like an EPHEMERAL
-cell. An account matches `has asset` while any of its cells for the
+with no persisted row (never persisted, or already drained and purged) append
+nothing. A cell persisted before its account type became TRANSIENT is kept
+until drained, then purged, like an EPHEMERAL cell. An account matches `has asset` while any of its cells for the
 asset resolves to `ADD`, so the account readers
 (`NewAccountAssetResolveIterator` and its reverse twin) emit each account once
 and skip its other cells. Colors, like accounts, contain no NUL.

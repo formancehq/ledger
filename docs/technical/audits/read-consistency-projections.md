@@ -244,15 +244,19 @@ See [LedgerInfo](../architecture/subsystems/api/ledger-info.md).
 
 Current account memberships and immutable transaction mappings have different
 lifetimes. Live folding, generic replay and fast postings backfill exclude
-never-persisted TRANSIENT cells from both. A cell persisted before its account
-type became TRANSIENT follows the EPHEMERAL rule: it is indexed in both and
-stays a has-asset member until drained. Purged/ephemeral cells end current
-has-asset membership (a DEL event) but keep their transaction mappings.
+from both every TRANSIENT cell that has no persisted row when the proposal
+touches it: one never persisted, or one already drained and purged. A cell
+persisted before its account type became TRANSIENT follows the EPHEMERAL rule
+only while that row exists: it is indexed in both and stays a has-asset member
+until drained, and later proposals touching the purged cell are excluded
+again. Purged/ephemeral cells end current has-asset membership (a DEL event)
+but keep the transaction mappings already written.
 Exercise draining, same-log net-zero and compensating transactions, including
 partial asset/color purges and an account funded before it was retyped to
-TRANSIENT, with independent expected role mappings.
-TRANSIENT negative controls must use source and destination addresses that
-held no cell before the retype and have no valid postings sharing their
+TRANSIENT, then drained and touched again, with independent expected role
+mappings.
+TRANSIENT negative controls must use source and destination addresses with no
+persisted cell at that point and no valid postings sharing their
 historical or has-asset keys. Keep a valid colored
 posting on an otherwise excluded address as a positive control in each mode.
 This contract does not require complete current-account lifecycle cleanup.
