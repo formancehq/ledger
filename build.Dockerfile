@@ -8,5 +8,5 @@ WORKDIR /app
 ARG TARGETPLATFORM
 COPY $TARGETPLATFORM/ledger-server .
 COPY $TARGETPLATFORM/ledgerctl .
-RUN ./ledgerctl completion bash > /etc/bash_completion.d/ledgerctl
+RUN ./ledgerctl completion bash > /usr/share/bash-completion/completions/ledgerctl
 ENTRYPOINT ["./ledger-server"]
