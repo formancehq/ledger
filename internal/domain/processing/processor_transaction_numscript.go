@@ -321,7 +321,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 // checkInputObservations reads only the keys admission declared for this order.
 // A changed value is rejected before dependency resolution can follow it to an
 // undeclared key. The gated Scope still rejects a malformed declaration.
-func (p *numscriptPostingProducer) checkInputObservations(s Scope, ledgerName string, force bool) domain.SerializableError {
+func (p *numscriptPostingProducer) checkInputObservations(s Scope, ledgerName string, force bool) domain.Describable {
 	source := &scopeValueSource{store: s, ledgerName: ledgerName}
 	for _, observation := range p.inputObservations {
 		if observation == nil || len(observation.GetValueHash()) == 0 {
