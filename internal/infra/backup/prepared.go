@@ -5,7 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+
+	"golang.org/x/sync/errgroup"
 )
+
+const preparedObjectCheckConcurrency = 16
 
 // PublishPreparedBackup makes an already-uploaded checkpoint the current
 // restore point. Remote backups deliberately do not prune in this first
@@ -42,21 +46,41 @@ func ValidatePreparedBackup(ctx context.Context, storage Storage, bucketID strin
 				next.LastAppliedIndex, old.LastAppliedIndex, next.LastLogSequence, old.LastLogSequence, next.LastAuditSequence, old.LastAuditSequence)
 		}
 	}
+	keys := make([]string, 0, len(prepared.Checkpoint.Files))
 	for name, file := range prepared.Checkpoint.Files {
 		hash, hasHash := checkpointKeyHash(file.Key)
 		if !filepath.IsLocal(filepath.FromSlash(name)) || !hasHash || file.Key != CheckpointFileKey(bucketID, name, hash) || file.Size < 0 {
 			return fmt.Errorf("invalid prepared checkpoint file %q", name)
 		}
-		exists, err := preparedFileExists(ctx, storage, file.Key)
-		if err != nil {
-			return fmt.Errorf("checking prepared checkpoint object %q: %w", file.Key, err)
-		}
-		if !exists {
-			return fmt.Errorf("prepared checkpoint object %q is missing", file.Key)
-		}
+		keys = append(keys, file.Key)
 	}
 
-	return nil
+	// Verify every referenced object before the publication intent, but bound
+	// concurrent requests so a large checkpoint does not serialize all HEADs.
+	checks, checkCtx := errgroup.WithContext(ctx)
+	checks.SetLimit(preparedObjectCheckConcurrency)
+	for _, key := range keys {
+		if err := checkCtx.Err(); err != nil {
+			break
+		}
+		checks.Go(func() error {
+			exists, err := preparedFileExists(checkCtx, storage, key)
+			if err != nil {
+				return fmt.Errorf("checking prepared checkpoint object %q: %w", key, err)
+			}
+			if !exists {
+				return fmt.Errorf("prepared checkpoint object %q is missing", key)
+			}
+
+			return nil
+		})
+	}
+
+	if err := checks.Wait(); err != nil {
+		return err
+	}
+
+	return ctx.Err()
 }
 
 func preparedFileExists(ctx context.Context, storage Storage, key string) (bool, error) {

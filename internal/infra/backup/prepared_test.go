@@ -8,7 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -114,6 +116,7 @@ func TestPublishPreparedBackupFencesStaleManifestAndRejectsRegression(t *testing
 type exactKeyStorage struct {
 	*inMemoryBackupStorage
 
+	mu      sync.Mutex
 	keys    map[string]bool
 	checked []string
 }
@@ -123,9 +126,68 @@ func (s *exactKeyStorage) ListFiles(context.Context, string) ([]string, error) {
 }
 
 func (s *exactKeyStorage) FileExists(_ context.Context, key string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.checked = append(s.checked, key)
 
 	return s.keys[key], nil
+}
+
+type blockingExistenceStorage struct {
+	*inMemoryBackupStorage
+
+	started chan struct{}
+	release chan struct{}
+	active  atomic.Int32
+	peak    atomic.Int32
+}
+
+func (s *blockingExistenceStorage) FileExists(ctx context.Context, _ string) (bool, error) {
+	active := s.active.Add(1)
+	defer s.active.Add(-1)
+	for peak := s.peak.Load(); active > peak && !s.peak.CompareAndSwap(peak, active); peak = s.peak.Load() {
+	}
+	s.started <- struct{}{}
+	select {
+	case <-s.release:
+		return true, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func TestValidatePreparedBackupBoundsConcurrentObjectChecks(t *testing.T) {
+	t.Parallel()
+	const bucketID = "bucket"
+	files := make(map[string]CheckpointFile)
+	for i := range preparedObjectCheckConcurrency + 1 {
+		name := fmt.Sprintf("%06d.sst", i)
+		files[name] = CheckpointFile{Size: 1, Key: CheckpointFileKey(bucketID, name, strings.Repeat("a", 64))}
+	}
+	storage := &blockingExistenceStorage{
+		inMemoryBackupStorage: newInMemoryBackupStorage(),
+		started:               make(chan struct{}, len(files)),
+		release:               make(chan struct{}),
+	}
+	release := sync.OnceFunc(func() { close(storage.release) })
+	t.Cleanup(release)
+	done := make(chan error, 1)
+	go func() {
+		done <- ValidatePreparedBackup(t.Context(), storage, bucketID, nil,
+			&Manifest{Checkpoint: &CheckpointManifest{Files: files}}, 2)
+	}()
+	require.Eventually(t, func() bool { return len(storage.started) >= preparedObjectCheckConcurrency },
+		5*time.Second, time.Millisecond)
+	require.Equal(t, int32(preparedObjectCheckConcurrency), storage.peak.Load())
+	release()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("prepared backup validation did not finish after releasing checks")
+	}
+	require.Len(t, storage.started, len(files))
+	require.Equal(t, int32(preparedObjectCheckConcurrency), storage.peak.Load())
 }
 
 func TestValidatePreparedBackupChecksOnlyManifestKeys(t *testing.T) {
