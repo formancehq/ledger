@@ -123,6 +123,7 @@ func TestCapabilityActivationWaitsForIncarnationHistory(t *testing.T) {
 	var activated []uint32
 	admit := func(_ context.Context, transition *commonpb.CapabilityActivation) (*domain.ApplyResult, error) {
 		activated = append(activated, transition.GetId())
+
 		return nil, nil
 	}
 
@@ -130,7 +131,7 @@ func TestCapabilityActivationWaitsForIncarnationHistory(t *testing.T) {
 	require.Equal(t, []uint32{1, 2, 3}, activated)
 
 	for i := range members {
-		members[i].Capabilities = append(advertised, capabilities.AccountIncarnationHistoryCompleteV1)
+		members[i].Capabilities = append(members[i].Capabilities, capabilities.AccountIncarnationHistoryCompleteV1)
 	}
 	activated = nil
 	require.NoError(t, activateReadyCapabilities(t.Context(), admit, store, func() bool { return true }, func() []capabilities.Member { return members }, capabilities.AutomaticallyActivatedIDs()))
