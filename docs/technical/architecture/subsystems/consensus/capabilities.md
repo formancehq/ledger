@@ -181,7 +181,9 @@ binary versions.
 
 1. Name the semantic contract. Describe the old behavior, the new behavior,
    and the orders that use each behavior.
-2. Allocate a new capability ID. Never reuse an ID for a different contract.
+2. Allocate a new capability ID as described in
+   [Choosing an ID](#choosing-an-id). Never reuse an ID for a different
+   contract.
 3. Add the capability to the binary registry. During producer-side preparation,
    read committed policy once and select the capability while collecting preload
    needs for orders that require it. Stamp the selected declaration on the
@@ -319,6 +321,23 @@ only names and groups the committer's existing local effects. It preserves
 the FSM call, acknowledgment and client-result order, and the persisted index
 used for replay. Mixed-version voters still apply the same entries identically.
 No capability ID, migration, wire revision, or stopped upgrade is needed.
+
+### Choosing an ID
+
+Pick the lowest positive ID that is neither a `CapabilityID` constant in
+`internal/infra/capabilities/capabilities.go` on `main` nor claimed by an open
+pull request. List the IDs claimed by open pull requests:
+
+```bash
+for n in $(gh pr list --repo formancehq/ledger --state open --limit 200 --json number -q '.[].number'); do gh pr diff $n --repo formancehq/ledger | grep -E '^\+.*CapabilityID = [0-9]+' | sed "s/^/#$n: /"; done
+```
+
+Gaps in the sequence are safe. Code compares IDs by set membership, and policy
+validation rejects only ID 0 and duplicates; nothing counts IDs or iterates over
+a contiguous range. An ID left unused by an abandoned pull request may be taken
+by a later one, because no binary has shipped it. Two pull requests that pick
+the same ID still conflict at merge, since both edit the constant block and
+`SupportedIDs()`; renumber the one that merges second.
 
 ## Rollout and recovery
 
