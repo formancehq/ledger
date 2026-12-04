@@ -39,6 +39,6 @@ SHELL ["/bin/bash", "-c"]
 WORKDIR /app
 COPY --from=build-server /build/ledger-server .
 COPY --from=build-ledgerctl /build/ledgerctl .
-RUN mkdir -p /etc/bash_completion.d && \
-    ./ledgerctl completion bash > /etc/bash_completion.d/ledgerctl
+RUN mkdir -p /usr/share/bash-completion/completions && \
+    ./ledgerctl completion bash > /usr/share/bash-completion/completions/ledgerctl
 ENTRYPOINT ["./ledger-server"]
