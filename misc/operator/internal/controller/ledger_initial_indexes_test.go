@@ -76,7 +76,15 @@ func TestCreateLedgerOwnershipAfterLostResponse(t *testing.T) {
 	_, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 		if args[1] == "list" {
 			if slices.Contains(args, "--creation-key-prefix") {
-				return `[ {"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}, {"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"}} ]`, nil // CLI verified the initial batch.
+				singletonFlag := slices.Index(args, "--creation-key-prefix")
+				require.Equal(t, "ledger-operator/index/creation-uid/", args[singletonFlag+1])
+				initialFlag := slices.Index(args, "--initial-creation-key-prefix")
+				if initialFlag < 0 {
+					return "[]", nil // The singleton prefix cannot match the initial batch.
+				}
+				require.Equal(t, "operator-ledger-create:creation-uid:", args[initialFlag+1])
+
+				return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}, {"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"}}]`, nil
 			}
 
 			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"},{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
