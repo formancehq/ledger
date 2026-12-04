@@ -5822,6 +5822,13 @@ components:
     AtomicApplyRegisterSigningKeyRequest:
       additionalProperties: false
       properties:
+        algorithm:
+          anyOf:
+            - enum: [ALGORITHM_ED25519]
+              type: string
+            - format: int32
+              type: integer
+          description: Protobuf enum name or numeric enum value. Only Ed25519 (0) is currently accepted.
         keyId:
           type: string
         publicKey:

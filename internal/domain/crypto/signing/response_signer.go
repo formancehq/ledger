@@ -143,6 +143,7 @@ func VerifyResponseLogForAlgorithm(log *commonpb.Log, publicKey []byte, expected
 	if log.GetResponseSignature() == nil || log.GetResponseSignature().GetAlgorithm() != expected {
 		return ErrResponseAlgorithmMismatch
 	}
+
 	return VerifyResponseLog(log, publicKey)
 }
 

@@ -1302,8 +1302,8 @@ func (impl *BucketServiceServerImpl) Discovery(_ context.Context, _ *servicepb.D
 			resp.ResponseSigning = info
 		}
 	}
-	sort.Slice(resp.ResponseSigningKeys, func(i, j int) bool {
-		return resp.ResponseSigningKeys[i].GetAlgorithm() < resp.ResponseSigningKeys[j].GetAlgorithm()
+	sort.Slice(resp.GetResponseSigningKeys(), func(i, j int) bool {
+		return resp.GetResponseSigningKeys()[i].GetAlgorithm() < resp.GetResponseSigningKeys()[j].GetAlgorithm()
 	})
 
 	return resp, nil

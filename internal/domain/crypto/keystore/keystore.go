@@ -48,6 +48,7 @@ func (ks *KeyStore) GetPublicKey(keyID string) ed25519.PublicKey {
 	if !ok || key.Algorithm != signaturepb.Algorithm_ALGORITHM_ED25519 {
 		return nil
 	}
+
 	return ed25519.PublicKey(key.Bytes)
 }
 
@@ -57,6 +58,7 @@ func (ks *KeyStore) GetKey(keyID string) (PublicKey, bool) {
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
 	key, ok := ks.publicKeys[keyID]
+
 	return key, ok
 }
 

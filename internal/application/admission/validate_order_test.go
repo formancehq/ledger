@@ -1478,6 +1478,7 @@ func TestValidateOrderSigningKey(t *testing.T) {
 			order: func() *raftcmdpb.Order {
 				order := registerOrder(bytes.Repeat([]byte{0x11}, 32))
 				order.GetSystemScoped().GetRegisterSigningKey().Algorithm = signaturepb.Algorithm(1)
+
 				return order
 			}(),
 			wantErr: ErrSigningAlgorithmUnsupported,

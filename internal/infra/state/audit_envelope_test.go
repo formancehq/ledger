@@ -39,7 +39,7 @@ func TestSignaturePayloadBindsFutureAlgorithmWithoutChangingEd25519(t *testing.T
 	require.Equal(t, legacyBytes, buildSignaturePayload(legacy))
 
 	future := &signaturepb.SignedApplyBatch{
-		KeyId: legacy.KeyId, Signature: legacy.Signature, Payload: legacy.Payload,
+		KeyId: legacy.GetKeyId(), Signature: legacy.GetSignature(), Payload: legacy.GetPayload(),
 		Algorithm: signaturepb.Algorithm(1),
 	}
 	want := append(bytes.Clone(legacyBytes), 0, 0, 0, 1)

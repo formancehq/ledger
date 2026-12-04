@@ -181,6 +181,7 @@ func SaveVersionedSigningKey(b *dal.WriteSession, keyID string, key keystore.Pub
 	if err := b.SetBytes(b.KeyBuilder.Consume(), value); err != nil {
 		return fmt.Errorf("saving versioned signing key: %w", err)
 	}
+
 	return nil
 }
 

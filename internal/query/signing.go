@@ -119,11 +119,13 @@ func ReadSigningKeys(reader dal.PebbleReader) (map[string]SigningKeyEntry, []Mal
 		if _, duplicate := keys[keyID]; duplicate {
 			delete(keys, keyID)
 			addMalformed("duplicate key ID across legacy and versioned signing key rows")
+
 			continue
 		}
 		publicKey, parentKeyID, err := keystore.DecodeVersionedRow(value)
 		if err != nil {
 			addMalformed(err.Error())
+
 			continue
 		}
 		keys[keyID] = SigningKeyEntry{
