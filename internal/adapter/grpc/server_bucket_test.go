@@ -3,15 +3,64 @@ package grpc
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
+	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
+
+func TestBatchAggregateVolumesDeadlineStartsAtIngress(t *testing.T) {
+	t.Parallel()
+	items := []*servicepb.AggregateVolumesItem{{Ledger: "ledger"}}
+	for _, earlierCallerDeadline := range []bool{false, true} {
+		t.Run(map[bool]string{false: "server limit", true: "earlier caller deadline"}[earlierCallerDeadline], func(t *testing.T) {
+			t.Parallel()
+			callerCtx := t.Context()
+			var callerDeadline time.Time
+			if earlierCallerDeadline {
+				var cancel context.CancelFunc
+				callerCtx, cancel = context.WithTimeout(callerCtx, 5*time.Second)
+				defer cancel()
+				callerDeadline, _ = callerCtx.Deadline()
+			}
+			controller := NewMockController(gomock.NewController(t))
+			controller.EXPECT().BatchAggregateVolumes(gomock.Any(), items).DoAndReturn(
+				func(ctx context.Context, _ []*servicepb.AggregateVolumesItem) (*servicepb.BatchAggregateVolumesResponse, error) {
+					deadline, ok := ctx.Deadline()
+					require.True(t, ok)
+					if earlierCallerDeadline {
+						require.Equal(t, callerDeadline, deadline)
+					} else {
+						remaining := time.Until(deadline)
+						require.LessOrEqual(t, remaining, ctrl.MaxBatchAggregateDuration)
+						require.Greater(t, remaining, ctrl.MaxBatchAggregateDuration-2*time.Second)
+					}
+					return &servicepb.BatchAggregateVolumesResponse{}, nil
+				},
+			)
+			server := &BucketServiceServerImpl{ctrl: controller}
+			_, err := server.BatchAggregateVolumes(callerCtx, &servicepb.BatchAggregateVolumesRequest{Items: items})
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestBatchAggregateLimitErrorIsTerminal(t *testing.T) {
+	t.Parallel()
+	callerCtx := t.Context()
+	batchCtx, cancel := context.WithDeadline(callerCtx, time.Now().Add(-time.Second))
+	defer cancel()
+	err := batchAggregateLimitError(callerCtx, batchCtx, context.DeadlineExceeded)
+	require.Equal(t, codes.DeadlineExceeded, status.Code(err))
+	require.Equal(t, codes.DeadlineExceeded, status.Code(convertToGRPCError(err, testLogger())))
+}
 
 // TestAdoptForwardedSnapshotIfTrusted_TrustsClusterInternal verifies that
 // when the request authenticated via the cluster-secret (peer-to-peer trust
