@@ -107,6 +107,35 @@ func TestCapabilityActivationRequiresMembershipEvidence(t *testing.T) {
 	}, store, func() bool { return true }, func() []capabilities.Member { return nil }, []capabilities.CapabilityID{1}))
 }
 
+func TestCapabilityActivationWaitsForIncarnationHistory(t *testing.T) {
+	t.Parallel()
+	store := newReconcilerTestStore(t)
+	advertised := []capabilities.CapabilityID{
+		capabilities.StrictAccountTypes,
+		capabilities.StrictSigningKeyCreate,
+		capabilities.AccountIncarnationWritesV1,
+	}
+	members := []capabilities.Member{
+		{NodeID: 1, Role: capabilities.Voter, Capabilities: advertised},
+		{NodeID: 2, Role: capabilities.Learner, Capabilities: advertised},
+	}
+	var activated []uint32
+	admit := func(_ context.Context, transition *commonpb.CapabilityActivation) (*domain.ApplyResult, error) {
+		activated = append(activated, transition.GetId())
+		return nil, nil
+	}
+
+	require.NoError(t, activateReadyCapabilities(t.Context(), admit, store, func() bool { return true }, func() []capabilities.Member { return members }, capabilities.AutomaticallyActivatedIDs()))
+	require.Equal(t, []uint32{1, 2}, activated)
+
+	for i := range members {
+		members[i].Capabilities = append(advertised, capabilities.AccountIncarnationHistoryCompleteV1)
+	}
+	activated = nil
+	require.NoError(t, activateReadyCapabilities(t.Context(), admit, store, func() bool { return true }, func() []capabilities.Member { return members }, capabilities.AutomaticallyActivatedIDs()))
+	require.Equal(t, []uint32{1, 2, 3, 4}, activated)
+}
+
 func TestCapabilityActivationRechecksMembershipAfterDiscovery(t *testing.T) {
 	t.Parallel()
 	store := newReconcilerTestStore(t)

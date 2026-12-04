@@ -28,7 +28,7 @@ func activateReadyCapabilities(ctx context.Context, admit func(context.Context, 
 	for _, activation := range policy.GetCapabilityActivations() {
 		states[activation.GetId()] = activation.GetActive()
 	}
-	ready, err := capabilities.Ready(supported, members())
+	ready, err := readyForAutomaticActivation(supported, members())
 	if err != nil {
 		return err
 	}

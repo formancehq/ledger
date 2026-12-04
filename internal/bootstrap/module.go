@@ -170,15 +170,6 @@ func newCapabilityActivationReconciler(admission *admission.Admission, store *da
 		// The drain may be lifted only after every voter and learner has
 		// converted its own store. Do not activate writes from software-only
 		// evidence while another member is still migrating.
-		ready, err := readyForAutomaticActivation(capabilities.AutomaticallyActivatedIDs(), raftNode.CapabilityMembers())
-		if err != nil {
-			logger.WithFields(map[string]any{"error": err}).Errorf("Checking account migration evidence failed; activation will retry")
-
-			return
-		}
-		if len(ready) == 0 {
-			return
-		}
 		if err := activateReadyCapabilities(ctx, admission.AdmitCapabilityTransition, store, raftNode.IsLeader, raftNode.CapabilityMembers, capabilities.AutomaticallyActivatedIDs()); err != nil {
 			logger.WithFields(map[string]any{"error": err}).Errorf("Capability activation failed; will retry from committed policy")
 		}
