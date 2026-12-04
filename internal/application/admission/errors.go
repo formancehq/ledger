@@ -68,6 +68,10 @@ var (
 	// decode. Validated here rather than in the FSM so the rejection happens
 	// pre-Raft and cannot diverge state across a mixed-binary rolling upgrade.
 	ErrSigningKeyInvalidLength = domain.NewValidationSentinel("SIGNING_KEY_INVALID_LENGTH", "signing key public_key must be exactly 32 bytes (Ed25519)")
+
+	// An unknown algorithm must not be stored as if it were an Ed25519 key.
+	ErrSigningAlgorithmUnsupported = domain.NewValidationSentinel("SIGNING_ALGORITHM_UNSUPPORTED", "signing algorithm is not supported")
+	ErrSigningKeyAlgorithmConflict = domain.NewValidationSentinel("SIGNING_KEY_ALGORITHM_CONFLICT", "a key ID cannot be registered under another signing algorithm")
 )
 
 // mirrorAssetMappingError is ErrMirrorAssetMappingInvalid with the offending

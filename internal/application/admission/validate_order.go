@@ -1,7 +1,6 @@
 package admission
 
 import (
-	"crypto/ed25519"
 	"maps"
 	"net/url"
 	"slices"
@@ -13,6 +12,7 @@ import (
 	v2 "github.com/formancehq/ledger/v3/internal/adapter/v2"
 	"github.com/formancehq/ledger/v3/internal/adapter/v2/celrewrite"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/pkg/connectionurl"
@@ -531,18 +531,19 @@ func validateOrderMirrorSource(order *raftcmdpb.Order) domain.Describable {
 	return nil
 }
 
-// validateOrderSigningKey rejects a signing-key registration whose public key is
-// not a well-formed Ed25519 public key. The stored value layout is
-// [publicKey 32B][parentKeyID variable] (state.SaveSigningKey), and the reader
-// splits at a hard-coded 32, so any other length either mis-parses the parent ID
-// boundary or makes the row undecodable.
+// validateOrderSigningKey rejects algorithms without a compiled verifier and
+// keys whose encoding does not match that algorithm. Only Ed25519 is currently
+// supported; its 32-byte key is stored in the legacy row format.
 func validateOrderSigningKey(order *raftcmdpb.Order) domain.Describable {
 	reg, ok := order.GetSystemScoped().GetPayload().(*raftcmdpb.SystemScopedOrder_RegisterSigningKey)
 	if !ok {
 		return nil
 	}
+	if !signing.Supported(reg.RegisterSigningKey.GetAlgorithm()) {
+		return ErrSigningAlgorithmUnsupported
+	}
 
-	if len(reg.RegisterSigningKey.GetPublicKey()) != ed25519.PublicKeySize {
+	if !signing.ValidPublicKey(reg.RegisterSigningKey.GetAlgorithm(), reg.RegisterSigningKey.GetPublicKey()) {
 		return ErrSigningKeyInvalidLength
 	}
 

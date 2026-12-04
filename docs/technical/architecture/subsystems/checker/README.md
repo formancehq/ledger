@@ -80,8 +80,8 @@ user-visible results and with no `compare*` pass), persisted bloom blocks on
 the restart path, and maintenance mode (`SubGlobMaintenanceMode`, read into
 shared state on recovery by `recovery.go` and consulted before a write is
 accepted, with no `compare*` pass) — are tracked integrity gaps, not approved
-exemptions. The two signing projections (`SubGlobSigningKey`,
-`SubGlobSigningConfig`) were on that list until EN-1515 and are now verified by
+exemptions. The signing projections (`SubGlobSigningKey`,
+`SubGlobSigningKeyV2`, `SubGlobSigningConfig`) are verified by
 `signingVerifier` (`internal/application/check/signing.go`) against the
 chain-bound signing orders; maintenance mode has the identical shape and gap but
 is deliberately deferred.

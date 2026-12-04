@@ -4,6 +4,8 @@
   "purpose": "Find reachable correctness failures that lose, duplicate, reorder, retain, or restore Ledger state incorrectly across durable persistence, content-addressed checkpoint backup publication, cross-cluster checkpoint restore, and committed-history replay. Apply the companion evidence and ownership contract.",
   "paths": [
     "internal/storage/**",
+    "internal/domain/crypto/keystore/**",
+    "internal/query/signing.go",
     "internal/infra/backup/**",
     "internal/application/backup/**",
     "internal/infra/attributes/**",
@@ -23,6 +25,7 @@
     "misc/proto/restore.proto",
     "misc/proto/raft_cmd.proto",
     "misc/proto/common.proto",
+    "misc/proto/signature.proto",
     "tests/antithesis/**",
     "tests/oracle/**",
     "tests/e2e/cluster/restore*_test.go",

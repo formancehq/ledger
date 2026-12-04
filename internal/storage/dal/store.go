@@ -339,6 +339,10 @@ const (
 	// SubGlobForceRemoveIntent stores the leader-local recovery intent before
 	// an unlogged force removal mutates Raft membership.
 	SubGlobForceRemoveIntent byte = 0x19
+	// SubGlobSigningKeyV2 stores algorithm-bound signing keys. It has a
+	// separate prefix because arbitrary Ed25519 public-key bytes make an
+	// in-value magic prefix ambiguous with the legacy key-row encoding.
+	SubGlobSigningKeyV2 byte = 0x1A
 )
 
 // ClusterTransient sub-prefixes (zone 0x07).

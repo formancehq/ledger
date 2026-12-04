@@ -1143,12 +1143,15 @@ func (a *Admission) resolveBatch(ctx context.Context, req *servicepb.ApplyReques
 	case *servicepb.ApplyRequest_Signed:
 		sb := v.Signed
 
-		pubKey := a.keyStore.GetPublicKey(sb.GetKeyId())
-		if pubKey == nil {
+		key, found := a.keyStore.GetKey(sb.GetKeyId())
+		if !found {
 			return verifiedBatch{}, fmt.Errorf("%w: %s", signing.ErrUnknownKeyID, sb.GetKeyId())
 		}
+		if key.Algorithm != sb.GetAlgorithm() {
+			return verifiedBatch{}, fmt.Errorf("%w: key %s", signing.ErrKeyAlgorithmMismatch, sb.GetKeyId())
+		}
 
-		if err := signing.Verify(sb, pubKey); err != nil {
+		if err := signing.Verify(sb, key.Bytes); err != nil {
 			return verifiedBatch{}, err
 		}
 
@@ -2340,6 +2343,11 @@ func (a *Admission) requestToOrder(ctx context.Context, req *servicepb.Request, 
 	if err := validateOrder(order); err != nil {
 		return nil, err
 	}
+	if registration := order.GetSystemScoped().GetRegisterSigningKey(); registration != nil && a.keyStore != nil {
+		if existing, found := a.keyStore.GetKey(registration.GetKeyId()); found && existing.Algorithm != registration.GetAlgorithm() {
+			return nil, ErrSigningKeyAlgorithmConflict
+		}
+	}
 
 	return order, nil
 }
@@ -2592,6 +2600,7 @@ func (a *Admission) systemRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 				RegisterSigningKey: &raftcmdpb.RegisterSigningKeyOrder{
 					KeyId:       reqType.RegisterSigningKey.GetKeyId(),
 					PublicKey:   reqType.RegisterSigningKey.GetPublicKey(),
+					Algorithm:   reqType.RegisterSigningKey.GetAlgorithm(),
 					ParentKeyId: parentKeyID,
 				},
 			},
@@ -2871,6 +2880,7 @@ func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName s
 func (a *Admission) requestsToOrders(ctx context.Context, reqs []*servicepb.Request, batchSig *signaturepb.SignedApplyBatch) ([]*raftcmdpb.Order, *bulkOverlay, error) {
 	overlay := newBulkOverlay()
 	orders := make([]*raftcmdpb.Order, len(reqs))
+	batchKeyAlgorithms := make(map[string]signaturepb.Algorithm)
 
 	for i, req := range reqs {
 		order, err := a.requestToOrder(ctx, req, batchSig, overlay)
@@ -2879,6 +2889,12 @@ func (a *Admission) requestsToOrders(ctx context.Context, reqs []*servicepb.Requ
 		}
 
 		orders[i] = order
+		if registration := order.GetSystemScoped().GetRegisterSigningKey(); registration != nil {
+			if previous, exists := batchKeyAlgorithms[registration.GetKeyId()]; exists && previous != registration.GetAlgorithm() {
+				return nil, nil, fmt.Errorf("converting request %d: %w", i, ErrSigningKeyAlgorithmConflict)
+			}
+			batchKeyAlgorithms[registration.GetKeyId()] = registration.GetAlgorithm()
+		}
 	}
 
 	if state.ClassifyCheckpointOrderPosition(orders) == state.CheckpointOrderInvalid {

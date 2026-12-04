@@ -162,7 +162,12 @@ func BuildHashedHeaderPayload(entry *auditpb.AuditEntry) ([]byte, error) {
 }
 
 // buildSignaturePayload encodes a SignedApplyBatch as key_id || signature ||
-// payload, each length-prefixed. Returns nil for an unsigned (nil) batch, which
+// payload, each length-prefixed. For a nonzero algorithm it appends the
+// algorithm number after the legacy payload. The zero/Ed25519 encoding is
+// byte-for-byte unchanged, while a future algorithm is bound into the audit
+// hash and cannot be relabeled without breaking the chain. Such entries must
+// only be admitted after every voter understands this encoding.
+// Returns nil for an unsigned (nil) batch, which
 // the caller length-prefixes to a bare 0x00000000 — bytes-equal to an empty
 // signature, matching the envelope's absent/empty conflation.
 func buildSignaturePayload(sb *signaturepb.SignedApplyBatch) []byte {
@@ -174,6 +179,9 @@ func buildSignaturePayload(sb *signaturepb.SignedApplyBatch) []byte {
 	buf = appendLenString(buf, sb.GetKeyId())
 	buf = appendLenBytes(buf, sb.GetSignature())
 	buf = appendLenBytes(buf, sb.GetPayload())
+	if sb.GetAlgorithm() != signaturepb.Algorithm_ALGORITHM_ED25519 {
+		buf = appendU32(buf, uint32(sb.GetAlgorithm()))
+	}
 
 	return buf
 }
