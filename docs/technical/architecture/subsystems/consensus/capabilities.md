@@ -6,6 +6,16 @@ client-facing gRPC protocol revision. Before activation commits, producers
 submit unmarked orders with the previous semantics while old and new voters
 coexist.
 
+Account incarnation history uses a mandatory stopped upgrade. Each replacement
+member completes its local audit backfill before joining Raft; the leader
+activates its write and history capabilities only after every member advertises
+completion. Mixed-version activation remains unsupported.
+The existing `StrictAccountTypes` and `StrictSigningKeyCreate` capabilities
+retain IDs 1 and 2. Reverse-order reverts use ID 3. Account incarnations use
+IDs 4 and 5; local membership advertises support for IDs 1, 2, and 3
+independently of the incarnation migration marker, so their activation is not
+delayed by the account-history backfill.
+
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
 It is synced before the live Raft mutation. On startup, it selects repair for
@@ -77,14 +87,20 @@ before activation commits.
 
 The membership coordinator fences membership changes through apply, and the
 serialized Node.Propose gate rechecks member evidence before index allocation.
-The same gate pauses all audited order batches whenever all current members
-support a locally implemented but inactive capability. The capability remains
-inactive in the committed view until activation applies, and membership is
-locked through apply, so this barrier covers the entire in-flight interval.
+The same gate pauses all audited order batches when all current members
+acknowledge an inactive, automatically activated capability and its activation
+prerequisites are met. `AccountIncarnationWritesV1` also requires every member
+to advertise `AccountIncarnationHistoryCompleteV1`, which requires a completed
+local migration marker. A restored legacy checkpoint without that marker keeps
+accepting legacy business writes even if every member supports incarnation
+writes. Once the prerequisites are met, the capability remains inactive in the
+committed view until activation applies, and membership is locked through
+apply, so the barrier covers the entire in-flight interval.
 This includes operational orders such as maintenance-mode changes and query
-checkpoints. Native configuration and capability controls bypass this barrier. This
-conservative MVP avoids feature-specific admission predicates and closes the
-drain-release interval for every future capability. Admission retries only a
+checkpoints. Native configuration and capability controls bypass this barrier.
+The shared readiness check keeps the reconciler and business admission aligned
+on this prerequisite.
+Admission retries only a
 pre-submission activation-pending rejection, after releasing preparation guards.
 New membership announcements must support active IDs. Before activation is
 submitted, an incompatible membership change may win serialization; the final
@@ -326,8 +342,10 @@ For capability ID 3, upgrade RC.5 to RC.6 one member at a time. The leader
 activates ID 3 only after every current member advertises support; marked
 reverts wait for that activation. Follow the [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
 Other incompatible features may require a stopped upgrade as listed in the
-runbook. An old leader cannot be made safe by upgrading only the other nodes
-when a stopped boundary is required. Restart, snapshot
+runbook. The account-incarnation migration uses capability IDs 4 and 5 and
+one-at-a-time member restarts under the rc.4 to rc.5 stopped upgrade. An old
+leader cannot be made safe by upgrading only the other nodes when a stopped
+boundary is required. Restart, snapshot
 install, restore, and downgrade code must preserve the policy. Membership
 changes are not used as a rolling activation mechanism. `Node.Propose` evaluates the authoritative
 policy while holding the proposal and index-tracker guards, before reserving a

@@ -4,9 +4,9 @@
 
 The checker (`internal/application/check`) verifies that the data persisted in Pebble matches what the [audit hash chain](audit-chain.md) says it should hold. It is invoked **on demand** through the `BucketService.CheckStore` gRPC streaming RPC — there is no built-in cron — and emits a stream of `CheckStoreEvent`s, one per finding, plus periodic `progress` events.
 
-Its job is to verify audit-bound business truth and the persisted projections derived from it. Operational consensus state such as native cluster policy is outside the business audit and checker; its durability and restore behavior have separate contracts. A business projection the checker does not verify is an integrity gap unless it is rebuilt or explicitly exempted by its lifecycle contract.
+Its job is to verify audit-bound business truth and the persisted projections derived from it. Operational consensus state such as native cluster policy is not compared with business audit history; its durability and restore behavior have separate contracts. The incarnation pass reads activation state to decide whether its projection can be compared. A business projection the checker does not verify is an integrity gap unless it is rebuilt or explicitly exempted by its lifecycle contract.
 
-`Checker.Check` runs four ordered phases: `pinCheckSnapshot` pins the primary-store snapshot and reads the log head from the primary Log key; `verifyCheckAudit` verifies the audit chain and builds the business oracle even when there are no logs; `replayLogs` scans logs once, emits replay findings and progress, and derives expected state; `compareProjections` checks stored rows against that state. The replay store and primary snapshot stay open through the projection phase. This ordering is part of the streamed event contract: audit findings precede replay progress, and projection findings follow it.
+`Checker.Check` runs five ordered phases: `pinCheckSnapshot` pins the primary-store snapshot and reads the log head from the primary Log key; `verifyCheckAudit` verifies the audit chain and builds the business oracle even when there are no logs; `replayLogs` scans logs once, emits replay findings and progress, and derives expected state; `compareProjections` checks stored rows against that state; `incarnationmigration.Verify` compares incarnations when their writes are active and the local migration is complete. The replay store and primary snapshot stay open through both projection phases. This ordering is part of the streamed event contract: audit findings precede replay progress, and projection findings follow it.
 
 ## Numscript projection ownership
 
@@ -54,7 +54,7 @@ message CheckStoreEvent {
 }
 ```
 
-The request is empty (the check always runs over the entire cluster state, single-pass). The response is streamed so errors surface immediately and large clusters don't have to wait for completion to see early signal. A single hash mismatch stops the walk for that branch (the chain is irrecoverably broken from that point); all other mismatches are non-fatal and the pass continues.
+The request is empty (the check always runs over the entire cluster state, single-pass). The response is streamed so errors surface immediately and large clusters don't have to wait for completion to see early signal. A single hash mismatch stops the walk for that branch (the chain is irrecoverably broken from that point). Other projection findings do not fail the RPC; the incarnation comparison reports its first divergent key and stops that pass.
 
 Entry point: `NewChecker(...).Check(ctx, callback)` (`Check()` in `internal/application/check/checker.go`). The checker takes a single Pebble read handle (`store.NewReadHandle()`) on the **main store**, so every pass observes a consistent point-in-time snapshot of it.
 
@@ -81,6 +81,7 @@ Each pass takes a persisted projection, re-derives the expected value by replayi
 | 15 | `ledgerPolicyVerifier.compare` | Canonical `SubAttrLedger` and global `SubGlobLedgerInfo` rows, each keyed independently: presence, name, schema, account types, default enforcement, mode, mirror source and deletion timestamp | Ledger policies exported from the isolated FSM replay of successful chain-verified audit proposals | `MISSING_LEDGER`, `UNAUDITED_LEDGER`, `SCHEMA_MISMATCH`, `ACCOUNT_TYPE_MISMATCH`, `DEFAULT_ENFORCEMENT_MODE_MISMATCH`, `LEDGER_INFO_MISMATCH` |
 | 16 | `compareBoundaries` | Stored `LedgerBoundaries.next_transaction_id` and `next_log_id`, including missing and surplus rows | Final boundaries exported from the existing isolated FSM replay of successful chain-verified audit proposals; comparison requires a complete replay | `BOUNDARY_MISMATCH` |
 | 17 | Audit-item physical identity and membership | Every retained item has an exact canonical key, nonzero parent sequence, an existing parent with matching sequence identity, and matching item order index, including zero-log items | Independent scan of the entire `AuditItem` prefix on the pinned primary snapshot; parent membership is structural evidence only | `HASH_MISMATCH` |
+| 18 | `incarnationmigration.Verify` | Durable account incarnation rows in both directions, after the full audit chain verifies, incarnation writes are active, and the local migration marker is complete | Independent reconstruction from the verified audit history into a disposable bounded store; skipped when the chain or isolated replay is incomplete | `ACCOUNT_INCARNATION_MISMATCH` (first divergent key) |
 
 The query-checkpoint projection comparison also checks
 `SubGlobNextQueryCheckpointID` and `SubGlobQueryCheckpointSchedule` against the
@@ -399,6 +400,7 @@ enum CheckStoreErrorType {
   LOG_UNAUDITED               = 30;
   LOG_PAYLOAD_MISMATCH        = 31;
   LEDGER_INFO_MISMATCH        = 32;
+  ACCOUNT_INCARNATION_MISMATCH = 33;
 }
 ```
 
@@ -459,4 +461,13 @@ compares `SubGlobClusterPolicy` nor uses it for metadata ceilings or checkpoint
 capacity during isolated business replay. Historical policy orders still replay
 to preserve released log positions. Actual metadata, accounting, semantic
 constraints, checkpoint records and frozen idempotency outcomes remain verified.
+The incarnation pass reads the current policy and capability aggregate only to
+decide whether incarnation writes are active. With a complete local migration
+marker, unreadable activation state makes the check inconclusive instead of
+reporting a valid store. Without that marker, unreadable activation state does
+not make the business check fail, and the incarnation comparison is skipped.
+The comparison is skipped when incarnation writes are inactive, or when the
+marker is incomplete and the history capability is inactive. If both
+capabilities are active but the marker is incomplete, the check fails with
+`account history is active without a complete local migration`.
 See [the explicit exemption](../../audit-vs-technical-state.md#operational-cluster-policy).

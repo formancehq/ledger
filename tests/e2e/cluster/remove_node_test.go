@@ -13,7 +13,6 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterbootstrappb"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
@@ -147,7 +146,7 @@ var _ = Describe("Remove node", func() {
 				RaftAddress:    raftAddr,
 				ServiceAddress: serviceAddr,
 				InstanceId:     instanceID,
-				Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+				Capabilities:   phantomCapabilities(),
 			})
 			Expect(err).To(Succeed())
 
@@ -396,7 +395,7 @@ var _ = Describe("Remove node", func() {
 				RaftAddress:    raftAddr,
 				ServiceAddress: serviceAddr,
 				InstanceId:     instanceID,
-				Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+				Capabilities:   phantomCapabilities(),
 			})
 			Expect(err).To(Succeed())
 			waitForLearner(servers[lid-1].ClusterClient, lid, 6)

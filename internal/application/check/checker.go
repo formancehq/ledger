@@ -26,6 +26,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	domainreplay "github.com/formancehq/ledger/v3/internal/domain/replay"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/infra/incarnationmigration"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
@@ -180,7 +181,23 @@ func (c *Checker) Check(ctx context.Context, callback func(*servicepb.CheckStore
 		return err
 	}
 
-	return c.compareProjections(ctx, snap, storedMaxLogSeq, chainBound, folds, state, callback)
+	if err := c.compareProjections(ctx, snap, storedMaxLogSeq, chainBound, folds, state, callback); err != nil {
+		return err
+	}
+	// A broken audit chain cannot authenticate the history replayed by the
+	// incarnation verifier. The audit finding already reports that gap.
+	if !auditExpected.boundaries.complete {
+		return nil
+	}
+
+	err = incarnationmigration.Verify(ctx, snap, c.logger)
+	if mismatch, ok := errors.AsType[*incarnationmigration.ProjectionMismatch](err); ok {
+		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, mismatch.Error(), 0, "", "", ""))
+
+		return nil
+	}
+
+	return err
 }
 
 // checkReplayState contains the audit-derived projections produced by the single
