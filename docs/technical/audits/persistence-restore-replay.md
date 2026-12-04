@@ -63,6 +63,12 @@ fault injection at upload, manifest write, prune, download, validation, and
 activation boundaries. Inspect the published manifest and residual staging state
 after each failure. Mutate isolated manifests and files, never a live store.
 
+For in-process checkpoint restore, `TestRestoreCheckpoint_RetriesAfterPublishedReopenFails`
+injects one failure after the publish rename, before Pebble can reopen the
+live directory. Verify that the store has no active database but retains its
+options and block-cache reference, that retry reads the checkpoint bytes, and
+that terminal `Close` consumes the options and refuses another restore.
+
 This domain owns failures in durable persistence, checkpoint publication, and
 checkpoint restore. The checker domain owns whether its verification algorithm
 correctly detects an inconsistent row. General idempotency and transport retry

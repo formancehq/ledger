@@ -291,9 +291,12 @@ The `Store` (`internal/storage/dal/store.go`) manages the Pebble database lifecy
 `NewStore` creates a `Store` that owns one reference to its Pebble block cache.
 Each open database holds its own reference. The store keeps its reference across
 checkpoint restore, including a failed reopen that leaves it without an open
-database. Constructor failures release the initial reference; terminal `Close`
-closes the database and releases the store's reference once. `RestoreCheckpoint`
-on a closed store returns `ErrStoreClosed` without touching the directories.
+database: its options remain `Some`, so a later restore can retry. Constructor
+failures release the initial reference. Under the lifecycle lock, terminal
+`Close` first takes the options and sets the state to `None`, then closes any
+active database, then releases the store's cache reference once.
+`RestoreCheckpoint` on a terminally closed store returns `ErrStoreClosed`
+without touching the directories.
 
 The `Batch` (`internal/storage/dal/batch.go`) provides atomic write operations:
 

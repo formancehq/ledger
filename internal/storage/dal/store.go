@@ -25,6 +25,7 @@ import (
 	"github.com/formancehq/invariants"
 
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 )
 
 // ErrStoreClosed is returned when a store operation is attempted after the
@@ -144,7 +145,7 @@ type Store struct {
 	dbMu              sync.RWMutex // protects DB lifecycle (RestoreCheckpoint, Close)
 	snapshotMu        sync.Mutex   // serializes checkpoint creation (currentCheckPoint counter)
 	db                *pebble.DB
-	opts              *pebble.Options // owns Cache when provided; nil after terminal Close
+	opts              kv.Optional[*pebble.Options] // Some owns the provided Cache and permits a restore retry even with no open DB
 	logger            logging.Logger
 	dataDir           string
 	currentCheckPoint uint64
@@ -615,7 +616,7 @@ func NewStore(
 	}
 
 	store := &Store{
-		opts:                    opts,
+		opts:                    kv.Some(opts),
 		logger:                  logger.WithField("cmp", "pebble"),
 		dataDir:                 dataDir,
 		currentCheckPoint:       latestCheckpointID,
@@ -835,11 +836,13 @@ func (s *Store) Close() error {
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
 
-	opts := s.opts
-	s.opts = nil
-	if opts != nil && opts.Cache != nil {
-		// Keep the Store's reference until Pebble has dropped the DB's reference.
-		defer opts.Cache.Unref()
+	owned := s.opts
+	s.opts = kv.None[*pebble.Options]()
+	if owned.IsDefined() {
+		if cache := owned.Value().Cache; cache != nil {
+			// Release the Store's reference once, after closing the active DB.
+			defer cache.Unref()
+		}
 	}
 
 	db := s.db
@@ -1500,9 +1503,10 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 
 	// A failed restore can leave db nil while retaining the options and cache
 	// for a retry. Terminal Close releases them and cannot be reversed here.
-	if s.opts == nil {
+	if !s.opts.IsDefined() {
 		return ErrStoreClosed
 	}
+	opts := s.opts.Value()
 
 	checkpointDir := filepath.Join(s.dataDir, checkpointsDir, strconv.FormatUint(checkpointID, 10))
 
@@ -1602,9 +1606,9 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 
 		// Reopen the original DB so the Store stays usable.
 		// FileCache must be cleared for the same reason as below.
-		s.opts.FileCache = nil
+		opts.FileCache = nil
 
-		revivedDB, openErr := pebble.Open(liveDirectory, s.opts)
+		revivedDB, openErr := pebble.Open(liveDirectory, opts)
 		if openErr != nil {
 			return fmt.Errorf("rollback failed (could not reopen original live): %w; original error: %w", openErr, reason)
 		}
@@ -1624,9 +1628,9 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	// reusing the stale pointer causes a panic in shard.Close ("element
 	// has outstanding references") because the old FileCache was already
 	// closed when the old DB was closed.
-	s.opts.FileCache = nil
+	opts.FileCache = nil
 
-	newDB, err := pebble.Open(stagingDirectory, s.opts)
+	newDB, err := pebble.Open(stagingDirectory, opts)
 	if err != nil {
 		return rollback(fmt.Errorf("opening staged database: %w", err))
 	}
@@ -1681,9 +1685,9 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	// correctness; the worst case is a stale live.discard/ that boot
 	// will sweep up.
 
-	s.opts.FileCache = nil
+	opts.FileCache = nil
 
-	publishedDB, err := pebble.Open(liveDirectory, s.opts)
+	publishedDB, err := pebble.Open(liveDirectory, opts)
 	if err != nil {
 		// We renamed staging to live so the new state is durable, but
 		// we cannot reopen it in-process. Surface the error; the next

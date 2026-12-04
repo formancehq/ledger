@@ -6,6 +6,8 @@ import (
 	"github.com/cockroachdb/pebble/v2"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
+	"github.com/formancehq/ledger/v3/internal/pkg/kv"
 )
 
 // OpenReadOnly opens a Pebble database at dirPath in read-only mode.
@@ -38,7 +40,7 @@ func OpenReadOnly(dirPath string, logger logging.Logger) (*Store, error) {
 	}
 
 	store := &Store{
-		opts:    opts,
+		opts:    kv.Some(opts),
 		logger:  logger.WithField("cmp", "pebble-readonly"),
 		dataDir: dirPath,
 	}
@@ -61,7 +63,7 @@ func OpenDirect(dirPath string, logger logging.Logger) (*Store, error) {
 	}
 
 	store := &Store{
-		opts:    opts,
+		opts:    kv.Some(opts),
 		logger:  logger.WithField("cmp", "pebble-direct"),
 		dataDir: dirPath,
 	}
