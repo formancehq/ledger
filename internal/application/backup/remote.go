@@ -50,8 +50,15 @@ func readRemoteResult(ctx context.Context, storage backupinfra.Storage, bucketID
 		return nil, err
 	}
 	defer func() { _ = reader.Close() }()
+	data, err := io.ReadAll(io.LimitReader(reader, (64<<20)+1))
+	if err != nil {
+		return nil, fmt.Errorf("read remote result body: %w", err)
+	}
+	if len(data) > 64<<20 {
+		return nil, fmt.Errorf("%w: result exceeds 64 MiB", errInvalidRemoteResult)
+	}
 	var result remoteResult
-	if err := json.NewDecoder(io.LimitReader(reader, 64<<20)).Decode(&result); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(data)).Decode(&result); err != nil {
 		return nil, fmt.Errorf("%w: decode: %w", errInvalidRemoteResult, err)
 	}
 	if result.Token != token {
