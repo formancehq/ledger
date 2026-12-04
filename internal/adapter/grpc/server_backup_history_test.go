@@ -10,6 +10,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -50,4 +51,14 @@ func TestListBackupHistoryNewestFirstAndBounded(t *testing.T) {
 	require.Len(t, response.GetEntries(), 1)
 	require.Equal(t, "incremental", response.GetEntries()[0].GetKind())
 	require.Equal(t, uint64(4), response.GetEntries()[0].GetSegmentsUploaded())
+	batch = store.OpenWriteSession()
+	require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{BackupHistoryLimit: 2}))
+	require.NoError(t, batch.Commit())
+	response, err = server.ListBackupHistory(t.Context(), &clusterpb.ListBackupHistoryRequest{})
+	require.NoError(t, err)
+	require.Len(t, response.GetEntries(), 3, "zero limit includes entries retained before capability activation")
+	require.Equal(t, uint64(3), response.GetEntries()[0].GetJobId())
+	response, err = server.ListBackupHistory(t.Context(), &clusterpb.ListBackupHistoryRequest{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, response.GetEntries(), 2, "positive limit remains capped by the committed policy")
 }

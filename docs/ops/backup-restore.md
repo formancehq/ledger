@@ -245,10 +245,14 @@ metadata or older unreferenced objects.
 Incremental exports have zero checkpoint and SST counters; use
 `segments_uploaded` for their upload count.
 `--backup-history-limit` defaults to 100 entries across all destinations. The
-leader copies this desired value into `ClusterPolicy`; raise
-`--cluster-policy-revision` when changing the limit. With the Kubernetes
+leader copies this desired value into `ClusterPolicy`; after the rollout and
+capability activation, raise `--cluster-policy-revision` when changing the
+limit. With the Kubernetes
 Operator, set `Cluster.spec.backupHistoryLimit` and increase
-`Cluster.spec.clusterPolicyRevision` in the same update. Every node prunes the
+`Cluster.spec.clusterPolicyRevision` in the same update after all Ledger voters
+have upgraded and activated `BackupNodeAffinity`. If an older leader already
+committed the revision during rollout, increase it again after activation.
+Every node prunes the
 oldest entries at the same Raft apply position. A policy from an earlier
 release with no limit uses 100. This history is cluster-local technical state
 and is cleared by cross-cluster restore. It is separate from Kubernetes

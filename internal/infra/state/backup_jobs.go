@@ -42,6 +42,10 @@ var ErrBackupJobNotFound = errors.New("backup: no active job matches the supplie
 // introduces a non-random source.
 var ErrBackupJobIDCollision = errors.New("backup: job_id already active on a different destination")
 
+// ErrBackupPublicationMustBeFenced rejects a stale Fail after publication
+// intent has committed. The caller must reconcile the manifest first.
+var ErrBackupPublicationMustBeFenced = errors.New("backup: publication intent must be fenced before failing job")
+
 // BackupJobsState is the FSM-managed view of every in-flight backup
 // job, keyed by destination_key. It mirrors
 // [ZoneClusterTransient][SubTransientBackupJob][destination_key] on
@@ -388,14 +392,16 @@ func (s *BackupJobsState) Fail(
 		return nil, ErrBackupJobNotFound
 	}
 	if job.GetPublicationIntent() != nil {
-		if fail.GetFencedManifestVersion() == "" || len(fail.GetFencedManifestJson()) == 0 {
-			return nil, errors.New("backup: publication intent must be fenced before failing job")
+		if fail.GetFencedManifestVersion() == "" {
+			return nil, ErrBackupPublicationMustBeFenced
 		}
 		var hint struct {
 			ExecutorNodeID uint64 `json:"executorNodeId"`
 		}
-		if err := json.Unmarshal(fail.GetFencedManifestJson(), &hint); err != nil {
-			return nil, fmt.Errorf("decoding fenced manifest executor hint: %w", err)
+		if len(fail.GetFencedManifestJson()) != 0 {
+			if err := json.Unmarshal(fail.GetFencedManifestJson(), &hint); err != nil {
+				return nil, fmt.Errorf("decoding fenced manifest executor hint: %w", err)
+			}
 		}
 		record := &raftcmdpb.BackupPublishedCheckpoint{ManifestJson: bytes.Clone(fail.GetFencedManifestJson()), ManifestVersion: fail.GetFencedManifestVersion(), ExecutorNodeId: hint.ExecutorNodeID}
 		data, err := record.MarshalVT()

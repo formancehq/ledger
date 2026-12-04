@@ -219,7 +219,7 @@ func (f *recoveryFixture) assertActive(jobID uint64) {
 	reloaded := state.NewBackupJobsState()
 	require.NoError(f.t, reloaded.RestoreFromStore(reader))
 	require.Equal(f.t, f.jobs.Snapshot(), reloaded.Snapshot(), "RUNNING must be durable, not just in memory")
-	require.False(f.t, f.orchestrator.Registry().IsAlive(jobID), "returned attempt has no live executor")
+	require.False(f.t, f.orchestrator.Registry().IsAliveJob(&raftcmdpb.BackupJob{JobId: jobID}), "returned attempt has no live executor")
 }
 
 func (f *recoveryFixture) assertBusy(jobID uint64) {
@@ -257,7 +257,7 @@ func (f *recoveryFixture) assertFinished() {
 	require.NoError(f.t, reloaded.RestoreFromStore(reader))
 	require.Empty(f.t, reloaded.Snapshot(), "no durable active slot survives terminal commit")
 	for _, jobID := range f.starts {
-		require.False(f.t, f.orchestrator.Registry().IsAlive(jobID))
+		require.False(f.t, f.orchestrator.Registry().IsAliveJob(&raftcmdpb.BackupJob{JobId: jobID}))
 		_, exists := f.store.TemporaryCheckpointPath(fmt.Sprintf("backup-%016x", jobID))
 		require.False(f.t, exists, "temporary checkpoint must be removed for job %d", jobID)
 	}

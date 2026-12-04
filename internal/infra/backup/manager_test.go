@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -539,4 +540,90 @@ func (s *inMemoryBackupStorage) ListFiles(_ context.Context, prefix string) ([]s
 	}
 
 	return keys, nil
+}
+
+type delayedConditionalBackupStorage struct {
+	*inMemoryBackupStorage
+
+	mu           sync.Mutex
+	version      int
+	firstEntered chan struct{}
+	releaseFirst chan struct{}
+}
+
+func (s *delayedConditionalBackupStorage) PutFile(ctx context.Context, key string, data io.Reader, size int64) error {
+	if key == ManifestKey("bucket") {
+		return errors.New("unconditional manifest write")
+	}
+
+	return s.inMemoryBackupStorage.PutFile(ctx, key, data, size)
+}
+
+func (s *delayedConditionalBackupStorage) GetVersionedFile(ctx context.Context, key string) (io.ReadCloser, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	reader, err := s.GetFile(ctx, key)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return reader, strconv.Itoa(s.version), nil
+}
+
+func (s *delayedConditionalBackupStorage) PutFileIfVersion(ctx context.Context, key string, data io.Reader, size int64, version string) error {
+	s.mu.Lock()
+	entered := s.firstEntered
+	s.firstEntered = nil
+	s.mu.Unlock()
+	if entered != nil {
+		close(entered)
+		select {
+		case <-s.releaseFirst:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current := ""
+	if s.version != 0 {
+		current = strconv.Itoa(s.version)
+	}
+	if version != current {
+		return ErrManifestVersionChanged
+	}
+	if err := s.inMemoryBackupStorage.PutFile(ctx, key, data, size); err != nil {
+		return err
+	}
+	s.version++
+
+	return nil
+}
+
+func TestLegacyBackupDelayedManifestWriteCannotReplaceSuccessor(t *testing.T) {
+	t.Parallel()
+	store := newBackupTestStore(t)
+	firstEntered := make(chan struct{})
+	storage := &delayedConditionalBackupStorage{
+		inMemoryBackupStorage: newInMemoryBackupStorage(),
+		firstEntered:          firstEntered,
+		releaseFirst:          make(chan struct{}),
+	}
+	oldResult := make(chan error, 1)
+	go func() {
+		_, err := RunBackup(t.Context(), logging.Testing(), store, storage, "bucket", "old-leader")
+		oldResult <- err
+	}()
+	select {
+	case <-firstEntered:
+	case <-t.Context().Done():
+		t.Fatal("old writer never reached manifest publication")
+	}
+	_, err := RunBackup(t.Context(), logging.Testing(), store, storage, "bucket", "successor")
+	require.NoError(t, err)
+	close(storage.releaseFirst)
+	require.ErrorIs(t, <-oldResult, ErrManifestVersionChanged)
+	_, version, err := ReadManifestVersioned(t.Context(), storage, ManifestKey("bucket"))
+	require.NoError(t, err)
+	require.Equal(t, "1", version, "delayed old writer did not replace the successor")
 }

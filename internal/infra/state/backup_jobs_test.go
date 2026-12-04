@@ -461,7 +461,7 @@ func TestBackupJobsState_PublicationIntentPersistsAndFencesFailure(t *testing.T)
 	require.Equal(t, intent.GetStoreIncarnation(), s.ActiveByDestination(destA()).GetPublicationIntent().GetStoreIncarnation())
 
 	_, err = s.Fail(nil, 101, &raftcmdpb.BackupOrderFail{JobId: 42, Message: "orphan"}, 0)
-	require.ErrorContains(t, err, "must be fenced")
+	require.ErrorIs(t, err, ErrBackupPublicationMustBeFenced)
 	require.NotNil(t, s.ActiveByDestination(destA()))
 	batch = store.OpenWriteSession()
 	_, err = s.Complete(batch, 102, &raftcmdpb.BackupOrderComplete{JobId: 42, ManifestVersion: "etag-1"}, 0)
@@ -502,6 +502,20 @@ func TestBackupJobsState_FencedFailureUpdatesDestinationWithoutNodeHashInventory
 	require.Equal(t, "etag-fence", s.PublishedByDestination(destA()).GetManifestVersion())
 	require.Equal(t, fencedManifest, string(s.PublishedByDestination(destA()).GetManifestJson()))
 	require.Nil(t, s.PublishedByNode(7), "aborted checkpoint must not become node inventory")
+}
+
+func TestBackupJobsState_FencedFailureWithoutManifestRequiresBootstrap(t *testing.T) {
+	t.Parallel()
+	s := NewBackupJobsState()
+	_, _, err := s.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destA(), ExecutorNodeId: 7})
+	require.NoError(t, err)
+	require.NoError(t, s.PublishIntent(nil, &raftcmdpb.BackupPublicationIntent{JobId: 42, ManifestJson: []byte(`{"checkpoint":{}}`), StoreIncarnation: "node-7"}))
+	_, err = s.Fail(nil, 101, &raftcmdpb.BackupOrderFail{JobId: 42, FencedManifestVersion: "etag-fence"}, 0)
+	require.NoError(t, err)
+	require.Nil(t, s.ActiveByDestination(destA()))
+	require.Equal(t, "etag-fence", s.PublishedByDestination(destA()).GetManifestVersion())
+	require.Empty(t, s.PublishedByDestination(destA()).GetManifestJson(), "next backup reloads the fenced manifest from object storage")
+	require.Nil(t, s.PublishedByNode(7))
 }
 
 func TestBackupJobsState_FailFreesDestinationSlot(t *testing.T) {

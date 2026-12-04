@@ -41,7 +41,10 @@ The leader alone validates that result and conditionally publishes the manifest
 using the previous ETag. Before committing the publication intent, it checks
 every referenced object key with at most 16 concurrent existence requests; a
 missing object or failed check prevents publication. It then proposes
-`BackupOrder.Complete`. A follower never publishes the manifest or deletes
+`BackupOrder.Complete`. After the follower reports its result, the coordinator
+owns the liveness marker until publication and terminal apply finish. A stale
+orphan `Fail` submitted after `PublishIntent` is a proposal rejection, not an
+FSM failure. A follower never publishes the manifest or deletes
 objects. If the selected node cannot start, loses its heartbeat, or fails, the
 leader proposes Fail and returns the
 error. An unreachable member remains the preferred executor, so its next
@@ -84,7 +87,9 @@ job termination. A crash after publication but before `Complete` leaves the
 intent active. The successor compares storage with that intent and commits
 `Complete` if it matches. If storage still holds the old manifest, the successor
 conditionally writes a `publicationFence` field to change its ETag before
-committing a fenced `Fail`. The old writer's conditional `PutObject` then
+committing a fenced `Fail` with only the new manifest version. The next backup
+reloads the fenced manifest from object storage; the Raft order remains bounded
+even when the manifest contains many SSTs. The old writer's conditional `PutObject` then
 fails. A failed S3 read or fence leaves the slot occupied for a later cleanup
 retry. On a chain with no prior restore point the fence is a manifest without
 checkpoint files, which restore rejects until the next successful backup
@@ -99,6 +104,13 @@ index before apply resumes; the hot path never scans Pebble. The
 `ClusterService.ListBackupHistory` read returns bounded records from a local
 replica, newest first. It exposes counters and failure messages, but no
 credentials or publication manifests. Cross-cluster restore clears the history.
+`limit=0` returns every entry actually retained, including entries written
+before capability activation when pruning was not yet active.
+
+Before capability activation, completion orders retain the legacy fields and
+omit upload counters. Direct object-store publication uses a conditional
+manifest write even on that path, so a delayed legacy-mode request cannot
+overwrite a newer restore point after leadership changes.
 
 The leader's remote lease is identified by the existing
 `(job_id, started_at_applied_index, executor_node_id)` tuple. The heartbeat

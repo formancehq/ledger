@@ -233,7 +233,10 @@ func (c *Cleanup) reconcilePublicationWithStorage(ctx context.Context, job *raft
 	if version == "" {
 		return errors.New("publication fence has no manifest version")
 	}
-	fail := fullFailFenced(job.GetJobId(), actual, version)
+	// The manifest can exceed the Raft frame limit as the SST inventory
+	// grows. Persist only the fenced version; the next backup bootstraps the
+	// manifest from object storage instead of copying it through Raft again.
+	fail := fullFailFenced(job.GetJobId(), version)
 
 	return c.proposePublicationTerminal(ctx, fail)
 }
@@ -249,10 +252,10 @@ func (c *Cleanup) proposePublicationTerminal(ctx context.Context, populate func(
 	return nil
 }
 
-func fullFailFenced(jobID uint64, manifestJSON []byte, version string) func(*raftcmdpb.Proposal) {
+func fullFailFenced(jobID uint64, version string) func(*raftcmdpb.Proposal) {
 	return func(p *raftcmdpb.Proposal) {
 		wrapFullBackupOrder(&raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Fail{Fail: &raftcmdpb.BackupOrderFail{
-			JobId: jobID, Message: "orphan: publication fenced after leader change", FencedManifestJson: manifestJSON, FencedManifestVersion: version,
+			JobId: jobID, Message: "orphan: publication fenced after leader change", FencedManifestVersion: version,
 		}}})(p)
 		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
 	}
@@ -277,10 +280,9 @@ func (c *Cleanup) failOrphan(ctx context.Context, jobID uint64, kind raftcmdpb.B
 	// are context-aware inside that helper, so leadership loss after
 	// Raft accept does not pin this goroutine — important for the
 	// cleanup loop which must exit promptly on fx stop.
-	// ErrBackupJobNotFound means a different executor already
-	// terminated the job in the same tick; that's benign and not worth
-	// surfacing.
-	if err := c.proposer.Propose(ctx, cmd); err != nil && !errors.Is(err, state.ErrBackupJobNotFound) {
+	// An executor can commit publication intent after this tick snapshots
+	// the job. A stale Fail is then rejected until reconciliation fences it.
+	if err := c.proposer.Propose(ctx, cmd); err != nil && !errors.Is(err, state.ErrBackupJobNotFound) && !errors.Is(err, state.ErrBackupPublicationMustBeFenced) {
 		return err
 	}
 

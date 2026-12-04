@@ -19,12 +19,15 @@ func (impl *ClusterServiceServerImpl) ListBackupHistory(_ context.Context, req *
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read cluster policy: %v", err)
 	}
-	limit := state.DefaultBackupHistoryLimit // Matches the deterministic default for an older policy.
-	if policy.GetBackupHistoryLimit() != 0 {
-		limit = policy.GetBackupHistoryLimit()
-	}
-	if requested := uint64(req.GetLimit()); requested != 0 && requested < limit {
-		limit = requested
+	// Zero means all entries actually retained, including history written
+	// before the retention capability activated on every voter.
+	limit := uint64(0)
+	if requested := uint64(req.GetLimit()); requested != 0 {
+		limit = state.DefaultBackupHistoryLimit
+		if policy.GetBackupHistoryLimit() != 0 {
+			limit = policy.GetBackupHistoryLimit()
+		}
+		limit = min(limit, requested)
 	}
 	reader, err := impl.store.NewDirectReadHandle()
 	if err != nil {

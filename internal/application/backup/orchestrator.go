@@ -114,27 +114,6 @@ func NewExecutorRegistry() *ExecutorRegistry {
 	}
 }
 
-// GrantRemote records liveness of a follower executor after its Start order
-// has applied. Expiry is only a leader-local liveness hint: it never grants
-// authority to publish a manifest or delete objects.
-func (r *ExecutorRegistry) GrantRemote(token ExecutorLease, ttl time.Duration) bool {
-	if token.JobID == 0 || token.StartIndex == 0 || token.ExecutorNode == 0 || ttl <= 0 {
-		return false
-	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.jobs[token.JobID]; exists {
-		return false
-	}
-	if _, exists := r.remote[token.JobID]; exists {
-		return false
-	}
-	r.remote[token.JobID] = remoteExecutorLease{token: token, expiresAt: r.now().Add(ttl)}
-
-	return true
-}
-
 // PromoteRemote atomically replaces the temporary local Start marker with the
 // remote lease, so cleanup never sees an unowned RUNNING job between them.
 func (r *ExecutorRegistry) PromoteRemote(token ExecutorLease, ttl time.Duration) bool {
@@ -165,6 +144,22 @@ func (r *ExecutorRegistry) RenewRemote(token ExecutorLease, ttl time.Duration) b
 	}
 	lease.expiresAt = r.now().Add(ttl)
 	r.remote[token.JobID] = lease
+
+	return true
+}
+
+// TakeOverRemote transfers a completed follower's lease to the coordinator
+// while it validates, publishes and commits the result. Heartbeats stop once
+// the follower reports completion, but cleanup must still see a live owner.
+func (r *ExecutorRegistry) TakeOverRemote(token ExecutorLease) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	lease, ok := r.remote[token.JobID]
+	if !ok || lease.token != token || !r.now().Before(lease.expiresAt) {
+		return false
+	}
+	delete(r.remote, token.JobID)
+	r.jobs[token.JobID] = struct{}{}
 
 	return true
 }
@@ -218,18 +213,8 @@ func (r *ExecutorRegistry) deregister(jobID uint64) {
 	delete(r.jobs, jobID)
 }
 
-// IsAlive reports whether the given job has a driver goroutine in this
-// leader process. Read-locked; cheap to call from the cleanup tick.
-func (r *ExecutorRegistry) IsAlive(jobID uint64) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	_, ok := r.jobs[jobID]
-
-	return ok
-}
-
-// IsAliveJob compares a remote lease with the Raft job's full generation.
-// A stale lease for a recycled job ID cannot suppress orphan cleanup.
+// IsAliveJob accepts a local coordinator marker or a remote lease matching
+// the Raft job's full generation. A stale remote lease cannot suppress cleanup.
 func (r *ExecutorRegistry) IsAliveJob(job *raftcmdpb.BackupJob) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -396,7 +381,7 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 		if !ok {
 			return nil, errors.New("backup affinity capability active without Raft publication state")
 		}
-		if published := state.PublishedByDestination(dst); published != nil {
+		if published := state.PublishedByDestination(dst); published != nil && len(published.GetManifestJson()) != 0 {
 			previous, err = backup.DecodeManifest(published.GetManifestJson())
 			if err != nil {
 				return nil, fmt.Errorf("decode committed backup manifest: %w", err)
@@ -509,6 +494,13 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 				defer o.registry.RevokeRemote(token)
 				var report *remoteResult
 				report, runErr = o.awaitRemote(runCtx, storage, dst.GetBucketId(), token)
+				if runErr == nil {
+					if !o.registry.TakeOverRemote(token) {
+						runErr = errors.New("remote backup lease expired before coordinator took ownership")
+					} else {
+						deregisterOnExit = true
+					}
+				}
 				if runErr == nil && report.Error != "" {
 					runErr = fmt.Errorf("remote backup executor: %s", report.Error)
 				}
@@ -581,9 +573,14 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 	termCtx, cancel := context.WithTimeout(context.Background(), TerminalProposeTimeout)
 	defer cancel()
 
-	complete := fullComplete(jobID, result)
-	if inventoryMode && conditional != nil {
+	var complete func(*raftcmdpb.Proposal)
+	switch {
+	case !inventoryMode:
+		complete = fullCompleteLegacy(jobID, result)
+	case conditional != nil:
 		complete = fullCompleteWithVersion(jobID, result, publishedVersion)
+	default:
+		complete = fullCompleteWithCapability(jobID, result)
 	}
 	if err := o.proposeAndWait(termCtx, complete); err != nil {
 		o.logger.WithFields(map[string]any{
@@ -741,6 +738,28 @@ func fullComplete(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal)
 			SstBytesUploaded:  result.SSTBytesUploaded,
 		}},
 	})
+}
+
+// Old voters do not persist upload counters. Keep the legacy order wire
+// identical until the capability has been committed cluster-wide.
+func fullCompleteLegacy(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal) {
+	return wrapFullBackupOrder(&raftcmdpb.BackupOrder{
+		Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{
+			JobId:             jobID,
+			LastLogSequence:   result.LastLogSequence,
+			LastAuditSequence: result.LastAuditSequence,
+			LastAppliedIndex:  result.LastAppliedIndex,
+		}},
+	})
+}
+
+func fullCompleteWithCapability(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal) {
+	base := fullComplete(jobID, result)
+
+	return func(p *raftcmdpb.Proposal) {
+		base(p)
+		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
+	}
 }
 
 func fullCompleteWithVersion(jobID uint64, result *backup.Result, version string) func(*raftcmdpb.Proposal) {

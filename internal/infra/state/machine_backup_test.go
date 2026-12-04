@@ -21,6 +21,45 @@ func TestBackupHistoryLimitUsesCommittedCapabilityAndPolicy(t *testing.T) {
 	require.Equal(t, DefaultBackupHistoryLimit, fsm.backupHistoryLimit())
 }
 
+func TestBackupOrphanFailAndPublicationIntentApplyInEitherOrder(t *testing.T) {
+	t.Parallel()
+	for _, intentFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "intent-first", false: "fail-first"}[intentFirst], func(t *testing.T) {
+			t.Parallel()
+			fsm, store, _ := newTestMachine(t)
+			dst := &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "objects"}}}
+			proposal := func(id uint64, order *raftcmdpb.BackupOrder) *raftcmdpb.Proposal {
+				return &raftcmdpb.Proposal{Id: id, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: order}}}}
+			}
+			start := proposal(1, &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: 42, Destination: dst, ExecutorNodeId: 7}}})
+			applied, err := fsm.ApplyEntries(t.Context(), store, makeEntry(t, 1, start))
+			require.NoError(t, err)
+			require.NoError(t, applied.Results[0].Error)
+			intent := proposal(2, &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: &raftcmdpb.BackupPublicationIntent{JobId: 42, ManifestJson: []byte(`{"checkpoint":{}}`), StoreIncarnation: "node-7"}}})
+			fail := proposal(3, &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Fail{Fail: &raftcmdpb.BackupOrderFail{JobId: 42, Message: "stale orphan"}}})
+			first, second := intent, fail
+			if !intentFirst {
+				first, second = fail, intent
+			}
+			applied, err = fsm.ApplyEntries(t.Context(), store, makeEntry(t, 2, first))
+			require.NoError(t, err)
+			require.NoError(t, applied.Results[0].Error)
+			applied, err = fsm.ApplyEntries(t.Context(), store, makeEntry(t, 3, second))
+			require.NoError(t, err, "rejected backup order must not stop Raft apply")
+			if intentFirst {
+				require.ErrorIs(t, applied.Results[0].Error, ErrBackupPublicationMustBeFenced)
+				require.NotNil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst))
+			} else {
+				require.ErrorIs(t, applied.Results[0].Error, ErrBackupJobNotFound)
+				require.Nil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst))
+			}
+			applied, err = fsm.ApplyEntries(t.Context(), store, makeEntry(t, 4, makeProposal(4, createLedgerOrder("after-backup-rejection"))))
+			require.NoError(t, err)
+			require.NoError(t, applied.Results[0].Error)
+		})
+	}
+}
+
 // TestApplyBackupOrder_RejectsBusyDestination exercises the apply path
 // itself (not just BackupJobsState in isolation): a second Start
 // against an already-Running destination must surface as
