@@ -75,6 +75,47 @@ func TestResponseBigIntegerEncoding(t *testing.T) {
 	}
 }
 
+func TestResponseBigIntegersKeepShapeWithTypedMetadata(t *testing.T) {
+	t.Parallel()
+	value := struct {
+		Metadata map[string]any         `json:"metadata"`
+		Amount   *commonpb.Uint256      `json:"amount"`
+		Volume   *commonpb.BigUint      `json:"volume"`
+		Delta    *commonpb.SignedBigInt `json:"delta"`
+	}{
+		Metadata: commonpb.MetadataToHTTPMap(map[string]*commonpb.MetadataValue{"signed": commonpb.NewIntValue(42)}),
+		Amount:   commonpb.NewUint256FromUint64(9007199254740993),
+		Volume:   commonpb.MustBigUintFromDecimal("9007199254740994"),
+		Delta:    commonpb.MustSignedBigIntFromDecimal("-9007199254740995"),
+	}
+	for _, write := range []func(http.ResponseWriter, *http.Request, any){
+		writeOK,
+		writeOKChecked,
+		func(w http.ResponseWriter, r *http.Request, v any) { writePageOK(w, r, v, pageLinks{}) },
+	} {
+		for _, quoted := range []bool{false, true} {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Header.Set("Accept", typedMetadataMediaType)
+			if quoted {
+				r.Header.Set(HeaderBigIntAsString, "true")
+			}
+			w := httptest.NewRecorder()
+			write(w, r, value)
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Contains(t, w.Body.String(), `"metadata":{"signed":{"intValue":"42"}}`)
+			if quoted {
+				require.Contains(t, w.Body.String(), `"amount":"9007199254740993"`)
+				require.Contains(t, w.Body.String(), `"volume":"9007199254740994"`)
+				require.Contains(t, w.Body.String(), `"delta":"-9007199254740995"`)
+			} else {
+				require.Contains(t, w.Body.String(), `"amount":9007199254740993`)
+				require.Contains(t, w.Body.String(), `"volume":9007199254740994`)
+				require.Contains(t, w.Body.String(), `"delta":-9007199254740995`)
+			}
+		}
+	}
+}
+
 func TestResponseBigIntegerEncodingConcurrentNested(t *testing.T) {
 	t.Parallel()
 	payload := bigIntegerResult{Value: map[string]any{

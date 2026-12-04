@@ -1093,6 +1093,10 @@
       "description": "Debug enables debug logging. Equivalent to LogLevel=\"debug\".\nLogLevel takes precedence when both are set; prefer LogLevel for new\nmanifests since it also unlocks the trace level.",
       "type": "boolean"
     },
+    "disabled": {
+      "description": "Disabled requests a reversible stop. Identity, Raft membership and PVCs remain.",
+      "type": "boolean"
+    },
     "dnsEndpoints": {
       "description": "DNSEndpoints configures one or more ExternalDNS DNSEndpoint resources.\nEach entry is reconciled into its own DNSEndpoint object, so distinct\nendpoints (e.g. a public and a private one) can carry different\nannotations. Entries are keyed by their unique name.",
       "items": {
@@ -1194,7 +1198,7 @@
       "x-kubernetes-list-type": "map"
     },
     "extraEnv": {
-      "description": "ExtraEnv is a list of additional environment variables to inject into ledger containers.",
+      "description": "ExtraEnv is a list of additional environment variables to inject into ledger containers.\nNames must be unique and must not collide with environment variables generated\nby the operator from this Cluster's typed configuration.",
       "items": {
         "additionalProperties": false,
         "description": "EnvVar represents an environment variable present in a Container.",
@@ -1365,11 +1369,6 @@
           },
           "description": "Annotations to add to the headless service.",
           "type": "object"
-        },
-        "enabled": {
-          "default": true,
-          "description": "Enabled enables the headless service.",
-          "type": "boolean"
         }
       },
       "type": "object"

@@ -178,5 +178,5 @@ func runQueryCheckpointDriver(ctx context.Context, client clusterpb.ClusterServi
 		"deleted checkpoint should not appear in list", details)
 
 	assert.Reachable("query checkpoint lifecycle completed", details)
-	log.Printf("Query checkpoint lifecycle: created %d (maxSeq=%d), verified, deleted", cpID, maxSeq)
+	log.Printf("Query checkpoint lifecycle: created %d (maxSeq=%d), verified, deleted", cpID, maxSeq) // #nosec G706 -- both observed values are formatted as integers.
 }

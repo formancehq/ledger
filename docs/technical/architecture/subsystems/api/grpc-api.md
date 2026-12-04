@@ -1,5 +1,13 @@
 # gRPC API
 
+Index authorization uses `ledger:ReadIndexes` for GetIndex,
+GetIndexEntryStatus, ListIndexes, and GetIndexStatus, and
+`ledger:WriteIndexes` for CreateIndex and DropIndex inside Apply.
+`ReadLedger`, `ReadOps`, and `WriteLedger` do not authorize these index RPCs.
+The four read RPCs use fixed `ReadIndexes` policies, independent of the
+request's ledger filter. These choices do not change service method names or
+messages.
+
 ## Overview
 
 The gRPC API provides a programmatic interface for interacting with the ledger cluster. It is used for:
@@ -7,6 +15,12 @@ The gRPC API provides a programmatic interface for interacting with the ledger c
 1. **Client applications**: Direct programmatic access to ledger operations
 2. **Inter-node communication**: Request forwarding from followers to the leader
 3. **CLI tools**: The `ledgerctl` command-line tool uses gRPC
+
+`AnalyzeTransactions` streams progress while the controller scans a single
+snapshot. If a progress event cannot be sent, the server cancels the scan's
+context, lets the controller close its cursors and read handle, and returns the
+send error. No result event is sent after that failure. This changes only the
+failure path; successful events and the protobuf contract are unchanged.
 
 ### Restore-mode service lifetime
 
@@ -666,6 +680,15 @@ Streaming cursors also preserve these decoded statuses before interpreting raw
 `Canceled` as EOF or a retryable transport failure. An unknown Ledger reason
 carried by `Canceled` remains an error with its original details.
 
+A handler that ends with `Canceled` after its incoming deadline has passed is
+reported as `DeadlineExceeded`, keeping its message and details. grpc-go
+cancels the handler context from its own deadline timer, which can fire before
+the context's deadline timer, so a call forwarded with that context fails with
+`Canceled` although nobody cancelled it. `Canceled` before the deadline, or on
+a call without one, is unchanged. grpc-go's client applies the same rule to a
+`RST_STREAM` cancellation. This applies to every unary and streaming
+service-plane RPC through the error-conversion interceptors.
+
 Unary leader forwarding also distinguishes a local peer-connection teardown
 from caller cancellation (EN-2212). `grpcerr.Conn.Invoke` maps grpc-go's exact
 bare `ErrClientConnClosing` to `Unavailable` only when the actual local
@@ -738,7 +761,7 @@ The fixture also passes the actual forwarded close error to
 | `ALREADY_EXISTS` | Ledger already exists, idempotency key conflict, reference conflict |
 | `INVALID_ARGUMENT` | Invalid request parameters, Numscript parse error, validation error |
 | `FAILED_PRECONDITION` | Insufficient balance, transaction already reverted, balance not found |
-| `UNAVAILABLE` | No leader available or the local Raft run has stopped (client should retry) |
+| `UNAVAILABLE` | No leader, local Raft stopped, a required capability unavailable during upgrade, or a request deadline expiring while admission waits for activation (client should retry) |
 | `INTERNAL` | Unrecognized business error |
 
 ### Error Reason Constants
@@ -751,7 +774,21 @@ This status correction preserves protocol revision 40 and changes no protobuf
 fields, committed state, audit records, snapshots, or backups. During a rolling
 upgrade, older nodes can still return `UNKNOWN` for this shutdown condition.
 
+A revert prepared while a cluster member lacks capability ID 3 returns
+`UNAVAILABLE` with `ErrorInfo.reason` set to `CAPABILITY_UNAVAILABLE` before
+Raft submission. Once all members advertise ID 3, admission waits for
+activation; its request deadline may expire during that wait. Retry the same
+request and idempotency key after activation commits. This changes status
+behavior without changing protobuf fields or protocol revision 40.
+
 All business errors carry an `ErrorInfo` detail with a machine-readable reason. The reason constants are defined in `internal/domain/processing/errors.go` and shared between server and client.
+
+When activation is pending, admission re-prepares the request until it commits.
+If the request deadline expires first, the server converts the context deadline
+to gRPC `UNAVAILABLE` without the `CAPABILITY_UNAVAILABLE` reason. A client or
+intermediary may instead observe `DEADLINE_EXCEEDED` when its own deadline
+expires before that server status arrives; either result calls for a retry with
+the original idempotency key after activation.
 
 The caller-attribution guard is not a business error: it is an internal
 trust-boundary violation. It has no `ErrorReason`, `ErrorInfo`, or public
@@ -873,6 +910,12 @@ for {
 ```
 
 ## Audit Entries
+
+Public audit and system-log reads project connection credentials out of
+historical records. The projection also covers serialized orders and signed
+batch payloads. A redacted payload is not the original audit hash or signature
+preimage; signature bytes are omitted when its payload changes. The stored
+audit and log records remain intact. See [historical secret projection](historical-secret-projection.md).
 
 List audit trail entries (success and failure):
 

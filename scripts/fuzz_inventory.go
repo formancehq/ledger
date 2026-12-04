@@ -61,7 +61,7 @@ func discoverRepositoryFuzzTargets(files []string) ([]locatedFuzzTarget, error) 
 			continue
 		}
 
-		source, err := os.ReadFile(path)
+		source, err := os.ReadFile(path) // #nosec G304 -- The contributor check reads files selected from its local checkout or CLI input.
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue
@@ -330,7 +330,7 @@ func isGoTestName(name, prefix string) bool {
 }
 
 func readFuzzRunnerInventory(path string) ([]locatedFuzzTarget, []finding, error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- The contributor check reads files selected from its local checkout or CLI input.
 	if err != nil {
 		return nil, nil, fmt.Errorf("opening runner inventory %s: %w", path, err)
 	}

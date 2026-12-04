@@ -2,6 +2,7 @@ package state
 
 import (
 	"crypto/ed25519"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,11 +10,13 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -119,6 +122,42 @@ func (r *signingBatchRunner) commit(orders ...*raftcmdpb.Order) []*commonpb.LogP
 	require.NoError(r.t, batch.Commit())
 
 	return payloads
+}
+
+func TestStrictSigningRegistrationPreservesCommittedKeyAcrossProposals(t *testing.T) {
+	t.Parallel()
+	runner := newSigningBatchRunner(t)
+	first := registerOrder("same", []byte("original"), "parent")
+	runner.commit(first)
+
+	// Two proposals can be prepared concurrently, but Raft applies them in
+	// sequence. The second proposal must inspect the first one's committed key.
+	for range 2 {
+		writeSet := NewWriteSet(runner.machine)
+		writeSet.Reset(&commonpb.Timestamp{Data: 1700000001})
+		factory := NewScopeFactory(writeSet, nil, logging.Testing(), nil, 0)
+		duplicate := registerOrder("same", []byte("replacement"), "other")
+		result, processErr := runner.processor.ProcessOrders([]*raftcmdpb.Order{duplicate}, factory, writeSet, []uint32{uint32(capabilities.StrictSigningKeyCreate)})
+		require.Nil(t, result)
+		var alreadyExists *domain.ErrSigningKeyAlreadyExists
+		require.True(t, errors.As(processErr, &alreadyExists))
+		require.Empty(t, writeSet.pendingSigningKeyUpdates)
+		require.Equal(t, []byte("original"), []byte(runner.machine.keyStore.GetPublicKey("same")))
+		require.Equal(t, []string{"same"}, runner.machine.keyStore.GetChildren("parent"))
+		require.Empty(t, runner.machine.keyStore.GetChildren("other"))
+	}
+
+	// The same gate catches a duplicate within one uncommitted proposal.
+	writeSet := NewWriteSet(runner.machine)
+	writeSet.Reset(&commonpb.Timestamp{Data: 1700000002})
+	factory := NewScopeFactory(writeSet, nil, logging.Testing(), nil, 0)
+	key := registerOrder("batch", []byte("first"), "parent")
+	second := registerOrder("batch", []byte("second"), "other")
+	result, processErr := runner.processor.ProcessOrders([]*raftcmdpb.Order{key, second}, factory, writeSet, []uint32{uint32(capabilities.StrictSigningKeyCreate)})
+	require.Nil(t, result)
+	var alreadyExists *domain.ErrSigningKeyAlreadyExists
+	require.True(t, errors.As(processErr, &alreadyExists))
+	require.Len(t, writeSet.pendingSigningKeyUpdates, 1)
 }
 
 // authenticates reports whether a batch signed by privKey under keyID would be

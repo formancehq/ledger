@@ -10,6 +10,26 @@ release Operator requires a semantic release tag no newer than its own version.
 The plugin's `--set` paths use dotted keys and zero-based array indices from
 `0` through `65536`. Escape literal dots with `\.` or quote the key segment.
 Malformed paths return an error instead of applying a truncated path.
+Plugin commands report progress and operation outcomes synchronously, without
+background spinners, including while waiting for a backup run to finish.
+Read commands (`list`, `get`, `credentials list`, `backup list`, and
+`backup runs`) suppress progress with `-o json` or `-o yaml`, so successful
+stdout contains only the requested resource document.
+When a resource name is omitted, structured output silently selects the only
+matching resource. If multiple resources match, provide an explicit name;
+`-o json` and `-o yaml` reject ambiguous selection without an interactive prompt.
+
+`kubectl ledger get` and `logs --all` discover Pods through the live
+Cluster-owned StatefulSet selector, including custom labels and selector
+expressions. They exclude Pods controlled by another StatefulSet. `get`
+lists Services by the Cluster's controller UID, not label matches.
+The PVC list in `get` and the `delete` confirmation associates claims by live
+claim-template names and StatefulSet ordinal names. If the StatefulSet is
+missing, it uses the `wal` and `data` claim names for the fetched Cluster.
+An existing StatefulSet with no claim templates produces an empty PVC preview.
+Retained claims need no owner reference or workload labels for this preview.
+Name association is not proof of ownership or authority to delete PVCs; the
+plugin deletes only the Cluster CR, leaving claim removal to retention policy.
 
 ## Getting Started
 
@@ -1631,6 +1651,7 @@ ledgerctl transactions create [flags]
 | `--ledger` | *(required)* | Name of the ledger |
 | `--posting` | | Posting in format: `source,destination,amount,asset[,color]` (can be repeated) |
 | `--reference` | | Transaction reference |
+| `--idempotency-key` | | Optional batch key for retries and audit lookup |
 | `--metadata` | | Metadata key=value pairs |
 | `--force` | `false` | Bypass balance checks (allow accounts to go negative) |
 | `--json` | `false` | Output as JSON |
@@ -1705,6 +1726,7 @@ ledgerctl transactions revert [transaction-id] [flags]
 |------|---------|-------------|
 | `--ledger` | *(required)* | Name of the ledger |
 | `--force` | `false` | Force revert even if funds have been spent |
+| `--idempotency-key` | | Batch key recorded in the audit entry; reuse it when retrying |
 | `--at-effective-date` | `false` | Use the original transaction timestamp for the revert |
 | `--metadata` | | Metadata for the revert transaction (key=value) |
 | `-y, --yes` | `false` | Skip confirmation prompt |
@@ -2337,6 +2359,9 @@ creates a checkpoint `BackupRun`. The former `--type` flag is removed; set
 ### store bootstrap
 
 Build a data directory from a backup without starting a server. This is a purely offline operation useful for scripted disaster recovery or bootstrapping from backups. Supports S3 (default) and Azure Blob Storage backends.
+
+New data and checkpoint directories grant access to the owner and group only.
+If a different user runs the server, grant that user access to the restored directory.
 
 ```bash
 ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/data [flags]
@@ -3522,6 +3547,20 @@ ledgerctl signing require false --signing-key /path/to/seed
 |------|----------|-------------|
 | `--timeout` | No | Request timeout (default: 10s) |
 
+#### signing get-config
+
+Show whether the cluster rejects unsigned write requests. Calls the gRPC
+`GetSigningConfig` RPC; `--json` prints `{"requireSignatures": <bool>}`.
+
+```bash
+ledgerctl signing get-config
+ledgerctl signing get-config --json
+```
+
+| Flag | Required | Description |
+|------|----------|-------------|
+| `--timeout` | No | Request timeout (default: 10s) |
+
 ---
 
 ### numscripts
@@ -3561,7 +3600,7 @@ ledgerctl numscripts execute --ledger my-ledger --name transfer --version 1.0.0 
 
 #### numscripts list
 
-List all numscripts in a ledger's library (latest version of each).
+List all numscripts in a ledger's library (latest version of each), with each version's description.
 
 **Aliases:** `ls`
 
@@ -3577,7 +3616,7 @@ ledgerctl numscripts list --ledger <ledger-name> [flags]
 
 #### numscripts versions
 
-List every stored version of a numscript, highest semver first, alongside the current latest pointer (the greatest stored semver).
+List every stored version of a numscript, highest semver first, alongside the current latest pointer (the greatest stored semver). Each row shows the version's description.
 
 ```bash
 ledgerctl numscripts versions <name> --ledger <ledger-name> [flags]
@@ -3597,7 +3636,7 @@ ledgerctl numscripts versions transfer --ledger myledger
 
 #### numscripts get
 
-Get a numscript from the library by name.
+Get a numscript from the library by name. The output includes the version's description when one is stored.
 
 ```bash
 ledgerctl numscripts get <name> --ledger <ledger-name> [flags]
@@ -3607,7 +3646,7 @@ ledgerctl numscripts get <name> --ledger <ledger-name> [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--version` | | Version selector (exact semver, or empty/`latest` for the greatest stored semver) |
+| `--version` | | Version selector: exact semver, partial `1` or `1.2` for the greatest stored version in that range, or empty/`latest` for the greatest stored semver. A selector with a leading zero (`01.0.0`) is not found |
 | `--timeout` | `10s` | Request timeout |
 
 **Example:**
@@ -3622,7 +3661,7 @@ ledgerctl numscripts get transfer --ledger myledger --version 1.0.0
 
 #### numscripts save
 
-Save a new immutable version of a numscript. The version must be an explicit full semver and must not already exist. The library is append-only: existing versions are never overwritten, and the latest pointer advances to the greatest stored semver.
+Save a new immutable version of a numscript. The version must be an explicit full semver and must not already exist. The library is append-only: existing versions are never overwritten, and the latest pointer advances to the greatest stored semver. An optional description is stored with the version; changing it requires a new version.
 
 ```bash
 ledgerctl numscripts save <name> --ledger <ledger-name> --version <semver> [flags]
@@ -3634,11 +3673,15 @@ ledgerctl numscripts save <name> --ledger <ledger-name> --version <semver> [flag
 |------|---------|-------------|
 | `--file` | | Path to the numscript file (reads stdin if omitted) |
 | `--version` | | Explicit full semver (e.g. `1.0.0`); required |
+| `--description` | | Description stored with this version: at most 1024 bytes of UTF-8, with no control characters other than newline and tab. Other values are rejected with reason `VALIDATION`. Human-readable output of `save`, `get`, `list` and `versions` escapes control characters, for example `\n`; the `--json` and `--yaml` output of `get`, `list` and `versions` keeps the stored value. |
 | `--timeout` | `10s` | Request timeout |
 
 **Example:**
 
 ```bash
+# Save from a file with a description
+ledgerctl numscripts save transfer --ledger myledger --file transfer.num --version 1.0.0 --description "Move funds between users"
+
 # Save from a file
 ledgerctl numscripts save transfer --ledger myledger --file transfer.num --version 1.0.0
 
@@ -3677,7 +3720,7 @@ ledgerctl queries create <name> --ledger <ledger-name> [flags]
 **Behavior:**
 - Submits a `create_prepared_query` action through `BucketService.Apply`, so the batch honours `--signing-key` like any other write
 - Omitting `--filter` creates a query that matches every entity in its target. A `--filter` that is set but empty or whitespace-only is refused, like `queries update`
-- Parameter names (`$name`, or `{"$param": "name"}` in JSON) must match `[a-zA-Z_][a-zA-Z0-9_]*` and must not be a filter keyword; the server refuses other names
+- Parameter names (`$name`, or `{"$param": "name"}` in JSON) must match `[a-zA-Z_][a-zA-Z0-9_]*`; filter keywords such as `$address` are accepted
 
 **Examples:**
 
@@ -5474,6 +5517,19 @@ ledgerctl query-checkpoint info 1
 #### query-checkpoint set-schedule
 
 Set a cron schedule for automatic query checkpoint creation. The schedule is stored in Raft and takes effect immediately on the leader.
+
+A parsed expression with no next occurrence, such as `0 0 31 2 *` (31 February),
+is rejected with `INVALID_CRON_EXPRESSION`. Nonpositive `@every` intervals,
+such as `@every 0s` and `@every -1h`, receive the same error. A previously
+stored expression with no next occurrence or a nonpositive `@every` interval
+remains visible through `get-schedule`, but upgraded nodes
+log an error and leave automatic creation disabled until it is replaced or
+deleted. Existing checkpoints remain available and still count toward the
+limit. If the limit is already full, delete unneeded checkpoints before creating
+another. During a rolling upgrade, delete the impossible schedule first: an
+older leader can still create checkpoints in a loop. Positive intervals of less
+than one second are rounded up to one second; frequent valid schedules can
+still reach the live-checkpoint limit.
 
 ```bash
 ledgerctl query-checkpoint set-schedule <cron-expression>

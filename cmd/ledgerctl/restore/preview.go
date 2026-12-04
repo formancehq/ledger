@@ -54,7 +54,7 @@ func printRestorePreview(resp *restorepb.PreviewRestoreResponse) {
 	var timestampStr string
 
 	if resp.GetLastAppliedTimestamp() > 0 {
-		t := time.UnixMicro(int64(resp.GetLastAppliedTimestamp()))
+		t := time.UnixMicro(int64(resp.GetLastAppliedTimestamp())) // #nosec G115 -- The checkpoint timestamp is a persisted Unix microsecond value from the signed time.Time range.
 		timestampStr = t.Format(time.RFC3339)
 	} else {
 		timestampStr = "N/A"

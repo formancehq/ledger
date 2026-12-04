@@ -80,7 +80,7 @@ func createTarFromDir(t *testing.T, dirPath string, w io.Writer) {
 		}
 
 		if !info.IsDir() {
-			f, err := os.Open(path)
+			f, err := os.Open(path) // #nosec G122 -- The walk reads only the test-owned checkpoint fixture.
 			if err != nil {
 				return err
 			}

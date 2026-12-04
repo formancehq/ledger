@@ -45,7 +45,7 @@ func ReadLastSequence(reader dal.PebbleReader) (uint64, error) {
 // ReadLogBySequence retrieves a log by its sequence number from the given reader.
 func ReadLogBySequence(ctx context.Context, reader dal.PebbleGetter, sequence uint64) (*commonpb.Log, error) {
 	_, span := queryTracer.Start(ctx, "query.get_log",
-		trace.WithAttributes(attribute.Int64("sequence", int64(sequence))))
+		trace.WithAttributes(attribute.Int64("sequence", int64(sequence)))) // #nosec G115 -- The signed conversion is for the trace attribute only; the sequence remains unsigned.
 	defer span.End()
 
 	kb := dal.NewKeyBuilder()

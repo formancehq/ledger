@@ -93,8 +93,8 @@ func ReadMirrorSyncProgress(
 	}
 
 	span.SetAttributes(
-		attribute.Int64("mirror.cursor", int64(cursor)),
-		attribute.Int64("mirror.source_head", int64(sourceHead)),
+		attribute.Int64("mirror.cursor", int64(cursor)),          // #nosec G115 -- The signed conversion is for the trace attribute only; the sequence remains unsigned.
+		attribute.Int64("mirror.source_head", int64(sourceHead)), // #nosec G115 -- The signed conversion is for the trace attribute only; the sequence remains unsigned.
 		attribute.Int64("mirror.remaining", int64(remaining)),
 	)
 

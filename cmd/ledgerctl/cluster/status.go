@@ -342,17 +342,14 @@ func formatIndexProgress(ip *clusterpb.IndexProgress) string {
 		return pterm.Gray("unknown")
 	}
 
-	if ip.GetPebbleLastSequence() == 0 {
+	if ip.GetPebbleLastSequence() <= ip.GetLastIndexedSequence() {
 		return pterm.Green("ok")
 	}
 
-	lag := int64(ip.GetPebbleLastSequence()) - int64(ip.GetLastIndexedSequence())
-	if lag <= 0 {
-		return pterm.Green("ok")
-	}
+	lag := ip.GetPebbleLastSequence() - ip.GetLastIndexedSequence()
 
 	pctBehind := float64(lag) / float64(ip.GetPebbleLastSequence()) * 100
-	label := fmt.Sprintf("%s behind (%.1f%%)", formatNumber(uint64(lag)), pctBehind)
+	label := fmt.Sprintf("%s behind (%.1f%%)", formatNumber(lag), pctBehind)
 
 	if lag < 1000 {
 		return pterm.Yellow(label)
@@ -370,12 +367,12 @@ func formatNumber(n uint64) string {
 
 	var result []byte
 
-	for i, c := range s {
+	for i := range len(s) {
 		if i > 0 && (len(s)-i)%3 == 0 {
 			result = append(result, ',')
 		}
 
-		result = append(result, byte(c))
+		result = append(result, s[i])
 	}
 
 	return string(result)

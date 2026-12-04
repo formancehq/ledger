@@ -3,6 +3,7 @@ package usagestore
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -57,7 +58,7 @@ func (s *Store) RegisterMetrics(m metric.Meter) (metric.Registration, error) {
 				metric.WithAttributes(attribute.Int("level", i)))
 		}
 
-		o.ObserveInt64(memtableBytes, int64(metrics.MemTable.Size))
+		o.ObserveInt64(memtableBytes, int64(min(metrics.MemTable.Size, math.MaxInt64))) // #nosec G115 -- The metric is capped to the signed instrument range.
 		o.ObserveInt64(cacheHits, metrics.BlockCache.Hits)
 		o.ObserveInt64(cacheMisses, metrics.BlockCache.Misses)
 

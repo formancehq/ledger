@@ -129,8 +129,15 @@ cache cleanup.
 
 ### golangci-lint cross-worktree safety
 
-The development shell provides upstream golangci-lint v2.15.0 through
-`flake.lock`, without a source patch. Identical packages
+`just lint` runs `gosec` through the shared golangci-lint configuration for the
+root module, the operator, and the Antithesis model workload.
+For a proven false positive, use a rule-specific `#nosec` annotation and explain
+the relevant bound or source of the data. The root module exempts selected
+rules for fixture permissions, paths, subprocesses, conversions, and random
+data. Checks for embedded credentials, array bounds, and tainted inputs still run on tests.
+
+The development shell provides golangci-lint `v2.15.0+sylr.3` through
+`flake.lock`. Identical packages
 share cache entries across worktrees; current-module issue positions are stored
 relative to the module and rebased to the consuming checkout on load. A
 payload-format salt excludes the unsafe v2.12.2 entries, which stored absolute
@@ -222,6 +229,11 @@ the CI `Build` job still links the binaries. It does not run the full pre-commit
 It classifies the exact base-to-worktree diff, runs the straightforward
 pre-commit recipe only when Go/generated/tooling inputs are involved, runs the
 baseline, and adds focused race or affected subsystem tests.
+Changes under `tools/` select pre-commit. That recipe runs tests for the
+`protoc-gen-reader`, `protoc-gen-rpcauth`, and `buf-plugin-ledger` nested Go
+modules in the pinned Nix environment. The baseline inventory gate checks that
+every nested `tools/` module containing Go tests is represented in pre-commit,
+so adding a tested module cannot silently leave its tests unreachable.
 
 Agents use `AI_REVIEW_BASE_SHA=<sha> bash scripts/agent-push origin <branch>`
 for an ordinary PR push. This runs `agent-check-pr` with the pinned Nix tools

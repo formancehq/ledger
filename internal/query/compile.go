@@ -3,6 +3,7 @@ package query
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -1486,13 +1487,10 @@ func pebbleAccountExists(reader dal.PebbleReader, ledgerName string, address str
 		return false, err
 	}
 
-	if vIter.First() {
-		_ = vIter.Close()
-
-		return true, nil
+	found, err := boundedIterHasFirst(vIter)
+	if err != nil || found {
+		return found, err
 	}
-
-	_ = vIter.Close()
 
 	// Check Metadata keys: [0xF1][M][ledgerName padded 64B][address][sepMetadata].
 	metaPrefix := make([]byte, 2+len(canonicalBase)+1)
@@ -1508,9 +1506,7 @@ func pebbleAccountExists(reader dal.PebbleReader, ledgerName string, address str
 		return false, err
 	}
 
-	defer func() { _ = mIter.Close() }()
-
-	return mIter.First(), nil
+	return boundedIterHasFirst(mIter)
 }
 
 // pebbleTxExists checks if at least one attribute key exists for the given
@@ -1530,9 +1526,7 @@ func pebbleTxExists(reader dal.PebbleReader, ledgerName string, txID uint64) (bo
 		return false, err
 	}
 
-	defer func() { _ = iter.Close() }()
-
-	return iter.First(), nil
+	return boundedIterHasFirst(iter)
 }
 
 // pebbleKeyExists checks if an exact key exists in a Pebble reader.
@@ -1544,13 +1538,36 @@ func pebbleKeyExists(reader dal.PebbleReader, key []byte) (bool, error) {
 		return false, err
 	}
 
-	defer func() { _ = iter.Close() }()
+	return boundedIterHasExactKey(iter, key)
+}
 
-	if !iter.First() {
-		return false, nil
+type existenceIterator interface {
+	First() bool
+	Key() []byte
+	Error() error
+	Close() error
+}
+
+// boundedIterHasFirst distinguishes an empty range from positioning or close failures.
+func boundedIterHasFirst(iter existenceIterator) (bool, error) {
+	found := iter.First()
+	err := errors.Join(iter.Error(), iter.Close())
+	if err != nil {
+		return false, err
 	}
 
-	return bytes.Equal(iter.Key(), key), nil
+	return found, nil
+}
+
+func boundedIterHasExactKey(iter existenceIterator, key []byte) (bool, error) {
+	found := iter.First()
+	exact := found && bytes.Equal(iter.Key(), key)
+	err := errors.Join(iter.Error(), iter.Close())
+	if err != nil {
+		return false, err
+	}
+
+	return exact, nil
 }
 
 // trackIterator wraps an iterator with a TrackedIterator when profiling is active.

@@ -2258,7 +2258,7 @@ func (c *Checker) verifyAuditHashChain(
 
 		gen, ok := generators[version]
 		if !ok {
-			gen = processing.NewHashGenerator(commonpb.HashAlgorithm(version), auditKey)
+			gen = processing.NewHashGenerator(commonpb.HashAlgorithm(version), auditKey) // #nosec G115 -- The audit version selects a HashAlgorithm enum; preserve released replay behavior.
 			generators[version] = gen
 		}
 
@@ -2358,7 +2358,7 @@ func (c *Checker) verifyAuditHashChain(
 				orders[i] = order
 			}
 			if replaySound {
-				logs, replayErr := replayer.Replay(entry.GetTimestamp(), orders)
+				logs, replayErr := replayer.Replay(entry.GetTimestamp(), orders, entry.GetRequiredCapabilities()...)
 				if replayErr != nil {
 					return nil, fmt.Errorf("replaying chain-verified audit entry %d: %w", entry.GetSequence(), replayErr)
 				}
@@ -2564,7 +2564,11 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 // whether an execution wrote caller account metadata or was skipped.
 func markUnreplayedExecutionMetadata(items []*auditpb.AuditItem, orders []*raftcmdpb.Order, chainBound *chainBoundState) {
 	for i, order := range orders {
-		if order == nil || order.GetLedgerScoped() == nil || i >= len(items) || items[i].GetLogSequence() == 0 {
+		if order == nil || order.GetLedgerScoped() == nil || i >= len(items) {
+			continue
+		}
+		seq := items[i].GetLogSequence()
+		if seq == 0 {
 			continue
 		}
 		ls := order.GetLedgerScoped()
@@ -2577,7 +2581,6 @@ func markUnreplayedExecutionMetadata(items []*auditpb.AuditItem, orders []*raftc
 		for account, metadata := range execution.GetAccountMetadata() {
 			for key := range metadata.GetValues() {
 				identity := metadataTimelineKey{ledger: ls.GetLedger(), target: metadataTimelineTarget(false, account), key: key}
-				seq := items[i].GetLogSequence()
 				if first := chainBound.unreplayedExecutionMetadata[identity]; first == 0 || seq < first {
 					chainBound.unreplayedExecutionMetadata[identity] = seq
 				}
@@ -4788,7 +4791,7 @@ func (c *Checker) compareReversions(reader dal.PebbleReader, derived map[string]
 
 			for diff := d ^ s; diff != 0; diff &= diff - 1 {
 				bit := bits.TrailingZeros64(diff)
-				txID := uint64(i)*64 + uint64(bit)
+				txID := uint64(i)*64 + uint64(bit) // #nosec G115 -- Both values are nonnegative indexes within a slice of bitset words.
 
 				if d&(1<<bit) != 0 {
 					callback(errorEventWithTx(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH,

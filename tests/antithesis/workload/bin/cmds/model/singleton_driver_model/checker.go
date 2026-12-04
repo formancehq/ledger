@@ -453,7 +453,7 @@ type rejectedBulk struct {
 func (c *Checker) recordRejection(bulk oracle.Bulk, reason string) {
 	c.rejections[rejectedBulk{
 		ledgers: strings.Join(distinctLedgers(bulk), ","),
-		orders:  uint32(len(bulk.Requests)),
+		orders:  modelWireSize(len(bulk.Requests)),
 		reason:  reason,
 	}] = struct{}{}
 }
@@ -502,7 +502,7 @@ func (c *Checker) recordCommittedBulk(bulk oracle.Bulk, logs []*commonpb.Log) {
 		return
 	}
 
-	c.committedBulks[minSeq] = committedBulk{minSeq: minSeq, maxSeq: maxSeq, orders: uint32(len(bulk.Requests))}
+	c.committedBulks[minSeq] = committedBulk{minSeq: minSeq, maxSeq: maxSeq, orders: modelWireSize(len(bulk.Requests))}
 
 	for i, req := range bulk.Requests {
 		if i >= len(logs) {
@@ -576,13 +576,11 @@ func requestLogKind(req *servicepb.Request) string {
 // learnLedgerLogSequences records the sequences of a committed bulk's logs
 // that carry no ledger-local id. Caller holds c.mu.
 func (c *Checker) learnLedgerLogSequences(bulk oracle.Bulk, logs []*commonpb.Log) {
-	for i, req := range bulk.Requests {
-		if i >= len(logs) {
-			break
-		}
+	for i := range min(len(bulk.Requests), len(logs)) {
+		req, entryLog := bulk.Requests[i], logs[i] // #nosec G602 -- the loop bounds i by both slice lengths.
 
-		seq := logs[i].GetSequence()
-		if seq == 0 || logs[i].GetPayload().GetApply().GetLog().GetId() != 0 {
+		seq := entryLog.GetSequence()
+		if seq == 0 || entryLog.GetPayload().GetApply().GetLog().GetId() != 0 {
 			continue
 		}
 
@@ -605,6 +603,8 @@ func ledgerLogKindOf(req *servicepb.Request) string {
 		return "saved_ledger_metadata"
 	case *servicepb.Request_DeleteLedgerMetadata:
 		return "deleted_ledger_metadata"
+	case *servicepb.Request_SaveNumscript:
+		return "saved_numscript"
 	default:
 		return ""
 	}

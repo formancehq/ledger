@@ -2,6 +2,7 @@ package health
 
 import (
 	"context"
+	"math"
 	"net"
 	"slices"
 	"sync/atomic"
@@ -403,6 +404,13 @@ func TestSampleAge(t *testing.T) {
 	require.Zero(t, sampleAge(now, time.Time{}))
 	require.Zero(t, sampleAge(now, now.Add(time.Second)))
 	require.Equal(t, 12*time.Second, sampleAge(now, now.Add(-12*time.Second)))
+}
+
+func TestVolumeSampleAgeSaturates(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, 7*time.Millisecond, volumeSampleAge(7))
+	require.Equal(t, time.Duration(math.MaxInt64), volumeSampleAge(math.MaxUint64))
 }
 
 func TestRemoteVolumeValidity(t *testing.T) {

@@ -51,7 +51,7 @@ func (o ObservationHasher) WriteStringField(s string) {
 // to make it count-prefixed and position-independent.
 func (o ObservationHasher) WriteCount(n int) {
 	var cntBuf [binary.MaxVarintLen64]byte
-	written := binary.PutUvarint(cntBuf[:], uint64(n))
+	written := binary.PutUvarint(cntBuf[:], uint64(n)) // #nosec G115 -- The count is the nonnegative cardinality of the observed collection.
 	_, _ = o.h.Write(cntBuf[:written])
 }
 

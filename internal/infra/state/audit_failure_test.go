@@ -36,6 +36,26 @@ func TestMetadataOnlyRejectionsBuildAuditFailure(t *testing.T) {
 	}
 }
 
+func TestNumscriptDescriptionRejectionsBuildAuditFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		err  domain.SerializableError
+		code string
+	}{
+		{domain.ErrNumscriptDescriptionTooLong, "NUMSCRIPT_DESCRIPTION_TOO_LONG"},
+		{domain.ErrNumscriptDescriptionInvalidChar, "NUMSCRIPT_DESCRIPTION_INVALID_CHAR"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			t.Parallel()
+
+			failure := buildAuditFailure(tc.err)
+			require.Equal(t, tc.code, commonpb.FailureDetailsCode(failure.GetDetails()))
+			require.Equal(t, commonpb.ErrorReason_ERROR_REASON_VALIDATION, commonpb.FailureDetailsReason(failure.GetDetails()))
+		})
+	}
+}
+
 // TestIdempotencyFailureFactsMatchAudit pins the equality the checker's
 // idempotencyMismatch depends on: the reason, code, and facts frozen into the
 // SubIdempKeys projection by recordIdempotencyFailure must equal the ones
@@ -85,6 +105,10 @@ func TestIdempotencyFailureFactsMatchAudit(t *testing.T) {
 		{
 			name: "numscript execution error",
 			err:  &domain.ErrNumscriptExecution{Detail: "cannot send negative amount: -4", Details: commonpb.MustFailureDetails("NUMSCRIPT_NEGATIVE_AMOUNT", map[string]string{"amount": "-4"})},
+		},
+		{
+			name: "duplicate signing key",
+			err:  &domain.ErrSigningKeyAlreadyExists{KeyID: "key-1"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -148,8 +172,8 @@ type auditFailureCase struct {
 }
 
 // auditFailureCases carries one row per auditable Describable reachable from
-// the FSM failure path. UncommittedFailure producers are excluded because the
-// FSM returns them before the audit writer.
+// the FSM failure path. UncommittedFailure producers have no row: they are not
+// SerializableError, and the FSM returns them before the audit writer.
 func auditFailureCases() []auditFailureCase {
 	return []auditFailureCase{
 		// ErrInsufficientFunds gates the color key on the separate ColorKnown
@@ -424,6 +448,12 @@ func auditFailureCases() []auditFailureCase {
 			err:         &domain.ErrIndexAlreadyExists{Index: "metadata:account:invoice"},
 			wantReason:  domain.ErrReasonIndexAlreadyExists,
 			wantContext: map[string]string{"index": "metadata:account:invoice"},
+		},
+		{
+			name:        "SigningKeyAlreadyExists",
+			err:         &domain.ErrSigningKeyAlreadyExists{KeyID: "key-1"},
+			wantReason:  domain.ErrReasonSigningKeyAlreadyExists,
+			wantContext: map[string]string{"keyId": "key-1"},
 		},
 		{
 			name:        "IndexNotFound",
@@ -723,7 +753,9 @@ func describableTypesIn(t *testing.T, dir string) map[string]bool {
 	out := make(map[string]bool)
 
 	for name := range hasReason {
-		if hasFacts[name] && !hasUncommitted[name] {
+		require.Falsef(t, hasFacts[name] && hasUncommitted[name],
+			"uncommitted failure %s declares FailureDetails: it has no audited outcome to offer", name)
+		if hasFacts[name] {
 			out[name] = true
 		}
 	}

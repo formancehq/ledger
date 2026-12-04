@@ -345,7 +345,7 @@ func readBundle(cmd *cobra.Command) (*keyBundle, error) {
 		// File path.
 		var err error
 
-		data, err = os.ReadFile(bundlePath)
+		data, err = os.ReadFile(bundlePath) // #nosec G304 -- The local CLI caller explicitly selects the credential bundle.
 		if err != nil {
 			return nil, fmt.Errorf("reading bundle file: %w", err)
 		}

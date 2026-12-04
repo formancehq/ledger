@@ -27,7 +27,7 @@ const UserAccountCount uint64 = 32
 // Each call creates a fresh Rand to follow the Antithesis recommendation of
 // calling the source at the moment a decision is needed.
 func Rand() *rand.Rand {
-	return rand.New(antirandom.Source())
+	return rand.New(antirandom.Source()) // #nosec G404 -- this is a simulation draw, not cryptographic randomness.
 }
 
 // RandomBigInt returns a random *big.Int derived from the Antithesis deterministic random source.

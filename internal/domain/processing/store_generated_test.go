@@ -745,6 +745,44 @@ func (c *MockScopeGetSinkConfigCall) DoAndReturn(f func(string) (commonpb.SinkCo
 	return c
 }
 
+// HasSigningKey mocks base method.
+func (m *MockScope) HasSigningKey(keyID string) bool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "HasSigningKey", keyID)
+	ret0, _ := ret[0].(bool)
+	return ret0
+}
+
+// HasSigningKey indicates an expected call of HasSigningKey.
+func (mr *MockScopeMockRecorder) HasSigningKey(keyID any) *MockScopeHasSigningKeyCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasSigningKey", reflect.TypeOf((*MockScope)(nil).HasSigningKey), keyID)
+	return &MockScopeHasSigningKeyCall{Call: call}
+}
+
+// MockScopeHasSigningKeyCall wrap *gomock.Call
+type MockScopeHasSigningKeyCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockScopeHasSigningKeyCall) Return(arg0 bool) *MockScopeHasSigningKeyCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockScopeHasSigningKeyCall) Do(f func(string) bool) *MockScopeHasSigningKeyCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockScopeHasSigningKeyCall) DoAndReturn(f func(string) bool) *MockScopeHasSigningKeyCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // IncrementNextLedgerID mocks base method.
 func (m *MockScope) IncrementNextLedgerID() uint32 {
 	m.ctrl.T.Helper()
@@ -822,11 +860,11 @@ func (c *MockScopeIncrementNextQueryCheckpointIDCall) DoAndReturn(f func() uint6
 }
 
 // IncrementNextSequenceID mocks base method.
-func (m *MockScope) IncrementNextSequenceID() (uint64, domain.SerializableError) {
+func (m *MockScope) IncrementNextSequenceID() (uint64, domain.Describable) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "IncrementNextSequenceID")
 	ret0, _ := ret[0].(uint64)
-	ret1, _ := ret[1].(domain.SerializableError)
+	ret1, _ := ret[1].(domain.Describable)
 	return ret0, ret1
 }
 
@@ -843,19 +881,19 @@ type MockScopeIncrementNextSequenceIDCall struct {
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockScopeIncrementNextSequenceIDCall) Return(arg0 uint64, arg1 domain.SerializableError) *MockScopeIncrementNextSequenceIDCall {
+func (c *MockScopeIncrementNextSequenceIDCall) Return(arg0 uint64, arg1 domain.Describable) *MockScopeIncrementNextSequenceIDCall {
 	c.Call = c.Call.Return(arg0, arg1)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockScopeIncrementNextSequenceIDCall) Do(f func() (uint64, domain.SerializableError)) *MockScopeIncrementNextSequenceIDCall {
+func (c *MockScopeIncrementNextSequenceIDCall) Do(f func() (uint64, domain.Describable)) *MockScopeIncrementNextSequenceIDCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockScopeIncrementNextSequenceIDCall) DoAndReturn(f func() (uint64, domain.SerializableError)) *MockScopeIncrementNextSequenceIDCall {
+func (c *MockScopeIncrementNextSequenceIDCall) DoAndReturn(f func() (uint64, domain.Describable)) *MockScopeIncrementNextSequenceIDCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

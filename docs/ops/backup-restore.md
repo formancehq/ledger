@@ -44,6 +44,17 @@ All backup/restore commands accept the same provider flags; only the `--driver` 
 
 ### Scheduling with the Kubernetes Operator
 
+When `Cluster.spec.disabled` is requested, scheduled BackupRuns and new manual
+runs wait until the original cluster is Running again. A run already marked
+Running is allowed to finish; the Cluster operator will not stop Ledger Pods
+while such a run is active. Existing backup objects and completion cursors are
+retained across suspension.
+
+The Backup controller removes Cluster admission reservations for terminal or
+deleted runs before pruning retained history. It matches run UIDs and updates
+the Cluster status with resource-version conflict protection, so a run pruned
+at zero history retention cannot leave a reservation behind.
+
 The operator schedules Pebble checkpoints using the optional cron expression
 `spec.schedule`. A Backup without a schedule is a template for manual runs.
 Configure a scheduled Backup as follows:
@@ -402,10 +413,13 @@ never outlives the CLI.
 The server-side job:
 
 1. Validates state (no concurrent download, no previous download already staged).
-2. Creates a clean staging directory at `{dataDir}/restore-staging/`.
-3. Reads the manifest from S3 and downloads the checkpoint files in parallel
-   through an `errgroup` worker pool. The pool size is set by the server flag
+2. Reads the manifest from the configured backend and checks the checkpoint format.
+3. Resets `{dataDir}/restore-staging/` and downloads the checkpoint files in
+   parallel through an `errgroup` worker pool. The pool size is set by the server flag
    `--restore-download-parallelism` (default 16, clamped to `[1, 64]`).
+   Before fetching files, the server checks that each filename is local to staging
+   and that the normalized names are distinct. The server creates directories
+   and new files through a filesystem root opened on staging.
    Every checkpoint file must match the size recorded in the manifest and the
    sha256 embedded in its object key. A mismatch fails the job
    (`DOWNLOAD_STATE_FAILED`) with an error that names the file, and the

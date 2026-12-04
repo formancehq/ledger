@@ -105,7 +105,7 @@ func (b *Builder) indexLogEntry(cfg *ledgerIndexConfig, log *commonpb.Log, propo
 		}
 
 		name := dl.DeleteLedger.GetName()
-		if err := readstore.DeleteLedgerIndexes(b.wb.Batch(), name); err != nil {
+		if err := b.wb.DeleteLedgerIndexes(name); err != nil {
 			return err
 		}
 

@@ -934,6 +934,15 @@ func (impl *BucketServiceServerImpl) GetEventsSinks(ctx context.Context, _ *serv
 	}, nil
 }
 
+func (impl *BucketServiceServerImpl) GetSigningConfig(ctx context.Context, _ *servicepb.GetSigningConfigRequest) (*servicepb.GetSigningConfigResponse, error) {
+	requireSignatures, err := impl.ctrl.GetSigningConfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("loading signing config: %w", err)
+	}
+
+	return &servicepb.GetSigningConfigResponse{RequireSignatures: requireSignatures}, nil
+}
+
 func (impl *BucketServiceServerImpl) ListSigningKeys(req *servicepb.ListSigningKeysRequest, stream servicepb.BucketService_ListSigningKeysServer) error {
 	ctx, span := bucketTracer.Start(stream.Context(), "grpc.ListSigningKeys")
 	defer span.End()
@@ -1013,8 +1022,14 @@ func (impl *BucketServiceServerImpl) AnalyzeTransactions(req *servicepb.AnalyzeT
 		return domain.ErrLedgerNameRequired
 	}
 
+	ctx, cancel := context.WithCancel(stream.Context())
+	defer cancel()
+	var progressErr error
 	onProgress := func(processed, total uint64) {
-		_ = stream.Send(&servicepb.AnalyzeTransactionsEvent{
+		if progressErr != nil {
+			return
+		}
+		progressErr = stream.Send(&servicepb.AnalyzeTransactionsEvent{
 			Type: &servicepb.AnalyzeTransactionsEvent_Progress{
 				Progress: &servicepb.AnalyzeProgress{
 					Processed: processed,
@@ -1022,9 +1037,15 @@ func (impl *BucketServiceServerImpl) AnalyzeTransactions(req *servicepb.AnalyzeT
 				},
 			},
 		})
+		if progressErr != nil {
+			cancel()
+		}
 	}
 
-	resp, err := impl.ctrl.AnalyzeTransactions(stream.Context(), req.GetLedger(), req.GetVariableThreshold(), onProgress)
+	resp, err := impl.ctrl.AnalyzeTransactions(ctx, req.GetLedger(), req.GetVariableThreshold(), onProgress)
+	if progressErr != nil {
+		return progressErr
+	}
 	if err != nil {
 		return err
 	}

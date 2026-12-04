@@ -189,6 +189,14 @@ Because the decision reads only committed state, every replica resolves a given 
 
 **Rollout.** The desired policy is sourced from node-local startup configuration (the control plane owns it in the full rollout). A leader-gated reconciler runs periodically: each tick it reads the applied revision and proposes the desired policy only when its revision is greater; a lower desired revision is left alone, and an equal revision carrying a different payload is surfaced as an operational error rather than re-proposed. Reconciling on a ticker (rather than once on leadership acquisition) lets a transient proposal failure self-heal on the next tick instead of leaving the node stuck not-serving until another leadership event. The update travels through admission as a native `SetClusterPolicyProposal` and persists operational state without entering the business audit chain. Write readiness gates on the policy at two levels: the node reports not-serving until a policy has been committed at least once, steering load-balancers away, and admission holds every business write until it observes a committed policy — so a write never precedes the agreed policy, including from a client that connected directly or before the not-serving signal propagated. Admission latches on the first committed policy it observes, so the hold is a startup-window cost that a fresh leader clears within a reconcile interval. The `SetClusterPolicy` proposal itself is exempt from the admission hold, so the policy-setting path cannot deadlock against its own readiness condition.
 
+Every node reports its configured revision, its locally applied revision, and
+a convergence status through [cluster-policy metrics](../../../../ops/monitoring.md#cluster-policy-convergence).
+The comparison excludes independently activated capabilities. A revision gap
+or payload conflict is never reported as converged, including on followers
+and after a leader change. The metrics do not assign a policy revision to a
+Raft commit index: committing an entry and applying its policy are distinct
+events, and the Raft index may refer to another command.
+
 ---
 
 ## 4. Deterministic Cache via Generations

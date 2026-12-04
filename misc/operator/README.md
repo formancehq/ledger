@@ -129,6 +129,65 @@ audit records, backup formats, or service APIs.
 
 ## Derived object ownership
 
+### Credentials Secret ownership
+
+Canonical and replica Secrets created for a Credentials resource have a
+controller reference to its UID. The controller also records the canonical
+Secret UID and each replica UID in Credentials status. A Secret's owner
+reference is caller-supplied metadata, so it does not by itself authorize
+reading a seed, updating a Secret, or deleting one. A same-name
+Secret owned by another Credentials incarnation, or an unverified Secret in a
+desired namespace, blocks distribution and reports an error on Credentials.
+Unverified labeled Secrets outside desired namespaces are left untouched.
+The recorded UID and controller reference identify a current Secret when a
+label drifts; a desired Secret's label is repaired during reconciliation. Prior
+status references also locate replicas with missing labels for cleanup when
+their namespace is no longer desired. A same-name replacement with a different
+UID remains unverified even if it forges the controller reference.
+Deletes use the inspected Secret UID as a precondition, so replacement under
+the same name is retained for the next reconcile.
+
+On upgrade, a legacy Secret whose UID is not yet recorded can be claimed only
+when the existing Credentials status records its key ID, the seed derives that
+key ID and public key, and a replica's exact namespace and name appear in
+`status.distributedSecretRefs`. A current controller reference does not waive
+the seed check for these legacy entries. A verified canonical Secret is
+claimed by setting its controller reference before subsequent use. Its UID
+is recorded in the final status update after replica distribution and stale
+replica cleanup. Legacy Secrets lacking
+status key identity are not adopted or deleted. Recover them only after
+verifying the Secret and Credentials identity out of band and restoring the
+recorded status key ID and prior replica references. Adding an owner reference
+alone does not authenticate a Secret. A Credentials resource
+recreated under the same name cannot claim the prior incarnation's Secrets.
+When no targets remain, a preserved canonical seed keeps its key ID in status
+so a later reconcile can still verify it.
+If the canonical Secret is missing while status records a key ID, recovery
+requires a replica whose seed, public key, and key ID match that recorded
+identity. Otherwise reconciliation fails without creating a replacement key,
+including during pending bootstrap: a timed-out create may still complete, so
+the controller must not rotate the recorded identity. After confirming that no
+Secret was created and no key was published, an operator may clear both
+`status.keyID` and `status.bootstrapPending` to retry.
+When status has no key ID, reconciliation creates a fresh keypair instead of
+adopting a replica. Before writing the first Secret, it records the new key ID
+and `bootstrapPending` in status. If a later Secret or status write fails, a
+retry verifies any created Secrets against that key identity and resumes
+distribution. Successful
+distribution records the Secret UIDs and clears `bootstrapPending`. If the
+initial identity status write fails, no Secret is created. No seed is accepted
+solely because it has an owner reference.
+
+Bootstrap key identity status is durable before canonical creation. Canonical
+creation precedes replica writes, and the final status write records their UIDs
+after distribution and cleanup. A failed intermediate Secret write can leave a
+canonical and earlier replicas with `bootstrapPending` in status; their seed
+must match the recorded key before retry continues. A conflict on a metadata
+update leaves the old Secret unchanged and reconciliation retries.
+Replica and canonical deletes happen before finalizer removal; a failed delete
+keeps the finalizer for retry. No Ledger persisted, Raft, audit, or backup
+format changes are involved.
+
 Directly owned resources derived from a Cluster name carry a controller
 reference with that Cluster's UID; a name match is never proof of ownership.
 Pods instead carry the StatefulSet UID: the operator checks the Cluster to
@@ -152,6 +211,18 @@ owner references), and a pre-existing ServiceAccount named `ledger-<name>`
 for each guarded path and the accepted races.
 
 ## Mirror promotion recovery
+
+If creation may have committed but a retry returns `AlreadyExists`, the
+controller reads the live ledger with linearizable consistency and checkpoint 0
+before marking the CR Ready. An observed mirror with a now-normal spec stays
+Pending with `LedgerSynced=PromotionPending`, then enters the existing
+promotion flow on the next reconcile; only successful promotion marks it Ready.
+An observed normal ledger
+with a now-mirror spec remains Pending with `LedgerSynced=ModeMismatch`; this
+direction cannot be reconciled in place. Failed or ambiguous observations also
+remain Pending and retry. In either mismatch, `status.mode` reflects the
+observed mode and `status.appliedSpecHash` is left empty until the desired
+state is actually applied. This adds one bounded read only on `AlreadyExists`.
 
 When a Ready Ledger changes from mirror to normal mode, the controller first
 reads the target ledger with `ledgers get --json --consistency linearizable
@@ -258,8 +329,9 @@ resumes reconciliation. This validation runs during reconciliation, so the CR
 may be accepted by Kubernetes and its generated cluster identity may already
 have been persisted before validation fails.
 
-`spec.extraEnv` retains its override precedence. The server validates the final
-selected interval at startup, including values supplied through that override.
+`spec.extraEnv` may set `HEALTH_CHECK_INTERVAL` when `spec.health.interval` is
+unset. If the typed interval is set, the Operator rejects the duplicate name
+through `ConfigValid=False` before changing the workload.
 
 ## Backup scheduling
 
@@ -277,7 +349,8 @@ unowned runs also reconcile their referenced parent.
 
 Backup schedules preserve their completion cursors in `Backup.status` before
 pruning run history. Zero retention therefore preserves scheduling across
-operator restarts. See the [scheduling contract](../../docs/technical/architecture/subsystems/backup/operator-scheduling.md)
+operator restarts. If either history limit is negative, pruning reports an
+error before deleting any runs. See the [scheduling contract](../../docs/technical/architecture/subsystems/backup/operator-scheduling.md)
 and [backup operations guide](../../docs/ops/backup-restore.md#scheduling-with-the-kubernetes-operator).
 
 Static S3 credentials use `spec.destination.s3AccessKeyIdFrom` and
@@ -331,6 +404,49 @@ explicitly only when attaching data whose persisted identity must be reused;
 Ledger rejects an ID mismatch on boot. A deleted Cluster recreated with fresh
 storage receives a new ID. Inspect `kubectl get cluster my-ledger -o
 jsonpath='{.spec.clusterID}'` to discover the resolved value.
+
+### Reversible suspension
+
+Set `Cluster.spec.disabled: true` to stop a Ledger v3 cluster without deleting
+its Cluster resource or changing its Raft voter set. The operator first commits
+replicated maintenance mode, waits for a commit barrier to be durably persisted by every
+original voter, checks that the WAL and data PVCs are bound, detaches any stale
+StatefulSet PVC owner references, and changes only StatefulSet replicas to zero
+with both PVC retention policies set to `Retain`. It reports `Suspended` only
+after every Pod has disappeared. `spec.replicas` and `spec.clusterID` stay
+unchanged. Failed prerequisites before scale-to-zero leave the Pods running;
+resume failures can leave them stopped. Both report `SuspensionBlocked` with
+the reason in `status.suspension.error`.
+
+Set `spec.disabled: false` to restart the original StatefulSet template and
+replica count. The operator checks that all original PVCs remain bound, waits
+for every original voter and the elected leader, and only then disables the
+maintenance gate it enabled. If maintenance was already enabled before the
+suspension, it remains enabled. Stack defers image and replica changes until
+this original cluster reaches `Running`. Direct Cluster spec edits during the
+transition block resume until the pinned spec is restored.
+Before restarting Pods, the operator refreshes their mounted auth-key ConfigMap
+from current Credentials. It removes the stopped template's static-key boot
+setting if keys disappeared, retaining any existing mount and volume. If keys
+reappear, it restores the setting and adds the mount and volume if absent. A
+cluster with no key and no OIDC issuer remains blocked. Unresolved keys block
+resume. BackupRun admission reserves the Cluster status before creating a Job,
+and suspension waits for reserved runs to finish before stopping Pods.
+
+Suspension is rejected for hostPath volumes and `retentionPolicy` values of
+`Delete`. A running BackupRun finishes before the stop barrier; new and
+scheduled runs wait for resume. EventSink, declarative Ledger, and volume
+expansion reconciliation also wait. The Raft WAL synchronizes new entries
+before they can be applied; Pebble WAL synchronization precedes Raft WAL
+compaction, so a crash after the barrier can replay any still-unsynced Pebble
+batch from the retained Raft log. The operator does not delete or rebuild
+volumes during this operation.
+
+Install the CRD and a Ledger operator that understands `spec.disabled` before
+deploying a Stack operator that requests it. Do not roll back either operator
+to a version that ignores suspension while a Cluster is suspended: an old
+Ledger operator may scale the StatefulSet back up, and an old Stack operator
+may delete the Cluster and its identity.
 
 ```yaml
 apiVersion: ledger.formance.com/v1alpha1
@@ -1244,6 +1360,19 @@ kubectl ledger --help
 
 ### Commands
 
+Pod discovery in `get` and `logs --all` uses the live Cluster-owned
+StatefulSet selector and filters by its controller UID. Service discovery uses
+the Cluster controller UID. Custom selector labels and rejected desired-label
+drift do not hide the live workload.
+
+PVCs in `get` and the `delete` confirmation are a display-only association by
+claim-template name and StatefulSet ordinal name, including retained claims
+without owner references or workload labels. When the StatefulSet is missing,
+the preview uses the fetched Cluster's `wal` and `data` claim names. These names
+do not prove claim ownership or authorize deletion. The plugin deletes only the
+Cluster CR; the configured retention policy controls claim removal.
+An existing StatefulSet with no claim templates produces an empty PVC preview.
+
 ```
 kubectl ledger list [-A]                  # List all Clusters
 kubectl ledger get <name>                 # Show detailed status
@@ -1262,8 +1391,10 @@ kubectl ledger credentials get-key <name> # Retrieve credentials API key
 kubectl ledger version                    # Print version info
 ```
 
-Interactive resource selection reports fetch progress synchronously, without
-starting a background spinner. `explain` reads the installed Cluster CRD once
+Commands and interactive resource selection report progress synchronously,
+without starting background spinners. Mutating commands print success or failure
+messages after the Kubernetes operation; backup waits also report their terminal
+outcome. `explain` reads the installed Cluster CRD once
 for both spec and status fields; each missing section independently falls back
 to the compiled schema.
 
@@ -1397,7 +1528,9 @@ Use `just e2e-cluster-down` to remove it.
 
 ### JSON Schema
 
-`just generate` also writes standalone JSON Schema files under `config/crd/schemas/`:
+`just generate` also writes standalone JSON Schema files under `config/crd/schemas/`.
+The generator only accepts filenames with no directory component and confines
+its reads and writes to the configured CRD and schema directories.
 
 | File pattern | Contents |
 |--------------|----------|

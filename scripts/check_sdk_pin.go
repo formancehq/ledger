@@ -43,7 +43,7 @@ func checkSDKPin() ([]finding, error) {
 	sources := map[string]string{}
 
 	for _, path := range []string{rootGoMod, workloadGoMod, rootDockerfile, workloadDocker} {
-		source, err := os.ReadFile(path)
+		source, err := os.ReadFile(path) // #nosec G304 -- The contributor check reads files selected from its local checkout or CLI input.
 		if err != nil {
 			return nil, fmt.Errorf("reading %s: %w", path, err)
 		}

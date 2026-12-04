@@ -90,12 +90,12 @@ func TestObfuscateDSN(t *testing.T) {
 		input    string
 		expected string
 	}{
-		{
+		{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			name:     "postgres with password",
 			input:    "postgres://user:secret@host:5432/db",
 			expected: "postgres://user:****@host:5432/db",
 		},
-		{
+		{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			name:     "postgresql scheme",
 			input:    "postgresql://admin:p4ssw0rd@myhost:5432/mydb?sslmode=require",
 			expected: "postgresql://admin:****@myhost:5432/mydb?sslmode=require",
@@ -105,7 +105,7 @@ func TestObfuscateDSN(t *testing.T) {
 			input:    "clickhouse://default:secret@ch-host:9000/events",
 			expected: "clickhouse://default:****@ch-host:9000/events",
 		},
-		{
+		{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			name:     "password with special chars",
 			input:    "postgres://formance:YCA[sRR-~X]Pqdv|Ms3?hzc0u#f_@host:5432/db",
 			expected: "postgres://formance:****@host:5432/db",
@@ -194,7 +194,7 @@ func TestObfuscateURLUserinfo(t *testing.T) {
 		input    string
 		expected string
 	}{
-		{
+		{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			name:     "username and password",
 			input:    "nats://operator:secret@host:4222",
 			expected: "nats://operator:****@host:4222",
@@ -214,7 +214,7 @@ func TestObfuscateURLUserinfo(t *testing.T) {
 			input:    "secret-token@host:4222",
 			expected: "****@host:4222",
 		},
-		{
+		{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			name:     "escaped password",
 			input:    "https://operator:p%40ss@example.com/hooks",
 			expected: "https://operator:****@example.com/hooks",

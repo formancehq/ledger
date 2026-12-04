@@ -480,7 +480,7 @@ func TestTxWindowMatches_OptionalRows(t *testing.T) {
 	page := func(ids ...uint64) []*commonpb.Transaction {
 		out := make([]*commonpb.Transaction, len(ids))
 		for i, id := range ids {
-			out[i] = serverTxFromRec(txs.Get(int(id - 1)))
+			out[i] = serverTxFromRec(txs.Get(int(id - 1))) // #nosec G115 -- fixture IDs come from transactionWindow for the same model.
 		}
 
 		return out

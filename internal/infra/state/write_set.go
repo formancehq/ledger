@@ -1131,7 +1131,7 @@ func (b *WriteSet) BeginOrder(orderIndex int) {
 // surface even though DirtyValues() ranges in Go's randomized map order.
 type storageFault struct {
 	key domain.VolumeKey
-	err domain.SerializableError
+	err domain.Describable
 }
 
 // compareVolumeKeys orders volume keys by (Account, Asset, Color, LedgerName).
@@ -1174,7 +1174,7 @@ type gatedLedgerType struct {
 // used — coverage checks on ledger reads here go through the same gate as
 // every handler-level read so a missing ledger declaration surfaces as
 // *ErrCoverageMiss instead of an opaque "ledger not found" skip.
-func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.SerializableError {
+func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Describable {
 	// Published on the WriteSet rather than kept local: partitionVolumes
 	// consumes it at Merge time so the same gated resolution drives both the
 	// zero-balance assertion here and the persistence classification there,
@@ -1348,6 +1348,17 @@ func (b *WriteSet) RemoveSigningKey(keyID string) {
 	})
 }
 
+// HasSigningKey observes the ordered proposal overlay before committed state.
+func (b *WriteSet) HasSigningKey(keyID string) bool {
+	for _, update := range slices.Backward(b.pendingSigningKeyUpdates) {
+		if update.keyID == keyID {
+			return !update.remove
+		}
+	}
+
+	return b.fsm.keyStore.HasKey(keyID)
+}
+
 // effectiveSigningKey is one key ID's state after the proposal's pending updates
 // are folded: the parent it ends up under, or the fact that it ends up removed.
 type effectiveSigningKey struct {
@@ -1359,7 +1370,7 @@ type effectiveSigningKey struct {
 // entry for a key ID winning, so a caller sees the state Merge will produce.
 //
 // Order is the whole point. The slice mixes additions and removals, and a key ID
-// may appear several times in one proposal — registration is an upsert, so
+// may appear several times in a historical proposal — registration was an upsert, so
 // [remove C, save C under P] leaves C under P while the reverse leaves C gone.
 // Merge replays the slice top to bottom, so only a positional fold agrees with
 // what the proposal actually commits.
@@ -1487,7 +1498,7 @@ func (b *WriteSet) GetLastAuditHash() []byte {
 	return b.LastAuditHash
 }
 
-func (b *WriteSet) IncrementNextSequenceID() (uint64, domain.SerializableError) {
+func (b *WriteSet) IncrementNextSequenceID() (uint64, domain.Describable) {
 	id := b.NextSequenceID
 	next, exhausted := domain.CheckedNextSequence(id, domain.SequenceCounterLog)
 	if exhausted != nil {

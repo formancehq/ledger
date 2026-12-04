@@ -320,7 +320,7 @@ func walkSources(t *testing.T, fn func(path string, data []byte)) {
 			if info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
-			data, err := os.ReadFile(path)
+			data, err := os.ReadFile(path) // #nosec G122 -- The test scans Go source files in the developer checkout.
 			if err != nil {
 				return err
 			}
@@ -421,7 +421,7 @@ func TestSemconvInstrumentationKeepsGlobalProvider(t *testing.T) {
 			if info.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
-			data, err := os.ReadFile(path)
+			data, err := os.ReadFile(path) // #nosec G122 -- The test scans Go source files in the developer checkout.
 			if err != nil {
 				return err
 			}

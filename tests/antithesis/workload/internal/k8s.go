@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"sort"
 	"strconv"
@@ -383,7 +384,12 @@ func GetLeaderPodName(ctx context.Context, clusterClient clusterpb.ClusterServic
 		return "", 0, nil
 	}
 	// Node IDs in the Antithesis cluster are 1-based and match pod ordinal+1.
-	return LedgerPodName(int(leader) - 1), leader, nil
+	ordinal := leader - 1
+	if ordinal > math.MaxInt {
+		return "", 0, fmt.Errorf("leader ID %d exceeds the supported pod ordinal range", leader)
+	}
+
+	return LedgerPodName(int(ordinal)), leader, nil
 }
 
 // GetNonLeaderVoter returns the node ID of a non-leader voter, or 0 if none.

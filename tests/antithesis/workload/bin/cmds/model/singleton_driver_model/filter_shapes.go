@@ -170,7 +170,7 @@ func anyEnum(src *generation.Source, maxDeclared int32) int32 {
 	case 1:
 		return math.MaxInt32
 	default:
-		return int32(src.Intn(int(maxDeclared) + 1))
+		return int32(src.Intn(int(maxDeclared) + 1)) // #nosec G115 -- the generator bounds the result to maxDeclared, an int32.
 	}
 }
 

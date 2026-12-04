@@ -12,16 +12,16 @@ import (
 const (
 	operatorTestsWorkflowPath  = ".github/workflows/main.yml"
 	operatorTestsJobID         = "Tests-Operator"
-	operatorTestsCommand       = `nix develop .#ci --command bash -c "unset GOROOT; cd misc/operator && go test ./..."`
+	operatorTestsCommand       = `nix develop .#ci --command just operator-test`
 	operatorIntegrationCommand = `nix develop .#operator-tests --command just operator-test-integration`
 	operatorJustfilePath       = "justfile"
+	operatorUnitRecipe         = `env -u GOROOT python3 scripts/go-test-results.py capture operator-unit go -C misc/operator test ./...`
 	operatorIntegrationRecipe  = `#!/usr/bin/env bash
 set -euo pipefail
 unset GOROOT
 KUBEBUILDER_ASSETS=$(setup-envtest use 1.32.x -p path)
 export KUBEBUILDER_ASSETS
-cd misc/operator
-go test -race -tags integration ./... -count=1 -parallel 4 -timeout 20m`
+python3 scripts/go-test-results.py capture operator-integration go -C misc/operator test -race -tags integration ./... -count=1 -parallel 4 -timeout 20m`
 )
 
 func main() {
@@ -31,6 +31,7 @@ func main() {
 	}{
 		{operatorTestsWorkflowPath, checkOperatorTestsWorkflow},
 		{operatorJustfilePath, checkOperatorIntegrationRecipe},
+		{operatorJustfilePath, checkOperatorUnitRecipe},
 	}
 	for _, check := range checks {
 		source, err := os.ReadFile(check.path)
@@ -100,12 +101,28 @@ func checkOperatorTestsWorkflow(source []byte) error {
 }
 
 func checkOperatorIntegrationRecipe(source []byte) error {
+	if !matchesOperatorRecipe(source, "operator-test-integration", operatorIntegrationRecipe) {
+		return errors.New("operator-test-integration must run the complete unfiltered race suite with pinned Kubernetes 1.32.x envtest assets")
+	}
+
+	return nil
+}
+
+func checkOperatorUnitRecipe(source []byte) error {
+	if !matchesOperatorRecipe(source, "operator-test", operatorUnitRecipe) {
+		return errors.New("operator-test must run the complete untagged operator package suite")
+	}
+
+	return nil
+}
+
+func matchesOperatorRecipe(source []byte, recipe, expected string) bool {
 	var body []string
 	active := false
 	definitions := 0
 	for line := range strings.Lines(string(source)) {
 		line = strings.TrimSuffix(line, "\n")
-		if line == "operator-test-integration:" {
+		if line == recipe+":" {
 			definitions++
 			active = true
 
@@ -118,11 +135,9 @@ func checkOperatorIntegrationRecipe(source []byte) error {
 			body = append(body, line)
 		}
 	}
-	if definitions != 1 || strings.Join(nonemptyRecipeLines(strings.Join(body, "\n")), "\n") != strings.Join(nonemptyRecipeLines(operatorIntegrationRecipe), "\n") {
-		return errors.New("operator-test-integration must run the complete unfiltered race suite with pinned Kubernetes 1.32.x envtest assets")
-	}
 
-	return nil
+	return definitions == 1 &&
+		strings.Join(nonemptyRecipeLines(strings.Join(body, "\n")), "\n") == strings.Join(nonemptyRecipeLines(expected), "\n")
 }
 
 func nonemptyRecipeLines(source string) []string {

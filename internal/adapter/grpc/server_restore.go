@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	ggrpc "google.golang.org/grpc"
@@ -53,51 +53,29 @@ const (
 	maxRestoreManifestFiles = 100_000
 )
 
-// safeStagingPath joins filename onto stagingDir while refusing any input
-// that would escape the staging directory. It rejects absolute paths,
-// parent-directory traversals, and (defense in depth) any path that —
-// after canonicalisation — resolves outside the staging root.
-//
-// The filename comes from a Pebble backup manifest fetched from S3.
-// The manifest is signed by nothing today, so a malicious or buggy
-// uploader could attempt to overwrite arbitrary files. This function
-// is the only path validation in the restore download loop; it must
-// reject any input that does not land inside stagingDir.
-func safeStagingPath(stagingDir, filename string) (string, error) {
+// safeStagingName normalizes a manifest filename for use with the staging
+// root. The os.Root operations enforce containment when files are created.
+func safeStagingName(filename string) (string, error) {
 	if filename == "" {
 		return "", errors.New("manifest entry has empty filename")
 	}
 
-	// Normalise slashes first so the OS-specific checks below are stable
-	// regardless of whether the manifest used forward or backslashes.
 	osName := filepath.FromSlash(filename)
 
 	if filepath.IsAbs(osName) {
 		return "", fmt.Errorf("manifest entry %q is an absolute path", filename)
 	}
 
-	cleaned := filepath.Clean(osName)
-
-	if cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+	if !filepath.IsLocal(osName) {
 		return "", fmt.Errorf("manifest entry %q escapes the staging directory", filename)
 	}
 
-	dest := filepath.Join(stagingDir, cleaned)
-
-	// Defense in depth: even after the prefix checks above, verify that
-	// `dest` is actually under `stagingDir` once everything is resolved.
-	// filepath.Rel returns an error or a path starting with ".." if dest
-	// is not a descendant.
-	rel, err := filepath.Rel(stagingDir, dest)
-	if err != nil {
-		return "", fmt.Errorf("computing relative path for %q: %w", filename, err)
+	name := filepath.Clean(osName)
+	if name == "." {
+		return "", fmt.Errorf("manifest entry %q names the staging directory itself", filename)
 	}
 
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("manifest entry %q resolves outside the staging directory", filename)
-	}
-
-	return dest, nil
+	return name, nil
 }
 
 // clampParallelism returns a download parallelism value within [min, max],
@@ -459,11 +437,16 @@ func (s *RestoreServiceServerImpl) PreviewRestore(ctx context.Context, _ *restor
 		ledgerNames = append(ledgerNames, ledger.GetName())
 	}
 
+	ledgerCount := len(ledgerNames)
+	if uint64(ledgerCount) > math.MaxUint32 {
+		return nil, status.Error(codes.ResourceExhausted, "ledger count exceeds restore preview capacity")
+	}
+
 	return &restorepb.PreviewRestoreResponse{
 		LastAppliedIndex:     lastAppliedIndex,
 		LastAppliedTimestamp: lastAppliedTimestamp,
 		LastSequence:         lastSequence,
-		LedgerCount:          uint32(len(ledgerNames)),
+		LedgerCount:          uint32(ledgerCount), // #nosec G115 -- Count is nonnegative and bounded above.
 		LedgerNames:          ledgerNames,
 	}, nil
 }
@@ -545,7 +528,7 @@ func (s *RestoreServiceServerImpl) FinalizeRestore(_ context.Context, _ *restore
 
 	// Move staging to checkpoint 0
 	checkpointsDir := filepath.Join(s.dataDir, "checkpoints")
-	if err := os.MkdirAll(checkpointsDir, 0o755); err != nil {
+	if err := os.MkdirAll(checkpointsDir, 0o750); err != nil {
 		return nil, fmt.Errorf("creating checkpoints directory: %w", err)
 	}
 

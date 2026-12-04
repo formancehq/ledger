@@ -80,7 +80,11 @@ export GO_TEST_COVERAGE_DIR
 self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
 status=0
-go test -cover -exec "$self --exec" "$@" -args -test.gocoverdir="$GO_TEST_COVERAGE_DIR" || status=$?
+command=(go test -cover -exec "$self --exec" "$@" -args -test.gocoverdir="$GO_TEST_COVERAGE_DIR")
+if [[ -n ${GO_TEST_REPORT_DIR:-} ]]; then
+    command=(python3 "${self%/*}/go-test-results.py" capture "$(basename "${profile%.out}")" "${command[@]}")
+fi
+"${command[@]}" || status=$?
 
 shopt -s nullglob
 counters=("$GO_TEST_COVERAGE_DIR"/covcounters.*)

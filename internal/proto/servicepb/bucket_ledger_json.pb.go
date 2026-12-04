@@ -470,6 +470,19 @@ func (x *ListSigningKeysRequest) MarshalJSON() ([]byte, error) {
 	})
 }
 
+func (x *GetSigningConfigRequest) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+	}{})
+}
+
+func (x *GetSigningConfigResponse) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		RequireSignatures bool `json:"requireSignatures"`
+	}{
+		RequireSignatures: x.RequireSignatures,
+	})
+}
+
 func (x *SetMaintenanceModeRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		Enabled bool `json:"enabled"`
@@ -650,15 +663,17 @@ func (x *AnalyzeNumscriptResponse) MarshalJSON() ([]byte, error) {
 
 func (x *SaveNumscriptRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
-		Name    string `json:"name"`
-		Content string `json:"content"`
-		Version string `json:"version"`
-		Ledger  string `json:"ledger"`
+		Name        string `json:"name"`
+		Content     string `json:"content"`
+		Version     string `json:"version"`
+		Ledger      string `json:"ledger"`
+		Description string `json:"description"`
 	}{
-		Name:    x.Name,
-		Content: x.Content,
-		Version: x.Version,
-		Ledger:  x.Ledger,
+		Name:        x.Name,
+		Content:     x.Content,
+		Version:     x.Version,
+		Ledger:      x.Ledger,
+		Description: x.Description,
 	})
 }
 
@@ -1014,6 +1029,8 @@ func (x *LedgerApplyRequest) MarshalJSON() ([]byte, error) {
 						return "ERROR_REASON_NUMSCRIPT_COMPILE_ERROR"
 					case commonpb.ErrorReason_ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR:
 						return "ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR"
+					case commonpb.ErrorReason_ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS:
+						return "ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS"
 					default:
 						return int32(x.SkippableReasons[i])
 					}

@@ -24,7 +24,7 @@ type Recorder struct {
 func New(cfg Config, logger logging.Logger) *Recorder {
 	fr := trace.NewFlightRecorder(trace.FlightRecorderConfig{
 		MinAge:   cfg.MinAge,
-		MaxBytes: uint64(cfg.MaxBytes),
+		MaxBytes: cfg.MaxBytes,
 	})
 
 	return &Recorder{

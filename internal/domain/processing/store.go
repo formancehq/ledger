@@ -64,6 +64,7 @@ type Scope interface {
 
 	// Signing key operations
 	AddSigningKey(keyID string, publicKey []byte, parentKeyID string)
+	HasSigningKey(keyID string) bool
 	RemoveSigningKey(keyID string)
 	GetSigningKeyChildren(keyID string) []string
 	SetRequireSignatures(require bool)
@@ -82,7 +83,7 @@ type Scope interface {
 
 	// Counters and timestamps
 	GetNextSequenceID() uint64
-	IncrementNextSequenceID() (uint64, domain.SerializableError)
+	IncrementNextSequenceID() (uint64, domain.Describable)
 	GetNextAuditSequenceID() uint64
 	// GetLastAuditHash returns the audit chain head as this proposal began.
 	// Read-only: callers that persist it must copy.

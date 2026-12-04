@@ -20,6 +20,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
@@ -27,6 +28,14 @@ import (
 func TestKindResourceExhaustedMapsTo429(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, http.StatusTooManyRequests, kindToHTTPStatus(domain.KindResourceExhausted))
+}
+
+func TestCapabilityRejectionMapsToRetryableHTTPStatus(t *testing.T) {
+	t.Parallel()
+	got := classifyError(fmt.Errorf("private member: %w", capabilities.ErrCapabilityUnsupported))
+	require.Equal(t, http.StatusServiceUnavailable, got.status)
+	require.Equal(t, "CAPABILITY_UNAVAILABLE", got.code)
+	require.NotContains(t, got.message, "private member")
 }
 
 func TestHandleError(t *testing.T) {

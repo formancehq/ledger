@@ -29,6 +29,39 @@ The endpoint retains its 10-second header read timeout and 120-second idle timeo
 
 ## HTTP REST API
 
+### Explicit metadata values
+
+HTTP metadata writes accept the existing scalar JSON values by default. A
+client that needs to retain the gRPC `MetadataValue` variant can supply an
+object for each value using the protobuf JSON oneof shape shared with atomic
+Apply: `{"stringValue":"42"}`, `{"intValue":"42"}`,
+`{"uintValue":"42"}`, `{"datetimeValue":"1577836800000000"}`,
+`{"boolValue":true}`, or `{"nullValue":{"original":"unparseable"}}`.
+Integer and datetime variants use decimal strings so clients retain all 64
+bits; datetime values are microseconds since the Unix epoch. The empty object
+`{}` is a present protobuf value with no oneof variant, distinct from a typed
+null, an omitted key, and deletion. Unknown or malformed variants return 400.
+
+The same input form applies to ledger, account and transaction metadata saves,
+ledger creation, transaction creation and revert, and bulk actions. A plain
+JSON `null` retains the existing omission behavior on writes; an absent key is
+also omitted. A typed null is an actual metadata value carrying its `original`
+string. Explicit deletion still uses the dedicated DELETE operation.
+
+Responses remain scalar JSON unless the caller sends
+`Accept: application/vnd.formance.typed-metadata+json`. The media type may
+appear in an Accept list with parameters and positive quality. When ordinary
+JSON has a higher quality, it remains selected.
+Wildcard ranges contribute to ordinary JSON's effective quality, with an exact
+range taking precedence over `application/*` and `*/*`; a wildcard alone does
+not opt in to typed metadata. Metadata values in account, transaction, ledger,
+log and mutation responses use the explicit objects above. Other response
+fields retain their existing JSON shape. The response Content-Type echoes the
+selected media type.
+This changes only the HTTP adapter's JSON projection; gRPC, Raft, audit and
+persisted representations are unchanged, and the service protocol revision
+remains 40.
+
 `POST /v3/numscripts/analyze` accepts JSON `{ "source": "...", "version": "v1" }`
 under query-read authorization. A valid source returns its sorted external
 inputs; invalid source or version returns typed diagnostics in a 200 response.
@@ -257,17 +290,19 @@ scope checks.
 Ignored JSON, response presentation and JWT claims are outside the batch proof.
 
 Malformed envelopes, missing/empty/repeated signing headers, invalid base64 and
-invalid signature length are 400; semantic mismatch is 403 `PERMISSION_DENIED`.
+invalid signature length are 400; semantic mismatch is 403 `INVALID_SIGNATURE`.
 Ordinary unsigned requests with mandatory signing produce 401
-`UNAUTHENTICATED`; invalid signatures
-and unknown/revoked keys produce 403 `PERMISSION_DENIED`. Local signature
-sentinels and reconstructed typed signing failures share this mapping. Forwarded
+`MISSING_SIGNATURE`; invalid signatures produce 403 `INVALID_SIGNATURE` and
+unknown/revoked keys 403 `UNKNOWN_KEY_ID`. The `errorMessage` stays the generic
+`unauthenticated` or `permission denied`. Local signature sentinels and
+reconstructed typed signing failures share this mapping through
+`grpcerr.SigningReason`, in single responses and bulk elements alike. Forwarded
 signature errors retain their existing gRPC status/message and add
 `google.rpc.ErrorInfo` in domain `ledger.signing`, with reason
 `MISSING_SIGNATURE`, `INVALID_SIGNATURE` or `UNKNOWN_KEY_ID`. Only correctly
 paired signing domain/reason/status details reconstruct a classifiable signing
-failure; preserve the original `GRPCStatus` and do not expose those internal
-reasons as public HTTP error codes. Bare or foreign gRPC auth errors retain the
+failure, which keeps that reason as its HTTP `errorCode` and the original
+`GRPCStatus`. Bare or foreign gRPC auth errors retain the
 existing 500 cluster-secret failure contract. Signing does not broaden generic
 Unauthenticated/PermissionDenied handling or weaken JWT/peer trust boundaries.
 
@@ -601,7 +636,8 @@ shapes:
 - a signing rejection carrying a validated `ledger.signing` `ErrorInfo`:
   `MISSING_SIGNATURE` with `Unauthenticated`, or `INVALID_SIGNATURE` /
   `UNKNOWN_KEY_ID` with `PermissionDenied`. It retains the coarse authentication
-  class and original `GRPCStatus`, without exposing a business reason;
+  class, the signing reason and the original `GRPCStatus`, without exposing the
+  peer's message;
 - a status carrying a ledger-domain `ErrorInfo` — **whatever its code** —
   becomes an `*apierr.Remote`;
 - a **bare** `codes.NotFound` — one carrying no `ErrorInfo` at all — becomes a
@@ -650,6 +686,9 @@ The HTTP layer needs no status-code branch of its own: both mappers read the
 failure through `apierr.Describe`, which answers identically for a locally
 raised error and a decoded one, so a follower answers with the same status and
 `errorCode` as the leader and the bulk path is repaired by the same change.
+Signing refusals are the exception: a decoded signing failure is not
+`Describable`, so both mappers check `grpcerr.SigningReason` first, which
+matches the local `signing.Err*` sentinels and the decoded failure alike.
 
 At a subsequent gRPC hop, the server uses `grpcerr.OriginalStatus` before generic
 status conversion. This preserves the sender's message and all status details
@@ -733,8 +772,16 @@ normalise, so `handleError` answers it from its kind directly, with the coarse
 error code it already uses for a reason-less classified status
 (`INVALID_REQUEST`, `UNAVAILABLE`, …). `KindInternal` still goes to the
 sanitizer. A bulk element takes its status and message from the same
-`classifyError` dispatch, but its `errorCode` is the generic `ERROR` for every
-failure without a reason.
+`classifyError` dispatch. Its `errorCode` is the generic `ERROR` for failures
+without a reason, except capability refusals: local and forwarded refusals
+use `CAPABILITY_UNAVAILABLE` so clients can recognize the retryable upgrade
+condition within a bulk response.
+
+Client signing refusals sit outside this contract. They carry no domain
+`Reason`; their public code is the `ledger.signing` reason, which
+`grpcerr.SigningReason` returns for a local sentinel and for a decoded
+forwarded refusal alike. `handleError` and the bulk mapper both read it before
+`apierr.Describe`.
 
 `Message` and `Metadata` are the client-safe presentation, not the diagnostic
 identity. A locally raised serializable failure renders them from its stable
@@ -846,7 +893,7 @@ The `Retry-After` header is used to indicate when a client should retry a reques
 
 #### When It's Returned
 
-`handleError` (`internal/adapter/http/error_handler.go`) maps four error families to `503` + `Retry-After`:
+`handleError` (`internal/adapter/http/error_handler.go`) maps five error families to `503` + `Retry-After`:
 
 1. **No leader** (`errorCode: NO_LEADER`) — the Raft cluster has no elected leader: an election is in progress, a partition or insufficient nodes prevent a quorum, or the cluster is still starting up.
 
@@ -855,6 +902,8 @@ The `Retry-After` header is used to indicate when a client should retry a reques
 3. **`KindUnavailable` domain errors** (`errorCode` = the error's `Reason()`) — the whole kind shares the contract: an index still building, writes blocked on clock skew, a node syncing. Anything `kindToHTTPStatus` maps to `503` gets the header.
 
 4. **gRPC `Unavailable` statuses** (`errorCode: UNAVAILABLE`) — an internal forwarding failure surfaced by the read path: a forwarded stream torn down mid-transfer (peer connection churn during a syncing follower's leader fallback), or a peer connection missing from the pool. `errorMessage` uses a generic public message.
+
+5. **Capability unavailable during upgrade** (`errorCode: CAPABILITY_UNAVAILABLE`) — a newly prepared revert requires capability ID 3 while an older member still lacks it. Once every member advertises ID 3, admission waits for activation; the request may instead reach its deadline. Retry the same request and idempotency key after activation.
 
 #### Response Format
 
@@ -973,7 +1022,8 @@ The `/_` path does not impose an unrelated read-ops or universal write scope.
 
 | Operations | Required scope |
 | --- | --- |
-| Ledger create/delete/promote, indexes, numscripts | `ledger:WriteLedger` |
+| Ledger create/delete/promote, numscripts | `ledger:WriteLedger` |
+| Index create/drop | `ledger:WriteIndexes` |
 | Transaction create/revert | `ledger:WriteTransaction` |
 | Metadata/schema and account-type changes | `ledger:WriteMetadata` |
 | Prepared-query changes | `ledger:WriteQuery` |
@@ -1040,6 +1090,21 @@ no migration is required. Roll out receiving HTTP nodes before using the new
 route. Existing `/v3/{ledgerName}/bulk` modes and response contracts are unchanged.
 
 ## Bulk identity and response contract
+
+The optional `Idempotency-Key` header is also forwarded unchanged as the
+batch identity for seven single-request mutations: add/remove account type,
+set/remove metadata field type, set default enforcement mode, and
+update/delete prepared query. A retry with the same key therefore reaches
+the existing Apply idempotency mechanism. Requests without the header retain
+the previous empty-key behavior. The gRPC and durable record formats are
+unchanged, and no migration is required. A keyed request now populates the
+existing proposal idempotency field, retained outcome, and audit header; the
+durable contents therefore differ from an unkeyed request. FSM apply still
+uses the existing keyed-batch semantics. Where old and new HTTP servers may
+coexist, an older server can omit the key for these routes; clients requiring
+retry deduplication should use upgraded servers. This change does not relax
+the mandatory stopped-upgrade boundaries from rc.3 to rc.4 and rc.4 to rc.5
+in the [upgrade procedure](../../../../ops/upgrades.md).
 
 `POST /v3/{ledgerName}/bulk` accepts a JSON array. All elements target the
 ledger named in the URL. With `atomic=true`, admission receives one batch under
@@ -1444,7 +1509,7 @@ Returns the `IndexEntry` — the registry entry joined with the backfill cursor 
 GET /v3/{ledgerName}/indexes/{canonicalId}/inspect?mode=summary
 ```
 
-Scans the index and returns distinct values, facets, or a summary (`mode=distinctValues|distinct-values|facets|summary`). Only metadata indexes are inspectable; builtin canonicals return `400`. The `distinctValues` and `facets` modes page in ascending value order with `pageSize` and `cursor`, and return `nextCursor` / `previousCursor` page tokens whose key is the base64url of the encoded value (see [Paged list](#paged-list)).
+Scans the index and returns distinct values, facets, or a summary (`mode=distinctValues|distinct-values|facets|summary`). This route retains `ledger:ReadLedger` because it exposes indexed metadata values; `ReadIndexes` alone cannot call it. Only metadata indexes are inspectable; builtin canonicals return `400`. The `distinctValues` and `facets` modes page in ascending value order with `pageSize` and `cursor`, and return `nextCursor` / `previousCursor` page tokens whose key is the base64url of the encoded value (see [Paged list](#paged-list)).
 
 The deprecated `distinct-values` alias remains accepted, but OpenAPI lists only
 the canonical `distinctValues` spelling in its enum to avoid generated SDK enum
@@ -1474,6 +1539,10 @@ Only an unknown ledger returns `404`.
 
 #### Bucket-wide index reads
 
+All index registry and status reads require `ledger:ReadIndexes`, for both
+ledger-targeted and bucket-wide routes. `ReadLedger` and `ReadOps` alone do not
+open these routes. Create and drop require `ledger:WriteIndexes`.
+
 Cluster-wide observability (registry entries whose owning ledger is empty, aggregated indexer progress):
 
 ```http
@@ -1484,6 +1553,17 @@ GET /v3/_/indexes/{canonicalId}/status   # single bucket-scoped IndexEntry
 ```
 
 The bucket-scoped single-index routes are a hook — no production write hits `SubAttrIndex` with an empty ledger today. The audit index (cross-ledger by nature) lives in a dedicated read-store keyspace and will be exposed on `GET /v3/audit-entries` per EN-1481, not through this hook.
+
+### Signing policy
+
+| Method and path | Scope | Success |
+|---|---|---|
+| `GET /v3/_/signing-config` | `ledger:ReadOps` | `200`, `{data: {requireSignatures}}` |
+
+The body always carries `requireSignatures`, including `false` when no signed
+`SetSigningConfig` order has enabled it. Like `GET /v3/_/signing-keys`, it is a
+live read that honors `X-Consistency: stale`. It is a read-only parity route for
+the gRPC `GetSigningConfig` RPC; writes still go through `Apply`.
 
 ### Event sinks
 

@@ -202,7 +202,7 @@ func TestListenReturnsErrorWhenPortIsBusy(t *testing.T) {
 	t.Parallel()
 
 	// Hold the port the server will try to bind.
-	blocker, err := net.Listen("tcp4", "0.0.0.0:0")
+	blocker, err := net.Listen("tcp4", "0.0.0.0:0") // #nosec G102 -- This ephemeral wildcard listener is the test fixture for bind conflicts.
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = blocker.Close() })
 

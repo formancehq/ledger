@@ -242,7 +242,7 @@ func runExecutePreparedQuery(src *generation.Source, ctx context.Context, client
 		Ledger:     ledger,
 		QueryName:  name,
 		Parameters: params,
-		PageSize:   uint32(pageSize),
+		PageSize:   modelWireSize(pageSize),
 		Mode:       mode,
 		Reverse:    reverse,
 	})
@@ -341,7 +341,7 @@ func (c *Checker) runExecuteNextPage(src *generation.Source,
 		Ledger:     call.ledger,
 		QueryName:  call.name,
 		Parameters: call.params,
-		PageSize:   uint32(call.pageSize),
+		PageSize:   modelWireSize(call.pageSize),
 		Cursor:     prev.GetNext(),
 		Mode:       commonpb.QueryMode_QUERY_MODE_LIST,
 		Reverse:    call.reverse,
@@ -522,7 +522,7 @@ func (c *Checker) validateExecuteList(maxTicket uint64, call preparedCall, after
 
 		return false
 	}
-	if call.errKind == pqErrNone && cur.GetPageSize() != uint32(call.pageSize) {
+	if call.errKind == pqErrNone && cur.GetPageSize() != modelWireSize(call.pageSize) {
 		assert.Unreachable("singleton_driver_model: prepared query cursor page size mismatch", internal.Details{
 			"ledger": call.ledger, "query": call.name,
 			"pageSize": cur.GetPageSize(), "expectedPageSize": call.pageSize,

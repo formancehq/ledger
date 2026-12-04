@@ -200,6 +200,31 @@ type UncommittedFailure interface {
 	UncommittedFailure()
 }
 
+// ProcessingFailureOf returns the first error in err's tree that order
+// processing propagates as its outcome: an audited SerializableError or an
+// UncommittedFailure. The tree is walked in the same depth-first pre-order as
+// errors.As.
+func ProcessingFailureOf(err error) (Describable, bool) {
+	switch e := err.(type) { //nolint:errorlint // deliberate per-node check; the walk unwraps the tree itself
+	case nil:
+		return nil, false
+	case SerializableError:
+		return e, true
+	case UncommittedFailure:
+		return e, true
+	case interface{ Unwrap() error }:
+		return ProcessingFailureOf(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, member := range e.Unwrap() {
+			if failure, ok := ProcessingFailureOf(member); ok {
+				return failure, true
+			}
+		}
+	}
+
+	return nil, false
+}
+
 // These failures describe preparation, infrastructure, or invariant failures.
 // Retrying or repairing the producer can change their outcome, so the FSM must
 // not persist them as a rejected business command or freeze an idempotency key.
@@ -320,6 +345,7 @@ const (
 	ErrReasonPreparedQueryAlreadyExists    = "PREPARED_QUERY_ALREADY_EXISTS"
 	ErrReasonPreparedQueryNotFound         = "PREPARED_QUERY_NOT_FOUND"
 	ErrReasonIndexAlreadyExists            = "INDEX_ALREADY_EXISTS"
+	ErrReasonSigningKeyAlreadyExists       = "SIGNING_KEY_ALREADY_EXISTS"
 	ErrReasonIndexNotFound                 = "INDEX_NOT_FOUND"
 	ErrReasonIndexBuilding                 = "INDEX_BUILDING"
 	ErrReasonIndexInconsistent             = "INDEX_INCONSISTENT"
@@ -514,7 +540,7 @@ func (errStaleProposal) Error() string {
 func (errStaleProposal) Kind() ErrorKind { return KindUnavailable }
 func (errStaleProposal) Reason() string  { return ErrReasonStaleProposal }
 
-var ErrStaleProposal SerializableError = errStaleProposal{}
+var ErrStaleProposal Describable = errStaleProposal{}
 
 // ErrStaleInputsResolution — the state admission read to compute an order's
 // preload set changed before the FSM applied it. The preloaded key set may
@@ -537,7 +563,7 @@ func (errStaleInputsResolution) Error() string {
 func (errStaleInputsResolution) Kind() ErrorKind { return KindUnavailable }
 func (errStaleInputsResolution) Reason() string  { return ErrReasonStaleInputsResolution }
 
-var ErrStaleInputsResolution SerializableError = errStaleInputsResolution{}
+var ErrStaleInputsResolution Describable = errStaleInputsResolution{}
 
 // ErrPreloadUnavailable — admission could not build the preload set for an order
 // (e.g. Numscript dependency discovery failed against current state). When the
@@ -604,9 +630,11 @@ var (
 	// Numscript identifier sentinels stay local: numscript is a
 	// ledger-internal DSL, not part of the Formance-wide invariants in
 	// github.com/formancehq/invariants.
-	ErrNumscriptNameRequired    = NewValidationSentinel("NUMSCRIPT_NAME_REQUIRED", "numscript name is required")
-	ErrNumscriptNameInvalidChar = NewValidationSentinel("NUMSCRIPT_NAME_INVALID_CHAR", "numscript name must contain only printable ASCII (0x20–0x7E)")
-	ErrNumscriptNameTooLong     = NewValidationSentinel("NUMSCRIPT_NAME_TOO_LONG", "numscript name exceeds maximum length of 256 bytes")
+	ErrNumscriptNameRequired           = NewValidationSentinel("NUMSCRIPT_NAME_REQUIRED", "numscript name is required")
+	ErrNumscriptNameInvalidChar        = NewValidationSentinel("NUMSCRIPT_NAME_INVALID_CHAR", "numscript name must contain only printable ASCII (0x20–0x7E)")
+	ErrNumscriptNameTooLong            = NewValidationSentinel("NUMSCRIPT_NAME_TOO_LONG", "numscript name exceeds maximum length of 256 bytes")
+	ErrNumscriptDescriptionTooLong     = NewValidationSentinel("NUMSCRIPT_DESCRIPTION_TOO_LONG", "numscript description exceeds maximum length of 1024 bytes")
+	ErrNumscriptDescriptionInvalidChar = NewValidationSentinel("NUMSCRIPT_DESCRIPTION_INVALID_CHAR", "numscript description must not contain control characters other than newline and tab")
 	// ErrScopedBalanceUnsupported rejects a Numscript that reads or writes a
 	// scope-qualified balance or metadata. Color IS modelled — Ledger volumes are
 	// keyed by (ledger, account, asset, color), so colored reads/writes resolve
@@ -1048,6 +1076,13 @@ func (e *ErrIndexAlreadyExists) Error() string { return "index already exists: "
 func (*ErrIndexAlreadyExists) Kind() ErrorKind { return KindAlreadyExists }
 func (*ErrIndexAlreadyExists) Reason() string  { return ErrReasonIndexAlreadyExists }
 
+// ErrSigningKeyAlreadyExists rejects a registration without changing the key.
+type ErrSigningKeyAlreadyExists struct{ KeyID string }
+
+func (e *ErrSigningKeyAlreadyExists) Error() string { return "signing key already exists: " + e.KeyID }
+func (*ErrSigningKeyAlreadyExists) Kind() ErrorKind { return KindAlreadyExists }
+func (*ErrSigningKeyAlreadyExists) Reason() string  { return ErrReasonSigningKeyAlreadyExists }
+
 // ErrIndexNotFound — query references an index that does not exist.
 type ErrIndexNotFound struct {
 	Index string
@@ -1273,7 +1308,7 @@ func (*ErrNumscriptCompile) Reason() string  { return ErrReasonNumscriptCompileE
 // compile reason but cannot be committed as a deterministic script rejection.
 type unclassifiedNumscriptCompile struct{ detail string }
 
-func NewUnclassifiedNumscriptCompile(detail string) SerializableError {
+func NewUnclassifiedNumscriptCompile(detail string) Describable {
 	return &unclassifiedNumscriptCompile{detail: detail}
 }
 
@@ -1609,7 +1644,7 @@ func (errMetadataLimitsUnconfigured) Error() string {
 func (errMetadataLimitsUnconfigured) Kind() ErrorKind { return KindValidation }
 func (errMetadataLimitsUnconfigured) Reason() string  { return ErrReasonClusterPolicyInvalid }
 
-var ErrMetadataLimitsUnconfigured SerializableError = errMetadataLimitsUnconfigured{}
+var ErrMetadataLimitsUnconfigured Describable = errMetadataLimitsUnconfigured{}
 
 // ErrCheckpointNotFound — a DeleteQueryCheckpoint targeted a checkpoint ID that
 // is not live (never created, or already deleted). KindNotFound.

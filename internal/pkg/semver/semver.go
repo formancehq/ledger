@@ -83,8 +83,10 @@ func Parse(s string) (Version, error) {
 	return v, nil
 }
 
-// ParsePartial parses a version string with 1, 2, or 3 parts.
-// Returns the parsed components and depth (1, 2, or 3).
+// ParsePartial parses a canonical version string with 1, 2, or 3 parts.
+// Returns the parsed components and depth (1, 2, or 3). Like Parse, it rejects
+// non-canonical components (leading zeros, e.g. "01" or "1.02"), so a parsed
+// selector always names the same stored keys as its raw string.
 func ParsePartial(s string) (major, minor, patch uint32, depth int, err error) {
 	parts := strings.Split(s, ".")
 	if len(parts) < 1 || len(parts) > 3 {
@@ -100,6 +102,10 @@ func ParsePartial(s string) (major, minor, patch uint32, depth int, err error) {
 		n, parseErr := strconv.ParseUint(part, 10, 32)
 		if parseErr != nil {
 			return 0, 0, 0, 0, fmt.Errorf("invalid partial semver %q: %w", s, parseErr)
+		}
+
+		if strconv.FormatUint(n, 10) != part {
+			return 0, 0, 0, 0, fmt.Errorf("invalid partial semver %q: non-canonical component %q", s, part)
 		}
 
 		switch i {

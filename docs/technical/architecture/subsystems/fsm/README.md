@@ -9,18 +9,33 @@ loads the key from the primary store and checks it against the genesis hash
 before swapping FSM state; an audit history without a matching key is an
 invariant failure.
 
+Revert posting order is selected by the persisted proposal capability declaration.
+New capability-3 proposals apply compensating postings from last to first, so
+funds from a chain's destination reach an intermediate account before it is
+debited. Historical proposals without ID 3 retain their original order on WAL
+and audit replay. The processor reads the declaration, never from node-local
+configuration or the current capability policy.
+
 Numscript-generated transaction metadata is validated in ascending key order at
 apply. If several entries are invalid, the first selected error becomes the
 authoritative audit failure (including its reason, code, and facts), so selection
 must not depend on Go map iteration. A failed order discards its posting and
 metadata writes while preserving the failure audit entry.
 
+Capability 1 adds STRICT account-type validation for transaction account
+metadata. The committed proposal marker selects this rule; older proposals
+retain their original behavior during replay. Validation visits accounts in
+ascending address order before staging metadata writes.
+
 Transaction account metadata addresses are checked after the merged metadata
 shape, entity limits and command budget, before staging account metadata writes.
 When multiple addresses are invalid, the lexicographically smallest invalid
 address determines the typed failure; the empty address sorts first. Admission
 checks caller addresses too, but apply retains this check for committed input
-and script output. The scan uses linear time and constant auxiliary space.
+and script output. The historical address-only scan takes linear time and
+constant auxiliary space. Capability 1 sorts the request's metadata addresses
+before checking address syntax and account types, taking O(n log n) time and
+O(n) auxiliary space for n addresses.
 Posting and transaction mutations staged earlier are discarded on rejection;
 the failure audit entry and a keyed definitive failure still commit.
 
@@ -35,6 +50,11 @@ Changing this selection from unordered traversal requires the
 when upgrading affected releases. Existing stored audit failures are preserved.
 
 ## Documents
+
+Signing-key registration uses the committed key store plus the proposal's
+ordered pending signing-key updates. A strict, capability-marked registration
+rejects an existing ID before staging any mutation or emitting a success log;
+historical unmarked registrations retain their replay semantics.
 
 | Document | Description |
 |----------|-------------|

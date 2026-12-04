@@ -354,6 +354,50 @@ func TestBuildPreloads_EmitsDeclareOnMissingKey(t *testing.T) {
 	require.True(t, isCoverageOnly, "CacheMiss + Pebble-absent must emit a coverage-only entry — nothing to seed")
 }
 
+// An absent index must remain an authorized read without inventing an index
+// value. The loader also retains the confirmed absence until the proposal is
+// released, so a second resolution cannot turn it into a fabricated seed.
+func TestBuildPreloads_DeclaresAbsentIndex(t *testing.T) {
+	t.Parallel()
+
+	ctx := logging.TestingContext()
+	logger := logging.FromContext(ctx)
+	meter := noop.NewMeterProvider().Meter("test")
+
+	store, err := dal.NewStore(t.TempDir(), logger, meter, dal.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	attrs := attributes.New()
+	c, err := cache.New(1000, meter)
+	require.NoError(t, err)
+
+	key := domain.IndexKey{LedgerName: "test", Canonical: "metadata:TARGET_TYPE_ACCOUNT:label"}
+	id, _ := attributes.MakeKey(key.Bytes())
+	needs := NewCoverage()
+	needs.Add(dal.SubAttrIndex, key.Bytes())
+
+	p := NewBuilder(node.NewIndexTracker(1), c, attrs, store, nil, logger, 0)
+	build, err := p.Build(needs, []WriteOperation{{Coverage: needs}})
+	require.NoError(t, err)
+	defer build.ReleaseLoaders()
+
+	require.Len(t, build.ExecutionPlan.GetAttributes(), 1)
+	entry := build.ExecutionPlan.GetAttributes()[0]
+	require.Equal(t, uint32(dal.SubAttrIndex), entry.GetAttrCode())
+	require.Equal(t, id[:], entry.GetId().GetId())
+	require.Nil(t, entry.GetValue(), "confirmed absence must authorize the key without seeding an index")
+
+	loaded, err := p.Loaders().Indexes.LoadOrWait(id, 0, testCacheEpoch, func() (*commonpb.Index, error) {
+		t.Fatal("confirmed absence should be served by the loader")
+
+		return nil, nil
+	})
+	require.NoError(t, err)
+	require.False(t, loaded.FromLoad)
+	require.Nil(t, loaded.Value)
+}
+
 // TestBuildPreloads_EmitsDeclareOnBloomShortcut confirms the
 // bloom-shortcut path: when admission's bloom filter says "definitely
 // not", the resolver skips the Pebble read and emits Declare directly.

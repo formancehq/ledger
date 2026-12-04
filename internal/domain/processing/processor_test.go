@@ -7,6 +7,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -179,6 +180,25 @@ func TestHashOrders_MatchesHashProposal(t *testing.T) {
 		"HashOrders must be byte-identical to HashProposal so the checker re-derives the frozen hash")
 }
 
+func TestHashOrders_RevertRetryAcrossPostingOrderUpgrade(t *testing.T) {
+	t.Parallel()
+
+	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
+		LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "L", Payload: &raftcmdpb.LedgerScopedOrder_Apply{
+			Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{
+				RevertTransaction: &raftcmdpb.RevertTransactionOrder{TransactionId: 7},
+			}},
+		}},
+	}}
+	historical := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}}
+	upgraded := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}, RequiredCapabilities: []uint32{uint32(capabilities.RevertReversePostingOrder)}}
+	processor, err := NewRequestProcessor(nil, 0)
+	require.NoError(t, err)
+	require.Equal(t, processor.HashProposal(historical), processor.HashProposal(upgraded),
+		"proposal capability declaration must not change keyed request identity")
+	require.Equal(t, MarshalOrderBusinessIntent(historical.GetOrders()[0], nil), MarshalOrderBusinessIntent(upgraded.GetOrders()[0], nil))
+}
+
 func TestProcessOrders_WithoutIdempotencyKey(t *testing.T) {
 	t.Parallel()
 
@@ -219,7 +239,7 @@ func TestProcessOrders_WithoutIdempotencyKey(t *testing.T) {
 	expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "test-ledger"}, nil)
 	mockStore.EXPECT().IncrementNextSequenceID().Return(uint64(100), nil)
 
-	response, err := processor.ProcessOrders(proposal.GetOrders(), mockFactory(mockStore), noopSink{})
+	response, err := processor.ProcessOrders(proposal.GetOrders(), mockFactory(mockStore), noopSink{}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, response)
 	require.Len(t, response.Logs, 1)
@@ -330,7 +350,7 @@ func TestCreateLedgerAndTransactInSameBatch(t *testing.T) {
 		}},
 	}
 
-	response, err := processor.ProcessOrders(orders, mockFactory(mockStore), noopSink{})
+	response, err := processor.ProcessOrders(orders, mockFactory(mockStore), noopSink{}, nil)
 	require.NoError(t, err)
 	require.Len(t, response.Logs, 2)
 
@@ -398,7 +418,7 @@ func TestProcessOrders_OrdersResultAccumulator(t *testing.T) {
 		}}},
 	}
 
-	response, err := processor.ProcessOrders(orders, mockFactory(mockStore), noopSink{})
+	response, err := processor.ProcessOrders(orders, mockFactory(mockStore), noopSink{}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, response)
 	require.Len(t, response.Logs, 2)
@@ -497,7 +517,7 @@ func TestProcessOrders_SkipOnReferenceConflict(t *testing.T) {
 		},
 	}
 
-	response, err := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{})
+	response, err := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{}, nil)
 	require.NoError(t, err, "skip-tolerant order must not surface the whitelisted failure")
 	require.NotNil(t, response)
 
@@ -544,7 +564,7 @@ func TestProcessOrders_OrdersResultEmpty(t *testing.T) {
 	processor, err := NewRequestProcessor(nil, 0)
 	require.NoError(t, err)
 
-	response, err := processor.ProcessOrders(nil, mockFactory(mockStore), noopSink{})
+	response, err := processor.ProcessOrders(nil, mockFactory(mockStore), noopSink{}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, response)
 	require.Empty(t, response.Logs)
@@ -590,7 +610,7 @@ func TestProcessOrders_MirrorReplayEmitsNoLog(t *testing.T) {
 	}
 
 	sink := &countingSink{}
-	response, err := processor.ProcessOrders(orders, mockFactory(mockStore), sink)
+	response, err := processor.ProcessOrders(orders, mockFactory(mockStore), sink, nil)
 	require.NoError(t, err)
 	require.NotNil(t, response)
 
@@ -651,7 +671,7 @@ func TestProcessOrders_PreloadUnavailableFailsInSequence(t *testing.T) {
 	expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "prepared"}, nil)
 	mockStore.EXPECT().IncrementNextSequenceID().Return(uint64(100), nil)
 
-	response, err := processor.ProcessOrders([]*raftcmdpb.Order{createLedger("prepared"), forwarded}, mockFactory(mockStore), noopSink{})
+	response, err := processor.ProcessOrders([]*raftcmdpb.Order{createLedger("prepared"), forwarded}, mockFactory(mockStore), noopSink{}, nil)
 	require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
 	require.Nil(t, response)
 }
@@ -690,7 +710,7 @@ func TestProcessOrders_PreloadUnavailableIsNeverSkipped(t *testing.T) {
 		},
 	}
 
-	response, err := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{})
+	response, err := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{}, nil)
 	require.ErrorIs(t, err, domain.ErrPreloadUnavailable)
 	require.Nil(t, response)
 }

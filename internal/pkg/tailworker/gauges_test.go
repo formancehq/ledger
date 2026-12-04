@@ -2,6 +2,7 @@ package tailworker
 
 import (
 	"context"
+	"math"
 	"sync/atomic"
 	"testing"
 
@@ -16,6 +17,9 @@ func TestComputeLag(t *testing.T) {
 	require.Equal(t, int64(5), computeLag(3, 8))
 	require.Equal(t, int64(0), computeLag(8, 8))
 	require.Equal(t, int64(0), computeLag(10, 8), "indexed ahead of source clamps to 0")
+	require.Equal(t, int64(3), computeLag(math.MaxUint64-3, math.MaxUint64))
+	require.Equal(t, int64(0), computeLag(math.MaxUint64, 0))
+	require.Equal(t, int64(math.MaxInt64), computeLag(0, math.MaxUint64))
 }
 
 func TestRegisterTailGaugesObserves(t *testing.T) {

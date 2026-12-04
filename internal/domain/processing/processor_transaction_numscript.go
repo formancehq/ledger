@@ -29,7 +29,7 @@ type numscriptPostingProducer struct {
 	inputsResolutionHash []byte
 }
 
-func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, force bool, script *commonpb.Script) (*produceResult, domain.SerializableError) {
+func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, force bool, script *commonpb.Script) (*produceResult, domain.Describable) {
 	if script == nil || script.GetPlain() == "" {
 		return nil, domain.ErrScriptRequired
 	}
@@ -73,7 +73,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			// resolution derived a key admission never declared, so the gated
 			// Scope refused the read (*state.ErrCoverageMiss) or the plan was
 			// structurally inconsistent (*domain.ErrInvalidExecutionPlan). Both
-			// arrive here as a domain.SerializableError whose typed error survives the
+			// arrive here as a domain.Describable whose typed error survives the
 			// numscript library's error path (the library's QueryBalanceError /
 			// QueryMetadataError implement Unwrap, and convertNumscriptError
 			// returns the Describable as-is). Softening this to retryable stale
@@ -335,7 +335,7 @@ func replanFailedScript(
 	force bool,
 	script *commonpb.Script,
 	expectedInputsHash []byte,
-) domain.SerializableError {
+) domain.Describable {
 	if script == nil || script.GetPlain() == "" {
 		return &domain.ErrInvalidExecutionPlan{
 			Reason_: "order marked numscript_planning_failed carries no script",
@@ -353,7 +353,7 @@ func replanFailedScript(
 		return domain.ErrStaleInputsResolution
 	}
 
-	failure, ok := errors.AsType[domain.SerializableError](err)
+	failure, ok := errors.AsType[domain.Describable](err)
 	if !ok {
 		return &domain.ErrNumscriptRuntime{Detail: err.Error()}
 	}

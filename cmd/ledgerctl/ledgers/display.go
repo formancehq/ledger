@@ -293,7 +293,7 @@ func parseRewriteRules(cmd *cobra.Command) ([]*commonpb.MirrorRewriteRule, error
 	var rules []*commonpb.MirrorRewriteRule
 
 	if path, _ := cmd.Flags().GetString("mirror-rewrite-file"); path != "" {
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) // #nosec G304 -- The local CLI caller explicitly selects the mapping file.
 		if err != nil {
 			return nil, fmt.Errorf("reading --mirror-rewrite-file %q: %w", path, err)
 		}
@@ -326,7 +326,7 @@ func parseAssetMappings(cmd *cobra.Command) ([]*commonpb.MirrorAssetMapping, err
 	var mappings []*commonpb.MirrorAssetMapping
 
 	if path, _ := cmd.Flags().GetString("mirror-asset-mapping-file"); path != "" {
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) // #nosec G304 -- The local CLI caller explicitly selects the mapping file.
 		if err != nil {
 			return nil, fmt.Errorf("reading --mirror-asset-mapping-file %q: %w", path, err)
 		}

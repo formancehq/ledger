@@ -20,7 +20,7 @@ func main() {
 	internal.RunGeneratedDriver("parallel_driver_typed_metadata", func(ctx context.Context, client servicepb.BucketServiceClient, ledger string, src *generation.Source) {
 		r := internal.Rand()
 		metaKey := fmt.Sprintf("score-%d", r.Uint64())
-		metaValue := int64(src.Uint64Range(0, 999))
+		metaValue := int64(src.Uint64Range(0, 999)) // #nosec G115 -- the generator bounds the value to 999.
 		address := internal.GeneratedAddress(src)
 
 		details := internal.Details{

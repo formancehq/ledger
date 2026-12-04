@@ -670,7 +670,7 @@ func encodeBoundType(t commonpb.MetadataType, declared bool) byte {
 		return 0
 	}
 
-	return byte(t) + 1
+	return byte(t) + 1 // #nosec G115 -- Declared metadata type enum values fit in a byte with room for the unset sentinel.
 }
 
 func decodeBoundType(b byte) (commonpb.MetadataType, bool) {

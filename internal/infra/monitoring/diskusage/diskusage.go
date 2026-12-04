@@ -2,7 +2,9 @@ package diskusage
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -56,7 +58,7 @@ func (s VolumeSample) Usable(now time.Time) bool {
 		s.Valid,
 		true,
 		!s.ObservedAt.IsZero(),
-		uint64(age.Milliseconds()),
+		uint64(age.Milliseconds()), // #nosec G115 -- The observation age is clamped to zero before conversion.
 	)
 }
 
@@ -67,7 +69,7 @@ func (s VolumeSample) Usable(now time.Time) bool {
 // wire age unambiguously stale.
 func SampleUsable(valid, hasCapacity, hasObservation bool, sampleAgeMS uint64) bool {
 	return valid && hasCapacity && hasObservation &&
-		sampleAgeMS <= uint64(MaximumSampleAge.Milliseconds())
+		sampleAgeMS <= uint64(MaximumSampleAge.Milliseconds()) // #nosec G115 -- MaximumSampleAge is a positive constant.
 }
 
 func (v *VolumeUsage) storeSuccess(used, total int64, observedAt time.Time) {
@@ -177,8 +179,14 @@ func filesystemUsage(path string) (used, total int64, err error) {
 	}
 
 	bsize := toInt64(stat.Bsize)
-	total = int64(stat.Blocks) * bsize
-	used = int64(stat.Blocks-stat.Bavail) * bsize
+	if bsize <= 0 || stat.Bavail > stat.Blocks {
+		return 0, 0, errors.New("invalid filesystem block counts")
+	}
+	if stat.Blocks > uint64(math.MaxInt64/bsize) { // #nosec G115 -- The positive block size bounds the signed quotient.
+		return 0, 0, errors.New("filesystem byte count exceeds the supported range")
+	}
+	total = int64(stat.Blocks) * bsize            // #nosec G115 -- The check above bounds the byte count and the block size is at least one.
+	used = int64(stat.Blocks-stat.Bavail) * bsize // #nosec G115 -- The number of used blocks cannot exceed the checked total.
 
 	return used, total, nil
 }

@@ -49,7 +49,9 @@ func TestQuiescenceAgainstServer(t *testing.T) {
 			resultPath := filepath.Join(dir, "result.json")
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestQuiescenceServerProcess$", "-test.v")
+			executable, err := os.Executable()
+			require.NoError(t, err)
+			cmd := exec.CommandContext(ctx, executable, "-test.run=^TestQuiescenceServerProcess$", "-test.v") // #nosec G204 -- invokes the current test binary with test-selected flags.
 			cmd.Env = append(os.Environ(), "QUIESCENCE_SCENARIO="+scenario, "QUIESCENCE_RESULT="+resultPath, "ANTITHESIS_SDK_LOCAL_OUTPUT="+outputPath)
 			output, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", output)
@@ -60,14 +62,14 @@ func TestQuiescenceAgainstServer(t *testing.T) {
 				Writes   int64
 				Indices  []uint64
 			}
-			data, err := os.ReadFile(resultPath)
+			data, err := os.ReadFile(resultPath) // #nosec G304 -- reads a result in the temporary directory created by the parent test.
 			require.NoError(t, err)
 			require.NoError(t, json.Unmarshal(data, &result))
 			require.GreaterOrEqual(t, len(result.Indices), 4)
 			require.Equal(t, result.Indices[0]+1, result.Indices[1])
 			require.Equal(t, result.Indices[1]+1, result.Indices[2])
 			require.Equal(t, result.Indices[2]+1, result.Indices[3])
-			assertions, err := os.ReadFile(outputPath)
+			assertions, err := os.ReadFile(outputPath) // #nosec G304 -- reads a result in the temporary directory created by the parent test.
 			require.NoError(t, err)
 			diverged := quiescenceAssertionObserved(t, assertions, "list/get balance divergence persisted past quiescence", false)
 			matched := quiescenceAssertionObserved(t, assertions, "list/get balance pair verified matching", true)
@@ -224,7 +226,7 @@ func TestQuiescenceServerProcess(t *testing.T) {
 		Indices  []uint64
 	}{lists.Load(), barriers.Load(), writes.Load(), indices})
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(os.Getenv("QUIESCENCE_RESULT"), result, 0600))
+	require.NoError(t, os.WriteFile(os.Getenv("QUIESCENCE_RESULT"), result, 0600)) // #nosec G703 -- the parent test passes its own temporary result path.
 	t.Logf("result: %s", result)
 }
 

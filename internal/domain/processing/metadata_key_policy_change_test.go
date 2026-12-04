@@ -148,7 +148,7 @@ func TestProcessOrdersBareMetadataKeysPolicyChange(t *testing.T) {
 				before := HashOrders(orders)
 				processor, err := NewRequestProcessor(nil, 0)
 				require.NoError(t, err)
-				result, processErr := processor.ProcessOrders(orders, mockFactory(scope), sink)
+				result, processErr := processor.ProcessOrders(orders, mockFactory(scope), sink, nil)
 				require.Equal(t, before, HashOrders(orders))
 				if success {
 					require.Nil(t, processErr)

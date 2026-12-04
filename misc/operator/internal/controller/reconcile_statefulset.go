@@ -1190,9 +1190,9 @@ func pvcVolumeNames(persistence *ledgerv1alpha1.PersistenceSpec) []string {
 func raftPortFromBindAddr(bindAddr string) int32 {
 	parts := strings.SplitN(bindAddr, ":", 2)
 	if len(parts) == 2 {
-		var port int
+		var port int32
 		if _, err := fmt.Sscanf(parts[1], "%d", &port); err == nil {
-			return int32(port)
+			return port
 		}
 	}
 

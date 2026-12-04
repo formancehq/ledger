@@ -27,8 +27,8 @@ func NewBitsetIterator(bs *bitset.Bitset) *BitsetIterator {
 }
 
 func (it *BitsetIterator) emit() bool {
-	tz := uint64(bits.TrailingZeros64(it.remaining))
-	it.remaining &= it.remaining - 1 // clear lowest set bit
+	tz := uint64(bits.TrailingZeros64(it.remaining)) // #nosec G115 -- TrailingZeros64 returns a value from 0 to 64.
+	it.remaining &= it.remaining - 1                 // clear lowest set bit
 	it.current = EncodeTxID(nil, it.wordIdx*64+tz)
 
 	return true

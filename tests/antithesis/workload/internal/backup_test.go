@@ -47,7 +47,8 @@ func TestRetryBackup_CommittedStartLostResponse(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				started := time.Now()
-				attempts, cleanupCount := 0, 0
+				var attempts uint64
+				cleanupCount := 0
 				var result uint64
 				invoke := func(_ context.Context, _ string, _, _ any, _ *grpc.ClientConn, _ ...grpc.CallOption) error {
 					attempts++
@@ -62,8 +63,8 @@ func TestRetryBackup_CommittedStartLostResponse(t *testing.T) {
 						t.Logf("cleanup committed after %s", time.Since(started))
 					}
 					batch := store.OpenWriteSession()
-					job, _, err := jobs.Start(batch, uint64(attempts), tc.kind, &raftcmdpb.BackupOrderStart{
-						JobId: uint64(attempts), Destination: dst, ExecutorNodeId: 1,
+					job, _, err := jobs.Start(batch, attempts, tc.kind, &raftcmdpb.BackupOrderStart{
+						JobId: attempts, Destination: dst, ExecutorNodeId: 1,
 					})
 					if err != nil {
 						require.NoError(t, batch.Cancel())
@@ -102,7 +103,7 @@ func TestRetryBackup_CommittedStartLostResponse(t *testing.T) {
 					return result, err
 				})
 				require.NoError(t, err, "%s must recover from the committed ambiguous attempt, not report unexpected busy", tc.operation)
-				require.Equal(t, 11, attempts)
+				require.Equal(t, uint64(11), attempts)
 				require.Equal(t, uint64(11), got)
 				require.Equal(t, 1, cleanupCount)
 				require.Empty(t, jobs.Snapshot())

@@ -103,7 +103,7 @@ func genLogDateCond(src *generation.Source, dates []uint64) *commonpb.UintCondit
 	const jitterMicros = 1000
 
 	pick := func() uint64 {
-		d := dates[int(src.Uint64Range(0, (uint64(len(dates)))-1))]
+		d := dates[src.Uint64Range(0, uint64(len(dates))-1)]
 		offset := src.Uint64Range(0, (2*jitterMicros+1)-1)
 
 		if offset > d {
@@ -372,11 +372,13 @@ func logWindowRowOf(ls oracle.LedgerState, row oracle.LogRow, required bool) log
 // modelTxForLog resolves the transaction a log announces, nil when the log
 // announces none or the id is past this base's frontier.
 func modelTxForLog(ls oracle.LedgerState, txID uint64) txRecordView {
-	if txID == 0 || txID > uint64(ls.Txs().Len()) {
+	txs := ls.Txs()
+	index, ok := modelTxIndex(txID, txs.Len())
+	if !ok {
 		return nil
 	}
 
-	return ls.Txs().Get(int(txID - 1))
+	return txs.Get(index)
 }
 
 // revertedIDForLog names the transaction a revert log compensates, which the
@@ -618,7 +620,7 @@ func runLogQuery(src *generation.Source, ctx context.Context, client servicepb.B
 	stream, err := client.ListLogs(readCtx, &servicepb.ListLogsRequest{
 		Ledger: ledger,
 		Options: &commonpb.ListOptions{
-			PageSize: uint32(requestedPageSize),
+			PageSize: modelWireSize(requestedPageSize),
 			Cursor:   cursor,
 			Reverse:  reverse,
 			Filter:   filter,

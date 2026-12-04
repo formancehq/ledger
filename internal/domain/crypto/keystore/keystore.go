@@ -37,12 +37,20 @@ func (ks *KeyStore) GetPublicKey(keyID string) ed25519.PublicKey {
 	return ks.publicKeys[keyID]
 }
 
+// HasKey checks identity presence independently of the stored key bytes.
+func (ks *KeyStore) HasKey(keyID string) bool {
+	ks.mu.RLock()
+	defer ks.mu.RUnlock()
+	_, ok := ks.publicKeys[keyID]
+
+	return ok
+}
+
 // AddPublicKey registers a public key with the given key ID and optional parent.
 //
 // An empty parentKeyID means root, and it CLEARS any previous parent rather than
-// leaving the old edge in place. The FSM rejects no duplicate key ID
-// (processing.processRegisterSigningKey), so re-registering an existing key ID as
-// a root is reachable, and this map is what the revocation cascade walks
+// leaving the old edge in place. Historical unmarked orders can re-register
+// an existing key ID, and this map is what the revocation cascade walks
 // (state.WriteSet.GetSigningKeyChildren). Keeping the stale edge would make that
 // cascade restart-dependent: every other representation of the parent drops it —
 // the persisted row (state.SaveSigningKey writes a bare public key when the

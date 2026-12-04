@@ -2,9 +2,15 @@ package http
 
 import (
 	"encoding/base64"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"math"
+	"mime"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -12,8 +18,102 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/adapter/apitrace"
 	"github.com/formancehq/ledger/v3/internal/adapter/json"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 )
+
+const typedMetadataMediaType = "application/vnd.formance.typed-metadata+json"
+
+// wantsTypedMetadataResponse selects the explicit media type from an Accept
+// list, while leaving ordinary JSON as the default and honoring quality zero.
+func wantsTypedMetadataResponse(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	typedQuality, jsonQuality := -1.0, -1.0
+	jsonSpecificity := -1
+	for _, header := range r.Header.Values("Accept") {
+		for item := range strings.SplitSeq(header, ",") {
+			mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(item))
+			if err != nil {
+				continue
+			}
+			quality := 1.0
+			if raw, ok := params["q"]; ok {
+				quality, err = strconv.ParseFloat(raw, 64)
+				if err != nil || math.IsNaN(quality) || quality < 0 || quality > 1 {
+					continue
+				}
+			}
+			switch {
+			case strings.EqualFold(mediaType, typedMetadataMediaType):
+				typedQuality = max(typedQuality, quality)
+			case strings.EqualFold(mediaType, "application/json"):
+				if jsonSpecificity < 2 {
+					jsonSpecificity, jsonQuality = 2, quality
+				} else {
+					jsonQuality = max(jsonQuality, quality)
+				}
+			case strings.EqualFold(mediaType, "application/*"):
+				if jsonSpecificity < 1 {
+					jsonSpecificity, jsonQuality = 1, quality
+				} else if jsonSpecificity == 1 {
+					jsonQuality = max(jsonQuality, quality)
+				}
+			case mediaType == "*/*":
+				if jsonSpecificity < 0 {
+					jsonSpecificity, jsonQuality = 0, quality
+				} else if jsonSpecificity == 0 {
+					jsonQuality = max(jsonQuality, quality)
+				}
+			}
+		}
+	}
+
+	return typedQuality > 0 && typedQuality >= jsonQuality
+}
+
+func metadataResponseMarshalers(r *http.Request) *jsonv2.Marshalers {
+	if !wantsTypedMetadataResponse(r) {
+		return nil
+	}
+
+	return jsonv2.JoinMarshalers(jsonv2.MarshalToFunc(func(enc *jsontext.Encoder, value commonpb.HTTPMetadataValue) error {
+		typed, err := commonpb.MetadataValueToTypedAny(value.Value)
+		if err != nil {
+			return err
+		}
+
+		return json.MarshalEncode(enc, typed)
+	}), jsonv2.MarshalToFunc(func(enc *jsontext.Encoder, value *commonpb.SavedLedgerMetadataLog) error {
+		metadata := commonpb.MetadataToHTTPMap(value.GetMetadata())
+		if metadata == nil {
+			metadata = map[string]any{}
+		}
+
+		return json.MarshalEncode(enc, struct {
+			Ledger   string         `json:"ledger"`
+			Metadata map[string]any `json:"metadata"`
+		}{Ledger: value.GetLedger(), Metadata: metadata})
+	}))
+}
+
+func responseJSONOptions(r *http.Request) jsonv2.Options {
+	metadata := metadataResponseMarshalers(r)
+	if metadata == nil {
+		return bigIntegerEncoding(r)
+	}
+
+	return jsonv2.WithMarshalers(jsonv2.JoinMarshalers(bigIntegerResponseMarshalers(r), metadata))
+}
+
+func metadataResponseContentType(r *http.Request) string {
+	if wantsTypedMetadataResponse(r) {
+		return typedMetadataMediaType
+	}
+
+	return "application/json"
+}
 
 // ErrorResponse represents an error response structure.
 type ErrorResponse struct {
@@ -30,10 +130,11 @@ type BaseResponse[T any] struct {
 // It streams JSON directly into the ResponseWriter with request-scoped
 // large-integer options, avoiding an intermediate byte buffer.
 func writeJSONResponse(w http.ResponseWriter, r *http.Request, statusCode int, data any) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Add("Vary", "Accept")
+	w.Header().Set("Content-Type", metadataResponseContentType(r))
 	w.WriteHeader(statusCode)
 
-	if err := json.MarshalWriteWithOptions(w, data, bigIntegerEncoding(r)); err != nil {
+	if err := json.MarshalWriteWithOptions(w, data, responseJSONOptions(r)); err != nil {
 		// Headers already sent; log but can't change the status code.
 		_, _ = fmt.Fprintf(w, `{"errorCode":"INTERNAL_ERROR","errorMessage":"failed to marshal response: %s"}`, err.Error())
 	}
@@ -86,7 +187,7 @@ func writeCreated(w http.ResponseWriter, r *http.Request, data any) {
 // fail, so buffering would only add an allocation.
 func writeOKChecked(w http.ResponseWriter, r *http.Request, data any) {
 	writeOKCheckedEncoded(w, r, data, func(value any) ([]byte, error) {
-		return json.MarshalWithOptions(value, bigIntegerEncoding(r))
+		return json.MarshalWithOptions(value, responseJSONOptions(r))
 	})
 }
 
@@ -102,7 +203,8 @@ func writeCheckedJSONResponse(w http.ResponseWriter, r *http.Request, value any,
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Add("Vary", "Accept")
+	w.Header().Set("Content-Type", metadataResponseContentType(r))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }

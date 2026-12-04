@@ -78,7 +78,7 @@ func runInspectIndex(src *generation.Source, ctx context.Context, client service
 		TargetType:   target,
 		MetadataKey:  key,
 		Mode:         mode,
-		PageSize:     uint32(requestedPageSize),
+		PageSize:     modelWireSize(requestedPageSize),
 		CheckpointId: checkpointID,
 	}
 

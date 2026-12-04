@@ -91,7 +91,7 @@ func TestAgentCheckPRSharedCacheGateRejectsUnsafeTmpDir(t *testing.T) {
 	for _, name := range []string{"agent-check-pr", "agent-cache-contract"} {
 		contents, err := os.ReadFile(filepath.Join(filepath.Dir(validationEnvPath(t)), name))
 		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(scripts, name), contents, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(scripts, name), contents, 0o755)) // #nosec G703 -- The loop copies fixed script names into the test temporary directory.
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(scripts, "ai-bugfix-gate"), []byte("#!/usr/bin/env bash\n"), 0o755))
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/signal"
 	"syscall"
@@ -208,12 +209,10 @@ func pollUntilTerminal(
 func updateProgress(bar *cmdutil.ProgressBar, resp *restorepb.GetDownloadStatusResponse) {
 	const kib = 1024
 
-	total := int(resp.GetTotalBytes() / kib)
-	if total <= 0 {
-		total = 1
-	}
-
-	done := min(int(resp.GetBytesDownloaded()/kib), total)
+	totalKiB := min(max(resp.GetTotalBytes()/kib, 1), math.MaxInt)
+	doneKiB := min(resp.GetBytesDownloaded()/kib, totalKiB)
+	total := int(totalKiB)
+	done := int(doneKiB) // #nosec G115 -- doneKiB cannot exceed the checked totalKiB.
 
 	title := fmt.Sprintf("Downloading: %d/%d files, %s / %s",
 		resp.GetFilesDownloaded(), resp.GetTotalFiles(),

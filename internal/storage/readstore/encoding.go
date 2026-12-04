@@ -40,7 +40,7 @@ func EncodeInt64(dst []byte, v int64) []byte {
 	//   -9223372036854775808 → 0x0000000000000000
 	//   0                    → 0x8000000000000000
 	//   9223372036854775807  → 0xFFFFFFFFFFFFFFFF
-	binary.BigEndian.PutUint64(buf[:], uint64(v)^0x8000000000000000)
+	binary.BigEndian.PutUint64(buf[:], uint64(v)^0x8000000000000000) // #nosec G115 -- Preserve the signed bits before flipping the sign bit for sorting.
 	dst = append(dst, buf[:]...)
 
 	return dst
@@ -153,7 +153,7 @@ func DecodeInt64(data []byte) (int64, int, error) {
 
 	raw := binary.BigEndian.Uint64(data[:8])
 
-	return int64(raw ^ 0x8000000000000000), 8, nil
+	return int64(raw ^ 0x8000000000000000), 8, nil // #nosec G115 -- Interpret the original signed bits after flipping the sign bit.
 }
 
 // DecodeUint64 decodes a big-endian uint64.

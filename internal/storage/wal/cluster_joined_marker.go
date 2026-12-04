@@ -31,7 +31,7 @@ func MarkClusterJoined(dataDir string) error {
 	}
 
 	markerPath := filepath.Join(dataDir, ClusterJoinedMarkerFile)
-	f, err := os.Create(markerPath)
+	f, err := os.Create(markerPath) // #nosec G304 -- A fixed marker name under the configured local WAL directory.
 	if err != nil {
 		return fmt.Errorf("creating cluster-joined marker: %w", err)
 	}

@@ -193,7 +193,7 @@ func replayCommitted(batches []batch, target string) {
 // parse reads "[batch-dump] key=value ..." lines, extracting the ticket, commit
 // sequence, outcome, and b64-encoded ApplyRequest.
 func parse(path string) ([]batch, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G703 -- The local replay CLI reads the dump file explicitly selected by its caller.
 	if err != nil {
 		return nil, fmt.Errorf("open: %w", err)
 	}

@@ -40,6 +40,18 @@ requests only; do not replay historical records under the new validators.
 
 ## Evidence contract
 
+For a new transaction, exercise the registered HTTP create route, atomic HTTP
+Apply and service gRPC Apply. A missing posting amount must fail before Raft,
+including when an earlier order in the batch is valid. On the transaction
+route, JSON `null` reaches the same presence validation; atomic HTTP Apply's
+strict decoder rejects `null` earlier. Check the resulting validation response,
+no new transaction or audit log, and successful reuse of the unconsumed key
+with a corrected posting. Numeric and decimal-string HTTP zero and a present
+empty gRPC `Uint256` must produce a stored amount of zero. Use
+`tests/e2e/business/posting_amount_required_test.go` as the routed oracle;
+adapter helper tests alone do not establish the shared admission boundary.
+Historical committed orders are outside this new-request check.
+
 For a Numscript execution containing account metadata changes but no postings,
 trace the `/numscripts/execute` HTTP route, service Apply response and `ledgerctl
 numscripts execute` separately. The execution route returns 204 with no transaction
@@ -316,6 +328,14 @@ through that factory. These checks establish keyed recovery, not non-commit or
 safe unkeyed replay; those identities remain owned by
 `idempotency-retries-partial-failures`.
 
+A service handler that ends with `Canceled` after its incoming deadline has
+passed is reported as `DeadlineExceeded`; `Canceled` before that deadline, or
+without one, is unchanged. grpc-go's own deadline timer cancels the handler
+context and can fire before the context's deadline timer, so a forwarded call
+otherwise fails with `Canceled` that no caller issued. A caller usually stops
+waiting first, so check the written status with the caller stalled, as
+`TestForwardedCallEndedByIncomingDeadlineIsDeadlineExceeded` does.
+
 The broad adapter and CLI globs locate request builders, shared encoders and
 existing tests. They do not authorize auditing every subsystem reachable from
 those directories. Bucket, Cluster and Restore service request/response adapters
@@ -510,8 +530,9 @@ continueOnFailure while retaining every element result. Dedicated forwarded
 signing ErrorInfo uses domain `ledger.signing` and reason/status pairs
 MISSING_SIGNATURE/Unauthenticated or INVALID_SIGNATURE and
 UNKNOWN_KEY_ID/PermissionDenied; preserve original gRPC status/message. Only
-validated pairs gain classifiable 401/403 handling, and the public codes remain
-UNAUTHENTICATED/PERMISSION_DENIED. Bare/foreign auth errors retain 500. Probe wrong
+validated pairs gain classifiable 401/403 handling, and the public HTTP
+`errorCode` is that reason, identical for local and forwarded refusals and in
+bulk elements. Bare/foreign auth errors retain 500. Probe wrong
 domains, reasons and statuses separately from a real signature rejection.
 
 This domain owns conversion, exact-byte forwarding, media/schema/error

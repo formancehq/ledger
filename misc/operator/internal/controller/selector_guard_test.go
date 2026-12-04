@@ -43,11 +43,9 @@ func TestValidateSelectorImmutability(t *testing.T) {
 		"app.kubernetes.io/instance": crName,
 	}
 
-	headlessDisabled := false
 	tests := []struct {
 		name             string
 		additionalLabels map[string]string
-		headlessEnabled  *bool
 		ingressGrpc      *ledgerv1alpha1.IngressGrpcSpec
 		objects          []client.Object
 		wantDrift        bool
@@ -91,17 +89,14 @@ func TestValidateSelectorImmutability(t *testing.T) {
 			wantDrift: true,
 		},
 		{
-			// Disabling HeadlessService in the same edit that tweaks
-			// additionalLabels must not stall the reconcile: the operator is
-			// about to delete the headless Service anyway, so its old
-			// selector is irrelevant. Regression guard for the NumaryBot
-			// finding on PR #578.
-			name:             "disabled HeadlessService is not checked for drift",
+			// The headless Service is always required, including during
+			// selector changes.
+			name:             "HeadlessService is checked for drift",
 			additionalLabels: map[string]string{"app.formance.com/service": "ledger-v3"},
-			headlessEnabled:  &headlessDisabled,
 			objects: []client.Object{
 				makeService(headlessServiceName(crName), baselineSelector),
 			},
+			wantDrift: true,
 		},
 		{
 			// Same story for the gRPC-ingress-backing Service: when
@@ -132,7 +127,6 @@ func TestValidateSelectorImmutability(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: crName, Namespace: namespace},
 				Spec: ledgerv1alpha1.ClusterSpec{
 					AdditionalLabels: tt.additionalLabels,
-					HeadlessService:  ledgerv1alpha1.HeadlessServiceSpec{Enabled: tt.headlessEnabled},
 					IngressGrpc:      tt.ingressGrpc,
 				},
 			}
@@ -150,14 +144,9 @@ func TestValidateSelectorImmutability(t *testing.T) {
 	}
 }
 
-// TestPruneDisabledOptionalServices_RunsBeforeDriftGuard locks in that an
-// edit that both disables an optional Service and tweaks additionalLabels
-// still gets the optional Service deleted, even when drift is detected on
-// the still-wanted primary Service. Regression guard for the NumaryBot
-// finding on PR #578: the wanted=false skip in validateSelectorImmutability
-// was insufficient on its own because drift on the primary Service aborts
-// the reconcile before reconcileHeadlessService can run its deletion path.
-func TestPruneDisabledOptionalServices_RunsBeforeDriftGuard(t *testing.T) {
+// The pre-pass only prunes optional Services. The headless Service is required
+// for the StatefulSet and must remain available during reconciliation.
+func TestPruneDisabledOptionalServices_KeepsHeadlessService(t *testing.T) {
 	t.Parallel()
 
 	const (
@@ -181,12 +170,8 @@ func TestPruneDisabledOptionalServices_RunsBeforeDriftGuard(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(headlessSvc).Build()
 	r := &ClusterReconciler{Client: c, Scheme: scheme}
 
-	disabled := false
 	ls := &ledgerv1alpha1.Cluster{
 		ObjectMeta: metav1.ObjectMeta{Name: crName, Namespace: namespace},
-		Spec: ledgerv1alpha1.ClusterSpec{
-			HeadlessService: ledgerv1alpha1.HeadlessServiceSpec{Enabled: &disabled},
-		},
 	}
 
 	require.NoError(t, r.pruneDisabledOptionalServices(context.Background(), ls))
@@ -195,7 +180,7 @@ func TestPruneDisabledOptionalServices_RunsBeforeDriftGuard(t *testing.T) {
 		Name:      headlessServiceName(crName),
 		Namespace: namespace,
 	}, &corev1.Service{})
-	require.True(t, err != nil, "disabled HeadlessService must be deleted by the pre-pass")
+	require.NoError(t, err)
 }
 
 // TestPruneDisabledOptionalServices_PrunesGrpcIngress locks in that when

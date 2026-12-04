@@ -134,6 +134,10 @@ func (s *skipSafeScope) GetSigningKeyChildren(keyID string) []string {
 	return s.inner.GetSigningKeyChildren(keyID)
 }
 
+func (s *skipSafeScope) HasSigningKey(keyID string) bool {
+	return s.inner.HasSigningKey(keyID)
+}
+
 func (s *skipSafeScope) SetRequireSignatures(require bool) {
 	trapUnbuffered("SetRequireSignatures", map[string]any{"require": require})
 }
@@ -172,7 +176,7 @@ func (s *skipSafeScope) GetSinkConfig(name string) (commonpb.SinkConfigReader, e
 // ──────────────────────────────────────────────────────────────────────────
 
 func (s *skipSafeScope) GetNextSequenceID() uint64 { return s.inner.GetNextSequenceID() }
-func (s *skipSafeScope) IncrementNextSequenceID() (uint64, domain.SerializableError) {
+func (s *skipSafeScope) IncrementNextSequenceID() (uint64, domain.Describable) {
 	return s.inner.IncrementNextSequenceID()
 }
 func (s *skipSafeScope) GetNextAuditSequenceID() uint64    { return s.inner.GetNextAuditSequenceID() }

@@ -153,7 +153,7 @@ func sendPagedToStream[Res any](
 	if page.Back {
 		var read []*Res
 
-		for pageSize == 0 || uint32(len(read)) <= pageSize {
+		for pageSize == 0 || uint64(len(read)) <= uint64(pageSize) {
 			item, err := next()
 			if errors.Is(err, io.EOF) {
 				break
@@ -167,7 +167,7 @@ func sendPagedToStream[Res any](
 		}
 
 		more := cursor.SourceHasMore(cur)
-		if pageSize > 0 && uint32(len(read)) > pageSize {
+		if pageSize > 0 && uint64(len(read)) > uint64(pageSize) {
 			read, more = read[:pageSize], true
 		}
 

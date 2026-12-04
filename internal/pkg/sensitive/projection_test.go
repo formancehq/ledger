@@ -172,13 +172,13 @@ func TestRedactURL(t *testing.T) {
 			in:    "nats://mytoken@host:4222",
 			want:  "nats://xxxxx@host:4222",
 		},
-		{
+		{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			field: "common.NatsSinkConfig.url",
 			name:  "nats with password",
 			in:    "nats://user:secret@host:4222",
 			want:  "nats://user:xxxxx@host:4222",
 		},
-		{
+		{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			field: "common.PostgresMirrorSourceConfig.dsn",
 			name:  "postgres password in url",
 			in:    "postgres://user:hunter2@host:5432/ledger?sslmode=disable",
@@ -265,7 +265,7 @@ func TestRedactURLNATSMultiServer(t *testing.T) {
 		in   string
 		want string
 	}{
-		{
+		{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			name: "multi-server with distinct passwords",
 			in:   "nats://alice:first-secret@host1,nats://bob:second-secret@host2:4222",
 			want: "nats://alice:xxxxx@host1,nats://bob:xxxxx@host2:4222",
@@ -285,7 +285,7 @@ func TestRedactURLNATSMultiServer(t *testing.T) {
 			in:   "tls://token-secret@host:4222",
 			want: "tls://xxxxx@host:4222",
 		},
-		{
+		{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 			name: "multi-server mixed scheme",
 			in:   "nats://alice:s1@host1,tls://bob:s2@host2",
 			want: "nats://alice:xxxxx@host1,tls://bob:xxxxx@host2",
@@ -323,7 +323,7 @@ func TestRedactURLClickHouseMultiHost(t *testing.T) {
 func TestRedactHTTPSinkEndpoint(t *testing.T) {
 	t.Parallel()
 	// HttpSinkConfig.Endpoint annotated sensitive_url — credentials must be masked.
-	source := &commonpb.HttpSinkConfig{
+	source := &commonpb.HttpSinkConfig{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 		Endpoint: "https://alice:review-password@example.com/events?api_key=review-api-key",
 		Secret:   "hmac-secret",
 	}
@@ -369,8 +369,8 @@ func TestLedgerInfoCloneMasksPasswordsWithoutMutatingWorkerConfig(t *testing.T) 
 
 func TestLedgerInfoClonePreservesOAuthMetadata(t *testing.T) {
 	ledger := &commonpb.LedgerInfo{Name: "mirror", MirrorSource: &commonpb.MirrorSourceConfig{LedgerName: "source",
-		Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{BaseUrl: "https://reader:base-canary@source.example/prefix",
-			Oauth2ClientCredentials: &commonpb.OAuth2ClientCredentials{ClientId: "client", ClientSecret: "oauth-canary", TokenEndpoint: "https://client:token-canary@auth.example/token", Scopes: []string{"read"}},
+		Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{BaseUrl: "https://reader:base-canary@source.example/prefix", // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
+			Oauth2ClientCredentials: &commonpb.OAuth2ClientCredentials{ClientId: "client", ClientSecret: "oauth-canary", TokenEndpoint: "https://client:token-canary@auth.example/token", Scopes: []string{"read"}}, // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 		}}}}
 	original := proto.Clone(ledger)
 	view := Redact(ledger)

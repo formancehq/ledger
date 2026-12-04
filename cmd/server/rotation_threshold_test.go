@@ -66,7 +66,7 @@ func TestZeroRotationThresholdServerRestart(t *testing.T) {
 		t.Run(fmt.Sprintf("start-%d", attempt+1), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestZeroRotationThresholdServerRestart$")
+			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestZeroRotationThresholdServerRestart$") // #nosec G702 -- The test re-executes its own binary with a fixed test selector.
 			command.Env = []string{helperEnv + "=1", "LEDGER_ROTATION_THRESHOLD_DIR=" + dataDir, "LEDGER_ROTATION_THRESHOLD_RAFT=" + raftAddress}
 			output, err := command.StdoutPipe()
 			require.NoError(t, err)

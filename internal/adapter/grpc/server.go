@@ -37,6 +37,7 @@ import (
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
 	"github.com/formancehq/ledger/v3/internal/adapter/grpcerr"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
@@ -529,6 +530,30 @@ func convertToGRPCError(err error, logger logging.Logger) error {
 }
 
 func convertToGRPCErrorWithContext(ctx context.Context, err error, logger logging.Logger) error {
+	return deadlineCancellationToDeadlineExceeded(ctx, classifyGRPCError(ctx, err, logger))
+}
+
+// deadlineCancellationToDeadlineExceeded reports a Canceled status as
+// DeadlineExceeded once the incoming deadline has passed. grpc-go cancels a
+// handler's context from its own deadline timer, which can fire before the
+// context's deadline timer; a forwarded call then fails with Canceled although
+// nobody cancelled it. grpc-go's client applies the same rule to RST_STREAM.
+func deadlineCancellationToDeadlineExceeded(ctx context.Context, err error) error {
+	st, ok := status.FromError(err)
+	if !ok || st.Code() != codes.Canceled {
+		return err
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Now().Before(deadline) {
+		return err
+	}
+	converted := st.Proto()
+	converted.Code = int32(codes.DeadlineExceeded)
+
+	return status.FromProto(converted).Err()
+}
+
+func classifyGRPCError(ctx context.Context, err error, logger logging.Logger) error {
 	// Re-emit decoded statuses verbatim: outer routing context is diagnostic,
 	// not part of the upstream public message.
 	if st := grpcerr.OriginalStatus(err); st != nil {
@@ -589,6 +614,22 @@ func convertToGRPCErrorWithContext(ctx context.Context, err error, logger loggin
 	// to Unavailable so the client retry policy handles them.
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return status.Error(codes.Unavailable, err.Error())
+	}
+
+	// A proposal requiring a capability that a current member cannot apply has
+	// not entered Raft. Callers can retry after the rolling upgrade and
+	// replicated activation complete, using the same idempotency key.
+	if errors.Is(err, capabilities.ErrCapabilityUnsupported) || errors.Is(err, capabilities.ErrActivationPending) {
+		st := status.New(codes.Unavailable, "required capability is unavailable during cluster upgrade")
+		detailed, detailErr := st.WithDetails(&errdetails.ErrorInfo{
+			Reason: "CAPABILITY_UNAVAILABLE",
+			Domain: errorDomain,
+		})
+		if detailErr == nil {
+			return detailed.Err()
+		}
+
+		return st.Err()
 	}
 
 	// Convert Raft transient errors to Unavailable (client should retry).

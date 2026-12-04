@@ -62,7 +62,7 @@ func runLedgersList(src *generation.Source, ctx context.Context, client servicep
 
 	stream, err := client.ListLedgers(readCtx, &servicepb.ListLedgersRequest{
 		Options: &commonpb.ListOptions{
-			PageSize: uint32(requestedPageSize),
+			PageSize: modelWireSize(requestedPageSize),
 			Cursor:   pageToken(cursor),
 			Reverse:  reverse,
 			Filter:   filter,

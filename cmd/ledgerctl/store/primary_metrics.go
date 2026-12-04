@@ -88,7 +88,7 @@ func printFormattedMetrics(m *servicepb.PebbleMetrics) {
 
 		tableData := pterm.TableData{
 			{"METRIC", "VALUE"},
-			{"Size", cmdutil.FormatBytes(uint64(m.GetBlockCache().GetSize()))},
+			{"Size", cmdutil.FormatBytes(uint64(m.GetBlockCache().GetSize()))}, // #nosec G115 -- The backing Pebble metric is a count of allocated bytes.
 			{"Count", strconv.FormatInt(m.GetBlockCache().GetCount(), 10)},
 			{"Hits", strconv.FormatInt(m.GetBlockCache().GetHits(), 10)},
 			{"Misses", strconv.FormatInt(m.GetBlockCache().GetMisses(), 10)},
@@ -172,7 +172,7 @@ func printFormattedMetrics(m *servicepb.PebbleMetrics) {
 			{"Rewrite", strconv.FormatInt(m.GetCompact().GetRewriteCount(), 10)},
 			{"Multi-Level", strconv.FormatInt(m.GetCompact().GetMultiLevelCount(), 10)},
 			{"Estimated Debt", cmdutil.FormatBytes(m.GetCompact().GetEstimatedDebt())},
-			{"In Progress Bytes", cmdutil.FormatBytes(uint64(m.GetCompact().GetInProgressBytes()))},
+			{"In Progress Bytes", cmdutil.FormatBytes(uint64(m.GetCompact().GetInProgressBytes()))}, // #nosec G115 -- The backing Pebble metric is a count of allocated bytes.
 			{"Num In Progress", strconv.FormatInt(m.GetCompact().GetNumInProgress(), 10)},
 			{"Marked Files", strconv.Itoa(int(m.GetCompact().GetMarkedFiles()))},
 		}
@@ -255,7 +255,7 @@ func printFormattedMetrics(m *servicepb.PebbleMetrics) {
 			tableData = append(tableData, []string{
 				fmt.Sprintf("L%d", level.GetLevel()),
 				strconv.FormatInt(level.GetNumFiles(), 10),
-				cmdutil.FormatBytes(uint64(level.GetSize())),
+				cmdutil.FormatBytes(uint64(level.GetSize())), // #nosec G115 -- The backing Pebble metric is a count of allocated bytes.
 				fmt.Sprintf("%.2f", level.GetScore()),
 				cmdutil.FormatBytes(level.GetBytesIn()),
 				cmdutil.FormatBytes(level.GetBytesCompacted()),

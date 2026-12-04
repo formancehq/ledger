@@ -41,6 +41,7 @@ Examples:
 
 	cmdutil.AddLedgerFlag(cmd)
 	cmd.Flags().Bool("force", false, "Force revert even if funds have been spent")
+	cmd.Flags().String("idempotency-key", "", "Batch idempotency key, recorded in the audit entry")
 	cmd.Flags().Bool("at-effective-date", false, "Use original transaction timestamp for the revert")
 	cmd.Flags().StringArray("metadata", nil, "Metadata for the revert transaction (key=value)")
 	cmd.Flags().BoolP("yes", "y", false, "Skip confirmation prompt")
@@ -150,7 +151,8 @@ func runRevert(cmd *cobra.Command, args []string) error {
 		},
 	}
 
-	applyReq, err := cmdutil.BuildApplyRequest(cmd, requests...)
+	idempotencyKey, _ := cmd.Flags().GetString("idempotency-key")
+	applyReq, err := cmdutil.BuildApplyRequestWithIdempotencyKey(cmd, idempotencyKey, requests...)
 	if err != nil {
 		spinner.Fail("Failed to sign request")
 

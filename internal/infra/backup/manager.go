@@ -417,7 +417,7 @@ func listKeySet(ctx context.Context, storage Storage, prefix string) (map[string
 func uploadFile(ctx context.Context, storage Storage, checkpointPath, key, filename string) error {
 	localPath := filepath.Join(checkpointPath, filepath.FromSlash(filename))
 
-	file, err := os.Open(localPath)
+	file, err := os.Open(localPath) // #nosec G304 -- The name comes from enumerating the locally created Pebble checkpoint.
 	if err != nil {
 		return fmt.Errorf("opening %s for upload: %w", filename, err)
 	}
@@ -483,7 +483,7 @@ func listCheckpointFiles(bucketID, dir string) (map[string]CheckpointFile, error
 // hashFile returns the hex-encoded sha256 of a file's contents, streamed so
 // memory stays bounded regardless of file size.
 func hashFile(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- Called only for paths enumerated in the locally created Pebble checkpoint.
 	if err != nil {
 		return "", err
 	}

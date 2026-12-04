@@ -18,7 +18,7 @@ func ReadTransactionState(ctx context.Context, reader dal.PebbleGetter, attrs *a
 	_, span := queryTracer.Start(ctx, "query.read_tx_state",
 		trace.WithAttributes(
 			attribute.String("ledger", ledgerName),
-			attribute.Int64("transaction_id", int64(txID)),
+			attribute.Int64("transaction_id", int64(txID)), // #nosec G115 -- The signed conversion is for the trace attribute only; the transaction ID remains unsigned.
 		))
 	defer span.End()
 

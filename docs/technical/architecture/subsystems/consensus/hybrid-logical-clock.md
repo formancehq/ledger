@@ -172,7 +172,7 @@ To detect this proactively, the `HealthChecker` periodically queries each peer's
 1. The leader's `HealthChecker` runs periodically (configured by `--health-check-interval`)
 2. For each peer, it calls `GetNodeTime` which returns the peer's `time.Now()` in microseconds
 3. The skew is computed using the midpoint of the RPC call as the local reference time (to account for network RTT)
-4. If `abs(localTime - remoteTime) > clockSkewThreshold`, the node logs a warning and the cluster is marked unhealthy
+4. If the absolute skew exceeds the threshold, or the peer reports a value outside the signed Unix microsecond range, the node logs an error and marks the cluster unhealthy.
 5. When unhealthy, the admission layer returns `ErrUnhealthy` for all write requests
 
 ### Configuration

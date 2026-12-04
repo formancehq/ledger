@@ -34,7 +34,7 @@ func resolveAccountHasAssetPrefix(ctx *compileCtx, c *commonpb.AccountHasAssetCo
 		return nil, err
 	}
 
-	return readstore.AccountByAssetPrefix(ctx.kb, ctx.ledgerName, c.GetAssetBase(), uint8(c.GetPrecision())), nil
+	return readstore.AccountByAssetPrefix(ctx.kb, ctx.ledgerName, c.GetAssetBase(), uint8(c.GetPrecision())), nil // #nosec G115 -- The forward and reverse compilers validate this filter leaf and check that its precision fits in a byte.
 }
 
 func resolveStringMetadataPrefix(ctx *compileCtx, mc *metadataCtx, cond *commonpb.StringCondition) ([]byte, error) {

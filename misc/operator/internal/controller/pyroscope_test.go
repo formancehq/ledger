@@ -30,6 +30,7 @@ func TestPyroscopeSecretReferences(t *testing.T) {
 			t.Parallel()
 			secret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{Name: "profiling", Namespace: "default"},
+				// #nosec G101 -- These synthetic credentials exercise Pyroscope redaction.
 				StringData: map[string]string{
 					"token":    "AUDIT_PYRO_TOKEN_9f261",
 					"password": "AUDIT_PYRO_PASSWORD_7a243",

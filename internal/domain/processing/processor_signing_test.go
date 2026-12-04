@@ -1,12 +1,14 @@
 package processing
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
@@ -45,6 +47,34 @@ func TestProcessRegisterSigningKey(t *testing.T) {
 	require.Equal(t, "key-001", regLog.GetKeyId())
 	require.Equal(t, []byte{0xAB, 0xCD}, regLog.GetPublicKey())
 	require.Equal(t, "parent-key", regLog.GetParentKeyId())
+}
+
+func TestProcessRegisterSigningKeyStrictCreate(t *testing.T) {
+	t.Parallel()
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
+			t.Parallel()
+			scope := NewMockScope(gomock.NewController(t))
+			scope.EXPECT().HasSigningKey("key-001").Return(existing)
+			if !existing {
+				scope.EXPECT().AddSigningKey("key-001", []byte{0xAB}, "parent")
+			}
+			ctx := &Context{Scope: scope, requiredCapabilities: []uint32{uint32(capabilities.StrictSigningKeyCreate)}}
+			payload, processErr := processRegisterSigningKey(&raftcmdpb.RegisterSigningKeyOrder{
+				KeyId: "key-001", PublicKey: []byte{0xAB}, ParentKeyId: "parent",
+			}, ctx)
+			if existing {
+				require.Nil(t, payload)
+				var duplicate *domain.ErrSigningKeyAlreadyExists
+				require.ErrorAs(t, processErr, &duplicate)
+				require.Equal(t, "key-001", duplicate.KeyID)
+
+				return
+			}
+			require.NoError(t, processErr)
+			require.Equal(t, "parent", payload.GetRegisterSigningKey().GetParentKeyId())
+		})
+	}
 }
 
 func TestProcessRevokeSigningKey_NoCascade(t *testing.T) {

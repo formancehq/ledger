@@ -397,11 +397,11 @@ func convertFromUint64(n uint64, target MetadataType) *MetadataValue {
 
 	case IsSignedType(target):
 		_, hi, _ := signedRange(target)
-		if n > uint64(hi) {
+		if n > uint64(hi) { // #nosec G115 -- signedRange supplies a nonnegative maximum for the target type; the comparison guards the signed conversion.
 			return NewNullValue(s)
 		}
 
-		return NewIntValue(int64(n))
+		return NewIntValue(int64(n)) // #nosec G115 -- signedRange supplies a nonnegative maximum for the target type; the comparison guards the signed conversion.
 
 	case IsUnsignedType(target):
 		hi, _ := unsignedRange(target)

@@ -66,7 +66,7 @@ func runExecute(cmd *cobra.Command, _ []string) error {
 
 	payload := &servicepb.ExecuteNumscriptPayload{}
 	if file != "" {
-		content, err := os.ReadFile(file)
+		content, err := os.ReadFile(file) // #nosec G304 -- The local CLI caller explicitly selects the Numscript file.
 		if err != nil {
 			return fmt.Errorf("reading Numscript file %q: %w", file, err)
 		}

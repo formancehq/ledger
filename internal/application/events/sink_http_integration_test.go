@@ -163,7 +163,7 @@ func TestHTTPSinkIntegration_PublishAndReceive(t *testing.T) {
 func TestHTTPSinkIntegration_HMACSignature(t *testing.T) {
 	t.Parallel()
 
-	const secret = "test-webhook-secret"
+	const secret = "test-webhook-secret" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 
 	receiver := &webhookReceiver{}
 

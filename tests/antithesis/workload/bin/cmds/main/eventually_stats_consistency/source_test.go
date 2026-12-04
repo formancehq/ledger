@@ -314,11 +314,11 @@ func TestCaptureSourceRejectsRepeatedCursors(t *testing.T) {
 		t.Run(collection, func(t *testing.T) {
 			t.Parallel()
 			server := sourceTestSingleLedger("ledger", nil, 2)
-			var pages atomic.Uint64
+			var pages atomic.Uint32
 			if collection == "ledgers" {
 				server.listLedgersFn = func(_ *servicepb.ListLedgersRequest, stream servicepb.BucketService_ListLedgersServer) error {
 					page := pages.Add(1)
-					if err := stream.Send(&commonpb.LedgerInfo{Name: fmt.Sprintf("ledger-%d", page), Id: uint32(page)}); err != nil {
+					if err := stream.Send(&commonpb.LedgerInfo{Name: fmt.Sprintf("ledger-%d", page), Id: page}); err != nil {
 						return err
 					}
 					stream.SetTrailer(metadata.Pairs("x-next-cursor", "ledger-1"))
@@ -328,7 +328,7 @@ func TestCaptureSourceRejectsRepeatedCursors(t *testing.T) {
 			} else {
 				server.listLogsFn = func(_ *servicepb.ListLogsRequest, stream servicepb.BucketService_ListLogsServer) error {
 					page := pages.Add(1)
-					if err := stream.Send(sourceTestCreatedLog("ledger", page, page, 1)); err != nil {
+					if err := stream.Send(sourceTestCreatedLog("ledger", uint64(page), uint64(page), 1)); err != nil {
 						return err
 					}
 					stream.SetTrailer(metadata.Pairs("x-next-cursor", "1"))
@@ -340,7 +340,7 @@ func TestCaptureSourceRejectsRepeatedCursors(t *testing.T) {
 			require.ErrorContains(t, err, "invalid or repeated pagination cursor")
 			require.Nil(t, got)
 			require.Zero(t, horizon)
-			require.Equal(t, uint64(2), pages.Load(), "repeated token must terminate pagination")
+			require.Equal(t, uint32(2), pages.Load(), "repeated token must terminate pagination")
 		})
 	}
 }

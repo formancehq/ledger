@@ -207,9 +207,9 @@ func TestProposalPayloadCompatibilityProbe(t *testing.T) {
 	if oraclePath := os.Getenv("LEDGER_PROPOSAL_PROBE_AUDIT_ORACLE"); oraclePath != "" {
 		switch os.Getenv("LEDGER_PROPOSAL_PROBE_AUDIT_ORACLE_MODE") {
 		case "write":
-			require.NoError(t, os.WriteFile(oraclePath, historicalAuditHashes, 0o600))
+			require.NoError(t, os.WriteFile(oraclePath, historicalAuditHashes, 0o600)) // #nosec G703 -- The local compatibility test runner supplies its oracle output file.
 		case "check":
-			expectedHashes, err := os.ReadFile(oraclePath)
+			expectedHashes, err := os.ReadFile(oraclePath) // #nosec G703 -- The local compatibility test runner supplies its oracle input file.
 			require.NoError(t, err)
 			require.Equal(t, expectedHashes, historicalAuditHashes, "historical RC.3 audit hashes diverged")
 		default:

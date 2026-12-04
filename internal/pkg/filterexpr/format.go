@@ -156,8 +156,8 @@ func formatUintRange(field string, uc *commonpb.UintCondition, render func(uint6
 }
 
 // renderParam renders a parameter reference as `$name`. A name the textual
-// grammar cannot read back as one Ident (admission refuses it now, older data
-// may hold it) renders as `$<invalid param "...">` instead, which the parser
+// grammar cannot read back as one parameter token (admission refuses it now;
+// older data may hold it) renders as `$<invalid param "...">` instead, which the parser
 // rejects: export/apply then fails loudly rather than re-creating a filter
 // whose name was spliced into extra conditions.
 func renderParam(name string) string {

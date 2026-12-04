@@ -374,7 +374,7 @@ func fullComplete(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal)
 			LastLogSequence:   result.LastLogSequence,
 			LastAuditSequence: result.LastAuditSequence,
 			LastAppliedIndex:  result.LastAppliedIndex,
-			FilesUploaded:     uint64(result.FilesUploaded),
+			FilesUploaded:     uint64(result.FilesUploaded), // #nosec G115 -- The result counts successful file uploads and cannot be negative.
 		}},
 	})
 }

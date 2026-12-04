@@ -681,7 +681,7 @@ func writeFixture(t *testing.T, repo, path, content string) {
 
 	full := filepath.Join(repo, filepath.FromSlash(path))
 	require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
-	require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
+	require.NoError(t, os.WriteFile(full, []byte(content), 0o644)) // #nosec G703 -- The test writes a named fixture under its temporary repository.
 }
 
 func runGit(t *testing.T, repo string, args ...string) {

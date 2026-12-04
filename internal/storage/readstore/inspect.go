@@ -270,12 +270,12 @@ func InspectIndex(params InspectParams) (*InspectResult, error) {
 
 // inspectPageSize applies the default to an unset page size and caps it at
 // MaxInspectPageSize, so HTTP and gRPC callers share one bound.
-func inspectPageSize(requested uint32) uint32 {
+func inspectPageSize(requested uint32) int {
 	if requested == 0 {
 		return defaultPageSize
 	}
 
-	return min(requested, MaxInspectPageSize)
+	return int(min(requested, MaxInspectPageSize)) // #nosec G115 -- The page size is capped at 10,000.
 }
 
 // inspectDistinctValues scans the metadata index and collects unique values with pagination.
@@ -305,7 +305,7 @@ func inspectDistinctValues(params InspectParams) (*InspectResult, error) {
 			return true
 		}
 
-		if uint32(len(result.Values)) >= pageSize {
+		if len(result.Values) >= pageSize {
 			result.HasMore = true
 
 			return false
@@ -364,7 +364,7 @@ func inspectFacets(params InspectParams) (*InspectResult, error) {
 
 		// Emit previous facet if any.
 		if currentValue != nil {
-			if uint32(len(result.Facets)) >= pageSize {
+			if len(result.Facets) >= pageSize {
 				result.HasMore = true
 
 				return false
@@ -392,7 +392,7 @@ func inspectFacets(params InspectParams) (*InspectResult, error) {
 
 	// Emit last facet.
 	if currentValue != nil && !result.HasMore {
-		if uint32(len(result.Facets)) < pageSize {
+		if len(result.Facets) < pageSize {
 			result.Facets = append(result.Facets, InspectFacetEntry{Value: currentValue, Count: currentCount})
 			result.markValue(prevValueBytes)
 		} else {

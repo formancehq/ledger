@@ -3,6 +3,7 @@ package readstore
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -197,6 +198,35 @@ func (wb *WriteBatch) DeleteReverseMapRange(start, end []byte) error {
 		if bytes.Compare(keyBytes, start) >= 0 && bytes.Compare(keyBytes, end) < 0 {
 			wb.rmapOverlay[key] = nil
 		}
+	}
+
+	return nil
+}
+
+// DeleteLedgerIndexes removes all read index data for ledgerName in this
+// batch. The reverse-map range goes through DeleteReverseMapRange, so a
+// ReverseMapOverlay lookup later in the same batch reports those rows
+// deleted. A Get on committed state cannot see the uncommitted tombstone. A
+// same-name ledger recreated in this batch could otherwise read the deleted
+// incarnation's value and skip writing an equal value; the tombstone would
+// then remove the old row at commit and leave the new ledger without it.
+func (wb *WriteBatch) DeleteLedgerIndexes(ledgerName string) error {
+	for _, prefix := range ledgerScopedPrefixes {
+		start, end := ledgerPrefixRange(prefix, ledgerName)
+
+		if len(prefix) == 1 && prefix[0] == PrefixReverseMap {
+			if err := wb.DeleteReverseMapRange(start, end); err != nil {
+				return fmt.Errorf("deleting readstore prefix %x for ledger %q: %w", prefix, ledgerName, err)
+			}
+
+			continue
+		}
+
+		if err := wb.batch.DeleteRangeNoSync(start, end); err != nil {
+			return fmt.Errorf("deleting readstore prefix %x for ledger %q: %w", prefix, ledgerName, err)
+		}
+
+		wb.count++
 	}
 
 	return nil

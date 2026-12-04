@@ -20,6 +20,24 @@ the branch is reached. Evidence must distinguish those cases and show that a
 same-key retry after repair can establish one definitive outcome, while a
 same-key retry of an earlier committed outcome does not execute it again.
 
+## Historical retries with missing posting amounts
+
+An old keyed transaction may contain a committed posting without an amount;
+its historical apply interpretation is zero. New admission requires amount
+presence before the FSM's retained-key lookup. Retrying the identical omitted
+payload under a retained key now returns `VALIDATION` before proposal, even
+when the old outcome is frozen. It cannot recover that outcome by replaying the
+same invalid request. Adding an explicit zero changes the business payload and
+may conflict with the retained key; it must not silently replay the old result.
+This is a client-facing compatibility limit, not a change to historical apply.
+
+The evidence oracle must separate that historical case from a fresh invalid
+request. A fresh missing-amount rejection creates no proposal, audit entry or
+idempotency row, so a corrected explicit-zero request can reuse its key. Test
+the historical case with an actual retained pre-change outcome through real
+admission and inspect both the response and durable records; the fresh-case
+regression alone cannot prove the historical retry behavior.
+
 ## Forwarded preload gaps inside a keyed batch
 
 Admission forwards a keyed order whose dependency discovery failed, marked
@@ -188,3 +206,30 @@ API boundary owns conversion/output fidelity; authentication owns scopes and
 caller capture; idempotency owns durable atomicity and retry identity; signed
 response integrity owns the returned cryptographic proof. Deduplicate by the
 mechanism that must change, not by the number of affected operations.
+
+## Dedicated HTTP mutation keys (EN-3286)
+
+Seven single-request HTTP mutations now forward the optional `Idempotency-Key`
+header as the existing Apply batch identity: account-type add/remove, metadata
+field-type set/remove, default enforcement-mode set, and prepared-query
+update/delete. Check every handler and its OpenAPI operation for the header.
+An absent key retains at-least-once retry behavior; an HTTP request rejected
+before Apply must not consume a key. A prepared-query update with explicit
+`filter: null` reaches Apply with its key, while the current HTTP contract
+rejects an omitted filter before Apply.
+
+The representative real-node control is
+`tests/e2e/business/http_idempotency_en3286_test.go`. Add an account type with a
+key, replay the same request, remove it with another key, then replay the old
+add: the type must stay absent. Recreate it under a fresh key, replay the old
+remove, and verify the replacement remains. Reusing the add key with a changed
+pattern must return `IDEMPOTENCY_KEY_CONFLICT`, preserve the original frozen
+outcome, and leave business state unchanged. Compare audit sequence or entries
+around each identical replay: a second audit entry is a duplicate effect even
+if the HTTP status matches. The current E2E control proves business-state
+non-reapplication and conflict; the audit-entry comparison is an additional
+oracle for future audits. A mocked Apply forwarding test cannot establish
+durable replay. Investigate the other five routes for their own state effects
+when a route-specific failure is suspected.
+
+See [the HTTP identity contract](../architecture/subsystems/api/http-api.md#bulk-identity-and-response-contract).

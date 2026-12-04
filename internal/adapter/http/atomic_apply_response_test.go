@@ -14,7 +14,7 @@ import (
 
 func TestAtomicApplyResponseRedactsSinkCredentialsAndSignaturePayload(t *testing.T) {
 	t.Parallel()
-	const secret = "reusable-credential-value"
+	const secret = "reusable-credential-value" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 	config := &commonpb.SinkConfig{Name: "webhook", Type: &commonpb.SinkConfig_Http{Http: &commonpb.HttpSinkConfig{Endpoint: "https://example.com/events", Secret: secret}}}
 	log := &commonpb.Log{Sequence: 7, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_AddedEventsSink{AddedEventsSink: &commonpb.AddedEventsSinkLog{Config: config}}}, ResponseSignature: &signaturepb.SignedLog{Payload: []byte(secret)}}
 	encoded, err := jsonv2.Marshal(atomicApplyResponse(&servicepb.ApplyResponse{Logs: []*commonpb.Log{log}}))
@@ -29,7 +29,7 @@ func TestAtomicApplyResponseRedactsSinkCredentialsAndSignaturePayload(t *testing
 
 func TestAtomicApplyResponseRedactsMirrorCredentialsAndSignaturePayload(t *testing.T) {
 	t.Parallel()
-	const secret = "mirror-credential-value"
+	const secret = "mirror-credential-value" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 	for _, tc := range []struct {
 		source *commonpb.MirrorSourceConfig
 		marker string

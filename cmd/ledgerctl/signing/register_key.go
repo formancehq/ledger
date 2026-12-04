@@ -133,7 +133,7 @@ func loadPublicKey(cmd *cobra.Command) (ed25519.PublicKey, error) {
 		return ed25519.PublicKey(decoded), nil
 	}
 
-	data, err := os.ReadFile(filePath)
+	data, err := os.ReadFile(filePath) // #nosec G304 -- The local CLI caller explicitly selects the public key file.
 	if err != nil {
 		return nil, fmt.Errorf("failed to read public key file: %w", err)
 	}

@@ -112,8 +112,8 @@ func requestScopeCases() map[string]scopeCase {
 		"create_ledger":  {&servicepb.Request{Type: &servicepb.Request_CreateLedger{}}, ScopeLedgersWrite},
 		"delete_ledger":  {&servicepb.Request{Type: &servicepb.Request_DeleteLedger{}}, ScopeLedgersWrite},
 		"promote_ledger": {&servicepb.Request{Type: &servicepb.Request_PromoteLedger{}}, ScopeLedgersWrite},
-		"create_index":   {&servicepb.Request{Type: &servicepb.Request_CreateIndex{}}, ScopeLedgersWrite},
-		"drop_index":     {&servicepb.Request{Type: &servicepb.Request_DropIndex{}}, ScopeLedgersWrite},
+		"create_index":   {&servicepb.Request{Type: &servicepb.Request_CreateIndex{}}, ScopeIndexesWrite},
+		"drop_index":     {&servicepb.Request{Type: &servicepb.Request_DropIndex{}}, ScopeIndexesWrite},
 		"save_numscript": {&servicepb.Request{Type: &servicepb.Request_SaveNumscript{}}, ScopeLedgersWrite},
 
 		// Cluster operations — ClusterService requires ledger:WriteCluster

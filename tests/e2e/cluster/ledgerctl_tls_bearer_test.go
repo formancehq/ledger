@@ -50,7 +50,7 @@ var _ = Describe("ledgerctl TLS bearer against tls-mode=required", Ordered, func
 		var authKeysPath string
 		var err error
 		operatorPriv, authKeysPath, err = writeEd25519KeysConfig(certDir, operatorKeyID, []string{
-			"ledger:ReadLedger", "ledger:WriteLedger", "ledger:WriteMetadata", "ledger:ReadOps", "ledger:WriteOps", "ledger:ReadCluster", "ledger:WriteCluster",
+			"ledger:ReadLedger", "ledger:WriteLedger", "ledger:WriteMetadata", "ledger:ReadOps", "ledger:WriteOps", "ledger:ReadIndexes", "ledger:WriteIndexes", "ledger:ReadCluster", "ledger:WriteCluster",
 		})
 		Expect(err).To(Succeed())
 		certs, err = testserver.GenerateTestCerts(certDir)
@@ -118,7 +118,7 @@ var _ = Describe("ledgerctl TLS bearer against tls-mode=required", Ordered, func
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		token, err := signEdDSAJWT(operatorPriv, operatorKeyID, makeEdDSAClaims(
-			"ledger:ReadLedger", "ledger:WriteLedger", "ledger:WriteMetadata", "ledger:ReadOps", "ledger:WriteOps", "ledger:ReadCluster", "ledger:WriteCluster",
+			"ledger:ReadLedger", "ledger:WriteLedger", "ledger:WriteMetadata", "ledger:ReadOps", "ledger:WriteOps", "ledger:ReadIndexes", "ledger:WriteIndexes", "ledger:ReadCluster", "ledger:WriteCluster",
 		))
 		Expect(err).To(Succeed())
 		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
@@ -142,7 +142,7 @@ var _ = Describe("ledgerctl TLS bearer against tls-mode=required", Ordered, func
 		Expect(err).To(Succeed())
 		DeferCleanup(func() { _ = conn.Close() })
 		token, err := signEdDSAJWT(operatorPriv, operatorKeyID, makeEdDSAClaims(
-			"ledger:ReadLedger", "ledger:WriteLedger", "ledger:WriteMetadata", "ledger:ReadOps", "ledger:WriteOps", "ledger:ReadCluster", "ledger:WriteCluster"))
+			"ledger:ReadLedger", "ledger:WriteLedger", "ledger:WriteMetadata", "ledger:ReadOps", "ledger:WriteOps", "ledger:ReadIndexes", "ledger:WriteIndexes", "ledger:ReadCluster", "ledger:WriteCluster"))
 		Expect(err).To(Succeed())
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

@@ -26,29 +26,18 @@ import (
 // this via the SelectorImmutable status condition and skips the reconcile.
 var errSelectorDrift = errors.New("selector drift detected")
 
-// pruneDisabledOptionalServices deletes HeadlessService / GrpcService when
-// the new spec marks them disabled. Runs BEFORE validateSelectorImmutability
+// pruneDisabledOptionalServices deletes the optional gRPC Service and Ingress
+// when the new spec marks them disabled. Runs BEFORE validateSelectorImmutability
 // so a single edit that both disables an optional Service and changes
 // additionalLabels does not leave a stale Service zombie when the drift on
 // the primary Service / StatefulSet aborts the rest of the reconcile loop.
 //
 // Safe to call before the main reconcile pass: the canonical deletion paths
-// live in reconcileHeadlessService / reconcileGrpcService and remain in place
-// for the steady state — this is just a pre-pass that mirrors them under the
-// drift-guard's nose.
+// remain in place for the steady state. This pre-pass mirrors them under the
+// drift guard's nose.
 func (r *ClusterReconciler) pruneDisabledOptionalServices(
 	ctx context.Context, ledger *ledgerv1alpha1.Cluster,
 ) error {
-	if ledger.Spec.HeadlessService.Enabled != nil && !*ledger.Spec.HeadlessService.Enabled && ledger.Status.Upgrade == nil {
-		if err := r.deleteIfExists(ctx, ledger, &corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      headlessServiceName(ledger.Name),
-				Namespace: ledger.Namespace,
-			},
-		}); err != nil {
-			return fmt.Errorf("pruning disabled HeadlessService: %w", err)
-		}
-	}
 	if ledger.Spec.IngressGrpc == nil || !ledger.Spec.IngressGrpc.Enabled {
 		if err := r.deleteIfExists(ctx, ledger, &corev1.Service{
 			ObjectMeta: metav1.ObjectMeta{
@@ -120,12 +109,11 @@ func (r *ClusterReconciler) validateSelectorImmutability(
 		}
 	}
 
-	headlessWanted := ledger.Spec.HeadlessService.Enabled == nil || *ledger.Spec.HeadlessService.Enabled
 	grpcWanted := ledger.Spec.IngressGrpc != nil && ledger.Spec.IngressGrpc.Enabled
 
 	checks := []check{
 		{"Service", resourceName(ledger.Name), true, getService(resourceName(ledger.Name))},
-		{"HeadlessService", headlessServiceName(ledger.Name), headlessWanted, getService(headlessServiceName(ledger.Name))},
+		{"HeadlessService", headlessServiceName(ledger.Name), true, getService(headlessServiceName(ledger.Name))},
 		{"GrpcService", grpcServiceName(ledger.Name), grpcWanted, getService(grpcServiceName(ledger.Name))},
 		{"StatefulSet", resourceName(ledger.Name), true, func() (map[string]string, bool, error) {
 			sts := &appsv1.StatefulSet{}

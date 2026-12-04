@@ -60,7 +60,7 @@ func TestHealthCheckIntervalStartup(t *testing.T) {
 			args := []string{"-test.run=^TestHealthCheckIntervalStartup$", "--", "run",
 				"--node-id=1", "--cluster-id=health-interval-test", "--health-wal-resume-threshold=0"}
 			args = append(args, tt.flags...)
-			command := exec.CommandContext(ctx, os.Args[0], args...)
+			command := exec.CommandContext(ctx, os.Args[0], args...) // #nosec G702 -- The test re-executes its own binary with test-owned arguments.
 			// Exclude ambient server configuration so only this case's selected
 			// interval and explicit CLI flags can influence validation.
 			command.Env = []string{helperEnv + "=1", "HEALTH_CHECK_INTERVAL=" + tt.env}

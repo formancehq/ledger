@@ -59,7 +59,7 @@ func (r rejectingHTTPMirrorTransport) RoundTrip(*http.Request) (*http.Response, 
 // The source, worker, FSM and reads are real; only Raft transport is replaced.
 func TestWorker_MalformedURLDoesNotDisclosePassword(t *testing.T) {
 	t.Parallel()
-	const password = "AUDIT_MIRROR_PASS_52c91"
+	const password = "AUDIT_MIRROR_PASS_52c91" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 	const ledgerName = "audit-mirror"
 	const diagnostic = "parsing URL: invalid mirror source URL"
 	ctx, cancel := context.WithTimeout(internalauth.WithSystemActor(context.Background(), commands.ComponentMirror), 10*time.Second)

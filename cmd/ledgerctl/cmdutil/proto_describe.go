@@ -100,7 +100,7 @@ func collectScalarFieldPairs(msg protoreflect.Message, verbose bool, pairs *[][2
 				*pairs = append(*pairs, [2]string{fd.JSONName(), t.Format(time.RFC3339)})
 			case "common.Timestamp":
 				micros := innerMsg.Get(innerMsg.Descriptor().Fields().ByName("data")).Uint()
-				t := time.UnixMicro(int64(micros))
+				t := time.UnixMicro(int64(micros)) // #nosec G115 -- Ledger timestamps encode Unix microseconds from signed time.Time values.
 				*pairs = append(*pairs, [2]string{fd.JSONName(), t.UTC().Format(time.RFC3339)})
 			default:
 				collectScalarFieldPairs(innerMsg, verbose, pairs)

@@ -38,7 +38,7 @@ func CheckpointDirReady(dirPath string) bool {
 func MarkCheckpointReady(dirPath string) error {
 	markerPath := filepath.Join(dirPath, checkpointReadyMarker)
 
-	f, err := os.OpenFile(markerPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+	f, err := os.OpenFile(markerPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) // #nosec G304 -- A fixed marker name under the local checkpoint directory.
 	if err != nil {
 		return fmt.Errorf("creating readiness marker: %w", err)
 	}
@@ -58,7 +58,7 @@ func MarkCheckpointReady(dirPath string) error {
 
 // FsyncDir fsyncs a directory so a rename/create inside it is durable.
 func FsyncDir(dirPath string) error {
-	d, err := os.Open(dirPath)
+	d, err := os.Open(dirPath) // #nosec G304 -- The caller supplies a local store directory for fsync.
 	if err != nil {
 		return fmt.Errorf("opening dir for fsync: %w", err)
 	}

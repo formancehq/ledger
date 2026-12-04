@@ -1,1 +1,32 @@
 * @gfyrag @Azorlogh @paul-nicolas @flemzord
+
+# Documentation and tests may be approved by NumaryBot.
+/docs/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+*.md @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+/tests/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+/misc/operator/e2e/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+/pkg/testserver/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+/internal/pkg/antithesistest/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+/internal/storage/wal/waltest/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+*_test.go @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+test_*.py @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+*_test.py @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+*.test.js @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+*.test.ts @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+*.spec.js @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+*.spec.ts @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+/scripts/ai-bugfix-gate-test @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+
+# Keep repository policy and workflows with the human owners.
+AGENTS.md @gfyrag @Azorlogh @paul-nicolas @flemzord
+CLAUDE.md @gfyrag @Azorlogh @paul-nicolas @flemzord
+/.claude/ @gfyrag @Azorlogh @paul-nicolas @flemzord
+/.github/ @gfyrag @Azorlogh @paul-nicolas @flemzord
+
+# Development Pulumi projects and the Antithesis test suite.
+/misc/devenv/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+/tests/perf/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+/tests/antithesis/ @NumaryBot @gfyrag @Azorlogh @paul-nicolas @flemzord
+
+# Upgrade tests execute with release credentials and remain human-owned.
+/tests/upgrade/ @gfyrag @Azorlogh @paul-nicolas @flemzord

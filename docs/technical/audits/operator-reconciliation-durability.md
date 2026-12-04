@@ -18,6 +18,24 @@ Filtered or internal logs can advance the cursor without external delivery;
 
 ## Reachability and proof
 
+For Credentials Secret identity, require the Secret UID recorded in prior
+Credentials status as well as the current controller reference. A controller
+reference alone is caller-supplied and cannot prove authorship. Legacy Secrets
+without recorded UIDs require prior status key identity, seed/public-key
+consistency, and an exact prior status reference for a replica. For a new key,
+check that the key ID and bootstrap marker reach status before the first seed
+write, and that a retry after partial distribution or a final status failure
+authenticates previously created Secrets before recording their UIDs. An
+ambiguous canonical Create result must not rotate the pending key identity if
+the next read is NotFound. Check canonical creation,
+replica update, no-target cleanup, finalizer deletion, same-name recreation,
+label repair on a current-UID owned Secret, and UID-preconditioned deletion
+separately. Prior status references may find owned replicas after label drift;
+verify them again before cleanup. A label or derived name is not
+ownership proof. Record whether an unverified Secret blocks distribution or is
+left alone outside desired namespaces; do not treat manual recovery as an
+automatic upgrade path.
+
 For each hypothesis, establish all of the following from the audited SHA:
 
 1. **Entry and identity:** an admitted CR, supported spec edit, deletion, child
@@ -146,6 +164,23 @@ future edits as retrospective identity recovery, external ownership proof, or
 fencing against a Cluster recreated under the same name. Ledger cleanup remains
 best-effort after target selection; endpoint/exec failure can leave the external
 ledger after finalizer removal.
+## Reversible suspension boundary
+
+Trace `Cluster.spec.disabled` through the durable suspension status, replicated
+maintenance entry, per-voter barrier observation, StatefulSet zero-replica
+update, PVC owner references and resumption. Distinguish an operator restart
+from a Ledger process restart and a graceful Pod termination from a power
+loss. The oracle is the same Cluster UID/ID, original voter identities and PVC
+UIDs, pre-stop data, and write admission after verified recovery; a `Ready`
+Pod or `Suspended` string alone is insufficient. Running BackupRuns hold the
+stop barrier, while new runs must not start after suspension intent is visible.
+Check `SuspensionBlocked` paths with Pods still running and already-stopped
+paths that must remain blocked until their original volumes return.
+
+The operator owns Kubernetes transitions and barrier observation. Raft WAL
+sync, Pebble replay and process reopening are proved in the adjacent Raft,
+storage and process-boundary domains; cite their actual code and evidence when
+a control-plane conclusion depends on them.
 
 ## Backup Secret delivery boundary
 

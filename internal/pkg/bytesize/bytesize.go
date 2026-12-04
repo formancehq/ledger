@@ -121,7 +121,7 @@ func (b ByteSize) Int() int { return int(b) }
 func (b ByteSize) Int64() int64 { return int64(b) }
 
 // Uint64 returns the byte size as a uint64.
-func (b ByteSize) Uint64() uint64 { return uint64(b) }
+func (b ByteSize) Uint64() uint64 { return uint64(b) } // #nosec G115 -- ByteSize flag parsing accepts only nonnegative sizes.
 
 // byteSizeValue implements pflag.Value for ByteSize flags.
 type byteSizeValue struct {

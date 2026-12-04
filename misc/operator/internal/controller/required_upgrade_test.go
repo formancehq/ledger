@@ -49,6 +49,10 @@ func TestMandatoryStopVersionBoundary(t *testing.T) {
 		{"v3.0.0-rc.1", "v3.0.0-rc.3", false}, // Admission still rejects the RC jump.
 		{"v3.0.0-rc.3", "v3.0.0-rc.4", true},
 		{"v3.0.0-rc.4", "v3.0.0-rc.5", true},
+		{"v3.0.0-rc.4.dev.1.gabcdef0", "v3.0.0-rc.5.dev.1.gabcdef0", true},
+		{"v3.0.0-rc.5.dev.35.g0b3cb38", "v3.0.0-rc.5.dev.36.g311dcf2d", false},
+		{"v3.0.0-rc.5.dev.35.g0b3cb38", "v3.0.0-rc.5", false},
+		{"v3.0.0-rc.4", "v3.0.0-rc.4.dev.1.gabcdef0", false},
 		{"v3.0.0-rc.2", "v3.0.0-rc.4", true}, // Selection crosses the boundary; admission still rejects the RC jump.
 		{"v3.0.0-rc.3", "v3.0.0-rc.3", false},
 		{"v3.0.0-rc.4", "v3.0.0-rc.3", false},
@@ -130,12 +134,8 @@ func TestStoppedUpgradeRepairsDependenciesBeforeWorkloadGate(t *testing.T) {
 		}
 	}
 
-	// Disabling the Service mid-upgrade must not delete the DNS dependency
-	// needed to recover the already-entered stopped upgrade.
-	current := &ledgerv1alpha1.Cluster{}
-	require.NoError(t, c.Get(ctx, key, current))
-	current.Spec.HeadlessService.Enabled = new(bool)
-	require.NoError(t, c.Update(ctx, current))
+	// A stopped upgrade repairs the headless DNS dependency even after it is
+	// deleted externally.
 	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
 	require.ErrorContains(t, err, "source StatefulSet disappeared before drain preflight")
 	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: headlessServiceName(cluster.Name), Namespace: cluster.Namespace}, &corev1.Service{}))
@@ -148,19 +148,6 @@ func TestStoppedUpgradeRepairsDependenciesBeforeWorkloadGate(t *testing.T) {
 	_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
 	require.ErrorContains(t, err, "source StatefulSet disappeared before drain preflight")
 	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: authKeysConfigMapName(cluster.Name), Namespace: cluster.Namespace}, &corev1.ConfigMap{}))
-}
-
-func TestStoppedUpgradeRequiresHeadlessService(t *testing.T) {
-	t.Parallel()
-	cluster := newMinimalCluster()
-	cluster.Spec.Image.Tag = "v3.0.0-rc.4"
-	cluster.Spec.HeadlessService.Enabled = new(bool)
-	sts := rcStatefulSet("ghcr.io/formancehq/ledger:v3.0.0-rc.3", true)
-	r := &ClusterReconciler{stopVersions: testStopVersions}
-	proceed, _, err := r.reconcileRequiredUpgrade(context.Background(), cluster, sts)
-	require.False(t, proceed)
-	require.ErrorContains(t, err, "spec.headlessService.enabled to remain true")
-	require.Nil(t, cluster.Status.Upgrade)
 }
 
 func TestStoppedUpgradeRejectsUnidentifiedSource(t *testing.T) {

@@ -112,7 +112,7 @@ func VerifyResponseLog(log *commonpb.Log, publicKey ed25519.PublicKey) error {
 // LoadSeedFromFile reads an Ed25519 seed from a file.
 // The file may contain 32 raw bytes or a 64-char hex-encoded string.
 func LoadSeedFromFile(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- The local operator configures this signing key path.
 	if err != nil {
 		return nil, fmt.Errorf("reading seed file: %w", err)
 	}
@@ -135,7 +135,7 @@ func LoadSeedFromFile(path string) ([]byte, error) {
 // LoadPublicKeyFromFile reads an Ed25519 public key from a file.
 // The file may contain 32 raw bytes or a 64-char hex-encoded string.
 func LoadPublicKeyFromFile(path string) (ed25519.PublicKey, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- The local operator configures this signing key path.
 	if err != nil {
 		return nil, fmt.Errorf("reading public key file: %w", err)
 	}

@@ -107,7 +107,7 @@ func buildClientTLSConfig(caCertPath, serverName string) (*tls.Config, error) {
 	}
 
 	if caCertPath != "" {
-		caPEM, err := os.ReadFile(caCertPath)
+		caPEM, err := os.ReadFile(caCertPath) // #nosec G304 -- The local CLI caller configures the trusted CA path.
 		if err != nil {
 			return nil, fmt.Errorf("reading CA cert: %w", err)
 		}

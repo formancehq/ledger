@@ -26,7 +26,7 @@ const (
 	PyroscopeApplicationNameFlag = "pyroscope-application-name"
 
 	// PyroscopeAuthTokenFlag sets the authentication token for Pyroscope.
-	PyroscopeAuthTokenFlag = "pyroscope-auth-token"
+	PyroscopeAuthTokenFlag = "pyroscope-auth-token" // #nosec G101 -- This constant is the flag name; the operator supplies the token.
 
 	// PyroscopeTenantIDFlag sets the tenant ID for multi-tenant Pyroscope.
 	PyroscopeTenantIDFlag = "pyroscope-tenant-id"
@@ -35,7 +35,7 @@ const (
 	PyroscopeBasicAuthUserFlag = "pyroscope-basic-auth-user"
 
 	// PyroscopeBasicAuthPasswordFlag sets the basic auth password.
-	PyroscopeBasicAuthPasswordFlag = "pyroscope-basic-auth-password"
+	PyroscopeBasicAuthPasswordFlag = "pyroscope-basic-auth-password" // #nosec G101 -- This constant is the flag name; the operator supplies the password.
 
 	// PyroscopeUploadRateFlag sets the profile upload rate.
 	PyroscopeUploadRateFlag = "pyroscope-upload-rate"

@@ -265,6 +265,7 @@ func decideVolumeExpansion(
 		if measurement.UsedBytes > decision.MaxUsedBytes {
 			decision.MaxUsedBytes = measurement.UsedBytes
 		}
+		// #nosec G115 -- resolveVolumeExpansionPolicy bounds thresholdPercent to 1–99.
 		minimumUsed := ceilMultiplyDivideUint64(measurement.TotalBytes, uint64(policy.ThresholdPercent), 100)
 		if measurement.UsedBytes >= minimumUsed {
 			thresholdExceeded = true
@@ -291,10 +292,11 @@ func decideVolumeExpansion(
 	if increment := policy.MinimumIncrement.Value(); increment < maximumBytes-decision.LargestRequestBytes {
 		minimumTarget = decision.LargestRequestBytes + increment
 	}
+	// #nosec G115 -- resolveVolumeExpansionPolicy bounds targetPercent to 1–98.
 	usageTarget := ceilMultiplyDivideUint64(decision.MaxUsedBytes, 100, uint64(policy.TargetPercent))
 	usageTargetBytes := maximumBytes
-	if usageTarget < uint64(maximumBytes) {
-		usageTargetBytes = int64(usageTarget)
+	if usageTarget <= math.MaxInt64 {
+		usageTargetBytes = min(int64(usageTarget), maximumBytes)
 	}
 	targetBytes := min(roundUpToGiB(max(minimumTarget, usageTargetBytes)), maximumBytes)
 

@@ -1,0 +1,11 @@
+name: Upload Go test outcomes
+description: Preserve test results for this job and workflow attempt.
+runs:
+  using: composite
+  steps:
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: go-test-results-${{ github.job }}-attempt-${{ github.run_attempt }}
+        path: ${{ env.GO_TEST_REPORT_DIR }}/*.jsonl
+        retention-days: 7
+        if-no-files-found: ignore

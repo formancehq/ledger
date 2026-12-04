@@ -146,6 +146,7 @@ func runGetKey(cmd *cobra.Command, opts *cmdutil.Options, f *getKeyFlags, args [
 		}
 
 		pubKeyPath := filepath.Join(f.outputDir, "pubkey.hex")
+		// #nosec G306 -- pubkey.hex contains only the intentionally shareable Ed25519 public key.
 		if err := os.WriteFile(pubKeyPath, []byte(pubKeyHex), 0o644); err != nil {
 			return fmt.Errorf("writing pubkey.hex: %w", err)
 		}

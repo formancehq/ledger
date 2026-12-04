@@ -7,11 +7,12 @@ import (
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.SerializableError) {
+func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
 	boundaries := ctx.Boundaries
 	s := ctx.Scope
 	info := ctx.LedgerInfo
@@ -105,7 +106,11 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	// (account, asset, color) on the way out, so they must return under the same bucket.
 	revertPostings := make([]*commonpb.Posting, len(originalPostings))
 	for i, originalPosting := range originalPostings {
-		revertPostings[i] = &commonpb.Posting{
+		index := i
+		if ctx.hasCapability(capabilities.RevertReversePostingOrder) {
+			index = len(originalPostings) - 1 - i
+		}
+		revertPostings[index] = &commonpb.Posting{
 			Source:      originalPosting.GetDestination(),
 			Destination: originalPosting.GetSource(),
 			Amount:      originalPosting.GetAmount(),
@@ -253,7 +258,7 @@ func checkRevertTargetObservation(
 	transactionID uint64,
 	originalPostings []*commonpb.Posting,
 	ctx *Context,
-) domain.SerializableError {
+) domain.Describable {
 	expected := ctx.RevertTargetDigest
 	if len(expected) == 0 {
 		return &domain.ErrInvalidExecutionPlan{

@@ -53,14 +53,14 @@ func replaceBinary(srcPath string) (string, error) {
 }
 
 func copyReplacement(srcPath, dstPath string, mode os.FileMode) error {
-	src, err := os.Open(srcPath)
+	src, err := os.Open(srcPath) // #nosec G304 -- Both paths refer to private temporary files created by the local upgrade command.
 	if err != nil {
 		return fmt.Errorf("opening new binary: %w", err)
 	}
 
 	defer func() { _ = src.Close() }()
 
-	dst, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_TRUNC, 0)
+	dst, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_TRUNC, 0) // #nosec G304 -- Both paths refer to private temporary files created by the local upgrade command.
 	if err != nil {
 		return fmt.Errorf("opening temp file: %w", err)
 	}

@@ -59,7 +59,7 @@ func LoadConfig() (Config, error) {
 		return Config{}, err
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- The path is the local CLI configuration file.
 	if errors.Is(err, fs.ErrNotExist) {
 		return Config{}, nil
 	}

@@ -185,7 +185,7 @@ func (e *testEngine) processAndCommit(orders ...*raftcmdpb.Order) []*commonpb.Lo
 		modifiedTxStates: modifiedTxStates,
 		reverted:         make(map[string]bool),
 	}
-	resp, procErr := e.processor.ProcessOrders(proposal.GetOrders(), constantCheckScopeFactory{scope: store}, &emitterImpl{engine: e})
+	resp, procErr := e.processor.ProcessOrders(proposal.GetOrders(), constantCheckScopeFactory{scope: store}, &emitterImpl{engine: e}, nil)
 	require.NoError(e.t, procErr)
 
 	// CreatedLogs is pre-filtered by ProcessOrders.
@@ -708,6 +708,7 @@ func (s *scopeImpl) PutReverted(key domain.TransactionKey, reverted bool) {
 }
 
 func (s *scopeImpl) AddSigningKey(_ string, _ []byte, _ string) {}
+func (s *scopeImpl) HasSigningKey(_ string) bool                { return false }
 func (s *scopeImpl) RemoveSigningKey(_ string)                  {}
 func (s *scopeImpl) GetSigningKeyChildren(_ string) []string    { return nil }
 func (s *scopeImpl) SetRequireSignatures(_ bool)                {}
@@ -741,7 +742,7 @@ func (s *scopeImpl) GetNextSequenceID() uint64 {
 	return s.engine.nextSequenceID
 }
 
-func (s *scopeImpl) IncrementNextSequenceID() (uint64, domain.SerializableError) {
+func (s *scopeImpl) IncrementNextSequenceID() (uint64, domain.Describable) {
 	id := s.engine.nextSequenceID
 	next, exhausted := domain.CheckedNextSequence(id, domain.SequenceCounterLog)
 	if exhausted != nil {

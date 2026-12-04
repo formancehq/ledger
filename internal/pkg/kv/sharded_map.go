@@ -57,11 +57,10 @@ func (s *ShardedMap[K, V]) Put(k K, v V) {
 	sh.mu.Lock()
 	_, exists := sh.m[k]
 	sh.m[k] = v
-	sh.mu.Unlock()
-
 	if !exists {
 		s.size.Add(1)
 	}
+	sh.mu.Unlock()
 }
 
 // Del removes k. ShardedMap has no notion of a primary store, so the contract
@@ -73,18 +72,15 @@ func (s *ShardedMap[K, V]) Del(k K) error {
 	_, exists := sh.m[k]
 	if exists {
 		delete(sh.m, k)
-	}
-	sh.mu.Unlock()
-
-	if exists {
 		s.size.Add(-1)
 	}
+	sh.mu.Unlock()
 
 	return nil
 }
 
 func (s *ShardedMap[K, V]) Size() uint64 {
-	return uint64(s.size.Load())
+	return uint64(s.size.Load()) // #nosec G115 -- Each insertion and deletion updates the count before releasing the same shard lock.
 }
 
 // Iter iterates over all entries across all shards.

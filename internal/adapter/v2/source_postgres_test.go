@@ -32,7 +32,7 @@ func TestPostgresFetchLogs_DateIsDateStyleIndependent(t *testing.T) {
 func TestBuildPgxPoolConfig_NoIAMLeavesBeforeConnectNil(t *testing.T) {
 	t.Parallel()
 
-	cfg, err := buildPgxPoolConfig(context.Background(), &commonpb.PostgresMirrorSourceConfig{
+	cfg, err := buildPgxPoolConfig(context.Background(), &commonpb.PostgresMirrorSourceConfig{ // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 		Dsn: "postgres://user:pass@host:5432/db?sslmode=disable",
 	})
 	require.NoError(t, err)

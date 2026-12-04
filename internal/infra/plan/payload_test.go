@@ -1,15 +1,48 @@
 package plan
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric/noop"
+
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+func BenchmarkPrepareProposal(b *testing.B) {
+	store, err := dal.NewStore(b.TempDir(), logging.Testing(), noop.Meter{}, dal.DefaultConfig())
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = store.Close() })
+	builder := &Builder{store: store}
+	for _, count := range []int{1, 100, 1000} {
+		b.Run(fmt.Sprintf("orders-%d", count), func(b *testing.B) {
+			orders := make([]*raftcmdpb.Order, count)
+			for i := range orders {
+				orders[i] = &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+					Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+						Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{}},
+					}},
+				}}}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				cmd := &raftcmdpb.Proposal{Id: 1, Orders: orders}
+				if _, err := builder.prepareProposal(cmd); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
 
 func TestRunnerSerializesPayloadOnEveryRetry(t *testing.T) {
 	t.Parallel()

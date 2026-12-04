@@ -1295,6 +1295,42 @@ parameters. Keep transport errors fatal: a later successful request does not val
 
 ## CI/CD
 
+### Find flaky Go tests in GitHub Actions
+
+When one of the recorded Go suites listed below reports a named test failure,
+CI reruns the affected top-level test groups once in the same packages, using
+the suite's normal timeout. Rerunning the group preserves setup for its
+subtests. For the Ginkgo E2E suites, CI instead records individual specs using
+Ginkgo's JSON report and focuses the retry on the failed specs by full name.
+A job or suite failure without an identifiable failed test or spec does not
+trigger a retry. CI omits Ginkgo specs with ambiguous full names.
+
+Open the **Tests-Flaky-Report** job summary on the original run. The report
+matches the job, suite, Go package, and full test name, including Go subtests.
+It lists tests that failed and later passed on an automatic retry or another
+attempt of the same workflow run. Use **Re-run all jobs** to run the report
+again and compare all recorded suites across attempts. A skipped or missing
+test outcome does not count as a pass.
+
+The **Default** workflow records the unit, internal, store, PostgreSQL mirror,
+Antithesis, Operator, E2E, and scenario Go suites. Go tests run by `Dirty` during
+`just pre-commit` are outside this scope. Recorded suites export outcomes
+without test logs in `go-test-results-<job>-attempt-<n>` artifacts, which expire
+after seven days. The recorder disables Go's test result cache so a pass comes
+from a fresh execution.
+
+The retry is diagnostic: the original failure still fails the job, and
+coverage comes from the original execution. A passing retry shows that the
+test can pass in isolation. A focused Ginkgo retry runs setup hooks, but can
+skip earlier specs in an ordered group. Check the original logs to distinguish
+a timing issue from a dependency on another test. To compare downloaded
+artifacts locally, extract each into a directory named after its artifact and
+run:
+
+```bash
+nix develop .#ci --command just go-test-flakes build/flake-input 1
+```
+
 ### GitHub Actions (Example)
 
 ```yaml

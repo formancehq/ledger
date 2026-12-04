@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/raft/v3"
 	raftpb "go.etcd.io/raft/v3/raftpb"
-	"google.golang.org/protobuf/proto"
 )
 
 // msg builds a *raftpb.Message from scalar fields for terse test literals.
@@ -80,8 +79,8 @@ func TestSplitReadyMessages_AppendResponsesSelfPeerSplit(t *testing.T) {
 	msgs := []*raftpb.Message{
 		{
 			Type: new(raftpb.MsgStorageAppend),
-			To:   proto.Uint64(raft.LocalAppendThread),
-			From: proto.Uint64(self),
+			To:   new(raft.LocalAppendThread),
+			From: new(self),
 			Responses: []*raftpb.Message{
 				selfAppendResp,
 				selfAppResp,
@@ -115,8 +114,8 @@ func TestSplitReadyMessages_ApplyResponsesNoSplit(t *testing.T) {
 	msgs := []*raftpb.Message{
 		{
 			Type:      new(raftpb.MsgStorageApply),
-			To:        proto.Uint64(raft.LocalApplyThread),
-			From:      proto.Uint64(self),
+			To:        new(raft.LocalApplyThread),
+			From:      new(self),
 			Responses: []*raftpb.Message{applyResp},
 		},
 	}
@@ -145,14 +144,14 @@ func TestSplitReadyMessages_MixedRealisticReady(t *testing.T) {
 		outboundApp,
 		{
 			Type:      new(raftpb.MsgStorageAppend),
-			To:        proto.Uint64(raft.LocalAppendThread),
-			From:      proto.Uint64(self),
+			To:        new(raft.LocalAppendThread),
+			From:      new(self),
 			Responses: []*raftpb.Message{selfAppendResp, selfAppResp},
 		},
 		{
 			Type:      new(raftpb.MsgStorageApply),
-			To:        proto.Uint64(raft.LocalApplyThread),
-			From:      proto.Uint64(self),
+			To:        new(raft.LocalApplyThread),
+			From:      new(self),
 			Responses: []*raftpb.Message{applyResp},
 		},
 	}
@@ -179,8 +178,8 @@ func TestSplitReadyMessages_FollowerAllPeer(t *testing.T) {
 	msgs := []*raftpb.Message{
 		{
 			Type:      new(raftpb.MsgStorageAppend),
-			To:        proto.Uint64(raft.LocalAppendThread),
-			From:      proto.Uint64(self),
+			To:        new(raft.LocalAppendThread),
+			From:      new(self),
 			Responses: []*raftpb.Message{selfAppendResp, appRespToLeader},
 		},
 	}

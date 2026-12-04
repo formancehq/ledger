@@ -79,19 +79,19 @@ func backfillBBKey(ledgerName string, id *commonpb.IndexID) []byte {
 	case *commonpb.IndexID_TxBuiltin:
 		key := make([]byte, 0, dal.LedgerNameFixedSize+2)
 		key = append(key, prefix[:]...)
-		key = append(key, readstore.BackfillKindTxBuiltin, byte(k.TxBuiltin))
+		key = append(key, readstore.BackfillKindTxBuiltin, byte(k.TxBuiltin)) // #nosec G115 -- The index key stores this enum in its canonical single-byte representation.
 
 		return key
 	case *commonpb.IndexID_LogBuiltin:
 		key := make([]byte, 0, dal.LedgerNameFixedSize+2)
 		key = append(key, prefix[:]...)
-		key = append(key, readstore.BackfillKindLogBuiltin, byte(k.LogBuiltin))
+		key = append(key, readstore.BackfillKindLogBuiltin, byte(k.LogBuiltin)) // #nosec G115 -- The index key stores this enum in its canonical single-byte representation.
 
 		return key
 	case *commonpb.IndexID_AccountBuiltin:
 		key := make([]byte, 0, dal.LedgerNameFixedSize+2)
 		key = append(key, prefix[:]...)
-		key = append(key, readstore.BackfillKindAcctBuiltin, byte(k.AccountBuiltin))
+		key = append(key, readstore.BackfillKindAcctBuiltin, byte(k.AccountBuiltin)) // #nosec G115 -- The index key stores this enum in its canonical single-byte representation.
 
 		return key
 	case *commonpb.IndexID_Metadata:
@@ -259,7 +259,7 @@ func schemaRewriteBBKey(ledgerName string, targetType commonpb.TargetType, key s
 	copy(prefix[:], ledgerName)
 
 	bbKey = append(bbKey, prefix[:]...)
-	bbKey = append(bbKey, readstore.BackfillKindSchemaRewrite, byte(targetType))
+	bbKey = append(bbKey, readstore.BackfillKindSchemaRewrite, byte(targetType)) // #nosec G115 -- The index key stores this enum in its canonical single-byte representation.
 	bbKey = append(bbKey, key...)
 
 	return bbKey
@@ -846,7 +846,7 @@ scan:
 		task.rmapCursor = lastScannedKey
 		// Value format: [toType_byte][rmapCursor...]
 		val := make([]byte, 1+len(lastScannedKey))
-		val[0] = byte(task.toType)
+		val[0] = byte(task.toType) // #nosec G115 -- The index key stores this enum in its canonical single-byte representation.
 		copy(val[1:], lastScannedKey)
 
 		if err := b.readStore.WriteBackfillCursor(batch, task.bbKey, val); err != nil {

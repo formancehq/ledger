@@ -30,7 +30,7 @@ func (s *VolumeSample) expire(now time.Time) {
 func observationUsable(now, observedAt time.Time) bool {
 	age := max(now.Sub(observedAt), 0)
 
-	return diskusage.SampleUsable(true, true, !observedAt.IsZero(), uint64(age.Milliseconds()))
+	return diskusage.SampleUsable(true, true, !observedAt.IsZero(), uint64(age.Milliseconds())) // #nosec G115 -- The observation age is clamped to zero before conversion.
 }
 
 // Thresholds holds the block (high-water) and resume (low-water) marks for the

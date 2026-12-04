@@ -563,7 +563,7 @@ func TestBackupCredentialsFromEnvironment(t *testing.T) {
 	for _, subcommand := range []string{"backup", "incremental-backup"} {
 		for _, mode := range []string{"secret-env", "ambient", "explicit-flags"} {
 			t.Run(subcommand+"/"+mode, func(t *testing.T) {
-				access, secret := "AUDIT_S3_ACCESS_69da", "AUDIT_S3_SECRET_71ca+/='\"$(false)"
+				access, secret := "AUDIT_S3_ACCESS_69da", "AUDIT_S3_SECRET_71ca+/='\"$(false)" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 				if mode == "ambient" {
 					access, secret = "", ""
 				}

@@ -8,7 +8,7 @@ import (
 
 // LoadScopeMappingFromFile reads a scope mapping JSON file and returns the parsed ScopeMapping.
 func LoadScopeMappingFromFile(path string) (ScopeMapping, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- The operator configures this trusted local scope mapping path at startup.
 	if err != nil {
 		return nil, fmt.Errorf("reading scope mapping file: %w", err)
 	}

@@ -36,6 +36,7 @@ func TestBackupRunCredentialsStayInSecrets(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			const accessKey = "AUDIT_S3_ACCESS_69da"
+			// #nosec G101 -- This synthetic credential exercises backup redaction.
 			const secretKey = "AUDIT_S3_SECRET_71ca+/='\"$(false)"
 			scheme := runtime.NewScheme()
 			require.NoError(t, corev1.AddToScheme(scheme))
@@ -68,7 +69,7 @@ func TestBackupRunCredentialsStayInSecrets(t *testing.T) {
 			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "s3-auth", Namespace: "test"},
 				Data: map[string][]byte{"access": []byte(accessKey), "secret": []byte(secretKey)}}
 			c := fake.NewClientBuilder().WithScheme(scheme).
-				WithIndex(&ledgerv1alpha1.BackupRun{}, backupRunParentField, backupRunParentIndex).WithStatusSubresource(run).
+				WithIndex(&ledgerv1alpha1.BackupRun{}, backupRunParentField, backupRunParentIndex).WithStatusSubresource(run, &ledgerv1alpha1.Cluster{}).
 				WithObjects(cluster, backup, run, sts, backupClusterService(cluster), secret).Build()
 			r := &BackupRunReconciler{Client: c, APIReader: c, Scheme: scheme}
 			_, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(run)})
@@ -127,6 +128,7 @@ func TestBackupCredentialCRDSchema(t *testing.T) {
 	} {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
+			// #nosec G304 -- The path is a committed CRD fixture selected by this test.
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
 			var crd apiextensionsv1.CustomResourceDefinition

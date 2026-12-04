@@ -48,6 +48,7 @@ func TestRunGeneratesSchemasFromCRDs(t *testing.T) {
 	for _, name := range kindSchemas {
 		path := filepath.Join(outDir, name)
 
+		// #nosec G304 -- The test generated this schema under its temporary directory.
 		data, err := os.ReadFile(path)
 		require.NoError(t, err)
 
@@ -66,6 +67,7 @@ func TestRunGeneratesDispatcherSchema(t *testing.T) {
 
 	require.NoError(t, run(crdDir, outDir))
 
+	// #nosec G304 -- The test generated this schema under its temporary directory.
 	data, err := os.ReadFile(filepath.Join(outDir, "ledger.formance.com.json"))
 	require.NoError(t, err)
 
@@ -122,6 +124,7 @@ func TestRunGeneratesStrictSchemas(t *testing.T) {
 
 	require.NoError(t, run(crdDir, outDir))
 
+	// #nosec G304 -- The test generated this schema under its temporary directory.
 	data, err := os.ReadFile(filepath.Join(outDir, "ledger.formance.com_v1alpha1_cluster.spec.json"))
 	require.NoError(t, err)
 
@@ -160,6 +163,7 @@ func TestRunRequiresResourceIdentity(t *testing.T) {
 
 	require.NoError(t, run(crdDir, outDir))
 
+	// #nosec G304 -- The test generated this schema under its temporary directory.
 	schemaFile, err := os.Open(filepath.Join(outDir, "ledger.formance.com_v1alpha1_cluster.json"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, schemaFile.Close()) }()
@@ -225,6 +229,7 @@ func TestRunDoesNotEnforceCELRules(t *testing.T) {
 
 	require.NoError(t, run(crdDir, outDir))
 
+	// #nosec G304 -- The test generated this schema under its temporary directory.
 	schemaFile, err := os.Open(filepath.Join(outDir, "ledger.formance.com_v1alpha1_ledger.spec.json"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, schemaFile.Close()) }()
@@ -270,6 +275,7 @@ func TestRunRejectsDuplicateSetItems(t *testing.T) {
 
 	require.NoError(t, run(crdDir, outDir))
 
+	// #nosec G304 -- The test generated this schema under its temporary directory.
 	schemaFile, err := os.Open(filepath.Join(outDir, "ledger.formance.com_v1alpha1_eventsink.spec.json"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, schemaFile.Close()) }()
@@ -298,6 +304,7 @@ func TestRunAcceptsAccountMetadataUpdatedEventType(t *testing.T) {
 	outDir := t.TempDir()
 	require.NoError(t, run(crdDir, outDir))
 
+	// #nosec G304 -- The test generated this schema under its temporary directory.
 	schemaFile, err := os.Open(filepath.Join(outDir, "ledger.formance.com_v1alpha1_eventsink.spec.json"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, schemaFile.Close()) }()
@@ -333,6 +340,7 @@ func TestRunDoesNotRequireDefaultedFields(t *testing.T) {
 
 	require.NoError(t, run(crdDir, outDir))
 
+	// #nosec G304 -- The test generated this schema under its temporary directory.
 	schemaFile, err := os.Open(filepath.Join(outDir, "ledger.formance.com_v1alpha1_backup.spec.json"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, schemaFile.Close()) }()
@@ -474,7 +482,7 @@ func TestRunFailsWhenNoStorageVersion(t *testing.T) {
 	t.Parallel()
 
 	crdDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(crdDir, "no-storage.yaml"), []byte(noStorageVersionCRD), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(crdDir, "no-storage.yaml"), []byte(noStorageVersionCRD), 0o600))
 
 	err := run(crdDir, t.TempDir())
 	require.ErrorContains(t, err, "no version marked as storage version")
@@ -487,12 +495,29 @@ func TestRunPrunesStaleSchemaFiles(t *testing.T) {
 	outDir := t.TempDir()
 
 	stalePath := filepath.Join(outDir, "ledger.formance.com_v1alpha1_doesnotexist.json")
-	require.NoError(t, os.WriteFile(stalePath, []byte("{}"), 0o644))
+	require.NoError(t, os.WriteFile(stalePath, []byte("{}"), 0o600))
 
 	require.NoError(t, run(crdDir, outDir))
 
 	require.NoFileExists(t, stalePath)
 	require.FileExists(t, filepath.Join(outDir, "ledger.formance.com_v1alpha1_cluster.json"))
+}
+
+func TestWriteGeneratedJSONRejectsDirectoryComponents(t *testing.T) {
+	t.Parallel()
+
+	outDir := t.TempDir()
+	nested := filepath.Join(outDir, "nested")
+	require.NoError(t, os.Mkdir(nested, 0o700))
+	root, err := os.OpenRoot(outDir)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, root.Close())
+	})
+
+	err = writeGeneratedJSON(root, filepath.Join("nested", "schema.json"), []byte("{}"))
+	require.ErrorContains(t, err, "invalid generated schema filename")
+	require.NoFileExists(t, filepath.Join(nested, "schema.json"))
 }
 
 const noStorageVersionCRD = `

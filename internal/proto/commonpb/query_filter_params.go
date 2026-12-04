@@ -1,14 +1,10 @@
 package commonpb
 
-import (
-	"regexp"
-	"slices"
-)
+import "regexp"
 
 // FilterGrammarKeywords are the reserved words of the textual filter grammar
 // (internal/pkg/filterexpr builds its Keyword token from this list). A
-// keyword lexes as Keyword, never Ident, so `$and` is not a parameter
-// reference in the textual form.
+// keyword lexes as Keyword, while the value grammar accepts it after '$'.
 var FilterGrammarKeywords = []string{
 	"and", "or", "not", "in", "between", "metadata", "address", "source",
 	"destination", "ledger", "exists", "true", "false",
@@ -17,16 +13,11 @@ var FilterGrammarKeywords = []string{
 var filterParamNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 // IsTextualFilterParamName reports whether name renders as `$name` and parses
-// back as the same parameter reference in the textual filter grammar: an Ident
-// that is not a keyword. The JSON DSL accepts any string after "$param", so a
-// name outside this set would export to text that re-parses as different
-// conditions.
+// back as the same parameter reference in the textual filter grammar. The
+// JSON DSL accepts any string after "$param", so a name outside this set
+// would export to text that re-parses as different conditions.
 func IsTextualFilterParamName(name string) bool {
-	if !filterParamNamePattern.MatchString(name) {
-		return false
-	}
-
-	return !slices.Contains(FilterGrammarKeywords, name)
+	return filterParamNamePattern.MatchString(name)
 }
 
 // FilterLeafParamNames returns the parameter names a leaf condition

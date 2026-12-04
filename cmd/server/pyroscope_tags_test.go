@@ -102,7 +102,7 @@ func TestAddPyroscopeResourceTagsFromEnvironment(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAddPyroscopeResourceTagsFromEnvironment$", "-test.v")
+	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAddPyroscopeResourceTagsFromEnvironment$", "-test.v") // #nosec G702 -- The test re-executes its own binary with a fixed test selector.
 	command.Env = append(os.Environ(),
 		pyroscopeEnvTagsHelperEnv+"=1",
 		"OTEL_RESOURCE_ATTRIBUTES=formance.ledger.cluster.name=payments,k8s.namespace.name=prod,k8s.pod.name=ledger-payments-1",

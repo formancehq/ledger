@@ -11,6 +11,8 @@ The checker (`internal/application/check`) is the integrity verification subsyst
 Account metadata and transaction comparison report malformed canonical keys as
 typed mismatch events, including surplus rows with valid protobuf values; see
 [the verification passes](checker.md#the-verification-passes).
+Ledger metadata and Numscript checks require physical attribute keys to match
+their canonical encoding; decoded aliases cannot satisfy an audited projection.
 
 For rejected proposals, it derives the reason and stable failure code from the
 persisted `FailureDetails` oneof and verifies that it contains only the facts

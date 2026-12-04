@@ -11,6 +11,12 @@
 // go.*, process.*, system.*, …) targets the *global* MeterProvider —
 // our code does not emit those names, so they are NOT listed here.
 {
+  // cluster policy — internal/bootstrap/cluster_policy_metrics.go
+  cluster_policy:: {
+    desired_revision: 'cluster.policy.desired_revision',
+    applied_revision: 'cluster.policy.applied_revision',
+    status: 'cluster.policy.status',
+  },
   // admission — internal/application/admission/admission.go
   admission:: {
     command_duration: 'admission.command.duration',

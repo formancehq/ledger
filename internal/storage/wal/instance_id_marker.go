@@ -23,7 +23,7 @@ func WriteInstanceID(dataDir string, id []byte) error {
 
 	markerPath := filepath.Join(dataDir, InstanceIDMarkerFile)
 
-	f, err := os.OpenFile(markerPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.OpenFile(markerPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- A fixed marker name under the configured local WAL directory.
 	if err != nil {
 		return fmt.Errorf("creating instance-id marker: %w", err)
 	}
@@ -55,7 +55,7 @@ func ReadInstanceID(dataDir string) ([]byte, error) {
 		return nil, errors.New("ReadInstanceID: empty dataDir")
 	}
 
-	data, err := os.ReadFile(filepath.Join(dataDir, InstanceIDMarkerFile))
+	data, err := os.ReadFile(filepath.Join(dataDir, InstanceIDMarkerFile)) // #nosec G304 -- A fixed marker name under the configured local WAL directory.
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

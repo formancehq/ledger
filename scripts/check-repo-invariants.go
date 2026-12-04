@@ -144,7 +144,7 @@ func checkFile(path string) ([]finding, error) {
 		return nil, nil
 	}
 
-	source, err := os.ReadFile(path)
+	source, err := os.ReadFile(path) // #nosec G304 -- The contributor check reads files selected from its local checkout or CLI input.
 	if err != nil {
 		return nil, fmt.Errorf("reading file: %w", err)
 	}
@@ -152,6 +152,8 @@ func checkFile(path string) ([]finding, error) {
 	switch {
 	case path == defaultCIWorkflowPath:
 		return checkModelWorkloadTestReachability(path, source)
+	case path == justfilePath:
+		return checkModelWorkloadRecipe(source), nil
 	case strings.HasSuffix(path, ".go"):
 		return checkGoSource(path, source)
 	default:

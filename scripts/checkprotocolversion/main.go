@@ -631,7 +631,7 @@ func parseVersion(source []byte) (int, error) {
 // extractBaseProtos materializes misc/proto at the base commit. Archive entry
 // names are validated and every write goes through a root-scoped handle.
 func (c checker) extractBaseProtos(dest string) error {
-	if err := os.MkdirAll(dest, 0o755); err != nil {
+	if err := os.MkdirAll(dest, 0o750); err != nil {
 		return fmt.Errorf("creating %s: %w", dest, err)
 	}
 	root, err := os.OpenRoot(dest)
@@ -697,11 +697,11 @@ func writeRootFile(root *os.Root, name string, content io.Reader) error {
 }
 
 func copyConfig(from, to string) error {
-	content, err := os.ReadFile(from)
+	content, err := os.ReadFile(from) // #nosec G304 -- The contributor check reads files selected from its local checkout or CLI input.
 	if err != nil {
 		return fmt.Errorf("reading %s: %w", from, err)
 	}
-	if err := os.WriteFile(to, content, 0o644); err != nil {
+	if err := os.WriteFile(to, content, 0o600); err != nil { // #nosec G703 -- The caller copies a fixed config file into the checker temporary workspace.
 		return fmt.Errorf("writing %s: %w", to, err)
 	}
 
@@ -709,14 +709,14 @@ func copyConfig(from, to string) error {
 }
 
 func (c checker) buildImage(dir, out string) (*descriptorpb.FileDescriptorSet, error) {
-	cmd := exec.Command(c.buf, "build", dir, "-o", out)
+	cmd := exec.Command(c.buf, "build", dir, "-o", out) // #nosec G204 -- The contributor check uses the configured local buf binary with separate arguments.
 	cmd.Dir = c.repoRoot
 	cmd.Env = c.env
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("buf build %s: %w\n%s", dir, err, output)
 	}
 
-	raw, err := os.ReadFile(out)
+	raw, err := os.ReadFile(out) // #nosec G304 -- The contributor check reads files selected from its local checkout or CLI input.
 	if err != nil {
 		return nil, fmt.Errorf("reading buf image: %w", err)
 	}
@@ -729,7 +729,7 @@ func (c checker) buildImage(dir, out string) (*descriptorpb.FileDescriptorSet, e
 }
 
 func (c checker) breaking(againstDir string) ([]bufFinding, error) {
-	cmd := exec.Command(c.buf, "breaking", protoDir, "--against", againstDir, "--error-format", "json")
+	cmd := exec.Command(c.buf, "breaking", protoDir, "--against", againstDir, "--error-format", "json") // #nosec G204 -- The contributor check invokes the local buf executable with separate arguments.
 	cmd.Dir = c.repoRoot
 	cmd.Env = c.env
 	var stdout, stderr bytes.Buffer
@@ -948,7 +948,7 @@ func appendPath(path []int32, field int32, i int) []int32 {
 	out := make([]int32, 0, len(path)+2)
 	out = append(out, path...)
 
-	return append(out, field, int32(i))
+	return append(out, field, int32(i)) // #nosec G115 -- A descriptor field index is bounded by the maximum serialized protobuf size.
 }
 
 func pathKey(path []int32) string {
@@ -999,7 +999,7 @@ func isGated(item bufFinding, index spanIndex, gated gatedSet) bool {
 }
 
 func gitOutput(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", args...) // #nosec G204 -- The contributor check invokes the local Git executable with separate arguments.
 	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

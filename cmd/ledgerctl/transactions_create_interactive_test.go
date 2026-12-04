@@ -81,7 +81,7 @@ func TestTransactionsCreateInteractiveAmount(t *testing.T) {
 			require.NoError(t, err)
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
-			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTransactionsCreateInteractiveAmount$", "-test.v")
+			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTransactionsCreateInteractiveAmount$", "-test.v") // #nosec G702 -- The test re-executes the current test binary with a fixed test selector.
 			configDir := t.TempDir()
 			child.Env = append(os.Environ(),
 				"HOME="+configDir, "XDG_CONFIG_HOME="+configDir, "APPDATA="+configDir, "LEDGERCTL_PROFILE=",

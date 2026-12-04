@@ -23,7 +23,7 @@ func main() {
 	if v := os.Getenv("EXPECTED_VOTERS"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
-			log.Fatalf("invalid EXPECTED_VOTERS %q: %v", v, err)
+			log.Fatal("EXPECTED_VOTERS must be an integer")
 		}
 		expectedVoters = n
 	}

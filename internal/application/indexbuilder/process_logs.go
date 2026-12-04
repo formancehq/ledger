@@ -122,8 +122,8 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 		// target so later commits visible through a newly-opened continuation
 		// snapshot cannot pull the target forward between deadline-driven calls.
 		batchLimit := b.batchSize
-		if remaining := targetSequence - unpersistedCursor; remaining < uint64(batchLimit) {
-			batchLimit = int(remaining)
+		if remaining := targetSequence - unpersistedCursor; remaining < uint64(batchLimit) { // #nosec G115 -- The configured positive batch limit is normalized before the loop.
+			batchLimit = int(remaining) // #nosec G115 -- The remaining count is smaller than the positive int batch limit above.
 		}
 
 		if carried != nil {
@@ -499,7 +499,10 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 // purgeDeletedLedger keeps the read-index range deletion and optimistic
 // ledger-history/config mutation in the same fold batch and undo journal.
 func (b *Builder) purgeDeletedLedger(batch *dal.WriteSession, name string) error {
-	if err := readstore.DeleteLedgerIndexes(batch, name); err != nil {
+	if b.wb.Batch() != batch {
+		return fmt.Errorf("invariant: DeleteLedger for %q folded outside the bound readstore batch", name)
+	}
+	if err := b.wb.DeleteLedgerIndexes(name); err != nil {
 		return err
 	}
 	if err := b.observeDeletedLedger(name); err != nil {
@@ -521,7 +524,7 @@ func purgeSpeculativeLogDates(batch *dal.WriteSession, ledgerName string) error 
 func (b *Builder) advanceCursors(lastSeq, appliedProposalSeq uint64, indexed int) {
 	b.lastAppliedProposalSeq = appliedProposalSeq
 	b.lastIndexedSeq.Store(lastSeq)
-	b.logsIndexed.Add(uint64(indexed))
+	b.logsIndexed.Add(uint64(indexed)) // #nosec G115 -- The caller adds the number of records it just indexed, which cannot be negative.
 	b.readStore.NotifyProgress()
 }
 

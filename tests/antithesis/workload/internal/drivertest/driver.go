@@ -84,7 +84,7 @@ func CheckEmissions(t *testing.T, scenario func(), check func([]Assertion)) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, executable, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.v")
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.v") // #nosec G204 -- invokes the current test binary with test-selected flags.
 	cmd.Env = append(os.Environ(), "LEDGER_ORACLE_TEST_CHILD="+t.Name(), "ANTITHESIS_SDK_LOCAL_OUTPUT="+outputPath)
 	output, err := cmd.CombinedOutput()
 	for line := range strings.SplitSeq(string(output), "\n") {
@@ -93,7 +93,7 @@ func CheckEmissions(t *testing.T, scenario func(), check func([]Assertion)) {
 		}
 	}
 	require.NoError(t, err, "driver subprocess: %s", output)
-	data, err := os.ReadFile(outputPath)
+	data, err := os.ReadFile(outputPath) // #nosec G304 -- reads a result in the temporary directory created by the parent test.
 	require.NoError(t, err)
 	var records []Assertion
 	scanner := bufio.NewScanner(bytes.NewReader(data))

@@ -79,7 +79,17 @@ ledger:ReadOps          ledger:WriteOps
 ledger:ReadQuery        ledger:WriteQuery
 ledger:ReadCluster      ledger:WriteCluster
 ledger:ExecuteNumscript
+ledger:ReadIndexes      ledger:WriteIndexes
 ```
+
+For index-only delegation, grant `ledger:ReadIndexes` to read ledger-targeted
+and bucket-wide index definitions and status, or
+`ledger:WriteIndexes` to create and drop indexes. The new scopes do not grant
+general ledger reads/writes or ops access. Existing `ReadLedger`, `ReadOps`,
+and `WriteLedger` granular tokens no longer grant index registry/status reads
+or index mutations; see
+[the upgrade notes](upgrades.md#granular-index-scopes) for rolling deployments
+and custom scope mappings.
 
 ### Migration from RC.1 granular labels
 
@@ -464,5 +474,5 @@ The cluster secret is never used as a `ledgerctl` user token. When
 `tls.caSecretKey` is configured, the operator also injects
 `LEDGERCTL_TLS_CA_CERT`; for a plaintext cluster it injects
 `LEDGERCTL_INSECURE=true`. These values follow TLS mode transitions through
-StatefulSet rollouts. If `headlessService.enabled` is `false`, `spec.extraEnv`
-must override `LEDGERCTL_SERVER` with a resolvable address.
+StatefulSet rollouts. The operator always creates the headless Service used
+by `LEDGERCTL_SERVER`.

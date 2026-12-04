@@ -38,7 +38,7 @@ type Ed25519KeySetResult struct {
 // and a set of key IDs that are allowed to emit superuser-mode tokens.
 // Key IDs must be nonempty and unique, including entries with identical keys or policies.
 func LoadEd25519KeySet(configPath string) (Ed25519KeySetResult, error) {
-	data, err := os.ReadFile(configPath)
+	data, err := os.ReadFile(configPath) // #nosec G304 -- The operator configures this trusted local key set path at startup.
 	if err != nil {
 		return Ed25519KeySetResult{}, fmt.Errorf("reading Ed25519 keys config: %w", err)
 	}

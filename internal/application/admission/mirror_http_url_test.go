@@ -26,7 +26,7 @@ func TestValidateOrder_MirrorHTTPURL(t *testing.T) {
 		valid         bool
 	}{
 		{name: "HTTP", baseURL: "http://localhost:3068", valid: true},
-		{name: "HTTPS with credentials and prefix", baseURL: "https://user:password@localhost:443/prefix", valid: true},
+		{name: "HTTPS with credentials and prefix", baseURL: "https://user:password@localhost:443/prefix", valid: true}, // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 		{name: "IPv6", baseURL: "http://[::1]:3068", valid: true},
 		{name: "escaped path", baseURL: "https://localhost/a%20b", valid: true},
 		{name: "empty"},
@@ -35,7 +35,7 @@ func TestValidateOrder_MirrorHTTPURL(t *testing.T) {
 		{name: "unsupported scheme", baseURL: "ftp://localhost/prefix"},
 		{name: "missing host", baseURL: "https:///prefix"},
 		{name: "empty hostname", baseURL: "https://:3068/prefix"},
-		{name: "invalid escape", baseURL: "https://user:password@localhost/%zz"},
+		{name: "invalid escape", baseURL: "https://user:password@localhost/%zz"}, // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 		{name: "invalid port", baseURL: "https://user:password@localhost:password"},
 		{name: "control character", baseURL: "https://user:password\n@localhost"},
 	} {
@@ -65,7 +65,7 @@ func TestValidateOrder_MirrorHTTPURL(t *testing.T) {
 
 func TestAdmission_MalformedHTTPMirrorRejectedBeforeProposal(t *testing.T) {
 	t.Parallel()
-	const password = "AUDIT_MIRROR_PASS_52c91"
+	const password = "AUDIT_MIRROR_PASS_52c91" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 	const ledgerName = "rejected-mirror"
 	store := createTestStore(t)
 	a, _ := createTestAdmission(t, store)

@@ -1,6 +1,8 @@
 package readstore
 
 import (
+	"math"
+
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
@@ -27,7 +29,7 @@ func (s *Store) GetMetrics() *servicepb.PebbleMetrics {
 			EstimatedDebt:    m.Compact.EstimatedDebt,
 			InProgressBytes:  m.Compact.InProgressBytes,
 			NumInProgress:    m.Compact.NumInProgress,
-			MarkedFiles:      int32(m.Compact.MarkedFiles),
+			MarkedFiles:      int32(min(m.Compact.MarkedFiles, math.MaxInt32)), // #nosec G115 -- Nonnegative Pebble count capped to the protobuf field range.
 		},
 		Flush: &servicepb.FlushMetrics{
 			Count:              m.Flush.Count,
@@ -43,7 +45,7 @@ func (s *Store) GetMetrics() *servicepb.PebbleMetrics {
 			ZombieCount: m.MemTable.ZombieCount,
 		},
 		Snapshots: &servicepb.SnapshotsMetrics{
-			Count:          int32(m.Snapshots.Count),
+			Count:          int32(min(m.Snapshots.Count, math.MaxInt32)), // #nosec G115 -- Nonnegative Pebble count capped to the protobuf field range.
 			EarliestSeqNum: uint64(m.Snapshots.EarliestSeqNum),
 			PinnedKeys:     m.Snapshots.PinnedKeys,
 			PinnedSize:     m.Snapshots.PinnedSize,

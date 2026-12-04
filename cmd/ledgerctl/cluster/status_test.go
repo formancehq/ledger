@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -15,6 +16,13 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
+
+func TestFormatIndexProgressUsesUnsignedSequences(t *testing.T) {
+	t.Parallel()
+
+	require.Contains(t, formatIndexProgress(&clusterpb.IndexProgress{PebbleLastSequence: math.MaxUint64}), "18,446,744,073,709,551,615 behind")
+	require.Contains(t, formatIndexProgress(&clusterpb.IndexProgress{PebbleLastSequence: 1, LastIndexedSequence: math.MaxUint64}), "ok")
+}
 
 type statusIdentityTestServer struct {
 	clusterpb.UnimplementedClusterServiceServer

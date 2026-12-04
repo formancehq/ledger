@@ -254,6 +254,24 @@ func TestWriteSetSigningKeyOperations(t *testing.T) {
 	require.Contains(t, children, "child-2")
 }
 
+func TestWriteSetHasSigningKeyOrdered(t *testing.T) {
+	t.Parallel()
+	buf, machine, _ := newTestBuffer(t)
+	machine.keyStore.AddPublicKey("committed", []byte("old"), "parent")
+	machine.keyStore.AddPublicKey("empty-bytes", nil, "")
+	require.True(t, buf.HasSigningKey("committed"))
+	require.True(t, buf.HasSigningKey("empty-bytes"), "identity presence is independent of key bytes")
+	require.False(t, buf.HasSigningKey("fresh"))
+	buf.AddSigningKey("fresh", []byte("first"), "parent")
+	require.True(t, buf.HasSigningKey("fresh"), "second registration in a batch observes the first")
+	buf.RemoveSigningKey("committed")
+	require.False(t, buf.HasSigningKey("committed"), "revocation permits a new registration")
+	buf.AddSigningKey("committed", []byte("replacement"), "other")
+	require.True(t, buf.HasSigningKey("committed"))
+	buf.RemoveSigningKey("fresh")
+	require.False(t, buf.HasSigningKey("fresh"))
+}
+
 // TestWriteSetSigningKeyChildrenFoldsUpdatesInOrder pins the read against the
 // order Merge replays. The pending slice mixes additions and removals and a key
 // ID may appear in it several times; only the last entry for that key describes

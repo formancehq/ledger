@@ -2,12 +2,17 @@ package internal
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 )
 
 // The operator names every resource it creates with a "ledger-" prefix
@@ -136,4 +141,28 @@ func TestLedgerPodName_PodOrdinal_Roundtrip(t *testing.T) {
 				ordinal, got, ordinal, name)
 		}
 	}
+}
+
+type leaderStateClient struct {
+	clusterpb.ClusterServiceClient
+
+	leader uint64
+}
+
+func (c leaderStateClient) GetClusterState(context.Context, *clusterpb.GetClusterStateRequest, ...grpc.CallOption) (*clusterpb.ClusterState, error) {
+	return &clusterpb.ClusterState{Leader: c.leader}, nil
+}
+
+func TestGetLeaderPodNameRejectsOutOfRangeOrdinal(t *testing.T) {
+	t.Parallel()
+
+	name, leader, err := GetLeaderPodName(t.Context(), leaderStateClient{leader: 2})
+	require.NoError(t, err)
+	require.Equal(t, LedgerPodName(1), name)
+	require.Equal(t, uint64(2), leader)
+
+	name, leader, err = GetLeaderPodName(t.Context(), leaderStateClient{leader: math.MaxUint64})
+	require.ErrorContains(t, err, "exceeds the supported pod ordinal range")
+	require.Empty(t, name)
+	require.Zero(t, leader)
 }

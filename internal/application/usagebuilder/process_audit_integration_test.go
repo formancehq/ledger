@@ -654,7 +654,7 @@ func TestUsageStoreAbruptStopReplaysOnlyUnflushedTail(t *testing.T) {
 	require.NoError(t, usage.Flush())
 	require.NoError(t, usage.Close())
 
-	cmd := exec.Command(os.Args[0], "-test.run=^TestUsageStoreAbruptStopReplaysOnlyUnflushedTail$")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestUsageStoreAbruptStopReplaysOnlyUnflushedTail$") // #nosec G702 -- The test re-executes the current test binary with a fixed test selector.
 	cmd.Env = append(os.Environ(), childDirEnv+"="+usageDir)
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "abrupt-stop subprocess failed: %s", output)

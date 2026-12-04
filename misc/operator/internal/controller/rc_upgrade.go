@@ -23,6 +23,9 @@ type rcVersion struct {
 // parseRCVersion keeps the version syntax with semver and only extracts the
 // numeric RC ordinal needed to check adjacency.
 func parseRCVersion(value string) (rcVersion, error) {
+	// CI image tags identify a build of a release candidate. Keep the full
+	// tag for rollout checks, but compare its release candidate baseline.
+	value = developmentImageSuffix.ReplaceAllString(value, "")
 	if !strings.HasPrefix(value, "v") {
 		return rcVersion{}, fmt.Errorf("%q is not a canonical RC version", value)
 	}
@@ -102,8 +105,10 @@ func (r *ClusterReconciler) validateRCUpgradeWithoutStatefulSet(ctx context.Cont
 		return nil
 	}
 
+	// PVCs are read uncached: the operator has no watch RBAC on them, so a
+	// cached List starts an informer that never syncs.
 	claims := &corev1.PersistentVolumeClaimList{}
-	if err := r.List(ctx, claims, client.InNamespace(ledger.Namespace)); err != nil {
+	if err := r.storageAPIReader().List(ctx, claims, client.InNamespace(ledger.Namespace)); err != nil {
 		return fmt.Errorf("listing PVCs for RC upgrade validation: %w", err)
 	}
 	for _, claim := range claims.Items {
@@ -169,7 +174,8 @@ func validateRCUpgrade(target string, sts *appsv1.StatefulSet) error {
 	if sourceRC.version.Major() != targetRC.version.Major() ||
 		sourceRC.version.Minor() != targetRC.version.Minor() ||
 		sourceRC.version.Patch() != targetRC.version.Patch() ||
-		sourceRC.ordinal == ^uint64(0) || targetRC.ordinal != sourceRC.ordinal+1 {
+		(targetRC.ordinal != sourceRC.ordinal &&
+			(sourceRC.ordinal == ^uint64(0) || targetRC.ordinal != sourceRC.ordinal+1)) {
 		return fmt.Errorf("unsupported RC upgrade %s -> %s: only the immediately next RC in the same release line is allowed", source, target)
 	}
 	if !rolloutConverged(sts) {

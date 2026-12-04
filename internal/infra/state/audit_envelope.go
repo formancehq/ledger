@@ -61,7 +61,7 @@ const (
 // Used for every variable-length field in the envelope.
 func appendLenBytes(buf []byte, value []byte) []byte {
 	var lenBuf [4]byte
-	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(value)))
+	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(value))) // #nosec G115 -- The released audit envelope uses uint32 lengths for data bounded by a protobuf entry.
 	buf = append(buf, lenBuf[:]...)
 	buf = append(buf, value...)
 
@@ -114,7 +114,7 @@ func BuildHashedHeaderPayload(entry *auditpb.AuditEntry) ([]byte, error) {
 
 	ledgers := slices.Clone(entry.GetLedgers())
 	slices.Sort(ledgers)
-	buf = appendU32(buf, uint32(len(ledgers)))
+	buf = appendU32(buf, uint32(len(ledgers))) // #nosec G115 -- The released audit envelope uses uint32 lengths for data bounded by a protobuf entry.
 
 	for _, ledger := range ledgers {
 		buf = appendLenString(buf, ledger)
@@ -152,7 +152,7 @@ func BuildHashedHeaderPayload(entry *auditpb.AuditEntry) ([]byte, error) {
 	// Legacy entries have no suffix. Preserve their exact hash preimage while
 	// binding every capability in entries that carry a declaration.
 	if capabilities := entry.GetRequiredCapabilities(); len(capabilities) > 0 {
-		buf = appendU32(buf, uint32(len(capabilities)))
+		buf = appendU32(buf, uint32(len(capabilities))) // #nosec G115 -- The released audit envelope uses uint32 lengths for data bounded by a protobuf entry.
 		for _, capability := range capabilities {
 			buf = appendU32(buf, capability)
 		}
@@ -190,12 +190,12 @@ func buildAuditSuccessPayload(s *auditpb.AuditSuccess) []byte {
 func buildAuditFailurePayload(f *auditpb.AuditFailure) []byte {
 	buf := make([]byte, 0, 64)
 
-	buf = appendU32(buf, uint32(f.GetReason()))
+	buf = appendU32(buf, uint32(f.GetReason())) // #nosec G115 -- The value is a protobuf enum or field number encoded in the released audit envelope.
 	var armNumber uint32
 	if details := f.GetDetails(); details != nil {
 		message := details.ProtoReflect()
 		if arm := message.WhichOneof(message.Descriptor().Oneofs().ByName("kind")); arm != nil {
-			armNumber = uint32(arm.Number())
+			armNumber = uint32(arm.Number()) // #nosec G115 -- The value is a protobuf enum or field number encoded in the released audit envelope.
 		}
 	}
 	buf = appendU32(buf, armNumber)
@@ -208,7 +208,7 @@ func buildAuditFailurePayload(f *auditpb.AuditFailure) []byte {
 	}
 
 	slices.Sort(keys)
-	buf = appendU32(buf, uint32(len(keys)))
+	buf = appendU32(buf, uint32(len(keys))) // #nosec G115 -- The released audit envelope uses uint32 lengths for data bounded by a protobuf entry.
 
 	for _, k := range keys {
 		buf = appendLenString(buf, k)
@@ -280,7 +280,7 @@ func appendAuthenticatedCallerPayload(buf []byte, caller *commonpb.Authenticated
 func appendScopes(buf []byte, values []string) []byte {
 	scopes := slices.Clone(values)
 	slices.Sort(scopes)
-	buf = appendU32(buf, uint32(len(scopes)))
+	buf = appendU32(buf, uint32(len(scopes))) // #nosec G115 -- The released audit envelope uses uint32 lengths for data bounded by a protobuf entry.
 	for _, scope := range scopes {
 		buf = appendLenString(buf, scope)
 	}

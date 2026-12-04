@@ -117,7 +117,7 @@ func (s *Snapshotter) Save(snap *raftpb.Snapshot) error {
 // unrecoverable as a deleted one: a restart reads the configured path, finds no
 // WAL and no identity there, and rejoins as a new member.
 func (s *Snapshotter) checkWALDir() error {
-	current, err := os.Stat(s.walDir)
+	current, err := os.Stat(s.walDir) // #nosec G703 -- Must resolve the configured path to compare it with the pinned root.
 	switch {
 	case err == nil && os.SameFile(s.pinned, current):
 		return nil
@@ -304,7 +304,7 @@ func (s *Snapshotter) readDir() ([]os.DirEntry, error) {
 func mkdirSynced(dir string) error {
 	dir = filepath.Clean(dir)
 
-	if err := os.Mkdir(dir, 0755); err != nil {
+	if err := os.Mkdir(dir, 0o750); err != nil {
 		// An existing directory is usable; anything else occupying the path is not.
 		info, statErr := os.Stat(dir)
 		if statErr != nil || !info.IsDir() {
@@ -343,7 +343,7 @@ func missingAncestors(dir string) ([]string, error) {
 	var missing []string
 
 	for path := filepath.Clean(dir); path != filepath.Dir(path); path = filepath.Dir(path) {
-		info, err := os.Stat(path)
+		info, err := os.Stat(path) // #nosec G703 -- Walks ancestors of a directory selected by local configuration.
 		if err == nil {
 			if !info.IsDir() {
 				return nil, fmt.Errorf("%s is not a directory", path)
@@ -364,7 +364,7 @@ func missingAncestors(dir string) ([]string, error) {
 
 // fsyncDir fsyncs a directory to ensure file creates/renames are durable.
 func fsyncDir(dir string) error {
-	d, err := os.Open(dir)
+	d, err := os.Open(dir) // #nosec G304 -- Only used to sync ancestors of the configured local WAL directory.
 	if err != nil {
 		return err
 	}

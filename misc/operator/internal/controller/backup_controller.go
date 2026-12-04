@@ -73,7 +73,7 @@ func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request, now 
 
 	// Validate that the referenced Cluster exists.
 	var cluster ledgerv1alpha1.Cluster
-	if err := r.Get(ctx, types.NamespacedName{
+	if err := r.APIReader.Get(ctx, types.NamespacedName{
 		Name:      backup.Spec.ClusterRef,
 		Namespace: backup.Namespace,
 	}, &cluster); err != nil {
@@ -107,6 +107,19 @@ func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request, now 
 	// disabled. Successful summaries remain distinct from scheduling cursors.
 	r.refreshStatusSummaries(&backup, runs)
 	r.refreshCompletionCursors(&backup, runs)
+	if err := r.reclaimBackupReservations(ctx, &cluster); err != nil {
+		return ctrl.Result{}, fmt.Errorf("reclaiming BackupRun reservations: %w", err)
+	}
+	if suspensionActive(&cluster) {
+		backup.Status.Phase = ledgerv1alpha1.BackupPhasePending
+		backup.Status.Message = "waiting for Cluster suspension or resume to finish"
+		backup.Status.NextBackupTime = nil
+		if err := r.Status().Update(ctx, &backup); err != nil {
+			return ctrl.Result{}, err
+		}
+
+		return ctrl.Result{RequeueAfter: concurrencyRequeue}, nil
+	}
 
 	var nextRequeue time.Duration
 
@@ -138,6 +151,38 @@ func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request, now 
 	}
 
 	return ctrl.Result{RequeueAfter: nextRequeue}, nil
+}
+
+// reclaimBackupReservations removes entries whose run is gone or terminal.
+// Read the Cluster before the runs so a concurrent admission status update
+// conflicts with this cleanup rather than losing the new reservation.
+func (r *BackupReconciler) reclaimBackupReservations(ctx context.Context, cluster *ledgerv1alpha1.Cluster) error {
+	if len(cluster.Status.BackupReservations) == 0 {
+		return nil
+	}
+	runs := &ledgerv1alpha1.BackupRunList{}
+	if err := r.APIReader.List(ctx, runs, client.InNamespace(cluster.Namespace)); err != nil {
+		return fmt.Errorf("listing BackupRuns: %w", err)
+	}
+	active := make(map[string]string, len(runs.Items))
+	for i := range runs.Items {
+		run := &runs.Items[i]
+		if !run.IsTerminal() {
+			active[run.Name] = string(run.UID)
+		}
+	}
+	changed := false
+	for name, uid := range cluster.Status.BackupReservations {
+		if active[name] != uid {
+			delete(cluster.Status.BackupReservations, name)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+
+	return r.Status().Update(ctx, cluster)
 }
 
 // scheduleRun creates a BackupRun if the schedule is due and no run is in flight.
@@ -274,6 +319,9 @@ func (r *BackupReconciler) pruneRuns(
 	failLimit := defaultFailedRunsHistoryLimit
 	if backup.Spec.FailedRunsHistoryLimit != nil {
 		failLimit = *backup.Spec.FailedRunsHistoryLimit
+	}
+	if successLimit < 0 || failLimit < 0 {
+		return fmt.Errorf("backup history limits must be non-negative: successful=%d, failed=%d", successLimit, failLimit)
 	}
 
 	toDelete := excessRuns(runs, ledgerv1alpha1.BackupRunPhaseSucceeded, successLimit)
@@ -422,18 +470,19 @@ func excessRuns(
 	phase ledgerv1alpha1.BackupRunPhase,
 	limit int32,
 ) []ledgerv1alpha1.BackupRun {
+	keep := int(limit)
 	var filtered []ledgerv1alpha1.BackupRun
 	for i := range runs {
 		if runs[i].Status.Phase == phase {
 			filtered = append(filtered, runs[i])
 		}
 	}
-	if int32(len(filtered)) <= limit {
+	if len(filtered) <= keep {
 		return nil
 	}
 	sort.Slice(filtered, func(i, j int) bool {
 		return completionOrCreation(&filtered[i]).Time.Before(completionOrCreation(&filtered[j]).Time)
 	})
 
-	return filtered[:int32(len(filtered))-limit]
+	return filtered[:len(filtered)-keep]
 }

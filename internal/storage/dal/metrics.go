@@ -2,6 +2,7 @@ package dal
 
 import (
 	"context"
+	"math"
 	"sync"
 	"time"
 
@@ -128,7 +129,7 @@ func NewMetricsListener(m metric.Meter, stallState *WriteStallState) *pebble.Eve
 
 			// Prefer info.Duration (CPU+IO), not TotalDuration, for "work time".
 			flushDuration.Record(ctx, info.Duration.Seconds(), metric.WithAttributes(attrs...))
-			flushInputBytes.Record(ctx, int64(info.InputBytes), metric.WithAttributes(attrs...))
+			flushInputBytes.Record(ctx, int64(min(info.InputBytes, math.MaxInt64)), metric.WithAttributes(attrs...)) // #nosec G115 -- The metric is capped to the signed instrument range.
 		},
 
 		CompactionEnd: func(info pebble.CompactionInfo) {

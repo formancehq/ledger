@@ -57,11 +57,13 @@ metadata or change entity-read responses.
 ## Initial ledger metadata
 
 `CreateLedgerRequest.metadata` seeds the ledger metadata keyspace atomically
-with ledger creation, in both normal and mirror modes. HTTP uses the shared
-scalar converter and omits null entries. Initial values are not coerced to the
-initial schema declarations. Creation permission includes initial metadata;
-later saves retain their separate metadata-write scope. See
-[atomic creation](../api/atomic-ledger-creation.md).
+with ledger creation, in both normal and mirror modes. HTTP accepts scalar
+values and explicit protobuf JSON oneof objects. A plain JSON `null` or an
+absent key is omitted; an explicit `nullValue` is stored as a present value.
+Initial values are not coerced to the initial schema declarations. Creation
+permission includes initial metadata; later saves retain their separate
+metadata-write scope. See [atomic creation](../api/atomic-ledger-creation.md)
+and [explicit metadata values](../api/http-api.md#explicit-metadata-values).
 
 ## Schema lifecycle
 
@@ -163,14 +165,19 @@ known-absent insert, switch, and recovery mechanics.
 ### Entity writes and reads
 
 The schema does not coerce metadata at admission or FSM apply. gRPC values keep
-their selected `MetadataValue` branch; the HTTP layer maps supported JSON
-scalars to a branch. JSON `null` deletes a metadata key, and floats, objects,
-and arrays are rejected.
+their selected `MetadataValue` branch. HTTP infers a branch from supported JSON
+scalars and also accepts explicit protobuf JSON oneof objects for string,
+signed and unsigned integer, datetime, boolean, and typed null values. An empty
+object `{}` stores a present value with no branch. A plain JSON `null` or an
+absent key is omitted from a metadata write; deletion uses the dedicated DELETE
+operation. Fractional numbers, arrays, and malformed or unknown typed objects
+are rejected. See [explicit metadata values](../api/http-api.md#explicit-metadata-values).
 
 Account, transaction, and ledger reads return the primary values verbatim. A
 field declared `int64` can therefore still be returned as `string_value` if the
-client stored a string. `NullValue` normally appears in derived index inspection
-when coercion failed; it is not written back into the entity.
+client stored a string. A client can store `NullValue` explicitly on an entity;
+derived index inspection can also report it when coercion fails, without
+writing that derived value back into the entity.
 
 Numscript remains string-oriented. Its metadata operations write strings and
 read string representations at the language boundary; declarations still do

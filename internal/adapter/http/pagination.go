@@ -113,7 +113,7 @@ func pageSorted[T any](q pageQuery, rows []T, keyOf func(T) string) ([]T, pageLi
 		rows = rows[start:]
 	}
 
-	if uint32(len(rows)) > q.fetchSize() {
+	if uint64(len(rows)) > uint64(q.fetchSize()) {
 		rows = rows[:q.fetchSize()]
 	}
 
@@ -124,6 +124,6 @@ func pageSorted[T any](q pageQuery, rows []T, keyOf func(T) string) ([]T, pageLi
 // any header is written, so a marshal failure is a clean 500.
 func writePageOK(w http.ResponseWriter, r *http.Request, data any, links pageLinks) {
 	writeCheckedJSONResponse(w, r, pagedResponse{Data: data, Next: links.Next, Previous: links.Previous, HasMore: links.HasMore}, func(value any) ([]byte, error) {
-		return json.MarshalWithOptions(value, bigIntegerEncoding(r))
+		return json.MarshalWithOptions(value, responseJSONOptions(r))
 	})
 }

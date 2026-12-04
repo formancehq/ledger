@@ -22,7 +22,7 @@ func TestGeneratedConfigChangeLegalMenus(t *testing.T) {
 		case "rotationThreshold":
 			require.Equal(tc, "cache", change.category)
 			require.Contains(tc, rotationOptions, change.value)
-			cfg := &commonpb.ClusterConfig{RotationThreshold: uint64(change.value.(int32))}
+			cfg := &commonpb.ClusterConfig{RotationThreshold: uint64(change.value.(int32))} // #nosec G115 -- the fixture checks membership in the positive rotation options.
 			require.True(tc, change.predicate(cfg))
 			cfg.RotationThreshold++
 			require.False(tc, change.predicate(cfg))
@@ -36,7 +36,7 @@ func TestGeneratedConfigChangeLegalMenus(t *testing.T) {
 			require.False(tc, change.predicate(cfg))
 			if change.kind == "bloomExpectedKeys" {
 				require.Contains(tc, keysOptions, change.value)
-				bloom.ExpectedKeys = uint64(change.value.(int64))
+				bloom.ExpectedKeys = uint64(change.value.(int64)) // #nosec G115 -- the fixture checks membership in the positive key count options.
 			} else {
 				require.Contains(tc, fpRateOptions, change.value)
 				// Retain the existing oracle: any positive persisted FP rate.

@@ -13,13 +13,17 @@ import (
 const HeaderBigIntAsString = "Formance-Bigint-As-String"
 
 func bigIntegerEncoding(r *http.Request) jsonv2.Options {
+	return jsonv2.WithMarshalers(bigIntegerResponseMarshalers(r))
+}
+
+func bigIntegerResponseMarshalers(r *http.Request) *jsonv2.Marshalers {
 	if r != nil {
 		// Match v2 exactly, including its lack of whitespace trimming.
 		switch strings.ToLower(r.Header.Get(HeaderBigIntAsString)) {
 		case "true", "yes", "y", "1":
-			return commonpb.BigIntegersAsStrings()
+			return commonpb.BigIntegerMarshalers(true)
 		}
 	}
 
-	return commonpb.BigIntegersAsNumbers()
+	return commonpb.BigIntegerMarshalers(false)
 }

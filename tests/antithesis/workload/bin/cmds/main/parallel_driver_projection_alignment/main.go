@@ -53,10 +53,13 @@ func projectionProbe(src *generation.Source) (string, uint32) {
 		return "USD", 2
 	}
 
-	return generation.Choice(src, []string{"USD", "EUR", "COIN"}), uint32(src.Intn(domain.MaxHasAssetPrecision + 1))
+	return generation.Choice(src, []string{"USD", "EUR", "COIN"}), uint32(src.Intn(domain.MaxHasAssetPrecision + 1)) // #nosec G115 -- the generator bounds precision to MaxHasAssetPrecision.
 }
 
 func runProjectionAlignment(ctx context.Context, client servicepb.BucketServiceClient, assetBase string, precision uint32) {
+	if precision > domain.MaxHasAssetPrecision {
+		panic("invalid generated asset precision")
+	}
 	// SDK entropy isolates technical identities independently of business draws.
 	r := internal.Rand()
 

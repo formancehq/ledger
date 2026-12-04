@@ -11,9 +11,77 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/query"
 )
+
+func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		expectedPostings []*commonpb.Posting
+		capability       bool
+	}{
+		{name: "historical proposal", expectedPostings: []*commonpb.Posting{
+			newPosting("A", "world", "USD", 10), newPosting("B", "A", "USD", 10),
+		}},
+		{name: "reverse posting order proposal", expectedPostings: []*commonpb.Posting{
+			newPosting("B", "A", "USD", 10), newPosting("A", "world", "USD", 10),
+		}, capability: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			machine, store, _ := newTestMachine(t)
+			const ledger = "revert-audit"
+			postings := []*commonpb.Posting{
+				newPosting("world", "A", "USD", 10),
+				newPosting("A", "B", "USD", 10),
+			}
+			initial := makeProposal(1, createLedgerOrder(ledger), createTransactionOrder(ledger, false, postings...))
+			result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, initial))
+			require.NoError(t, err)
+			require.NoError(t, result.Results[0].Error)
+			created := result.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+			revert := revertObservedTransactionOrder(ledger, created.GetId(), created.GetPostings())
+			revert.GetLedgerScoped().GetApply().GetRevertTransaction().Force = true
+			proposal := makeProposal(2, revert)
+			proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{initial.GetOrders()[1]})...)
+			if tc.capability {
+				proposal.RequiredCapabilities = []uint32{uint32(capabilities.RevertReversePostingOrder)}
+			}
+			result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal))
+			require.NoError(t, err)
+			require.NoError(t, result.Results[0].Error)
+
+			handle, err := store.NewDirectReadHandle()
+			require.NoError(t, err)
+			defer func() { _ = handle.Close() }()
+			replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+			require.NoError(t, err)
+			defer func() { require.NoError(t, replayer.Close()) }()
+			for sequence := uint64(1); sequence <= 2; sequence++ {
+				entry, err := query.ReadAuditEntry(t.Context(), handle, sequence)
+				require.NoError(t, err)
+				items, err := query.ReadAuditItems(t.Context(), handle, sequence)
+				require.NoError(t, err)
+				orders := make([]*raftcmdpb.Order, len(items))
+				for i, item := range items {
+					orders[i] = new(raftcmdpb.Order)
+					require.NoError(t, orders[i].UnmarshalVT(item.GetSerializedOrder()))
+				}
+				logs, err := replayer.Replay(entry.GetTimestamp(), orders, entry.GetRequiredCapabilities()...)
+				require.NoError(t, err)
+				if sequence == 2 {
+					require.Equal(t, proposal.GetRequiredCapabilities(), entry.GetRequiredCapabilities())
+					got := logs[0].GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction().GetPostings()
+					require.Equal(t, tc.expectedPostings, got)
+				}
+			}
+		})
+	}
+}
 
 func TestAuditReplayerDisablesWAL(t *testing.T) {
 	t.Parallel()
@@ -83,6 +151,13 @@ func TestAuditReplayerPreservesLegacyCreateLedgerAccountTypes(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, logs, 1)
 			require.Len(t, logs[0].GetPayload().GetCreateLedger().GetAccountTypes(), len(tc.types))
+			strictReplayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, strictReplayer.Close()) })
+			_, err = strictReplayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{
+				createLedgerOrderWithAccountTypes("strict", tc.types),
+			}, uint32(capabilities.StrictAccountTypes))
+			require.Error(t, err, "the persisted capability must select strict validation during replay")
 		})
 	}
 }
@@ -259,4 +334,36 @@ func TestAuditReplayerLedgerBoundaries(t *testing.T) {
 	boundaries, err = replayer.LedgerBoundaries()
 	require.NoError(t, err)
 	require.Empty(t, boundaries, "canonical deletion removes the ledger boundary")
+}
+
+func TestAuditReplayerPreservesAccountMetadataCapabilityEra(t *testing.T) {
+	t.Parallel()
+	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+	create := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+		Ledger: "test",
+		Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{
+			DefaultEnforcementMode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT,
+			AccountTypes:           map[string]*commonpb.AccountType{"user": {Name: "user", Pattern: "users:{id}"}},
+		}},
+	}}}
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{create})
+	require.NoError(t, err)
+	transaction := func() *raftcmdpb.Order {
+		return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+			Ledger: "test",
+			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
+				CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+					Postings:        []*commonpb.Posting{{Source: "world", Destination: "users:1", Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(100)}},
+					AccountMetadata: map[string]*commonpb.MetadataMap{"rogue:1": {Values: map[string]*commonpb.MetadataValue{"k": commonpb.NewStringValue("v")}}},
+				},
+			}}},
+		}}}
+	}
+	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 2}, []*raftcmdpb.Order{transaction()})
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{transaction()}, 1)
+	require.ErrorContains(t, err, "account does not match any account type pattern: rogue:1")
 }

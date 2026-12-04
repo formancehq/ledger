@@ -5,6 +5,7 @@ package numscriptanalysis
 import (
 	"cmp"
 	"errors"
+	"math"
 	"slices"
 
 	numscript "github.com/formancehq/numscript"
@@ -179,10 +180,10 @@ func compilerCode(err error) string {
 }
 
 func coordinate(n int) *uint32 {
-	if n < 0 {
+	if n < 0 || int64(n) > math.MaxUint32 {
 		return nil
 	}
-	v := uint32(n)
+	v := uint32(n) // #nosec G115 -- The preceding check bounds n to the uint32 range.
 
 	return &v
 }

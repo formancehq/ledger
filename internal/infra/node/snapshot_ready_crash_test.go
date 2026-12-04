@@ -27,7 +27,7 @@ func TestSnapshotReadyCrashBeforeWALReplacement(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSnapshotReadyCrashChild$")
+			child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSnapshotReadyCrashChild$") // #nosec G702 -- The test re-executes the current test binary with a fixed test selector.
 			child.Env = append(os.Environ(), "LEDGER_SNAPSHOT_READY_CRASH_DIR="+dir)
 			if divergentTail {
 				child.Env = append(child.Env, "LEDGER_SNAPSHOT_READY_CRASH_TAIL=1")

@@ -42,7 +42,7 @@ func TestHTTPServeFailureStopsServerProcess(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHTTPServeFailureStopsServerProcess$")
+			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHTTPServeFailureStopsServerProcess$") // #nosec G702 -- The test re-executes its own binary with a fixed test selector.
 			command.Env = append(os.Environ(), httpFailureHelperEnv+"="+mode, "LEDGER_HTTP_FAILURE_DIR="+t.TempDir())
 			input, err := command.StdinPipe()
 			require.NoError(t, err)

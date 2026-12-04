@@ -5,6 +5,13 @@ The Ledger v3 Operator owns the Kubernetes lifecycle of a Raft cluster: the
 deletion protection, and operational controllers that must remain outside the
 deterministic Ledger FSM.
 
+The Cluster configuration validation rejects duplicate `spec.extraEnv` names
+and names already emitted by the Operator's environment builder. It checks
+every TLS reconciliation phase before changing the workload and surfaces a
+collision through `ConfigValid=False`. Optional typed settings are reserved
+only when they emit a variable; credential key and cluster-secret injection are
+reserved for later registration or TLS rollout. See [deployment configuration](../../../../ops/deployment.md).
+
 Explicit `whenScaled: Delete` cleanup records the previous replica count and
 an inventory of authorized PVC/PV identities on the StatefulSet before Raft
 membership removal and replica reduction. Each retry uses that inventory,
@@ -34,6 +41,12 @@ Objects derived from a Cluster name are owned only through a controller
 reference carrying the Cluster UID. The operator never adopts, mutates,
 deletes or execs into a same-name object it does not control, and reports the
 conflict as `ResourceNamesAvailable=False`.
+
+Credentials seed Secrets and replicas carry a controller reference to the
+Credentials UID, while Credentials status records each Secret UID. The
+reference alone is not proof of authorship. Legacy Secrets without recorded
+UIDs are accepted only when prior status identifies their key and, for
+replicas, their exact namespace and name. See [Credentials Secret ownership](../../../../../misc/operator/README.md#credentials-secret-ownership).
 
 ## Documents
 
