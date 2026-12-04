@@ -40,7 +40,7 @@ func TestValidateOrPersistConfig_FirstBoot(t *testing.T) {
 		ClusterID:  "test-cluster",
 	}
 
-	err := ValidateOrPersistConfig(t.Context(), store, cfg, logger, false)
+	err := ValidateOrPersistConfig(store, cfg, logger, false)
 	require.NoError(t, err)
 
 	// Verify config was persisted with schema version
@@ -63,11 +63,11 @@ func TestValidateOrPersistConfig_MatchingConfig(t *testing.T) {
 	}
 
 	// First boot
-	err := ValidateOrPersistConfig(t.Context(), store, cfg, logger, false)
+	err := ValidateOrPersistConfig(store, cfg, logger, false)
 	require.NoError(t, err)
 
 	// Second boot with same config
-	err = ValidateOrPersistConfig(t.Context(), store, cfg, logger, false)
+	err = ValidateOrPersistConfig(store, cfg, logger, false)
 	require.NoError(t, err)
 }
 
@@ -82,12 +82,12 @@ func TestValidateOrPersistConfig_NodeIDMismatch(t *testing.T) {
 	}
 
 	// First boot
-	err := ValidateOrPersistConfig(t.Context(), store, cfg, logger, false)
+	err := ValidateOrPersistConfig(store, cfg, logger, false)
 	require.NoError(t, err)
 
 	// Second boot with different node-id
 	cfg.RaftConfig.NodeID = 2
-	err = ValidateOrPersistConfig(t.Context(), store, cfg, logger, false)
+	err = ValidateOrPersistConfig(store, cfg, logger, false)
 	require.Error(t, err)
 
 	var mismatchErr *ConfigMismatchError
@@ -108,12 +108,12 @@ func TestValidateOrPersistConfig_ClusterIDMismatch(t *testing.T) {
 	}
 
 	// First boot
-	err := ValidateOrPersistConfig(t.Context(), store, cfg, logger, false)
+	err := ValidateOrPersistConfig(store, cfg, logger, false)
 	require.NoError(t, err)
 
 	// Second boot with different cluster-id
 	cfg.ClusterID = "cluster-b"
-	err = ValidateOrPersistConfig(t.Context(), store, cfg, logger, false)
+	err = ValidateOrPersistConfig(store, cfg, logger, false)
 	require.Error(t, err)
 
 	var mismatchErr *ConfigMismatchError
@@ -134,13 +134,13 @@ func TestValidateOrPersistConfig_ForceOverride(t *testing.T) {
 	}
 
 	// First boot
-	err := ValidateOrPersistConfig(t.Context(), store, cfg, logger, false)
+	err := ValidateOrPersistConfig(store, cfg, logger, false)
 	require.NoError(t, err)
 
 	// Second boot with different values but force=true
 	cfg.RaftConfig.NodeID = 2
 	cfg.ClusterID = "cluster-b"
-	err = ValidateOrPersistConfig(t.Context(), store, cfg, logger, true)
+	err = ValidateOrPersistConfig(store, cfg, logger, true)
 	require.NoError(t, err)
 
 	// Verify config was overwritten
@@ -167,7 +167,7 @@ func TestValidateOrPersistConfig_SchemaVersionBackfill(t *testing.T) {
 		RaftConfig: node.NodeConfig{NodeID: 1},
 		ClusterID:  "test",
 	}
-	err := ValidateOrPersistConfig(t.Context(), store, cfg, logger, false)
+	err := ValidateOrPersistConfig(store, cfg, logger, false)
 
 	if CurrentStorageSchemaVersion > 1 {
 		// A pre-versioning store is a v1 store. Once the binary requires a
@@ -215,7 +215,7 @@ func TestValidateOrPersistConfig_SchemaVersionTooNew(t *testing.T) {
 		RaftConfig: node.NodeConfig{NodeID: 1},
 		ClusterID:  "test",
 	}
-	err := ValidateOrPersistConfig(t.Context(), store, cfg, logger, false)
+	err := ValidateOrPersistConfig(store, cfg, logger, false)
 	require.Error(t, err)
 
 	var schemaErr *SchemaVersionError
@@ -225,7 +225,7 @@ func TestValidateOrPersistConfig_SchemaVersionTooNew(t *testing.T) {
 	require.Equal(t, CurrentStorageSchemaVersion, schemaErr.Current)
 
 	// Force flag must NOT bypass schema version errors.
-	err = ValidateOrPersistConfig(t.Context(), store, cfg, logger, true)
+	err = ValidateOrPersistConfig(store, cfg, logger, true)
 	require.Error(t, err)
 	require.ErrorAs(t, err, &schemaErr)
 }
@@ -286,13 +286,13 @@ func TestValidateOrPersistConfig_AnchorKeyPhysicallyPinned(t *testing.T) {
 		ClusterID:  "test",
 	}
 
-	err = ValidateOrPersistConfig(t.Context(), store, cfg, logger, false)
+	err = ValidateOrPersistConfig(store, cfg, logger, false)
 
 	var schemaErr *SchemaVersionError
 	require.ErrorAs(t, err, &schemaErr)
 	require.Equal(t, uint32(1), schemaErr.Persisted)
 	require.Equal(t, CurrentStorageSchemaVersion, schemaErr.Current)
-	err = ValidateOrPersistConfig(t.Context(), store, cfg, logger, true)
+	err = ValidateOrPersistConfig(store, cfg, logger, true)
 	require.ErrorAs(t, err, &schemaErr)
 	_, _, err = store.Get([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig})
 	require.ErrorIs(t, err, pebble.ErrNotFound)
@@ -321,7 +321,7 @@ func TestValidateOrPersistConfig_SchemaVersionTooOld(t *testing.T) {
 	}
 
 	if CurrentStorageSchemaVersion > 1 {
-		err := ValidateOrPersistConfig(t.Context(), store, cfg, logger, false)
+		err := ValidateOrPersistConfig(store, cfg, logger, false)
 		require.Error(t, err)
 
 		var schemaErr *SchemaVersionError
@@ -331,12 +331,12 @@ func TestValidateOrPersistConfig_SchemaVersionTooOld(t *testing.T) {
 		require.Equal(t, CurrentStorageSchemaVersion, schemaErr.Current)
 
 		// Force flag must NOT bypass schema version errors.
-		err = ValidateOrPersistConfig(t.Context(), store, cfg, logger, true)
+		err = ValidateOrPersistConfig(store, cfg, logger, true)
 		require.Error(t, err)
 		require.ErrorAs(t, err, &schemaErr)
 	} else {
 		// Version 1 == current: should pass.
-		err := ValidateOrPersistConfig(t.Context(), store, cfg, logger, false)
+		err := ValidateOrPersistConfig(store, cfg, logger, false)
 		require.NoError(t, err)
 	}
 }

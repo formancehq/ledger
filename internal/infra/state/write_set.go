@@ -193,7 +193,6 @@ type WriteSet struct {
 	transactionStates     *rawAccessor[domain.TransactionKey, *commonpb.TransactionState, commonpb.TransactionStateReader]
 	preparedQueries       *rawAccessor[domain.PreparedQueryKey, *commonpb.PreparedQuery, commonpb.PreparedQueryReader]
 	indexes               *rawAccessor[domain.IndexKey, *commonpb.Index, commonpb.IndexReader]
-	freshTransactionLogs  map[uint64]struct{}
 }
 
 // MirrorSyncWrite captures one queued mirror-sync update. applyMirrorSyncUpdate
@@ -284,10 +283,8 @@ type mergeDrained struct {
 //     (08) → NumscriptVersion (09) → NumscriptContent (0A) → PreparedQuery
 //     (0B) → Index (0C). Cache writes are emitted paired with the attribute writes via
 //     mergeSimpleWithCache so the marshaled value bytes are shared.
-//     ZonePerLedger (0x03): SubPLReversions → MirrorSourceHead → MirrorStatus →
-//     LedgerPolicy fields.
-//     ZoneHistory (0x04): SubHistoryLog (01) and its paired signing fragments.
-//     SubHistoryAudit (02),
+//     ZonePerLedger (0x03): SubPLReversions → MirrorSourceHead → MirrorStatus.
+//     ZoneHistory (0x04): SubHistoryLog (01) via AppendLogs. SubHistoryAudit (02),
 //     AuditItem (03) and AppliedProposal (04) are written by applyProposal
 //     after Merge returns, preserving the global History ordering.
 //     ZoneIdempotency (0x05).
@@ -317,12 +314,12 @@ func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 	if err := b.flushAttributes(batch, genByte, d); err != nil {
 		return err
 	}
-	if err := b.flushPerLedger(batch, dirtyWords, d, createdLogs); err != nil {
+	if err := b.flushPerLedger(batch, dirtyWords); err != nil {
 		return err
 	}
 	// History logs precede the later history rows written by applyProposal.
 	if !b.skipLogPersistence {
-		if err := appendSystemLogs(batch, createdLogs, b.state().fragmentedStorage); err != nil {
+		if err := AppendLogs(batch, createdLogs); err != nil {
 			return fmt.Errorf("failed appending pending logs: %w", err)
 		}
 	}
@@ -648,12 +645,12 @@ func (b *WriteSet) flushAttributes(batch *dal.WriteSession, genByte byte, d merg
 	}
 
 	// SubAttrTransaction (0x03)
-	if err := b.flushTransactionAttributes(batch, genByte, d); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Transaction, batch, genByte, dal.SubAttrTransaction, d.transactionUpdates, d.transactionDeletions, &b.bloomUpdates.Transactions, "transactions", !b.auditReplay); err != nil {
 		return err
 	}
 
 	// SubAttrLedger (0x04)
-	if err := b.flushLedgerAttributes(batch, genByte, d); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Ledger, batch, genByte, dal.SubAttrLedger, d.ledgerUpdates, d.ledgerDeletions, &b.bloomUpdates.Ledgers, "ledgers", !b.auditReplay); err != nil {
 		return err
 	}
 
@@ -733,7 +730,7 @@ func (b *WriteSet) flushVolumes(batch *dal.WriteSession, genByte byte, partResul
 	return nil
 }
 
-func (b *WriteSet) flushPerLedger(batch *dal.WriteSession, dirtyWords []mergeDirtyWord, d mergeDrained, createdLogs []*commonpb.Log) error {
+func (b *WriteSet) flushPerLedger(batch *dal.WriteSession, dirtyWords []mergeDirtyWord) error {
 	// ZonePerLedger (0x03), sub-prefix monotone.
 
 	// SubPLReversions (0x01)
@@ -771,14 +768,6 @@ func (b *WriteSet) flushPerLedger(batch *dal.WriteSession, dirtyWords []mergeDir
 		}
 	}
 
-	if b.state().fragmentedStorage {
-		if err := b.flushLedgerPolicyFields(batch, d, createdLogs); err != nil {
-			return err
-		}
-
-		return b.flushTransactionFields(batch, d)
-	}
-
 	return nil
 }
 
@@ -792,7 +781,7 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 		// the same ledger updates, so deriving one key from the payload
 		// and the other from the canonical key would let a divergent
 		// LedgerInfo.name split them apart.
-		if err := b.saveLedgerInfo(batch, string(update.CanonicalKey), update.New); err != nil {
+		if err := SaveLedger(batch, string(update.CanonicalKey), update.New); err != nil {
 			return fmt.Errorf("failed to save ledger: %w", err)
 		}
 	}
@@ -1007,7 +996,6 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.queryCheckpointScheduleUpdate = nil
 	b.sinkConfigChanged = false
 	b.pendingMirrorSyncs = b.pendingMirrorSyncs[:0]
-	clear(b.freshTransactionLogs)
 	b.deletedLedgers = b.deletedLedgers[:0]
 	b.allVolumeUpdates = b.allVolumeUpdates[:0]
 	b.keptVolumeUpdates = b.keptVolumeUpdates[:0]
@@ -1041,15 +1029,6 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 func (b *WriteSet) Absorb(order *raftcmdpb.Order, log *commonpb.Log) {
 	switch p := log.GetPayload().GetType().(type) {
 	case *commonpb.LogPayload_Apply:
-		if b.state().fragmentedStorage && order.GetLedgerScoped().GetMirrorIngest() == nil {
-			data := p.Apply.GetLog().GetData()
-			if data.GetCreatedTransaction() != nil || data.GetRevertedTransaction() != nil {
-				if b.freshTransactionLogs == nil {
-					b.freshTransactionLogs = make(map[uint64]struct{})
-				}
-				b.freshTransactionLogs[log.GetSequence()] = struct{}{}
-			}
-		}
 	case *commonpb.LogPayload_AddedEventsSink:
 		cfg := p.AddedEventsSink.GetConfig()
 		b.Derived.SinkConfigs.Put(domain.SinkConfigKey{Name: cfg.GetName()}, cfg)

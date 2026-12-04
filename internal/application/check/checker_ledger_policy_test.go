@@ -20,7 +20,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
-	"github.com/formancehq/ledger/v3/internal/storage/policyrecord"
 )
 
 func TestCheck_CanonicalLedgerEnforcement(t *testing.T) {
@@ -181,85 +180,6 @@ func writeLedgerPolicyRow(t *testing.T, engine *testEngine, batch *dal.WriteSess
 			require.NoError(t, state.SaveLedger(batch, key, info))
 		}
 	}
-}
-
-func TestCheck_SplitLedgerPolicyMatchesLegacyVerdicts(t *testing.T) {
-	t.Parallel()
-
-	const owner = "ledger"
-	engine := ledgerPolicyFixture(t, false)
-	original := engine.ledgers[owner]
-	changed := original.CloneVT()
-	changed.GetAccountTypes()["users"].Pattern = "other:{id}"
-	changed.GetMetadataSchema().GetAccountFields()["status"].Type = commonpb.MetadataType_METADATA_TYPE_UINT64
-	write := func(fn func(*dal.WriteSession)) {
-		t.Helper()
-		batch := engine.store.OpenWriteSession()
-		defer func() { require.NoError(t, batch.Cancel()) }()
-		fn(batch)
-		require.NoError(t, batch.Commit())
-	}
-	stage := func(batch *dal.WriteSession, projection policyrecord.Projection, ledger string, info *commonpb.LedgerInfo) {
-		t.Helper()
-		manifest, err := policyrecord.Stage(batch, projection, ledger, info)
-		require.NoError(t, err)
-		key, err := policyrecord.OwnerKey(projection, ledger)
-		require.NoError(t, err)
-		require.NoError(t, batch.SetBytes(key, manifest))
-	}
-
-	write(func(batch *dal.WriteSession) { writeLedgerPolicyRow(t, engine, batch, "both", owner, changed) })
-	legacy, err := runMetadataAuditCheck(engine)
-	require.NoError(t, err)
-	require.Len(t, legacy, 4)
-	require.Len(t, errorsOfType(legacy, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SCHEMA_MISMATCH), 2)
-	require.Len(t, errorsOfType(legacy, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_TYPE_MISMATCH), 2)
-
-	write(func(batch *dal.WriteSession) {
-		stage(batch, policyrecord.Canonical, owner, original)
-		stage(batch, policyrecord.Global, owner, original)
-	})
-	_, err = runMetadataAuditCheck(engine)
-	require.ErrorContains(t, err, "not supported by the published storage layout")
-
-	write(func(batch *dal.WriteSession) {
-		require.NoError(t, batch.PublishFragmentedStorage())
-	})
-	clean, err := runMetadataAuditCheck(engine)
-	require.NoError(t, err)
-	require.Empty(t, clean)
-
-	write(func(batch *dal.WriteSession) {
-		stage(batch, policyrecord.Canonical, owner, changed)
-		stage(batch, policyrecord.Global, owner, changed)
-	})
-	split, err := runMetadataAuditCheck(engine)
-	require.NoError(t, err)
-	require.Len(t, split, len(legacy))
-	for i := range legacy {
-		require.True(t, legacy[i].EqualVT(split[i]), "finding %d must be identical across layouts", i)
-	}
-	write(func(batch *dal.WriteSession) { stage(batch, policyrecord.Canonical, owner, original) })
-	globalOnly, err := runMetadataAuditCheck(engine)
-	require.NoError(t, err)
-	require.Len(t, globalOnly, 2)
-	require.Equal(t, legacy[2].GetMessage(), globalOnly[0].GetMessage())
-	require.Equal(t, legacy[3].GetMessage(), globalOnly[1].GetMessage())
-
-	write(func(batch *dal.WriteSession) {
-		_, err := policyrecord.Stage(batch, policyrecord.Global, owner, &commonpb.LedgerInfo{Name: owner})
-		require.NoError(t, err) // wipe the fields without replacing their manifest
-	})
-	_, err = runMetadataAuditCheck(engine)
-	require.ErrorContains(t, err, "incomplete ledger policy fields")
-
-	write(func(batch *dal.WriteSession) {
-		stage(batch, policyrecord.Global, owner, original)
-		_, err := policyrecord.Stage(batch, policyrecord.Canonical, "orphan", original)
-		require.NoError(t, err) // no manifest owns these fields
-	})
-	_, err = runMetadataAuditCheck(engine)
-	require.ErrorContains(t, err, "orphaned ledger policy fields")
 }
 
 func TestCheck_LedgerPolicyLifecycle(t *testing.T) {

@@ -158,16 +158,12 @@ The checker still has workload-dependent memory costs:
   For a large revoke log with one payload variant, the checker walks those
   IDs directly in the encoded value. It does not allocate a decoded list.
   Other protobuf encodings use the general decoder.
-  The checker uses the split format starting at storage
-  schema 4. It reads ordered fragments of at most 16 KiB, checks that their
-  owner is a split log, and rejects missing or surplus fragments.
-- On the legacy layout, the ledger policy check decodes each `LedgerInfo` row
+- The ledger policy check decodes each `LedgerInfo` row
   in full. Adding account
   types one at a time grows the map in that row even at a fixed proposal size.
   Pebble's iterator returns an entire stored value, including for lazy values.
   Decoding protobuf fields incrementally after that fetch still requires the
-  whole physical value in memory. With schema 4, the checker compares field
-  rows directly against replay without reconstructing the maps.
+  whole physical value in memory.
 - The two replay files do not add Pebble table metadata. Reading the
   primary snapshot can fill the node's shared Pebble block cache up to its
   configured capacity. Pebble also keeps metadata for the live primary
@@ -179,20 +175,14 @@ The checker still has workload-dependent memory costs:
   and projection scans renew their Pebble iterators after at most 16,384
   visited positions. The next iterator resumes after the previous row at
   the same snapshot sequence. Closing the old iterator releases its
-  reference to the files it held before compaction. For split signing logs,
-  the checker closes the outer log iterator before it streams the cascade.
-  The fragment scan renews its iterator on the same row limit, and the log
-  scan resumes after the owning log. Exhausted cursors also release their
+  reference to the files it held before compaction. Exhausted cursors release their
   read state, even if a later probe may seek back into the same snapshot.
-  The snapshot still
-  protects any versions needed to serve that sequence, and the position
+  The snapshot still protects any versions needed to serve that sequence,
+  and the position
   limit does not impose a time limit on a stalled scan.
-- On the legacy layout, the transaction comparison reads the complete primary
+- The transaction comparison reads the complete primary
   transaction value, whose metadata can grow across many small proposals.
-  Schema 4 stores one row per field. The checker compares those rows in order
-  with one primary field cursor shared across transaction owners, and checks
-  that every field row belongs to a split transaction owner.
-  Postings remain in the primary transaction header.
+  It compares this value to the expected metadata and postings in scratch.
 
 To evaluate memory changes, measure peak live Go heap, process or container
 peak, temporary disk peak and time to the end of the stream. Keep the replay
@@ -235,10 +225,7 @@ logs, and skipped or rejected orders cannot update the rules. The policy
 verifier checks each primary copy against these scratch rows. The replay
 stores metadata schema declarations separately by ledger, target and field.
 Index creation reads the effective field, including changes earlier in the
-same proposal. With the fragmented schema, the verifier reads each copy's
-shell and compares one field at a time. It checks row counts and rejects
-orphaned fields. It still reads each primary `LedgerInfo` in full under the
-legacy schema, which remains the current startup format.
+same proposal. The verifier still reads each primary `LedgerInfo` in full.
 
 The purge buffer keeps at most 256 postings and 64 KiB of encoded posting
 and ledger data in memory before switching to scratch rows. It retains
@@ -477,10 +464,8 @@ When a list exceeds 64 postings or 64 KiB of posting data, the replay
 writes one row per posting, keyed by ordinal. Comparison uses separate
 cursors for metadata fields and postings; it does not assemble the
 expected metadata map or a spilled posting list. Posting order and
-duplicates still affect the verdict. On schema 4 the checker streams primary metadata fields alongside the
-expected metadata fields. It compares field values and checks the owner
-count and the absence of orphan fields. The legacy layout still requires
-decoding the full transaction value.
+duplicates still affect the verdict. The primary side of the comparison
+still decodes the full transaction value.
 
 ## Allocation boundaries and audit-item membership
 

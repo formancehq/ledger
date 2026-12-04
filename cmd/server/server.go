@@ -333,16 +333,11 @@ func runServer(cmd *cobra.Command, bindings network.Bindings) error {
 	}
 
 	// Select the application module based on mode
-	// Storage conversion runs before Fx opens the serving endpoints. Listen
-	// for cancellation during construction as well as during service startup.
-	storageStartup, stopStorageStartup := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-	defer stopStorageStartup()
-
 	var appModule fx.Option
 	if cfg.Restore {
 		appModule = bootstrap.RestoreModule()
 	} else {
-		appModule = bootstrap.Module(storageStartup)
+		appModule = bootstrap.Module()
 	}
 
 	// Auth (OIDC discovery + JWKS reads, bounded by OIDCDiscoveryTimeout) is built in

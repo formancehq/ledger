@@ -30,11 +30,9 @@ import (
 // rc.5 also retypes AggregatedVolume totals at the unchanged protocol revision,
 // and fails a forwarded preload_unavailable order at its position in the batch,
 // where rc.4 rejects the whole batch before executing any order. Stop every
-// rc.4 node before starting rc.5. rc.6 converts persisted signing cascades and
-// ledger policies into a storage layout rc.5 cannot read. Stop every rc.5
-// node before starting rc.6. validateRCUpgrade checks adjacency, and
+// rc.4 node before starting rc.5. validateRCUpgrade checks adjacency, and
 // scripts/checkprotocolversion parses this literal.
-var mandatoryStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5", "v3.0.0-rc.6"}
+var mandatoryStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5"}
 
 const requiredUpgradePoll = 5 * time.Second
 

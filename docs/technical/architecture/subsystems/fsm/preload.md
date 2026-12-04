@@ -130,13 +130,6 @@ in `internal/infra/plan/submit_technical.go`. It never inspects the command body
 
 Each is a `protoAttrResolver[T]` carrying its `attrCode`, `typeName`, `cache`, `loader`, `getValue` and `bloom`. The generic `Coverage.Attributes` key — the `attrCode` byte — is what selects the resolver, and from there everything is typed again.
 
-On a ledger cache miss, the resolver reads the canonical `LedgerInfo` from
-a primary-store snapshot. If the persisted format uses fragments, the
-resolver reads the owner and its fields from that same snapshot. The
-execution plan still carries the complete `LedgerInfo` protobuf, including
-any deletion timestamp. Raft apply consumes this value through its normal
-preload path and does not read the fragments from Pebble.
-
 The bloom filter is consulted **here**, at the resolution layer, not below it: `bloom` is a field on the resolver, and it is held as a closure rather than a captured pointer because `bloom.FilterSet` is swappable across the ledger's lifetime.
 
 `internal/infra/preload/loader.go` defines the typed loading layer. `Loaders`, built by `preload.NewLoaders()`, has **12 named fields** — one per attribute type, each an `*AttributeLoader[T]`:

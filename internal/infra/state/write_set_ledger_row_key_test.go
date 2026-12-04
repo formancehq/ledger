@@ -43,7 +43,7 @@ func TestMergeKeysGlobalLedgerRowOffCanonicalKey(t *testing.T) {
 	ctx := context.Background()
 
 	// The global row must be reachable under the identity it was written for.
-	got, err := query.GetLedgerByNameFromStore(ctx, dataStore, envelope)
+	got, err := query.GetLedgerByName(ctx, dataStore, envelope)
 	require.NoError(t, err)
 	require.NotNil(t, got, "global ledger row must be keyed off the canonical attribute key")
 	require.Equal(t, uint32(1), got.GetId())
@@ -51,6 +51,6 @@ func TestMergeKeysGlobalLedgerRowOffCanonicalKey(t *testing.T) {
 	// And must NOT have been filed under the payload's divergent name, which
 	// would strand it: GetLedgerByName is a point lookup, so the ledger would
 	// answer to a name it was never created under.
-	_, err = query.GetLedgerByNameFromStore(ctx, dataStore, divergent)
+	_, err = query.GetLedgerByName(ctx, dataStore, divergent)
 	require.ErrorIs(t, err, domain.ErrNotFound, "no global row may be filed under the payload's divergent name")
 }

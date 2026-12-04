@@ -1306,7 +1306,7 @@ the audit key. Its rotation is not an implicit configuration change.
 - **First boot**: No persisted config exists -- current config is saved (no error)
 - **Restore flow**: Validation is skipped in restore mode (`--restore`)
 - **Prior-layout persisted config**: The old `{0x06, 0x0C}` anchor is always rejected; upgrading such a store is not treated as first boot
-- **Schema version mismatch**: Fatal regardless of `--unsafe-skip-config-validation` unless the binary provides the documented forward migration. See [the RC.5 to RC.6 conversion](./upgrades.md#rc5--rc6-primary-storage-conversion).
+- **Schema version mismatch**: Always fatal regardless of `--unsafe-skip-config-validation`, because data corruption is certain
 - **Cluster policy without metadata limits**: The committed policy carries the metadata size ceilings the server enforces on every write path. A leader's reconciler proposes a new policy only when `--cluster-policy-revision` exceeds the applied revision, so a policy committed without the ceilings cannot be repaired at the same revision. The node refuses to start and names the remedy — raise `--cluster-policy-revision`. Zero is never treated as "unlimited". See the [metadata size limits contract](../technical/architecture/subsystems/admission/metadata-limits.md)
 
 #### Override

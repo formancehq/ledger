@@ -103,10 +103,6 @@ check_data() {
   for ordinal in 0 1 2; do
     actual="$(account "$ordinal")" || return 1
     [ "$actual" = "$expected" ] || { echo "account mismatch on node $((ordinal+1))" >&2; return 1; }
-    if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ]; then
-      actual="$(cli "$ordinal" account-types get migrated-bank --ledger "$ledger")" || return 1
-      [[ "$actual" == *'Pattern:   bank'* ]] || { echo "ledger policy mismatch on node $((ordinal+1))" >&2; return 1; }
-    fi
   done
 }
 wait_statefulset() {
@@ -153,9 +149,6 @@ before_pvcs="$(pvc_ids)"
 
 ledger="upgrade-proof-$(date +%s)"
 cli 0 ledgers create "$ledger" --idempotency-key "$ledger-create"
-if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ]; then
-  cli 0 account-types add migrated-bank bank --ledger "$ledger"
-fi
 cli 0 transactions create --ledger "$ledger" --posting world,bank,100,USD --reference before-upgrade
 wait_consistent
 before="$(account 0)"

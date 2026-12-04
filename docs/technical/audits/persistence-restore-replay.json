@@ -82,7 +82,6 @@
     "Run TestBackup_NumscriptRestoreParity with a metadata-only script after the first checkpoint; take a second checkpoint and restore it. Assert exact source/restored account metadata and transaction sets, clean CheckStore, and a subsequent admitted scripted operation.",
     "Inject upload, manifest-write, and prune failures and verify the previously published manifest remains restorable and retries clean harmless orphans.",
     "Mutate a manifest with exports or a clusterPolicy override and require both restore entry points to reject it before activation.",
-    "Exercise TestRestoreCheckpoint_RetriesAfterPublishedReopenFails: fail reopening live after publication once, retry the same checkpoint and verify its bytes, then prove terminal Close prevents another restore. The Store's own cache reference survives the failed reopen and is released on terminal Close.",
-    "Exercise TestRestoreCheckpoint_RejectsLayoutDowngradeAfterPublishedReopenFails: publish a fragmented checkpoint over legacy live, fail the first live reopen, then reject a legacy checkpoint while preserving the fragmented bytes. A retry of the fragmented checkpoint must succeed."
+    "Exercise TestRestoreCheckpoint_RetriesAfterPublishedReopenFails: fail reopening live after publication once, retry the same checkpoint and verify its bytes, then prove terminal Close prevents another restore. The Store's own cache reference survives the failed reopen and is released on terminal Close."
   ]
 }

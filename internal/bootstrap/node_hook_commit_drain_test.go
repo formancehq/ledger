@@ -124,7 +124,7 @@ func TestNodeHookStopCancellationRetainsRealCommitDrain(t *testing.T) {
 	}
 	_, err = future.Wait(cancelled)
 	require.ErrorIs(t, err, context.Canceled, "Stop cancellation must not prematurely resolve the held proposal")
-	persistedBeforeRelease, err := query.GetLedgerByNameFromStore(ctx, store, ledger)
+	persistedBeforeRelease, err := query.GetLedgerByName(ctx, store, ledger)
 	require.NoError(t, err, "notifier must hold the actual durable business commit")
 	require.Equal(t, ledger, persistedBeforeRelease.GetName())
 	// Unit regressions establish the scheduling-independent hook ownership
@@ -156,7 +156,7 @@ func TestNodeHookStopCancellationRetainsRealCommitDrain(t *testing.T) {
 	require.ErrorIs(t, n.runCtx.Err(), context.Canceled)
 	_, err = future.Wait(ctx)
 	require.NoError(t, err, "committed proposal must resolve after notifier release")
-	persisted, err := query.GetLedgerByNameFromStore(ctx, store, ledger)
+	persisted, err := query.GetLedgerByName(ctx, store, ledger)
 	require.NoError(t, err)
 	require.Equal(t, ledger, persisted.GetName())
 	require.Positive(t, n.LastPersistedIndex())

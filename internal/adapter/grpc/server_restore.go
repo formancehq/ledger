@@ -416,7 +416,7 @@ func (s *RestoreServiceServerImpl) PreviewRestore(ctx context.Context, _ *restor
 		return nil, fmt.Errorf("getting last applied timestamp: %w", err)
 	}
 
-	readHandle, handleErr := store.NewReadHandle()
+	readHandle, handleErr := store.NewDirectReadHandle()
 	if handleErr != nil {
 		return nil, fmt.Errorf("creating read handle: %w", handleErr)
 	}

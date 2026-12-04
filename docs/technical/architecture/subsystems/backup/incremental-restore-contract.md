@@ -42,14 +42,8 @@ exception: loss of the source before a new checkpoint is published leaves the
 old artifact's post-checkpoint delta unrecoverable by the target binary.
 
 `PrepareForBackup` discards source cluster-local state after the download and
-before activation. The audit secret remains with the chain. The published
-storage layout remains with the business rows and does not inherit the
-destination's boot validation anchor. Restore rejects checkpoints with an
-unfinished layout conversion before discarding their cluster-local rows.
-Follower sync also refuses to replace a published fragmented layout with a
-legacy checkpoint.
-Source Raft applied indexes in business records remain provenance, not
-destination Raft certificates.
+before activation. The audit secret remains with the chain. Source Raft applied
+indexes in business records remain provenance, not destination Raft certificates.
 The destination genesis and index builders must use the restored checkpoint
 boundary as specified in their own subsystem contracts.
 

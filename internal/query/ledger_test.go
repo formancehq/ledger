@@ -15,8 +15,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
-	"github.com/formancehq/ledger/v3/internal/storage/policyrecord"
 )
 
 func TestReadLedgers(t *testing.T) {
@@ -58,116 +56,14 @@ func TestGetLedgerByName(t *testing.T) {
 
 	registerLedger(t, s, "my-ledger")
 
-	ledger, err := query.GetLedgerByNameFromStore(context.Background(), s, "my-ledger")
+	ledger, err := query.GetLedgerByName(context.Background(), s, "my-ledger")
 	require.NoError(t, err)
 	require.NotNil(t, ledger)
 	require.Equal(t, "my-ledger", ledger.GetName())
 
-	ledger, err = query.GetLedgerByNameFromStore(context.Background(), s, "non-existing")
+	ledger, err = query.GetLedgerByName(context.Background(), s, "non-existing")
 	require.Error(t, err)
 	require.Nil(t, ledger)
-}
-
-func TestFragmentedLedgerReadsUsePinnedPhysicalOwner(t *testing.T) {
-	t.Parallel()
-
-	store := newTestStore(t)
-	const owner = "physical"
-	info := &commonpb.LedgerInfo{
-		Name:         "embedded",
-		AccountTypes: map[string]*commonpb.AccountType{"original": {}},
-	}
-	key, err := policyrecord.OwnerKey(policyrecord.Global, owner)
-	require.NoError(t, err)
-	stage := func(value *commonpb.LedgerInfo) {
-		batch := store.OpenWriteSession()
-		defer func() { require.NoError(t, batch.Cancel()) }()
-		require.NoError(t, batch.PublishFragmentedStorage())
-		manifest, err := policyrecord.Stage(batch, policyrecord.Global, owner, value)
-		require.NoError(t, err)
-		require.NoError(t, batch.SetBytes(key, manifest))
-		require.NoError(t, batch.Commit())
-	}
-	stage(info)
-
-	pinned, err := store.NewReadHandle()
-	require.NoError(t, err)
-	defer func() {
-		if pinned != nil {
-			require.NoError(t, pinned.Close())
-		}
-	}()
-
-	deleted := info.CloneVT()
-	deleted.AccountTypes = map[string]*commonpb.AccountType{"replacement": {}}
-	deleted.DeletedAt = &commonpb.Timestamp{Data: 42}
-	stage(deleted)
-
-	got, err := query.GetLedgerByName(t.Context(), pinned, owner)
-	require.NoError(t, err)
-	require.True(t, info.EqualVT(got))
-	rows, err := query.ReadLedgers(t.Context(), pinned)
-	require.NoError(t, err)
-	values, err := collectLedgers(rows)
-	require.NoError(t, err)
-	require.Len(t, values, 1)
-	require.True(t, info.EqualVT(values[0]))
-
-	require.NoError(t, pinned.Close())
-	pinned = nil
-	_, err = query.GetLedgerByNameFromStore(t.Context(), store, owner)
-	require.ErrorIs(t, err, domain.ErrNotFound)
-}
-
-func TestFragmentedLedgerReadRejectsUnavailableFields(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct {
-		name        string
-		published   bool
-		inProgress  bool
-		wantMessage string
-	}{
-		{"unpublished layout", false, false, "not supported by the published storage layout"},
-		{"migration in progress", false, true, "migration is still in progress"},
-		{"missing fields", true, false, "incomplete ledger policy fields"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			store := newTestStore(t)
-			const name = "ledger"
-			key, err := policyrecord.OwnerKey(policyrecord.Global, name)
-			require.NoError(t, err)
-			batch := store.OpenWriteSession()
-			defer func() { require.NoError(t, batch.Cancel()) }()
-			if tt.published {
-				require.NoError(t, batch.PublishFragmentedStorage())
-			}
-			if tt.inProgress {
-				require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobFragmentedStorageMigration}, []byte{1}))
-			}
-			manifest, err := policyrecord.Stage(batch, policyrecord.Global, name, &commonpb.LedgerInfo{
-				Name:         name,
-				AccountTypes: map[string]*commonpb.AccountType{"pending": {}},
-			})
-			require.NoError(t, err)
-			require.NoError(t, batch.SetBytes(key, manifest))
-			fields := []byte{dal.ZonePerLedger, dal.SubPLLedgerPolicy, byte(policyrecord.Global)}
-			require.NoError(t, batch.DeleteRangeNoSync(fields, dal.PrefixUpperBound(fields)))
-			require.NoError(t, batch.Commit())
-			_, err = query.GetLedgerByNameFromStore(t.Context(), store, name)
-			require.ErrorContains(t, err, tt.wantMessage)
-
-			handle, err := store.NewReadHandle()
-			require.NoError(t, err)
-			defer func() { require.NoError(t, handle.Close()) }()
-			rows, err := query.ReadLedgers(t.Context(), handle)
-			require.NoError(t, err)
-			defer func() { require.NoError(t, rows.Close()) }()
-			_, err = rows.Next()
-			require.ErrorContains(t, err, tt.wantMessage)
-		})
-	}
 }
 
 func TestReadLedgersSoftDelete(t *testing.T) {

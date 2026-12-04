@@ -349,10 +349,6 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	}
 
 	var replayWriter domainreplay.Writer = replay
-	fragmentsEnabled, err := query.FragmentedStorageEnabled(snap)
-	if err != nil {
-		return nil, fmt.Errorf("reading log storage schema: %w", err)
-	}
 	// Pass 1: Single forward iterator over all logs.
 	logIter, err := openPrimaryScan(snap, []byte{dal.ZoneHistory, dal.SubHistoryLog}, logPrefixUpperBound())
 	if err != nil {
@@ -489,16 +485,9 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			return nil, fmt.Errorf("reading log %d value: %w", seq, err)
 		}
 
-		decoded, err := decodeStoredAuditLogRecord(value, snap, fragmentsEnabled)
+		decoded, err := decodeStoredAuditLog(value)
 		if err != nil {
 			return nil, fmt.Errorf("unmarshaling log %d: %w", seq, err)
-		}
-		if decoded.fragmented != nil {
-			// The split shell owns its bytes. Release the outer iterator
-			// while the nested scan streams a potentially long cascade.
-			if err := logIter.suspend(); err != nil {
-				return nil, err
-			}
 		}
 		log := decoded.log
 		storedLog := log
@@ -544,8 +533,6 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 					seq, "", "", ""))
 			}
 			log = auditReplayLogWithExecutionMetadata(expectedLog, storedLog)
-		} else if err := decoded.verifyFragmentStructure(ctx, seq); err != nil {
-			return nil, fmt.Errorf("checking fragments of unaudited log %d: %w", seq, err)
 		}
 
 		// Exclusion annotations are themselves stored projections. Collect them
@@ -732,15 +719,10 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		}
 	}
 
-	// No later pass uses this cursor. Release its read state before the
-	// independent fragment ownership scan and the final replay flush.
+	// No later pass uses this cursor. Release it before the final replay flush.
 	if err := logIter.Close(); err != nil {
 		return nil, fmt.Errorf("closing log iterator: %w", err)
 	}
-	if err := verifySigningFragmentOwners(ctx, snap, fragmentsEnabled); err != nil {
-		return nil, fmt.Errorf("checking signing fragment ownership: %w", err)
-	}
-
 	// Final position. A store with no logs reports (0, 0) here: the loop body
 	// never ran, no in-loop event fired, and a run that produces no progress
 	// event at all is indistinguishable from a run that never started.
@@ -1075,24 +1057,6 @@ func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleRead
 		errorCount++
 	}
 
-	split, err := query.FragmentedStorageEnabled(reader)
-	if err != nil {
-		emit(fmt.Sprintf("reading transaction storage layout: %v", err), domain.TransactionKey{})
-
-		return errorCount
-	}
-	if split {
-		c.compareSplitTransactions(ctx, reader, replay, emit)
-
-		return errorCount
-	}
-
-	if err := verifyTransactionFieldOwners(ctx, reader, false, emit); err != nil {
-		emit(err.Error(), domain.TransactionKey{})
-
-		return errorCount
-	}
-
 	metadataRows := replay.newPrefixIter(replayPrefixTransactionMetadata)
 	metadata := transactionFieldScan{rows: metadataRows, valid: metadataRows.First()}
 	if err := metadataRows.Error(); err != nil {
@@ -1112,7 +1076,7 @@ func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleRead
 		return errorCount
 	}
 
-	err = mergeProjection(ctx, reader, c.attrs.Transaction, replay, replayPrefixTransaction, "transaction", decodeReplayTransaction,
+	err := mergeProjection(ctx, reader, c.attrs.Transaction, replay, replayPrefixTransaction, "transaction", decodeReplayTransaction,
 		func(rawKey []byte, actual, expected *commonpb.TransactionState) error {
 			var key domain.TransactionKey
 			if err := key.Unmarshal(rawKey); err != nil {

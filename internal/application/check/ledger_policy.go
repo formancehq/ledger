@@ -13,9 +13,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
-	"github.com/formancehq/ledger/v3/internal/storage/policyrecord"
 )
 
 // ledgerPolicyVerifier compares both ledger projections to the isolated FSM
@@ -28,18 +26,6 @@ type ledgerPolicyVerifier struct {
 func (v *ledgerPolicyVerifier) compare(ctx context.Context, reader dal.PebbleReader, audited dal.OrderedReader, attrs *attributes.Attributes, callback func(*servicepb.CheckStoreEvent)) (retErr error) {
 	if v.liveTruncated {
 		return nil
-	}
-	split, err := query.FragmentedStorageEnabled(reader)
-	if err != nil {
-		return err
-	}
-	if split {
-		return v.compareSplitPolicies(ctx, reader, audited, attrs, callback)
-	}
-	if err := policyrecord.ScanFieldOwners(ctx, primaryOrderedReader{reader}, func(policyrecord.Projection, string) error {
-		return errors.New("split ledger policy fields are not supported by the published storage layout")
-	}); err != nil {
-		return err
 	}
 	// The streaming iterator excludes the empty canonical key.
 	empty, err := attrs.Ledger.Get(reader, nil)

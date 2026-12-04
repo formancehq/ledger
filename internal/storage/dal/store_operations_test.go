@@ -286,48 +286,6 @@ func TestStore_RestoreCheckpoint_PreservesPersistedConfig(t *testing.T) {
 	require.NoError(t, closer.Close())
 }
 
-func TestStore_RestoreCheckpoint_RejectsMigrationInProgress(t *testing.T) {
-	t.Parallel()
-
-	store := newTestStore(t)
-	progress := []byte{ZoneGlobal, SubGlobFragmentedStorageMigration}
-	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetBytes(progress, []byte{1}))
-	require.NoError(t, batch.Commit())
-	checkpoint, err := store.CreateSnapshot()
-	require.NoError(t, err)
-
-	batch = store.OpenWriteSession()
-	require.NoError(t, batch.PublishFragmentedStorage())
-	liveOnly := []byte("live-after-migration")
-	require.NoError(t, batch.SetBytes(liveOnly, []byte("keep")))
-	require.NoError(t, batch.Commit())
-	require.ErrorContains(t, store.RestoreCheckpoint(checkpoint), "migration is still in progress")
-
-	layout, err := ReadStorageLayout(store)
-	require.NoError(t, err)
-	require.Equal(t, FragmentedStorageLayout, layout)
-	value, err := GetValue(store, liveOnly)
-	require.NoError(t, err)
-	require.Equal(t, []byte("keep"), value)
-}
-
-func TestStore_RestoreCheckpoint_RejectsLayoutDowngrade(t *testing.T) {
-	t.Parallel()
-
-	store := newTestStore(t)
-	checkpoint, err := store.CreateSnapshot()
-	require.NoError(t, err)
-	batch := store.OpenWriteSession()
-	require.NoError(t, batch.PublishFragmentedStorage())
-	require.NoError(t, batch.Commit())
-
-	require.ErrorContains(t, store.RestoreCheckpoint(checkpoint), "would downgrade the published storage layout")
-	layout, err := ReadStorageLayout(store)
-	require.NoError(t, err)
-	require.Equal(t, FragmentedStorageLayout, layout)
-}
-
 func TestStore_Checkpoint(t *testing.T) {
 	t.Parallel()
 

@@ -117,31 +117,8 @@ Key format: `[0x03][SubPL][ledgerID BE 4B][...]`
 | `0x02` | Prepared queries (per-ledger) |
 | `0x03` | Mirror source head |
 | `0x04` | Mirror status |
-| `0x05` | Split ledger policy fields (schema 4) |
-| `0x06` | Split transaction metadata fields (schema 4) |
-
-Split ledger policies keep the canonical and global `LedgerInfo` keys. Each
-copy has a separate field keyspace keyed by projection, length-prefixed
-ledger name, field kind and name. An owner manifest carries a protobuf
-shell and the number of fields of each kind. It preserves empty schema
-presence and unknown protobuf fields. A reader can walk individual rules
-without assembling the maps, or reconstruct the original `LedgerInfo` for
-an API caller. Replacing a split value updates the manifest and replaces its
-field keyspace in the same write session as the rest of the proposal. A
-successful creation writes its fields without first deleting an empty range.
-Cache
-generation rows still carry the full protobuf. Schema 4 stores use the
-fragmented layout.
-
-Split transactions keep the owner at `SubAttrTransaction`. A versioned
-manifest stores the transaction header and metadata field count. Each
-`SubPLTransactionMetadata` key appends a field name to the canonical
-transaction key (64-byte padded ledger name, transaction separator, and
-8-byte big-endian ID). The owner and fields commit together. The checker
-compares field rows individually and rejects orphan fields. The cache
-generation stores the full logical protobuf; neither the protobuf schema
-nor the service protocol changes.
-
+| `0x03` | Mirror source head |
+| `0x04` | Mirror status |
 
 #### History zone (`0x04`)
 
@@ -153,30 +130,6 @@ Key format: `[0x04][SubHistory][sequence (8 bytes BE)]`
 | `0x02` | Audit entries (protobuf `AuditEntry`) |
 | `0x03` | Audit items (protobuf `AuditItem`) |
 | `0x04` | Applied proposals (protobuf `AppliedProposal`) |
-| `0x05` | Ordered signing log fragments (schema 4) |
-
-The split signing log codec keeps the original sequence key and stores
-descendant fields in ordered rows of at most 16 KiB. Readers recognize the
-split manifest only with the published storage layout. Point lookups and
-log cursors reconstruct the original `Log` protobuf; replica range digests
-hash those logical bytes with the existing digest version. The posting
-backfill uses the manifest's shell because signing revocations have no
-posting effects. The checker reads the fragments in order without
-reconstructing the descendant list. The FSM writes large revocation logs in
-this format only when recovery selects the published layout.
-
-Startup runs the local converter with exclusive access to a validated store.
-It first synchronizes the
-target schema and the resume marker. Each converted owner, its fragments, and
-the updated resume position commit in the same batch. If staging fails, the
-last synchronized position remains available for retry. Once all logs and both
-policy projections are converted, one synchronized batch records the published
-layout and clears the progress marker. Both records are in the Global zone.
-The layout travels with the checkpoint; the cluster-local boot validation
-anchor does not. Readers and restore reject a checkpoint with progress still
-present. The converter
-reads an entire legacy value and batches one replacement at a time; it does
-not have the same memory bound as a checker reading fragments.
 
 History zone data is permanent: it is never purged.
 
@@ -205,8 +158,6 @@ Singleton keys for system-wide state:
 | `0x0E` | Cluster config (rotation threshold, bloom config) |
 | `0x0F` | Bloom filter persisted blocks |
 | `0x13` | Next ledger ID counter (`uint32`) |
-| `0x1A` | Fragmented storage conversion phase and resume key (present only during conversion) |
-| `0x1B` | Published primary storage layout (one byte; absent for the legacy layout) |
 
 ### Balance Storage Model
 
@@ -338,19 +289,15 @@ The `Store` (`internal/storage/dal/store.go`) manages the Pebble database lifecy
 - **Snapshots**: `CreateSnapshot`, `CreateBackup`
 
 `NewStore` owns one reference to its Pebble block cache. By default it creates a
-cache sized by `Config.CacheSize`. `WithBlockCache` instead takes a separate
+cache sized by `Config.CacheSize`. `WithBlockCache` instead acquires a separate
 reference to a caller-provided cache; the caller still owns its own reference.
 Each open database holds its own reference. The store retains its reopen
 configuration and cache across checkpoint restore, including a failed reopen
-that leaves it without an open database. Before it closes the live database,
-the store records its validated layout. The rename from staging to live commits
-the restore; the store then records the newly published layout before reopening
-Pebble. A retry uses that layout when no database is open, so it cannot replace
-a fragmented checkpoint with a legacy one. Constructor failures release the store's reference. Under the lifecycle lock, `Close` marks
+that leaves it without an open database. A later restore can retry. Constructor
+failures release the store's reference. Under the lifecycle lock, `Close` marks
 the store permanently closed, closes any active database, then releases the
-store's cache reference once.
-`RestoreCheckpoint` on a terminally closed store returns `ErrStoreClosed`
-without touching the directories.
+store's cache reference once. `RestoreCheckpoint` on a terminally closed store
+returns `ErrStoreClosed` without touching the directories.
 
 The `Batch` (`internal/storage/dal/batch.go`) provides atomic write operations:
 

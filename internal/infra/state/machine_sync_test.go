@@ -146,10 +146,10 @@ func TestSynchronizeWithLeader(t *testing.T) {
 	require.Equal(t, uint64(100), appliedIndex)
 
 	// Follower store must now reflect the leader's checkpoint.
-	_, err = query.GetLedgerByNameFromStore(ctx, followerStore, "leader-ledger")
+	_, err = query.GetLedgerByName(ctx, followerStore, "leader-ledger")
 	require.NoError(t, err, "follower must have leader-ledger after sync")
 
-	_, err = query.GetLedgerByNameFromStore(ctx, followerStore, "follower-ledger")
+	_, err = query.GetLedgerByName(ctx, followerStore, "follower-ledger")
 	require.ErrorIs(t, err, domain.ErrNotFound, "stale follower-ledger must be gone after sync")
 }
 

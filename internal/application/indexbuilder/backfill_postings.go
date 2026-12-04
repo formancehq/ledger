@@ -10,23 +10,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/query"
 )
 
-// Split revocations never carry postings or ledger effects. Their bounded
-// shell lets the existing parser advance without reading any descendants.
-func parseStoredPostingsLog(decoder *query.LogDecoder, value []byte, parsed *parsedLog) error {
-	record, err := decoder.SigningCascade(value)
-	if err != nil {
-		return err
-	}
-	if record != nil {
-		value, err = record.Shell().MarshalVT()
-		if err != nil {
-			return err
-		}
-	}
-
-	return parsePostingsFromLog(value, parsed)
-}
-
 // processBackfillPostings is the fast path for backfilling posting-related
 // indexes (ADDRESS, SOURCE_ADDRESS, DESTINATION_ADDRESS). It reads raw Pebble values
 // and uses a protowire parser that only extracts the fields needed for posting
@@ -97,7 +80,6 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 	}
 
 	var parsed parsedLog
-	decoder := query.NewLogDecoder(handle)
 
 	// Position the iterator at the first entry.
 	iterValid := iter.First()
@@ -131,7 +113,7 @@ func (b *Builder) processBackfillPostings(ctx context.Context, stop <-chan struc
 
 				return verr
 			}
-			if err := parseStoredPostingsLog(decoder, value, &parsed); err != nil {
+			if err := parsePostingsFromLog(value, &parsed); err != nil {
 				_ = batch.Cancel()
 
 				return err

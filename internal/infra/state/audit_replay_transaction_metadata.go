@@ -8,7 +8,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
-	"github.com/formancehq/ledger/v3/internal/storage/transactionrecord"
 )
 
 // AuditReplayTransactionField identifies a field of one version of a transaction.
@@ -180,5 +179,17 @@ func (a transactionHeaderAccessor) Put(key domain.TransactionKey, value *commonp
 	}
 	// The accepted log carries metadata into the field index after the order
 	// succeeds. Keep the header and postings separate from that aggregate.
-	a.transactionStateAccessor.Put(key, transactionrecord.Header(value))
+	a.transactionStateAccessor.Put(key, auditReplayTransactionHeader(value))
+}
+
+// auditReplayTransactionHeader excludes metadata stored separately in scratch.
+func auditReplayTransactionHeader(state *commonpb.TransactionState) *commonpb.TransactionState {
+	header := &commonpb.TransactionState{
+		CreatedByLog: state.GetCreatedByLog(), Timestamp: state.GetTimestamp(),
+		Postings: state.GetPostings(), RevertedByTransaction: state.GetRevertedByTransaction(),
+		RevertedAt: state.GetRevertedAt(), RevertsTransaction: state.GetRevertsTransaction(),
+	}
+	header.ProtoReflect().SetUnknown(state.ProtoReflect().GetUnknown())
+
+	return header
 }

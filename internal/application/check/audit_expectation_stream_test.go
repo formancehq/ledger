@@ -15,7 +15,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
-	"github.com/formancehq/ledger/v3/internal/storage/logrecord"
 )
 
 const (
@@ -145,90 +144,6 @@ func TestAuditExpectationStreamChecksCascadeDescendantOrder(t *testing.T) {
 	require.Len(t, findings, 1)
 	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH, findings[0].GetErrorType())
 	require.Equal(t, log.GetSequence(), findings[0].GetLogSequence())
-}
-
-func TestAuditExpectationStreamChecksSplitSigningLog(t *testing.T) {
-	t.Parallel()
-
-	store, attrs, original := auditCascadeFixture(t, 1536)
-	sequence := original.GetSequence()
-	checker := NewChecker(store, attrs, logging.Testing())
-	check := func() ([]*servicepb.CheckStoreError, error) {
-		var findings []*servicepb.CheckStoreError
-		err := checker.Check(t.Context(), func(event *servicepb.CheckStoreEvent) {
-			if finding := event.GetError(); finding != nil {
-				findings = append(findings, finding)
-			}
-		})
-
-		return findings, err
-	}
-	write := func(fn func(*dal.WriteSession)) {
-		t.Helper()
-		batch := store.OpenWriteSession()
-		defer func() { require.NoError(t, batch.Cancel()) }()
-		fn(batch)
-		require.NoError(t, batch.Commit())
-	}
-	stage := func(batch *dal.WriteSession, seq uint64, log *commonpb.Log) ([]byte, [][]byte) {
-		t.Helper()
-		var keys [][]byte
-		marker, err := logrecord.StageSigningCascade(seq, log, func(key, value []byte) error {
-			keys = append(keys, key)
-
-			return batch.SetBytes(key, value)
-		})
-		require.NoError(t, err)
-		require.Greater(t, len(keys), 1)
-
-		return marker, keys
-	}
-
-	tampered := original.CloneVT()
-	ids := tampered.GetPayload().GetRevokeSigningKey().GetCascadedKeyIds()
-	ids[0], ids[len(ids)-1] = ids[len(ids)-1], ids[0]
-	write(func(batch *dal.WriteSession) { require.NoError(t, batch.SetProto(logRowKey(sequence), tampered)) })
-	legacy, err := check()
-	require.NoError(t, err)
-	require.Len(t, legacy, 1)
-	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH, legacy[0].GetErrorType())
-
-	write(func(batch *dal.WriteSession) {
-		marker, _ := stage(batch, sequence, original)
-		require.NoError(t, batch.SetBytes(logRowKey(sequence), marker))
-	})
-	_, err = check()
-	require.ErrorContains(t, err, "not supported by the published storage layout")
-
-	write(func(batch *dal.WriteSession) {
-		require.NoError(t, batch.PublishFragmentedStorage())
-	})
-	clean, err := check()
-	require.NoError(t, err)
-	require.Empty(t, clean)
-
-	var keys [][]byte
-	write(func(batch *dal.WriteSession) {
-		var marker []byte
-		marker, keys = stage(batch, sequence, tampered)
-		require.NoError(t, batch.SetBytes(logRowKey(sequence), marker))
-	})
-	split, err := check()
-	require.NoError(t, err)
-	require.Len(t, split, 1)
-	require.True(t, legacy[0].EqualVT(split[0]))
-
-	write(func(batch *dal.WriteSession) { require.NoError(t, batch.DeleteKey(keys[len(keys)-1])) })
-	_, err = check()
-	require.ErrorContains(t, err, "incomplete signing log")
-
-	write(func(batch *dal.WriteSession) {
-		marker, _ := stage(batch, sequence, original)
-		require.NoError(t, batch.SetBytes(logRowKey(sequence), marker))
-		_, _ = stage(batch, sequence+1, original) // No primary log claims these fragments.
-	})
-	_, err = check()
-	require.ErrorContains(t, err, "orphaned signing fragments")
 }
 
 func TestAuditExpectationStreamKeepsOnlyVerifiedPrefix(t *testing.T) {

@@ -9,7 +9,6 @@ import (
 	"github.com/zeebo/xxh3"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -67,9 +66,8 @@ func LastLogSequence(reader dal.PebbleReader) (uint64, error) {
 }
 
 // DigestRange hashes the canonical, persisted Log values for [first, last].
-// It reads logs and any fragments through the caller's pinned reader. The
-// result is comparable across nodes at the same durable Raft horizon,
-// regardless of physical format.
+// It reads only the history-log zone through the caller's pinned reader. The
+// result is comparable across nodes at the same durable Raft horizon.
 func DigestRange(ctx context.Context, reader dal.PebbleReader, first, last uint64) (RangeDigest, error) {
 	if first == 0 || last < first || last-first >= MaxRangeEntries {
 		return RangeDigest{}, fmt.Errorf("invalid log digest range [%d,%d]: require 1 <= first <= last and at most %d entries", first, last, MaxRangeEntries)
@@ -98,7 +96,6 @@ func DigestRange(ctx context.Context, reader dal.PebbleReader, first, last uint6
 	_, _ = h.Write(word[:])
 
 	valid := iter.First()
-	decoder := query.NewLogDecoder(reader)
 	for seq := first; ; seq++ {
 		if err := ctx.Err(); err != nil {
 			return RangeDigest{}, err
@@ -120,12 +117,8 @@ func DigestRange(ctx context.Context, reader dal.PebbleReader, first, last uint6
 			return RangeDigest{}, &MissingLogError{Sequence: seq}
 		}
 
-		value, err := iter.ValueAndErr()
-		if err != nil {
-			return RangeDigest{}, fmt.Errorf("reading log %d: %w", seq, err)
-		}
 		log := new(commonpb.Log)
-		if err := decoder.Decode(ctx, key, value, log); err != nil {
+		if err := log.UnmarshalVT(iter.Value()); err != nil {
 			return RangeDigest{}, fmt.Errorf("decoding log %d: %w", seq, err)
 		}
 		if log.GetSequence() != seq {

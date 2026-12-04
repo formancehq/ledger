@@ -1,18 +1,11 @@
 package check
 
 import (
-	"bytes"
-	"context"
-	"encoding/binary"
-	"errors"
 	"fmt"
-	"io"
 
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
-	"github.com/formancehq/ledger/v3/internal/storage/logrecord"
 )
 
 // storedAuditLog retains the decoded log and, for large canonical signing
@@ -21,87 +14,6 @@ import (
 type storedAuditLog struct {
 	log         *commonpb.Log
 	cascadeWire []byte
-	fragmented  *logrecord.SigningCascade
-	reader      dal.PebbleReader
-}
-
-func decodeStoredAuditLogRecord(value []byte, reader dal.PebbleReader, fragmentsEnabled bool) (storedAuditLog, error) {
-	record, split, err := logrecord.DecodeSigningCascade(value)
-	if err != nil {
-		return storedAuditLog{}, err
-	}
-	if split {
-		if !fragmentsEnabled {
-			return storedAuditLog{}, errors.New("split signing log is not supported by the published storage layout")
-		}
-
-		return storedAuditLog{log: record.Shell(), fragmented: record, reader: reader}, nil
-	}
-
-	return decodeStoredAuditLog(value)
-}
-
-func (l storedAuditLog) verifyFragmentStructure(ctx context.Context, sequence uint64) error {
-	if l.fragmented == nil {
-		return nil
-	}
-
-	fragments, err := l.openFragments(ctx, sequence)
-	if err != nil {
-		return err
-	}
-
-	return fragments.VisitRemaining(func([]byte) error { return nil })
-}
-
-func (l storedAuditLog) openFragments(ctx context.Context, sequence uint64) (*logrecord.SigningDescendantCursor, error) {
-	return l.fragmented.OpenDescendantsWithScan(ctx, sequence, func(lower, upper []byte) (logrecord.SigningFragmentIterator, error) {
-		return openPrimaryScan(l.reader, lower, upper)
-	})
-}
-
-// Only the primary log stream can establish which sequences own fragments.
-// Check fragment groups separately so removing the owning log cannot hide
-// their rows. Manifest reads are capped before loading the value.
-func verifySigningFragmentOwners(ctx context.Context, reader dal.PebbleReader, enabled bool) (retErr error) {
-	prefix := []byte{dal.ZoneHistory, dal.SubHistoryLog}
-	logs, err := openPrimaryScan(reader, prefix, dal.PrefixUpperBound(prefix))
-	if err != nil {
-		return err
-	}
-	defer func() { retErr = errors.Join(retErr, logs.Close()) }()
-
-	return logrecord.ScanSigningFragmentSequences(ctx, primaryOrderedReader{reader}, func(sequence uint64) error {
-		if !enabled {
-			return fmt.Errorf("signing log fragments at sequence %d are not supported by the published storage layout", sequence)
-		}
-		var buf [10]byte
-		key := binary.BigEndian.AppendUint64(append(buf[:0], prefix...), sequence)
-		if !logs.SeekGE(key) || !bytes.Equal(logs.Key(), key) {
-			if err := logs.Error(); err != nil {
-				return err
-			}
-
-			return fmt.Errorf("orphaned signing fragments at sequence %d: log key is missing", sequence)
-		}
-		lazy := logs.LazyValue()
-		if lazy.Len() > logrecord.MaxSigningFieldBlock {
-			return fmt.Errorf("orphaned signing fragments at sequence %d: log is not a split manifest", sequence)
-		}
-		value, err := logs.ValueAndErr()
-		if err != nil {
-			return err
-		}
-		_, split, err := logrecord.DecodeSigningCascade(value)
-		if err != nil {
-			return err
-		}
-		if !split {
-			return fmt.Errorf("orphaned signing fragments at sequence %d: log is not a split manifest", sequence)
-		}
-
-		return nil
-	})
 }
 
 func decodeStoredAuditLog(value []byte) (storedAuditLog, error) {
@@ -189,9 +101,8 @@ func splitStoredSigningCascade(log []byte) (shell, revoke []byte) {
 }
 
 type storedDescendants struct {
-	wire      []byte
-	ids       []string
-	fragments *logrecord.SigningDescendantCursor
+	wire []byte
+	ids  []string
 }
 
 type storedDescendant struct {
@@ -213,17 +124,6 @@ func (l storedAuditLog) descendants() storedDescendants {
 
 // next returns one ID without allocating an array of all descendants.
 func (d *storedDescendants) next() (storedDescendant, bool, error) {
-	if d.fragments != nil {
-		id, err := d.fragments.Next()
-		if errors.Is(err, io.EOF) {
-			return storedDescendant{}, false, nil
-		}
-		if err != nil {
-			return storedDescendant{}, false, err
-		}
-
-		return storedDescendant{wire: id}, true, nil
-	}
 	if len(d.ids) != 0 {
 		id := d.ids[0]
 		d.ids = d.ids[1:]

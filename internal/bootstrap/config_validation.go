@@ -1,7 +1,6 @@
 package bootstrap
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -15,14 +14,14 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
-	"github.com/formancehq/ledger/v3/internal/storage/logrecord"
 )
 
 // CurrentStorageSchemaVersion is the storage schema version that this binary
-// expects. Schema 4 fragments signing history and ledger policies. Schema 3
-// atomically splits schema 2's policy into configuration and capability state.
+// expects. Schema 3 atomically splits schema 2's policy into configuration and
+// capability state during the coordinated stopped upgrade. Schema 2 is the
+// v3.0.0-rc.1 baseline and requires the once-committed audit key.
 // The old ZoneGlobal boot anchor is rejected before the current layout is read.
-const CurrentStorageSchemaVersion = logrecord.SigningFragmentsStorageSchema
+const CurrentStorageSchemaVersion uint32 = 3
 
 // SchemaVersionError is returned when the persisted storage schema version is
 // incompatible with the running binary. This is NOT bypassable with
@@ -54,10 +53,7 @@ func (e *SchemaVersionError) Error() string {
 //
 // Schema version mismatches and committed metadata policy validation are never
 // bypassed by force.
-func ValidateOrPersistConfig(ctx context.Context, store *dal.Store, cfg Config, logger logging.Logger, force bool) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger, force bool) error {
 	persisted, err := LoadPersistedConfig(store)
 	if err != nil {
 		return fmt.Errorf("loading persisted config: %w", err)
@@ -69,9 +65,43 @@ func ValidateOrPersistConfig(ctx context.Context, store *dal.Store, cfg Config, 
 		StorageSchemaVersion: CurrentStorageSchemaVersion,
 	}
 
-	if persisted != nil {
-		if err := validateStorageSchema(store, persisted, logger); err != nil {
-			return err
+	if persisted == nil {
+		// First boot: persist current config
+		logger.Infof("First boot detected, persisting configuration for future safety checks (schema version %d)", CurrentStorageSchemaVersion)
+
+		return migrateControlState(store, current)
+	}
+
+	// Backfill StorageSchemaVersion for configs persisted before this field existed.
+	// Treat version 0 as version 1 (the schema that existed before versioning was added).
+	needsBackfill := false
+
+	if persisted.GetStorageSchemaVersion() == 0 {
+		persisted.StorageSchemaVersion = 1
+		needsBackfill = true
+
+		logger.Infof("Backfilling storage-schema-version=1 into persisted config")
+	}
+
+	if needsBackfill {
+		if err := persistConfig(store, persisted); err != nil {
+			return fmt.Errorf("backfilling persisted config: %w", err)
+		}
+	}
+
+	// Schema version check — never bypassable, even with --unsafe-skip-config-validation.
+	if persisted.GetStorageSchemaVersion() > current.GetStorageSchemaVersion() {
+		return &SchemaVersionError{
+			Persisted: persisted.GetStorageSchemaVersion(),
+			Current:   current.GetStorageSchemaVersion(),
+			Downgrade: true,
+		}
+	}
+
+	if persisted.GetStorageSchemaVersion() < current.GetStorageSchemaVersion() && persisted.GetStorageSchemaVersion() != 2 {
+		return &SchemaVersionError{
+			Persisted: persisted.GetStorageSchemaVersion(),
+			Current:   current.GetStorageSchemaVersion(),
 		}
 	}
 
@@ -81,10 +111,7 @@ func ValidateOrPersistConfig(ctx context.Context, store *dal.Store, cfg Config, 
 		return err
 	}
 
-	if persisted == nil {
-		return initializeStorageLayout(ctx, store, current, logger)
-	}
-
+	// Subsequent boot: validate critical parameters
 	var mismatches []*ConfigMismatchError
 
 	if persisted.GetNodeId() != current.GetNodeId() {
@@ -103,81 +130,34 @@ func ValidateOrPersistConfig(ctx context.Context, store *dal.Store, cfg Config, 
 		})
 	}
 
-	if len(mismatches) > 0 && !force {
+	if len(mismatches) > 0 {
+		if force {
+			for _, m := range mismatches {
+				logger.WithFields(map[string]any{
+					"field":     m.Field,
+					"persisted": m.Persisted,
+					"current":   m.Current,
+				}).Infof("WARNING: configuration mismatch overridden by --unsafe-skip-config-validation")
+			}
+			// Force-overwrite persisted config
+			return migrateControlState(store, current)
+		}
+		// Return the first mismatch as a fatal error
 		return mismatches[0]
 	}
 
 	if persisted.GetStorageSchemaVersion() == 2 {
-		layout, err := dal.ReadStorageLayout(store)
-		if err != nil {
-			return err
-		}
-		if layout != dal.LegacyStorageLayout {
-			return errors.New("schema 2 storage cannot carry a published fragmented layout")
-		}
-		persisted.StorageSchemaVersion = fragmentedStorageMigrationSource
-		if err := migrateControlState(store, persisted); err != nil {
-			return err
-		}
+		return migrateControlState(store, current)
 	}
-	if err := runFragmentedStorageMigration(ctx, store, logger); err != nil {
-		return err
-	}
-	if len(mismatches) == 0 {
-		return nil
-	}
-	for _, m := range mismatches {
-		logger.WithFields(map[string]any{
-			"field": m.Field, "persisted": m.Persisted, "current": m.Current,
-		}).Infof("WARNING: configuration mismatch overridden by --unsafe-skip-config-validation")
-	}
-
-	return persistConfig(store, current)
-}
-
-func validateStorageSchema(store *dal.Store, persisted *commonpb.PersistedConfig, logger logging.Logger) error {
-	version := persisted.GetStorageSchemaVersion()
-	if version == 0 {
-		persisted.StorageSchemaVersion = 1
-		version = 1
-		logger.Infof("Backfilling storage-schema-version=1 into persisted config")
-		if err := persistConfig(store, persisted); err != nil {
-			return fmt.Errorf("backfilling persisted config: %w", err)
-		}
-	}
-	if version < 2 || version > CurrentStorageSchemaVersion {
-		return &SchemaVersionError{Persisted: version, Current: CurrentStorageSchemaVersion, Downgrade: version > CurrentStorageSchemaVersion}
-	}
-
-	return nil
-}
-
-func initializeStorageLayout(ctx context.Context, store *dal.Store, cfg *commonpb.PersistedConfig, logger logging.Logger) error {
-	layout, err := dal.ReadStorageLayout(store)
+	policy, err := dal.ReadProto[*commonpb.ClusterPolicy](store, []byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy})
 	if err != nil {
 		return err
 	}
-	if layout == dal.FragmentedStorageLayout {
-		// A portable checkpoint has no source identity but must have the
-		// completed payload and both control rows already.
-		controls, err := dal.GetValue(store, []byte{dal.ZoneGlobal, dal.SubGlobCapabilityState})
-		if err != nil {
-			return err
-		}
-		if controls == nil {
-			return errors.New("incomplete control state in fragmented checkpoint")
-		}
-
-		return persistConfig(store, cfg)
-	}
-	// No identity and a legacy layout may mean an empty store or a restored
-	// older checkpoint. Make the same durable migration resumable in both cases.
-	cfg.StorageSchemaVersion = fragmentedStorageMigrationSource
-	if err := migrateControlState(store, cfg); err != nil {
-		return err
+	if policy == nil {
+		return errors.New("schema 3 is missing its cluster policy")
 	}
 
-	return runFragmentedStorageMigration(ctx, store, logger)
+	return nil
 }
 
 func migrateControlState(store *dal.Store, config *commonpb.PersistedConfig) error {
@@ -277,12 +257,13 @@ func validateHealthThresholds(block, resume float64) error {
 }
 
 // persistConfig writes the given configuration to Pebble.
-func persistConfig(store *dal.Store, cfg *commonpb.PersistedConfig) (retErr error) {
+func persistConfig(store *dal.Store, cfg *commonpb.PersistedConfig) error {
 	batch := store.OpenWriteSession()
-	defer func() { retErr = errors.Join(retErr, batch.Cancel()) }()
 
 	err := SavePersistedConfig(batch, cfg)
 	if err != nil {
+		_ = batch.Cancel()
+
 		return fmt.Errorf("saving persisted config: %w", err)
 	}
 
@@ -291,5 +272,5 @@ func persistConfig(store *dal.Store, cfg *commonpb.PersistedConfig) (retErr erro
 		return fmt.Errorf("committing persisted config: %w", err)
 	}
 
-	return store.SyncWAL()
+	return nil
 }

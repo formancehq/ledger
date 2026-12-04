@@ -15,7 +15,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
-	"github.com/formancehq/ledger/v3/internal/storage/transactionrecord"
 )
 
 // TestDeleteLedgerData_RemovesLedgerMetadata pins the deletion cascade's
@@ -52,38 +51,6 @@ func TestDeleteLedgerData_RemovesLedgerMetadata(t *testing.T) {
 	survives, err := attrs.LedgerMetadata.Get(handle, domain.LedgerMetadataKey{LedgerName: "kept", Key: "team"}.Bytes())
 	require.NoError(t, err)
 	require.NotNil(t, survives, "another ledger's metadata must survive the cascade")
-}
-
-func TestDeleteLedgerDataRemovesOnlyItsSplitTransactionFields(t *testing.T) {
-	t.Parallel()
-	store := newTestStore(t)
-	doomed := (domain.TransactionKey{LedgerName: "ledger", ID: 1}).Bytes()
-	kept := (domain.TransactionKey{LedgerName: "ledger-other", ID: 1}).Bytes()
-	batch := store.OpenWriteSession()
-	require.NoError(t, batch.PublishFragmentedStorage())
-	for _, key := range [][]byte{doomed, kept} {
-		state := &commonpb.TransactionState{
-			CreatedByLog: 1,
-			Metadata:     commonpb.MetadataFromGoMap(map[string]string{"field": "retained"}),
-		}
-		raw, err := transactionrecord.Encode(state)
-		require.NoError(t, err)
-		require.NoError(t, batch.SetBytes(transactionrecord.OwnerKey(key), raw))
-		require.NoError(t, transactionrecord.StageFields(batch, key, nil, state.GetMetadata(), false))
-	}
-	require.NoError(t, batch.Commit())
-
-	batch = store.OpenWriteSession()
-	require.NoError(t, DeleteLedgerData(batch, "ledger"))
-	require.NoError(t, batch.Commit())
-	for _, key := range [][]byte{transactionrecord.OwnerKey(doomed), transactionrecord.FieldKey(doomed, "field")} {
-		raw, err := dal.GetValue(store, key)
-		require.NoError(t, err)
-		require.Nil(t, raw)
-	}
-	survives, err := query.ReadCanonicalTransactionFromStore(t.Context(), store, kept)
-	require.NoError(t, err)
-	require.Equal(t, "retained", survives.GetMetadata()["field"].GetStringValue())
 }
 
 func TestSaveMaintenanceMode(t *testing.T) {
@@ -309,23 +276,19 @@ func TestReadTransactionState(t *testing.T) {
 	require.NoError(t, batch.Commit())
 
 	// Read state for transaction 100
-	reader, err := s.NewReadHandle()
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reader.Close()) })
-
-	state, err := query.ReadTransactionState(t.Context(), reader, "test", 100)
+	state, err := query.ReadTransactionState(context.Background(), s, txAttr, "test", 100)
 	require.NoError(t, err)
 	require.NotNil(t, state)
 	require.Equal(t, uint64(1), state.GetCreatedByLog())
 
 	// Read state for transaction 200
-	state, err = query.ReadTransactionState(t.Context(), reader, "test", 200)
+	state, err = query.ReadTransactionState(context.Background(), s, txAttr, "test", 200)
 	require.NoError(t, err)
 	require.NotNil(t, state)
 	require.Equal(t, uint64(2), state.GetCreatedByLog())
 
 	// Read state for non-existent transaction
-	state, err = query.ReadTransactionState(t.Context(), reader, "test", 999)
+	state, err = query.ReadTransactionState(context.Background(), s, txAttr, "test", 999)
 	require.NoError(t, err)
 	require.Nil(t, state)
 }

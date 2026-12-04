@@ -119,9 +119,9 @@ func TestDeleteLedgerSentinelRecovery(t *testing.T) {
 				appliedIndex, err := query.ReadLastAppliedIndex(setup.store)
 				require.NoError(t, err)
 				require.Equal(t, uint64(5), appliedIndex)
-				_, err = query.GetLedgerByNameFromStore(ctx, setup.store, deleted)
+				_, err = query.GetLedgerByName(ctx, setup.store, deleted)
 				require.ErrorIs(t, err, domain.ErrNotFound)
-				_, err = query.GetLedgerByNameFromStore(ctx, setup.store, survivor)
+				_, err = query.GetLedgerByName(ctx, setup.store, survivor)
 				require.NoError(t, err)
 				for _, account := range []string{"world", "treasury"} {
 					key := domain.VolumeKey{AccountKey: domain.AccountKey{LedgerName: deleted, Account: account}, Asset: "EUR"}

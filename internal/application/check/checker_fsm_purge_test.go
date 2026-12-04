@@ -20,7 +20,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -177,7 +176,7 @@ func applyFSMPurgeProposalResult(
 
 		switch item.code {
 		case dal.SubAttrLedger:
-			value, getErr := query.ReadCanonicalLedgerInfo(t.Context(), handle, item.key)
+			value, getErr := attrs.Ledger.Get(handle, item.key)
 			require.NoError(t, getErr)
 			if value != nil {
 				raw, err = value.MarshalVT()

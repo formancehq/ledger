@@ -308,7 +308,7 @@ func (f *recoveryFixture) assertRestorable(lastSeq uint64) {
 		require.NoError(f.t, err)
 		require.NotNil(f.t, ledger, "restored business projection for sequence %d", seq)
 		require.Equal(f.t, uint32(seq), ledger.GetId())
-		live, err := query.GetLedgerByNameFromStore(context.Background(), f.store, fmt.Sprintf("ledger-%d", seq))
+		live, err := query.GetLedgerByName(context.Background(), f.store, fmt.Sprintf("ledger-%d", seq))
 		require.NoError(f.t, err)
 		require.Equal(f.t, live, ledger, "restored ledger projection must match live state")
 	}

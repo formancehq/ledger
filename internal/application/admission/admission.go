@@ -40,7 +40,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
-	"github.com/formancehq/ledger/v3/internal/storage/transactionrecord"
 )
 
 var tracer = otel.Tracer("admission")
@@ -2918,8 +2917,7 @@ func (a *Admission) resolveRevertTarget(_ context.Context, _ string, payload *se
 func (a *Admission) observeRevertTarget(ledgerName string, transactionID uint64) (revertTargetObservation, error) {
 	canonical := domain.TransactionKey{LedgerName: ledgerName, ID: transactionID}.Bytes()
 
-	record, err := transactionrecord.ReadHeader(a.store, canonical)
-	state := record.State
+	state, err := a.attrs.Transaction.Get(a.store, canonical)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return absentRevertTarget(), nil

@@ -17,7 +17,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
-	"github.com/formancehq/ledger/v3/internal/storage/transactionrecord"
 )
 
 // backfillTask tracks the progress of backfilling a single index.
@@ -1721,7 +1720,21 @@ func (b *Builder) fetchStoredMetadataValue(
 			ID:         txID,
 		}.Bytes()
 
-		return transactionrecord.ReadField(reader, canonicalKey, key)
+		state, err := b.attrs.Transaction.Get(reader, canonicalKey)
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, nil
+		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		v, ok := state.GetMetadata()[key]
+		if !ok || v == nil {
+			return nil, nil
+		}
+
+		return v, nil
 	default:
 		return nil, fmt.Errorf("unsupported target type %v", targetType)
 	}

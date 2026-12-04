@@ -11,15 +11,10 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/proposalpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
-	"github.com/formancehq/ledger/v3/internal/storage/logrecord"
 )
 
 // AppendLogs appends system logs to the batch.
 func AppendLogs(b *dal.WriteSession, logs []*commonpb.Log) error {
-	return appendSystemLogs(b, logs, false)
-}
-
-func appendSystemLogs(b *dal.WriteSession, logs []*commonpb.Log, fragmented bool) error {
 	for _, log := range logs {
 		b.KeyBuilder.
 			PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).
@@ -27,18 +22,6 @@ func appendSystemLogs(b *dal.WriteSession, logs []*commonpb.Log, fragmented bool
 
 		key := b.KeyBuilder.Consume()
 
-		if fragmented && len(log.GetPayload().GetRevokeSigningKey().GetCascadedKeyIds()) != 0 &&
-			log.SizeVT() > logrecord.MaxSigningFieldBlock {
-			manifest, err := logrecord.StageSigningCascade(log.GetSequence(), log, b.SetBytes)
-			if err != nil {
-				return fmt.Errorf("staging signing log fragments: %w", err)
-			}
-			if err := b.SetBytes(key, manifest); err != nil {
-				return fmt.Errorf("inserting signing log manifest: %w", err)
-			}
-
-			continue
-		}
 		if err := b.SetProto(key, log); err != nil {
 			return fmt.Errorf("inserting system log: %w", err)
 		}
@@ -532,7 +515,7 @@ func DeleteLedgerData(b *dal.WriteSession, ledgerName string) error {
 	}
 
 	// Range delete for per-ledger system keys scoped by [zone][sub][ledgerName padded].
-	for _, sub := range []byte{dal.SubPLPreparedQuery, dal.SubPLReversions, dal.SubPLTransactionMetadata} {
+	for _, sub := range []byte{dal.SubPLPreparedQuery, dal.SubPLReversions} {
 		start := buildLedgerScopedPrefix(dal.ZonePerLedger, sub, ledgerName)
 		end := buildLedgerScopedPrefixSuccessor(dal.ZonePerLedger, sub, ledgerName)
 

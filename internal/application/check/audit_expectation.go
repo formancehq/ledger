@@ -44,17 +44,9 @@ func (l *auditExpectedLogs) find(ctx context.Context, sequence uint64) (*commonp
 	return nil, nil
 }
 
-func (a *auditVerification) equalLog(ctx context.Context, sequence uint64, stored storedAuditLog, expected *commonpb.Log) (_ bool, retErr error) {
+func (a *auditVerification) equalLog(ctx context.Context, sequence uint64, stored storedAuditLog, expected *commonpb.Log) (bool, error) {
 	if expectedRevoke := expected.GetPayload().GetRevokeSigningKey(); expectedRevoke != nil {
 		descendants := stored.descendants()
-		if stored.fragmented != nil {
-			fragments, err := stored.openFragments(ctx, sequence)
-			if err != nil {
-				return false, err
-			}
-			descendants.fragments = fragments
-			defer func() { retErr = errors.Join(retErr, fragments.Close()) }()
-		}
 		match := true
 		var readErr error
 		compareNext := func(id string) {
@@ -75,7 +67,7 @@ func (a *auditVerification) equalLog(ctx context.Context, sequence uint64, store
 				return false, err
 			}
 		}
-		if split || stored.cascadeWire != nil || stored.fragmented != nil {
+		if split || stored.cascadeWire != nil {
 			if !split {
 				for _, id := range expectedRevoke.GetCascadedKeyIds() {
 					compareNext(id)
@@ -87,19 +79,6 @@ func (a *auditVerification) equalLog(ctx context.Context, sequence uint64, store
 			_, trailing, err := descendants.next()
 			if err != nil {
 				return false, err
-			}
-			if trailing && stored.fragmented != nil {
-				// A count mismatch with the audit is a finding, but a broken
-				// physical suffix is still a storage error. Validate it fully.
-				for {
-					_, found, err := descendants.next()
-					if err != nil {
-						return false, err
-					}
-					if !found {
-						break
-					}
-				}
 			}
 			storedRevoke := stored.log.GetPayload().GetRevokeSigningKey()
 			if !match || trailing || storedRevoke == nil {
@@ -115,8 +94,6 @@ func (a *auditVerification) equalLog(ctx context.Context, sequence uint64, store
 				expectedRevoke.CascadedKeyIds = expectedIDs
 			}()
 		}
-	} else if err := stored.verifyFragmentStructure(ctx, sequence); err != nil {
-		return false, err
 	}
 
 	// Healthy rows usually need no copies just for normalization.

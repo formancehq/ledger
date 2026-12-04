@@ -239,7 +239,7 @@ func (ctrl *DefaultController) GetTransactionFrom(ctx context.Context, store *da
 
 // buildTransaction builds a transaction from its stored state and creation log.
 func (ctrl *DefaultController) buildTransaction(ctx context.Context, reader dal.PebbleReader, ledgerName string, transactionID uint64) (*commonpb.Transaction, error) {
-	state, err := query.ReadTransactionState(ctx, reader, ledgerName, transactionID)
+	state, err := query.ReadTransactionState(ctx, reader, ctrl.attrs.Transaction, ledgerName, transactionID)
 	if err != nil {
 		return nil, fmt.Errorf("reading transaction state for %d: %w", transactionID, err)
 	}
@@ -672,7 +672,7 @@ func (ctrl *DefaultController) GetLedgerByName(ctx context.Context, name string)
 
 // GetMetadataSchemaStatus returns the declared type of every metadata field.
 func (ctrl *DefaultController) GetMetadataSchemaStatus(ctx context.Context, ledgerName string) (*servicepb.GetMetadataSchemaStatusResponse, error) {
-	ledgerInfo, err := query.GetLedgerByNameFromStore(ctx, ctrl.store, ledgerName)
+	ledgerInfo, err := query.GetLedgerByName(ctx, ctrl.store, ledgerName)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return nil, commonpb.NewNotFoundError("ledger %s not found", ledgerName)
@@ -1215,7 +1215,7 @@ func valueCursorKey(value []byte) string {
 // GetIndexStatus returns the aggregated index registry status (per-index
 // backfill cursor + per-replica IndexVersionState) exposed on the wire.
 //
-// The response is pinned to two point-in-time views: `handle` is a snapshot
+// The response is pinned to two point-in-time views: `handle` is a direct
 // read handle on the primary store used for the registry iteration and the
 // live-ledger set; `readSnap` is a Pebble snapshot on the read index used
 // for LastIndexedSequence, backfill cursors, and per-replica version
@@ -1234,7 +1234,7 @@ func (ctrl *DefaultController) GetIndexStatus(ctx context.Context, req *servicep
 		return nil, fmt.Errorf("reading last indexed sequence: %w", err)
 	}
 
-	handle, err := ctrl.store.NewReadHandle()
+	handle, err := ctrl.store.NewDirectReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
 	}
@@ -1368,7 +1368,7 @@ func (ctrl *DefaultController) GetIndex(ctx context.Context, req *servicepb.GetI
 		return nil, domain.NewValidationSentinel("ID_REQUIRED", "id is required")
 	}
 
-	handle, err := ctrl.store.NewReadHandle()
+	handle, err := ctrl.store.NewDirectReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
 	}
@@ -1407,7 +1407,7 @@ func (ctrl *DefaultController) GetIndexEntryStatus(ctx context.Context, req *ser
 		return nil, domain.NewValidationSentinel("ID_REQUIRED", "id is required")
 	}
 
-	handle, err := ctrl.store.NewReadHandle()
+	handle, err := ctrl.store.NewDirectReadHandle()
 	if err != nil {
 		return nil, fmt.Errorf("creating read handle: %w", err)
 	}
@@ -2077,7 +2077,7 @@ func (ctrl *DefaultController) GetNumscript(ctx context.Context, ledger, name st
 // zero-valued 200 — the same missing-ledger contract as GetLedgerStats,
 // GetNumscript, and ListNumscripts.
 func (ctrl *DefaultController) GetTemplateUsage(ctx context.Context, ledger, name string) (*commonpb.TemplateUsage, error) {
-	if _, err := query.GetLedgerByNameFromStore(ctx, ctrl.store, ledger); err != nil {
+	if _, err := query.GetLedgerByName(ctx, ctrl.store, ledger); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return nil, &domain.ErrLedgerNotFound{Name: ledger}
 		}

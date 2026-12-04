@@ -286,7 +286,7 @@ func readBootstrapPreviewData(store *dal.Store) (lastAppliedIndex, lastAppliedTi
 		return 0, 0, nil, fmt.Errorf("getting last applied timestamp: %w", err)
 	}
 
-	readHandle, handleErr := store.NewReadHandle()
+	readHandle, handleErr := store.NewDirectReadHandle()
 	if handleErr != nil {
 		return 0, 0, nil, fmt.Errorf("creating read handle: %w", handleErr)
 	}

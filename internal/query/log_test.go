@@ -2,8 +2,6 @@ package query_test
 
 import (
 	"context"
-	"fmt"
-	"io"
 	"math/big"
 	"testing"
 
@@ -13,8 +11,6 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
-	"github.com/formancehq/ledger/v3/internal/storage/logrecord"
 )
 
 func TestReadLogBySequence(t *testing.T) {
@@ -26,102 +22,14 @@ func TestReadLogBySequence(t *testing.T) {
 	testLogs := createTestLogs("test-ledger")
 	appendLogs(t, s, 0, testLogs...)
 
-	handle, err := s.NewReadHandle()
-	require.NoError(t, err)
-	defer func() { require.NoError(t, handle.Close()) }()
-	log, err := query.ReadLogBySequence(t.Context(), handle, 1)
+	log, err := query.ReadLogBySequence(context.Background(), s, 1)
 	require.NoError(t, err)
 	require.NotNil(t, log)
 	require.Equal(t, uint64(1), log.GetSequence())
 
-	log, err = query.ReadLogBySequence(t.Context(), handle, 999)
+	log, err = query.ReadLogBySequence(context.Background(), s, 999)
 	require.NoError(t, err)
 	require.Nil(t, log)
-}
-
-func TestReadLogsReconstructsSplitSigningRecords(t *testing.T) {
-	t.Parallel()
-
-	store := newTestStore(t)
-	makeSplit := func(sequence uint64) *commonpb.Log {
-		revoke := &commonpb.RevokedSigningKeyLog{KeyId: "root"}
-		for i := range 2048 {
-			revoke.CascadedKeyIds = append(revoke.CascadedKeyIds, fmt.Sprintf("key-%016x", i))
-		}
-
-		return &commonpb.Log{Sequence: sequence, Payload: &commonpb.LogPayload{
-			Type: &commonpb.LogPayload_RevokeSigningKey{RevokeSigningKey: revoke},
-		}}
-	}
-	expected := []*commonpb.Log{{Sequence: 1}, makeSplit(2), {Sequence: 3}, makeSplit(4)}
-	batch := store.OpenWriteSession()
-	defer func() { require.NoError(t, batch.Cancel()) }()
-	require.NoError(t, batch.PublishFragmentedStorage())
-	for _, log := range expected {
-		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence()).Build()
-		if log.GetPayload().GetRevokeSigningKey() == nil {
-			require.NoError(t, batch.SetProto(key, log))
-
-			continue
-		}
-		marker, err := logrecord.StageSigningCascade(log.GetSequence(), log, batch.SetBytes)
-		require.NoError(t, err)
-		require.NoError(t, batch.SetBytes(key, marker))
-	}
-	require.NoError(t, batch.Commit())
-	reader, err := store.NewReadHandle()
-	require.NoError(t, err)
-	defer func() { require.NoError(t, reader.Close()) }()
-
-	point, err := query.ReadLogBySequence(t.Context(), reader, 2)
-	require.NoError(t, err)
-	require.True(t, expected[1].EqualVT(point))
-	last, err := query.ReadLastLog(reader)
-	require.NoError(t, err)
-	require.True(t, expected[3].EqualVT(last))
-	lastSequence, err := query.ReadLastSequence(reader)
-	require.NoError(t, err)
-	require.Equal(t, expected[3].GetSequence(), lastSequence)
-
-	cursor, err := query.ReadLogsSince(t.Context(), reader, 1, dal.WithReuse())
-	require.NoError(t, err)
-	defer func() { require.NoError(t, cursor.Close()) }()
-	var prior *commonpb.Log
-	for _, want := range expected[1:] {
-		log, err := cursor.Next()
-		require.NoError(t, err)
-		require.True(t, want.EqualVT(log), "cursor row %d", want.GetSequence())
-		if prior != nil {
-			require.Same(t, prior, log, "reuse keeps the same destination pointer")
-		}
-		prior = log
-	}
-	_, err = cursor.Next()
-	require.ErrorIs(t, err, io.EOF)
-}
-
-func TestReadLastSequenceRejectsMissingSigningFragments(t *testing.T) {
-	t.Parallel()
-
-	store := newTestStore(t)
-	log := &commonpb.Log{Sequence: 11, Payload: &commonpb.LogPayload{
-		Type: &commonpb.LogPayload_RevokeSigningKey{RevokeSigningKey: &commonpb.RevokedSigningKeyLog{
-			KeyId: "root", CascadedKeyIds: []string{"descendant"},
-		}},
-	}}
-	batch := store.OpenWriteSession()
-	defer func() { require.NoError(t, batch.Cancel()) }()
-	require.NoError(t, batch.PublishFragmentedStorage())
-	manifest, err := logrecord.StageSigningCascade(log.GetSequence(), log, func(_, _ []byte) error { return nil })
-	require.NoError(t, err)
-	key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(log.GetSequence()).Build()
-	require.NoError(t, batch.SetBytes(key, manifest))
-	require.NoError(t, batch.Commit())
-	reader, err := store.NewReadHandle()
-	require.NoError(t, err)
-	defer func() { require.NoError(t, reader.Close()) }()
-	_, err = query.ReadLastSequence(reader)
-	require.ErrorContains(t, err, "incomplete signing log")
 }
 
 func TestReadLastSequence(t *testing.T) {
