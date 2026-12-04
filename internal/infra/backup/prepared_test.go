@@ -3,8 +3,10 @@ package backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -107,4 +109,44 @@ func TestPublishPreparedBackupFencesStaleManifestAndRejectsRegression(t *testing
 	require.Equal(t, uint64(2), actual.ExecutorNodeID)
 	// The prepared objects remain, but the current restore point did not move.
 	require.NotEmpty(t, actual.Checkpoint.Files)
+}
+
+type exactKeyStorage struct {
+	*inMemoryBackupStorage
+
+	keys    map[string]bool
+	checked []string
+}
+
+func (s *exactKeyStorage) ListFiles(context.Context, string) ([]string, error) {
+	return nil, errors.New("prepared validation must not list historical objects")
+}
+
+func (s *exactKeyStorage) FileExists(_ context.Context, key string) (bool, error) {
+	s.checked = append(s.checked, key)
+
+	return s.keys[key], nil
+}
+
+func TestValidatePreparedBackupChecksOnlyManifestKeys(t *testing.T) {
+	t.Parallel()
+	const bucketID = "bucket"
+	files := make(map[string]CheckpointFile)
+	keys := make(map[string]bool)
+	for i := range 3 {
+		name := fmt.Sprintf("%06d.sst", i)
+		key := CheckpointFileKey(bucketID, name, strings.Repeat(string(rune('a'+i)), 64))
+		files[name] = CheckpointFile{Size: 1, Key: key}
+		keys[key] = true
+	}
+	storage := &exactKeyStorage{inMemoryBackupStorage: newInMemoryBackupStorage(), keys: keys}
+	manifest := &Manifest{Checkpoint: &CheckpointManifest{Files: files}}
+	require.NoError(t, ValidatePreparedBackup(t.Context(), storage, bucketID, nil, manifest, 2))
+	require.Len(t, storage.checked, len(files))
+	for _, key := range storage.checked {
+		require.Contains(t, keys, key)
+	}
+	delete(storage.keys, files["000001.sst"].Key)
+	storage.checked = nil
+	require.ErrorContains(t, ValidatePreparedBackup(t.Context(), storage, bucketID, nil, manifest, 2), "is missing")
 }

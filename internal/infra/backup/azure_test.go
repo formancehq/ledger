@@ -19,6 +19,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAzureFileExistsUsesBlobProperties(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+
+			return
+		}
+		if r.URL.Path != "/account/container/present" {
+			w.Header().Set("X-Ms-Error-Code", string(bloberror.BlobNotFound))
+			w.WriteHeader(http.StatusNotFound)
+
+			return
+		}
+		w.Header().Set("ETag", `"present"`)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	cred, err := azblob.NewSharedKeyCredential("account", base64.StdEncoding.EncodeToString([]byte("secret")))
+	require.NoError(t, err)
+	client, err := azblob.NewClientWithSharedKeyCredential(server.URL+"/account", cred, nil)
+	require.NoError(t, err)
+	storage := NewAzureStorage(client, "container")
+	exists, err := storage.FileExists(t.Context(), "present")
+	require.NoError(t, err)
+	require.True(t, exists)
+	exists, err = storage.FileExists(t.Context(), "missing")
+	require.NoError(t, err)
+	require.False(t, exists)
+}
+
 func TestAzureConditionalManifest(t *testing.T) {
 	t.Parallel()
 	const oldETag = `"previous"`
