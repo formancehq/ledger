@@ -1777,7 +1777,7 @@ Paged list RPCs follow the shared `ListOptions` contract and publish the
 | `GetIndexStatus` | Read index builder progress (lag, file size) | ✅ |
 | `GetLedgerStats` | Get aggregate usage statistics (transaction, volume, reference, posting, log, revert, Numscript-execution, ephemeral-evicted and transient-used counts) | ✅ |
 | `AggregateVolumes` | Per-asset aggregated volumes for filtered accounts | ✅ |
-| `BatchAggregateVolumes` | 1 to 64 `AggregateVolumes` items, on any ledgers of the bucket, read at one cut. Returns one result per item in request order and the cut's `log_sequence`; `checkpoint_id` applies to the whole batch. Any invalid item fails the batch. Requires `ledger:ReadAccount`, like `AggregateVolumes`. gRPC only, no HTTP route. See [batch-aggregate-volumes.md](../architecture/subsystems/read-path/batch-aggregate-volumes.md) | ✅ |
+| `BatchAggregateVolumes` | 1 to 64 `AggregateVolumes` items, on any ledgers of the bucket, read at one cut. Returns one result per item in request order, the cut's `log_sequence` and audit head, and an optional detached node signature. `checkpoint_id` applies to the whole batch. Any invalid item fails the batch. Requires `ledger:ReadAccount`, like `AggregateVolumes`. gRPC only, no HTTP route. See [batch-aggregate-volumes.md](../architecture/subsystems/read-path/batch-aggregate-volumes.md) and [signing.md](../architecture/subsystems/admission/signing.md#read-attestation-one-aggregate-batch) | ✅ |
 | `InspectIndex` | Inspect metadata index (distinct values, facets, summary) | ✅ |
 
 ### Apply Method
