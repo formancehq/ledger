@@ -19,7 +19,7 @@ func TestAuditReplaySpoolsLogsOutsidePebbleAndReleasesFile(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	replayer, _, err := newInDirectory(t.Context(), logging.Testing(), "audit-key", DefaultConfig(), dir)
+	replayer, _, err := newInDirectory(t.Context(), logging.Testing(), DefaultConfig(), dir)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 	var expected []*commonpb.Log
@@ -31,7 +31,11 @@ func TestAuditReplaySpoolsLogsOutsidePebbleAndReleasesFile(t *testing.T) {
 	}
 	result, err := replayer.Finish(t.Context())
 	require.NoError(t, err)
-	defer func() { require.NoError(t, result.Close()) }()
+	defer func() {
+		require.NoError(t, result.Close())
+		require.NoDirExists(t, dir)
+	}()
+	require.NoError(t, replayer.Close(), "the result now owns the scratch state")
 
 	for _, prefix := range [][]byte{{dal.ZoneHistory, dal.SubHistoryLog}, {dal.ZoneCache}} {
 		rows, err := result.Reader().OpenScan(prefix, dal.PrefixUpperBound(prefix))

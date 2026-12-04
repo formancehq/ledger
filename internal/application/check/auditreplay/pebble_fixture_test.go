@@ -1,12 +1,18 @@
 package auditreplay
 
 import (
+	"context"
 	"errors"
 
 	"go.opentelemetry.io/otel/metric"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/infra/cache"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -42,4 +48,41 @@ func newScratchStore(dir string, logger logging.Logger, meter metric.Meter, conf
 	options.MemTableSize = config.MemTableBytes
 
 	return dal.NewStore(dir, logger, meter, options)
+}
+
+type pebbleReplayStorage struct {
+	store  *dal.Store
+	reader *dal.ReadHandle
+}
+
+func (s *pebbleReplayStorage) newWrite() *dal.WriteSession      { return s.store.OpenWriteSession() }
+func (s *pebbleReplayStorage) appendLogs([]*commonpb.Log) error { return nil }
+
+func (s *pebbleReplayStorage) finish(ctx context.Context) (cursor.Cursor[*commonpb.Log], dal.OrderedReader, error) {
+	reader, err := s.store.NewDirectReadHandle()
+	if err != nil {
+		return nil, nil, err
+	}
+	logs, err := query.ReadLogsSince(ctx, reader, 0)
+	if err != nil {
+		return nil, nil, errors.Join(err, reader.Close())
+	}
+	s.reader = reader
+
+	return logs, dal.OrderedPebble(reader), nil
+}
+
+func (s *pebbleReplayStorage) Close() error {
+	var err error
+	if s.reader != nil {
+		err = s.reader.Close()
+	}
+
+	return errors.Join(err, s.store.Close())
+}
+
+func newPebbleFixtureReplayer(logger logging.Logger, meter metric.Meter, store *dal.Store, replayCache *cache.Cache, setup state.IsolatedOrderSetup) (*Replayer, error) {
+	setup.PersistLogs = true
+
+	return newReplayer(logger, meter, replayCache, setup, &pebbleReplayStorage{store: store})
 }

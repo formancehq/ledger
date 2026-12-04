@@ -22,7 +22,7 @@ func TestAuditReplayMetadataFieldsBindIndexesInProposalOrder(t *testing.T) {
 	const account = commonpb.TargetType_TARGET_TYPE_ACCOUNT
 	const transaction = commonpb.TargetType_TARGET_TYPE_TRANSACTION
 	const ledgerTarget = commonpb.TargetType_TARGET_TYPE_LEDGER
-	replayer, err := New(t.Context(), logging.Testing(), "test", DefaultConfig())
+	replayer, err := New(t.Context(), logging.Testing(), DefaultConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 

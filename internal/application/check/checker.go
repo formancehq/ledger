@@ -283,7 +283,7 @@ func (c *Checker) verifyCheckAudit(ctx context.Context, snap dal.PebbleReader, r
 	}
 	chainBound.skipMetadataTimeline = !skipFilter.trackMetadata
 	chainBound.skipReferenceTimeline = !skipFilter.trackReferences
-	replayer, err := auditreplay.New(ctx, c.logger, string(auditKey), c.auditReplayConfig)
+	replayer, err := auditreplay.New(ctx, c.logger, c.auditReplayConfig)
 	if err != nil {
 		return nil, chainVerifierFolds{}, nil, fmt.Errorf("creating audit-derived replay: %w", err)
 	}
@@ -1361,14 +1361,14 @@ func (f chainVerifierFolds) markLiveTruncated() {
 type auditVerification struct {
 	complete bool
 	logs     auditExpectedLogs
-	result   *state.AuditReplayResult
+	result   *auditreplay.Result
 }
 
 func (c *Checker) verifyAuditHashChain(
 	ctx context.Context,
 	reader dal.PebbleReader,
 	auditKey string,
-	replayer *state.AuditReplayer,
+	replayer *auditreplay.Replayer,
 	chainBound *chainBoundState,
 	folds chainVerifierFolds,
 	callback func(*servicepb.CheckStoreEvent),

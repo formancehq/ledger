@@ -38,7 +38,7 @@ func cascadeSigningOrder(id string) *raftcmdpb.Order {
 func TestSigningScratchIndexPreservesProposalOrderAndCommittedEdges(t *testing.T) {
 	t.Parallel()
 
-	replayer, err := New(t.Context(), logging.Testing(), "test", DefaultConfig())
+	replayer, err := New(t.Context(), logging.Testing(), DefaultConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 	register, revoke := registerSigningOrder, cascadeSigningOrder
@@ -103,7 +103,7 @@ func TestSigningScratchIndexPreservesProposalOrderAndCommittedEdges(t *testing.T
 func TestSigningJournalKeepsFirstTouchAcrossCascades(t *testing.T) {
 	t.Parallel()
 
-	replayer, err := New(t.Context(), logging.Testing(), "test", DefaultConfig())
+	replayer, err := New(t.Context(), logging.Testing(), DefaultConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 	register, revoke := registerSigningOrder, cascadeSigningOrder
@@ -167,7 +167,7 @@ func TestSigningJournalHidesReplayAfterPartialCommit(t *testing.T) {
 		failure:      errors.New("second signing batch failed"),
 	}
 	setup.SigningIndex = index
-	replayer, err := state.NewAuditReplayer(logger, "test", scratch, c, setup, nil)
+	replayer, err := newPebbleFixtureReplayer(logger, meter, scratch, c, setup)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 

@@ -51,11 +51,13 @@ key order and can be emitted before a later iterator failure; the failure
 itself is still reported.
 
 The checker owns the ordered audit replay file, write journal, page cache,
-and read-through policy in `internal/application/check/auditreplay`. The
-isolated replayer keeps the machine and `WriteSet` private in
-`internal/infra/state`. The production write session remains backed by
-Pebble. Replay uses the same physical write encoding and starts with an
-empty state. It stages a proposal's mutations in their original order.
+and read-through policy in `internal/application/check/auditreplay`. That
+package also owns cache rotation, log spooling, and the coverage policy for
+verified audit orders. It calls `state.IsolatedOrderExecutor` to run the
+canonical processor and commit one proposal through a private `WriteSet`.
+The executor starts with empty state and does not construct a Raft `Machine`.
+Live apply continues to use its per-order coverage scopes and Pebble batches.
+The replay journal stages each proposal's mutations in their original order.
 The journal retains at most the configured batch budget in memory and
 spills larger batches to a temporary file. Applying a staged batch reads
 one mutation at a time. Temporary mutations are invisible during staging.
@@ -245,7 +247,7 @@ at the same proposal boundary, after the post-commit snapshot check. The
 scratch buffer is cleared after the flush. A long range without an audit
 boundary no longer keeps all of its postings in memory.
 
-The isolated FSM reads signing identity and sorted committed child edges
+The isolated executor reads signing identity and sorted committed child edges
 from its own scratch store. Staged proposal changes overlay those edges
 in proposal order. The checker holds explicit updates
 and references to disk queues during processing. It commits the log mapping
@@ -256,7 +258,7 @@ discards the disposable replay rather than exposing partial results.
 Live Raft apply keeps its in-memory
 signing key store.
 
-The isolated FSM reads committed query checkpoint presence from its own
+The isolated executor reads committed query checkpoint presence from its own
 scratch store. Staged saves and deletes take precedence during a proposal.
 A read error aborts the proposal before it writes replay rows. Live Raft
 apply still uses the in-memory checkpoint index; the checker does not alter
@@ -306,8 +308,8 @@ Each pass takes a persisted projection, re-derives the expected value by replayi
 | 12 | `signingVerifier.compare` | The `SubGlobSigningKey` rows (public-key bytes + `parent_key_id`) and the `SubGlobSigningConfig` require-signatures flag, compared in both directions | Fold of the chain-bound `RegisterSigningKey` / `RevokeSigningKey` / `SetSigningConfig` orders over the audit range | `SIGNING_KEY_MISMATCH`, `SIGNING_CONFIG_MISMATCH`, `SIGNING_VERIFICATION_INCOMPLETE` |
 | 13 | log key/value sequence agreement | Each `Log` row's `sequence` field equals the sequence encoded in its Pebble key. Log rows are not hash-bound, and `query.ReadLastSequence` reads the value's field, so a single edited field used to resize the whole run; the checker no longer reads it at all (see [Stored log bounds](#stored-log-bounds)). The row is reported **and still replayed** under its key sequence: the field is not an input to replay, so the divergence is one finding rather than the head of a cascade | The Pebble key, which every projection is keyed on | `LOG_SEQUENCE_MISMATCH` |
 | 14 | `logBoundsVerifier.compare` | The stored `Log` KEY sequences agree with the range the audit chain accounts for, in **both** directions and **independently**: a deleted log **tail**, which the interior gap scan of pass 1 cannot see, and rows above everything the audit produced. Bounds the audited interval from **above only** — its lower end is pinned in the log loop, which reports a row at reserved key sequence 0 (a position `NextSequenceID` never allocates, and one no other pass can see) | Union of the chain-verified `AuditSuccess` `[min_log_sequence, max_log_sequence]` ranges, each validated against its own entry's chain-verified `AuditItem` sequences | `SEQUENCE_GAP` (tail), `LOG_UNAUDITED`, `LOG_VERIFICATION_INCOMPLETE` |
-| 15 | `ledgerPolicyVerifier.compare` | Canonical `SubAttrLedger` and global `SubGlobLedgerInfo` rows, each keyed independently: presence, name, schema, account types, default enforcement, mode, mirror source and deletion timestamp | Ledger policies exported from the isolated FSM replay of successful chain-verified audit proposals | `MISSING_LEDGER`, `UNAUDITED_LEDGER`, `SCHEMA_MISMATCH`, `ACCOUNT_TYPE_MISMATCH`, `DEFAULT_ENFORCEMENT_MODE_MISMATCH`, `LEDGER_INFO_MISMATCH` |
-| 16 | `compareBoundaries` | Stored `LedgerBoundaries.next_transaction_id` and `next_log_id`, including missing and surplus rows | Final boundaries exported from the existing isolated FSM replay of successful chain-verified audit proposals; comparison requires a complete replay | `BOUNDARY_MISMATCH` |
+| 15 | `ledgerPolicyVerifier.compare` | Canonical `SubAttrLedger` and global `SubGlobLedgerInfo` rows, each keyed independently: presence, name, schema, account types, default enforcement, mode, mirror source and deletion timestamp | Ledger policies exported from the isolated audit replay of successful chain-verified audit proposals | `MISSING_LEDGER`, `UNAUDITED_LEDGER`, `SCHEMA_MISMATCH`, `ACCOUNT_TYPE_MISMATCH`, `DEFAULT_ENFORCEMENT_MODE_MISMATCH`, `LEDGER_INFO_MISMATCH` |
+| 16 | `compareBoundaries` | Stored `LedgerBoundaries.next_transaction_id` and `next_log_id`, including missing and surplus rows | Final boundaries exported from the existing isolated audit replay of successful chain-verified audit proposals; comparison requires a complete replay | `BOUNDARY_MISMATCH` |
 | 17 | Audit-item physical identity and membership | Every retained item has an exact canonical key, nonzero parent sequence, an existing parent with matching sequence identity, and matching item order index, including zero-log items | Independent scan of the entire `AuditItem` prefix on the pinned primary snapshot; parent membership is structural evidence only | `HASH_MISMATCH` |
 
 The query-checkpoint projection comparison also checks
@@ -486,7 +488,7 @@ A clean check must not let two corrupt values validate one another. An orphan
 `AuditItem` carrying a mirror fill-gap order can otherwise raise an expected
 transaction allocation boundary to agree with a corrupt stored boundary, even
 though the item never passed chain verification. Boundary expectations therefore
-come exclusively from the final `AuditReplayer` store already used to reconstruct
+come exclusively from the final audit replay store already used to reconstruct
 expected logs and ledger policies. `compareBoundaries` compares `nextTransactionId`
 and `nextLogId` against that result, including missing and surplus rows. It does
 not seed expectations from stored logs, live boundaries, or independently scanned
@@ -565,8 +567,8 @@ flowchart TB
 ```
 
 `ledgerPolicyVerifier` compares both persisted ledger projections independently
-against `AuditReplayer.LedgerInfos()`, exported from the isolated FSM replay
-already used to reconstruct expected logs. It replaces the production calls to
+against ledger rows in the same isolated audit replay store that yields the
+expected logs. It replaces the production calls to
 the global-only ledger presence, schema, account-type and default-enforcement
 comparators. Neither stored ledger projection nor stored log payloads seed the
 expectation. Successful verified proposals run through the canonical processor,

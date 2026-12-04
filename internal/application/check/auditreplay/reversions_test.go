@@ -35,7 +35,7 @@ func TestAuditReplayReversionsUseScratchWords(t *testing.T) {
 		registry = reg
 		configure(reg, derived)
 	}
-	replayer, err := state.NewAuditReplayer(logger, "test-cluster", store, replayCache, setup, nil)
+	replayer, err := newPebbleFixtureReplayer(logger, meter, store, replayCache, setup)
 	if err != nil {
 		require.NoError(t, errors.Join(err, store.Close()))
 	}

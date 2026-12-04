@@ -14,7 +14,9 @@ iterators. Its projection replay file stores the rows and ordered audit
 evidence on disk with a fixed page cache. See [replay memory and temporary storage](checker.md#replay-memory-and-temporary-storage)
 for the lifetime of those stores, the isolated cache, and the server settings
 that tune replay resource use. The checker owns the scratch-store resource
-settings and read-through policy in `internal/application/check/auditreplay`.
+settings, read-through policy and replay lifecycle in
+`internal/application/check/auditreplay`. It reuses the canonical order
+processor and write set through an isolated executor without a Raft machine.
 
 Account metadata and transaction comparison report malformed canonical keys as
 typed mismatch events, including surplus rows with valid protobuf values; see
@@ -88,7 +90,7 @@ chain-bound signing orders; maintenance mode has the identical shape and gap but
 is deliberately deferred.
 
 The ledger policy pass verifies canonical `SubAttrLedger` and global
-`SubGlobLedgerInfo` independently against the existing isolated FSM replay of
+`SubGlobLedgerInfo` independently against the existing isolated audit replay of
 successful verified audit proposals. It covers presence, embedded name, schema,
 account types, default enforcement, normal/mirror mode, complete mirror source
 and deletion timestamp, including retained tombstones. A partial chain or

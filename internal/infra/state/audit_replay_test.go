@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,21 +16,95 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
+	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-func newTestAuditReplayer(t *testing.T) (*AuditReplayer, error) {
+// testOrderReplay keeps the Pebble fixtures for the canonical write path;
+// production replay orchestration is covered in the checker package.
+type testOrderReplay struct {
+	executor *IsolatedOrderExecutor
+	store    *dal.Store
+	cache    *cache.Cache
+	sequence uint64
+	cleanup  func() error
+}
+
+func newTestOrderReplay(logger logging.Logger, store *dal.Store, c *cache.Cache, setup IsolatedOrderSetup, cleanup func() error) (*testOrderReplay, error) {
+	setup.PersistLogs = true
+	setup.CheckCoverage = func(byte, processing.CoverageKey) error { return nil }
+	executor, err := NewIsolatedOrderExecutor(logger, noop.NewMeterProvider().Meter("test"), c, store.OpenWriteSession, setup)
+	if err != nil {
+		return nil, err
+	}
+
+	return &testOrderReplay{executor: executor, store: store, cache: c, cleanup: cleanup}, nil
+}
+
+func (r *testOrderReplay) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order, requiredCapabilities ...uint32) ([]*commonpb.Log, error) {
+	logs, err := r.executor.Execute(at, orders, requiredCapabilities...)
+	if err == nil {
+		r.sequence++
+		r.cache.CheckRotationNeeded(r.sequence)
+	}
+
+	return logs, err
+}
+
+func (r *testOrderReplay) Close() error {
+	if r.store == nil {
+		return nil
+	}
+	err := r.store.Close()
+	r.store = nil
+	if r.cleanup != nil {
+		err = errors.Join(err, r.cleanup())
+	}
+
+	return err
+}
+
+type testOrderLogs struct {
+	cursor.Cursor[*commonpb.Log]
+
+	closeFixture func() error
+}
+
+func (l testOrderLogs) Close() error { return errors.Join(l.Cursor.Close(), l.closeFixture()) }
+
+func (r *testOrderReplay) Finish(ctx context.Context) (cursor.Cursor[*commonpb.Log], error) {
+	if err := r.executor.Err(); err != nil {
+		return nil, err
+	}
+	reader, err := r.store.NewDirectReadHandle()
+	if err != nil {
+		return nil, err
+	}
+	logs, err := query.ReadLogsSince(ctx, reader, 0)
+	if err != nil {
+		return nil, errors.Join(err, reader.Close())
+	}
+	fixture := *r
+	r.store = nil
+
+	return testOrderLogs{Cursor: logs, closeFixture: func() error {
+		return errors.Join(reader.Close(), fixture.Close())
+	}}, nil
+}
+
+func newTestAuditReplayer(t *testing.T) (*testOrderReplay, error) {
 	t.Helper()
 
 	return newTestAuditReplayerWithInterval(t, math.MaxUint64)
 }
 
-func newTestAuditReplayerWithInterval(t *testing.T, interval uint64) (*AuditReplayer, error) {
+func newTestAuditReplayerWithInterval(t *testing.T, interval uint64) (*testOrderReplay, error) {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -38,7 +113,7 @@ func newTestAuditReplayerWithInterval(t *testing.T, interval uint64) (*AuditRepl
 	require.NoError(t, err)
 	store, err := dal.NewStore(dir, logging.Testing(), meter, dal.DefaultConfig())
 	require.NoError(t, err)
-	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster", store, c, AuditReplaySetup{}, func() error {
+	replayer, err := newTestOrderReplay(logging.Testing(), store, c, IsolatedOrderSetup{}, func() error {
 		return os.RemoveAll(dir)
 	})
 	if err != nil {
@@ -128,8 +203,8 @@ func TestAuditReplayerRotatesSuppliedCache(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	require.Equal(t, uint64(2), replayer.machine.Registry.Cache.CurrentGeneration())
-	_, _, err = replayer.machine.Registry.Ledgers.GetKey(domain.LedgerKey{Name: "first"})
+	require.Equal(t, uint64(2), replayer.executor.writeSet.env.registry.Cache.CurrentGeneration())
+	_, _, err = replayer.executor.writeSet.env.registry.Ledgers.GetKey(domain.LedgerKey{Name: "first"})
 	require.ErrorIs(t, err, domain.ErrNotFound)
 }
 
@@ -204,7 +279,7 @@ func TestAuditReplayerPreservesLegacyCreateLedgerAccountTypes(t *testing.T) {
 	}
 }
 
-func TestAuditReplayerUsesRecoveredQueryCheckpointCounter(t *testing.T) {
+func TestIsolatedOrderExecutorStartsQueryCheckpointIDsAtOne(t *testing.T) {
 	t.Parallel()
 
 	replayer, err := newTestAuditReplayer(t)
@@ -297,7 +372,7 @@ func TestAuditReplayerCancelsSigningIndexWithFailedProposal(t *testing.T) {
 	replayCache, err := cache.New(math.MaxUint64, meter)
 	require.NoError(t, err)
 	stage := failingSigningStage{scratchKey: []byte{0xf0, 0}, err: errors.New("signing index stage failed")}
-	r, err := NewAuditReplayer(logging.Testing(), "test", store, replayCache, AuditReplaySetup{SigningIndex: stage}, nil)
+	r, err := newTestOrderReplay(logging.Testing(), store, replayCache, IsolatedOrderSetup{SigningIndex: stage}, nil)
 	if err != nil {
 		require.NoError(t, store.Close())
 	}
@@ -342,7 +417,7 @@ func TestAuditReplayerRejectsPartialSigningChildrenScan(t *testing.T) {
 	index := failingSigningStage{
 		scratchKey: []byte{0xf0, 0}, err: errors.New("must not stage after scan failure"), childrenErr: scanErr,
 	}
-	r, err := NewAuditReplayer(logging.Testing(), "test", store, replayCache, AuditReplaySetup{SigningIndex: index}, nil)
+	r, err := newTestOrderReplay(logging.Testing(), store, replayCache, IsolatedOrderSetup{SigningIndex: index}, nil)
 	if err != nil {
 		require.NoError(t, store.Close())
 	}
@@ -377,7 +452,7 @@ func TestAuditReplayerChecksCheckpointPresenceOnDisk(t *testing.T) {
 	readFailure := errors.New("checkpoint scratch failure")
 	var reads int
 	var failRead bool
-	setup := AuditReplaySetup{
+	setup := IsolatedOrderSetup{
 		ReadLiveCheckpoint: func(id uint64) (bool, error) {
 			reads++
 			if failRead {
@@ -388,7 +463,7 @@ func TestAuditReplayerChecksCheckpointPresenceOnDisk(t *testing.T) {
 			return checkpoint != nil, err
 		},
 	}
-	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster", store, replayCache, setup, nil)
+	replayer, err := newTestOrderReplay(logging.Testing(), store, replayCache, setup, nil)
 	if err != nil {
 		require.NoError(t, store.Close())
 	}
@@ -413,7 +488,7 @@ func TestAuditReplayerChecksCheckpointPresenceOnDisk(t *testing.T) {
 
 	_, err = replayer.Replay(&commonpb.Timestamp{Data: 2}, []*raftcmdpb.Order{create()})
 	require.NoError(t, err)
-	require.Empty(t, replayer.machine.State.LiveQueryCheckpointIDs)
+	require.Empty(t, replayer.executor.writeSet.state().LiveQueryCheckpointIDs)
 
 	failRead = true
 	_, err = replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{remove(2)})
@@ -526,7 +601,7 @@ func TestAuditReplayerLedgerBoundaries(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { require.NoError(t, reader.Close()) }()
 
-		boundary, err := replayer.machine.Registry.Attrs.Boundary.Get(reader, []byte(ledger))
+		boundary, err := replayer.executor.writeSet.env.registry.Attrs.Boundary.Get(reader, []byte(ledger))
 		require.NoError(t, err)
 
 		return boundary

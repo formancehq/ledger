@@ -18,7 +18,7 @@ func TestAuditReplayStoresAccountTypesOutsideLedgerShell(t *testing.T) {
 
 	config := DefaultConfig()
 	config.RotationInterval = 2
-	replayer, err := New(t.Context(), logging.Testing(), "test", config)
+	replayer, err := New(t.Context(), logging.Testing(), config)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 

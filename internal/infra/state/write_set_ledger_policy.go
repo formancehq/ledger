@@ -9,7 +9,7 @@ import (
 )
 
 func (b *WriteSet) flushLedgerAttributes(batch *dal.WriteSession, genByte byte, d mergeDrained) error {
-	if !b.fsm.State.fragmentedStorage {
+	if !b.state().fragmentedStorage {
 		return flushAttributeAndCache(b.attrs.Ledger, batch, genByte, dal.SubAttrLedger,
 			d.ledgerUpdates, d.ledgerDeletions, &b.bloomUpdates.Ledgers, "ledgers", !b.auditReplay)
 	}
@@ -77,7 +77,7 @@ func (b *WriteSet) flushLedgerPolicyFields(batch *dal.WriteSession, d mergeDrain
 }
 
 func (b *WriteSet) saveLedgerInfo(batch *dal.WriteSession, name string, info *commonpb.LedgerInfo) error {
-	if !b.fsm.State.fragmentedStorage {
+	if !b.state().fragmentedStorage {
 		return SaveLedger(batch, name, info)
 	}
 

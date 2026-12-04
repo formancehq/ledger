@@ -9,7 +9,7 @@ import (
 )
 
 func (b *WriteSet) flushTransactionAttributes(batch *dal.WriteSession, genByte byte, d mergeDrained) error {
-	if !b.fsm.State.fragmentedStorage {
+	if !b.state().fragmentedStorage {
 		return flushAttributeAndCache(b.attrs.Transaction, batch, genByte, dal.SubAttrTransaction,
 			d.transactionUpdates, d.transactionDeletions, &b.bloomUpdates.Transactions, "transactions", !b.auditReplay)
 	}

@@ -18,7 +18,7 @@ func TestAuditReplayTransactionFieldsSurviveRotationAndRollback(t *testing.T) {
 	t.Parallel()
 	config := DefaultConfig()
 	config.RotationInterval = 1
-	r, cache, err := newInDirectory(t.Context(), logging.Testing(), "audit-key", config, t.TempDir())
+	r, cache, err := newInDirectory(t.Context(), logging.Testing(), config, t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
 
@@ -142,7 +142,7 @@ func replayMetadataPosting() *commonpb.Posting {
 
 func TestAuditReplayMirrorTransactionFieldsUseCurrentCreation(t *testing.T) {
 	t.Parallel()
-	r, err := New(t.Context(), logging.Testing(), "audit-key", DefaultConfig())
+	r, err := New(t.Context(), logging.Testing(), DefaultConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
 

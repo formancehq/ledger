@@ -11,7 +11,6 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
-	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -21,7 +20,7 @@ func TestAuditReplayerCacheRotationReloadsFromScratchStore(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.RotationInterval = 1
-	replayer, replayCache, err := newInDirectory(t.Context(), logging.Testing(), "test-cluster", cfg, t.TempDir())
+	replayer, replayCache, err := newInDirectory(t.Context(), logging.Testing(), cfg, t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 
@@ -96,7 +95,7 @@ func TestAuditReplayerDoesNotOpenPebble(t *testing.T) {
 	t.Parallel()
 
 	replayDir := t.TempDir()
-	replayer, _, err := newInDirectory(t.Context(), logging.Testing(), "test-cluster", DefaultConfig(), replayDir)
+	replayer, _, err := newInDirectory(t.Context(), logging.Testing(), DefaultConfig(), replayDir)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 
@@ -123,7 +122,7 @@ func TestAuditReplayerConfiguredRotationWithoutBloom(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.RotationInterval = 1
 	cfg.OtherBloomBytes = 0
-	replayer, replayCache, err := newInDirectory(t.Context(), logging.Testing(), "test-cluster", cfg, t.TempDir())
+	replayer, replayCache, err := newInDirectory(t.Context(), logging.Testing(), cfg, t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 
@@ -149,7 +148,7 @@ func TestAuditReplayerConfiguredRotationWithoutBloom(t *testing.T) {
 	require.NotNil(t, logs[0].GetPayload().GetDeleteLedger())
 }
 
-func advanceReplay(t *testing.T, replayer *state.AuditReplayer, at uint64, names ...string) {
+func advanceReplay(t *testing.T, replayer *Replayer, at uint64, names ...string) {
 	t.Helper()
 	for _, name := range names {
 		_, err := replayer.Replay(&commonpb.Timestamp{Data: at}, []*raftcmdpb.Order{createLedgerOrder(name)})
