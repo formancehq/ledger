@@ -177,11 +177,12 @@ listing does not authorize deleting another chain's objects. Distinct chains
 should nevertheless use disjoint namespaces.
 
 After capability activation for S3, the worker uploads immutable objects and returns
-the prepared manifest. The leader checks each referenced object by exact key
-with an S3 HEAD request (or Azure blob properties request), without listing
-historical objects. It rejects a
-checkpoint that regresses the prior applied/log/audit positions, then performs
-an ETag conditional `PutObject` (`If-Match`, or `If-None-Match` for a new chain).
+the prepared manifest. Before committing the publication intent, the leader
+checks each referenced object once by exact key with an S3 HEAD request (or
+Azure blob properties request), without listing historical objects. It also
+rejects a checkpoint that regresses the prior applied/log/audit positions.
+The post-intent manifest write does not repeat those checks; it performs an
+ETag conditional `PutObject` (`If-Match`, or `If-None-Match` for a new chain).
 There is no S3 garbage collection in this first version: failover and delayed
 workers can leave orphaned objects, and deleting by a stale leader's inventory
 could remove a newer backup's files. Monitor storage growth and use an explicit

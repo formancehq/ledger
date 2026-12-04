@@ -635,7 +635,11 @@ func (o *Orchestrator) publishWithIntent(ctx context.Context, storage backup.Sto
 		// lost. Do not release the destination or start a fallback writer.
 		return "", true, fmt.Errorf("commit backup publication intent: %w", err)
 	}
-	if err := backup.PublishPreparedBackup(ctx, storage, dst.GetBucketId(), previous, expectedVersion, report.Manifest, executor); err != nil {
+	// The manifest's exact object keys were checked before the intent commit.
+	// Rechecking them here would double the remote requests for every SST.
+	// Prepared backups do not prune objects, and recovery either completes the
+	// published intent or fences this conditional write.
+	if err := backup.WriteManifestIfVersion(ctx, conditional, backup.ManifestKey(dst.GetBucketId()), report.Manifest, expectedVersion); err != nil {
 		return "", true, fmt.Errorf("publish prepared backup after Raft intent: %w", err)
 	}
 	published, version, err := backup.ReadManifestVersioned(ctx, conditional, backup.ManifestKey(dst.GetBucketId()))
