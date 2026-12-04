@@ -49,6 +49,10 @@ type IdRequired struct{ FieldError }
 
 func (e *IdRequired) Unwrap() error { return &e.FieldError }
 
+type IndexTargetUnsupported struct{ FieldError }
+
+func (e *IndexTargetUnsupported) Unwrap() error { return &e.FieldError }
+
 type InvalidPattern struct{ FieldError }
 
 func (*InvalidPattern) Reason() string  { return "INVALID_PATTERN" }
