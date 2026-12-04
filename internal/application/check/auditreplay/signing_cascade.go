@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -32,7 +31,7 @@ func signingCascadeRow(id, position uint64) []byte {
 	return binary.BigEndian.AppendUint64(signingCascadePrefix(signingCascadeRows, id), position)
 }
 
-func (s *signingIndex) NewCascade(open func() *dal.WriteSession) (state.AuditReplaySigningCascade, error) {
+func (s *signingIndex) NewCascade(open func() *dal.WriteSession) (auditReplaySigningCascade, error) {
 	if s.nextCascadeID == math.MaxUint64 {
 		return nil, errors.New("audit replay signing cascade IDs exhausted")
 	}

@@ -181,7 +181,7 @@ func (b *WriteSet) tombstoneVolumeCache(
 	}
 
 	for _, update := range updates {
-		if err := b.env.registry.Volumes.TombstoneCacheOnly(batch, genByte, update.CanonicalKey, !b.auditReplay); err != nil {
+		if err := b.env.registry.Volumes.TombstoneCacheOnly(batch, genByte, update.CanonicalKey, !b.skipCacheSnapshot); err != nil {
 			return err
 		}
 	}

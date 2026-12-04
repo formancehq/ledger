@@ -1,4 +1,4 @@
-package state
+package auditreplay
 
 import (
 	"fmt"
@@ -9,16 +9,16 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-type AuditAccountTypeUpdate struct {
+type auditAccountTypeUpdate struct {
 	Ledger, Name string
 	Definition   *commonpb.AccountType // nil removes the row
 }
 
-// AuditReplayAccountTypes supplies the committed scratch policy. Staged
+// auditReplayAccountTypes supplies the committed scratch policy. Staged
 // writes must use the replay batch, not the live store.
-type AuditReplayAccountTypes interface {
+type auditReplayAccountTypes interface {
 	processing.AuditAccountTypeView
-	StageAccountTypes(*dal.WriteSession, iter.Seq[AuditAccountTypeUpdate]) error
+	StageAccountTypes(*dal.WriteSession, iter.Seq[auditAccountTypeUpdate]) error
 }
 
 func (s *auditReplayScope) AuditAccountTypes() processing.AuditAccountTypeView {
@@ -97,10 +97,10 @@ func (s *auditReplayScope) stageAccountTypes(batch *dal.WriteSession) error {
 	if len(s.accountTypeChanges) == 0 {
 		return nil
 	}
-	err := s.accountTypes.StageAccountTypes(batch, func(yield func(AuditAccountTypeUpdate) bool) {
+	err := s.accountTypes.StageAccountTypes(batch, func(yield func(auditAccountTypeUpdate) bool) {
 		for ledger, definitions := range s.accountTypeChanges {
 			for name, definition := range definitions {
-				if !yield(AuditAccountTypeUpdate{Ledger: ledger, Name: name, Definition: definition}) {
+				if !yield(auditAccountTypeUpdate{Ledger: ledger, Name: name, Definition: definition}) {
 					return
 				}
 			}

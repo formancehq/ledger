@@ -14,7 +14,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
-	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -139,7 +138,7 @@ type failSecondSigningBatch struct {
 	calls   int
 }
 
-func (s *failSecondSigningBatch) Stage(batch *dal.WriteSession, updates iter.Seq[state.AuditReplaySigningUpdate]) error {
+func (s *failSecondSigningBatch) Stage(batch *dal.WriteSession, updates iter.Seq[auditReplaySigningUpdate]) error {
 	if s.armed {
 		s.calls++
 		if s.calls == 2 {

@@ -6,7 +6,6 @@ import (
 	"iter"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -39,7 +38,7 @@ func (s transactionMetadataIndex) HasTransactionMetadata(tx domain.TransactionKe
 	return true, nil
 }
 
-func (s transactionMetadataIndex) StageTransactionFields(batch *dal.WriteSession, purges iter.Seq[string], changes iter.Seq2[state.AuditReplayTransactionField, bool]) error {
+func (s transactionMetadataIndex) StageTransactionFields(batch *dal.WriteSession, purges iter.Seq[string], changes iter.Seq2[auditReplayTransactionField, bool]) error {
 	for ledger := range purges {
 		prefix := transactionMetadataLedgerPrefix(ledger)
 		if err := batch.DeleteRangeNoSync(prefix, dal.PrefixUpperBound(prefix)); err != nil {

@@ -53,9 +53,13 @@ itself is still reported.
 The checker owns the ordered audit replay file, write journal, page cache,
 and read-through policy in `internal/application/check/auditreplay`. That
 package also owns cache rotation, log spooling, and the coverage policy for
-verified audit orders. It calls `state.IsolatedOrderExecutor` to run the
-canonical processor and commit one proposal through a private `WriteSet`.
-The executor starts with empty state and does not construct a Raft `Machine`.
+verified audit orders. Its proposal executor decorates `processing.Scope`
+with the scratch indexes for signing, account types, metadata schemas and
+transaction metadata. The checker runs the canonical processor and stages
+its scratch changes before merging the proposal.
+`state.NewIsolatedWriteSet` supplies an empty write set without a Raft
+`Machine`. Its staged signing and checkpoint accessors preserve the effects
+of earlier orders in the same proposal without exposing the pending buffers.
 Live apply continues to use its per-order coverage scopes and Pebble batches.
 The replay journal stages each proposal's mutations in their original order.
 The journal retains at most the configured batch budget in memory and

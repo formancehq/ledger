@@ -16,7 +16,8 @@ for the lifetime of those stores, the isolated cache, and the server settings
 that tune replay resource use. The checker owns the scratch-store resource
 settings, read-through policy and replay lifecycle in
 `internal/application/check/auditreplay`. It reuses the canonical order
-processor and write set through an isolated executor without a Raft machine.
+processor with an isolated write set. The checker owns the proposal scope
+and scratch indexes; it does not construct a Raft machine.
 
 Account metadata and transaction comparison report malformed canonical keys as
 typed mismatch events, including surplus rows with valid protobuf values; see

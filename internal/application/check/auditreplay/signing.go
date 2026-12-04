@@ -8,7 +8,6 @@ import (
 
 	"github.com/cockroachdb/pebble/v2"
 
-	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -65,7 +64,7 @@ func (s signingIndex) Children(parent string, visit func(string)) (retErr error)
 	return rows.Error()
 }
 
-func (s signingIndex) Stage(batch *dal.WriteSession, updates iter.Seq[state.AuditReplaySigningUpdate]) error {
+func (s signingIndex) Stage(batch *dal.WriteSession, updates iter.Seq[auditReplaySigningUpdate]) error {
 	// Only explicit registrations can introduce a new edge. A cascade can
 	// remove arbitrarily many keys, but removals never enlarge this map.
 	// An update after a removal may delete the old committed edge again.

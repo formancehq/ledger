@@ -9,7 +9,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
-	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -51,8 +50,9 @@ func newScratchStore(dir string, logger logging.Logger, meter metric.Meter, conf
 }
 
 type pebbleReplayStorage struct {
-	store  *dal.Store
-	reader *dal.ReadHandle
+	store   *dal.Store
+	reader  *dal.ReadHandle
+	cleanup func() error
 }
 
 func (s *pebbleReplayStorage) newWrite() *dal.WriteSession      { return s.store.OpenWriteSession() }
@@ -78,10 +78,15 @@ func (s *pebbleReplayStorage) Close() error {
 		err = s.reader.Close()
 	}
 
-	return errors.Join(err, s.store.Close())
+	err = errors.Join(err, s.store.Close())
+	if s.cleanup != nil {
+		err = errors.Join(err, s.cleanup())
+	}
+
+	return err
 }
 
-func newPebbleFixtureReplayer(logger logging.Logger, meter metric.Meter, store *dal.Store, replayCache *cache.Cache, setup state.IsolatedOrderSetup) (*Replayer, error) {
+func newPebbleFixtureReplayer(logger logging.Logger, meter metric.Meter, store *dal.Store, replayCache *cache.Cache, setup replaySetup) (*Replayer, error) {
 	setup.PersistLogs = true
 
 	return newReplayer(logger, meter, replayCache, setup, &pebbleReplayStorage{store: store})

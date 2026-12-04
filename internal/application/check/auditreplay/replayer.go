@@ -11,7 +11,6 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
-	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
@@ -65,8 +64,8 @@ func newInDirectory(ctx context.Context, logger logging.Logger, config Config, d
 	return replayer, c, nil
 }
 
-func scratchSetup(store dal.OrderedReader, config Config) state.IsolatedOrderSetup {
-	return state.IsolatedOrderSetup{
+func scratchSetup(store dal.OrderedReader, config Config) replaySetup {
+	return replaySetup{
 		ConfigureDerived: func(reg *state.StateRegistry, derived *state.DerivedRegistry) {
 			useScratchReadThrough(reg, derived, store, config)
 		},
@@ -117,23 +116,20 @@ func (s *fileReplayStorage) Close() error {
 // Replayer owns the checker-specific storage and cache lifecycle. It accepts
 // only proposals that the checker has already authenticated against history.
 type Replayer struct {
-	executor        *state.IsolatedOrderExecutor
+	executor        *proposalExecutor
 	storage         replayStorage
 	cache           *cache.Cache
-	signingCascades state.AuditReplaySigningCascades
+	signingCascades auditReplaySigningCascades
 	sequence        uint64
 	logErr          error
 }
 
-func newReplayer(logger logging.Logger, meter metric.Meter, c *cache.Cache, setup state.IsolatedOrderSetup, storage replayStorage) (*Replayer, error) {
-	// Audited orders have no live Raft preload plan. Every canonical read is
-	// served by the isolated write set and its audit-derived state.
-	setup.CheckCoverage = func(byte, processing.CoverageKey) error { return nil }
-	executor, err := state.NewIsolatedOrderExecutor(logger, meter, c, storage.newWrite, setup)
+func newReplayer(logger logging.Logger, meter metric.Meter, c *cache.Cache, setup replaySetup, storage replayStorage) (*Replayer, error) {
+	executor, err := newProposalExecutor(logger, meter, c, storage.newWrite, setup)
 	if err != nil {
 		return nil, err
 	}
-	cascades, _ := setup.SigningIndex.(state.AuditReplaySigningCascades)
+	cascades, _ := setup.SigningIndex.(auditReplaySigningCascades)
 
 	return &Replayer{executor: executor, storage: storage, cache: c, signingCascades: cascades}, nil
 }
@@ -144,7 +140,7 @@ func (r *Replayer) Replay(at *commonpb.Timestamp, orders []*raftcmdpb.Order, req
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
-	logs, err := r.executor.Execute(at, orders, requiredCapabilities...)
+	logs, err := r.executor.execute(at, orders, requiredCapabilities...)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +163,7 @@ func (r *Replayer) ready() error {
 		return r.logErr
 	}
 
-	return r.executor.Err()
+	return r.executor.err()
 }
 
 func (r *Replayer) release() {
@@ -206,7 +202,7 @@ type Result struct {
 
 	reader          dal.OrderedReader
 	storage         replayStorage
-	signingCascades state.AuditReplaySigningCascades
+	signingCascades auditReplaySigningCascades
 }
 
 func (r *Result) VisitSigningCascade(ctx context.Context, sequence uint64, visit func(string)) (bool, error) {

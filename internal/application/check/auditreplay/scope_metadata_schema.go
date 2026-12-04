@@ -1,4 +1,4 @@
-package state
+package auditreplay
 
 import (
 	"fmt"
@@ -15,16 +15,16 @@ type auditMetadataSchemaKey struct {
 	name   string
 }
 
-type AuditMetadataFieldUpdate struct {
+type auditMetadataFieldUpdate struct {
 	Ledger     string
 	Target     commonpb.TargetType
 	Name       string
 	Definition *commonpb.MetadataFieldSchema // nil removes the row
 }
 
-type AuditReplayMetadataSchema interface {
+type auditReplayMetadataSchema interface {
 	processing.AuditMetadataSchemaView
-	StageMetadataFields(*dal.WriteSession, iter.Seq[AuditMetadataFieldUpdate]) error
+	StageMetadataFields(*dal.WriteSession, iter.Seq[auditMetadataFieldUpdate]) error
 }
 
 func (s *auditReplayScope) AuditMetadataSchema() processing.AuditMetadataSchemaView {
@@ -89,9 +89,9 @@ func (s *auditReplayScope) stageMetadataFields(batch *dal.WriteSession) error {
 	if len(s.metadataChanges) == 0 {
 		return nil
 	}
-	err := s.metadataSchema.StageMetadataFields(batch, func(yield func(AuditMetadataFieldUpdate) bool) {
+	err := s.metadataSchema.StageMetadataFields(batch, func(yield func(auditMetadataFieldUpdate) bool) {
 		for key, definition := range s.metadataChanges {
-			if !yield(AuditMetadataFieldUpdate{Ledger: key.ledger, Target: key.target, Name: key.name, Definition: definition}) {
+			if !yield(auditMetadataFieldUpdate{Ledger: key.ledger, Target: key.target, Name: key.name, Definition: definition}) {
 				return
 			}
 		}

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"iter"
 
-	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -51,7 +50,7 @@ func ReadMetadataField(reader dal.PebbleGetter, ledger string, target commonpb.T
 
 	return dal.ReadProto[*commonpb.MetadataFieldSchema](reader, append(prefix, key...))
 }
-func (s metadataSchemaIndex) StageMetadataFields(batch *dal.WriteSession, updates iter.Seq[state.AuditMetadataFieldUpdate]) error {
+func (s metadataSchemaIndex) StageMetadataFields(batch *dal.WriteSession, updates iter.Seq[auditMetadataFieldUpdate]) error {
 	for update := range updates {
 		key := metadataSchemaPrefix(update.Ledger, update.Target)
 		if key == nil {

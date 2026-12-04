@@ -1,4 +1,4 @@
-package state
+package auditreplay
 
 import (
 	"cmp"
@@ -8,35 +8,36 @@ import (
 	"iter"
 	"slices"
 
+	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// AuditReplaySigningUpdate is one canonical replay mutation in proposal order.
-type AuditReplaySigningUpdate struct {
+// auditReplaySigningUpdate is one canonical replay mutation in proposal order.
+type auditReplaySigningUpdate struct {
 	KeyID, ParentKeyID string
 	Remove             bool
 }
 
-// AuditReplaySigningIndex supplies the committed signing graph to an isolated
+// auditReplaySigningIndex supplies the committed signing graph to an isolated
 // replayer. Children must visit committed children in ascending key-ID order.
 // Stage must use the supplied scratch batch. No operation may read the store
 // under verification.
-type AuditReplaySigningIndex interface {
+type auditReplaySigningIndex interface {
 	HasKey(id string) (bool, error)
 	Children(parent string, visit func(string)) error
-	Stage(batch *dal.WriteSession, updates iter.Seq[AuditReplaySigningUpdate]) error
+	Stage(batch *dal.WriteSession, updates iter.Seq[auditReplaySigningUpdate]) error
 }
 
-// AuditReplaySigningCascades stores traversal order outside the log protobuf.
+// auditReplaySigningCascades stores traversal order outside the log protobuf.
 // The caller commits the sequence mapping in the same batch as the log.
-type AuditReplaySigningCascades interface {
-	NewCascade(open func() *dal.WriteSession) (AuditReplaySigningCascade, error)
+type auditReplaySigningCascades interface {
+	NewCascade(open func() *dal.WriteSession) (auditReplaySigningCascade, error)
 	VisitCascade(ctx context.Context, reader dal.OrderedReader, sequence uint64, visit func(string)) (bool, error)
 }
 
-type AuditReplaySigningCascade interface {
+type auditReplaySigningCascade interface {
 	// Add enqueues an ID only on its first visit. The root is position zero.
 	Add(id string) error
 	At(position uint64) (id string, found bool, err error)
@@ -80,8 +81,14 @@ func (s *auditReplayScope) ReplaySigningCascade(root string) (bool, error) {
 	return true, nil
 }
 
+type signingKeyUpdate struct {
+	keyID, parentKeyID string
+	publicKey          []byte
+	remove             bool
+}
+
 type replaySigningEvent struct {
-	queue    AuditReplaySigningCascade
+	queue    auditReplaySigningCascade
 	sequence uint64
 	update   signingKeyUpdate // used for explicit orders only
 }
@@ -129,6 +136,7 @@ func (s *auditReplayScope) discardSigningCascades() error {
 func (s *auditReplayScope) AddSigningKey(id string, publicKey []byte, parent string) {
 	if s.signingCascades == nil {
 		s.WriteSet.AddSigningKey(id, publicKey, parent)
+		s.stagedSigning = true
 
 		return
 	}
@@ -140,6 +148,7 @@ func (s *auditReplayScope) AddSigningKey(id string, publicKey []byte, parent str
 func (s *auditReplayScope) RemoveSigningKey(id string) {
 	if s.signingCascades == nil {
 		s.WriteSet.RemoveSigningKey(id)
+		s.stagedSigning = true
 
 		return
 	}
@@ -195,7 +204,7 @@ func (s *auditReplayScope) HasSigningKey(id string) bool {
 		if s.signingReadErr != nil || touched {
 			return s.signingReadErr == nil && !state.remove
 		}
-	} else if exists, staged := s.stagedSigningKey(id); staged {
+	} else if exists, staged := s.StagedSigningKey(id); staged {
 		return exists
 	}
 	exists, err := s.signingIndex.HasKey(id)
@@ -237,7 +246,7 @@ func (s *auditReplayScope) VisitSigningKeyChildren(parent string, visit func(str
 		return
 	}
 
-	s.visitSigningKeyChildren(parent, func(visit func(string)) bool {
+	s.VisitStagedSigningChildren(parent, func(visit func(string)) bool {
 		s.signingReadErr = s.signingIndex.Children(parent, visit)
 
 		return s.signingReadErr == nil
@@ -296,14 +305,6 @@ func (s *auditReplayScope) visitJournalChildren(parent string, visit func(string
 	}
 }
 
-func (b *WriteSet) auditReplaySigningUpdates(visit func(AuditReplaySigningUpdate) bool) {
-	for _, u := range b.pendingSigningKeyUpdates {
-		if !visit(AuditReplaySigningUpdate{KeyID: u.keyID, ParentKeyID: u.parentKeyID, Remove: u.remove}) {
-			return
-		}
-	}
-}
-
 const signingReplayBatchSize = 256
 
 // commitSigningJournal applies the accepted signing changes in bounded
@@ -314,7 +315,7 @@ func (s *auditReplayScope) commitSigningJournal() error {
 		return nil
 	}
 
-	cascades := make([]AuditReplaySigningCascade, 0)
+	cascades := make([]auditReplaySigningCascade, 0)
 	chunk := make([]signingKeyUpdate, 0, signingReplayBatchSize)
 	flush := func() error {
 		if len(chunk) == 0 {
@@ -369,7 +370,7 @@ func (s *auditReplayScope) commitSigningJournal() error {
 	return s.pruneSigningCascades(cascades)
 }
 
-func (s *auditReplayScope) pruneSigningCascades(cascades []AuditReplaySigningCascade) (retErr error) {
+func (s *auditReplayScope) pruneSigningCascades(cascades []auditReplaySigningCascade) (retErr error) {
 	batch := s.openScratchWrite()
 	defer func() { retErr = errors.Join(retErr, batch.Cancel()) }()
 	for _, cascade := range cascades {
@@ -384,9 +385,9 @@ func (s *auditReplayScope) pruneSigningCascades(cascades []AuditReplaySigningCas
 func (s *auditReplayScope) commitSigningChunk(chunk []signingKeyUpdate) (retErr error) {
 	batch := s.openScratchWrite()
 	defer func() { retErr = errors.Join(retErr, batch.Cancel()) }()
-	if err := s.signingIndex.Stage(batch, func(yield func(AuditReplaySigningUpdate) bool) {
+	if err := s.signingIndex.Stage(batch, func(yield func(auditReplaySigningUpdate) bool) {
 		for _, update := range chunk {
-			if !yield(AuditReplaySigningUpdate{KeyID: update.keyID, ParentKeyID: update.parentKeyID, Remove: update.remove}) {
+			if !yield(auditReplaySigningUpdate{KeyID: update.keyID, ParentKeyID: update.parentKeyID, Remove: update.remove}) {
 				return
 			}
 		}
@@ -395,10 +396,10 @@ func (s *auditReplayScope) commitSigningChunk(chunk []signingKeyUpdate) (retErr 
 	}
 	for _, update := range chunk {
 		if update.remove {
-			if err := DeleteSigningKey(batch, update.keyID); err != nil {
+			if err := state.DeleteSigningKey(batch, update.keyID); err != nil {
 				return err
 			}
-		} else if err := SaveSigningKey(batch, update.keyID, update.publicKey, update.parentKeyID); err != nil {
+		} else if err := state.SaveSigningKey(batch, update.keyID, update.publicKey, update.parentKeyID); err != nil {
 			return err
 		}
 	}

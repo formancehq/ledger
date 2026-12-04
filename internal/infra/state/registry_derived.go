@@ -34,7 +34,7 @@ type DerivedRegistry struct {
 
 	// Non-nil only in the isolated audit replayer: the scratch store
 	// supplies the committed base word in place of the live bitset.
-	replayReversionWord func(ledger string, index uint64) (uint64, error)
+	readReversionWord func(ledger string, index uint64) (uint64, error)
 
 	// parent is the parent StateRegistry, used to access the authoritative
 	// reversion bitset. We store the registry pointer (not the map) so that
@@ -89,8 +89,8 @@ func (d *DerivedRegistry) GetReverted(key domain.TransactionKey) (bool, error) {
 		return true, nil
 	}
 
-	if d.replayReversionWord != nil {
-		word, err := d.replayReversionWord(key.LedgerName, key.ID/64)
+	if d.readReversionWord != nil {
+		word, err := d.readReversionWord(key.LedgerName, key.ID/64)
 		if err != nil {
 			return false, err
 		}

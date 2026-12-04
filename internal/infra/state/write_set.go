@@ -127,8 +127,8 @@ type WriteSet struct {
 	// no orders, hence no volume updates, so the absence of an entry at Merge
 	// time is impossible by design rather than an expected miss.
 	gatedLedgerTypes map[string]gatedLedgerType
-	// Only the checker scans definitions one rule at a time.
-	auditReplay        bool
+	// Isolated writers can omit cache-generation rows and history logs.
+	skipCacheSnapshot  bool
 	skipLogPersistence bool
 
 	// purgedByLog[i] is the deduplicated list of (account, asset) volumes
@@ -438,8 +438,8 @@ func (b *WriteSet) prepareReversionWords() ([]mergeDirtyWord, error) {
 	if len(pending) == 0 {
 		return nil, nil
 	}
-	if read := b.Derived.replayReversionWord; read != nil {
-		return foldReplayReversionWords(pending, read)
+	if read := b.Derived.readReversionWord; read != nil {
+		return foldReversionWords(pending, read)
 	}
 
 	words := make([]mergeDirtyWord, 0, len(pending))
@@ -451,9 +451,9 @@ func (b *WriteSet) prepareReversionWords() ([]mergeDirtyWord, error) {
 	return words, nil
 }
 
-// foldReplayReversionWords keeps at most one word per distinct key touched
+// foldReversionWords keeps at most one word per distinct key touched
 // by this proposal. Its result order follows first touch, not map iteration.
-func foldReplayReversionWords(pending []domain.TransactionKey, read func(string, uint64) (uint64, error)) ([]mergeDirtyWord, error) {
+func foldReversionWords(pending []domain.TransactionKey, read func(string, uint64) (uint64, error)) ([]mergeDirtyWord, error) {
 	positions := make(map[reversionWordKey]int, len(pending))
 	words := make([]mergeDirtyWord, 0, len(pending))
 	for _, txKey := range pending {
@@ -640,57 +640,57 @@ func (b *WriteSet) flushAttributes(batch *dal.WriteSession, genByte byte, d merg
 	}
 
 	// SubAttrMetadata (0x02)
-	if err := flushAttributeAndCache(b.attrs.Metadata, batch, genByte, dal.SubAttrMetadata, d.metadataUpdates, d.metadataDeletions, &b.bloomUpdates.Metadata, "account metadata", !b.auditReplay); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Metadata, batch, genByte, dal.SubAttrMetadata, d.metadataUpdates, d.metadataDeletions, &b.bloomUpdates.Metadata, "account metadata", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrTransaction (0x03)
-	if err := flushAttributeAndCache(b.attrs.Transaction, batch, genByte, dal.SubAttrTransaction, d.transactionUpdates, d.transactionDeletions, &b.bloomUpdates.Transactions, "transactions", !b.auditReplay); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Transaction, batch, genByte, dal.SubAttrTransaction, d.transactionUpdates, d.transactionDeletions, &b.bloomUpdates.Transactions, "transactions", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrLedger (0x04)
-	if err := flushAttributeAndCache(b.attrs.Ledger, batch, genByte, dal.SubAttrLedger, d.ledgerUpdates, d.ledgerDeletions, &b.bloomUpdates.Ledgers, "ledgers", !b.auditReplay); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Ledger, batch, genByte, dal.SubAttrLedger, d.ledgerUpdates, d.ledgerDeletions, &b.bloomUpdates.Ledgers, "ledgers", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrBoundary (0x05)
-	if err := flushAttributeAndCache(b.attrs.Boundary, batch, genByte, dal.SubAttrBoundary, d.boundaryUpdates, d.boundaryDeletions, &b.bloomUpdates.Boundaries, "boundaries", !b.auditReplay); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Boundary, batch, genByte, dal.SubAttrBoundary, d.boundaryUpdates, d.boundaryDeletions, &b.bloomUpdates.Boundaries, "boundaries", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrReference (0x06)
-	if err := flushAttributeAndCache(b.attrs.References, batch, genByte, dal.SubAttrReference, d.referenceUpdates, d.referenceDeletions, &b.bloomUpdates.References, "references", !b.auditReplay); err != nil {
+	if err := flushAttributeAndCache(b.attrs.References, batch, genByte, dal.SubAttrReference, d.referenceUpdates, d.referenceDeletions, &b.bloomUpdates.References, "references", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrLedgerMetadata (0x07)
-	if err := flushAttributeAndCache(b.attrs.LedgerMetadata, batch, genByte, dal.SubAttrLedgerMetadata, d.ledgerMetadataUpdates, d.ledgerMetadataDeletions, &b.bloomUpdates.LedgerMetadata, "ledger metadata", !b.auditReplay); err != nil {
+	if err := flushAttributeAndCache(b.attrs.LedgerMetadata, batch, genByte, dal.SubAttrLedgerMetadata, d.ledgerMetadataUpdates, d.ledgerMetadataDeletions, &b.bloomUpdates.LedgerMetadata, "ledger metadata", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrSinkConfig (0x08)
-	if err := flushAttributeAndCache(b.attrs.SinkConfig, batch, genByte, dal.SubAttrSinkConfig, d.sinkConfigUpdates, d.sinkConfigDeletions, &b.bloomUpdates.SinkConfigs, "sink configs", !b.auditReplay); err != nil {
+	if err := flushAttributeAndCache(b.attrs.SinkConfig, batch, genByte, dal.SubAttrSinkConfig, d.sinkConfigUpdates, d.sinkConfigDeletions, &b.bloomUpdates.SinkConfigs, "sink configs", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrNumscriptVersion (0x09)
-	if err := flushAttributeAndCache(b.attrs.NumscriptVersion, batch, genByte, dal.SubAttrNumscriptVersion, d.numscriptVersionUpdates, d.numscriptVersionDeletions, &b.bloomUpdates.NumscriptVersions, "numscript versions", !b.auditReplay); err != nil {
+	if err := flushAttributeAndCache(b.attrs.NumscriptVersion, batch, genByte, dal.SubAttrNumscriptVersion, d.numscriptVersionUpdates, d.numscriptVersionDeletions, &b.bloomUpdates.NumscriptVersions, "numscript versions", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrNumscriptContent (0x0A)
-	if err := flushAttributeAndCache(b.attrs.NumscriptContent, batch, genByte, dal.SubAttrNumscriptContent, d.numscriptContentUpdates, d.numscriptContentDeletions, &b.bloomUpdates.NumscriptContents, "numscript contents", !b.auditReplay); err != nil {
+	if err := flushAttributeAndCache(b.attrs.NumscriptContent, batch, genByte, dal.SubAttrNumscriptContent, d.numscriptContentUpdates, d.numscriptContentDeletions, &b.bloomUpdates.NumscriptContents, "numscript contents", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrPreparedQuery (0x0B)
-	if err := flushAttributeAndCache(b.attrs.PreparedQuery, batch, genByte, dal.SubAttrPreparedQuery, d.preparedQueryUpdates, d.preparedQueryDeletions, &b.bloomUpdates.PreparedQueries, "prepared queries", !b.auditReplay); err != nil {
+	if err := flushAttributeAndCache(b.attrs.PreparedQuery, batch, genByte, dal.SubAttrPreparedQuery, d.preparedQueryUpdates, d.preparedQueryDeletions, &b.bloomUpdates.PreparedQueries, "prepared queries", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrIndex (0x0C) — bucket-scoped index registry (per-ledger or bucket).
-	if err := flushAttributeAndCache(b.attrs.Index, batch, genByte, dal.SubAttrIndex, d.indexUpdates, d.indexDeletions, &b.bloomUpdates.Indexes, "indexes", !b.auditReplay); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Index, batch, genByte, dal.SubAttrIndex, d.indexUpdates, d.indexDeletions, &b.bloomUpdates.Indexes, "indexes", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
@@ -703,7 +703,7 @@ func (b *WriteSet) flushVolumes(batch *dal.WriteSession, genByte byte, partResul
 	// purged go through applyEphemeralPurge (attribute Delete + cache tombstone);
 	// transient go through tombstoneVolumeCache (cache absence, no Pebble attribute
 	// write).
-	if err := mergeSimpleWithCache(b.attrs.Volume, batch, genByte, dal.SubAttrVolume, partResult.kept, !b.auditReplay); err != nil {
+	if err := mergeSimpleWithCache(b.attrs.Volume, batch, genByte, dal.SubAttrVolume, partResult.kept, !b.skipCacheSnapshot); err != nil {
 		return fmt.Errorf("failed merging volume attributes: %w", err)
 	}
 
@@ -736,7 +736,7 @@ func (b *WriteSet) flushPerLedger(batch *dal.WriteSession, dirtyWords []mergeDir
 	// SubPLReversions (0x01)
 	for _, dw := range dirtyWords {
 		word := dw.word
-		if b.Derived.replayReversionWord == nil {
+		if b.Derived.readReversionWord == nil {
 			word = b.env.registry.Reversions[dw.ledgerName].Word(dw.wordIndex)
 		}
 		if err := SaveReversionWord(batch, dw.ledgerName, dw.wordIndex, word); err != nil {
@@ -1277,17 +1277,21 @@ func (g gatedLedgerType) match(address string) commonpb.AccountTypeReader {
 // every handler-level read so a missing ledger declaration surfaces as
 // *ErrCoverageMiss instead of an opaque "ledger not found" skip.
 func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Describable {
+	return b.validateTransientVolumes(scope, false, nil)
+}
+
+// ValidateTransientVolumesWithAccountTypes uses a caller-supplied definition
+// stream. With no stream it inspects inline definitions one at a time.
+func (b *WriteSet) ValidateTransientVolumesWithAccountTypes(scope processing.Scope, visit func(string, func(string, commonpb.AccountTypeReader) bool) error) domain.Describable {
+	return b.validateTransientVolumes(scope, true, visit)
+}
+
+func (b *WriteSet) validateTransientVolumes(scope processing.Scope, stream bool, visit func(string, func(string, commonpb.AccountTypeReader) bool) error) domain.Describable {
 	// Published on the WriteSet rather than kept local: partitionVolumes
 	// consumes it at Merge time so the same gated resolution drives both the
 	// zero-balance assertion here and the persistence classification there,
 	// with a single ledger read per proposal.
 	b.gatedLedgerTypes = make(map[string]gatedLedgerType)
-	var accountTypes processing.AuditAccountTypeView
-	if b.auditReplay {
-		if typed, ok := scope.(processing.AuditAccountTypeScope); ok {
-			accountTypes = typed.AuditAccountTypes()
-		}
-	}
 
 	var (
 		storageFaults []storageFault
@@ -1314,9 +1318,9 @@ func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Descr
 
 			entry = gatedLedgerType{found: true}
 			switch {
-			case accountTypes != nil:
+			case visit != nil:
 				entry.matches = make(map[string]commonpb.AccountTypeReader)
-			case b.auditReplay:
+			case stream:
 				entry.definitions = info.GetAccountTypes()
 			default:
 				entry.compiled = accounttype.CompileTypes(info.Mutate().GetAccountTypes())
@@ -1332,10 +1336,10 @@ func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Descr
 			if _, resolved := entry.matches[key.Account]; !resolved {
 				var readErr error
 				match := accounttype.FindMatchingNamedTypeStream(key.Account, func(yield func(string, commonpb.AccountTypeReader) bool) {
-					readErr = accountTypes.VisitLedgerAccountTypes(key.LedgerName, yield)
+					readErr = visit(key.LedgerName, yield)
 				})
 				if readErr != nil {
-					storageFaults = append(storageFaults, storageFault{key, domain.StoreFailure("matching replay account type for transient volume", readErr)})
+					storageFaults = append(storageFaults, storageFault{key, domain.StoreFailure("matching account type for transient volume", readErr)})
 
 					continue
 				}
@@ -1477,14 +1481,16 @@ func (b *WriteSet) RemoveSigningKey(keyID string) {
 
 // HasSigningKey observes the ordered proposal overlay before committed state.
 func (b *WriteSet) HasSigningKey(keyID string) bool {
-	if exists, staged := b.stagedSigningKey(keyID); staged {
+	if exists, staged := b.StagedSigningKey(keyID); staged {
 		return exists
 	}
 
 	return b.env.keys.HasKey(keyID)
 }
 
-func (b *WriteSet) stagedSigningKey(keyID string) (exists, staged bool) {
+// StagedSigningKey reports the resulting presence and whether the proposal
+// staged any change for the key.
+func (b *WriteSet) StagedSigningKey(keyID string) (exists, staged bool) {
 	for _, update := range slices.Backward(b.pendingSigningKeyUpdates) {
 		if update.keyID == keyID {
 			return !update.remove, true
@@ -1492,6 +1498,16 @@ func (b *WriteSet) stagedSigningKey(keyID string) (exists, staged bool) {
 	}
 
 	return false, false
+}
+
+// VisitStagedSigningUpdates visits changes in proposal order. The visitor can
+// stop iteration by returning false.
+func (b *WriteSet) VisitStagedSigningUpdates(visit func(keyID, parentID string, remove bool) bool) {
+	for _, u := range b.pendingSigningKeyUpdates {
+		if !visit(u.keyID, u.parentKeyID, u.remove) {
+			return
+		}
+	}
 }
 
 // effectiveSigningKey is one key ID's state after the proposal's pending updates
@@ -1533,7 +1549,7 @@ func (b *WriteSet) effectiveSigningKeys() map[string]effectiveSigningKey {
 // pendingSigningKeyUpdates, whose order is fixed by the applied proposal.
 func (b *WriteSet) GetSigningKeyChildren(keyID string) []string {
 	var children []string
-	b.visitSigningKeyChildren(keyID, func(visit func(string)) bool {
+	b.VisitStagedSigningChildren(keyID, func(visit func(string)) bool {
 		for _, child := range b.env.keys.GetChildren(keyID) {
 			visit(child)
 		}
@@ -1546,7 +1562,9 @@ func (b *WriteSet) GetSigningKeyChildren(keyID string) []string {
 	return children
 }
 
-func (b *WriteSet) visitSigningKeyChildren(keyID string, committed func(visit func(string)) bool, visit func(string)) {
+// VisitStagedSigningChildren overlays the current proposal on the supplied
+// committed child stream. The stream returns false if its traversal fails.
+func (b *WriteSet) VisitStagedSigningChildren(keyID string, committed func(visit func(string)) bool, visit func(string)) {
 	effective := b.effectiveSigningKeys()
 
 	// A key the proposal touched is answered by its overlay instead.
@@ -1837,7 +1855,7 @@ func (b *WriteSet) LiveQueryCheckpointCount() uint64 {
 // for this proposal's staged creates/deletes (staged wins over the recovered
 // set). Used by the delete handler to reject a non-live id.
 func (b *WriteSet) QueryCheckpointExists(id uint64) bool {
-	if exists, staged := b.stagedQueryCheckpoint(id); staged {
+	if exists, staged := b.StagedQueryCheckpoint(id); staged {
 		return exists
 	}
 	_, ok := b.state().LiveQueryCheckpointIDs[id]
@@ -1845,7 +1863,9 @@ func (b *WriteSet) QueryCheckpointExists(id uint64) bool {
 	return ok
 }
 
-func (b *WriteSet) stagedQueryCheckpoint(id uint64) (exists, staged bool) {
+// StagedQueryCheckpoint reports the resulting presence and whether the
+// proposal staged any change for the checkpoint.
+func (b *WriteSet) StagedQueryCheckpoint(id uint64) (exists, staged bool) {
 	if slices.Contains(b.pendingQueryCheckpointDeletes, id) {
 		return false, true
 	}

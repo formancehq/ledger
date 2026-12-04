@@ -1,4 +1,4 @@
-package state
+package auditreplay
 
 import (
 	"errors"
@@ -10,22 +10,22 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// AuditReplayTransactionField identifies a field of one version of a transaction.
+// auditReplayTransactionField identifies a field of one version of a transaction.
 // Mirroring can replace a transaction at the same numeric ID.
-type AuditReplayTransactionField struct {
+type auditReplayTransactionField struct {
 	Transaction  domain.TransactionKey
 	CreatedByLog uint64
 	Name         string
 }
 
-type AuditReplayTransactionMetadata interface {
+type auditReplayTransactionMetadata interface {
 	processing.AuditTransactionMetadataView
-	StageTransactionFields(*dal.WriteSession, iter.Seq[string], iter.Seq2[AuditReplayTransactionField, bool]) error
+	StageTransactionFields(*dal.WriteSession, iter.Seq[string], iter.Seq2[auditReplayTransactionField, bool]) error
 }
 
 type auditReplayTransactionFields struct {
-	backend AuditReplayTransactionMetadata
-	changes map[AuditReplayTransactionField]bool
+	backend auditReplayTransactionMetadata
+	changes map[auditReplayTransactionField]bool
 	purges  map[string]struct{}
 	err     error
 }
@@ -42,7 +42,7 @@ func (f *auditReplayTransactionFields) HasTransactionMetadata(tx domain.Transact
 	if f.err != nil {
 		return false, f.err
 	}
-	if present, changed := f.changes[AuditReplayTransactionField{tx, createdByLog, field}]; changed {
+	if present, changed := f.changes[auditReplayTransactionField{tx, createdByLog, field}]; changed {
 		return present, nil
 	}
 	if _, purged := f.purges[tx.LedgerName]; purged {
@@ -79,7 +79,7 @@ func (s *auditReplayScope) absorbTransactionFields(log *commonpb.Log) {
 		tx := domain.TransactionKey{LedgerName: ledger, ID: target.TransactionId}
 		if createdBy, found := s.transactionFieldOwner(tx); found {
 			for name := range save.GetMetadata() {
-				f.record(AuditReplayTransactionField{tx, createdBy, name}, true)
+				f.record(auditReplayTransactionField{tx, createdBy, name}, true)
 			}
 		}
 	case data.GetDeletedMetadata() != nil:
@@ -90,7 +90,7 @@ func (s *auditReplayScope) absorbTransactionFields(log *commonpb.Log) {
 		}
 		tx := domain.TransactionKey{LedgerName: ledger, ID: target.TransactionId}
 		if createdBy, found := s.transactionFieldOwner(tx); found {
-			f.record(AuditReplayTransactionField{tx, createdBy, del.GetKey()}, false)
+			f.record(auditReplayTransactionField{tx, createdBy, del.GetKey()}, false)
 		}
 	}
 }
@@ -115,13 +115,13 @@ func (s *auditReplayScope) transactionFieldOwner(key domain.TransactionKey) (uin
 
 func (f *auditReplayTransactionFields) recordCreation(ledger string, seq uint64, tx *commonpb.Transaction) {
 	for name := range tx.GetMetadata() {
-		f.record(AuditReplayTransactionField{domain.TransactionKey{LedgerName: ledger, ID: tx.GetId()}, seq, name}, true)
+		f.record(auditReplayTransactionField{domain.TransactionKey{LedgerName: ledger, ID: tx.GetId()}, seq, name}, true)
 	}
 }
 
-func (f *auditReplayTransactionFields) record(field AuditReplayTransactionField, present bool) {
+func (f *auditReplayTransactionFields) record(field auditReplayTransactionField, present bool) {
 	if f.changes == nil {
-		f.changes = make(map[AuditReplayTransactionField]bool)
+		f.changes = make(map[auditReplayTransactionField]bool)
 	}
 	f.changes[field] = present
 }
@@ -149,7 +149,7 @@ func (f *auditReplayTransactionFields) stage(batch *dal.WriteSession) error {
 				return
 			}
 		}
-	}, func(yield func(AuditReplayTransactionField, bool) bool) {
+	}, func(yield func(auditReplayTransactionField, bool) bool) {
 		for field, present := range f.changes {
 			if !yield(field, present) {
 				return

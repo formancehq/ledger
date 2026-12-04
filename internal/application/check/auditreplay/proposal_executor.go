@@ -1,4 +1,4 @@
-package state
+package auditreplay
 
 import (
 	"errors"
@@ -13,108 +13,99 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// IsolatedOrderExecutor applies audited business orders against a private
+// proposalExecutor applies audited business orders against a private
 // write set. The caller owns the cache and storage, and must discard them
-// if Err reports that a write may have partially applied. Calls are serial.
-type IsolatedOrderExecutor struct {
-	processor     *processing.RequestProcessor
-	writeSet      *WriteSet
-	openWrite     func() *dal.WriteSession
-	checkCoverage func(byte, processing.CoverageKey) error
-	terminalErr   error
+// if err reports that a write may have partially applied. Calls are serial.
+type proposalExecutor struct {
+	processor   *processing.RequestProcessor
+	writeSet    *state.WriteSet
+	openWrite   func() *dal.WriteSession
+	terminalErr error
 
 	readLiveCheckpoint func(uint64) (bool, error)
-	signingIndex       AuditReplaySigningIndex
-	accountTypes       AuditReplayAccountTypes
-	metadataSchema     AuditReplayMetadataSchema
-	txMetadata         AuditReplayTransactionMetadata
+	signingIndex       auditReplaySigningIndex
+	accountTypes       auditReplayAccountTypes
+	metadataSchema     auditReplayMetadataSchema
+	txMetadata         auditReplayTransactionMetadata
 }
 
-// IsolatedOrderSetup supplies the isolated write path with storage adapters
-// and an explicit coverage policy. It does not configure live Raft apply.
-type IsolatedOrderSetup struct {
-	ConfigureDerived    func(*StateRegistry, *DerivedRegistry)
+// replaySetup supplies the isolated write path with storage adapters
+// for committed replay state. It does not configure live Raft apply.
+type replaySetup struct {
+	ConfigureDerived    func(*state.StateRegistry, *state.DerivedRegistry)
 	ReadReversionWord   func(ledger string, index uint64) (uint64, error)
 	ReadLiveCheckpoint  func(id uint64) (bool, error)
-	SigningIndex        AuditReplaySigningIndex
-	AccountTypes        AuditReplayAccountTypes
-	MetadataSchema      AuditReplayMetadataSchema
-	TransactionMetadata AuditReplayTransactionMetadata
-	CheckCoverage       func(byte, processing.CoverageKey) error
+	SigningIndex        auditReplaySigningIndex
+	AccountTypes        auditReplayAccountTypes
+	MetadataSchema      auditReplayMetadataSchema
+	TransactionMetadata auditReplayTransactionMetadata
 	PersistLogs         bool // write history rows into the batch instead of just returning them
 }
 
-// NewIsolatedOrderExecutor starts at empty business state, with no Raft,
+// newProposalExecutor starts at empty business state, with no Raft,
 // live restore or snapshot dependencies. The supplied write sessions must
 // address only the caller's private state.
-func NewIsolatedOrderExecutor(
+func newProposalExecutor(
 	logger logging.Logger,
 	meter metric.Meter,
 	replayCache *cache.Cache,
 	openWrite func() *dal.WriteSession,
-	setup IsolatedOrderSetup,
-) (*IsolatedOrderExecutor, error) {
-	if openWrite == nil || setup.CheckCoverage == nil {
-		return nil, errors.New("isolated execution requires write sessions and an explicit coverage policy")
+	setup replaySetup,
+) (*proposalExecutor, error) {
+	if openWrite == nil {
+		return nil, errors.New("audit replay requires scratch write sessions")
 	}
 	processor, err := processing.NewRequestProcessor(meter, 0)
 	if err != nil {
 		return nil, fmt.Errorf("creating isolated order processor: %w", err)
 	}
-	registry := NewStateRegistry(replayCache, attributes.New())
-	derived := NewDerivedRegistry(registry)
+	registry := state.NewStateRegistry(replayCache, attributes.New())
+	derived := state.NewDerivedRegistry(registry)
 	if setup.ConfigureDerived != nil {
 		setup.ConfigureDerived(registry, derived)
 	}
-	derived.replayReversionWord = setup.ReadReversionWord
-
-	initial := NewFSMState("")
-	initial.NextQueryCheckpointID = 1
 	var signingKeys *keystore.KeyStore
 	if setup.SigningIndex == nil {
 		signingKeys = keystore.NewKeyStore()
 	}
-	writes := newWriteSet(writeSetContext{
-		state: &initial, registry: registry, keys: signingKeys,
-		shared: NewSharedState(), logger: logger,
-	}, derived)
-	writes.auditReplay = true
-	writes.skipLogPersistence = !setup.PersistLogs
-	writes.skipLiveCheckpointIndex = setup.ReadLiveCheckpoint != nil
+	writes := state.NewIsolatedWriteSet(logger, registry, derived, state.IsolatedWriteSetOptions{
+		SigningKeys: signingKeys, ReadReversionWord: setup.ReadReversionWord,
+		PersistLogs: setup.PersistLogs, TrackCheckpoints: setup.ReadLiveCheckpoint == nil,
+	})
 
-	return &IsolatedOrderExecutor{
-		processor: processor, writeSet: writes, openWrite: openWrite, checkCoverage: setup.CheckCoverage,
+	return &proposalExecutor{
+		processor: processor, writeSet: writes, openWrite: openWrite,
 		readLiveCheckpoint: setup.ReadLiveCheckpoint, signingIndex: setup.SigningIndex,
 		accountTypes: setup.AccountTypes, metadataSchema: setup.MetadataSchema,
 		txMetadata: setup.TransactionMetadata,
 	}, nil
 }
 
-// Err reports a terminal failure that can leave partial isolated state.
-func (r *IsolatedOrderExecutor) Err() error { return r.terminalErr }
+// err reports a terminal failure that can leave partial isolated state.
+func (r *proposalExecutor) err() error { return r.terminalErr }
 
 type auditReplayScopeFactory struct{ scope processing.Scope }
 
 type auditReplayScope struct {
-	*WriteSet
-
-	checkCoverage func(byte, processing.CoverageKey) error
+	*state.WriteSet
 
 	readLiveCheckpoint func(uint64) (bool, error)
 	checkpointReadErr  error
-	signingIndex       AuditReplaySigningIndex
+	signingIndex       auditReplaySigningIndex
 	signingReadErr     error
+	stagedSigning      bool
 	openScratchWrite   func() *dal.WriteSession
-	signingCascades    AuditReplaySigningCascades
+	signingCascades    auditReplaySigningCascades
 	signingJournal     []replaySigningEvent
-	accountTypes       AuditReplayAccountTypes
+	accountTypes       auditReplayAccountTypes
 	accountTypeChanges map[string]map[string]*commonpb.AccountType
-	metadataSchema     AuditReplayMetadataSchema
+	metadataSchema     auditReplayMetadataSchema
 	metadataChanges    map[auditMetadataSchemaKey]*commonpb.MetadataFieldSchema
 	txFields           auditReplayTransactionFields
 }
@@ -126,7 +117,7 @@ func (s *auditReplayScope) QueryCheckpointExists(id uint64) bool {
 	if s.readLiveCheckpoint == nil {
 		return s.WriteSet.QueryCheckpointExists(id)
 	}
-	if exists, staged := s.stagedQueryCheckpoint(id); staged {
+	if exists, staged := s.StagedQueryCheckpoint(id); staged {
 		return exists
 	}
 	if s.checkpointReadErr != nil {
@@ -142,10 +133,10 @@ func (s *auditReplayScope) QueryCheckpointExists(id uint64) bool {
 	return exists
 }
 
-func (s *auditReplayScope) CheckCoverage(kind byte, key processing.CoverageKey) error {
-	return s.checkCoverage(kind, key)
-}
-func (s *auditReplayScope) ForOrder(_, _ []byte) processing.Scope { return s }
+// A verified audit proposal has no Raft preload plan. Every canonical read
+// here uses only the isolated write set and its audit-derived state.
+func (*auditReplayScope) CheckCoverage(byte, processing.CoverageKey) error { return nil }
+func (s *auditReplayScope) ForOrder(_, _ []byte) processing.Scope          { return s }
 
 func (f auditReplayScopeFactory) NewScope(_ []byte) (processing.Scope, error) {
 	return f.scope, nil
@@ -155,12 +146,12 @@ func (f auditReplayScopeFactory) NewProposalScope() (processing.Scope, error) {
 	return f.scope, nil
 }
 
-// Execute applies one successful audited proposal and returns its log headers
+// execute applies one successful audited proposal and returns its log headers
 // and payloads. A configured cascade store holds revocation descendants out of
 // line; the caller can read them by sequence after execution. Execute proposals
 // in audit order.
 // The returned logs are read-only and only valid until the next Execute call.
-func (r *IsolatedOrderExecutor) Execute(at *commonpb.Timestamp, orders []*raftcmdpb.Order, requiredCapabilities ...uint32) (_ []*commonpb.Log, retErr error) {
+func (r *proposalExecutor) execute(at *commonpb.Timestamp, orders []*raftcmdpb.Order, requiredCapabilities ...uint32) (_ []*commonpb.Log, retErr error) {
 	if r.terminalErr != nil {
 		return nil, r.terminalErr
 	}
@@ -194,11 +185,10 @@ func (r *IsolatedOrderExecutor) Execute(at *commonpb.Timestamp, orders []*raftcm
 		order.Technical.RevertTargetDigest = domain.RevertTargetDigest(postings, stored != nil)
 	}
 
-	cascades, _ := r.signingIndex.(AuditReplaySigningCascades)
+	cascades, _ := r.signingIndex.(auditReplaySigningCascades)
 	scope := &auditReplayScope{
 		WriteSet: buffer, readLiveCheckpoint: r.readLiveCheckpoint, signingIndex: r.signingIndex,
 		openScratchWrite: r.openWrite, signingCascades: cascades,
-		checkCoverage:  r.checkCoverage,
 		accountTypes:   r.accountTypes,
 		metadataSchema: r.metadataSchema,
 		txFields:       auditReplayTransactionFields{backend: r.txMetadata},
@@ -227,7 +217,7 @@ func (r *IsolatedOrderExecutor) Execute(at *commonpb.Timestamp, orders []*raftcm
 	if processErr != nil {
 		return nil, fmt.Errorf("processing audited orders: %w", processErr)
 	}
-	if validateErr := buffer.ValidateTransientVolumes(scope); validateErr != nil {
+	if validateErr := buffer.ValidateTransientVolumesWithAccountTypes(scope, accountTypeVisitor(scope)); validateErr != nil {
 		return nil, fmt.Errorf("validating audited transient volumes: %w", validateErr)
 	}
 
@@ -246,8 +236,12 @@ func (r *IsolatedOrderExecutor) Execute(at *commonpb.Timestamp, orders []*raftcm
 	if err := scope.txFields.stage(batch); err != nil {
 		return nil, fmt.Errorf("staging audit replay transaction metadata: %w", err)
 	}
-	if r.signingIndex != nil && len(buffer.pendingSigningKeyUpdates) != 0 {
-		if err := r.signingIndex.Stage(batch, buffer.auditReplaySigningUpdates); err != nil {
+	if r.signingIndex != nil && scope.stagedSigning {
+		if err := r.signingIndex.Stage(batch, func(yield func(auditReplaySigningUpdate) bool) {
+			buffer.VisitStagedSigningUpdates(func(key, parent string, remove bool) bool {
+				return yield(auditReplaySigningUpdate{KeyID: key, ParentKeyID: parent, Remove: remove})
+			})
+		}); err != nil {
 			return nil, fmt.Errorf("staging audit replay signing index: %w", err)
 		}
 	}
@@ -269,4 +263,14 @@ func (r *IsolatedOrderExecutor) Execute(at *commonpb.Timestamp, orders []*raftcm
 	}
 
 	return result.CreatedLogs, nil
+}
+
+// accountTypeVisitor uses the checker index when configured. Pebble fixtures
+// may keep definitions inline while still validating them one at a time.
+func accountTypeVisitor(scope *auditReplayScope) func(string, func(string, commonpb.AccountTypeReader) bool) error {
+	if view := scope.AuditAccountTypes(); view != nil {
+		return view.VisitLedgerAccountTypes
+	}
+
+	return nil
 }

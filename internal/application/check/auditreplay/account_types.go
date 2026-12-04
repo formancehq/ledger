@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"iter"
 
-	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -39,7 +38,7 @@ func (a accountTypeIndex) VisitLedgerAccountTypes(ledger string, visit func(stri
 	})
 }
 
-func (a accountTypeIndex) StageAccountTypes(batch *dal.WriteSession, updates iter.Seq[state.AuditAccountTypeUpdate]) error {
+func (a accountTypeIndex) StageAccountTypes(batch *dal.WriteSession, updates iter.Seq[auditAccountTypeUpdate]) error {
 	for update := range updates {
 		key := append(accountTypePrefix(update.Ledger), update.Name...)
 		if update.Definition == nil {
