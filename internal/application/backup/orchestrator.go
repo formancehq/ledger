@@ -474,6 +474,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 		unmarked := start
 		start = func(p *raftcmdpb.Proposal) {
 			unmarked(p)
+			p.GetBatch().GetTechnicalUpdates()[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetStart().RemoteExecution = true
 			if !slices.Contains(p.GetRequiredCapabilities(), uint32(capabilities.BackupNodeAffinity)) {
 				p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
 			}
@@ -501,9 +502,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 			runErr = errors.New("remote backup Start was not visible in applied state")
 		} else {
 			token := ExecutorLease{JobID: jobID, StartIndex: job.GetStartedAtAppliedIndex(), ExecutorNode: executor}
-			if err := writeRemoteAssignment(runCtx, conditional, dst.GetBucketId(), token); err != nil {
-				runErr = fmt.Errorf("write remote backup assignment: %w", err)
-			} else if !o.registry.PromoteRemote(token, remoteLeaseTimeout) {
+			if !o.registry.PromoteRemote(token, remoteLeaseTimeout) {
 				runErr = errors.New("could not establish remote backup lease")
 			} else {
 				deregisterOnExit = false

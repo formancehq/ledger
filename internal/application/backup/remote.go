@@ -39,31 +39,6 @@ func remoteObjectKey(bucketID string, token ExecutorLease, suffix string) string
 	return fmt.Sprintf("%s/remote-jobs/%016x-%016x-%016x.%s", bucketID, token.JobID, token.StartIndex, token.ExecutorNode, suffix)
 }
 
-func writeRemoteAssignment(ctx context.Context, storage backupinfra.ConditionalManifestStorage, bucketID string, token ExecutorLease) error {
-	data := []byte("assigned")
-
-	return storage.PutFileIfVersion(ctx, remoteObjectKey(bucketID, token, "assignment"), bytes.NewReader(data), int64(len(data)), "")
-}
-
-func awaitRemoteAssignment(ctx context.Context, storage backupinfra.Storage, bucketID string, token ExecutorLease) error {
-	ticker := time.NewTicker(remotePollInterval)
-	defer ticker.Stop()
-	for {
-		reader, err := storage.GetFile(ctx, remoteObjectKey(bucketID, token, "assignment"))
-		if err == nil {
-			return reader.Close()
-		}
-		if !errors.Is(err, backupinfra.ErrFileNotFound) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
-}
-
 func readRemoteResult(ctx context.Context, storage backupinfra.Storage, bucketID string, token ExecutorLease) (*remoteResult, error) {
 	reader, err := storage.GetFile(ctx, remoteObjectKey(bucketID, token, "result.json"))
 	if errors.Is(err, backupinfra.ErrFileNotFound) {

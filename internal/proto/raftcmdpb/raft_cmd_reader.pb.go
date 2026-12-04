@@ -5464,6 +5464,7 @@ type BackupJobReader interface {
 	GetBytesUploaded() int64
 	GetSstBytesUploaded() int64
 	GetSstBytes() int64
+	GetRemoteExecution() bool
 	Mutate() *BackupJob
 }
 
@@ -5571,6 +5572,10 @@ func (r *backupJobReadonly) GetSstBytesUploaded() int64 {
 
 func (r *backupJobReadonly) GetSstBytes() int64 {
 	return (*BackupJob)(r).GetSstBytes()
+}
+
+func (r *backupJobReadonly) GetRemoteExecution() bool {
+	return (*BackupJob)(r).GetRemoteExecution()
 }
 
 func (r *backupJobReadonly) Mutate() *BackupJob {
@@ -5870,6 +5875,7 @@ type BackupOrderStartReader interface {
 	GetDestination() BackupDestinationReader
 	GetExecutorNodeId() uint64
 	GetCredentials() BackupCredentialsReader
+	GetRemoteExecution() bool
 	Mutate() *BackupOrderStart
 }
 
@@ -5897,6 +5903,10 @@ func (r *backupOrderStartReadonly) GetCredentials() BackupCredentialsReader {
 		return nil
 	}
 	return v.AsReader()
+}
+
+func (r *backupOrderStartReadonly) GetRemoteExecution() bool {
+	return (*BackupOrderStart)(r).GetRemoteExecution()
 }
 
 func (r *backupOrderStartReadonly) Mutate() *BackupOrderStart {

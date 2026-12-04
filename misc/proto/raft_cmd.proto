@@ -655,6 +655,9 @@ message BackupJob {
   int64 bytes_uploaded = 23;
   int64 sst_bytes_uploaded = 24;
   int64 sst_bytes = 25;
+  // Only a follower-assigned Start may launch the follower worker. An absent
+  // field preserves the released leader-local behavior across upgrades.
+  bool remote_execution = 26;
 
   // Backup progress is not tracked through Raft proposals (see cleanup.go);
   // the staleness signal is in-memory leader-local.
@@ -696,6 +699,9 @@ message BackupOrderStart {
   uint64 executor_node_id = 3;
   // Emitted only after every voter supports typed backup credentials.
   BackupCredentials credentials = 4;
+  // True only when the named executor is a follower. The Start order itself
+  // authorizes that node to prepare the checkpoint after durable local apply.
+  bool remote_execution = 5;
 }
 
 message BackupCredentials {

@@ -246,6 +246,7 @@ func (s *BackupJobsState) Start(
 		Destination:           start.GetDestination().CloneVT(),
 		DestinationKey:        key,
 		ExecutorNodeId:        start.GetExecutorNodeId(),
+		RemoteExecution:       start.GetRemoteExecution(),
 		StartedAtAppliedIndex: raftIndex,
 		Credentials:           start.GetCredentials().CloneVT(),
 	}

@@ -4402,8 +4402,11 @@ type BackupJob struct {
 	BytesUploaded    int64              `protobuf:"varint,23,opt,name=bytes_uploaded,json=bytesUploaded,proto3" json:"bytes_uploaded,omitempty"`
 	SstBytesUploaded int64              `protobuf:"varint,24,opt,name=sst_bytes_uploaded,json=sstBytesUploaded,proto3" json:"sst_bytes_uploaded,omitempty"`
 	SstBytes         int64              `protobuf:"varint,25,opt,name=sst_bytes,json=sstBytes,proto3" json:"sst_bytes,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Only a follower-assigned Start may launch the follower worker. An absent
+	// field preserves the released leader-local behavior across upgrades.
+	RemoteExecution bool `protobuf:"varint,26,opt,name=remote_execution,json=remoteExecution,proto3" json:"remote_execution,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *BackupJob) Reset() {
@@ -4595,6 +4598,13 @@ func (x *BackupJob) GetSstBytes() int64 {
 		return x.SstBytes
 	}
 	return 0
+}
+
+func (x *BackupJob) GetRemoteExecution() bool {
+	if x != nil {
+		return x.RemoteExecution
+	}
+	return false
 }
 
 // BackupOrder is the carrier for one apply-time mutation of a full
@@ -4828,9 +4838,12 @@ type BackupOrderStart struct {
 	Destination    *BackupDestination     `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
 	ExecutorNodeId uint64                 `protobuf:"varint,3,opt,name=executor_node_id,json=executorNodeId,proto3" json:"executor_node_id,omitempty"`
 	// Emitted only after every voter supports typed backup credentials.
-	Credentials   *BackupCredentials `protobuf:"bytes,4,opt,name=credentials,proto3" json:"credentials,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Credentials *BackupCredentials `protobuf:"bytes,4,opt,name=credentials,proto3" json:"credentials,omitempty"`
+	// True only when the named executor is a follower. The Start order itself
+	// authorizes that node to prepare the checkpoint after durable local apply.
+	RemoteExecution bool `protobuf:"varint,5,opt,name=remote_execution,json=remoteExecution,proto3" json:"remote_execution,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *BackupOrderStart) Reset() {
@@ -4889,6 +4902,13 @@ func (x *BackupOrderStart) GetCredentials() *BackupCredentials {
 		return x.Credentials
 	}
 	return nil
+}
+
+func (x *BackupOrderStart) GetRemoteExecution() bool {
+	if x != nil {
+		return x.RemoteExecution
+	}
+	return false
 }
 
 type BackupCredentials struct {
@@ -6783,7 +6803,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x11AzureBackupTarget\x12!\n" +
 	"\faccount_name\x18\x01 \x01(\tR\vaccountName\x12\x1c\n" +
 	"\tcontainer\x18\x02 \x01(\tR\tcontainer\x12\x1a\n" +
-	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\x8a\b\n" +
+	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\xb5\b\n" +
 	"\tBackupJob\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x12$\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x10.raft.BackupKindR\x04kind\x12-\n" +
@@ -6810,7 +6830,8 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"totalBytes\x12%\n" +
 	"\x0ebytes_uploaded\x18\x17 \x01(\x03R\rbytesUploaded\x12,\n" +
 	"\x12sst_bytes_uploaded\x18\x18 \x01(\x03R\x10sstBytesUploaded\x12\x1b\n" +
-	"\tsst_bytes\x18\x19 \x01(\x03R\bsstBytes\"\xf1\x01\n" +
+	"\tsst_bytes\x18\x19 \x01(\x03R\bsstBytes\x12)\n" +
+	"\x10remote_execution\x18\x1a \x01(\bR\x0fremoteExecution\"\xf1\x01\n" +
 	"\vBackupOrder\x12.\n" +
 	"\x05start\x18\x01 \x01(\v2\x16.raft.BackupOrderStartH\x00R\x05start\x127\n" +
 	"\bcomplete\x18\x02 \x01(\v2\x19.raft.BackupOrderCompleteH\x00R\bcomplete\x12+\n" +
@@ -6821,12 +6842,13 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x05start\x18\x01 \x01(\v2\x16.raft.BackupOrderStartH\x00R\x05start\x127\n" +
 	"\bcomplete\x18\x02 \x01(\v2\x19.raft.BackupOrderCompleteH\x00R\bcomplete\x12+\n" +
 	"\x04fail\x18\x03 \x01(\v2\x15.raft.BackupOrderFailH\x00R\x04failB\x04\n" +
-	"\x02op\"\xc9\x01\n" +
+	"\x02op\"\xf4\x01\n" +
 	"\x10BackupOrderStart\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x129\n" +
 	"\vdestination\x18\x02 \x01(\v2\x17.raft.BackupDestinationR\vdestination\x12(\n" +
 	"\x10executor_node_id\x18\x03 \x01(\x04R\x0eexecutorNodeId\x129\n" +
-	"\vcredentials\x18\x04 \x01(\v2\x17.raft.BackupCredentialsR\vcredentials\"\x82\x01\n" +
+	"\vcredentials\x18\x04 \x01(\v2\x17.raft.BackupCredentialsR\vcredentials\x12)\n" +
+	"\x10remote_execution\x18\x05 \x01(\bR\x0fremoteExecution\"\x82\x01\n" +
 	"\x11BackupCredentials\x12+\n" +
 	"\x02s3\x18\x01 \x01(\v2\x19.raft.S3BackupCredentialsH\x00R\x02s3\x124\n" +
 	"\x05azure\x18\x02 \x01(\v2\x1c.raft.AzureBackupCredentialsH\x00R\x05azureB\n" +

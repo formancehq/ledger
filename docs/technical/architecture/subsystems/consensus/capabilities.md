@@ -110,9 +110,11 @@ It also gates pruning of terminal backup history under the committed
 to retain the records they already know how to write. A policy without that
 field uses the deterministic default of 100 after activation.
 Until then, backups remain leader-local with the released Raft job encoding.
-A remote `BackupOrder.Start` declares ID 4 and may carry plaintext provider
-credentials in the typed envelope; the active job retains them only until its
-terminal transition.
+A remote `BackupOrder.Start` declares ID 4 and sets `remote_execution=true`,
+authorizing only the named follower to prepare the checkpoint after durable
+local application. An absent or false mode retains leader-local behavior. The
+Start may carry plaintext provider credentials in the typed envelope; the
+active job retains them only until its terminal transition.
 The leader reads committed activation before choosing the backup path. An
 unreadable policy fails the backup rather than allowing legacy GC after a new
 manifest might have been published. Activation cannot be reversed, so an old
