@@ -239,7 +239,11 @@ func checkpointRetryServer(t *testing.T) (context.Context, servicepb.BucketServi
 		defer stopCancel()
 		require.NoError(t, server.Stop(stopCtx))
 	})
-	conn, err := grpc.NewClient(fmt.Sprintf("localhost:%d", lease.Ports().GRPC()), grpcprotocol.ClientOption(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	// The backend fixture absorbs the node's transient propose-timeout
+	// UNAVAILABLE by resending the same idempotent request. Injected response
+	// loss happens above it, in the proxy, and still reaches the workload client.
+	conn, err := grpc.NewClient(fmt.Sprintf("localhost:%d", lease.Ports().GRPC()), grpcprotocol.ClientOption(), grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultServiceConfig(actions.GRPCRetryPolicy))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	cluster := clusterpb.NewClusterServiceClient(conn)
