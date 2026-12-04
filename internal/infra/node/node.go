@@ -3097,7 +3097,9 @@ func (node *Node) proposeConfChangeAndWait(
 // instance identities checked before proposing live in the store, and a leader
 // elected while its store is behind its Raft log (see shouldTickRaft) restores
 // them only once its FSM has caught up. ForceRemoveNode does not pass through
-// here and keeps working without a quorum.
+// here and keeps working without a quorum: it cancels the change in progress
+// with membership.ErrConfChangePreempted instead of waiting for its commit. A
+// preempted change may still commit later if quorum returns.
 //
 // Every successful return is gated on the correlated entry's durable local FSM
 // application while confChangeMu is still held. The future in finishReady
@@ -3121,9 +3123,31 @@ func (node *Node) retryConfChange(
 		return err
 	}
 
-	node.confChangeMu.Lock()
-	defer node.confChangeMu.Unlock()
+	// The change cannot commit without a quorum, so ForceRemoveNode may cancel
+	// it to restore one; see membership.Coordinator.
+	callerCtx := ctx
+	ctx, unlock := node.confChangeMu.LockPreemptible(callerCtx)
+	defer unlock()
 
+	err := node.retryConfChangeLocked(ctx, proposalID, nodeID, name, expectedTypes, proposeFn, postApplyFn)
+	if err != nil && callerCtx.Err() == nil && errors.Is(context.Cause(ctx), membership.ErrConfChangePreempted) {
+		return fmt.Errorf("%s: %w: %w", name, membership.ErrConfChangePreempted, err)
+	}
+
+	return err
+}
+
+// retryConfChangeLocked runs the retryConfChange proposal loop while the caller
+// holds confChangeMu.
+func (node *Node) retryConfChangeLocked(
+	ctx context.Context,
+	proposalID string,
+	nodeID uint64,
+	name string,
+	expectedTypes []raftpb.ConfChangeType,
+	proposeFn func() error,
+	postApplyFn func(ctx context.Context, committedIndex uint64) error,
+) error {
 	// The timer retries proposals that Raft may have dropped, not the logical
 	// operation. Keep its waiter even after finishReady consumes the map entry
 	// and while WAL persistence still delays resolution of the original future.
@@ -3836,8 +3860,14 @@ func (node *Node) isRemovalPending(nodeID uint64, instanceID []byte) bool {
 // before the StatefulSet shrinks. Followers converge via the next snapshot.
 //
 // Must be called on the leader.
+//
+// A consensus-based membership change waiting for a lost quorum would hold
+// confChangeMu forever, so this call cancels it rather than waiting for it.
+// It still waits for a pending cluster policy apply.
 func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
-	node.confChangeMu.Lock()
+	if err := node.confChangeMu.LockPreempting(ctx); err != nil {
+		return err
+	}
 	defer node.confChangeMu.Unlock()
 
 	return node.execClusterCommand(ctx, true, func() error {
