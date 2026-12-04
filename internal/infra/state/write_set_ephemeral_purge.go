@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -92,15 +91,12 @@ func (b *WriteSet) partitionVolumes(
 			continue
 		}
 
-		compiled := entry.compiled
-
-		if len(compiled) == 0 {
-			result.kept = append(result.kept, update)
-
-			continue
+		if entry.matches != nil {
+			if _, resolved := entry.matches[update.Key.Account]; !resolved {
+				return volumePartitionResult{}, fmt.Errorf("invariant: replay account type was not resolved for %q", update.Key.Account)
+			}
 		}
-
-		matched := accounttype.FindMatchingType(update.Key.Account, compiled)
+		matched := entry.match(update.Key.Account)
 		if matched == nil {
 			result.kept = append(result.kept, update)
 
@@ -185,7 +181,7 @@ func (b *WriteSet) tombstoneVolumeCache(
 	}
 
 	for _, update := range updates {
-		if err := b.fsm.Registry.Volumes.TombstoneCacheOnly(batch, genByte, update.CanonicalKey); err != nil {
+		if err := b.fsm.Registry.Volumes.TombstoneCacheOnly(batch, genByte, update.CanonicalKey, !b.auditReplay); err != nil {
 			return err
 		}
 	}

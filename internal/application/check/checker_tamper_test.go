@@ -387,7 +387,7 @@ func TestVerifyAuditHashChain_DetectsIdempotencyOutcomeTampering(t *testing.T) {
 
 		var got []*servicepb.CheckStoreError
 
-		_, err = checker.verifyAuditHashChain(context.Background(), handle, checkerTestAuditKey, newCheckerTestAuditReplayer(t), newChainBoundState(), newChainVerifierFolds(), func(event *servicepb.CheckStoreEvent) {
+		_, err = checker.verifyAuditHashChain(context.Background(), handle, checkerTestAuditKey, newCheckerTestAuditReplayer(t), newChainBoundState(), newChainVerifierFolds(newTestReplayStore(t)), func(event *servicepb.CheckStoreEvent) {
 			if e, ok := event.GetType().(*servicepb.CheckStoreEvent_Error); ok &&
 				e.Error.GetErrorType() == servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH {
 				got = append(got, e.Error)
@@ -524,7 +524,7 @@ func runChainVerifierWithFolds(
 
 	var mismatches []*servicepb.CheckStoreError
 
-	folds := newChainVerifierFolds()
+	folds := newChainVerifierFolds(newTestReplayStore(t))
 
 	// This test isolates HASH_MISMATCH; the idempotency TTL is irrelevant.
 	_, err = checker.verifyAuditHashChain(context.Background(), handle, checkerTestAuditKey, newCheckerTestAuditReplayer(t), newChainBoundState(), folds, func(event *servicepb.CheckStoreEvent) {

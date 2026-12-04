@@ -125,7 +125,10 @@ func TestApplyProposal_PerProposalIdempotency(t *testing.T) {
 	require.Nil(t, r.Results[0].Logs[0].GetCreatedLog(), "duplicate must not create a new log")
 	require.Equal(t, firstSeq, r.Results[0].Logs[0].GetReferenceSequence(),
 		"duplicate replays the original log sequence")
-	replayedLog, err := query.ReadLogBySequence(ctx, dataStore, r.Results[0].Logs[0].GetReferenceSequence())
+	handle, err := dataStore.NewReadHandle()
+	require.NoError(t, err)
+	replayedLog, err := query.ReadLogBySequence(ctx, handle, r.Results[0].Logs[0].GetReferenceSequence())
+	require.NoError(t, handle.Close())
 	require.NoError(t, err)
 	require.Equal(t, firstTransaction.GetId(), replayedLog.GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetId(),
 		"resolving the replay returns the original transaction identity")

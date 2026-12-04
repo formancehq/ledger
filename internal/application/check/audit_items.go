@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cockroachdb/pebble/v2"
-
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -45,10 +43,8 @@ func (c *Checker) verifyAuditItemsWithFilter(ctx context.Context, reader dal.Peb
 	if err := ctx.Err(); err != nil {
 		return filter, err
 	}
-	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneHistory, dal.SubHistoryAuditItem},
-		UpperBound: dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryAuditItem),
-	})
+	iter, err := openPrimaryScan(reader, []byte{dal.ZoneHistory, dal.SubHistoryAuditItem},
+		dal.ZonePrefixUpperBound(dal.ZoneHistory, dal.SubHistoryAuditItem))
 	if err != nil {
 		return filter, fmt.Errorf("creating audit item membership iterator: %w", err)
 	}

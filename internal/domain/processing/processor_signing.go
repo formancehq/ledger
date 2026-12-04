@@ -44,7 +44,18 @@ func processRevokeSigningKey(order *raftcmdpb.RevokeSigningKeyOrder, ctx *Contex
 
 	var cascaded []string
 
-	if order.GetCascade() {
+	var external bool
+	if ctx.auditReplay && order.GetCascade() {
+		if scope, ok := s.(interface{ ReplaySigningCascade(string) (bool, error) }); ok {
+			handled, err := scope.ReplaySigningCascade(order.GetKeyId())
+			if err != nil {
+				return nil, domain.StoreFailure("replaying signing cascade", err)
+			}
+			external = handled
+		}
+	}
+
+	if order.GetCascade() && !external {
 		// BFS over the child relation to collect every descendant, guarded by a
 		// visited set.
 		//
@@ -66,30 +77,33 @@ func processRevokeSigningKey(order *raftcmdpb.RevokeSigningKeyOrder, ctx *Contex
 		// RemoveSigningKey below already covers it, and an acyclic walk never
 		// yielded it either, so the log payload is unchanged for a well-formed
 		// graph.
-		queue := []string{order.GetKeyId()}
 		visited := map[string]struct{}{order.GetKeyId(): {}}
 
-		for len(queue) > 0 {
-			current := queue[0]
-			queue = queue[1:]
-
-			for _, child := range s.GetSigningKeyChildren(current) {
-				if _, already := visited[child]; already {
-					continue
-				}
-
-				visited[child] = struct{}{}
-				cascaded = append(cascaded, child)
-				queue = append(queue, child)
+		visit := func(child string) {
+			if _, already := visited[child]; already {
+				return
 			}
+
+			visited[child] = struct{}{}
+			cascaded = append(cascaded, child)
+		}
+		// Discovery order is also the order in the log. Use the accumulated
+		// descendants as the FIFO rather than keeping a second copy.
+		visitSigningKeyChildren(s, order.GetKeyId(), visit)
+		for i := 0; ; i++ {
+			if i == len(cascaded) {
+				break
+			}
+			visitSigningKeyChildren(s, cascaded[i], visit)
 		}
 	}
 
 	// Remove the target key and all descendants (if cascade)
-	s.RemoveSigningKey(order.GetKeyId())
-
-	for _, id := range cascaded {
-		s.RemoveSigningKey(id)
+	if !external {
+		s.RemoveSigningKey(order.GetKeyId())
+		for _, id := range cascaded {
+			s.RemoveSigningKey(id)
+		}
 	}
 
 	return &commonpb.LogPayload{
@@ -100,6 +114,19 @@ func processRevokeSigningKey(order *raftcmdpb.RevokeSigningKeyOrder, ctx *Contex
 			},
 		},
 	}, nil
+}
+
+// Isolated replay can scan a disk-backed adjacency list without collecting
+// all the siblings first. The live scope keeps its existing cache lookup.
+func visitSigningKeyChildren(scope Scope, parent string, visit func(string)) {
+	if streaming, ok := scope.(interface{ VisitSigningKeyChildren(string, func(string)) }); ok {
+		streaming.VisitSigningKeyChildren(parent, visit)
+
+		return
+	}
+	for _, child := range scope.GetSigningKeyChildren(parent) {
+		visit(child)
+	}
 }
 
 func processSetSigningConfig(order *raftcmdpb.SetSigningConfigOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {

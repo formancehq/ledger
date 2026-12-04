@@ -10,26 +10,36 @@ Its job is to verify audit-bound business truth and the persisted projections de
 
 ## Replay memory and temporary storage
 
-The audit replayer already writes each reconstructed log to its disposable
-Pebble store as part of applying a verified proposal. When the audit walk ends,
-the replayer releases its FSM and passes ownership of the store to a log
+After each verified proposal commits to the ordered scratch file, the
+audit replayer appends its reconstructed logs to a sequential file. The
+file needs no table metadata or in-memory index; the stream retains a fixed
+I/O buffer and a reusable buffer for a single log. A write or flush error
+aborts the check and both scratch stores are discarded. When the audit walk
+ends, the replayer releases its FSM and transfers the file to the log
 cursor. During `replayLogs`, the checker advances that cursor alongside the
 stored log keys and retains at most one expected log for comparison. Missing
 live rows do not shift the comparison to another sequence. Only the verified
 prefix can replace stored logs; after the prefix, the existing stored-log
-fallback and incomplete-verification findings still apply. The checker closes
-the cursor and removes the audit store on completion or failure of `replayLogs`.
+fallback and incomplete-verification findings still apply. The checker
+deletes the log file after the scan. The ledger policy and boundary passes
+then stream the final rows from the
+scratch store. The checker closes the result and removes the audit store on
+exit.
 
-During post-commit volume verification, the independent replay reads the
-cumulative value after applying the current log's deltas and before any
-proposal-boundary purge. After 16 successful reads of a tracked key, it
-writes that same value back to its disposable store as the base for future
-deltas. The next verification folds only newer deltas instead of repeatedly
-merging the account's history. A fixed 256 KiB table tracks reuse so a one-off
-key normally needs no extra write. Collisions and replacement can shift when
-a write happens; the full key and replay bytes still determine what is
-written. A read of an absent volume does not create a row. A read or write
-failure aborts the check.
+The projection replay stores one cumulative pair per volume key. Each
+delta updates the pair using unsigned 256-bit addition and writes it back
+in place when the size is unchanged. Post-commit verification reads the
+pair after the current log's deltas and before any proposal-boundary purge.
+A read of an absent volume does not create a row. A scratch read or write
+failure aborts the affected pass.
+
+Post-commit verification keeps at most 256 stored tuple entries and
+256 touched tuple entries in its inline index. For a larger transaction,
+it indexes the first stored row for each tuple and the touched set on disk.
+The checker still reports duplicate, missing, invalid and surplus rows.
+It deletes the scratch index after each transaction, including on failure.
+This bounds the auxiliary index; the enclosing log is still decoded as one
+protobuf row.
 
 Volume, account metadata, transaction and reference comparisons merge the live
 and replay iterators in physical key order. Both stores sort by the same key
@@ -40,71 +50,217 @@ whole-projection maps from each pass. Findings within these passes now follow
 key order and can be emitted before a later iterator failure; the failure
 itself is still reported.
 
-The checker owns the disposable Pebble store settings, cache sizing, and
-read-through policy in `internal/application/check/auditreplay`. It opens the
-store without a WAL or compression and supplies its cache and derived-store
-configuration to the isolated replayer. The replayer keeps the machine and
-`WriteSet` private in `internal/infra/state`. The live FSM's `KeyStore`
-remains memory-only. Replay reuses the blocked Bloom filter core
-without production persistence or metrics. Each filter starts empty with the
-scratch store and records written keys across cache rotations. A cached
-tombstone shadows the disk row; a Bloom false positive can cause an extra
-Pebble read. Volume writes reload an evicted previous value before partitioning,
-and scratch read errors propagate rather than being treated as missing keys.
+The checker owns the ordered audit replay file, write journal, page cache,
+and read-through policy in `internal/application/check/auditreplay`. The
+isolated replayer keeps the machine and `WriteSet` private in
+`internal/infra/state`. The production write session remains backed by
+Pebble. Replay uses the same physical write encoding and starts with an
+empty state. It stages a proposal's mutations in their original order.
+The journal retains at most the configured batch budget in memory and
+spills larger batches to a temporary file. Applying a staged batch reads
+one mutation at a time. Temporary mutations are invisible during staging.
+If applying a batch fails after a write, the file may contain partial
+state. The checker invalidates and discards it instead of retrying.
+Neither scratch file is reopened for recovery.
 
 Replay publishes cache changes and records written keys while merging the
-proposal, commits the scratch Pebble batch, then considers a rotation. If the
+proposal, applies the staged batch, then considers a rotation. If the
 merge or commit fails, verification stops and discards the scratch store
-instead of retrying against the partially updated cache. The [server flags](../../../../ops/cli.md#checker-audit-replay-flags)
-set the scratch block cache and memtable sizes, the proposal count between
-rotations, and the per-attribute Bloom sizes. They affect resource use during
-verification without changing the audit, stored data or Raft apply.
+instead of retrying against the partially updated cache. Replay rotates the
+cache in memory and reloads evicted values from canonical scratch rows.
+It does not write cache generation rows. Replay's blocked Bloom filters
+start empty and record written keys across cache rotations. A cached
+tombstone shadows the disk row; a false positive can cause an extra file
+read. Volume writes reload an evicted previous value before partitioning.
+Scratch read errors propagate rather than being treated as missing keys.
 
-`verifyAuditHashChain` also streams `AuditItem` rows through a
-single iterator, filters `expectedIdem` to keys still present in `SubIdempKeys`,
-and omits the O(N) chain-bound metadata and reference timelines when no audited
-order opts into `METADATA_NOT_FOUND` or `TRANSACTION_REFERENCE_CONFLICT` skips.
+When the canonical replay finishes, it drops its journal buffers and
+write-phase page cache. The immutable result warms a separate page cache of
+at most 1 MiB for policy, boundary, and signing comparisons.
+
+The [server flags](../../../../ops/cli.md#checker-audit-replay-flags)
+set the scratch page cache and batch memory budgets, the proposal count
+between rotations, and the per-attribute Bloom sizes. Their names and
+accepted values are unchanged. The `memtable-size` flag now controls how
+much of the write journal stays in memory before it spills.
+
+`verifyAuditHashChain` streams `AuditItem` rows through a single iterator.
+The hash consumes each row's canonical header and order bytes separately.
+It retains decoded items under a 4 MiB accounting budget before
+authentication. If a group exceeds that budget, it drops the buffered items,
+finishes hashing, and reads the group again only if the hash matches. The
+checker still loads one physical row at a time and replays one authenticated
+proposal at a time. Unknown hash version numbers use the same BLAKE3 hasher
+instead of allocating a cache entry for each number.
+The checker writes skip and saved-metadata evidence to a temporary on-disk
+hash table keyed by physical log sequence. Replay reads only the evidence for
+the current log. Reference claims, reference owners, first reverts and the
+audit's transaction counters also use that table. It compares full keys on a
+hash match and grows by streaming slots from the old directory to a new one.
+Both directory files coexist on disk during growth. The projection replay
+uses an ordered scratch file for the rows it joins against the primary store.
+The file holds the tree links and row payloads. In memory, the checker keeps
+a fixed 4 MiB page cache, bounded cursor paths and buffers for current keys
+and values. A read-only scan advances in key order without searching from
+the root for each row. After a local write, a cursor resumes strictly after
+its last key. This lets the signing cascade remove the current child and
+continue the scan even if another row reuses the deleted node.
+Timeline lookups seek to a transition strictly before the log being verified.
+Reconciliation removes a speculative write when the canonical replay shows the
+order skipped. The account-type fold removes the superseded tail when a later
+append has an earlier log sequence. The mirror high-water comparison joins the
+stored ledger boundaries with audited maxima in key order. The index reuses
+deleted tree nodes; replaced payloads with different lengths and deleted
+payloads remain on disk until the checker removes the file. File I/O can
+also populate the operating system's reclaimable page cache. The checker omits
+the metadata and reference timelines when no audited order opts into the
+corresponding skip reason. For idempotency,
+it opens a temporary file only when the snapshot has frozen rows. The
+checker writes their (key hash, creation time) pairs in physical order to
+40-byte slots. It searches those slots for each verified audit outcome, then
+appends the payload and updates its slot. Only the 257 hash-prefix positions
+and fixed I/O buffers stay in memory, alongside the current outcome. Expired
+outcomes absent from the snapshot take no space in the file. The comparison
+streams the file in snapshot order and removes it when the audit phase ends.
+
+The log replay stores transaction existence and reversion as sparse words in
+the replay store and caches one word per set. The reversion comparison joins
+the persisted and replayed words by ledger and index; it does not allocate
+memory for gaps in transaction IDs. Stored and audit-derived exclusion tuples
+also go to the replay store. Each tuple has at most one row per source, and
+the comparison reads the two sources in key order. The volume pass looks up
+audit-derived exclusions to detect a surviving row after a replay purge.
+
 `BucketService.CheckStore` allows at most one active check per node and rejects
-concurrent calls with `ResourceExhausted`.
+concurrent calls with `ResourceExhausted`. The checker opens the projection
+replay store before the audit walk and keeps it through comparison. Budget
+temporary disk for both replay stores and, during the audit walk, the
+idempotency index. A check reads a consistent primary store snapshot and
+does not write to the primary store.
 
-The replay store is opened only after `verifyCheckAudit` completes, so the two
-disposable Pebble stores coexist only during `replayLogs`. Budget temporary
-disk space for both; this changes neither the primary store format nor the
-snapshot or backup contract. Other checker passes can still grow with the
-workload. To evaluate memory changes, measure the container peak, temporary
-disk peak and time to the end of the stream, then compare client latency and
-committed throughput under the same offered load.
+The checker creates these files in the server's temporary directory
+(`TMPDIR` on Linux, or `/tmp` when unset). Use a disk-backed filesystem
+with room for both stores and any temporary file growth. Putting this
+directory on tmpfs charges the growing scratch files to memory.
+On a disk-backed filesystem the kernel can still cache scratch pages
+and charge them to the container; process RSS does not measure that cache.
 
-## Numscript projection ownership
+The checker still has workload-dependent memory costs:
 
-`numscriptProjection` in `internal/application/check/numscript_projection.go`
-owns the disposable content and latest-pointer expectations, their initialization,
-`SavedNumscript` and `DeleteLedger` transitions, and their final comparison.
-`replayLogs` passes the selected log after audit-derived substitution to the
-owner; `checkReplayState` transports that owner to the existing comparison slot.
-The `Checker.compareNumscripts` signature remains available for explicit
-expectations and delegates to the same comparison. Stored library rows never
-seed the expected maps.
+- Both signing registries and the canonical replay's signing cascade queue
+  are on disk. The checker writes each discovered descendant at its traversal
+  position and commits the link from the log sequence together with the
+  scratch log. It applies the accepted signing changes in batches of at most
+  256 mutations and compares every descendant in order. The primary log
+  still contains every descendant ID and can grow even at a fixed input size.
+  For a large revoke log with one payload variant, the checker walks those
+  IDs directly in the encoded value. It does not allocate a decoded list.
+  Other protobuf encodings use the general decoder.
+  The checker uses the split format starting at storage
+  schema 4. It reads ordered fragments of at most 16 KiB, checks that their
+  owner is a split log, and rejects missing or surplus fragments.
+- On the legacy layout, the ledger policy check decodes each `LedgerInfo` row
+  in full. Adding account
+  types one at a time grows the map in that row even at a fixed proposal size.
+  Pebble's iterator returns an entire stored value, including for lazy values.
+  Decoding protobuf fields incrementally after that fetch still requires the
+  whole physical value in memory. With schema 4, the checker compares field
+  rows directly against replay without reconstructing the maps.
+- The two replay files do not add Pebble table metadata. Reading the
+  primary snapshot can fill the node's shared Pebble block cache up to its
+  configured capacity. Pebble also keeps metadata for the live primary
+  store and creates one iterator per overlapping L0 sublevel for a
+  primary scan. These costs depend on the layout and compaction state of
+  the primary store. The Go runtime can retain idle heap pages after GC.
+  Measure these effects separately from the replay's live Go heap.
+- The checker uses one consistent primary snapshot. Its main audit, log,
+  and projection scans renew their Pebble iterators after at most 16,384
+  visited positions. The next iterator resumes after the previous row at
+  the same snapshot sequence. Closing the old iterator releases its
+  reference to the files it held before compaction. For split signing logs,
+  the checker closes the outer log iterator before it streams the cascade.
+  The fragment scan renews its iterator on the same row limit, and the log
+  scan resumes after the owning log. Exhausted cursors also release their
+  read state, even if a later probe may seek back into the same snapshot.
+  The snapshot still
+  protects any versions needed to serve that sequence, and the position
+  limit does not impose a time limit on a stalled scan.
+- On the legacy layout, the transaction comparison reads the complete primary
+  transaction value, whose metadata can grow across many small proposals.
+  Schema 4 stores one row per field. The checker compares those rows in order
+  with one primary field cursor shared across transaction owners, and checks
+  that every field row belongs to a split transaction owner.
+  Postings remain in the primary transaction header.
 
-This boundary reduces the coordination needed to revise a family rule. For
-example, a diagnostic identifying the physical log sequence that last advanced
-a latest pointer needs a per-name sequence map. Previously, that map needed
-initialization and save/deletion handling in `replayLogs`, a `checkReplayState`
-field, return wiring, aliases and arguments in `compareProjections`, and a
-comparison input. With the owner, the field, initialization, save/deletion
-handling and diagnostic consumption stay in the family file; only the replay
-hook also changes to supply the physical sequence. Existing state transport,
-comparison orchestration and compatibility signature need no new wiring. This
-is an edit-surface example, not an added diagnostic: reported sequences,
-messages and other event fields remain unchanged.
+To evaluate memory changes, measure peak live Go heap, process or container
+peak, temporary disk peak and time to the end of the stream. Keep the replay
+settings and maximum input proposal size fixed while varying history and
+projection size. Include a large value derived from many small proposals as
+well as many small rows. Measure client latency and committed throughput
+separately under the same offered load.
 
-The extraction preserves the selected-log fallback after incomplete audit
-verification; it does not add a completeness guarantee or change truncation
-handling. Other folds are unaffected. It retains one log traversal, two expectation maps, two stored
-keyspace scans and the existing map traversal on ledger deletion. Additional
-work is a constant dispatch per log, with no new storage reads, writes, replay
-or persisted format. The owner lives only for one check, so no migration or
-rolling-upgrade boundary is introduced.
+## Replay projections on disk
+
+`numscriptProjection` writes content and latest pointers to the projection
+replay store. Saves may arrive out of version order: the latest pointer moves
+only when the new version is greater. The ledger deletion replay removes both
+keyspaces with a range tombstone. The index registry uses the same store for
+creation, removal and ledger deletion, and compares membership, ledger name
+and index ID. It does not derive index builder progress or secondary index
+contents.
+
+Ledger liveness and deletion evidence use a separate scratch keyspace; the
+last ledger is cached for sequential reads. Query checkpoint records and
+ledger metadata are also folded into scratch rows. The checker joins each
+projection with its stored counterpart in physical key order. It retains
+only the current rows, so an alias cannot satisfy a canonical row, and an
+iterator error cannot be mistaken for an absent row.
+
+The log replay stores account types individually. During ephemeral purge it
+scans a ledger's definitions in name order and compiles one definition at a
+time. It retains only the best match and preserves the existing specificity,
+pattern length and name ordering rules. A ledger deletion removes all its
+definitions; an account-type read failure aborts purge simulation.
+
+The canonical audit replay also validates postings and classifies transient
+volumes one account type at a time. It does not retain a compiled list for
+the whole ledger. Equal-rank matches still break ties on the type's map key,
+and strict enforcement reports the first unmatched address in proposal order.
+It stores one scratch row per account type instead of embedding the rules in
+the replayed `LedgerInfo`. Earlier accepted orders in the same proposal
+overlay the committed rule rows. The replay commits those changes with the
+logs, and skipped or rejected orders cannot update the rules. The policy
+verifier checks each primary copy against these scratch rows. The replay
+stores metadata schema declarations separately by ledger, target and field.
+Index creation reads the effective field, including changes earlier in the
+same proposal. With the fragmented schema, the verifier reads each copy's
+shell and compares one field at a time. It checks row counts and rejects
+orphaned fields. It still reads each primary `LedgerInfo` in full under the
+legacy schema, which remains the current startup format.
+
+The purge buffer keeps at most 256 postings and 64 KiB of encoded posting
+and ledger data in memory before switching to scratch rows. It retains
+ledger, account and posting first-touch order. Volume decisions still run
+at the same proposal boundary, after the post-commit snapshot check. The
+scratch buffer is cleared after the flush. A long range without an audit
+boundary no longer keeps all of its postings in memory.
+
+The isolated FSM reads signing identity and sorted committed child edges
+from its own scratch store. Staged proposal changes overlay those edges
+in proposal order. The checker holds explicit updates
+and references to disk queues during processing. It commits the log mapping
+with the normal scratch writes, then applies the signing journal in bounded
+batches. It exposes the result only after all batches and queue cleanup
+succeed. If a batch fails after commit starts, the checker invalidates and
+discards the disposable replay rather than exposing partial results.
+Live Raft apply keeps its in-memory
+signing key store.
+
+The isolated FSM reads committed query checkpoint presence from its own
+scratch store. Staged saves and deletes take precedence during a proposal.
+A read error aborts the proposal before it writes replay rows. Live Raft
+apply still uses the in-memory checkpoint index; the checker does not alter
+the persisted checkpoint layout or the replicated policy.
 
 ## Surface
 
@@ -142,10 +298,10 @@ Each pass takes a persisted projection, re-derives the expected value by replayi
 | 4 | `compareTransactions` | Per-transaction state (postings, timestamp, metadata, reverted flag, fabricated/system) | Replay of `CreatedTransaction` / `RevertedTransaction` / metadata orders | `TRANSACTION_UPDATE_MISMATCH` |
 | 5 | `checkReversionInvariants` | Log-stream consistency: each transaction is reverted at most once, and reverts target transactions that exist | Replay-derived revert flags | `REVERTED_MISMATCH` |
 | 6 | `compareExclusionProjections` | `AppliedProposal.TransientVolumes` and `LedgerLog.PurgedVolumes` agree with what `SimulateEphemeralPurge` would have produced | Replay + `SimulateEphemeralPurge` | `EXCLUSION_RECORD_MISMATCH` |
-| 7 | `compareIdempotencyOutcomes` | Frozen idempotency outcomes in `SubIdempKeys` match the outcome of the chain-bound `AuditSuccess` / `AuditFailure` that wrote them | Outcome map built during `verifyAuditHashChain` | `IDEMPOTENCY_MISMATCH` |
+| 7 | `compareIdempotencyOutcomes` | Frozen idempotency outcomes in `SubIdempKeys` match the outcome of the chain-bound `AuditSuccess` / `AuditFailure` that wrote them | Scratch outcome index built during `verifyAuditHashChain` | `IDEMPOTENCY_MISMATCH` |
 | 8 | `compareIndexes` | `SubAttrIndex` registry matches the set derived from `CreateIndex` / `DropIndex` / `RemovedMetadataFieldType` / `DeleteLedger` logs (presence + identity only) | Replay of the index-affecting log types | `INDEX_MISMATCH` |
 | 9 | `compareMirrorV2LogID` | Stored `LedgerBoundaries.last_mirror_v2_log_id` **equals** the max audited `MirrorIngest.v2_log_id` per ledger (full equality) | Audit chain (`recordMirrorIngestMutations`) | `MIRROR_V2LOGID_MISMATCH` (any divergence) |
-| 10 | `compareReversions` | Stored reversion bitsets (`ZonePerLedger`/`SubPLReversions`, the rows the already-reverted gate reads) equal the audit-derived reverted set, both ways; stored rows for non-live ledgers and malformed or noncanonical physical keys are flagged | Replayed `RevertedTransaction` logs | `REVERTED_MISMATCH` |
+| 10 | `reversionProjection.compare` | Stored reversion bitsets (`ZonePerLedger`/`SubPLReversions`, the rows the already-reverted gate reads) equal the audit-derived reverted set, both ways; stored rows for non-live ledgers and malformed or noncanonical physical keys are flagged | Replayed `RevertedTransaction` logs | `REVERTED_MISMATCH` |
 | 11 | `compareNumscripts` | `SubAttrNumscriptContent` immutable version entries and `SubAttrNumscriptVersion` latest pointers (the greatest stored semver) match the saved versions | Replay of `SavedNumscript` / `DeleteLedger` logs | `NUMSCRIPT_MISMATCH` |
 | 12 | `signingVerifier.compare` | The `SubGlobSigningKey` rows (public-key bytes + `parent_key_id`) and the `SubGlobSigningConfig` require-signatures flag, compared in both directions | Fold of the chain-bound `RegisterSigningKey` / `RevokeSigningKey` / `SetSigningConfig` orders over the audit range | `SIGNING_KEY_MISMATCH`, `SIGNING_CONFIG_MISMATCH`, `SIGNING_VERIFICATION_INCOMPLETE` |
 | 13 | log key/value sequence agreement | Each `Log` row's `sequence` field equals the sequence encoded in its Pebble key. Log rows are not hash-bound, and `query.ReadLastSequence` reads the value's field, so a single edited field used to resize the whole run; the checker no longer reads it at all (see [Stored log bounds](#stored-log-bounds)). The row is reported **and still replayed** under its key sequence: the field is not an input to replay, so the divergence is one finding rather than the head of a cascade | The Pebble key, which every projection is keyed on | `LOG_SEQUENCE_MISMATCH` |
@@ -168,12 +324,12 @@ Notes:
 
 - **`compareIndexes` covers presence + identity** (`IndexID` match), **not `IndexVersionState`** — that state is by design local and may legitimately differ across nodes mid-rewrite (see [indexer / indexes.md](../indexer/indexes.md)).
 - **`compareIndexes` requires canonical registry keys.** A stored key must equal the canonical encoding of the `IndexKey` it decodes to. Decoding stops at the first NUL of the fixed-width ledger-name padding, so a key with nonzero bytes after it decodes to a valid logical key while canonical point lookups miss the row. Such a row emits `INDEX_MISMATCH` with the raw key and never satisfies an expected entry, so the audit-derived registration is also reported missing. The check runs before the bucket-scoped skip because it needs no audit oracle.
-- **`compareReversions` requires canonical reversion-word keys.** The shared `ReadReversions` scan accepts only the exact word-key length and the canonical encoding of the decoded ledger name and word index. A padded ledger-name alias is reported as a malformed `REVERTED_MISMATCH` and cannot satisfy an audit-derived revert. Recovery skips the same row before populating its bitset, so an alias cannot overwrite a canonical word; incremental rebuild rejects malformed checkpoint rows.
+- **`reversionProjection.compare` requires canonical reversion-word keys.** The shared `query.ScanReversionWords` decoder accepts only the exact word-key length and the canonical encoding of the decoded ledger name and word index. A padded ledger-name alias is reported as a malformed `REVERTED_MISMATCH` and cannot satisfy an audit-derived revert. The checker also rejects indexes outside the transaction ID range. Recovery uses the same canonical decoder and skips aliases before populating its bitset, so an alias cannot overwrite a canonical word; incremental rebuild rejects malformed checkpoint rows.
 - **`compareIndexes` decides membership from the physical key alone.** Every production writer sets `Index.Id`, so a stored value without one is malformed identity. At a surplus ledger-scoped key it is reported as having no matching `CreateIndex`; at an audited key it is reported as `Id` drift. Only the bucket-scoped key exemption skips a decodable row.
 - **`compareIndexes` has no unmatched-row tolerance.** An unmatched stored registry entry is a mismatch against the replayed registry.
-- **`compareNumscripts`** re-derives both numscript projections from the audit chain. The library is immutable and append-only: a `SavedNumscript` writes an immutable content entry and advances the per-name latest pointer to the greatest stored semver (versions may be saved out of order). It catches altered/missing/extra content and a latest pointer that is not the greatest saved semver. A stored row the replay never produced is flagged as surplus.
-- **Physical key identity:** ledger metadata and both Numscript projections compare each decoded key's re-encoding with its stored bytes before using it as evidence for an expected row. In particular, a nonzero byte after the first NUL in the fixed-width ledger-name padding cannot stand in for the canonical row. The checker reports the alias and the missing canonical row in physical scan order followed by sorted missing keys. This adds one linear comparison per scanned row and does not change the persisted key format or normal readers.
-- **`compareIdempotencyOutcomes`** consumes a side-effect of `verifyAuditHashChain` (the expected-outcome map). The two are coupled by design — re-deriving the idempotency outcome means re-walking the chain anyway. `signingVerifier` is coupled the same way: its live-range fold rides inside the chain walk, which already classifies entries as successful or failed, rather than iterating the audit range a second time.
+- **`numscriptProjection.compare`** re-derives both numscript projections from the audit chain. The library is immutable and append-only: a `SavedNumscript` writes an immutable content entry and advances the per-name latest pointer to the greatest stored semver (versions may be saved out of order). It catches altered/missing/extra content and a latest pointer that is not the greatest saved semver. A stored row the replay never produced is flagged as surplus.
+- **Physical key identity:** ledger metadata and both Numscript projections compare each decoded key's re-encoding with its stored bytes before using it as evidence for an expected row. In particular, a nonzero byte after the first NUL in the fixed-width ledger-name padding cannot stand in for the canonical row. The checker reports both the alias and the missing canonical row in physical key order. This adds one linear comparison per scanned row and does not change the persisted key format or normal readers.
+- **`compareIdempotencyOutcomes`** consumes a side-effect of `verifyAuditHashChain` (the scratch outcome index). The two are coupled by design — re-deriving the idempotency outcome means re-walking the chain anyway. `signingVerifier` is coupled the same way: its live-range fold rides inside the chain walk, which already classifies entries as successful or failed, rather than iterating the audit range a second time.
 - **`compareMirrorV2LogID` is a full equality check.** The FSM enforces a contiguous applied prefix (`processMirrorIngest` rejects any `v2LogId` gap with `ErrMirrorV2LogIDGap`), so at rest the stored EN-1550 high-water mark must be exactly `max(audited v2_log_id)`. Any divergence is flagged: `stored > max` claims a source log the audit never recorded; `stored < max` means the projection lost applied ground. A never-mirrored ledger has stored `0` and max `0` → equal → clean. There is no legacy/no-backfill leniency — pre-field clusters are unsupported. The comparison is driven from the **union** of stored boundary rows and audited-mirror ledgers, so a mirror ledger whose `Boundary` row is absent while it still has audited ingests (audited max > 0, no row) is treated as stored `0` and flagged — not silently skipped. The absent-row branch is suppressed only for a ledger audited as **deleted** (a `DeleteLedger` log replayed in the verified range, `deletedInReplay`): the DeleteLedger apply legitimately removes the boundary row, so its missing row is expected. Present-row equality still applies to every ledger.
 - **Order matters**: `verifyAuditHashChain` runs first among the chain-derived
   passes. A hash break emits `HASH_MISMATCH` and stops the audit walk at the
@@ -198,11 +354,11 @@ The expectation is **never** seeded from the live projection: a projection seed 
 
 **Row absence is the only representation of revocation**, so the comparison runs both ways. A stored key with no audited registration is a finding (injected, or an audited revocation the store lost); an audited key missing from the store is equally a finding (a revocation the audit never recorded). Public keys are compared with `bytes.Equal`, parents by string equality, and each diverging field emits its own event so a row tampered twice does not lose half its evidence. An undecodable row is reported in its own right; it also reads as absent below, which is two symptoms of one corruption rather than a duplicate.
 
-**Cascade descendants are re-derived, never read back.** A `RevokeSigningKey` with `cascade` set removes the target plus every key reachable from it through the *expected* parent map, walked breadth-first. The log's own `cascaded_key_ids` is deliberately ignored: re-deriving the cascade is the entire point of the pass, and trusting the recorded list would let a tampered projection justify itself. Traversal *order* is irrelevant — the comparison is over the final key *set* — so the walk deliberately does not reproduce the FSM's ordering (`WriteSet.GetSigningKeyChildren` returns sorted committed children followed by the proposal's pending ones in slice order, an implementation detail the checker must not couple to).
+**Cascade descendants are re-derived, never read back.** A `RevokeSigningKey` with `cascade` set removes the target plus every key reachable from it through the *expected* parent edges, using a scratch queue. The log's own `cascaded_key_ids` is deliberately ignored: re-deriving the cascade is the entire point of the pass, and trusting the recorded list would let a tampered projection justify itself. Traversal *order* is irrelevant — the comparison is over the final key *set* — so the walk deliberately does not reproduce the FSM's ordering (`WriteSet.GetSigningKeyChildren` returns sorted committed children followed by the proposal's pending ones in slice order, an implementation detail the checker must not couple to).
 
 The set of *edges*, however, is load-bearing, and this is the one place the cascade must follow the FSM closely. `GetSigningKeyChildren` resolves every key to the parent its **latest** registration named: it folds the proposal's `pendingSigningKeyUpdates` over the committed key store **in slice order**, the last entry for a key ID winning. That is the same sequence `WriteSet.Merge` replays into Pebble and the runtime key store. Current cross-cluster restore copies that persisted state from a complete checkpoint.
 
-`descendantsOf` therefore walks the expected parent map and nothing else. The fold applies the same orders in the same sequence as the FSM, so the expected map **is** the effective ordered state, and no per-proposal snapshot, superseded-edge list or removal set is needed to reproduce the live relation. Two consequences inside one proposal, both from "the last registration decides":
+The independent signing fold keeps one scratch row per expected key and one edge per current parent and child. An upsert removes the old edge. The fold applies orders in the same sequence as the FSM, so these edges already represent the effective state. Two consequences inside one proposal, both from "the last registration decides":
 
 - a key revoked earlier in the proposal and then **re-registered** under the revoke target **is** cascaded — the registration supersedes the removal, so the key is back in the subtree when the walk runs;
 - a key **reassigned** by a historical unmarked registration, or revoked and registered under a new parent in a strict proposal, is cascaded according to where its new parent sits. The old edge is gone, but the walk is transitive, so a new parent that is itself inside the revoked subtree still carries the cascade to it; only a parent the walk never reaches takes the key out of range.
@@ -211,11 +367,11 @@ A proposal boundary changes neither answer: the same ordered operations yield th
 
 This replaced an order-blind model (EN-2011) in which `GetSigningKeyChildren` unioned the committed children with every pending addition whose parent matched — superseded ones included — and filtered both through a `pendingRemovals` set built over the whole slice with no ordering awareness. `revoke(X)` + `register(X under P)` + `cascade-revoke(P)` in one proposal then left `X` in the store with a working replacement key, while the same three operations in separate proposals removed it. The checker mirrored that asymmetry with three per-proposal maps — `proposalParents`, `proposalEdges` and `proposalRevoked`, seeded by `beginProposal` — and all of them went with the defect. Do **not** reintroduce a position-blind read of the pending slice on either side: the write path has always been ordered, and a read that is not is what the two disagreed about.
 
-A `visited` set is what makes the walk terminate: historical upserts can create parent cycles, and strict creation does not validate that a parent exists or that the graph is acyclic.
+The fold removes a child's incoming edge when it queues the child. No other parent can name that child, so this prevents a revisit without keeping a visited set in memory. This matters because historical registrations can create parent cycles. Revoking a missing parent still walks any children that name it.
 
 Signing state has no TTL — a registered key stays authoritative forever — so the fold covers the whole audit history, which is permanent in the primary store. It must **not** be optimised by caching the folded state into a persisted projection: that would reintroduce exactly the circularity that ruled out projection seeding, verifying the signing rows against a value derived from the signing rows.
 
-Three error types, emitted only after the findings are sorted by (class, key ID, message) — both sides of the comparison are Go maps, so unsorted emission would make two runs over the same store produce different event streams:
+The checker joins stored and expected rows in physical key order. It writes any findings to scratch keyed by class and key ID, then emits them in that order. This preserves deterministic ordering without accumulating findings in memory:
 
 | Error type | Emitted for |
 |------------|-------------|
@@ -295,16 +451,34 @@ Three building blocks under `internal/domain/replay/`:
 | `SimulateEphemeralPurge` | Re-runs the ephemeral-purge calculation the FSM applied at proposal time: which volumes that were touched by transient accounts must be purged from the live state and accumulated as exclusions. Used by `compareExclusionProjections`. |
 | `partitionVolumes` | Helper used during replay to split per-transaction volume contributions between "persistent" (kept) and "transient" (purged) — mirroring exactly the apply-time split. |
 
-Replay reads from a Pebble-backed `replayStore` with merge operators so a multi-million-row accumulation stays `O(1)` per write rather than `O(log n)`.
+The projection replay stores current volume pairs and transaction metadata
+fields as individual rows. The chain-verified FSM pass uses a separate
+ordered file with a disposable write journal. Both files remain open
+through comparison and are removed when the run finishes or fails.
+The live primary store keeps its normal WAL and recovery guarantees.
 
-The chain-verified FSM pass also uses an isolated `AuditReplayer` store. That
-directory is process-local and disposable: it is never reopened after a crash;
-the audit cursor closes and removes it when `replayLogs` finishes (or fails),
-before projection comparison runs, while the projection `replayStore` remains
-open through comparison. It therefore disables Pebble's WAL; the live primary
-store keeps its normal WAL and recovery guarantees.
+The canonical replay retains transaction headers and the original postings
+for revert processing. It stores metadata presence as one scratch row per
+field, keyed by ledger, transaction ID, and creation log sequence. Mirroring
+can replace one transaction ID; the new creation sequence cannot see fields
+from the older version. The presence index is needed to reproduce metadata
+deletion outcomes. Values still come from the accepted orders and their logs.
+The replay updates the index from accepted logs after any per-order rollback.
+Later orders in the same proposal see those changes; a failed proposal does
+not commit them.
 
-The transaction merge operator is associative. On a partial merge — Pebble compacting operands without the base value, `includesBase=false` — it defers the ordered ops as a `txOpBatch` instead of collapsing them into a finalized snapshot: a metadata delete has no snapshot representation, so collapsing would silently drop it and a later fold with the base could not undo it. Only a base-inclusive fold (at read, or the LSM bottom) resolves to a finalized `TransactionState`.
+The independent projection replay stores one transaction base row and one
+value row per metadata field. An overwrite replaces the field value and a
+delete removes its row.
+The base keeps small posting lists inline.
+When a list exceeds 64 postings or 64 KiB of posting data, the replay
+writes one row per posting, keyed by ordinal. Comparison uses separate
+cursors for metadata fields and postings; it does not assemble the
+expected metadata map or a spilled posting list. Posting order and
+duplicates still affect the verdict. On schema 4 the checker streams primary metadata fields alongside the
+expected metadata fields. It compares field values and checks the owner
+count and the absence of orphan fields. The legacy layout still requires
+decoding the full transaction value.
 
 ## Allocation boundaries and audit-item membership
 
@@ -370,7 +544,7 @@ counters outside the main-store checker scope.
 flowchart TB
     A[NewReadHandle: point-in-time snapshot] --> B[verifyAuditHashChain]
     B -->|on hash break| Z((stop))
-    B -->|on success: build expectedIdempotency| C[compareIdempotencyOutcomes]
+    B -->|on success: fill scratch outcome index| C[compareIdempotencyOutcomes]
     B --> D[compareVolumes]
     B --> E[compareMetadata]
     B --> F[compareTransactions]
@@ -508,8 +682,8 @@ A short list, because it matters for the threat model:
 ## Performance
 
 The checker verifies the audit chain, replays the log stream, and scans the
-persisted projections. The audit and log replays use separate temporary Pebble
-stores. Transaction, volume and account metadata comparison reads each side in
+persisted projections. Canonical and projection replay use separate
+ordered files. Transaction, volume and account metadata comparison reads each side in
 key order, so it does not load all projection rows into memory at once. Cost also
 depends on the number of projection rows and on storage contention with live
 traffic. See [replay memory and temporary storage](#replay-memory-and-temporary-storage).

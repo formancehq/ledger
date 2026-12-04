@@ -127,7 +127,7 @@ func TestVerifyAuditHashChain_SigningFoldIgnoresLegacyReplayReferences(t *testin
 		},
 	})
 
-	verifier := newSigningVerifier()
+	verifier := newSigningVerifier(newTestReplayStore(t))
 	checker := NewChecker(store, attributes.New(), logging.Testing())
 
 	handle, err := store.NewReadHandle()
@@ -139,13 +139,13 @@ func TestVerifyAuditHashChain_SigningFoldIgnoresLegacyReplayReferences(t *testin
 	// directly, since that is the state a false mismatch would be derived from. The
 	// chain itself must still be intact — a mismatching entry is not folded, so a
 	// broken chain would skip the revoke and pass for the wrong reason.
-	folds := newChainVerifierFolds()
+	folds := newChainVerifierFolds(newTestReplayStore(t))
 	folds.signing = verifier
 
 	_, err = checker.verifyAuditHashChain(context.Background(), handle, checkerTestAuditKey, newCheckerTestAuditReplayer(t), newChainBoundState(), folds, func(*servicepb.CheckStoreEvent) {})
 	require.NoError(t, err)
 
-	require.NotContains(t, verifier.keys, "legacy-key",
+	require.NotContains(t, signingExpectations(t, verifier), "legacy-key",
 		"a legacy replay reference outside the entry's fresh-log window must not resurrect a revoked key")
 	require.True(t, verifier.requireSignatures,
 		"the entry's own fresh item must still fold, or the window guard is over-skipping")

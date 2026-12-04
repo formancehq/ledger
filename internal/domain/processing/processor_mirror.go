@@ -373,7 +373,7 @@ func processMirrorSavedMetadata(ledger string, sm *raftcmdpb.MirrorSavedMetadata
 					return nil, domain.StoreFailure("reading transaction state", err)
 				}
 
-				if stateReader != nil {
+				if stateReader != nil && ctx.txMetadata == nil {
 					state := stateReader.Mutate()
 
 					if state.GetMetadata() == nil {
@@ -423,7 +423,7 @@ func processMirrorDeletedMetadata(ledger string, dm *raftcmdpb.MirrorDeletedMeta
 				return nil, domain.StoreFailure("reading transaction state", err)
 			}
 
-			if stateReader != nil && stateReader.GetMetadata() != nil {
+			if ctx.txMetadata == nil && stateReader != nil && stateReader.GetMetadata() != nil {
 				state := stateReader.Mutate()
 
 				delete(state.GetMetadata(), dm.GetKey())

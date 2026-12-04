@@ -149,7 +149,7 @@ func newCapabilityActivationReconciler(admission *admission.Admission, store *da
 	}, clusterPolicyReconcileInterval)}
 }
 
-func Module() fx.Option {
+func Module(startupCtx context.Context) fx.Option {
 	return fx.Options(
 		transport.Module(),
 		attributes.Module(),
@@ -188,7 +188,7 @@ func Module() fx.Option {
 
 					configStart := time.Now()
 
-					err := ValidateOrPersistConfig(store, cfg, logger, cfg.UnsafeSkipConfigValidation)
+					err := ValidateOrPersistConfig(startupCtx, store, cfg, logger, cfg.UnsafeSkipConfigValidation)
 					if err != nil {
 						_ = store.Close()
 

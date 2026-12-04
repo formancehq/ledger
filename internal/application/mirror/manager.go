@@ -214,7 +214,7 @@ func (m *Manager) reconcileGeneration(leadership managerLeadership) {
 		return
 	}
 
-	mirrorHandle, handleErr := m.store.NewDirectReadHandle()
+	mirrorHandle, handleErr := m.store.NewReadHandle()
 	if handleErr != nil {
 		m.logger.Errorf("Failed to create read handle: %v", handleErr)
 

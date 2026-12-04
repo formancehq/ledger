@@ -8,9 +8,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
-
-	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -106,13 +103,18 @@ func TestReadReversionsCanonicalWordSurvivesAlias(t *testing.T) {
 	require.False(t, words["ledger-a"].Test(2), "the alias must not replace the canonical word")
 }
 
-// collectReversionEvents runs compareReversions against the store's persisted
+// collectReversionEvents runs the projection comparison against the store's persisted
 // bitsets with the given audit-derived set and returns the REVERTED_MISMATCH
 // errors.
 func collectReversionEvents(t *testing.T, store *dal.Store, derived map[string]*bitset.Bitset, knownLedgers map[string]struct{}) []*servicepb.CheckStoreError {
 	t.Helper()
 
-	checker := NewChecker(store, attributes.New(), logging.Testing())
+	projection := newReversionProjection(newTestReplayStore(t))
+	for ledger, words := range derived {
+		for index, word := range words.Words() {
+			require.NoError(t, projection.reverted.setWord(ledger, uint64(index), word))
+		}
+	}
 
 	handle, err := store.NewReadHandle()
 	require.NoError(t, err)
@@ -121,7 +123,11 @@ func collectReversionEvents(t *testing.T, store *dal.Store, derived map[string]*
 
 	var got []*servicepb.CheckStoreError
 
-	require.NoError(t, checker.compareReversions(handle, derived, knownLedgers, func(event *servicepb.CheckStoreEvent) {
+	require.NoError(t, projection.compare(t.Context(), handle, func(ledger string) (bool, error) {
+		_, live := knownLedgers[ledger]
+
+		return live, nil
+	}, func(event *servicepb.CheckStoreEvent) {
 		if e, ok := event.GetType().(*servicepb.CheckStoreEvent_Error); ok &&
 			e.Error.GetErrorType() == servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH {
 			got = append(got, e.Error)

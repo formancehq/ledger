@@ -21,7 +21,7 @@ import (
 func processSetMetadataFieldType(ledger string, order *raftcmdpb.SetMetadataFieldTypeOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
 	s := ctx.Scope
 
-	info, loadErr := loadLedger(s, ledger)
+	info, loadErr := loadLedgerReader(s, ledger)
 	if loadErr != nil {
 		return nil, loadErr
 	}
@@ -30,34 +30,14 @@ func processSetMetadataFieldType(ledger string, order *raftcmdpb.SetMetadataFiel
 		return nil, err
 	}
 
-	if info.GetMetadataSchema() == nil {
-		info.MetadataSchema = &commonpb.MetadataSchema{}
+	if ctx.metadataSchema == nil {
+		mutable := info.Mutate()
+		if mutable.GetMetadataSchema() == nil {
+			mutable.MetadataSchema = &commonpb.MetadataSchema{}
+		}
+		putSchemaField(mutable.GetMetadataSchema(), order.GetTargetType(), order.GetKey(), order.GetType())
+		s.Ledgers().Put(domain.LedgerKey{Name: ledger}, mutable)
 	}
-
-	field := &commonpb.MetadataFieldSchema{Type: order.GetType()}
-
-	switch order.GetTargetType() {
-	case commonpb.TargetType_TARGET_TYPE_ACCOUNT:
-		if info.MetadataSchema.AccountFields == nil {
-			info.MetadataSchema.AccountFields = make(map[string]*commonpb.MetadataFieldSchema)
-		}
-
-		info.MetadataSchema.AccountFields[order.GetKey()] = field
-	case commonpb.TargetType_TARGET_TYPE_TRANSACTION:
-		if info.MetadataSchema.TransactionFields == nil {
-			info.MetadataSchema.TransactionFields = make(map[string]*commonpb.MetadataFieldSchema)
-		}
-
-		info.MetadataSchema.TransactionFields[order.GetKey()] = field
-	case commonpb.TargetType_TARGET_TYPE_LEDGER:
-		if info.MetadataSchema.LedgerFields == nil {
-			info.MetadataSchema.LedgerFields = make(map[string]*commonpb.MetadataFieldSchema)
-		}
-
-		info.MetadataSchema.LedgerFields[order.GetKey()] = field
-	}
-
-	s.Ledgers().Put(domain.LedgerKey{Name: ledger}, info)
 
 	// If an index covers this field, bump its forward_encoding_version. The
 	// version bump is what triggers each replica to rewrite locally into the
@@ -101,7 +81,7 @@ func processSetMetadataFieldType(ledger string, order *raftcmdpb.SetMetadataFiel
 func processRemoveMetadataFieldType(ledger string, order *raftcmdpb.RemoveMetadataFieldTypeOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
 	s := ctx.Scope
 
-	info, loadErr := loadLedger(s, ledger)
+	info, loadErr := loadLedgerReader(s, ledger)
 	if loadErr != nil {
 		return nil, loadErr
 	}
@@ -110,20 +90,21 @@ func processRemoveMetadataFieldType(ledger string, order *raftcmdpb.RemoveMetada
 		return nil, err
 	}
 
-	if info.GetMetadataSchema() == nil {
-		info.MetadataSchema = &commonpb.MetadataSchema{}
+	if ctx.metadataSchema == nil {
+		mutable := info.Mutate()
+		if mutable.GetMetadataSchema() == nil {
+			mutable.MetadataSchema = &commonpb.MetadataSchema{}
+		}
+		switch order.GetTargetType() {
+		case commonpb.TargetType_TARGET_TYPE_ACCOUNT:
+			delete(mutable.GetMetadataSchema().GetAccountFields(), order.GetKey())
+		case commonpb.TargetType_TARGET_TYPE_TRANSACTION:
+			delete(mutable.GetMetadataSchema().GetTransactionFields(), order.GetKey())
+		case commonpb.TargetType_TARGET_TYPE_LEDGER:
+			delete(mutable.GetMetadataSchema().GetLedgerFields(), order.GetKey())
+		}
+		s.Ledgers().Put(domain.LedgerKey{Name: ledger}, mutable)
 	}
-
-	switch order.GetTargetType() {
-	case commonpb.TargetType_TARGET_TYPE_ACCOUNT:
-		delete(info.GetMetadataSchema().GetAccountFields(), order.GetKey())
-	case commonpb.TargetType_TARGET_TYPE_TRANSACTION:
-		delete(info.GetMetadataSchema().GetTransactionFields(), order.GetKey())
-	case commonpb.TargetType_TARGET_TYPE_LEDGER:
-		delete(info.GetMetadataSchema().GetLedgerFields(), order.GetKey())
-	}
-
-	s.Ledgers().Put(domain.LedgerKey{Name: ledger}, info)
 
 	// Cascade: removing a schema field drops any index attached to it. The
 	// dropped IndexID is carried in the log so the indexbuilder can purge
@@ -169,28 +150,29 @@ func populateInitialSchema(commands []*commonpb.SetMetadataFieldTypeCommand) *co
 	schema := &commonpb.MetadataSchema{}
 
 	for _, cmd := range commands {
-		field := &commonpb.MetadataFieldSchema{Type: cmd.GetType()}
-		switch cmd.GetTargetType() {
-		case commonpb.TargetType_TARGET_TYPE_ACCOUNT:
-			if schema.AccountFields == nil {
-				schema.AccountFields = make(map[string]*commonpb.MetadataFieldSchema)
-			}
-
-			schema.AccountFields[cmd.GetKey()] = field
-		case commonpb.TargetType_TARGET_TYPE_TRANSACTION:
-			if schema.TransactionFields == nil {
-				schema.TransactionFields = make(map[string]*commonpb.MetadataFieldSchema)
-			}
-
-			schema.TransactionFields[cmd.GetKey()] = field
-		case commonpb.TargetType_TARGET_TYPE_LEDGER:
-			if schema.LedgerFields == nil {
-				schema.LedgerFields = make(map[string]*commonpb.MetadataFieldSchema)
-			}
-
-			schema.LedgerFields[cmd.GetKey()] = field
-		}
+		putSchemaField(schema, cmd.GetTargetType(), cmd.GetKey(), cmd.GetType())
 	}
 
 	return schema
+}
+
+func putSchemaField(schema *commonpb.MetadataSchema, target commonpb.TargetType, key string, declared commonpb.MetadataType) {
+	field := &commonpb.MetadataFieldSchema{Type: declared}
+	switch target {
+	case commonpb.TargetType_TARGET_TYPE_ACCOUNT:
+		if schema.AccountFields == nil {
+			schema.AccountFields = make(map[string]*commonpb.MetadataFieldSchema)
+		}
+		schema.AccountFields[key] = field
+	case commonpb.TargetType_TARGET_TYPE_TRANSACTION:
+		if schema.TransactionFields == nil {
+			schema.TransactionFields = make(map[string]*commonpb.MetadataFieldSchema)
+		}
+		schema.TransactionFields[key] = field
+	case commonpb.TargetType_TARGET_TYPE_LEDGER:
+		if schema.LedgerFields == nil {
+			schema.LedgerFields = make(map[string]*commonpb.MetadataFieldSchema)
+		}
+		schema.LedgerFields[key] = field
+	}
 }

@@ -217,6 +217,11 @@ linters:
       linters: [forbidigo]
     - path: internal/bootstrap/config_validation\.go
       linters: [forbidigo]
+    # This converter runs with the store stopped, before services can expose
+    # any of the new physical history records.
+    - path: internal/bootstrap/fragmented_storage_migration\.go
+      linters: [forbidigo]
+      source: 'store\.OpenWriteSession\(\)'
     # peer_store.go persists Raft cluster membership in Pebble. Writes
     # happen at two declared call sites: the ConfChange apply path
     # (finishReady, hot path triggered by Raft) and the bootstrap

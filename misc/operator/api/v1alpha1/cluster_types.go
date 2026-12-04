@@ -1518,13 +1518,13 @@ type EndpointsStatus struct {
 // CheckerAuditReplayConfig tunes the checker's disposable audit replay resources.
 // Omitted fields use the server defaults.
 type CheckerAuditReplayConfig struct {
-	// BlockCacheBytes is the scratch Pebble block cache size in bytes.
+	// BlockCacheBytes is the audit replay file page cache budget in bytes.
 	// +kubebuilder:validation:Minimum=1048576
 	// +kubebuilder:validation:Maximum=1073741824
 	// +optional
 	BlockCacheBytes *int64 `json:"blockCacheBytes,omitempty"`
 
-	// MemTableBytes is the size of one scratch Pebble memtable in bytes.
+	// MemTableBytes is the write batch memory budget in bytes before audit replay spills to disk.
 	// +kubebuilder:validation:Minimum=1048576
 	// +kubebuilder:validation:Maximum=1073741824
 	// +optional

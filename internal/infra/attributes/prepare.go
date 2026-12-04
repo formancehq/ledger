@@ -31,6 +31,12 @@ import (
 // The backup executor flushes Pebble memtables before taking the checkpoint.
 // A checkpoint copied for follower synchronization may instead carry a WAL.
 func PrepareForBackup(s *dal.Store) error {
+	// Validate the business layout before any destructive cleanup. In
+	// particular, an in-progress conversion is not a restorable checkpoint.
+	if _, err := dal.ReadStorageLayout(s); err != nil {
+		return fmt.Errorf("validating checkpoint storage layout: %w", err)
+	}
+
 	// The checkpoint's applied index becomes the restored genesis boundary:
 	// the RESTORED bootstrap plants its WAL snapshot at this index, so the
 	// new log starts at boundary+1 and raft must route any fresh peer

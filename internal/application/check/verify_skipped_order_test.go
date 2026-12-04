@@ -368,9 +368,9 @@ func TestVerifyExpectedSkipNotElided_MetadataAbsenceIsDefinitive(t *testing.T) {
 	chainBound := newChainBoundState()
 
 	var strict []*servicepb.CheckStoreEvent
-	verifyExpectedSkipNotElided("L", 7, expected, chainBound, func(e *servicepb.CheckStoreEvent) {
+	require.NoError(t, verifyExpectedSkipNotElided("L", 7, expected, chainBound, func(e *servicepb.CheckStoreEvent) {
 		strict = append(strict, e)
-	})
+	}))
 	requireInvalidSkipEvent(t, strict, 7)
 }
 
@@ -395,9 +395,9 @@ func TestVerifyExpectedSkipNotElided_AccountTypeAbsenceIsDefinitive(t *testing.T
 	chainBound := newChainBoundState()
 
 	var strict []*servicepb.CheckStoreEvent
-	verifyExpectedSkipNotElided("L", 7, expected, chainBound, func(e *servicepb.CheckStoreEvent) {
+	require.NoError(t, verifyExpectedSkipNotElided("L", 7, expected, chainBound, func(e *servicepb.CheckStoreEvent) {
 		strict = append(strict, e)
-	})
+	}))
 	requireInvalidSkipEvent(t, strict, 7)
 }
 
@@ -455,9 +455,9 @@ func TestDispatchElisionCheck_FiresOnMalformedPayloadShapes(t *testing.T) {
 
 	dispatchWithLog := func(log *commonpb.Log) []*servicepb.CheckStoreEvent {
 		events := []*servicepb.CheckStoreEvent{}
-		dispatchElisionCheck(7, log, expected, chainBoundStateFromRefs(refs), func(e *servicepb.CheckStoreEvent) {
+		require.NoError(t, dispatchElisionCheck(7, log, expected, chainBoundStateFromRefs(refs), func(e *servicepb.CheckStoreEvent) {
 			events = append(events, e)
-		})
+		}))
 
 		return events
 	}
@@ -517,9 +517,9 @@ func TestDispatchElisionCheck_SilentOnValidSkip(t *testing.T) {
 	}
 
 	events := []*servicepb.CheckStoreEvent{}
-	dispatchElisionCheck(7, log, expected, chainBoundStateFromRefs(refs), func(e *servicepb.CheckStoreEvent) {
+	require.NoError(t, dispatchElisionCheck(7, log, expected, chainBoundStateFromRefs(refs), func(e *servicepb.CheckStoreEvent) {
 		events = append(events, e)
-	})
+	}))
 
 	require.Empty(t, events, "outer dispatch must defer to the forward-direction verifier for well-formed OrderSkipped projections")
 }
@@ -1420,9 +1420,9 @@ func TestRecordChainBoundMutations_LiveCreateTxSeedsTxMetadataNamespace(t *testi
 	chainBound := newChainBoundState()
 	expectedSkip := make(map[uint64]*expectedSkippableOrder)
 	requireCollectExpectedSkippable(t, items, 1, ^uint64(0), expectedSkip, chainBound)
-	reconcileReplayedChainBound(items, []*raftcmdpb.Order{mustOrder(t, items[0]), mustOrder(t, items[1])}, []*commonpb.Log{
+	require.NoError(t, reconcileReplayedChainBound(items, []*raftcmdpb.Order{mustOrder(t, items[0]), mustOrder(t, items[1])}, []*commonpb.Log{
 		applyLog(50, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_CreatedTransaction{CreatedTransaction: &commonpb.CreatedTransaction{Transaction: &commonpb.Transaction{Id: 1, Metadata: map[string]*commonpb.MetadataValue{"txkey": commonpb.NewStringValue("v")}}}}}),
-	}, chainBound)
+	}, chainBound))
 
 	require.NotEmpty(t, chainBound.metadata["L"][metadataTimelineTarget(true, "1")]["txkey"],
 		"live create's tx-scoped metadata must be seeded under the tx:<id> namespace")
@@ -1471,12 +1471,12 @@ func TestReconcileMetadataOnlyChainBound_UsesReplayedTransactionID(t *testing.T)
 	for i, item := range items {
 		orders[i] = mustOrder(t, item)
 	}
-	reconcileReplayedChainBound(items, orders, []*commonpb.Log{
+	require.NoError(t, reconcileReplayedChainBound(items, orders, []*commonpb.Log{
 		applyLog(20, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{AccountMetadata: map[string]*commonpb.MetadataMap{
 			"users:alice": {Values: map[string]*commonpb.MetadataValue{"role": commonpb.NewStringValue("viewer")}},
 		}}}}),
 		applyLog(30, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_CreatedTransaction{CreatedTransaction: &commonpb.CreatedTransaction{Transaction: &commonpb.Transaction{Id: 1, Reference: "ref-1", Metadata: map[string]*commonpb.MetadataValue{"txkey": commonpb.NewStringValue("v")}}}}}),
-	}, chainBound)
+	}, chainBound))
 
 	require.Equal(t, uint64(2), chainBound.nextTxID["L"])
 	require.NotEmpty(t, chainBound.metadata["L"][metadataTimelineTarget(true, "1")]["txkey"])
@@ -1545,12 +1545,12 @@ func TestReconcileMetadataOnlyChainBound_SortsReplayMutationsBySequence(t *testi
 	chainBound := newChainBoundState()
 	expected := make(map[uint64]*expectedSkippableOrder)
 	requireCollectExpectedSkippable(t, items, 1, ^uint64(0), expected, chainBound)
-	reconcileReplayedChainBound(items, []*raftcmdpb.Order{
+	require.NoError(t, reconcileReplayedChainBound(items, []*raftcmdpb.Order{
 		mustOrder(t, items[0]), mustOrder(t, items[1]), mustOrder(t, items[2]), mustOrder(t, items[3]),
 	}, []*commonpb.Log{
 		applyLog(20, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_CreatedTransaction{CreatedTransaction: &commonpb.CreatedTransaction{Transaction: &commonpb.Transaction{Id: 1, Metadata: map[string]*commonpb.MetadataValue{"txkey": commonpb.NewStringValue("v")}}}}}),
 		applyLog(30, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_DeletedMetadata{DeletedMetadata: &commonpb.DeletedMetadata{Target: &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: 1}}, Key: "txkey"}}}),
-	}, chainBound)
+	}, chainBound))
 
 	require.Equal(t, []chainBoundMutation{{seq: 20, exists: true}, {seq: 30, exists: false}, {seq: 40, exists: false}}, chainBound.metadata["L"][metadataTimelineTarget(true, "1")]["txkey"])
 	events := captureEventsState(t, "L", 40, skippedPayloadWithContext(commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND, map[string]string{
@@ -1600,7 +1600,7 @@ func TestReconcileMetadataOnlyChainBound_UsesReplayedRevertTransactionID(t *test
 	chainBound := newChainBoundState()
 	expected := make(map[uint64]*expectedSkippableOrder)
 	requireCollectExpectedSkippable(t, items, 1, ^uint64(0), expected, chainBound)
-	reconcileReplayedChainBound(items, []*raftcmdpb.Order{
+	require.NoError(t, reconcileReplayedChainBound(items, []*raftcmdpb.Order{
 		mustOrder(t, items[0]), mustOrder(t, items[1]), mustOrder(t, items[2]), mustOrder(t, items[3]), mustOrder(t, items[4]),
 	}, []*commonpb.Log{
 		applyLog(20, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{AccountMetadata: map[string]*commonpb.MetadataMap{
@@ -1608,7 +1608,7 @@ func TestReconcileMetadataOnlyChainBound_UsesReplayedRevertTransactionID(t *test
 		}}}}),
 		applyLog(30, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_RevertedTransaction{RevertedTransaction: &commonpb.RevertedTransaction{RevertedTransactionId: 1, RevertTransaction: &commonpb.Transaction{Id: 1, Metadata: map[string]*commonpb.MetadataValue{"note": commonpb.NewStringValue("reverted")}}}}}),
 		applyLog(40, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_DeletedMetadata{DeletedMetadata: &commonpb.DeletedMetadata{Target: &commonpb.Target{Target: &commonpb.Target_TransactionId{TransactionId: 1}}, Key: "note"}}}),
-	}, chainBound)
+	}, chainBound))
 
 	require.Equal(t, []chainBoundMutation{{seq: 30, exists: true}, {seq: 40, exists: false}, {seq: 50, exists: false}}, chainBound.metadata["L"][metadataTimelineTarget(true, "1")]["note"])
 	require.Empty(t, chainBound.metadata["L"][metadataTimelineTarget(true, "2")]["note"], "speculative revert ID must not receive metadata")
@@ -1652,9 +1652,9 @@ func TestCollectExpectedSkippable_DedupesFoldOfLegacyDupKeyReplay(t *testing.T) 
 		[]*auditpb.AuditItem{item, item},
 		50, 50, expectedSkip, chainBound,
 	)
-	reconcileReplayedChainBound([]*auditpb.AuditItem{item}, []*raftcmdpb.Order{mustOrder(t, item)}, []*commonpb.Log{
+	require.NoError(t, reconcileReplayedChainBound([]*auditpb.AuditItem{item}, []*raftcmdpb.Order{mustOrder(t, item)}, []*commonpb.Log{
 		applyLog(50, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_CreatedTransaction{CreatedTransaction: &commonpb.CreatedTransaction{Transaction: &commonpb.Transaction{Id: 1, Metadata: map[string]*commonpb.MetadataValue{"txkey": commonpb.NewStringValue("v")}}}}}),
-	}, chainBound)
+	}, chainBound))
 
 	// Exactly one tx id was consumed: nextTxID advanced from 1 to 2, NOT 3.
 	// A double-fold would leave nextTxID=3 and seed a phantom tx:2 timeline.
@@ -1722,9 +1722,9 @@ func captureEventsState(
 
 	events := []*servicepb.CheckStoreEvent{}
 
-	verifySkippedOrder(ledger, seq, payload, expected, chainBound, func(e *servicepb.CheckStoreEvent) {
+	require.NoError(t, verifySkippedOrder(ledger, seq, payload, expected, chainBound, func(e *servicepb.CheckStoreEvent) {
 		events = append(events, e)
-	})
+	}))
 
 	return events
 }
@@ -1790,9 +1790,9 @@ func captureDispatchEvents(
 
 	events := []*servicepb.CheckStoreEvent{}
 
-	dispatchElisionCheck(seq, log, expected, chainBoundStateFromRefs(refs), func(e *servicepb.CheckStoreEvent) {
+	require.NoError(t, dispatchElisionCheck(seq, log, expected, chainBoundStateFromRefs(refs), func(e *servicepb.CheckStoreEvent) {
 		events = append(events, e)
-	})
+	}))
 
 	return events
 }
@@ -2276,13 +2276,13 @@ func TestCollectExpectedSkippable_TracksTransactionScopedMetadata(t *testing.T) 
 
 	cb := newChainBoundState()
 	requireCollectExpectedSkippable(t, items, 1, ^uint64(0), map[uint64]*expectedSkippableOrder{}, cb)
-	reconcileReplayedChainBound(items, []*raftcmdpb.Order{
+	require.NoError(t, reconcileReplayedChainBound(items, []*raftcmdpb.Order{
 		mustOrder(t, items[0]), mustOrder(t, items[1]), mustOrder(t, items[2]), mustOrder(t, items[3]), mustOrder(t, items[4]),
 	}, []*commonpb.Log{
 		applyLog(11, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_CreatedTransaction{CreatedTransaction: &commonpb.CreatedTransaction{Transaction: &commonpb.Transaction{Id: 1, Metadata: map[string]*commonpb.MetadataValue{"foo": commonpb.NewStringValue("bar")}}}}}),
 		applyLog(12, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_CreatedTransaction{CreatedTransaction: &commonpb.CreatedTransaction{Transaction: &commonpb.Transaction{Id: 2}}}}),
 		applyLog(14, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_RevertedTransaction{RevertedTransaction: &commonpb.RevertedTransaction{RevertTransaction: &commonpb.Transaction{Id: 3, Metadata: map[string]*commonpb.MetadataValue{"note": commonpb.NewStringValue("reverted")}}}}}),
-	}, cb)
+	}, cb))
 
 	// Tx-scoped metadata from CreateTransaction @ seq=11 → target="tx:1".
 	// The "tx:" namespace MUST match metadataTimelineTarget(isTx=true, id),
@@ -2356,7 +2356,7 @@ func TestExecuteNumscriptReferenceClaimRequiresCreatedTransaction(t *testing.T) 
 			} else {
 				payload = &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{}}}
 			}
-			reconcileReplayedChainBound([]*auditpb.AuditItem{item}, []*raftcmdpb.Order{order}, []*commonpb.Log{applyLog(10, payload)}, cb)
+			require.NoError(t, reconcileReplayedChainBound([]*auditpb.AuditItem{item}, []*raftcmdpb.Order{order}, []*commonpb.Log{applyLog(10, payload)}, cb))
 			if tc.created {
 				require.Equal(t, uint64(10), cb.references["L"]["r"])
 			} else {
@@ -2396,10 +2396,10 @@ func TestExecuteNumscriptReferenceClaimPrecedesSameBatchConflict(t *testing.T) {
 			"ledger": ledger, "reference": reference, "existingTransactionId": "1",
 		}),
 	}}}
-	reconcileReplayedChainBound(items, orders, []*commonpb.Log{
+	require.NoError(t, reconcileReplayedChainBound(items, orders, []*commonpb.Log{
 		applyLog(10, &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_CreatedTransaction{CreatedTransaction: &commonpb.CreatedTransaction{Transaction: &commonpb.Transaction{Id: 1, Reference: reference}}}}),
 		applyLog(11, skip),
-	}, cb)
+	}, cb))
 	require.Equal(t, uint64(10), cb.references[ledger][reference])
 	require.Equal(t, uint64(1), cb.referenceTxIDs[ledger][reference])
 	require.Equal(t, uint64(2), cb.nextTxID[ledger], "skipped create consumes no transaction ID")
@@ -2447,7 +2447,7 @@ func TestKnownCreateConflictDoesNotLoseTransactionSlotOnReplay(t *testing.T) {
 	skip := skippedPayloadWithContext(commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT, map[string]string{
 		"ledger": ledger, "reference": reference,
 	})
-	reconcileReplayedChainBound([]*auditpb.AuditItem{item}, orders, []*commonpb.Log{applyLog(11, skip)}, cb)
+	require.NoError(t, reconcileReplayedChainBound([]*auditpb.AuditItem{item}, orders, []*commonpb.Log{applyLog(11, skip)}, cb))
 	require.Equal(t, uint64(2), cb.nextTxID[ledger], "replay must not undo an allocation the scan never made")
 	require.Empty(t, cb.metadata[ledger][metadataTimelineTarget(false, "account")]["cursor"])
 }
@@ -2473,12 +2473,12 @@ func TestUnreplayedExecutionMetadataDoesNotCauseInvalidSkip(t *testing.T) {
 	skip := skippedPayloadWithContext(commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND, map[string]string{"target": account, "key": key})
 	requireInvalidSkipEvent(t, captureEventsState(t, ledger, 11, skip, expected, cb), 11)
 	execution.GetLedgerScoped().GetApply().SkippableReasons = nil
-	markUnreplayedExecutionMetadata([]*auditpb.AuditItem{{LogSequence: 10}}, []*raftcmdpb.Order{execution}, cb)
+	require.NoError(t, markUnreplayedExecutionMetadata([]*auditpb.AuditItem{{LogSequence: 10}}, []*raftcmdpb.Order{execution}, cb))
 	requireInvalidSkipEvent(t, captureEventsState(t, ledger, 11, skip, expected, cb), 11)
 	execution.GetLedgerScoped().GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT}
-	markUnreplayedExecutionMetadata([]*auditpb.AuditItem{{LogSequence: 10}}, []*raftcmdpb.Order{execution}, cb)
+	require.NoError(t, markUnreplayedExecutionMetadata([]*auditpb.AuditItem{{LogSequence: 10}}, []*raftcmdpb.Order{execution}, cb))
 	require.Empty(t, captureEventsState(t, ledger, 11, skip, expected, cb))
-	markUnreplayedExecutionMetadata([]*auditpb.AuditItem{{LogSequence: 20}}, []*raftcmdpb.Order{execution}, cb)
+	require.NoError(t, markUnreplayedExecutionMetadata([]*auditpb.AuditItem{{LogSequence: 20}}, []*raftcmdpb.Order{execution}, cb))
 	require.Equal(t, uint64(10), cb.unreplayedExecutionMetadata[metadataTimelineKey{ledger: ledger, target: metadataTimelineTarget(false, account), key: key}])
 	require.Empty(t, captureEventsState(t, ledger, 11, skip, expected, cb), "a later uncertainty must not hide the earlier one")
 	requireInvalidSkipEvent(t, captureEventsState(t, ledger, 11,
@@ -2544,7 +2544,7 @@ func TestSkippedExecuteNumscriptDoesNotSeedCheckerState(t *testing.T) {
 	skip := &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_OrderSkipped{OrderSkipped: &commonpb.OrderSkippedLog{
 		Details: commonpb.MustFailureDetails("TRANSACTION_REFERENCE_CONFLICT", map[string]string{"ledger": ledger, "reference": reference, "existingTransactionId": "1"}),
 	}}}
-	reconcileReplayedChainBound([]*auditpb.AuditItem{item}, orders, []*commonpb.Log{applyLog(11, skip)}, cb)
+	require.NoError(t, reconcileReplayedChainBound([]*auditpb.AuditItem{item}, orders, []*commonpb.Log{applyLog(11, skip)}, cb))
 	require.Equal(t, uint64(2), cb.nextTxID[ledger])
 	require.Empty(t, cb.metadata[ledger][metadataTimelineTarget(false, "account")]["cursor"])
 }

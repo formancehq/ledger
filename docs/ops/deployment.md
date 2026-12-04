@@ -1182,7 +1182,7 @@ spec:
 | Field under `spec.checkerAuditReplay` | Server default | Accepted integer values |
 |---|---:|---|
 | `blockCacheBytes` | 16 MiB | 1 MiB to 1 GiB, in bytes |
-| `memTableBytes` | 16 MiB | 1 MiB to 1 GiB per memtable, in bytes |
+| `memTableBytes` | 16 MiB | 1 MiB to 1 GiB of write batch memory before spilling, in bytes |
 | `rotationInterval` | 5,000 | 1 to 1,000,000,000 applied audit proposals |
 | `volumeBloomBytes` | 256 KiB | Bloom filter size for volumes |
 | `accountMetadataBloomBytes` | 256 KiB | Bloom filter size for account metadata |
@@ -1192,7 +1192,8 @@ spec:
 
 Bloom sizes must be a multiple of 64 bytes, up to 64 MiB per filter. Zero
 disables the corresponding filter, so cache misses for that type read
-scratch Pebble. `otherBloomBytes` applies to ledgers, boundaries, sink
+the scratch file. `blockCacheBytes` caps the page cache for that file.
+`otherBloomBytes` applies to ledgers, boundaries, sink
 configs, Numscript versions, Numscript contents, prepared queries, ledger
 metadata, and indexes.
 
@@ -1207,6 +1208,14 @@ the duplicate instead of choosing one source.
 
 Install the matching Cluster CRD, operator, and Ledger server release before
 using these fields. Existing Cluster specs that omit them need no change.
+
+For large checks, budget space on the server's temporary filesystem, separate
+from the checker memory settings above. Set `TMPDIR` through `spec.extraEnv`
+if the default `/tmp` does not have enough space. The target directory must
+already exist, be writable by the server, and be on a disk-backed filesystem.
+Avoid a memory-backed `emptyDir` for this path. See
+[checker memory and temporary storage](../technical/architecture/subsystems/checker/checker.md#replay-memory-and-temporary-storage)
+for the scratch files and their lifetime.
 
 ### Raft Parameters
 
@@ -1297,7 +1306,7 @@ the audit key. Its rotation is not an implicit configuration change.
 - **First boot**: No persisted config exists -- current config is saved (no error)
 - **Restore flow**: Validation is skipped in restore mode (`--restore`)
 - **Prior-layout persisted config**: The old `{0x06, 0x0C}` anchor is always rejected; upgrading such a store is not treated as first boot
-- **Schema version mismatch**: Always fatal regardless of `--unsafe-skip-config-validation`, because data corruption is certain
+- **Schema version mismatch**: Fatal regardless of `--unsafe-skip-config-validation` unless the binary provides the documented forward migration. See [the RC.5 to RC.6 conversion](./upgrades.md#rc5--rc6-primary-storage-conversion).
 - **Cluster policy without metadata limits**: The committed policy carries the metadata size ceilings the server enforces on every write path. A leader's reconciler proposes a new policy only when `--cluster-policy-revision` exceeds the applied revision, so a policy committed without the ceilings cannot be repaired at the same revision. The node refuses to start and names the remedy — raise `--cluster-policy-revision`. Zero is never treated as "unlimited". See the [metadata size limits contract](../technical/architecture/subsystems/admission/metadata-limits.md)
 
 #### Override

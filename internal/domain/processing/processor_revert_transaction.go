@@ -27,7 +27,7 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 		return nil, &domain.ErrTransactionNotFound{TransactionID: order.GetTransactionId()}
 	}
 
-	// Check if the transaction is already reverted (bitset lookup, never errors)
+	// Check whether the transaction was already reverted. Offline replay can fail to read a scratch word.
 	reverted, err := s.GetReverted(txKey)
 	if err != nil {
 		return nil, domain.StoreFailure("checking reverted status", err)
@@ -120,10 +120,8 @@ func processRevertTransaction(ledger string, order *raftcmdpb.RevertTransactionO
 	}
 
 	// Validate reversed postings against account types.
-	if compiled := compiledTypesFor(ctx.CompiledTypes, ledger, info); len(compiled) > 0 {
-		if typeErr := validatePostingsAgainstAccountTypes(revertPostings, compiled, info.GetDefaultEnforcementMode()); typeErr != nil {
-			return nil, typeErr
-		}
+	if typeErr := validateProposalPostingsAgainstAccountTypes(ctx, ledger, info, revertPostings); typeErr != nil {
+		return nil, typeErr
 	}
 
 	// Reject exhaustion before applying the compensating postings or marking

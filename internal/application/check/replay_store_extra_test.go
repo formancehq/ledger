@@ -4,7 +4,6 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -29,8 +28,9 @@ func TestReplayStoreMoveVolumeTransfersAndDeletes(t *testing.T) {
 	require.Equal(t, "200", pair.GetOutput().ToBigInt().String())
 
 	// Old key should be deleted
-	_, _, err := rs.db.Get(replayKey(replayPrefixVolume, oldKey))
-	require.ErrorIs(t, err, pebble.ErrNotFound)
+	found, err := rs.db.Has(replayKey(replayPrefixVolume, oldKey))
+	require.NoError(t, err)
+	require.False(t, found)
 }
 
 func TestReplayStoreMoveVolumeAccumulatesIntoExisting(t *testing.T) {
@@ -52,8 +52,9 @@ func TestReplayStoreMoveVolumeAccumulatesIntoExisting(t *testing.T) {
 	require.Equal(t, "130", pair.GetOutput().ToBigInt().String())
 
 	// Old key should be deleted
-	_, _, err := rs.db.Get(replayKey(replayPrefixVolume, oldKey))
-	require.ErrorIs(t, err, pebble.ErrNotFound)
+	found, err := rs.db.Has(replayKey(replayPrefixVolume, oldKey))
+	require.NoError(t, err)
+	require.False(t, found)
 }
 
 func TestReplayStoreMoveVolumeNoOpWhenSourceMissing(t *testing.T) {
@@ -67,8 +68,9 @@ func TestReplayStoreMoveVolumeNoOpWhenSourceMissing(t *testing.T) {
 	require.NoError(t, rs.MoveVolume(oldKey, newKey))
 
 	// New key should not exist either
-	_, _, err := rs.db.Get(replayKey(replayPrefixVolume, newKey))
-	require.ErrorIs(t, err, pebble.ErrNotFound)
+	found, err := rs.db.Has(replayKey(replayPrefixVolume, newKey))
+	require.NoError(t, err)
+	require.False(t, found)
 }
 
 func TestReplayStoreMoveMetadataTransfersAndDeletes(t *testing.T) {
@@ -83,15 +85,16 @@ func TestReplayStoreMoveMetadataTransfersAndDeletes(t *testing.T) {
 	require.NoError(t, rs.MoveMetadata(oldKey, newKey))
 
 	// New key should have the value
-	val, closer, err := rs.db.Get(replayKey(replayPrefixMetadata, newKey))
+	val, found, err := rs.db.Get(replayKey(replayPrefixMetadata, newKey))
 	require.NoError(t, err)
-	defer func() { _ = closer.Close() }()
+	require.True(t, found)
 	require.Equal(t, byte(metaFlagSet), val[0])
 	require.True(t, decodeReplayMetaValue(t, val).EqualVT(commonpb.NewStringValue("admin")))
 
 	// Old key should be deleted
-	_, _, err = rs.db.Get(replayKey(replayPrefixMetadata, oldKey))
-	require.ErrorIs(t, err, pebble.ErrNotFound)
+	found, err = rs.db.Has(replayKey(replayPrefixMetadata, oldKey))
+	require.NoError(t, err)
+	require.False(t, found)
 }
 
 func TestReplayStoreMoveMetadataNoOpWhenSourceMissing(t *testing.T) {
@@ -104,8 +107,9 @@ func TestReplayStoreMoveMetadataNoOpWhenSourceMissing(t *testing.T) {
 	require.NoError(t, rs.MoveMetadata(oldKey, newKey))
 
 	// New key should not exist
-	_, _, err := rs.db.Get(replayKey(replayPrefixMetadata, newKey))
-	require.ErrorIs(t, err, pebble.ErrNotFound)
+	found, err := rs.db.Has(replayKey(replayPrefixMetadata, newKey))
+	require.NoError(t, err)
+	require.False(t, found)
 }
 
 func TestReplayStoreMoveMetadataOverwritesExistingTarget(t *testing.T) {
@@ -120,9 +124,9 @@ func TestReplayStoreMoveMetadataOverwritesExistingTarget(t *testing.T) {
 
 	require.NoError(t, rs.MoveMetadata(oldKey, newKey))
 
-	val, closer, err := rs.db.Get(replayKey(replayPrefixMetadata, newKey))
+	val, found, err := rs.db.Get(replayKey(replayPrefixMetadata, newKey))
 	require.NoError(t, err)
-	defer func() { _ = closer.Close() }()
+	require.True(t, found)
 	require.True(t, decodeReplayMetaValue(t, val).EqualVT(commonpb.NewStringValue("admin")))
 }
 
@@ -136,8 +140,9 @@ func TestReplayStoreDeleteVolume(t *testing.T) {
 
 	require.NoError(t, rs.DeleteVolume(key))
 
-	_, _, err := rs.db.Get(replayKey(replayPrefixVolume, key))
-	require.ErrorIs(t, err, pebble.ErrNotFound)
+	found, err := rs.db.Has(replayKey(replayPrefixVolume, key))
+	require.NoError(t, err)
+	require.False(t, found)
 }
 
 func TestReplayStoreDeleteVolumeNonExistentKey(t *testing.T) {

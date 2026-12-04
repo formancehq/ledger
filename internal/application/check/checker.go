@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
-	"math/bits"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,14 +18,10 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/application/check/auditreplay"
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/domain/attribution"
-	"github.com/formancehq/ledger/v3/internal/domain/indexes"
-	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	domainreplay "github.com/formancehq/ledger/v3/internal/domain/replay"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
-	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -167,36 +161,44 @@ func emitSequenceGapRun(first, last uint64, callback func(*servicepb.CheckStoreE
 // verified (EN-1526).
 // Snapshots, audit verification, log replay, and projection comparisons run
 // in that order; each phase preserves the event order of its checks.
-func (c *Checker) Check(ctx context.Context, callback func(*servicepb.CheckStoreEvent)) error {
+func (c *Checker) Check(ctx context.Context, callback func(*servicepb.CheckStoreEvent)) (retErr error) {
 	snap, storedMaxLogSeq, err := c.pinCheckSnapshot()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = snap.Close() }()
-	chainBound, folds, auditExpected, err := c.verifyCheckAudit(ctx, snap, callback)
+	// Audit evidence and log-derived projections share a scratch store.
+	replay, err := newReplayStore(ctx)
+	if err != nil {
+		return fmt.Errorf("creating replay store: %w", err)
+	}
+	defer func() {
+		if err := replay.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("closing projection replay store: %w", err))
+		}
+	}()
+
+	chainBound, folds, auditExpected, err := c.verifyCheckAudit(ctx, snap, replay, callback)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		if auditExpected.logs.source != nil {
-			_ = auditExpected.logs.source.Close()
+		if err := auditExpected.result.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("closing audit replay result: %w", err))
 		}
 	}()
-
-	// Allocate replay storage after the audit walk so both disposable Pebble
-	// stores do not coexist during audit verification.
-	replay, err := newReplayStore()
-	if err != nil {
-		return fmt.Errorf("creating replay store: %w", err)
-	}
-	defer func() { _ = replay.Close() }()
 
 	state, err := c.replayLogs(ctx, snap, replay, storedMaxLogSeq, auditExpected, chainBound, folds.bounds, callback)
 	if err != nil {
 		return err
 	}
 
-	return c.compareProjections(ctx, snap, storedMaxLogSeq, chainBound, folds, state, callback)
+	auditExpected.logs = auditExpectedLogs{}
+	if err := auditExpected.result.CloseLogs(); err != nil {
+		return fmt.Errorf("closing audit-derived log scan: %w", err)
+	}
+
+	return c.compareProjections(ctx, snap, folds, state, auditExpected.result.Reader(), callback)
 }
 
 // checkReplayState contains the audit-derived projections produced by the single
@@ -204,14 +206,9 @@ func (c *Checker) Check(ctx context.Context, callback func(*servicepb.CheckStore
 type checkReplayState struct {
 	replay                  *replayStore
 	observed                storedLogObservations
-	excluded                excludedVolumesSet
-	knownLedgers            map[string]struct{}
-	ledgerRevertedTxIDs     map[string]*bitset.Bitset
-	expectedIndexes         map[domain.IndexKey]*commonpb.Index
-	deletedInReplay         map[string]struct{}
-	boundaries              auditBoundaryExpectation
-	numscripts              *numscriptProjection
-	derivedLiveCheckpoints  map[uint64]*commonpb.CreatedQueryCheckpointLog
+	reversions              *reversionProjection
+	auditComplete           bool
+	numscripts              numscriptProjection
 	nextQueryCheckpointID   uint64
 	queryCheckpointSchedule string
 }
@@ -252,17 +249,18 @@ func (c *Checker) pinCheckSnapshot() (*dal.ReadHandle, uint64, error) {
 
 // verifyCheckAudit verifies the complete audit chain, including histories
 // containing only rejected proposals and no log rows.
-func (c *Checker) verifyCheckAudit(ctx context.Context, snap dal.PebbleReader, callback func(*servicepb.CheckStoreEvent)) (_ *chainBoundState, _ chainVerifierFolds, _ *auditVerification, retErr error) {
+func (c *Checker) verifyCheckAudit(ctx context.Context, snap dal.PebbleReader, replay *replayStore, callback func(*servicepb.CheckStoreEvent)) (_ *chainBoundState, _ chainVerifierFolds, _ *auditVerification, retErr error) {
 	// chainBound aggregates the audit-derived state feeding
 	// verifySkippedOrder: references, reverted, metadata timeline,
 	// account-type timeline, per-ledger nextTxID counter, and the set
 	// of ledgers whose CreateLedger was observed.
 	chainBound := newChainBoundState()
+	chainBound.logEvidence.replay = replay
 
 	// The coverage verifiers the audit walk folds into. Grouped because they
 	// share one suppression contract, not merely because they travel together —
 	// see chainVerifierFolds.
-	folds := newChainVerifierFolds()
+	folds := newChainVerifierFolds(replay)
 
 	// Verify the audit hash chain before log replay. This iterates every
 	// audit entry and recomputes each hash from the stored orders. Populates
@@ -285,7 +283,7 @@ func (c *Checker) verifyCheckAudit(ctx context.Context, snap dal.PebbleReader, c
 	}
 	chainBound.skipMetadataTimeline = !skipFilter.trackMetadata
 	chainBound.skipReferenceTimeline = !skipFilter.trackReferences
-	replayer, err := auditreplay.New(c.logger, string(auditKey), c.auditReplayConfig)
+	replayer, err := auditreplay.New(ctx, c.logger, string(auditKey), c.auditReplayConfig)
 	if err != nil {
 		return nil, chainVerifierFolds{}, nil, fmt.Errorf("creating audit-derived replay: %w", err)
 	}
@@ -304,25 +302,17 @@ func (c *Checker) verifyCheckAudit(ctx context.Context, snap dal.PebbleReader, c
 		return nil, chainVerifierFolds{}, nil, fmt.Errorf("opening audit-derived log stream: %w", err)
 	}
 	auditExpected.logs.source = logs
+	auditExpected.result = logs
 
 	return chainBound, folds, auditExpected, nil
 }
 
 // replayLogs scans the pinned primary snapshot once and derives the state used
 // by the projection checks. The audit-derived logs remain the business oracle.
-func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay *replayStore, storedMaxLogSeq uint64, auditExpected *auditVerification, chainBound *chainBoundState, bounds *logBoundsVerifier, callback func(*servicepb.CheckStoreEvent)) (_ *checkReplayState, retErr error) {
-	defer func() {
-		if auditExpected.logs.source != nil {
-			err := auditExpected.logs.source.Close()
-			auditExpected.logs.source = nil
-			if err != nil {
-				retErr = errors.Join(retErr, fmt.Errorf("closing audit-derived log stream: %w", err))
-			}
-		}
-	}()
-	expectedSkippable := auditExpected.skippable
+func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay *replayStore, storedMaxLogSeq uint64, auditExpected *auditVerification, chainBound *chainBoundState, bounds *logBoundsVerifier, callback func(*servicepb.CheckStoreEvent)) (*checkReplayState, error) {
+	expectedSkippable := make(map[uint64]*expectedSkippableOrder, 1)
 
-	proposalBoundaries, err := c.newProposalBoundaryReader(ctx, snap)
+	proposalBoundaries, err := c.newProposalBoundaryReader(snap)
 	if err != nil {
 		return nil, fmt.Errorf("reading proposal log boundaries: %w", err)
 	}
@@ -330,72 +320,16 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 
 	// State tracked during log replay
 	var (
-		// Audit-derived set of live ledgers (CreateLedger seen, no later
-		// DeleteLedger). Verified against the stored LedgerInfo entries by
-		// compareLedgerPresence.
-		knownLedgers = make(map[string]struct{})
-		// Per-ledger reversion tracking using bitsets (1 bit per tx ID)
-		ledgerKnownTxIDs    = make(map[string]*bitset.Bitset)
-		ledgerRevertedTxIDs = make(map[string]*bitset.Bitset)
-		// Per-ledger account types, updated as AddAccountType/RemoveAccountType
-		// logs replay. Drives the
-		// ephemeral-purge simulation and is verified against the stored
-		// LedgerInfo.AccountTypes in compareAccountTypes.
-		rawLedgerTypes     = make(map[string]map[string]*commonpb.AccountType)
-		ledgerAccountTypes = make(map[string][]accounttype.CompiledType)
-		// Expected SubAttrIndex registry state: advanced by the replayed
-		// CreateIndex / DropIndex / RemovedMetadataFieldType / DeleteLedger
-		// logs. The checker compares this against the stored projection in
-		// compareIndexes. Presence + identity (Ledger, Id) are the fields we
-		// can re-derive.
-		expectedIndexes = make(map[domain.IndexKey]*commonpb.Index)
-		// Ledgers that had a DeleteLedger log replayed in the verified
-		// range. Lets compareIndexes / compareNumscripts / compareMirrorV2LogID
-		// name the cause when a stored row survives a replayed deletion.
-		deletedInReplay = make(map[string]struct{})
-		numscripts      = newNumscriptProjection()
+		numscripts = numscriptProjection{replay: replay}
 
-		// derivedLiveCheckpoints is the audit-derived set of live query checkpoints
-		// (cluster-global), keyed by id with the CreatedQueryCheckpoint log as the
-		// value so max_sequence / created_at can be verified. A create sets the
-		// entry, a later delete removes it. compareQueryCheckpoints diffs it
-		// against the stored rows both ways, contents included.
-		derivedLiveCheckpoints  = make(map[uint64]*commonpb.CreatedQueryCheckpointLog)
 		nextQueryCheckpointID   = uint64(1)
 		queryCheckpointSchedule string
 	)
 
-	// excluded is built incrementally as SimulateEphemeralPurge decides to
-	// delete a (ledger, account, asset) volume during replay. Deriving the
-	// set this way binds it to the audit hash chain via the orders the
-	// replay consumes — a tampered AppliedProposal.TransientVolumes or
-	// LedgerLog.PurgedVolumes record cannot influence the integrity check.
-	excluded := excludedVolumesSet{}
-	exclusionCollector := func(ledger, account, asset, color string) {
-		set, exists := excluded[ledger]
-		if !exists {
-			set = make(map[domain.AccountAssetKey]struct{})
-			excluded[ledger] = set
-		}
-		set[domain.AccountAssetKey{Account: account, Asset: asset, Color: color}] = struct{}{}
-	}
-
-	// stored mirrors `excluded` but is built from the Pebble projections
-	// (LedgerLog.PurgedVolumes per log + AppliedProposal.TransientVolumes
-	// per proposal). It is compared to `excluded` at the end of replay so
-	// any corruption of those records — which the index builder consumes
-	// directly — surfaces as EXCLUSION_RECORD_MISMATCH instead of going
-	// silent. The audit hash chain protects the orders this comparison
-	// indirectly relies on, so a tampered cache cannot make a corrupted
-	// state look consistent.
-	stored := excludedVolumesSet{}
-	addStored := func(ledger, account, asset, color string) {
-		set, exists := stored[ledger]
-		if !exists {
-			set = make(map[domain.AccountAssetKey]struct{})
-			stored[ledger] = set
-		}
-		set[domain.AccountAssetKey{Account: account, Asset: asset, Color: color}] = struct{}{}
+	reversions := newReversionProjection(replay)
+	exclusions := exclusionProjection{replay: replay}
+	exclusionCollector := func(ledger, account, asset, color string) error {
+		return exclusions.add(auditedExclusion, ledger, account, asset, color)
 	}
 
 	nextProposalEnd, hasProposalEnd, err := proposalBoundaries.Next()
@@ -403,17 +337,24 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		return nil, fmt.Errorf("reading first proposal log boundary: %w", err)
 	}
 
-	var ephemeralPurgeBuffer *domainreplay.EphemeralPurgeBuffer
+	var ephemeralPurgeBuffer *ephemeralPurgeBuffer
+	var bufferPostings domainreplay.BufferPostings
 	if hasProposalEnd {
-		ephemeralPurgeBuffer = domainreplay.NewEphemeralPurgeBuffer()
+		ephemeralPurgeBuffer = newEphemeralPurgeBuffer(ctx, replay)
+		bufferPostings = ephemeralPurgeBuffer.add
+	}
+
+	matchAccountType := func(ledger, address string) (commonpb.AccountTypeReader, error) {
+		return replay.matchAccountType(ctx, ledger, address)
 	}
 
 	var replayWriter domainreplay.Writer = replay
+	fragmentsEnabled, err := query.FragmentedStorageEnabled(snap)
+	if err != nil {
+		return nil, fmt.Errorf("reading log storage schema: %w", err)
+	}
 	// Pass 1: Single forward iterator over all logs.
-	logIter, err := snap.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneHistory, dal.SubHistoryLog},
-		UpperBound: logPrefixUpperBound(),
-	})
+	logIter, err := openPrimaryScan(snap, []byte{dal.ZoneHistory, dal.SubHistoryLog}, logPrefixUpperBound())
 	if err != nil {
 		return nil, fmt.Errorf("creating log iterator: %w", err)
 	}
@@ -491,7 +432,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		}
 
 		for ephemeralPurgeBuffer != nil && hasProposalEnd && seq > nextProposalEnd {
-			if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
+			if err := ephemeralPurgeBuffer.flush(matchAccountType, exclusionCollector); err != nil {
 				return nil, fmt.Errorf("flushing replay ephemeral purge at missing log boundary %d: %w", nextProposalEnd, err)
 			}
 
@@ -548,10 +489,18 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			return nil, fmt.Errorf("reading log %d value: %w", seq, err)
 		}
 
-		log := &commonpb.Log{}
-		if err := log.UnmarshalVT(value); err != nil {
+		decoded, err := decodeStoredAuditLogRecord(value, snap, fragmentsEnabled)
+		if err != nil {
 			return nil, fmt.Errorf("unmarshaling log %d: %w", seq, err)
 		}
+		if decoded.fragmented != nil {
+			// The split shell owns its bytes. Release the outer iterator
+			// while the nested scan streams a potentially long cascade.
+			if err := logIter.suspend(); err != nil {
+				return nil, err
+			}
+		}
+		log := decoded.log
 		storedLog := log
 
 		// A Log row states its own sequence twice: in the Pebble key and in the
@@ -585,15 +534,18 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			return nil, fmt.Errorf("reading audit-derived log at sequence %d: %w", seq, err)
 		}
 		if expectedLog != nil {
-			// Exact matches already agree on all audit-comparable fields. Only
-			// normalize rows that differ, so a healthy log usually needs no
-			// copies just for comparison.
-			if !storedLog.EqualVT(expectedLog) && !auditComparableLog(storedLog, seq).EqualVT(auditComparableLog(expectedLog, seq)) {
+			equal, err := auditExpected.equalLog(ctx, seq, decoded, expectedLog)
+			if err != nil {
+				return nil, fmt.Errorf("comparing audit-derived log at sequence %d: %w", seq, err)
+			}
+			if !equal {
 				callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH,
 					fmt.Sprintf("stored log %d payload differs from the log derived from its chain-verified audit order", seq),
 					seq, "", "", ""))
 			}
 			log = auditReplayLogWithExecutionMetadata(expectedLog, storedLog)
+		} else if err := decoded.verifyFragmentStructure(ctx, seq); err != nil {
+			return nil, fmt.Errorf("checking fragments of unaudited log %d: %w", seq, err)
 		}
 
 		// Exclusion annotations are themselves stored projections. Collect them
@@ -601,31 +553,51 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		if apply := storedLog.GetPayload().GetApply(); apply != nil && apply.GetLog() != nil {
 			ledgerName := apply.GetLedgerName()
 			for _, v := range apply.GetLog().GetPurgedVolumes() {
-				addStored(ledgerName, v.GetAccount(), v.GetAsset(), v.GetColor())
+				if err := exclusions.add(storedExclusion, ledgerName, v.GetAccount(), v.GetAsset(), v.GetColor()); err != nil {
+					return nil, err
+				}
 			}
 			for _, v := range apply.GetLog().GetEphemeralVolumes() {
-				addStored(ledgerName, v.GetAccount(), v.GetAsset(), v.GetColor())
+				if err := exclusions.add(storedExclusion, ledgerName, v.GetAccount(), v.GetAsset(), v.GetColor()); err != nil {
+					return nil, err
+				}
 			}
 		}
 
 		// Hash chain verification is now done via audit entries (see audit hash pass below).
 
+		// The verifier only queries evidence for the current physical log key.
+		clear(expectedSkippable)
+		skipOrder, err := chainBound.logEvidence.read(replayPrefixSkipEvidence, seq)
+		if err != nil {
+			return nil, err
+		}
+		if skipOrder != nil {
+			expectedSkippable[seq] = skippableEvidence(skipOrder)
+		}
+
 		// 2. Replay log to update expected state
-		numscripts.observe(log)
+		if err := numscripts.observe(log); err != nil {
+			return nil, err
+		}
 		if log.GetPayload() != nil {
 			switch payload := log.GetPayload().GetType().(type) {
 			case *commonpb.LogPayload_CreateLedger:
 				if payload.CreateLedger != nil {
 					name := payload.CreateLedger.GetName()
-					knownLedgers[name] = struct{}{}
-					seedAccountTypes(rawLedgerTypes, ledgerAccountTypes, name, payload.CreateLedger.GetAccountTypes())
+					if err := replay.observeLedgerLife(name, true); err != nil {
+						return nil, err
+					}
+					if err := replay.seedAccountTypes(name, payload.CreateLedger.GetAccountTypes()); err != nil {
+						return nil, err
+					}
 				}
 			case *commonpb.LogPayload_DeleteLedger:
 				if payload.DeleteLedger != nil {
 					name := payload.DeleteLedger.GetName()
-					delete(knownLedgers, name)
-					delete(rawLedgerTypes, name)
-					delete(ledgerAccountTypes, name)
+					if err := replay.observeLedgerLife(name, false); err != nil {
+						return nil, err
+					}
 
 					// DeleteLedger physically purges the ledger's rows in the
 					// same apply (WriteSet.Merge phase 4) — mirror it on the
@@ -634,29 +606,21 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 					if err := replay.deleteLedgerData(name); err != nil {
 						return nil, fmt.Errorf("purging replay rows for deleted ledger %q: %w", name, err)
 					}
-					deletedInReplay[name] = struct{}{}
-
-					// DeleteLedger purges every SubAttrIndex entry scoped to
-					// this ledger via the same-apply Pebble range delete
-					// (batch.deleteLedgerData). Mirror the cascade on the
-					// expected projection so a stored entry that survives a
-					// ledger deletion still surfaces as a mismatch.
-					for key := range expectedIndexes {
-						if key.LedgerName == name {
-							delete(expectedIndexes, key)
-						}
-					}
 				}
 			case *commonpb.LogPayload_CreatedQueryCheckpoint:
 				if cp := payload.CreatedQueryCheckpoint; cp != nil {
-					derivedLiveCheckpoints[cp.GetCheckpointId()] = cp
+					if err := replay.saveCheckpoint(cp.GetCheckpointId(), cp); err != nil {
+						return nil, err
+					}
 					if cp.GetCheckpointId() >= nextQueryCheckpointID {
 						nextQueryCheckpointID = cp.GetCheckpointId() + 1
 					}
 				}
 			case *commonpb.LogPayload_DeletedQueryCheckpoint:
 				if cp := payload.DeletedQueryCheckpoint; cp != nil {
-					delete(derivedLiveCheckpoints, cp.GetCheckpointId())
+					if err := replay.deleteCheckpoint(cp.GetCheckpointId()); err != nil {
+						return nil, err
+					}
 				}
 			case *commonpb.LogPayload_SetQueryCheckpointSchedule:
 				queryCheckpointSchedule = payload.SetQueryCheckpointSchedule.GetCron()
@@ -666,7 +630,11 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 				if payload.Apply != nil {
 					ledgerName := payload.Apply.GetLedgerName()
 
-					if _, ok := knownLedgers[ledgerName]; !ok {
+					life, err := replay.ledgerLife(ledgerName)
+					if err != nil {
+						return nil, err
+					}
+					if life&ledgerLive == 0 {
 						callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_UNKNOWN_LEDGER,
 							fmt.Sprintf("log %d references unknown ledger %q", seq, ledgerName),
 							seq, ledgerName, "", ""))
@@ -675,9 +643,15 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 					}
 
 					if payload.Apply.GetLog() != nil && payload.Apply.GetLog().GetData() != nil {
-						verifySavedMetadataAgainstAuditedOrder(ledgerName, seq, payload.Apply.GetLog().GetData(), chainBound, callback)
+						metadataOrder, err := chainBound.logEvidence.read(replayPrefixSavedMetadataEvidence, seq)
+						if err != nil {
+							return nil, err
+						}
+						if metadataOrder != nil {
+							verifySavedMetadataAgainstAuditedOrder(ledgerName, seq, payload.Apply.GetLog().GetData(), metadataOrder, callback)
+						}
 
-						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, payload.Apply.GetLog().GetData(), payload.Apply.GetLog().GetDate(), replayWriter, rawLedgerTypes, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
+						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, payload.Apply.GetLog().GetData(), payload.Apply.GetLog().GetDate(), replayWriter, matchAccountType, bufferPostings); err != nil {
 							return nil, fmt.Errorf("replaying log %d: %w", seq, err)
 						}
 
@@ -691,58 +665,22 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 						// non-nil buffer); the guard keeps the single-log inline-purge
 						// fallback (post-purge state) from producing false mismatches.
 						if ephemeralPurgeBuffer != nil {
-							if err := compareTransactionPostCommitVolumes(ledgerName, seq, payload.Apply.GetLog().GetData(), replay, callback); err != nil {
+							if err := compareTransactionPostCommitVolumes(ctx, ledgerName, seq, payload.Apply.GetLog().GetData(), replay, callback); err != nil {
 								return nil, fmt.Errorf("verifying post-commit volumes for log %d: %w", seq, err)
 							}
 						}
 
-						// Index registry derivation: every CreateIndex /
-						// DropIndex / RemovedMetadataFieldType log entry
-						// shifts the expected SubAttrIndex projection.
-						// Per-replica build progress lives in
-						// IndexVersionState and is not tracked here —
-						// compareIndexes verifies presence + identity only.
-						//
-						// Account builtin indexes (e.g. ACCT_BUILTIN_INDEX_ASSET)
-						// are verified here at registry level (presence + identity)
-						// like every other index. Readstore *contents* (the
-						// asset→account entries) are intentionally NOT re-derived:
-						// no index type has content verification today; adding it is
-						// a cross-cutting invariant-#8 effort tracked separately.
-						switch d := payload.Apply.GetLog().GetData().GetPayload().(type) {
-						case *commonpb.LedgerLogPayload_CreateIndex:
-							if id := d.CreateIndex.GetId(); id != nil {
-								key := domain.IndexKey{
-									LedgerName: ledgerName,
-									Canonical:  indexes.Canonical(id),
-								}
-								expectedIndexes[key] = &commonpb.Index{Id: id, Ledger: ledgerName}
-							}
-						case *commonpb.LedgerLogPayload_DropIndex:
-							if id := d.DropIndex.GetId(); id != nil {
-								key := domain.IndexKey{
-									LedgerName: ledgerName,
-									Canonical:  indexes.Canonical(id),
-								}
-								delete(expectedIndexes, key)
-							}
-						case *commonpb.LedgerLogPayload_RemovedMetadataFieldType:
-							// processRemoveMetadataFieldType cascades into a
-							// DropIndex when an index was attached to the
-							// removed field; the dropped id rides on the log
-							// so the cascade is auditable.
-							if id := d.RemovedMetadataFieldType.GetDroppedIndex(); id != nil {
-								key := domain.IndexKey{
-									LedgerName: ledgerName,
-									Canonical:  indexes.Canonical(id),
-								}
-								delete(expectedIndexes, key)
-							}
+						if err := replay.observeIndex(ledgerName, payload.Apply.GetLog().GetData()); err != nil {
+							return nil, err
 						}
 
-						checkReversionInvariants(ledgerName, seq, payload.Apply.GetLog().GetData(), ledgerKnownTxIDs, ledgerRevertedTxIDs, callback)
+						if err := reversions.observe(ledgerName, seq, payload.Apply.GetLog().GetData(), callback); err != nil {
+							return nil, err
+						}
 
-						verifySkippedOrder(ledgerName, seq, payload.Apply.GetLog().GetData(), expectedSkippable, chainBound, callback)
+						if err := verifySkippedOrder(ledgerName, seq, payload.Apply.GetLog().GetData(), expectedSkippable, chainBound, callback); err != nil {
+							return nil, err
+						}
 
 						// Accumulate the LedgerLog eviction lists (draining
 						// = PurgedVolumes, pure ephemeral = EphemeralVolumes)
@@ -761,10 +699,12 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		// it also fires for tampered projections that never reach the
 		// well-formed Apply branch above — non-Apply payloads, nil
 		// Apply.Log, or nil Data — where verifySkippedOrder is unreachable.
-		dispatchElisionCheck(seq, log, expectedSkippable, chainBound, callback)
+		if err := dispatchElisionCheck(seq, log, expectedSkippable, chainBound, callback); err != nil {
+			return nil, err
+		}
 
 		if ephemeralPurgeBuffer != nil && hasProposalEnd && seq == nextProposalEnd {
-			if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
+			if err := ephemeralPurgeBuffer.flush(matchAccountType, exclusionCollector); err != nil {
 				return nil, fmt.Errorf("flushing replay ephemeral purge at log %d: %w", seq, err)
 			}
 
@@ -792,8 +732,13 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		}
 	}
 
-	if err := logIter.Error(); err != nil {
-		return nil, fmt.Errorf("log iterator error: %w", err)
+	// No later pass uses this cursor. Release its read state before the
+	// independent fragment ownership scan and the final replay flush.
+	if err := logIter.Close(); err != nil {
+		return nil, fmt.Errorf("closing log iterator: %w", err)
+	}
+	if err := verifySigningFragmentOwners(ctx, snap, fragmentsEnabled); err != nil {
+		return nil, fmt.Errorf("checking signing fragment ownership: %w", err)
 	}
 
 	// Final position. A store with no logs reports (0, 0) here: the loop body
@@ -815,7 +760,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	}
 
 	if ephemeralPurgeBuffer != nil {
-		if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
+		if err := ephemeralPurgeBuffer.flush(matchAccountType, exclusionCollector); err != nil {
 			return nil, fmt.Errorf("flushing final replay ephemeral purge: %w", err)
 		}
 	}
@@ -824,7 +769,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	// projection. Combined with the LedgerLog.PurgedVolumes already
 	// accumulated above, `stored` now represents the full per-ledger
 	// exclusion set the index builder will consume.
-	if err := c.collectStoredTransientVolumes(ctx, snap, addStored); err != nil {
+	if err := c.collectStoredTransientVolumes(ctx, snap, exclusions); err != nil {
 		return nil, fmt.Errorf("reading applied proposals for exclusion check: %w", err)
 	}
 
@@ -837,16 +782,15 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	//     the same orders.
 	// Both turn into spurious index entries downstream, so we surface
 	// them via EXCLUSION_RECORD_MISMATCH for human review.
-	compareExclusionProjections(stored, excluded, callback)
+	if err := exclusions.compare(ctx, callback); err != nil {
+		return nil, err
+	}
 
 	return &checkReplayState{
-		replay: replay, observed: observed, excluded: excluded,
-		knownLedgers: knownLedgers, ledgerRevertedTxIDs: ledgerRevertedTxIDs,
-		expectedIndexes:         expectedIndexes,
-		deletedInReplay:         deletedInReplay,
-		boundaries:              auditExpected.boundaries,
+		replay: replay, observed: observed,
+		reversions:              reversions,
+		auditComplete:           auditExpected.complete,
 		numscripts:              numscripts,
-		derivedLiveCheckpoints:  derivedLiveCheckpoints,
 		nextQueryCheckpointID:   nextQueryCheckpointID,
 		queryCheckpointSchedule: queryCheckpointSchedule,
 	}, nil
@@ -854,33 +798,27 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 
 // compareProjections checks stored rows against the completed replay and audit
 // folds, in the same order in which Check historically emitted findings.
-func (c *Checker) compareProjections(ctx context.Context, snap dal.PebbleReader, storedMaxLogSeq uint64, chainBound *chainBoundState, folds chainVerifierFolds, state *checkReplayState, callback func(*servicepb.CheckStoreEvent)) error {
+func (c *Checker) compareProjections(ctx context.Context, snap dal.PebbleReader, folds chainVerifierFolds, state *checkReplayState, audited dal.OrderedReader, callback func(*servicepb.CheckStoreEvent)) error {
 	replay := state.replay
 	observed := state.observed
-	excluded := state.excluded
-	knownLedgers := state.knownLedgers
-	ledgerRevertedTxIDs := state.ledgerRevertedTxIDs
-	expectedIndexes := state.expectedIndexes
-	deletedInReplay := state.deletedInReplay
-	derivedLiveCheckpoints := state.derivedLiveCheckpoints
 	signing, bounds := folds.signing, folds.bounds
 
 	// Comparison passes: expected = replayed state. A cell SimulateEphemeralPurge
 	// deleted from the replay store must be absent from the live store too.
-	c.compareVolumes(ctx, snap, replay, excluded, callback)
+	c.compareVolumes(ctx, snap, replay, callback)
 	c.compareMetadata(ctx, snap, replay, callback)
 	c.compareTransactions(ctx, snap, replay, callback)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	c.compareIndexes(compareIndexesScope{
-		reader:          snap,
-		expected:        expectedIndexes,
-		deletedInReplay: deletedInReplay,
-	}, callback)
+	if err := c.compareIndexes(ctx, snap, replay, callback); err != nil {
+		return err
+	}
 
-	c.compareMirrorV2LogID(snap, chainBound, deletedInReplay, callback)
+	if err := c.compareMirrorV2LogID(ctx, snap, replay, callback); err != nil {
+		return err
+	}
 
 	// Compare the highest stored log key against the range the audit chain
 	// accounts for. This is the only pass that can see a deleted log TAIL: the
@@ -888,19 +826,19 @@ func (c *Checker) compareProjections(ctx context.Context, snap dal.PebbleReader,
 	// projection rebuilt from the surviving prefix is self-consistent.
 	bounds.compare(observed, callback)
 
-	if err := folds.ledgerPolicy.compare(snap, c.attrs, callback); err != nil {
+	if err := folds.ledgerPolicy.compare(ctx, snap, audited, c.attrs, callback); err != nil {
 		return err
 	}
 
 	// A verified prefix cannot justify final allocation state. The canonical
 	// audit replay exports its boundaries only when the whole replay completed.
-	if state.boundaries.complete {
-		if err := c.compareBoundaries(ctx, snap, state.boundaries.ledgers, callback); err != nil {
+	if state.auditComplete {
+		if err := c.compareBoundaries(ctx, snap, audited, callback); err != nil {
 			return err
 		}
 	}
 
-	if err := c.compareReferences(ctx, snap, replay, knownLedgers, callback); err != nil {
+	if err := c.compareReferences(ctx, snap, replay, callback); err != nil {
 		return err
 	}
 
@@ -911,28 +849,31 @@ func (c *Checker) compareProjections(ctx context.Context, snap dal.PebbleReader,
 	// expectation is then legitimately empty and every stored row is unaudited:
 	// skipping the comparison would hide exactly the injected-key class this
 	// pass exists to report.
-	if err := signing.compare(snap, callback); err != nil {
+	if err := signing.compare(ctx, snap, callback); err != nil {
 		return fmt.Errorf("comparing signing projections: %w", err)
 	}
 
-	if err := folds.ledgerMetadata.compare(snap, c.attrs, callback); err != nil {
+	if err := folds.ledgerMetadata.compare(ctx, snap, c.attrs, callback); err != nil {
 		return fmt.Errorf("comparing ledger metadata: %w", err)
 	}
 
-	if err := c.compareReversions(snap, ledgerRevertedTxIDs, knownLedgers, callback); err != nil {
+	if err := state.reversions.compare(ctx, snap, func(name string) (bool, error) {
+		life, err := replay.ledgerLife(name)
+
+		return life&ledgerLive != 0, err
+	}, callback); err != nil {
 		return err
 	}
 
-	state.numscripts.compare(snap, c.attrs, deletedInReplay, callback)
-
-	// Cluster-global too. Over a store with no logs derivedLiveCheckpoints is
-	// empty and every stored SubGlobQueryCheckpoint row is therefore unaudited;
-	// diffing against the empty derived set reports it, where skipping would
-	// load the injected row into LiveQueryCheckpointIDs unchecked (EN-1515).
-	if err := c.compareQueryCheckpoints(snap, derivedLiveCheckpoints, callback); err != nil {
+	if err := state.numscripts.compare(ctx, snap, c.attrs, callback); err != nil {
 		return err
 	}
-	if state.boundaries.complete {
+
+	// An empty audit-derived set still detects injected checkpoint rows.
+	if err := compareQueryCheckpoints(ctx, snap, replay, callback); err != nil {
+		return err
+	}
+	if state.auditComplete {
 		if err := c.compareQueryCheckpointControls(snap, state.nextQueryCheckpointID, state.queryCheckpointSchedule, callback); err != nil {
 			return err
 		}
@@ -972,7 +913,7 @@ func (c *Checker) compareQueryCheckpointControls(reader dal.PebbleReader, expect
 func (c *Checker) collectStoredTransientVolumes(
 	ctx context.Context,
 	reader dal.PebbleReader,
-	addStored func(ledger, account, asset, color string),
+	exclusions exclusionProjection,
 ) error {
 	proposals, err := query.ReadAppliedProposals(ctx, reader, nil)
 	if err != nil {
@@ -993,456 +934,19 @@ func (c *Checker) collectStoredTransientVolumes(
 
 		for ledgerName, volumeList := range entry.GetTransientVolumes() {
 			for _, v := range volumeList.GetVolumes() {
-				addStored(ledgerName, v.GetAccount(), v.GetAsset(), v.GetColor())
-			}
-		}
-	}
-}
-
-// compareExclusionProjections emits one EXCLUSION_RECORD_MISMATCH event
-// per (ledger, account, asset) tuple that appears in `stored` but not in
-// `derived` (corruption / spurious record) and per tuple that appears in
-// `derived` but not in `stored` (missing record). Identical sets emit
-// nothing. The comparison is symmetric difference rather than equality so
-// the report tells the operator exactly where the divergence is.
-//
-// Known limitation (tracked in EN-1329): the comparison is currently
-// ledger-wide. Tampering that MOVES a record between two logs (for
-// PurgedVolumes) or between two proposals (for TransientVolumes) of the
-// same ledger cancels out in the union and is not detected here. Per-log
-// / per-proposal scoping would require threading log_seq through the
-// replay-time ephemeralPurgeBuffer collector — a substantial refactor
-// of internal/domain/replay/replay.go that is deferred for now.
-func compareExclusionProjections(stored, derived excludedVolumesSet, callback func(*servicepb.CheckStoreEvent)) {
-	for ledger, set := range stored {
-		ref := derived[ledger]
-		for vk := range set {
-			if _, ok := ref[vk]; ok {
-				continue
-			}
-
-			callback(errorEvent(
-				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH,
-				fmt.Sprintf("exclusion record for %q/%q exists in projections (AppliedProposal/LedgerLog) but not in the replay-derived set", vk.Account, vk.Asset),
-				0, ledger, vk.Account, vk.Asset,
-			))
-		}
-	}
-
-	for ledger, set := range derived {
-		ref := stored[ledger]
-		for vk := range set {
-			if _, ok := ref[vk]; ok {
-				continue
-			}
-
-			callback(errorEvent(
-				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_EXCLUSION_RECORD_MISMATCH,
-				fmt.Sprintf("replay-derived exclusion for %q/%q is missing from projections (AppliedProposal/LedgerLog)", vk.Account, vk.Asset),
-				0, ledger, vk.Account, vk.Asset,
-			))
-		}
-	}
-}
-
-// compareIndexesScope carries the stored projection under judgement plus the
-// oracle terms compareIndexes compares it against.
-type compareIndexesScope struct {
-	// reader is the primary-store snapshot the registry is read from.
-	reader dal.PebbleReader
-	// expected is the audit-derived registry state: the replayed CreateIndex /
-	// DropIndex / RemovedMetadataFieldType / DeleteLedger delta.
-	expected map[domain.IndexKey]*commonpb.Index
-	// deletedInReplay names ledgers whose DeleteLedger log was replayed in the
-	// verified range. Only used to give a surviving entry a more precise message
-	// than the generic unmatched one.
-	deletedInReplay map[string]struct{}
-}
-
-// compareIndexes emits INDEX_MISMATCH events when the stored SubAttrIndex
-// registry diverges from the set the checker re-derived from the audit-bound
-// CreateIndex / DropIndex / RemovedMetadataFieldType / DeleteLedger logs.
-// Four failure shapes are surfaced:
-//
-//   - stored key that does not round-trip to its decoded IndexKey's canonical
-//     encoding → "noncanonical key"; such a row never satisfies an expected
-//     entry, so the expected entry is also reported missing
-//   - stored entry that has no matching audit-derived CreateIndex (or survives
-//     a DropIndex / RemoveMetadataFieldType cascade / ledger deletion) →
-//     "no matching audit entry"
-//   - audit-derived expected entry that the registry never produced → "missing"
-//   - identity drift: stored Ledger or Id field disagrees with the audit
-//     payload that produced the entry → "diverges from audit-derived"
-//
-// Membership is decided by the physical key alone. A stored value without an
-// Id is malformed identity, never a reason to skip the row.
-//
-// Bucket-scoped entries (LedgerName == "") are skipped after the key checks
-// because no audit-chain producer exists for them today (#436 reserved).
-// Drift on those is invisible to this pass until the bucket-scoped producer
-// lands and threads an audit-bound order through the same machinery.
-//
-// There is no unmatched-row tolerance: an unmatched stored entry is a hard
-// mismatch against the audit-derived registry.
-func (c *Checker) compareIndexes(
-	scope compareIndexesScope,
-	callback func(*servicepb.CheckStoreEvent),
-) {
-	reader, expected := scope.reader, scope.expected
-	deletedInReplay := scope.deletedInReplay
-
-	iter, err := c.attrs.Index.NewStreamingIter(reader, nil)
-	if err != nil {
-		callback(errorEvent(
-			servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
-			fmt.Sprintf("opening index registry iterator: %v", err),
-			0, "", "", "",
-		))
-
-		return
-	}
-
-	defer func() { _ = iter.Close() }()
-
-	seen := make(map[domain.IndexKey]struct{}, len(expected))
-
-	for iter.Next() {
-		entry := iter.Entry()
-
-		stored := entry.Value
-
-		var key domain.IndexKey
-		if err := key.Unmarshal(entry.CanonicalKey); err != nil {
-			callback(errorEvent(
-				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
-				fmt.Sprintf("stored index has unparsable canonical key %x: %v", entry.CanonicalKey, err),
-				0, stored.GetLedger(), "", "",
-			))
-
-			continue
-		}
-
-		// Decoding stops at the first NUL of the ledger-name padding, so bytes
-		// after it can alias a canonical key that point lookups never reach.
-		if !bytes.Equal(key.Bytes(), entry.CanonicalKey) {
-			callback(errorEvent(
-				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
-				fmt.Sprintf("stored index for ledger %q id %q has noncanonical key %x", key.LedgerName, key.Canonical, entry.CanonicalKey),
-				0, key.LedgerName, "", "",
-			))
-
-			continue
-		}
-
-		// Bucket-scoped entries are produced by future audit-chain
-		// producers (#436); skip them here so this pass never emits a
-		// false positive on the reserved slot.
-		if key.LedgerName == "" {
-			continue
-		}
-
-		seen[key] = struct{}{}
-
-		exp, ok := expected[key]
-		if !ok {
-			// Ledger was deleted in the verified replay range and DeleteLedger
-			// removes its rows in the same apply, so any stored SubAttrIndex
-			// row for it is tampering. Reported separately from the generic
-			// unmatched case only to name the cause — both are mismatches.
-			if _, deleted := deletedInReplay[key.LedgerName]; deleted {
-				callback(errorEvent(
-					servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
-					fmt.Sprintf("registry has Index entry for ledger %q with id %q surviving a replayed DeleteLedger", key.LedgerName, key.Canonical),
-					0, key.LedgerName, "", "",
-				))
-
-				continue
-			}
-
-			callback(errorEvent(
-				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
-				fmt.Sprintf("registry has Index entry for ledger %q with id %q that has no matching CreateIndex in the audit chain", key.LedgerName, key.Canonical),
-				0, key.LedgerName, "", "",
-			))
-
-			continue
-		}
-
-		if stored.GetLedger() != exp.GetLedger() {
-			callback(errorEvent(
-				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
-				fmt.Sprintf("Index entry for ledger %q id %q: stored Ledger=%q diverges from audit-derived Ledger=%q",
-					key.LedgerName, key.Canonical, stored.GetLedger(), exp.GetLedger()),
-				0, key.LedgerName, "", "",
-			))
-		}
-
-		if !indexes.Equal(stored.GetId(), exp.GetId()) {
-			callback(errorEvent(
-				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
-				fmt.Sprintf("Index entry for ledger %q id %q: stored Id diverges from audit-derived",
-					key.LedgerName, key.Canonical),
-				0, key.LedgerName, "", "",
-			))
-		}
-	}
-
-	if err := iter.Err(); err != nil {
-		callback(errorEvent(
-			servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
-			fmt.Sprintf("scanning index registry: %v", err),
-			0, "", "", "",
-		))
-	}
-
-	for key := range expected {
-		if _, ok := seen[key]; ok {
-			continue
-		}
-
-		callback(errorEvent(
-			servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
-			fmt.Sprintf("audit chain expects Index entry for ledger %q id %q but the registry has no matching row",
-				key.LedgerName, key.Canonical),
-			0, key.LedgerName, "", "",
-		))
-	}
-}
-
-// compareMirrorV2LogID verifies each ledger's stored
-// LedgerBoundaries.last_mirror_v2_log_id EQUALS the maximum audited
-// MirrorIngest.v2_log_id for that ledger (chainBound.maxMirrorV2LogID). This
-// is a full invariant-#8 equality check, not a one-sided bound.
-//
-// Because the FSM enforces a contiguous applied prefix (processMirrorIngest
-// rejects any gap), at rest the persisted high-water mark must be exactly the max
-// audited v2_log_id — no more, no less. Any divergence is corruption and emits
-// CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH:
-//   - stored > max: claims a source v2 log no audit entry recorded (future
-//     ingests wrongly skipped).
-//   - stored < max: the projection lost applied ground (an already-applied ingest
-//     would be re-applied, doubling balances).
-//
-// A non-mirror ledger has stored == 0 and audited max == 0 → equal → not flagged.
-// A mirror ledger corrupted to 0 has audited max > 0 → not equal → flagged. There
-// is no no-backfill leniency for development clusters before v3.0.0-rc.1.
-// Later releases must preserve or migrate this persisted boundary.
-//
-// The comparison is driven from the UNION of (a) ledgers with a stored boundary
-// row and (b) ledgers with audited MirrorIngest orders (maxMirrorV2LogID > 0).
-// Iterating only stored rows would silently miss a mirror ledger whose Boundary
-// row was deleted/lost (audited max > 0 but no row): treated as stored 0, it is
-// flagged (0 != max) instead of skipped — otherwise the disappearance of
-// last_mirror_v2_log_id would go undetected and the idempotency guard would treat
-// already-applied source logs as fresh.
-//
-// deletedInReplay names ledgers whose DeleteLedger log was replayed in the
-// verified range. WriteSet.Absorb legitimately removes the Boundary row on
-// ledger deletion, so the absent-row branch is suppressed for a deleted ledger:
-// its missing boundary is expected, not corruption. The present-row equality
-// checks (ahead/behind/corrupt-to-zero) still apply to every ledger whose row
-// is present.
-func (c *Checker) compareMirrorV2LogID(reader dal.PebbleReader, chainBound *chainBoundState, deletedInReplay map[string]struct{}, callback func(*servicepb.CheckStoreEvent)) {
-	// Collect stored last_mirror_v2_log_id per ledger from the live boundary rows.
-	stored := make(map[string]uint64)
-
-	iter, err := c.attrs.Boundary.NewStreamingIter(reader, nil)
-	if err != nil {
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH,
-			fmt.Sprintf("failed to create live boundaries iterator: %v", err), 0, "", "", ""))
-
-		return
-	}
-
-	for iter.Next() {
-		entry := iter.Entry()
-
-		var lk domain.LedgerKey
-		if err := lk.Unmarshal(entry.CanonicalKey); err != nil {
-			continue
-		}
-
-		if lk.Name == "" || entry.Value == nil {
-			continue
-		}
-
-		stored[lk.Name] = entry.Value.GetLastMirrorV2LogId()
-	}
-
-	if err := iter.Close(); err != nil {
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH,
-			fmt.Sprintf("closing live boundaries iterator: %v", err), 0, "", "", ""))
-
-		return
-	}
-
-	if err := iter.Err(); err != nil {
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH,
-			fmt.Sprintf("live boundaries iterator error: %v", err), 0, "", "", ""))
-
-		return
-	}
-
-	// Compare over the union of stored rows and audited-mirror ledgers, in
-	// sorted order so events are emitted deterministically. A ledger present in
-	// only one set defaults to 0 on the other side (absent row → stored 0;
-	// non-mirror ledger → audited max 0).
-	ledgers := make(map[string]struct{}, len(stored)+len(chainBound.maxMirrorV2LogID))
-	for name := range stored {
-		ledgers[name] = struct{}{}
-	}
-
-	for name := range chainBound.maxMirrorV2LogID {
-		ledgers[name] = struct{}{}
-	}
-
-	names := make([]string, 0, len(ledgers))
-	for name := range ledgers {
-		names = append(names, name)
-	}
-
-	slices.Sort(names)
-
-	for _, name := range names {
-		storedV2 := stored[name]
-		auditedMax := chainBound.maxMirrorV2LogID[name]
-
-		if storedV2 != auditedMax {
-			_, hasRow := stored[name]
-
-			// Absent-row case for a ledger audited as DELETED: the Boundary row
-			// is legitimately gone (WriteSet.Absorb removes it on deletion), so
-			// this is not corruption — skip. Present-row divergences still flag.
-			if !hasRow {
-				if _, deleted := deletedInReplay[name]; deleted {
-					continue
+				if err := exclusions.add(storedExclusion, ledgerName, v.GetAccount(), v.GetAsset(), v.GetColor()); err != nil {
+					return err
 				}
 			}
-
-			detail := "the idempotent-replay high-water mark diverges from the audit chain"
-			if !hasRow {
-				detail = "the ledger has audited MirrorIngest orders but no stored boundary row (last_mirror_v2_log_id lost)"
-			}
-
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH,
-				fmt.Sprintf("stored last_mirror_v2_log_id %d does not equal max audited MirrorIngest v2_log_id %d for ledger %q: %s",
-					storedV2, auditedMax, name, detail),
-				0, name, "", ""))
 		}
 	}
-}
-
-// compareQueryCheckpoints verifies the live query-checkpoint rows stored in the
-// primary store (ZoneGlobal/SubGlobQueryCheckpoint) against `derived`, the live
-// set re-derived from the CreatedQueryCheckpoint / DeletedQueryCheckpoint
-// logs. It emits
-// CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH on:
-//   - a stored row absent from the audit set (never created, or later deleted) —
-//     a phantom or stale row;
-//   - an audit-live checkpoint with no stored row — a lost or dropped projection;
-//   - a row whose key id, max_sequence, applied_index, or created_at diverges from the
-//     audit-derived value — content corruption.
-//
-// restored_from_backup is technical lifecycle provenance, not business intent:
-// restore marks it because physical query-checkpoint directories are deliberately
-// absent. The checker still verifies every audit-derived field above; the marker
-// can only make the local index builder withhold an intermediate certificate.
-//
-// The audit-rebuild path recreates the rows (including max_sequence,
-// created_at, and applied_index)
-// from the logs, so a missing row is corruption, never a legitimate restore
-// artifact. Stored rows are keyed by the Pebble key id, not the payload.
-func (c *Checker) compareQueryCheckpoints(reader dal.PebbleReader, derived map[uint64]*commonpb.CreatedQueryCheckpointLog, callback func(*servicepb.CheckStoreEvent)) error {
-	stored, err := query.ReadQueryCheckpointRows(reader)
-	if err != nil {
-		return fmt.Errorf("reading stored query checkpoints: %w", err)
-	}
-
-	all := make(map[uint64]struct{}, len(stored)+len(derived))
-	for id := range stored {
-		all[id] = struct{}{}
-	}
-
-	for id := range derived {
-		all[id] = struct{}{}
-	}
-
-	ids := make([]uint64, 0, len(all))
-	for id := range all {
-		ids = append(ids, id)
-	}
-
-	slices.Sort(ids)
-
-	emit := func(msg string) {
-		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH, msg, 0, "", "", ""))
-	}
-
-	for _, id := range ids {
-		row, inStored := stored[id]
-		want, inDerived := derived[id]
-
-		switch {
-		case inStored && !inDerived:
-			emit(fmt.Sprintf("stored query checkpoint %d is not justified by the audit chain (no CreatedQueryCheckpoint, or a later DeletedQueryCheckpoint)", id))
-		case inDerived && !inStored:
-			emit(fmt.Sprintf("audit chain has live query checkpoint %d but no stored row (lost or dropped projection)", id))
-		default:
-			if pid := row.GetCheckpointId(); pid != id {
-				emit(fmt.Sprintf("stored query checkpoint keyed %d carries a mismatched payload checkpoint_id %d (corrupted row)", id, pid))
-			}
-
-			if row.GetMaxSequence() != want.GetMaxSequence() {
-				emit(fmt.Sprintf("query checkpoint %d max_sequence %d does not match the audit chain %d", id, row.GetMaxSequence(), want.GetMaxSequence()))
-			}
-
-			if row.GetCreatedAt().GetData() != want.GetCreatedAt().GetData() {
-				emit(fmt.Sprintf("query checkpoint %d created_at %d does not match the audit chain %d", id, row.GetCreatedAt().GetData(), want.GetCreatedAt().GetData()))
-			}
-
-			if row.GetAppliedIndex() != want.GetAppliedIndex() {
-				emit(fmt.Sprintf("query checkpoint %d applied_index %d does not match the audit chain %d", id, row.GetAppliedIndex(), want.GetAppliedIndex()))
-			}
-		}
-	}
-
-	return nil
-}
-
-// compareNumscripts retains the comparison interface for callers supplying
-// explicit expectations. Check carries the composed owner through replay.
-func (c *Checker) compareNumscripts(
-	reader dal.PebbleReader,
-	expectedContent map[domain.NumscriptEntryKey]*commonpb.NumscriptInfo,
-	expectedLatest map[domain.NumscriptVersionKey]string,
-	deletedInReplay map[string]struct{},
-	callback func(*servicepb.CheckStoreEvent),
-) {
-	p := &numscriptProjection{content: expectedContent, latest: expectedLatest}
-	p.compare(reader, c.attrs, deletedInReplay, callback)
-}
-
-// excludedVolumesSet maps ledger name to the (account, asset, color) cells
-// SimulateEphemeralPurge deleted from the replay store. It is populated
-// incrementally by the replay-time exclusionCollector in Check() — i.e.
-// derived from the audit log (the only hash-chain-bound source) — and is
-// compared against the AppliedProposal.TransientVolumes and
-// LedgerLog.PurgedVolumes projections by compareExclusionProjections. Those
-// projections are never consulted as an oracle: they are caches for the
-// index builder and cannot be trusted by the integrity checker.
-type excludedVolumesSet map[string]map[domain.AccountAssetKey]struct{}
-
-func (e excludedVolumesSet) contains(key domain.VolumeKey) bool {
-	_, has := e[key.LedgerName][domain.AccountAssetKey{Account: key.Account, Asset: key.Asset, Color: key.Color}]
-
-	return has
 }
 
 // compareVolumes compares the replayed volumes with the live rows. A key absent
 // on either side counts as zero, so values alone cannot tell an absent cell
 // from a persisted zero row; a cell in `excluded` with no replay delta was
 // purged and never re-funded, and any live row for it is reported.
-func (c *Checker) compareVolumes(ctx context.Context, reader dal.PebbleReader, replay *replayStore, excluded excludedVolumesSet, callback func(*servicepb.CheckStoreEvent)) int {
+func (c *Checker) compareVolumes(ctx context.Context, reader dal.PebbleReader, replay *replayStore, callback func(*servicepb.CheckStoreEvent)) int {
 	errorCount := 0
 	emit := func(message string, key domain.VolumeKey) {
 		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
@@ -1451,21 +955,25 @@ func (c *Checker) compareVolumes(ctx context.Context, reader dal.PebbleReader, r
 	}
 
 	err := mergeProjection(ctx, reader, c.attrs.Volume, replay, replayPrefixVolume, "volume", decodeReplayVolume,
-		func(rawKey []byte, actual, expected *raftcmdpb.VolumePair) {
+		func(rawKey []byte, actual, expected *raftcmdpb.VolumePair) error {
 			var key domain.VolumeKey
 			if err := key.Unmarshal(rawKey); err != nil {
 				emit(fmt.Sprintf("unparseable volume projection key %x: %v", rawKey, err), domain.VolumeKey{})
 
-				return
+				return nil
 			}
 
-			if expected == nil && excluded.contains(key) {
-				if actual != nil {
+			if expected == nil && actual != nil {
+				excluded, err := (exclusionProjection{replay: replay}).contains(key)
+				if err != nil {
+					return err
+				}
+				if excluded {
 					emit(fmt.Sprintf("volume row survives replay purge for %s/%s: got %s/%s",
 						key.Account, key.Asset, actual.GetInput().ToBigInt().String(), actual.GetOutput().ToBigInt().String()), key)
-				}
 
-				return
+					return nil
+				}
 			}
 
 			expectedInput, expectedOutput := expected.GetInput().ToBigInt(), expected.GetOutput().ToBigInt()
@@ -1478,6 +986,8 @@ func (c *Checker) compareVolumes(ctx context.Context, reader dal.PebbleReader, r
 				emit(fmt.Sprintf("output mismatch for %s/%s: expected %s, got %s",
 					key.Account, key.Asset, expectedOutput.String(), actualOutput.String()), key)
 			}
+
+			return nil
 		})
 	if err != nil {
 		emit(err.Error(), domain.VolumeKey{})
@@ -1527,12 +1037,12 @@ func (c *Checker) compareMetadata(ctx context.Context, reader dal.PebbleReader, 
 	}
 
 	err := mergeProjection(ctx, reader, c.attrs.Metadata, replay, replayPrefixMetadata, "metadata", decodeReplayMetadata,
-		func(rawKey []byte, actual, expected *commonpb.MetadataValue) {
+		func(rawKey []byte, actual, expected *commonpb.MetadataValue) error {
 			var key domain.MetadataKey
 			if err := key.Unmarshal(rawKey); err != nil {
 				emit(fmt.Sprintf("unparseable metadata projection key %x: %v", rawKey, err), domain.MetadataKey{})
 
-				return
+				return nil
 			}
 
 			switch {
@@ -1544,6 +1054,8 @@ func (c *Checker) compareMetadata(ctx context.Context, reader dal.PebbleReader, 
 				emit(fmt.Sprintf("metadata mismatch for %s/%s: expected %s, got %s",
 					key.Account, key.Key, metaValueDisplay(expected), metaValueDisplay(actual)), key)
 			}
+
+			return nil
 		})
 	if err != nil {
 		emit(err.Error(), domain.MetadataKey{})
@@ -1563,36 +1075,93 @@ func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleRead
 		errorCount++
 	}
 
-	err := mergeProjection(ctx, reader, c.attrs.Transaction, replay, replayPrefixTransaction, "transaction", decodeReplayTransaction,
-		func(rawKey []byte, actual, expected *commonpb.TransactionState) {
+	split, err := query.FragmentedStorageEnabled(reader)
+	if err != nil {
+		emit(fmt.Sprintf("reading transaction storage layout: %v", err), domain.TransactionKey{})
+
+		return errorCount
+	}
+	if split {
+		c.compareSplitTransactions(ctx, reader, replay, emit)
+
+		return errorCount
+	}
+
+	if err := verifyTransactionFieldOwners(ctx, reader, false, emit); err != nil {
+		emit(err.Error(), domain.TransactionKey{})
+
+		return errorCount
+	}
+
+	metadataRows := replay.newPrefixIter(replayPrefixTransactionMetadata)
+	metadata := transactionFieldScan{rows: metadataRows, valid: metadataRows.First()}
+	if err := metadataRows.Error(); err != nil {
+		emit(fmt.Sprintf("starting replay transaction metadata scan: %v", err), domain.TransactionKey{})
+		_ = metadataRows.Close()
+
+		return errorCount
+	}
+
+	postingRows := replay.newPrefixIter(replayPrefixTransactionPosting)
+	postings := transactionFieldScan{rows: postingRows, valid: postingRows.First()}
+	if err := postingRows.Error(); err != nil {
+		emit(fmt.Sprintf("starting replay posting scan: %v", err), domain.TransactionKey{})
+		_ = postingRows.Close()
+		_ = metadataRows.Close()
+
+		return errorCount
+	}
+
+	err = mergeProjection(ctx, reader, c.attrs.Transaction, replay, replayPrefixTransaction, "transaction", decodeReplayTransaction,
+		func(rawKey []byte, actual, expected *commonpb.TransactionState) error {
 			var key domain.TransactionKey
 			if err := key.Unmarshal(rawKey); err != nil {
 				emit(fmt.Sprintf("unparseable transaction projection key %x: %v", rawKey, err), domain.TransactionKey{})
 
-				return
+				return nil
 			}
 
 			if expected == nil {
 				emit(fmt.Sprintf("unexpected transaction in live store for tx %d (no matching log)", key.ID), key)
 
-				return
+				return nil
 			}
 			if actual == nil {
 				emit(fmt.Sprintf("transaction state missing for tx %d", key.ID), key)
 
-				return
+				return nil
 			}
 
-			// Protobuf comparison treats nil and empty metadata as equal after normalization.
-			normalizeTransactionState(expected)
-			normalizeTransactionState(actual)
-			if !proto.Equal(expected, actual) {
-				emit(fmt.Sprintf("transaction state mismatch for tx %d: expected %s, got %s",
-					key.ID, expected.String(), actual.String()), key)
+			actualMetadata := actual.GetMetadata()
+			actualPostings, inlinePostings := actual.GetPostings(), expected.GetPostings()
+			actual.Metadata, actual.Postings, expected.Postings = nil, nil, nil
+			sameBase := proto.Equal(expected, actual)
+			actual.Metadata, actual.Postings, expected.Postings = actualMetadata, actualPostings, inlinePostings
+
+			sameMetadata, err := metadata.equalMetadata(ctx, rawKey, actualMetadata)
+			if err != nil {
+				return err
 			}
+			samePostings, err := postings.equalPostings(ctx, rawKey, actualPostings, inlinePostings)
+			if err != nil {
+				return err
+			}
+			if !sameBase || !sameMetadata || !samePostings {
+				emit(fmt.Sprintf("transaction state mismatch for tx %d: stored fields differ from replay", key.ID), key)
+			}
+
+			return nil
 		})
 	if err != nil {
 		emit(err.Error(), domain.TransactionKey{})
+	}
+
+	if err := metadataRows.Close(); err != nil {
+		emit(fmt.Sprintf("closing replay transaction metadata scan: %v", err), domain.TransactionKey{})
+	}
+
+	if err := postingRows.Close(); err != nil {
+		emit(fmt.Sprintf("closing replay posting scan: %v", err), domain.TransactionKey{})
 	}
 
 	return errorCount
@@ -1614,12 +1183,13 @@ func (c *Checker) compareTransactions(ctx context.Context, reader dal.PebbleRead
 // Returns a non-nil error on replay-store read or write failure, which the
 // caller surfaces as a fatal checker error.
 func compareTransactionPostCommitVolumes(
+	ctx context.Context,
 	ledgerName string,
 	seq uint64,
 	data *commonpb.LedgerLogPayload,
 	replay *replayStore,
 	callback func(*servicepb.CheckStoreEvent),
-) error {
+) (retErr error) {
 	var tx *commonpb.Transaction
 
 	switch p := data.GetPayload().(type) {
@@ -1635,8 +1205,6 @@ func compareTransactionPostCommitVolumes(
 		return nil
 	}
 
-	type tupleKey struct{ account, asset, color string }
-
 	emit := func(account, asset, color, msg string) {
 		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH,
 			fmt.Sprintf("tx %d: post-commit volume %s for %s/%s/color=%q", tx.GetId(), msg, account, asset, color),
@@ -1644,33 +1212,40 @@ func compareTransactionPostCommitVolumes(
 	}
 
 	// Index the stored snapshot, flagging duplicate rows for the same tuple.
-	storedByTuple := make(map[tupleKey]*commonpb.Volumes)
+	index := newPostCommitVolumeIndex(replay, tx)
+	defer func() { retErr = errors.Join(retErr, index.close()) }()
 
 	for account, byAssets := range tx.GetPostCommitVolumes().GetVolumesByAccount() {
 		for _, entry := range byAssets.GetVolumes() {
-			k := tupleKey{account: account, asset: entry.GetAsset(), color: entry.GetColor()}
-			if _, dup := storedByTuple[k]; dup {
-				emit(k.account, k.asset, k.color, "has a duplicate row")
-
-				continue
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-
-			storedByTuple[k] = entry.GetVolumes()
+			k := postCommitTuple{account: account, asset: entry.GetAsset(), color: entry.GetColor()}
+			dup, err := index.putStored(k, entry.GetVolumes())
+			if err != nil {
+				return fmt.Errorf("indexing post-commit volume for tx %d: %w", tx.GetId(), err)
+			}
+			if dup {
+				emit(k.account, k.asset, k.color, "has a duplicate row")
+			}
 		}
 	}
 
 	// Every touched tuple must be present and equal to the replayed volume.
-	expected := make(map[tupleKey]struct{})
-
 	var keyBuf []byte
 	for _, posting := range tx.GetPostings() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		for _, account := range [2]string{posting.GetSource(), posting.GetDestination()} {
-			k := tupleKey{account: account, asset: posting.GetAsset(), color: posting.GetColor()}
-			if _, seen := expected[k]; seen {
+			k := postCommitTuple{account: account, asset: posting.GetAsset(), color: posting.GetColor()}
+			seen, err := index.markSeen(k)
+			if err != nil {
+				return fmt.Errorf("tracking post-commit volume for tx %d: %w", tx.GetId(), err)
+			}
+			if seen {
 				continue
 			}
-
-			expected[k] = struct{}{}
 
 			keyBuf = domain.NewVolumeKey(ledgerName, account, posting.GetAsset(), posting.GetColor()).AppendBytes(keyBuf[:0])
 
@@ -1679,7 +1254,10 @@ func compareTransactionPostCommitVolumes(
 				return fmt.Errorf("reading replay volume for post-commit check tx %d: %w", tx.GetId(), err)
 			}
 
-			stored, ok := storedByTuple[k]
+			stored, ok, err := index.consume(k)
+			if err != nil {
+				return fmt.Errorf("reading indexed post-commit volume for tx %d: %w", tx.GetId(), err)
+			}
 			if !ok {
 				emit(k.account, k.asset, k.color, "is missing")
 
@@ -1712,14 +1290,10 @@ func compareTransactionPostCommitVolumes(
 		}
 	}
 
-	// Any stored row not touched by the postings is an extra tuple.
-	for k := range storedByTuple {
-		if _, ok := expected[k]; !ok {
-			emit(k.account, k.asset, k.color, "is unexpected (not touched by the transaction)")
-		}
-	}
-
-	return nil
+	// Only rows untouched by the postings remain.
+	return index.visitUnexpected(ctx, func(k postCommitTuple) {
+		emit(k.account, k.asset, k.color, "is unexpected (not touched by the transaction)")
+	})
 }
 
 // verifyAuditHashChain iterates all audit entries, recomputes each hash
@@ -1765,10 +1339,10 @@ type chainVerifierFolds struct {
 	bounds *logBoundsVerifier
 }
 
-func newChainVerifierFolds() chainVerifierFolds {
+func newChainVerifierFolds(replay *replayStore) chainVerifierFolds {
 	return chainVerifierFolds{
-		signing:        newSigningVerifier(),
-		ledgerMetadata: newLedgerMetadataVerifier(),
+		signing:        newSigningVerifier(replay),
+		ledgerMetadata: &ledgerMetadataVerifier{replay: replay},
 		ledgerPolicy:   &ledgerPolicyVerifier{},
 		bounds:         newLogBoundsVerifier(),
 	}
@@ -1784,18 +1358,10 @@ func (f chainVerifierFolds) markLiveTruncated() {
 	f.bounds.markLiveTruncated()
 }
 
-// auditBoundaryExpectation distinguishes a complete empty store from a
-// truncated replay. Its source is the same isolated canonical replay and
-// completeness guard as the ledger-policy expectation.
-type auditBoundaryExpectation struct {
-	complete bool
-	ledgers  map[string]*raftcmdpb.LedgerBoundaries
-}
-
 type auditVerification struct {
-	boundaries auditBoundaryExpectation
-	skippable  map[uint64]*expectedSkippableOrder
-	logs       auditExpectedLogs
+	complete bool
+	logs     auditExpectedLogs
+	result   *state.AuditReplayResult
 }
 
 func (c *Checker) verifyAuditHashChain(
@@ -1806,8 +1372,8 @@ func (c *Checker) verifyAuditHashChain(
 	chainBound *chainBoundState,
 	folds chainVerifierFolds,
 	callback func(*servicepb.CheckStoreEvent),
-) (*auditVerification, error) {
-	auditCursor, err := query.ReadAuditEntries(ctx, reader, nil)
+) (_ *auditVerification, retErr error) {
+	auditCursor, err := openPrimaryAuditEntries(reader)
 	if err != nil {
 		return nil, fmt.Errorf("reading audit entries: %w", err)
 	}
@@ -1820,35 +1386,29 @@ func (c *Checker) verifyAuditHashChain(
 	}
 	defer func() { _ = itemStream.Close() }()
 
-	// Collect live frozen idempotency keys up front so expectedIdem only
-	// retains outcomes for keys still present in SubIdempKeys (bounded by
-	// TTL rather than total audit history).
-	liveIdemKeys, err := collectLiveIdempotencyKeys(reader)
-	if err != nil {
+	// Only retain expectations for frozen rows in the pinned snapshot.
+	idempotency := &idempotencyExpectations{}
+	defer func() {
+		if err := idempotency.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("closing idempotency scratch index: %w", err))
+		}
+	}()
+	if err := idempotency.collectLive(ctx, reader); err != nil {
 		return nil, err
 	}
 
 	var (
 		lastHash                []byte
-		hashBuf                 []byte
 		checked                 uint64
 		lastExpectedLogSequence uint64
-		generators              = make(map[uint32]processing.HashGenerator, 2)
-		// Frozen idempotency outcomes the projection should hold, re-derived
-		// only for keys still present in SubIdempKeys.
-		expectedIdem = make(map[idemExpectedKey]expectedIdempotency, len(liveIdemKeys))
-		// Per-log-sequence skippable_reasons whitelist plus reason-specific
-		// correlator (e.g. reference for TRANSACTION_REFERENCE_CONFLICT),
-		// re-derived from the chain-bound Order. Consumed by
-		// verifySkippedOrder during the log iteration loop.
-		expectedSkippable = make(map[uint64]*expectedSkippableOrder)
 		// hasVerifiedRange records whether the audit range is usable for the
 		// idempotency comparison. An empty audit history is a complete,
 		// verified range too: it legitimately has no expected outcomes, so
 		// every stored outcome is fabricated and must be reported.
 		hasVerifiedRange = true
 	)
-	result := &auditVerification{skippable: expectedSkippable}
+	hashes := auditHashStream{key: auditKey}
+	result := &auditVerification{}
 
 	for {
 		entry, err := auditCursor.Next()
@@ -1904,15 +1464,14 @@ func (c *Checker) verifyAuditHashChain(
 		// AuditEntry field via state.BuildHashedHeaderPayload), the hash
 		// pre-image is reconstructed from the stored fields — no proto
 		// re-marshalling, immune to vtprotobuf and Order schema drift.
-		items, itemsErr := itemStream.Read(entry.GetSequence())
-		if itemsErr != nil {
-			return nil, fmt.Errorf("reading audit items for sequence %d: %w", entry.GetSequence(), itemsErr)
-		}
-
 		headerPayload, headerErr := state.BuildHashedHeaderPayload(entry)
 		if headerErr == nil && entry.GetFailure() != nil {
 			failure := entry.GetFailure()
 			_, headerErr = domain.FailureFactsFromDetails(failure.GetDetails())
+		}
+		items, computed, buffered, itemsErr := hashes.read(ctx, itemStream, entry, headerPayload, lastHash)
+		if itemsErr != nil {
+			return nil, fmt.Errorf("reading audit items for sequence %d: %w", entry.GetSequence(), itemsErr)
 		}
 		if headerErr != nil {
 			// A persisted entry that fails to rebuild its own header
@@ -1941,26 +1500,6 @@ func (c *Checker) verifyAuditHashChain(
 
 			return result, nil
 		}
-
-		hashSlices := make([][]byte, 0, 1+len(items))
-		hashSlices = append(hashSlices, headerPayload)
-
-		for _, item := range items {
-			hashSlices = append(hashSlices, state.BuildPerItemPayload(item))
-		}
-
-		// Recompute the hash using a generator matching the entry's stored
-		// algorithm version. Lazily cached per version (~2 entries max).
-		version := entry.GetHashVersion()
-
-		gen, ok := generators[version]
-		if !ok {
-			gen = processing.NewHashGenerator(commonpb.HashAlgorithm(version), auditKey) // #nosec G115 -- The audit version selects a HashAlgorithm enum; preserve released replay behavior.
-			generators[version] = gen
-		}
-
-		var computed []byte
-		hashBuf, computed = gen.Compute(hashBuf, lastHash, hashSlices)
 
 		if !bytes.Equal(computed, entry.GetHash()) {
 			callback(errorEvent(
@@ -2001,21 +1540,14 @@ func (c *Checker) verifyAuditHashChain(
 			continue
 		}
 
-		// Now that the entry is chain-verified, re-derive the idempotency
-		// outcome a keyed proposal would have frozen under it, if that
-		// (keyHash, createdAt) is still live in SubIdempKeys.
-		if len(liveIdemKeys) > 0 {
-			if key := entry.GetIdempotency().GetKey(); key != "" {
-				idemKey := idemExpectedKey{
-					keyHash:   state.HashIdempotencyKey(key),
-					createdAt: entry.GetTimestamp().GetData(),
-				}
-				if _, needed := liveIdemKeys[idemKey]; needed {
-					if exp, ok := expectedIdempotencyOutcome(entry, items); ok {
-						expectedIdem[idemKey] = exp
-					}
-				}
+		if !buffered {
+			items, err = itemStream.Read(entry.GetSequence())
+			if err != nil {
+				return nil, fmt.Errorf("reading authenticated audit items for sequence %d: %w", entry.GetSequence(), err)
 			}
+		}
+		if err := idempotency.observe(entry, items); err != nil {
+			return nil, err
 		}
 
 		// Per-order skippable_reasons whitelist + chain-bound references
@@ -2039,7 +1571,7 @@ func (c *Checker) verifyAuditHashChain(
 			// The decoded orders come back so the signing fold below reuses them
 			// instead of unmarshalling the whole live audit range a second time.
 			// Parallel to `items` by index; nil where the bytes did not decode.
-			decoded, err := collectExpectedSkippable(items, success.GetMinLogSequence(), success.GetMaxLogSequence(), expectedSkippable, chainBound)
+			decoded, err := collectExpectedSkippable(items, success.GetMinLogSequence(), success.GetMaxLogSequence(), nil, chainBound)
 			if err != nil {
 				return result, fmt.Errorf("rebuild chain-bound state: %w", err)
 			}
@@ -2064,7 +1596,9 @@ func (c *Checker) verifyAuditHashChain(
 				if replayErr != nil {
 					return nil, fmt.Errorf("replaying chain-verified audit entry %d: %w", entry.GetSequence(), replayErr)
 				}
-				reconcileReplayedChainBound(items, orders, logs, chainBound)
+				if err := reconcileReplayedChainBound(items, orders, logs, chainBound); err != nil {
+					return nil, err
+				}
 				for _, log := range logs {
 					if log.GetSequence() <= lastExpectedLogSequence {
 						return nil, fmt.Errorf("invariant: audit replay produced log sequence %d after %d", log.GetSequence(), lastExpectedLogSequence)
@@ -2074,7 +1608,9 @@ func (c *Checker) verifyAuditHashChain(
 			} else {
 				// An incomplete replay cannot substantiate final ledger policy.
 				folds.ledgerPolicy.liveTruncated = true
-				markUnreplayedExecutionMetadata(items, decoded, chainBound)
+				if err := markUnreplayedExecutionMetadata(items, decoded, chainBound); err != nil {
+					return nil, err
+				}
 			}
 
 			// Fold signing orders from this successful entry, over the SAME fresh-log
@@ -2122,8 +1658,12 @@ func (c *Checker) verifyAuditHashChain(
 						logSeq)
 				}
 
-				folds.signing.applyOrder(order)
-				folds.ledgerMetadata.applyOrder(order)
+				if err := folds.signing.applyOrder(ctx, order); err != nil {
+					return nil, err
+				}
+				if err := folds.ledgerMetadata.applyOrder(order); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -2132,20 +1672,9 @@ func (c *Checker) verifyAuditHashChain(
 		c.logger.Infof("Audit hash chain verified: %d entries checked", checked)
 	}
 
-	if !folds.ledgerPolicy.liveTruncated {
-		infos, err := replayer.LedgerInfos()
-		if err != nil {
-			return nil, fmt.Errorf("reading audit-derived ledger policies: %w", err)
-		}
-		folds.ledgerPolicy.expected = infos
-		boundaries, err := replayer.LedgerBoundaries()
-		if err != nil {
-			return nil, fmt.Errorf("reading audit-derived ledger boundaries: %w", err)
-		}
-		result.boundaries = auditBoundaryExpectation{complete: true, ledgers: boundaries}
-	}
+	result.complete = !folds.ledgerPolicy.liveTruncated
 
-	if err := c.compareIdempotencyOutcomes(reader, expectedIdem, hasVerifiedRange, callback); err != nil {
+	if err := c.compareIdempotencyOutcomes(reader, idempotency, hasVerifiedRange, callback); err != nil {
 		return nil, err
 	}
 
@@ -2160,7 +1689,7 @@ func (c *Checker) verifyAuditHashChain(
 // while a created transaction confirms an ExecuteNumscript reference claim.
 // Metadata-only scripts contribute their emitted account metadata instead of
 // a speculative transaction slot.
-func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb.Order, logs []*commonpb.Log, chainBound *chainBoundState) {
+func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb.Order, logs []*commonpb.Log, chainBound *chainBoundState) error {
 	bySequence := make(map[uint64]*commonpb.Log, len(logs))
 	for _, log := range logs {
 		if log != nil {
@@ -2171,7 +1700,8 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 		if i >= len(items) || order == nil {
 			continue
 		}
-		log := bySequence[items[i].GetLogSequence()]
+		seq := items[i].GetLogSequence()
+		log := bySequence[seq]
 		if log == nil {
 			continue
 		}
@@ -2179,18 +1709,17 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 		ledger := order.GetLedgerScoped().GetLedger()
 		if create := order.GetLedgerScoped().GetApply().GetCreateTransaction(); create != nil &&
 			log.GetPayload().GetApply().GetLog().GetData().GetOrderSkipped() != nil {
-			if _, speculative := chainBound.speculativeCreateTxIDs[items[i].GetLogSequence()]; speculative {
-				if next := chainBound.nextTxID[ledger]; next > 1 {
-					chainBound.nextTxID[ledger] = next - 1
+			if _, speculative := chainBound.speculativeCreateTxIDs[seq]; speculative {
+				if err := chainBound.rollbackTransactionSlot(ledger); err != nil {
+					return err
 				}
 				if !chainBound.skipMetadataTimeline {
 					for account, metadata := range create.GetAccountMetadata() {
 						for key := range metadata.GetValues() {
 							target := metadataTimelineTarget(false, account)
-							mutations := chainBound.metadata[ledger][target][key]
-							chainBound.metadata[ledger][target][key] = slices.DeleteFunc(mutations, func(m chainBoundMutation) bool {
-								return m.seq == items[i].GetLogSequence()
-							})
+							if err := chainBound.removeMetadata(ledger, target, key, seq); err != nil {
+								return err
+							}
 						}
 					}
 				}
@@ -2202,17 +1731,16 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 			log.GetPayload().GetApply().GetLog().GetData().GetOrderSkipped() != nil {
 			// The order scan could not know the script's outcome. A skipped
 			// execution neither consumes a transaction ID nor writes metadata.
-			if next := chainBound.nextTxID[ledger]; next > 1 {
-				chainBound.nextTxID[ledger] = next - 1
+			if err := chainBound.rollbackTransactionSlot(ledger); err != nil {
+				return err
 			}
 			if !chainBound.skipMetadataTimeline {
 				for account, metadata := range execution.GetAccountMetadata() {
 					for key := range metadata.GetValues() {
 						target := metadataTimelineTarget(false, account)
-						mutations := chainBound.metadata[ledger][target][key]
-						chainBound.metadata[ledger][target][key] = slices.DeleteFunc(mutations, func(m chainBoundMutation) bool {
-							return m.seq == items[i].GetLogSequence()
-						})
+						if err := chainBound.removeMetadata(ledger, target, key, seq); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -2227,18 +1755,28 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 		if tx := log.GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction(); tx != nil {
 			if !chainBound.skipReferenceTimeline {
 				if execution := order.GetLedgerScoped().GetApply().GetExecuteNumscript(); execution != nil && execution.GetReference() != "" {
-					rememberReferenceClaim(chainBound.references, ledger, execution.GetReference(), items[i].GetLogSequence())
+					if err := chainBound.observeClaim(ledger, execution.GetReference(), seq); err != nil {
+						return err
+					}
 				}
 			}
-			if _, anchored := chainBound.ledgerCreationSeen[ledger]; anchored {
+			anchored, err := chainBound.ledgerCreationWitnessed(ledger)
+			if err != nil {
+				return err
+			}
+			if anchored {
 				if !chainBound.skipReferenceTimeline {
-					rememberReferenceTxID(chainBound.referenceTxIDs, ledger, tx.GetReference(), tx.GetId())
+					if err := chainBound.observeOwner(ledger, tx.GetReference(), tx.GetId()); err != nil {
+						return err
+					}
 				}
 
 				if !chainBound.skipMetadataTimeline && len(tx.GetMetadata()) > 0 {
 					target := metadataTimelineTarget(true, strconv.FormatUint(tx.GetId(), 10))
 					for key := range tx.GetMetadata() {
-						appendMetadataMutation(chainBound.metadata, ledger, target, key, items[i].GetLogSequence(), true)
+						if err := chainBound.appendMetadata(ledger, target, key, seq, true); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -2248,10 +1786,16 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 
 		if tx := log.GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction(); tx != nil {
 			if !chainBound.skipMetadataTimeline && len(tx.GetMetadata()) > 0 {
-				if _, anchored := chainBound.ledgerCreationSeen[ledger]; anchored {
+				anchored, err := chainBound.ledgerCreationWitnessed(ledger)
+				if err != nil {
+					return err
+				}
+				if anchored {
 					target := metadataTimelineTarget(true, strconv.FormatUint(tx.GetId(), 10))
 					for key := range tx.GetMetadata() {
-						appendMetadataMutation(chainBound.metadata, ledger, target, key, items[i].GetLogSequence(), true)
+						if err := chainBound.appendMetadata(ledger, target, key, seq, true); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -2269,16 +1813,20 @@ func reconcileReplayedChainBound(items []*auditpb.AuditItem, orders []*raftcmdpb
 		if !chainBound.skipMetadataTimeline {
 			for account, metadata := range payload.GetAccountMetadata() {
 				for key := range metadata.GetValues() {
-					appendMetadataMutation(chainBound.metadata, ledger, metadataTimelineTarget(false, account), key, items[i].GetLogSequence(), true)
+					if err := chainBound.appendMetadata(ledger, metadataTimelineTarget(false, account), key, seq, true); err != nil {
+						return err
+					}
 				}
 			}
 		}
 	}
+
+	return nil
 }
 
 // markUnreplayedExecutionMetadata records where the order scan cannot tell
 // whether an execution wrote caller account metadata or was skipped.
-func markUnreplayedExecutionMetadata(items []*auditpb.AuditItem, orders []*raftcmdpb.Order, chainBound *chainBoundState) {
+func markUnreplayedExecutionMetadata(items []*auditpb.AuditItem, orders []*raftcmdpb.Order, chainBound *chainBoundState) error {
 	for i, order := range orders {
 		if order == nil || order.GetLedgerScoped() == nil || i >= len(items) {
 			continue
@@ -2297,21 +1845,14 @@ func markUnreplayedExecutionMetadata(items []*auditpb.AuditItem, orders []*raftc
 		for account, metadata := range execution.GetAccountMetadata() {
 			for key := range metadata.GetValues() {
 				identity := metadataTimelineKey{ledger: ls.GetLedger(), target: metadataTimelineTarget(false, account), key: key}
-				if first := chainBound.unreplayedExecutionMetadata[identity]; first == 0 || seq < first {
-					chainBound.unreplayedExecutionMetadata[identity] = seq
+				if err := chainBound.observeUncertainMetadata(identity, seq); err != nil {
+					return err
 				}
 			}
 		}
 	}
-}
 
-// metadataStateUncertain reports that a prior execution may have been skipped.
-// Once replay is incomplete, later order-derived mutations cannot restore a
-// definitive presence witness for this key in the current check.
-func metadataStateUncertain(chainBound *chainBoundState, ledger, target, key string, seq uint64) bool {
-	uncertainSeq := chainBound.unreplayedExecutionMetadata[metadataTimelineKey{ledger: ledger, target: target, key: key}]
-
-	return uncertainSeq != 0 && uncertainSeq < seq
+	return nil
 }
 
 // chainBoundState aggregates the audit-derived state the verifier consults
@@ -2340,12 +1881,9 @@ func metadataStateUncertain(chainBound *chainBoundState, ledger, target, key str
 //     exists=false). Verifies presence/absence at seq for
 //     ACCOUNT_TYPE_ALREADY_EXISTS / ACCOUNT_TYPE_NOT_FOUND.
 type chainBoundState struct {
-	// savedMetadata is the exact SavedMetadata payload expected at each log
-	// sequence, reconstructed from the hash-bound serialized order. The log
-	// projection must be checked against this value before replay can use it as
-	// the expected-state oracle for metadata projections.
-	savedMetadata map[uint64]chainBoundSavedMetadata
-	references    map[string]map[string]uint64
+	// logEvidence indexes chain-verified orders needed during log replay.
+	logEvidence auditLogEvidence
+	references  map[string]map[string]uint64
 	// referenceTxIDs mirrors references (ledger → reference → owning
 	// transaction id) with the SAME first-claim-wins semantic, so the
 	// verifier can re-derive and pin OrderSkipped.context["existingTransactionId"]
@@ -2393,7 +1931,6 @@ type chainBoundState struct {
 	// for EQUALITY against this value and flags ANY divergence (both stored > and
 	// stored <): the FSM enforces a contiguous applied prefix, so at rest the two
 	// must be exactly equal. There is no at-or-below exemption (EN-1550).
-	maxMirrorV2LogID map[string]uint64
 	// skipMetadataTimeline and skipReferenceTimeline disable retaining O(N)
 	// per-key metadata and reference timelines when the audit scan proved no
 	// audited order opts into METADATA_NOT_FOUND or
@@ -2401,11 +1938,6 @@ type chainBoundState struct {
 	// unit tests of chainBoundState observe full timelines.
 	skipMetadataTimeline  bool
 	skipReferenceTimeline bool
-}
-
-type chainBoundSavedMetadata struct {
-	ledger  string
-	payload *commonpb.SavedMetadata
 }
 
 // chainBoundMutation records one presence-flip observed on the audit
@@ -2426,7 +1958,6 @@ type metadataTimelineKey struct {
 // observes each ledger.
 func newChainBoundState() *chainBoundState {
 	return &chainBoundState{
-		savedMetadata:               make(map[uint64]chainBoundSavedMetadata),
 		references:                  make(map[string]map[string]uint64),
 		referenceTxIDs:              make(map[string]map[string]uint64),
 		reverted:                    make(map[string]map[uint64]uint64),
@@ -2436,7 +1967,6 @@ func newChainBoundState() *chainBoundState {
 		speculativeCreateTxIDs:      make(map[uint64]struct{}),
 		nextTxID:                    make(map[string]uint64),
 		ledgerCreationSeen:          make(map[string]struct{}),
-		maxMirrorV2LogID:            make(map[string]uint64),
 	}
 }
 
@@ -2448,14 +1978,9 @@ func verifySavedMetadataAgainstAuditedOrder(
 	ledger string,
 	seq uint64,
 	payload *commonpb.LedgerLogPayload,
-	chainBound *chainBoundState,
+	order *raftcmdpb.LedgerScopedOrder,
 	callback func(*servicepb.CheckStoreEvent),
 ) {
-	expected, ok := chainBound.savedMetadata[seq]
-	if !ok {
-		return
-	}
-
 	// An authorised OrderSkipped is validated by verifySkippedOrder. It is the
 	// only legitimate alternative to the SavedMetadata payload for an audited
 	// metadata order that opted into a skippable failure.
@@ -2464,13 +1989,13 @@ func verifySavedMetadataAgainstAuditedOrder(
 	}
 
 	actual := payload.GetSavedMetadata()
-	if ledger == expected.ledger && actual != nil && proto.Equal(actual, expected.payload) {
+	if ledger == order.GetLedger() && actual != nil && proto.Equal(actual, savedMetadataEvidence(order)) {
 		return
 	}
 
 	callback(errorEvent(
 		servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH,
-		fmt.Sprintf("log %d SavedMetadata payload on ledger %q does not match the chain-bound metadata order for ledger %q", seq, ledger, expected.ledger),
+		fmt.Sprintf("log %d SavedMetadata payload on ledger %q does not match the chain-bound metadata order for ledger %q", seq, ledger, order.GetLedger()),
 		seq, ledger, "", "",
 	))
 }
@@ -2668,23 +2193,9 @@ func collectExpectedSkippable(
 		apply := ls.GetApply()
 		ct := apply.GetCreateTransaction()
 
-		if am := apply.GetAddMetadata(); am != nil {
-			chainBound.savedMetadata[logSeq] = chainBoundSavedMetadata{
-				ledger: ledger,
-				payload: &commonpb.SavedMetadata{
-					Target:   am.GetTarget(),
-					Metadata: am.GetMetadata(),
-				},
-			}
-		} else if mi := ls.GetMirrorIngest(); mi != nil {
-			if sm := mi.GetEntry().GetSavedMetadata(); sm != nil {
-				chainBound.savedMetadata[logSeq] = chainBoundSavedMetadata{
-					ledger: ledger,
-					payload: &commonpb.SavedMetadata{
-						Target:   sm.GetTarget(),
-						Metadata: sm.GetMetadata(),
-					},
-				}
+		if hasSavedMetadataEvidence(ls) {
+			if err := chainBound.logEvidence.record(replayPrefixSavedMetadataEvidence, logSeq, item.GetSerializedOrder()); err != nil {
+				return decoded, err
 			}
 		}
 
@@ -2703,12 +2214,16 @@ func collectExpectedSkippable(
 		// conflicts with a mirror-ingested reference.
 		if !chainBound.skipReferenceTimeline {
 			if ref := ct.GetReference(); ref != "" {
-				rememberReferenceClaim(chainBound.references, ledger, ref, logSeq)
+				if err := chainBound.observeClaim(ledger, ref, logSeq); err != nil {
+					return decoded, err
+				}
 			}
 		}
 
 		if mi := ls.GetMirrorIngest(); mi != nil {
-			recordMirrorIngestMutations(mi.GetEntry(), ledger, logSeq, chainBound)
+			if err := recordMirrorIngestMutations(mi.GetEntry(), ledger, logSeq, chainBound); err != nil {
+				return decoded, err
+			}
 		}
 
 		// Audit-derived state timelines for the non-CreateTransaction
@@ -2720,51 +2235,61 @@ func collectExpectedSkippable(
 			return decoded, err
 		}
 
-		reasons := apply.GetSkippableReasons()
-		if len(reasons) == 0 {
+		if len(apply.GetSkippableReasons()) == 0 {
 			continue
 		}
 
-		exp := &expectedSkippableOrder{
-			reasons: reasons,
-			ledger:  ledger,
+		if err := chainBound.logEvidence.record(replayPrefixSkipEvidence, logSeq, item.GetSerializedOrder()); err != nil {
+			return decoded, err
 		}
-
-		if ct != nil {
-			exp.reference = ct.GetReference()
-		} else if execution := apply.GetExecuteNumscript(); execution != nil {
-			exp.reference = execution.GetReference()
+		if expectedSkippable != nil {
+			expectedSkippable[logSeq] = skippableEvidence(ls)
 		}
-
-		// Per-order correlators for the non-CreateTransaction skip
-		// branches. Each is populated only when the chain-bound apply
-		// payload matches the natural producer of that reason — the
-		// verifier's switch picks the field it needs and ignores the
-		// others.
-		if rt := apply.GetRevertTransaction(); rt != nil {
-			exp.transactionID = rt.GetTransactionId()
-		}
-
-		if dm := apply.GetDeleteMetadata(); dm != nil {
-			exp.metadataKey = dm.GetKey()
-			exp.metadataTarget = formatTargetForSkipContext(dm.GetTarget())
-			_, exp.metadataTargetIsTx = dm.GetTarget().GetTarget().(*commonpb.Target_TransactionId)
-		}
-
-		if aa := apply.GetAddAccountType(); aa != nil {
-			exp.isAccountTypeOrder = true
-			exp.accountTypeName = aa.GetAccountType().GetName()
-		}
-
-		if ra := apply.GetRemoveAccountType(); ra != nil {
-			exp.isAccountTypeOrder = true
-			exp.accountTypeName = ra.GetName()
-		}
-
-		expectedSkippable[logSeq] = exp
 	}
 
 	return decoded, nil
+}
+
+func skippableEvidence(ls *raftcmdpb.LedgerScopedOrder) *expectedSkippableOrder {
+	apply := ls.GetApply()
+	ct := apply.GetCreateTransaction()
+	exp := &expectedSkippableOrder{
+		reasons: apply.GetSkippableReasons(),
+		ledger:  ls.GetLedger(),
+	}
+
+	if ct != nil {
+		exp.reference = ct.GetReference()
+	} else if execution := apply.GetExecuteNumscript(); execution != nil {
+		exp.reference = execution.GetReference()
+	}
+
+	// Per-order correlators for the non-CreateTransaction skip
+	// branches. Each is populated only when the chain-bound apply
+	// payload matches the natural producer of that reason — the
+	// verifier's switch picks the field it needs and ignores the
+	// others.
+	if rt := apply.GetRevertTransaction(); rt != nil {
+		exp.transactionID = rt.GetTransactionId()
+	}
+
+	if dm := apply.GetDeleteMetadata(); dm != nil {
+		exp.metadataKey = dm.GetKey()
+		exp.metadataTarget = formatTargetForSkipContext(dm.GetTarget())
+		_, exp.metadataTargetIsTx = dm.GetTarget().GetTarget().(*commonpb.Target_TransactionId)
+	}
+
+	if aa := apply.GetAddAccountType(); aa != nil {
+		exp.isAccountTypeOrder = true
+		exp.accountTypeName = aa.GetAccountType().GetName()
+	}
+
+	if ra := apply.GetRemoveAccountType(); ra != nil {
+		exp.isAccountTypeOrder = true
+		exp.accountTypeName = ra.GetName()
+	}
+
+	return exp
 }
 
 // recordChainBoundMutations extracts every state transition from the
@@ -2829,15 +2354,15 @@ func recordChainBoundMutations(
 		// downstream tx-scoped metadata recording knows the counter is
 		// anchored (without this flag, a defaulted nextTxID=1 could produce
 		// wrong tx-id attribution — see finding cf7f890b).
-		if _, seen := chainBound.nextTxID[ledger]; !seen {
-			chainBound.nextTxID[ledger] = 1
+		if err := chainBound.observeLedgerCreation(ledger); err != nil {
+			return err
 		}
-
-		chainBound.ledgerCreationSeen[ledger] = struct{}{}
 
 		for name := range cl.GetAccountTypes() {
 			if name != "" {
-				appendAccountTypeMutation(chainBound.accountTypes, ledger, name, logSeq, true)
+				if err := chainBound.appendAccountType(ledger, name, logSeq, true); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -2852,7 +2377,9 @@ func recordChainBoundMutations(
 			target := metadataTimelineTargetFromProto(am.GetTarget())
 			if target != "" {
 				for key := range am.GetMetadata() {
-					appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, true)
+					if err := chainBound.appendMetadata(ledger, target, key, logSeq, true); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -2861,7 +2388,9 @@ func recordChainBoundMutations(
 			target := metadataTimelineTargetFromProto(dm.GetTarget())
 			key := dm.GetKey()
 			if target != "" && key != "" {
-				appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, false)
+				if err := chainBound.appendMetadata(ledger, target, key, logSeq, false); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -2894,9 +2423,20 @@ func recordChainBoundMutations(
 		// METADATA_NOT_FOUND slip through (finding checker.go:2295). Gate the
 		// suppression on conflict-whitelist membership.
 		conflictSkippable := slices.Contains(apply.GetSkippableReasons(), commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT)
-		createApplied := !conflictSkippable ||
-			(!chainBoundCreateTxSkipped(ledger, ct, logSeq, chainBound) &&
-				!chainBoundCreateTxApplicationUncertain(ledger, ct, logSeq, chainBound))
+		createApplied := true
+		if conflictSkippable && ct.GetReference() != "" {
+			first, claimed, err := chainBound.referenceClaim(ledger, ct.GetReference())
+			if err != nil {
+				return err
+			}
+			anchored, err := chainBound.ledgerCreationWitnessed(ledger)
+			if err != nil {
+				return err
+			}
+			// A prior claim forces a skip. With no prior claim, lack of a
+			// ledger creation witness leaves application uncertain.
+			createApplied = anchored && (!claimed || first >= logSeq)
+		}
 		if createApplied {
 			// account_metadata targets are known independently of the
 			// FSM-allocated tx id, so they don't need the anchored-ledger
@@ -2912,7 +2452,9 @@ func recordChainBoundMutations(
 					}
 
 					for key := range mm.GetValues() {
-						appendMetadataMutation(chainBound.metadata, ledger, metadataTimelineTarget(false, account), key, logSeq, true)
+						if err := chainBound.appendMetadata(ledger, metadataTimelineTarget(false, account), key, logSeq, true); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -2932,7 +2474,9 @@ func recordChainBoundMutations(
 		if !chainBound.skipMetadataTimeline {
 			for account, mm := range execution.GetAccountMetadata() {
 				for key := range mm.GetValues() {
-					appendMetadataMutation(chainBound.metadata, ledger, metadataTimelineTarget(false, account), key, logSeq, true)
+					if err := chainBound.appendMetadata(ledger, metadataTimelineTarget(false, account), key, logSeq, true); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -2944,13 +2488,19 @@ func recordChainBoundMutations(
 	}
 
 	if rt := apply.GetRevertTransaction(); rt != nil {
-		if !chainBoundRevertSkipped(ledger, rt, chainBound) {
+		_, alreadyReverted, err := chainBound.firstRevert(ledger, rt.GetTransactionId())
+		if err != nil {
+			return err
+		}
+		if rt.GetTransactionId() == 0 || !alreadyReverted {
 			// The revert creates a NEW tx (with the inverse
 			// postings); RevertTransactionOrder.metadata targets that
 			// new tx. Chain-bound.reverted is bumped WITH the
 			// ORIGINAL tx id (first-revert-wins), separately from
 			// counter allocation.
-			rememberFirstRevert(chainBound.reverted, ledger, rt.GetTransactionId(), logSeq)
+			if err := chainBound.observeRevert(ledger, rt.GetTransactionId(), logSeq); err != nil {
+				return err
+			}
 
 			_, err := allocateChainBoundTxID(ledger, chainBound)
 			if err != nil {
@@ -2961,13 +2511,17 @@ func recordChainBoundMutations(
 
 	if aa := apply.GetAddAccountType(); aa != nil {
 		if name := aa.GetAccountType().GetName(); name != "" {
-			appendAccountTypeMutation(chainBound.accountTypes, ledger, name, logSeq, true)
+			if err := chainBound.appendAccountType(ledger, name, logSeq, true); err != nil {
+				return err
+			}
 		}
 	}
 
 	if ra := apply.GetRemoveAccountType(); ra != nil {
 		if name := ra.GetName(); name != "" {
-			appendAccountTypeMutation(chainBound.accountTypes, ledger, name, logSeq, false)
+			if err := chainBound.appendAccountType(ledger, name, logSeq, false); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -2978,119 +2532,24 @@ func recordChainBoundMutations(
 // current nextTxID for the ledger, then increments. Auto-initialises to
 // 1 (matching CreateLedger's initial value) when the ledger's counter
 // has not been seeded yet.
-func allocateChainBoundTxID(ledger string, chainBound *chainBoundState) (uint64, *domain.ErrSequenceExhausted) {
-	current, seen := chainBound.nextTxID[ledger]
+func allocateChainBoundTxID(ledger string, chainBound *chainBoundState) (uint64, error) {
+	current, seen, err := chainBound.nextTransaction(ledger)
+	if err != nil {
+		return 0, err
+	}
 	if !seen {
 		current = 1
 	}
 
-	next, err := domain.CheckedNextSequence(current, domain.SequenceCounterTransactionID)
-	if err != nil {
+	next, sequenceErr := domain.CheckedNextSequence(current, domain.SequenceCounterTransactionID)
+	if sequenceErr != nil {
+		return 0, sequenceErr
+	}
+	if err := chainBound.setNextTransaction(ledger, next); err != nil {
 		return 0, err
 	}
-	chainBound.nextTxID[ledger] = next
 
 	return current, nil
-}
-
-// chainBoundCreateTxSkipped predicts whether a CreateTransactionOrder
-// would have been converted to an OrderSkippedLog by the FSM. Today
-// only TRANSACTION_REFERENCE_CONFLICT is skippable on that action, and
-// the sub-processor detects the conflict via a chain-bound reference
-// claim strictly earlier than the current logSeq. Consulting
-// chainBound.references BEFORE the current item's reference is recorded
-// answers "was this reference already claimed by an earlier live entry?".
-func chainBoundCreateTxSkipped(
-	ledger string,
-	ct *raftcmdpb.CreateTransactionOrder,
-	logSeq uint64,
-	chainBound *chainBoundState,
-) bool {
-	if ct == nil {
-		return false
-	}
-
-	ref := ct.GetReference()
-	if ref == "" {
-		return false
-	}
-
-	firstSeenSeq, claimed := chainBound.references[ledger][ref]
-	if !claimed {
-		return false
-	}
-
-	return firstSeenSeq < logSeq
-}
-
-// chainBoundCreateTxApplicationUncertain reports whether we CANNOT prove a
-// CreateTransactionOrder actually applied (vs. having been skipped by an
-// earlier TRANSACTION_REFERENCE_CONFLICT). It isolates the indeterminate
-// case so callers do not assert the create's metadata as present when its
-// application is unproven.
-//
-// The case is indeterminate exactly when the order declares a reference, NO
-// claim is visible STRICTLY BEFORE this order's own log sequence (the
-// collectExpectedSkippable caller records the create's own claim at logSeq
-// before this runs, so we compare against logSeq exactly as
-// chainBoundCreateTxSkipped does), AND the ledger is unanchored — its
-// CreateLedger was never witnessed on the chain, which on a well-formed
-// store cannot happen (finding checker.go:2205).
-func chainBoundCreateTxApplicationUncertain(
-	ledger string,
-	ct *raftcmdpb.CreateTransactionOrder,
-	logSeq uint64,
-	chainBound *chainBoundState,
-) bool {
-	if ct == nil {
-		return false
-	}
-
-	ref := ct.GetReference()
-	if ref == "" {
-		// No reference → no TRANSACTION_REFERENCE_CONFLICT possible → the
-		// create always applied.
-		return false
-	}
-
-	if firstSeenSeq, claimed := chainBound.references[ledger][ref]; claimed && firstSeenSeq < logSeq {
-		// A strictly-earlier claim is visible:
-		// chainBoundCreateTxSkipped already decided skip vs. apply
-		// authoritatively. (A claim at >= logSeq is this create's own,
-		// recorded by the caller before this check.)
-		return false
-	}
-
-	// No earlier visible claim. Authoritative "never claimed before →
-	// applied" only when the ledger is anchored (full history available).
-	_, anchored := chainBound.ledgerCreationSeen[ledger]
-
-	return !anchored
-}
-
-// chainBoundRevertSkipped predicts whether a RevertTransactionOrder
-// would have been converted to an OrderSkippedLog by the FSM. Only
-// TRANSACTION_ALREADY_REVERTED is skippable on revert, and the
-// sub-processor gates on chain-bound.reverted[ledger][txID] existing
-// strictly earlier than this order. Consulting the map BEFORE the
-// current revert is recorded answers "was tx already reverted?".
-func chainBoundRevertSkipped(
-	ledger string,
-	rt *raftcmdpb.RevertTransactionOrder,
-	chainBound *chainBoundState,
-) bool {
-	if rt == nil {
-		return false
-	}
-
-	txID := rt.GetTransactionId()
-	if txID == 0 {
-		return false
-	}
-
-	_, seen := chainBound.reverted[ledger][txID]
-
-	return seen
 }
 
 // recordMirrorIngestMutations mirrors recordChainBoundMutations for the
@@ -3125,26 +2584,30 @@ func recordMirrorIngestMutations(
 	ledger string,
 	logSeq uint64,
 	chainBound *chainBoundState,
-) {
+) error {
 	if entry == nil {
-		return
+		return nil
 	}
 
 	// Track the highest audited source v2_log_id per ledger (any ingest kind
 	// carries it on the wrapping MirrorLogEntry). compareMirrorV2LogID bounds
 	// the stored LedgerBoundaries.last_mirror_v2_log_id against this max.
-	if v2 := entry.GetV2LogId(); v2 > chainBound.maxMirrorV2LogID[ledger] {
-		chainBound.maxMirrorV2LogID[ledger] = v2
+	if err := chainBound.observeMirrorHighWater(ledger, entry.GetV2LogId()); err != nil {
+		return err
 	}
 
 	if mct := entry.GetCreatedTransaction(); mct != nil {
 		if !chainBound.skipReferenceTimeline {
 			if ref := mct.GetReference(); ref != "" {
-				rememberReferenceClaim(chainBound.references, ledger, ref, logSeq)
+				if err := chainBound.observeClaim(ledger, ref, logSeq); err != nil {
+					return err
+				}
 				// Mirror ingestion preserves the source ledger's tx id, so the
 				// owning tx id for a mirror-claimed reference is carried on the
 				// entry — record it for existingTransactionId verification.
-				rememberReferenceTxID(chainBound.referenceTxIDs, ledger, ref, mct.GetTransactionId())
+				if err := chainBound.observeOwner(ledger, ref, mct.GetTransactionId()); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -3159,7 +2622,9 @@ func recordMirrorIngestMutations(
 				}
 
 				for key := range mm.GetValues() {
-					appendMetadataMutation(chainBound.metadata, ledger, metadataTimelineTarget(false, account), key, logSeq, true)
+					if err := chainBound.appendMetadata(ledger, metadataTimelineTarget(false, account), key, logSeq, true); err != nil {
+						return err
+					}
 				}
 			}
 
@@ -3174,14 +2639,18 @@ func recordMirrorIngestMutations(
 						continue
 					}
 
-					appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, true)
+					if err := chainBound.appendMetadata(ledger, target, key, logSeq, true); err != nil {
+						return err
+					}
 				}
 			}
 		}
 	}
 
 	if mrt := entry.GetRevertedTransaction(); mrt != nil {
-		rememberFirstRevert(chainBound.reverted, ledger, mrt.GetRevertedTransactionId(), logSeq)
+		if err := chainBound.observeRevert(ledger, mrt.GetRevertedTransactionId(), logSeq); err != nil {
+			return err
+		}
 	}
 
 	if !chainBound.skipMetadataTimeline {
@@ -3189,7 +2658,9 @@ func recordMirrorIngestMutations(
 			target := metadataTimelineTargetFromProto(msm.GetTarget())
 			if target != "" {
 				for key := range msm.GetMetadata() {
-					appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, true)
+					if err := chainBound.appendMetadata(ledger, target, key, logSeq, true); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -3198,10 +2669,14 @@ func recordMirrorIngestMutations(
 			target := metadataTimelineTargetFromProto(mdm.GetTarget())
 			key := mdm.GetKey()
 			if target != "" && key != "" {
-				appendMetadataMutation(chainBound.metadata, ledger, target, key, logSeq, false)
+				if err := chainBound.appendMetadata(ledger, target, key, logSeq, false); err != nil {
+					return err
+				}
 			}
 		}
 	}
+
+	return nil
 }
 
 // rememberFirstRevert records the FIRST chain-bound revert of a tx —
@@ -3229,6 +2704,13 @@ func rememberFirstRevert(
 	}
 
 	per[txID] = logSeq
+}
+
+func (s *chainBoundState) removeInMemoryMetadata(ledger, target, key string, seq uint64) {
+	mutations := s.metadata[ledger][target][key]
+	s.metadata[ledger][target][key] = slices.DeleteFunc(mutations, func(m chainBoundMutation) bool {
+		return m.seq == seq
+	})
 }
 
 // appendMetadataMutation appends a presence-flip to the per-(ledger,
@@ -3412,7 +2894,7 @@ func verifySkippedOrder(
 	expectedSkippable map[uint64]*expectedSkippableOrder,
 	chainBound *chainBoundState,
 	callback func(*servicepb.CheckStoreEvent),
-) {
+) error {
 	skipped, ok := payload.GetPayload().(*commonpb.LedgerLogPayload_OrderSkipped)
 	if !ok {
 		// The projection at `seq` is NOT an OrderSkippedLog. The elision
@@ -3421,7 +2903,7 @@ func verifySkippedOrder(
 		// tampered projections that never reach this well-formed Apply-log
 		// path (non-Apply payload, nil Apply.Log, nil Data). Return
 		// silently here — the outer dispatch owns the alert.
-		return
+		return nil
 	}
 
 	if skipped.OrderSkipped == nil {
@@ -3437,7 +2919,7 @@ func verifySkippedOrder(
 			seq, ledger, "", "",
 		))
 
-		return
+		return nil
 	}
 
 	reason := skipped.OrderSkipped.GetReason()
@@ -3449,7 +2931,7 @@ func verifySkippedOrder(
 			seq, ledger, "", "",
 		))
 
-		return
+		return nil
 	}
 
 	if reason == commonpb.ErrorReason_ERROR_REASON_UNSPECIFIED {
@@ -3459,7 +2941,7 @@ func verifySkippedOrder(
 			seq, ledger, "", "",
 		))
 
-		return
+		return nil
 	}
 
 	if domain.KindForReason(reason) == domain.KindInternal {
@@ -3469,7 +2951,7 @@ func verifySkippedOrder(
 			seq, ledger, "", "",
 		))
 
-		return
+		return nil
 	}
 
 	expected, ok := expectedSkippable[seq]
@@ -3480,7 +2962,7 @@ func verifySkippedOrder(
 			seq, ledger, "", "",
 		))
 
-		return
+		return nil
 	}
 
 	if !slices.Contains(expected.reasons, reason) {
@@ -3490,7 +2972,7 @@ func verifySkippedOrder(
 			seq, ledger, "", "",
 		))
 
-		return
+		return nil
 	}
 
 	// Ledger-envelope pinning: catch a tampered ApplyLedgerLog envelope
@@ -3507,7 +2989,7 @@ func verifySkippedOrder(
 			seq, ledger, "", "",
 		))
 
-		return
+		return nil
 	}
 
 	// Reason-specific replay: confirm the underlying condition was
@@ -3531,7 +3013,7 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
 
 		// Verify the persisted OrderSkipped.context fields against the
@@ -3564,7 +3046,7 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
 
 		if got := ctx["ledger"]; got != expected.ledger {
@@ -3574,7 +3056,7 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
 
 		// Pin context["existingTransactionId"] against the owning tx id the
@@ -3583,7 +3065,11 @@ func verifySkippedOrder(
 		// data or mirror ingestion). A tamperer who rewrites this field to
 		// misattribute the conflicting transaction is caught here. Stays
 		// permissive only when the owning id is not derivable (ownerTxID==0).
-		if ownerTxID := chainBound.referenceTxIDs[ledger][expected.reference]; ownerTxID != 0 {
+		ownerTxID, err := chainBound.referenceOwner(ledger, expected.reference)
+		if err != nil {
+			return err
+		}
+		if ownerTxID != 0 {
 			want := strconv.FormatUint(ownerTxID, 10)
 			// Only enforce when the projection actually carries the field —
 			// ErrTransactionReferenceConflict omits it when the FSM could not
@@ -3607,7 +3093,7 @@ func verifySkippedOrder(
 					seq, ledger, "", "",
 				))
 
-				return
+				return nil
 			}
 		}
 
@@ -3616,7 +3102,10 @@ func verifySkippedOrder(
 		// the first claim for each reference (re-claims on the same ref
 		// later — including the very order producing this skip log — do
 		// not move it).
-		firstSeenSeq, claimed := chainBound.references[ledger][expected.reference]
+		firstSeenSeq, claimed, err := chainBound.referenceClaim(ledger, expected.reference)
+		if err != nil {
+			return err
+		}
 		if !claimed || firstSeenSeq >= seq {
 			// No earlier claim in the audit range: the audit chain covers the
 			// whole history, so a missing claim proves fabrication.
@@ -3627,7 +3116,7 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
 
 	case commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED:
@@ -3652,7 +3141,7 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
 
 		ctx := skipped.OrderSkipped.GetFacts()
@@ -3664,10 +3153,13 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
 
-		firstRevertSeq, seen := chainBound.reverted[ledger][expected.transactionID]
+		firstRevertSeq, seen, err := chainBound.firstRevert(ledger, expected.transactionID)
+		if err != nil {
+			return err
+		}
 		if !seen || firstRevertSeq >= seq {
 			// No earlier successful revert in the audit range: the chain
 			// covers the whole history, so the skip is fabricated.
@@ -3678,7 +3170,7 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
 
 	case commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND:
@@ -3702,7 +3194,7 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
 
 		ctx := skipped.OrderSkipped.GetFacts()
@@ -3713,7 +3205,7 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
 
 		if got := ctx["target"]; got != expected.metadataTarget {
@@ -3723,19 +3215,27 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
-		if metadataStateUncertain(chainBound, ledger, metadataTimelineTarget(expected.metadataTargetIsTx, expected.metadataTarget), expected.metadataKey, seq) {
+		target := metadataTimelineTarget(expected.metadataTargetIsTx, expected.metadataTarget)
+		uncertain, err := chainBound.metadataStateUncertain(ledger, target, expected.metadataKey, seq)
+		if err != nil {
+			return err
+		}
+		if uncertain {
 			// Replay was already suppressed by an integrity finding; the
 			// earlier execution may have been skipped without writing this key.
-			return
+			return nil
 		}
 
 		// Consult the chain-bound metadata timeline. A SetMetadata /
 		// SaveMetadata order records a presence witness directly from
 		// formatTargetForSkipContext(order.Target). present==false is
 		// authoritative absence: the audit chain covers the whole history.
-		present, _ := mutationStateWithWitness(chainBound.metadata[ledger][metadataTimelineTarget(expected.metadataTargetIsTx, expected.metadataTarget)][expected.metadataKey], seq)
+		present, err := chainBound.metadataBefore(ledger, target, expected.metadataKey, seq)
+		if err != nil {
+			return err
+		}
 
 		if present {
 			// Chain-bound state says the key was PRESENT just before
@@ -3747,7 +3247,7 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
 
 	case commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS,
@@ -3780,7 +3280,7 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
 
 		ctx := skipped.OrderSkipped.GetFacts()
@@ -3791,10 +3291,13 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
 
-		present, _ := mutationStateWithWitness(chainBound.accountTypes[ledger][expected.accountTypeName], seq)
+		present, err := chainBound.accountTypeBefore(ledger, expected.accountTypeName, seq)
+		if err != nil {
+			return err
+		}
 
 		mustBePresent := reason == commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS
 		if present != mustBePresent {
@@ -3812,7 +3315,7 @@ func verifySkippedOrder(
 				seq, ledger, "", "",
 			))
 
-			return
+			return nil
 		}
 
 	default:
@@ -3826,6 +3329,8 @@ func verifySkippedOrder(
 			seq, ledger, "", "",
 		))
 	}
+
+	return nil
 }
 
 // dispatchElisionCheck runs the elision guard at every seq where the audit
@@ -3848,10 +3353,10 @@ func dispatchElisionCheck(
 	expectedSkippable map[uint64]*expectedSkippableOrder,
 	chainBound *chainBoundState,
 	callback func(*servicepb.CheckStoreEvent),
-) {
+) error {
 	expected, isExpected := expectedSkippable[seq]
 	if !isExpected {
-		return
+		return nil
 	}
 
 	if apl, ok := log.GetPayload().GetType().(*commonpb.LogPayload_Apply); ok &&
@@ -3862,11 +3367,11 @@ func dispatchElisionCheck(
 			// Well-formed OrderSkipped projection: verifySkippedOrder
 			// (called from the Apply branch of the iteration) already
 			// validated the forward direction.
-			return
+			return nil
 		}
 	}
 
-	verifyExpectedSkipNotElided(expected.ledger, seq, expectedSkippable, chainBound, callback)
+	return verifyExpectedSkipNotElided(expected.ledger, seq, expectedSkippable, chainBound, callback)
 }
 
 // verifyExpectedSkipNotElided is the inverse-direction sibling of
@@ -3887,12 +3392,12 @@ func verifyExpectedSkipNotElided(
 	expectedSkippable map[uint64]*expectedSkippableOrder,
 	chainBound *chainBoundState,
 	callback func(*servicepb.CheckStoreEvent),
-) {
+) error {
 	expected, ok := expectedSkippable[seq]
 	if !ok {
 		// The originating order did not authorise any skippable reason; any
 		// projection is fine (the FSM never had the option to skip).
-		return
+		return nil
 	}
 
 	if expected.ledger != ledger {
@@ -3902,7 +3407,7 @@ func verifyExpectedSkipNotElided(
 		// catches that) or the projection was tampered to land elsewhere;
 		// either way it is not the legitimate landing site of the audited
 		// order, so leave the call to the other verifier.
-		return
+		return nil
 	}
 
 	// Per-reason elision proof: we fire only when the chain-bound audit
@@ -3913,9 +3418,12 @@ func verifyExpectedSkipNotElided(
 	// to the forward direction, which catches forged OrderSkipped logs.
 	switch {
 	case slices.Contains(expected.reasons, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT) && expected.reference != "":
-		firstSeenSeq, claimed := chainBound.references[ledger][expected.reference]
+		firstSeenSeq, claimed, err := chainBound.referenceClaim(ledger, expected.reference)
+		if err != nil {
+			return err
+		}
 		if !claimed || firstSeenSeq >= seq {
-			return
+			return nil
 		}
 
 		callback(errorEvent(
@@ -3925,9 +3433,12 @@ func verifyExpectedSkipNotElided(
 		))
 
 	case slices.Contains(expected.reasons, commonpb.ErrorReason_ERROR_REASON_TRANSACTION_ALREADY_REVERTED) && expected.transactionID != 0:
-		firstRevertSeq, seen := chainBound.reverted[ledger][expected.transactionID]
+		firstRevertSeq, seen, err := chainBound.firstRevert(ledger, expected.transactionID)
+		if err != nil {
+			return err
+		}
 		if !seen || firstRevertSeq >= seq {
-			return
+			return nil
 		}
 
 		callback(errorEvent(
@@ -3937,14 +3448,22 @@ func verifyExpectedSkipNotElided(
 		))
 
 	case slices.Contains(expected.reasons, commonpb.ErrorReason_ERROR_REASON_METADATA_NOT_FOUND) && expected.metadataKey != "":
-		if metadataStateUncertain(chainBound, ledger, metadataTimelineTarget(expected.metadataTargetIsTx, expected.metadataTarget), expected.metadataKey, seq) {
-			return
+		target := metadataTimelineTarget(expected.metadataTargetIsTx, expected.metadataTarget)
+		uncertain, err := chainBound.metadataStateUncertain(ledger, target, expected.metadataKey, seq)
+		if err != nil {
+			return err
 		}
-		present, _ := mutationStateWithWitness(chainBound.metadata[ledger][metadataTimelineTarget(expected.metadataTargetIsTx, expected.metadataTarget)][expected.metadataKey], seq)
+		if uncertain {
+			return nil
+		}
+		present, err := chainBound.metadataBefore(ledger, target, expected.metadataKey, seq)
+		if err != nil {
+			return err
+		}
 		if present {
 			// Chain shows PRESENT → a Delete would have succeeded, not
 			// skipped. Any non-skip projection is a legitimate landing.
-			return
+			return nil
 		}
 
 		callback(errorEvent(
@@ -3955,13 +3474,16 @@ func verifyExpectedSkipNotElided(
 
 	case (slices.Contains(expected.reasons, commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS) ||
 		slices.Contains(expected.reasons, commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_NOT_FOUND)) && expected.isAccountTypeOrder:
-		present, _ := mutationStateWithWitness(chainBound.accountTypes[ledger][expected.accountTypeName], seq)
+		present, err := chainBound.accountTypeBefore(ledger, expected.accountTypeName, seq)
+		if err != nil {
+			return err
+		}
 
 		mustBePresent := slices.Contains(expected.reasons, commonpb.ErrorReason_ERROR_REASON_ACCOUNT_TYPE_ALREADY_EXISTS)
 		if present != mustBePresent {
 			// Chain-bound state contradicts the reason that would
 			// have been skipped: no elision to prove.
-			return
+			return nil
 		}
 
 		callback(errorEvent(
@@ -3970,6 +3492,8 @@ func verifyExpectedSkipNotElided(
 			seq, ledger, "", "",
 		))
 	}
+
+	return nil
 }
 
 // elidedReasonForAccountType returns the reason string that would have
@@ -3983,261 +3507,13 @@ func elidedReasonForAccountType(present bool) string {
 	return "ACCOUNT_TYPE_NOT_FOUND"
 }
 
-// idemExpectedKey identifies the frozen idempotency entry an audit outcome
-// should have produced. created_at equals the freezing audit entry's timestamp,
-// so it pins a stored entry to exactly one outcome even when a key is re-frozen
-// after a prior outcome expired.
-type idemExpectedKey struct {
-	keyHash   attributes.U128
-	createdAt uint64
-}
-
-// expectedIdempotency is the SubIdempKeys value re-derived from a hash-chained
-// audit outcome.
-type expectedIdempotency struct {
-	proposalHash []byte
-	expiresAt    uint64
-	failure      bool
-	reason       commonpb.ErrorReason
-	code         string
-	facts        map[string]string
-	firstLog     uint64
-	logCount     uint32
-}
-
-// expectedIdempotencyOutcome re-derives the frozen idempotency value a keyed
-// proposal would have written, from its audit entry + items, as the comparison
-// target for the stored SubIdempKeys projection. ok is false when the proposal
-// froze nothing under its key: an all-replay success (no log produced) or a
-// non-freezable failure (retryable/internal) — neither writes SubIdempKeys. The
-// derivation itself lives in state.IdempotencyValueFromAudit, shared with the
-// backup restore path so the two never diverge.
-func expectedIdempotencyOutcome(entry *auditpb.AuditEntry, items []*auditpb.AuditItem) (expectedIdempotency, bool) {
-	value, ok := state.IdempotencyValueFromAudit(entry, items)
-	if !ok {
-		return expectedIdempotency{}, false
-	}
-
-	exp := expectedIdempotency{
-		proposalHash: value.GetHash(),
-		expiresAt:    value.GetExpiresAt(),
-		firstLog:     value.GetFirstLogSequence(),
-		logCount:     value.GetLogCount(),
-	}
-
-	if f := value.GetFailure(); f != nil {
-		exp.failure = true
-		exp.reason = f.GetReason()
-		exp.code = f.GetCode()
-		exp.facts = f.GetFacts()
-	}
-
-	return exp, true
-}
-
-// collectLiveIdempotencyKeys scans SubIdempKeys and returns the set of
-// (keyHash, createdAt) pairs currently stored in the projection. Malformed
-// keys are left to compareIdempotencyOutcomes to report; iterator or unmarshal
-// errors fail fast.
-func collectLiveIdempotencyKeys(reader dal.PebbleReader) (map[idemExpectedKey]struct{}, error) {
-	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys},
-		UpperBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys + 1},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("scanning idempotency keys: %w", err)
-	}
-	defer func() { _ = iter.Close() }()
-
-	keys := make(map[idemExpectedKey]struct{})
-	for iter.First(); iter.Valid(); iter.Next() {
-		key := iter.Key()
-		if len(key) != 2+16 {
-			continue
-		}
-		var stored commonpb.IdempotencyKeyValue
-		if err := stored.UnmarshalVT(iter.Value()); err != nil {
-			return nil, fmt.Errorf("unmarshalling idempotency value: %w", err)
-		}
-		keys[idemExpectedKey{
-			keyHash:   attributes.U128FromBytes(key[2:18]),
-			createdAt: stored.GetCreatedAt(),
-		}] = struct{}{}
-	}
-	if err := iter.Error(); err != nil {
-		return nil, fmt.Errorf("iterating idempotency keys: %w", err)
-	}
-
-	return keys, nil
-}
-
-// compareIdempotencyOutcomes scans the frozen idempotency entries
-// (SubIdempKeys) and verifies each against the outcome re-derived from the
-// hash-chained audit entry that wrote it. A divergence is a tampered replay
-// cache — left unchecked, a duplicate caller would replay an arbitrary error or
-// wrong log range while Check() passed.
-//
-// Entries are matched by (key hash, created_at). `expected` is complete: the
-// whole audit range is re-derived, and every freeze is written by the same
-// apply as its audit entry. A stored entry matching no freeze is therefore a
-// tampered created_at or a fabricated entry and is reported. When no entry was
-// verified, including the legitimately empty audit range, the expectation is
-// complete and every stored outcome must match one of its entries.
-//
-// This pass verifies the INTEGRITY of the entries that are stored — it does not
-// detect a DELETED entry. A frozen outcome that is simply absent cannot be
-// distinguished from one legitimately evicted at its TTL: eviction is applied by
-// IdempotencyEviction, which writes no audit record (see applyIdempotencyEviction),
-// so the audit log cannot prove an entry "should still be there". Detecting a
-// deleted entry (which would let a retry re-execute instead of replay) is a
-// separate concern out of scope here.
-//
-// Threat model: the check targets an actor with direct disk/Pebble write access
-// to a follower's store, which is where SubIdempKeys lives. The audit entries
-// that anchor the expectation are hash-chain-verified above.
-func (c *Checker) compareIdempotencyOutcomes(
-	reader dal.PebbleReader,
-	expected map[idemExpectedKey]expectedIdempotency,
-	hasVerifiedRange bool,
-	callback func(*servicepb.CheckStoreEvent),
-) error {
-	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys},
-		UpperBound: []byte{dal.ZoneIdempotency, dal.SubIdempKeys + 1},
-	})
-	if err != nil {
-		return fmt.Errorf("scanning idempotency keys: %w", err)
-	}
-
-	defer func() { _ = iter.Close() }()
-
-	for iter.First(); iter.Valid(); iter.Next() {
-		key := iter.Key()
-		if len(key) != 2+16 {
-			callback(errorEvent(
-				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH,
-				fmt.Sprintf("malformed frozen idempotency key %x: expected %d bytes, got %d", key, 2+16, len(key)),
-				0, "", "", "",
-			))
-
-			continue
-		}
-
-		var stored commonpb.IdempotencyKeyValue
-		if err := stored.UnmarshalVT(iter.Value()); err != nil {
-			return fmt.Errorf("unmarshalling idempotency value: %w", err)
-		}
-
-		exp, ok := expected[idemExpectedKey{
-			keyHash:   attributes.U128FromBytes(key[2:18]),
-			createdAt: stored.GetCreatedAt(),
-		}]
-		if !ok {
-			// No matching freeze. `expected` is complete over the verified
-			// range, so a miss is a tampered created_at or a fabricated
-			// entry.
-			if hasVerifiedRange {
-				callback(errorEvent(
-					servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH,
-					fmt.Sprintf("frozen idempotency outcome (created_at=%d) has no matching audit entry — tampered created_at or fabricated entry",
-						stored.GetCreatedAt()),
-					0, "", "", "",
-				))
-			}
-
-			continue
-		}
-
-		if msg := idempotencyMismatch(&stored, exp); msg != "" {
-			callback(errorEvent(
-				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH,
-				fmt.Sprintf("frozen idempotency outcome (created_at=%d) diverges from its audit entry: %s",
-					stored.GetCreatedAt(), msg),
-				0, "", "", "",
-			))
-		}
-	}
-
-	// Pebble reports errors encountered while advancing or reading an iterator
-	// through Iterator.Error after Valid becomes false. Treat that state as a
-	// failed verification: an iterator that stopped early must never be
-	// mistaken for a clean end-of-range scan.
-	if err := iter.Error(); err != nil {
-		return fmt.Errorf("iterating idempotency keys: %w", err)
-	}
-
-	return nil
-}
-
-// idempotencyMismatch returns a human-readable reason the stored frozen outcome
-// diverges from the audit-derived expectation, or "" when they agree.
-func idempotencyMismatch(stored *commonpb.IdempotencyKeyValue, exp expectedIdempotency) string {
-	if !bytes.Equal(stored.GetHash(), exp.proposalHash) {
-		return fmt.Sprintf("proposal hash %x does not match audit-derived %x", stored.GetHash(), exp.proposalHash)
-	}
-
-	if stored.GetExpiresAt() != exp.expiresAt {
-		return fmt.Sprintf("expires_at %d does not match audit-derived %d", stored.GetExpiresAt(), exp.expiresAt)
-	}
-
-	if exp.failure {
-		f := stored.GetFailure()
-		if f != nil {
-			if _, err := domain.FailureFactsFromDetails(f.GetDetails()); err != nil {
-				return fmt.Sprintf("stored invalid typed failure details: %v", err)
-			}
-		}
-		switch {
-		case f == nil:
-			return "stored a success outcome where the audit recorded a failure"
-		case f.GetReason() != exp.reason:
-			return fmt.Sprintf("failure reason %s does not match audit %s", f.GetReason(), exp.reason)
-		case f.GetCode() != exp.code:
-			return "failure code does not match the audit"
-		case !metadataEqual(f.GetFacts(), exp.facts):
-			return "failure facts do not match the audit"
-		default:
-			return ""
-		}
-	}
-
-	switch {
-	case stored.GetFailure() != nil:
-		return "stored a failure outcome where the audit recorded a success"
-	case stored.GetFirstLogSequence() != exp.firstLog || stored.GetLogCount() != exp.logCount:
-		return fmt.Sprintf("log range (first=%d count=%d) does not match audit (first=%d count=%d)",
-			stored.GetFirstLogSequence(), stored.GetLogCount(), exp.firstLog, exp.logCount)
-	default:
-		return ""
-	}
-}
-
-// metadataEqual compares two fact maps treating nil and empty as equal.
-// Protobuf can decode an empty map as nil in either failure projection.
-func metadataEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-
-	for k, v := range a {
-		if b[k] != v {
-			return false
-		}
-	}
-
-	return true
-}
-
 type proposalBoundaryReader struct {
 	auditCursor cursor.Cursor[*auditpb.AuditEntry]
 	tracker     *domainreplay.ProposalBoundaryTracker
 }
 
-func (c *Checker) newProposalBoundaryReader(
-	ctx context.Context,
-	reader dal.PebbleReader,
-) (*proposalBoundaryReader, error) {
-	auditCursor, err := query.ReadAuditEntries(ctx, reader, nil)
+func (c *Checker) newProposalBoundaryReader(reader dal.PebbleReader) (*proposalBoundaryReader, error) {
+	auditCursor, err := openPrimaryAuditEntries(reader)
 	if err != nil {
 		return nil, fmt.Errorf("reading audit entries: %w", err)
 	}
@@ -4322,23 +3598,6 @@ func (c *Checker) compareSchema(ctx context.Context, reader dal.PebbleReader, ex
 	}
 
 	return nil
-}
-
-// seedAccountTypes installs a ledger's initial account types into both the raw
-// map (verified against the stored LedgerInfo in compareAccountTypes) and the
-// compiled map (drives the ephemeral-purge simulation). The raw map is copied
-// so the replay's add/remove mutations don't touch the source. Serves the types
-// carried by CreateLedger.
-func seedAccountTypes(raw map[string]map[string]*commonpb.AccountType, compiled map[string][]accounttype.CompiledType, ledger string, types map[string]*commonpb.AccountType) {
-	if len(types) == 0 {
-		return
-	}
-
-	cloned := make(map[string]*commonpb.AccountType, len(types))
-	maps.Copy(cloned, types)
-
-	raw[ledger] = cloned
-	compiled[ledger] = accounttype.CompileTypes(cloned)
 }
 
 // compareAccountTypes verifies each ledger's stored account types
@@ -4506,149 +3765,6 @@ func errorEventWithTx(errorType servicepb.CheckStoreErrorType, message, ledger s
 	}
 }
 
-// compareReversions verifies the persisted reversion bitsets
-// (ZonePerLedger/SubPLReversions) — the projection the FSM's already-reverted
-// gate reads — against the reverted-transaction set derived from the audit's
-// replayed RevertedTransaction logs. That derivation is complete over the
-// whole history, so the comparison is exact equality both ways: a bit the audit
-// set but the store lost re-admits a double revert (double refund) past the
-// gate, and a stored bit the audit never set silently blocks a legitimate
-// revert.
-//
-// The comparison is driven purely by audit-derived state (knownLedgers,
-// derived): no persisted marker, being itself an unverified projection, may
-// exempt an audit-live ledger from the
-// check. Stored rows for ledgers the audit does not know as live are flagged
-// too: DeleteLedger deletes the rows at apply time on both the live path and
-// the replay, so nothing legitimately lingers. Rows that fail to decode are
-// reported rather than silently narrowing the comparison.
-func (c *Checker) compareReversions(reader dal.PebbleReader, derived map[string]*bitset.Bitset, knownLedgers map[string]struct{}, callback func(*servicepb.CheckStoreEvent)) error {
-	stored, malformed, err := query.ReadReversions(reader)
-	if err != nil {
-		return fmt.Errorf("reading stored reversion bitsets: %w", err)
-	}
-
-	for _, m := range malformed {
-		callback(errorEventWithTx(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH,
-			fmt.Sprintf("malformed reversion row at key %x: %s", m.Key, m.Reason), "", 0))
-	}
-
-	for name := range stored {
-		if _, live := knownLedgers[name]; !live {
-			callback(errorEventWithTx(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH,
-				fmt.Sprintf("stored reversion rows for non-live ledger %q: DeleteLedger removes them at apply, so they are unaudited leftovers", name),
-				name, 0))
-		}
-	}
-
-	for name := range knownLedgers {
-		var derivedWords, storedWords []uint64
-		if bs := derived[name]; bs != nil {
-			derivedWords = bs.Words()
-		}
-
-		if bs := stored[name]; bs != nil {
-			storedWords = bs.Words()
-		}
-
-		words := max(len(derivedWords), len(storedWords))
-		for i := range words {
-			var d, s uint64
-			if i < len(derivedWords) {
-				d = derivedWords[i]
-			}
-
-			if i < len(storedWords) {
-				s = storedWords[i]
-			}
-
-			for diff := d ^ s; diff != 0; diff &= diff - 1 {
-				bit := bits.TrailingZeros64(diff)
-				txID := uint64(i)*64 + uint64(bit) // #nosec G115 -- Both values are nonnegative indexes within a slice of bitset words.
-
-				if d&(1<<bit) != 0 {
-					callback(errorEventWithTx(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH,
-						fmt.Sprintf("reversion bit missing for tx %d in ledger %q: the audit reverts it but the stored bitset does not — the already-reverted gate would re-admit a double revert", txID, name),
-						name, txID))
-				} else {
-					callback(errorEventWithTx(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH,
-						fmt.Sprintf("unaudited reversion bit for tx %d in ledger %q: the stored bitset marks it reverted but no audit-backed revert exists", txID, name),
-						name, txID))
-				}
-			}
-		}
-	}
-
-	return nil
-}
-
-// checkReversionInvariants tracks transaction IDs and validates reversion invariants
-// during log replay.
-func checkReversionInvariants(
-	ledgerName string,
-	seq uint64,
-	payload *commonpb.LedgerLogPayload,
-	knownTxIDs map[string]*bitset.Bitset,
-	revertedTxIDs map[string]*bitset.Bitset,
-	callback func(*servicepb.CheckStoreEvent),
-) {
-	switch p := payload.GetPayload().(type) {
-	case *commonpb.LedgerLogPayload_CreatedTransaction:
-		if p.CreatedTransaction != nil && p.CreatedTransaction.GetTransaction() != nil {
-			trackTxID(knownTxIDs, ledgerName, p.CreatedTransaction.GetTransaction().GetId())
-		}
-
-	case *commonpb.LedgerLogPayload_RevertedTransaction:
-		if p.RevertedTransaction == nil {
-			return
-		}
-
-		revertedID := p.RevertedTransaction.GetRevertedTransactionId()
-
-		// Check that the target transaction exists
-		bs := knownTxIDs[ledgerName]
-		if bs == nil || !bs.Test(revertedID) {
-			callback(errorEventWithTx(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH,
-				fmt.Sprintf("log %d reverts non-existent transaction %d in ledger %q", seq, revertedID, ledgerName),
-				ledgerName, revertedID))
-		}
-
-		// Check that the transaction is not already reverted
-		rbs := revertedTxIDs[ledgerName]
-		if rbs != nil && rbs.Test(revertedID) {
-			callback(errorEventWithTx(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH,
-				fmt.Sprintf("log %d double-reverts transaction %d in ledger %q", seq, revertedID, ledgerName),
-				ledgerName, revertedID))
-		}
-
-		// Mark the transaction as reverted
-		trackTxID(revertedTxIDs, ledgerName, revertedID)
-
-		// Track the revert transaction's own ID
-		if p.RevertedTransaction.GetRevertTransaction() != nil {
-			trackTxID(knownTxIDs, ledgerName, p.RevertedTransaction.GetRevertTransaction().GetId())
-		}
-	}
-}
-
-// normalizeTransactionState replaces an empty metadata map with nil so that
-// proto.Equal treats both representations as equivalent.
-func normalizeTransactionState(s *commonpb.TransactionState) {
-	if s.GetMetadata() != nil && len(s.GetMetadata()) == 0 {
-		s.Metadata = nil
-	}
-}
-
-func trackTxID(m map[string]*bitset.Bitset, ledgerName string, txID uint64) {
-	bs := m[ledgerName]
-	if bs == nil {
-		bs = &bitset.Bitset{}
-		m[ledgerName] = bs
-	}
-
-	bs.Set(txID)
-}
-
 // compareBoundaries verifies each ledger's stored LedgerBoundaries against the
 // checker's re-derivation. Only the id fields (NextTransactionId, NextLogId)
 // are verified here — they come from the completed canonical replay of
@@ -4659,80 +3775,33 @@ func trackTxID(m map[string]*bitset.Bitset, ledgerName string, txID uint64) {
 // longer live on LedgerBoundaries — they moved to the usagestore peer
 // secondary store and are out of main-store checker scope by construction
 // (their integrity is a peer-store rebuild-health concern, not invariant #8).
-func (c *Checker) compareBoundaries(ctx context.Context, reader dal.PebbleReader, expected map[string]*raftcmdpb.LedgerBoundaries, callback func(*servicepb.CheckStoreEvent)) error {
-	stored := make(map[string]*raftcmdpb.LedgerBoundaries)
-
-	iter, err := c.attrs.Boundary.NewStreamingIter(reader, nil)
-	if err != nil {
-		return fmt.Errorf("creating boundary iter: %w", err)
-	}
-
-	for iter.Next() {
-		entry := iter.Entry()
-
-		var lk domain.LedgerKey
-		if err := lk.Unmarshal(entry.CanonicalKey); err != nil {
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH,
-				fmt.Sprintf("stored boundary row has unparsable key %x: %v", entry.CanonicalKey, err), 0, "", "", ""))
-
-			continue
-		}
-
-		stored[lk.Name] = entry.Value
-	}
-
-	if err := iter.Close(); err != nil {
-		return fmt.Errorf("closing boundary iter: %w", err)
-	}
-
-	if err := iter.Err(); err != nil {
-		return fmt.Errorf("boundary iter error: %w", err)
-	}
-
-	for name, exp := range expected {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-
-		st, ok := stored[name]
-		if !ok {
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH,
-				fmt.Sprintf("ledger %q has no stored boundaries (expected nextTransactionId=%d nextLogId=%d)",
-					name, exp.GetNextTransactionId(), exp.GetNextLogId()), 0, name, "", ""))
-
-			continue
-		}
-
-		fields := []struct {
-			field    string
-			expected uint64
-			stored   uint64
-		}{
-			{"nextTransactionId", exp.GetNextTransactionId(), st.GetNextTransactionId()},
-			{"nextLogId", exp.GetNextLogId(), st.GetNextLogId()},
-		}
-
-		for _, f := range fields {
-			if f.expected != f.stored {
+func (c *Checker) compareBoundaries(ctx context.Context, reader dal.PebbleReader, audited dal.OrderedReader, callback func(*servicepb.CheckStoreEvent)) error {
+	return walkAuditProjection(ctx, reader, audited, c.attrs.Boundary,
+		func(key []byte, stored, expected *raftcmdpb.LedgerBoundaries) error {
+			name := string(key)
+			emit := func(message string) {
 				callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH,
-					fmt.Sprintf("ledger %q boundary field %s mismatch: stored %d, expected %d",
-						name, f.field, f.stored, f.expected), 0, name, "", ""))
+					message, 0, name, "", ""))
 			}
-		}
-	}
+			switch {
+			case stored == nil:
+				emit(fmt.Sprintf("ledger %q has no stored boundaries (expected nextTransactionId=%d nextLogId=%d)",
+					name, expected.GetNextTransactionId(), expected.GetNextLogId()))
+			case expected == nil:
+				emit(fmt.Sprintf("stored boundaries for ledger %q have no audit-derived expectation (ledger deleted or never created)", name))
+			default:
+				if stored.GetNextTransactionId() != expected.GetNextTransactionId() {
+					emit(fmt.Sprintf("ledger %q boundary field nextTransactionId mismatch: stored %d, expected %d",
+						name, stored.GetNextTransactionId(), expected.GetNextTransactionId()))
+				}
+				if stored.GetNextLogId() != expected.GetNextLogId() {
+					emit(fmt.Sprintf("ledger %q boundary field nextLogId mismatch: stored %d, expected %d",
+						name, stored.GetNextLogId(), expected.GetNextLogId()))
+				}
+			}
 
-	// A stored boundary row with no audit-derived expectation belongs to a
-	// ledger the audit deleted (the live apply drops the row at delete time)
-	// or never created.
-	for name := range stored {
-		if _, ok := expected[name]; !ok {
-			callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_BOUNDARY_MISMATCH,
-				fmt.Sprintf("stored boundaries for ledger %q have no audit-derived expectation (ledger deleted or never created)", name),
-				0, name, "", ""))
-		}
-	}
-
-	return nil
+			return nil
+		})
 }
 
 // compareReferences verifies the stored reference→txID uniqueness index
@@ -4742,7 +3811,7 @@ func (c *Checker) compareBoundaries(ctx context.Context, reader dal.PebbleReader
 // deleted ledger's claims, but DeleteLedger removes the stored rows at apply.
 // A STORED row for a non-live ledger is flagged for the same reason: nothing
 // legitimately lingers past the same-apply purge.
-func (c *Checker) compareReferences(ctx context.Context, reader dal.PebbleReader, replay *replayStore, knownLedgers map[string]struct{}, callback func(*servicepb.CheckStoreEvent)) error {
+func (c *Checker) compareReferences(ctx context.Context, reader dal.PebbleReader, replay *replayStore, callback func(*servicepb.CheckStoreEvent)) error {
 	parseKey := func(canonicalKey []byte) (domain.TransactionReferenceKey, bool) {
 		var rk domain.TransactionReferenceKey
 		if err := rk.Unmarshal(canonicalKey); err != nil {
@@ -4756,21 +3825,24 @@ func (c *Checker) compareReferences(ctx context.Context, reader dal.PebbleReader
 	}
 
 	err := mergeProjection(ctx, reader, c.attrs.References, replay, replayPrefixReference, "reference", decodeReplayReference,
-		func(rawKey []byte, actual, expected *commonpb.TransactionReferenceValue) {
+		func(rawKey []byte, actual, expected *commonpb.TransactionReferenceValue) error {
 			rk, ok := parseKey(rawKey)
 			if !ok {
-				return
+				return nil
 			}
 
-			_, known := knownLedgers[rk.LedgerName]
-			if !known {
+			life, err := replay.ledgerLife(rk.LedgerName)
+			if err != nil {
+				return err
+			}
+			if life&ledgerLive == 0 {
 				if actual != nil {
 					callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REFERENCE_MISMATCH,
 						fmt.Sprintf("stored reference %q for non-live ledger %q (transaction %d): DeleteLedger removes reference rows at apply, so this is an unaudited leftover",
 							rk.Reference, rk.LedgerName, actual.GetTransactionId()), 0, rk.LedgerName, "", ""))
 				}
 
-				return
+				return nil
 			}
 
 			switch {
@@ -4787,6 +3859,8 @@ func (c *Checker) compareReferences(ctx context.Context, reader dal.PebbleReader
 					fmt.Sprintf("reference %q on ledger %q points at transaction %d, audit assigned it to %d",
 						rk.Reference, rk.LedgerName, actual.GetTransactionId(), expected.GetTransactionId()), 0, rk.LedgerName, "", ""))
 			}
+
+			return nil
 		})
 	if err != nil {
 		return err

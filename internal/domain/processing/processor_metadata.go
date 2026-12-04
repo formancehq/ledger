@@ -41,10 +41,8 @@ func processAddMetadata(ledger string, order *raftcmdpb.SaveMetadataOrder, ctx *
 
 	// Validate account address against account types.
 	if acct, isAcct := order.GetTarget().GetTarget().(*commonpb.Target_Account); isAcct {
-		if compiled := compiledTypesFor(ctx.CompiledTypes, ledger, info); len(compiled) > 0 {
-			if typeErr := validateAccountAgainstAccountTypes(acct.Account.GetAddr(), compiled, info.GetDefaultEnforcementMode()); typeErr != nil {
-				return nil, typeErr
-			}
+		if typeErr := validateProposalAccountAgainstAccountTypes(ctx, ledger, info, acct.Account.GetAddr()); typeErr != nil {
+			return nil, typeErr
 		}
 	}
 
@@ -82,6 +80,12 @@ func processAddMetadata(ledger string, order *raftcmdpb.SaveMetadataOrder, ctx *
 
 		if err != nil {
 			return nil, domain.StoreFailure("getting transaction state", err)
+		}
+
+		if ctx.txMetadata != nil {
+			// Replay records the accepted change from the emitted log.
+			// No handler mutates the field index before the order succeeds.
+			break
 		}
 
 		// Mutate() yields a fresh clone — handlers may freely modify the
@@ -170,16 +174,24 @@ func processDeleteMetadata(ledger string, order *raftcmdpb.DeleteMetadataOrder, 
 			return nil, domain.StoreFailure("getting transaction state for delete", err)
 		}
 
+		if ctx.txMetadata != nil {
+			found, err := ctx.txMetadata.HasTransactionMetadata(txKey, stateReader.GetCreatedByLog(), order.GetKey())
+			if err != nil {
+				return nil, domain.StoreFailure("checking replay transaction metadata", err)
+			}
+			if !found {
+				return nil, transactionMetadataNotFound(txID, order.GetKey())
+			}
+
+			break
+		}
 		state := stateReader.Mutate()
 
 		// Reject a missing key with METADATA_NOT_FOUND (master #492):
 		// callers that delete a key they never set get an explicit
 		// rejection instead of a silent skip.
 		if _, ok := state.GetMetadata()[order.GetKey()]; !ok {
-			return nil, &domain.ErrMetadataNotFound{
-				Target: strconv.FormatUint(txID, 10),
-				Key:    order.GetKey(),
-			}
+			return nil, transactionMetadataNotFound(txID, order.GetKey())
 		}
 
 		delete(state.GetMetadata(), order.GetKey())
@@ -194,4 +206,8 @@ func processDeleteMetadata(ledger string, order *raftcmdpb.DeleteMetadataOrder, 
 			},
 		},
 	}, nil
+}
+
+func transactionMetadataNotFound(txID uint64, field string) *domain.ErrMetadataNotFound {
+	return &domain.ErrMetadataNotFound{Target: strconv.FormatUint(txID, 10), Key: field}
 }

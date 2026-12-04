@@ -18,9 +18,68 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/policyrecord"
 )
 
 const testCacheEpoch uint64 = 1
+
+func TestBuildPreloadsFragmentedLedgerPolicyOnCacheMiss(t *testing.T) {
+	t.Parallel()
+
+	logger := logging.FromContext(logging.TestingContext())
+	meter := noop.NewMeterProvider().Meter("test")
+	store, err := dal.NewStore(t.TempDir(), logger, meter, dal.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	const name = "ledger"
+	info := &commonpb.LedgerInfo{
+		Name:         name,
+		AccountTypes: map[string]*commonpb.AccountType{"canonical": {}},
+		MetadataSchema: &commonpb.MetadataSchema{
+			TransactionFields: map[string]*commonpb.MetadataFieldSchema{"field": {}},
+		},
+	}
+	owner, err := policyrecord.OwnerKey(policyrecord.Canonical, name)
+	require.NoError(t, err)
+	stage := func(dropFields bool) {
+		batch := store.OpenWriteSession()
+		defer func() { require.NoError(t, batch.Cancel()) }()
+		require.NoError(t, batch.PublishFragmentedStorage())
+		manifest, err := policyrecord.Stage(batch, policyrecord.Canonical, name, info)
+		require.NoError(t, err)
+		require.NoError(t, batch.SetBytes(owner, manifest))
+		if dropFields {
+			prefix := []byte{dal.ZonePerLedger, dal.SubPLLedgerPolicy, byte(policyrecord.Canonical)}
+			require.NoError(t, batch.DeleteRangeNoSync(prefix, dal.PrefixUpperBound(prefix)))
+		}
+		require.NoError(t, batch.Commit())
+	}
+	c, err := cache.New(1000, meter)
+	require.NoError(t, err)
+	builder := NewBuilder(node.NewIndexTracker(1), c, attributes.New(), store, nil, logger, 0)
+	needs := NewCoverage()
+	needs.Add(dal.SubAttrLedger, (domain.LedgerKey{Name: name}).Bytes())
+	operations := []WriteOperation{{Coverage: needs}}
+
+	stage(false)
+	func() {
+		build, err := builder.Build(needs, operations)
+		defer build.ReleaseLoaders()
+		require.NoError(t, err)
+		entries := build.ExecutionPlan.GetAttributes()
+		require.Len(t, entries, 1)
+		require.Equal(t, uint32(dal.SubAttrLedger), entries[0].GetAttrCode())
+		decoded := new(commonpb.LedgerInfo)
+		require.NoError(t, decoded.UnmarshalVT(entries[0].GetValue().GetRawValue()))
+		require.True(t, info.EqualVT(decoded))
+	}()
+
+	stage(true)
+	build, err := builder.Build(needs, operations)
+	defer build.ReleaseLoaders()
+	require.ErrorContains(t, err, "incomplete ledger policy fields")
+}
 
 func TestProposalGuard_ReleaseLoaders(t *testing.T) {
 	t.Parallel()

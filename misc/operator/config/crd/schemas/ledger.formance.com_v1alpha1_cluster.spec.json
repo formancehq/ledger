@@ -1075,14 +1075,14 @@
           "type": "integer"
         },
         "blockCacheBytes": {
-          "description": "BlockCacheBytes is the scratch Pebble block cache size in bytes.",
+          "description": "BlockCacheBytes is the audit replay file page cache budget in bytes.",
           "format": "int64",
           "maximum": 1073741824,
           "minimum": 1048576,
           "type": "integer"
         },
         "memTableBytes": {
-          "description": "MemTableBytes is the size of one scratch Pebble memtable in bytes.",
+          "description": "MemTableBytes is the write batch memory budget in bytes before audit replay spills to disk.",
           "format": "int64",
           "maximum": 1073741824,
           "minimum": 1048576,

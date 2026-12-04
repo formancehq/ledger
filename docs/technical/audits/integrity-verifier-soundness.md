@@ -148,6 +148,57 @@ in `auditreplay/replayer_test.go` and the read-through fixture in
 value, tombstone shadowing, and read errors. A scratch read error must not
 silently become a missing row or a healthy verdict.
 
+## Scratch projection comparisons
+
+In `audit_log_evidence.go` and `audit_metadata_timeline.go`, trace every
+witness back to the verified audit item and preserve the fresh-log window.
+The stored log must never seed the skip whitelist or saved-metadata witness.
+Check that a lookup uses a strict predecessor and that replay reconciliation
+removes mutations the skipped order could not have written. In
+`audit_point_evidence.go`, distinguish the lowest claim sequence from the
+first observed owner or revert. Check the append-order regression fixture
+for account types. A scratch read failure must remain a verification error.
+
+For the Numscript, index, ledger metadata and query checkpoint scratch
+projections, trace creation, replacement and deletion before comparing the
+stored and expected physical keys. Volume or metadata contents from a
+stored row cannot justify the expected row. Verify both findings when an
+alias replaces the canonical key. For isolated checkpoint existence, test
+staged-before-scratch precedence and a read error before commit.
+
+Transaction metadata lives in scratch field rows rather than a merge
+history. Verify that compaction retains the effect of deleting a field from
+an earlier flush. A field missing on one side must not be masked by a
+different surplus field or by agreement on the transaction base row.
+For large posting lists, verify the scratch ordinals and require a
+mismatch on permutation. Ledger deletion must clear both scratch keyspaces.
+
+For the independent signing fold, verify that a registration replaces its
+previous parent edge, and that consuming an edge prevents cycles and self
+references from re-enqueuing the key. The scratch findings retain class and
+key order, including malformed-row findings when the audit fold is truncated.
+The canonical audit replayer also uses a scratch signing index. It must
+merge the sorted committed children and the ordered pending overlay exactly
+as live apply does. No stale parent row may survive an upsert; index changes
+and the emitted logs must share a commit.
+
+For the purge buffer, force a spill across multiple ledgers and check the
+pre-purge snapshot before flushing. First-touch ordering and boundary
+semantics must agree between the inline and scratch paths.
+
+In `idempotency_projection.go`, the frozen rows define which (key hash, creation
+time) pairs to retain. Their values do not seed expected outcomes. Only an
+eligible chain-verified audit entry fills a place in the index. Check the
+refreeze, empty-history and tampered-outcome fixtures: a missing audit match
+must not look like legitimate expiry of a row that still exists.
+
+In `reversion_projection.go`, verify the join against sparse persisted words
+and check that a noncanonical row cannot satisfy an expected word. In
+`exclusion_projection.go`, trace the stored and replay-derived write paths
+separately. The ordered comparison must preserve the identity of each color
+bucket and report unmatched tuples on either side. Check scratch I/O errors
+alongside corrupt-input cases: an unreadable index is not evidence of absence.
+
 ## Numscript lifecycle evidence
 
 Trace `numscript_projection.go` together with the selected-log hook in

@@ -175,7 +175,7 @@ func TestDrainFenceRejectsNativePayloads(t *testing.T) {
 	blockedBusiness, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, payloadProposal(t, makeProposal(2, createLedgerOrder("blocked")))))
 	require.NoError(t, err)
 	require.ErrorIs(t, blockedBusiness.Results[0].Error, domain.ErrMaintenanceMode)
-	_, err = query.GetLedgerByName(t.Context(), store, "blocked")
+	_, err = query.GetLedgerByNameFromStore(t.Context(), store, "blocked")
 	require.ErrorIs(t, err, domain.ErrNotFound)
 
 	technical := makeProposal(3)

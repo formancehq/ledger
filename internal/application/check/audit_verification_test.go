@@ -15,7 +15,7 @@ import (
 
 func newCheckerTestAuditReplayer(t *testing.T) *state.AuditReplayer {
 	t.Helper()
-	replayer, err := auditreplay.New(logging.Testing(), checkerTestAuditKey, auditreplay.DefaultConfig())
+	replayer, err := auditreplay.New(t.Context(), logging.Testing(), checkerTestAuditKey, auditreplay.DefaultConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 

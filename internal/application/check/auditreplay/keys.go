@@ -129,7 +129,7 @@ func (s *auditReplayKeys[K, V]) Tombstone(canonical []byte) (attributes.U128, ui
 
 // useScratchReadThrough installs the checker policy on an offline derived
 // registry before its write set is built. The live registry is unaffected.
-func useScratchReadThrough(reg *state.StateRegistry, derived *state.DerivedRegistry, store *dal.Store, config Config) {
+func useScratchReadThrough(reg *state.StateRegistry, derived *state.DerivedRegistry, store dal.PebbleGetter, config Config) {
 	derived.Volumes = newAuditReplayDerivedKeys(reg.Volumes, store, true, config.VolumeBloomBytes)
 	derived.AccountMetadata = newAuditReplayDerivedKeys(reg.AccountMetadata, store, false, config.AccountMetadataBloomBytes)
 	derived.References = newAuditReplayDerivedKeys(reg.References, store, false, config.ReferenceBloomBytes)
@@ -146,7 +146,7 @@ func useScratchReadThrough(reg *state.StateRegistry, derived *state.DerivedRegis
 
 func newAuditReplayDerivedKeys[K attributes.Key, V proto.Message](
 	entry *state.CacheAwareEntry[K, V],
-	store *dal.Store,
+	store dal.PebbleGetter,
 	loadOldOnPut bool,
 	bloomBytes uint64,
 ) *attributes.DerivedKeyStore[K, V] {

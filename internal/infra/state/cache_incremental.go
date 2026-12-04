@@ -102,11 +102,15 @@ func mergeSimpleWithCache[K attributes.Key, V proto.Message](
 	genByte byte,
 	cacheType byte,
 	updates []attributes.Update[K, V],
+	persistCache bool,
 ) error {
 	for _, u := range updates {
 		valueBytes, err := attr.Set(batch, u.CanonicalKey, u.New)
 		if err != nil {
 			return err
+		}
+		if !persistCache {
+			continue
 		}
 
 		if err := writeCacheRaw(batch, genByte, cacheType, u.ID, u.Tag, false, valueBytes); err != nil {
@@ -133,8 +137,9 @@ func flushAttributeAndCache[K attributes.Key, V proto.Message](
 	deletions []attributes.Deletion[K],
 	bloomSlice *[]attributes.U128,
 	label string,
+	persistCache bool,
 ) error {
-	if err := mergeSimpleWithCache(attr, batch, genByte, cacheType, updates); err != nil {
+	if err := mergeSimpleWithCache(attr, batch, genByte, cacheType, updates, persistCache); err != nil {
 		return fmt.Errorf("failed merging %s attributes: %w", label, err)
 	}
 
@@ -145,6 +150,9 @@ func flushAttributeAndCache[K attributes.Key, V proto.Message](
 	for _, deletion := range deletions {
 		if err := attr.Delete(batch, deletion.CanonicalKey); err != nil {
 			return fmt.Errorf("failed deleting %s attribute: %w", label, err)
+		}
+		if !persistCache {
+			continue
 		}
 
 		if err := writeCacheTombstone(batch, genByte, cacheType, deletion.ID, deletion.Tag); err != nil {

@@ -1,7 +1,10 @@
 package state
 
 import (
+	"errors"
+	"fmt"
 	"io"
+	"iter"
 	"math"
 	"os"
 	"testing"
@@ -35,7 +38,7 @@ func newTestAuditReplayerWithInterval(t *testing.T, interval uint64) (*AuditRepl
 	require.NoError(t, err)
 	store, err := dal.NewStore(dir, logging.Testing(), meter, dal.DefaultConfig())
 	require.NoError(t, err)
-	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster", store, c, nil, func() error {
+	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster", store, c, AuditReplaySetup{}, func() error {
 		return os.RemoveAll(dir)
 	})
 	if err != nil {
@@ -220,6 +223,214 @@ func TestAuditReplayerUsesRecoveredQueryCheckpointCounter(t *testing.T) {
 	require.Equal(t, uint64(1), logs[0].GetPayload().GetCreatedQueryCheckpoint().GetCheckpointId())
 }
 
+// A small revoke order can produce a list that grows with earlier proposals.
+// Preserve the order of the derived payload: committed children are sorted,
+// followed by pending children in proposal order.
+func TestAuditReplayerSigningCascadeCanonicalOrder(t *testing.T) {
+	t.Parallel()
+
+	replayer, err := newTestAuditReplayer(t)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+
+	register := func(id, parent string) *raftcmdpb.Order {
+		return &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+			Payload: &raftcmdpb.SystemScopedOrder_RegisterSigningKey{RegisterSigningKey: &raftcmdpb.RegisterSigningKeyOrder{
+				KeyId: id, ParentKeyId: parent, PublicKey: make([]byte, 32),
+			}},
+		}}}
+	}
+	revoke := &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+		Payload: &raftcmdpb.SystemScopedOrder_RevokeSigningKey{RevokeSigningKey: &raftcmdpb.RevokeSigningKeyOrder{KeyId: "root", Cascade: true}},
+	}}}
+
+	const children = 256
+	ts := &commonpb.Timestamp{Data: 1}
+	_, err = replayer.Replay(ts, []*raftcmdpb.Order{register("root", "")})
+	require.NoError(t, err)
+	want := make([]string, children, children+2)
+	for i := children - 1; i >= 0; i-- {
+		want[i] = fmt.Sprintf("key-%04d", i)
+		_, err := replayer.Replay(ts, []*raftcmdpb.Order{register(want[i], "root")})
+		require.NoError(t, err)
+	}
+
+	logs, err := replayer.Replay(ts, []*raftcmdpb.Order{register("pending-z", "root"), register("pending-a", "root"), revoke})
+	require.NoError(t, err)
+	require.Len(t, logs, 3)
+	require.Equal(t, append(want, "pending-z", "pending-a"), logs[2].GetPayload().GetRevokeSigningKey().GetCascadedKeyIds())
+}
+
+type failingSigningStage struct {
+	scratchKey  []byte
+	err         error
+	childrenErr error
+}
+
+func (f failingSigningStage) HasKey(string) (bool, error) { return false, nil }
+func (f failingSigningStage) Children(_ string, visit func(string)) error {
+	if f.childrenErr != nil {
+		visit("child")
+	}
+
+	return f.childrenErr
+}
+
+func (f failingSigningStage) Stage(batch *dal.WriteSession, updates iter.Seq[AuditReplaySigningUpdate]) error {
+	for update := range updates {
+		if err := batch.SetBytes(f.scratchKey, []byte(update.KeyID)); err != nil {
+			return err
+		}
+
+		return f.err
+	}
+
+	return errors.New("no signing update reached the stage")
+}
+
+func TestAuditReplayerCancelsSigningIndexWithFailedProposal(t *testing.T) {
+	t.Parallel()
+
+	meter := noop.NewMeterProvider().Meter("test")
+	store, err := dal.NewStore(t.TempDir(), logging.Testing(), meter, dal.DefaultConfig())
+	require.NoError(t, err)
+	replayCache, err := cache.New(math.MaxUint64, meter)
+	require.NoError(t, err)
+	stage := failingSigningStage{scratchKey: []byte{0xf0, 0}, err: errors.New("signing index stage failed")}
+	r, err := NewAuditReplayer(logging.Testing(), "test", store, replayCache, AuditReplaySetup{SigningIndex: stage}, nil)
+	if err != nil {
+		require.NoError(t, store.Close())
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+
+	_, err = r.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{{
+		Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+			Payload: &raftcmdpb.SystemScopedOrder_RegisterSigningKey{RegisterSigningKey: &raftcmdpb.RegisterSigningKeyOrder{
+				KeyId: "root", PublicKey: make([]byte, 32),
+			}},
+		}},
+	}})
+	require.ErrorIs(t, err, stage.err)
+	staged, err := dal.GetValue(store, stage.scratchKey)
+	require.NoError(t, err)
+	require.Nil(t, staged)
+	reader, err := store.NewDirectReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, reader.Close()) }()
+
+	keys, malformed, err := query.ReadSigningKeys(reader)
+	require.NoError(t, err)
+	require.Empty(t, keys)
+	require.Empty(t, malformed)
+	logs, err := query.ReadLogsSince(t.Context(), reader, 0)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, logs.Close()) }()
+	_, err = logs.Next()
+	require.ErrorIs(t, err, io.EOF)
+}
+
+func TestAuditReplayerRejectsPartialSigningChildrenScan(t *testing.T) {
+	t.Parallel()
+
+	meter := noop.NewMeterProvider().Meter("test")
+	store, err := dal.NewStore(t.TempDir(), logging.Testing(), meter, dal.DefaultConfig())
+	require.NoError(t, err)
+	replayCache, err := cache.New(math.MaxUint64, meter)
+	require.NoError(t, err)
+	scanErr := errors.New("signing child scan failed after its first row")
+	index := failingSigningStage{
+		scratchKey: []byte{0xf0, 0}, err: errors.New("must not stage after scan failure"), childrenErr: scanErr,
+	}
+	r, err := NewAuditReplayer(logging.Testing(), "test", store, replayCache, AuditReplaySetup{SigningIndex: index}, nil)
+	if err != nil {
+		require.NoError(t, store.Close())
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+
+	logs, err := r.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{{
+		Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+			Payload: &raftcmdpb.SystemScopedOrder_RevokeSigningKey{RevokeSigningKey: &raftcmdpb.RevokeSigningKeyOrder{
+				KeyId: "root", Cascade: true,
+			}},
+		}},
+	}})
+	require.ErrorIs(t, err, scanErr)
+	require.Empty(t, logs)
+
+	result, err := r.Finish(t.Context())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, result.Close()) }()
+	_, err = result.Next()
+	require.ErrorIs(t, err, io.EOF)
+}
+
+func TestAuditReplayerChecksCheckpointPresenceOnDisk(t *testing.T) {
+	t.Parallel()
+
+	meter := noop.NewMeterProvider().Meter("test")
+	store, err := dal.NewStore(t.TempDir(), logging.Testing(), meter, dal.DefaultConfig())
+	require.NoError(t, err)
+	replayCache, err := cache.New(math.MaxUint64, meter)
+	require.NoError(t, err)
+	readFailure := errors.New("checkpoint scratch failure")
+	var reads int
+	var failRead bool
+	setup := AuditReplaySetup{
+		ReadLiveCheckpoint: func(id uint64) (bool, error) {
+			reads++
+			if failRead {
+				return false, readFailure
+			}
+			checkpoint, err := query.ReadQueryCheckpoint(store, id)
+
+			return checkpoint != nil, err
+		},
+	}
+	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster", store, replayCache, setup, nil)
+	if err != nil {
+		require.NoError(t, store.Close())
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+
+	create := func() *raftcmdpb.Order {
+		return &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+			Payload: &raftcmdpb.SystemScopedOrder_CreateQueryCheckpoint{CreateQueryCheckpoint: &raftcmdpb.CreateQueryCheckpointOrder{}},
+		}}}
+	}
+	remove := func(id uint64) *raftcmdpb.Order {
+		return &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+			Payload: &raftcmdpb.SystemScopedOrder_DeleteQueryCheckpoint{DeleteQueryCheckpoint: &raftcmdpb.DeleteQueryCheckpointOrder{CheckpointId: id}},
+		}}}
+	}
+
+	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{create(), remove(1)})
+	require.NoError(t, err)
+	require.Len(t, logs, 2)
+	require.Zero(t, reads, "the current proposal's staged create takes precedence")
+
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 2}, []*raftcmdpb.Order{create()})
+	require.NoError(t, err)
+	require.Empty(t, replayer.machine.State.LiveQueryCheckpointIDs)
+
+	failRead = true
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{remove(2)})
+	require.ErrorIs(t, err, readFailure)
+	checkpoint, err := query.ReadQueryCheckpoint(store, 2)
+	require.NoError(t, err)
+	require.NotNil(t, checkpoint, "an unreadable scratch checkpoint must not be deleted")
+
+	failRead = false
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{remove(2)})
+	require.NoError(t, err)
+	require.Equal(t, 2, reads)
+	checkpoint, err = query.ReadQueryCheckpoint(store, 2)
+	require.NoError(t, err)
+	require.Nil(t, checkpoint)
+}
+
 // TestAuditReplayerCompilesScriptsItself: the audit keeps only the business
 // part of an order, so a scripted order the checker re-runs never carries the
 // compiled numscript code. The replay must compile the script itself — for an
@@ -308,11 +519,20 @@ func TestAuditReplayerLedgerBoundaries(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 
-	boundaries, err := replayer.LedgerBoundaries()
-	require.NoError(t, err)
-	require.Empty(t, boundaries)
-
 	const ledger = "mirror-boundaries"
+	readBoundary := func() *raftcmdpb.LedgerBoundaries {
+		t.Helper()
+		reader, err := replayer.store.NewReadHandle()
+		require.NoError(t, err)
+		defer func() { require.NoError(t, reader.Close()) }()
+
+		boundary, err := replayer.machine.Registry.Attrs.Boundary.Get(reader, []byte(ledger))
+		require.NoError(t, err)
+
+		return boundary
+	}
+	require.Nil(t, readBoundary())
+
 	create := createLedgerOrder(ledger)
 	create.GetLedgerScoped().GetCreateLedger().Mode = commonpb.LedgerMode_LEDGER_MODE_MIRROR
 	_, err = replayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{create})
@@ -320,13 +540,11 @@ func TestAuditReplayerLedgerBoundaries(t *testing.T) {
 
 	requireBoundaries := func(nextTx, nextLog, mirrorID uint64) {
 		t.Helper()
-		rows, err := replayer.LedgerBoundaries()
-		require.NoError(t, err)
-		require.Len(t, rows, 1)
-		require.Contains(t, rows, ledger, "export must decode the canonical ledger key")
-		require.Equal(t, nextTx, rows[ledger].GetNextTransactionId())
-		require.Equal(t, nextLog, rows[ledger].GetNextLogId())
-		require.Equal(t, mirrorID, rows[ledger].GetLastMirrorV2LogId())
+		boundary := readBoundary()
+		require.NotNil(t, boundary, "replay must write the canonical ledger key")
+		require.Equal(t, nextTx, boundary.GetNextTransactionId())
+		require.Equal(t, nextLog, boundary.GetNextLogId())
+		require.Equal(t, mirrorID, boundary.GetLastMirrorV2LogId())
 	}
 	requireBoundaries(1, 1, 0)
 
@@ -370,9 +588,7 @@ func TestAuditReplayerLedgerBoundaries(t *testing.T) {
 		}},
 	}})
 	require.NoError(t, err)
-	boundaries, err = replayer.LedgerBoundaries()
-	require.NoError(t, err)
-	require.Empty(t, boundaries, "canonical deletion removes the ledger boundary")
+	require.Nil(t, readBoundary(), "canonical deletion removes the ledger boundary")
 }
 
 func TestAuditReplayerPreservesAccountMetadataCapabilityEra(t *testing.T) {

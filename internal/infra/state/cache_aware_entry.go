@@ -76,18 +76,23 @@ func (c *CacheAwareEntry[K, V]) PutWithCache(
 	return old, idWithTag, nil
 }
 
-// TombstoneCacheOnly records an absent value in the in-memory KeyStore and the
-// 0xFF cache zone without touching the 0xF1 attribute zone. The tombstone keeps
+// TombstoneCacheOnly records an absent value in the in-memory KeyStore and,
+// for live apply, its cache snapshot row. It does not touch the attribute
+// zone. The tombstone keeps
 // the cache populated for co-batched CacheHit proposals while preserving the
 // distinction between a persisted zero-value row and an absent/purged cell.
 func (c *CacheAwareEntry[K, V]) TombstoneCacheOnly(
 	batch *dal.WriteSession,
 	genByte byte,
 	canonical []byte,
+	persistCache bool,
 ) error {
 	id, tag, err := c.store.Tombstone(canonical)
 	if err != nil {
 		return fmt.Errorf("keystore tombstone: %w", err)
+	}
+	if !persistCache {
+		return nil
 	}
 
 	if err := writeCacheTombstone(batch, genByte, c.cacheType, id, tag); err != nil {

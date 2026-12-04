@@ -24,8 +24,8 @@ func registerAuditReplayFlags(cmd *cobra.Command) {
 		bytesize.ByteSizeVar(cmd, new(bytesize.ByteSize), name, bytesize.ByteSize(size), usage) // #nosec G115 -- The hard-coded replay defaults are under 1 GiB.
 	}
 
-	bytesize.ByteSizeVar(cmd, new(bytesize.ByteSize), auditReplayBlockCacheFlag, bytesize.ByteSize(cfg.BlockCacheBytes), "Pebble block-cache size for the checker audit replay store")
-	sizeFlag(auditReplayMemTableFlag, cfg.MemTableBytes, "Size of one Pebble memtable in the checker audit replay store")
+	bytesize.ByteSizeVar(cmd, new(bytesize.ByteSize), auditReplayBlockCacheFlag, bytesize.ByteSize(cfg.BlockCacheBytes), "Page-cache budget for the checker audit replay file")
+	sizeFlag(auditReplayMemTableFlag, cfg.MemTableBytes, "In-memory batch budget before checker audit replay spills to disk")
 	cmd.Flags().Uint64(auditReplayRotationFlag, cfg.RotationInterval, "Number of audited proposals between checker audit replay cache rotations")
 	sizeFlag(auditReplayVolumeBloomFlag, cfg.VolumeBloomBytes, "Checker audit replay Bloom filter size for volumes (0 disables)")
 	sizeFlag(auditReplayMetadataBloomFlag, cfg.AccountMetadataBloomBytes, "Checker audit replay Bloom filter size for account metadata (0 disables)")

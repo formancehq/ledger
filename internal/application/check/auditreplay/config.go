@@ -33,16 +33,16 @@ func DefaultConfig() Config {
 
 func (c Config) Validate() error {
 	const (
-		minPebbleBytes      = 1 << 20
-		maxPebbleBytes      = 1 << 30
+		minScratchBytes     = 1 << 20
+		maxScratchBytes     = 1 << 30
 		maxRotationInterval = 1_000_000_000
 		blockBytes          = blockedbloom.BlockBits / 8
 		maxBloomBytes       = 64 << 20
 	)
-	if c.BlockCacheBytes < minPebbleBytes || c.BlockCacheBytes > maxPebbleBytes {
+	if c.BlockCacheBytes < minScratchBytes || c.BlockCacheBytes > maxScratchBytes {
 		return fmt.Errorf("block-cache-size must be between 1 MiB and 1 GiB, got %d bytes", c.BlockCacheBytes)
 	}
-	if c.MemTableBytes < minPebbleBytes || c.MemTableBytes > maxPebbleBytes {
+	if c.MemTableBytes < minScratchBytes || c.MemTableBytes > maxScratchBytes {
 		return fmt.Errorf("memtable-size must be between 1 MiB and 1 GiB, got %d bytes", c.MemTableBytes)
 	}
 	if c.RotationInterval < 1 || c.RotationInterval > maxRotationInterval {

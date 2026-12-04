@@ -1,9 +1,9 @@
 package check
 
 import (
+	"context"
 	"testing"
 
-	"github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
@@ -96,12 +96,17 @@ func TestCheckerTransactionProjectionLateIteratorFailure(t *testing.T) {
 		wantErr string
 	}{
 		{name: "live", wantErr: "live transaction iterator error: unmarshaling value:"},
-		{name: "replay", wantErr: "closing replay transaction iterator: unknown tx op tag: 0xff"},
+		{name: "replay", wantErr: "closing replay transaction iterator: context canceled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			store, replay := createTestStore(t), newTestReplayStore(t)
+			store := createTestStore(t)
+			replayCtx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			replay, err := newReplayStore(replayCtx)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, replay.Close()) })
 			attrs := attributes.New()
 			batch := store.OpenWriteSession()
 			t.Cleanup(func() { require.NoError(t, batch.Cancel()) })
@@ -118,12 +123,7 @@ func TestCheckerTransactionProjectionLateIteratorFailure(t *testing.T) {
 					_, err := attrs.Transaction.Set(batch, key.Bytes(), &commonpb.TransactionState{CreatedByLog: sequence})
 					require.NoError(t, err)
 				}
-				if tc.name == "replay" && id == 3 {
-					// Use a merge operand so Pebble fails while advancing, before decoding a replay row.
-					require.NoError(t, replay.db.Merge(replayKey(replayPrefixTransaction, key.Bytes()), []byte{0xff}, pebble.NoSync))
-				} else {
-					require.NoError(t, replay.CreateTransaction(key.Bytes(), id, nil, nil, nil, 0))
-				}
+				require.NoError(t, replay.CreateTransaction(key.Bytes(), id, nil, nil, nil, 0))
 			}
 			require.NoError(t, batch.Commit())
 			reader, err := store.NewReadHandle()
@@ -134,6 +134,11 @@ func TestCheckerTransactionProjectionLateIteratorFailure(t *testing.T) {
 			var findings []*servicepb.CheckStoreError
 			checker.compareTransactions(t.Context(), reader, replay, func(event *servicepb.CheckStoreEvent) {
 				findings = append(findings, event.GetError())
+				if tc.name == "replay" && len(findings) == 1 {
+					// Only the scratch cursor fails on its next move. The
+					// comparison context and live cursor remain valid.
+					cancel()
+				}
 			})
 
 			require.Len(t, findings, 2, "keep the first mismatch and iterator error without false findings for the unverified suffix: %v", findings)
@@ -146,4 +151,85 @@ func TestCheckerTransactionProjectionLateIteratorFailure(t *testing.T) {
 			require.Contains(t, findings[1].GetMessage(), tc.wantErr)
 		})
 	}
+}
+
+func TestCheckerTransactionMetadataJoinDetectsMissingAndChangedFields(t *testing.T) {
+	t.Parallel()
+	engine := newTestEngine(t)
+	engine.processAndCommit(createLedgerOrder("test"))
+	for range 3 {
+		engine.processAndCommit(createTransactionWithMetadataOrder("test", true,
+			map[string]string{"env": "prod", "region": "eu"}, nil,
+			newPosting("world", "alice", "USD", 1)))
+	}
+	require.Empty(t, collectCheckErrors(t, engine.store, engine.attrs))
+
+	batch := engine.store.OpenWriteSession()
+	for _, id := range []uint64{1, 2} {
+		key := (domain.TransactionKey{LedgerName: "test", ID: id}).Bytes()
+		row, err := engine.attrs.Transaction.Get(engine.store, key)
+		require.NoError(t, err)
+		if id == 1 {
+			delete(row.GetMetadata(), "env")
+			row.Metadata["other"] = commonpb.NewStringValue("prod")
+		} else {
+			row.Metadata["region"] = commonpb.NewStringValue("us")
+		}
+		_, err = engine.attrs.Transaction.Set(batch, key, row)
+		require.NoError(t, err)
+	}
+	require.NoError(t, batch.Commit())
+
+	got := errorsOfType(collectCheckErrors(t, engine.store, engine.attrs), servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_TRANSACTION_UPDATE_MISMATCH)
+	require.Len(t, got, 2)
+	require.EqualValues(t, 1, got[0].GetTransactionId())
+	require.EqualValues(t, 2, got[1].GetTransactionId())
+}
+
+func TestCheckerTransactionPostingSpillPreservesOrderAndLedgerCleanup(t *testing.T) {
+	t.Parallel()
+	replay, store := newTestReplayStore(t), createTestStore(t)
+	attrs := attributes.New()
+	checker := NewChecker(store, attrs, logging.Testing())
+	key := (domain.TransactionKey{LedgerName: "ledger", ID: 1}).Bytes()
+	postings := make([]*commonpb.Posting, maxInlineTransactionPostings+1)
+	for i := range postings {
+		postings[i] = newPosting("world", "alice", "USD", int64(i+1))
+	}
+	require.NoError(t, replay.CreateTransaction(key, 1, nil, nil, postings, 0))
+
+	state, err := replay.transactionBase(key)
+	require.NoError(t, err)
+	require.Empty(t, state.GetPostings(), "the large list must not be copied to the base")
+
+	check := func(expectedFindings int) {
+		t.Helper()
+
+		batch := store.OpenWriteSession()
+		_, err := attrs.Transaction.Set(batch, key, &commonpb.TransactionState{CreatedByLog: 1, Postings: postings})
+		require.NoError(t, err)
+		require.NoError(t, batch.Commit())
+		reader, err := store.NewReadHandle()
+		require.NoError(t, err)
+		defer func() { require.NoError(t, reader.Close()) }()
+
+		var findings []*servicepb.CheckStoreEvent
+		count := checker.compareTransactions(t.Context(), reader, replay, func(e *servicepb.CheckStoreEvent) {
+			findings = append(findings, e)
+		})
+		require.Equal(t, expectedFindings, count)
+		require.Len(t, findings, expectedFindings)
+		if expectedFindings != 0 {
+			require.EqualValues(t, 1, findings[0].GetError().GetTransactionId())
+			require.Contains(t, findings[0].GetError().GetMessage(), "transaction state mismatch")
+		}
+	}
+	check(0)
+	postings[0], postings[1] = postings[1], postings[0]
+	check(1)
+
+	require.NoError(t, replay.deleteLedgerData("ledger"))
+	require.NoError(t, replay.CreateTransaction(key, 1, nil, nil, postings[:2], 0))
+	postings = postings[:2]
+	check(0)
 }

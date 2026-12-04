@@ -32,6 +32,10 @@ type DerivedRegistry struct {
 	// current proposal. These are flushed to the parent bitset on Merge.
 	PendingReversions []domain.TransactionKey
 
+	// Non-nil only in the isolated audit replayer: the scratch store
+	// supplies the committed base word in place of the live bitset.
+	replayReversionWord func(ledger string, index uint64) (uint64, error)
+
 	// parent is the parent StateRegistry, used to access the authoritative
 	// reversion bitset. We store the registry pointer (not the map) so that
 	// if RecoverState replaces Registry.Reversions after the DerivedRegistry
@@ -79,19 +83,22 @@ func (d *DerivedRegistry) Reset() {
 	d.PendingReversions = d.PendingReversions[:0]
 }
 
-// GetReverted checks pending reversions first, then the parent bitset.
-func (d *DerivedRegistry) GetReverted(key domain.TransactionKey) bool {
-	// Check pending reversions in this proposal
+// GetReverted checks pending reversions before the committed word.
+func (d *DerivedRegistry) GetReverted(key domain.TransactionKey) (bool, error) {
 	if slices.Contains(d.PendingReversions, key) {
-		return true
-	}
-	// Check the authoritative bitset
-	bs, ok := d.parent.Reversions[key.LedgerName]
-	if !ok {
-		return false
+		return true, nil
 	}
 
-	return bs.Test(key.ID)
+	if d.replayReversionWord != nil {
+		word, err := d.replayReversionWord(key.LedgerName, key.ID/64)
+		if err != nil {
+			return false, err
+		}
+
+		return word&(1<<(key.ID%64)) != 0, nil
+	}
+
+	return d.parent.GetReverted(key), nil
 }
 
 // PutReverted adds a transaction key to the pending reversions.

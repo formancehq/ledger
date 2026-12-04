@@ -25,8 +25,19 @@ type vtDeterministicMarshaler interface {
 	MarshalDeterministicVT(dAtA []byte) []byte
 }
 
-// WriteSession provides atomic write operations on the store, backed by a
-// pebble.Batch with NoSync writes.
+type writeBatch interface {
+	Set(key, value []byte, options *pebble.WriteOptions) error
+	Delete(key []byte, options *pebble.WriteOptions) error
+	SingleDelete(key []byte, options *pebble.WriteOptions) error
+	DeleteRange(start, end []byte, options *pebble.WriteOptions) error
+	Commit(options *pebble.WriteOptions) error
+	Len() int
+	Close() error
+}
+
+// WriteSession provides atomic write operations on the primary store,
+// backed by a pebble.Batch with NoSync writes. An isolated replay session
+// can instead stage operations for a disposable store.
 //
 // WriteSession is deliberately write-only: it does not expose Get / NewIter
 // nor implement PebbleGetter / PebbleReader. This makes the invariant "no
@@ -40,11 +51,12 @@ type vtDeterministicMarshaler interface {
 // released batch.
 type WriteSession struct {
 	store          *Store
-	batch          *pebble.Batch
+	batch          writeBatch
 	KeyBuilder     *KeyBuilder
 	protoBuffer    []byte
 	CacheBuffer    []byte // reusable buffer for 0xFF cache zone writes (tag+value)
 	committed      bool
+	scratch        bool
 	marshalOptions proto.MarshalOptions
 }
 
@@ -146,6 +158,9 @@ func (b *WriteSession) Commit() error {
 	err := b.batch.Close()
 	b.batch = nil
 	if err != nil {
+		if b.scratch {
+			return fmt.Errorf("closing committed scratch batch: %w", err)
+		}
 		assert.Unreachable("committed write session batch failed to close", map[string]any{
 			"error": err.Error(),
 		})
@@ -158,7 +173,7 @@ func (b *WriteSession) Commit() error {
 }
 
 // BufferedBytes reports the size of operations staged in this write session.
-// It observes only the in-memory batch and never reads the store.
+// It observes only the staged operations and never reads the store.
 func (b *WriteSession) BufferedBytes() int {
 	if b.batch == nil {
 		return 0

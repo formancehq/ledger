@@ -58,8 +58,10 @@ func derivedLog(id uint64) *commonpb.CreatedQueryCheckpointLog {
 func collectQueryCheckpointEvents(t *testing.T, store *dal.Store, derived map[uint64]*commonpb.CreatedQueryCheckpointLog) []*servicepb.CheckStoreError {
 	t.Helper()
 
-	checker := NewChecker(store, attributes.New(), logging.Testing())
-
+	replay := newTestReplayStore(t)
+	for id, checkpoint := range derived {
+		require.NoError(t, replay.saveCheckpoint(id, checkpoint))
+	}
 	handle, err := store.NewReadHandle()
 	require.NoError(t, err)
 
@@ -67,7 +69,7 @@ func collectQueryCheckpointEvents(t *testing.T, store *dal.Store, derived map[ui
 
 	var got []*servicepb.CheckStoreError
 
-	require.NoError(t, checker.compareQueryCheckpoints(handle, derived, func(event *servicepb.CheckStoreEvent) {
+	require.NoError(t, compareQueryCheckpoints(t.Context(), handle, replay, func(event *servicepb.CheckStoreEvent) {
 		if e, ok := event.GetType().(*servicepb.CheckStoreEvent_Error); ok &&
 			e.Error.GetErrorType() == servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_QUERY_CHECKPOINT_MISMATCH {
 			got = append(got, e.Error)

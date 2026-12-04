@@ -25,6 +25,10 @@ import (
 // KeyStore, SharedState, BloomFilters) remain on Machine — they are not
 // recovered from Pebble at boot and have their own lifecycles.
 type FSMState struct {
+	// fragmentedStorage is the recovered physical layout. It controls only
+	// how already computed state and logs are encoded into Pebble.
+	fragmentedStorage bool
+
 	// Raft / apply progress.
 	LastAppliedIndex     uint64
 	LastAppliedTimestamp uint64
@@ -180,6 +184,12 @@ func (s *FSMState) AppendAuditEntry(hash []byte) (uint64, *domain.ErrSequenceExh
 // current state intact instead of half-written.
 func LoadFSMStateFromStore(reader dal.RecoveryReader, handle *dal.ReadHandle) (*FSMState, error) {
 	s := NewFSMState("")
+
+	fragmented, err := query.FragmentedStorageEnabled(handle)
+	if err != nil {
+		return nil, fmt.Errorf("loading primary storage layout: %w", err)
+	}
+	s.fragmentedStorage = fragmented
 
 	lastAppliedIndex, err := query.ReadLastAppliedIndex(reader)
 	if err != nil {

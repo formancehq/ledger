@@ -1,7 +1,6 @@
 package processing
 
 import (
-	"maps"
 	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -12,7 +11,7 @@ import (
 
 // processAddAccountType adds a new account type to a ledger.
 func processAddAccountType(ledger string, order *raftcmdpb.AddAccountTypeOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	info, loadErr := loadLedger(ctx.Scope, ledger)
+	info, loadErr := loadLedgerReader(ctx.Scope, ledger)
 	if loadErr != nil {
 		return nil, loadErr
 	}
@@ -37,11 +36,11 @@ func processAddAccountType(ledger string, order *raftcmdpb.AddAccountTypeOrder, 
 		return nil, &domain.ErrInvalidPattern{Pattern: at.GetPattern(), Details: err.Error()}
 	}
 
-	if info.AccountTypes == nil {
-		info.AccountTypes = make(map[string]*commonpb.AccountType)
+	exists, typeErr := lookupLedgerAccountType(ctx, ledger, info, at.GetName())
+	if typeErr != nil {
+		return nil, typeErr
 	}
-
-	if _, exists := info.GetAccountTypes()[at.GetName()]; exists {
+	if exists {
 		return nil, &domain.ErrAccountTypeAlreadyExists{Name: at.GetName()}
 	}
 
@@ -50,25 +49,65 @@ func processAddAccountType(ledger string, order *raftcmdpb.AddAccountTypeOrder, 
 	// ErrAccountTypeConflict → AuditFailure) is identical on every replica —
 	// a raw map range could pick a different conflicting type per node
 	// (invariant #2). See EN-1521.
-	for _, existingName := range slices.Sorted(maps.Keys(info.GetAccountTypes())) {
-		existing := info.GetAccountTypes()[existingName]
+	var conflict *domain.ErrAccountTypeConflict
+	check := func(existingName string, existing commonpb.AccountTypeReader) bool {
+		if existing == nil {
+			return true
+		}
 		existingSegments, parseErr := accounttype.ParsePattern(existing.GetPattern())
 		if parseErr != nil {
-			continue
+			return true
 		}
-
-		if accounttype.PatternsConflict(newSegments, existingSegments) {
-			return nil, &domain.ErrAccountTypeConflict{
+		if accounttype.PatternsConflict(newSegments, existingSegments) &&
+			(conflict == nil || existingName < conflict.ExistingName) {
+			conflict = &domain.ErrAccountTypeConflict{
 				NewPattern:      at.GetPattern(),
 				ExistingName:    existingName,
 				ExistingPattern: existing.GetPattern(),
 			}
 		}
+
+		return true
+	}
+	types := info.GetAccountTypes()
+	switch {
+	case ctx.accountTypes != nil:
+		if err := ctx.accountTypes.VisitLedgerAccountTypes(ledger, check); err != nil {
+			return nil, domain.StoreFailure("checking account type conflicts", err)
+		}
+	case types != nil && ctx.auditReplay:
+		// Choose the same lowest-name conflict without sorting or retaining
+		// the names of all existing types.
+		types.Range(check)
+	case types != nil:
+		var names []string
+		types.Range(func(name string, _ commonpb.AccountTypeReader) bool {
+			names = append(names, name)
+
+			return true
+		})
+		slices.Sort(names)
+		for _, existingName := range names {
+			existing, _ := types.Get(existingName)
+			check(existingName, existing)
+			if conflict != nil {
+				break
+			}
+		}
+	}
+	if conflict != nil {
+		return nil, conflict
 	}
 
-	info.AccountTypes[at.GetName()] = at
-	ctx.Scope.Ledgers().Put(domain.LedgerKey{Name: ledger}, info)
-	invalidateCompiledTypes(ctx.CompiledTypes, ledger)
+	if ctx.accountTypes == nil {
+		mutable := info.Mutate()
+		if mutable.AccountTypes == nil {
+			mutable.AccountTypes = make(map[string]*commonpb.AccountType)
+		}
+		mutable.AccountTypes[at.GetName()] = at
+		ctx.Scope.Ledgers().Put(domain.LedgerKey{Name: ledger}, mutable)
+		invalidateCompiledTypes(ctx.CompiledTypes, ledger)
+	}
 
 	return &commonpb.LedgerLogPayload{
 		Payload: &commonpb.LedgerLogPayload_AddedAccountType{
@@ -81,7 +120,7 @@ func processAddAccountType(ledger string, order *raftcmdpb.AddAccountTypeOrder, 
 
 // processRemoveAccountType removes an account type from a ledger.
 func processRemoveAccountType(ledger string, order *raftcmdpb.RemoveAccountTypeOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
-	info, loadErr := loadLedger(ctx.Scope, ledger)
+	info, loadErr := loadLedgerReader(ctx.Scope, ledger)
 	if loadErr != nil {
 		return nil, loadErr
 	}
@@ -100,13 +139,20 @@ func processRemoveAccountType(ledger string, order *raftcmdpb.RemoveAccountTypeO
 		return nil, &domain.ErrInvalidPattern{Pattern: "", Details: "account type name is required"}
 	}
 
-	if _, exists := info.GetAccountTypes()[order.GetName()]; !exists {
+	exists, typeErr := lookupLedgerAccountType(ctx, ledger, info, order.GetName())
+	if typeErr != nil {
+		return nil, typeErr
+	}
+	if !exists {
 		return nil, &domain.ErrAccountTypeNotFound{Name: order.GetName()}
 	}
 
-	delete(info.GetAccountTypes(), order.GetName())
-	ctx.Scope.Ledgers().Put(domain.LedgerKey{Name: ledger}, info)
-	invalidateCompiledTypes(ctx.CompiledTypes, ledger)
+	if ctx.accountTypes == nil {
+		mutable := info.Mutate()
+		delete(mutable.GetAccountTypes(), order.GetName())
+		ctx.Scope.Ledgers().Put(domain.LedgerKey{Name: ledger}, mutable)
+		invalidateCompiledTypes(ctx.CompiledTypes, ledger)
+	}
 
 	return &commonpb.LedgerLogPayload{
 		Payload: &commonpb.LedgerLogPayload_RemovedAccountType{
@@ -115,6 +161,23 @@ func processRemoveAccountType(ledger string, order *raftcmdpb.RemoveAccountTypeO
 			},
 		},
 	}, nil
+}
+
+func lookupLedgerAccountType(ctx *Context, ledger string, info commonpb.LedgerInfoReader, name string) (bool, domain.Describable) {
+	if ctx.accountTypes != nil {
+		found, err := ctx.accountTypes.LedgerAccountTypeExists(ledger, name)
+		if err != nil {
+			return false, domain.StoreFailure("loading account type", err)
+		}
+
+		return found, nil
+	}
+	if info.GetAccountTypes() == nil {
+		return false, nil
+	}
+	_, found := info.GetAccountTypes().Get(name)
+
+	return found, nil
 }
 
 // validatePostingsAgainstAccountTypes validates postings against account types.
@@ -171,6 +234,94 @@ func validateAccountAgainstAccountTypes(
 	if accounttype.FindMatchingType(address, compiled) == nil {
 		if defaultMode == commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT {
 			return &domain.ErrAccountNotMatchingType{Address: address}
+		}
+	}
+
+	return nil
+}
+
+// validateProposalPostingsAgainstAccountTypes keeps the live compiled cache,
+// while the isolated checker needs only one compiled rule at a time.
+func validateProposalPostingsAgainstAccountTypes(ctx *Context, ledger string, info commonpb.LedgerInfoReader, postings []*commonpb.Posting) domain.Describable {
+	if info == nil {
+		return nil
+	}
+	if !ctx.auditReplay {
+		return validatePostingsAgainstAccountTypes(postings, compiledTypesFor(ctx.CompiledTypes, ledger, info), info.GetDefaultEnforcementMode())
+	}
+	if info.GetDefaultEnforcementMode() != commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT {
+		return nil
+	}
+	addresses := make([]string, 0, len(postings)*2)
+	for _, posting := range postings {
+		addresses = append(addresses, posting.GetSource(), posting.GetDestination())
+	}
+
+	return validateAddressesWithTypeReader(ctx, ledger, addresses, info.GetAccountTypes())
+}
+
+func validateProposalAccountAgainstAccountTypes(ctx *Context, ledger string, info commonpb.LedgerInfoReader, address string) domain.Describable {
+	if info == nil {
+		return nil
+	}
+	if !ctx.auditReplay {
+		return validateAccountAgainstAccountTypes(address, compiledTypesFor(ctx.CompiledTypes, ledger, info), info.GetDefaultEnforcementMode())
+	}
+	if info.GetDefaultEnforcementMode() != commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT {
+		return nil
+	}
+
+	return validateAddressesWithTypeReader(ctx, ledger, []string{address}, info.GetAccountTypes())
+}
+
+func validateAddressesWithTypeReader(ctx *Context, ledger string, addresses []string, definitions commonpb.LedgerInfo_AccountTypesMapReader) domain.Describable {
+	if ctx.accountTypes == nil && (definitions == nil || definitions.Len() == 0) {
+		return nil
+	}
+	matched := make(map[string]bool)
+	for _, address := range addresses {
+		if address != "world" {
+			matched[address] = false
+		}
+	}
+	remaining := len(matched)
+	if remaining == 0 {
+		return nil
+	}
+	anyValid := false
+	visit := func(_ string, def commonpb.AccountTypeReader) bool {
+		if def == nil {
+			return true
+		}
+		rule, valid := accounttype.CompileType(def)
+		if !valid {
+			return true
+		}
+		anyValid = true
+		for address, found := range matched {
+			if !found {
+				if _, hit := accounttype.MatchAddress(address, rule.Segments); hit {
+					matched[address] = true
+					remaining--
+				}
+			}
+		}
+
+		return remaining != 0
+	}
+	if ctx.accountTypes != nil {
+		if err := ctx.accountTypes.VisitLedgerAccountTypes(ledger, visit); err != nil {
+			return domain.StoreFailure("matching replay account types", err)
+		}
+	} else {
+		definitions.Range(visit)
+	}
+	if anyValid && remaining != 0 {
+		// Preserve the original first failure in proposal address order.
+		for _, address := range addresses {
+			if address != "world" && !matched[address] {
+				return &domain.ErrAccountNotMatchingType{Address: address}
+			}
 		}
 	}
 

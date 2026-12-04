@@ -3,7 +3,6 @@ package attributes
 import (
 	"fmt"
 
-	"github.com/cockroachdb/pebble/v2"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -25,7 +24,7 @@ import (
 //	if err := iter.Err(); err != nil { return err }
 type StreamingIter[V proto.Message] struct {
 	ab         accumulatorBase[V]
-	iter       *pebble.Iterator
+	iter       dal.OrderedIterator
 	started    bool
 	flushed    bool
 	current    *ComputedEntry[V]
@@ -39,6 +38,12 @@ type StreamingIter[V proto.Message] struct {
 // of this attribute type.
 // Thread-safe: allocates its own iterator and buffer for concurrent access.
 func (a *Attribute[V]) NewStreamingIter(reader dal.PebbleReader, canonicalPrefix []byte) (*StreamingIter[V], error) {
+	return a.NewOrderedStreamingIter(dal.OrderedPebble(reader), canonicalPrefix)
+}
+
+// NewOrderedStreamingIter scans the same computed rows from any ordered
+// reader, including the checker's isolated replay.
+func (a *Attribute[V]) NewOrderedStreamingIter(reader dal.OrderedReader, canonicalPrefix []byte) (*StreamingIter[V], error) {
 	// Bounds include the attrType byte so Pebble only scans entries of this type.
 	// Lower: [0xF1][attrType][canonicalPrefix]
 	lowerBound := make([]byte, 2+len(canonicalPrefix))
@@ -58,10 +63,7 @@ func (a *Attribute[V]) NewStreamingIter(reader dal.PebbleReader, canonicalPrefix
 		upperBound = []byte{dal.ZoneAttributes, a.prefix + 1}
 	}
 
-	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: lowerBound,
-		UpperBound: upperBound,
-	})
+	iter, err := reader.OpenScan(lowerBound, upperBound)
 	if err != nil {
 		return nil, fmt.Errorf("creating iterator for streaming scan: %w", err)
 	}

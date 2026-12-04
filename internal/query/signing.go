@@ -35,6 +35,22 @@ type MalformedSigningKeyRow struct {
 // ed25519PublicKeySize is the size of an Ed25519 public key in bytes.
 const ed25519PublicKeySize = 32
 
+// ShortSigningKeyValue is the reason reported for a truncated public key.
+const ShortSigningKeyValue = "value shorter than an Ed25519 public key"
+
+// DecodeSigningKeyValue decodes the stored format, preserving optional legacy
+// parent IDs. The returned fields do not alias the caller's iterator buffer.
+func DecodeSigningKeyValue(value []byte) (SigningKeyEntry, bool) {
+	if len(value) < ed25519PublicKeySize {
+		return SigningKeyEntry{}, false
+	}
+
+	return SigningKeyEntry{
+		PublicKey:   append([]byte(nil), value[:ed25519PublicKeySize]...),
+		ParentKeyID: string(value[ed25519PublicKeySize:]),
+	}, true
+}
+
 // ReadSigningKeys loads all signing keys from the given reader.
 // Returns a map of keyID → SigningKeyEntry.
 // Backward-compatible: values of exactly 32 bytes have no parent (root keys).
@@ -65,30 +81,23 @@ func ReadSigningKeys(reader dal.PebbleReader) (map[string]SigningKeyEntry, []Mal
 			return nil, nil, fmt.Errorf("reading signing key value: %w", err)
 		}
 
-		// Guard before slicing: value[:32] is bounds-checked before copy runs, so
-		// a short row would panic here rather than truncate.
-		if len(value) < ed25519PublicKeySize {
+		entry, ok := DecodeSigningKeyValue(value)
+		if !ok {
 			malformed = append(malformed, MalformedSigningKeyRow{
 				KeyID:       keyID,
 				Key:         append([]byte(nil), key...),
 				ValueLength: len(value),
-				Reason:      "value shorter than an Ed25519 public key",
+				Reason:      ShortSigningKeyValue,
 			})
 
 			continue
 		}
 
-		entry := SigningKeyEntry{
-			PublicKey: make([]byte, ed25519PublicKeySize),
-		}
-		copy(entry.PublicKey, value[:ed25519PublicKeySize])
-
-		// Backward-compatible: bytes after 32 = parentKeyID
-		if len(value) > ed25519PublicKeySize {
-			entry.ParentKeyID = string(value[ed25519PublicKeySize:])
-		}
-
 		keys[keyID] = entry
+	}
+
+	if err := iter.Error(); err != nil {
+		return nil, nil, fmt.Errorf("iterating signing keys: %w", err)
 	}
 
 	return keys, malformed, nil

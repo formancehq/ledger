@@ -20,7 +20,7 @@ type blake3HashGenerator struct {
 
 func newBLAKE3HashGenerator(auditKey string) *blake3HashGenerator {
 	g := &blake3HashGenerator{
-		key: blake3.Sum256([]byte(blake3AuditKeyContext + auditKey)),
+		key: deriveBLAKE3AuditKey(auditKey),
 	}
 	g.pool.New = func() any {
 		// NewKeyed only errors on key-length mismatch, impossible here
@@ -31,6 +31,10 @@ func newBLAKE3HashGenerator(auditKey string) *blake3HashGenerator {
 	}
 
 	return g
+}
+
+func deriveBLAKE3AuditKey(auditKey string) [32]byte {
+	return blake3.Sum256([]byte(blake3AuditKeyContext + auditKey))
 }
 
 func (g *blake3HashGenerator) Compute(buf []byte, lastHash []byte, slices [][]byte) ([]byte, []byte) {

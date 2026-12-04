@@ -257,10 +257,12 @@ const (
 
 // Per-ledger sub-prefixes (zone 0x03).
 const (
-	SubPLReversions       byte = 0x01
-	SubPLPreparedQuery    byte = 0x02
-	SubPLMirrorSourceHead byte = 0x03
-	SubPLMirrorStatus     byte = 0x04
+	SubPLReversions          byte = 0x01
+	SubPLPreparedQuery       byte = 0x02
+	SubPLMirrorSourceHead    byte = 0x03
+	SubPLMirrorStatus        byte = 0x04
+	SubPLLedgerPolicy        byte = 0x05 // split LedgerInfo fields, keyed by projection and ledger
+	SubPLTransactionMetadata byte = 0x06 // split TransactionState fields, keyed by transaction and field name
 )
 
 // History sub-prefixes (zone 0x04).
@@ -269,6 +271,7 @@ const (
 	SubHistoryAudit           byte = 0x02
 	SubHistoryAuditItem       byte = 0x03 // [ZoneHistory][SubHistoryAuditItem][audit_seq BE 8][order_idx BE 4] → AuditItem
 	SubHistoryAppliedProposal byte = 0x04 // [ZoneHistory][SubHistoryAppliedProposal][applied_proposal_seq BE 8] → AppliedProposal
+	SubHistoryLogFragment     byte = 0x05 // [ZoneHistory][SubHistoryLogFragment][log_seq BE 8][ordinal BE 8] → log fields
 )
 
 // Idempotency sub-prefixes (zone 0x05).
@@ -340,6 +343,11 @@ const (
 	// SubGlobForceRemoveIntent stores the leader-local recovery intent before
 	// an unlogged force removal mutates Raft membership.
 	SubGlobForceRemoveIntent byte = 0x19
+	// SubGlobFragmentedStorageMigration is a ZoneGlobal barrier carrying the
+	// conversion phase and resume key. An unpublished store cannot be restored.
+	SubGlobFragmentedStorageMigration byte = 0x1A
+	// SubGlobStorageLayout describes the published business rows in ZoneGlobal.
+	SubGlobStorageLayout byte = 0x1B
 )
 
 // ClusterTransient sub-prefixes (zone 0x07).
@@ -1542,8 +1550,14 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	oldDB := s.db
 
 	var preservedConfig []byte
+	liveLayout := LegacyStorageLayout
 
 	if oldDB != nil {
+		var err error
+		liveLayout, err = ReadStorageLayout(oldDB)
+		if err != nil {
+			return fmt.Errorf("validating live storage layout before checkpoint restore: %w", err)
+		}
 		if value, closer, getErr := oldDB.Get([]byte{ZoneClusterPersistent, SubGlobPersistedConfig}); getErr == nil {
 			preservedConfig = append([]byte(nil), value...)
 			_ = closer.Close()
@@ -1636,6 +1650,13 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	}
 
 	s.db = newDB
+	stagedLayout, err := ReadStorageLayout(newDB)
+	if err != nil {
+		return rollback(fmt.Errorf("validating staged checkpoint storage layout: %w", err))
+	}
+	if liveLayout == FragmentedStorageLayout && stagedLayout == LegacyStorageLayout {
+		return rollback(errors.New("staged checkpoint would downgrade the published storage layout"))
+	}
 
 	// Step 6: re-write this node's persisted config and re-checkpoint
 	// (still inside the staging directory).
@@ -1748,16 +1769,23 @@ func WithResetFunc(fn func(proto.Message)) ProtoCursorOption {
 
 // ProtoCursor implements Cursor[T] for Pebble where T is a proto.Message pointer.
 type ProtoCursor[T proto.Message] struct {
-	iter      *pebble.Iterator
+	iter      OrderedIterator
 	started   bool
 	elemTyp   reflect.Type
 	reuse     bool
 	resetFunc func(proto.Message)
 	hasItem   bool
 	item      T // reused when reuse=true
+	decode    func(key, value []byte, into T) error
 }
 
-func NewProtoCursor[T proto.Message](iter *pebble.Iterator, opts ...ProtoCursorOption) *ProtoCursor[T] {
+func NewProtoCursor[T proto.Message](iter OrderedIterator, opts ...ProtoCursorOption) *ProtoCursor[T] {
+	return NewDecodingProtoCursor[T](iter, nil, opts...)
+}
+
+// NewDecodingProtoCursor uses a key-aware decoder for records that may refer
+// to other rows. It retains the reset and reuse contract of NewProtoCursor.
+func NewDecodingProtoCursor[T proto.Message](iter OrderedIterator, decoder func(key, value []byte, into T) error, opts ...ProtoCursorOption) *ProtoCursor[T] {
 	var cfg protoCursorConfig
 	for _, o := range opts {
 		o(&cfg)
@@ -1770,6 +1798,7 @@ func NewProtoCursor[T proto.Message](iter *pebble.Iterator, opts ...ProtoCursorO
 		elemTyp:   reflect.TypeOf(zero).Elem(),
 		reuse:     cfg.reuse,
 		resetFunc: cfg.resetFunc,
+		decode:    decoder,
 	}
 }
 
@@ -1814,6 +1843,14 @@ func (c *ProtoCursor[T]) Next() (T, error) {
 			c.item = item
 			c.hasItem = true
 		}
+	}
+
+	if c.decode != nil {
+		if err := c.decode(c.iter.Key(), value, item); err != nil {
+			return zero, fmt.Errorf("unmarshaling: %w", err)
+		}
+
+		return item, nil
 	}
 
 	// Fast path: vtprotobuf UnmarshalVT avoids reflection-based decoding.

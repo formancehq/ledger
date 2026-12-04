@@ -216,7 +216,7 @@ func TestValidateOrPersistConfig_ForcedIdentityPreservesMetadataGuard(t *testing
 					store := newTestStore(t)
 					logger := logging.Testing()
 					cfg := validBaseConfig()
-					require.NoError(t, ValidateOrPersistConfig(store, cfg, logger, false))
+					require.NoError(t, ValidateOrPersistConfig(t.Context(), store, cfg, logger, false))
 					original, err := LoadPersistedConfig(store)
 					require.NoError(t, err)
 					commitPolicy(t, store, &commonpb.ClusterPolicy{Revision: 2, QueryCheckpointLimit: 10})
@@ -226,7 +226,7 @@ func TestValidateOrPersistConfig_ForcedIdentityPreservesMetadataGuard(t *testing
 						cfg.ClusterID += "-changed"
 					}
 					cfg.ClusterPolicyRevision = revision
-					err = ValidateOrPersistConfig(store, cfg, logger, true)
+					err = ValidateOrPersistConfig(t.Context(), store, cfg, logger, true)
 					require.ErrorContains(t, err, "--cluster-policy-revision")
 					persisted, err := LoadPersistedConfig(store)
 					require.NoError(t, err)
@@ -236,7 +236,7 @@ func TestValidateOrPersistConfig_ForcedIdentityPreservesMetadataGuard(t *testing
 					// The same override succeeds once the desired policy can replace the
 					// incomplete committed policy, and only then persists the new identity.
 					cfg.ClusterPolicyRevision = 3
-					require.NoError(t, ValidateOrPersistConfig(store, cfg, logger, true))
+					require.NoError(t, ValidateOrPersistConfig(t.Context(), store, cfg, logger, true))
 					persisted, err = LoadPersistedConfig(store)
 					require.NoError(t, err)
 					require.Equal(t, cfg.RaftConfig.NodeID, persisted.GetNodeId())

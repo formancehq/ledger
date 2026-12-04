@@ -1,9 +1,7 @@
 package auditreplay
 
 import (
-	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,7 +21,7 @@ func TestAuditReplayerCacheRotationReloadsFromScratchStore(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.RotationInterval = 1
-	replayer, replayCache, err := newInDirectory(logging.Testing(), "test-cluster", cfg, t.TempDir())
+	replayer, replayCache, err := newInDirectory(t.Context(), logging.Testing(), "test-cluster", cfg, t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 
@@ -94,11 +92,11 @@ func TestAuditReplayerCacheRotationReloadsFromScratchStore(t *testing.T) {
 	require.Equal(t, "150", gotIn.String())
 }
 
-func TestAuditReplayerDisablesWAL(t *testing.T) {
+func TestAuditReplayerDoesNotOpenPebble(t *testing.T) {
 	t.Parallel()
 
 	replayDir := t.TempDir()
-	replayer, _, err := newInDirectory(logging.Testing(), "test-cluster", DefaultConfig(), replayDir)
+	replayer, _, err := newInDirectory(t.Context(), logging.Testing(), "test-cluster", DefaultConfig(), replayDir)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 
@@ -111,23 +109,12 @@ func TestAuditReplayerDisablesWAL(t *testing.T) {
 	}})
 	require.NoError(t, err)
 
-	err = filepath.WalkDir(replayDir, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".log") {
-			info, err := entry.Info()
-			if err != nil {
-				return err
-			}
-			if info.Size() != 0 {
-				return fmt.Errorf("unexpected WAL contents in %s", path)
-			}
-		}
-
-		return nil
-	})
+	entries, err := os.ReadDir(replayDir)
 	require.NoError(t, err)
+	require.Len(t, entries, 2, "only the ordered state and expected log spool may remain")
+	names := []string{entries[0].Name(), entries[1].Name()}
+	require.True(t, strings.HasPrefix(names[0], "expected-logs-"))
+	require.True(t, strings.HasPrefix(names[1], "ordered-"))
 }
 
 func TestAuditReplayerConfiguredRotationWithoutBloom(t *testing.T) {
@@ -136,7 +123,7 @@ func TestAuditReplayerConfiguredRotationWithoutBloom(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.RotationInterval = 1
 	cfg.OtherBloomBytes = 0
-	replayer, replayCache, err := newInDirectory(logging.Testing(), "test-cluster", cfg, t.TempDir())
+	replayer, replayCache, err := newInDirectory(t.Context(), logging.Testing(), "test-cluster", cfg, t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 

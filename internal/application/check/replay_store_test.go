@@ -1,16 +1,15 @@
 package check
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
-	"github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // decodeReplayMetaValue unmarshals the MetadataValue stored after the flag byte.
@@ -26,7 +25,7 @@ func decodeReplayMetaValue(t *testing.T, val []byte) *commonpb.MetadataValue {
 func newTestReplayStore(t *testing.T) *replayStore {
 	t.Helper()
 
-	rs, err := newReplayStore()
+	rs, err := newReplayStore(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = rs.Close() })
 
@@ -49,9 +48,9 @@ func strMetaMap(entries ...string) map[string]*commonpb.MetadataValue {
 func readVolume(t *testing.T, rs *replayStore, canonicalKey []byte) *raftcmdpb.VolumePair {
 	t.Helper()
 
-	val, closer, err := rs.db.Get(replayKey(replayPrefixVolume, canonicalKey))
+	val, found, err := rs.db.Get(replayKey(replayPrefixVolume, canonicalKey))
 	require.NoError(t, err)
-	defer func() { _ = closer.Close() }()
+	require.True(t, found)
 
 	pair, err := decodeReplayVolumePair(val)
 	require.NoError(t, err)
@@ -59,22 +58,30 @@ func readVolume(t *testing.T, rs *replayStore, canonicalKey []byte) *raftcmdpb.V
 	return pair
 }
 
-// readTransaction reads the merged TransactionState for the given canonical key.
+// readTransaction assembles a transaction only for the test assertions.
 func readTransaction(t *testing.T, rs *replayStore, canonicalKey []byte) *commonpb.TransactionState {
 	t.Helper()
 
-	val, closer, err := rs.db.Get(replayKey(replayPrefixTransaction, canonicalKey))
+	state, err := rs.transactionBase(canonicalKey)
 	require.NoError(t, err)
-	defer func() { _ = closer.Close() }()
+	require.NotNil(t, state)
 
-	// Values are prefixed with txOpFinalized tag from the merger's Finish output.
-	require.NotEmpty(t, val)
-	require.Equal(t, byte(txOpFinalized), val[0], "expected txOpFinalized prefix")
+	prefix := transactionMetadataPrefix(canonicalKey)
+	rows := rs.db.Iter(prefix, dal.PrefixUpperBound(prefix))
+	defer func() { require.NoError(t, rows.Close()) }()
+	for valid := rows.First(); valid; valid = rows.Next() {
+		value := &commonpb.MetadataValue{}
+		raw, err := rows.ValueAndErr()
+		require.NoError(t, err)
+		require.NoError(t, value.UnmarshalVT(raw))
+		if state.Metadata == nil {
+			state.Metadata = map[string]*commonpb.MetadataValue{}
+		}
+		state.Metadata[string(rows.Key()[len(prefix):])] = value
+	}
+	require.NoError(t, rows.Error())
 
-	var state commonpb.TransactionState
-	require.NoError(t, state.UnmarshalVT(val[1:]))
-
-	return &state
+	return state
 }
 
 func TestReplayStoreVolumeSingleDelta(t *testing.T) {
@@ -105,74 +112,64 @@ func TestReplayStoreVolumeAccumulation(t *testing.T) {
 	require.Equal(t, "100", pair.GetOutput().ToBigInt().String())
 }
 
-func TestReplayStoreMaterializedVolumeStillAcceptsDeltasMovesAndDeletes(t *testing.T) {
+func TestReplayStoreVolumeDeltaWrapsAt256Bits(t *testing.T) {
+	t.Parallel()
+
+	rs := newTestReplayStore(t)
+	key := []byte("volume")
+	maxVolume := new(big.Int).Lsh(big.NewInt(1), 256)
+	maxVolume.Sub(maxVolume, big.NewInt(1))
+	require.NoError(t, rs.AddVolumeDelta(key, maxVolume, big.NewInt(1)))
+	require.NoError(t, rs.AddVolumeDelta(key, big.NewInt(2), maxVolume))
+
+	in, out, found, err := rs.getPostCommitVolumeU256(key)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "1", in.Dec())
+	require.True(t, out.IsZero())
+}
+
+func TestReplayStoreCumulativeVolumeAcceptsDeltasMovesAndDeletes(t *testing.T) {
 	t.Parallel()
 
 	rs := newTestReplayStore(t)
 	key := domain.NewVolumeKey("ledger", "old", "USD", "").Bytes()
 	moved := domain.NewVolumeKey("ledger", "new", "USD", "").Bytes()
-	readSteps := func(key []byte) int {
+	readPair := func(key []byte) *raftcmdpb.VolumePair {
 		t.Helper()
-		iter, err := rs.db.NewIter(nil)
+		value, err := rs.GetVolume(key)
 		require.NoError(t, err)
-		defer func() { require.NoError(t, iter.Close()) }()
-		rawKey := replayKey(replayPrefixVolume, key)
-		found := iter.SeekGE(rawKey)
-		require.NoError(t, iter.Error())
-		require.True(t, found)
-		require.Equal(t, rawKey, iter.Key())
-
-		return iter.Stats().ForwardStepCount[pebble.InternalIterCall]
-	}
-	fold := func(key []byte) *raftcmdpb.VolumePair {
-		t.Helper()
-		for range replayVolumeReadsPerFold - 1 {
-			_, err := rs.getPostCommitVolume(key)
-			require.NoError(t, err)
-		}
-		// In the active memtable, resolving a merge walks back over older
-		// entries. A materialized value stops at the initial seek. Check
-		// before flushing, which could collapse the operands on its own.
-		require.Positive(t, readSteps(key), "reads below the threshold still resolve merge operands")
-		value, err := rs.getPostCommitVolume(key)
-		require.NoError(t, err)
-		require.Zero(t, readSteps(key), "the threshold read must shadow the older merge operands")
 
 		return value
 	}
-	value, err := rs.getPostCommitVolume(key)
-	require.NoError(t, err)
+	value := readPair(key)
 	require.Nil(t, value)
 
 	require.NoError(t, rs.AddVolumeDelta(key, big.NewInt(100), big.NewInt(10)))
 	require.NoError(t, rs.AddVolumeDelta(key, big.NewInt(5), big.NewInt(20)))
-	value = fold(key)
+	value = readPair(key)
 	require.Equal(t, "105", value.GetInput().ToBigInt().String())
 	require.Equal(t, "30", value.GetOutput().ToBigInt().String())
 
-	require.NoError(t, rs.db.Flush())
 	require.NoError(t, rs.AddVolumeDelta(key, big.NewInt(3), big.NewInt(7)))
 	require.NoError(t, rs.AddVolumeDelta(moved, big.NewInt(11), big.NewInt(2)))
 	require.NoError(t, rs.MoveVolume(key, moved))
-	value = fold(moved)
+	value = readPair(moved)
 	require.Equal(t, "119", value.GetInput().ToBigInt().String())
 	require.Equal(t, "39", value.GetOutput().ToBigInt().String())
 
-	value, err = rs.GetVolume(key)
-	require.NoError(t, err)
+	value = readPair(key)
 	require.Nil(t, value, "a moved volume must not reappear")
 	require.NoError(t, rs.DeleteVolume(moved))
-	value, err = rs.getPostCommitVolume(moved)
-	require.NoError(t, err)
+	value = readPair(moved)
 	require.Nil(t, value, "reading an absent volume must not recreate it")
 
 	require.NoError(t, rs.AddVolumeDelta(moved, big.NewInt(2), big.NewInt(0)))
-	value = fold(moved)
+	value = readPair(moved)
 	require.Equal(t, "2", value.GetInput().ToBigInt().String())
 	require.NoError(t, rs.deleteLedgerData("ledger"))
 	require.NoError(t, rs.AddVolumeDelta(moved, big.NewInt(3), big.NewInt(0)))
-	value, err = rs.GetVolume(moved)
-	require.NoError(t, err)
+	value = readPair(moved)
 	require.Equal(t, "3", value.GetInput().ToBigInt().String(), "a new ledger volume must not inherit the deleted base")
 }
 
@@ -203,9 +200,9 @@ func TestReplayStoreMetadataSetAndRead(t *testing.T) {
 
 	require.NoError(t, rs.SetMetadata(key, commonpb.NewStringValue("admin")))
 
-	val, closer, err := rs.db.Get(replayKey(replayPrefixMetadata, key))
+	val, found, err := rs.db.Get(replayKey(replayPrefixMetadata, key))
 	require.NoError(t, err)
-	defer func() { _ = closer.Close() }()
+	require.True(t, found)
 
 	require.Equal(t, byte(metaFlagSet), val[0])
 	require.True(t, decodeReplayMetaValue(t, val).EqualVT(commonpb.NewStringValue("admin")))
@@ -215,9 +212,9 @@ func TestReplayStoreMetadataSetAndRead(t *testing.T) {
 	boolKey := []byte("ledger\x00account\x00flag")
 	require.NoError(t, rs.SetMetadata(boolKey, commonpb.NewBoolValue(true)))
 
-	boolVal, boolCloser, err := rs.db.Get(replayKey(replayPrefixMetadata, boolKey))
+	boolVal, found, err := rs.db.Get(replayKey(replayPrefixMetadata, boolKey))
 	require.NoError(t, err)
-	defer func() { _ = boolCloser.Close() }()
+	require.True(t, found)
 
 	require.True(t, decodeReplayMetaValue(t, boolVal).EqualVT(commonpb.NewBoolValue(true)))
 }
@@ -231,9 +228,9 @@ func TestReplayStoreMetadataOverwrite(t *testing.T) {
 	require.NoError(t, rs.SetMetadata(key, commonpb.NewStringValue("user")))
 	require.NoError(t, rs.SetMetadata(key, commonpb.NewStringValue("admin")))
 
-	val, closer, err := rs.db.Get(replayKey(replayPrefixMetadata, key))
+	val, found, err := rs.db.Get(replayKey(replayPrefixMetadata, key))
 	require.NoError(t, err)
-	defer func() { _ = closer.Close() }()
+	require.True(t, found)
 
 	require.True(t, decodeReplayMetaValue(t, val).EqualVT(commonpb.NewStringValue("admin")))
 }
@@ -247,9 +244,9 @@ func TestReplayStoreMetadataDelete(t *testing.T) {
 	require.NoError(t, rs.SetMetadata(key, commonpb.NewStringValue("admin")))
 	require.NoError(t, rs.DeleteMetadata(key))
 
-	val, closer, err := rs.db.Get(replayKey(replayPrefixMetadata, key))
+	val, found, err := rs.db.Get(replayKey(replayPrefixMetadata, key))
 	require.NoError(t, err)
-	defer func() { _ = closer.Close() }()
+	require.True(t, found)
 
 	require.Equal(t, byte(metaFlagDeleted), val[0])
 	require.Len(t, val, 1)
@@ -259,7 +256,7 @@ func TestReplayStoreTransactionCreate(t *testing.T) {
 	t.Parallel()
 
 	rs := newTestReplayStore(t)
-	key := []byte("ledger\x00tx:1")
+	key := (domain.TransactionKey{LedgerName: "ledger", ID: 1}).Bytes()
 
 	meta := strMetaMap("env", "prod")
 
@@ -275,7 +272,7 @@ func TestReplayStoreTransactionCreateWithTimestamp(t *testing.T) {
 	t.Parallel()
 
 	rs := newTestReplayStore(t)
-	key := []byte("ledger\x00tx:1")
+	key := (domain.TransactionKey{LedgerName: "ledger", ID: 1}).Bytes()
 
 	ts := &commonpb.Timestamp{Data: 1_700_000_000_000_000}
 	require.NoError(t, rs.CreateTransaction(key, 7, ts, nil, nil, 0))
@@ -294,11 +291,11 @@ func TestReplayStoreTransactionCreatePreservesNilVsZeroTimestamp(t *testing.T) {
 	// be flattened to nil. Both shapes round-trip distinctly.
 	rs := newTestReplayStore(t)
 
-	keyNil := []byte("ledger\x00tx:1")
+	keyNil := (domain.TransactionKey{LedgerName: "ledger", ID: 1}).Bytes()
 	require.NoError(t, rs.CreateTransaction(keyNil, 1, nil, nil, nil, 0))
 	require.Nil(t, readTransaction(t, rs, keyNil).GetTimestamp())
 
-	keyZero := []byte("ledger\x00tx:2")
+	keyZero := (domain.TransactionKey{LedgerName: "ledger", ID: 2}).Bytes()
 	require.NoError(t, rs.CreateTransaction(keyZero, 2, &commonpb.Timestamp{Data: 0}, nil, nil, 0))
 	stateZero := readTransaction(t, rs, keyZero)
 	require.NotNil(t, stateZero.GetTimestamp())
@@ -309,7 +306,7 @@ func TestReplayStoreTransactionCreateWithoutMetadata(t *testing.T) {
 	t.Parallel()
 
 	rs := newTestReplayStore(t)
-	key := []byte("ledger\x00tx:1")
+	key := (domain.TransactionKey{LedgerName: "ledger", ID: 1}).Bytes()
 
 	require.NoError(t, rs.CreateTransaction(key, 10, nil, nil, nil, 0))
 
@@ -322,7 +319,7 @@ func TestReplayStoreTransactionRevertedBy(t *testing.T) {
 	t.Parallel()
 
 	rs := newTestReplayStore(t)
-	key := []byte("ledger\x00tx:1")
+	key := (domain.TransactionKey{LedgerName: "ledger", ID: 1}).Bytes()
 	revertedAt := &commonpb.Timestamp{Data: 1_800_000_000_000_000}
 
 	require.NoError(t, rs.CreateTransaction(key, 5, nil, nil, nil, 0))
@@ -334,7 +331,7 @@ func TestReplayStoreTransactionRevertedBy(t *testing.T) {
 	require.Equal(t, revertedAt, state.GetRevertedAt())
 
 	// The compensating transaction back-links to the original via reverts_transaction.
-	revertKey := []byte("ledger\x00tx:99")
+	revertKey := (domain.TransactionKey{LedgerName: "ledger", ID: 99}).Bytes()
 	require.NoError(t, rs.CreateTransaction(revertKey, 6, nil, nil, nil, 1))
 	require.Equal(t, uint64(1), readTransaction(t, rs, revertKey).GetRevertsTransaction())
 }
@@ -343,7 +340,7 @@ func TestReplayStoreTransactionSaveMeta(t *testing.T) {
 	t.Parallel()
 
 	rs := newTestReplayStore(t)
-	key := []byte("ledger\x00tx:1")
+	key := (domain.TransactionKey{LedgerName: "ledger", ID: 1}).Bytes()
 
 	require.NoError(t, rs.CreateTransaction(key, 1, nil, nil, nil, 0))
 	require.NoError(t, rs.SaveTxMetadata(key, strMetaMap("env", "staging")))
@@ -357,7 +354,7 @@ func TestReplayStoreTransactionSaveMetaOverwrite(t *testing.T) {
 	t.Parallel()
 
 	rs := newTestReplayStore(t)
-	key := []byte("ledger\x00tx:1")
+	key := (domain.TransactionKey{LedgerName: "ledger", ID: 1}).Bytes()
 
 	meta := strMetaMap("env", "dev")
 
@@ -373,7 +370,7 @@ func TestReplayStoreTransactionDeleteMeta(t *testing.T) {
 	t.Parallel()
 
 	rs := newTestReplayStore(t)
-	key := []byte("ledger\x00tx:1")
+	key := (domain.TransactionKey{LedgerName: "ledger", ID: 1}).Bytes()
 
 	meta := strMetaMap("env", "prod", "region", "eu")
 
@@ -389,7 +386,7 @@ func TestReplayStoreTransactionFullLifecycle(t *testing.T) {
 	t.Parallel()
 
 	rs := newTestReplayStore(t)
-	key := []byte("ledger\x00tx:1")
+	key := (domain.TransactionKey{LedgerName: "ledger", ID: 1}).Bytes()
 
 	// Create with initial metadata
 	require.NoError(t, rs.CreateTransaction(key, 1, nil, strMetaMap("type", "payment"), nil, 0))
@@ -427,11 +424,10 @@ func TestReplayStorePrefixIter(t *testing.T) {
 	require.NoError(t, rs.CreateTransaction([]byte("t1"), 1, nil, nil, nil, 0))
 
 	// Volume prefix should yield exactly 2 entries.
-	iter, err := rs.newPrefixIter(replayPrefixVolume)
-	require.NoError(t, err)
+	iter := rs.newPrefixIter(replayPrefixVolume)
 
 	count := 0
-	for iter.First(); iter.Valid(); iter.Next() {
+	for ok := iter.First(); ok; ok = iter.Next() {
 		count++
 	}
 
@@ -439,11 +435,10 @@ func TestReplayStorePrefixIter(t *testing.T) {
 	require.Equal(t, 2, count)
 
 	// Metadata prefix should yield 1 entry.
-	iter, err = rs.newPrefixIter(replayPrefixMetadata)
-	require.NoError(t, err)
+	iter = rs.newPrefixIter(replayPrefixMetadata)
 
 	count = 0
-	for iter.First(); iter.Valid(); iter.Next() {
+	for ok := iter.First(); ok; ok = iter.Next() {
 		count++
 	}
 
@@ -451,11 +446,10 @@ func TestReplayStorePrefixIter(t *testing.T) {
 	require.Equal(t, 1, count)
 
 	// Transaction prefix should yield 1 entry.
-	iter, err = rs.newPrefixIter(replayPrefixTransaction)
-	require.NoError(t, err)
+	iter = rs.newPrefixIter(replayPrefixTransaction)
 
 	count = 0
-	for iter.First(); iter.Valid(); iter.Next() {
+	for ok := iter.First(); ok; ok = iter.Next() {
 		count++
 	}
 
@@ -468,66 +462,25 @@ func TestReplayStoreMetadataNotFound(t *testing.T) {
 
 	rs := newTestReplayStore(t)
 
-	_, _, err := rs.db.Get(replayKey(replayPrefixMetadata, []byte("nonexistent")))
-	require.ErrorIs(t, err, pebble.ErrNotFound)
+	found, err := rs.db.Has(replayKey(replayPrefixMetadata, []byte("nonexistent")))
+	require.NoError(t, err)
+	require.False(t, found)
 }
 
-// A metadata delete has no snapshot representation. When Pebble compacts the
-// delete operand without the base (a partial merge, includesBase=false), the
-// merger must defer the ops as a txOpBatch rather than collapse them into a
-// finalized snapshot — collapsing silently drops the delete, and the later
-// base-inclusive fold (UnmarshalVT overlay) cannot undo it. This pins the
-// compaction-associativity bug: a finalized base + a later delete operand.
-func TestTxMergerPartialMergePreservesDelete(t *testing.T) {
-	t.Parallel()
-
-	base := &commonpb.TransactionState{CreatedByLog: 5, Metadata: strMetaMap("k0", "v0")}
-	baseData, err := base.MarshalVT()
-	require.NoError(t, err)
-	finalizedOp := append([]byte{txOpFinalized}, baseData...)
-	deleteOp := append([]byte{txOpDeleteMeta}, []byte("k0")...)
-
-	// Pebble compacts the delete operand alone, without the base.
-	partialMerger, err := newTxMerger(deleteOp)
-	require.NoError(t, err)
-	partial, _, err := partialMerger.Finish(false)
-	require.NoError(t, err)
-	require.Equal(t, byte(txOpBatch), partial[0],
-		"a partial merge must defer ops as a batch, not collapse a delete into a snapshot")
-
-	// Read time: the base-inclusive fold combines the base with the deferred delete.
-	readMerger, err := newTxMerger(finalizedOp)
-	require.NoError(t, err)
-	require.NoError(t, readMerger.MergeNewer(partial))
-	result, _, err := readMerger.Finish(true)
-	require.NoError(t, err)
-	require.Equal(t, byte(txOpFinalized), result[0])
-
-	var got commonpb.TransactionState
-	require.NoError(t, got.UnmarshalVT(result[1:]))
-	require.Empty(t, got.GetMetadata(), "the later delete of k0 must survive the partial merge")
-}
-
-// End-to-end counterpart: a finalized base carrying k0 followed by a later
-// delete of k0 must read back with k0 gone across a flush + compaction cycle.
-func TestReplayStoreDeleteSurvivesCompaction(t *testing.T) {
+func TestReplayStoreDeleteAfterRepeatedOverwrite(t *testing.T) {
 	t.Parallel()
 
 	rs := newTestReplayStore(t)
-	txKey := []byte("ledger\x00tx1")
+	txKey := (domain.TransactionKey{LedgerName: "ledger", ID: 1}).Bytes()
+	require.NoError(t, rs.CreateTransaction(txKey, 5, nil, strMetaMap("k0", "v0", "k1", "retained"), nil, 0))
 
-	base := &commonpb.TransactionState{CreatedByLog: 5, Metadata: strMetaMap("k0", "v0")}
-	baseData, err := base.MarshalVT()
-	require.NoError(t, err)
-	require.NoError(t, rs.db.Merge(replayKey(replayPrefixTransaction, txKey),
-		append([]byte{txOpFinalized}, baseData...), pebble.NoSync))
-	require.NoError(t, rs.db.Flush())
-
+	for range 2000 {
+		require.NoError(t, rs.SaveTxMetadata(txKey, strMetaMap("k0", "v1")))
+	}
 	require.NoError(t, rs.DeleteTxMetadata(txKey, "k0"))
-	require.NoError(t, rs.db.Flush())
-
-	require.NoError(t, rs.db.Compact(context.Background(), []byte{replayPrefixTransaction}, []byte{replayPrefixTransaction + 1}, true))
 
 	state := readTransaction(t, rs, txKey)
-	require.Empty(t, state.GetMetadata(), "the delete of k0 must survive flush + compaction")
+	require.Equal(t, uint64(5), state.GetCreatedByLog())
+	require.Equal(t, strMetaMap("k1", "retained"), state.GetMetadata(),
+		"a deleted field must remain absent after repeated overwrites")
 }

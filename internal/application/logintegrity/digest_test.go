@@ -14,6 +14,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/logrecord"
 )
 
 func newLogDB(t *testing.T) *pebble.DB {
@@ -88,6 +89,57 @@ func TestDigestRangeCanonicalAndResultSensitive(t *testing.T) {
 	single, err := digestDB(t, left, 1, 1)
 	require.NoError(t, err)
 	require.NotEqual(t, leftDigest.Hash, single.Hash)
+}
+
+func TestDigestRangeKeepsCanonicalBytesAcrossSigningLogFormats(t *testing.T) {
+	t.Parallel()
+
+	legacy, split := newLogDB(t), newLogDB(t)
+	for _, db := range []*pebble.DB{legacy, split} {
+		putLog(t, db, 1, ledgerLog(1, "same"))
+		putLog(t, db, 3, ledgerLog(3, "tail"))
+	}
+	require.NoError(t, split.Set([]byte{dal.ZoneGlobal, dal.SubGlobStorageLayout}, []byte{byte(dal.FragmentedStorageLayout)}, pebble.Sync))
+	log := &commonpb.Log{Sequence: 2, ResponseSignature: &signaturepb.SignedLog{KeyId: "signed"}, Payload: &commonpb.LogPayload{
+		Type: &commonpb.LogPayload_RevokeSigningKey{RevokeSigningKey: &commonpb.RevokedSigningKeyLog{KeyId: "root"}},
+	}}
+	revoke := log.GetPayload().GetRevokeSigningKey()
+	for i := range 2048 {
+		revoke.CascadedKeyIds = append(revoke.CascadedKeyIds, fmt.Sprintf("key-%016x", i))
+	}
+	putLog(t, legacy, 2, log)
+	var fragment []byte
+	putSplit := func() {
+		t.Helper()
+		batch := split.NewBatch()
+		defer func() { require.NoError(t, batch.Close()) }()
+		marker, err := logrecord.StageSigningCascade(2, log, func(key, value []byte) error {
+			fragment = key
+
+			return batch.Set(key, value, pebble.NoSync)
+		})
+		require.NoError(t, err)
+		key := dal.NewKeyBuilder().PutZonePrefix(dal.ZoneHistory, dal.SubHistoryLog).PutUint64(2).Build()
+		require.NoError(t, batch.Set(key, marker, pebble.NoSync))
+		require.NoError(t, batch.Commit(pebble.Sync))
+	}
+	putSplit()
+	expected, err := digestDB(t, legacy, 1, 3)
+	require.NoError(t, err)
+	actual, err := digestDB(t, split, 1, 3)
+	require.NoError(t, err)
+	require.Equal(t, expected, actual)
+
+	ids := revoke.GetCascadedKeyIds()
+	ids[0], ids[len(ids)-1] = ids[len(ids)-1], ids[0]
+	putSplit()
+	changed, err := digestDB(t, split, 1, 3)
+	require.NoError(t, err)
+	require.NotEqual(t, expected.Hash, changed.Hash)
+
+	require.NoError(t, split.Delete(fragment, pebble.Sync))
+	_, err = digestDB(t, split, 1, 3)
+	require.ErrorContains(t, err, "incomplete signing log 2")
 }
 
 func TestDigestRangeRejectsHolesAndCorruptSequence(t *testing.T) {

@@ -3,6 +3,7 @@ package query
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -21,88 +22,111 @@ type MalformedReversionRow struct {
 	Reason string
 }
 
-// ReadReversions loads all per-ledger reversion bitsets from Pebble.
-// Key format: [0x03][0x01][ledgerName padded 64B][wordIndex BE 8 bytes] → [uint64 LE 8 bytes].
-// Rows that do not decode are skipped and returned in the malformed slice.
-func ReadReversions(reader dal.PebbleReader) (map[string]*bitset.Bitset, []MalformedReversionRow, error) {
-	lowerBound := []byte{dal.ZonePerLedger, dal.SubPLReversions}
-	upperBound := []byte{dal.ZonePerLedger, dal.SubPLReversions + 1}
+// ReversionWordRow is a physical reversion row. Key is valid only for the
+// duration of the visit, and a malformed row does not carry a word.
+type ReversionWordRow struct {
+	Key             []byte
+	Ledger          string
+	Index           uint64
+	Bits            uint64
+	MalformedReason string
+}
 
+// ScanReversionWords visits reversion words in physical key order without
+// building per-ledger bitsets. A malformed row is passed to the visitor but
+// never interpreted as a canonical word.
+func ScanReversionWords(reader dal.PebbleReader, visit func(ReversionWordRow) error) (retErr error) {
 	iter, err := reader.NewIter(&pebble.IterOptions{
-		LowerBound: lowerBound,
-		UpperBound: upperBound,
+		LowerBound: []byte{dal.ZonePerLedger, dal.SubPLReversions},
+		UpperBound: []byte{dal.ZonePerLedger, dal.SubPLReversions + 1},
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("creating reversions iterator: %w", err)
+		return fmt.Errorf("creating reversions iterator: %w", err)
 	}
 
-	defer func() { _ = iter.Close() }()
-
-	result := make(map[string]*bitset.Bitset)
-
-	var malformed []MalformedReversionRow
+	defer func() {
+		if err := iter.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("closing reversions iterator: %w", err))
+		}
+	}()
 
 	for iter.First(); iter.Valid(); iter.Next() {
-		key := iter.Key()
-		// Key format: [0x03][0x01][ledgerName padded 64B][wordIndex BE 8 bytes].
-		if len(key) != 2+dal.LedgerNameFixedSize+8 {
-			malformed = append(malformed, MalformedReversionRow{
-				Key:    append([]byte(nil), key...),
-				Reason: "key length differs from the reversion word layout",
-			})
-
-			continue
-		}
-
-		nameBytes := key[2 : 2+dal.LedgerNameFixedSize]
-
-		end := bytes.IndexByte(nameBytes, 0)
-		if end < 0 {
-			end = dal.LedgerNameFixedSize
-		}
-
-		ledgerName := string(nameBytes[:end])
-		wordIndex := binary.BigEndian.Uint64(key[2+dal.LedgerNameFixedSize:])
-		canonical := make([]byte, len(key))
-		canonical[0], canonical[1] = dal.ZonePerLedger, dal.SubPLReversions
-		copy(canonical[2:], ledgerName)
-		binary.BigEndian.PutUint64(canonical[2+dal.LedgerNameFixedSize:], wordIndex)
-		if !bytes.Equal(key, canonical) {
-			malformed = append(malformed, MalformedReversionRow{
-				Key:    append([]byte(nil), key...),
-				Reason: "noncanonical key encoding",
-			})
-
-			continue
-		}
-
-		val, err := iter.ValueAndErr()
+		row, err := readReversionWord(iter)
 		if err != nil {
-			return nil, nil, fmt.Errorf("reading reversion word for ledger %q: %w", ledgerName, err)
+			return err
 		}
-
-		if len(val) < 8 {
-			malformed = append(malformed, MalformedReversionRow{
-				Key:    append([]byte(nil), key...),
-				Reason: "value shorter than a bitset word",
-			})
-
-			continue
+		if err := visit(row); err != nil {
+			return err
 		}
-
-		word := binary.LittleEndian.Uint64(val)
-
-		bs, ok := result[ledgerName]
-		if !ok {
-			bs = &bitset.Bitset{}
-			result[ledgerName] = bs
-		}
-
-		bs.SetWord(wordIndex, word)
 	}
 
 	if err := iter.Error(); err != nil {
-		return nil, nil, fmt.Errorf("iterating reversions: %w", err)
+		return fmt.Errorf("iterating reversions: %w", err)
+	}
+
+	return nil
+}
+
+func readReversionWord(iter *pebble.Iterator) (ReversionWordRow, error) {
+	row := ReversionWordRow{Key: iter.Key()}
+	// Key: [zone][sub-zone][ledger name padded to 64 bytes][word index BE].
+	if len(row.Key) != 2+dal.LedgerNameFixedSize+8 {
+		row.MalformedReason = "key length differs from the reversion word layout"
+
+		return row, nil
+	}
+
+	name, padding, _ := bytes.Cut(row.Key[2:2+dal.LedgerNameFixedSize], []byte{0})
+	if bytes.Count(padding, []byte{0}) != len(padding) {
+		row.MalformedReason = "noncanonical key encoding"
+
+		return row, nil
+	}
+
+	row.Ledger = string(name)
+	row.Index = binary.BigEndian.Uint64(row.Key[2+dal.LedgerNameFixedSize:])
+
+	val, err := iter.ValueAndErr()
+	if err != nil {
+		return row, fmt.Errorf("reading reversion word for ledger %q: %w", row.Ledger, err)
+	}
+
+	if len(val) < 8 {
+		row.MalformedReason = "value shorter than a bitset word"
+
+		return row, nil
+	}
+
+	row.Bits = binary.LittleEndian.Uint64(val)
+
+	return row, nil
+}
+
+// ReadReversions loads all per-ledger reversion bitsets for FSM recovery.
+// Rows that do not decode are skipped and returned in the malformed slice.
+func ReadReversions(reader dal.PebbleReader) (map[string]*bitset.Bitset, []MalformedReversionRow, error) {
+	result := make(map[string]*bitset.Bitset)
+	var malformed []MalformedReversionRow
+	if err := ScanReversionWords(reader, func(row ReversionWordRow) error {
+		if row.MalformedReason != "" {
+			malformed = append(malformed, MalformedReversionRow{
+				Key:    bytes.Clone(row.Key),
+				Reason: row.MalformedReason,
+			})
+
+			return nil
+		}
+
+		bs, ok := result[row.Ledger]
+		if !ok {
+			bs = &bitset.Bitset{}
+			result[row.Ledger] = bs
+		}
+		bs.SetWord(row.Index, row.Bits)
+
+		return nil
+	}); err != nil {
+		return nil, nil, err
 	}
 
 	return result, malformed, nil

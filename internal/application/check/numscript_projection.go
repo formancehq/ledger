@@ -2,9 +2,8 @@ package check
 
 import (
 	"bytes"
+	"context"
 	"fmt"
-	"maps"
-	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
@@ -14,198 +13,149 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// numscriptProjection owns the expected library content and latest pointers for
-// one checker run. Its input is the replay loop's selected log, after any
-// audit-derived substitution; stored library rows are only comparison targets.
-type numscriptProjection struct {
-	content map[domain.NumscriptEntryKey]*commonpb.NumscriptInfo
-	latest  map[domain.NumscriptVersionKey]string
-}
+const (
+	replayPrefixNumscriptContent = 'n'
+	replayPrefixNumscriptVersion = 'v'
+)
 
-func newNumscriptProjection() *numscriptProjection {
-	return &numscriptProjection{
-		content: make(map[domain.NumscriptEntryKey]*commonpb.NumscriptInfo),
-		latest:  make(map[domain.NumscriptVersionKey]string),
+// numscriptProjection derives content and latest pointers from the selected
+// replay logs. The replica's library is only a comparison target.
+type numscriptProjection struct{ replay *replayStore }
+
+func (p numscriptProjection) setContent(key domain.NumscriptEntryKey, info *commonpb.NumscriptInfo) error {
+	data, err := info.MarshalVT()
+	if err != nil {
+		return fmt.Errorf("encoding replay Numscript: %w", err)
 	}
+
+	return p.replay.db.Set(replayKey(replayPrefixNumscriptContent, key.Bytes()), data)
 }
 
-func (p *numscriptProjection) observe(log *commonpb.Log) {
-	switch payload := log.GetPayload().GetType().(type) {
-	case *commonpb.LogPayload_SavedNumscript:
-		// Saves may arrive out of version order. Content is immutable; latest
-		// advances only when the saved version is greater.
-		if info := payload.SavedNumscript.GetInfo(); info != nil {
-			ck := domain.NumscriptEntryKey{LedgerName: info.GetLedger(), Name: info.GetName(), Version: info.GetVersion()}
-			p.content[ck] = info
-			vk := domain.NumscriptVersionKey{LedgerName: info.GetLedger(), Name: info.GetName()}
-			if cur, ok := p.latest[vk]; !ok || numscriptVersionGreater(info.GetVersion(), cur) {
-				p.latest[vk] = info.GetVersion()
-			}
-		}
-	case *commonpb.LogPayload_DeleteLedger:
-		if payload.DeleteLedger != nil {
-			// DeleteLedger purges both library keyspaces in the same apply.
-			name := payload.DeleteLedger.GetName()
-			for key := range p.content {
-				if key.LedgerName == name {
-					delete(p.content, key)
-				}
-			}
-			for key := range p.latest {
-				if key.LedgerName == name {
-					delete(p.latest, key)
-				}
-			}
-		}
+func (p numscriptProjection) setLatest(key domain.NumscriptVersionKey, version string) error {
+	return p.replay.db.Set(replayKey(replayPrefixNumscriptVersion, key.Bytes()), []byte(version))
+}
+
+func (p numscriptProjection) observe(log *commonpb.Log) error {
+	info := log.GetPayload().GetSavedNumscript().GetInfo()
+	if info == nil {
+		return nil
 	}
+
+	ck := domain.NumscriptEntryKey{LedgerName: info.GetLedger(), Name: info.GetName(), Version: info.GetVersion()}
+	if err := p.setContent(ck, info); err != nil {
+		return fmt.Errorf("writing replay Numscript content: %w", err)
+	}
+
+	// Saves may arrive out of version order. Latest advances only when
+	// the newly observed version is greater.
+	vk := domain.NumscriptVersionKey{LedgerName: info.GetLedger(), Name: info.GetName()}
+	current, found, err := p.replay.db.Get(replayKey(replayPrefixNumscriptVersion, vk.Bytes()))
+	if err != nil {
+		return fmt.Errorf("reading replay Numscript version: %w", err)
+	}
+	if found && !numscriptVersionGreater(info.GetVersion(), string(current)) {
+		return nil
+	}
+
+	if err := p.setLatest(vk, info.GetVersion()); err != nil {
+		return fmt.Errorf("writing replay Numscript version: %w", err)
+	}
+
+	return nil
 }
 
-// compare verifies the numscript library projections against the
-// state re-derived from the audit/log chain. SubAttrNumscriptContent holds the
-// immutable per-version entries; SubAttrNumscriptVersion holds the per-name
-// latest pointer (the greatest stored semver). Both are load-bearing for reads,
-// listing, version history, and admission-side reference resolution, so a
-// stored content row with no matching SavedNumscript, an altered content, or a
-// latest pointer that is not the greatest saved semver is tampering: a stored
-// row the replay never produced is a surplus/injected row and is flagged.
-func (p *numscriptProjection) compare(
+func decodeNumscriptContent(_ []byte, raw []byte) (*commonpb.NumscriptInfo, bool, error) {
+	var info commonpb.NumscriptInfo
+	if err := info.UnmarshalVT(raw); err != nil {
+		return nil, false, fmt.Errorf("decoding replay Numscript content: %w", err)
+	}
+
+	return &info, true, nil
+}
+
+func decodeNumscriptVersion(_ []byte, raw []byte) (*commonpb.NumscriptVersionValue, bool, error) {
+	return &commonpb.NumscriptVersionValue{Version: string(raw)}, true, nil
+}
+
+func (p numscriptProjection) compare(
+	ctx context.Context,
 	reader dal.PebbleReader,
 	attrs *attributes.Attributes,
-	deletedInReplay map[string]struct{},
 	callback func(*servicepb.CheckStoreEvent),
-) {
-	expectedContent, expectedLatest := p.content, p.latest
+) error {
 	mismatch := func(msg, ledger string) {
 		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH, msg, 0, ledger, "", ""))
 	}
 
-	// Content entries (immutable): every stored row must trace to a SavedNumscript.
-	contentIter, err := attrs.NumscriptContent.NewStreamingIter(reader, nil)
-	if err != nil {
-		mismatch(fmt.Sprintf("opening numscript content iterator: %v", err), "")
+	if err := mergeProjection(ctx, reader, attrs.NumscriptContent, p.replay, replayPrefixNumscriptContent, "numscript content", decodeNumscriptContent,
+		func(raw []byte, stored, expected *commonpb.NumscriptInfo) error {
+			var key domain.NumscriptEntryKey
+			if err := key.Unmarshal(raw); err != nil {
+				mismatch(fmt.Sprintf("stored numscript content has unparsable canonical key %x: %v", raw, err), "")
 
-		return
-	}
+				return nil
+			}
+			if !bytes.Equal(raw, key.Bytes()) {
+				mismatch(fmt.Sprintf("stored numscript content has noncanonical physical key %x", raw), key.LedgerName)
 
-	seenContent := make(map[domain.NumscriptEntryKey]struct{}, len(expectedContent))
-
-	for contentIter.Next() {
-		entry := contentIter.Entry()
-		if entry.Value == nil {
-			continue
-		}
-
-		var key domain.NumscriptEntryKey
-		if err := key.Unmarshal(entry.CanonicalKey); err != nil {
-			mismatch(fmt.Sprintf("stored numscript content has unparsable canonical key %x: %v", entry.CanonicalKey, err), "")
-
-			continue
-		}
-		if !bytes.Equal(entry.CanonicalKey, key.Bytes()) {
-			mismatch(fmt.Sprintf("stored numscript content has noncanonical physical key %x", entry.CanonicalKey), key.LedgerName)
-
-			continue
-		}
-
-		seenContent[key] = struct{}{}
-
-		exp, ok := expectedContent[key]
-		if !ok {
-			if _, deleted := deletedInReplay[key.LedgerName]; deleted {
-				mismatch(fmt.Sprintf("stored numscript content %q@%q for ledger %q survives a replayed DeleteLedger + completed cleanup", key.Name, key.Version, key.LedgerName), key.LedgerName)
-
-				continue
+				return nil
 			}
 
-			mismatch(fmt.Sprintf("stored numscript content %q@%q for ledger %q has no matching SavedNumscript in the audit chain", key.Name, key.Version, key.LedgerName), key.LedgerName)
-
-			continue
-		}
-
-		// Compare the whole NumscriptInfo, not just Content: reads and listing
-		// serve every field (Name, Version, Ledger, CreatedAt) straight from
-		// this projection, so each must match the audit-derived value.
-		if !entry.Value.EqualVT(exp) {
-			mismatch(fmt.Sprintf("numscript %q@%q for ledger %q: stored entry diverges from the audit-derived NumscriptInfo", key.Name, key.Version, key.LedgerName), key.LedgerName)
-		}
-	}
-
-	if err := contentIter.Err(); err != nil {
-		mismatch(fmt.Sprintf("scanning numscript content: %v", err), "")
-	}
-
-	_ = contentIter.Close() // Best-effort cleanup after checking the iterator's scan error.
-
-	contentKeys := slices.Collect(maps.Keys(expectedContent))
-	slices.SortFunc(contentKeys, func(a, b domain.NumscriptEntryKey) int { return bytes.Compare(a.Bytes(), b.Bytes()) })
-	for _, key := range contentKeys {
-		if _, ok := seenContent[key]; !ok {
-			mismatch(fmt.Sprintf("audit chain expects numscript content %q@%q for ledger %q but the store has no matching entry", key.Name, key.Version, key.LedgerName), key.LedgerName)
-		}
-	}
-
-	// Latest pointers: the stored version string must match the greatest
-	// saved semver derived from the SavedNumscript sequence.
-	versionIter, err := attrs.NumscriptVersion.NewStreamingIter(reader, nil)
-	if err != nil {
-		mismatch(fmt.Sprintf("opening numscript version iterator: %v", err), "")
-
-		return
-	}
-
-	seenLatest := make(map[domain.NumscriptVersionKey]struct{}, len(expectedLatest))
-
-	for versionIter.Next() {
-		entry := versionIter.Entry()
-		if entry.Value == nil {
-			continue
-		}
-
-		var key domain.NumscriptVersionKey
-		if err := key.Unmarshal(entry.CanonicalKey); err != nil {
-			mismatch(fmt.Sprintf("stored numscript version pointer has unparsable canonical key %x: %v", entry.CanonicalKey, err), "")
-
-			continue
-		}
-		if !bytes.Equal(entry.CanonicalKey, key.Bytes()) {
-			mismatch(fmt.Sprintf("stored numscript version pointer has noncanonical physical key %x", entry.CanonicalKey), key.LedgerName)
-
-			continue
-		}
-
-		seenLatest[key] = struct{}{}
-
-		exp, ok := expectedLatest[key]
-		if !ok {
-			if _, deleted := deletedInReplay[key.LedgerName]; deleted {
-				mismatch(fmt.Sprintf("stored numscript latest pointer for %q on ledger %q survives a replayed DeleteLedger + completed cleanup", key.Name, key.LedgerName), key.LedgerName)
-
-				continue
+			switch {
+			case stored == nil && expected != nil:
+				mismatch(fmt.Sprintf("audit chain expects numscript content %q@%q for ledger %q but the store has no matching entry", key.Name, key.Version, key.LedgerName), key.LedgerName)
+			case stored != nil && expected == nil:
+				life, err := p.replay.ledgerLife(key.LedgerName)
+				if err != nil {
+					return err
+				}
+				if life&ledgerDeleted != 0 {
+					mismatch(fmt.Sprintf("stored numscript content %q@%q for ledger %q survives a replayed DeleteLedger + completed cleanup", key.Name, key.Version, key.LedgerName), key.LedgerName)
+				} else {
+					mismatch(fmt.Sprintf("stored numscript content %q@%q for ledger %q has no matching SavedNumscript in the audit chain", key.Name, key.Version, key.LedgerName), key.LedgerName)
+				}
+			case stored != nil && !stored.EqualVT(expected):
+				mismatch(fmt.Sprintf("numscript %q@%q for ledger %q: stored entry diverges from the audit-derived NumscriptInfo", key.Name, key.Version, key.LedgerName), key.LedgerName)
 			}
 
-			mismatch(fmt.Sprintf("stored numscript latest pointer for %q on ledger %q has no matching SavedNumscript in the audit chain", key.Name, key.LedgerName), key.LedgerName)
-
-			continue
-		}
-
-		if entry.Value.GetVersion() != exp {
-			mismatch(fmt.Sprintf("numscript %q on ledger %q: stored latest pointer %q diverges from the audit-derived %q", key.Name, key.LedgerName, entry.Value.GetVersion(), exp), key.LedgerName)
-		}
+			return nil
+		}); err != nil {
+		return err
 	}
 
-	if err := versionIter.Err(); err != nil {
-		mismatch(fmt.Sprintf("scanning numscript version pointers: %v", err), "")
-	}
+	return mergeProjection(ctx, reader, attrs.NumscriptVersion, p.replay, replayPrefixNumscriptVersion, "numscript version", decodeNumscriptVersion,
+		func(raw []byte, stored, expected *commonpb.NumscriptVersionValue) error {
+			var key domain.NumscriptVersionKey
+			if err := key.Unmarshal(raw); err != nil {
+				mismatch(fmt.Sprintf("stored numscript version pointer has unparsable canonical key %x: %v", raw, err), "")
 
-	_ = versionIter.Close() // Best-effort cleanup after checking the iterator's scan error.
+				return nil
+			}
+			if !bytes.Equal(raw, key.Bytes()) {
+				mismatch(fmt.Sprintf("stored numscript version pointer has noncanonical physical key %x", raw), key.LedgerName)
 
-	latestKeys := slices.Collect(maps.Keys(expectedLatest))
-	slices.SortFunc(latestKeys, func(a, b domain.NumscriptVersionKey) int { return bytes.Compare(a.Bytes(), b.Bytes()) })
-	for _, key := range latestKeys {
-		if _, ok := seenLatest[key]; !ok {
-			mismatch(fmt.Sprintf("audit chain expects a numscript latest pointer for %q on ledger %q but the store has no matching entry", key.Name, key.LedgerName), key.LedgerName)
-		}
-	}
+				return nil
+			}
+
+			switch {
+			case stored == nil && expected != nil:
+				mismatch(fmt.Sprintf("audit chain expects a numscript latest pointer for %q on ledger %q but the store has no matching entry", key.Name, key.LedgerName), key.LedgerName)
+			case stored != nil && expected == nil:
+				life, err := p.replay.ledgerLife(key.LedgerName)
+				if err != nil {
+					return err
+				}
+				if life&ledgerDeleted != 0 {
+					mismatch(fmt.Sprintf("stored numscript latest pointer for %q on ledger %q survives a replayed DeleteLedger + completed cleanup", key.Name, key.LedgerName), key.LedgerName)
+				} else {
+					mismatch(fmt.Sprintf("stored numscript latest pointer for %q on ledger %q has no matching SavedNumscript in the audit chain", key.Name, key.LedgerName), key.LedgerName)
+				}
+			case stored != nil && stored.GetVersion() != expected.GetVersion():
+				mismatch(fmt.Sprintf("numscript %q on ledger %q: stored latest pointer %q diverges from the audit-derived %q", key.Name, key.LedgerName, stored.GetVersion(), expected.GetVersion()), key.LedgerName)
+			}
+
+			return nil
+		})
 }
 
 // numscriptVersionGreater reports whether a is a strictly greater full semver

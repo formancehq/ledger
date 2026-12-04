@@ -2,25 +2,28 @@ package check
 
 import (
 	"bytes"
-	"cmp"
+	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
-	"slices"
 
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// Ordering classes for the emitted findings. Events are sorted by
-// (class, keyID, message) so two runs over the same store produce a
-// byte-identical event stream — both sides of the comparison are Go maps, whose
-// iteration order is randomized.
-//
-// The incomplete-coverage class is deliberately last: it frames everything above
-// it as a partial result rather than a clean comparison.
 const (
-	signingClassUndecodable = iota
+	replayPrefixSigningKey     = 'k'
+	replayPrefixSigningChild   = 'c'
+	replayPrefixSigningQueue   = 'j'
+	replayPrefixSigningFinding = 'f'
+)
+
+// Physical finding order preserves the previous class-then-key-ID sort.
+const (
+	signingClassUndecodable byte = iota
 	signingClassMissing
 	signingClassUnaudited
 	signingClassPublicKey
@@ -29,311 +32,266 @@ const (
 	signingClassIncomplete
 )
 
-// signingKeyExpectation is the audit-derived expected value of one
-// SubGlobSigningKey row. Public-key bytes are kept verbatim and never
-// normalized: the comparison must catch a single flipped byte.
-type signingKeyExpectation struct {
-	publicKey   []byte
-	parentKeyID string
-}
-
-// signingFinding is one event to emit, held until the whole comparison is done
-// so the emission order can be made deterministic.
-type signingFinding struct {
-	class     int
-	keyID     string
-	errorType servicepb.CheckStoreErrorType
-	message   string
-}
-
-// signingVerifier re-derives the two signing projections — the SubGlobSigningKey
-// rows and the SubGlobSigningConfig require-signatures flag — from chain-bound
-// orders, and compares that expectation to what is persisted.
-//
-// Both projections are invariant-#8 projections with no pass before this one:
-// state.Recovery loads them straight into the runtime key store and the
-// requireSignatures gate, which admission consults to accept or reject every
-// signed write. A disk edit therefore changes who may write.
-//
-// The expected state is NEVER seeded from the live projection: seeding from a
-// copy of the projection under test would verify old, never-touched keys
-// against a copy of themselves. The fold is a plain order-at-a-time method
-// with no range awareness.
+// signingVerifier folds only successful, chain-verified orders. It never uses
+// the replica under verification to derive keys or cascade membership.
 type signingVerifier struct {
-	// keys is the expected SubGlobSigningKey content, keyed by key ID. Row
-	// absence is the only representation of revocation, so this map's key set is
-	// itself load-bearing: a resurrected key and a lost key are both failures.
-	keys map[string]signingKeyExpectation
-	// requireSignatures starts false, matching how an absent config row decodes.
+	replay            *replayStore
 	requireSignatures bool
-	// liveTruncated records that the audit range was NOT folded to its end.
-	// verifyAuditHashChain returns early on a chain break — an entry carrying
-	// embedded items, a header that cannot be re-hashed, or a hash mismatch — and
-	// Check() deliberately carries on from there to surface other projection
-	// errors. The signing fold lives inside that loop, so the expectation stops
-	// at the break.
-	//
-	// That prefix state is unsound in both directions: every key registered past
-	// the break reads as injected, and every revoke past it leaves its key
-	// expected, hence reported missing. So a truncated fold suppresses the
-	// comparisons — reporting mismatches we cannot substantiate against a store
-	// whose real problem is the chain break is strictly worse than saying so.
-	liveTruncated bool
+	liveTruncated     bool
 }
 
-func newSigningVerifier() *signingVerifier {
-	return &signingVerifier{
-		keys: make(map[string]signingKeyExpectation),
-	}
+func newSigningVerifier(replay *replayStore) *signingVerifier {
+	return &signingVerifier{replay: replay}
 }
 
-// markLiveTruncated records that the live audit fold stopped short of the end of
-// the range. Called from every non-error early exit in verifyAuditHashChain; see
-// the liveTruncated field for why a truncated fold cannot be compared.
-func (v *signingVerifier) markLiveTruncated() {
-	v.liveTruncated = true
-}
+func (v *signingVerifier) markLiveTruncated() { v.liveTruncated = true }
 
-// applyOrder folds one order into the expected signing state, ignoring every
-// order shape that is not a system-scoped signing order.
-//
-// Callers MUST only pass orders from SUCCESSFUL audit entries: a rejected order
-// left no trace in the projection, so folding it would manufacture a divergence.
-func (v *signingVerifier) applyOrder(order *raftcmdpb.Order) {
+func (v *signingVerifier) applyOrder(ctx context.Context, order *raftcmdpb.Order) error {
 	switch payload := order.GetSystemScoped().GetPayload().(type) {
 	case *raftcmdpb.SystemScopedOrder_RegisterSigningKey:
-		register := payload.RegisterSigningKey
+		key := payload.RegisterSigningKey
 
-		// Successful historical orders may upsert, while strict orders only
-		// arrive here when the key was absent. The bytes are copied because
-		// the order may be reused or
-		// mutated after this returns — an aliased expectation would follow that
-		// mutation and end up comparing a row against itself.
-		v.keys[register.GetKeyId()] = signingKeyExpectation{
-			publicKey:   append([]byte(nil), register.GetPublicKey()...),
-			parentKeyID: register.GetParentKeyId(),
-		}
+		return v.register(key.GetKeyId(), key.GetParentKeyId(), key.GetPublicKey())
 	case *raftcmdpb.SystemScopedOrder_RevokeSigningKey:
-		revoke := payload.RevokeSigningKey
-
-		revoked := []string{revoke.GetKeyId()}
-		if revoke.GetCascade() {
-			// Re-derived from the expected parent map, never read off the log's
-			// cascaded_key_ids: re-deriving the cascade is the entire point of
-			// this pass, and trusting the recorded list would make a tampered
-			// projection able to justify itself.
-			revoked = append(revoked, v.descendantsOf(revoke.GetKeyId())...)
+		key := payload.RevokeSigningKey
+		if key.GetCascade() {
+			return v.cascade(ctx, key.GetKeyId())
 		}
 
-		// Deleting an unknown key is a no-op, matching the FSM.
-		for _, keyID := range revoked {
-			delete(v.keys, keyID)
-		}
+		return v.remove(key.GetKeyId())
 	case *raftcmdpb.SystemScopedOrder_SetSigningConfig:
 		v.requireSignatures = payload.SetSigningConfig.GetRequireSignatures()
 	}
+
+	return nil
 }
 
-// descendantsOf returns every key reachable from keyID through the expected
-// parent relation, excluding keyID itself.
-//
-// Traversal ORDER is irrelevant and this deliberately does not reproduce the
-// FSM's: state.WriteSet.GetSigningKeyChildren returns sorted committed children
-// followed by the proposal's pending ones in slice order, and the comparison is
-// over the final key set, so any traversal visiting the whole subtree agrees.
-//
-// The set of EDGES is what has to match, and v.keys already holds it. Both sides
-// resolve a key to the parent its LAST registration assigned: the FSM folds
-// pendingSigningKeyUpdates over its committed key store, and this fold applies the
-// same orders in the same sequence. So a key revoked and re-registered inside one
-// proposal is a child of whatever parent that re-registration named, exactly as
-// GetSigningKeyChildren reports it, and no separate per-proposal edge or removal
-// bookkeeping is needed to say so.
-//
-// The visited set is what makes the walk terminate: re-registration can point a
-// key at a descendant of itself, and a parent cycle would otherwise loop forever.
-func (v *signingVerifier) descendantsOf(keyID string) []string {
-	var (
-		descendants []string
-		queue       = []string{keyID}
-		visited     = map[string]struct{}{keyID: {}}
-	)
+func signingChildPrefix(parent string) []byte {
+	prefix := binary.AppendUvarint([]byte{replayPrefixSigningChild}, uint64(len(parent)))
 
-	for len(queue) > 0 {
-		current := queue[0]
-		queue = queue[1:]
+	return append(prefix, parent...)
+}
 
-		// Collected into a slice rather than deleted in place: mutating v.keys
-		// while ranging over it is what this loop must not do.
-		for candidate, expectation := range v.keys {
-			if expectation.parentKeyID != current {
-				continue
-			}
+func (v *signingVerifier) register(id, parent string, publicKey []byte) error {
+	// A historical registration may replace a key, including its parent edge.
+	if err := v.remove(id); err != nil {
+		return err
+	}
+	data, err := (&commonpb.SigningKey{PublicKey: publicKey, ParentKeyId: parent}).MarshalVT()
+	if err != nil {
+		return fmt.Errorf("encoding audit signing key: %w", err)
+	}
+	if err := v.replay.db.Set(replayKey(replayPrefixSigningKey, []byte(id)), data); err != nil {
+		return fmt.Errorf("writing audit signing key: %w", err)
+	}
+	if err := v.replay.db.Set(append(signingChildPrefix(parent), id...), nil); err != nil {
+		return fmt.Errorf("writing audit signing edge: %w", err)
+	}
 
-			if _, already := visited[candidate]; already {
-				continue
-			}
+	return nil
+}
 
-			visited[candidate] = struct{}{}
-			descendants = append(descendants, candidate)
-			queue = append(queue, candidate)
+func (v *signingVerifier) remove(id string) error {
+	key := replayKey(replayPrefixSigningKey, []byte(id))
+	raw, found, err := v.replay.db.Get(key)
+	if err != nil {
+		return fmt.Errorf("reading audit signing key: %w", err)
+	}
+	if !found {
+		return nil
+	}
+	var entry commonpb.SigningKey
+	if err := entry.UnmarshalVT(raw); err != nil {
+		return fmt.Errorf("decoding audit signing key: %w", err)
+	}
+	if err := v.replay.db.Delete(append(signingChildPrefix(entry.GetParentKeyId()), id...)); err != nil {
+		return fmt.Errorf("removing audit signing edge: %w", err)
+	}
+	if err := v.replay.db.Delete(key); err != nil {
+		return fmt.Errorf("removing audit signing key: %w", err)
+	}
+
+	return nil
+}
+
+func signingQueueKey(position uint64) []byte {
+	return binary.BigEndian.AppendUint64([]byte{replayPrefixSigningQueue}, position)
+}
+
+// A child has only one current parent. Removing its incoming edge when it is
+// discovered prevents revisits, including cycles back to the root. A queue
+// entry is still needed for any outgoing edges, even if the root did not exist.
+func (v *signingVerifier) cascade(ctx context.Context, root string) error {
+	if err := v.remove(root); err != nil {
+		return err
+	}
+	next := uint64(0)
+	if err := v.enqueueChildren(ctx, root, &next); err != nil {
+		return err
+	}
+	// Enqueuing grandchildren advances next. Recheck the tail on each step.
+	for pos := uint64(0); ; pos++ {
+		if pos == next {
+			break
+		}
+		key := signingQueueKey(pos)
+		id, found, err := v.replay.db.Get(key)
+		if err != nil {
+			return fmt.Errorf("reading audit signing cascade queue: %w", err)
+		}
+		if !found {
+			return fmt.Errorf("missing audit signing cascade queue entry at %d", pos)
+		}
+		if err := v.enqueueChildren(ctx, string(id), &next); err != nil {
+			return err
+		}
+		if err := v.replay.db.Delete(key); err != nil {
+			return fmt.Errorf("advancing audit signing cascade queue: %w", err)
 		}
 	}
 
-	return descendants
+	return nil
 }
 
-// compare reads both persisted signing projections and reports every divergence
-// from the audit-derived expectation.
-//
-// Findings are accumulated, sorted and only then emitted: both the expectation
-// and the stored side are maps, so emitting as they are discovered would make
-// two Check() runs over the same store produce different event streams.
-//
-// Public-key bytes never appear in a message. The key ID plus the name of the
-// diverging field identifies the problem completely, and the material is
-// sensitive-adjacent.
-func (v *signingVerifier) compare(reader dal.PebbleReader, callback func(*servicepb.CheckStoreEvent)) error {
-	stored, malformed, err := query.ReadSigningKeys(reader)
-	if err != nil {
-		return fmt.Errorf("reading the stored signing keys: %w", err)
+func (v *signingVerifier) enqueueChildren(ctx context.Context, parent string, next *uint64) error {
+	prefix := signingChildPrefix(parent)
+	iter := v.replay.db.Iter(prefix, dal.PrefixUpperBound(prefix))
+
+	for hasChild := iter.First(); hasChild; hasChild = iter.Next() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		id := string(iter.Key()[len(prefix):])
+		if err := v.remove(id); err != nil {
+			return err
+		}
+		if err := v.replay.db.Set(signingQueueKey(*next), []byte(id)); err != nil {
+			return fmt.Errorf("writing audit signing cascade queue: %w", err)
+		}
+		(*next)++
 	}
+	if err := iter.Error(); err != nil {
+		return fmt.Errorf("iterating audit signing children: %w", err)
+	}
+
+	return nil
+}
+
+func (v *signingVerifier) compare(ctx context.Context, reader dal.PebbleReader, callback func(*servicepb.CheckStoreEvent)) (retErr error) {
+	defer func() {
+		retErr = errors.Join(retErr, v.replay.db.DeleteRange([]byte{replayPrefixSigningFinding}, []byte{replayPrefixSigningFinding + 1}))
+	}()
 
 	storedRequireSignatures, err := query.ReadSigningConfig(reader)
 	if err != nil {
 		return fmt.Errorf("reading the stored signing config: %w", err)
 	}
 
-	findings := make([]signingFinding, 0, len(malformed)+len(v.keys)+len(stored))
-
-	// A row too short to decode is reported in its own right. ReadSigningKeys
-	// skips it, so an audited key on such a row ALSO reads as absent below —
-	// two symptoms of one corruption, which is more useful to an operator than
-	// either alone.
-	for _, row := range malformed {
-		findings = append(findings, signingFinding{
-			class:     signingClassUndecodable,
-			keyID:     row.KeyID,
-			errorType: servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH,
-			message: fmt.Sprintf(
-				"signing key %q has an undecodable stored row: %s (value length %d)",
-				row.KeyID, row.Reason, row.ValueLength),
-		})
+	if err := replayRowJoin(ctx, reader, []byte{dal.ZoneGlobal, dal.SubGlobSigningKey}, v.replay, replayPrefixSigningKey, v.compareRow); err != nil {
+		return fmt.Errorf("reading signing projections: %w", err)
 	}
 
-	// A fold that did not cover the whole audit history makes the expectation a
-	// PREFIX of the real one, which is unsound in both directions: a revoke in the
-	// unread part leaves its key expected (reported as missing from the store), and
-	// a register in it leaves its row unexpected (reported as injected). Both are
-	// false positives against a healthy store, so the key and config comparisons
-	// are skipped entirely and the run reports only that it could not verify.
-	// Suppressing detection for that run is the honest outcome — claiming a mismatch
-	// we cannot substantiate is worse than admitting the gap.
-	//
-	// The malformed-row class above is deliberately outside this guard: a row too
-	// short to decode is a fact about that row and needs no audit oracle at all.
+	switch {
+	case v.liveTruncated:
+		if err := v.addFinding(signingClassIncomplete, "", "signing state could not be verified over the whole history: the audit range was "+
+			"cut short by a hash chain break, so every signing order recorded after it is unread. "+
+			"The key and config comparisons are skipped for this run rather than reported against "+
+			"a partial expectation"); err != nil {
+			return err
+		}
+	case storedRequireSignatures != v.requireSignatures:
+		if err := v.addFinding(signingClassConfig, "", fmt.Sprintf(
+			"stored require-signatures flag is %t, but the audited SetSigningConfig orders derive %t",
+			storedRequireSignatures, v.requireSignatures)); err != nil {
+			return err
+		}
+	}
+
+	return v.emitFindings(ctx, callback)
+}
+
+func (v *signingVerifier) compareRow(raw []byte, stored, expected *[]byte) error {
+	id := string(raw)
+	var actual query.SigningKeyEntry
+	var present bool
+	if stored != nil {
+		actual, present = query.DecodeSigningKeyValue(*stored)
+		if !present {
+			if err := v.addFinding(signingClassUndecodable, id, fmt.Sprintf(
+				"signing key %q has an undecodable stored row: %s (value length %d)",
+				id, query.ShortSigningKeyValue, len(*stored))); err != nil {
+				return err
+			}
+		}
+	}
+
+	// Malformed rows are evidence even when audit coverage is incomplete.
 	if v.liveTruncated {
-		findings = append(findings, signingFinding{
-			class:     signingClassIncomplete,
-			errorType: servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE,
-			message: "signing state could not be verified over the whole history: the audit range was " +
-				"cut short by a hash chain break, so every signing order recorded after it is unread. " +
-				"The key and config comparisons are skipped for this run rather than reported against " +
-				"a partial expectation",
-		})
-
-		emitSigningFindings(findings, callback)
-
+		return nil
+	}
+	switch {
+	case expected == nil && present:
+		return v.addFinding(signingClassUnaudited, id, fmt.Sprintf(
+			"stored signing key %q has no audited registration (injected, or an audited revocation was lost)", id))
+	case expected != nil && !present:
+		return v.addFinding(signingClassMissing, id, fmt.Sprintf(
+			"signing key %q was registered by an audited order but missing from the store", id))
+	case expected == nil:
 		return nil
 	}
 
-	for keyID, expected := range v.keys {
-		actual, present := stored[keyID]
-		if !present {
-			findings = append(findings, signingFinding{
-				class:     signingClassMissing,
-				keyID:     keyID,
-				errorType: servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH,
-				message: fmt.Sprintf(
-					"signing key %q was registered by an audited order but missing from the store",
-					keyID),
-			})
-
-			continue
-		}
-
-		// Each diverging field is its own finding: a row with both altered
-		// material and a re-pointed parent has been tampered with twice, and
-		// collapsing that into one event loses half the evidence.
-		if !bytes.Equal(expected.publicKey, actual.PublicKey) {
-			findings = append(findings, signingFinding{
-				class:     signingClassPublicKey,
-				keyID:     keyID,
-				errorType: servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH,
-				message: fmt.Sprintf(
-					"signing key %q has stored public-key bytes that differ from the audited registration",
-					keyID),
-			})
-		}
-
-		if expected.parentKeyID != actual.ParentKeyID {
-			findings = append(findings, signingFinding{
-				class:     signingClassParent,
-				keyID:     keyID,
-				errorType: servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH,
-				message: fmt.Sprintf(
-					"signing key %q has stored parent_key_id %q, but the audited registration declares %q",
-					keyID, actual.ParentKeyID, expected.parentKeyID),
-			})
+	var key commonpb.SigningKey
+	if err := key.UnmarshalVT(*expected); err != nil {
+		return fmt.Errorf("decoding audit signing key: %w", err)
+	}
+	if !bytes.Equal(key.GetPublicKey(), actual.PublicKey) {
+		if err := v.addFinding(signingClassPublicKey, id, fmt.Sprintf(
+			"signing key %q has stored public-key bytes that differ from the audited registration", id)); err != nil {
+			return err
 		}
 	}
-
-	for keyID := range stored {
-		if _, expected := v.keys[keyID]; expected {
-			continue
-		}
-
-		findings = append(findings, signingFinding{
-			class:     signingClassUnaudited,
-			keyID:     keyID,
-			errorType: servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH,
-			message: fmt.Sprintf(
-				"stored signing key %q has no audited registration (injected, or an audited revocation was lost)",
-				keyID),
-		})
+	if key.GetParentKeyId() != actual.ParentKeyID {
+		return v.addFinding(signingClassParent, id, fmt.Sprintf(
+			"signing key %q has stored parent_key_id %q, but the audited registration declares %q",
+			id, actual.ParentKeyID, key.GetParentKeyId()))
 	}
-
-	if storedRequireSignatures != v.requireSignatures {
-		findings = append(findings, signingFinding{
-			class:     signingClassConfig,
-			errorType: servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH,
-			message: fmt.Sprintf(
-				"stored require-signatures flag is %t, but the audited SetSigningConfig orders derive %t",
-				storedRequireSignatures, v.requireSignatures),
-		})
-	}
-
-	emitSigningFindings(findings, callback)
 
 	return nil
 }
 
-// emitSigningFindings sorts the accumulated findings and emits them.
-//
-// Both sides of the comparison are Go maps, so emitting as findings are
-// discovered would make two Check() runs over the same store produce different
-// event streams. Shared by the complete and incomplete-coverage exits so neither
-// can drift into emitting unsorted.
-func emitSigningFindings(findings []signingFinding, callback func(*servicepb.CheckStoreEvent)) {
-	slices.SortFunc(findings, func(a, b signingFinding) int {
-		return cmp.Or(
-			cmp.Compare(a.class, b.class),
-			cmp.Compare(a.keyID, b.keyID),
-			cmp.Compare(a.message, b.message),
-		)
-	})
-
-	for _, finding := range findings {
-		callback(errorEvent(finding.errorType, finding.message, 0, "", "", ""))
+func (v *signingVerifier) addFinding(class byte, id, message string) error {
+	key := append([]byte{replayPrefixSigningFinding, class}, id...)
+	if err := v.replay.db.Set(key, []byte(message)); err != nil {
+		return fmt.Errorf("writing signing finding: %w", err)
 	}
+
+	return nil
+}
+
+func (v *signingVerifier) emitFindings(ctx context.Context, callback func(*servicepb.CheckStoreEvent)) (retErr error) {
+	iter := v.replay.newPrefixIter(replayPrefixSigningFinding)
+	defer func() { retErr = errors.Join(retErr, iter.Close()) }()
+	for valid := iter.First(); valid; valid = iter.Next() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		key := iter.Key()
+		if len(key) < 2 {
+			return fmt.Errorf("invalid signing finding key %x", key)
+		}
+		kind := servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH
+		switch key[1] {
+		case signingClassConfig:
+			kind = servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_CONFIG_MISMATCH
+		case signingClassIncomplete:
+			kind = servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_VERIFICATION_INCOMPLETE
+		}
+		msg, err := iter.ValueAndErr()
+		if err != nil {
+			return fmt.Errorf("reading signing finding: %w", err)
+		}
+		callback(errorEvent(kind, string(msg), 0, "", "", ""))
+	}
+
+	return iter.Error()
 }

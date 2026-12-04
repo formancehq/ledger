@@ -3,10 +3,43 @@ package indexbuilder
 import (
 	"testing"
 
+	"github.com/cockroachdb/pebble/v2"
+	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/query"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/formancehq/ledger/v3/internal/storage/logrecord"
 )
+
+func TestStoredPostingsLogSkipsSplitSigningDescendants(t *testing.T) {
+	t.Parallel()
+
+	db, err := pebble.Open("postings", &pebble.Options{FS: vfs.NewMem()})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.Set([]byte{dal.ZoneGlobal, dal.SubGlobStorageLayout}, []byte{byte(dal.FragmentedStorageLayout)}, pebble.Sync))
+
+	log := &commonpb.Log{Sequence: 11, Payload: &commonpb.LogPayload{
+		Type: &commonpb.LogPayload_RevokeSigningKey{RevokeSigningKey: &commonpb.RevokedSigningKeyLog{
+			KeyId: "root", CascadedKeyIds: []string{"descendant"},
+		}},
+	}}
+	marker, err := logrecord.StageSigningCascade(log.GetSequence(), log, func(_, _ []byte) error {
+		// Matching the old raw fast path, indexing reads no non-posting
+		// payload body. Leave the fragments absent to pin that property.
+		return nil
+	})
+	require.NoError(t, err)
+	parsed := parsedLog{Sequence: 10, Ledger: "previous", TxID: 8, LogType: 1, Postings: []rawPosting{{Asset: "USD"}}}
+	require.NoError(t, parseStoredPostingsLog(query.NewLogDecoder(db), marker, &parsed))
+	require.Equal(t, uint64(11), parsed.Sequence)
+	require.Empty(t, parsed.Ledger)
+	require.Zero(t, parsed.TxID)
+	require.Zero(t, parsed.LogType)
+	require.Empty(t, parsed.Postings)
+}
 
 func makeCreatedTxLog(seq uint64, ledger string, txID uint64, postings []*commonpb.Posting) *commonpb.Log {
 	return &commonpb.Log{

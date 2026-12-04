@@ -1,6 +1,7 @@
 package check
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,7 @@ func TestLedgerMetadataVerifier_LifecycleAndCorruption(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			store, attrs := createTestStore(t), attributes.New()
-			v := newLedgerMetadataVerifier()
+			v := &ledgerMetadataVerifier{replay: newTestReplayStore(t)}
 			apply := func(payload any) {
 				ls := &raftcmdpb.LedgerScopedOrder{Ledger: "main"}
 				switch p := payload.(type) {
@@ -31,7 +32,7 @@ func TestLedgerMetadataVerifier_LifecycleAndCorruption(t *testing.T) {
 				case *raftcmdpb.DeleteLedgerOrder:
 					ls.Payload = &raftcmdpb.LedgerScopedOrder_DeleteLedger{DeleteLedger: p}
 				}
-				v.applyOrder(&raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: ls}})
+				require.NoError(t, v.applyOrder(&raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: ls}}))
 			}
 			apply(&raftcmdpb.CreateLedgerOrder{Metadata: map[string]*commonpb.MetadataValue{"owner": commonpb.NewStringValue("initial"), "removed": commonpb.NewBoolValue(true)}})
 			apply(&raftcmdpb.SaveLedgerMetadataOrder{Metadata: map[string]*commonpb.MetadataValue{"owner": commonpb.NewStringValue("later"), "count": commonpb.NewUintValue(9007199254740993)}})
@@ -64,20 +65,28 @@ func TestLedgerMetadataVerifier_LifecycleAndCorruption(t *testing.T) {
 			defer func() { require.NoError(t, handle.Close()) }()
 			v.liveTruncated = scenario == "truncated"
 			var events []*servicepb.CheckStoreError
-			require.NoError(t, v.compare(handle, attrs, func(e *servicepb.CheckStoreEvent) { events = append(events, e.GetError()) }))
+			require.NoError(t, v.compare(t.Context(), handle, attrs, func(e *servicepb.CheckStoreEvent) { events = append(events, e.GetError()) }))
 			switch scenario {
 			case "healthy", "truncated":
 				require.Empty(t, events)
 			case "padding-alias":
 				require.Len(t, events, 2)
-				require.Contains(t, events[0].GetMessage(), "noncanonical physical key")
-				require.Contains(t, events[1].GetMessage(), "is missing")
+				var aliasFound, missingFound bool
+				for _, event := range events {
+					aliasFound = aliasFound || strings.Contains(event.GetMessage(), "noncanonical physical key")
+					missingFound = missingFound || strings.Contains(event.GetMessage(), "is missing")
+				}
+				require.True(t, aliasFound, "the alias must be reported")
+				require.True(t, missingFound, "the alias must not satisfy the canonical expectation")
 			default:
 				require.Len(t, events, 1)
 				require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_METADATA_MISMATCH, events[0].GetErrorType())
 			}
 			apply(&raftcmdpb.DeleteLedgerOrder{})
-			require.Empty(t, v.values, "ledger deletion drops all folded metadata")
+			iter := v.replay.newPrefixIter(replayPrefixLedgerMetadata)
+			defer func() { require.NoError(t, iter.Close()) }()
+			require.False(t, iter.First(), "ledger deletion drops all folded metadata")
+			require.NoError(t, iter.Error())
 		})
 	}
 }

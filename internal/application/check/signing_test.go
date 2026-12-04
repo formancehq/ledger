@@ -14,6 +14,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -89,7 +90,7 @@ func collectSigningErrors(t *testing.T, verifier *signingVerifier, reader dal.Pe
 
 	var got []*servicepb.CheckStoreError
 
-	require.NoError(t, verifier.compare(reader, func(event *servicepb.CheckStoreEvent) {
+	require.NoError(t, verifier.compare(t.Context(), reader, func(event *servicepb.CheckStoreEvent) {
 		errEvent, ok := event.GetType().(*servicepb.CheckStoreEvent_Error)
 		require.True(t, ok, "signing findings must be error events")
 
@@ -146,11 +147,37 @@ func setSigningConfigOrder(requireSignatures bool) *raftcmdpb.Order {
 
 // foldSigningOrders builds a verifier over the given orders.
 // finding, which every zero-value verifier reports by design.
-func foldSigningOrders(orders ...*raftcmdpb.Order) *signingVerifier {
-	verifier := newSigningVerifier()
+type signingKeyExpectation struct {
+	publicKey   []byte
+	parentKeyID string
+}
+
+func signingExpectations(t *testing.T, verifier *signingVerifier) map[string]signingKeyExpectation {
+	t.Helper()
+
+	iter := verifier.replay.newPrefixIter(replayPrefixSigningKey)
+	defer func() { require.NoError(t, iter.Close()) }()
+
+	keys := map[string]signingKeyExpectation{}
+	for ok := iter.First(); ok; ok = iter.Next() {
+		value, err := iter.ValueAndErr()
+		require.NoError(t, err)
+		var key commonpb.SigningKey
+		require.NoError(t, key.UnmarshalVT(value))
+		keys[string(iter.Key()[1:])] = signingKeyExpectation{
+			publicKey: key.GetPublicKey(), parentKeyID: key.GetParentKeyId(),
+		}
+	}
+	require.NoError(t, iter.Error())
+
+	return keys
+}
+
+func foldSigningOrders(t *testing.T, orders ...*raftcmdpb.Order) *signingVerifier {
+	verifier := newSigningVerifier(newTestReplayStore(t))
 
 	for _, order := range orders {
-		verifier.applyOrder(order)
+		require.NoError(t, verifier.applyOrder(t.Context(), order))
 	}
 
 	return verifier
@@ -277,9 +304,9 @@ func TestSigningVerifier_ApplyOrder(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			verifier := foldSigningOrders(testCase.orders...)
+			verifier := foldSigningOrders(t, testCase.orders...)
 
-			require.Equal(t, testCase.wantKeys, verifier.keys)
+			require.Equal(t, testCase.wantKeys, signingExpectations(t, verifier))
 			require.Equal(t, testCase.wantRequireSignatures, verifier.requireSignatures)
 		})
 	}
@@ -295,11 +322,11 @@ func TestSigningVerifier_ApplyOrderCopiesPublicKey(t *testing.T) {
 	publicKey := signingTestKey(0x01)
 	order := registerSigningKeyOrder("root", publicKey, "")
 
-	verifier := foldSigningOrders(order)
+	verifier := foldSigningOrders(t, order)
 
 	publicKey[0] = 0xFF
 
-	require.Equal(t, signingTestKey(0x01), verifier.keys["root"].publicKey)
+	require.Equal(t, signingTestKey(0x01), signingExpectations(t, verifier)["root"].publicKey)
 }
 
 // TestSigningVerifier_CascadeIsOrderIndependent is the regression guard for the
@@ -315,6 +342,8 @@ func TestSigningVerifier_CascadeIsOrderIndependent(t *testing.T) {
 		registerSigningKeyOrder("branch-b", signingTestKey(0x03), "root"),
 		registerSigningKeyOrder("leaf-a", signingTestKey(0x04), "branch-a"),
 		registerSigningKeyOrder("leaf-b", signingTestKey(0x05), "branch-b"),
+		registerSigningKeyOrder("deep-leaf-a", signingTestKey(0x06), "leaf-a"),
+		registerSigningKeyOrder("deep-leaf-b", signingTestKey(0x07), "leaf-b"),
 	}
 
 	revokeRoot := revokeSigningKeyOrder("root", true)
@@ -324,12 +353,17 @@ func TestSigningVerifier_CascadeIsOrderIndependent(t *testing.T) {
 
 	// Both folds append onto a fresh clone, so neither can grow into the other's
 	// backing array and reorder the fixture under the second run.
-	forward := foldSigningOrders(append(slices.Clone(registrations), revokeRoot)...)
-	backward := foldSigningOrders(append(reversed, revokeRoot)...)
+	forward := foldSigningOrders(t, append(slices.Clone(registrations), revokeRoot)...)
+	backward := foldSigningOrders(t, append(reversed, revokeRoot)...)
 
-	require.Empty(t, forward.keys)
-	require.Empty(t, backward.keys)
-	require.Equal(t, forward.keys, backward.keys)
+	require.Empty(t, signingExpectations(t, forward))
+	require.Empty(t, signingExpectations(t, backward))
+	require.Equal(t, signingExpectations(t, forward), signingExpectations(t, backward))
+	for _, verifier := range []*signingVerifier{forward, backward} {
+		queue := verifier.replay.db.Iter([]byte{replayPrefixSigningQueue}, []byte{replayPrefixSigningQueue + 1})
+		require.False(t, queue.First(), "a completed cascade must drain its queue")
+		require.NoError(t, queue.Error())
+	}
 }
 
 // TestSigningVerifier_CascadeTerminatesOnAParentCycle pins the visited set in
@@ -355,16 +389,16 @@ func TestSigningVerifier_CascadeTerminatesOnAParentCycle(t *testing.T) {
 			t.Parallel()
 
 			// "a" parents "b" and "b" parents "a" — each is the other's descendant.
-			verifier := foldSigningOrders(
+			verifier := foldSigningOrders(t,
 				registerSigningKeyOrder("a", signingTestKey(0x01), "b"),
 				registerSigningKeyOrder("b", signingTestKey(0x02), "a"),
 				registerSigningKeyOrder("outside", signingTestKey(0x03), ""),
 				revokeSigningKeyOrder(tc.revoke, true),
 			)
 
-			require.NotContains(t, verifier.keys, "a", "the cycle must be fully revoked")
-			require.NotContains(t, verifier.keys, "b", "the cycle must be fully revoked")
-			require.Contains(t, verifier.keys, "outside",
+			require.NotContains(t, signingExpectations(t, verifier), "a", "the cycle must be fully revoked")
+			require.NotContains(t, signingExpectations(t, verifier), "b", "the cycle must be fully revoked")
+			require.Contains(t, signingExpectations(t, verifier), "outside",
 				"a cascade must not reach keys outside the revoked subtree")
 		})
 	}
@@ -376,12 +410,12 @@ func TestSigningVerifier_CascadeTerminatesOnAParentCycle(t *testing.T) {
 func TestSigningVerifier_CascadeTerminatesOnASelfParent(t *testing.T) {
 	t.Parallel()
 
-	verifier := foldSigningOrders(
+	verifier := foldSigningOrders(t,
 		registerSigningKeyOrder("self", signingTestKey(0x01), "self"),
 		revokeSigningKeyOrder("self", true),
 	)
 
-	require.Empty(t, verifier.keys)
+	require.Empty(t, signingExpectations(t, verifier))
 }
 
 // TestSigningVerifier_Compare walks the tamper classes the pass exists to
@@ -593,11 +627,11 @@ func TestSigningVerifier_Compare(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			verifier := newSigningVerifier()
+			verifier := newSigningVerifier(newTestReplayStore(t))
 			verifier.liveTruncated = testCase.liveTruncated
 
 			for _, order := range testCase.orders {
-				verifier.applyOrder(order)
+				require.NoError(t, verifier.applyOrder(t.Context(), order))
 			}
 
 			store := createTestStore(t)
@@ -654,7 +688,7 @@ func renderSigningMessages(events []*servicepb.CheckStoreError) string {
 func TestSigningVerifier_CompareEmissionIsDeterministic(t *testing.T) {
 	t.Parallel()
 
-	verifier := newSigningVerifier()
+	verifier := newSigningVerifier(newTestReplayStore(t))
 	for _, order := range []*raftcmdpb.Order{
 		registerSigningKeyOrder("root", signingTestKey(0x01), ""),
 		registerSigningKeyOrder("missing-a", signingTestKey(0x02), "root"),
@@ -664,7 +698,7 @@ func TestSigningVerifier_CompareEmissionIsDeterministic(t *testing.T) {
 		registerSigningKeyOrder("wrong-parent", signingTestKey(0x06), "root"),
 		setSigningConfigOrder(true),
 	} {
-		verifier.applyOrder(order)
+		require.NoError(t, verifier.applyOrder(t.Context(), order))
 	}
 
 	store := createTestStore(t)
@@ -797,14 +831,14 @@ func TestSigningVerifier_CascadeFollowsTheEffectiveParent(t *testing.T) {
 	// seedThreeKeys folds "parent", "other" and "child" (parented to "parent"), one
 	// proposal each, so they are all committed before the proposal under test.
 	seedThreeKeys := func() *signingVerifier {
-		verifier := newSigningVerifier()
+		verifier := newSigningVerifier(newTestReplayStore(t))
 
 		for _, order := range []*raftcmdpb.Order{
 			registerSigningKeyOrder("parent", parentKey, ""),
 			registerSigningKeyOrder("other", otherKey, ""),
 			registerSigningKeyOrder("child", childKey, "parent"),
 		} {
-			verifier.applyOrder(order)
+			require.NoError(t, verifier.applyOrder(t.Context(), order))
 		}
 
 		return verifier
@@ -819,14 +853,14 @@ func TestSigningVerifier_CascadeFollowsTheEffectiveParent(t *testing.T) {
 
 				verifier := seedThreeKeys()
 
-				verifier.applyOrder(registerSigningKeyOrder("child", childKey, "other"))
-				verifier.applyOrder(revokeSigningKeyOrder("parent", true))
+				require.NoError(t, verifier.applyOrder(t.Context(), registerSigningKeyOrder("child", childKey, "other")))
+				require.NoError(t, verifier.applyOrder(t.Context(), revokeSigningKeyOrder("parent", true)))
 
-				require.NotContains(t, verifier.keys, "parent", "the revoke target must be gone")
-				require.Contains(t, verifier.keys, "child",
+				require.NotContains(t, signingExpectations(t, verifier), "parent", "the revoke target must be gone")
+				require.Contains(t, signingExpectations(t, verifier), "child",
 					"the reassignment moved the key out of the revoked subtree, so the cascade must not reach it")
-				require.Equal(t, "other", verifier.keys["child"].parentKeyID)
-				require.Contains(t, verifier.keys, "other", "an unrelated root key must survive")
+				require.Equal(t, "other", signingExpectations(t, verifier)["child"].parentKeyID)
+				require.Contains(t, signingExpectations(t, verifier), "other", "an unrelated root key must survive")
 			})
 		}
 	})
@@ -839,15 +873,15 @@ func TestSigningVerifier_CascadeFollowsTheEffectiveParent(t *testing.T) {
 		// The empty-parent variant. keystore.AddPublicKey CLEARS parents[keyID] when
 		// the parent is empty, matching the parent-less persisted row, so the live
 		// store and a restarted replica agree that the key is a root.
-		verifier.applyOrder(registerSigningKeyOrder("child", childKey, ""))
-		verifier.applyOrder(revokeSigningKeyOrder("parent", true))
+		require.NoError(t, verifier.applyOrder(t.Context(), registerSigningKeyOrder("child", childKey, "")))
+		require.NoError(t, verifier.applyOrder(t.Context(), revokeSigningKeyOrder("parent", true)))
 
-		require.NotContains(t, verifier.keys, "parent")
-		require.Contains(t, verifier.keys, "child",
+		require.NotContains(t, signingExpectations(t, verifier), "parent")
+		require.Contains(t, signingExpectations(t, verifier), "child",
 			"a key re-registered as a root must not be cascaded from its old parent")
-		require.Empty(t, verifier.keys["child"].parentKeyID,
+		require.Empty(t, signingExpectations(t, verifier)["child"].parentKeyID,
 			"re-registration with no parent must leave the key parentless")
-		require.Contains(t, verifier.keys, "other")
+		require.Contains(t, signingExpectations(t, verifier), "other")
 	})
 
 	// A key first registered inside the revoking proposal and then re-registered in
@@ -874,16 +908,16 @@ func TestSigningVerifier_CascadeFollowsTheEffectiveParent(t *testing.T) {
 
 			verifier := seedThreeKeys()
 
-			verifier.applyOrder(registerSigningKeyOrder("fresh", childKey, "parent"))
-			verifier.applyOrder(tc.reregister)
-			verifier.applyOrder(revokeSigningKeyOrder("parent", true))
+			require.NoError(t, verifier.applyOrder(t.Context(), registerSigningKeyOrder("fresh", childKey, "parent")))
+			require.NoError(t, verifier.applyOrder(t.Context(), tc.reregister))
+			require.NoError(t, verifier.applyOrder(t.Context(), revokeSigningKeyOrder("parent", true)))
 
-			require.NotContains(t, verifier.keys, "parent", "the revoke target must be gone")
-			require.Contains(t, verifier.keys, "fresh",
+			require.NotContains(t, signingExpectations(t, verifier), "parent", "the revoke target must be gone")
+			require.Contains(t, signingExpectations(t, verifier), "fresh",
 				"only the last registration decides the parent, so the superseded edge cannot cascade")
-			require.Equal(t, tc.newParent, verifier.keys["fresh"].parentKeyID)
-			require.Contains(t, verifier.keys, "other", "an unrelated root key must survive")
-			require.NotContains(t, verifier.keys, "child",
+			require.Equal(t, tc.newParent, signingExpectations(t, verifier)["fresh"].parentKeyID)
+			require.Contains(t, signingExpectations(t, verifier), "other", "an unrelated root key must survive")
+			require.NotContains(t, signingExpectations(t, verifier), "child",
 				"the untouched committed child of the revoked parent is still cascaded")
 		})
 	}
@@ -895,12 +929,12 @@ func TestSigningVerifier_CascadeFollowsTheEffectiveParent(t *testing.T) {
 
 		// The baseline the cases above are contrasted against: with no registration
 		// moving it, "child" is resolved from the committed key store and cascaded.
-		verifier.applyOrder(revokeSigningKeyOrder("parent", true))
+		require.NoError(t, verifier.applyOrder(t.Context(), revokeSigningKeyOrder("parent", true)))
 
-		require.NotContains(t, verifier.keys, "parent")
-		require.NotContains(t, verifier.keys, "child",
+		require.NotContains(t, signingExpectations(t, verifier), "parent")
+		require.NotContains(t, signingExpectations(t, verifier), "child",
 			"a cascade must still reach the committed children nothing reassigned")
-		require.Contains(t, verifier.keys, "other")
+		require.Contains(t, signingExpectations(t, verifier), "other")
 	})
 }
 
@@ -930,7 +964,7 @@ func TestSigningVerifier_CascadeSeesAReregisteredChild(t *testing.T) {
 	// "grandchild" (under "child") so the proposal under test starts from fully
 	// committed state.
 	seedFourKeys := func() *signingVerifier {
-		verifier := newSigningVerifier()
+		verifier := newSigningVerifier(newTestReplayStore(t))
 
 		for _, order := range []*raftcmdpb.Order{
 			registerSigningKeyOrder("parent", parentKey, ""),
@@ -938,7 +972,7 @@ func TestSigningVerifier_CascadeSeesAReregisteredChild(t *testing.T) {
 			registerSigningKeyOrder("child", childKey, "parent"),
 			registerSigningKeyOrder("grandchild", grandKey, "child"),
 		} {
-			verifier.applyOrder(order)
+			require.NoError(t, verifier.applyOrder(t.Context(), order))
 		}
 
 		return verifier
@@ -961,27 +995,27 @@ func TestSigningVerifier_CascadeSeesAReregisteredChild(t *testing.T) {
 
 			verifier := seedFourKeys()
 
-			verifier.applyOrder(revokeSigningKeyOrder("child", false))
-			verifier.applyOrder(registerSigningKeyOrder("child", childKey, tc.newParent))
-			verifier.applyOrder(revokeSigningKeyOrder("parent", true))
+			require.NoError(t, verifier.applyOrder(t.Context(), revokeSigningKeyOrder("child", false)))
+			require.NoError(t, verifier.applyOrder(t.Context(), registerSigningKeyOrder("child", childKey, tc.newParent)))
+			require.NoError(t, verifier.applyOrder(t.Context(), revokeSigningKeyOrder("parent", true)))
 
-			require.NotContains(t, verifier.keys, "parent", "the revoke target must be gone")
-			require.Contains(t, verifier.keys, "other", "an unrelated root key must survive")
+			require.NotContains(t, signingExpectations(t, verifier), "parent", "the revoke target must be gone")
+			require.Contains(t, signingExpectations(t, verifier), "other", "an unrelated root key must survive")
 
 			if tc.cascaded {
-				require.NotContains(t, verifier.keys, "child",
+				require.NotContains(t, signingExpectations(t, verifier), "child",
 					"the re-registration put the key back under the revoke target, so the cascade must reach it")
-				require.NotContains(t, verifier.keys, "grandchild",
+				require.NotContains(t, signingExpectations(t, verifier), "grandchild",
 					"and it must reach through it into the key's own subtree")
 
 				return
 			}
 
-			require.Contains(t, verifier.keys, "child",
+			require.Contains(t, signingExpectations(t, verifier), "child",
 				"the re-registration moved the key out of the revoked subtree")
-			require.Equal(t, tc.newParent, verifier.keys["child"].parentKeyID,
+			require.Equal(t, tc.newParent, signingExpectations(t, verifier)["child"].parentKeyID,
 				"the surviving key keeps the parent its re-registration assigned")
-			require.Contains(t, verifier.keys, "grandchild",
+			require.Contains(t, signingExpectations(t, verifier), "grandchild",
 				"a surviving key keeps its own subtree")
 		})
 	}
@@ -995,14 +1029,14 @@ func TestSigningVerifier_CascadeSeesAReregisteredChild(t *testing.T) {
 		// construction.
 		verifier := seedFourKeys()
 
-		verifier.applyOrder(revokeSigningKeyOrder("child", false))
-		verifier.applyOrder(registerSigningKeyOrder("child", childKey, "parent"))
-		verifier.applyOrder(revokeSigningKeyOrder("parent", true))
+		require.NoError(t, verifier.applyOrder(t.Context(), revokeSigningKeyOrder("child", false)))
+		require.NoError(t, verifier.applyOrder(t.Context(), registerSigningKeyOrder("child", childKey, "parent")))
+		require.NoError(t, verifier.applyOrder(t.Context(), revokeSigningKeyOrder("parent", true)))
 
-		require.NotContains(t, verifier.keys, "parent")
-		require.NotContains(t, verifier.keys, "child")
-		require.NotContains(t, verifier.keys, "grandchild")
-		require.Contains(t, verifier.keys, "other")
+		require.NotContains(t, signingExpectations(t, verifier), "parent")
+		require.NotContains(t, signingExpectations(t, verifier), "child")
+		require.NotContains(t, signingExpectations(t, verifier), "grandchild")
+		require.Contains(t, signingExpectations(t, verifier), "other")
 	})
 
 	t.Run("a cascade removal is superseded by a later re-registration", func(t *testing.T) {
@@ -1013,15 +1047,15 @@ func TestSigningVerifier_CascadeSeesAReregisteredChild(t *testing.T) {
 		// "grandchild" is removed as a descendant of "child", re-registered under
 		// "other", and must then be reached by the cascade revoke of "other": the
 		// registration is the last word on where it sits.
-		verifier.applyOrder(revokeSigningKeyOrder("child", true))
-		verifier.applyOrder(registerSigningKeyOrder("grandchild", grandKey, "other"))
-		verifier.applyOrder(revokeSigningKeyOrder("other", true))
+		require.NoError(t, verifier.applyOrder(t.Context(), revokeSigningKeyOrder("child", true)))
+		require.NoError(t, verifier.applyOrder(t.Context(), registerSigningKeyOrder("grandchild", grandKey, "other")))
+		require.NoError(t, verifier.applyOrder(t.Context(), revokeSigningKeyOrder("other", true)))
 
-		require.NotContains(t, verifier.keys, "child", "the first revoke target must be gone")
-		require.NotContains(t, verifier.keys, "other", "the second revoke target must be gone")
-		require.NotContains(t, verifier.keys, "grandchild",
+		require.NotContains(t, signingExpectations(t, verifier), "child", "the first revoke target must be gone")
+		require.NotContains(t, signingExpectations(t, verifier), "other", "the second revoke target must be gone")
+		require.NotContains(t, signingExpectations(t, verifier), "grandchild",
 			"the re-registration put it under the second revoke target, so that cascade reaches it")
-		require.Contains(t, verifier.keys, "parent", "an unrelated committed key must survive")
+		require.Contains(t, signingExpectations(t, verifier), "parent", "an unrelated committed key must survive")
 	})
 
 	t.Run("a revoke does not exclude its own cascade targets", func(t *testing.T) {
@@ -1031,14 +1065,14 @@ func TestSigningVerifier_CascadeSeesAReregisteredChild(t *testing.T) {
 
 		// The walk runs before any removal is staged, so a plain cascade revoke still
 		// reaches its whole committed subtree.
-		verifier.applyOrder(revokeSigningKeyOrder("parent", true))
+		require.NoError(t, verifier.applyOrder(t.Context(), revokeSigningKeyOrder("parent", true)))
 
-		require.NotContains(t, verifier.keys, "parent")
-		require.NotContains(t, verifier.keys, "child",
+		require.NotContains(t, signingExpectations(t, verifier), "parent")
+		require.NotContains(t, signingExpectations(t, verifier), "child",
 			"a revoke's own cascade must still reach its committed children")
-		require.NotContains(t, verifier.keys, "grandchild",
+		require.NotContains(t, signingExpectations(t, verifier), "grandchild",
 			"a revoke's own cascade must still reach transitively")
-		require.Contains(t, verifier.keys, "other")
+		require.Contains(t, signingExpectations(t, verifier), "other")
 	})
 
 	t.Run("a revoke with no re-registration keeps the key gone", func(t *testing.T) {
@@ -1048,13 +1082,13 @@ func TestSigningVerifier_CascadeSeesAReregisteredChild(t *testing.T) {
 
 		// The counterpart to the re-registration cases: with nothing putting "child"
 		// back, the later cascade has no edge to follow and must not resurrect it.
-		verifier.applyOrder(revokeSigningKeyOrder("child", false))
-		verifier.applyOrder(revokeSigningKeyOrder("parent", true))
+		require.NoError(t, verifier.applyOrder(t.Context(), revokeSigningKeyOrder("child", false)))
+		require.NoError(t, verifier.applyOrder(t.Context(), revokeSigningKeyOrder("parent", true)))
 
-		require.NotContains(t, verifier.keys, "parent")
-		require.NotContains(t, verifier.keys, "child", "the explicit revoke target stays gone")
-		require.Contains(t, verifier.keys, "grandchild",
+		require.NotContains(t, signingExpectations(t, verifier), "parent")
+		require.NotContains(t, signingExpectations(t, verifier), "child", "the explicit revoke target stays gone")
+		require.Contains(t, signingExpectations(t, verifier), "grandchild",
 			"a non-cascade revoke does not remove the subtree, and the removed key carries no edge to walk")
-		require.Contains(t, verifier.keys, "other")
+		require.Contains(t, signingExpectations(t, verifier), "other")
 	})
 }

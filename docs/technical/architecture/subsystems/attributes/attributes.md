@@ -184,7 +184,9 @@ All attributes use a unified key format in PebbleDB:
 | `attrType` | 1 byte | Identifies attribute type (see table below) |
 | `canonical key bytes` | variable | Domain-specific key (e.g., ledger + account + asset for volumes) |
 
-Each canonical key has exactly one Pebble entry, overwritten in place via `Set`. This enables simple point lookups via `Get` and prefix scans via `List`.
+Each canonical key has one owner row. Most values fit in that row. The
+fragmented storage layout splits transaction metadata and ledger policy
+fields into separate per-ledger keyspaces.
 
 ### Attribute Sub-Prefixes
 
@@ -208,7 +210,20 @@ All attributes are stored under the `ZoneAttributes` (`0x01`) zone. Each attribu
 
 ### Value Reads
 
-Each canonical key has at most one Pebble entry. Reading a value is a simple point lookup via `Get(reader, canonicalKey)`. Writes overwrite the previous value in place.
+Most values use a point lookup via `Get(reader, canonicalKey)`. On storage
+schema 4, a transaction owner contains the original postings, timestamps,
+reversion links, and metadata field count. Field keys use the canonical
+transaction key followed by the field name. Reads that return a full
+transaction and preload reads reconstruct its metadata from the same
+snapshot as the owner. Revert admission reads only the postings, and the
+index builder reads a single field when it needs a metadata value.
+
+Raft apply does not read those rows. It writes the owner and field changes
+in one batch from the logical transaction already in the cache. If the
+previous cache entry is not available and a mirror ingest can replace
+an existing ID, it clears the old field range before writing the new
+fields. A ledger deletion purges both the owner and field rows. Cache
+generation rows retain the complete logical transaction.
 
 ## Listing Attribute Keys
 

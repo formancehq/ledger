@@ -1,6 +1,8 @@
 package plan
 
 import (
+	"context"
+
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
@@ -9,6 +11,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/preload"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -80,6 +83,7 @@ func buildAttrResolvers(
 	c *cache.Cache,
 	attrs *attributes.Attributes,
 	loaders *preload.Loaders,
+	store *dal.Store,
 	bloomLookup func(sub byte) *bloom.Filter,
 ) map[byte]attrResolver {
 	// bloomLookup takes a snapshot per call (see Builder.bloomFilter);
@@ -95,8 +99,10 @@ func buildAttrResolvers(
 			typeName: "ledgers",
 			cache:    c.Ledgers,
 			loader:   loaders.Ledgers,
-			getValue: attrs.Ledger.Get,
-			bloom:    filter(dal.SubAttrLedger),
+			getValue: func(_ dal.PebbleGetter, key []byte) (*commonpb.LedgerInfo, error) {
+				return query.ReadCanonicalLedgerInfoFromStore(context.Background(), store, key)
+			},
+			bloom: filter(dal.SubAttrLedger),
 		},
 		dal.SubAttrBoundary: &protoAttrResolver[*raftcmdpb.LedgerBoundaries]{
 			attrCode: dal.SubAttrBoundary,
@@ -151,8 +157,10 @@ func buildAttrResolvers(
 			typeName: "transactions",
 			cache:    c.Transactions,
 			loader:   loaders.Transactions,
-			getValue: attrs.Transaction.Get,
-			bloom:    filter(dal.SubAttrTransaction),
+			getValue: func(_ dal.PebbleGetter, key []byte) (*commonpb.TransactionState, error) {
+				return query.ReadCanonicalTransactionFromStore(context.Background(), store, key)
+			},
+			bloom: filter(dal.SubAttrTransaction),
 		},
 		dal.SubAttrMetadata: &protoAttrResolver[*commonpb.MetadataValue]{
 			attrCode: dal.SubAttrMetadata,

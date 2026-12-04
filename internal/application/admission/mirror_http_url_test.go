@@ -91,7 +91,7 @@ func TestAdmission_MalformedHTTPMirrorRejectedBeforeProposal(t *testing.T) {
 	require.Contains(t, err.Error(), "mirrorSource.http.baseUrl")
 	require.NotContains(t, err.Error(), password)
 	require.NotContains(t, logs.String(), password)
-	_, err = query.GetLedgerByName(ctx, store, ledgerName)
+	_, err = query.GetLedgerByNameFromStore(ctx, store, ledgerName)
 	require.ErrorIs(t, err, domain.ErrNotFound)
 	status, err := query.ReadMirrorStatus(store, ledgerName)
 	require.NoError(t, err)

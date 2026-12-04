@@ -9,37 +9,27 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
-// ReplayLedgerLog updates expected state in the writer based on a ledger log payload.
-// date is the enclosing LedgerLog's date — the apply-time effective date a
-// replayed CreateIndex stamps on its registry row.
-// rawLedgerTypes tracks the raw account type map for add/remove mutations.
-// ledgerAccountTypes tracks pre-compiled account types for ephemeral purge simulation.
-//
-// Extracted from internal/application/check/checker.go for reuse across
-// the integrity checker and the backup restore pipeline.
+// MatchAccountType resolves the current winning account type for an address.
+type MatchAccountType func(ledger, address string) (commonpb.AccountTypeReader, error)
+
+// BufferPostings defers purge work to the caller's proposal boundary.
+type BufferPostings func(ledger string, postings []*commonpb.Posting) error
+
+// ReplayLedgerLog applies a ledger log to the replay writer. The writer also
+// owns account-type changes that the matcher sees during ephemeral purges.
 func ReplayLedgerLog(
 	ledger string,
 	seq uint64,
 	payload *commonpb.LedgerLogPayload,
 	date *commonpb.Timestamp,
 	w Writer,
-	rawLedgerTypes map[string]map[string]*commonpb.AccountType,
-	ledgerAccountTypes map[string][]accounttype.CompiledType,
-	ephemeralPurgeBuffer *EphemeralPurgeBuffer,
+	matchAccountType MatchAccountType,
+	bufferPostings BufferPostings,
 ) error {
 	switch p := payload.GetPayload().(type) {
 	case *commonpb.LedgerLogPayload_AddedAccountType:
 		if p.AddedAccountType != nil && p.AddedAccountType.GetAccountType() != nil {
 			at := p.AddedAccountType.GetAccountType()
-			types := rawLedgerTypes[ledger]
-			if types == nil {
-				types = make(map[string]*commonpb.AccountType)
-				rawLedgerTypes[ledger] = types
-			}
-
-			types[at.GetName()] = at
-			ledgerAccountTypes[ledger] = accounttype.CompileTypes(types)
-
 			if err := w.AddAccountType(ledger, at); err != nil {
 				return fmt.Errorf("replaying added account type: %w", err)
 			}
@@ -47,11 +37,6 @@ func ReplayLedgerLog(
 
 	case *commonpb.LedgerLogPayload_RemovedAccountType:
 		if p.RemovedAccountType != nil {
-			if types := rawLedgerTypes[ledger]; types != nil {
-				delete(types, p.RemovedAccountType.GetName())
-				ledgerAccountTypes[ledger] = accounttype.CompileTypes(types)
-			}
-
 			if err := w.RemoveAccountType(ledger, p.RemovedAccountType.GetName()); err != nil {
 				return fmt.Errorf("replaying removed account type: %w", err)
 			}
@@ -67,7 +52,7 @@ func ReplayLedgerLog(
 			return err
 		}
 
-		if err := replayEphemeralPurge(ledger, tx.GetPostings(), w, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
+		if err := replayEphemeralPurge(ledger, tx.GetPostings(), w, matchAccountType, bufferPostings); err != nil {
 			return err
 		}
 
@@ -132,7 +117,7 @@ func ReplayLedgerLog(
 			return err
 		}
 
-		if err := replayEphemeralPurge(ledger, revertTx.GetPostings(), w, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
+		if err := replayEphemeralPurge(ledger, revertTx.GetPostings(), w, matchAccountType, bufferPostings); err != nil {
 			return err
 		}
 
@@ -279,7 +264,7 @@ type pendingEphemeralPurge struct {
 // neither is bound to the audit hash chain, so trusting them would let a
 // tampered store hide live mutations on otherwise-purged accounts. Other
 // replay consumers (backup rebuild) pass nil to discard.
-type ExclusionCollector func(ledger, account, asset, color string)
+type ExclusionCollector func(ledger, account, asset, color string) error
 
 // EphemeralPurgeBuffer accumulates transaction postings until the caller reaches
 // the same proposal boundary used by the FSM's WriteSet.Merge().
@@ -312,13 +297,25 @@ func (b *EphemeralPurgeBuffer) Add(ledger string, postings []*commonpb.Posting) 
 	pending.postings = append(pending.postings, postings...)
 }
 
+// VisitPostings walks buffered ledgers in order of first touch. It is used
+// to move the in-memory prefix into a disk buffer without copying the slices.
+func (b *EphemeralPurgeBuffer) VisitPostings(visit BufferPostings) error {
+	for _, ledger := range b.ledgers {
+		if err := visit(ledger, b.byLedger[ledger].postings); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // Flush applies the accumulated purge decisions once per replay batch.
 // collector — when non-nil — is invoked once per purged (ledger, account,
 // asset) so the integrity checker can derive its exclusion set from the
 // hash-bound audit trail rather than the unhashed proto records.
 func (b *EphemeralPurgeBuffer) Flush(
 	w Writer,
-	ledgerAccountTypes map[string][]accounttype.CompiledType,
+	matchAccountType MatchAccountType,
 	collector ExclusionCollector,
 ) error {
 	if b == nil || len(b.byLedger) == 0 {
@@ -327,7 +324,7 @@ func (b *EphemeralPurgeBuffer) Flush(
 
 	for _, ledger := range b.ledgers {
 		pending := b.byLedger[ledger]
-		if err := SimulateEphemeralPurge(ledger, pending.postings, w, ledgerAccountTypes, collector); err != nil {
+		if err := simulateEphemeralPurge(ledger, pending.postings, w, matchAccountType, collector); err != nil {
 			return err
 		}
 	}
@@ -342,19 +339,17 @@ func replayEphemeralPurge(
 	ledger string,
 	postings []*commonpb.Posting,
 	w Writer,
-	ledgerAccountTypes map[string][]accounttype.CompiledType,
-	ephemeralPurgeBuffer *EphemeralPurgeBuffer,
+	matchAccountType MatchAccountType,
+	bufferPostings BufferPostings,
 ) error {
-	if ephemeralPurgeBuffer != nil {
-		ephemeralPurgeBuffer.Add(ledger, postings)
-
-		return nil
+	if bufferPostings != nil {
+		return bufferPostings(ledger, postings)
 	}
 
 	// Single-log replay path (no buffer): no exclusion collection — callers
 	// that need derived exclusions go through the buffered path which flushes
 	// at proposal boundaries.
-	return SimulateEphemeralPurge(ledger, postings, w, ledgerAccountTypes, nil)
+	return simulateEphemeralPurge(ledger, postings, w, matchAccountType, nil)
 }
 
 // ProposalBoundaryTracker filters audit log ranges down to newly-created log
@@ -435,8 +430,13 @@ func SimulateEphemeralPurge(
 	ledgerAccountTypes map[string][]accounttype.CompiledType,
 	collector ExclusionCollector,
 ) error {
-	compiled := ledgerAccountTypes[ledger]
-	if len(compiled) == 0 {
+	return simulateEphemeralPurge(ledger, postings, w, func(ledger, address string) (commonpb.AccountTypeReader, error) {
+		return accounttype.FindMatchingType(address, ledgerAccountTypes[ledger]), nil
+	}, collector)
+}
+
+func simulateEphemeralPurge(ledger string, postings []*commonpb.Posting, w Writer, match MatchAccountType, collector ExclusionCollector) error {
+	if match == nil {
 		return nil
 	}
 
@@ -454,7 +454,10 @@ func SimulateEphemeralPurge(
 
 			seen[addr] = struct{}{}
 
-			matched := accounttype.FindMatchingType(addr, compiled)
+			matched, err := match(ledger, addr)
+			if err != nil {
+				return fmt.Errorf("matching replay account type: %w", err)
+			}
 			if matched == nil || matched.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL {
 				continue
 			}
@@ -464,36 +467,38 @@ func SimulateEphemeralPurge(
 					continue
 				}
 
-				vk := domain.VolumeKey{
-					AccountKey: domain.AccountKey{LedgerName: ledger, Account: addr},
-					Asset:      p.GetAsset(),
-					Color:      p.GetColor(),
-				}
-
-				keyBytes := vk.Bytes()
-
-				pair, err := w.GetVolume(keyBytes)
-				if err != nil {
-					return fmt.Errorf("reading volume for ephemeral check: %w", err)
-				}
-
-				if pair == nil {
-					continue
-				}
-
-				// Test the cumulative balance the Writer holds.
-				inBig := pair.GetInput().ToBigInt()
-				outBig := pair.GetOutput().ToBigInt()
-
-				if inBig.Cmp(outBig) == 0 {
-					if err := w.DeleteVolume(keyBytes); err != nil {
-						return fmt.Errorf("deleting ephemeral volume: %w", err)
-					}
-					if collector != nil {
-						collector(ledger, addr, p.GetAsset(), p.GetColor())
-					}
+				if err := PurgeEphemeralVolume(w, ledger, addr, p.GetAsset(), p.GetColor(), collector); err != nil {
+					return err
 				}
 			}
+		}
+	}
+
+	return nil
+}
+
+// PurgeEphemeralVolume settles one eligible cell after the last log in a
+// proposal. The caller has already confirmed it belongs to a transient or
+// ephemeral account type.
+func PurgeEphemeralVolume(w Writer, ledger, account, asset, color string, collector ExclusionCollector) error {
+	key := (domain.VolumeKey{
+		AccountKey: domain.AccountKey{LedgerName: ledger, Account: account},
+		Asset:      asset,
+		Color:      color,
+	}).Bytes()
+	pair, err := w.GetVolume(key)
+	if err != nil {
+		return fmt.Errorf("reading volume for ephemeral check: %w", err)
+	}
+	if pair == nil || pair.GetInput().ToBigInt().Cmp(pair.GetOutput().ToBigInt()) != 0 {
+		return nil
+	}
+	if err := w.DeleteVolume(key); err != nil {
+		return fmt.Errorf("deleting ephemeral volume: %w", err)
+	}
+	if collector != nil {
+		if err := collector(ledger, account, asset, color); err != nil {
+			return fmt.Errorf("collecting replay exclusion: %w", err)
 		}
 	}
 

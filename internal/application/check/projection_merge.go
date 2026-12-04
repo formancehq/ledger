@@ -30,13 +30,13 @@ func mergeProjection[T proto.Message](
 	prefix byte,
 	name string,
 	decode func(key, value []byte) (T, bool, error),
-	visit func(key []byte, actual, expected T),
+	visit func(key []byte, actual, expected T) error,
 ) (retErr error) {
 	if ctx.Err() != nil {
 		return nil
 	}
 
-	liveIter, err := attr.NewStreamingIter(reader, nil)
+	liveIter, err := attr.NewOrderedStreamingIter(primaryOrderedReader{reader}, nil)
 	if err != nil {
 		return fmt.Errorf("failed to create live %s iterator: %w", name, err)
 	}
@@ -46,10 +46,7 @@ func mergeProjection[T proto.Message](
 		}
 	}()
 
-	replayIter, err := replay.newPrefixIter(prefix)
-	if err != nil {
-		return fmt.Errorf("failed to create replay %s iterator: %w", name, err)
-	}
+	replayIter := replay.newPrefixIter(prefix)
 	defer func() {
 		if err := replayIter.Close(); err != nil && retErr == nil {
 			retErr = fmt.Errorf("closing replay %s iterator: %w", name, err)
@@ -111,7 +108,9 @@ func mergeProjection[T proto.Message](
 			}
 		}
 		if takeLive || hasExpected {
-			visit(key, actual, expected)
+			if err := visit(key, actual, expected); err != nil {
+				return err
+			}
 		}
 
 		if takeLive {
@@ -145,19 +144,6 @@ func decodeReplayMetadata(_ []byte, raw []byte) (*commonpb.MetadataValue, bool, 
 	}
 
 	return value, true, nil
-}
-
-func decodeReplayTransaction(key, raw []byte) (*commonpb.TransactionState, bool, error) {
-	// The merge operator prefixes its finalized state with this tag.
-	if len(raw) == 0 || raw[0] != txOpFinalized {
-		return nil, false, fmt.Errorf("malformed replay transaction tag at key %x", key)
-	}
-	state := &commonpb.TransactionState{}
-	if err := state.UnmarshalVT(raw[1:]); err != nil {
-		return nil, false, fmt.Errorf("unmarshaling replay transaction at key %x: %w", key, err)
-	}
-
-	return state, true, nil
 }
 
 func decodeReplayReference(_ []byte, raw []byte) (*commonpb.TransactionReferenceValue, bool, error) {

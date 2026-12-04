@@ -335,8 +335,8 @@ through `ConfigValid=False` before changing the workload.
 
 ## Checker audit replay resources
 
-Use `spec.checkerAuditReplay` to tune the scratch Pebble block cache and
-memtable, cache rotation interval, and replay Bloom filter sizes. These
+Use `spec.checkerAuditReplay` to tune the scratch file page cache, write
+batch memory, cache rotation interval, and replay Bloom filter sizes. These
 settings apply to integrity checks and restore validation. They are separate
 from the production filters in `spec.bloom`. Omit a field to retain its server
 default or existing raw environment setting. Set a Bloom size to zero to

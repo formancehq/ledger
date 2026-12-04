@@ -168,14 +168,9 @@ func RunBackup(
 		return nil, fmt.Errorf("reading last applied index from checkpoint: %w", err)
 	}
 
-	lastLog, err := query.ReadLastLog(readHandle)
+	lastLogSeq, err := query.ReadLastSequence(readHandle)
 	if err != nil {
-		return nil, fmt.Errorf("reading last log from checkpoint: %w", err)
-	}
-
-	var lastLogSeq uint64
-	if lastLog != nil {
-		lastLogSeq = lastLog.GetSequence()
+		return nil, fmt.Errorf("reading last log sequence from checkpoint: %w", err)
 	}
 
 	lastAuditSeq, err := query.ReadLastAuditSequence(readHandle)

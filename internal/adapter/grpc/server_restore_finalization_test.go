@@ -59,7 +59,7 @@ func requirePublishedRestore(t *testing.T, server *RestoreServiceServerImpl) {
 	checkpoint := filepath.Join(server.dataDir, "checkpoints", "0")
 	store, err := dal.OpenDirect(checkpoint, noopLogger{})
 	require.NoError(t, err, "published checkpoint must reopen after the staging handle closes")
-	info, err := query.GetLedgerByName(t.Context(), store, "restored-ledger")
+	info, err := query.GetLedgerByNameFromStore(t.Context(), store, "restored-ledger")
 	require.NoError(t, err)
 	require.Equal(t, "restored-ledger", info.GetName())
 	require.NoError(t, store.Close())
@@ -334,7 +334,7 @@ func TestFinalizeRestorePublishesCompleteCheckpoint(t *testing.T) {
 		"FinalizeRestore must preserve the checkpoint's signing authority")
 	require.NoError(t, signingHandle.Close())
 	for _, name := range []string{"restored-ledger", "delta-ledger"} {
-		info, queryErr := query.GetLedgerByName(t.Context(), checkpoint, name)
+		info, queryErr := query.GetLedgerByNameFromStore(t.Context(), checkpoint, name)
 		require.NoError(t, queryErr)
 		require.Equal(t, name, info.GetName())
 	}

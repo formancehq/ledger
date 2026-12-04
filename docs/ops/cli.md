@@ -4446,8 +4446,8 @@ the existing resource settings.
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--checker-audit-replay-block-cache-size` | ByteSize | `16Mi` | Pebble block cache size, from 1 MiB to 1 GiB |
-| `--checker-audit-replay-memtable-size` | ByteSize | `16Mi` | Size of one Pebble memtable, from 1 MiB to 1 GiB |
+| `--checker-audit-replay-block-cache-size` | ByteSize | `16Mi` | Page-cache budget for the audit replay file, from 1 MiB to 1 GiB |
+| `--checker-audit-replay-memtable-size` | ByteSize | `16Mi` | In-memory write batch budget before spilling to disk, from 1 MiB to 1 GiB |
 | `--checker-audit-replay-rotation-interval` | uint64 | `5000` | Applied audit proposals between cache rotations, from 1 to 1,000,000,000 |
 | `--checker-audit-replay-volume-bloom-size` | ByteSize | `256Ki` | Bloom filter for volumes |
 | `--checker-audit-replay-account-metadata-bloom-size` | ByteSize | `256Ki` | Bloom filter for account metadata |
@@ -4456,8 +4456,8 @@ the existing resource settings.
 | `--checker-audit-replay-other-bloom-size` | ByteSize | `16Ki` | Size per remaining attribute type: ledgers, boundaries, sink configs, Numscript versions, Numscript contents, prepared queries, ledger metadata, and indexes |
 
 Bloom sizes must be a multiple of 64 bytes from 64 bytes to 64 MiB, or zero to
-disable that filter. Disabling a filter sends all misses for that type to scratch
-Pebble. Smaller filters use less memory but can increase Pebble reads. A shorter
+disable that filter. Disabling a filter sends all misses for that type to the scratch
+file. Smaller filters use less memory but can increase file reads. A shorter
 rotation interval generally holds fewer entries in memory but can increase
 cache misses. Invalid values stop the server at startup.
 

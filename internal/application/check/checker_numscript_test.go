@@ -1,11 +1,10 @@
 package check
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -105,8 +104,13 @@ func TestCheckerNumscript_PaddingAliasesCannotProveProjection(t *testing.T) {
 			require.NoError(t, batch.Commit())
 			errs := numscriptMismatches(collectCheckErrors(t, e.store, e.attrs))
 			require.Len(t, errs, 2)
-			require.Contains(t, errs[0].GetMessage(), "noncanonical physical key")
-			require.Contains(t, errs[1].GetMessage(), "no matching entry")
+			var aliasFound, missingFound bool
+			for _, finding := range errs {
+				aliasFound = aliasFound || strings.Contains(finding.GetMessage(), "noncanonical physical key")
+				missingFound = missingFound || strings.Contains(finding.GetMessage(), "no matching entry")
+			}
+			require.True(t, aliasFound, "the alias must be reported")
+			require.True(t, missingFound, "the alias must not satisfy the canonical expectation")
 		})
 	}
 }
@@ -301,21 +305,17 @@ func TestCompareNumscripts_ExplicitExpectations(t *testing.T) {
 	// Explicit expectations are authoritative for this comparison interface;
 	// it must not reconstruct them from either the stored rows or the audit.
 	var got []*servicepb.CheckStoreError
-	checker := NewChecker(e.store, e.attrs, logging.Testing())
-	checker.compareNumscripts(reader,
-		map[domain.NumscriptEntryKey]*commonpb.NumscriptInfo{
-			{LedgerName: "main", Name: "pay", Version: "1.0.0"}: logs[0].GetPayload().GetSavedNumscript().GetInfo(),
-		},
-		map[domain.NumscriptVersionKey]string{
-			{LedgerName: "main", Name: "pay"}: "1.0.0",
-		}, nil, func(event *servicepb.CheckStoreEvent) {
-			got = append(got, event.GetError())
-		})
+	p := numscriptProjection{replay: newTestReplayStore(t)}
+	require.NoError(t, p.setContent(domain.NumscriptEntryKey{LedgerName: "main", Name: "pay", Version: "1.0.0"}, logs[0].GetPayload().GetSavedNumscript().GetInfo()))
+	require.NoError(t, p.setLatest(domain.NumscriptVersionKey{LedgerName: "main", Name: "pay"}, "1.0.0"))
+	report := func(event *servicepb.CheckStoreEvent) {
+		got = append(got, event.GetError())
+	}
+	require.NoError(t, p.compare(t.Context(), reader, e.attrs, report))
 	require.Empty(t, got)
 
-	checker.compareNumscripts(reader, nil, nil, nil, func(event *servicepb.CheckStoreEvent) {
-		got = append(got, event.GetError())
-	})
+	empty := numscriptProjection{replay: newTestReplayStore(t)}
+	require.NoError(t, empty.compare(t.Context(), reader, e.attrs, report))
 	require.Len(t, got, 2)
 	for _, finding := range got {
 		require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_NUMSCRIPT_MISMATCH, finding.GetErrorType())

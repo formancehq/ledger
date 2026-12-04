@@ -45,7 +45,10 @@ type RequestProcessor struct {
 type Context struct {
 	requiredCapabilities []uint32
 	// auditReplay executes recorded business intent without operational quotas.
-	auditReplay bool
+	auditReplay    bool
+	accountTypes   AuditAccountTypeView
+	metadataSchema AuditMetadataSchemaView
+	txMetadata     AuditTransactionMetadataView
 
 	// Metadata budget is shared by all orders in one atomic proposal.
 	metadataBudget *commandMetadataBudget
@@ -335,6 +338,20 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		// the interface fails to compile until it is explicitly
 		// classified there.
 		processScope := orderScope
+		if ctx.auditReplay {
+			ctx.accountTypes = nil
+			if typed, ok := orderScope.(AuditAccountTypeScope); ok {
+				ctx.accountTypes = typed.AuditAccountTypes()
+			}
+			ctx.metadataSchema = nil
+			if typed, ok := orderScope.(AuditMetadataSchemaScope); ok {
+				ctx.metadataSchema = typed.AuditMetadataSchema()
+			}
+			ctx.txMetadata = nil
+			if typed, ok := orderScope.(AuditTransactionMetadataScope); ok {
+				ctx.txMetadata = typed.AuditTransactionMetadata()
+			}
+		}
 
 		var overlay *orderOverlayScope
 		if len(orderSkippableReasons(order)) > 0 {

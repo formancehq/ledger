@@ -131,7 +131,7 @@ func NewBuilder(tracker *node.IndexTracker, c *cache.Cache, attrs *attributes.At
 		logger:       logger,
 		maxPlanSize:  maxPlanSize,
 	}
-	b.resolvers = buildAttrResolvers(c, attrs, b.loaders, b.bloomFilter)
+	b.resolvers = buildAttrResolvers(c, attrs, b.loaders, store, b.bloomFilter)
 
 	return b
 }
