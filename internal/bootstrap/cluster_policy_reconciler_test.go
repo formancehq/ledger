@@ -277,7 +277,7 @@ func TestUnifiedClusterPolicyConcurrentReconciliationDoesNotMutateDesiredConfig(
 	workers.Wait()
 	require.Equal(t, 12, admission.callCount())
 	require.Equal(t, uint64(500), admission.lastPolicy.GetRotationThreshold())
-	 require.Zero(t, cfg.BloomConfig.GetRotationThreshold(), "shared desired Bloom config must remain unchanged")
+	require.Zero(t, cfg.BloomConfig.GetRotationThreshold(), "shared desired Bloom config must remain unchanged")
 }
 
 func TestLegacyBackupHistoryLimitMatchesDefaultConfiguration(t *testing.T) {
