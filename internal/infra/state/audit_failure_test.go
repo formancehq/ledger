@@ -106,6 +106,10 @@ func TestIdempotencyFailureFactsMatchAudit(t *testing.T) {
 			name: "numscript execution error",
 			err:  &domain.ErrNumscriptExecution{Detail: "cannot send negative amount: -4", Details: commonpb.MustFailureDetails("NUMSCRIPT_NEGATIVE_AMOUNT", map[string]string{"amount": "-4"})},
 		},
+		{
+			name: "duplicate signing key",
+			err:  &domain.ErrSigningKeyAlreadyExists{KeyID: "key-1"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -444,6 +448,12 @@ func auditFailureCases() []auditFailureCase {
 			err:         &domain.ErrIndexAlreadyExists{Index: "metadata:account:invoice"},
 			wantReason:  domain.ErrReasonIndexAlreadyExists,
 			wantContext: map[string]string{"index": "metadata:account:invoice"},
+		},
+		{
+			name:        "SigningKeyAlreadyExists",
+			err:         &domain.ErrSigningKeyAlreadyExists{KeyID: "key-1"},
+			wantReason:  domain.ErrReasonSigningKeyAlreadyExists,
+			wantContext: map[string]string{"keyId": "key-1"},
 		},
 		{
 			name:        "IndexNotFound",

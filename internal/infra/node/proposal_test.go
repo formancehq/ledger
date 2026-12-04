@@ -46,23 +46,16 @@ func TestProposalSerializesPreparedCapabilityAfterPredictedIndex(t *testing.T) {
 			}},
 		}},
 	}}}
-	for _, active := range []bool{false, true, false} {
-		policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: active}}}
-		require.NoError(t, capabilities.SelectForPolicy(command, policy))
-		proposal, err := NewProposal(1, command)
-		require.NoError(t, err)
-		proposal.SetPredictedIndex(42)
-		decoded := new(raftcmdpb.Proposal)
-		require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
-		require.Equal(t, uint64(42), decoded.GetPredictedIndex())
-		if active {
-			require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes)}, decoded.GetRequiredCapabilities())
-			require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes}, proposal.RequiredCapabilities())
-		} else {
-			require.Empty(t, decoded.GetRequiredCapabilities())
-			require.Empty(t, proposal.RequiredCapabilities())
-		}
-	}
+	_, err := capabilities.PrepareProposal(command)
+	require.NoError(t, err)
+	proposal, err := NewProposal(1, command)
+	require.NoError(t, err)
+	proposal.SetPredictedIndex(42)
+	decoded := new(raftcmdpb.Proposal)
+	require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
+	require.Equal(t, uint64(42), decoded.GetPredictedIndex())
+	require.Equal(t, []uint32{uint32(capabilities.StrictAccountTypes)}, decoded.GetRequiredCapabilities())
+	require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes}, proposal.RequiredCapabilities())
 }
 
 func TestNewProposalAppendsPredictedIndexWithoutMutatingPrefix(t *testing.T) {

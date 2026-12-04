@@ -105,7 +105,13 @@ func testBackupRunCommittedCreateLostResponseIntegration(t *testing.T, manual bo
 		},
 	})
 	reconciler := &BackupRunReconciler{Client: wrapped, APIReader: wrapped, Scheme: c.Scheme(), Clientset: clientset}
-	_, err = reconciler.Reconcile(testCtx, req)
+	// The wired Cluster controller may update its status between the
+	// reservation read and patch. Retry that optimistic-lock conflict, as the
+	// controller manager does, while preserving the lost-Job-response failure.
+	require.Eventually(t, func() bool {
+		_, err = reconciler.Reconcile(testCtx, req)
+		return !apierrors.IsConflict(err)
+	}, 10*time.Second, 50*time.Millisecond, "Cluster reservation conflicts must settle")
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.NoError(t, c.Get(testCtx, req.NamespacedName, run))
 	require.Equal(t, ledgerv1alpha1.BackupRunPhaseRunning, run.Status.Phase)

@@ -222,6 +222,20 @@ func TestConnectionLivenessDetectsBlockedSendAndProbeStarvation(t *testing.T) {
 		"continuous successful sends cannot suppress the probe deadline")
 }
 
+func TestConnectionLivenessAllowsInProgressFlushBeforeDueProbe(t *testing.T) {
+	t.Parallel()
+	liveness := newConnectionLiveness()
+	liveness.mu.Lock()
+	liveness.lastProbe = time.Now().Add(-transportLivenessTimeout - time.Second)
+	liveness.mu.Unlock()
+	liveness.beginSend()
+	require.False(t, liveness.expired(time.Now()),
+		"an active flush has its own deadline before the peer loop can send a due probe")
+	liveness.endSend()
+	require.True(t, liveness.expired(time.Now()),
+		"the stale probe deadline applies again once the flush completes")
+}
+
 // A full send queue must not prevent probes to a responsive peer. Otherwise
 // the no-probe watchdog would tear down healthy replication under load.
 func TestPeerConnectionProbesDuringSustainedTraffic(t *testing.T) {

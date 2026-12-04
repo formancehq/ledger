@@ -894,7 +894,7 @@ func (a *Admission) proposeAdmission(ctx context.Context, cmd *raftcmdpb.Proposa
 			a.proposalGuardDurationHistogram.Record(ctx, runResult.LockHeldDuration.Seconds())
 			a.proposeDurationHistogram.Record(ctx, runResult.ProposeDuration.Seconds())
 		}
-		if errors.Is(err, capabilities.ErrActivationPending) {
+		if errors.Is(err, capabilities.ErrActivationPending) || errors.Is(err, capabilities.ErrCapabilityUnsupported) {
 			return nil, nil, err
 		}
 
@@ -1770,8 +1770,16 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 		case *raftcmdpb.Order_SystemScoped:
 			extractSystemScopedNeeds(p, orderType.SystemScoped)
 		}
-		if slices.Contains(activeCapabilities, uint32(capabilities.StrictAccountTypes)) && len(prepared.requiredCapabilities) == 0 && capabilities.RequiresStrictAccountTypes(order) {
-			prepared.requiredCapabilities = []uint32{uint32(capabilities.StrictAccountTypes)}
+		if slices.Contains(activeCapabilities, uint32(capabilities.StrictAccountTypes)) &&
+			!slices.Contains(prepared.requiredCapabilities, uint32(capabilities.StrictAccountTypes)) && capabilities.RequiresStrictAccountTypes(order) {
+			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.StrictAccountTypes))
+		}
+		if slices.Contains(activeCapabilities, uint32(capabilities.StrictSigningKeyCreate)) &&
+			!slices.Contains(prepared.requiredCapabilities, uint32(capabilities.StrictSigningKeyCreate)) && capabilities.RequiresStrictSigningKeyCreate(order) {
+			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.StrictSigningKeyCreate))
+		}
+		if capabilities.RequiresRevertReversePostingOrder(order) && !slices.Contains(prepared.requiredCapabilities, uint32(capabilities.RevertReversePostingOrder)) {
+			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.RevertReversePostingOrder))
 		}
 
 		perOrder[orderIdx] = p
@@ -1780,6 +1788,7 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 
 	prepared.needs = aggregate
 	prepared.perOrder = perOrder
+	slices.Sort(prepared.requiredCapabilities)
 }
 
 // orderTechnical returns the order's OrderTechnical sub-message, creating it on
@@ -2776,7 +2785,8 @@ func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.Le
 		// in the overlay sidecar for the preload, intra-bulk effect and
 		// digest-binding passes, NOT attached to the order: the FSM re-derives
 		// the postings from the coverage-gated TransactionState, so the
-		// audit-bound order carries only caller intent.
+		// audit-bound order carries caller intent but no state-derived target
+		// postings. The proposal's RequiredCapabilities declares posting order.
 		//
 		// A miss (missing ledger or missing tx) is an absent observation, not an
 		// error, and the proposal still enters Raft; the FSM apply is the audit

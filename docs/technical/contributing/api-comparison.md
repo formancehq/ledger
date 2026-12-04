@@ -36,6 +36,14 @@ at 40. A committed marker adds internal Raft and cluster-transient state but
 does not change audit or business data formats. See
 [controlled shutdown](../architecture/subsystems/consensus/controlled-shutdown.md).
 
+During the RC.5 to RC.6 rolling upgrade, a newly prepared revert requiring
+capability ID 3 receives gRPC `Unavailable` with `CAPABILITY_UNAVAILABLE` or
+HTTP 503 with the same code while an older member lacks ID 3. Once all members
+advertise it, admission waits and re-prepares until activation commits; a
+request may reach its deadline during that wait. Callers can retry with the same
+idempotency key after activation.
+This v3 cluster capability boundary has no v2 revert endpoint equivalent.
+
 HTTP typed metadata preserves exact integer values, including signed 64-bit
 bounds and values above 2^53, for metadata writes, transaction creation and
 reversal (unitary and bulk). Integral decimal/exponent spellings are accepted;
@@ -137,6 +145,16 @@ with a non-JSON or missing content type also returns 415. Bulk 401/403
 cannot be suppressed by `continueOnFailure`, and all processing outcomes remain available. JWT authentication/scopes remain separate.
 Forwarded signing failures use dedicated validated `ledger.signing` ErrorInfo
 details; bare/foreign gRPC auth failures retain the existing 500 contract.
+
+After signing-key strict-create capability 2 activates, a fresh
+`RegisterSigningKey` for an existing ID returns gRPC `AlreadyExists` with
+`SIGNING_KEY_ALREADY_EXISTS` (HTTP 409 through the public error mapping),
+including a duplicate later in one batch. It leaves the original public key,
+parent, and signing authority unchanged. A replay of an idempotent batch retains
+its frozen outcome; revocation followed by registration may reuse the ID.
+This is a behavior change under protocol revision 40. The proposal's existing
+capability declaration carries ID 2; the failure reason is an additive wire field. Existing service methods and fields
+retain their identities.
 
 The 4 MiB body budget includes the whole wrapper and base64, reducing usable
 signed capacity. Upgrade receiving HTTP nodes before clients opt in. No protobuf,
@@ -1420,11 +1438,14 @@ also keyed per `(account, asset, color)` while `first_usage` is per address.
 
 ### 3. Posting Order in Revert
 
-**POC:** Postings are reversed (source ↔ destination) AND the order is reversed.
+**V3:** New reverts swap source and destination and apply postings in reverse order. Historical committed reverts retain their original order during replay.
+
+The persisted proposal capability declaration (ID 3) selects reverse-order
+reverts and is recorded in the audit header; client request formats are unchanged.
 
 **Original:** Same behavior.
 
-**Status:** ✅ Compliant
+**Status:** ✅ Compliant after capability activation
 
 ### 4. Idempotency
 

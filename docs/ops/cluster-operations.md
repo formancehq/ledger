@@ -534,6 +534,23 @@ ledgerctl cluster status
 - Removing a voter reduces the cluster quorum size; ensure the remaining cluster can still form a majority
 - For a 3-node cluster, removing one voter leaves a 2-node cluster where both nodes must be available for writes
 
+### Reuse a Nonzero Ordinal After Removal
+
+For a nonzero Kubernetes ordinal, keep the removed process stopped. Verify
+that its node ID is absent from `ledgerctl cluster status`, then provision the
+replacement with a new WAL/PVC. It receives a new `instanceID` and joins as a
+learner through the operator's normal bootstrap path while ordinal 0 remains
+the seed. A restart with the removed member's WAL keeps its
+`CLUSTER_JOINED` marker and cannot rejoin: `RefreshMembership` requires an
+existing Raft member. Do not reuse that WAL or clear the removed identity's
+tombstone to prepare the replacement.
+
+The operator starts a fresh ordinal 0 with `--bootstrap`, which would create a
+separate cluster if other members survive. Do not use this automatic replacement
+procedure for ordinal 0. Its replacement must explicitly join a surviving
+peer instead of bootstrapping; the operator's current entrypoint does not
+provide that path automatically.
+
 ### Example: Scale Down from 3 to 2 Nodes
 
 ```bash
@@ -580,22 +597,26 @@ off-cluster backup instead. See
 
 **How it works:**
 
-1. `ForceRemoveNode` validates the required member identity, then directly calls `rawNode.ApplyConfChange()` on the leader, bypassing the Raft log. This immediately recalculates the live quorum and can advance the live commit index before persistence.
+1. `ForceRemoveNode` validates the required member identity and durably records it and the removal timestamp in a dedicated, synced Pebble intent key, then directly calls `rawNode.ApplyConfChange()` on the leader, bypassing the Raft log. This immediately recalculates the live quorum and can advance the live commit index before persistence.
 2. The updated `ConfState` is persisted to the WAL snapshot immediately (before the peer row is deleted, so a crash between the two heals to "voter absent, orphan address" rather than "voter present, unreachable")
-3. `Membership.UnregisterAndBlacklist` atomically deletes the peer row from Pebble and writes its removed-member tombstone, then drops the peer from the in-memory cache + transport + service pool in lockstep
-4. After the command succeeds, Raft processing resumes with the reduced quorum.
+3. `Membership.CompleteForceRemove` atomically deletes the peer row and intent from Pebble and writes its removed-member tombstone, then drops the peer from the in-memory cache + transport + service pool in lockstep
+4. Pebble's WAL is synced to make the peer deletion, tombstone, and intent deletion durable. After the command succeeds, Raft processing resumes with the reduced quorum.
 
 The live etcd/raft tracker mutation in step 1 cannot be rolled back safely. If
-the WAL persistence in step 2 fails, the command returns an error and the node
+the WAL persistence in step 2, the Pebble batch in step 3, or the sync in step 4 fails, the command returns an error and the node
 immediately enters a terminal state: it rejects new Raft commands and proposals,
-stops its Raft tasks, and terminates. The peer cleanup in step 3 is not attempted.
+stops its Raft tasks, and terminates. A WAL failure skips peer cleanup; a
+Pebble batch failure leaves the peer row for startup repair.
 Restart uses the membership in the latest durable snapshot. A failure before
 the atomic snapshot-file replacement restores the previous voter set; a later
 WAL-record failure can restart with the new voter set because the replacement
 file matches the snapshot's existing term/index. Both outcomes are safe because
 the failed process stops before executing more work. After restart, inspect the
 cluster state and retry only if the target is still present and the storage
-fault has been resolved.
+fault has been resolved. When durable ConfState excludes the peer, startup
+atomically deletes the marked peer row and writes its removed-member tombstone before
+serving joins. If this repair fails, startup fails. A retry is neither needed
+nor possible when the member is already absent.
 
 **When to use:**
 
@@ -611,6 +632,246 @@ fault has been resolved.
 - Before force-removing any voter, permanently fence every removed member. If
   another partition can still commit, force-removal can create divergent
   histories.
+
+## Replace a Kubernetes Node Without Changing Replica Count
+
+Use this procedure when an operator-managed pod with ordinal greater than zero
+has damaged local state but the other two voters in a three-node cluster are
+healthy and synchronized. Pod 0 bootstraps with an empty WAL; do not replace
+its PVCs with this procedure. Replace only the target node's WAL and data PVCs.
+The surviving voters keep the
+committed cluster data. Do not use this procedure to repair a lost quorum or a
+leader whose state is the only surviving copy. Check the current backup and
+[recovery plan](./availability-and-recovery.md) before deleting any volume.
+
+The example assumes a Flux-managed operator release, PVC-backed `wal` and
+`data` volumes, and a StatefulSet named `ledger-<cluster>`. Substitute the
+actual resource names. The operator can manage other Ledger clusters in the
+same Kubernetes cluster, so keep its pause as short as possible.
+Run the command blocks in the same shell so the variables and `k` function
+remain available.
+
+### Inspect the Cluster and Record Volume Identities
+
+```bash
+KCTX="REPLACE_WITH_KUBERNETES_CONTEXT"
+NS="REPLACE_WITH_LEDGER_NAMESPACE"
+CLUSTER="REPLACE_WITH_CLUSTER_NAME"
+ORDINAL=1 # Example: pod ordinal 1 is Raft node ID 2.
+OP_NS="REPLACE_WITH_OPERATOR_NAMESPACE"
+OP_DEPLOY="REPLACE_WITH_OPERATOR_DEPLOYMENT"
+RELEASE="REPLACE_WITH_OPERATOR_HELMRELEASE"
+PVC_PROTECTION_STATE="unverified" # Set to active or inactive after the checks below.
+PVC_DELETE_ANNOTATION="" # Set to the active policy's key when protection is active.
+LEADER_POD="REPLACE_WITH_SURVIVING_LEADER_POD"
+OTHER_POD="REPLACE_WITH_OTHER_SURVIVING_POD"
+LEADER_NODE_ID="REPLACE_WITH_SURVIVING_LEADER_NODE_ID"
+OTHER_NODE_ID="REPLACE_WITH_OTHER_SURVIVING_NODE_ID"
+ST="ledger-${CLUSTER}"
+POD="${ST}-${ORDINAL}"
+NODE_ID=$((ORDINAL + 1))
+k() { kubectl --context "$KCTX" "$@"; }
+
+k -n "$NS" get cluster "$CLUSTER"
+k -n "$NS" get statefulset "$ST" -o jsonpath='{.spec.persistentVolumeClaimRetentionPolicy}'
+k -n "$NS" get pod "$POD" -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,STATUS:.status.phase
+k -n "$NS" get pvc "wal-${LEADER_POD}" "data-${LEADER_POD}" "wal-${OTHER_POD}" "data-${OTHER_POD}" "wal-${POD}" "data-${POD}" -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,PV:.spec.volumeName,STATUS:.status.phase'
+k -n "$OP_NS" get helmrelease "$RELEASE" -o jsonpath='{.spec.suspend}'
+k api-resources --api-group=admissionregistration.k8s.io -o name
+k -n "$NS" get pvc "wal-${POD}" "data-${POD}" --show-labels
+OP_REPLICAS=$(k -n "$OP_NS" get deployment "$OP_DEPLOY" -o jsonpath='{.spec.replicas}')
+OP_SELECTOR=$(k -n "$OP_NS" get deployment "$OP_DEPLOY" -o json | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')
+OP_PODS=$(k -n "$OP_NS" get pods -l "$OP_SELECTOR" -o name)
+printf 'Operator replicas: %s; selector: %s; pods: %s\n' "$OP_REPLICAS" "$OP_SELECTOR" "$OP_PODS"
+k -n "$NS" exec "$LEADER_POD" -c ledger -- ./ledgerctl cluster status
+```
+
+Record the target pod UID and the names, UIDs, and bound PVs of all six PVCs,
+including both survivors' WAL and data claims. Also record the HelmRelease
+`spec.suspend` value, and the operator Deployment replica count. If the API
+resources include `validatingadmissionpolicybindings`, inspect the singleton
+binding before removing the Raft member:
+
+```bash
+k get validatingadmissionpolicybinding ledger-volume-protection-pvc --ignore-not-found -o yaml
+```
+
+If API discovery succeeds but the resource kind is unavailable, or the binding
+is confirmed absent, set
+`PVC_PROTECTION_STATE=inactive`. If the binding exists, inspect its policy name,
+`validationActions`, and selectors against both target PVC labels and the
+namespace. When it selects either target PVC for a `Deny` action, inspect its
+referenced policy and deletion message:
+
+```bash
+PVC_POLICY_NAME=$(k get validatingadmissionpolicybinding ledger-volume-protection-pvc -o jsonpath='{.spec.policyName}')
+k get validatingadmissionpolicy "$PVC_POLICY_NAME" -o yaml
+```
+
+Set `PVC_PROTECTION_STATE=active` and `PVC_DELETE_ANNOTATION` to the exact key
+required by that policy; a different operator release may own it with a
+non-default Helm value. If the binding is verified not to select either target
+PVC, set `PVC_PROTECTION_STATE=inactive`. Stop before Raft removal if API
+discovery or policy lookup fails, or if the binding's applicability or required
+annotation key cannot be verified. Confirm the recorded operator selector
+matches its pods and `OP_REPLICAS` is greater than zero; if it starts at zero,
+restore the operator through its normal deployment
+workflow before using this procedure. Record both surviving node IDs from the
+leader's membership list and confirm they match the selected pods. Confirm the
+target is not the leader, the two surviving voters can form a quorum, and the
+Cluster has no upgrade in progress. If the target is leader, transfer leadership
+and verify the new leader before continuing. Stop if the StatefulSet retention
+policy is not `Retain` for both `whenDeleted` and `whenScaled`.
+
+### Fence the Target Pod
+
+Pause the Flux HelmRelease before scaling its operator Deployment to zero.
+Verify that another GitOps controller will not undo the pause. The operator
+pause affects every Cluster it manages. Also suspend the GitOps reconciliation
+that writes this Ledger Cluster CR, and prevent manual changes to its spec until
+the replacement is confirmed as a voter. Pausing the operator release alone
+does not freeze the Cluster CR.
+
+```bash
+k -n "$OP_NS" patch helmrelease "$RELEASE" --type=merge -p '{"spec":{"suspend":true}}'
+k -n "$OP_NS" scale deployment "$OP_DEPLOY" --replicas=0
+k -n "$OP_NS" rollout status deployment "$OP_DEPLOY"
+k -n "$OP_NS" get deployment "$OP_DEPLOY"
+for operator_pod in $OP_PODS; do
+  k -n "$OP_NS" wait --for=delete "$operator_pod" --timeout=180s
+done
+k -n "$OP_NS" get pods -l "$OP_SELECTOR"
+k -n "$NS" get cluster "$CLUSTER" -o jsonpath='{.spec.replicas}'
+k -n "$NS" get statefulset "$ST" -o jsonpath='{.spec.replicas}'
+ORIGINAL_REVISION=$(k -n "$NS" get statefulset "$ST" -o jsonpath='{.status.updateRevision}')
+k -n "$NS" get statefulset "$ST" -o jsonpath='{.status.currentRevision}'
+k -n "$NS" get statefulset "$ST" -o json | jq -r '.spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"] // "absent"'
+k -n "$NS" get pod "$LEADER_POD" "$OTHER_POD" -o 'custom-columns=NAME:.metadata.name,REVISION:.metadata.labels.controller-revision-hash'
+```
+
+Do not orphan the StatefulSet until the final command shows no operator pods,
+including terminating pods. Investigate any pod that remains after the wait.
+Both replica counts must still be three. Stop if the Cluster spec or the live
+StatefulSet requests another count; restore the intended three-replica spec
+through the normal GitOps workflow before restarting this procedure.
+The StatefulSet's current revision and both surviving pods' revision labels
+must equal `ORIGINAL_REVISION`, and its pod template must have no
+`kubectl.kubernetes.io/restartedAt` annotation. Stop if any check differs: the
+operator rebuilds the template from the Cluster CR when the StatefulSet is
+absent, and a lost restart stamp can trigger a rolling update of the surviving
+voters before the replacement joins. Keep the operator version, Cluster spec,
+and referenced pod-template inputs fixed until the replacement is a voter.
+
+Delete the StatefulSet with orphan propagation. This keeps the surviving pods
+running. Delete only the target pod, without `--force`, and wait for it to
+disappear. Do not scale the StatefulSet down: a scale-down removes the highest
+ordinal, which may be a different node or the leader.
+
+```bash
+k -n "$NS" delete statefulset "$ST" --cascade=orphan --wait=true
+k -n "$NS" get pod "$LEADER_POD" "$OTHER_POD"
+k -n "$NS" delete pod "$POD" --wait=true
+k -n "$NS" get pod "$POD" --ignore-not-found
+k -n "$NS" get pvc "wal-${POD}" "data-${POD}"
+```
+
+Before continuing, verify the target pod is absent, the two surviving pods are
+ready, and both target PVCs are still bound. If the target pod is recreated,
+find the controller that recreated it before changing Raft membership.
+
+### Remove the Old Member and Its Volumes
+
+Run normal removal from a surviving leader pod. Normal `remove-node` uses Raft
+consensus; it also accepts a request through a follower. Verify the target ID
+is absent from the leader's membership list. Query each survivor by its node ID
+to verify its local applied and commit indexes and sync state before touching PVCs.
+
+```bash
+k -n "$NS" exec "$LEADER_POD" -c ledger -- ./ledgerctl cluster remove-node "$NODE_ID"
+k -n "$NS" exec "$LEADER_POD" -c ledger -- ./ledgerctl cluster status
+k -n "$NS" exec "$LEADER_POD" -c ledger -- ./ledgerctl cluster status --node-id "$LEADER_NODE_ID"
+k -n "$NS" exec "$OTHER_POD" -c ledger -- ./ledgerctl cluster status --node-id "$OTHER_NODE_ID"
+```
+
+If the command reports an error after committing the removal, check status
+before retrying. Treat a target ID absent from the leader's membership list,
+with both survivors caught up and in normal sync, as the successful
+postcondition. Do not switch to `--force` merely because normal removal failed.
+The [force-removal procedure](#force-removing-a-down-node) is leader-only and
+requires permanent fencing of the old member.
+
+For protected PVCs, add the per-volume deletion annotation. Delete only the
+target pod's `wal` and `data` PVCs, then confirm they are gone. With the common
+`Delete` reclaim policy, Kubernetes also deletes their old PVs. If the reclaim
+policy is `Retain`, leave the released PVs for separate storage cleanup; never
+reattach them to the replacement node.
+
+```bash
+case "$PVC_PROTECTION_STATE" in
+  active)
+    : "${PVC_DELETE_ANNOTATION:?Set the active policy deletion annotation key}"
+    k -n "$NS" annotate pvc "wal-${POD}" "data-${POD}" "${PVC_DELETE_ANNOTATION}=true" --overwrite
+    ;;
+  inactive) ;;
+  *) printf 'Verify PVC protection before deleting volumes\n' >&2; exit 1 ;;
+esac
+k -n "$NS" delete pvc "wal-${POD}" "data-${POD}" --wait=true
+k -n "$NS" get pvc "wal-${POD}" "data-${POD}" --ignore-not-found
+```
+
+The admission policy protects selected PVCs from accidental deletion. The
+annotation permits this deliberate deletion. It is not necessary to annotate
+bound PVs when deleting their PVCs; the PV policy permits normal reclaim after
+the PVC is gone. See [volume deletion protection](../../misc/operator/README.md#volume-deletion-protection).
+
+### Recreate and Verify the Node
+
+Restart the operator while the HelmRelease remains suspended. It recreates the
+StatefulSet, adopts the surviving pods, creates new target PVCs, and starts the
+target pod with `--join`. Wait for the target to catch up and become a voter.
+
+```bash
+k -n "$OP_NS" scale deployment "$OP_DEPLOY" --replicas="$OP_REPLICAS"
+k -n "$OP_NS" rollout status deployment "$OP_DEPLOY"
+k -n "$NS" wait --for=create "statefulset/${ST}" --timeout=120s
+k -n "$NS" wait --for=create "pod/${POD}" --timeout=120s
+k -n "$NS" wait --for=condition=Ready "pod/${POD}" --timeout=180s
+k -n "$NS" rollout status "statefulset/${ST}" --timeout=300s
+k -n "$NS" get pvc "wal-${LEADER_POD}" "data-${LEADER_POD}" "wal-${OTHER_POD}" "data-${OTHER_POD}" "wal-${POD}" "data-${POD}" -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,PV:.spec.volumeName,STATUS:.status.phase'
+k -n "$NS" exec "$POD" -c ledger -- ./ledgerctl cluster status
+k -n "$NS" exec "$LEADER_POD" -c ledger -- ./ledgerctl cluster status --node-id "$LEADER_NODE_ID"
+k -n "$NS" exec "$OTHER_POD" -c ledger -- ./ledgerctl cluster status --node-id "$OTHER_NODE_ID"
+k -n "$NS" exec "$POD" -c ledger -- ./ledgerctl cluster status --node-id "$NODE_ID"
+```
+
+Compare all six PVC rows with the preflight record. The target WAL and data
+UIDs and bound PVs must be new; both survivors' WAL and data UIDs and bound PVs
+must be unchanged. The leader's membership list must show every
+expected node as a voter with full replication. The explicit per-node queries
+must show matching applied and commit indexes and normal sync. Check the Cluster
+`Ready` condition, pod restart counts, and recent
+logs on all nodes for peer transport or replay errors. For a deeper data check,
+use [`ledgerctl store check`](./correctness.md#store-integrity-check) and compare
+application-level counts or known records with a pre-operation baseline.
+Keep the Cluster CR spec frozen until the replacement appears as a voter in the
+leader's membership list. Then resume its normal GitOps reconciliation.
+
+If `spec.suspend` was absent before this procedure, remove the temporary
+field and verify the HelmRelease becomes Ready. If it was explicitly `false`,
+restore that value instead:
+
+```bash
+k -n "$OP_NS" patch helmrelease "$RELEASE" --type=json -p '[{"op":"remove","path":"/spec/suspend"}]'
+k -n "$OP_NS" get helmrelease "$RELEASE"
+```
+
+If the member was removed from Raft, do not restart it with its old WAL. The
+removed identity is blocked from rejoining, and the old replica has stale
+membership. If replacement fails before PVC deletion, preserve the old volumes
+for diagnosis without remounting them. After PVC deletion, fix the fresh join
+path or recover from a verified backup if the surviving data is compromised.
+Before Raft removal commits, the original PVCs can still be used to restore
+the pod.
 
 ## Cluster Configuration Updates
 

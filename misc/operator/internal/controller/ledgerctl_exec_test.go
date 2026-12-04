@@ -160,10 +160,20 @@ func serveLedgerctlExecStreams(writer http.ResponseWriter, request *http.Request
 		}
 	}
 
-	if err := json.NewEncoder(byType[corev1.StreamTypeError]).Encode(status); err != nil {
+	statusStream, ok := byType[corev1.StreamTypeError].(interface {
+		WriteData([]byte, bool) error
+	})
+	if !ok {
+		return errors.New("SPDY status stream cannot write a final data frame")
+	}
+	payload, err := json.Marshal(status)
+	if err != nil {
 		return err
 	}
-	if err := byType[corev1.StreamTypeError].Close(); err != nil {
+	// Send the payload and FIN in one frame. Stream.Close writes an empty FIN
+	// frame with a trailing zero-byte TCP write; the client may have read the
+	// FIN and closed the connection before that write.
+	if err := statusStream.WriteData(payload, true); err != nil {
 		return err
 	}
 	<-connection.CloseChan()

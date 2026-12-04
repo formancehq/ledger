@@ -289,6 +289,12 @@ func (e *ErrIndexAlreadyExists) FailureDetails() *commonpb.FailureDetails {
 	}}}
 }
 
+func (e *ErrSigningKeyAlreadyExists) FailureDetails() *commonpb.FailureDetails {
+	return &commonpb.FailureDetails{Kind: &commonpb.FailureDetails_SigningKeyAlreadyExists{
+		SigningKeyAlreadyExists: &commonpb.SigningKeyAlreadyExistsDetails{KeyId: new(e.KeyID)},
+	}}
+}
+
 func (e *ErrIndexNotFound) FailureDetails() *commonpb.FailureDetails {
 	return &commonpb.FailureDetails{Kind: &commonpb.FailureDetails_IndexNotFound{IndexNotFound: &commonpb.IndexNotFoundDetails{
 		Index: new(e.Index),

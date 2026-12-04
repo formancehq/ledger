@@ -16,6 +16,12 @@ The gRPC API provides a programmatic interface for interacting with the ledger c
 2. **Inter-node communication**: Request forwarding from followers to the leader
 3. **CLI tools**: The `ledgerctl` command-line tool uses gRPC
 
+`AnalyzeTransactions` streams progress while the controller scans a single
+snapshot. If a progress event cannot be sent, the server cancels the scan's
+context, lets the controller close its cursors and read handle, and returns the
+send error. No result event is sent after that failure. This changes only the
+failure path; successful events and the protobuf contract are unchanged.
+
 ### Restore-mode service lifetime
 
 `RestoreService.StartDownloadBackup` deliberately detaches the transfer from
@@ -755,7 +761,7 @@ The fixture also passes the actual forwarded close error to
 | `ALREADY_EXISTS` | Ledger already exists, idempotency key conflict, reference conflict |
 | `INVALID_ARGUMENT` | Invalid request parameters, Numscript parse error, validation error |
 | `FAILED_PRECONDITION` | Insufficient balance, transaction already reverted, balance not found |
-| `UNAVAILABLE` | No leader available or the local Raft run has stopped (client should retry) |
+| `UNAVAILABLE` | No leader, local Raft stopped, a required capability unavailable during upgrade, or a request deadline expiring while admission waits for activation (client should retry) |
 | `INTERNAL` | Unrecognized business error |
 
 ### Error Reason Constants
@@ -768,7 +774,21 @@ This status correction preserves protocol revision 40 and changes no protobuf
 fields, committed state, audit records, snapshots, or backups. During a rolling
 upgrade, older nodes can still return `UNKNOWN` for this shutdown condition.
 
+A revert prepared while a cluster member lacks capability ID 3 returns
+`UNAVAILABLE` with `ErrorInfo.reason` set to `CAPABILITY_UNAVAILABLE` before
+Raft submission. Once all members advertise ID 3, admission waits for
+activation; its request deadline may expire during that wait. Retry the same
+request and idempotency key after activation commits. This changes status
+behavior without changing protobuf fields or protocol revision 40.
+
 All business errors carry an `ErrorInfo` detail with a machine-readable reason. The reason constants are defined in `internal/domain/processing/errors.go` and shared between server and client.
+
+When activation is pending, admission re-prepares the request until it commits.
+If the request deadline expires first, the server converts the context deadline
+to gRPC `UNAVAILABLE` without the `CAPABILITY_UNAVAILABLE` reason. A client or
+intermediary may instead observe `DEADLINE_EXCEEDED` when its own deadline
+expires before that server status arrives; either result calls for a retry with
+the original idempotency key after activation.
 
 The caller-attribution guard is not a business error: it is an internal
 trust-boundary violation. It has no `ErrorReason`, `ErrorInfo`, or public

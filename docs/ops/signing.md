@@ -283,7 +283,7 @@ Keys form a **parent-child hierarchy**. When a new key is registered by signing 
 
 The parent relationship is:
 - **Automatic**: deduced from the signature used to register the key (no explicit parameter needed)
-- **Replaced on re-registration**: registering an existing key ID again is an upsert — it replaces both the public key and the parent link. Re-registering with no parent makes the key a root
+- **Fixed while registered**: after strict signing-key creation capability 2 activates, registering an existing ID returns `SIGNING_KEY_ALREADY_EXISTS` and preserves its public key and parent. To reuse an ID or change its key material or parent, revoke it first, then register it again with a valid signer. Historical unmarked registrations replay as upserts, including their original parent changes
 - **Persisted**: stored in Pebble alongside the public key and restored on startup
 
 ### Cascade Revocation
@@ -308,13 +308,13 @@ With `--cascade`, revoking a root key revokes the entire subtree under it. Other
 
 A cascade removes every key that is a descendant of the target **at the moment the revoke is applied**, using each key's current parent — the one its most recent registration assigned.
 
-Because registration is an upsert, a single signed batch can move keys around before the revoke in that same batch runs. The rule is that the last registration wins:
+After capability 2 activates, registration can follow a revocation of the same ID in one signed batch. Registration of an ID that still exists fails. Historical unmarked batches can also upsert an existing ID. The ordered operations determine which keys exist and where they sit when a cascade runs:
 
 | Earlier in the same batch | `revoke --cascade parent` |
 |---|---|
 | `child` revoked, then re-registered under `parent` | `child` **is** revoked — the re-registration put it back in the subtree |
-| `child` re-registered under a parent that is **outside** `parent`'s subtree | `child` **survives** — it left the subtree before the revoke ran |
-| `child` re-registered under a parent that is **inside** `parent`'s subtree | `child` **is** revoked — the cascade reaches it through its new parent |
+| `child` revoked, then registered under a parent **outside** `parent`'s subtree | `child` **survives** — it is outside the subtree when the revoke runs |
+| `child` revoked, then registered under a parent **inside** `parent`'s subtree | `child` **is** revoked — the cascade reaches it through its new parent |
 | `child` untouched | `child` **is** revoked |
 
 Submitting those operations as one batch or as several gives the same result. The batch boundary does not change who keeps a key.
@@ -329,7 +329,7 @@ Note that the new parent is never chosen explicitly — it is always the key tha
 
 #### Cycles
 
-Nothing prevents a key from being re-registered under one of its own descendants, which makes the parent graph cyclic. A cascade over such a graph still terminates and revokes each key in the cycle exactly once — but a cycle is an operator mistake, not a supported topology: `signing keys list` shows the parent of every key, and the graph should be a forest.
+Historical unmarked upserts or a strict revoke-then-register sequence can create a cycle by reparenting a key under one of its descendants. A cascade over such a graph still terminates and revokes each key in the cycle exactly once — but a cycle is an operator mistake, not a supported topology: `signing keys list` shows the parent of every key, and the graph should be a forest.
 
 ### Listing Keys
 

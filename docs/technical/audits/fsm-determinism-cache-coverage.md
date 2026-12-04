@@ -51,6 +51,24 @@ authoritative output.
 
 ## Declaration-to-enforcement proof
 
+For signing-key strict creation, proposal capability ID 2 is both the apply
+semantic input and the admission gate. It is selected from committed policy
+during preparation, as for capability ID 1.
+The signing key store is committed FSM state, while pending updates are folded
+in proposal order. Compare marked duplicate failures across replicas, old
+unmarked upsert replay, revocation followed by registration, and the absence
+of any key/parent/authority mutation on failure. This key-store lookup is a
+dedicated `processing.Scope` operation, not a cache-keyed attribute read.
+
+For reverse-order reverts, proposal capability ID 3 selects the posting
+sequence during apply and audit replay. Compare a marked chained revert with
+an unmarked historical revert at the same committed inputs: marked proposals
+reverse the original sequence as well as each posting's direction, while
+unmarked proposals retain the original sequence. Verify that an upgraded
+leader cannot submit a marked revert while an older member lacks support,
+and that activation does not reinterpret an already committed unmarked revert
+or its keyed audit result. ID 2 remains exclusive to strict signing-key creation.
+
 Every cache-keyed read needs a complete chain at the audited SHA:
 
 1. The request/order/technical-update producer declares the canonical key and

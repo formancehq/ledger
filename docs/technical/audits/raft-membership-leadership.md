@@ -99,6 +99,13 @@ ForceRemoveNode is an emergency exception: it uses raw Raft leadership without
 WaitLeaderReady. It shares the membership coordinator with activation and
 serializes peer removal with final proposal admission. Previously admitted
 proposals may commit after the removal.
+Trace its synced Pebble force-removal intent before the live tracker mutation,
+then the snapshot-file replacement, WAL snapshot record, atomic Pebble peer
+deletion/tombstone/intent-deletion batch, and final Pebble WAL sync. A failed
+batch or sync must stop the process; restart repairs the named identity if
+durable ConfState excludes it, or clears an aborted intent if it includes it. A snapshot ConfState that
+lags a later committed add must not cause an unmarked peer to be tombstoned.
+Compare the old and fresh identities at the reused ordinal after restart.
 Self routing refreshes on restart or snapshot install must not add positive
 support evidence. Require the leader's own ConfChange refresh before automatic
 activation, including single-member recovery and transient refresh failures.
@@ -204,14 +211,16 @@ drain-state reconstruction and the cross-cluster restore discard rule.
 Force removal is not a quorum-safe alternative to normal removal. Verify its
 documented preconditions and the exact sequence:
 
-1. leader-local live `ApplyConfChange`;
-2. durable snapshot-file replacement and WAL snapshot-record update for the
+1. synced identity-specific recovery intent in Pebble;
+2. leader-local live `ApplyConfChange`;
+3. durable snapshot-file replacement and WAL snapshot-record update for the
    reduced `ConfState`;
-3. peer deletion and, when identity exists, tombstone persistence in Pebble;
-4. follower convergence through a later Raft snapshot.
+4. atomic peer deletion, tombstone write, and intent deletion in Pebble,
+   followed by Pebble WAL sync;
+5. follower convergence through a later Raft snapshot.
 
 At each injectable failure, compare live state, snapshot-file authority, WAL
-authority, Pebble membership/tombstone state, queued command results, process
+authority, Pebble membership/tombstone/intent state, queued command results, process
 terminal state, and restart result. Because the live tracker transition cannot
 be rolled back safely, any persistence-error path that continues serving is
 material. The documented short window with reduced durable ConfState but stale
@@ -243,6 +252,21 @@ receive duplicate or delayed protocol messages; that fact does not make an API
 mutation idempotent. Trace stream authentication, peer/connection replacement,
 term checks, unreachable reporting, proposal identity, forwarding metadata, and
 the response path before claiming duplication or false acknowledgement.
+
+For bounded transport batches, drive a lagging follower so one Ready yields
+enough messages to cross the shared 64 MiB gRPC limit. Measure the serialized
+protobuf size of each peer/priority request, and verify ordered delivery and
+queue backpressure across flushes. Inject a failed send after an earlier flush
+succeeds; record which requests were sent, which responses remain pending,
+when the peer is reported unreachable, and what the connection retry drains.
+Keep a healthy multi-flush Ready active beyond the liveness timeout and prove
+that due probes run between flushes without a false watchdog disconnect.
+Reconnect and require progress without a false acknowledgement or lost
+message. Exercise one Raft message too large to fit in a request by itself;
+it must be reported unreachable. The existing
+`internal/infra/node/transport_batch_limit_test.go` regression checks the
+serialized size and delivery order; the failure and reconnect oracles require
+separate evidence.
 
 For silent transport failure, record the old connection's last successful probe,
 the next scheduled probe, its matching response or deadline, any blocked send,

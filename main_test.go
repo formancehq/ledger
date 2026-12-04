@@ -40,7 +40,8 @@ func TestMalformedEnvironmentFailsBeforeStartup(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, 1, cmd.ProcessState.ExitCode())
 	require.Contains(t, string(output), "binding environment variable GRPC_PORT to flag --grpc-port")
-	require.Contains(t, string(output), "not-an-integer")
+	require.Contains(t, string(output), "invalid value")
+	require.NotContains(t, string(output), "not-an-integer")
 	require.NotContains(t, string(output), "Starting application")
 	require.NotContains(t, string(output), "Service gRPC server started successfully")
 }
