@@ -5,6 +5,9 @@ semantics after every member supports the new rule. It is separate from the
 client-facing gRPC protocol revision. Before activation commits, producers
 submit unmarked orders with the previous semantics while old and new voters
 coexist.
+RC.4 to RC.5 still requires a coordinated stopped restart to install the
+capability-aware baseline. Later capabilities require validated mixed-version
+behavior before a follower-first rolling deployment.
 
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
@@ -131,6 +134,17 @@ proposals without ID 3 swap directions in their original sequence. The audit
 entry retains this declaration for replay after WAL compaction. The client
 request and service protocol revision are unchanged. ID 1 remains exclusively
 assigned to `StrictAccountTypes`.
+
+The registry also includes `UnifiedClusterConfig` (`4`). A policy
+control carrying the flat technical fields in `ClusterPolicy` declares that capability. Before
+activation, old and new binaries apply legacy cluster-config updates in the
+released way. Activation requires a committed legacy config and imports it
+into the existing policy revision. A legacy update ordered afterward is inert;
+the committed activation entry is its deterministic fence. Policy controls
+then carry the technical fields and use a higher revision for changes. An old
+binary cannot rejoin once the capability is active. This applies only to
+operational config controls; historical business orders use their own
+proposal marker for replay semantics.
 
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.

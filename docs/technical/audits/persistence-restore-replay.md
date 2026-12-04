@@ -41,6 +41,12 @@ evidence that an old incremental backup remains recoverable after source loss.
 The audit must still prove current checkpoint restore parity and that both
 entry points fail closed on the unsupported manifest.
 
+After unified cluster-configuration activation, the checkpoint must carry the
+revisioned flat technical fields in `ClusterPolicy` and the derived `PersistedClusterState` row
+together. Recovery checks equality before swapping FSM state. Restore a second
+checkpoint taken after a policy revision that changes technical settings, then
+compare the policy, derived row, cache threshold and Bloom shape on the target.
+
 ## State classification
 
 Business and audit state that survives cross-cluster restore must reside in the

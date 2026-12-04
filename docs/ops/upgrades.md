@@ -216,9 +216,14 @@ after all current members advertise support; admission rejects marked reverts
 until that activation commits. Historical unmarked reverts retain their
 original posting order during apply and audit replay.
 
+This target binary also registers `UnifiedClusterConfig` (`4`). Its
+activation gates the later move of technical settings into flat `ClusterPolicy` fields;
+keep those flags unchanged during the binary rollout.
+
 Once every current member advertises a registered ID, the leader automatically
-commits a single activation control. Ordinary configuration keeps its own
-revision and proceeds independently. All audited order batches wait during activation,
+commits a single activation control. Legacy technical configuration proceeds
+independently until `UnifiedClusterConfig` activates. Subsequent technical
+changes require a higher `ClusterPolicy` revision. All audited order batches wait during activation,
 including immediately after drain release, and honors its original deadline.
 Committed activation survives restart and leader change; it cannot be cancelled
 or downgraded. An interrupted uncommitted attempt is reevaluated from current
@@ -607,8 +612,16 @@ For an upgrade that crosses a listed boundary, use the [operator-required stoppe
 
 Capability metadata is the prerequisite for incompatible Raft entry,
 execution-plan, replay, or snapshot changes. A feature without a replay-safe
-persisted semantic marker still needs its documented stopped boundary. EN-2012
-uses the existing proposal capability declaration. Once every voter and learner has committed
+persisted semantic marker still needs its documented stopped boundary. RC.4 to
+RC.5 still requires the stopped boundary above to install the capability-aware
+baseline. From that baseline, a target carrying unified cluster configuration
+can roll only when the mixed-version validation for that release passes. Old
+and new members continue applying legacy config updates until every voter and
+learner has committed support evidence. The leader then activates the capability
+and imports the last committed legacy config into the flat fields at the existing policy revision.
+Keep technical config flags unchanged during the binary rollout; change them
+with a higher policy revision after activation. EN-2012 uses the existing
+proposal capability declaration. Once every voter and learner has committed
 support evidence, the leader automatically requests and activates each
 supported capability. There is no activation flag or extra operator setting.
 See the [capability contract](../technical/architecture/subsystems/consensus/capabilities.md).

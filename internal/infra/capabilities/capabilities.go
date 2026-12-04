@@ -25,6 +25,9 @@ const (
 	RevertReversePostingOrder CapabilityID = 3
 )
 
+// UnifiedClusterConfig fences policy controls from legacy config updates.
+const UnifiedClusterConfig CapabilityID = CapabilityID(commonpb.UnifiedClusterConfigCapabilityID)
+
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
 type PreparedProposal struct {
 	required []CapabilityID
@@ -37,7 +40,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
@@ -127,6 +130,10 @@ func RequiresRevertReversePostingOrder(order *raftcmdpb.Order) bool {
 	return order.GetLedgerScoped().GetApply().GetRevertTransaction() != nil
 }
 
+func UnifiedClusterConfigActive(policy *commonpb.ClusterPolicy) bool {
+	return FromPolicy(policy).Activations[UnifiedClusterConfig]
+}
+
 // PrepareProposal stamps all semantic dependencies, regardless of activation.
 // It is used by tests that construct a committed proposal directly.
 func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
@@ -143,6 +150,9 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	}
 	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresRevertReversePostingOrder) {
 		required = append(required, RevertReversePostingOrder)
+	}
+	if proposal.GetSetClusterPolicy().GetPolicy().GetTechnicalConfigPresent() {
+		required = append(required, UnifiedClusterConfig)
 	}
 	proposal.RequiredCapabilities = IDsAsUint32(required)
 

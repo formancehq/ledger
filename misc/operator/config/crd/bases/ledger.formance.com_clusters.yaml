@@ -1205,7 +1205,8 @@ spec:
                 description: |-
                   ClusterPolicyRevision is the monotonic revision number the leader must
                   propose to replace the committed cluster policy. Bump this whenever you
-                  change idempotencyTTL or any metadata-limit field; the API server
+                  change idempotencyTTL, a metadata limit, hashAlgorithm, bloom, or
+                  cache.rotationThreshold; the API server
                   rejects such a change without a bump, and rejects a decrease. The leader
                   proposes the policy only when this exceeds the applied revision.
                   Default: 1.
@@ -4184,6 +4185,16 @@ spec:
               rule: '(has(self.clusterPolicyRevision) ? self.clusterPolicyRevision
                 : 1) >= (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision
                 : 1)'
+            - message: changing hashAlgorithm, bloom, or cache.rotationThreshold requires
+                increasing clusterPolicyRevision
+              rule: '(has(self.hashAlgorithm) == has(oldSelf.hashAlgorithm) && (!has(self.hashAlgorithm)
+                || self.hashAlgorithm == oldSelf.hashAlgorithm) && has(self.bloom)
+                == has(oldSelf.bloom) && (!has(self.bloom) || self.bloom == oldSelf.bloom)
+                && (has(self.cache) && has(self.cache.rotationThreshold) ? self.cache.rotationThreshold
+                : 0) == (has(oldSelf.cache) && has(oldSelf.cache.rotationThreshold)
+                ? oldSelf.cache.rotationThreshold : 0)) || (has(self.clusterPolicyRevision)
+                ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision)
+                ? oldSelf.clusterPolicyRevision : 1)'
           status:
             description: ClusterStatus defines the observed state of Cluster.
             properties:

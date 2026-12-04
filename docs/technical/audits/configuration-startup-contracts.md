@@ -47,9 +47,12 @@ before reading the new one and rejects that prior layout before first-boot
 identity persistence. Test both physical keys and the unsafe-override path;
 the old probe is a rejection guard, not a compatibility read path.
 
-TTL and the query-checkpoint limit currently use committed `ClusterPolicy`;
-node-local flags describe desired values. Cache/bloom settings also have a
-replicated `ClusterConfig` handoff. The older admission-only checkpoint-limit
+TTL and the query-checkpoint limit use committed `ClusterPolicy`; node-local
+flags describe desired values. Before unified configuration activation,
+cache/bloom settings use the legacy replicated `ClusterConfig` handoff. After
+activation, the committed policy contains these settings at one monotonic
+revision and the old row is a derived compatibility projection. The older
+admission-only checkpoint-limit
 example in section 3.4 must be read alongside the specific section 3.6 policy
 contract and current code. Historical deployment snippets likewise may use an
 old CR shape. Conflicting sources, unspecified empty/zero semantics, or an
