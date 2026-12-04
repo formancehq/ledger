@@ -113,7 +113,7 @@ protected if the supervisor receives SIGKILL. Future check timestamps (for
 example after clock rollback) trigger a fresh measurement rather than delaying
 rotation until the clock catches up.
 
-The defaults are a 32 GiB soft budget and a five-minute size-check interval.
+The defaults are a 64 GiB soft budget and a five-minute size-check interval.
 Set `LEDGER_AI_GOCACHE_MAX_MIB` or
 `LEDGER_AI_GOCACHE_CHECK_INTERVAL_SECONDS` to tune them for a workstation.
 The budget is intentionally soft: a single run may grow beyond it, and leased

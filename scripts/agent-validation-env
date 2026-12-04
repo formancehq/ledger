@@ -108,7 +108,7 @@ done
 # current generation crosses a soft budget. Existing processes remain pinned
 # to their generation through a process-identity lease; only retired
 # generations with no live lease are removed.
-go_cache_max_mib=${LEDGER_AI_GOCACHE_MAX_MIB:-32768}
+go_cache_max_mib=${LEDGER_AI_GOCACHE_MAX_MIB:-65536}
 go_cache_check_interval=${LEDGER_AI_GOCACHE_CHECK_INTERVAL_SECONDS:-300}
 [[ "$go_cache_max_mib" =~ ^[1-9][0-9]*$ ]] || {
     echo "agent-validation-env: LEDGER_AI_GOCACHE_MAX_MIB must be a positive integer" >&2
