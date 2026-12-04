@@ -53,6 +53,11 @@ type IndexTargetUnsupported struct{ FieldError }
 
 func (e *IndexTargetUnsupported) Unwrap() error { return &e.FieldError }
 
+type InvalidCronExpression struct{ FieldError }
+
+func (*InvalidCronExpression) Reason() string  { return "INVALID_CRON_EXPRESSION" }
+func (e *InvalidCronExpression) Unwrap() error { return &e.FieldError }
+
 type InvalidPattern struct{ FieldError }
 
 func (*InvalidPattern) Reason() string  { return "INVALID_PATTERN" }

@@ -2,6 +2,7 @@
 package raftcmdpb
 
 import (
+	fmt "fmt"
 	proto "github.com/formancehq/ledger/v3/internal/proto"
 	commonpb "github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	maps "maps"
@@ -122,6 +123,11 @@ func (m *SystemScopedOrder) ValidateInput() proto.ValidationError {
 			return err
 		}
 	}
+	if child := m.GetSetQueryCheckpointSchedule(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -208,6 +214,14 @@ func (m *AddEventsSinkOrder) ValidateInput() proto.ValidationError {
 func (m *RegisterSigningKeyOrder) ValidateInput() proto.ValidationError {
 	if m == nil || len(m.PublicKey) != 32 {
 		return &proto.SigningKeyInvalidLength{FieldError: proto.FieldError{Message: "raft.RegisterSigningKeyOrder", Path: "public_key", Rule: "exact_bytes", PublicMessage: "signing key public_key must be exactly 32 bytes (Ed25519)", Code: "SIGNING_KEY_INVALID_LENGTH"}}
+	}
+	return nil
+}
+
+// ValidateInput checks declared direct-field input requirements.
+func (m *SetQueryCheckpointScheduleOrder) ValidateInput() proto.ValidationError {
+	if details := proto.InputCronNextOccurrenceDetails(m.GetCron()); details != "" {
+		return &proto.InvalidCronExpression{FieldError: proto.FieldError{Message: "raft.SetQueryCheckpointScheduleOrder", Path: "cron", Rule: "cron_next_occurrence", PublicMessage: fmt.Sprintf("%s: expression=%q", "invalid cron expression", m.GetCron()), DiagnosticMessage: fmt.Sprintf("%s %q: %s", "invalid cron expression", m.GetCron(), details), PublicFacts: map[string]string{"expression": m.GetCron()}, Code: "INVALID_CRON_EXPRESSION"}}
 	}
 	return nil
 }

@@ -23,7 +23,7 @@ import "google/protobuf/descriptor.proto";
 message InputURLRule { repeated string schemes = 1; bool allow_empty_host = 2; bool split_commas = 3; bool trim_space = 4; bool parse_with_net_url = 5; }
 message InputForbiddenStrings { repeated string values = 1; }
 message InputAllowedEnumValues { repeated string names = 1; }
-message InputValidationRule { string error_message = 1; string error_code = 2; oneof constraint { bool required = 3; bool non_zero = 4; uint32 max_bytes = 5; uint32 exact_bytes = 6; string regex = 7; InputURLRule url = 8; InputForbiddenStrings forbidden_strings = 9; InputAllowedEnumValues allowed_enum_values = 12; } }
+message InputValidationRule { string error_message = 1; string error_code = 2; string error_reason = 11; oneof constraint { bool required = 3; bool non_zero = 4; uint32 max_bytes = 5; uint32 exact_bytes = 6; string regex = 7; InputURLRule url = 8; InputForbiddenStrings forbidden_strings = 9; InputAllowedEnumValues allowed_enum_values = 12; bool cron_next_occurrence = 13; } }
 extend google.protobuf.FieldOptions { bool required_for_input = 71006; bool non_zero_for_input = 71007; uint32 max_bytes_for_input = 71008; uint32 exact_bytes_for_input = 71009; string input_error_message = 71010; string input_error_code = 71011; string regex_for_input = 71015; string regex_input_error_message = 71016; string regex_input_error_code = 71017; InputURLRule url_for_input = 71018; }
 extend google.protobuf.FieldOptions { repeated InputValidationRule input_rules = 71019; bool validate_nested_for_input = 71021; repeated InputValidationRule map_key_input_rules = 71022; }
 extend google.protobuf.OneofOptions { bool required_oneof_for_input = 71012; string oneof_input_error_message = 71013; string oneof_input_error_code = 71014; }
@@ -147,6 +147,8 @@ oneof enum_choice {
   Mode selected_mode = 30 [(common.input_rules) = { allowed_enum_values: { names: "MODE_ACTIVE" } error_message: "unsupported mode" error_code: "MODE_UNSUPPORTED" }];
   Child selected_child = 31 [(common.input_rules) = { required: true error_message: "child value required" error_code: "CHILD_VALUE_REQUIRED" }, (common.validate_nested_for_input) = true];
 }`
+	fields += `
+string cron = 32 [(common.input_rules) = { cron_next_occurrence: true error_message: "invalid cron expression" error_code: "INVALID_CRON_EXPRESSION" error_reason: "INVALID_CRON_EXPRESSION" }];`
 	if err := os.WriteFile(fixture, []byte(strings.Replace(definitions, "FIELD", fields, 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -212,6 +214,7 @@ oneof enum_choice {
 	urlStub := `package proto
 type InputURLRule struct { Schemes []string; AllowEmptyHost, SplitCommas, TrimSpace, ParseWithNetURL bool }
 func ValidInputURL(string, InputURLRule) bool { return true }
+func InputCronNextOccurrenceDetails(string) string { return "" }
 `
 	if err := os.WriteFile(filepath.Join(errorDir, "input_validation_url.go"), []byte(urlStub), 0o600); err != nil {
 		t.Fatal(err)
