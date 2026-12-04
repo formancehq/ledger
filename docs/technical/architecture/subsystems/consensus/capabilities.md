@@ -121,20 +121,20 @@ manifest might have been published. Activation cannot be reversed, so an old
 binary cannot rejoin after ID 7 activates.
 
 After activation, new `PublishIntent`, versioned `Complete`, and fenced `Fail`
-proposals declare ID 4. The intent is an explicit persisted order variant:
+proposals declare ID 7. The intent is an explicit persisted order variant:
 replay dispatches from
 that variant and the optional completion/failure fields, never from the current
 policy or node-local state. Old Start/Complete/Fail entries retain their
 released behavior. The new state lives in `ZoneClusterTransient` and is removed
 by cross-cluster restore. This ID also guards mixed-version rollout: no voter
 sees the new variant until all advertise support. Once activated, rollback to a
-binary without ID 4 is not supported; roll forward with a corrected binary.
+binary without ID 7 is not supported; roll forward with a corrected binary.
 
 The released leader-local Start and job encoding has no credential fields.
 The unreleased scalar credential encoding is not supported for recovery.
 `BackupOrderStart.credentials` uses the next available field number, 4;
 `BackupJob` field numbers 15 and 16 remain available. Azure follower execution
-requires ID 4, so publication recovery has a durable Raft intent. Terminal history
+requires ID 7, so publication recovery has a durable Raft intent. Terminal history
 clears the typed envelope, while retained Raft entries may still contain
 plaintext credentials.
 
