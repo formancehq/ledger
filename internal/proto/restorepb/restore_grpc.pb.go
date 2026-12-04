@@ -22,7 +22,6 @@ const (
 	RestoreService_StartDownloadBackup_FullMethodName = "/restore.RestoreService/StartDownloadBackup"
 	RestoreService_GetDownloadStatus_FullMethodName   = "/restore.RestoreService/GetDownloadStatus"
 	RestoreService_CancelDownload_FullMethodName      = "/restore.RestoreService/CancelDownload"
-	RestoreService_ValidateRestore_FullMethodName     = "/restore.RestoreService/ValidateRestore"
 	RestoreService_PreviewRestore_FullMethodName      = "/restore.RestoreService/PreviewRestore"
 	RestoreService_FinalizeRestore_FullMethodName     = "/restore.RestoreService/FinalizeRestore"
 )
@@ -48,9 +47,6 @@ type RestoreServiceClient interface {
 	// CancelDownload aborts an in-progress download and wipes the staging area.
 	// Idempotent: cancelling a finished or already-cancelled job is a no-op.
 	CancelDownload(ctx context.Context, in *CancelDownloadRequest, opts ...grpc.CallOption) (*CancelDownloadResponse, error)
-	// ValidateRestore is retained for RC wire compatibility but returns
-	// Unimplemented. Run CheckStore after normal startup to check business data.
-	ValidateRestore(ctx context.Context, in *ValidateRestoreRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ValidateRestoreEvent], error)
 	// PreviewRestore returns a summary of the staged backup data.
 	PreviewRestore(ctx context.Context, in *PreviewRestoreRequest, opts ...grpc.CallOption) (*PreviewRestoreResponse, error)
 	// FinalizeRestore prepares the staged backup (applied index preserved as the
@@ -97,25 +93,6 @@ func (c *restoreServiceClient) CancelDownload(ctx context.Context, in *CancelDow
 	return out, nil
 }
 
-func (c *restoreServiceClient) ValidateRestore(ctx context.Context, in *ValidateRestoreRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ValidateRestoreEvent], error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &RestoreService_ServiceDesc.Streams[0], RestoreService_ValidateRestore_FullMethodName, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	x := &grpc.GenericClientStream[ValidateRestoreRequest, ValidateRestoreEvent]{ClientStream: stream}
-	if err := x.ClientStream.SendMsg(in); err != nil {
-		return nil, err
-	}
-	if err := x.ClientStream.CloseSend(); err != nil {
-		return nil, err
-	}
-	return x, nil
-}
-
-// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type RestoreService_ValidateRestoreClient = grpc.ServerStreamingClient[ValidateRestoreEvent]
-
 func (c *restoreServiceClient) PreviewRestore(ctx context.Context, in *PreviewRestoreRequest, opts ...grpc.CallOption) (*PreviewRestoreResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PreviewRestoreResponse)
@@ -157,9 +134,6 @@ type RestoreServiceServer interface {
 	// CancelDownload aborts an in-progress download and wipes the staging area.
 	// Idempotent: cancelling a finished or already-cancelled job is a no-op.
 	CancelDownload(context.Context, *CancelDownloadRequest) (*CancelDownloadResponse, error)
-	// ValidateRestore is retained for RC wire compatibility but returns
-	// Unimplemented. Run CheckStore after normal startup to check business data.
-	ValidateRestore(*ValidateRestoreRequest, grpc.ServerStreamingServer[ValidateRestoreEvent]) error
 	// PreviewRestore returns a summary of the staged backup data.
 	PreviewRestore(context.Context, *PreviewRestoreRequest) (*PreviewRestoreResponse, error)
 	// FinalizeRestore prepares the staged backup (applied index preserved as the
@@ -184,9 +158,6 @@ func (UnimplementedRestoreServiceServer) GetDownloadStatus(context.Context, *Get
 }
 func (UnimplementedRestoreServiceServer) CancelDownload(context.Context, *CancelDownloadRequest) (*CancelDownloadResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CancelDownload not implemented")
-}
-func (UnimplementedRestoreServiceServer) ValidateRestore(*ValidateRestoreRequest, grpc.ServerStreamingServer[ValidateRestoreEvent]) error {
-	return status.Error(codes.Unimplemented, "method ValidateRestore not implemented")
 }
 func (UnimplementedRestoreServiceServer) PreviewRestore(context.Context, *PreviewRestoreRequest) (*PreviewRestoreResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PreviewRestore not implemented")
@@ -269,17 +240,6 @@ func _RestoreService_CancelDownload_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
-func _RestoreService_ValidateRestore_Handler(srv interface{}, stream grpc.ServerStream) error {
-	m := new(ValidateRestoreRequest)
-	if err := stream.RecvMsg(m); err != nil {
-		return err
-	}
-	return srv.(RestoreServiceServer).ValidateRestore(m, &grpc.GenericServerStream[ValidateRestoreRequest, ValidateRestoreEvent]{ServerStream: stream})
-}
-
-// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type RestoreService_ValidateRestoreServer = grpc.ServerStreamingServer[ValidateRestoreEvent]
-
 func _RestoreService_PreviewRestore_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PreviewRestoreRequest)
 	if err := dec(in); err != nil {
@@ -344,12 +304,6 @@ var RestoreService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _RestoreService_FinalizeRestore_Handler,
 		},
 	},
-	Streams: []grpc.StreamDesc{
-		{
-			StreamName:    "ValidateRestore",
-			Handler:       _RestoreService_ValidateRestore_Handler,
-			ServerStreams: true,
-		},
-	},
+	Streams:  []grpc.StreamDesc{},
 	Metadata: "restore.proto",
 }

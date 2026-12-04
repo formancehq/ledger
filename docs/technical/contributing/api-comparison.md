@@ -220,8 +220,9 @@ independently against audited FSM replay, including retained tombstones.
 deletion-state, mode and mirror-source mismatches; existing field-specific error
 types remain. Protocol revision stays 40. Clients must retain failure semantics
 for unknown numeric error types; refreshed bindings expose the new symbolic name.
-The published `ValidateRestore` method and messages remain on the RC wire
-contract, but the method now returns `Unimplemented`. Operators can invoke
+The `ValidateRestore` method and messages have been removed under the RC.6
+wire exception. Older clients calling the RPC receive `Unimplemented`; new
+bindings no longer expose it. Operators can invoke
 `CheckStore` after normal startup and before opening client traffic.
 See [protocol compatibility](../architecture/subsystems/api/protocol-compatibility.md).
 There is no HTTP endpoint or envelope change, and v2 has no equivalent integrity

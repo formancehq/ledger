@@ -35,14 +35,6 @@ func TestCloseStagingStorePreservesFinalizationClaim(t *testing.T) {
 	require.True(t, server.finalizing)
 }
 
-func TestValidateRestoreUnavailable(t *testing.T) {
-	t.Parallel()
-
-	server := NewRestoreServiceServer(t.TempDir(), "target-cluster", 1, noopLogger{})
-	err := server.ValidateRestore(&restorepb.ValidateRestoreRequest{}, nil)
-	require.Equal(t, codes.Unimplemented, status.Code(err))
-}
-
 func TestSafeStagingName_Valid(t *testing.T) {
 	t.Parallel()
 

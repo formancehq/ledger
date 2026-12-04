@@ -938,6 +938,19 @@ drain and stop every RC.4 member before starting any RC.5 member.
 
 ## Change-specific notes
 
+### Restore validation RPC removal
+
+The RC.5-to-RC.6 transition requires a stopped upgrade because the published
+`RestoreService.ValidateRestore` RPC and its messages are removed at unchanged
+protocol revision 40. Stop every RC.5 server before starting RC.6; operators
+not managing the cluster must enforce the same boundary. Existing clients that
+call `ValidateRestore` receive `Unimplemented` from RC.6, and clients rebuilt
+against RC.6 no longer have that method. Complete any restore on an older
+restore-mode server or replace that server before using the new finalization
+flow. After startup, run `ledgerctl store check` before opening client traffic
+if business and audit integrity checking is required. This exception changes
+no persisted, Raft, snapshot, backup, or audit format.
+
 ### REST and gRPC input validation
 
 No persisted-state migration or stopped upgrade is needed for these fixes.

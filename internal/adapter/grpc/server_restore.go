@@ -278,12 +278,6 @@ func (s *RestoreServiceServerImpl) closeStagingStore() {
 	s.stagingStore = nil
 }
 
-// ValidateRestore remains on the published RC wire contract. The staged-store
-// checker was removed from restore mode; use CheckStore after normal startup.
-func (*RestoreServiceServerImpl) ValidateRestore(_ *restorepb.ValidateRestoreRequest, _ ggrpc.ServerStreamingServer[restorepb.ValidateRestoreEvent]) error {
-	return status.Error(codes.Unimplemented, "restore validation is unavailable; start normally and run ledgerctl store check")
-}
-
 // PreviewRestore returns a summary of the staged backup data.
 func (s *RestoreServiceServerImpl) PreviewRestore(ctx context.Context, _ *restorepb.PreviewRestoreRequest) (*restorepb.PreviewRestoreResponse, error) {
 	if err := s.beginRequest(); err != nil {

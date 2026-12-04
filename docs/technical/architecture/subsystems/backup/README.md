@@ -64,8 +64,7 @@ preparation; offline bootstrap also opens the downloaded Pebble checkpoint and
 reads preview metadata. Neither check verifies business or audit integrity.
 An operator can run
 `ledgerctl store check` after normal startup and before opening client traffic.
-The published `ValidateRestore` RPC is retained on the RC wire contract but
-returns `Unimplemented`. A failed offline download can leave partial
+The `ValidateRestore` RPC and its messages have been removed. A failed offline download can leave partial
 staging files; the next attempt resets that directory. Neither path activates
 failed staging.
 

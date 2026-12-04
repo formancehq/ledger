@@ -82,15 +82,19 @@ field-specific errors remain available and can now identify corruption in either
 canonical or global ledger rows, including retained tombstones. Older protobuf
 clients can decode the numeric enum value but may not have its symbolic name;
 consumers must treat an unknown error type in a check error event as an integrity
-failure. The published `ValidateRestore` method and messages remain on the RC
-wire contract, but the method now returns `Unimplemented`. Operators can call
+failure. The `ValidateRestore` method and messages are removed under the
+[RC.6 wire exception](#restore-validation-rpc-removal-at-revision-40). This is
+an incompatible removal from the published RC gRPC contract: older clients
+calling it receive `Unimplemented`, and regenerated clients no longer expose
+it. Operators can call
 `CheckStore` after normal startup and before exposing client traffic. Updating
 generated bindings provides the new `CheckStore` error name. Request and response
 envelopes, existing enum numbers, HTTP routes and protocol metadata are unchanged.
-Older restore-mode servers can still require validation before finalization
-during a rolling upgrade. This behavior change writes no persisted state and
-changes no Raft apply semantics, so it requires no data migration or
-mixed-version apply transition.
+The operator requires a stopped RC.5-to-RC.6 upgrade. Older restore-mode
+servers can still require validation before finalization, so complete their
+restore or replace them before using the new flow. This behavior change writes
+no persisted state and changes no Raft apply semantics, so it requires no data
+migration.
 
 The prepared-query `LIST` pagination correction retains revision 40 and the
 published protobuf wire contract. Every entry point now defaults zero to 100
@@ -822,6 +826,22 @@ This is a [wire exception](#wire-exceptions): the revision stays at 40.
 
 HTTP responses keep their JSON shape and no longer fail with
 `AGGREGATE_OVERFLOW`. No persisted, Raft, snapshot or audit format changes.
+
+## Restore validation RPC removal at revision 40
+
+`RestoreService.ValidateRestore` and its request/event messages are removed
+under a [wire exception](#wire-exceptions). The revision remains 40. An older
+client can still connect, but calling the removed RPC returns `Unimplemented`;
+new bindings omit the method. Operators use `CheckStore` after normal startup
+when they need business and audit integrity evidence. No restore path runs
+Checker before activation.
+
+The operator makes RC.6 a mandatory stopped upgrade from RC.5. Stop every
+older server before starting RC.6, and complete or abandon any in-progress
+restore on an older restore-mode server before using RC.6. A cluster outside
+operator control must enforce the same stop. The removal changes no persisted,
+Raft, snapshot, backup, or audit format. See the
+[upgrade steps](../../../../ops/upgrades.md#restore-validation-rpc-removal).
 
 ## Query-checkpoint schedule admission
 

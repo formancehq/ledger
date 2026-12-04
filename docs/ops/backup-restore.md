@@ -489,11 +489,11 @@ Calls `RestoreService.FinalizeRestore` (unary). This commits the staged backup a
 `FinalizeRestore` does not run Checker. A completed download verifies checkpoint
 format, confined paths, file sizes, and SHA-256, and finalization requires the
 source persisted config to be present. These checks do not prove audit-chain or
-business consistency. The published `ValidateRestore` RPC remains on the RC wire
-contract but returns `Unimplemented`; the CLI command has been removed. During a
-rolling upgrade, an older restore-mode server can still require validation. Use
-the new server binary for this flow. The gRPC messages and revision 40 are
-unchanged; no persisted format or Raft apply semantics change.
+business consistency. The `ValidateRestore` RPC, its messages, and the CLI
+command have been removed under the RC.6 wire exception. An older restore-mode
+server can still require validation; complete its restore or replace it before
+using this flow. The RC.5-to-RC.6 upgrade must be stopped. Protocol revision
+40 remains unchanged; no persisted format or Raft apply semantics change.
 
 Finalization performs these steps:
 

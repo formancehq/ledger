@@ -409,220 +409,6 @@ func (*CancelDownloadResponse) Descriptor() ([]byte, []int) {
 	return file_restore_proto_rawDescGZIP(), []int{5}
 }
 
-type ValidateRestoreRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ValidateRestoreRequest) Reset() {
-	*x = ValidateRestoreRequest{}
-	mi := &file_restore_proto_msgTypes[6]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ValidateRestoreRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ValidateRestoreRequest) ProtoMessage() {}
-
-func (x *ValidateRestoreRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_restore_proto_msgTypes[6]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ValidateRestoreRequest.ProtoReflect.Descriptor instead.
-func (*ValidateRestoreRequest) Descriptor() ([]byte, []int) {
-	return file_restore_proto_rawDescGZIP(), []int{6}
-}
-
-type ValidateRestoreEvent struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Types that are valid to be assigned to Type:
-	//
-	//	*ValidateRestoreEvent_Error
-	//	*ValidateRestoreEvent_Progress
-	Type          isValidateRestoreEvent_Type `protobuf_oneof:"type"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ValidateRestoreEvent) Reset() {
-	*x = ValidateRestoreEvent{}
-	mi := &file_restore_proto_msgTypes[7]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ValidateRestoreEvent) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ValidateRestoreEvent) ProtoMessage() {}
-
-func (x *ValidateRestoreEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_restore_proto_msgTypes[7]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ValidateRestoreEvent.ProtoReflect.Descriptor instead.
-func (*ValidateRestoreEvent) Descriptor() ([]byte, []int) {
-	return file_restore_proto_rawDescGZIP(), []int{7}
-}
-
-func (x *ValidateRestoreEvent) GetType() isValidateRestoreEvent_Type {
-	if x != nil {
-		return x.Type
-	}
-	return nil
-}
-
-func (x *ValidateRestoreEvent) GetError() *ValidateRestoreError {
-	if x != nil {
-		if x, ok := x.Type.(*ValidateRestoreEvent_Error); ok {
-			return x.Error
-		}
-	}
-	return nil
-}
-
-func (x *ValidateRestoreEvent) GetProgress() *ValidateRestoreProgress {
-	if x != nil {
-		if x, ok := x.Type.(*ValidateRestoreEvent_Progress); ok {
-			return x.Progress
-		}
-	}
-	return nil
-}
-
-type isValidateRestoreEvent_Type interface {
-	isValidateRestoreEvent_Type()
-}
-
-type ValidateRestoreEvent_Error struct {
-	Error *ValidateRestoreError `protobuf:"bytes,1,opt,name=error,proto3,oneof"`
-}
-
-type ValidateRestoreEvent_Progress struct {
-	Progress *ValidateRestoreProgress `protobuf:"bytes,2,opt,name=progress,proto3,oneof"`
-}
-
-func (*ValidateRestoreEvent_Error) isValidateRestoreEvent_Type() {}
-
-func (*ValidateRestoreEvent_Progress) isValidateRestoreEvent_Type() {}
-
-type ValidateRestoreError struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Message       string                 `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ValidateRestoreError) Reset() {
-	*x = ValidateRestoreError{}
-	mi := &file_restore_proto_msgTypes[8]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ValidateRestoreError) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ValidateRestoreError) ProtoMessage() {}
-
-func (x *ValidateRestoreError) ProtoReflect() protoreflect.Message {
-	mi := &file_restore_proto_msgTypes[8]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ValidateRestoreError.ProtoReflect.Descriptor instead.
-func (*ValidateRestoreError) Descriptor() ([]byte, []int) {
-	return file_restore_proto_rawDescGZIP(), []int{8}
-}
-
-func (x *ValidateRestoreError) GetMessage() string {
-	if x != nil {
-		return x.Message
-	}
-	return ""
-}
-
-type ValidateRestoreProgress struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	LogsChecked   uint64                 `protobuf:"fixed64,1,opt,name=logs_checked,json=logsChecked,proto3" json:"logs_checked,omitempty"`
-	TotalLogs     uint64                 `protobuf:"fixed64,2,opt,name=total_logs,json=totalLogs,proto3" json:"total_logs,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ValidateRestoreProgress) Reset() {
-	*x = ValidateRestoreProgress{}
-	mi := &file_restore_proto_msgTypes[9]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ValidateRestoreProgress) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ValidateRestoreProgress) ProtoMessage() {}
-
-func (x *ValidateRestoreProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_restore_proto_msgTypes[9]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ValidateRestoreProgress.ProtoReflect.Descriptor instead.
-func (*ValidateRestoreProgress) Descriptor() ([]byte, []int) {
-	return file_restore_proto_rawDescGZIP(), []int{9}
-}
-
-func (x *ValidateRestoreProgress) GetLogsChecked() uint64 {
-	if x != nil {
-		return x.LogsChecked
-	}
-	return 0
-}
-
-func (x *ValidateRestoreProgress) GetTotalLogs() uint64 {
-	if x != nil {
-		return x.TotalLogs
-	}
-	return 0
-}
-
 type PreviewRestoreRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -631,7 +417,7 @@ type PreviewRestoreRequest struct {
 
 func (x *PreviewRestoreRequest) Reset() {
 	*x = PreviewRestoreRequest{}
-	mi := &file_restore_proto_msgTypes[10]
+	mi := &file_restore_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -643,7 +429,7 @@ func (x *PreviewRestoreRequest) String() string {
 func (*PreviewRestoreRequest) ProtoMessage() {}
 
 func (x *PreviewRestoreRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_restore_proto_msgTypes[10]
+	mi := &file_restore_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -656,7 +442,7 @@ func (x *PreviewRestoreRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewRestoreRequest.ProtoReflect.Descriptor instead.
 func (*PreviewRestoreRequest) Descriptor() ([]byte, []int) {
-	return file_restore_proto_rawDescGZIP(), []int{10}
+	return file_restore_proto_rawDescGZIP(), []int{6}
 }
 
 type PreviewRestoreResponse struct {
@@ -672,7 +458,7 @@ type PreviewRestoreResponse struct {
 
 func (x *PreviewRestoreResponse) Reset() {
 	*x = PreviewRestoreResponse{}
-	mi := &file_restore_proto_msgTypes[11]
+	mi := &file_restore_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -684,7 +470,7 @@ func (x *PreviewRestoreResponse) String() string {
 func (*PreviewRestoreResponse) ProtoMessage() {}
 
 func (x *PreviewRestoreResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_restore_proto_msgTypes[11]
+	mi := &file_restore_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -697,7 +483,7 @@ func (x *PreviewRestoreResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewRestoreResponse.ProtoReflect.Descriptor instead.
 func (*PreviewRestoreResponse) Descriptor() ([]byte, []int) {
-	return file_restore_proto_rawDescGZIP(), []int{11}
+	return file_restore_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *PreviewRestoreResponse) GetLastAppliedIndex() uint64 {
@@ -743,7 +529,7 @@ type FinalizeRestoreRequest struct {
 
 func (x *FinalizeRestoreRequest) Reset() {
 	*x = FinalizeRestoreRequest{}
-	mi := &file_restore_proto_msgTypes[12]
+	mi := &file_restore_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -755,7 +541,7 @@ func (x *FinalizeRestoreRequest) String() string {
 func (*FinalizeRestoreRequest) ProtoMessage() {}
 
 func (x *FinalizeRestoreRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_restore_proto_msgTypes[12]
+	mi := &file_restore_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -768,7 +554,7 @@ func (x *FinalizeRestoreRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinalizeRestoreRequest.ProtoReflect.Descriptor instead.
 func (*FinalizeRestoreRequest) Descriptor() ([]byte, []int) {
-	return file_restore_proto_rawDescGZIP(), []int{12}
+	return file_restore_proto_rawDescGZIP(), []int{8}
 }
 
 type FinalizeRestoreResponse struct {
@@ -780,7 +566,7 @@ type FinalizeRestoreResponse struct {
 
 func (x *FinalizeRestoreResponse) Reset() {
 	*x = FinalizeRestoreResponse{}
-	mi := &file_restore_proto_msgTypes[13]
+	mi := &file_restore_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -792,7 +578,7 @@ func (x *FinalizeRestoreResponse) String() string {
 func (*FinalizeRestoreResponse) ProtoMessage() {}
 
 func (x *FinalizeRestoreResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_restore_proto_msgTypes[13]
+	mi := &file_restore_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -805,7 +591,7 @@ func (x *FinalizeRestoreResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinalizeRestoreResponse.ProtoReflect.Descriptor instead.
 func (*FinalizeRestoreResponse) Descriptor() ([]byte, []int) {
-	return file_restore_proto_rawDescGZIP(), []int{13}
+	return file_restore_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *FinalizeRestoreResponse) GetMessage() string {
@@ -841,18 +627,7 @@ const file_restore_proto_rawDesc = "" +
 	"\x10finished_at_unix\x18\t \x01(\x06R\x0efinishedAtUnix\".\n" +
 	"\x15CancelDownloadRequest\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\"\x18\n" +
-	"\x16CancelDownloadResponse\"\x18\n" +
-	"\x16ValidateRestoreRequest\"\x95\x01\n" +
-	"\x14ValidateRestoreEvent\x125\n" +
-	"\x05error\x18\x01 \x01(\v2\x1d.restore.ValidateRestoreErrorH\x00R\x05error\x12>\n" +
-	"\bprogress\x18\x02 \x01(\v2 .restore.ValidateRestoreProgressH\x00R\bprogressB\x06\n" +
-	"\x04type\"0\n" +
-	"\x14ValidateRestoreError\x12\x18\n" +
-	"\amessage\x18\x01 \x01(\tR\amessage\"[\n" +
-	"\x17ValidateRestoreProgress\x12!\n" +
-	"\flogs_checked\x18\x01 \x01(\x06R\vlogsChecked\x12\x1d\n" +
-	"\n" +
-	"total_logs\x18\x02 \x01(\x06R\ttotalLogs\"\x17\n" +
+	"\x16CancelDownloadResponse\"\x17\n" +
 	"\x15PreviewRestoreRequest\"\xe7\x01\n" +
 	"\x16PreviewRestoreResponse\x12,\n" +
 	"\x12last_applied_index\x18\x01 \x01(\x06R\x10lastAppliedIndex\x124\n" +
@@ -869,12 +644,11 @@ const file_restore_proto_rawDesc = "" +
 	"\x16DOWNLOAD_STATE_RUNNING\x10\x02\x12\x1c\n" +
 	"\x18DOWNLOAD_STATE_SUCCEEDED\x10\x03\x12\x19\n" +
 	"\x15DOWNLOAD_STATE_FAILED\x10\x04\x12\x1b\n" +
-	"\x17DOWNLOAD_STATE_CANCELED\x10\x052\x9f\x04\n" +
+	"\x17DOWNLOAD_STATE_CANCELED\x10\x052\xca\x03\n" +
 	"\x0eRestoreService\x12`\n" +
 	"\x13StartDownloadBackup\x12#.restore.StartDownloadBackupRequest\x1a$.restore.StartDownloadBackupResponse\x12Z\n" +
 	"\x11GetDownloadStatus\x12!.restore.GetDownloadStatusRequest\x1a\".restore.GetDownloadStatusResponse\x12Q\n" +
-	"\x0eCancelDownload\x12\x1e.restore.CancelDownloadRequest\x1a\x1f.restore.CancelDownloadResponse\x12S\n" +
-	"\x0fValidateRestore\x12\x1f.restore.ValidateRestoreRequest\x1a\x1d.restore.ValidateRestoreEvent0\x01\x12Q\n" +
+	"\x0eCancelDownload\x12\x1e.restore.CancelDownloadRequest\x1a\x1f.restore.CancelDownloadResponse\x12Q\n" +
 	"\x0ePreviewRestore\x12\x1e.restore.PreviewRestoreRequest\x1a\x1f.restore.PreviewRestoreResponse\x12T\n" +
 	"\x0fFinalizeRestore\x12\x1f.restore.FinalizeRestoreRequest\x1a .restore.FinalizeRestoreResponseB:Z8github.com/formancehq/ledger/v3/internal/proto/restorepbb\x06proto3"
 
@@ -891,7 +665,7 @@ func file_restore_proto_rawDescGZIP() []byte {
 }
 
 var file_restore_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_restore_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_restore_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_restore_proto_goTypes = []any{
 	(DownloadState)(0),                  // 0: restore.DownloadState
 	(*StartDownloadBackupRequest)(nil),  // 1: restore.StartDownloadBackupRequest
@@ -900,38 +674,30 @@ var file_restore_proto_goTypes = []any{
 	(*GetDownloadStatusResponse)(nil),   // 4: restore.GetDownloadStatusResponse
 	(*CancelDownloadRequest)(nil),       // 5: restore.CancelDownloadRequest
 	(*CancelDownloadResponse)(nil),      // 6: restore.CancelDownloadResponse
-	(*ValidateRestoreRequest)(nil),      // 7: restore.ValidateRestoreRequest
-	(*ValidateRestoreEvent)(nil),        // 8: restore.ValidateRestoreEvent
-	(*ValidateRestoreError)(nil),        // 9: restore.ValidateRestoreError
-	(*ValidateRestoreProgress)(nil),     // 10: restore.ValidateRestoreProgress
-	(*PreviewRestoreRequest)(nil),       // 11: restore.PreviewRestoreRequest
-	(*PreviewRestoreResponse)(nil),      // 12: restore.PreviewRestoreResponse
-	(*FinalizeRestoreRequest)(nil),      // 13: restore.FinalizeRestoreRequest
-	(*FinalizeRestoreResponse)(nil),     // 14: restore.FinalizeRestoreResponse
-	(*commonpb.BackupStorage)(nil),      // 15: common.BackupStorage
+	(*PreviewRestoreRequest)(nil),       // 7: restore.PreviewRestoreRequest
+	(*PreviewRestoreResponse)(nil),      // 8: restore.PreviewRestoreResponse
+	(*FinalizeRestoreRequest)(nil),      // 9: restore.FinalizeRestoreRequest
+	(*FinalizeRestoreResponse)(nil),     // 10: restore.FinalizeRestoreResponse
+	(*commonpb.BackupStorage)(nil),      // 11: common.BackupStorage
 }
 var file_restore_proto_depIdxs = []int32{
-	15, // 0: restore.StartDownloadBackupRequest.storage:type_name -> common.BackupStorage
+	11, // 0: restore.StartDownloadBackupRequest.storage:type_name -> common.BackupStorage
 	0,  // 1: restore.GetDownloadStatusResponse.state:type_name -> restore.DownloadState
-	9,  // 2: restore.ValidateRestoreEvent.error:type_name -> restore.ValidateRestoreError
-	10, // 3: restore.ValidateRestoreEvent.progress:type_name -> restore.ValidateRestoreProgress
-	1,  // 4: restore.RestoreService.StartDownloadBackup:input_type -> restore.StartDownloadBackupRequest
-	3,  // 5: restore.RestoreService.GetDownloadStatus:input_type -> restore.GetDownloadStatusRequest
-	5,  // 6: restore.RestoreService.CancelDownload:input_type -> restore.CancelDownloadRequest
-	7,  // 7: restore.RestoreService.ValidateRestore:input_type -> restore.ValidateRestoreRequest
-	11, // 8: restore.RestoreService.PreviewRestore:input_type -> restore.PreviewRestoreRequest
-	13, // 9: restore.RestoreService.FinalizeRestore:input_type -> restore.FinalizeRestoreRequest
-	2,  // 10: restore.RestoreService.StartDownloadBackup:output_type -> restore.StartDownloadBackupResponse
-	4,  // 11: restore.RestoreService.GetDownloadStatus:output_type -> restore.GetDownloadStatusResponse
-	6,  // 12: restore.RestoreService.CancelDownload:output_type -> restore.CancelDownloadResponse
-	8,  // 13: restore.RestoreService.ValidateRestore:output_type -> restore.ValidateRestoreEvent
-	12, // 14: restore.RestoreService.PreviewRestore:output_type -> restore.PreviewRestoreResponse
-	14, // 15: restore.RestoreService.FinalizeRestore:output_type -> restore.FinalizeRestoreResponse
-	10, // [10:16] is the sub-list for method output_type
-	4,  // [4:10] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	1,  // 2: restore.RestoreService.StartDownloadBackup:input_type -> restore.StartDownloadBackupRequest
+	3,  // 3: restore.RestoreService.GetDownloadStatus:input_type -> restore.GetDownloadStatusRequest
+	5,  // 4: restore.RestoreService.CancelDownload:input_type -> restore.CancelDownloadRequest
+	7,  // 5: restore.RestoreService.PreviewRestore:input_type -> restore.PreviewRestoreRequest
+	9,  // 6: restore.RestoreService.FinalizeRestore:input_type -> restore.FinalizeRestoreRequest
+	2,  // 7: restore.RestoreService.StartDownloadBackup:output_type -> restore.StartDownloadBackupResponse
+	4,  // 8: restore.RestoreService.GetDownloadStatus:output_type -> restore.GetDownloadStatusResponse
+	6,  // 9: restore.RestoreService.CancelDownload:output_type -> restore.CancelDownloadResponse
+	8,  // 10: restore.RestoreService.PreviewRestore:output_type -> restore.PreviewRestoreResponse
+	10, // 11: restore.RestoreService.FinalizeRestore:output_type -> restore.FinalizeRestoreResponse
+	7,  // [7:12] is the sub-list for method output_type
+	2,  // [2:7] is the sub-list for method input_type
+	2,  // [2:2] is the sub-list for extension type_name
+	2,  // [2:2] is the sub-list for extension extendee
+	0,  // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_restore_proto_init() }
@@ -939,17 +705,13 @@ func file_restore_proto_init() {
 	if File_restore_proto != nil {
 		return
 	}
-	file_restore_proto_msgTypes[7].OneofWrappers = []any{
-		(*ValidateRestoreEvent_Error)(nil),
-		(*ValidateRestoreEvent_Progress)(nil),
-	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_restore_proto_rawDesc), len(file_restore_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   14,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
