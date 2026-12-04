@@ -40,7 +40,6 @@ func TestSliceFlagPrecedenceThroughServiceExecute(t *testing.T) {
 		return
 	}
 
-	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		flags []string
