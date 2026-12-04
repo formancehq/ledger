@@ -2023,33 +2023,7 @@ func reconcileClusterPolicy(ctx context.Context, admission ctrl.Admission, store
 		return
 	}
 
-	desired := &commonpb.ClusterPolicy{
-		Revision:                    cfg.ClusterPolicyRevision,
-		IdempotencyTtlMicros:        uint64(cfg.IdempotencyTTL.Microseconds()), // #nosec G115 -- Config validation rejects negative idempotency TTLs before bootstrap.
-		QueryCheckpointLimit:        cfg.QueryCheckpointLimit,
-		MetadataMaxEntriesPerEntity: cfg.MetadataMaxEntriesPerEntity,
-		MetadataMaxKeyBytes:         cfg.MetadataMaxKeyBytes,
-		MetadataMaxValueBytes:       cfg.MetadataMaxValueBytes,
-		MetadataMaxEntityBytes:      cfg.MetadataMaxEntityBytes,
-		MetadataMaxCommandBytes:     cfg.MetadataMaxCommandBytes,
-	}
-	if applied != nil {
-		desired.CapabilityActivations = make([]*commonpb.CapabilityActivation, 0, len(applied.GetCapabilityActivations()))
-		for _, activation := range applied.GetCapabilityActivations() {
-			if activation != nil {
-				desired.CapabilityActivations = append(desired.CapabilityActivations, activation.CloneVT())
-			}
-		}
-	}
-	// TODO(next RC): Remove this pre-activation omission only if the supported
-	// rolling-upgrade matrix no longer includes voters that cannot read the
-	// unified technical fields in a policy proposal.
-	if capabilities.UnifiedClusterConfigActive(applied) {
-		cfg.RaftConfig.SetDefaults()
-		technical := cfg.BloomConfig.CloneVT()
-		technical.RotationThreshold = cfg.RaftConfig.RotationThreshold
-		desired.SetTechnicalConfig(technical)
-	}
+	desired := desiredClusterPolicy(cfg, applied)
 
 	// A stale leader must never overwrite newer configuration with local flags.
 	appliedRev := applied.GetRevision()
