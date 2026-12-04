@@ -195,7 +195,7 @@ validation, such as `USD/0` stored as `USD`; treat such a case as a documented
 limit unless the audited SHA promises detection. Mirror source configuration is
 immutable, so recovery is delete-and-recreate.
 
-The FSM checks new promotion proposals marked with capability ID `4` after idempotency replay. It requires
+The FSM checks new promotion proposals marked with capability ID `5` after idempotency replay. It requires
 an existing mirror with an observed nonzero source head, an applied boundary at
 or beyond it, and no recorded sync error. This also rejects a create-then-promote
 batch before the new mirror is visible. A keyed retry replays the frozen result;
