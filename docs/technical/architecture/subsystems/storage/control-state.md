@@ -25,7 +25,7 @@ there is no per-field revision, generic settings store, or additional database.
 The FSM writes both rows in its existing atomic batch. Readers assemble them
 from one snapshot, including final proposal admission and backup capture.
 
-## Unified flag-derived configuration (EN-3340)
+## Unified flag-derived configuration
 
 Flat fields in `ClusterPolicy` now carry the cache rotation threshold, Bloom settings,
 and hash algorithm under the same operator revision as the original policy
