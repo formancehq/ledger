@@ -7,17 +7,22 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/application/events"
+	"github.com/formancehq/ledger/v3/internal/application/mirror"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
+
+var publicConfigTestRedactor = publicconfig.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
 
 func TestAtomicApplyResponseRedactsSinkCredentialsAndSignaturePayload(t *testing.T) {
 	t.Parallel()
 	const secret = "reusable-credential-value" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.
 	config := &commonpb.SinkConfig{Name: "webhook", Type: &commonpb.SinkConfig_Http{Http: &commonpb.HttpSinkConfig{Endpoint: "https://example.com/events", Secret: secret}}}
 	log := &commonpb.Log{Sequence: 7, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_AddedEventsSink{AddedEventsSink: &commonpb.AddedEventsSinkLog{Config: config}}}, ResponseSignature: &signaturepb.SignedLog{Payload: []byte(secret)}}
-	encoded, err := jsonv2.Marshal(atomicApplyResponse(&servicepb.ApplyResponse{Logs: []*commonpb.Log{log}}))
+	encoded, err := jsonv2.Marshal(atomicApplyResponse(&servicepb.ApplyResponse{Logs: []*commonpb.Log{log}}, publicConfigTestRedactor))
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), secret)
 	require.NotContains(t, string(encoded), "responseSignature")
@@ -39,7 +44,7 @@ func TestAtomicApplyResponseRedactsMirrorCredentialsAndSignaturePayload(t *testi
 		{source: &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{Oauth2ClientCredentials: &commonpb.OAuth2ClientCredentials{ClientSecret: secret}}}}, marker: "[redacted]"},
 	} {
 		log := &commonpb.Log{Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_CreateLedger{CreateLedger: &commonpb.CreatedLedgerLog{Name: "mirror", MirrorSource: tc.source}}}, ResponseSignature: &signaturepb.SignedLog{Payload: []byte(secret)}}
-		encoded, err := jsonv2.Marshal(atomicApplyResponse(&servicepb.ApplyResponse{Logs: []*commonpb.Log{log}}))
+		encoded, err := jsonv2.Marshal(atomicApplyResponse(&servicepb.ApplyResponse{Logs: []*commonpb.Log{log}}, publicConfigTestRedactor))
 		require.NoError(t, err)
 		require.NotContains(t, string(encoded), secret)
 		require.NotContains(t, string(encoded), "responseSignature")

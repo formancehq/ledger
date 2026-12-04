@@ -31,19 +31,19 @@ func (c *historicalCursor[T]) Next() (T, error) {
 
 func (c *historicalCursor[T]) Close() error { return c.inner.Close() }
 
-func projectHistoricalLog(log *commonpb.Log) (*commonpb.Log, error) {
+func projectHistoricalLog(redactor *publicconfig.Service, log *commonpb.Log) (*commonpb.Log, error) {
 	if log == nil {
 		return nil, nil
 	}
 
-	return publicconfig.Redact(log), nil
+	return publicconfig.Redact(redactor, log), nil
 }
 
-func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, error) {
+func projectHistoricalAudit(redactor *publicconfig.Service, entry *auditpb.AuditEntry) (*auditpb.AuditEntry, error) {
 	if entry == nil {
 		return nil, nil
 	}
-	projected := publicconfig.Redact(entry)
+	projected := publicconfig.Redact(redactor, entry)
 	for _, item := range projected.GetItems() {
 		if len(item.GetSerializedOrder()) == 0 {
 			continue
@@ -54,7 +54,7 @@ func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, err
 
 			continue
 		}
-		redacted := publicconfig.Redact(order)
+		redacted := publicconfig.Redact(redactor, order)
 		if proto.Equal(order, redacted) {
 			continue
 		}
@@ -74,7 +74,7 @@ func projectHistoricalAudit(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, err
 
 			return projected, nil
 		}
-		redacted := publicconfig.Redact(batch)
+		redacted := publicconfig.Redact(redactor, batch)
 		if !proto.Equal(batch, redacted) {
 			encoded, err := proto.Marshal(redacted)
 			if err != nil {

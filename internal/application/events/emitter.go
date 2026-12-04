@@ -16,6 +16,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/eventspb"
@@ -61,6 +62,7 @@ type Emitter struct {
 	builder  *plan.Builder
 	config   EmitterConfig
 	logger   logging.Logger
+	redactor *publicconfig.Service
 
 	notify  signal.Signal
 	cancel  context.CancelFunc
@@ -92,7 +94,11 @@ type Emitter struct {
 }
 
 // NewEmitter creates a new event emitter for a named sink.
-func NewEmitter(store *dal.Store, sink Sink, sinkName string, proposer Proposer, builder *plan.Builder, logger logging.Logger, config EmitterConfig) *Emitter {
+func NewEmitter(store *dal.Store, sink Sink, sinkName string, proposer Proposer, builder *plan.Builder, logger logging.Logger, config EmitterConfig, redactors ...*publicconfig.Service) *Emitter {
+	var redactor *publicconfig.Service
+	if len(redactors) > 0 {
+		redactor = redactors[0]
+	}
 	if config.BatchSize <= 0 {
 		config.BatchSize = 64
 	}
@@ -109,6 +115,7 @@ func NewEmitter(store *dal.Store, sink Sink, sinkName string, proposer Proposer,
 		builder:    builder,
 		config:     config,
 		logger:     logger.WithFields(map[string]any{"cmp": "event-emitter", "sink": sinkName}),
+		redactor:   redactor,
 		notify:     signal.New(),
 		now:        time.Now,
 		readCursor: query.ReadSinkCursor,
@@ -307,7 +314,7 @@ func (e *Emitter) processLogBatch(ctx context.Context, cursor uint64) (uint64, b
 			return cursor, false, err
 		}
 
-		event := LogToEvent(log)
+		event := LogToEvent(log, e.redactor)
 
 		if !e.shouldEmit(event) {
 			if len(batch) == 0 {

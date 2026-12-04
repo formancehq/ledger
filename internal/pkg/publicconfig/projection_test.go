@@ -1,4 +1,4 @@
-package publicconfig
+package publicconfig_test
 
 import (
 	"encoding/json"

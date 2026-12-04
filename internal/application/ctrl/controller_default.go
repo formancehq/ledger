@@ -24,6 +24,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -118,6 +119,7 @@ type DefaultController struct {
 	attrs      *attributes.Attributes
 	readStore  *readstore.Store
 	usageStore *usagestore.Store
+	redactor   *publicconfig.Service
 
 	// historical is true on clones produced by WithStores — reads are then
 	// served from a point-in-time checkpoint. usage counters are excluded
@@ -138,7 +140,12 @@ func NewDefaultController(
 	readStore *readstore.Store,
 	usageStore *usagestore.Store,
 	meter metric.Meter,
+	redactors ...*publicconfig.Service,
 ) *DefaultController {
+	var redactor *publicconfig.Service
+	if len(redactors) > 0 {
+		redactor = redactors[0]
+	}
 	applyDuration, err := meter.Float64Histogram(
 		"ctrl.apply.duration",
 		metric.WithDescription("End-to-end duration of a batch Apply call"),
@@ -158,6 +165,7 @@ func NewDefaultController(
 		attrs:         attrs,
 		readStore:     readStore,
 		usageStore:    usageStore,
+		redactor:      redactor,
 		applyDuration: applyDuration,
 	}
 }
@@ -1693,7 +1701,9 @@ func (ctrl *DefaultController) ListLogs(ctx context.Context, ledgerName string, 
 		return nil, fmt.Errorf("reading ledger logs: %w", err)
 	}
 
-	return &historicalCursor[*commonpb.Log]{inner: cursor.NewClosingCursor(c, releasingCloser{handle: handle, release: releaseHold}), project: projectHistoricalLog}, nil
+	return &historicalCursor[*commonpb.Log]{inner: cursor.NewClosingCursor(c, releasingCloser{handle: handle, release: releaseHold}), project: func(log *commonpb.Log) (*commonpb.Log, error) {
+		return projectHistoricalLog(ctrl.redactor, log)
+	}}, nil
 }
 
 // paginateLogIDs compiles filter over the ledger's logs in the requested
@@ -1907,10 +1917,14 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 
 	closeHandle = false
 	if auditSnap != nil {
-		return &historicalCursor[*auditpb.AuditEntry]{inner: cursor.NewClosingCursor(c, joinedCloser{auditSnap, handle}), project: projectHistoricalAudit}, nil
+		return &historicalCursor[*auditpb.AuditEntry]{inner: cursor.NewClosingCursor(c, joinedCloser{auditSnap, handle}), project: func(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, error) {
+			return projectHistoricalAudit(ctrl.redactor, entry)
+		}}, nil
 	}
 
-	return &historicalCursor[*auditpb.AuditEntry]{inner: cursor.NewClosingCursor(c, handle), project: projectHistoricalAudit}, nil
+	return &historicalCursor[*auditpb.AuditEntry]{inner: cursor.NewClosingCursor(c, handle), project: func(entry *auditpb.AuditEntry) (*auditpb.AuditEntry, error) {
+		return projectHistoricalAudit(ctrl.redactor, entry)
+	}}, nil
 }
 
 // GetLog returns a single system log by sequence number.
@@ -1931,7 +1945,7 @@ func (ctrl *DefaultController) GetLog(ctx context.Context, sequence uint64) (*co
 		return nil, commonpb.NewNotFoundError("log %d not found", sequence)
 	}
 
-	return projectHistoricalLog(log)
+	return projectHistoricalLog(ctrl.redactor, log)
 }
 
 // GetAuditEntry returns a single audit entry by sequence number, with items populated.
@@ -1959,7 +1973,7 @@ func (ctrl *DefaultController) GetAuditEntry(ctx context.Context, sequence uint6
 
 	entry.Items = items
 
-	return projectHistoricalAudit(entry)
+	return projectHistoricalAudit(ctrl.redactor, entry)
 }
 
 // ListSigningKeys returns a cursor over all registered signing keys.

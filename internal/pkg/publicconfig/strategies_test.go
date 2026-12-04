@@ -1,4 +1,4 @@
-package publicconfig
+package publicconfig_test
 
 import (
 	"net/url"
@@ -15,9 +15,32 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
 
+	"github.com/formancehq/ledger/v3/internal/application/events"
+	"github.com/formancehq/ledger/v3/internal/application/mirror"
+	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
+
+var testRedactor = publicconfig.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
+
+func Redact[T proto.Message](message T) T { return publicconfig.Redact(testRedactor, message) }
+
+func TestServiceRequiresUnambiguousOwnerRegistration(t *testing.T) {
+	t.Parallel()
+	field := protoreflect.FullName("common.HttpSinkConfig.endpoint")
+	strategy := func(string) string { return "masked" }
+	require.Panics(t, func() {
+		publicconfig.NewService(sensitive.Registry{field: strategy}, sensitive.Registry{field: strategy})
+	})
+	require.Panics(t, func() {
+		publicconfig.NewService(sensitive.Registry{field: nil})
+	})
+	source := &commonpb.HttpSinkConfig{Endpoint: "https://user:canary@host/path"}
+	require.Equal(t, sensitive.Marker, publicconfig.Redact(publicconfig.NewService(), source).GetEndpoint())
+	require.Equal(t, sensitive.Marker, publicconfig.Redact[*commonpb.HttpSinkConfig](nil, source).GetEndpoint())
+	require.Equal(t, "https://user:canary@host/path", source.GetEndpoint())
+}
 
 // Exercise real generated field declarations through the public projection.
 func projectConnection(t *testing.T, name protoreflect.FullName, raw string) string {
