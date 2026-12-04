@@ -417,7 +417,7 @@ A short list, because it matters for the threat model:
   transaction pass verifies `TransactionState`, which deliberately does not
   contain the creation values of these read-model fields. It does verify
   `TransactionState.updated_at`, the later-change stamp written by orders
-  marked with capability 3, against the chain-bound order. When the audit fold
+  marked with capability 4, against the chain-bound order. When the audit fold
   is incomplete, that field is excluded from the comparison on both sides. For mirror ingests the source date is
   hash-bound in `MirrorLogEntry`, but no checker pass currently re-derives the
   two persisted `Transaction` fields from that order and compares them with the

@@ -19,7 +19,7 @@ Numscript produced the metadata. The unmarked historical proposal must keep
 its accepted result during checker replay after activation. AUDIT mode keeps
 accepting the same metadata.
 
-For capability 3, apply the same transaction metadata save, metadata delete
+For capability 4, apply the same transaction metadata save, metadata delete
 and revert with and without the marker. Only the marked orders may write
 `TransactionState.updated_at`, and the checker must re-derive the same value
 from the audit chain.
@@ -64,6 +64,15 @@ in proposal order. Compare marked duplicate failures across replicas, old
 unmarked upsert replay, revocation followed by registration, and the absence
 of any key/parent/authority mutation on failure. This key-store lookup is a
 dedicated `processing.Scope` operation, not a cache-keyed attribute read.
+
+For reverse-order reverts, proposal capability ID 3 selects the posting
+sequence during apply and audit replay. Compare a marked chained revert with
+an unmarked historical revert at the same committed inputs: marked proposals
+reverse the original sequence as well as each posting's direction, while
+unmarked proposals retain the original sequence. Verify that an upgraded
+leader cannot submit a marked revert while an older member lacks support,
+and that activation does not reinterpret an already committed unmarked revert
+or its keyed audit result. ID 2 remains exclusive to strict signing-key creation.
 
 Every cache-keyed read needs a complete chain at the audited SHA:
 

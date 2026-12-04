@@ -20,9 +20,10 @@ import (
 type CapabilityID uint32
 
 const (
-	StrictAccountTypes     CapabilityID = 1
-	StrictSigningKeyCreate CapabilityID = 2
-	TransactionUpdatedAt   CapabilityID = 3
+	StrictAccountTypes        CapabilityID = 1
+	StrictSigningKeyCreate    CapabilityID = 2
+	RevertReversePostingOrder CapabilityID = 3
+	TransactionUpdatedAt      CapabilityID = 4
 )
 
 // PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
@@ -37,7 +38,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, TransactionUpdatedAt}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, TransactionUpdatedAt}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
@@ -122,6 +123,11 @@ func RequiresStrictSigningKeyCreate(order *raftcmdpb.Order) bool {
 	return order.GetSystemScoped().GetRegisterSigningKey() != nil
 }
 
+// RequiresRevertReversePostingOrder identifies the persisted per-order marker.
+func RequiresRevertReversePostingOrder(order *raftcmdpb.Order) bool {
+	return order.GetLedgerScoped().GetApply().GetRevertTransaction() != nil
+}
+
 // UpdatesExistingTransaction identifies orders that rewrite the state of a
 // transaction created by an earlier order.
 func UpdatesExistingTransaction(order *raftcmdpb.Order) bool {
@@ -152,6 +158,8 @@ func Requires(id CapabilityID, order *raftcmdpb.Order) bool {
 		return RequiresStrictAccountTypes(order)
 	case StrictSigningKeyCreate:
 		return RequiresStrictSigningKeyCreate(order)
+	case RevertReversePostingOrder:
+		return RequiresRevertReversePostingOrder(order)
 	case TransactionUpdatedAt:
 		return UpdatesExistingTransaction(order)
 	default:
@@ -172,6 +180,9 @@ func PrepareProposal(proposal *raftcmdpb.Proposal) (PreparedProposal, error) {
 	}
 	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresStrictSigningKeyCreate) {
 		required = append(required, StrictSigningKeyCreate)
+	}
+	if slices.ContainsFunc(proposals.BatchOrders(proposal), RequiresRevertReversePostingOrder) {
+		required = append(required, RevertReversePostingOrder)
 	}
 	if slices.ContainsFunc(proposals.BatchOrders(proposal), UpdatesExistingTransaction) {
 		required = append(required, TransactionUpdatedAt)

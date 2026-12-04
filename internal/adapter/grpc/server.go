@@ -37,6 +37,7 @@ import (
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
 	"github.com/formancehq/ledger/v3/internal/adapter/grpcerr"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
@@ -613,6 +614,22 @@ func classifyGRPCError(ctx context.Context, err error, logger logging.Logger) er
 	// to Unavailable so the client retry policy handles them.
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return status.Error(codes.Unavailable, err.Error())
+	}
+
+	// A proposal requiring a capability that a current member cannot apply has
+	// not entered Raft. Callers can retry after the rolling upgrade and
+	// replicated activation complete, using the same idempotency key.
+	if errors.Is(err, capabilities.ErrCapabilityUnsupported) || errors.Is(err, capabilities.ErrActivationPending) {
+		st := status.New(codes.Unavailable, "required capability is unavailable during cluster upgrade")
+		detailed, detailErr := st.WithDetails(&errdetails.ErrorInfo{
+			Reason: "CAPABILITY_UNAVAILABLE",
+			Domain: errorDomain,
+		})
+		if detailErr == nil {
+			return detailed.Err()
+		}
+
+		return st.Err()
 	}
 
 	// Convert Raft transient errors to Unavailable (client should retry).

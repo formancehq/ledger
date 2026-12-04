@@ -9,6 +9,13 @@ loads the key from the primary store and checks it against the genesis hash
 before swapping FSM state; an audit history without a matching key is an
 invariant failure.
 
+Revert posting order is selected by the persisted proposal capability declaration.
+New capability-3 proposals apply compensating postings from last to first, so
+funds from a chain's destination reach an intermediate account before it is
+debited. Historical proposals without ID 3 retain their original order on WAL
+and audit replay. The processor reads the declaration, never from node-local
+configuration or the current capability policy.
+
 Numscript-generated transaction metadata is validated in ascending key order at
 apply. If several entries are invalid, the first selected error becomes the
 authoritative audit failure (including its reason, code, and facts), so selection
@@ -20,7 +27,7 @@ metadata. The committed proposal marker selects this rule; older proposals
 retain their original behavior during replay. Validation visits accounts in
 ascending address order before staging metadata writes.
 
-Capability 3 stamps `TransactionState.updated_at` with the scope date (the
+Capability 4 stamps `TransactionState.updated_at` with the scope date (the
 source v2 log date for mirror ingests) when a marked order changes a
 transaction's metadata (a save that adds a key or changes a value, a delete
 that removes a key) or reverts it. Unmarked orders leave the field unchanged. See [capabilities](../consensus/capabilities.md).

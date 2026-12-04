@@ -45,7 +45,7 @@ entries use the strengthened validation. The RC.5 to RC.6 boundary requires
 the published-RC rolling validation below before RC.6 can be released. Do not
 activate the capability on a partially upgraded cluster.
 
-Capability 3 makes a transaction's `updatedAt` follow later metadata saves,
+Capability 4 makes a transaction's `updatedAt` follow later metadata saves,
 metadata deletes and reverts. It activates under the same rule. Changes
 committed before activation stay unmarked and leave `updatedAt` at the
 transaction's insertion date; existing transactions are not rewritten.
@@ -117,6 +117,27 @@ The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
 barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service
 port and Membership address migration first ship after the published `rc.4`.
+Keep the original PVCs and committed history.
+Reverse-order reverts use capability ID 3, distinct from ID 1 for STRICT
+account-metadata validation and ID 2 for strict signing-key creation.
+After every member runs a binary that advertises ID 3, its replicated
+activation must commit before new revert proposals can declare ID 3.
+During coexistence, an RC.5 leader can still admit unmarked reverts with the
+historical posting order. An upgraded leader prepares reverts with ID 3 and
+rejects them before Raft submission while an RC.5 member lacks support.
+While an older member lacks ID 3, reverts prepared by an upgraded leader are
+rejected before Raft admission with gRPC `Unavailable` and
+`CAPABILITY_UNAVAILABLE` (HTTP 503).
+Once every member advertises ID 3, admission waits and re-prepares until
+activation commits. A request deadline can expire during that wait; retry with
+the original idempotency key after activation. Historical unmarked reverts
+replay with their original posting order,
+including their recorded audit result; the declaration does not rewrite stored
+transaction states, snapshots, backups, or audit entries. Rollback to the
+published RC.5 binary closes as soon as the first unsupported capability
+activation (ID 1, 2, or 3) commits, even before an ID 3 revert: RC.5 boots
+with an empty capability registry and rejects any active capability absent
+from that registry. IDs 1 and 2 can activate before ID 3.
 Every explicit-target `UpdatePreparedQuery` order must wait until the stopped
 `rc.3` to `rc.4` upgrade completes. Even when the target value is unchanged,
 the new processor records target fields in the audit log, so old and new voters
@@ -182,9 +203,14 @@ historical audit replay keeps the pre-RC.5 creation rule only for unmarked
 entries. Marked entries use the strengthened validation, including when
 CreateLedger and a transaction share a batch. The ID activates only after all
 current members advertise support.
-It also registers capability ID 3, which stamps a transaction's `updatedAt` on
-later metadata saves, metadata deletes and reverts; unmarked historical
-changes keep the insertion date.
+Capability ID 3 controls reverse-order reverts. It activates independently
+after all current members advertise support; admission rejects marked reverts
+until that activation commits. Historical unmarked reverts retain their
+original posting order during apply and audit replay.
+
+Capability ID 4 stamps a transaction's `updatedAt` on later metadata saves,
+metadata deletes and reverts; unmarked historical changes keep the insertion
+date.
 
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Ordinary configuration keeps its own
@@ -727,11 +753,13 @@ This mode replaces voters one at a time without maintenance. It commits
 transactions and a transaction metadata change while an RC.5 leader and a
 candidate voter coexist, transfers leadership to the candidate voter, commits
 another transaction through the RC.5 node, then upgrades the remaining voters
-and waits for capabilities 1 and 3 to activate. It verifies a post-activation
-transaction and metadata change, unmarked mixed-version audit entries, marked
-post-activation audit entries, a mixed-version `updatedAt` left at the insertion
-date and a post-activation one moved past it, equal account and transaction state
-and the audit/store checker on all three nodes. The source
+and waits for capabilities 1 to 4 to activate. It verifies a keyed historical
+revert under RC.5 semantics, a frozen retry after activation without another
+audit entry, a fresh chained revert with audit declaration `[3,4]`, a
+post-activation transaction and metadata change, unmarked mixed-version audit
+entries, a mixed-version `updatedAt` left at the insertion date and a
+post-activation one moved past it, equal account and transaction state and the
+audit/store checker on all three nodes. The source
 must be a published release and the candidate must contain this harness. Record
 the command and retained evidence in the RC.6 release validation report before
 claiming rolling compatibility; adding the test alone is not that evidence.

@@ -80,7 +80,7 @@ func TestFinishReadyReportsSentSnapshotSoCompactedLeaderKeepsReplicating(t *test
 	fromPeer := func(typ raftpb.MessageType, fields func(*raftpb.Message)) {
 		t.Helper()
 		m := &raftpb.Message{
-			Type: typ.Enum(), From: proto.Uint64(peerID), To: proto.Uint64(leaderID),
+			Type: typ.Enum(), From: new(peerID), To: new(leaderID),
 			Term: new(rn.Status().GetTerm()),
 		}
 		if fields != nil {

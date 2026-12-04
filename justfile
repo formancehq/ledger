@@ -33,8 +33,9 @@ lint:
     # golangci-lint otherwise takes a lock in $TMPDIR and fails after 5s when
     # another run holds it. Validation shares one TMPDIR across concurrent
     # worktrees, and the shared lint cache is safe for parallel runners.
+    # Limit root analysis workers to fit the 4-vCPU Dirty runner's memory.
     echo "==> golangci-lint (.)"
-    golangci-lint run --allow-parallel-runners --fix --build-tags it,local,enable_antithesis_sdk,{{all_tags}} --timeout 20m
+    golangci-lint run --allow-parallel-runners --concurrency 1 --fix --build-tags it,local,enable_antithesis_sdk,{{all_tags}} --timeout 20m
     echo "==> golangci-lint (operator)"
     (cd misc/operator && golangci-lint run --allow-parallel-runners --fix --timeout 5m)
     echo "==> golangci-lint (model workload)"

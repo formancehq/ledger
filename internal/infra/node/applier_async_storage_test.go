@@ -11,7 +11,6 @@ import (
 	"go.etcd.io/raft/v3"
 	raftpb "go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
-	"google.golang.org/protobuf/proto"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
@@ -31,7 +30,7 @@ func makeApplyResp(nodeID uint64, index uint64) *raftpb.Message {
 	return &raftpb.Message{
 		Type:  new(raftpb.MsgStorageApplyResp),
 		To:    new(nodeID),
-		From:  proto.Uint64(raft.LocalApplyThread),
+		From:  new(raft.LocalApplyThread),
 		Index: new(index),
 	}
 }

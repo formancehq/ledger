@@ -158,7 +158,7 @@ Created/reverted entries preserve source log date separately from business
 timestamp. Their resulting transaction `insertedAt` and `updatedAt` use the
 source date; the enclosing v3 ledger log still uses its apply scope date.
 Business timestamp fallback has its own implementation in the transaction
-handlers. Under capability 3 the source date also stamps `updatedAt` on a
+handlers. Under capability 4 the source date also stamps `updatedAt` on a
 transaction whose metadata an entry changes or that a revert targets. Other
 metadata updates and fields absent from a particular variant require their own
 contract; this domain does not assert lossless copying of every v2

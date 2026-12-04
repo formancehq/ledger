@@ -24,6 +24,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/application/admission"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -31,6 +32,17 @@ import (
 
 // testLogger is the silent logger used by convertToGRPCError tests.
 func testLogger() logging.Logger { return logging.Testing() }
+
+func TestCapabilityRejectionIsRetryableWithoutLeakingMembership(t *testing.T) {
+	t.Parallel()
+	for _, cause := range []error{capabilities.ErrCapabilityUnsupported, capabilities.ErrActivationPending} {
+		st := status.Convert(convertToGRPCError(fmt.Errorf("member 7 private state: %w", cause), testLogger()))
+		require.Equal(t, codes.Unavailable, st.Code())
+		require.NotContains(t, st.Message(), "member 7")
+		info := extractErrorInfo(t, st)
+		require.Equal(t, "CAPABILITY_UNAVAILABLE", info.GetReason())
+	}
+}
 
 // TestHandlePanic_DoesNotLeakStackToClient pins the fix for #326.
 // The recovery interceptor used to embed the raw panic value AND the
