@@ -937,7 +937,7 @@ func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName 
 		indexVersionFor = ctrl.readStore.SnapshotVersionResolver(snap, ledgerInfo.GetName())
 	}
 
-	return ctrl.aggregateFiltered(handle, ledgerInfo, filter, opts, indexReader, indexVersionFor, mainSeq, horizonKeep, profile)
+	return ctrl.aggregateFiltered(context.WithoutCancel(ctx), handle, ledgerInfo, filter, opts, indexReader, indexVersionFor, mainSeq, horizonKeep, profile)
 }
 
 // aggregateFiltered compiles an account filter against an already-chosen
@@ -945,6 +945,7 @@ func (ctrl *DefaultController) AggregateVolumes(ctx context.Context, ledgerName 
 // AggregateVolumes and BatchAggregateVolumes share it so a batch item and a
 // single call run the same compile and enrichment once their views are fixed.
 func (ctrl *DefaultController) aggregateFiltered(
+	ctx context.Context,
 	handle *dal.ReadHandle,
 	ledgerInfo *commonpb.LedgerInfo,
 	filter *commonpb.QueryFilter,
@@ -988,7 +989,7 @@ func (ctrl *DefaultController) aggregateFiltered(
 
 	enrichStart := time.Now()
 
-	result, err := query.AggregateVolumes(handle, ctrl.attrs.Volume, ledgerInfo.GetName(), iter, opts)
+	result, err := query.AggregateVolumesWithContext(ctx, handle, ctrl.attrs.Volume, ledgerInfo.GetName(), iter, opts)
 	if err != nil {
 		return nil, fmt.Errorf("aggregating volumes: %w", err)
 	}
@@ -1005,6 +1006,11 @@ func (ctrl *DefaultController) aggregateFiltered(
 // amount of work.
 const MaxBatchAggregateItems = 64
 
+// MaxBatchAggregateDuration caps the batch's cancellable work, including a
+// scan of one exceptionally large item. An in-progress storage or compile
+// operation must return before cancellation can release the read handle.
+const MaxBatchAggregateDuration = 30 * time.Second
+
 // BatchAggregateVolumes evaluates every item against one main-store read
 // handle and, when any item consults the read index, one index snapshot
 // aligned to that handle (EN-1480). The handle is bucket-wide, so items on
@@ -1013,6 +1019,8 @@ const MaxBatchAggregateItems = 64
 // artifact: the handle, the snapshot and the read lease are released when it
 // returns.
 func (ctrl *DefaultController) BatchAggregateVolumes(ctx context.Context, items []*servicepb.AggregateVolumesItem) (*servicepb.BatchAggregateVolumesResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, MaxBatchAggregateDuration)
+	defer cancel()
 	ctx, span := tracer.Start(ctx, "ctrl.batch_aggregate_volumes",
 		trace.WithAttributes(attribute.Int("items", len(items))))
 	defer span.End()
@@ -1133,7 +1141,11 @@ func (ctrl *DefaultController) BatchAggregateVolumes(ctx context.Context, items 
 
 		var result *commonpb.AggregateResult
 		if item.GetFilter() == nil {
-			result, err = query.AggregateAllVolumes(handle, ctrl.attrs.Volume, ledgerInfo.GetName(), opts)
+			enrichStart := time.Now()
+			result, err = query.AggregateAllVolumesWithContext(ctx, handle, ctrl.attrs.Volume, ledgerInfo.GetName(), opts)
+			if err == nil && profile != nil {
+				profile.EnrichmentDuration += time.Since(enrichStart)
+			}
 		} else {
 			// Open an index snapshot only when a filtered item needs one. If
 			// another item already required alignment, reuse its certified view.
@@ -1148,7 +1160,7 @@ func (ctrl *DefaultController) BatchAggregateVolumes(ctx context.Context, items 
 				horizonKeep = query.MainHorizonKeep(commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, handle, indexSnap, ledgerInfo.GetName(), mainSeq)
 				itemMainSeq = mainSeq
 			}
-			result, err = ctrl.aggregateFiltered(handle, ledgerInfo, item.GetFilter(), opts,
+			result, err = ctrl.aggregateFiltered(ctx, handle, ledgerInfo, item.GetFilter(), opts,
 				indexSnap, versionFor, itemMainSeq, horizonKeep, profile)
 		}
 		if err != nil {

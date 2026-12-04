@@ -1,6 +1,7 @@
 package query
 
 import (
+	"context"
 	"fmt"
 	"math/big"
 	"sort"
@@ -297,9 +298,25 @@ func AggregateVolumes(
 	accountIter readstore.EntityIterator,
 	opts AggregateOptions,
 ) (*commonpb.AggregateResult, error) {
+	return AggregateVolumesWithContext(context.Background(), pebbleReader, volumeAttr, ledgerName, accountIter, opts)
+}
+
+// AggregateVolumesWithContext stops an active filtered scan when its caller is
+// cancelled. The context is checked between accounts and during volume scans.
+func AggregateVolumesWithContext(
+	ctx context.Context,
+	pebbleReader dal.PebbleReader,
+	volumeAttr *attributes.Attribute[*raftcmdpb.VolumePair],
+	ledgerName string,
+	accountIter readstore.EntityIterator,
+	opts AggregateOptions,
+) (*commonpb.AggregateResult, error) {
 	acc := newAccumulator(opts)
 
 	for accountIter.Next() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		account := string(accountIter.Current())
 
 		// Build canonical prefix: [ledgerName padded 64B][account][sepVolume].
@@ -315,7 +332,14 @@ func AggregateVolumes(
 			return nil, fmt.Errorf("creating volume iterator for account %q: %w", account, err)
 		}
 
-		for iter.Next() {
+		for scanned := 0; iter.Next(); scanned++ {
+			if scanned%256 == 0 {
+				if err := ctx.Err(); err != nil {
+					_ = iter.Close()
+
+					return nil, err
+				}
+			}
 			if err := acc.accumulate(iter.Entry()); err != nil {
 				_ = iter.Close()
 
@@ -340,6 +364,9 @@ func AggregateVolumes(
 	if err := accountIter.Err(); err != nil {
 		return nil, fmt.Errorf("scanning accounts: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	return acc.result()
 }
@@ -359,6 +386,18 @@ func AggregateAllVolumes(
 	ledgerName string,
 	opts AggregateOptions,
 ) (*commonpb.AggregateResult, error) {
+	return AggregateAllVolumesWithContext(context.Background(), pebbleReader, volumeAttr, ledgerName, opts)
+}
+
+// AggregateAllVolumesWithContext stops an active unfiltered scan when its
+// caller is cancelled.
+func AggregateAllVolumesWithContext(
+	ctx context.Context,
+	pebbleReader dal.PebbleReader,
+	volumeAttr *attributes.Attribute[*raftcmdpb.VolumePair],
+	ledgerName string,
+	opts AggregateOptions,
+) (*commonpb.AggregateResult, error) {
 	acc := newAccumulator(opts)
 
 	// Single-pass: scan [ledgerName padded 64B] prefix which covers all accounts.
@@ -371,7 +410,14 @@ func AggregateAllVolumes(
 		return nil, fmt.Errorf("creating volume iterator: %w", err)
 	}
 
-	for iter.Next() {
+	for scanned := 0; iter.Next(); scanned++ {
+		if scanned%256 == 0 {
+			if err := ctx.Err(); err != nil {
+				_ = iter.Close()
+
+				return nil, err
+			}
+		}
 		if err := acc.accumulate(iter.Entry()); err != nil {
 			_ = iter.Close()
 
@@ -385,6 +431,9 @@ func AggregateAllVolumes(
 
 	if err := iter.Err(); err != nil {
 		return nil, fmt.Errorf("scanning all volumes: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	return acc.result()

@@ -174,8 +174,10 @@ a read-consistency finding.
 | Checker failure over primary projections | `integrity-verifier-soundness`; peer readiness and served-result consistency stay here. |
 | Conservation and amount arithmetic | `accounting-invariants`; temporal omission/duplication of a correct row stays here. |
 
-`BatchAggregateVolumes` is a direct read over several ledgers at one cut. Trace
-the single handle, the reservation taken only when an item owes alignment, the
+`BatchAggregateVolumes` is a direct read over several ledgers at one cut.
+Default live batches pay one `ReadIndex` barrier; stale batches skip it and
+checkpoint batches use frozen stores without a live barrier. Trace the single
+handle, the reservation taken only when an item owes alignment, the
 one `AlignedIndexSnapshot` for the first indexed ledger, the `RequireLedgerLive`
 re-check of every other indexed ledger before any item reads, the equality of
 the aligned sequence and `log_sequence`, and the release order after the last
