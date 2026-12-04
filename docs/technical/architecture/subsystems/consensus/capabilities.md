@@ -444,7 +444,7 @@ The generic pending-admission fence already covers all audited order batches;
 features must not add a separate activation switch.
 
 `MirrorPromotionCatchUp` is registered as ID `5`. It activates automatically
-after all members advertise support. New promotions require ID `4`; admission
+after all members advertise support. New promotions require ID `5`; admission
 holds audited batches while activation is pending, then applies the catch-up
 rule only to marked proposals. Historical unmarked promotions retain their
 original FSM behavior.
