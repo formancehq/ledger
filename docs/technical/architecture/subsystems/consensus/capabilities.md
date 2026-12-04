@@ -6,6 +6,15 @@ client-facing gRPC protocol revision. Before activation commits, producers
 submit unmarked orders with the previous semantics while old and new voters
 coexist.
 
+`AUTH_SCOPE_LOGS_READ = 18` in `common.proto` is an additive service
+authorization policy value for `ListLogs` and `SubscribeLogs`. It is not stored
+in Raft proposals, snapshots, backups, or audit records and does not change
+FSM apply semantics. Old and new voters therefore apply the same committed
+entries during a rolling upgrade; no cluster capability ID or activation is
+required. Clients with granular grants must add `ledger:ReadLogs` before using
+these gRPC methods on an upgraded server, as described in the API upgrade
+guidance.
+
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
 It is synced before the live Raft mutation. On startup, it selects repair for
