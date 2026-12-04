@@ -11,6 +11,8 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -21,7 +23,7 @@ func TestAuditReplayerCacheRotationReloadsFromScratchStore(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.RotationInterval = 1
-	replayer, err := New(logging.Testing(), "test-cluster", cfg)
+	replayer, replayCache, err := newInDirectory(logging.Testing(), "test-cluster", cfg, t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 
@@ -29,9 +31,15 @@ func TestAuditReplayerCacheRotationReloadsFromScratchStore(t *testing.T) {
 		createLedgerOrder("ledger"),
 	})
 	require.NoError(t, err)
+	hasher := attributes.NewKeyHasher()
+	ledgerID, _ := hasher.MakeKey(domain.LedgerKey{Name: "ledger"}.Bytes())
+	_, present := replayCache.Ledgers.Get(ledgerID)
+	require.True(t, present, "ledger must be cached before rotation")
 
 	// Two proposals on other ledgers rotate both generations of the cache.
 	advanceReplay(t, replayer, 2, "first", "second")
+	_, present = replayCache.Ledgers.Get(ledgerID)
+	require.False(t, present, "configured rotation must evict the ledger before replay reads it")
 
 	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 4}, []*raftcmdpb.Order{{
 		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
@@ -51,9 +59,14 @@ func TestAuditReplayerCacheRotationReloadsFromScratchStore(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.Len(t, logs, 1)
+	volumeID, _ := hasher.MakeKey(domain.NewVolumeKey("ledger", "users:alice", "USD/2", "").Bytes())
+	_, present = replayCache.Volumes.Get(volumeID)
+	require.True(t, present, "volume must be cached before rotation")
 
 	// Rotate again before updating the same volume; its old value is on disk.
 	advanceReplay(t, replayer, 5, "third", "fourth")
+	_, present = replayCache.Volumes.Get(volumeID)
+	require.False(t, present, "configured rotation must evict the volume before the next posting")
 
 	logs, err = replayer.Replay(&commonpb.Timestamp{Data: 7}, []*raftcmdpb.Order{{
 		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
@@ -85,7 +98,7 @@ func TestAuditReplayerDisablesWAL(t *testing.T) {
 	t.Parallel()
 
 	replayDir := t.TempDir()
-	replayer, err := newInDirectory(logging.Testing(), "test-cluster", DefaultConfig(), replayDir)
+	replayer, _, err := newInDirectory(logging.Testing(), "test-cluster", DefaultConfig(), replayDir)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 
@@ -123,11 +136,17 @@ func TestAuditReplayerConfiguredRotationWithoutBloom(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.RotationInterval = 1
 	cfg.OtherBloomBytes = 0
-	replayer, err := New(logging.Testing(), "test-cluster", cfg)
+	replayer, replayCache, err := newInDirectory(logging.Testing(), "test-cluster", cfg, t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
 
-	advanceReplay(t, replayer, 1, "first", "second", "third")
+	advanceReplay(t, replayer, 1, "first")
+	firstID, _ := attributes.NewKeyHasher().MakeKey(domain.LedgerKey{Name: "first"}.Bytes())
+	_, present := replayCache.Ledgers.Get(firstID)
+	require.True(t, present, "ledger must be cached before rotation")
+	advanceReplay(t, replayer, 2, "second", "third")
+	_, present = replayCache.Ledgers.Get(firstID)
+	require.False(t, present, "configured rotation must evict the ledger before deletion")
 	// At this point "first" is evicted from both generations. Deleting it
 	// needs its persisted ledger info even when the Bloom filter is disabled.
 	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 4}, []*raftcmdpb.Order{{

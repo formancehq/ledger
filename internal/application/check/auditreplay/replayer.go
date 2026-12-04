@@ -28,21 +28,24 @@ func New(logger logging.Logger, auditKey string, config Config) (*state.AuditRep
 		return nil, fmt.Errorf("creating audit replay directory: %w", err)
 	}
 
-	return newInDirectory(logger, auditKey, config, dir)
+	replayer, _, err := newInDirectory(logger, auditKey, config, dir)
+
+	return replayer, err
 }
 
-// newInDirectory takes ownership of an empty scratch directory.
-func newInDirectory(logger logging.Logger, auditKey string, config Config, dir string) (*state.AuditReplayer, error) {
+// newInDirectory takes ownership of an empty scratch directory and returns
+// the isolated replayer and its cache.
+func newInDirectory(logger logging.Logger, auditKey string, config Config, dir string) (*state.AuditReplayer, *cache.Cache, error) {
 	cleanup := func() error { return os.RemoveAll(dir) }
 	meter := noop.NewMeterProvider().Meter("checker.audit_replay")
 	c, err := cache.New(config.RotationInterval, meter)
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("creating audit replay cache: %w", err), cleanup())
+		return nil, nil, errors.Join(fmt.Errorf("creating audit replay cache: %w", err), cleanup())
 	}
 
 	store, err := newScratchStore(dir, logger, meter, config)
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("creating audit replay store: %w", err), cleanup())
+		return nil, nil, errors.Join(fmt.Errorf("creating audit replay store: %w", err), cleanup())
 	}
 
 	configure := func(reg *state.StateRegistry, derived *state.DerivedRegistry) {
@@ -50,10 +53,10 @@ func newInDirectory(logger logging.Logger, auditKey string, config Config, dir s
 	}
 	replayer, err := state.NewAuditReplayer(logger, auditKey, store, c, configure, cleanup)
 	if err != nil {
-		return nil, errors.Join(err, store.Close(), cleanup())
+		return nil, nil, errors.Join(err, store.Close(), cleanup())
 	}
 
-	return replayer, nil
+	return replayer, c, nil
 }
 
 func newScratchStore(dir string, logger logging.Logger, meter metric.Meter, config Config) (*dal.Store, error) {
