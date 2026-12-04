@@ -344,7 +344,8 @@ func (p *PeerStore) Delete(nodeID uint64) error {
 		return fmt.Errorf("deleting peer %d: %w", nodeID, err)
 	}
 
-	// An explicit lifecycle removal has no committed Raft entry to replay.
+	// This startup reconciliation follows the durable ConfState. Sync the
+	// deletion so a failed later startup cannot restore a stale peer row.
 	return session.CommitSync()
 }
 
