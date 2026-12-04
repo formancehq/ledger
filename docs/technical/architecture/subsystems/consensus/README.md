@@ -15,7 +15,7 @@ Joining members without a durable cluster config synchronize a donor checkpoint 
 | [hybrid-logical-clock.md](hybrid-logical-clock.md) | Monotonic HLC timestamps across leader changes and clock skew. |
 | [removed-member-registry.md](removed-member-registry.md) | Universal member-identity invariant, committed-only peer routing, and replicated `(nodeID, instanceID)` set that prevents a removed member from silently rejoining and being auto-promoted; replay-safe per-event admission barriers, Pebble force-removal recovery intent, lookup costs, removal write ordering and durable restart states. |
 | [controlled-shutdown.md](controlled-shutdown.md) | Raft-ordered admission cutoff, local persistence confirmation, restart behavior, rolling-upgrade capability gate, and operator completion contract. |
-| [capabilities.md](capabilities.md) | Stable capability declarations, single-commit automatic activation and creation fence, persisted policy, membership evidence, mixed-version rollout boundaries, capability 1 for STRICT transaction account metadata, and capability 2 for signing-key creation. |
+| [capabilities.md](capabilities.md) | Stable capability declarations, automatic activation, persisted policy, membership evidence, mixed-version rollout boundaries, capability 1 for STRICT transaction account metadata, capability 2 for signing-key creation, and capability 3 for reverse-order reverts. |
 | [operator-suspension.md](operator-suspension.md) | Reversible Ledger v3 stop/start without Raft membership or identity changes, safety gates, and rollout constraints. |
 
 ## Related

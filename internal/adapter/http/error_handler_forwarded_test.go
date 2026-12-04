@@ -14,8 +14,20 @@ import (
 	"github.com/formancehq/ledger/v3/internal/adapter/grpcerr"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
+
+func TestBulkCapabilityUnavailableMatchesForwardedError(t *testing.T) {
+	t.Parallel()
+	forwarded := grpcerr.FromStatusError(leaderStatus(t, codes.Unavailable,
+		"required capability is unavailable during cluster upgrade", "CAPABILITY_UNAVAILABLE"))
+	for _, err := range []error{capabilities.ErrCapabilityUnsupported, capabilities.ErrActivationPending, forwarded} {
+		status, code, _ := bulkElementError(testBulkRequest(), err)
+		require.Equal(t, http.StatusServiceUnavailable, status)
+		require.Equal(t, "CAPABILITY_UNAVAILABLE", code)
+	}
+}
 
 // leaderStatus builds the error a leader sends for a business rejection:
 // the kind's status code plus the reason and metadata in an ErrorInfo. This

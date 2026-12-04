@@ -772,8 +772,10 @@ normalise, so `handleError` answers it from its kind directly, with the coarse
 error code it already uses for a reason-less classified status
 (`INVALID_REQUEST`, `UNAVAILABLE`, …). `KindInternal` still goes to the
 sanitizer. A bulk element takes its status and message from the same
-`classifyError` dispatch, but its `errorCode` is the generic `ERROR` for every
-failure without a reason.
+`classifyError` dispatch. Its `errorCode` is the generic `ERROR` for failures
+without a reason, except capability refusals: local and forwarded refusals
+use `CAPABILITY_UNAVAILABLE` so clients can recognize the retryable upgrade
+condition within a bulk response.
 
 Client signing refusals sit outside this contract. They carry no domain
 `Reason`; their public code is the `ledger.signing` reason, which
@@ -891,7 +893,7 @@ The `Retry-After` header is used to indicate when a client should retry a reques
 
 #### When It's Returned
 
-`handleError` (`internal/adapter/http/error_handler.go`) maps four error families to `503` + `Retry-After`:
+`handleError` (`internal/adapter/http/error_handler.go`) maps five error families to `503` + `Retry-After`:
 
 1. **No leader** (`errorCode: NO_LEADER`) — the Raft cluster has no elected leader: an election is in progress, a partition or insufficient nodes prevent a quorum, or the cluster is still starting up.
 
@@ -900,6 +902,8 @@ The `Retry-After` header is used to indicate when a client should retry a reques
 3. **`KindUnavailable` domain errors** (`errorCode` = the error's `Reason()`) — the whole kind shares the contract: an index still building, writes blocked on clock skew, a node syncing. Anything `kindToHTTPStatus` maps to `503` gets the header.
 
 4. **gRPC `Unavailable` statuses** (`errorCode: UNAVAILABLE`) — an internal forwarding failure surfaced by the read path: a forwarded stream torn down mid-transfer (peer connection churn during a syncing follower's leader fallback), or a peer connection missing from the pool. `errorMessage` uses a generic public message.
+
+5. **Capability unavailable during upgrade** (`errorCode: CAPABILITY_UNAVAILABLE`) — a newly prepared revert requires capability ID 3 while an older member still lacks it. Once every member advertises ID 3, admission waits for activation; the request may instead reach its deadline. Retry the same request and idempotency key after activation.
 
 #### Response Format
 

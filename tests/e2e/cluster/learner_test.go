@@ -20,6 +20,10 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+func currentCapabilities() []uint32 {
+	return capabilities.IDsAsUint32(capabilities.SupportedIDs())
+}
+
 // phantomPeer returns loopback addresses for a learner that is deliberately
 // never started. The addresses come from the allocator instead of literals: a
 // hand-picked number can be one a live node gets, which would point the leader's
