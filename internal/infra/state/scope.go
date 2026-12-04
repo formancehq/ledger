@@ -379,7 +379,7 @@ func (g *gatedScope) NewOrderScope(orderIndex int, coverageBits []byte) (process
 	}
 	for _, i := range g.absenceIndex[g.absenceStarts[orderIndex]:g.absenceStarts[orderIndex+1]] {
 		absence := g.absences[i]
-		code := byte(absence.GetAttrCode())
+		code := byte(absence.GetAttrCode()) // #nosec G115 -- validateAbsenceExpectations bounds the attribute code to a byte.
 		id := attributes.U128FromBytes(absence.GetId().GetId())
 		if slot := coverageSlotIndex[code]; slot < 0 || !slices.Contains(g.coverage[slot], id) {
 			return nil, &domain.ErrInvalidExecutionPlan{
