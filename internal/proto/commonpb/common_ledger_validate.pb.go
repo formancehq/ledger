@@ -98,6 +98,58 @@ func (m *Target) ValidateInput() proto.ValidationError {
 	return nil
 }
 
+// ValidateInput checks declared direct-field input requirements.
+func (m *MetadataIndexID) ValidateInput() proto.ValidationError {
+	if m == nil || m.GetTarget() != TargetType_TARGET_TYPE_ACCOUNT && m.GetTarget() != TargetType_TARGET_TYPE_TRANSACTION {
+		return &proto.IndexTargetUnsupported{FieldError: proto.FieldError{Message: "common.MetadataIndexID", Path: "target", Rule: "allowed_enum_values", PublicMessage: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)", Code: "INDEX_TARGET_UNSUPPORTED"}}
+	}
+	return nil
+}
+
+// ValidateInputLocal checks declared input requirements on this message.
+func (m *IndexID) ValidateInputLocal() proto.ValidationError {
+	if _, selected := m.GetKind().(*IndexID_TxBuiltin); selected {
+		if m.GetTxBuiltin() != TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE && m.GetTxBuiltin() != TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP && m.GetTxBuiltin() != TransactionBuiltinIndex_TX_BUILTIN_INDEX_ID && m.GetTxBuiltin() != TransactionBuiltinIndex_TX_BUILTIN_INDEX_ADDRESS && m.GetTxBuiltin() != TransactionBuiltinIndex_TX_BUILTIN_INDEX_SOURCE_ADDRESS && m.GetTxBuiltin() != TransactionBuiltinIndex_TX_BUILTIN_INDEX_DESTINATION_ADDRESS && m.GetTxBuiltin() != TransactionBuiltinIndex_TX_BUILTIN_INDEX_INSERTED_AT && m.GetTxBuiltin() != TransactionBuiltinIndex_TX_BUILTIN_INDEX_REVERTED_AT {
+			return &proto.IndexTargetUnsupported{FieldError: proto.FieldError{Message: "common.IndexID", Path: "tx_builtin", Rule: "allowed_enum_values", PublicMessage: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)", Code: "INDEX_TARGET_UNSUPPORTED"}}
+		}
+	}
+	if _, selected := m.GetKind().(*IndexID_LogBuiltin); selected {
+		if m.GetLogBuiltin() != LogBuiltinIndex_LOG_BUILTIN_INDEX_DATE {
+			return &proto.IndexTargetUnsupported{FieldError: proto.FieldError{Message: "common.IndexID", Path: "log_builtin", Rule: "allowed_enum_values", PublicMessage: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)", Code: "INDEX_TARGET_UNSUPPORTED"}}
+		}
+	}
+	if _, selected := m.GetKind().(*IndexID_AccountBuiltin); selected {
+		if m.GetAccountBuiltin() != AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET {
+			return &proto.IndexTargetUnsupported{FieldError: proto.FieldError{Message: "common.IndexID", Path: "account_builtin", Rule: "allowed_enum_values", PublicMessage: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)", Code: "INDEX_TARGET_UNSUPPORTED"}}
+		}
+	}
+	if _, selected := m.GetKind().(*IndexID_Metadata); selected {
+		if m.GetMetadata() == nil {
+			return &proto.IndexTargetUnsupported{FieldError: proto.FieldError{Message: "common.IndexID", Path: "metadata", Rule: "required", PublicMessage: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)", Code: "INDEX_TARGET_UNSUPPORTED"}}
+		}
+	}
+	if m == nil || m.GetKind() == nil {
+		return &proto.IndexTargetUnsupported{FieldError: proto.FieldError{Message: "common.IndexID", Path: "kind", Rule: "required_oneof", PublicMessage: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)", Code: "INDEX_TARGET_UNSUPPORTED"}}
+	}
+	return nil
+}
+
+// ValidateInput checks this message and explicitly selected child messages.
+func (m *IndexID) ValidateInput() proto.ValidationError {
+	if err := m.ValidateInputLocal(); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	if child := m.GetMetadata(); child != nil {
+		if err := child.ValidateInput(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ValidateInputLocal checks declared input requirements on this message.
 func (m *SinkConfig) ValidateInputLocal() proto.ValidationError {
 	if m == nil || m.Name == "" {

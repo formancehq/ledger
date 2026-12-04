@@ -396,7 +396,7 @@ message LedgerApplyOrder {
     DeleteMetadataOrder delete_metadata = 4 [(common.validate_nested_for_input) = true];
     SetMetadataFieldTypeOrder set_metadata_field_type = 5;
     RemoveMetadataFieldTypeOrder remove_metadata_field_type = 6;
-    CreateIndexOrder create_index = 7;
+    CreateIndexOrder create_index = 7 [(common.validate_nested_for_input) = true];
     DropIndexOrder drop_index = 8;
     AddAccountTypeOrder add_account_type = 9 [(common.validate_nested_for_input) = true];
     RemoveAccountTypeOrder remove_account_type = 10 [(common.validate_nested_for_input) = true];
@@ -432,7 +432,14 @@ message LedgerApplyOrder {
 
 // CreateIndexOrder requests the creation of a new index.
 message CreateIndexOrder {
-  common.IndexID id = 1;
+  common.IndexID id = 1 [
+    (common.input_rules) = {
+      required: true
+      error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+      error_code: "INDEX_TARGET_UNSUPPORTED"
+    },
+    (common.validate_nested_for_input) = true
+  ];
 }
 
 // DropIndexOrder requests the removal of an index.

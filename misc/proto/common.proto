@@ -493,7 +493,11 @@ enum LogBuiltinIndex {
 // MetadataIndexID identifies a metadata-key index by its target entity and key.
 message MetadataIndexID {
 	option (ledger_json) = true;
-  TargetType target = 1;
+  TargetType target = 1 [(common.input_rules) = {
+    allowed_enum_values: { names: "TARGET_TYPE_ACCOUNT" names: "TARGET_TYPE_TRANSACTION" }
+    error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+    error_code: "INDEX_TARGET_UNSUPPORTED"
+  }];
   string key = 2;
 }
 
@@ -503,10 +507,39 @@ message MetadataIndexID {
 message IndexID {
 	option (ledger_json) = true;
   oneof kind {
-    TransactionBuiltinIndex tx_builtin = 1;
-    LogBuiltinIndex log_builtin = 2;
-    AccountBuiltinIndex account_builtin = 3;
-    MetadataIndexID metadata = 4;
+    option (common.oneof_input_rule) = {
+      required: true
+      error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+      error_code: "INDEX_TARGET_UNSUPPORTED"
+    };
+    TransactionBuiltinIndex tx_builtin = 1 [(common.input_rules) = {
+      allowed_enum_values: {
+        names: "TX_BUILTIN_INDEX_REFERENCE" names: "TX_BUILTIN_INDEX_TIMESTAMP"
+        names: "TX_BUILTIN_INDEX_ID" names: "TX_BUILTIN_INDEX_ADDRESS"
+        names: "TX_BUILTIN_INDEX_SOURCE_ADDRESS" names: "TX_BUILTIN_INDEX_DESTINATION_ADDRESS"
+        names: "TX_BUILTIN_INDEX_INSERTED_AT" names: "TX_BUILTIN_INDEX_REVERTED_AT"
+      }
+      error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+      error_code: "INDEX_TARGET_UNSUPPORTED"
+    }];
+    LogBuiltinIndex log_builtin = 2 [(common.input_rules) = {
+      allowed_enum_values: { names: "LOG_BUILTIN_INDEX_DATE" }
+      error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+      error_code: "INDEX_TARGET_UNSUPPORTED"
+    }];
+    AccountBuiltinIndex account_builtin = 3 [(common.input_rules) = {
+      allowed_enum_values: { names: "ACCT_BUILTIN_INDEX_ASSET" }
+      error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+      error_code: "INDEX_TARGET_UNSUPPORTED"
+    }];
+    MetadataIndexID metadata = 4 [
+      (common.input_rules) = {
+        required: true
+        error_message: "index target not supported (metadata: ACCOUNT/TRANSACTION; account builtin: ASSET; log builtin: DATE)"
+        error_code: "INDEX_TARGET_UNSUPPORTED"
+      },
+      (common.validate_nested_for_input) = true
+    ];
   }
 }
 
