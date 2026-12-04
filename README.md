@@ -13,8 +13,6 @@ Use Ledger as a standalone service or as part of the [Formance Platform](https:/
 - Payment systems that move funds from acquiring through payout
 - Lending systems that track amounts due and amounts to be disbursed
 
-Ledger v3 uses a single Raft group to keep nodes consistent and Pebble for storage. For an overview of the architecture, see the [technical documentation](./docs/technical/).
-
 ## Run locally
 
 To start a single Ledger v3 node, follow the [local deployment guide](./docs/ops/deployment.md#local-deployment).
@@ -35,4 +33,4 @@ Ask questions and share what you build in [GitHub Discussions](https://github.co
 
 ## Contributing
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md).
+See the [contributor guide](./docs/technical/contributing/getting-started.md).
