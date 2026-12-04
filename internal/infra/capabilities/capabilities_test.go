@@ -15,7 +15,7 @@ func capabilityState() State {
 
 func TestCapabilityIDsRemainDistinctAndStable(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []CapabilityID{1, 2, 3}, SupportedIDs())
+	require.Equal(t, []CapabilityID{1, 2, 3, 4}, SupportedIDs())
 	_, err := Normalize(SupportedIDs())
 	require.NoError(t, err)
 }
@@ -243,7 +243,7 @@ func TestRevertCapabilityUsesDistinctIDAndPreservesStrictDeclaration(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}, prepared.RequiredCapabilities())
 	require.Equal(t, []uint32{1, 3}, proposal.GetRequiredCapabilities())
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, BackupNodeAffinity}, SupportedIDs())
 }
 
 func TestFromPolicyRoundTrip(t *testing.T) {

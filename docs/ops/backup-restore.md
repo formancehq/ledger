@@ -5,16 +5,16 @@
 Each backup publishes a complete, content-deduplicated Pebble checkpoint to S3
 or Azure Blob Storage. The selected executor flushes Pebble memtables, creates
 a checkpoint with `WithFlushedWAL`, uploads missing content-addressed objects,
-and publishes one manifest. Once `BackupNodeAffinity` (ID 3) activates, an S3
+and publishes one manifest. Once `BackupNodeAffinity` (ID 4) activates, an S3
 backup prefers the node that produced the previous checkpoint. Azure gains the
-same preference when ID 3 activates. The cluster-wide Raft inventory then
+same preference when ID 4 activates. The cluster-wide Raft inventory then
 reuses SHA-256 digests for unchanged SSTs from that
 node's current storage incarnation. After its first backup, that node also
 computes hashes of newly completed SSTs in the background. A missing or
 untrusted prehash falls back to hashing during backup; mutable files are always
 hashed. S3 publication
 is conditional and does not prune unreferenced objects. Azure joins this path
-after ID 3 activates; until then it remains leader-local and prunes after
+after ID 4 activates; until then it remains leader-local and prunes after
 publication.
 A checkpoint includes any required
 Pebble WAL files; the Raft WAL is not a backup artifact.
@@ -258,7 +258,7 @@ One destination namespace (backend plus `bucket-id`) has one current restorable
 checkpoint. Each successful run replaces its manifest. S3 may retain
 unreferenced objects from prior or failed backups; monitor storage growth and
 apply an explicit retention policy only after accounting for active manifests.
-Azure also retains unreferenced objects after ID 3 activates.
+Azure also retains unreferenced objects after ID 4 activates.
 Kubernetes `BackupRun` history limits retain only
 execution records, not object-store restore points. For historical points, use
 separate `bucket-id` namespaces or an archive/versioning procedure that retains
@@ -316,21 +316,21 @@ Raft record, it reads object storage once. The executor lists every checkpoint f
 hashes mutable files. A matching node-local SST filename and size can reuse
 its Raft-recorded hash only when the store incarnation matches. It lists destination
 objects; a cached hash whose object is missing is recomputed before upload.
-Before ID 3 activates, the Azure path hashes every file and reads
+Before ID 4 activates, the Azure path hashes every file and reads
 its previous manifest from storage.
 
 SSTs are immutable, but files such as Pebble MANIFEST can grow under the same name. Name and size alone are not valid content identities.
 
 #### Step 3: Upload and Manifest
 
-New files are uploaded to the storage backend. Once ID 3 activates,
+New files are uploaded to the storage backend. Once ID 4 activates,
 S3 and Azure executors, whether local or on a follower, write a job-specific
 prepared result to object storage. The leader commits a Raft publication
 intent, conditionally replaces the manifest, reads back its ETag, and commits
 completion. On failover, the new leader completes a matching publication or
 fences the previous writer before releasing the job. A temporary object-store
 error during this reconciliation leaves the destination busy and is retried by
-cleanup. Azure uses the original leader-local manifest publication until ID 3
+cleanup. Azure uses the original leader-local manifest publication until ID 4
 activates.
 
 **File**: `internal/infra/backup/manager.go` — `RunBackup()`
