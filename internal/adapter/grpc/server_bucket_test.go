@@ -42,6 +42,7 @@ func TestBatchAggregateVolumesDeadlineStartsAtIngress(t *testing.T) {
 						require.LessOrEqual(t, remaining, ctrl.MaxBatchAggregateDuration)
 						require.Greater(t, remaining, ctrl.MaxBatchAggregateDuration-2*time.Second)
 					}
+
 					return &servicepb.BatchAggregateVolumesResponse{}, nil
 				},
 			)

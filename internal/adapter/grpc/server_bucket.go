@@ -1163,6 +1163,7 @@ func batchAggregateLimitError(callerCtx, batchCtx context.Context, err error) er
 	if errors.Is(err, context.DeadlineExceeded) && callerCtx.Err() == nil && errors.Is(batchCtx.Err(), context.DeadlineExceeded) {
 		return status.Error(codes.DeadlineExceeded, "batch aggregate duration limit exceeded")
 	}
+
 	return err
 }
 
