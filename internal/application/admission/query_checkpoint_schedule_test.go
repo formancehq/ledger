@@ -10,6 +10,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
@@ -52,10 +53,14 @@ func TestAdmitQueryCheckpointSchedule(t *testing.T) {
 				Type: &servicepb.Request_SetQueryCheckpointSchedule{SetQueryCheckpointSchedule: &servicepb.SetQueryCheckpointScheduleRequest{Cron: test.cron}},
 			}))
 			if test.invalidDetails != "" {
-				var invalid *domain.ErrInvalidCronExpression
+				var invalid *proto.InvalidCronExpression
 				require.ErrorAs(t, err, &invalid)
-				require.Equal(t, test.cron, invalid.Expression)
-				require.Equal(t, test.invalidDetails, invalid.Details)
+				require.Equal(t, "INVALID_CRON_EXPRESSION", invalid.Reason())
+				require.Equal(t, "invalid cron expression \""+test.cron+"\": "+test.invalidDetails, invalid.Error())
+				message, facts, overridden := domain.PublicErrorDetails(invalid)
+				require.True(t, overridden)
+				require.Equal(t, "invalid cron expression: expression=\""+test.cron+"\"", message)
+				require.Equal(t, map[string]string{"expression": test.cron}, facts)
 				var business *domain.BusinessError
 				require.ErrorAs(t, err, &business)
 			} else {

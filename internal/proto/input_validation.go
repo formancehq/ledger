@@ -9,18 +9,26 @@ type ValidationError interface {
 
 // FieldError describes the protobuf field rejected at admission.
 type FieldError struct {
-	Message       string
-	Path          string
-	Rule          string
-	PublicMessage string
-	Code          string
+	Message           string
+	Path              string
+	Rule              string
+	PublicMessage     string
+	DiagnosticMessage string
+	PublicFacts       map[string]string
+	Code              string
 }
 
-func (e *FieldError) Error() string { return e.PublicMessage }
+func (e *FieldError) Error() string {
+	if e.DiagnosticMessage != "" {
+		return e.DiagnosticMessage
+	}
+
+	return e.PublicMessage
+}
 func (*FieldError) Kind() ErrorKind { return KindValidation }
 func (*FieldError) Reason() string  { return "VALIDATION" }
 func (e *FieldError) PublicDetails() (string, map[string]string, bool) {
-	return e.PublicMessage, nil, true
+	return e.PublicMessage, e.PublicFacts, true
 }
 func (e *FieldError) ValidationCode() string { return e.Code }
 func (e *FieldError) Is(target error) bool {
