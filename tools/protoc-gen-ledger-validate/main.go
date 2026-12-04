@@ -433,13 +433,25 @@ func generate(gen *protogen.Plugin) error {
 			}
 			g.P("func (m *", item.message.GoIdent.GoName, ") ", localMethod, "() ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidationError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), " {")
 			for ruleIndex, rule := range item.fields {
+				oneof := rule.field.Desc.ContainingOneof()
+				if oneof != nil && !oneof.IsSynthetic() {
+					g.P("if _, selected := m.Get", rule.field.Oneof.GoName, "().(*", item.message.GoIdent.GoName, "_", rule.field.GoName, "); selected {")
+				}
 				emitCheck := func(condition, errorRule, code, message string) {
-					g.P("if m == nil || ", condition, " {")
+					if oneof != nil && !oneof.IsSynthetic() {
+						g.P("if ", condition, " {")
+					} else {
+						g.P("if m == nil || ", condition, " {")
+					}
 					g.P("return &", g.QualifiedGoIdent(protogen.GoIdent{GoName: errorTypeName(code), GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{FieldError: ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "FieldError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{Message: ", fmt.Sprintf("%q", item.message.Desc.FullName()), ", Path: ", fmt.Sprintf("%q", rule.field.Desc.Name()), ", Rule: ", fmt.Sprintf("%q", errorRule), ", PublicMessage: ", fmt.Sprintf("%q", message), ", Code: ", fmt.Sprintf("%q", code), "}}")
 					g.P("}")
 				}
 				if rule.required {
-					emitCheck("m."+rule.field.GoName+" == nil", "required", rule.errorCode, rule.errorMessage)
+					condition := "m." + rule.field.GoName + " == nil"
+					if oneof != nil && !oneof.IsSynthetic() {
+						condition = "m.Get" + rule.field.GoName + "() == nil"
+					}
+					emitCheck(condition, "required", rule.errorCode, rule.errorMessage)
 				}
 				if rule.nonZero {
 					emitCheck(nonZeroCondition(rule.field), "non_zero", rule.errorCode, rule.errorMessage)
@@ -475,13 +487,16 @@ func generate(gen *protogen.Plugin) error {
 						conditions = append(conditions, "m.Get"+rule.field.GoName+"() != "+g.QualifiedGoIdent(value))
 					}
 					condition := strings.Join(conditions, " && ")
-					if rule.field.Desc.HasPresence() {
+					if rule.field.Desc.HasPresence() && (oneof == nil || oneof.IsSynthetic()) {
 						condition = "m." + rule.field.GoName + " != nil && (" + condition + ")"
 					}
 					emitCheck(condition, "allowed_enum_values", rule.errorCode, rule.errorMessage)
 				}
 				if rule.semverOrLatest {
 					emitCheck("!"+g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidInputSemverOrLatest", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"})+"(m.Get"+rule.field.GoName+"())", "semver_or_latest", rule.errorCode, rule.errorMessage)
+				}
+				if oneof != nil && !oneof.IsSynthetic() {
+					g.P("}")
 				}
 			}
 			for _, mapRule := range item.mapKeys {
@@ -694,7 +709,7 @@ func readStructuredRules(field *protogen.Field, extension protoreflect.Extension
 			return nil, fmt.Errorf("%s: map key input rules require a map with string keys", field.Desc.FullName())
 		}
 		target = field.Desc.MapKey()
-	} else if field.Desc.IsList() || field.Desc.IsMap() || field.Desc.ContainingOneof() != nil && !field.Desc.ContainingOneof().IsSynthetic() {
+	} else if field.Desc.IsList() || field.Desc.IsMap() {
 		return nil, fmt.Errorf("%s: input validation requires a singular field outside a oneof", field.Desc.FullName())
 	}
 	list := value.List()
@@ -708,6 +723,9 @@ func readStructuredRules(field *protogen.Field, extension protoreflect.Extension
 		constraint := msg.WhichOneof(msg.Descriptor().Oneofs().ByName("constraint"))
 		if constraint == nil {
 			return nil, fmt.Errorf("%s: input rule requires a constraint", field.Desc.FullName())
+		}
+		if oneof := field.Desc.ContainingOneof(); oneof != nil && !oneof.IsSynthetic() && constraint.Name() != "allowed_enum_values" && (constraint.Name() != "required" || field.Desc.Kind() != protoreflect.MessageKind) {
+			return nil, fmt.Errorf("%s: oneof input field rules support only allowed_enum_values on enums or required on messages", field.Desc.FullName())
 		}
 		if seen[constraint.Name()] && constraint.Name() != "regex" {
 			return nil, fmt.Errorf("%s: duplicate input constraint %s", field.Desc.FullName(), constraint.Name())
