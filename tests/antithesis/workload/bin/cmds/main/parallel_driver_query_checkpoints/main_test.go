@@ -161,7 +161,12 @@ func checkpointTestServer(t *testing.T) (context.Context, string, servicepb.Buck
 		require.NoError(t, server.Stop(stopCtx))
 	})
 	address := fmt.Sprintf("localhost:%d", lease.Ports().GRPC())
-	conn, err := grpc.NewClient(address, grpcprotocol.ClientOption(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	// Fixture calls bypass the workload client under test, so they need their
+	// own transport retry: a busy node rejects a proposal with UNAVAILABLE
+	// after its propose timeout, and the checkpoint helpers' per-invocation
+	// idempotency key makes resending the same request safe.
+	conn, err := grpc.NewClient(address, grpcprotocol.ClientOption(), grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultServiceConfig(actions.GRPCRetryPolicy))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	cluster := clusterpb.NewClusterServiceClient(conn)
@@ -172,7 +177,9 @@ func checkpointTestServer(t *testing.T) (context.Context, string, servicepb.Buck
 		return err == nil && state.GetLeader() != 0
 	}, 5*time.Second, 10*time.Millisecond)
 	testserver.WaitForWriteAdmission(t, ctx, client)
-	_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction("checkpoint-driver", nil)))
+	// A fixed key is unique on this fresh node and lets a transport retry after
+	// a lost reply replay the creation instead of failing with AlreadyExists.
+	_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("checkpoint-driver-setup-ledger", actions.CreateLedgerAction("checkpoint-driver", nil)))
 	require.NoError(t, err)
 
 	return ctx, address, client, cluster
