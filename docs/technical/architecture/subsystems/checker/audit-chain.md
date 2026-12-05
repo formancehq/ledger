@@ -288,7 +288,7 @@ The chain is verified by `checker.verifyAuditHashChain` (`internal/application/c
 
 The walk runs on every `Check()`, whatever the log count. A history made only of rejected proposals has audit entries and items but no `Log` rows at all, and until EN-1526 `Check()` returned early on `lastSequence == 0` — above the verifier's only call site — leaving such a chain unverified. The log stream no longer gates the walk.
 
-The walk also collects an `expectedIdempotency` map (which idempotency keys were committed under which outcome) that `compareIdempotencyOutcomes` consumes downstream.
+The walk writes re-derived outcomes to a temporary index for the frozen rows in the snapshot. `compareIdempotencyOutcomes` joins each stored row to that index by key hash and creation time, so a prior freeze cannot justify a later outcome for the same key.
 
 ## Derivability rule
 

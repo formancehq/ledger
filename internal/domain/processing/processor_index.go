@@ -22,8 +22,9 @@ func processCreateIndex(ledger string, order *raftcmdpb.CreateIndexOrder, ctx *C
 		return nil, &domain.ErrIndexAlreadyExists{Index: indexes.Canonical(id)}
 	}
 
-	if err := validateIndexTarget(info, id); err != nil {
-		return nil, err
+	boundType, boundTypeDeclared, bindErr := indexBoundType(ctx, ledger, info, id)
+	if bindErr != nil {
+		return nil, bindErr
 	}
 
 	// The registry is keyed off the command envelope, never the loaded
@@ -32,8 +33,6 @@ func processCreateIndex(ledger string, order *raftcmdpb.CreateIndexOrder, ctx *C
 	// below carries the same envelope value, keeping key and payload
 	// consistent. The existence check above rejects a fresh duplicate before
 	// any registry mutation or CreatedIndexLog is produced.
-	boundType, boundTypeDeclared := indexBoundType(info, id)
-
 	indexes.Put(ctx.Scope.Indexes(), ledger, &commonpb.Index{
 		Id:        id,
 		CreatedAt: ctx.Scope.GetDate().Mutate(),
@@ -70,31 +69,6 @@ func processDropIndex(ledger string, order *raftcmdpb.DropIndexOrder, ctx *Conte
 	}, nil
 }
 
-// validateIndexTarget enforces invariants on what an IndexID can refer to
-// before an Index entry is persisted. Built-in indexes are always valid by
-// virtue of the enum; metadata indexes require that the schema field has been
-// declared with SetMetadataFieldType first.
-func validateIndexTarget(info commonpb.LedgerInfoReader, id *commonpb.IndexID) domain.SerializableError {
-	if id == nil {
-		return nil
-	}
-
-	meta, ok := id.GetKind().(*commonpb.IndexID_Metadata)
-	if !ok {
-		return nil
-	}
-
-	field, _ := schemaFieldForTarget(info, meta.Metadata.GetTarget(), meta.Metadata.GetKey())
-	if field == nil {
-		return &domain.ErrMetadataFieldNotInSchema{
-			Target: meta.Metadata.GetTarget().String(),
-			Key:    meta.Metadata.GetKey(),
-		}
-	}
-
-	return nil
-}
-
 // schemaFieldForTarget is the reader-based twin of
 // commonpb.SchemaFieldForTarget: it resolves the declared metadata field
 // for (targetType, key) from the immutable LedgerInfo reader without
@@ -128,18 +102,32 @@ func schemaFieldForTarget(info commonpb.LedgerInfoReader, targetType commonpb.Ta
 // order stream. The log carries the binding so replicas folding it at any
 // replay distance bind the same type (see CreatedIndexLog.bound_type).
 // Builtin indexes have no metadata field and carry no binding.
-func indexBoundType(info commonpb.LedgerInfoReader, id *commonpb.IndexID) (commonpb.MetadataType, bool) {
+func indexBoundType(ctx *Context, ledger string, info commonpb.LedgerInfoReader, id *commonpb.IndexID) (commonpb.MetadataType, bool, domain.Describable) {
 	meta, ok := id.GetKind().(*commonpb.IndexID_Metadata)
-	if !ok || meta.Metadata == nil {
-		return 0, false
-	}
-
-	field, ok := schemaFieldForTarget(info, meta.Metadata.GetTarget(), meta.Metadata.GetKey())
 	if !ok {
-		return 0, false
+		return 0, false, nil
+	}
+	target, key := meta.Metadata.GetTarget(), meta.Metadata.GetKey()
+	var field commonpb.MetadataFieldSchemaReader
+	if ctx.metadataSchema == nil {
+		field, _ = schemaFieldForTarget(info, target, key)
+	} else {
+		var err error
+		field, err = ctx.metadataSchema.LedgerMetadataField(ledger, target, key)
+		if err != nil {
+			return 0, false, domain.StoreFailure("loading metadata schema field for index", err)
+		}
+	}
+	if field == nil {
+		return 0, false, &domain.ErrMetadataFieldNotInSchema{Target: target.String(), Key: key}
+	}
+	// A historical nil oneof value resolves the default lookup above but
+	// does not carry a bound type in its log.
+	if meta.Metadata == nil {
+		return 0, false, nil
 	}
 
-	return field.GetType(), true
+	return field.GetType(), true, nil
 }
 
 func buildCreatedIndexLogPayload(id *commonpb.IndexID, boundType commonpb.MetadataType, boundTypeDeclared bool) *commonpb.LedgerLogPayload {

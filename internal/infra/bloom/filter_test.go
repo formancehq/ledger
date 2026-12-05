@@ -7,13 +7,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/ledger/v3/internal/pkg/blockedbloom"
 )
 
 func TestBlockedFilterRejectsAnUnrepresentableBlockCount(t *testing.T) {
 	t.Parallel()
 
 	require.PanicsWithValue(t, "bloom: filter exceeds the uint32 block index range", func() {
-		newBlockedFilter(maxBits+1, 2)
+		blockedbloom.New(maxBits+1, 2)
 	})
 	require.PanicsWithValue(t, "bloom: filter exceeds the uint32 block index range", func() {
 		optimize(math.MaxUint64, 0.01)
@@ -79,7 +81,7 @@ func TestBlockedFilter_FalsePositiveRate(t *testing.T) {
 func TestBlockedFilter_AddReturnsBlockIndex(t *testing.T) {
 	t.Parallel()
 
-	f := newBlockedFilter(BlockBits*64, 5) // 64 blocks
+	f := blockedbloom.New(BlockBits*64, 5) // 64 blocks
 
 	idx := f.Add(0xDEADBEEF_CAFEBABE)
 	require.Less(t, idx, uint32(64), "block index should be within range")
@@ -102,9 +104,9 @@ func TestBlockedFilter_SetBlock_Roundtrip(t *testing.T) {
 	}
 
 	// Copy all blocks to a new filter.
-	dst := newBlockedFilter(src.NumBits(), src.K())
+	dst := blockedbloom.New(src.NumBits(), src.K())
 	for blockIdx := range src.BlockCount() {
-		dst.SetBlock(blockIdx, src.blocks[blockIdx])
+		dst.SetBlock(blockIdx, src.GetBlock(blockIdx))
 	}
 
 	// All keys from src must be found in dst.
@@ -116,9 +118,9 @@ func TestBlockedFilter_SetBlock_Roundtrip(t *testing.T) {
 func TestBlockedFilter_GetBlock(t *testing.T) {
 	t.Parallel()
 
-	f := newBlockedFilter(BlockBits*16, 5)
+	f := blockedbloom.New(BlockBits*16, 5)
 
-	var blk block
+	var blk blockedbloom.Block
 	blk[0] = 0xDEADBEEF
 	blk[15] = 0xCAFEBABE
 	f.SetBlock(3, blk)
@@ -130,7 +132,7 @@ func TestBlockedFilter_GetBlock(t *testing.T) {
 func TestBlockMarshalRoundtrip(t *testing.T) {
 	t.Parallel()
 
-	var original block
+	var original blockedbloom.Block
 	for i := range blockWords {
 		original[i] = uint32(i*0x11111111 + 0xDEAD0000)
 	}
@@ -172,7 +174,7 @@ func TestBlockedFilter_OrBlockPreservesConcurrentAdds(t *testing.T) {
 	t.Parallel()
 
 	const nblocks = 64
-	f := newBlockedFilter(BlockBits*nblocks, 5)
+	f := blockedbloom.New(BlockBits*nblocks, 5)
 
 	// Keys added by the "FSM goroutine" during restore.
 	rng := testRNG(99)
@@ -182,7 +184,7 @@ func TestBlockedFilter_OrBlockPreservesConcurrentAdds(t *testing.T) {
 	}
 
 	// Persisted blocks: a zeroed filter (simulates empty Pebble bloom state).
-	var zeroBlock block
+	var zeroBlock blockedbloom.Block
 
 	done := make(chan struct{})
 
@@ -214,10 +216,10 @@ func TestBlockedFilter_OrBlockPreservesConcurrentAdds(t *testing.T) {
 func TestBlockedFilter_ConcurrentSetBlockAndHas(t *testing.T) {
 	t.Parallel()
 
-	f := newBlockedFilter(BlockBits*64, 5)
+	f := blockedbloom.New(BlockBits*64, 5)
 
 	// Pre-populate some blocks with known data.
-	var blk block
+	var blk blockedbloom.Block
 	for i := range blockWords {
 		blk[i] = 0xFFFFFFFF
 	}

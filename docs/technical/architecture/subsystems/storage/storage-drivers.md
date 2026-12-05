@@ -114,9 +114,7 @@ Key format: `[0x03][SubPL][ledgerID BE 4B][...]`
 | Sub-prefix | Data |
 |------------|------|
 | `0x01` | Reversion bitset words |
-| `0x02` | Pending ledger cleanups |
-| `0x03` | Prepared queries (per-ledger) |
-| `0x04` | Mirror source head |
+| `0x02` | Prepared queries (per-ledger) |
 | `0x03` | Mirror source head |
 | `0x04` | Mirror status |
 
@@ -287,6 +285,17 @@ The `Store` (`internal/storage/dal/store.go`) manages the Pebble database lifecy
 - **Transaction queries**: `GetTransactionByID` (reconstructs from updates)
 - **Audit**: `ListAuditEntries`
 - **Snapshots**: `CreateSnapshot`, `CreateBackup`
+
+`NewStore` owns one reference to its Pebble block cache. By default it creates a
+cache sized by `Config.CacheSize`. `WithBlockCache` instead acquires a separate
+reference to a caller-provided cache; the caller still owns its own reference.
+Each open database holds its own reference. The store retains its reopen
+configuration and cache across checkpoint restore, including a failed reopen
+that leaves it without an open database. A later restore can retry. Constructor
+failures release the store's reference. Under the lifecycle lock, `Close` marks
+the store permanently closed, closes any active database, then releases the
+store's cache reference once. `RestoreCheckpoint` on a terminally closed store
+returns `ErrStoreClosed` without touching the directories.
 
 The `Batch` (`internal/storage/dal/batch.go`) provides atomic write operations:
 

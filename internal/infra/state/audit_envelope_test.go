@@ -621,7 +621,11 @@ func TestRecomputeProposalHash_AlignsWithFrozenHash(t *testing.T) {
 	serialized := marshalOrdersForAudit([]*raftcmdpb.Order{order})
 	items := []*auditpb.AuditItem{{OrderIndex: 0, SerializedOrder: serialized[0]}}
 
-	require.Equal(t, frozen, recomputeProposalHash(items),
+	recomputed, err := recomputeProposalHash(func(visit func(*auditpb.AuditItem) error) error {
+		return visit(items[0])
+	})
+	require.NoError(t, err)
+	require.Equal(t, frozen, recomputed,
 		"audit-derived recomputation must equal the frozen idempotency hash")
 }
 

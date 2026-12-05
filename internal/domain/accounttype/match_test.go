@@ -9,6 +9,41 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
+func TestMatchingNamedTypeStreamMatchesCompiledReader(t *testing.T) {
+	t.Parallel()
+
+	types := &commonpb.LedgerInfo{AccountTypes: map[string]*commonpb.AccountType{
+		"z-map-key": {Name: "a-embedded", Pattern: "users:{id}"},
+		"a-map-key": {Name: "z-embedded", Pattern: "users:{alias}"},
+		"exact":     {Name: "exact", Pattern: "users:alice"},
+		"invalid":   {Name: "invalid", Pattern: "users:{"},
+	}}
+	// Historical equal-rank patterns may coexist. The tie uses map keys,
+	// including when the embedded names sort in the opposite order.
+	reader := types.AsReader().GetAccountTypes()
+	unordered := func(yield func(string, commonpb.AccountTypeReader) bool) {
+		for _, k := range []string{"z-map-key", "exact", "invalid", "a-map-key"} {
+			at, _ := reader.Get(k)
+			if !yield(k, at) {
+				return
+			}
+		}
+	}
+	compiled := CompileTypesReader(reader)
+	for address, want := range map[string]string{"users:bob": "z-embedded", "users:alice": "exact", "other": ""} {
+		match := FindMatchingNamedTypeStream(address, unordered)
+		legacy := FindMatchingType(address, compiled)
+		if want == "" {
+			require.Nil(t, match)
+			require.Nil(t, legacy)
+
+			continue
+		}
+		require.Equal(t, want, legacy.GetName())
+		require.Equal(t, legacy.GetName(), match.GetName())
+	}
+}
+
 func TestPatternsConflict(t *testing.T) {
 	t.Parallel()
 

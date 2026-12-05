@@ -1,6 +1,7 @@
 package check
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -60,7 +61,7 @@ func runPCVCheck(t *testing.T, postings []*commonpb.Posting, pcv *commonpb.PostC
 
 	var msgs []string
 
-	err := compareTransactionPostCommitVolumes("ledger", 7, data, rs, func(e *servicepb.CheckStoreEvent) {
+	err := compareTransactionPostCommitVolumes(t.Context(), "ledger", 7, data, rs, func(e *servicepb.CheckStoreEvent) {
 		if ev := e.GetError(); ev != nil &&
 			ev.GetErrorType() == servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH {
 			msgs = append(msgs, ev.GetMessage())
@@ -227,7 +228,7 @@ func TestCompareTransactionPostCommitVolumes_RevertBranch(t *testing.T) {
 
 	var msgs []string
 
-	err := compareTransactionPostCommitVolumes("ledger", 7, data, rs, func(e *servicepb.CheckStoreEvent) {
+	err := compareTransactionPostCommitVolumes(t.Context(), "ledger", 7, data, rs, func(e *servicepb.CheckStoreEvent) {
 		if ev := e.GetError(); ev != nil &&
 			ev.GetErrorType() == servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_VOLUME_MISMATCH {
 			msgs = append(msgs, ev.GetMessage())
@@ -237,4 +238,44 @@ func TestCompareTransactionPostCommitVolumes_RevertBranch(t *testing.T) {
 	require.Len(t, msgs, 1)
 	require.Contains(t, msgs[0], "mismatch")
 	require.Contains(t, msgs[0], "alice")
+}
+
+func TestCompareTransactionPostCommitVolumes_SpillKeepsDiagnosticsAndClearsRows(t *testing.T) {
+	t.Parallel()
+	replay := newTestReplayStore(t)
+	count := postCommitInlineLimit/2 + 1
+	postings := make([]*commonpb.Posting, count)
+	for i := range postings {
+		postings[i] = newPosting("world", "alice", "USD", 1)
+	}
+	require.NoError(t, domainreplay.ApplyPostings("ledger", postings, replay))
+
+	world := pcvRow{account: "world", asset: "USD", input: "0", output: strconv.Itoa(count)}
+	alice := pcvRow{account: "alice", asset: "USD", input: strconv.Itoa(count), output: "0"}
+	tx := &commonpb.Transaction{
+		Id: 1, Postings: postings,
+		PostCommitVolumes: buildPCV(world, world, pcvRow{account: "unexpected", asset: "USD", input: "1", output: "0"}),
+	}
+	require.NotNil(t, newPostCommitVolumeIndex(replay, tx).replay, "the fixture must exercise the disk path")
+	data := &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_CreatedTransaction{
+		CreatedTransaction: &commonpb.CreatedTransaction{Transaction: tx},
+	}}
+	var messages []string
+	report := func(e *servicepb.CheckStoreEvent) {
+		messages = append(messages, e.GetError().GetMessage())
+	}
+	require.NoError(t, compareTransactionPostCommitVolumes(t.Context(), "ledger", 7, data, replay, report))
+	require.Len(t, messages, 3)
+	require.Contains(t, messages[0], "duplicate row")
+	require.Contains(t, messages[1], "is missing for alice")
+	require.Contains(t, messages[2], "is unexpected")
+
+	tx.PostCommitVolumes = buildPCV(world, alice)
+	messages = nil
+	require.NoError(t, compareTransactionPostCommitVolumes(t.Context(), "ledger", 8, data, replay, report))
+	require.Empty(t, messages, "a second transaction must not see the first scratch index")
+	rows := replay.newPrefixIter(replayPrefixPostCommit)
+	defer func() { require.NoError(t, rows.Close()) }()
+	require.False(t, rows.First())
+	require.NoError(t, rows.Error())
 }

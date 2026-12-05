@@ -235,6 +235,8 @@ func buildEnvVars(ledger *ledgerv1alpha1.Cluster, targetTLSMode string, credenti
 		envs = appendBloomEnvVars(envs, spec.Bloom)
 	}
 
+	envs = appendCheckerAuditReplayEnvVars(envs, spec.CheckerAuditReplay)
+
 	// Monitoring
 	envs = appendMonitoringEnvVars(envs, spec.Monitoring, ledger.Name)
 

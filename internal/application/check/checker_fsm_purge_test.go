@@ -160,7 +160,7 @@ func applyFSMPurgeProposalResult(
 		}
 	}
 
-	handle, err := store.NewDirectReadHandle()
+	handle, err := store.NewReadHandle()
 	require.NoError(t, err)
 
 	plans := make([]*raftcmdpb.AttributeCoverage, 0, len(canonicals))

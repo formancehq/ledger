@@ -295,11 +295,21 @@ func appendScopes(buf []byte, values []string) []byte {
 // any tampering with order_index, log_sequence, or serialized_order changes
 // the bytes and trips the hash check.
 func BuildPerItemPayload(item *auditpb.AuditItem) []byte {
-	buf := make([]byte, 0, 32+len(item.GetSerializedOrder()))
+	header := BuildPerItemPayloadHeader(item)
+	order := item.GetSerializedOrder()
+	buf := make([]byte, 0, len(header)+len(order))
+	buf = append(buf, header[:]...)
 
-	buf = appendU32(buf, item.GetOrderIndex())
-	buf = appendU64(buf, item.GetLogSequence())
-	buf = appendLenBytes(buf, item.GetSerializedOrder())
+	return append(buf, order...)
+}
 
-	return buf
+// BuildPerItemPayloadHeader returns the fixed fields preceding the serialized
+// order. Streaming consumers hash the header and the order as separate chunks.
+func BuildPerItemPayloadHeader(item *auditpb.AuditItem) [16]byte {
+	var header [16]byte
+	binary.BigEndian.PutUint32(header[:4], item.GetOrderIndex())
+	binary.BigEndian.PutUint64(header[4:12], item.GetLogSequence())
+	binary.BigEndian.PutUint32(header[12:], uint32(len(item.GetSerializedOrder()))) // #nosec G115 -- The released envelope uses uint32 lengths for protobuf-bounded data.
+
+	return header
 }

@@ -133,7 +133,7 @@ func TestPartitionEphemeralVolumes(t *testing.T) {
 	derived.Ledgers.Put(domain.LedgerKey{Name: "test"}, ledgerInfo)
 
 	buf := &WriteSet{
-		fsm:              machine,
+		env:              writeSetContext{state: &machine.State, registry: machine.Registry},
 		Derived:          derived,
 		gatedLedgerTypes: gatedTypesFor(ledgerInfo),
 	}
@@ -230,7 +230,7 @@ func TestPartitionVolumesTransient(t *testing.T) {
 	derived.Ledgers.Put(domain.LedgerKey{Name: "test"}, ledgerInfo)
 
 	buf := &WriteSet{
-		fsm:              machine,
+		env:              writeSetContext{state: &machine.State, registry: machine.Registry},
 		Derived:          derived,
 		gatedLedgerTypes: gatedTypesFor(ledgerInfo),
 	}
@@ -308,7 +308,7 @@ func TestPartitionVolumesTransient_PreExistingBalance(t *testing.T) {
 	derived.Ledgers.Put(domain.LedgerKey{Name: "test"}, ledgerInfo)
 
 	buf := &WriteSet{
-		fsm:              machine,
+		env:              writeSetContext{state: &machine.State, registry: machine.Registry},
 		Derived:          derived,
 		gatedLedgerTypes: gatedTypesFor(ledgerInfo),
 	}

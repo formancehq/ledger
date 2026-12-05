@@ -1,6 +1,8 @@
 package accounttype
 
 import (
+	"cmp"
+	"iter"
 	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -69,23 +71,25 @@ func compileTypes(names []string, get func(name string) (commonpb.AccountTypeRea
 			continue
 		}
 
-		segments, err := ParsePattern(at.GetPattern())
-		if err != nil {
-			continue
+		if entry, ok := CompileType(at); ok {
+			compiled = append(compiled, entry)
 		}
-
-		if err := validateSegmentTypesReader(segments, at.GetSegmentTypes()); err != nil {
-			continue
-		}
-
-		compiled = append(compiled, CompiledType{
-			Segments:    segments,
-			Specificity: Specificity(segments),
-			Original:    at,
-		})
 	}
 
 	return compiled
+}
+
+// CompileType prepares one definition without allocating a collection of types.
+func CompileType(at commonpb.AccountTypeReader) (CompiledType, bool) {
+	segments, err := ParsePattern(at.GetPattern())
+	if err != nil {
+		return CompiledType{}, false
+	}
+	if err := validateSegmentTypesReader(segments, at.GetSegmentTypes()); err != nil {
+		return CompiledType{}, false
+	}
+
+	return CompiledType{Segments: segments, Specificity: Specificity(segments), Original: at}, true
 }
 
 // PatternsConflict returns true if two parsed patterns can match the same
@@ -121,20 +125,24 @@ func FindMatchingType(
 	address string,
 	compiled []CompiledType,
 ) commonpb.AccountTypeReader {
+	return FindMatchingTypeStream(address, slices.Values(compiled))
+}
+
+// FindMatchingTypeStream chooses the same best match from ordered definitions.
+// For ties, callers must supply definitions in the same name order as CompileTypes.
+func FindMatchingTypeStream(address string, compiled iter.Seq[CompiledType]) commonpb.AccountTypeReader {
 	var (
 		best     commonpb.AccountTypeReader
 		bestSpec = -1
 		bestLen  = 0
 	)
 
-	for i := range compiled {
-		ct := &compiled[i]
-
+	for ct := range compiled {
 		if _, ok := MatchAddress(address, ct.Segments); !ok {
 			continue
 		}
 
-		if ct.Specificity > bestSpec || (ct.Specificity == bestSpec && len(ct.Segments) < bestLen) {
+		if compareMatchRank(ct, bestSpec, bestLen) > 0 {
 			best = ct.Original
 			bestSpec = ct.Specificity
 			bestLen = len(ct.Segments)
@@ -142,4 +150,46 @@ func FindMatchingType(
 	}
 
 	return best
+}
+
+// FindMatchingTypeReader matches one address without compiling the whole
+// configuration. Map iteration is unordered; an explicit tie on the map
+// key preserves the result of CompileTypesReader's name ordering.
+func FindMatchingTypeReader(address string, definitions commonpb.LedgerInfo_AccountTypesMapReader) commonpb.AccountTypeReader {
+	if definitions == nil {
+		return nil
+	}
+
+	return FindMatchingNamedTypeStream(address, definitions.Range)
+}
+
+// FindMatchingNamedTypeStream matches unordered definitions without building
+// a names index. The map key, rather than the embedded definition name,
+// breaks equal-rank ties.
+func FindMatchingNamedTypeStream(address string, definitions iter.Seq2[string, commonpb.AccountTypeReader]) commonpb.AccountTypeReader {
+	var best commonpb.AccountTypeReader
+	var bestName string
+	bestSpec, bestLen := -1, 0
+	for name, definition := range definitions {
+		if definition == nil {
+			continue
+		}
+		entry, valid := CompileType(definition)
+		if !valid {
+			continue
+		}
+		if _, matched := MatchAddress(address, entry.Segments); !matched {
+			continue
+		}
+		if rank := compareMatchRank(entry, bestSpec, bestLen); rank > 0 || (rank == 0 && name < bestName) {
+			best, bestName = definition, name
+			bestSpec, bestLen = entry.Specificity, len(entry.Segments)
+		}
+	}
+
+	return best
+}
+
+func compareMatchRank(candidate CompiledType, bestSpecificity, bestLength int) int {
+	return cmp.Or(cmp.Compare(candidate.Specificity, bestSpecificity), cmp.Compare(bestLength, len(candidate.Segments)))
 }

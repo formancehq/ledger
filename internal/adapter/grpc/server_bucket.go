@@ -7,6 +7,7 @@ import (
 	"io"
 	"sort"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -23,6 +24,7 @@ import (
 
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
 	"github.com/formancehq/ledger/v3/internal/application/check"
+	"github.com/formancehq/ledger/v3/internal/application/check/auditreplay"
 	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/attribution"
@@ -75,9 +77,21 @@ type BucketServiceServerImpl struct {
 	applyDuration         metric.Float64Histogram
 	forwarder             nodeForwarder
 	checkpointStores      checkpointStoreCache
+	checkStoreActive      atomic.Bool
+	auditReplayConfig     auditreplay.Config
 }
 
-func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info) servicepb.BucketServiceServer {
+// BucketServiceOption configures a bucket service at construction.
+type BucketServiceOption func(*BucketServiceServerImpl)
+
+// WithBucketAuditReplayConfig configures the disposable audit replay store used by CheckStore.
+func WithBucketAuditReplayConfig(config auditreplay.Config) BucketServiceOption {
+	return func(server *BucketServiceServerImpl) {
+		server.auditReplayConfig = config
+	}
+}
+
+func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, options ...BucketServiceOption) servicepb.BucketServiceServer {
 	meter := meterProvider.Meter("grpc")
 	applyDuration, _ := meter.Float64Histogram("grpc.apply.duration",
 		metric.WithUnit("s"),
@@ -87,7 +101,7 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		),
 	)
 
-	return &BucketServiceServerImpl{
+	server := &BucketServiceServerImpl{
 		logger:                logger,
 		ctrl:                  c,
 		localCtrl:             localCtrl,
@@ -101,7 +115,13 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		info:                  info,
 		applyDuration:         applyDuration,
 		forwarder:             nodeForwarder{node: n, servicePool: servicePool},
+		auditReplayConfig:     auditreplay.DefaultConfig(),
 	}
+	for _, option := range options {
+		option(server)
+	}
+
+	return server
 }
 
 func (impl *BucketServiceServerImpl) Apply(ctx context.Context, req *servicepb.ApplyRequest) (resp *servicepb.ApplyResponse, err error) {
@@ -781,7 +801,12 @@ func (impl *BucketServiceServerImpl) ListIndexes(req *servicepb.ListIndexesReque
 }
 
 func (impl *BucketServiceServerImpl) CheckStore(_ *servicepb.CheckStoreRequest, stream servicepb.BucketService_CheckStoreServer) error {
-	checker := check.NewChecker(impl.store, impl.attrs, impl.logger)
+	if !impl.checkStoreActive.CompareAndSwap(false, true) {
+		return status.Error(codes.ResourceExhausted, "store integrity check already in progress on this node")
+	}
+	defer impl.checkStoreActive.Store(false)
+
+	checker := check.NewCheckerWithAuditReplayConfig(impl.store, impl.attrs, impl.logger, impl.auditReplayConfig)
 
 	return checker.Check(stream.Context(), func(event *servicepb.CheckStoreEvent) {
 		_ = stream.Send(event)

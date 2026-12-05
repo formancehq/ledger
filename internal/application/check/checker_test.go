@@ -62,11 +62,17 @@ func TestCheckerBoundaryRebuildRejectsExhaustedCounters(t *testing.T) {
 		t.Parallel()
 
 		chainBound := newChainBoundState()
-		chainBound.nextTxID["ledger"] = math.MaxUint64
+		chainBound.logEvidence.replay = newTestReplayStore(t)
+		require.NoError(t, chainBound.setNextTransaction("ledger", math.MaxUint64))
 		id, err := allocateChainBoundTxID("ledger", chainBound)
 		require.Zero(t, id)
-		require.Equal(t, domain.SequenceCounterTransactionID, err.Counter)
-		require.Equal(t, uint64(math.MaxUint64), chainBound.nextTxID["ledger"])
+		var sequenceErr *domain.ErrSequenceExhausted
+		require.ErrorAs(t, err, &sequenceErr)
+		require.Equal(t, domain.SequenceCounterTransactionID, sequenceErr.Counter)
+		next, present, err := chainBound.nextTransaction("ledger")
+		require.NoError(t, err)
+		require.True(t, present)
+		require.Equal(t, uint64(math.MaxUint64), next)
 	})
 }
 
@@ -1943,6 +1949,26 @@ func writeVolumes(batch *dal.WriteSession, attrs *attributes.Attributes, posting
 	return err
 }
 
+// collectExclusionEvents exercises both scratch insertion and the ordered comparison.
+func collectExclusionEvents(t *testing.T, stored, derived map[string]map[domain.AccountAssetKey]struct{}) []*servicepb.CheckStoreEvent {
+	t.Helper()
+
+	projection := exclusionProjection{replay: newTestReplayStore(t)}
+	for source, ledgers := range []map[string]map[domain.AccountAssetKey]struct{}{stored, derived} {
+		for ledger, tuples := range ledgers {
+			for tuple := range tuples {
+				require.NoError(t, projection.add(exclusionSource(source), ledger, tuple.Account, tuple.Asset, tuple.Color))
+			}
+		}
+	}
+	var events []*servicepb.CheckStoreEvent
+	require.NoError(t, projection.compare(t.Context(), func(e *servicepb.CheckStoreEvent) {
+		events = append(events, e)
+	}))
+
+	return events
+}
+
 // TestCompareExclusionProjections_Identical asserts the corruption-detection
 // pass stays silent when the stored AppliedProposal/LedgerLog projections
 // match the replay-derived set. This is the happy path the FSM produces on
@@ -1950,29 +1976,26 @@ func writeVolumes(batch *dal.WriteSession, attrs *attributes.Attributes, posting
 func TestCompareExclusionProjections_Identical(t *testing.T) {
 	t.Parallel()
 
-	set := excludedVolumesSet{
-		"L1": map[domain.AccountAssetKey]struct{}{
+	set := map[string]map[domain.AccountAssetKey]struct{}{
+		"L1": {
 			{Account: "ephemeral:a", Asset: "USD"}: {},
 			{Account: "transient:b", Asset: "EUR"}: {},
 		},
-		"L2": map[domain.AccountAssetKey]struct{}{
+		"L2": {
 			{Account: "x", Asset: "JPY"}: {},
 		},
 	}
-	other := excludedVolumesSet{
-		"L1": map[domain.AccountAssetKey]struct{}{
+	other := map[string]map[domain.AccountAssetKey]struct{}{
+		"L1": {
 			{Account: "ephemeral:a", Asset: "USD"}: {},
 			{Account: "transient:b", Asset: "EUR"}: {},
 		},
-		"L2": map[domain.AccountAssetKey]struct{}{
+		"L2": {
 			{Account: "x", Asset: "JPY"}: {},
 		},
 	}
 
-	var events []*servicepb.CheckStoreEvent
-	compareExclusionProjections(set, other, func(e *servicepb.CheckStoreEvent) {
-		events = append(events, e)
-	})
+	events := collectExclusionEvents(t, set, other)
 
 	require.Empty(t, events, "compareExclusionProjections must stay silent on matching sets")
 }
@@ -1984,22 +2007,19 @@ func TestCompareExclusionProjections_Identical(t *testing.T) {
 func TestCompareExclusionProjections_ExtraInStored(t *testing.T) {
 	t.Parallel()
 
-	stored := excludedVolumesSet{
-		"L1": map[domain.AccountAssetKey]struct{}{
+	stored := map[string]map[domain.AccountAssetKey]struct{}{
+		"L1": {
 			{Account: "ephemeral:a", Asset: "USD"}:      {},
 			{Account: "tampered:phantom", Asset: "USD"}: {}, // not in derived
 		},
 	}
-	derived := excludedVolumesSet{
-		"L1": map[domain.AccountAssetKey]struct{}{
+	derived := map[string]map[domain.AccountAssetKey]struct{}{
+		"L1": {
 			{Account: "ephemeral:a", Asset: "USD"}: {},
 		},
 	}
 
-	var events []*servicepb.CheckStoreEvent
-	compareExclusionProjections(stored, derived, func(e *servicepb.CheckStoreEvent) {
-		events = append(events, e)
-	})
+	events := collectExclusionEvents(t, stored, derived)
 
 	require.Len(t, events, 1)
 	err := events[0].GetError()
@@ -2019,22 +2039,19 @@ func TestCompareExclusionProjections_ExtraInStored(t *testing.T) {
 func TestCompareExclusionProjections_MissingFromStored(t *testing.T) {
 	t.Parallel()
 
-	stored := excludedVolumesSet{
-		"L1": map[domain.AccountAssetKey]struct{}{
+	stored := map[string]map[domain.AccountAssetKey]struct{}{
+		"L1": {
 			{Account: "ephemeral:a", Asset: "USD"}: {},
 		},
 	}
-	derived := excludedVolumesSet{
-		"L1": map[domain.AccountAssetKey]struct{}{
+	derived := map[string]map[domain.AccountAssetKey]struct{}{
+		"L1": {
 			{Account: "ephemeral:a", Asset: "USD"}: {},
 			{Account: "ephemeral:b", Asset: "EUR"}: {}, // missing from stored
 		},
 	}
 
-	var events []*servicepb.CheckStoreEvent
-	compareExclusionProjections(stored, derived, func(e *servicepb.CheckStoreEvent) {
-		events = append(events, e)
-	})
+	events := collectExclusionEvents(t, stored, derived)
 
 	require.Len(t, events, 1)
 	err := events[0].GetError()
@@ -2070,6 +2087,24 @@ func indexCheckerFor(t *testing.T, stored map[domain.IndexKey]*commonpb.Index) (
 	return NewChecker(store, attrs, logging.FromContext(ctx)), store
 }
 
+func collectIndexEvents(t *testing.T, checker *Checker, reader dal.PebbleReader, expected map[domain.IndexKey]*commonpb.Index, deleted map[string]struct{}) []*servicepb.CheckStoreEvent {
+	t.Helper()
+
+	replay := newTestReplayStore(t)
+	for key, entry := range expected {
+		require.NoError(t, replay.setIndex(key, entry))
+	}
+	for ledger := range deleted {
+		require.NoError(t, replay.observeLedgerLife(ledger, false))
+	}
+	var events []*servicepb.CheckStoreEvent
+	require.NoError(t, checker.compareIndexes(t.Context(), reader, replay, func(event *servicepb.CheckStoreEvent) {
+		events = append(events, event)
+	}))
+
+	return events
+}
+
 // TestCompareIndexes_Identical pins the happy path: when the SubAttrIndex
 // projection matches the audit-derived set, the verifier stays silent.
 func TestCompareIndexes_Identical(t *testing.T) {
@@ -2086,10 +2121,9 @@ func TestCompareIndexes_Identical(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reader.Close() })
 
-	var events []*servicepb.CheckStoreEvent
-	checker.compareIndexes(compareIndexesScope{reader: reader, expected: map[domain.IndexKey]*commonpb.Index{
+	events := collectIndexEvents(t, checker, reader, map[domain.IndexKey]*commonpb.Index{
 		key: {Id: id, Ledger: "L1"},
-	}}, func(e *servicepb.CheckStoreEvent) { events = append(events, e) })
+	}, nil)
 
 	require.Empty(t, events, "compareIndexes must stay silent on matching sets")
 }
@@ -2111,8 +2145,7 @@ func TestCompareIndexes_ExtraInStored(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reader.Close() })
 
-	var events []*servicepb.CheckStoreEvent
-	checker.compareIndexes(compareIndexesScope{reader: reader, expected: map[domain.IndexKey]*commonpb.Index{}}, func(e *servicepb.CheckStoreEvent) { events = append(events, e) })
+	events := collectIndexEvents(t, checker, reader, map[domain.IndexKey]*commonpb.Index{}, nil)
 
 	require.Len(t, events, 1)
 	require.Equal(t,
@@ -2137,10 +2170,9 @@ func TestCompareIndexes_MissingFromStored(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reader.Close() })
 
-	var events []*servicepb.CheckStoreEvent
-	checker.compareIndexes(compareIndexesScope{reader: reader, expected: map[domain.IndexKey]*commonpb.Index{
+	events := collectIndexEvents(t, checker, reader, map[domain.IndexKey]*commonpb.Index{
 		key: {Id: id, Ledger: "L2"},
-	}}, func(e *servicepb.CheckStoreEvent) { events = append(events, e) })
+	}, nil)
 
 	require.Len(t, events, 1)
 	require.Equal(t,
@@ -2167,10 +2199,9 @@ func TestCompareIndexes_LedgerDrift(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reader.Close() })
 
-	var events []*servicepb.CheckStoreEvent
-	checker.compareIndexes(compareIndexesScope{reader: reader, expected: map[domain.IndexKey]*commonpb.Index{
+	events := collectIndexEvents(t, checker, reader, map[domain.IndexKey]*commonpb.Index{
 		key: {Id: id, Ledger: "L1"},
-	}}, func(e *servicepb.CheckStoreEvent) { events = append(events, e) })
+	}, nil)
 
 	require.Len(t, events, 1)
 	require.Equal(t,
@@ -2199,8 +2230,7 @@ func TestCompareIndexes_BucketScopeIgnored(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reader.Close() })
 
-	var events []*servicepb.CheckStoreEvent
-	checker.compareIndexes(compareIndexesScope{reader: reader, expected: map[domain.IndexKey]*commonpb.Index{}}, func(e *servicepb.CheckStoreEvent) { events = append(events, e) })
+	events := collectIndexEvents(t, checker, reader, map[domain.IndexKey]*commonpb.Index{}, nil)
 
 	require.Empty(t, events, "bucket-scoped entries must be silently skipped until a producer lands")
 }
@@ -2225,8 +2255,7 @@ func TestCompareIndexes_UnexpectedEntryFlagged(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reader.Close() })
 
-	var events []*servicepb.CheckStoreEvent
-	checker.compareIndexes(compareIndexesScope{reader: reader, expected: map[domain.IndexKey]*commonpb.Index{}}, func(e *servicepb.CheckStoreEvent) { events = append(events, e) })
+	events := collectIndexEvents(t, checker, reader, map[domain.IndexKey]*commonpb.Index{}, nil)
 
 	require.Len(t, events, 1, "a stored entry the replay did not account for must be flagged")
 	require.Equal(t,
@@ -2254,10 +2283,9 @@ func TestCompareIndexes_AccountBuiltinAsset_Identical(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reader.Close() })
 
-	var events []*servicepb.CheckStoreEvent
-	checker.compareIndexes(compareIndexesScope{reader: reader, expected: map[domain.IndexKey]*commonpb.Index{
+	events := collectIndexEvents(t, checker, reader, map[domain.IndexKey]*commonpb.Index{
 		key: {Id: id, Ledger: "L1"},
-	}}, func(e *servicepb.CheckStoreEvent) { events = append(events, e) })
+	}, nil)
 
 	require.Empty(t, events, "compareIndexes must stay silent when account-asset registry matches audit-derived set")
 }
@@ -2281,8 +2309,7 @@ func TestCompareIndexes_AccountBuiltinAsset_ExtraInStored(t *testing.T) {
 	t.Cleanup(func() { _ = reader.Close() })
 
 	// Pass an empty expected map (no CreateIndex in audit chain).
-	var events []*servicepb.CheckStoreEvent
-	checker.compareIndexes(compareIndexesScope{reader: reader, expected: map[domain.IndexKey]*commonpb.Index{}}, func(e *servicepb.CheckStoreEvent) { events = append(events, e) })
+	events := collectIndexEvents(t, checker, reader, map[domain.IndexKey]*commonpb.Index{}, nil)
 
 	require.Len(t, events, 1)
 	require.Equal(t,
@@ -2312,8 +2339,7 @@ func TestCompareIndexes_DeletedInReplayFlagged(t *testing.T) {
 	// DeleteLedger replayed → a surviving stored entry must surface.
 	deleted := map[string]struct{}{"L1": {}}
 
-	var events []*servicepb.CheckStoreEvent
-	checker.compareIndexes(compareIndexesScope{reader: reader, expected: map[domain.IndexKey]*commonpb.Index{}, deletedInReplay: deleted}, func(e *servicepb.CheckStoreEvent) { events = append(events, e) })
+	events := collectIndexEvents(t, checker, reader, map[domain.IndexKey]*commonpb.Index{}, deleted)
 
 	require.Len(t, events, 1)
 	require.Equal(t,

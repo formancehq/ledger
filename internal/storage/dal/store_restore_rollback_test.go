@@ -1,16 +1,111 @@
 package dal
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
 
+	"github.com/cockroachdb/pebble/v2"
+	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 )
+
+type failOnceOnLiveLock struct {
+	vfs.FS
+
+	path  string
+	err   error
+	fired bool
+}
+
+func (f *failOnceOnLiveLock) Lock(name string) (io.Closer, error) {
+	if name == f.path && !f.fired {
+		f.fired = true
+
+		return nil, f.err
+	}
+
+	return f.FS.Lock(name)
+}
+
+func TestStoreWithBlockCacheKeepsIndependentReference(t *testing.T) {
+	t.Parallel()
+
+	cache := pebble.NewCache(1 << 20)
+	logger := logging.FromContext(logging.TestingContext())
+	meter := noop.NewMeterProvider().Meter("test")
+	first, firstErr := NewStore(t.TempDir(), logger, meter, DefaultConfig(), WithBlockCache(cache))
+	// The second constructor must be able to use the caller's reference
+	// after the first store closes.
+	if firstErr != nil {
+		cache.Unref()
+		require.NoError(t, firstErr)
+	}
+	require.NoError(t, first.Close())
+	require.NoError(t, first.Close())
+
+	second, secondErr := NewStore(t.TempDir(), logger, meter, DefaultConfig(), WithBlockCache(cache))
+	cache.Unref()
+	require.NoError(t, secondErr)
+	t.Cleanup(func() { require.NoError(t, second.Close()) })
+	require.Same(t, cache, second.reopenOptions.Cache)
+	require.NoError(t, second.Flush())
+}
+
+func TestRestoreCheckpoint_RetriesAfterPublishedReopenFails(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	key := []byte("checkpoint-key")
+	value := []byte("checkpoint-value")
+	batch := s.OpenWriteSession()
+	require.NoError(t, batch.SetBytes(key, value))
+	require.NoError(t, batch.Commit())
+	checkpointID, err := s.CreateSnapshot()
+	require.NoError(t, err)
+
+	require.False(t, s.closed)
+	opts := s.reopenOptions
+	blockCache := s.ownedBlockCache
+	require.NotNil(t, blockCache)
+	reopenErr := errors.New("injected post-publish reopen failure")
+	fs := &failOnceOnLiveLock{
+		FS:   opts.FS,
+		path: filepath.Join(s.DataDir(), liveDir, "LOCK"),
+		err:  reopenErr,
+	}
+	opts.FS = fs
+
+	err = s.RestoreCheckpoint(checkpointID)
+	require.ErrorIs(t, err, reopenErr)
+	require.ErrorContains(t, err, "reopening published live directory")
+	require.True(t, fs.fired)
+	_, _, err = s.Get(key)
+	require.ErrorIs(t, err, ErrStoreClosed, "the attempted reopen left no active database")
+	require.False(t, s.closed, "the restore remains retryable")
+	require.Same(t, opts, s.reopenOptions)
+	require.Same(t, blockCache, s.ownedBlockCache, "the store still owns its cache")
+
+	require.NoError(t, s.RestoreCheckpoint(checkpointID))
+	got, closer, err := s.Get(key)
+	require.NoError(t, err)
+	require.Equal(t, value, got)
+	require.NoError(t, closer.Close())
+	require.NoDirExists(t, filepath.Join(s.DataDir(), liveStagingDir))
+	require.NoDirExists(t, filepath.Join(s.DataDir(), liveDiscardDir))
+
+	require.NoError(t, s.Close())
+	require.True(t, s.closed)
+	require.Nil(t, s.ownedBlockCache)
+	require.NoError(t, s.Close())
+	require.ErrorIs(t, s.RestoreCheckpoint(checkpointID), ErrStoreClosed)
+}
 
 // TestRestoreCheckpoint_RollsBackWhenReopenFails seeds a store, takes a
 // checkpoint, then forces the post-rename reopen to fail by replacing

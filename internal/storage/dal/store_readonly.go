@@ -38,9 +38,9 @@ func OpenReadOnly(dirPath string, logger logging.Logger) (*Store, error) {
 	}
 
 	store := &Store{
-		opts:    opts,
-		logger:  logger.WithField("cmp", "pebble-readonly"),
-		dataDir: dirPath,
+		reopenOptions: opts,
+		logger:        logger.WithField("cmp", "pebble-readonly"),
+		dataDir:       dirPath,
 	}
 	store.db = db
 
@@ -61,9 +61,9 @@ func OpenDirect(dirPath string, logger logging.Logger) (*Store, error) {
 	}
 
 	store := &Store{
-		opts:    opts,
-		logger:  logger.WithField("cmp", "pebble-direct"),
-		dataDir: dirPath,
+		reopenOptions: opts,
+		logger:        logger.WithField("cmp", "pebble-direct"),
+		dataDir:       dirPath,
 	}
 	store.db = db
 

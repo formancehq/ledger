@@ -605,3 +605,33 @@ func TestCheck_HeadOnProgressBoundary_EmitsSingleProgressEvent(t *testing.T) {
 	require.EqualValues(t, progressInterval, progress[0].GetLogsChecked())
 	require.EqualValues(t, progressInterval, progress[0].GetTotalLogs())
 }
+
+func TestCheck_IdempotencyRefreezeMatchesCurrentAuditEntry(t *testing.T) {
+	t.Parallel()
+
+	const key = "refrozen-key"
+
+	store := createTestStore(t)
+	first, firstItems := newFailureAuditEntry(1, 1)
+	first.Idempotency = &commonpb.Idempotency{Key: key, ExpiresAt: first.GetTimestamp().GetData() + 1}
+	persistAuditEntry(t, store, first, firstItems, auditOnlyClusterID)
+
+	current, currentItems := newFailureAuditEntry(2, 1)
+	current.Timestamp.Data = first.GetIdempotency().GetExpiresAt() + 1
+	current.Idempotency = &commonpb.Idempotency{Key: key, ExpiresAt: current.GetTimestamp().GetData() + 1}
+	persistAuditEntryAfter(t, store, current, currentItems, auditOnlyClusterID, first.GetHash())
+
+	currentValue, ok := state.IdempotencyValueFromAudit(current, currentItems)
+	require.True(t, ok)
+	writeIdempotencyEntry(t, store, key, currentValue)
+	require.Empty(t, collectCheckErrors(t, store, attributes.New()))
+
+	// Retain the current freeze identity but put the expired outcome's
+	// deadline into it. The expired audit entry cannot justify this value.
+	currentValue.ExpiresAt = first.GetIdempotency().GetExpiresAt()
+	writeIdempotencyEntry(t, store, key, currentValue)
+	findings := collectCheckErrors(t, store, attributes.New())
+	require.Len(t, findings, 1)
+	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_IDEMPOTENCY_MISMATCH, findings[0].GetErrorType())
+	require.Contains(t, findings[0].GetMessage(), "expires_at")
+}
