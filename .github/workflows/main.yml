@@ -554,7 +554,7 @@ jobs:
       # bare commit, so it is ordered against releases.
       - name: Compute development version
         id: dev-version
-        uses: formancehq/ci/actions/dev-version@e4b5ab22a0714d35a1731b73191162463b781131 # v1.0.4
+        uses: formancehq/ci/actions/dev-version@891d4b6b91d45bf6f690468f716cd1141e8316cd # v1.0.5
       - name: Release nightly
         run: >
           nix develop .#ci --command just release-ci
