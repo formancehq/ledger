@@ -7,6 +7,10 @@ pc: pre-commit
 check-protocol-version:
     go run ./scripts/checkprotocolversion --base "$PROTOCOL_BASE_SHA" --base-ref "${PROTOCOL_BASE_REF:-}"
 
+# Run the advisory OCR review from the checked-out, trusted base.
+review-proto base head:
+    bash scripts/review-proto {{quote(base)}} {{quote(head)}}
+
 # Regenerate the Grafana dashboards (otel + prom variants) from Jsonnet
 # sources under misc/devenv/monitoring-dashboards/jsonnet/. The output
 # is written under misc/devenv/monitoring-dashboards/config/dashboards/
