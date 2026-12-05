@@ -67,6 +67,20 @@ Ledger process restart and cluster-level availability from recovery of the
 intended PVC/node. Record inspected areas and untested boundaries in residual
 risk rather than claiming exhaustive coverage.
 
+## Managed index set
+
+When `Ledger.spec.indexes` is present, the Operator owns the complete set of
+CRD-supported indexes in the registry. Test manual additions, initial-batch
+indexes, and indexes left by a previous CR UID as drop candidates when absent
+from the declaration. An explicitly empty spec drops all supported entries;
+a nil spec makes no index calls. Unrepresentable builtin and metadata kinds
+remain untouched. A failed or malformed registry list must prevent mutation.
+A lost create response or status write must converge by listing current state
+on retry. `status.appliedIndexes` is an observation, not drop authority.
+Run fake exec tests for command ordering and real Ledger/CLI tests for effects;
+keep Operator-first upgrade compatibility with the preceding `indexes list`
+command.
+
 ## Mirror promotion recovery boundary
 
 For a Ready mirror Ledger edited to normal, require an explicitly linearizable

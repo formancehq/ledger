@@ -250,18 +250,14 @@ does not perform this read.
 
 ## Declarative ledger indexes
 
-For a Ledger with `spec.indexes`, reconciliation creates missing indexes in
-separate batches tagged with the Ledger CR UID through the existing idempotency
-key. It reconstructs `status.appliedIndexes` from successful audit creation
-records matching the current index creation dates. A crash, lost CLI response,
-or failed status update therefore does not permanently lose attribution.
-Strict creation conflicts are surfaced and retried without adopting the index.
-
-Operator-created indexes must be managed through the Kubernetes spec. External
-indexes are not adopted; replacements already visible during attribution are
-excluded. Manual replacement between verification and the unconditional drop
-can still be deleted: this race is explicitly accepted, and no atomic deletion
-precondition is provided. See the [audit attribution contract](../../docs/technical/architecture/subsystems/indexer/operator-ownership.md).
+For a Ledger with `spec.indexes`, reconciliation treats the declaration as the
+complete set of CRD-supported indexes. It creates missing entries and drops
+supported entries absent from the spec, including manually created indexes and
+indexes inherited from a previous Ledger CR. An empty object removes all
+supported indexes; an omitted spec leaves indexes unmanaged. Unsupported
+registry entries remain untouched. `status.appliedIndexes` is an observation,
+not deletion authority, and is rebuilt from the registry on each pass.
+See the [index reconciliation contract](../../docs/technical/architecture/subsystems/indexer/operator-ownership.md).
 
 ## TLS disable recovery
 
