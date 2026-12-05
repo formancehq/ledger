@@ -80,6 +80,12 @@ before activation commits.
 
 The membership coordinator fences membership changes through apply, and the
 serialized Node.Propose gate rechecks member evidence before index allocation.
+Emergency `ForceRemoveNode` may preempt a consensus-based membership change
+holding the coordinator, but never a cluster policy holder. The force path
+therefore still waits for a submitted activation to apply. Preemption is
+leader-local locking behavior and changes no Raft entry, persisted format, or
+apply path, so it needs no capability ID. See
+[force removal preemption](raft-consensus.md#force-removal-preempts-consensus-based-membership-changes).
 The same gate pauses all audited order batches whenever all current members
 support a locally implemented but inactive capability. The capability remains
 inactive in the committed view until activation applies, and membership is
