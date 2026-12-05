@@ -24,7 +24,7 @@ func TestClusterPolicyObservation(t *testing.T) {
 	t.Parallel()
 	cfg := validBaseConfig()
 	cfg.ClusterPolicyRevision = 3
-	desired := desiredClusterPolicy(cfg)
+	desired := desiredClusterPolicy(cfg, nil)
 	match := desired.CloneVT()
 	newer := desired.CloneVT()
 	newer.Revision++
@@ -58,20 +58,37 @@ func TestClusterPolicyObservation(t *testing.T) {
 func TestClusterPolicyMetricsLifecycleCollectsLocalState(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		delta  int64
-		status int64
+		name              string
+		delta             int64
+		active            bool
+		technicalMismatch bool
+		status            int64
 	}{
-		{"matching follower", 0, policyMatched},
-		{"stale desired follower", 1, policyStale},
+		{name: "matching follower", status: policyMatched},
+		{name: "stale desired follower", delta: 1, status: policyStale},
+		{name: "active technical settings match", active: true, status: policyMatched},
+		{name: "active technical settings conflict", active: true, technicalMismatch: true, status: policyConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			store := newReconcilerTestStore(t)
 			cfg := validBaseConfig()
 			cfg.ClusterPolicyRevision = 3
-			applied := desiredClusterPolicy(cfg)
+			if tc.active {
+				cfg.BloomConfig = &commonpb.ClusterConfig{}
+			}
+			applied := desiredClusterPolicy(cfg, nil)
 			applied.Revision = uint64(int64(applied.GetRevision()) + tc.delta)
+			if tc.active {
+				cfg.RaftConfig.SetDefaults()
+				technical := cfg.BloomConfig.CloneVT()
+				technical.RotationThreshold = cfg.RaftConfig.RotationThreshold
+				if tc.technicalMismatch {
+					technical.RotationThreshold++
+				}
+				applied.SetTechnicalConfig(technical)
+				applied.CapabilityActivations = []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}}
+			}
 			batch := store.OpenWriteSession()
 			require.NoError(t, state.SaveClusterPolicy(batch, applied))
 			require.NoError(t, batch.Commit())
@@ -112,7 +129,7 @@ func TestClusterPolicyObservationAfterRestart(t *testing.T) {
 	directory := t.TempDir()
 	cfg := validBaseConfig()
 	cfg.ClusterPolicyRevision = 3
-	desired := desiredClusterPolicy(cfg)
+	desired := desiredClusterPolicy(cfg, nil)
 	store, err := dal.NewStore(directory, logging.Testing(), noop.Meter{}, dal.DefaultConfig())
 	require.NoError(t, err)
 	applied := desired.CloneVT()

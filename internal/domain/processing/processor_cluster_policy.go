@@ -126,6 +126,11 @@ func (p *RequestProcessor) ProcessClusterPolicy(proposal *raftcmdpb.SetClusterPo
 		policy = policy.CloneVT()
 		policy.CapabilityActivations = scope.GetClusterPolicy().CloneVT().GetCapabilityActivations()
 	}
+	for _, activation := range scope.GetClusterPolicy().GetCapabilityActivations() {
+		if activation.GetId() == commonpb.UnifiedClusterConfigCapabilityID && activation.GetActive() && !policy.GetTechnicalConfigPresent() {
+			return &domain.ErrClusterPolicyInvalid{Detail: "unified cluster configuration is required after activation"}
+		}
+	}
 	_, processErr := applyClusterPolicy(policy, scope)
 
 	return processErr

@@ -1094,7 +1094,7 @@
           ]
         },
         "clusterPolicyRevision": {
-          "description": "ClusterPolicyRevision is the monotonic revision number the leader must\npropose to replace the committed cluster policy. Bump this whenever you\nchange idempotencyTTL or any metadata-limit field; the API server\nrejects such a change without a bump, and rejects a decrease. The leader\nproposes the policy only when this exceeds the applied revision.\nDefault: 1.",
+          "description": "ClusterPolicyRevision is the monotonic revision number the leader must\npropose to replace the committed cluster policy. Bump this whenever you\nchange idempotencyTTL, a metadata limit, hashAlgorithm, bloom, or\ncache.rotationThreshold; the API server\nrejects such a change without a bump, and rejects a decrease. The leader\nproposes the policy only when this exceeds the applied revision.\nDefault: 1.",
           "format": "int64",
           "minimum": 1,
           "type": "integer"
@@ -4120,6 +4120,10 @@
         {
           "message": "clusterPolicyRevision must not decrease",
           "rule": "(has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) \u003e= (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)"
+        },
+        {
+          "message": "changing hashAlgorithm, bloom, or cache.rotationThreshold requires increasing clusterPolicyRevision",
+          "rule": "(has(self.hashAlgorithm) == has(oldSelf.hashAlgorithm) \u0026\u0026 (!has(self.hashAlgorithm) || self.hashAlgorithm == oldSelf.hashAlgorithm) \u0026\u0026 has(self.bloom) == has(oldSelf.bloom) \u0026\u0026 (!has(self.bloom) || self.bloom == oldSelf.bloom) \u0026\u0026 (has(self.cache) \u0026\u0026 has(self.cache.rotationThreshold) ? self.cache.rotationThreshold : 0) == (has(oldSelf.cache) \u0026\u0026 has(oldSelf.cache.rotationThreshold) ? oldSelf.cache.rotationThreshold : 0)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) \u003e (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)"
         }
       ]
     },

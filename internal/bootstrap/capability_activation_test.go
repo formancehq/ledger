@@ -107,6 +107,35 @@ func TestCapabilityActivationRequiresMembershipEvidence(t *testing.T) {
 	}, store, func() bool { return true }, func() []capabilities.Member { return nil }, []capabilities.CapabilityID{1}))
 }
 
+func TestUnifiedClusterConfigActivationWaitsForCommittedLegacyConfig(t *testing.T) {
+	t.Parallel()
+	store := newReconcilerTestStore(t)
+	id := capabilities.UnifiedClusterConfig
+	members := []capabilities.Member{{NodeID: 1, Role: capabilities.Voter, Capabilities: []capabilities.CapabilityID{id}, Reachable: true}}
+	attempts := 0
+	admit := func(context.Context, *commonpb.CapabilityActivation) (*domain.ApplyResult, error) {
+		attempts++
+
+		return nil, nil
+	}
+	run := func() error {
+		return activateReadyCapabilities(t.Context(), admit, store, func() bool { return true },
+			func() []capabilities.Member { return members }, []capabilities.CapabilityID{id})
+	}
+	require.NoError(t, run())
+	require.Zero(t, attempts)
+	seedClusterState(t, store, &commonpb.ClusterConfig{RotationThreshold: 1000})
+	require.NoError(t, run(), "legacy config alone cannot activate before a policy is committed")
+	require.Zero(t, attempts)
+	saveActivationTestPolicy(t, store, &commonpb.ClusterPolicy{Revision: 1})
+	members = append(members, capabilities.Member{NodeID: 2, Role: capabilities.Voter, Reachable: true})
+	require.NoError(t, run(), "a mixed-version voter must block activation")
+	require.Zero(t, attempts)
+	members[1].Capabilities = []capabilities.CapabilityID{id}
+	require.NoError(t, run())
+	require.Equal(t, 1, attempts)
+}
+
 func TestCapabilityActivationRechecksMembershipAfterDiscovery(t *testing.T) {
 	t.Parallel()
 	store := newReconcilerTestStore(t)

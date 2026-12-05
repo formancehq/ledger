@@ -508,8 +508,9 @@ enum HashAlgorithm {
   HASH_ALGORITHM_XXH3 = 1;    // Non-cryptographic (corruption detection only), 16-byte output. ~5-10x faster.
 }
 
-// ClusterConfig holds mutable cluster-wide configuration parameters.
-// These are updated via Raft to ensure deterministic application across all nodes.
+// Released technical-update and persisted-state format. The current desired
+// settings are flat fields in ClusterPolicy; this message remains decodable
+// for historical Raft entries and retained checkpoints/backups.
 message ClusterConfig {
 	option (ledger_json) = true;
   uint64 rotation_threshold = 1;
@@ -535,10 +536,10 @@ message PersistedClusterState {
   fixed64 cache_epoch = 2;  // Incremented on each config-driven cache reset
 }
 
-// ClusterPolicy is the Raft-replicated cluster-wide policy for behavior that
-// must apply identically on every node during FSM apply (idempotency
-// expiration, query-checkpoint admission, metadata size ceilings). revision is
-// monotonic so a stale proposal can never overwrite a newer committed policy.
+// ClusterPolicy is the Raft-replicated, revisioned flag-derived configuration.
+// It controls idempotency expiration, query-checkpoint admission, metadata
+// limits, and (after capability activation) cache/bloom/hash settings. A stale
+// proposal cannot overwrite a newer committed revision.
 //
 // The metadata ceilings are the configurable form of the canonical metadata
 // size contract (domain.MetadataLimits). They ride in the replicated policy
@@ -559,8 +560,26 @@ message ClusterPolicy {
   fixed64 metadata_max_value_bytes = 6;
   fixed64 metadata_max_entity_bytes = 7;
   fixed64 metadata_max_command_bytes = 8;
-  // Capability activation is replicated policy, never a node-local flag.
+  // Compatibility view of the separately committed capability state. This is
+  // never a node-local flag and does not consume a configuration revision.
   repeated CapabilityActivation capability_activations = 13;
+  // False denotes a policy committed before unified configuration activation.
+  // Once true, all technical settings below share this policy revision.
+  bool technical_config_present = 14;
+  uint64 rotation_threshold = 15;
+  BloomTypeConfig bloom_volumes = 16;
+  BloomTypeConfig bloom_metadata = 17;
+  BloomTypeConfig bloom_references = 18;
+  BloomTypeConfig bloom_ledgers = 19;
+  BloomTypeConfig bloom_boundaries = 20;
+  BloomTypeConfig bloom_transactions = 21;
+  BloomTypeConfig bloom_sink_configs = 22;
+  BloomTypeConfig bloom_numscript_versions = 23;
+  BloomTypeConfig bloom_numscript_contents = 24;
+  HashAlgorithm hash_algorithm = 25;
+  BloomTypeConfig bloom_ledger_metadata = 26;
+  BloomTypeConfig bloom_prepared_queries = 27;
+  BloomTypeConfig bloom_indexes = 28;
 }
 
 // CreatedPreparedQueryLog records the creation of a prepared query.

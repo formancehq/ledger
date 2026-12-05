@@ -4087,7 +4087,7 @@ The cluster policy is a Raft-replicated record of settings that must apply ident
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--cluster-policy-revision` | uint64 | `1` | Desired revision of the replicated cluster policy. The leader proposes the policy only when this exceeds the applied revision. Must be greater than zero. |
+| `--cluster-policy-revision` | uint64 | `1` | Desired revision of all flag-derived cluster settings. After unified-config activation, bump it for changes to cache rotation, Bloom settings, or the hash algorithm as well as the policy limits. Must be greater than zero. |
 | `--query-checkpoint-limit` | uint64 | `10` | Maximum number of live query checkpoints, carried in the cluster policy. Must be greater than zero. |
 | `--metadata-max-entries` | uint64 | `128` | Maximum metadata entries one command may carry for a single entity (transaction, account or ledger). Must be greater than zero. |
 | `--metadata-max-key-bytes` | uint64 | `256` | Maximum metadata key size in bytes. Must be greater than zero and not exceed `--metadata-max-entity-bytes`. |
@@ -4117,6 +4117,11 @@ boot rather than treated as unlimited, and a node refuses to start against a
 committed policy carrying no ceilings when `--cluster-policy-revision` cannot
 supersede it. See the [metadata size limits
 contract](../technical/architecture/subsystems/admission/metadata-limits.md).
+
+After the unified-config capability activates, `--cache-rotation-threshold`,
+`--hash-algorithm`, and every Bloom flag follow the same revision rule. The
+activation imports the last committed technical config into the existing
+revision; it does not require an operator bump. Subsequent value changes do.
 
 ---
 
