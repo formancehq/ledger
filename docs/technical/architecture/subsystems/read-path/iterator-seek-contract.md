@@ -99,8 +99,8 @@ Plain `PrefixIterator` and `ReversePrefixIterator` owe the absolute seek
 contract, but they do not filter by pin. Pin visibility for has-asset,
 metadata, and exists comes from `EventResolveIterator` and
 `ReverseEventResolveIterator`; both directions must resolve the same group
-history. The account-asset resolver also accepts RC.5 first-touch rows as
-synthetic ADD events during migration. `TestIteratorPairs_GateParity` compares
+history. The account-asset resolvers group by cell and seek by account.
+`TestIteratorPairs_GateParity` compares
 each direction against an independently declared set at a pin, catching a
 missing gate in either or both directions. The materialized `reverted_at`
 range retains its separate fold-sequence stamp gate.

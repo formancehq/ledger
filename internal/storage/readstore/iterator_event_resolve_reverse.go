@@ -2,7 +2,6 @@ package readstore
 
 import (
 	"bytes"
-	"encoding/binary"
 	"fmt"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -32,7 +31,9 @@ type ReverseEventResolveIterator struct {
 	seekPrefix []byte // the scan prefix, prepended to seek targets
 	prefixLen  int    // key bytes before the group identity
 	pin        uint64
-	assetMode  bool
+	// collapseCells yields the account of a live account\x00color group
+	// once, however many of its cells are live.
+	collapseCells bool
 
 	current   []byte
 	started   bool
@@ -41,9 +42,8 @@ type ReverseEventResolveIterator struct {
 	err       error
 }
 
-// NewReverseEventResolveIterator scans metadata, exists, or account-by-asset
-// groups at the pin, descending. It accepts RC.5 first-touch rows in the
-// account-by-asset zone for live migration and frozen query checkpoints.
+// NewReverseEventResolveIterator scans metadata or exists groups at the pin,
+// descending.
 func NewReverseEventResolveIterator(reader dal.PebbleReader, prefix []byte, pin uint64) (*ReverseEventResolveIterator, error) {
 	iter, err := reader.NewIter(&pebble.IterOptions{
 		LowerBound: prefix,
@@ -53,7 +53,19 @@ func NewReverseEventResolveIterator(reader dal.PebbleReader, prefix []byte, pin 
 		return nil, err
 	}
 
-	return &ReverseEventResolveIterator{iter: iter, seekPrefix: prefix, prefixLen: len(prefix), pin: pin, assetMode: len(prefix) > 0 && prefix[0] == PrefixAccountByAsset}, nil
+	return &ReverseEventResolveIterator{iter: iter, seekPrefix: prefix, prefixLen: len(prefix), pin: pin}, nil
+}
+
+// NewReverseAccountAssetResolveIterator is the descending twin of
+// NewAccountAssetResolveIterator.
+func NewReverseAccountAssetResolveIterator(reader dal.PebbleReader, prefix []byte, pin uint64) (*ReverseEventResolveIterator, error) {
+	it, err := NewReverseEventResolveIterator(reader, prefix, pin)
+	if err != nil {
+		return nil, err
+	}
+	it.collapseCells = true
+
+	return it, nil
 }
 
 // settleFrom resolves groups backwards from the raw iterator's position until
@@ -74,12 +86,12 @@ func (it *ReverseEventResolveIterator) settleFrom(seekTarget []byte) bool {
 // then continues to the group's first key so the raw iterator lands on the
 // preceding group.
 func (it *ReverseEventResolveIterator) settle() bool {
-	if it.assetMode {
-		return it.settleAsset()
+	if it.collapseCells {
+		return it.settleCells()
 	}
 
 	for it.iter.Valid() {
-		row, ok := parseIndexEventRow(it.iter, it.prefixLen)
+		row, ok := parseIndexEventRow(it.iter.Key(), it.prefixLen)
 		if !ok {
 			it.err = fmt.Errorf("malformed metadata event key %x", it.iter.Key())
 
@@ -91,7 +103,7 @@ func (it *ReverseEventResolveIterator) settle() bool {
 		decided := false
 
 		for it.iter.Valid() {
-			row, ok := parseIndexEventRow(it.iter, it.prefixLen)
+			row, ok := parseIndexEventRow(it.iter.Key(), it.prefixLen)
 			if !ok {
 				it.err = fmt.Errorf("malformed metadata event key %x", it.iter.Key())
 
@@ -126,58 +138,72 @@ func (it *ReverseEventResolveIterator) settle() bool {
 	return false
 }
 
-// For ADD-only account/asset groups, seek directly to the greatest event at
-// or below the pin, then jump to the preceding account. The legacy plain row
-// sorts before all events and is checked with its value-carried sequence.
-func (it *ReverseEventResolveIterator) settleAsset() bool {
+// settleCells resolves account-by-asset cells from the last key of a cell.
+// When that key is above the pin, one seek reaches the cell's latest event at
+// or below it, so the cost per cell does not grow with its history. A live
+// cell yields its account and skips the account's remaining cells.
+func (it *ReverseEventResolveIterator) settleCells() bool {
 	for it.iter.Valid() {
-		row, ok := parseIndexEventRow(it.iter, it.prefixLen)
+		last, ok := parseIndexEventRow(it.iter.Key(), it.prefixLen)
 		if !ok {
-			it.err = fmt.Errorf("malformed account/asset event key %x", it.iter.Key())
+			it.err = fmt.Errorf("malformed account-asset event key %x", it.iter.Key())
 
 			return false
 		}
-		group := append([]byte(nil), row.group...)
-		if row.seq > it.pin && !row.legacy {
-			// SeekLT(seq pin+1) lands on the latest visible event or
-			// the legacy row. The current row is above pin, so pin+1
-			// cannot overflow here.
-			bound := make([]byte, 0, it.prefixLen+len(group)+1+8)
-			bound = append(bound, it.seekPrefix...)
-			bound = append(bound, group...)
-			bound = append(bound, indexEventTerminator)
-			bound = binary.BigEndian.AppendUint64(bound, it.pin+1)
-			it.iter.SeekLT(bound)
+
+		cell := append([]byte(nil), last.group...)
+		account, ok := accountOfAssetCell(cell)
+		if !ok {
+			it.err = fmt.Errorf("malformed account-asset event group %x", cell)
+
+			return false
+		}
+
+		latest, inCell := last, true
+		if last.seq > it.pin {
+			var err error
+			latest, inCell, err = accountAssetCellRow(it.iter, it.iter.SeekLT(accountAssetCellPinBound(it.seekPrefix, cell, it.pin)), it.prefixLen, cell)
+			if err != nil {
+				it.err = err
+
+				return false
+			}
+		}
+
+		// A cell with nothing at or below the pin already left the iterator
+		// on the preceding cell.
+		if !inCell {
+			continue
+		}
+
+		if latest.op == IndexEventAdd {
+			it.iter.SeekLT(accountAssetStartKey(it.seekPrefix, account))
 			if err := it.iter.Error(); err != nil {
 				it.err = err
 
 				return false
 			}
-			if it.iter.Valid() {
-				row, ok = parseIndexEventRow(it.iter, it.prefixLen)
-				if !ok {
-					it.err = fmt.Errorf("malformed account/asset event key %x", it.iter.Key())
+			it.current = account
 
-					return false
-				}
-			}
+			return true
 		}
-		live := it.iter.Valid() && bytes.Equal(row.group, group) && row.seq <= it.pin
-		previous := make([]byte, 0, it.prefixLen+len(group))
-		previous = append(previous, it.seekPrefix...)
-		previous = append(previous, group...)
-		it.iter.SeekLT(previous)
-		if err := it.iter.Error(); err != nil {
+
+		_, more, err := accountAssetCellRow(it.iter, it.iter.Prev(), it.prefixLen, cell)
+		if err != nil {
 			it.err = err
 
 			return false
 		}
-		if live {
-			it.current = group
+		if more {
+			it.iter.SeekLT(accountAssetStartKey(it.seekPrefix, cell))
+			if err := it.iter.Error(); err != nil {
+				it.err = err
 
-			return true
+				return false
+			}
 		}
 	}
+
 	it.exhausted = true
 
 	return false

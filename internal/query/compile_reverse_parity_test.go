@@ -248,12 +248,12 @@ func seedParityLogs(t *testing.T, batch *dal.WriteSession, kb *dal.KeyBuilder) {
 	}
 }
 
-// seedParityAccountAssets writes the account-by-asset rows behind the
-// has-asset leaf. The value is the first touch's fold sequence, and the scan
-// is stamp-gated in both directions: accounts:01's row carries a sequence
-// ABOVE parityPin, so a direction that forgets the gate serves a row the
-// other hides — a bug the set-vs-set oracle can only see because one row is
-// deliberately out of view.
+// seedParityAccountAssets writes the account-by-asset cell events behind the
+// has-asset leaf, resolved at the pin in both directions: accounts:01's ADD
+// carries a sequence ABOVE parityPin, so a direction that forgets the pin
+// serves a row the other hides — a bug the set-vs-set oracle can only see
+// because one row is deliberately out of view. accounts:06 holds two colors
+// and must be served once; accounts:03's only cell was evicted.
 func seedParityAccountAssets(t *testing.T, batch *dal.WriteSession, kb *dal.KeyBuilder) {
 	t.Helper()
 
@@ -263,12 +263,23 @@ func seedParityAccountAssets(t *testing.T, batch *dal.WriteSession, kb *dal.KeyB
 		switch {
 		case i == 1:
 			require.NoError(t, batch.SetBytes(
-				readstore.AccountByAssetEventKey(kb, parityLedger, parityAsset, parityAssetPrecision, account, parityPin+5),
+				readstore.AccountByAssetEventKey(kb, parityLedger, parityAsset, parityAssetPrecision, account, "", parityPin+5, readstore.IndexEventAdd),
 				nil))
+		case i == 3:
+			for seq, op := range map[uint64]byte{10: readstore.IndexEventAdd, 11: readstore.IndexEventDel} {
+				require.NoError(t, batch.SetBytes(
+					readstore.AccountByAssetEventKey(kb, parityLedger, parityAsset, parityAssetPrecision, account, "", seq, op),
+					nil))
+			}
 		case i%2 == 0:
 			require.NoError(t, batch.SetBytes(
-				readstore.AccountByAssetEventKey(kb, parityLedger, parityAsset, parityAssetPrecision, account, uint64(10+i)),
+				readstore.AccountByAssetEventKey(kb, parityLedger, parityAsset, parityAssetPrecision, account, "", uint64(10+i), readstore.IndexEventAdd),
 				nil))
+			if i == 6 {
+				require.NoError(t, batch.SetBytes(
+					readstore.AccountByAssetEventKey(kb, parityLedger, parityAsset, parityAssetPrecision, account, "RED", uint64(10+i), readstore.IndexEventAdd),
+					nil))
+			}
 		}
 	}
 }

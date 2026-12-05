@@ -1042,18 +1042,6 @@ func (c *Checker) preparedIndexDiag(call preparedCall) string {
 // preparedAccountProbe is the ordered account window for a bound ACCOUNTS
 // filter, one row longer than the page so has_more is checkable, descending
 // when reverse.
-//
-// A bare has-asset leaf takes its own universe. The has-asset index serves the
-// EVER-touched projection — an account drained to zero and purged from the
-// volume table stays in it — while accountUniverse holds only accounts with a
-// live volume or metadata cell. Paging a has-asset query over accountUniverse
-// silently drops every purged account the server correctly returns.
-// genAccountAssetFilter never composes the leaf with anything else for the same
-// reason, and requireBareHasAsset holds the stored filters to that.
 func preparedAccountProbe(ls oracle.LedgerState, bound *commonpb.QueryFilter, after string, limit int, reverse bool) []string {
-	if base, precision, bare := hasAssetTarget(bound); bare {
-		return assetWindow(ls, base, precision, after, limit, reverse)
-	}
-
 	return accountWindow(ls, bound, after, limit, reverse)
 }

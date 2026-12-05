@@ -297,7 +297,7 @@ Pin visibility must agree in **both** directions. Plain `PrefixIterator` and
 `ReversePrefixIterator` scan keys without a fold-sequence gate. Has-asset,
 metadata, and exists leaves use `EventResolveIterator` and
 `ReverseEventResolveIterator` to resolve each group at the same pin; the
-account-asset resolvers also accept RC.5 first-touch rows during migration.
+account-asset resolvers resolve each cell and emit an account once.
 `NewStampGatedRangeIterator` separately gates the materialized `reverted_at`
 range. The registry-driven conformance suite compares each event direction
 against an independently declared set at a pin, so missing resolution in

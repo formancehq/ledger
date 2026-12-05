@@ -624,7 +624,7 @@ func TestAccountAssetEventCommitRestartsCompletedGCCycle(t *testing.T) {
 	batch := b.readStore.NewBatch()
 	b.initBatch(batch)
 	b.wb.SetEventSequence(5) // late historical backfill after the first GC pass
-	require.NoError(t, b.wb.WriteAccountByAssetIndex(b.kb, "test", "accounts:a", "USD", 2))
+	require.NoError(t, b.wb.WriteAccountByAssetIndex(b.kb, "test", "accounts:a", "", "USD", 2, readstore.IndexEventAdd))
 	require.NoError(t, b.flushWriteBatch())
 	require.Equal(t, uint64(1), b.eventGCWriteEpoch[readstore.PrefixAccountByAsset])
 	b.runEventGC(20)

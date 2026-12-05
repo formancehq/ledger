@@ -2,7 +2,6 @@ package readstore
 
 import (
 	"bytes"
-	"encoding/binary"
 	"fmt"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -13,7 +12,6 @@ type eventGCIterator interface {
 	Valid() bool
 	Next() bool
 	Key() []byte
-	Value() []byte
 	Error() error
 }
 
@@ -22,14 +20,9 @@ type eventGCIterator interface {
 // processing at most max(budget, 2) keys from resume (nil = zone start), with
 // at most one lookahead key to detect a group boundary. A slice that
 // prunes part of a group resumes from that group's start: the surviving
-// below-watermark event is its durable progress marker. A slice that converts
-// legacy rows revisits its first converted group after commit so pruning sees
-// the new event keys. It returns the number of changed index rows
-// (reclaimed events plus converted RC.5 rows) and the cursor for the next
-// call. A nil cursor means the zone walk completed. In 0x0C it also replaces
-// RC.5 first-touch rows with equivalent ADD events in an atomic batch. A
-// group being converted is not pruned in the same pass because its old key
-// sorts before all its events regardless of seq.
+// below-watermark event is its durable progress marker. It returns the number
+// of reclaimed events and the cursor for the next call. A nil cursor means the
+// zone walk completed.
 //
 // The pruning rule per event group: a below-watermark event is droppable as
 // soon as a later below-watermark event in that group is observed. The latest
@@ -78,14 +71,12 @@ func gcEventZoneWithIterator(db *pebble.DB, iter eventGCIterator, watermark uint
 	defer func() { _ = batch.Close() }()
 
 	var (
-		group            []byte // full key identity, excluding the event terminator
-		pendingBelow     []byte // latest below-watermark event retained as the anchor
-		pendingOp        byte
-		groupChanged     bool
-		groupScanned     int
-		convertedGroup   bool
-		revisitConverted []byte // first converted group, revisited after commit
-		scanned          int
+		group        []byte // full key identity, excluding the event terminator
+		pendingBelow []byte // latest below-watermark event retained as the anchor
+		pendingOp    byte
+		groupChanged bool
+		groupScanned int
+		scanned      int
 	)
 
 	// A final DEL may be removed only after all preceding events were visited
@@ -105,26 +96,12 @@ func gcEventZoneWithIterator(db *pebble.DB, iter eventGCIterator, watermark uint
 
 	for iter.First(); iter.Valid(); iter.Next() {
 		key := iter.Key()
-		prefixLen := 1
-		// TODO: Remove legacy detection, Value() from eventGCIterator, and
-		// the conversion branch below when no supported live read store or
-		// restore path can contain RC.5 plain account-by-asset rows.
-		if len(key) > 0 && key[0] == PrefixAccountByAsset {
-			var ok bool
-			prefixLen, ok = accountAssetPrefixLen(key)
-			if !ok {
-				return 0, nil, fmt.Errorf("malformed account-asset event GC key %x", key)
-			}
-		}
-		row, ok := parseIndexEventRow(iter, prefixLen)
+		row, ok := parseIndexEventRow(key, 1)
 		if !ok {
 			return 0, nil, fmt.Errorf("malformed event GC key %x", key)
 		}
 
-		identity := key
-		if !row.legacy {
-			identity = key[:len(key)-indexEventSuffixLen-1]
-		}
+		identity := key[:len(key)-indexEventSuffixLen-1]
 		if !bytes.Equal(identity, group) {
 			if err := closeGroup(); err != nil {
 				return 0, nil, err
@@ -136,33 +113,12 @@ func gcEventZoneWithIterator(db *pebble.DB, iter eventGCIterator, watermark uint
 			}
 			group = append(group[:0], identity...)
 			groupScanned = 0
-			convertedGroup = false
 		}
 
 		scanned++
 		groupScanned++
-		if row.legacy {
-			// A legacy stamp is a synthetic ADD. Rewrite it atomically and
-			// revisit the group before pruning: its plain key sorts before
-			// events regardless of the stamp's sequence. Continue through the
-			// slice so independent legacy groups share the key budget.
-			converted := make([]byte, 0, len(key)+10)
-			converted = append(converted, key...)
-			converted = append(converted, indexEventTerminator)
-			converted = binary.BigEndian.AppendUint64(converted, row.seq)
-			converted = append(converted, IndexEventAdd)
-			if err := batch.Set(converted, nil, nil); err != nil {
-				return 0, nil, err
-			}
-			if err := batch.Delete(key, nil); err != nil {
-				return 0, nil, err
-			}
-			changed++ // one legacy row replaced
-			convertedGroup = true
-			if revisitConverted == nil {
-				revisitConverted = append([]byte(nil), group...)
-			}
-		} else if !convertedGroup && row.seq < watermark {
+
+		if row.seq < watermark {
 			// The later event decides every admissible pin in place of the
 			// previous one. Keep only the latest seen below the watermark.
 			if pendingBelow != nil {
@@ -178,10 +134,6 @@ func gcEventZoneWithIterator(db *pebble.DB, iter eventGCIterator, watermark uint
 
 		if scanned >= budget {
 			switch {
-			case revisitConverted != nil:
-				// The batch's new event keys are invisible to this iterator.
-				// Revisit every converted group after the atomic commit.
-				next = revisitConverted
 			case groupChanged:
 				// Re-read the group after committing its shortened prefix. An
 				// older event inserted by backfill between slices is then seen.
@@ -216,7 +168,6 @@ func gcEventZoneWithIterator(db *pebble.DB, iter eventGCIterator, watermark uint
 		if err := closeGroup(); err != nil {
 			return 0, nil, err
 		}
-		next = revisitConverted
 	}
 
 	if changed > 0 {

@@ -21,16 +21,32 @@ deleted. Only history does.
 
 `op` is `ADD` (`0x01`) or `DEL` (`0x00`). The exists index uses the same shape
 with the null flag in place of the encoded value. The account-by-asset key is
-`[0x0C][ledger 64B][assetBase\x00][precision 1B][account\x00][seq BE8][ADD]`;
-its events are ADD-only because a historical touch is never revoked.
+`[0x0C][ledger 64B][assetBase\x00][precision 1B][account\x00][color\x00][seq BE8][op]`:
+its group is one volume cell, `account\x00color`. A posting appends `ADD` when
+its cell is still held once the proposal commits and `DEL` when the proposal
+evicted it (`LedgerLog.purged_volumes` or `ephemeral_volumes`); TRANSIENT cells
+with no persisted row (never persisted, or already drained and purged) append
+nothing. A cell persisted before its account type became TRANSIENT is kept
+until drained, then purged, like an EPHEMERAL cell. An account matches `has asset` while any of its cells for the
+asset resolves to `ADD`, so the account readers
+(`NewAccountAssetResolveIterator` and its reverse twin) emit each account once
+and skip its other cells. Colors, like accounts, contain no NUL.
 
-RC.5 stored the account-by-asset cell as a plain key ending at `account`, with
-an eight-byte first-touch sequence in its value. Forward and reverse readers
-interpret that row as a synthetic ADD at its stored sequence and resolve it
-in the same account group as any new event keys. New writes use only event
-keys. Invalid legacy stamps fail the read rather than becoming membership.
-This dual reader is required for frozen query checkpoints, whose read stores
-open read-only and cannot be swept by live GC.
+### Account-by-asset format marker
+
+`[0xFE][0x0A]` holds the account-by-asset format. Earlier releases wrote
+per-account touch rows without color or eviction, which cannot answer
+membership and cannot be converted. `readstore.New` therefore upgrades a store
+without the marker before returning it, so no read can observe a live store in
+the earlier format. This holds for every writable open, including the offline
+`ledgerctl store` tools. One batch deletes the whole `0x0C` zone, returns every live
+account-asset index to an initial build at a fresh version, deletes its
+backfill cursor, and writes the marker; a store without any index only gets the
+marker. The index builder's boot then schedules the backfill, and queries
+report the index as building until it completes. `OpenReadOnly` never upgrades:
+the query compiler refuses `has asset` on a read index without the marker, so a
+frozen query checkpoint taken before the upgrade answers it with
+`INDEX_NOT_FOUND`.
 
 Two details are load-bearing:
 
@@ -49,25 +65,23 @@ at or below the pin decides — `ADD` means the entity matches, `DEL` or nothing
 means it does not. Groups never consult each other, so iteration stays one
 ordered scan (`iterator_event_resolve.go`).
 
-The forward and reverse readers share one row decoder for these three event
-zones. It reads the value only for an RC.5 account-by-asset row; current event
-keys carry their sequence and operation in the key. Traversal, seek bounds,
-and exhaustion proofs remain direction-specific. The GC reuses the decoder's
-legacy sequence. A malformed event makes the current GC slice fail without
+The forward and reverse readers and the GC share one key decoder for these
+three event zones. Traversal, seek bounds, and exhaustion proofs remain
+direction-specific. A malformed event makes the current GC slice fail without
 committing its queued deletes; the builder retries that zone and reports the
 error until the corrupt row is repaired.
 
-Account-by-asset (`0x0C`) has only `ADD` events, so its point readers avoid a
-linear walk through repeated touches of the same account. Forward resolution
-checks the first event in each group (and one following event if an invisible
-RC.5 row precedes a later backfill), then seeks past the account terminator.
-Reverse resolution seeks to the latest event at or below the pin, checks a
-possible RC.5 row, then seeks to the preceding account. Both directions use
-at most two seeks and two decoded rows per account group, independent of the
-number of touches in that group. This is an iterator-operation bound, not a
-constant disk-I/O guarantee: Pebble seeks still depend on its table layout.
-The generic metadata and exists readers continue to fold all events in each
-group because their `DEL` transitions can change the verdict.
+Account-by-asset (`0x0C`) appends one event per touch of a cell, so its
+readers avoid a linear walk through a cell's history. Forward resolution reads
+the first event of a cell and steps once; when the cell has more events it
+seeks to the latest one at or below the pin. Reverse resolution reads the last
+event of a cell and seeks to the latest one at or below the pin only when that
+last event is above it. In both directions a held cell emits its account and
+seeks past the account's remaining cells; an evicted or not-yet-visible cell
+moves to the adjacent cell. Each cell costs at most one step and two seeks,
+independent of the number of touches. This is an iterator-operation bound, not
+a constant disk-I/O guarantee: Pebble seeks still depend on its table layout.
+The generic metadata and exists readers fold all events in each group.
 
 A transition away from a value therefore writes into *two* ranges: an `ADD` in
 the new value's range and a `DEL` in the old value's own range. Without the
@@ -90,6 +104,9 @@ the watermark is droppable **except** the latest, and that one survives only
 if it is an `ADD` (a `DEL` decides the same verdict as absence, so the whole
 dead group goes). Verdicts at every admissible pin are unchanged by a pass —
 that is a test, not a claim.
+
+In `0x0C` a group is one cell, so an evicted cell is reclaimed whole and the
+zone shrinks to the cells still held.
 
 The budget applies inside a group. Each slice compares adjacent events below
 the watermark and commits deletion of superseded predecessors. If a slice
@@ -169,13 +186,3 @@ pinned main handle (`MainHorizonKeep`) restores exactness without a format
 change. The reverse map (`0x03`) also keeps prompt deletion: it is builder
 bookkeeping, never query-facing, and the index builder maintains it
 as-is.
-
-For the live `0x0C` zone, the budgeted sweep converts each RC.5 plain row
-by atomically putting its sequence-keyed ADD event and deleting the plain key.
-One slice can convert multiple independent groups within its 4,096-key scan
-budget. It skips pruning each converted group in that pass and resumes from the
-first converted group after committing the batch, when the new event keys are
-visible. Later passes can prune redundant events below their watermark. A crash
-before the batch commit leaves the old rows; repeating the conversion is
-idempotent. Checkpoint copies retain the old rows and use the dual reader for
-their lifetime.

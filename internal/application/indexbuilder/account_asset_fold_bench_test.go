@@ -58,7 +58,7 @@ func benchmarkAccountAssetFoldRepeatedTouch(b *testing.B, events bool) {
 			var key []byte
 			var value []byte
 			if events {
-				key = readstore.AccountByAssetEventKey(builder.kb, ledger, asset, precision, account, 1)
+				key = readstore.AccountByAssetEventKey(builder.kb, ledger, asset, precision, account, "", 1, readstore.IndexEventAdd)
 			} else {
 				key = benchmarkRC5AccountAssetKey(builder.kb, ledger, asset, precision, account)
 				value = binary.BigEndian.AppendUint64(nil, 1)
@@ -93,7 +93,7 @@ func benchmarkAccountAssetFoldRepeatedTouch(b *testing.B, events bool) {
 			asset := assets[touch%uint64(len(assets))]
 			for range 2 {
 				if events {
-					err = builder.writeAccountByAssetDedup(builder.kb, ledger, account, asset, precision)
+					err = builder.writeAccountByAssetDedup(builder.kb, ledger, account, "", asset, precision, readstore.IndexEventAdd)
 				} else {
 					err = benchmarkRC5AccountAssetTouch(builder, ledger, account, asset, precision)
 				}

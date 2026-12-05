@@ -1081,16 +1081,17 @@ func compileReferenceCondition(ctx *compileCtx, rc *commonpb.ReferenceCondition)
 	}), nil
 }
 
-// compileAccountHasAssetCondition resolves account-by-asset ADD events at the
-// read pin. A fold ahead of the main handle is invisible until its sequence
-// reaches the pin; historical backfill may append earlier events later.
+// compileAccountHasAssetCondition yields the accounts holding at least one
+// volume cell of the asset at the read pin. A fold ahead of the main handle is
+// invisible until its sequence reaches the pin; historical backfill may append
+// earlier events later.
 func compileAccountHasAssetCondition(ctx *compileCtx, c *commonpb.AccountHasAssetCondition) (readstore.EntityIterator, error) {
 	prefix, err := resolveAccountHasAssetPrefix(ctx, c)
 	if err != nil {
 		return nil, err
 	}
 
-	iter, pErr := readstore.NewEventResolveIterator(ctx.indexReader, prefix, ctx.pin)
+	iter, pErr := readstore.NewAccountAssetResolveIterator(ctx.indexReader, prefix, ctx.pin)
 	if pErr != nil {
 		return nil, fmt.Errorf("creating has-asset prefix iterator: %w", pErr)
 	}

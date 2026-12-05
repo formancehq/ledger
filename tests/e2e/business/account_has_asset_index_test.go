@@ -21,8 +21,8 @@ var _ = Describe("AccountHasAssetIndex", Ordered, func() {
 		const ledgerName = "acct-has-asset-idx"
 
 		// hasUSD2Filter builds a `has asset USD/2` condition: accounts that
-		// have ever touched a volume cell for the exact (asset base "USD",
-		// precision 2) pair.
+		// hold a volume cell for the exact (asset base "USD", precision 2)
+		// pair.
 		hasUSD2Filter := &commonpb.QueryFilter{
 			Filter: &commonpb.QueryFilter_AccountHasAsset{
 				AccountHasAsset: &commonpb.AccountHasAssetCondition{
@@ -68,11 +68,11 @@ var _ = Describe("AccountHasAssetIndex", Ordered, func() {
 			Expect(actions.WaitForAccountAssetIndexReady(sharedCtx, sharedClient, ledgerName)).To(Succeed())
 
 			// Volume-cell presence semantics: an account matches `has asset
-			// USD/2` if it has ever touched a USD/2 cell, on either side of a
+			// USD/2` while it holds a USD/2 cell, written by either side of a
 			// posting. alice & bob are destinations; world is the source of
-			// both USD/2 postings, so it also touched USD/2 and matches.
-			// carol only ever touched EUR (precision 0, a distinct cell) and
-			// must be excluded.
+			// both USD/2 postings, so it also holds a USD/2 cell and matches.
+			// carol only holds EUR (precision 0, a distinct cell) and must be
+			// excluded.
 			//
 			// The backfill runs asynchronously after the atomic switch, so
 			// poll until the inverted index has caught up with the seeded

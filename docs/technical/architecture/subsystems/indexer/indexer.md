@@ -138,26 +138,34 @@ At `CreateIndex`, `EMPTY` promotes a fresh version directly (`current > 0`, `pen
 ### Current account cells and historical transaction addresses
 
 Users must be able to discover a transaction by the exact posting address after
-an EPHEMERAL cell disappears from current account storage. Each log therefore
-has two posting exclusion sets: current memberships exclude TRANSIENT cells and
-the log's purged/ephemeral cells; immutable address mappings exclude TRANSIENT
-cells only. All keys include account, asset and color. The shared posting writer
-uses current exclusions for has-asset and historical exclusions for ANY, SOURCE
-and DESTINATION mappings, in live folding and both backfill engines. Cached
-proposal TRANSIENT sets remain immutable.
+an EPHEMERAL cell disappears from current account storage, while `has asset`
+lists only accounts that still hold a cell. Each log therefore classifies the
+cells its postings touch into two sets, keyed by account, asset and color: the
+proposal's TRANSIENT cells and the log's evicted (purged or ephemeral) cells.
+TRANSIENT cells produce no has-asset event and no address mapping; a cell
+persisted before its account type became TRANSIENT is kept or purged like an
+EPHEMERAL cell instead. Evicted cells keep their ANY, SOURCE and DESTINATION
+mappings and record a has-asset `DEL`;
+every other cell records a has-asset `ADD`. The shared posting writer applies
+this in live folding and both backfill engines. Cached proposal TRANSIENT sets
+remain immutable.
 
-The account-by-asset index (`0x0C`) stores append-only ADD events keyed by
-ledger, asset base, precision, account, and fold sequence. The writer deduplicates
-identical events within a batch and never probes committed membership. A late
-historical backfill can append an earlier sequence after a live fold; readers
-resolve the latest event at or below their pin. The event GC uses the same
-lease watermark and committed-write epoch as metadata events, retaining the
-latest ADD below the watermark. Ledger deletion range-deletes the entire zone.
-The live GC also converts RC.5 first-touch rows to equivalent ADD events in
-bounded atomic batches, converting multiple independent account groups within
-each key budget. It revisits them after commit before pruning.
-The reader accepts both formats because frozen query checkpoints keep their
-read-only copies of the old rows.
+The FSM decides eviction once a proposal commits and stamps it on every log of
+the proposal that touched the cell, so a cell funded and drained inside one
+proposal records only `DEL` events, exactly as when the drain comes in a later
+proposal: membership does not depend on how orders were grouped.
+
+The account-by-asset index (`0x0C`) stores append-only cell events keyed by
+ledger, asset base, precision, account, color, and fold sequence (see
+[read-store event keys](../read-path/readstore-event-keys.md)). The writer
+deduplicates identical events within a batch and never probes committed
+membership. A late historical backfill can append an earlier sequence after a
+live fold; readers resolve the latest event of each cell at or below their pin.
+The event GC uses the same lease watermark and committed-write epoch as metadata
+events and reclaims evicted cells whole. Ledger deletion range-deletes the
+entire zone. A read store written before per-cell events lacks the format
+marker; `readstore.New` deletes the zone and returns every live account-asset
+index to an initial build, which boot then backfills.
 
 The work stays linear in posting count, with constant-time membership probes and
 at most four historical puts per posting (two ANY, one SOURCE, one DESTINATION)
@@ -457,11 +465,10 @@ the old row at commit.
 The other ledger-scoped prefixes are deleted with plain range tombstones. No
 fold path reads them through committed state after the purge in the same batch:
 the forward metadata and entity-exists events follow the reverse-map lookup,
-while account-by-asset writes append sequence-keyed events without a committed
-membership read. Deletion clears the in-batch account-by-asset deduplication
-set, so later events for that ledger are not suppressed. Every range delete
-counts as a batch write, so a batch whose only writes are a repeated
-`DeleteLedger` commits instead of being cancelled as empty.
+and account-by-asset deduplication skips its committed-state read for a ledger
+deleted in the batch. Every range delete counts as a batch write, so a batch
+whose only writes are a repeated `DeleteLedger` commits instead of being
+cancelled as empty.
 The main-store checker does not scan `0x03`; readstore corruption detection and repair remain index-builder work (EN-1514 / EN-1323).
 
 ### Recovery and observability
