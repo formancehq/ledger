@@ -334,6 +334,15 @@ func (b *RoutedController) AggregateVolumes(ctx context.Context, ledgerName stri
 	return c.AggregateVolumes(b.withLocalBarrierHorizon(ctx, c, barrier), ledgerName, filter, opts)
 }
 
+func (b *RoutedController) BatchAggregateVolumes(ctx context.Context, items []*servicepb.AggregateVolumesItem) (*servicepb.BatchAggregateVolumesResponse, error) {
+	c, barrier, err := b.readCtrl(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return c.BatchAggregateVolumes(b.withLocalBarrierHorizon(ctx, c, barrier), items)
+}
+
 func (b *RoutedController) ListSigningKeys(ctx context.Context) (cursor.Cursor[*commonpb.SigningKey], error) {
 	c, _, err := b.readCtrl(ctx)
 	if err != nil {

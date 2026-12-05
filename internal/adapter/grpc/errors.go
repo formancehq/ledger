@@ -1,6 +1,8 @@
 package grpc
 
 import (
+	"fmt"
+
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/adapter/apierr"
 	"github.com/formancehq/ledger/v3/internal/adapter/grpcerr"
+	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/domain"
 )
 
@@ -46,6 +49,10 @@ func (*validationError) Kind() domain.ErrorKind { return domain.KindValidation }
 // domain concept, so this sentinel lives in the adapter layer (EN-1253
 // review).
 var errEnvelopesRequired = &validationError{msg: "at least one envelope is required"}
+
+// errBatchAggregateItems guards BatchAggregateVolumes against an empty or
+// oversized batch (EN-1480).
+var errBatchAggregateItems = &validationError{msg: fmt.Sprintf("between 1 and %d items are required", ctrl.MaxBatchAggregateItems)}
 
 // classifiableToGRPCStatus converts any classified error to a gRPC status. The
 // Kind alone selects the status code, through grpcerr.CodeForKind — the one
