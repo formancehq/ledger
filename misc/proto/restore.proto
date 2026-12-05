@@ -30,9 +30,6 @@ service RestoreService {
   // Idempotent: cancelling a finished or already-cancelled job is a no-op.
   rpc CancelDownload(CancelDownloadRequest) returns (CancelDownloadResponse);
 
-  // ValidateRestore runs integrity checks on the staged backup data.
-  rpc ValidateRestore(ValidateRestoreRequest) returns (stream ValidateRestoreEvent);
-
   // PreviewRestore returns a summary of the staged backup data.
   rpc PreviewRestore(PreviewRestoreRequest) returns (PreviewRestoreResponse);
 
@@ -86,28 +83,6 @@ message CancelDownloadRequest {
 }
 
 message CancelDownloadResponse {}
-
-// ============================================================================
-// Validate Messages
-// ============================================================================
-
-message ValidateRestoreRequest {}
-
-message ValidateRestoreEvent {
-  oneof type {
-    ValidateRestoreError error = 1;
-    ValidateRestoreProgress progress = 2;
-  }
-}
-
-message ValidateRestoreError {
-  string message = 1;
-}
-
-message ValidateRestoreProgress {
-  fixed64 logs_checked = 1;
-  fixed64 total_logs = 2;
-}
 
 // ============================================================================
 // Preview Messages

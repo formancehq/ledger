@@ -58,9 +58,13 @@ The online restore service downloads the manifest and checkpoint files into a
 fresh staging directory, validates file paths through a root-scoped filesystem
 capability, and checks size and hash. A manifest without checkpoint files or
 with legacy incremental exports or a policy sidecar is rejected before staging
-can be finalized. `restore validate` runs Checker and is required by the gRPC
-finalization path. Offline `ledgerctl store bootstrap --validate` runs the same
-Checker, but its flag is optional. A failed offline download can leave partial
+can be finalized. Neither gRPC finalization nor offline `store bootstrap` runs
+Checker. Both paths require a readable source persisted config before
+preparation; offline bootstrap also opens the downloaded Pebble checkpoint and
+reads preview metadata. Neither check verifies business or audit integrity.
+An operator can run
+`ledgerctl store check` after normal startup and before opening client traffic.
+The `ValidateRestore` RPC and its messages have been removed. A failed offline download can leave partial
 staging files; the next attempt resets that directory. Neither path activates
 failed staging.
 

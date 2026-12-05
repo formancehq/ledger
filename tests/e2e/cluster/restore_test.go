@@ -84,27 +84,6 @@ func newRestoreGRPCClient(grpcPort int) (restorepb.RestoreServiceClient, *grpc.C
 	return restorepb.NewRestoreServiceClient(conn), conn, nil
 }
 
-func validateRestoreWithoutErrors(ctx context.Context, client restorepb.RestoreServiceClient) error {
-	stream, err := client.ValidateRestore(ctx, &restorepb.ValidateRestoreRequest{})
-	if err != nil {
-		return fmt.Errorf("starting restore validation: %w", err)
-	}
-
-	var validationErr error
-	for {
-		event, err := stream.Recv()
-		if err == io.EOF {
-			return validationErr
-		}
-		if err != nil {
-			return fmt.Errorf("receiving restore validation event: %w", err)
-		}
-		if event.GetError() != nil && validationErr == nil {
-			validationErr = fmt.Errorf("restore validation failed: %s", event.GetError().GetMessage())
-		}
-	}
-}
-
 var _ = Describe("Restore", Ordered, func() {
 	const (
 		ledgerName     = "restore-ledger"
@@ -577,10 +556,6 @@ var _ = Describe("Restore", Ordered, func() {
 			})
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("already downloaded"))
-		})
-
-		It("should validate the backup without errors", func() {
-			Expect(validateRestoreWithoutErrors(ctx, restoreClient)).To(Succeed())
 		})
 
 		It("should preview the backup", func() {

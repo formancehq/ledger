@@ -16,11 +16,10 @@ func NewCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "restore",
 		Short: "Backup restore operations",
-		Long:  "Upload, validate, preview, and finalize backup restores on a server running in --restore mode",
+		Long:  "Download, preview, and finalize backup restores on a server running in --restore mode",
 	}
 
 	cmd.AddCommand(NewDownloadCommand())
-	cmd.AddCommand(NewValidateCommand())
 	cmd.AddCommand(NewPreviewCommand())
 	cmd.AddCommand(NewFinalizeCommand())
 
