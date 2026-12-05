@@ -60,7 +60,15 @@ func TestClaimTemplateRetryQuotaThroughManagerIntegration(t *testing.T) {
 	require.Equal(t, quota.Spec.Hard, quota.Status.Used)
 	probe := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: "quota-denied-preview"}}
 	err = c.Create(t.Context(), probe, client.DryRunAll)
-	require.True(t, apierrors.IsForbidden(err))
+	if !apierrors.IsForbidden(err) {
+		observed := &corev1.ResourceQuota{}
+		quotaErr := c.Get(t.Context(), client.ObjectKeyFromObject(quota), observed)
+		configMaps := &corev1.ConfigMapList{}
+		listErr := c.List(t.Context(), configMaps, client.InNamespace(cluster.Namespace))
+		t.Logf("quota probe unexpectedly admitted: dry-run error=%v; quota read error=%v; quota resourceVersion=%q hard=%v used=%v; ConfigMap list error=%v count=%d",
+			err, quotaErr, observed.ResourceVersion, observed.Status.Hard, observed.Status.Used, listErr, len(configMaps.Items))
+	}
+	require.True(t, apierrors.IsForbidden(err), "dry-run error: %v", err)
 	require.ErrorContains(t, err, "exceeded quota")
 
 	require.NoError(t, c.Get(t.Context(), clusterKey, cluster))
