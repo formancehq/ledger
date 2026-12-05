@@ -66,22 +66,22 @@ func directionCases() []directionCase {
 	return []directionCase{
 		{
 			name: "Slice",
-			asc:  func() EntityIterator { return NewSliceIterator(entities("a", "b", "c", "d")) },
-			desc: func() ReverseIterator { return NewReverseSliceIterator(entities("a", "b", "c", "d")) },
+			asc:  func() EntityIterator { return Slice[Asc](entities("a", "b", "c", "d")) },
+			desc: func() ReverseIterator { return Slice[Desc](entities("a", "b", "c", "d")) },
 			want: "a,b,c,d",
 		},
 		{
 			name: "And",
 			asc: func() EntityIterator {
-				return NewAndIterator(
-					NewSliceIterator(entities("a", "b", "c", "e")),
-					NewSliceIterator(entities("b", "c", "d", "e")),
+				return And[Asc](
+					Slice[Asc](entities("a", "b", "c", "e")),
+					Slice[Asc](entities("b", "c", "d", "e")),
 				)
 			},
 			desc: func() ReverseIterator {
-				return NewReverseAndIterator(
-					NewReverseSliceIterator(entities("a", "b", "c", "e")),
-					NewReverseSliceIterator(entities("b", "c", "d", "e")),
+				return And[Desc](
+					Slice[Desc](entities("a", "b", "c", "e")),
+					Slice[Desc](entities("b", "c", "d", "e")),
 				)
 			},
 			want: "b,c,e",
@@ -89,15 +89,15 @@ func directionCases() []directionCase {
 		{
 			name: "Or",
 			asc: func() EntityIterator {
-				return NewOrIterator(
-					NewSliceIterator(entities("a", "c", "e")),
-					NewSliceIterator(entities("b", "c", "d")),
+				return Or[Asc](
+					Slice[Asc](entities("a", "c", "e")),
+					Slice[Asc](entities("b", "c", "d")),
 				)
 			},
 			desc: func() ReverseIterator {
-				return NewReverseOrIterator(
-					NewReverseSliceIterator(entities("a", "c", "e")),
-					NewReverseSliceIterator(entities("b", "c", "d")),
+				return Or[Desc](
+					Slice[Desc](entities("a", "c", "e")),
+					Slice[Desc](entities("b", "c", "d")),
 				)
 			},
 			want: "a,b,c,d,e",
@@ -105,15 +105,15 @@ func directionCases() []directionCase {
 		{
 			name: "Not",
 			asc: func() EntityIterator {
-				return NewNotIterator(
-					NewSliceIterator(entities("a", "b", "c", "d", "e")),
-					NewSliceIterator(entities("b", "d")),
+				return Not[Asc](
+					Slice[Asc](entities("a", "b", "c", "d", "e")),
+					Slice[Asc](entities("b", "d")),
 				)
 			},
 			desc: func() ReverseIterator {
-				return NewReverseNotIterator(
-					NewReverseSliceIterator(entities("a", "b", "c", "d", "e")),
-					NewReverseSliceIterator(entities("b", "d")),
+				return Not[Desc](
+					Slice[Desc](entities("a", "b", "c", "d", "e")),
+					Slice[Desc](entities("b", "d")),
 				)
 			},
 			want: "a,c,e",
@@ -121,20 +121,20 @@ func directionCases() []directionCase {
 		{
 			name: "AndOverNot",
 			asc: func() EntityIterator {
-				return NewAndIterator(
-					NewSliceIterator(entities("a", "b", "c", "d", "e")),
-					NewNotIterator(
-						NewSliceIterator(entities("a", "b", "c", "d", "e")),
-						NewSliceIterator(entities("a", "e")),
+				return And[Asc](
+					Slice[Asc](entities("a", "b", "c", "d", "e")),
+					Not[Asc](
+						Slice[Asc](entities("a", "b", "c", "d", "e")),
+						Slice[Asc](entities("a", "e")),
 					),
 				)
 			},
 			desc: func() ReverseIterator {
-				return NewReverseAndIterator(
-					NewReverseSliceIterator(entities("a", "b", "c", "d", "e")),
-					NewReverseNotIterator(
-						NewReverseSliceIterator(entities("a", "b", "c", "d", "e")),
-						NewReverseSliceIterator(entities("a", "e")),
+				return And[Desc](
+					Slice[Desc](entities("a", "b", "c", "d", "e")),
+					Not[Desc](
+						Slice[Desc](entities("a", "b", "c", "d", "e")),
+						Slice[Desc](entities("a", "e")),
 					),
 				)
 			},

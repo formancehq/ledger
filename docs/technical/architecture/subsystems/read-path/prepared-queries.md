@@ -108,7 +108,7 @@ A validation error at FSM time is hash-bound as an `AuditFailure`, so a checker 
    A `LIST` with `reverse` compiles through `CompileReverse` instead, which
    also covers a nil filter with the per-target reverse universe, and pages
    with `PaginateReverse`. An aligned read trims either direction to the
-   main-store horizon (`NewFilterIterator` / `NewFilterReverseIterator`).
+   main-store horizon (`readstore.Filter`).
 
 **List page size.** The shared `internal/query` pagination policy defaults zero
 to 100 and clamps values above 1000 to 1000. HTTP and service gRPC normalize

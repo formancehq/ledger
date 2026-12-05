@@ -83,7 +83,7 @@ func TestAndIterator_OnSkip_FiresOncePerDiscardedCandidate(t *testing.T) {
 	left := &sliceIter{rows: [][]byte{{0x01}, {0x03}, {0x05}}}
 	right := &sliceIter{rows: [][]byte{{0x02}, {0x04}, {0x05}}}
 
-	and := readstore.NewAndIterator(left, right)
+	and := readstore.And[readstore.Asc](left, right)
 
 	var skips int
 
@@ -102,7 +102,7 @@ func TestAndIterator_OnSkip_Disabled_NoPanic(t *testing.T) {
 	left := &sliceIter{rows: [][]byte{{0x01}, {0x02}}}
 	right := &sliceIter{rows: [][]byte{{0x02}, {0x03}}}
 
-	and := readstore.NewAndIterator(left, right) // SetOnSkip never called
+	and := readstore.And[readstore.Asc](left, right) // SetOnSkip never called
 
 	require.True(t, and.Next())
 	assert.Equal(t, []byte{0x02}, and.Current())

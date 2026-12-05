@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
 // The reverted filter is transaction-only; on any other target it must fail to
@@ -15,7 +16,7 @@ func TestCompileRevertedCondition_RejectsNonTransactionTarget(t *testing.T) {
 
 	ctx := &compileCtx{target: commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS}
 
-	_, err := compile(ctx, &commonpb.QueryFilter{
+	_, err := compile[readstore.Asc](ctx, &commonpb.QueryFilter{
 		Filter: &commonpb.QueryFilter_Reverted{
 			Reverted: &commonpb.RevertedCondition{Value: true},
 		},

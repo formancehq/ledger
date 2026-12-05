@@ -17,7 +17,7 @@ func TestAndIterator_SeekRepositionsAllChildren(t *testing.T) {
 	left := newAliasingIter("a", "b", "c", "z")
 	right := newAliasingIter("a", "b", "c")
 
-	it := NewAndIterator(left, right)
+	it := And[Asc](left, right)
 	defer it.Close()
 
 	// Forward pass: intersection is {a,b,c}; the merge then exhausts (left at z,
