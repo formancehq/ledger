@@ -829,10 +829,14 @@ The same admission error now applies to `@every` intervals of zero or less;
 upgraded schedulers disarm such previously stored intervals without rewriting
 them. Positive one-second schedules remain valid and can still fill the limit.
 Clients must replace such expressions; no wire or client rebuild is required.
-Malformed syntax retains its existing audited failure path. Stored schedules,
+It also rejects a `TZ=` or `CRON_TZ=` prefix other than `UTC` followed by a
+space. Invalid expressions return `INVALID_CRON_EXPRESSION`; some are rejected
+at admission with no audit entry, others in apply with an audited failure. Stored schedules,
 audit entries, Raft commands, snapshots and backups keep their existing format
 and apply semantics, including committed schedules accepted by an older leader.
-There is no migration. An upgraded scheduler leaves an impossible stored schedule
+The one exception is a committed `TZ=` or `CRON_TZ=` prefix with no following
+space: older releases panic while applying it, and this release records an
+audited `INVALID_CRON_EXPRESSION` failure. There is no migration. An upgraded scheduler leaves an impossible stored schedule
 disarmed without rewriting it. Old leaders retain the bug during a mixed-version
 window: delete the schedule before rolling, or upgrade every potential leader.
 Already created checkpoints are preserved and must be deleted explicitly if
