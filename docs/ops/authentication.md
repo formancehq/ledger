@@ -80,6 +80,7 @@ ledger:ReadQuery        ledger:WriteQuery
 ledger:ReadCluster      ledger:WriteCluster
 ledger:ExecuteNumscript
 ledger:ReadIndexes      ledger:WriteIndexes
+ledger:ReadLogs
 ```
 
 For index-only delegation, grant `ledger:ReadIndexes` to read ledger-targeted

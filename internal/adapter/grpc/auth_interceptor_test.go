@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
@@ -51,14 +52,17 @@ import (
 type authInterceptorBucketServer struct {
 	servicepb.UnimplementedBucketServiceServer
 
-	barrierCalls     atomic.Int32
-	barrierHasScope  atomic.Bool
-	discoveryCalls   atomic.Int32
-	listIndexesCalls atomic.Int32
-	getLogCalls      atomic.Int32
-	listLogsCalls    atomic.Int32
-	applyCalls       atomic.Int32
-	applyFn          func(context.Context, *servicepb.ApplyRequest) (*domain.ApplyResult, error)
+	barrierCalls       atomic.Int32
+	barrierHasScope    atomic.Bool
+	discoveryCalls     atomic.Int32
+	listIndexesCalls   atomic.Int32
+	getLogCalls        atomic.Int32
+	listLogsCalls      atomic.Int32
+	subscribeLogsCalls atomic.Int32
+	subscribeLogsPanic atomic.Bool
+	subscribeLogsFn    func(*servicepb.SubscribeLogsRequest, servicepb.BucketService_SubscribeLogsServer) error
+	applyCalls         atomic.Int32
+	applyFn            func(context.Context, *servicepb.ApplyRequest) (*domain.ApplyResult, error)
 }
 
 func TestRejectDirectClusterSecret(t *testing.T) {
@@ -230,7 +234,7 @@ func TestPlaintextPeerRejectsForwardedAnonymousCaller(t *testing.T) {
 
 func TestPeerStreamTrustRequiresTLS(t *testing.T) {
 	cfg := internalauth.AuthConfig{Enabled: true, ClusterSecret: "cluster-secret"}
-	interceptor := authStreamInterceptor(cfg, true)
+	interceptor := authStreamInterceptor(cfg, true, defaultStreamAuthRegistry(), noopLogger{})
 	info := &ggrpc.StreamServerInfo{FullMethod: "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"}
 	for _, tc := range []struct {
 		name    string
@@ -275,7 +279,7 @@ func (s *authTestServerStream) SendMsg(any) error            { return nil }
 func (s *authTestServerStream) RecvMsg(any) error            { return nil }
 
 func TestAuthStreamInterceptorGuardsInfrastructureMethodsOnPeerListener(t *testing.T) {
-	interceptor := authStreamInterceptor(internalauth.AuthConfig{Enabled: true, ClusterSecret: "cluster-secret"}, true)
+	interceptor := authStreamInterceptor(internalauth.AuthConfig{Enabled: true, ClusterSecret: "cluster-secret"}, true, defaultStreamAuthRegistry(), noopLogger{})
 	info := &ggrpc.StreamServerInfo{FullMethod: "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"}
 	called := false
 	handler := func(any, ggrpc.ServerStream) error {
@@ -340,6 +344,18 @@ func (s *authInterceptorBucketServer) GetLog(context.Context, *servicepb.GetLogR
 
 func (s *authInterceptorBucketServer) ListLogs(*servicepb.ListLogsRequest, servicepb.BucketService_ListLogsServer) error {
 	s.listLogsCalls.Add(1)
+
+	return nil
+}
+
+func (s *authInterceptorBucketServer) SubscribeLogs(req *servicepb.SubscribeLogsRequest, stream servicepb.BucketService_SubscribeLogsServer) error {
+	s.subscribeLogsCalls.Add(1)
+	if s.subscribeLogsPanic.Load() {
+		panic("sensitive subscription panic")
+	}
+	if s.subscribeLogsFn != nil {
+		return s.subscribeLogsFn(req, stream)
+	}
 
 	return nil
 }
@@ -525,6 +541,14 @@ func TestProfiledRPCAuthDenialsEmitRequestedProfileThroughServerChain(t *testing
 func newAuthInterceptorServer(t *testing.T, mode ServiceAuthPolicy, cfg internalauth.AuthConfig) (*authInterceptorBucketServer, servicepb.BucketServiceClient) {
 	t.Helper()
 
+	server, client, _ := newAuthInterceptorServerWithConn(t, mode, cfg)
+
+	return server, client
+}
+
+func newAuthInterceptorServerWithConn(t *testing.T, mode ServiceAuthPolicy, cfg internalauth.AuthConfig) (*authInterceptorBucketServer, servicepb.BucketServiceClient, *ggrpc.ClientConn) {
+	t.Helper()
+
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
 	server, err := NewServiceServer(mode, cfg, "", 0, noopLogger{}, false, time.Second, nil, true, WithListener(listener))
@@ -545,7 +569,7 @@ func newAuthInterceptorServer(t *testing.T, mode ServiceAuthPolicy, cfg internal
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 
-	return implementation, servicepb.NewBucketServiceClient(conn)
+	return implementation, servicepb.NewBucketServiceClient(conn), conn
 }
 
 func TestRestoreServiceDoesNotInstallPublicJWTAuthorization(t *testing.T) {
@@ -632,11 +656,20 @@ func TestFixedPolicyValidTokenWithoutScopeReturnsPermissionDenied(t *testing.T) 
 
 func TestListLogsAndGetLogKeepDistinctFixedScopes(t *testing.T) {
 	t.Parallel()
+	t.Run("ledger read alone cannot list logs", func(t *testing.T) {
+		t.Parallel()
+		server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, anonymousAuthConfig(internalauth.ScopeLedgersRead))
+		stream, err := client.ListLogs(context.Background(), &servicepb.ListLogsRequest{})
+		require.NoError(t, err)
+		_, err = stream.Recv()
+		require.Equal(t, codes.Unauthenticated, status.Code(err))
+		require.Zero(t, server.listLogsCalls.Load())
+	})
 
-	t.Run("ledger read lists logs but cannot fetch a bucket log", func(t *testing.T) {
+	t.Run("logs read lists logs but cannot fetch a bucket log", func(t *testing.T) {
 		t.Parallel()
 
-		server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, anonymousAuthConfig(internalauth.ScopeLedgersRead))
+		server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, anonymousAuthConfig(internalauth.ScopeLogsRead))
 		stream, err := client.ListLogs(context.Background(), &servicepb.ListLogsRequest{})
 		require.NoError(t, err)
 		_, err = stream.Recv()
@@ -662,6 +695,264 @@ func TestListLogsAndGetLogKeepDistinctFixedScopes(t *testing.T) {
 		require.Equal(t, codes.Unauthenticated, status.Code(err))
 		require.Zero(t, server.listLogsCalls.Load())
 	})
+}
+
+func TestSubscribeLogsRequiresBearerEvenWithAnonymousReadLogs(t *testing.T) {
+	t.Parallel()
+	_, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, anonymousAuthConfig(internalauth.ScopeLogsRead))
+	stream, err := client.SubscribeLogs(context.Background(), &servicepb.SubscribeLogsRequest{})
+	require.NoError(t, err)
+	_, err = stream.Recv()
+	require.Equal(t, codes.Unauthenticated, status.Code(err))
+}
+
+func TestSubscribeLogsRequiresReadLogsFromValidBearer(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name      string
+		grantLogs bool
+		wantCode  codes.Code
+		wantCalls int32
+	}{
+		{name: "valid bearer without ReadLogs", wantCode: codes.PermissionDenied},
+		{name: "valid bearer with ReadLogs", grantLogs: true, wantCode: codes.OK, wantCalls: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, incoming := mutationAuthContext(t)
+			if test.grantLogs {
+				cfg.ScopeMapping[string(internalauth.ScopeClusterWrite)] = []internalauth.Scope{internalauth.ScopeLogsRead}
+			}
+			md, ok := metadata.FromIncomingContext(incoming)
+			require.True(t, ok)
+			ctx := metadata.NewOutgoingContext(t.Context(), md)
+			server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, cfg)
+			stream, err := client.SubscribeLogs(ctx, &servicepb.SubscribeLogsRequest{})
+			require.NoError(t, err)
+			_, err = stream.Recv()
+			if test.wantCode == codes.OK {
+				require.ErrorIs(t, err, io.EOF)
+			} else {
+				require.Equal(t, test.wantCode, status.Code(err))
+			}
+			require.Equal(t, test.wantCalls, server.subscribeLogsCalls.Load())
+		})
+	}
+}
+
+func TestSubscribeLogsHandlerPanicIsRecovered(t *testing.T) {
+	t.Parallel()
+	cfg, incoming := mutationAuthContext(t)
+	cfg.ScopeMapping[string(internalauth.ScopeClusterWrite)] = []internalauth.Scope{internalauth.ScopeLogsRead}
+	md, ok := metadata.FromIncomingContext(incoming)
+	require.True(t, ok)
+	ctx := metadata.NewOutgoingContext(t.Context(), md)
+	server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, cfg)
+	server.subscribeLogsPanic.Store(true)
+
+	stream, err := client.SubscribeLogs(ctx, &servicepb.SubscribeLogsRequest{})
+	require.NoError(t, err)
+	_, err = stream.Recv()
+	require.Equal(t, codes.Internal, status.Code(err))
+	require.ErrorContains(t, err, "internal server error (correlation ID:")
+	require.NotContains(t, err.Error(), "sensitive subscription panic")
+	require.EqualValues(t, 1, server.subscribeLogsCalls.Load())
+}
+
+type contextOnlyServerStream struct {
+	ggrpc.ServerStream
+
+	ctx context.Context
+}
+
+func (s contextOnlyServerStream) Context() context.Context { return s.ctx }
+
+func TestSubscribeLogsUsesValidatedJWTExpirationAsDeadline(t *testing.T) {
+	t.Parallel()
+	cfg, incoming := mutationAuthContext(t)
+	cfg.ScopeMapping[string(internalauth.ScopeClusterWrite)] = []internalauth.Scope{internalauth.ScopeLogsRead}
+	called := false
+	err := authStreamInterceptor(cfg, false, defaultStreamAuthRegistry(), noopLogger{})(nil, contextOnlyServerStream{ctx: incoming},
+		&ggrpc.StreamServerInfo{FullMethod: servicepb.BucketService_SubscribeLogs_FullMethodName, IsServerStream: true},
+		func(_ any, stream ggrpc.ServerStream) error {
+			called = true
+			claims := internalauth.ClaimsFromContext(stream.Context())
+			require.NotNil(t, claims)
+			deadline, ok := stream.Context().Deadline()
+			require.True(t, ok)
+			require.Equal(t, claims.GetExpiration().Time, deadline)
+
+			return nil
+		})
+	require.NoError(t, err)
+	require.True(t, called)
+}
+
+type blockedInitialRequestStream struct {
+	contextOnlyServerStream
+
+	entered  chan struct{}
+	released chan struct{}
+}
+
+func (s *blockedInitialRequestStream) RecvMsg(any) error {
+	close(s.entered)
+	<-s.ctx.Done()
+	close(s.released)
+
+	return s.ctx.Err()
+}
+
+func TestSubscribeLogsJWTExpiryEndsBlockedInitialReceive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg, incoming := mutationAuthContext(t)
+		cfg.ScopeMapping[string(internalauth.ScopeClusterWrite)] = []internalauth.Scope{internalauth.ScopeLogsRead}
+		transportCtx, cancelTransport := context.WithCancel(incoming)
+		defer cancelTransport()
+		stream := &blockedInitialRequestStream{
+			contextOnlyServerStream: contextOnlyServerStream{ctx: transportCtx},
+			entered:                 make(chan struct{}),
+			released:                make(chan struct{}),
+		}
+		result := make(chan error, 1)
+		go func() {
+			defer cancelTransport() // gRPC closes the transport when the interceptor returns.
+			result <- authStreamInterceptor(cfg, false, defaultStreamAuthRegistry(), noopLogger{})(nil, stream,
+				&ggrpc.StreamServerInfo{FullMethod: servicepb.BucketService_SubscribeLogs_FullMethodName, IsServerStream: true},
+				func(_ any, authorized ggrpc.ServerStream) error {
+					return authorized.RecvMsg(&servicepb.SubscribeLogsRequest{})
+				})
+		}()
+		<-stream.entered
+		require.Equal(t, codes.DeadlineExceeded, status.Code(<-result))
+		synctest.Wait()
+		select {
+		case <-stream.released:
+		default:
+			t.Fatal("the initial receive did not exit after the transport closed")
+		}
+	})
+}
+
+func TestSubscribeLogsJWTExpiryClosesInstalledGRPCStreams(t *testing.T) {
+	t.Parallel()
+
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	const keyID = "subscription-expiry-test"
+	cfg := internalauth.AuthConfig{
+		Enabled: true,
+		KeySet: oidc.NewStaticKeySet(jose.JSONWebKey{
+			Key: publicKey, KeyID: keyID, Algorithm: string(jose.EdDSA), Use: "sig",
+		}),
+		ScopeMapping: internalauth.DefaultMapping("ledger"),
+	}
+	server, client, conn := newAuthInterceptorServerWithConn(t, ServiceAuthPolicyPublic, cfg)
+	expiration := time.Unix(time.Now().Add(6*time.Second).Unix(), 0)
+	claims := &oidc.AccessTokenClaims{}
+	claims.Subject = "subscription-expiry-client"
+	claims.Expiration = oidc.FromTime(oidc.Time(expiration.Unix()).AsTime())
+	claims.Scopes = oidc.SpaceDelimitedArray{string(internalauth.ScopeLogsRead)}
+	payload, err := json.Marshal(claims)
+	require.NoError(t, err)
+	signer, err := jose.NewSigner(jose.SigningKey{
+		Algorithm: jose.EdDSA,
+		Key:       &jose.JSONWebKey{Key: privateKey, KeyID: keyID},
+	}, nil)
+	require.NoError(t, err)
+	signed, err := signer.Sign(payload)
+	require.NoError(t, err)
+	token, err := signed.CompactSerialize()
+	require.NoError(t, err)
+
+	releaseSecond := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-releaseSecond:
+		default:
+			close(releaseSecond)
+		}
+	})
+	postExpiryAttempt := make(chan error, 1)
+	server.subscribeLogsFn = func(_ *servicepb.SubscribeLogsRequest, stream servicepb.BucketService_SubscribeLogsServer) error {
+		if err := stream.Send(&commonpb.Log{Sequence: 1}); err != nil {
+			return err
+		}
+		<-releaseSecond
+		err := stream.Send(&commonpb.Log{Sequence: 2})
+		postExpiryAttempt <- err
+
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+	stream, err := client.SubscribeLogs(ctx, &servicepb.SubscribeLogsRequest{})
+	require.NoError(t, err)
+	first, err := stream.Recv()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, first.GetSequence())
+	require.Greater(t, time.Until(expiration), 2*time.Second, "the first response must precede JWT expiry")
+
+	// Open a second real transport stream without sending its initial request.
+	// The generated handler remains blocked in RecvMsg until the interceptor
+	// closes the transport at the JWT deadline.
+	blocked, err := conn.NewStream(ctx, &ggrpc.StreamDesc{ServerStreams: true}, servicepb.BucketService_SubscribeLogs_FullMethodName)
+	require.NoError(t, err)
+	blockedResult := make(chan error, 1)
+	go func() {
+		var log commonpb.Log
+		blockedResult <- blocked.RecvMsg(&log)
+	}()
+
+	_, err = stream.Recv()
+	require.Equal(t, codes.DeadlineExceeded, status.Code(err))
+	require.Equal(t, codes.DeadlineExceeded, status.Code(<-blockedResult))
+	require.Less(t, time.Now(), expiration.Add(2*time.Second), "streams must close at JWT expiry, before the client timeout")
+	close(releaseSecond)
+	select {
+	case err := <-postExpiryAttempt:
+		require.Error(t, err, "the transport must reject a send after JWT expiry")
+	case <-ctx.Done():
+		t.Fatal("server did not attempt the post-expiry send")
+	}
+	_, err = stream.Recv()
+	require.Equal(t, codes.DeadlineExceeded, status.Code(err), "a log sent after expiry must not reach the client")
+	require.EqualValues(t, 1, server.subscribeLogsCalls.Load())
+}
+
+func TestRegisteredStreamAuthHandlerRunsAndCleansUp(t *testing.T) {
+	t.Parallel()
+	called, cleaned := false, false
+	registry, err := newStreamAuthRegistry(StreamAuthHandler{
+		FullMethod: servicepb.BucketService_ListLogs_FullMethodName,
+		Authorize: func(stream ggrpc.ServerStream, cfg internalauth.AuthConfig, peerOnly bool, policy *commonpb.MethodAuthPolicy) (ggrpc.ServerStream, func(), error) {
+			called = true
+			authorized, err := authorizeStreamRPC(stream, cfg, peerOnly, policy)
+
+			return authorized, func() { cleaned = true }, err
+		},
+	})
+	require.NoError(t, err)
+	interceptor := authStreamInterceptor(anonymousAuthConfig(internalauth.ScopeLogsRead), false, registry, noopLogger{})
+	err = interceptor(nil, &authTestServerStream{ctx: context.Background()},
+		&ggrpc.StreamServerInfo{FullMethod: servicepb.BucketService_ListLogs_FullMethodName, IsServerStream: true},
+		func(_ any, _ ggrpc.ServerStream) error {
+			require.True(t, called)
+			require.False(t, cleaned)
+
+			return nil
+		})
+	require.NoError(t, err)
+	require.True(t, cleaned)
+}
+
+func TestDuplicateStreamAuthHandlerRegistrationFails(t *testing.T) {
+	t.Parallel()
+	_, err := NewServiceServer(ServiceAuthPolicyPublic, internalauth.AuthConfig{}, "", 0, noopLogger{}, false, time.Second, nil, true,
+		WithStreamAuthHandler(newSubscribeLogsStreamAuthHandler()))
+	require.ErrorContains(t, err, "duplicate streaming authentication handler")
 }
 
 func TestApplyDynamicPolicyUsesEveryEmbeddedBusinessScope(t *testing.T) {

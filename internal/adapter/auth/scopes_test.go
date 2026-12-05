@@ -18,6 +18,7 @@ func TestDefaultMapping_DefaultService(t *testing.T) {
 	assert.Contains(t, m["ledger:read"], ScopeTransactionsRead)
 	assert.Contains(t, m["ledger:read"], ScopeAccountsRead)
 	assert.Contains(t, m["ledger:read"], ScopeIndexesRead)
+	assert.Contains(t, m["ledger:read"], ScopeLogsRead)
 	assert.Contains(t, m["ledger:write"], ScopeLedgersWrite)
 	assert.Contains(t, m["ledger:write"], ScopeTransactionsWrite)
 	assert.Contains(t, m["ledger:write"], ScopeExecuteNumscript)
@@ -154,6 +155,7 @@ func TestIndexScopesDoNotInheritLedgerGrants(t *testing.T) {
 	assert.NotContains(t, legacyRead, ScopeIndexesRead)
 	assert.False(t, HasScope(legacyRead, ScopeIndexesRead))
 	assert.False(t, HasScope(legacyRead, ScopeOpsRead))
+	assert.True(t, HasScope(legacyRead, ScopeLedgersRead))
 
 	indexOnly := mapping.ExpandScopes([]string{string(ScopeIndexesRead), string(ScopeIndexesWrite)})
 	assert.False(t, HasScope(indexOnly, ScopeLedgersRead))

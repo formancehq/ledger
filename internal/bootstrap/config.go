@@ -165,6 +165,7 @@ type Config struct {
 	HTTPPort               int
 	GRPCPort               int
 	GRPCPeerPort           int
+	MaxLogSubscriptions    int
 	TransportConfig        node.TransportConfig
 	DataDir                string
 	PebbleConfig           dal.Config
@@ -298,6 +299,9 @@ func (c Config) MarshalJSON() ([]byte, error) {
 }
 
 func (c Config) Validate() error {
+	if c.MaxLogSubscriptions < 0 {
+		return fmt.Errorf("--grpc-max-log-subscriptions must be >= 0 (got %d)", c.MaxLogSubscriptions)
+	}
 	if c.ClusterID == "" {
 		return errors.New("--cluster-id is required")
 	}

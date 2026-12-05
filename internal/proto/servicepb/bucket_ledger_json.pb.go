@@ -1510,6 +1510,14 @@ func (x *ListLogsRequest) MarshalJSON() ([]byte, error) {
 	})
 }
 
+func (x *SubscribeLogsRequest) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		AfterSequence uint64 `json:"afterSequence"`
+	}{
+		AfterSequence: x.AfterSequence,
+	})
+}
+
 func (x *GetLogRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		Sequence     uint64 `json:"sequence"`

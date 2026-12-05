@@ -48,6 +48,15 @@ questions until the current product contract establishes their guarantees.
 Missing test coverage alone is not a defect. Every audit finding still requires
 the independent challenge described in `ai-audit-challenge.md`.
 
+## Global gRPC log subscription
+
+`SubscribeLogs` sends a detached redacted `common.Log` projection. Its raw
+source may contain sink or mirror credentials, including in the signed payload
+bytes. The outgoing signature must be absent when redaction or unknown-field
+removal changes the log; unchanged logs may retain their existing envelope.
+Check serialized protobuf output and the unchanged committed source, not just
+the visible Go struct.
+
 ## Atomic HTTP Apply
 
 Atomic HTTP Apply reaches the existing service response signer and preserves returned responseSignature envelopes through its option-aware public log projection, except for addEventsSink and mirror-ledger creation. Those logs use detached redacted configurations and omit their signatures because the signed protobuf payload contains reusable credentials. The committed log and service signature remain unchanged. Visible JSON is not a lossless protobuf codec: for remaining logs, authenticate exact SignedLog payload bytes, decode them, and compare their public projection rather than reconstructing a Log from ambiguous JSON types. Post-commit signing/encoding failures do not roll back business effects.

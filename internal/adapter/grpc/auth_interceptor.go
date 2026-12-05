@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"crypto/subtle"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -106,7 +107,7 @@ func authUnaryInterceptor(cfg internalauth.AuthConfig, peerOnly bool) ggrpc.Unar
 	}
 }
 
-func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool) ggrpc.StreamServerInterceptor {
+func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool, registry *streamAuthRegistry, logger logging.Logger) ggrpc.StreamServerInterceptor {
 	return func(srv any, stream ggrpc.ServerStream, info *ggrpc.StreamServerInfo, handler ggrpc.StreamHandler) error {
 		ctx := stream.Context()
 		if peerOnly {
@@ -128,28 +129,79 @@ func authStreamInterceptor(cfg internalauth.AuthConfig, peerOnly bool) ggrpc.Str
 			return handler(srv, &authServerStream{ServerStream: stream, ctx: ctx})
 		}
 
-		ctx, err = evaluatePeerOrUserCredentials(ctx, cfg, peerOnly)
-		if err != nil {
-			return err
-		}
 		stream = &authServerStream{ServerStream: stream, ctx: ctx}
-
-		switch typed := policy.GetPolicy().(type) {
-		case *commonpb.MethodAuthPolicy_FixedScope:
-			scope, err := authScope(typed.FixedScope)
+		if custom, ok := registry.handler(info.FullMethod); ok {
+			authorized, cleanup, err := custom.Authorize(stream, cfg, peerOnly, policy)
 			if err != nil {
 				return err
 			}
-			if err := internalauth.AuthorizeGRPC(ctx, scope); err != nil {
-				return err
+			if authorized == nil {
+				return status.Error(codes.Internal, "streaming authentication handler returned no stream")
 			}
-		case *commonpb.MethodAuthPolicy_DynamicResolver:
-			return status.Errorf(codes.Internal, "dynamic resolver %s is not valid for a streaming RPC", typed.DynamicResolver)
-		default:
-			return status.Error(codes.Internal, "RPC authentication policy is missing")
+			if cleanup != nil {
+				defer cleanup()
+			}
+
+			return runAuthorizedStreamHandler(srv, authorized, handler, logger)
+		}
+		authorized, err := authorizeStreamRPC(stream, cfg, peerOnly, policy)
+		if err != nil {
+			return err
 		}
 
+		return handler(srv, authorized)
+	}
+}
+
+// A derived authorization deadline does not cancel gRPC's transport context.
+// Returning from the interceptor closes the transport stream, including a
+// generated handler blocked in its initial RecvMsg. The handler runs outside
+// the outer recovery interceptor's goroutine, so recover its panics here.
+func runAuthorizedStreamHandler(srv any, stream ggrpc.ServerStream, handler ggrpc.StreamHandler, logger logging.Logger) error {
+	ctx := stream.Context()
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		return handler(srv, stream)
+	}
+
+	result := make(chan error, 1)
+	go func() {
+		var err error
+		defer func() {
+			if r := recover(); r != nil {
+				err = handlePanic(ctx, logger, r, debug.Stack())
+			}
+			result <- err
+		}()
+		err = handler(srv, stream)
+	}()
+	select {
+	case err := <-result:
+		return err
+	case <-ctx.Done():
+		return status.FromContextError(ctx.Err()).Err()
+	}
+}
+
+func authorizeStreamRPC(stream ggrpc.ServerStream, cfg internalauth.AuthConfig, peerOnly bool, policy *commonpb.MethodAuthPolicy) (ggrpc.ServerStream, error) {
+	ctx, err := evaluatePeerOrUserCredentials(stream.Context(), cfg, peerOnly)
+	if err != nil {
+		return nil, err
+	}
+	switch typed := policy.GetPolicy().(type) {
+	case *commonpb.MethodAuthPolicy_FixedScope:
+		scope, err := authScope(typed.FixedScope)
+		if err != nil {
+			return nil, err
+		}
+		if err := internalauth.AuthorizeGRPC(ctx, scope); err != nil {
+			return nil, err
+		}
+
+		return &authServerStream{ServerStream: stream, ctx: ctx}, nil
+	case *commonpb.MethodAuthPolicy_DynamicResolver:
+		return nil, status.Errorf(codes.Internal, "dynamic resolver %s is not valid for a streaming RPC", typed.DynamicResolver)
+	default:
+		return nil, status.Error(codes.Internal, "RPC authentication policy is missing")
 	}
 }
 
@@ -331,6 +383,8 @@ func authScope(scope commonpb.AuthScope) (internalauth.Scope, error) {
 	switch scope {
 	case commonpb.AuthScope_AUTH_SCOPE_LEDGER_READ:
 		return internalauth.ScopeLedgersRead, nil
+	case commonpb.AuthScope_AUTH_SCOPE_LOGS_READ:
+		return internalauth.ScopeLogsRead, nil
 	case commonpb.AuthScope_AUTH_SCOPE_LEDGER_WRITE:
 		return internalauth.ScopeLedgersWrite, nil
 	case commonpb.AuthScope_AUTH_SCOPE_TRANSACTION_READ:

@@ -7,6 +7,7 @@ import (
 	"io"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -75,9 +76,15 @@ type BucketServiceServerImpl struct {
 	applyDuration         metric.Float64Histogram
 	forwarder             nodeForwarder
 	checkpointStores      checkpointStoreCache
+	subscribeMu           sync.Mutex
+	activeSubscriptions   int
+	maxLogSubscriptions   int
 }
 
-func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info) servicepb.BucketServiceServer {
+func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, maxLogSubscriptions int) servicepb.BucketServiceServer {
+	if maxLogSubscriptions == 0 {
+		maxLogSubscriptions = defaultMaxLogSubscriptions
+	}
 	meter := meterProvider.Meter("grpc")
 	applyDuration, _ := meter.Float64Histogram("grpc.apply.duration",
 		metric.WithUnit("s"),
@@ -101,6 +108,7 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		info:                  info,
 		applyDuration:         applyDuration,
 		forwarder:             nodeForwarder{node: n, servicePool: servicePool},
+		maxLogSubscriptions:   maxLogSubscriptions,
 	}
 }
 
@@ -1345,6 +1353,38 @@ func profileToMetadata(profile *query.QueryProfile) metadata.MD {
 }
 
 func RegisterBucketService(registrar ggrpc.ServiceRegistrar, ledgerServiceServer servicepb.BucketServiceServer) {
+	if impl, ok := ledgerServiceServer.(*BucketServiceServerImpl); ok {
+		// The generated handler receives the first request before calling
+		// SubscribeLogs. Reserve capacity around that receive as well.
+		desc := servicepb.BucketService_ServiceDesc
+		desc.Streams = append([]ggrpc.StreamDesc(nil), desc.Streams...)
+		found := false
+		for i := range desc.Streams {
+			if desc.Streams[i].StreamName != "SubscribeLogs" {
+				continue
+			}
+			found = true
+			handler := desc.Streams[i].Handler
+			desc.Streams[i].Handler = func(srv any, stream ggrpc.ServerStream) error {
+				release, err := impl.acquireLogSubscriptionSlot()
+				if err != nil {
+					return err
+				}
+				defer release()
+				ctx := context.WithValue(stream.Context(), subscriptionSlotKey{}, true)
+
+				return handler(srv, &authServerStream{ServerStream: stream, ctx: ctx})
+			}
+
+			break
+		}
+		if !found {
+			panic("BucketService descriptor is missing SubscribeLogs")
+		}
+		registrar.RegisterService(&desc, ledgerServiceServer)
+
+		return
+	}
 	servicepb.RegisterBucketServiceServer(registrar, ledgerServiceServer)
 }
 

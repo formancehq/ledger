@@ -7137,6 +7137,73 @@ func NewListLogsRequestListReader(s []*ListLogsRequest) ListLogsRequestListReade
 	return listLogsRequestListReadonly(s)
 }
 
+// SubscribeLogsRequestReader provides read-only access to SubscribeLogsRequest.
+// Call Mutate() to obtain a mutable clone.
+type SubscribeLogsRequestReader interface {
+	GetAfterSequence() uint64
+	Mutate() *SubscribeLogsRequest
+}
+
+type subscribeLogsRequestReadonly SubscribeLogsRequest
+
+func (r *subscribeLogsRequestReadonly) GetAfterSequence() uint64 {
+	return (*SubscribeLogsRequest)(r).GetAfterSequence()
+}
+
+func (r *subscribeLogsRequestReadonly) Mutate() *SubscribeLogsRequest {
+	return (*SubscribeLogsRequest)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this SubscribeLogsRequest.
+func (m *SubscribeLogsRequest) AsReader() SubscribeLogsRequestReader {
+	if m == nil {
+		return nil
+	}
+	return (*subscribeLogsRequestReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this SubscribeLogsRequest.
+func (m *SubscribeLogsRequest) Mutate() *SubscribeLogsRequest {
+	return m.CloneVT()
+}
+
+// SubscribeLogsRequestListReader provides read-only iteration over []*SubscribeLogsRequest.
+type SubscribeLogsRequestListReader interface {
+	Len() int
+	Get(i int) SubscribeLogsRequestReader
+	Range(yield func(int, SubscribeLogsRequestReader) bool)
+}
+
+type subscribeLogsRequestListReadonly []*SubscribeLogsRequest
+
+func (l subscribeLogsRequestListReadonly) Len() int { return len(l) }
+
+func (l subscribeLogsRequestListReadonly) Get(i int) SubscribeLogsRequestReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l subscribeLogsRequestListReadonly) Range(yield func(int, SubscribeLogsRequestReader) bool) {
+	for i, v := range l {
+		var r SubscribeLogsRequestReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewSubscribeLogsRequestListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewSubscribeLogsRequestListReader(s []*SubscribeLogsRequest) SubscribeLogsRequestListReader {
+	return subscribeLogsRequestListReadonly(s)
+}
+
 // GetLogRequestReader provides read-only access to GetLogRequest.
 // Call Mutate() to obtain a mutable clone.
 type GetLogRequestReader interface {
