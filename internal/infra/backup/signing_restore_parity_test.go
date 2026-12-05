@@ -13,15 +13,43 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/application/check"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+// The second algorithm is deliberately not admissible yet. This fixture
+// exercises checkpoint preservation of its future row format directly.
+func TestBackup_VersionedSigningKeyCheckpointParity(t *testing.T) {
+	t.Parallel()
+	const bucketID = "versioned-signing-key"
+	storage := newInMemoryBackupStorage()
+	_, source, _ := newCreationTestMachine(t)
+	key := keystore.PublicKey{Algorithm: signaturepb.Algorithm(1), Bytes: bytes.Repeat([]byte{0xa5}, 2048)}
+	batch := source.OpenWriteSession()
+	require.NoError(t, state.SaveVersionedSigningKey(batch, "future", key, "parent"))
+	require.NoError(t, batch.Commit())
+	require.NoError(t, source.Flush())
+	_, err := RunBackup(t.Context(), logging.Testing(), source, storage, bucketID, "full")
+	require.NoError(t, err)
+	manifest, err := ReadManifest(t.Context(), storage, ManifestKey(bucketID))
+	require.NoError(t, err)
+	restored := restoreAuditKeyCheckpoint(t, storage, manifest)
+	handle, err := restored.NewDirectReadHandle()
+	require.NoError(t, err)
+	defer func() { require.NoError(t, handle.Close()) }()
+	keys, malformed, err := query.ReadSigningKeys(handle)
+	require.NoError(t, err)
+	require.Empty(t, malformed)
+	require.Equal(t, query.SigningKeyEntry{Algorithm: key.Algorithm, PublicKey: key.Bytes, ParentKeyID: "parent"}, keys["future"])
+}
 
 func TestBackup_UncommittedRejectionKeepsHLCParityAfterSecondCheckpoint(t *testing.T) {
 	t.Parallel()

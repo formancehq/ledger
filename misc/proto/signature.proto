@@ -4,6 +4,12 @@ package signature;
 
 option go_package = "github.com/formancehq/ledger/v3/internal/proto/signaturepb";
 
+// Zero preserves the algorithm of every v3.0 envelope. New values must not be
+// emitted until every voter and verifier understands their persisted format.
+enum Algorithm {
+  ALGORITHM_ED25519 = 0;
+}
+
 // SignedApplyBatch is the opaque envelope for a signed client batch.
 // The client serializes its ApplyBatch (the atomic unit: ordered requests
 // + idempotency key), signs those exact bytes, and ships
@@ -16,8 +22,9 @@ option go_package = "github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 // whole is authentic, integrity-protected, and non-repudiable.
 message SignedApplyBatch {
   string key_id = 1;    // ID of the public key used to sign
-  bytes signature = 2;  // Ed25519 signature (64 bytes)
+  bytes signature = 2;  // Signature bytes (64 bytes for Ed25519)
   bytes payload = 3;    // Exact serialized ApplyBatch bytes signed by the client
+  Algorithm algorithm = 4; // Absent on v3.0 envelopes; zero means Ed25519
 }
 
 // SignedLog is the opaque envelope for a server-signed response Log.
@@ -27,6 +34,7 @@ message SignedApplyBatch {
 // public key (obtained via Discovery RPC).
 message SignedLog {
   string key_id = 1;    // Identifier (SHA256 fingerprint of server public key)
-  bytes signature = 2;  // Ed25519 signature (64 bytes)
+  bytes signature = 2;  // Signature bytes (64 bytes for Ed25519)
   bytes payload = 3;    // Exact serialized Log bytes that were signed
+  Algorithm algorithm = 4; // Absent on v3.0 envelopes; zero means Ed25519
 }

@@ -8,7 +8,8 @@ commit and a registered response path.
 ## Evidence contract
 
 Trace `server_bucket.go` response decoration, `ResponseSigner.SignLog`, the
-`SignedLog` envelope, Discovery's response key, and the actual `ledgerctl`
+`SignedLog` envelope, Discovery's legacy Ed25519 key and repeated algorithm
+list, the request's response-algorithm selector, and the actual `ledgerctl`
 verification call sites. Identify the committed log, the bytes in the envelope,
 the visible log, and the trusted public key separately. `SignLog` clones a log,
 clears `response_signature`, then marshals and signs the clone.
@@ -25,6 +26,13 @@ configuration, caller, exact mutation, accepted or rejected result, and the
 client action after verification. Check whether a path is reachable before
 calling a missing signature a product defect. A disabled verification flag is
 an explicit trust choice.
+
+For algorithm selection, distinguish a new server's pre-execution refusal of an
+unavailable nonzero signer from an old server that ignores the additive field.
+The latter can return a valid Ed25519 envelope or no signature; the client
+must require an envelope with the requested algorithm. When several signers
+are configured, compare each advertised key with an actual signature and
+keep the legacy Discovery field tied to Ed25519.
 
 The command-level regression oracle includes transaction set-metadata and
 delete-metadata acknowledgements and numscript save's returned name/version.

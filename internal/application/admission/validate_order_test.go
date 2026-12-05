@@ -13,6 +13,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
 func TestValidateOrder_AccountTypeFactBounds(t *testing.T) {
@@ -1471,6 +1472,16 @@ func TestValidateOrderSigningKey(t *testing.T) {
 		{
 			name:  "valid 32-byte public key",
 			order: registerOrder(bytes.Repeat([]byte{0x11}, 32)),
+		},
+		{
+			name: "unknown algorithm rejected before Raft",
+			order: func() *raftcmdpb.Order {
+				order := registerOrder(bytes.Repeat([]byte{0x11}, 32))
+				order.GetSystemScoped().GetRegisterSigningKey().Algorithm = signaturepb.Algorithm(1)
+
+				return order
+			}(),
+			wantErr: ErrSigningAlgorithmUnsupported,
 		},
 		{
 			name:    "nil public key rejected",

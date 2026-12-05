@@ -27,6 +27,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -1673,6 +1674,21 @@ func TestResolveBatch(t *testing.T) {
 
 		_, err := adm.resolveBatch(context.Background(), signedBatchRequest(t, req, "unknown-key", privKey))
 		require.ErrorIs(t, err, signing.ErrUnknownKeyID)
+	})
+
+	t.Run("key algorithm cannot be selected by the envelope", func(t *testing.T) {
+		t.Parallel()
+		store := createTestStore(t)
+		adm, _ := createTestAdmission(t, store)
+		pubKey, privKey := generateTestKeyPair(t)
+		adm.keyStore.AddKey("my-key", keystore.PublicKey{
+			Algorithm: signaturepb.Algorithm(1), Bytes: pubKey,
+		}, "")
+		req := &servicepb.Request{Type: &servicepb.Request_CreateLedger{
+			CreateLedger: &servicepb.CreateLedgerRequest{Name: "test"},
+		}}
+		_, err := adm.resolveBatch(context.Background(), signedBatchRequest(t, req, "my-key", privKey))
+		require.ErrorIs(t, err, signing.ErrKeyAlgorithmMismatch)
 	})
 
 	t.Run("invalid signature rejected", func(t *testing.T) {

@@ -10,10 +10,53 @@ import (
 )
 
 var (
-	ErrInvalidSignature = errors.New("invalid signature")
-	ErrMissingSignature = errors.New("missing signature")
-	ErrUnknownKeyID     = errors.New("unknown key ID")
+	ErrInvalidSignature          = errors.New("invalid signature")
+	ErrMissingSignature          = errors.New("missing signature")
+	ErrUnknownKeyID              = errors.New("unknown key ID")
+	ErrUnsupportedAlgorithm      = errors.New("unsupported signing algorithm")
+	ErrKeyAlgorithmMismatch      = errors.New("signing key algorithm does not match envelope")
+	ErrResponseAlgorithmMismatch = errors.New("response algorithm does not match request")
 )
+
+// verifier is the complete validation contract for one public-key algorithm.
+// Additions are compiled into every voter; no node-local plugin or configuration
+// may affect verification of a committed proposal.
+type verifier struct {
+	validPublicKey func([]byte) bool
+	validSignature func([]byte) bool
+	verify         func(publicKey, payload, signature []byte) bool
+}
+
+func verifierFor(algorithm signaturepb.Algorithm) (verifier, bool) {
+	switch algorithm {
+	case signaturepb.Algorithm_ALGORITHM_ED25519:
+		return verifier{
+			validPublicKey: func(key []byte) bool { return len(key) == ed25519.PublicKeySize },
+			validSignature: func(sig []byte) bool { return len(sig) == ed25519.SignatureSize },
+			verify: func(publicKey, payload, signature []byte) bool {
+				return ed25519.Verify(publicKey, payload, signature)
+			},
+		}, true
+	default:
+		return verifier{}, false
+	}
+}
+
+// Supported reports algorithms with an implemented verifier. Zero is Ed25519
+// so envelopes written by v3.0 remain valid without rewriting.
+func Supported(algorithm signaturepb.Algorithm) bool {
+	_, ok := verifierFor(algorithm)
+
+	return ok
+}
+
+// ValidPublicKey checks an algorithm-specific public-key encoding. Unknown
+// algorithms are never treated as Ed25519, even if they use 32-byte keys.
+func ValidPublicKey(algorithm signaturepb.Algorithm, publicKey []byte) bool {
+	v, ok := verifierFor(algorithm)
+
+	return ok && v.validPublicKey(publicKey)
+}
 
 // Sign serializes an ApplyBatch and returns a SignedApplyBatch envelope
 // carrying the exact bytes signed by the client. The returned envelope is
@@ -34,22 +77,30 @@ func Sign(batch *servicepb.ApplyBatch, keyID string, privateKey ed25519.PrivateK
 	}, nil
 }
 
-// Verify checks the Ed25519 signature on a SignedApplyBatch envelope.
+// Verify checks the signature on a SignedApplyBatch envelope.
 // It verifies the exact bytes provided by the client; no re-serialization.
-func Verify(sr *signaturepb.SignedApplyBatch, publicKey ed25519.PublicKey) error {
+func Verify(sr *signaturepb.SignedApplyBatch, publicKey []byte) error {
 	if sr == nil {
 		return ErrMissingSignature
+	}
+	v, ok := verifierFor(sr.GetAlgorithm())
+	if !ok {
+		return fmt.Errorf("%w: %d", ErrUnsupportedAlgorithm, sr.GetAlgorithm())
 	}
 
 	if len(sr.GetPayload()) == 0 {
 		return fmt.Errorf("%w: empty payload", ErrInvalidSignature)
 	}
 
-	if len(sr.GetSignature()) != ed25519.SignatureSize {
+	if !v.validPublicKey(publicKey) {
+		return fmt.Errorf("%w: invalid public key length %d", ErrInvalidSignature, len(publicKey))
+	}
+
+	if !v.validSignature(sr.GetSignature()) {
 		return fmt.Errorf("%w: invalid signature length %d", ErrInvalidSignature, len(sr.GetSignature()))
 	}
 
-	if !ed25519.Verify(publicKey, sr.GetPayload(), sr.GetSignature()) {
+	if !v.verify(publicKey, sr.GetPayload(), sr.GetSignature()) {
 		return ErrInvalidSignature
 	}
 

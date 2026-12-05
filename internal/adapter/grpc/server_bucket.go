@@ -37,6 +37,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -68,7 +69,7 @@ type BucketServiceServerImpl struct {
 	readStore             *readstore.Store
 	attrs                 *attributes.Attributes
 	sharedState           *state.SharedState
-	responseSigner        *signing.ResponseSigner
+	responseSigners       map[signaturepb.Algorithm]signing.ResponseSigningKey
 	queryProfileThreshold time.Duration
 	clusterID             string
 	info                  version.Info
@@ -77,7 +78,26 @@ type BucketServiceServerImpl struct {
 	checkpointStores      checkpointStoreCache
 }
 
-func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info) servicepb.BucketServiceServer {
+func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, additionalResponseSigners ...signing.ResponseSigningKey) servicepb.BucketServiceServer {
+	if responseSigner == nil && len(additionalResponseSigners) != 0 {
+		panic("Ed25519 response signer required while another algorithm is configured")
+	}
+	responseSigners := make(map[signaturepb.Algorithm]signing.ResponseSigningKey)
+	if responseSigner != nil {
+		responseSigners[responseSigner.Algorithm()] = responseSigner
+	}
+	for _, signer := range additionalResponseSigners {
+		if signer == nil {
+			panic("nil response signer")
+		}
+		if !signing.ValidPublicKey(signer.Algorithm(), signer.PublicKeyBytes()) {
+			panic("unsupported response signing algorithm or public key")
+		}
+		if _, duplicate := responseSigners[signer.Algorithm()]; duplicate {
+			panic("duplicate response signing algorithm")
+		}
+		responseSigners[signer.Algorithm()] = signer
+	}
 	meter := meterProvider.Meter("grpc")
 	applyDuration, _ := meter.Float64Histogram("grpc.apply.duration",
 		metric.WithUnit("s"),
@@ -95,7 +115,7 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		readStore:             rs,
 		attrs:                 attrs,
 		sharedState:           sharedState,
-		responseSigner:        responseSigner,
+		responseSigners:       responseSigners,
 		queryProfileThreshold: queryProfileThreshold,
 		clusterID:             clusterID,
 		info:                  info,
@@ -138,6 +158,14 @@ func (impl *BucketServiceServerImpl) Apply(ctx context.Context, req *servicepb.A
 // apply is the Apply handler body. It reports the batch size through
 // batchSize as soon as it is known, so the caller records it on every exit.
 func (impl *BucketServiceServerImpl) apply(ctx context.Context, req *servicepb.ApplyRequest, batchSize *int) (*servicepb.ApplyResponse, error) {
+	responseAlgorithm := req.GetResponseSignatureAlgorithm()
+	if !signing.Supported(responseAlgorithm) {
+		return nil, status.Errorf(codes.FailedPrecondition, "unsupported response signing algorithm: %d", req.GetResponseSignatureAlgorithm())
+	}
+	responseSigner := impl.responseSigners[responseAlgorithm]
+	if responseAlgorithm != signaturepb.Algorithm_ALGORITHM_ED25519 && (responseSigner == nil || req.GetSkipResponse()) {
+		return nil, status.Errorf(codes.FailedPrecondition, "requested response signing algorithm %d is unavailable", responseAlgorithm)
+	}
 	ctx, err := impl.adoptForwardedSnapshotIfTrusted(ctx, req)
 	if err != nil {
 		return nil, err
@@ -181,10 +209,13 @@ func (impl *BucketServiceServerImpl) apply(ctx context.Context, req *servicepb.A
 	skipResponse := req.GetSkipResponse()
 
 	if !skipResponse {
-		// Sign response logs with server Ed25519 key
-		if impl.responseSigner != nil {
+		if responseSigner != nil {
 			for _, log := range logs {
-				log.ResponseSignature = impl.responseSigner.SignLog(log)
+				signed := responseSigner.SignLog(log)
+				if signed == nil || signed.GetAlgorithm() != responseAlgorithm || signed.GetKeyId() != responseSigner.KeyID() {
+					return nil, status.Error(codes.Internal, "response signer returned an invalid envelope")
+				}
+				log.ResponseSignature = signed
 			}
 		}
 	}
@@ -1262,12 +1293,18 @@ func (impl *BucketServiceServerImpl) Discovery(_ context.Context, _ *servicepb.D
 			ProtocolVersion: grpcprotocol.Version,
 		},
 	}
-	if impl.responseSigner != nil {
-		resp.ResponseSigning = &servicepb.ResponseSigningInfo{
-			PublicKey: impl.responseSigner.PublicKey(),
-			KeyId:     impl.responseSigner.KeyID(),
+	for algorithm, signer := range impl.responseSigners {
+		info := &servicepb.ResponseSigningInfo{
+			PublicKey: signer.PublicKeyBytes(), KeyId: signer.KeyID(), Algorithm: algorithm,
+		}
+		resp.ResponseSigningKeys = append(resp.ResponseSigningKeys, info)
+		if algorithm == signaturepb.Algorithm_ALGORITHM_ED25519 {
+			resp.ResponseSigning = info
 		}
 	}
+	sort.Slice(resp.GetResponseSigningKeys(), func(i, j int) bool {
+		return resp.GetResponseSigningKeys()[i].GetAlgorithm() < resp.GetResponseSigningKeys()[j].GetAlgorithm()
+	})
 
 	return resp, nil
 }
