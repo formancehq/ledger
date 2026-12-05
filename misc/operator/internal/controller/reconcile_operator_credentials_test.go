@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"testing"
 
@@ -147,59 +146,6 @@ func TestResolveMatchedClustersRestrictsOperatorCredentialsToOwner(t *testing.T)
 	matched, err = r.resolveMatchedClusters(context.Background(), credentials)
 	require.NoError(t, err)
 	require.Len(t, matched, 2)
-}
-
-func TestValidateCredentialsAuthCompatibilityRejectsExplicitDisable(t *testing.T) {
-	scheme := authKeysScheme(t)
-	cluster := authEnabledCluster("ledger", "tenant-a", map[string]string{"tier": "gold"})
-	*cluster.Spec.Auth.Enabled = false
-	credentials := matchingCredentials("user-credentials", map[string]string{"tier": "gold"}, false, "", "")
-	r := &ClusterReconciler{
-		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, credentials).Build(),
-		Scheme: scheme,
-	}
-
-	err := r.validateCredentialsAuthCompatibility(context.Background(), cluster)
-	require.ErrorContains(t, err, `auth.enabled=false conflicts with Credentials "user-credentials"`)
-}
-
-func TestValidateCredentialsAuthCompatibilityAllowsOperatorCredentialCleanup(t *testing.T) {
-	scheme := authKeysScheme(t)
-	cluster := authEnabledCluster("ledger", "tenant-a", map[string]string{"tier": "gold"})
-	*cluster.Spec.Auth.Enabled = false
-	credentials := matchingCredentials(operatorCredentialsName(cluster), map[string]string{"tier": "gold"}, false, "", "")
-	credentials.Labels = map[string]string{labelOperatorCredential: operatorCredentialsSelectorValue(cluster), labelManagedBy: "ledger-operator"}
-	credentials.Annotations = map[string]string{annotationOperatorCluster: cluster.Namespace + "/" + cluster.Name}
-	r := &ClusterReconciler{
-		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, credentials).Build(),
-		Scheme: scheme,
-	}
-
-	require.NoError(t, r.validateCredentialsAuthCompatibility(context.Background(), cluster))
-}
-
-func TestValidateCredentialsAuthCompatibilityReturnsRetryableListError(t *testing.T) {
-	scheme := authKeysScheme(t)
-	cluster := authEnabledCluster("ledger", "tenant-a", nil)
-	*cluster.Spec.Auth.Enabled = false
-	expected := errors.New("apiserver unavailable")
-	base := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).Build()
-	r := &ClusterReconciler{
-		Client: interceptor.NewClient(base, interceptor.Funcs{
-			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-				if _, ok := list.(*ledgerv1alpha1.CredentialsList); ok {
-					return expected
-				}
-
-				return c.List(ctx, list, opts...)
-			},
-		}),
-		Scheme: scheme,
-	}
-
-	err := r.validateCredentialsAuthCompatibility(context.Background(), cluster)
-	require.ErrorIs(t, err, expected)
-	require.ErrorIs(t, err, errCredentialsAuthValidationUnavailable)
 }
 
 func TestReconcileOperatorCredentialsDeletesWhenAuthDisabled(t *testing.T) {

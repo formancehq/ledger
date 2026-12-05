@@ -357,6 +357,26 @@ func TestReconcileAuthKeys_TransientNonDistribution_AuthDisabled_NotPending(t *t
 		"auth-keys ConfigMap must be deleted for an auth-disabled cluster")
 }
 
+func TestReconcileAuthKeys_ExplicitDisableIgnoresGlobalCredentials(t *testing.T) {
+	t.Parallel()
+	const namespace = "ledger-v3"
+	disabled := false
+	cluster := &ledgerv1alpha1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "benchmark", Namespace: namespace},
+		Spec: ledgerv1alpha1.ClusterSpec{
+			Auth: &ledgerv1alpha1.AuthorizationConfig{Enabled: &disabled},
+		},
+	}
+	credentials := matchingCredentials("shared", map[string]string{}, false, "", "")
+	scheme := authKeysScheme(t)
+	r := &ClusterReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(credentials).Build(), Scheme: scheme}
+
+	keys, pending, err := r.reconcileAuthKeys(t.Context(), cluster)
+	require.NoError(t, err)
+	require.Empty(t, keys)
+	require.False(t, pending.pending())
+}
+
 // TestReconcileAuthKeys_IssuerBacked_AllUnresolved_NotPending is the regression
 // for the EN-1487 P1 finding: an OIDC-issuer-backed Cluster (auth enabled, issuer
 // set, no Ed25519 keys required) whose matching Credentials are ALL unresolved must

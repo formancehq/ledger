@@ -47,6 +47,28 @@ func TestReconcile_EvenReplicas(t *testing.T) {
 	assert.True(t, apierrors.IsNotFound(err), "StatefulSet should not be created with even replicas: %v", err)
 }
 
+func TestReconcile_ExplicitAuthDisableWithGlobalCredentials(t *testing.T) {
+	ns := createTestNamespace(t)
+	credentials := matchingCredentials("global-auth-disable-"+ns, map[string]string{}, false, "", "")
+	require.NoError(t, k8sClient.Create(ctx, credentials))
+	t.Cleanup(func() { require.NoError(t, k8sClient.Delete(ctx, credentials)) })
+	cluster := newCluster("auth-disabled-global-credentials", ns)
+	disabled := false
+	cluster.Spec.Auth = &ledgerv1alpha1.AuthorizationConfig{Enabled: &disabled}
+	require.NoError(t, k8sClient.Create(ctx, cluster))
+
+	requireEventually(t, func() bool {
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: cluster.Name, Namespace: ns}, cluster); err != nil {
+			return false
+		}
+		condition := meta.FindStatusCondition(cluster.Status.Conditions, "ConfigValid")
+		return condition != nil && condition.Status == metav1.ConditionTrue
+	}, "explicitly disabled auth should remain valid with globally matching Credentials")
+	requireEventually(t, func() bool {
+		return k8sClient.Get(ctx, types.NamespacedName{Name: "ledger-" + cluster.Name, Namespace: ns}, &appsv1.StatefulSet{}) == nil
+	}, "auth-disabled Cluster should provision its StatefulSet")
+}
+
 func TestReconcile_InitiallyDisabledRequiresRunningCluster(t *testing.T) {
 	ns := createTestNamespace(t)
 	cluster := newCluster("initial-disabled", ns)
