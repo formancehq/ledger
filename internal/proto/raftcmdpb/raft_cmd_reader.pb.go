@@ -125,6 +125,7 @@ type OrderTechnicalReader interface {
 	GetInputsResolutionHash() []byte
 	GetPreloadUnavailable() bool
 	GetRevertTargetDigest() []byte
+	GetInputObservations() InputObservationListReader
 	Mutate() *OrderTechnical
 }
 
@@ -144,6 +145,10 @@ func (r *orderTechnicalReadonly) GetPreloadUnavailable() bool {
 
 func (r *orderTechnicalReadonly) GetRevertTargetDigest() []byte {
 	return bytes.Clone((*OrderTechnical)(r).GetRevertTargetDigest())
+}
+
+func (r *orderTechnicalReadonly) GetInputObservations() InputObservationListReader {
+	return NewInputObservationListReader((*OrderTechnical)(r).GetInputObservations())
 }
 
 func (r *orderTechnicalReadonly) Mutate() *OrderTechnical {
@@ -198,6 +203,98 @@ func (l orderTechnicalListReadonly) Range(yield func(int, OrderTechnicalReader) 
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewOrderTechnicalListReader(s []*OrderTechnical) OrderTechnicalListReader {
 	return orderTechnicalListReadonly(s)
+}
+
+// InputObservationReader provides read-only access to InputObservation.
+// Call Mutate() to obtain a mutable clone.
+type InputObservationReader interface {
+	GetMetadata() bool
+	GetAccount() string
+	GetAsset() string
+	GetColor() string
+	GetKey() string
+	GetValueHash() []byte
+	Mutate() *InputObservation
+}
+
+type inputObservationReadonly InputObservation
+
+func (r *inputObservationReadonly) GetMetadata() bool {
+	return (*InputObservation)(r).GetMetadata()
+}
+
+func (r *inputObservationReadonly) GetAccount() string {
+	return (*InputObservation)(r).GetAccount()
+}
+
+func (r *inputObservationReadonly) GetAsset() string {
+	return (*InputObservation)(r).GetAsset()
+}
+
+func (r *inputObservationReadonly) GetColor() string {
+	return (*InputObservation)(r).GetColor()
+}
+
+func (r *inputObservationReadonly) GetKey() string {
+	return (*InputObservation)(r).GetKey()
+}
+
+func (r *inputObservationReadonly) GetValueHash() []byte {
+	return bytes.Clone((*InputObservation)(r).GetValueHash())
+}
+
+func (r *inputObservationReadonly) Mutate() *InputObservation {
+	return (*InputObservation)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this InputObservation.
+func (m *InputObservation) AsReader() InputObservationReader {
+	if m == nil {
+		return nil
+	}
+	return (*inputObservationReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this InputObservation.
+func (m *InputObservation) Mutate() *InputObservation {
+	return m.CloneVT()
+}
+
+// InputObservationListReader provides read-only iteration over []*InputObservation.
+type InputObservationListReader interface {
+	Len() int
+	Get(i int) InputObservationReader
+	Range(yield func(int, InputObservationReader) bool)
+}
+
+type inputObservationListReadonly []*InputObservation
+
+func (l inputObservationListReadonly) Len() int { return len(l) }
+
+func (l inputObservationListReadonly) Get(i int) InputObservationReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l inputObservationListReadonly) Range(yield func(int, InputObservationReader) bool) {
+	for i, v := range l {
+		var r InputObservationReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewInputObservationListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewInputObservationListReader(s []*InputObservation) InputObservationListReader {
+	return inputObservationListReadonly(s)
 }
 
 // LedgerScopedOrderReader provides read-only access to LedgerScopedOrder.

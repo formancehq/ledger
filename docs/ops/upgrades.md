@@ -121,6 +121,15 @@ RC.4 also drops the Numscript library version `description` when it applies a
 save, so old and new voters would store different library entries and audit
 bytes for a described save. The stopped boundary prevents that coexistence.
 RC adjacency remains mandatory.
+The `rc.5` to `rc.6` transition also requires a full stop. RC.6 checks each
+declared Numscript resolution input before re-resolving dependencies, so a
+metadata shift that redirects a balance read returns retryable
+`STALE_INPUTS_RESOLUTION`; RC.5 classifies the same coverage miss as fatal.
+The operator drains and stops every RC.5 voter before RC.6 starts. Retain the
+data and WAL volumes. Orders committed before RC.6 carry no individual
+observations and keep their historical aggregate-hash behavior on replay.
+Clients can retry a stale response against the upgraded cluster; no request
+shape or service protocol revision changes.
 The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
 barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service
@@ -275,15 +284,16 @@ state, except for the explicit PR #2600 backup artifact exception above.
 
 The upgrade classes below describe existing procedures. RC changes use the
 rolling class when the two binaries can safely coexist. The `rc.3` → `rc.4`
-proposal-payload cutover and `rc.4` → `rc.5` peer-service migration and
-aggregate-totals wire change are explicit operator-required stopped restarts.
+proposal-payload cutover, `rc.4` → `rc.5` peer-service migration and
+aggregate-totals wire change, and `rc.5` → `rc.6` Numscript resolution change
+are explicit operator-required stopped restarts.
 Each requires a durable drain, a full stop, and a complete restart without a
 mixed-version window. Rebuild or restore applies only to the cases listed below.
 
 | Class | When it applies | Procedure |
 |-------|-----------------|-----------|
 | Rolling | Default between adjacent RCs on the same release line. | Restart followers one at a time, wait for each to catch up, transfer leadership to an upgraded voter, then restart the old leader. |
-| Operator-required stopped restart | An adjacent RC crossing a listed operator boundary; `rc.3` to `rc.4` and `rc.4` to `rc.5` cross one. | Establish an operator-owned drain and verify its durable barrier on every member; retain the existing PVCs, delete the StatefulSet, wait until it and every old Pod are gone, then recreate it with the target image and the same claims. The cluster is unavailable throughout the stop. |
+| Operator-required stopped restart | An adjacent RC crossing a listed operator boundary; `rc.3` to `rc.4`, `rc.4` to `rc.5`, and `rc.5` to `rc.6` cross one. | Establish an operator-owned drain and verify its durable barrier on every member; retain the existing PVCs, delete the StatefulSet, wait until it and every old Pod are gone, then recreate it with the target image and the same claims. The cluster is unavailable throughout the stop. |
 | Coordinated restart | A separate compatibility line that cannot safely mix binaries. | Enable maintenance mode, wait for every voter to apply the maintenance barrier durably, stop every node, replace all binaries, then restart without a mixed-version window. Preserve or migrate the released data. |
 | Migrate or restore | A separate line with a changed persisted or backup format, or development state before the first RC. | Follow a tested migration or restore a backup supported by the target release. A wipe or external rebuild is permitted only for unsupported pre-RC development state. Verify the complete state before serving writes. |
 
@@ -856,12 +866,13 @@ installation, backup/restore, rollback, or the dormant stopped-upgrade path.
 The pinned binary-level rc.1 test and relevant model, restore and migration
 suites remain separate gates.
 
-The same harness has separate `rc3-to-rc4` and `rc4-to-rc5` transitions for
+The same harness has separate `rc3-to-rc4`, `rc4-to-rc5`, and `rc5-to-rc6` transitions for
 the mandatory operator-required stopped restarts:
 
 ```bash
 UPGRADE_TRANSITION=rc3-to-rc4 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
 UPGRADE_TRANSITION=rc4-to-rc5 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
+UPGRADE_TRANSITION=rc5-to-rc6 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
 ```
 
 Each transition runs the same stopped-restart checks with its own source and
@@ -871,6 +882,7 @@ target:
 |------------|------------------|-------------------|------------------|
 | `rc3-to-rc4` | `v3.0.0-rc.3` | `v3.0.0-rc.4` | rc.4 |
 | `rc4-to-rc5` | `v3.0.0-rc.4` | `v3.0.0-rc.5` | rc.5 |
+| `rc5-to-rc6` | `v3.0.0-rc.5` | `v3.0.0-rc.6` | rc.6 |
 
 Run each transition after its source RC has been published, against a release
 branch whose operator lists the target RC as a mandatory stop boundary. The

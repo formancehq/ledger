@@ -84,6 +84,23 @@ message OrderTechnical {
   // checks, so a target that is unknown or already reverted keeps returning
   // those reasons. Empty for every non-revert order.
   bytes revert_target_digest = 4;
+  // Inputs read while resolving Numscript dependencies, bound individually so
+  // apply can detect a changed declared value before resolution follows it to
+  // an undeclared key. Absent on orders committed before this format existed;
+  // those retain the inputs_resolution_hash comparison.
+  repeated InputObservation input_observations = 5;
+}
+
+// An admission-time Numscript resolution input. The key fields identify a
+// declared volume or account metadata entry; value_hash binds its observed
+// value, including the distinct absent-metadata sentinel.
+message InputObservation {
+  bool metadata = 1;
+  string account = 2;
+  string asset = 3;
+  string color = 4;
+  string key = 5;
+  bytes value_hash = 6;
 }
 
 // LedgerScopedOrder is the wrapper for every Order variant that targets a

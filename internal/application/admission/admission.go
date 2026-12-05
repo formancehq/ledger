@@ -2262,6 +2262,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// the FSM then skips the check. Technical is created nil-safely and
 			// shared with the coverage-bits pass (order-independent).
 			orderTechnical(order).InputsResolutionHash = discovered.InputsHash
+			orderTechnical(order).InputObservations = discovered.Observations
 
 			// Fold this script's effects into the batch accumulator so a later
 			// order in the same atomic batch resolves against them (EN-1406 P1-1).

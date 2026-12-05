@@ -16,6 +16,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 type numscriptPostingProducer struct {
@@ -26,11 +27,15 @@ type numscriptPostingProducer struct {
 	// OrderTechnical, staged on Context by the dispatcher) — the baseline the
 	// stale-inputs check re-resolves against. Empty means nothing to check.
 	inputsResolutionHash []byte
+	inputObservations    []*raftcmdpb.InputObservation
 }
 
 func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, force bool, script *commonpb.Script) (*produceResult, domain.Describable) {
 	if script == nil || script.GetPlain() == "" {
 		return nil, domain.ErrScriptRequired
+	}
+	if err := p.checkInputObservations(s, ledgerName, force); err != nil {
+		return nil, err
 	}
 
 	// Stale-inputs check: admission bound the balance/metadata values its
@@ -82,19 +87,10 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			// so this file need not import internal/infra/state (which imports
 			// processing — import cycle).
 			//
-			// Accepted limitation (EN-1406): when the resolved dependency set is a
-			// function of mutable metadata (e.g. `account $src = meta(@cfg,"acct")`)
-			// and that metadata changed between admission and apply, re-resolution
-			// derives a different account whose balance was never declared, so this
-			// coverage miss is really a stale-input shift that a re-admission would
-			// fix — yet it is classified fatal (KindInternal) rather than retryable
-			// STALE. We keep it fatal on purpose: at the miss point we cannot
-			// cheaply distinguish a value-derived shift (should be retryable) from a
-			// genuine static under-declaration / preload-construction bug (must stay
-			// fatal per invariant #7, else the client spins re-admitting the same
-			// missing declaration). Downgrading only ErrCoverageMiss to stale would
-			// close the value-shift case but risks masking the latter as an infinite
-			// retry loop, so that refinement is deferred to an explicit design call.
+			// New orders check each declared observation before re-resolution, so a
+			// changed value has already returned retryable stale. A coverage miss
+			// here is an under-declaration. Older entries without observations keep
+			// their historical classification during replay.
 			// Return the extracted violation rather than resolveErr: today
 			// convertNumscriptError has already flattened the chain to the bare
 			// Describable, so the two are the same value — but that flattening
@@ -320,6 +316,44 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		TransactionMetadata: txMeta,
 		AccountsMetadata:    accountsMeta,
 	}, nil
+}
+
+// checkInputObservations reads only the keys admission declared for this order.
+// A changed value is rejected before dependency resolution can follow it to an
+// undeclared key. The gated Scope still rejects a malformed declaration.
+func (p *numscriptPostingProducer) checkInputObservations(s Scope, ledgerName string, force bool) domain.Describable {
+	source := &scopeValueSource{store: s, ledgerName: ledgerName}
+	for _, observation := range p.inputObservations {
+		if observation == nil || len(observation.GetValueHash()) == 0 {
+			return &domain.ErrInvalidExecutionPlan{Reason_: "invalid Numscript input observation"}
+		}
+		var value string
+		switch {
+		case observation.GetMetadata():
+			read, present, err := source.Metadata(observation.GetAccount(), observation.GetKey())
+			if err != nil {
+				return domain.StoreFailure("checking Numscript metadata observation", err)
+			}
+			if present {
+				value = read
+			} else {
+				value = numscript.ObservationAbsentMetadata()
+			}
+		case force:
+			value = numscript.MaxForceBalance.String()
+		default:
+			balance, err := source.Balance(observation.GetAccount(), observation.GetAsset(), observation.GetColor())
+			if err != nil {
+				return domain.StoreFailure("checking Numscript balance observation", err)
+			}
+			value = balance.String()
+		}
+		if !bytes.Equal(observation.GetValueHash(), numscript.HashInputObservation(observation, value)) {
+			return domain.ErrStaleInputsResolution
+		}
+	}
+
+	return nil
 }
 
 // scopeValueSource reads balances and metadata through the FSM apply Scope.
