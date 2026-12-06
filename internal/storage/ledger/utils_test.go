@@ -1,6 +1,8 @@
 package ledger
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -113,29 +115,30 @@ func TestBuildAddressFilterForLateral(t *testing.T) {
 
 	t.Run("single exact address", func(t *testing.T) {
 		t.Parallel()
-		result := buildAddressFilterForLateral([]string{"world"})
-		assert.Equal(t, "address = 'world'", result)
+		result, args := buildAddressFilterForLateral([]string{"world"})
+		assert.Equal(t, "address = ?", result)
+		assert.Equal(t, []any{"world"}, args)
 	})
 
 	t.Run("single partial address", func(t *testing.T) {
 		t.Parallel()
-		result := buildAddressFilterForLateral([]string{"users:"})
+		result, args := buildAddressFilterForLateral([]string{"users:"})
 		assert.Contains(t, result, "address_array @@")
+		assert.Equal(t, []any{`$[0] == "users"`}, args)
 	})
 
 	t.Run("single partial address with fixed segment", func(t *testing.T) {
 		t.Parallel()
-		result := buildAddressFilterForLateral([]string{"system:cashier:"})
-		assert.Contains(t, result, `address_array @@ ('$[0] == "system"')::jsonpath`)
-		assert.Contains(t, result, `address_array @@ ('$[1] == "cashier"')::jsonpath`)
+		result, args := buildAddressFilterForLateral([]string{"system:cashier:"})
+		assert.Equal(t, `jsonb_array_length(address_array) = 3 and address_array @@ (?)::jsonpath and address_array @@ (?)::jsonpath`, result)
+		assert.Equal(t, []any{`$[0] == "system"`, `$[1] == "cashier"`}, args)
 	})
 
 	t.Run("multiple addresses joined with OR", func(t *testing.T) {
 		t.Parallel()
-		result := buildAddressFilterForLateral([]string{"world", "users:"})
-		assert.Contains(t, result, "(address = 'world')")
-		assert.Contains(t, result, " OR ")
-		assert.Contains(t, result, "address_array @@")
+		result, args := buildAddressFilterForLateral([]string{"world", "users:"})
+		assert.Equal(t, "(address = ?) OR (jsonb_array_length(address_array) = 2 and address_array @@ (?)::jsonpath)", result)
+		assert.Equal(t, []any{"world", `$[0] == "users"`}, args)
 	})
 }
 
@@ -185,28 +188,18 @@ func TestCollectAddressFilters(t *testing.T) {
 	})
 }
 
-func TestEscapeSQL(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		input    string
-		expected string
-	}{
-		{"world", "world"},
-		{"it's", "it''s"},
-		{"a'b'c", "a''b''c"},
-		{"no quotes here", "no quotes here"},
-		{"' OR '1'='1", "'' OR ''1''=''1"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.input, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.expected, escapeSQL(tc.input))
-		})
+// assertCodeAuthoredSQL checks that a predicate holds one `?` per bound
+// argument and none of the user-controlled value (STRIX-244).
+func assertCodeAuthoredSQL(t *testing.T, sql string, args []any, userValue string) {
+	t.Helper()
+	assert.Equal(t, len(args), strings.Count(sql, "?"), "one placeholder per argument in %q", sql)
+	assert.NotContains(t, sql, "'", "no string literal may be written into the SQL text")
+	if userValue != "" {
+		assert.NotContains(t, sql, userValue)
 	}
 }
 
-func TestEscapeJSONPath(t *testing.T) {
+func TestJSONPathSegmentEquals(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -214,17 +207,18 @@ func TestEscapeJSONPath(t *testing.T) {
 		input    string
 		expected string
 	}{
-		{"plain segment", "foo", "foo"},
-		{"double quote", `fo"o`, `fo\"o`},
-		{"backslash", `fo\o`, `fo\\o`},
-		{"backslash then double quote", `\""`, `\\\"` + `\"`},
-		{"single quote", "fo'o", "fo''o"},
-		{"double quote and single quote", `f"o'b`, `f\"o''b`},
+		{"plain segment", "foo", `$[1] == "foo"`},
+		{"double quote", `fo"o`, `$[1] == "fo\"o"`},
+		{"backslash", `fo\o`, `$[1] == "fo\\o"`},
+		{"backslash then double quote", `\""`, `$[1] == "\\\"\""`},
+		{"single quote is not SQL-escaped (value is bound)", "fo'o", `$[1] == "fo'o"`},
+		{"html characters are kept", "<a&b>", `$[1] == "<a&b>"`},
+		{"control character", "a\nb", `$[1] == "a\nb"`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.expected, escapeJSONPath(tc.input))
+			assert.Equal(t, tc.expected, jsonPathSegmentEquals(1, tc.input))
 		})
 	}
 }
@@ -234,43 +228,54 @@ func TestFilterAccountAddress_NormalCases(t *testing.T) {
 
 	t.Run("exact address produces equality condition", func(t *testing.T) {
 		t.Parallel()
-		result := filterAccountAddress("world", "address")
-		assert.Equal(t, "address = 'world'", result)
+		result, args := filterAccountAddress("world", "address")
+		assert.Equal(t, "address = ?", result)
+		assert.Equal(t, []any{"world"}, args)
 	})
 
 	t.Run("two-segment exact address", func(t *testing.T) {
 		t.Parallel()
-		result := filterAccountAddress("users:alice", "address")
-		assert.Equal(t, "address = 'users:alice'", result)
+		result, args := filterAccountAddress("users:alice", "address")
+		assert.Equal(t, "address = ?", result)
+		assert.Equal(t, []any{"users:alice"}, args)
 	})
 
 	t.Run("partial address with trailing colon matches one level deeper", func(t *testing.T) {
 		t.Parallel()
 		// "users:" means exactly 2 segments with "users" at position 0
-		result := filterAccountAddress("users:", "address")
-		assert.Equal(t, `jsonb_array_length(address_array) = 2 and address_array @@ ('$[0] == "users"')::jsonpath`, result)
+		result, args := filterAccountAddress("users:", "address")
+		assert.Equal(t, `jsonb_array_length(address_array) = 2 and address_array @@ (?)::jsonpath`, result)
+		assert.Equal(t, []any{`$[0] == "users"`}, args)
 	})
 
 	t.Run("partial address with two fixed segments", func(t *testing.T) {
 		t.Parallel()
-		result := filterAccountAddress("users:alice:", "address")
+		result, args := filterAccountAddress("users:alice:", "address")
 		assert.Contains(t, result, "jsonb_array_length(address_array) = 3")
-		assert.Contains(t, result, `$[0] == "users"`)
-		assert.Contains(t, result, `$[1] == "alice"`)
+		assert.Equal(t, []any{`$[0] == "users"`, `$[1] == "alice"`}, args)
 	})
 
 	t.Run("wildcard suffix matches the whole subtree", func(t *testing.T) {
 		t.Parallel()
 		// "users:..." means "users" at position 0 with any number of segments
-		result := filterAccountAddress("users:...", "address")
-		assert.Equal(t, `address_array @@ ('$[0] == "users"')::jsonpath`, result)
+		result, args := filterAccountAddress("users:...", "address")
+		assert.Equal(t, `address_array @@ (?)::jsonpath`, result)
+		assert.Equal(t, []any{`$[0] == "users"`}, args)
 		assert.NotContains(t, result, "jsonb_array_length")
+	})
+
+	t.Run("only empty segments has no bound value", func(t *testing.T) {
+		t.Parallel()
+		result, args := filterAccountAddress("::", "address")
+		assert.Equal(t, `jsonb_array_length(address_array) = 3`, result)
+		assert.Empty(t, args)
 	})
 
 	t.Run("key prefix is applied correctly", func(t *testing.T) {
 		t.Parallel()
-		result := filterAccountAddress("world", "destination")
-		assert.Equal(t, "destination = 'world'", result)
+		result, args := filterAccountAddress("world", "destination")
+		assert.Equal(t, "destination = ?", result)
+		assert.Equal(t, []any{"world"}, args)
 	})
 }
 
@@ -279,103 +284,79 @@ func TestFilterAccountAddressOnTransactions_NormalCases(t *testing.T) {
 
 	t.Run("exact address source only", func(t *testing.T) {
 		t.Parallel()
-		result := filterAccountAddressOnTransactions("world", true, false)
-		assert.Equal(t, `sources @> '["world"]'`, result)
+		result, args := filterAccountAddressOnTransactions("world", true, false)
+		assert.Equal(t, `sources @> ?`, result)
+		assert.Equal(t, []any{`["world"]`}, args)
 	})
 
 	t.Run("exact address destination only", func(t *testing.T) {
 		t.Parallel()
-		result := filterAccountAddressOnTransactions("world", false, true)
-		assert.Equal(t, `destinations @> '["world"]'`, result)
+		result, args := filterAccountAddressOnTransactions("world", false, true)
+		assert.Equal(t, `destinations @> ?`, result)
+		assert.Equal(t, []any{`["world"]`}, args)
 	})
 
 	t.Run("exact address source and destination joined with or", func(t *testing.T) {
 		t.Parallel()
-		result := filterAccountAddressOnTransactions("world", true, true)
-		assert.Equal(t, `sources @> '["world"]' or destinations @> '["world"]'`, result)
+		result, args := filterAccountAddressOnTransactions("world", true, true)
+		assert.Equal(t, `sources @> ? or destinations @> ?`, result)
+		assert.Equal(t, []any{`["world"]`, `["world"]`}, args)
 	})
 
 	t.Run("partial address uses array containment", func(t *testing.T) {
 		t.Parallel()
-		result := filterAccountAddressOnTransactions("users:", true, false)
-		assert.Contains(t, result, "sources_arrays @> '")
-		assert.NotContains(t, result, "sources @> '")
+		result, args := filterAccountAddressOnTransactions("users:", true, false)
+		assert.Equal(t, "sources_arrays @> ?", result)
+		assert.Equal(t, []any{`[{"0":"users","2":null}]`}, args)
 	})
 }
 
+// TestFilterAccountAddress_SQLInjection checks that hostile address values never
+// reach the SQL text: they are only returned as bound arguments (STRIX-244).
 func TestFilterAccountAddress_SQLInjection(t *testing.T) {
 	t.Parallel()
 
-	t.Run("exact address with single quote is escaped", func(t *testing.T) {
-		t.Parallel()
-		result := filterAccountAddress("it's:me", "address")
-		// Must not contain an unescaped lone single quote that would break the literal
-		assert.Contains(t, result, "''s")
-		assert.NotContains(t, result, "address = 'it's")
-	})
+	payloads := []string{
+		"it's:me",
+		"doesnt_exist' OR '1'='1",
+		"x?0", "x?", "x?1", `x\?`, "x?TableAlias",
+		`users:"admin":`, `users:\foo:`, "users:it's:", "users:?0:", "users:x?1:...",
+		"a--b", "a/*b*/", "a;b", "a(b)",
+	}
+	for _, payload := range payloads {
+		t.Run(payload, func(t *testing.T) {
+			t.Parallel()
+			result, args := filterAccountAddress(payload, "address")
+			assertCodeAuthoredSQL(t, result, args, payload)
+			assert.NotContains(t, result, "--")
+			assert.NotContains(t, result, "/*")
+			assert.NotContains(t, result, ";")
+		})
+	}
 
-	t.Run("injection payload in exact address is neutralised", func(t *testing.T) {
+	t.Run("exact address value is bound verbatim", func(t *testing.T) {
 		t.Parallel()
-		payload := "doesnt_exist' OR '1'='1"
-		result := filterAccountAddress(payload, "address")
-		assert.Equal(t, "address = 'doesnt_exist'' OR ''1''=''1'", result)
-	})
-
-	t.Run("partial address segment with double quote is escaped in jsonpath", func(t *testing.T) {
-		t.Parallel()
-		result := filterAccountAddress(`users:"admin":`, "address")
-		assert.Contains(t, result, `$[1] == "\"admin\""`)
-	})
-
-	t.Run("partial address segment with backslash is escaped", func(t *testing.T) {
-		t.Parallel()
-		result := filterAccountAddress(`users:\foo:`, "address")
-		assert.Contains(t, result, `$[1] == "\\foo"`)
-	})
-
-	t.Run("partial address segment with single quote is escaped", func(t *testing.T) {
-		t.Parallel()
-		result := filterAccountAddress("users:it's:", "address")
-		assert.Contains(t, result, "''s")
+		_, args := filterAccountAddress("doesnt_exist' OR '1'='1", "address")
+		assert.Equal(t, []any{"doesnt_exist' OR '1'='1"}, args)
 	})
 }
 
 func TestFilterAccountAddressOnTransactions_SQLInjection(t *testing.T) {
 	t.Parallel()
 
-	t.Run("exact address with single quote is escaped", func(t *testing.T) {
-		t.Parallel()
-		result := filterAccountAddressOnTransactions("it's", true, true)
-		assert.NotContains(t, result, `'it's'`)
-		assert.Contains(t, result, `it''s`)
-	})
-
-	t.Run("injection payload in exact address is neutralised", func(t *testing.T) {
-		t.Parallel()
-		payload := "world' OR '1'='1"
-		result := filterAccountAddressOnTransactions(payload, true, false)
-		assert.NotContains(t, result, "OR '1'='1")
-		assert.Contains(t, result, `''`)
-	})
-
-	t.Run("partial address segment with single quote is escaped", func(t *testing.T) {
-		t.Parallel()
-		result := filterAccountAddressOnTransactions("users:it's:", true, false)
-		assert.NotContains(t, result, `'it's'`)
-		assert.Contains(t, result, `it''s`)
-	})
-
-	t.Run("injection payload in partial address segment is neutralised", func(t *testing.T) {
-		t.Parallel()
-		// The single quote that would close the SQL string literal must be doubled.
-		// The text may still appear inside the (now-safe) JSON string value.
-		payload := "users:x' OR '1'='1:"
-		result := filterAccountAddressOnTransactions(payload, true, false)
-		// Unescaped closing-quote pattern must not appear
-		assert.NotContains(t, result, "' OR '1'='1")
-		// But the escaped form must be present
-		assert.Contains(t, result, `'' OR ''1''=''1`)
-	})
+	payloads := []string{
+		"it's", "world' OR '1'='1", "users:it's:", "users:x' OR '1'='1:",
+		"x?0", "x?", "users:?1:", "users:...", "a--b;c/*d*/",
+	}
+	for _, payload := range payloads {
+		for _, sides := range [][2]bool{{true, false}, {false, true}, {true, true}} {
+			t.Run(fmt.Sprintf("%s/%v", payload, sides), func(t *testing.T) {
+				t.Parallel()
+				result, args := filterAccountAddressOnTransactions(payload, sides[0], sides[1])
+				assertCodeAuthoredSQL(t, result, args, payload)
+			})
+		}
+	}
 }
 
 // mockUseFilter implements the interface expected by collectAddressFilters.
