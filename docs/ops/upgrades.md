@@ -75,7 +75,10 @@ replica's rebuild completes, its `has asset` queries fail with
 `INDEX_BUILDING`; other filters are unaffected. A restart during the rebuild
 resumes it. During a rolling upgrade, RC.5 replicas keep their previous
 answers. Query checkpoints created before the upgrade keep their RC.5 rows and
-answer `has asset` with `INDEX_NOT_FOUND`; create a new checkpoint to query it.
+answer `has asset` with `INDEX_NOT_FOUND`, or with `INDEX_BUILDING` when the
+index was still building at capture. A checkpoint is frozen, so neither state
+changes: create a new checkpoint after the replica's rebuild completes to query
+it.
 No persisted business data, Raft entry, audit record, or protocol revision
 changes, and no stopped upgrade is needed.
 

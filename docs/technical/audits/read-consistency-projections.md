@@ -90,7 +90,8 @@ before any `has asset` read is served, and a frozen checkpoint without the
 marker must refuse `has asset`. See
 `TestAccountAssetBackfillRepairsLaterLiveFirstTouch`,
 `TestAccountAssetMembershipFollowsHeldCells`,
-`TestUpgradeAccountAssetFormatRebuildsIndex` and
+`TestNewUpgradesAccountAssetFormat`,
+`TestBootRebuildsAccountAssetIndexAfterFormatUpgrade` and
 `TestCompile_AccountHasAsset_RefusesUnmarkedReadIndex` for regression seams.
 
 ### Generated history classification and readiness

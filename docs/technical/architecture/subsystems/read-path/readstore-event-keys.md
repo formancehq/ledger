@@ -46,7 +46,9 @@ marker. The index builder's boot then schedules the backfill, and queries
 report the index as building until it completes. `OpenReadOnly` never upgrades:
 the query compiler refuses `has asset` on a read index without the marker, so a
 frozen query checkpoint taken before the upgrade answers it with
-`INDEX_NOT_FOUND`.
+`INDEX_NOT_FOUND`. Index readiness is checked first, so a checkpoint whose
+account-asset index was still building at capture, before the upgrade or during
+the rebuild, answers `INDEX_BUILDING` and never leaves that state.
 
 Two details are load-bearing:
 
