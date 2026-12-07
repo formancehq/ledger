@@ -342,7 +342,7 @@ neither `--page-size` nor `--cursor` is set:
 |---|---|---|
 | Interactive page walk | `accounts list`, `transactions list` | Prompt between pages on terminal stdin. On non-terminal stdin, print the first page and cursor hints, then stop. Use `--all` to fetch every page in scripts. |
 | Drain-by-default | `ledgers list`, `numscripts list`, `queries list`, `signing keys list` | Follow the trailer chain to the end and print every page in one shot. Set `--page-size` or `--cursor` to request a single page and print its cursor hints. |
-| Single-page-by-default | `audit list`, `logs list` | Print one page and its page hints by default. Resume with `--cursor <token>`. `audit list --all` explicitly drains all pages. These resources commonly hold tens of thousands of rows, so the default avoids accidentally streaming the whole history. |
+| Single-page-by-default | `audit list`, `logs list` | Print one page and its page hints by default. Resume with `--cursor <token>`. `audit list --all` drains pages up to its entry and byte caps, then returns an error if either cap is exceeded. These resources commonly hold tens of thousands of rows, so the default avoids accidentally streaming the whole history. |
 
 All groups expose `--page-size` and `--cursor`; the flagless behavior differs.
 

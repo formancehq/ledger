@@ -137,10 +137,14 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	// During an Operator-first upgrade, the old pod's ledgerctl lacks these
 	// audit flags. Keep singleton attribution working until the Ledger rolls.
 	oldAuditCLI := err != nil && (strings.Contains(err.Error(), "unknown flag: --all") || strings.Contains(err.Error(), "unknown flag: --decode-orders") || strings.Contains(err.Error(), "unknown flag: --max-entries"))
-	if err != nil && !oldAuditCLI {
+	// An oversized prefix match cannot establish initial ownership, but it
+	// must not prevent unrelated missing indexes from being created forever.
+	// Keep deletion disabled until a complete audit read is possible.
+	auditCapped := err != nil && strings.Contains(err.Error(), "--all exceeded --max-")
+	if err != nil && !oldAuditCLI && !auditCapped {
 		return false, err
 	}
-	if !oldAuditCLI {
+	if !oldAuditCLI && !auditCapped {
 		initial, err := initialIndexesFromAudit(initialOut, ledgerName, initialPrefix, currentDates)
 		if err != nil {
 			return false, err
@@ -189,6 +193,9 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	}
 
 	diff := diffIndexes(desired, actual, applied)
+	if auditCapped {
+		diff.toDrop = nil
+	}
 
 	for _, mi := range diff.toCreate {
 		if _, createErr := exec(append(mi.createArgs(ledgerName), "--idempotency-key", creationPrefix+uuid.NewString())...); createErr != nil {
@@ -225,5 +232,5 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	// evidence is not adopted. The next pass reconstructs attribution again.
 	// An older CLI cannot establish initial-batch ownership. Even if singleton
 	// reconciliation made no changes, retry until the upgraded pod can answer.
-	return !changed && !oldAuditCLI, nil
+	return !changed && !oldAuditCLI && !auditCapped, nil
 }

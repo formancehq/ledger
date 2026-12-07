@@ -78,7 +78,11 @@ Ledger CLI may defer this attribution until the CLI is upgraded. Test with a
 filter-faithful fake and real Ledger/CLI evidence where available.
 The audit walk must stop at its entry or protobuf-byte limit while receiving,
 before retaining an oversized page. Exceeding either limit fails attribution
-closed and keeps index reconciliation retrying without dropping initial indexes.
+closed and keeps index reconciliation retrying. It must still declare required
+metadata fields and create missing desired indexes, while suppressing all drops
+until a complete attribution read succeeds. A caller can add enough matching
+keys to keep the cap exceeded because audit history is append-only; this must
+not permanently block safe additions.
 
 ## Mirror promotion recovery boundary
 

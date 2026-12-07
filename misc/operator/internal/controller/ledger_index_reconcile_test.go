@@ -158,6 +158,35 @@ func TestReconcileIndexesOldAuditCLIKeepsAttributionPending(t *testing.T) {
 	require.Len(t, commands, 3, "no singleton index needs mutation")
 }
 
+func TestReconcileIndexesCappedAuditAllowsAdditionsWithoutDrops(t *testing.T) {
+	t.Parallel()
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.UID = "resource-uid"
+	ledger.Spec.Name = "L"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"timestamp"}}
+	var commands [][]string
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		commands = append(commands, args)
+		if args[0] == "audit" {
+			return "", errors.New("ledgerctl audit: exec failed (stderr: Error: --all exceeded --max-entries (64) or --max-bytes (4194304))")
+		}
+		if slices.Contains(args, "--creation-key-prefix") {
+			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L"}]`, nil
+		}
+		if args[1] == "list" {
+			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
+		}
+
+		return "", nil
+	})
+	require.NoError(t, err)
+	require.False(t, synced, "incomplete attribution must be retried")
+	require.Len(t, commands, 4)
+	require.Equal(t, "create", commands[3][1], "a missing desired index must still be created")
+	require.Contains(t, commands[3], "timestamp")
+	require.Equal(t, []string{"reference", "timestamp"}, ledger.Status.AppliedIndexes)
+}
+
 func TestReconcileIndexesAuditFailureDoesNotUseStaleStatus(t *testing.T) {
 	t.Parallel()
 	for _, malformed := range []bool{false, true} {
