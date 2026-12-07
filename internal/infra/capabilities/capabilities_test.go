@@ -24,6 +24,7 @@ func TestCapabilityIDsAreStable(t *testing.T) {
 		{"StrictSigningKeyCreate", StrictSigningKeyCreate, 2},
 		{"RevertReversePostingOrder", RevertReversePostingOrder, 3},
 		{"UnifiedClusterConfig", UnifiedClusterConfig, 4},
+		{"MirrorPromotionCatchUp", MirrorPromotionCatchUp, 5},
 	}
 	ids := make([]CapabilityID, 0, len(pinned))
 	for _, p := range pinned {
