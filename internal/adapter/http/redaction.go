@@ -10,5 +10,6 @@ func redactIfConfigured[T proto.Message](redactor *sensitive.Service, message T)
 	if redactor == nil {
 		return message
 	}
+
 	return sensitive.RedactWith(redactor, message)
 }

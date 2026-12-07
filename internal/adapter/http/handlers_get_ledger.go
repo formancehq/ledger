@@ -2,7 +2,6 @@ package http
 
 import (
 	"net/http"
-
 )
 
 // handleGetLedger handles GET /{ledgerName} to get a ledger.
