@@ -21,7 +21,7 @@
 // the decoder's job (internal/adapter/grpcerr).
 //
 // This package is transport-neutral on purpose: it imports internal/domain and
-// nothing else. HTTP reads a decoded remote failure through Descriptor without
+// internal/proto for the shared error kind. HTTP reads a decoded remote failure through Descriptor without
 // linking any gRPC detail, and the reverse direction is a layering violation —
 // no package under internal/domain, internal/infra/state or internal/admission
 // may import it, which scripts/check-repo-invariants enforces. A network-

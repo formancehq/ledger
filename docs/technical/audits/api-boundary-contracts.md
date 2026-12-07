@@ -38,8 +38,9 @@ tests cover lexical round-tripping, complete-body
 validation and the size boundary. The common admission rules affect new
 requests only; do not replay historical records under the new validators.
 The final converted-order gate is beside `requestToOrder` in
-`internal/application/admission/admission.go`; its UTF-8 guard and custom
-validator registration are in `input_validators.go`.
+`internal/application/admission/admission.go`; its generated UTF-8 guard calls
+`internal/proto/input_utf8.go`, while custom validator registration remains in
+`input_validators.go`.
 
 ## Evidence contract
 
