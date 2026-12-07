@@ -483,9 +483,11 @@ records.
 
 The ID is final only once the pull request merges. If another capability
 merges first, the rebase conflicts on the constant block: keep `main`'s
-constants first, append yours, and renumber its pin. Documentation names a
-capability by its constant, never by its number, so it stays valid when the
-number changes.
+constants first, append yours, and update its stable-ID test pin. Search for
+the capability name and its previous numeric ID throughout the repository,
+then update every numeric reference, including rollout guidance and upgrade
+runbooks. Verify that each remaining ID still refers to the intended
+capability. Never renumber an ID that has already merged.
 
 ## Rollout and recovery
 
