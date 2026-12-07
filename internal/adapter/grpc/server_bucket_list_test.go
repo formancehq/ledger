@@ -272,9 +272,9 @@ func TestListAccounts(t *testing.T) {
 func TestListLogs(t *testing.T) {
 	t.Parallel()
 
-	applyLog := func(id uint64) *commonpb.Log {
+	applyLog := func(sequence, id uint64) *commonpb.Log {
 		return &commonpb.Log{
-			Sequence: id,
+			Sequence: sequence,
 			Payload: &commonpb.LogPayload{
 				Type: &commonpb.LogPayload_Apply{
 					Apply: &commonpb.ApplyLedgerLog{
@@ -290,7 +290,7 @@ func TestListLogs(t *testing.T) {
 
 		impl, mockCtrl := newListHandlerHarness(t)
 		mockCtrl.EXPECT().ListGlobalLogs(gomock.Any(), "main", uint64(0), uint32(3), gomock.Any(), false).
-			Return(page(applyLog(1), applyLog(2), applyLog(3)), nil)
+			Return(page(applyLog(101, 1), applyLog(103, 2), applyLog(105, 3)), nil)
 
 		stream := newFakeServerStream[commonpb.Log](t)
 		req := &servicepb.ListLogsRequest{
@@ -299,16 +299,16 @@ func TestListLogs(t *testing.T) {
 		}
 
 		require.NoError(t, impl.ListLogs(req, stream))
-		require.Equal(t, "2", stream.trailerCursor())
+		require.Equal(t, "103", stream.trailerCursor())
 	})
 
 	t.Run("system payload uses global sequence trailer", func(t *testing.T) {
 		t.Parallel()
 
 		impl, mockCtrl := newListHandlerHarness(t)
-		nonApply := &commonpb.Log{Sequence: 2, Payload: &commonpb.LogPayload{}}
+		nonApply := &commonpb.Log{Sequence: 102, Payload: &commonpb.LogPayload{}}
 		mockCtrl.EXPECT().ListGlobalLogs(gomock.Any(), "main", gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(page(applyLog(1), nonApply, applyLog(3)), nil)
+			Return(page(applyLog(101, 1), nonApply, applyLog(105, 3)), nil)
 
 		stream := newFakeServerStream[commonpb.Log](t)
 		req := &servicepb.ListLogsRequest{
@@ -317,7 +317,7 @@ func TestListLogs(t *testing.T) {
 		}
 
 		require.NoError(t, impl.ListLogs(req, stream))
-		require.Equal(t, "2", stream.trailerCursor())
+		require.Equal(t, "102", stream.trailerCursor())
 	})
 
 	t.Run("empty ledger lists globally", func(t *testing.T) {

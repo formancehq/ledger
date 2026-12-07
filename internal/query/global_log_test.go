@@ -55,6 +55,9 @@ func TestReadGlobalLogsInterleavedAndBooleanFilters(t *testing.T) {
 	require.Equal(t, []uint64{4, 3}, seqs("", 5, 2, true, nil))
 	require.Equal(t, []uint64{2, 4}, seqs("a", 0, 10, false, nil))
 	require.Equal(t, []uint64{3, 6}, seqs("", 0, 10, false, ledger("b")))
+	require.Empty(t, seqs("", 0, 10, false, ledger("")))
+	emptyLedgerNot := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Not{Not: &commonpb.NotFilter{Filter: ledger("")}}}
+	require.Equal(t, []uint64{1, 2, 3, 4, 5, 6}, seqs("", 0, 10, false, emptyLedgerNot))
 	require.Equal(t, []uint64{2, 3}, seqs("", 0, 10, false, id(1)))
 	require.Equal(t, []uint64{3, 4, 6}, seqs("", 0, 10, false, date))
 	require.Equal(t, []uint64{2}, seqs("a", 0, 10, false, id(1)))
