@@ -213,6 +213,10 @@ Tracing is configured **entirely through the standard [OpenTelemetry SDK environ
 | `OTEL_RESOURCE_ATTRIBUTES` | | Extra resource attributes (e.g. `deployment.environment=prod`). |
 | `OTEL_SDK_DISABLED` | `false` | Set to `true` to disable tracing entirely (no spans, no propagation). |
 
+**Inside a ledger pod.** The operator configures the server's tracing with the go-libs variables `OTEL_TRACES`, `OTEL_TRACES_EXPORTER_OTLP_ENDPOINT`, `OTEL_TRACES_EXPORTER_OTLP_INSECURE`, and `OTEL_TRACES_EXPORTER_OTLP_MODE` (`grpc` or `http`). It does not set the standard endpoint variables. When neither `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` nor `OTEL_EXPORTER_OTLP_ENDPOINT` is set, `ledgerctl` uses these variables instead, so a `kubectl exec` run exports to the same collector as the server. `OTEL_TRACES=false` then disables export. The standard variables always take precedence, including `OTEL_EXPORTER_OTLP_PROTOCOL` over the go-libs mode.
+
+If an export is configured but the collector is unreachable, each invocation waits up to the 5s flush timeout before it exits. Set `OTEL_SDK_DISABLED=true` to skip tracing in that case.
+
 ```bash
 # Export traces to a local OpenTelemetry Collector over gRPC
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317

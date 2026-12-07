@@ -1013,6 +1013,18 @@ zero must send the canonical form. This is a read-path change only; no
 persisted state, Raft entry or audit record changes, and no stopped upgrade is
 needed.
 
+### `ledgerctl` tracing inside ledger pods
+
+`ledgerctl` now reads the server's go-libs trace variables
+(`OTEL_TRACES_EXPORTER_OTLP_*`, `OTEL_TRACES`) when no standard
+`OTEL_EXPORTER_OTLP_*` endpoint is set. Earlier releases sent spans to
+`localhost:4317` in a ledger pod and waited the full 5s flush timeout before
+exiting. After the upgrade, a `kubectl exec` invocation exports its spans to
+the pod's collector and exits promptly. Operator-run invocations already set
+the standard variables and are unchanged. This is a CLI-only change: no
+persisted state, Raft entry, audit record or wire format changes, and no
+stopped upgrade is needed. See [Distributed tracing](./cli.md#distributed-tracing-opentelemetry).
+
 ## Repairing historical transaction address indexes
 
 A builder fix can preserve transaction-address history for purged EPHEMERAL

@@ -3,8 +3,10 @@ package cmdutil
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/user"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,7 +47,9 @@ const otelShutdownTimeout = 5 * time.Second
 // endpoint is configured (OTEL_EXPORTER_OTLP_ENDPOINT /
 // OTEL_EXPORTER_OTLP_TRACES_ENDPOINT) or OTEL_TRACES_EXPORTER=otlp is set.
 // Without an endpoint the CLI never attempts a connection, so default usage is
-// unaffected. OTEL_SDK_DISABLED=true disables tracing entirely.
+// unaffected. Inside a ledger pod, the server's go-libs trace settings stand in
+// for a missing standard endpoint (see resolveTraceExport).
+// OTEL_SDK_DISABLED=true disables tracing entirely.
 //
 // It always returns a non-nil shutdown func; the caller must invoke it before
 // the process exits to flush buffered spans. Exporter misconfiguration is
@@ -128,52 +132,183 @@ func buildResource(ctx context.Context, serviceVersion string) (*resource.Resour
 	)
 }
 
-// newSpanExporter builds an OTLP span exporter from the standard OTEL_* env
-// vars, or returns (nil, nil) when no export is configured. The exporters read
-// their endpoint, headers, TLS and timeout settings directly from the
-// environment; only the protocol selection (grpc vs. http) is resolved here.
+// Trace settings the ledger server reads through go-libs. Every ledger pod
+// carries them (injected by the operator), so a ledgerctl run through
+// `kubectl exec` inherits them; the standard OTEL_EXPORTER_OTLP_* names are
+// not set there.
+const (
+	serverTracesEnv         = "OTEL_TRACES"
+	serverTracesEndpointEnv = "OTEL_TRACES_EXPORTER_OTLP_ENDPOINT"
+	serverTracesInsecureEnv = "OTEL_TRACES_EXPORTER_OTLP_INSECURE"
+	serverTracesModeEnv     = "OTEL_TRACES_EXPORTER_OTLP_MODE"
+)
+
+// serverTraceEndpoint is the collector address taken from the server's go-libs
+// trace settings, used only when no standard OTLP endpoint is configured.
+type serverTraceEndpoint struct {
+	// hostPort is passed to the SDK's WithEndpoint, like go-libs does.
+	hostPort string
+	insecure bool
+	// protocol is the go-libs mode translated to a standard OTLP protocol
+	// value; empty when the mode is not set.
+	protocol string
+}
+
+// traceExportPlan is the resolved export decision. A nil fallback means the
+// SDK exporters configure themselves from the standard OTEL_EXPORTER_OTLP_*
+// variables.
+type traceExportPlan struct {
+	enabled  bool
+	protocol string
+	fallback *serverTraceEndpoint
+}
+
+// newSpanExporter builds an OTLP span exporter from the environment, or
+// returns (nil, nil) when no export is configured.
 func newSpanExporter(ctx context.Context) (sdktrace.SpanExporter, error) {
+	plan, err := resolveTraceExport()
+	if err != nil || !plan.enabled {
+		return nil, err
+	}
+
+	switch plan.protocol {
+	case "grpc":
+		return otlptracegrpc.New(ctx, plan.fallback.grpcOptions()...)
+	case "http/protobuf", "http":
+		return otlptracehttp.New(ctx, plan.fallback.httpOptions()...)
+	default:
+		return nil, fmt.Errorf("unsupported OTLP protocol %q (use \"grpc\" or \"http/protobuf\")", plan.protocol)
+	}
+}
+
+// resolveTraceExport decides whether and how spans are exported.
+//
+// The standard OTEL_EXPORTER_OTLP_* variables always win. When no standard
+// endpoint is set, the server's go-libs trace settings are used instead, so
+// ledgerctl inside a ledger pod exports to the pod's collector. Without that
+// fallback, OTEL_TRACES_EXPORTER=otlp alone would select the SDK default
+// localhost:4317, where nothing listens in a ledger pod, and the exit flush
+// would block for the whole otelShutdownTimeout on every invocation.
+func resolveTraceExport() (traceExportPlan, error) {
 	exporter := strings.ToLower(strings.TrimSpace(os.Getenv("OTEL_TRACES_EXPORTER")))
-	endpoint := os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+	if exporter == "none" {
+		return traceExportPlan{}, nil
+	}
+
+	endpoint := strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"))
 	if endpoint == "" {
-		endpoint = os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+		endpoint = strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
+	}
+
+	var fallback *serverTraceEndpoint
+	if endpoint == "" {
+		// The server reads OTEL_TRACES=false as "traces off". ledgerctl
+		// follows it unless a standard endpoint asks for export explicitly.
+		if enabled, err := strconv.ParseBool(strings.TrimSpace(os.Getenv(serverTracesEnv))); err == nil && !enabled {
+			return traceExportPlan{}, nil
+		}
+
+		var err error
+		fallback, err = serverTraceEndpointFromEnv()
+		if err != nil {
+			return traceExportPlan{}, err
+		}
 	}
 
 	switch exporter {
-	case "none":
-		return nil, nil
 	case "", "otlp":
 		// Default ("") only enables export when an endpoint is configured, so we
 		// never blindly dial localhost:4317 on a routine CLI invocation.
-		if exporter == "" && endpoint == "" {
-			return nil, nil
+		if exporter == "" && endpoint == "" && fallback == nil {
+			return traceExportPlan{}, nil
 		}
 	default:
-		return nil, fmt.Errorf("unsupported OTEL_TRACES_EXPORTER %q (only \"otlp\" is supported)", exporter)
+		return traceExportPlan{}, fmt.Errorf("unsupported OTEL_TRACES_EXPORTER %q (only \"otlp\" is supported)", exporter)
 	}
 
 	protocol := strings.ToLower(strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL")))
 	if protocol == "" {
 		protocol = strings.ToLower(strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_PROTOCOL")))
 	}
+	if protocol == "" && fallback != nil {
+		protocol = fallback.protocol
+	}
 	if protocol == "" {
 		protocol = "grpc"
 	}
 
-	switch protocol {
-	case "grpc":
-		return otlptracegrpc.New(ctx)
-	case "http/protobuf", "http":
-		return otlptracehttp.New(ctx)
-	case "http/json":
+	if protocol == "http/json" {
 		// The OTel Go SDK ships no HTTP/JSON trace exporter — otlptracehttp only
 		// speaks protobuf. Accepting http/json and routing it here would send
 		// protobuf under a JSON-encoding request, which a JSON-only collector or
 		// proxy silently drops. Reject it rather than mis-encoding.
-		return nil, fmt.Errorf("unsupported OTLP protocol %q (the Go SDK has no HTTP/JSON exporter; use \"grpc\" or \"http/protobuf\")", protocol)
-	default:
-		return nil, fmt.Errorf("unsupported OTLP protocol %q (use \"grpc\" or \"http/protobuf\")", protocol)
+		return traceExportPlan{}, fmt.Errorf("unsupported OTLP protocol %q (the Go SDK has no HTTP/JSON exporter; use \"grpc\" or \"http/protobuf\")", protocol)
 	}
+
+	return traceExportPlan{enabled: true, protocol: protocol, fallback: fallback}, nil
+}
+
+// serverTraceEndpointFromEnv reads the server's go-libs trace endpoint, or
+// returns nil when none is set. go-libs passes a bare host:port to the SDK and
+// selects plaintext with a separate insecure flag; an http:// or https://
+// prefix is also accepted, and its scheme then decides TLS.
+func serverTraceEndpointFromEnv() (*serverTraceEndpoint, error) {
+	raw := strings.TrimSpace(os.Getenv(serverTracesEndpointEnv))
+	if raw == "" {
+		return nil, nil
+	}
+
+	ep := &serverTraceEndpoint{hostPort: raw}
+	if insecure, err := strconv.ParseBool(strings.TrimSpace(os.Getenv(serverTracesInsecureEnv))); err == nil {
+		ep.insecure = insecure
+	}
+
+	if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		ep.hostPort = u.Host
+		ep.insecure = u.Scheme == "http"
+	}
+
+	switch mode := strings.ToLower(strings.TrimSpace(os.Getenv(serverTracesModeEnv))); mode {
+	case "":
+	case "grpc":
+		ep.protocol = "grpc"
+	case "http":
+		ep.protocol = "http/protobuf"
+	default:
+		return nil, fmt.Errorf("unsupported %s %q (use \"grpc\" or \"http\")", serverTracesModeEnv, mode)
+	}
+
+	return ep, nil
+}
+
+// grpcOptions returns the gRPC exporter options for the go-libs endpoint. A
+// nil receiver yields none, leaving the SDK on the standard variables.
+func (e *serverTraceEndpoint) grpcOptions() []otlptracegrpc.Option {
+	if e == nil {
+		return nil
+	}
+
+	opts := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(e.hostPort)}
+	if e.insecure {
+		opts = append(opts, otlptracegrpc.WithInsecure())
+	}
+
+	return opts
+}
+
+// httpOptions returns the HTTP exporter options for the go-libs endpoint. A
+// nil receiver yields none, leaving the SDK on the standard variables.
+func (e *serverTraceEndpoint) httpOptions() []otlptracehttp.Option {
+	if e == nil {
+		return nil
+	}
+
+	opts := []otlptracehttp.Option{otlptracehttp.WithEndpoint(e.hostPort)}
+	if e.insecure {
+		opts = append(opts, otlptracehttp.WithInsecure())
+	}
+
+	return opts
 }
 
 // isCompletionRequest reports whether this process was invoked by cobra's shell
