@@ -2,7 +2,8 @@
 
 ## Current contract
 
-A backup is one complete Pebble checkpoint, published to S3 or Azure Blob Storage
+A backup includes a complete primary Pebble checkpoint and can carry a separate
+physical read-index checkpoint. It is published to S3 or Azure Blob Storage
 under a destination namespace (`bucket-id`). Each successful backup replaces the
 current manifest. A destination has one current restore point; Kubernetes
 `BackupRun` retention does not retain object-store history.
@@ -32,11 +33,13 @@ capture point. The Raft WAL is not uploaded.
 
 `internal/infra/backup/manager.go` enforces this order:
 
-1. Finish the local Pebble checkpoint and enumerate/hash its files.
+1. Capture the leader’s read index when available, then finish the primary checkpoint.
+   Enumerate and hash both file inventories.
 2. Read the previous manifest and list destination objects.
 3. Upload every object the new manifest needs but storage lacks.
 4. Publish the new manifest.
-5. Prune checkpoint objects and obsolete export objects no longer referenced.
+5. Prune checkpoint objects outside the union of both new inventories and obsolete
+   export objects.
 
 No deletion precedes step 4. If upload or manifest publication fails, the
 previous manifest still points to its intact objects. An upload can leave an
@@ -72,7 +75,50 @@ are marked as restored because their physical read-index directories are not
 part of this backup. The `RESTORED` marker instructs the new node to recover
 FSM counters from Pebble and create a new Raft WAL snapshot at that boundary.
 Joiners therefore receive checkpoint sync instead of replaying source-domain
-entries onto an empty store. The per-replica read store is rebuilt locally.
+entries onto an empty store. Joining replicas build their own read stores.
+
+### Read-index recovery
+
+The leader flushes and checkpoints the WAL-less read store before flushing and
+checkpointing the primary. The normal and audit indexers may lag the primary.
+Taking the read-store checkpoint first ensures it describes a prefix of source
+history. Each new backup captures a new pair. Pebble pins SSTs with hard links
+on the read-index volume. The backup releases them after the attempt. After a
+crash, opening the read store reclaims abandoned links under the Pebble lock.
+A terminal normal-indexer failure aborts capture before manifest publication.
+
+The optional v1 `readIndex` inventory includes file names, sizes and
+content-addressed keys. Its `inventorySHA256` binds it to the primary inventory.
+A backup with a v1 seed must fit 100,000 files per inventory and 32 MiB for
+the entire manifest. Restore checks the binding before downloading index files and checks each file
+against its size and object hash. These checks detect a mismatched inventory
+or corrupted transfer. They do not authenticate the manifest or verify source
+index rows against the audit chain.
+
+Both restore paths stage the read index separately and verify its native log,
+audit and applied-proposal cursors against records in the primary checkpoint.
+The last folded proposal must fit under the folded log cursor. Restore clears
+both source Raft certificates in one batch and flushes before committing the
+generation. The first boot installs the generation named in `RESTORED` before
+opening either database. Indexers fold the remaining history and certify
+progress for the destination cluster before serving dependent reads.
+
+Backups without the extension and backups with an unknown read-index format use
+a fresh read store. Damage to a supported seed fails restore. Older checkpoint
+readers ignore the extension. An older writer can drop it when replacing the
+manifest. This adds no primary-store format, Raft entry or service wire change.
+The separate usage store and physical query-checkpoint directories are excluded.
+
+The restored seed stays staged until startup moves it to the configured read
+store. Startup syncs the configured path before moving the staged seed. On a
+separate volume it syncs each copied file before publishing
+the directory, and retries reuse completed files of the same generation. Once
+the installed generation is durable, startup renames the owned staging tree
+into an owned cleanup container and syncs both parents before deleting the
+tree. If deletion stops partway through, the active staging name is free and
+the next retry can remove the remaining tree using the container's separate
+ownership tag. An unrelated installed read store or unowned staging/cleanup
+directory is left untouched.
 
 ### Global key lifetimes (EN-1415)
 
