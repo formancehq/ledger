@@ -50,8 +50,9 @@ visibility is undocumented, emit an audit question.
 ## Source-backed contracts
 
 Converted-order validation runs beside `requestToOrder` in
-`internal/application/admission/admission.go`. Its UTF-8 guard and safe custom
-validator errors are defined in `input_validators.go`.
+`internal/application/admission/admission.go`. Its generated UTF-8 guard calls
+`internal/proto/input_utf8.go`; safe custom validator errors remain in
+`input_validators.go`.
 
 These anchors describe the preparation base. Reconcile them with code, tests,
 generated descriptors and authoritative documentation at the audited SHA.
