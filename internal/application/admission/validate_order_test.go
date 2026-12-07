@@ -17,6 +17,11 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
+// Keep direct order fixtures on the same admission gate as requestToOrder.
+func validateOrder(order *raftcmdpb.Order) error {
+	return (&Admission{}).validateOrder(order)
+}
+
 func TestValidateOrder_LedgerScopedPayloadRequired(t *testing.T) {
 	t.Parallel()
 
