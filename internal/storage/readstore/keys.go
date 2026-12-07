@@ -60,6 +60,13 @@ const (
 	// SubInternalAccountAssetFormat records the account-by-asset key format
 	// the 0x0C zone holds. Layout: [0xFE][0x0A] -> format byte.
 	SubInternalAccountAssetFormat byte = 0x0A
+	// SubInternalGlobalLogIndexReady marks a read store whose entire normal
+	// projection has been folded by a version writing global log properties.
+	SubInternalGlobalLogIndexReady byte = 0x0B
+	// SubInternalGlobalLogProgress is advanced only by a writer that emits the
+	// global property postings. An older binary can advance normal progress
+	// during rollback without falsely certifying these new rows.
+	SubInternalGlobalLogProgress byte = 0x0C
 )
 
 // AccountAssetFormatCells is the account-by-asset format keyed by volume cell:

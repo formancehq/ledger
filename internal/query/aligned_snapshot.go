@@ -224,11 +224,13 @@ func AlignedIndexSnapshot(ctx context.Context, rs *readstore.Store, mainReader *
 		}
 
 		if lastIndexed >= mainAppliedIndex {
-			if err := requireLedgerLive(mainReader, ledgerName); err != nil {
-				_ = snap.Close()
-				releaseLease()
+			if ledgerName != "" {
+				if err := requireLedgerLive(mainReader, ledgerName); err != nil {
+					_ = snap.Close()
+					releaseLease()
 
-				return nil, 0, nil, err
+					return nil, 0, nil, err
+				}
 			}
 
 			releaseHold()

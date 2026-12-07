@@ -6,8 +6,46 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+func TestGlobalLogIndexReadySurvivesRestart(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	s, err := New(dir, logging.NopZap(), DefaultConfig())
+	require.NoError(t, err)
+	before := s.NewSnapshot()
+	ready, err := GlobalLogIndexReadyFrom(before)
+	require.NoError(t, err)
+	require.False(t, ready, "an RC read store must not serve partial global postings")
+	require.NoError(t, before.Close())
+	require.NoError(t, s.MarkGlobalLogIndexFresh())
+	require.NoError(t, s.Close())
+	reopened, err := New(dir, logging.NopZap(), DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reopened.Close() })
+	after := reopened.NewSnapshot()
+	t.Cleanup(func() { _ = after.Close() })
+	ready, err = GlobalLogIndexReadyFrom(after)
+	require.NoError(t, err)
+	require.True(t, ready)
+}
+
+func TestGlobalLogIndexCannotMarkPartialRCStoreReady(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	batch := s.NewBatch()
+	require.NoError(t, s.WriteProgress(batch, 7))
+	require.NoError(t, batch.Commit())
+	require.ErrorContains(t, s.MarkGlobalLogIndexFresh(), "after native progress 7")
+	snap := s.NewSnapshot()
+	t.Cleanup(func() { _ = snap.Close() })
+	ready, err := GlobalLogIndexReadyFrom(snap)
+	require.NoError(t, err)
+	require.False(t, ready)
+}
 
 func TestGlobalLogPropertyKeysUseSequenceIdentity(t *testing.T) {
 	t.Parallel()

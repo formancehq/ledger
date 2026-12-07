@@ -11,42 +11,51 @@ and NOT operate on the complete native-log universe. The published gRPC
 `ListLogsRequest.ledger` field remains as a deprecated alias, intersected with
 the explicit filter outside its depth budget. A contradictory filter is empty.
 
-The current implementation opens one main-store read handle per page, seeks
-the native log keyspace by sequence, scans in the requested direction, and
-evaluates the filter against decoded logs. The result is a fixed main-store
-snapshot for that page; pages do not share a snapshot. A routed default live
-read first obtains a local ReadIndex barrier (or routes to the leader) before
-opening that handle. A stale read skips the barrier. A query checkpoint uses
-its frozen main store. No read-index alignment or lease is required because
-neither payload nor predicate consults the peer read store. Historical log
-projection redacts sensitive fields before delivery.
+Each page pins one main-store snapshot; pages do not share a snapshot. An
+unfiltered request scans the native log keyspace from its global sequence
+cursor. A filter may use the global property postings when the peer read store
+is marked as built from sequence zero, its global-posting cursor covers the main
+snapshot's native sequence, and its Raft certificate covers that snapshot's
+applied index. The aligned index snapshot and main handle remain open for the
+cursor's lifetime. Candidate sequences ahead of the main pin are ignored;
+log payloads and the final predicate are always read from the pinned main
+store. If the projection is absent or behind, the request scans the native
+keyspace instead of serving partial indexed results. A routed default live
+read first obtains a local ReadIndex barrier (or routes to the leader); stale
+reads skip it. A query checkpoint uses its frozen stores and the same marker
+gate. Historical log projection redacts sensitive fields before delivery.
 
-Memory is bounded by the requested page and one decoded log, but visits are
-not bounded by page size. On an Apple M5 Pro, an absent ledger predicate over
+The fallback scan's memory is bounded by the requested page and one decoded
+log, but visits are not bounded by page size. On an Apple M5 Pro, an absent ledger predicate over
 1,000 native logs took 51.7 µs per two-item page request; 10,000 logs took
 551.4 µs (`BenchmarkReadGlobalLogsSparse`, 20 iterations, Nix development
 environment). The 10.7× ratio for 10× history is the expected linear cost.
-Do not treat this path as an indexed, bounded-work filter. The existing peer
+Do not treat every filter as bounded-work: a date range materializes matching
+sequences, as value ranges elsewhere in the compiler do, and a NOT-only tree
+uses the native scan. The existing peer
 indexes cannot supply a globally sequence-sorted page: `llog` keys are
 `[ledger:64][localID:8]` (73 bytes including prefix), and `lldt` keys are
 `[ledger:64][date:8][localID:8]` (81 bytes). Neither contains system logs.
 `lldt` is optional and may be in backfill. Materializing their results and
 sorting them globally also has unbounded memory and work for broad ranges.
 
-## Global sequence projection required before bounded-work claims
+## Global sequence projection and work bounds
 
 The global query's entity key is the native log sequence, never a ledger-local
-log ID. A peer read-store projection needs sequence-valued postings for ledger
-name and local log ID, plus date postings that can be resolved to sequences.
+log ID. The peer read-store projection stores sequence-valued postings for
+ledger name, local log ID, and date.
 A log with a local ID shared by another ledger contributes two distinct
 sequence positions to the ID posting. A system log belongs to the native-log
 universe but has no ledger, local ID, or date posting. Boolean operations work
-on sorted sequence sets; NOT subtracts from that universe. Exact-value leaves
-can stream in sequence order. A global date range is not monotone in sequence
-across ledgers, so it must materialize and sort candidates, as other value
-ranges in the current query compiler do. The response page is bounded, but a
-wide date range can use memory and work proportional to its candidates. This
-cost must be measured and documented; no O(page) claim is made.
+on sorted sequence sets for positive indexed leaves. The current collector
+materializes and sorts even exact-value candidate sets. AND chooses the
+smallest available candidate set and checks the full predicate against each
+native log; OR unions candidate sets when every branch is indexable. A NOT-only
+tree, or an OR with a non-indexable branch, scans native logs. A global date
+range is not monotone in sequence across ledgers, so its candidates must be
+sorted, as in other value-range compilers. The response page is bounded, but
+a broad indexed predicate can use memory and work proportional to its
+candidates. No O(page) claim is made.
 
 The existing `llog` and `lldt` keyspaces serve ledger-local compiled queries.
 Removing the ledger from either key would collide on local IDs and would not
@@ -56,18 +65,20 @@ does not need to be retained if the peer read store is rebuilt safely during
 upgrade; no committed native log, audit record, snapshot, or backup may be
 discarded for that purpose.
 
-The projection is derived peer state, never FSM or audit truth. A migration
-must build it from released RC native logs without deleting or rewriting
-those logs. A fresh projection generation starts unready, replays native logs
-from sequence zero, and atomically commits postings with its progress cursor.
-The normal indexer folds new logs into that generation while historical
-backfill catches up; restart resumes from the durable cursor. Reads use the
-current main-store scan until the generation's readiness certificate covers
-their fixed main snapshot, and never return a partial indexed page. Query
-checkpoints need the same certificate before their ready marker is published.
-Cross-cluster restore may rebuild this peer projection from restored native
-logs; a non-empty delta restore test must prove that outcome. This plan has
-not been implemented here.
+The projection is derived peer state, never FSM or audit truth. The indexer
+writes ledger, local-ID, and date postings in the same read-store batch as its
+normal cursor and a distinct global-posting cursor. At boot, only a read store
+whose recovered cursor is zero gets the durable global-index marker. After it
+replays native logs from zero,
+the global-posting cursor and Raft certificate prove coverage. An older binary
+can advance normal progress during rollback without advancing the global cursor,
+so the upgraded reader safely falls back. A pre-existing RC read
+store with a nonzero cursor has no marker and keeps serving the native scan;
+this release does not migrate or erase it. A future migration must replay
+released RC native logs without deleting or rewriting them, persist its own
+progress through restart, and switch the marker only after full coverage.
+Cross-cluster restore can rebuild this peer projection from restored native
+logs, but a non-empty delta restore test remains required for that migration.
 
 ## Client and rolling-upgrade impact
 

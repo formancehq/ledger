@@ -314,7 +314,17 @@ func (s *Store) ReadProgressFrom(reader dal.PebbleGetter) (uint64, error) {
 
 // WriteProgress stores the last indexed log sequence.
 func (s *Store) WriteProgress(batch *dal.WriteSession, sequence uint64) error {
-	return progressCursor.Write(batch, sequence)
+	if err := progressCursor.Write(batch, sequence); err != nil {
+		return err
+	}
+
+	return globalLogProgressCursor.Write(batch, sequence)
+}
+
+// ReadGlobalLogProgressFrom reads the sequence covered by global log postings
+// from the same snapshot used for candidate reads.
+func (s *Store) ReadGlobalLogProgressFrom(reader dal.PebbleGetter) (uint64, error) {
+	return globalLogProgressCursor.Read(reader)
 }
 
 // ReadRaftProgress returns the Raft horizon certified by the normal read

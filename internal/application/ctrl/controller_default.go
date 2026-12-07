@@ -1645,14 +1645,91 @@ func indexIDFromBackfillEntry(e readstore.BackfillEntry) *commonpb.IndexID {
 	return nil
 }
 
-// ListGlobalLogs pages a single main-store snapshot in global sequence order.
-// It does not depend on the asynchronous read index, so a lagging indexer
-// cannot hide committed native logs from this read.
+// ListGlobalLogs pages one main-store snapshot in global sequence order. A
+// complete global property projection narrows candidates; older or lagging
+// read stores use the authoritative native-log scan instead.
 func (ctrl *DefaultController) ListGlobalLogs(ctx context.Context, ledgerAlias string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
-	handle, err := ctrl.store.NewReadHandle()
+	if _, err := query.GlobalLogPredicate(filter); err != nil {
+		return nil, err
+	}
+	useIndex := ctrl.readStore != nil && (ledgerAlias != "" || query.GlobalLogIndexCandidatePossible(filter))
+	if useIndex {
+		probe := ctrl.readStore.NewSnapshot()
+		ready, readyErr := readstore.GlobalLogIndexReadyFrom(probe)
+		closeErr := probe.Close()
+		if err := errors.Join(readyErr, closeErr); err != nil {
+			return nil, err
+		}
+		useIndex = ready
+	}
+	var (
+		handle      *dal.ReadHandle
+		releaseHold func()
+		err         error
+	)
+	if useIndex {
+		handle, releaseHold, err = query.OpenReservedQueryHandle(ctrl.readStore, ctrl.store)
+	} else {
+		handle, err = ctrl.store.NewReadHandle()
+		releaseHold = func() {}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("opening global log read handle: %w", err)
 	}
+	if useIndex {
+		mainSeq, seqErr := query.ReadLastSequence(handle)
+		if seqErr != nil {
+			releaseHold()
+			_ = handle.Close()
+
+			return nil, seqErr
+		}
+		probe := ctrl.readStore.NewSnapshot()
+		ready, readyErr := readstore.GlobalLogIndexReadyFrom(probe)
+		progress, progressErr := ctrl.readStore.ReadGlobalLogProgressFrom(probe)
+		closeErr := probe.Close()
+		if readyErr != nil || progressErr != nil || closeErr != nil {
+			releaseHold()
+			_ = handle.Close()
+
+			return nil, errors.Join(readyErr, progressErr, closeErr)
+		}
+		if ready && progress >= mainSeq {
+			indexSnap, pin, releaseLease, alignErr := query.AlignedIndexSnapshot(ctx, ctrl.readStore, handle, "", releaseHold)
+			if alignErr != nil {
+				releaseHold()
+				_ = handle.Close()
+
+				return nil, alignErr
+			}
+			// Prove the selected snapshot itself contains the same complete
+			// generation and native progress observed by the readiness probe.
+			ready, readyErr = readstore.GlobalLogIndexReadyFrom(indexSnap)
+			progress, progressErr = ctrl.readStore.ReadGlobalLogProgressFrom(indexSnap)
+			if readyErr != nil || progressErr != nil || !ready || progress < pin {
+				_ = indexSnap.Close()
+				releaseLease()
+				_ = handle.Close()
+				if readyErr != nil || progressErr != nil {
+					return nil, errors.Join(readyErr, progressErr)
+				}
+
+				return nil, fmt.Errorf("global log projection lost readiness at sequence %d", pin)
+			}
+			logs, readErr := query.ReadGlobalLogsIndexed(ctx, handle, indexSnap, ledgerAlias, afterSequence, ClampFetchSize(pageSize), reverse, filter, pin)
+			if readErr != nil {
+				_ = indexSnap.Close()
+				releaseLease()
+				_ = handle.Close()
+
+				return nil, readErr
+			}
+			closer := joinedCloser{indexSnap, releasingCloser{handle: handle, release: releaseLease}}
+
+			return &historicalCursor[*commonpb.Log]{inner: cursor.NewClosingCursor(logs, closer), project: projectHistoricalLog}, nil
+		}
+	}
+	releaseHold()
 	logs, err := query.ReadGlobalLogs(ctx, handle, ledgerAlias, afterSequence, ClampFetchSize(pageSize), reverse, filter)
 	if err != nil {
 		_ = handle.Close()

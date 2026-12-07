@@ -154,6 +154,27 @@ ledger-local log before the entity-only HISTORY dispatch gate. The retained
 EN-1987 query regressions cover both paths; EMPTY lifecycle tests additionally
 verify restart, direct readiness, and exact date rows.
 
+### Global log property projection
+
+The peer read store also has sequence-valued postings under `0x0E`: ledger
+`[kind=1][ledger:64][sequence:8]`, local log ID
+`[kind=2][id:8][sequence:8]`, and date
+`[kind=3][date:8][sequence:8]`. The native main-store log key is the global
+universe, including system logs. The indexer writes these Apply-log postings
+in its normal fold batch, before advancing its native cursor. Unlike `llog`
+and `lldt`, these historical postings are not purged on ledger deletion.
+
+An existing RC read store whose cursor is already nonzero lacks the
+`[0xFE][0x0A]` fresh-projection marker and continues to use the native scan.
+Only a read store recovered at cursor zero receives that marker, flushed before
+the normal cursor advances. A separate `[0xFE][0x0B]` global-posting cursor
+advances in the same batch as normal progress; an old binary running after a
+rollback cannot advance it. A global indexed query checks this cursor and the
+normal Raft certificate against its fixed main snapshot before consulting
+postings. This
+keeps reads available while a fresh store replays history and avoids serving
+partial results from an old store. Historical RC migration is separate work.
+
 ## Restore Lifecycle
 
 The index registry (the bucket-scoped `Index` rows under `SubAttrIndex`) is a
