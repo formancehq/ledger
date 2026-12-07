@@ -28,6 +28,7 @@ func (j *inventoryTestJobs) PublishedByDestination(dst *raftcmdpb.BackupDestinat
 	if j.destination != nil && !proto.Equal(dst, j.destination) {
 		return nil
 	}
+
 	return j.record
 }
 func (j *inventoryTestJobs) PublishedByNode(node uint64) *raftcmdpb.BackupPublishedCheckpoint {

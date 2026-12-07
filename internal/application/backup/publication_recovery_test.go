@@ -171,6 +171,7 @@ func TestPublicationRecoveryCompletesReferencedManifest(t *testing.T) {
 	proposer := NewMockProposer(gomock.NewController(t))
 	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, p *raftcmdpb.Proposal) error {
 		require.NotNil(t, p.GetBatch().GetTechnicalUpdates()[0].GetBackupOrder().GetComplete())
+
 		return nil
 	})
 	require.NoError(t, NewCleanup(nil, proposer, nil, nil, logging.Testing()).reconcilePublicationWithStorage(t.Context(), job, storage))
