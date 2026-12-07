@@ -27,4 +27,8 @@ func TestInputValidators(t *testing.T) {
 	var missing *ledgerproto.InputValidatorUnavailable
 	require.ErrorAs(t, validators.Validate("missing", filter), &missing)
 	require.Equal(t, ledgerproto.KindInternal, missing.Kind())
+	extended := validators.With("extra", func(googleproto.Message) ledgerproto.ValidationError { return nil })
+	require.ErrorAs(t, validators.Validate("extra", filter), &missing)
+	require.NoError(t, extended.Validate("extra", filter))
+	require.ErrorContains(t, extended.Validate("shape", filter), "invalid filter")
 }

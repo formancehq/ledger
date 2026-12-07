@@ -14,8 +14,19 @@ import (
 const OrderInputValidator = "order_metadata_shape"
 
 var ledgerInputRegexLedgerScopedOrder_Ledger_1 = regexp.MustCompile("^[a-zA-Z0-9._:-]*$")
+
+// UpdatePreparedQueryOrderInputValidator names the custom input check for this message.
+const UpdatePreparedQueryOrderInputValidator = "update_prepared_query_target"
+
 var ledgerInputRegexUpdatePreparedQueryOrder_Name_1 = regexp.MustCompile("^[ -~]*$")
 var ledgerInputRegexDeletePreparedQueryOrder_Name_1 = regexp.MustCompile("^[ -~]*$")
+
+// CreateLedgerOrderInputValidator names the custom input check for this message.
+const CreateLedgerOrderInputValidator = "create_ledger_mirror_source"
+
+// LedgerApplyOrderInputValidator names the custom input check for this message.
+const LedgerApplyOrderInputValidator = "ledger_apply_content"
+
 var ledgerInputRegexCreateTransactionOrder_AccountMetadata_2 = regexp.MustCompile("^[a-zA-Z0-9:_-]+$")
 var ledgerInputRegexCreateTransactionOrder_AccountMetadata_3 = regexp.MustCompile("^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)*$")
 var ledgerInputRegexExecuteNumscriptOrder_AccountMetadata_2 = regexp.MustCompile("^[a-zA-Z0-9:_-]+$")
@@ -211,6 +222,9 @@ func (m *UpdatePreparedQueryOrder) ValidateInputWith(validators proto.InputValid
 	if m == nil {
 		return nil
 	}
+	if err := validators.Validate(UpdatePreparedQueryOrderInputValidator, m); err != nil {
+		return err
+	}
 	if child := m.GetFilter(); child != nil {
 		if err := child.ValidateInputWith(validators); err != nil {
 			return err
@@ -319,6 +333,9 @@ func (m *CreateLedgerOrder) ValidateInputWith(validators proto.InputValidators) 
 	if m == nil {
 		return nil
 	}
+	if err := validators.Validate(CreateLedgerOrderInputValidator, m); err != nil {
+		return err
+	}
 	if child := m.GetMirrorSource(); child != nil {
 		if err := child.ValidateInputWith(validators); err != nil {
 			return err
@@ -354,6 +371,9 @@ func (m *LedgerApplyOrder) ValidateInputWith(validators proto.InputValidators) p
 	}
 	if m == nil {
 		return nil
+	}
+	if err := validators.Validate(LedgerApplyOrderInputValidator, m); err != nil {
+		return err
 	}
 	if child := m.GetCreateTransaction(); child != nil {
 		if err := child.ValidateInputWith(validators); err != nil {

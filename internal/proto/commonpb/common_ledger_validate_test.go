@@ -39,12 +39,12 @@ func TestPreparedQueryValidateInputTarget(t *testing.T) {
 		QueryTarget_QUERY_TARGET_TRANSACTIONS,
 		QueryTarget_QUERY_TARGET_LOGS,
 	} {
-		if err := (&PreparedQuery{Name: "q", Target: target}).ValidateInput(); err != nil {
+		if err := (&PreparedQuery{Name: "q", Target: target}).ValidateInputLocal(); err != nil {
 			t.Errorf("valid target %v: %v", target, err)
 		}
 	}
 	for _, target := range []QueryTarget{QueryTarget_QUERY_TARGET_AUDIT, QueryTarget(999)} {
-		err := (&PreparedQuery{Name: "q", Target: target}).ValidateInput()
+		err := (&PreparedQuery{Name: "q", Target: target}).ValidateInputLocal()
 		var typed *proto.PreparedQueryTargetUnsupported
 		if !errors.As(err, &typed) || typed.Path != "target" || typed.Rule != "allowed_enum_values" {
 			t.Errorf("invalid target %v: expected typed target error, got %v", target, err)
