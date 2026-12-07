@@ -34,8 +34,7 @@ consume that revision. The old `PersistedClusterState` row remains as the
 cache-epoch carrier and a derived copy of the technical settings; it is not a
 second source of desired configuration after activation.
 
-The new binary advertises `UnifiedClusterConfig` capability ID `4` (ID `3`
-belongs to reverse-order reverts). Until every voter and learner
+The new binary advertises the `UnifiedClusterConfig` capability. Until every voter and learner
 advertises it, policy proposals omit the flat technical fields and the legacy technical update
 retains its released apply semantics. The leader retries that update on its
 periodic reconciliation tick. Activation waits for a committed legacy config,

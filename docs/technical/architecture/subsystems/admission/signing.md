@@ -134,7 +134,7 @@ Keys are managed by Raft-replicated orders (`processor_signing.go`):
 
 The **first** `RegisterSigningKey` is the bootstrap: it has no parent because no signing key exists yet to authorise it. `authorizeUnsignedBatch()` in admission allows that single unsigned bootstrap to land. Every subsequent registration must be signed by an existing key.
 
-After signing-key strict-create capability 2 activates, admission marks each
+After `StrictSigningKeyCreate` activates, admission marks each
 registration proposal. At Raft apply, its registrations reject an ID already present in
 the committed key store or staged earlier in the same batch with typed
 `SIGNING_KEY_ALREADY_EXISTS` (`AlreadyExists` / HTTP 409). The rejection leaves
