@@ -12,6 +12,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 )
 
 func TestSigningStatusRoundTrip(t *testing.T) {
@@ -19,7 +20,7 @@ func TestSigningStatusRoundTrip(t *testing.T) {
 	for _, tc := range []struct {
 		err    error
 		code   codes.Code
-		kind   domain.ErrorKind
+		kind   ledgerproto.ErrorKind
 		reason string
 	}{
 		{signing.ErrMissingSignature, codes.Unauthenticated, domain.KindUnauthenticated, SigningReasonMissingSignature},

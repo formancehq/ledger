@@ -2,6 +2,7 @@ package admission
 
 import (
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -92,8 +93,10 @@ func (e *mirrorAssetMappingError) Is(target error) bool {
 	return target == ErrMirrorAssetMappingInvalid
 }
 
-func (*mirrorAssetMappingError) Kind() domain.ErrorKind { return ErrMirrorAssetMappingInvalid.Kind() }
-func (*mirrorAssetMappingError) Reason() string         { return ErrMirrorAssetMappingInvalid.Reason() }
+func (*mirrorAssetMappingError) Kind() ledgerproto.ErrorKind {
+	return ErrMirrorAssetMappingInvalid.Kind()
+}
+func (*mirrorAssetMappingError) Reason() string { return ErrMirrorAssetMappingInvalid.Reason() }
 func (*mirrorAssetMappingError) FailureDetails() *commonpb.FailureDetails {
 	return ErrMirrorAssetMappingInvalid.FailureDetails()
 }

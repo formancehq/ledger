@@ -316,6 +316,9 @@ func TestValidateOrderRejectsInvalidUTF8BeforeProposal(t *testing.T) {
 	require.True(t, overridden)
 	require.Equal(t, "request contains invalid UTF-8", message)
 	require.Empty(t, facts)
+	var utf8Error *proto.OrderInvalidUtf8
+	require.ErrorAs(t, err, &utf8Error)
+	require.Equal(t, "ORDER_INVALID_UTF8", utf8Error.ValidationCode())
 
 	order.GetLedgerScoped().GetApply().Data = nil
 	order.GetLedgerScoped().Payload = &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{
@@ -341,7 +344,7 @@ func TestValidateOrderUTF8HandlesDeeplyNestedMessages(t *testing.T) {
 			}},
 		},
 	}}}
-	require.True(t, validOrderUTF8(order.ProtoReflect()))
+	require.True(t, proto.ValidInputUTF8(order.ProtoReflect()))
 	require.ErrorIs(t, validateOrder(order), domain.ErrFilterTooDeep)
 }
 

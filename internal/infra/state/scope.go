@@ -15,6 +15,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -43,9 +44,9 @@ func (e *ErrCoverageMiss) Error() string {
 		e.Attribute, e.IDHex, e.RaftIndex)
 }
 
-func (*ErrCoverageMiss) Kind() domain.ErrorKind { return domain.KindInternal }
-func (*ErrCoverageMiss) Reason() string         { return domain.ErrReasonCoverageMiss }
-func (*ErrCoverageMiss) UncommittedFailure()    {}
+func (*ErrCoverageMiss) Kind() ledgerproto.ErrorKind { return domain.KindInternal }
+func (*ErrCoverageMiss) Reason() string              { return domain.ErrReasonCoverageMiss }
+func (*ErrCoverageMiss) UncommittedFailure()         {}
 
 // PublicDetails hides cache keys and Raft position from API error responses.
 // Error() retains diagnostic values for operator logs.

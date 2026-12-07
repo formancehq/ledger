@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 )
@@ -40,7 +41,7 @@ type ErrInvalidCursor struct {
 func (e *ErrInvalidCursor) Error() string { return e.Err.Error() }
 func (e *ErrInvalidCursor) Unwrap() error { return e.Err }
 
-func (*ErrInvalidCursor) Kind() domain.ErrorKind { return domain.KindValidation }
+func (*ErrInvalidCursor) Kind() ledgerproto.ErrorKind { return domain.KindValidation }
 
 var _ domain.Classifiable = (*ErrInvalidCursor)(nil)
 
