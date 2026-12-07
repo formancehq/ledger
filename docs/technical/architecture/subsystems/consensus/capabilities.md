@@ -409,6 +409,13 @@ No capability ID, migration, wire revision, or stopped upgrade is needed.
 
 ### Allocating an ID
 
+`SignedAuditAlgorithm` is the declaration for an algorithm-bound request audit
+proof. Admission stamps it on a signed proposal with a nonzero algorithm
+selector. The proposal guard waits for committed activation and support from
+every member. Unmarked proposals retain the released audit preimage during
+mixed-version apply and historical replay; current Ed25519 proposals do not
+require the new declaration. This release adds no nonzero verifier.
+
 Append the constant at the end of the `iota` block in
 `internal/infra/capabilities/capabilities.go`, add it to `SupportedIDs()`, and
 pin its value in `TestCapabilityIDsAreStable`. Never reorder or remove a

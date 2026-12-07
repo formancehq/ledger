@@ -747,6 +747,13 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 
 	// Step 1: Extract preload needs and capability dependencies.
 	a.collectPreloadNeeds(prepared, overlay, capabilities.Active(policy))
+	// A future verifier may admit a nonzero selector only after the committed
+	// capability is active. The proposal guard waits for activation; the marker
+	// then makes the audit preimage deterministic for every voter and replay.
+	if batch.sig != nil && batch.sig.GetAlgorithm() != 0 {
+		prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.SignedAuditAlgorithm))
+		slices.Sort(prepared.requiredCapabilities)
+	}
 
 	// The batch idempotency key is preloaded once for the whole proposal. It
 	// rides on the first order's needs — idempotency keys are not coverage-gated

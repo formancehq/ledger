@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
@@ -148,7 +149,7 @@ func BuildHashedHeaderPayload(entry *auditpb.AuditEntry) ([]byte, error) {
 	// and the batch's non-repudiation proof tamper-evident via the chain.
 	buf = appendLenString(buf, entry.GetIdempotency().GetKey())
 	buf = appendU64(buf, entry.GetIdempotency().GetExpiresAt())
-	buf = appendLenBytes(buf, buildSignaturePayload(entry.GetSignature()))
+	buf = appendLenBytes(buf, buildSignaturePayload(entry.GetSignature(), slices.Contains(entry.GetRequiredCapabilities(), uint32(capabilities.SignedAuditAlgorithm))))
 	// Legacy entries have no suffix. Preserve their exact hash preimage while
 	// binding every capability in entries that carry a declaration.
 	if capabilities := entry.GetRequiredCapabilities(); len(capabilities) > 0 {
@@ -162,15 +163,14 @@ func BuildHashedHeaderPayload(entry *auditpb.AuditEntry) ([]byte, error) {
 }
 
 // buildSignaturePayload encodes a SignedApplyBatch as key_id || signature ||
-// payload, each length-prefixed. For a nonzero algorithm it appends the
-// algorithm number after the legacy payload. The zero/Ed25519 encoding is
-// byte-for-byte unchanged, while a future algorithm is bound into the audit
-// hash and cannot be relabeled without breaking the chain. Such entries must
-// only be admitted after every voter understands this encoding.
+// payload, each length-prefixed. Only a proposal marked with the committed
+// SignedAuditAlgorithm capability appends a nonzero algorithm number. Unmarked
+// entries retain the released hash preimage, including entries admitted by an
+// old leader during a rolling upgrade.
 // Returns nil for an unsigned (nil) batch, which
 // the caller length-prefixes to a bare 0x00000000 — bytes-equal to an empty
 // signature, matching the envelope's absent/empty conflation.
-func buildSignaturePayload(sb *signaturepb.SignedApplyBatch) []byte {
+func buildSignaturePayload(sb *signaturepb.SignedApplyBatch, bindAlgorithm bool) []byte {
 	if sb == nil {
 		return nil
 	}
@@ -179,7 +179,7 @@ func buildSignaturePayload(sb *signaturepb.SignedApplyBatch) []byte {
 	buf = appendLenString(buf, sb.GetKeyId())
 	buf = appendLenBytes(buf, sb.GetSignature())
 	buf = appendLenBytes(buf, sb.GetPayload())
-	if sb.GetAlgorithm() != signaturepb.Algorithm_ALGORITHM_ED25519 {
+	if bindAlgorithm && sb.GetAlgorithm() != signaturepb.Algorithm_ALGORITHM_ED25519 {
 		buf = appendU32(buf, uint32(sb.GetAlgorithm())) // #nosec G115 -- preserve all int32 enum bits in the audit preimage, including invalid values.
 	}
 

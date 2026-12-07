@@ -33,8 +33,9 @@ to a pre-upgrade server as a way to negotiate support. The released Ed25519
 envelope omits the algorithm field. A pre-upgrade leader may preserve unknown
 envelope fields in a committed proposal without interpreting them; such client
 inputs are outside the supported mixed-version contract. No nonzero algorithm
-is enabled by this change. A later change that enables one must establish a
-committed activation boundary and test mixed-version apply and historical
+is enabled by this change. `SignedAuditAlgorithm` is the committed activation
+boundary for the hash of a nonzero request algorithm. A later change that
+enables one must test mixed-version apply and historical
 audit replay before clients can send nonzero selectors.
 
 HTTP signed requests accept an optional `Formance-Signature-Algorithm` decimal
@@ -56,7 +57,7 @@ enabling a second algorithm if key IDs must remain unique after revocation.
 
 This change does **not** enable another algorithm or change persisted Ed25519 bytes. Ed25519 keys still use `SubGlobSigningKey` with `[32-byte public key][parent key ID]`. A nonzero-algorithm key uses the separate `SubGlobSigningKeyV2` prefix (`0x1A`) and a versioned, length-framed algorithm/key/parent value. An in-value magic prefix cannot distinguish the formats because any Ed25519 public key can start with those bytes. Recovery and listing read both prefixes, reject duplicate IDs when the legacy row is decodable, and retain an unknown algorithm's bytes without authorizing its use. A malformed legacy row is reported and skipped before duplicate detection; a same-ID versioned row can therefore be returned. The checker reports the malformed row, but recovery does not guarantee behavior for altered storage. The checker compares the algorithm and bytes against audited registration orders. The current checkpoint-only backup preserves the persisted rows and audit history together; incremental export replay is no longer supported.
 
-The audit signature payload for Ed25519 remains the length-prefixed key ID, signature, and payload. A nonzero algorithm appends its four-byte algorithm number; this binds the selector into the hash without changing any historical Ed25519 proof. Historical registrations retain their original public key and algorithm in the audit log, even after the active key is revoked. Verifiers must retain each algorithm's verification implementation for the full audit retention period; revocation only stops new admission. The first nonzero key or signature must wait for a committed capability activation after every voter understands the format, and the deployment must have a rollback fence against v3.0 binaries, which cannot read the new key prefix and might reopen unsigned bootstrap if no legacy key remains. That first write is the rollback boundary. Adding an algorithm still requires its verifier and signer, client/SDK/CLI support, key provisioning, and size/latency/retention benchmarks.
+The audit signature payload for Ed25519 remains the length-prefixed key ID, signature, and payload. A proposal marked with `SignedAuditAlgorithm` appends a nonzero algorithm's four-byte number; unmarked proposals retain the released hash preimage even if an old leader copied an opaque selector into Raft. Historical registrations retain their original public key and algorithm in the audit log, even after the active key is revoked. Verifiers must retain each algorithm's verification implementation for the full audit retention period; revocation only stops new admission. The first nonzero key or signature must wait for committed `SignedAuditAlgorithm` activation after every voter understands the format, and the deployment must have a rollback fence against v3.0 binaries, which cannot read the new key prefix and might reopen unsigned bootstrap if no legacy key remains. That first write is the rollback boundary. Adding an algorithm still requires its verifier and signer, client/SDK/CLI support, key provisioning, and size/latency/retention benchmarks.
 
 Server response signatures are node-local response artifacts. Ledger does not
 persist their signing keys or those envelopes in the audit history. A client

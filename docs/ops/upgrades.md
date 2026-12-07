@@ -342,6 +342,15 @@ keep those flags unchanged during the binary rollout.
 metadata deletes and reverts; unmarked historical changes keep the insertion
 date.
 
+This target binary also registers `SignedAuditAlgorithm`. It changes no current
+Ed25519 audit preimage: a proposal without this marker uses the released
+signature hash format. No nonzero request algorithm is enabled in this release.
+Before enabling one in a later release, every member must advertise this
+capability and its activation must commit. A nonzero-algorithm proposal then
+carries the marker, which selects the algorithm-bound audit preimage during
+apply and historical replay. Do not send nonzero selectors during the binary
+rollout.
+
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Legacy technical configuration proceeds
 independently until `UnifiedClusterConfig` activates. Subsequent technical

@@ -9,6 +9,7 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -36,14 +37,32 @@ func TestSignaturePayloadBindsFutureAlgorithmWithoutChangingEd25519(t *testing.T
 		KeyId: "key", Signature: []byte("signature"), Payload: []byte("batch"),
 	}
 	legacyBytes := goldenBuildSignature(legacy)
-	require.Equal(t, legacyBytes, buildSignaturePayload(legacy))
+	require.Equal(t, legacyBytes, buildSignaturePayload(legacy, false))
 
 	future := &signaturepb.SignedApplyBatch{
 		KeyId: legacy.GetKeyId(), Signature: legacy.GetSignature(), Payload: legacy.GetPayload(),
 		Algorithm: signaturepb.Algorithm(1),
 	}
+	require.Equal(t, legacyBytes, buildSignaturePayload(future, false), "unmarked entries keep the released preimage")
 	want := append(bytes.Clone(legacyBytes), 0, 0, 0, 1)
-	require.Equal(t, want, buildSignaturePayload(future))
+	require.Equal(t, want, buildSignaturePayload(future, true))
+	require.Equal(t, legacyBytes, buildSignaturePayload(legacy, true))
+
+	entry := &auditpb.AuditEntry{Sequence: 1, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{}}, Signature: future}
+	unmarked, err := BuildHashedHeaderPayload(entry)
+	require.NoError(t, err)
+	entry.Signature = legacy
+	legacyHeader, err := BuildHashedHeaderPayload(entry)
+	require.NoError(t, err)
+	require.Equal(t, legacyHeader, unmarked)
+	entry.Signature = future
+	entry.RequiredCapabilities = []uint32{uint32(capabilities.SignedAuditAlgorithm)}
+	marked, err := BuildHashedHeaderPayload(entry)
+	require.NoError(t, err)
+	entry.Signature = legacy
+	markedEd25519, err := BuildHashedHeaderPayload(entry)
+	require.NoError(t, err)
+	require.NotEqual(t, markedEd25519, marked)
 }
 
 // TestHashChain_Envelope_Golden pins the WHOLE chain spec — both the

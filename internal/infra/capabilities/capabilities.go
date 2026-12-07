@@ -28,11 +28,13 @@ const (
 	// commonpb.UnifiedClusterConfigCapabilityID mirrors it for the domain layer.
 	UnifiedClusterConfig
 	TransactionUpdatedAt
+	// SignedAuditAlgorithm binds a non-Ed25519 request selector into audit proofs.
+	SignedAuditAlgorithm
 )
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, SignedAuditAlgorithm}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {

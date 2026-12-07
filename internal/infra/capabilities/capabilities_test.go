@@ -26,6 +26,7 @@ func TestCapabilityIDsAreStable(t *testing.T) {
 		{"RevertReversePostingOrder", RevertReversePostingOrder, 3},
 		{"UnifiedClusterConfig", UnifiedClusterConfig, 4},
 		{"TransactionUpdatedAt", TransactionUpdatedAt, 5},
+		{"SignedAuditAlgorithm", SignedAuditAlgorithm, 6},
 	}
 	ids := make([]CapabilityID, 0, len(pinned))
 	for _, p := range pinned {
@@ -36,6 +37,21 @@ func TestCapabilityIDsAreStable(t *testing.T) {
 	require.ElementsMatch(t, SupportedIDs(), ids, "every supported capability must be pinned")
 	_, err := Normalize(SupportedIDs())
 	require.NoError(t, err)
+}
+
+func TestSignedAuditAlgorithmRequiresCommittedActivation(t *testing.T) {
+	t.Parallel()
+	members := []Member{
+		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: []CapabilityID{SignedAuditAlgorithm}},
+		{NodeID: 2, Role: Voter, Reachable: true},
+	}
+	required := []CapabilityID{SignedAuditAlgorithm}
+	require.False(t, Evaluate(capabilityState(), required, true, members).Allowed)
+	members[1].Capabilities = []CapabilityID{SignedAuditAlgorithm}
+	require.False(t, Evaluate(capabilityState(), required, true, members).Allowed)
+	active := State{Activations: map[CapabilityID]bool{SignedAuditAlgorithm: true}}
+	require.True(t, Evaluate(active, required, true, members).Allowed)
+	require.True(t, Evaluate(active, nil, true, members).Allowed)
 }
 
 func TestStrictSigningKeyCreateWaitsForEveryMember(t *testing.T) {
@@ -71,7 +87,7 @@ func TestMembershipRequiredIDsIncludesOnlyActive(t *testing.T) {
 
 func TestSigningAndUnifiedConfigCapabilitiesCoexistDuringRollout(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, SignedAuditAlgorithm}, SupportedIDs())
 	members := []Member{
 		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()},
 		{NodeID: 2, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}},
@@ -181,7 +197,7 @@ func TestStrictAccountTypesActivation(t *testing.T) {
 func TestRevertCapabilityUsesDistinctID(t *testing.T) {
 	t.Parallel()
 	require.NotEqual(t, RevertReversePostingOrder, TransactionUpdatedAt)
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, SignedAuditAlgorithm}, SupportedIDs())
 }
 
 func TestFromPolicyRoundTrip(t *testing.T) {
