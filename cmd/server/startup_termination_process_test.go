@@ -29,7 +29,10 @@ func TestSIGTERMDuringLearnerRegistrationStopsServerProcess(t *testing.T) {
 	buildDir := filepath.Join(t.TempDir(), "build")
 	require.NoError(t, os.MkdirAll(buildDir, 0o755))
 	binary := filepath.Join(buildDir, "ledger")
-	buildCtx, cancelBuild := context.WithTimeout(t.Context(), 2*time.Minute)
+	// CI builds the executable alongside coverage-instrumented packages. A cold
+	// build can exceed two minutes under that load; keep the process bounded
+	// without making compile contention a failure of the shutdown regression.
+	buildCtx, cancelBuild := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancelBuild()
 	build := exec.CommandContext(buildCtx, "go", "build", "-o", binary, ".")
 	build.Dir = repository
