@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -77,6 +79,8 @@ Examples:
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 	cmd.Flags().Bool("expand", false, "Expand orders within each audit entry")
 	cmd.Flags().Bool("decode-orders", false, "Include decoded order JSON with expanded structured audit entries")
+	cmd.Flags().Int("max-entries", 1000, "Maximum audit entries retained by --all")
+	cmd.Flags().Int("max-bytes", 16<<20, "Maximum protobuf bytes retained by --all")
 
 	return cmd
 }
@@ -100,6 +104,11 @@ func runList(cmd *cobra.Command, _ []string) error {
 		return errors.New("--decode-orders requires --expand and --json or --yaml")
 	}
 	pgn := cmdutil.GetPaginationFlags(cmd)
+	maxEntries, _ := cmd.Flags().GetInt("max-entries")
+	maxBytes, _ := cmd.Flags().GetInt("max-bytes")
+	if maxEntries <= 0 || maxBytes <= 0 {
+		return errors.New("--max-entries and --max-bytes must be positive")
+	}
 	flt := cmdutil.GetFilterFlags(cmd)
 	cns := cmdutil.GetConsistencyFlags(cmd)
 
@@ -108,6 +117,7 @@ func runList(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	retainedEntries, retainedBytes := 0, 0
 	fetchPage := func(cursor string) ([]*auditpb.AuditEntry, metadata.MD, error) {
 		options := cmdutil.BuildListOptions(pgn, cns, filter)
 		if cursor != "" {
@@ -120,9 +130,23 @@ func runList(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return nil, nil, cmdutil.FormatGRPCError("failed to list audit entries", err)
 		}
-		entries, err := cmdutil.CollectStream(stream)
-		if err != nil {
-			return nil, nil, cmdutil.FormatGRPCError("receiving audit entry", err)
+		var entries []*auditpb.AuditEntry
+		for {
+			entry, recvErr := stream.Recv()
+			if errors.Is(recvErr, io.EOF) {
+				break
+			}
+			if recvErr != nil {
+				return nil, nil, cmdutil.FormatGRPCError("receiving audit entry", recvErr)
+			}
+			if pgn.All {
+				retainedEntries++
+				retainedBytes += proto.Size(entry)
+				if retainedEntries > maxEntries || retainedBytes > maxBytes {
+					return nil, nil, fmt.Errorf("--all exceeded --max-entries (%d) or --max-bytes (%d); narrow the filter or use --cursor", maxEntries, maxBytes)
+				}
+			}
+			entries = append(entries, entry)
 		}
 
 		return entries, stream.Trailer(), nil
@@ -140,6 +164,7 @@ func runList(cmd *cobra.Command, _ []string) error {
 	cursors := cmdutil.CursorsFromTrailer(trailer)
 
 	if expand {
+		retainedBytes := 0
 		for i, entry := range entries {
 			full, err := client.GetAuditEntry(ctx, &servicepb.GetAuditEntryRequest{
 				Sequence: entry.GetSequence(),
@@ -148,6 +173,12 @@ func runList(cmd *cobra.Command, _ []string) error {
 				return cmdutil.FormatGRPCError("expanding audit entry", err)
 			}
 
+			if pgn.All {
+				retainedBytes += proto.Size(full)
+				if retainedBytes > maxBytes {
+					return fmt.Errorf("--all exceeded --max-bytes (%d); narrow the filter or use --cursor", maxBytes)
+				}
+			}
 			entries[i] = full
 		}
 	}

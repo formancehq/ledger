@@ -39,7 +39,7 @@ cannot establish attribution.
 
 Indexes included in the original ledger-create proposal use a different key:
 `operator-ledger-create:<Ledger CR UID>:<generation>`. The operator also queries
-`audit list --filter 'idempotency_key ^= "operator-ledger-create:<UID>:"' --all --expand --decode-orders --json` for that UID. The audit command returns generic decoded orders; the operator applies the ownership rule. The prefix is the sole server-side predicate so the query scans only this CR's attempts; the operator checks success after retrieval. It accepts
+`audit list --filter 'idempotency_key ^= "operator-ledger-create:<UID>:"' --all --max-entries 64 --max-bytes 4194304 --expand --decode-orders --json` for that UID. The audit command returns generic decoded orders; the operator applies the ownership rule. The prefix is the sole server-side predicate so the query scans only this CR's attempts; the operator checks success after retrieval. The count and byte limits fail closed if the matching audit set is unexpectedly large. It accepts
 only a successful, fresh batch whose first order creates the named ledger and
 whose remaining orders create supported indexes for that same ledger. The
 orders and log sequences must cover the whole successful batch in order. Each
@@ -69,7 +69,7 @@ read does not authorize a deletion or return partial attribution as success.
 Recovery requires accessible audit history. Audit history is permanent primary
 state under the checkpoint restore contract; this command does not invent
 evidence if history cannot be read. Lookup cost is proportional to the number of creation attempts for the given prefix, not to the total
-audit history, and remains bounded by the command timeout.
+audit history, and remains bounded by the entry and byte limits and command timeout.
 
 ## Mutation order and interruption
 

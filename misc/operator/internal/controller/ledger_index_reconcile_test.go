@@ -60,7 +60,7 @@ func TestReconcileIndexes_CreateConflictDoesNotAdopt(t *testing.T) {
 			synced, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 				commands = append(commands, args)
 				if args[0] == "audit" {
-					require.Equal(t, []string{"audit", "list", "--filter", "idempotency_key ^= \"operator-ledger-create:resource-uid:\"", "--all", "--expand", "--decode-orders", "--json"}, args)
+					require.Equal(t, []string{"audit", "list", "--filter", "idempotency_key ^= \"operator-ledger-create:resource-uid:\"", "--all", "--max-entries", "64", "--max-bytes", "4194304", "--expand", "--decode-orders", "--json"}, args)
 
 					return "[]", nil
 				}

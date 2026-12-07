@@ -133,10 +133,10 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		return false, err
 	}
 	initialPrefix := "operator-ledger-create:" + string(ledger.UID) + ":"
-	initialOut, err := exec("audit", "list", "--filter", "idempotency_key ^= \""+initialPrefix+"\"", "--all", "--expand", "--decode-orders", "--json")
+	initialOut, err := exec("audit", "list", "--filter", "idempotency_key ^= \""+initialPrefix+"\"", "--all", "--max-entries", "64", "--max-bytes", "4194304", "--expand", "--decode-orders", "--json")
 	// During an Operator-first upgrade, the old pod's ledgerctl lacks these
 	// audit flags. Keep singleton attribution working until the Ledger rolls.
-	oldAuditCLI := err != nil && (strings.Contains(err.Error(), "unknown flag: --all") || strings.Contains(err.Error(), "unknown flag: --decode-orders"))
+	oldAuditCLI := err != nil && (strings.Contains(err.Error(), "unknown flag: --all") || strings.Contains(err.Error(), "unknown flag: --decode-orders") || strings.Contains(err.Error(), "unknown flag: --max-entries"))
 	if err != nil && !oldAuditCLI {
 		return false, err
 	}
@@ -157,7 +157,7 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	changed := false
 
 	// Reconcile metadata schema first: a metadata index requires its field to
-	// be declared in the schema, and a type change must re-declare it. Fetch
+	// be declared in the schema, and a type change must redeclare it. Fetch
 	// the schema once, lazily, only when a metadata index is desired.
 	var schema *schemaStatus
 	for _, mi := range desired {

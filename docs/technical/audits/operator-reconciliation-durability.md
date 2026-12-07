@@ -76,6 +76,9 @@ explicitly empty spec drops attributed indexes; unrelated, failed, replayed or
 replaced indexes remain untouched. During an Operator-first upgrade, an older
 Ledger CLI may defer this attribution until the CLI is upgraded. Test with a
 filter-faithful fake and real Ledger/CLI evidence where available.
+The audit walk must stop at its entry or protobuf-byte limit while receiving,
+before retaining an oversized page. Exceeding either limit fails attribution
+closed and keeps index reconciliation retrying without dropping initial indexes.
 
 ## Mirror promotion recovery boundary
 

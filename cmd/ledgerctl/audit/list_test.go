@@ -25,7 +25,8 @@ import (
 type pagedAuditServer struct {
 	servicepb.UnimplementedBucketServiceServer
 
-	cursors []string
+	cursors     []string
+	expandedKey string
 }
 
 func (s *pagedAuditServer) ListAuditEntries(req *servicepb.ListAuditEntriesRequest, stream grpc.ServerStreamingServer[auditpb.AuditEntry]) error {
@@ -44,7 +45,7 @@ func (s *pagedAuditServer) ListAuditEntries(req *servicepb.ListAuditEntriesReque
 }
 
 func (s *pagedAuditServer) GetAuditEntry(_ context.Context, req *servicepb.GetAuditEntryRequest) (*auditpb.AuditEntry, error) {
-	return &auditpb.AuditEntry{Sequence: req.GetSequence()}, nil
+	return &auditpb.AuditEntry{Sequence: req.GetSequence(), Idempotency: &commonpb.Idempotency{Key: s.expandedKey}}, nil
 }
 
 func TestAuditListAllDecodedOrders(t *testing.T) {
@@ -79,6 +80,15 @@ func TestAuditListAllDecodedOrders(t *testing.T) {
 	require.NoError(t, json.Unmarshal(output, &decoded))
 	require.Len(t, decoded, 2)
 	require.Equal(t, []string{"", "page-2"}, backend.cursors)
+	require.NoError(t, cmd.Flags().Set("max-entries", "1"))
+	require.ErrorContains(t, runList(cmd, nil), "--max-entries")
+	require.NoError(t, cmd.Flags().Set("max-entries", "1000"))
+	require.NoError(t, cmd.Flags().Set("max-bytes", "1"))
+	require.ErrorContains(t, runList(cmd, nil), "--max-bytes")
+	backend.expandedKey = "a key large enough to exceed the expanded byte limit"
+	require.NoError(t, cmd.Flags().Set("max-bytes", "20"))
+	require.ErrorContains(t, runList(cmd, nil), "--max-bytes")
+	require.NoError(t, cmd.Flags().Set("max-bytes", "16777216"))
 	require.NoError(t, cmd.Flags().Set("expand", "false"))
 	require.ErrorContains(t, runList(cmd, nil), "--decode-orders requires --expand")
 	require.NoError(t, cmd.Flags().Set("expand", "true"))

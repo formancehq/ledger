@@ -2507,7 +2507,9 @@ ledgerctl audit list [flags]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--expand` | `false` | Expand orders within each audit entry |
-| `--all` | `false` | Fetch every audit page; use with a selective filter for bounded output |
+| `--all` | `false` | Fetch audit pages up to the entry and byte limits; narrow the filter or use `--cursor` if either limit is reached |
+| `--max-entries` | `1000` | Maximum entries retained by `--all` |
+| `--max-bytes` | `16777216` | Maximum protobuf bytes retained by `--all` |
 | `--decode-orders` | `false` | With `--expand`, include decoded order JSON in structured output |
 
 With `--expand --decode-orders --json` (or `--yaml`), each result contains
