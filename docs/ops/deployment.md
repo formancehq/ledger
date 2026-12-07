@@ -220,6 +220,24 @@ spec:
 
 The operator creates and manages all sub-resources: StatefulSet, Services, Ingresses, ServiceAccount, PDB, etc.
 
+The WAL and data storage backends are fixed when a `Cluster` is created. Each
+volume may initially use either a PVC or `hostPath`, but changing between them
+or changing an existing `hostPath.path` is rejected by the Cluster CRD,
+including while a drain is active or alongside an image update. The operator
+also refuses to rewire an existing StatefulSet if an older CRD admitted such an
+update during rollout.
+The runtime check requires the existing StatefulSet as evidence of its
+installed backend. If the StatefulSet has already been removed, the operator
+cannot reconstruct a former hostPath backend or path from the Cluster status
+alone.
+Inspect the previous storage configuration before manually recreating an
+existing workload during a CRD/operator rollout.
+Recreating the StatefulSet with a different backend does not migrate its WAL or
+data and can leave committed data inaccessible. Use a separately planned data
+migration and a new Cluster for a backend change. PVC capacity expansion and
+ordinary configuration updates remain supported; a drain does not authorize a
+backend change.
+
 Each sub-resource is named after the Cluster (`ledger-<name>`,
 `ledger-<name>-headless`, `ledger-<name>-grpc`, ...) and owned through a
 controller reference to the Cluster UID. The operator never adopts, modifies,
@@ -303,10 +321,10 @@ Scale-down honors `retentionPolicy.whenScaled` independently of `whenDeleted`.
 The default `Retain` keeps claims for removed ordinals. Only explicit `Delete`
 authorizes manual cleanup after membership removal and the replica update;
 the update requests Pod termination, and PVC protection still governs removal
-of claims that remain in use. HostPath/PVC layout recreation verifies the
-current Cluster-owned StatefulSet through a direct API read and uses UID and
-resourceVersion deletion preconditions; stale/foreign workloads are rejected
-and require a fresh reconciliation, rather than deletion by name.
+of claims that remain in use. WAL/data PVC-to-hostPath and hostPath-to-PVC edits
+are rejected after Cluster creation, including during a drain. Supported claim
+template replacement for size/profile alignment verifies the current
+Cluster-owned StatefulSet and preserves existing claim identities.
 
 For PVC-backed WAL and data volumes, `size` is a minimum for existing PVCs as
 well as future claims. Increasing it requests in-place capacity growth even

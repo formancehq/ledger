@@ -330,14 +330,19 @@ separate integration evidence.
 
 For an RC target, trace the running image rather than assuming the desired CR
 is the predecessor. Reject a skipped RC or an unfinished source rollout before
-mutating the StatefulSet. When an adjacent RC change coincides with an immutable
-WAL/data claim-template change, the interim image rollout must retain the old
-Pod storage volumes and mounts as well as the old claim templates. Only after
-the RC rollout converges may orphan/recreate install the requested storage
-layout. Test both hostPath-to-PVC and PVC-to-hostPath against a Kubernetes API
-server: a fake client does not validate the interim Pod template. Reconstruct
-an interrupted rollout with a fresh reconciler, and inspect retained Pods or
-PVCs when the StatefulSet is absent so source verification cannot be skipped.
+mutating the StatefulSet. When an adjacent RC change coincides with a supported
+WAL/data size or profile claim-template change, the interim image rollout must
+retain the old Pod storage volumes and mounts as well as the old claim templates.
+Only after the RC rollout converges may orphan/recreate install the requested
+storage layout. Test that both hostPath-to-PVC and PVC-to-hostPath edits are
+rejected, including when combined with an adjacent RC image update or active
+drain.
+CRD admission rejects backend edits after Cluster creation. During an older
+CRD rollout, the runtime guard compares the desired backend with an existing
+owned StatefulSet. If a legacy orphan deletion has already removed that
+StatefulSet, the guard cannot establish the prior backend. Inspect interrupted
+recreation before continuing the operator rollout; do not claim automatic
+rejection from surviving Pods or PVCs.
 
 ## Completed backup result observation
 
@@ -739,7 +744,7 @@ a volume backup. A fresh process must resume it before current-spec validation
 or other workload mutations. Cover an absent StatefulSet, changed or invalid
 desired spec, and later scale/image/TLS edits; none may replace the saved
 workload mid-recovery. Do not generalize this size/profile snapshot guarantee
-to the historical hostPath/PVC layout-transition path.
+to prohibited hostPath/PVC backend transitions.
 
 A failed snapshot write must prevent the storage-recreation delete. A snapshot
 may coexist with the old StatefulSet after a failed/lost delete response, with
@@ -908,13 +913,15 @@ Also cover a source resourceVersion-only update. The final source read cannot
 fence an independent update after that read; no cross-object transaction or
 native-GC guarantee may be claimed.
 
-For direct hostPath/PVC layout recreation, require owned observed identity,
-a direct API reread and UID/resourceVersion delete preconditions. Cover foreign
-cached/live ownership, changed UID/version and terminating sources without a
-delete attempt. Against a real API server, change ownership/metadata or replace
-the same name after the final read; the DELETE must conflict and leave the
-current object intact. A fresh read can retry a benign metadata update. These
-fences supplement, rather than replace, the size/profile journal contract.
+For a requested hostPath/PVC backend transition, require CRD admission to reject
+both directions for WAL and data, including edits coupled to drain or an RC
+image update. With an existing owned StatefulSet, require the runtime guard to
+reject a backend mismatch before workload mutation under an older CRD. A
+missing StatefulSet after legacy orphan deletion is outside this runtime
+check; record the need to inspect interrupted recreation during rollout. For
+supported claim-template replacement, retain owned observed identity, direct
+API reread, UID/resourceVersion delete preconditions and the size/profile
+recovery journal.
 
 ### Retained claim profile boundary
 
