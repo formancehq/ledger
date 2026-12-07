@@ -58,7 +58,7 @@ func TestLedgerInfoReadResponsesRedactCredentials(t *testing.T) {
 				} else {
 					backend.EXPECT().GetLedgerByName(gomock.Any(), "mirror").Return(ledger, nil)
 				}
-				handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
+				handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil, WithRedactor(publicConfigTestRedactor))
 				response := httptest.NewRecorder()
 				handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 				require.Equal(t, http.StatusOK, response.Code)
@@ -80,6 +80,27 @@ func TestLedgerInfoReadResponsesRedactCredentials(t *testing.T) {
 	}
 }
 
+func TestLedgerInfoReadWithoutRedactorLeavesResponseUntouched(t *testing.T) {
+	t.Parallel()
+	const endpoint = "https://reader:canary@source.example/ledger" // #nosec G101 -- Synthetic fixture value.
+	for _, path := range []string{"/v3/", "/v3/mirror"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			ledger := &commonpb.LedgerInfo{Name: "mirror", MirrorSource: &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Http{Http: &commonpb.HttpMirrorSourceConfig{BaseUrl: endpoint}}}}
+			backend := NewMockBackend(gomock.NewController(t))
+			if path == "/v3/" {
+				backend.EXPECT().ListLedgers(gomock.Any()).Return(cursor.NewSliceCursor([]*commonpb.LedgerInfo{ledger}), nil)
+			} else {
+				backend.EXPECT().GetLedgerByName(gomock.Any(), "mirror").Return(ledger, nil)
+			}
+			response := httptest.NewRecorder()
+			NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil).ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+			require.Equal(t, http.StatusOK, response.Code)
+			require.Contains(t, response.Body.String(), endpoint)
+		})
+	}
+}
+
 func TestLedgerInfoReadMarshalFailureReturnsInternalError(t *testing.T) {
 	for _, path := range []string{"/v3/", "/v3/mirror"} {
 		t.Run(path, func(t *testing.T) {
@@ -91,7 +112,7 @@ func TestLedgerInfoReadMarshalFailureReturnsInternalError(t *testing.T) {
 				backend.EXPECT().GetLedgerByName(gomock.Any(), "mirror").Return(ledger, nil)
 			}
 			response := httptest.NewRecorder()
-			NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil).ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+			NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil, WithRedactor(publicConfigTestRedactor)).ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 			require.Equal(t, http.StatusInternalServerError, response.Code)
 			require.NotContains(t, response.Body.String(), "999")
 			require.Contains(t, response.Body.String(), "INTERNAL_ERROR")
@@ -142,7 +163,7 @@ func TestLedgerInfoReadRewriteRules(t *testing.T) {
 				backend.EXPECT().GetLedgerByName(gomock.Any(), "mirror").Return(ledger, nil)
 			}
 			response := httptest.NewRecorder()
-			NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil).ServeHTTP(response, httptest.NewRequest(http.MethodGet, tc.path, nil))
+			NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil, WithRedactor(publicConfigTestRedactor)).ServeHTTP(response, httptest.NewRequest(http.MethodGet, tc.path, nil))
 			require.Equal(t, http.StatusOK, response.Code)
 			// The generated protobuf projection follows EmitUnpopulated semantics:
 			// scalar defaults and empty collection defaults are present in the

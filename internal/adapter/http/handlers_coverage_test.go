@@ -1337,7 +1337,7 @@ func TestNewServer(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	srv := NewServer(logging.Testing(), backend, internalauth.AuthConfig{}, 100)
+	srv := NewServer(logging.Testing(), backend, internalauth.AuthConfig{}, 100, nil)
 
 	require.NotNil(t, srv)
 	require.Equal(t, 100, srv.bulkMaxSize)

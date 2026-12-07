@@ -71,7 +71,7 @@ func TestListLogsRejectsLedgerDeletedDuringAlignment(t *testing.T) {
 	foldCursor, err := b.processLogs(t.Context(), 0, time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, uint64(4), foldCursor)
-	c := ctrl.NewDefaultController(nil, b.pebbleStore, b.logger, b.attrs, b.readStore, nil, noop.NewMeterProvider().Meter("pinned-logs"))
+	c := ctrl.NewDefaultController(nil, b.pebbleStore, b.logger, b.attrs, b.readStore, nil, noop.NewMeterProvider().Meter("pinned-logs"), nil)
 	baseline, err := c.ListLogs(query.WithReadBarrierHorizon(t.Context(), 4), ledger, 0, 3, nil, false)
 	require.NoError(t, err)
 	baselineLogs, err := cursor.Collect(baseline)

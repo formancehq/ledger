@@ -2,8 +2,6 @@ package http
 
 import (
 	"net/http"
-
-	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 )
 
 // handleGetLedger handles GET /{ledgerName} to get a ledger.
@@ -21,5 +19,5 @@ func (s *Server) handleGetLedger(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Return ledger info wrapped in BaseResponse
-	writeOKChecked(w, r, sensitive.Redact(ledgerInfo))
+	writeOKChecked(w, r, redactIfConfigured(s.redactor, ledgerInfo))
 }

@@ -10,8 +10,10 @@ import (
 // checkpoint selection and pagination. Controller/worker values stay intact.
 type ledgerInfoReadStream struct {
 	servicepb.BucketService_ListLedgersServer
+
+	redactor *sensitive.Service
 }
 
 func (s ledgerInfoReadStream) Send(info *commonpb.LedgerInfo) error {
-	return s.BucketService_ListLedgersServer.Send(sensitive.Redact(info))
+	return s.BucketService_ListLedgersServer.Send(sensitive.RedactWith(s.redactor, info))
 }

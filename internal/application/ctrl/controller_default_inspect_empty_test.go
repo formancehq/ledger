@@ -130,5 +130,5 @@ func newEmptyIndexController(t *testing.T) (*DefaultController, string, string, 
 	require.NoError(t, indexBatch.Commit())
 	rs.NotifyProgress()
 
-	return NewDefaultController(nil, store, logger, attrs, rs, nil, meter), ledger, metadataKey, raftHorizon
+	return NewDefaultController(nil, store, logger, attrs, rs, nil, meter, nil), ledger, metadataKey, raftHorizon
 }

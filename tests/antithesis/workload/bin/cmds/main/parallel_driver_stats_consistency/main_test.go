@@ -57,7 +57,7 @@ func TestStatsAllowsUsageLagAndConverges(t *testing.T) {
 		}}}},
 	}}}}))
 	require.NoError(t, batch.Commit())
-	controller := ctrl.NewDefaultController(nil, primary, logger, attrs, nil, usage, meter)
+	controller := ctrl.NewDefaultController(nil, primary, logger, attrs, nil, usage, meter, nil)
 
 	// The builder has not started: this is a deterministic legal projection lag,
 	// not a fabricated response or a timer race.

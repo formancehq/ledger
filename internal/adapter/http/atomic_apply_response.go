@@ -9,7 +9,7 @@ import (
 
 // atomicApplyResponse keeps the logs visible to the request-scoped JSON encoder.
 // ApplyResponse's legacy opaque marshaler cannot carry bigint options through.
-func atomicApplyResponse(response *servicepb.ApplyResponse) any {
+func atomicApplyResponse(response *servicepb.ApplyResponse, redactor *sensitive.Service) any {
 	if response == nil {
 		panic("atomic Apply returned no response")
 	}
@@ -20,11 +20,13 @@ func atomicApplyResponse(response *servicepb.ApplyResponse) any {
 		}
 		logs[i] = log
 		if added := log.GetPayload().GetAddedEventsSink(); added != nil {
-			// The service signature contains the original protobuf log, including
-			// credentials. Return a detached public view without that envelope.
+			// With redaction enabled, the service signature contains the original
+			// credentials and must be omitted from the detached public view.
 			public := log.CloneVT()
-			public.Payload.GetAddedEventsSink().Config = sensitive.Redact(added.GetConfig())
-			public.ResponseSignature = nil
+			public.Payload.GetAddedEventsSink().Config = redactIfConfigured(redactor, added.GetConfig())
+			if redactor != nil {
+				public.ResponseSignature = nil
+			}
 			logs[i] = public
 		}
 		if created := log.GetPayload().GetCreateLedger(); created != nil {
@@ -45,9 +47,9 @@ func atomicApplyResponse(response *servicepb.ApplyResponse) any {
 				ID                     uint32                           `json:"id"`
 				Metadata               map[string]any                   `json:"metadata,omitempty"`
 			}{
-				Name: created.GetName(), CreatedAt: created.GetCreatedAt(), MetadataSchema: created.GetMetadataSchema(), Mode: created.GetMode(), MirrorSource: sensitive.Redact(created.GetMirrorSource()), AccountTypes: created.GetAccountTypes(), DefaultEnforcementMode: created.GetDefaultEnforcementMode(), ID: created.GetId(), Metadata: commonpb.MetadataToHTTPMap(created.GetMetadata()),
+				Name: created.GetName(), CreatedAt: created.GetCreatedAt(), MetadataSchema: created.GetMetadataSchema(), Mode: created.GetMode(), MirrorSource: redactIfConfigured(redactor, created.GetMirrorSource()), AccountTypes: created.GetAccountTypes(), DefaultEnforcementMode: created.GetDefaultEnforcementMode(), ID: created.GetId(), Metadata: commonpb.MetadataToHTTPMap(created.GetMetadata()),
 			}}, ResponseSignature: func() *signaturepb.SignedLog {
-				if created.GetMirrorSource() != nil {
+				if redactor != nil && created.GetMirrorSource() != nil {
 					// The signed protobuf log contains the original mirror credentials.
 					return nil
 				}

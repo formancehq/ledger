@@ -60,7 +60,7 @@ func TestLogToEvent_SchemaOperations(t *testing.T) {
 				},
 			}
 
-			event := LogToEvent(log)
+			event := LogToEvent(log, nil)
 
 			// Schema operations produce EVENT_TYPE_UNSPECIFIED
 			require.Equal(t, commonpb.EventType_EVENT_TYPE_UNSPECIFIED, event.GetType())
@@ -85,7 +85,7 @@ func TestLogToEvent_RegisterSigningKey(t *testing.T) {
 		},
 	}
 
-	event := LogToEvent(log)
+	event := LogToEvent(log, nil)
 
 	// Signing key operations don't match any Apply sub-case,
 	// they fall through to the top-level switch without matching Apply.
@@ -106,6 +106,6 @@ func TestLogToEvent_AddedEventsSink(t *testing.T) {
 		},
 	}
 
-	event := LogToEvent(log)
+	event := LogToEvent(log, nil)
 	require.Equal(t, commonpb.EventType_EVENT_TYPE_UNSPECIFIED, event.GetType())
 }

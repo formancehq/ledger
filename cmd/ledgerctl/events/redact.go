@@ -6,6 +6,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
+	"github.com/formancehq/ledger/v3/internal/pkg/connectionurl/redaction"
 	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -50,7 +51,13 @@ func redactSinkConfigInPlace(cfg *commonpb.SinkConfig) {
 		}
 	case *commonpb.SinkConfig_Http:
 		if t.Http != nil {
-			t.Http.Endpoint = sensitive.Redact(t.Http).GetEndpoint()
+			if t.Http.GetEndpoint() != "" {
+				if endpoint, ok := redaction.RedactHTTPURL(t.Http.GetEndpoint(), 0); ok {
+					t.Http.Endpoint = endpoint
+				} else {
+					t.Http.Endpoint = sensitive.Marker
+				}
+			}
 			t.Http.Secret = redactSecret(t.Http.GetSecret())
 		}
 	case *commonpb.SinkConfig_Clickhouse:

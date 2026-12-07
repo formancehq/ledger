@@ -15,6 +15,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
+	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
@@ -27,7 +28,22 @@ const APIVersionPrefix = "/v3"
 // NewHandler creates a new HTTP handler (router) for the ledger service.
 // The authCfg parameter controls JWT authentication with read/write scopes:
 // when Enabled is false, requests pass through without authentication.
-func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.AuthConfig, info version.Info, applyService servicepb.BucketServiceServer) http.Handler {
+type HandlerOption func(*handlerOptions)
+
+type handlerOptions struct {
+	redactor *sensitive.Service
+}
+
+// WithRedactor enables public response redaction for this handler.
+func WithRedactor(redactor *sensitive.Service) HandlerOption {
+	return func(options *handlerOptions) { options.redactor = redactor }
+}
+
+func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.AuthConfig, info version.Info, applyService servicepb.BucketServiceServer, opts ...HandlerOption) http.Handler {
+	options := handlerOptions{}
+	for _, option := range opts {
+		option(&options)
+	}
 	r := chi.NewRouter()
 
 	// Granular scope-bound middleware helpers
@@ -83,7 +99,7 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 	)
 
 	// Create server instance for handlers
-	server := NewServer(logger, backend, authCfg, defaultBulkMaxSize)
+	server := NewServer(logger, backend, authCfg, defaultBulkMaxSize, options.redactor)
 
 	// Ops routes: not versioned (K8s probes, monitoring, profiling).
 	// /health, /livez, /readyz, /_info are also exempted from auth in

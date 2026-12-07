@@ -69,7 +69,7 @@ func TestDefaultController_InspectIndex_RefusesAPromotionInFlight(t *testing.T) 
 	}))
 	require.NoError(t, rsBatch.Commit())
 
-	c := NewDefaultController(nil, store, logger, attrs, rs, nil, meter)
+	c := NewDefaultController(nil, store, logger, attrs, rs, nil, meter, nil)
 	req := &servicepb.InspectIndexRequest{
 		Ledger:      ledger,
 		TargetType:  commonpb.TargetType_TARGET_TYPE_ACCOUNT,

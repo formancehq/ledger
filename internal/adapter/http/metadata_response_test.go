@@ -151,7 +151,7 @@ func TestTypedSavedLedgerMetadataLogFromAtomicApply(t *testing.T) {
 		Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_SavedLedgerMetadata{
 			SavedLedgerMetadata: &commonpb.SavedLedgerMetadataLog{Ledger: "test", Metadata: values},
 		}},
-	}}})
+	}}}, nil)
 	for _, tc := range []struct {
 		name, accept, large, date string
 	}{

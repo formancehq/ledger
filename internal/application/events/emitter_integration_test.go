@@ -230,7 +230,7 @@ func TestEmitterIntegration_ProcessExistingLogs(t *testing.T) {
 	require.NoError(t, err)
 	builder := plan.NewBuilder(node.NewIndexTracker(1), testCache, attributes.New(), store, nil, logger, 0)
 
-	emitter := events.NewEmitter(store, sink, "test-sink", proposer, builder, logger, cfg)
+	emitter := events.NewEmitter(store, sink, "test-sink", proposer, builder, logger, cfg, nil)
 	emitter.Start()
 
 	// Wait for the emitter to process
@@ -269,7 +269,7 @@ func TestEmitterIntegration_NotificationDrivenProcessing(t *testing.T) {
 		cfg := events.DefaultEmitterConfig()
 		cfg.BatchSize = 10
 		cfg.BatchDelay = 1 * time.Second // long delay so we test notification-driven path
-		emitter := events.NewEmitter(store, sink, "test-sink", proposer, newPlanBuilder(t, store), logger, cfg)
+		emitter := events.NewEmitter(store, sink, "test-sink", proposer, newPlanBuilder(t, store), logger, cfg, nil)
 
 		emitter.Start()
 		defer emitter.Stop()
@@ -389,7 +389,7 @@ func TestEmitterIntegration_CursorResumesAfterRestart(t *testing.T) {
 	// First emitter run: processes all 3 logs
 	cfg := events.DefaultEmitterConfig()
 	cfg.BatchSize = 10
-	emitter1 := events.NewEmitter(store, sink, "test-sink", proposer, newPlanBuilder(t, store), logger, cfg)
+	emitter1 := events.NewEmitter(store, sink, "test-sink", proposer, newPlanBuilder(t, store), logger, cfg, nil)
 	emitter1.Start()
 
 	require.Eventually(t, func() bool {
@@ -428,7 +428,7 @@ func TestEmitterIntegration_CursorResumesAfterRestart(t *testing.T) {
 
 	// Second emitter (simulates leader restart): should only process log 4
 	sink2 := &recordingSink{}
-	emitter2 := events.NewEmitter(store, sink2, "test-sink", proposer, newPlanBuilder(t, store), logger, cfg)
+	emitter2 := events.NewEmitter(store, sink2, "test-sink", proposer, newPlanBuilder(t, store), logger, cfg, nil)
 	emitter2.Start()
 
 	require.Eventually(t, func() bool {
@@ -575,7 +575,7 @@ func TestEmitterIntegration_AllEventTypes(t *testing.T) {
 
 	cfg := events.DefaultEmitterConfig()
 	cfg.BatchSize = 10
-	emitter := events.NewEmitter(store, sink, "test-sink", proposer, newPlanBuilder(t, store), logger, cfg)
+	emitter := events.NewEmitter(store, sink, "test-sink", proposer, newPlanBuilder(t, store), logger, cfg, nil)
 	emitter.Start()
 
 	require.Eventually(t, func() bool {
@@ -644,7 +644,7 @@ func TestEmitterIntegration_Batching(t *testing.T) {
 	// Use small batch size to verify batching works
 	cfg := events.DefaultEmitterConfig()
 	cfg.BatchSize = 3
-	emitter := events.NewEmitter(store, sink, "test-sink", proposer, newPlanBuilder(t, store), logger, cfg)
+	emitter := events.NewEmitter(store, sink, "test-sink", proposer, newPlanBuilder(t, store), logger, cfg, nil)
 	emitter.Start()
 
 	require.Eventually(t, func() bool {
@@ -743,7 +743,7 @@ func TestEmitterIntegration_EventTypeFilter(t *testing.T) {
 	cfg.EventTypes = map[commonpb.EventType]struct{}{
 		commonpb.EventType_COMMITTED_TRANSACTION: {},
 	}
-	emitter := events.NewEmitter(store, sink, "filter-sink", proposer, newPlanBuilder(t, store), logger, cfg)
+	emitter := events.NewEmitter(store, sink, "filter-sink", proposer, newPlanBuilder(t, store), logger, cfg, nil)
 	emitter.Start()
 
 	require.Eventually(t, func() bool {
@@ -886,7 +886,7 @@ func TestEmitterIntegration_FilteredLogDoesNotSkipPendingBatchOnFailure(t *testi
 			commonpb.EventType_COMMITTED_TRANSACTION: {},
 		}
 
-		emitter := events.NewEmitter(store, sink, "lossy-sink", proposer, newPlanBuilder(t, store), logger, cfg)
+		emitter := events.NewEmitter(store, sink, "lossy-sink", proposer, newPlanBuilder(t, store), logger, cfg, nil)
 		emitter.Start()
 
 		// Both committed-transaction events MUST be published despite the
@@ -922,7 +922,7 @@ func TestEmitterIntegration_StartStopIdempotent(t *testing.T) {
 	logger := logging.Testing()
 
 	cfg := events.DefaultEmitterConfig()
-	emitter := events.NewEmitter(store, sink, "test-sink", proposer, newPlanBuilder(t, store), logger, cfg)
+	emitter := events.NewEmitter(store, sink, "test-sink", proposer, newPlanBuilder(t, store), logger, cfg, nil)
 
 	// Start and stop multiple times — should not panic
 	emitter.Start()

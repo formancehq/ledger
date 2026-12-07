@@ -88,7 +88,7 @@ func TestHTTPSinkRedirectEmitterCursorAndRetry(t *testing.T) {
 			require.NoError(t, state.SetAppliedIndex(session, 1))
 			require.NoError(t, session.Commit())
 			proposer := &capturingProposer{}
-			emitter := NewEmitter(store, sink, "redirect", proposer, builder, logging.Testing(), DefaultEmitterConfig())
+			emitter := NewEmitter(store, sink, "redirect", proposer, builder, logging.Testing(), DefaultEmitterConfig(), nil)
 			cursor, _, publishErr := emitter.processLogBatch(context.Background(), 0)
 			require.Len(t, proposer.captured, 1)
 			proposal := &raftcmdpb.Proposal{}
@@ -136,7 +136,7 @@ func TestHTTPSinkRedirectEmitterCursorAndRetry(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, update.GetCursor(), persistedCursor)
 			// A fresh emitter resets backoff as on leader restart.
-			restarted := NewEmitter(store, sink, "redirect", proposer, builder, logging.Testing(), DefaultEmitterConfig())
+			restarted := NewEmitter(store, sink, "redirect", proposer, builder, logging.Testing(), DefaultEmitterConfig(), nil)
 			resumedCursor, _, err := restarted.processLogBatch(context.Background(), persistedCursor)
 			require.NoError(t, err)
 			require.Equal(t, uint64(2), resumedCursor)
@@ -164,7 +164,7 @@ func TestHTTPSinkRedirectPartialBatchRetry(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, sink.Close()) })
 			builder, store := newTestBuilder(t)
 			proposer := &capturingProposer{}
-			emitter := NewEmitter(store, sink, "partial", proposer, builder, logging.Testing(), DefaultEmitterConfig())
+			emitter := NewEmitter(store, sink, "partial", proposer, builder, logging.Testing(), DefaultEmitterConfig(), nil)
 			batch := []*eventspb.Event{{LogSequence: 1}, {LogSequence: 2}}
 			err = emitter.publishBatch(context.Background(), batch)
 			require.Error(t, err)

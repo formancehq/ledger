@@ -250,7 +250,7 @@ func TestManager_RetriesTransientSinkConstructorFailure(t *testing.T) {
 		saveManagedSinkConfig(t, attrs, store, config)
 
 		proposer := &startupStatusProposer{store: store}
-		m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications())
+		m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications(), nil)
 		m.Start()
 		t.Cleanup(m.Stop)
 		m.OnLeadershipChange(true)
@@ -317,7 +317,7 @@ func TestManager_StopCancelsSinkConstructorRetry(t *testing.T) {
 		}
 		saveManagedSinkConfig(t, attrs, store, config)
 
-		m := NewManager(store, attrs, &startupStatusProposer{store: store}, builder, logging.Testing(), signal.NewNotifications())
+		m := NewManager(store, attrs, &startupStatusProposer{store: store}, builder, logging.Testing(), signal.NewNotifications(), nil)
 		m.Start()
 		t.Cleanup(m.Stop)
 		m.OnLeadershipChange(true)
@@ -343,7 +343,7 @@ func TestManager_WaitStartedFailureIsReportedAndCleared(t *testing.T) {
 		}}
 		saveManagedSinkConfig(t, attrs, store, config)
 		proposer := &startupStatusProposer{store: store}
-		m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications())
+		m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications(), nil)
 		var failRead atomic.Bool
 		var reads atomic.Int64
 		failRead.Store(true)
@@ -421,7 +421,7 @@ func TestManager_UncertainStartupReportClearedAfterRecovery(t *testing.T) {
 		t.Cleanup(func() { releaseOnce.Do(func() { close(proposer.release) }) })
 		var clearOnce sync.Once
 		t.Cleanup(func() { clearOnce.Do(func() { close(proposer.releaseClear) }) })
-		m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications())
+		m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications(), nil)
 		m.Start()
 		t.Cleanup(m.Stop)
 		m.OnLeadershipChange(true)
@@ -498,7 +498,7 @@ func TestManager_PreservesDeliveryErrorAcrossStartupFailure(t *testing.T) {
 		require.NoError(t, state.SetSinkStatus(batch, &commonpb.SinkStatus{SinkName: config.GetName(), Error: &commonpb.SinkError{Message: "delivery failed"}}))
 		require.NoError(t, batch.Commit())
 		proposer := &startupStatusProposer{store: store}
-		m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications())
+		m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications(), nil)
 		m.Start()
 		t.Cleanup(m.Stop)
 		m.OnLeadershipChange(true)
@@ -564,7 +564,7 @@ func TestManager_PreservesPendingDeliveryErrorAcrossStartup(t *testing.T) {
 		}
 		var releaseOnce sync.Once
 		t.Cleanup(func() { releaseOnce.Do(func() { close(proposer.release) }) })
-		m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications())
+		m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications(), nil)
 		m.Start()
 		t.Cleanup(m.Stop)
 		m.OnLeadershipChange(true)

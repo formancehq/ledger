@@ -72,12 +72,13 @@ type BucketServiceServerImpl struct {
 	queryProfileThreshold time.Duration
 	clusterID             string
 	info                  version.Info
+	redactor              *sensitive.Service
 	applyDuration         metric.Float64Histogram
 	forwarder             nodeForwarder
 	checkpointStores      checkpointStoreCache
 }
 
-func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info) servicepb.BucketServiceServer {
+func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *sensitive.Service) servicepb.BucketServiceServer {
 	meter := meterProvider.Meter("grpc")
 	applyDuration, _ := meter.Float64Histogram("grpc.apply.duration",
 		metric.WithUnit("s"),
@@ -99,6 +100,7 @@ func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl 
 		queryProfileThreshold: queryProfileThreshold,
 		clusterID:             clusterID,
 		info:                  info,
+		redactor:              redactor,
 		applyDuration:         applyDuration,
 		forwarder:             nodeForwarder{node: n, servicePool: servicePool},
 	}
@@ -589,7 +591,7 @@ func (impl *BucketServiceServerImpl) ListLedgers(req *servicepb.ListLedgersReque
 		return fmt.Errorf("paginating ledgers: %w", err)
 	}
 
-	return sendPagedToStream(ctx, c, ledgerInfoReadStream{stream}, "ledger", pageSize, page, ledgerCursorOf)
+	return sendPagedToStream(ctx, c, ledgerInfoReadStream{BucketService_ListLedgersServer: stream, redactor: impl.redactor}, "ledger", pageSize, page, ledgerCursorOf)
 }
 
 // ledgerCursorOf returns a ledger's cursor key: its name.
@@ -618,7 +620,7 @@ func (impl *BucketServiceServerImpl) GetLedger(ctx context.Context, req *service
 		return nil, err
 	}
 
-	return sensitive.Redact(ledger), nil
+	return sensitive.RedactWith(impl.redactor, ledger), nil
 }
 
 func (impl *BucketServiceServerImpl) GetAccount(ctx context.Context, req *servicepb.GetAccountRequest) (*commonpb.Account, error) {
@@ -925,7 +927,7 @@ func (impl *BucketServiceServerImpl) GetEventsSinks(ctx context.Context, _ *serv
 		return nil, fmt.Errorf("loading events sinks: %w", err)
 	}
 	for i, s := range sinks {
-		sinks[i] = sensitive.Redact(s)
+		sinks[i] = sensitive.RedactWith(impl.redactor, s)
 	}
 
 	return &servicepb.GetEventsSinksResponse{

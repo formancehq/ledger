@@ -108,7 +108,7 @@ func newAuditAlignmentController(t *testing.T, appliedIndex uint64, sequences ..
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = rs.Close() })
 
-	return NewDefaultController(nil, store, logger, attributes.New(), rs, nil, meter), rs
+	return NewDefaultController(nil, store, logger, attributes.New(), rs, nil, meter, nil), rs
 }
 
 func auditSequenceFilter(minimum uint64) *commonpb.QueryFilter {

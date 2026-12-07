@@ -23,7 +23,7 @@ const (
 )
 
 // LogToEvent converts a committed global log entry into a domain event.
-func LogToEvent(log *commonpb.Log) *eventspb.Event {
+func LogToEvent(log *commonpb.Log, redactor *sensitive.Service) *eventspb.Event {
 	event := &eventspb.Event{
 		LogSequence: log.GetSequence(),
 		Log:         log,
@@ -36,7 +36,7 @@ func LogToEvent(log *commonpb.Log) *eventspb.Event {
 		event.Type = commonpb.EventType_CREATED_LEDGER
 		// Mirror credentials can occur in created-ledger logs. Other emitted
 		// log variants have no credential-bearing configuration fields.
-		event.Log = sensitive.Redact(log)
+		event.Log = sensitive.RedactWith(redactor, log)
 		event.Ledger = p.CreateLedger.GetName()
 		event.Date = p.CreateLedger.GetCreatedAt()
 	case *commonpb.LogPayload_DeleteLedger:

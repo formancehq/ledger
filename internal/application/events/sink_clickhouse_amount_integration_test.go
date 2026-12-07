@@ -86,7 +86,7 @@ func TestClickHouseSinkIntegration_ExactAmountsAndCursorRecovery(t *testing.T) {
 	cfg := events.DefaultEmitterConfig()
 	cfg.BatchSize = 1
 	newEmitter := func() *events.Emitter {
-		return events.NewEmitter(store, counted, "amounts", &directProposer{store: store}, newPlanBuilder(t, store), logging.Testing(), cfg)
+		return events.NewEmitter(store, counted, "amounts", &directProposer{store: store}, newPlanBuilder(t, store), logging.Testing(), cfg, nil)
 	}
 	status := func() *commonpb.SinkStatus {
 		handle, err := store.NewDirectReadHandle()

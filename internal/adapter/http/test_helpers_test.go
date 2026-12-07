@@ -25,14 +25,14 @@ import (
 func newTestServer(t *testing.T, backend Backend) *Server {
 	t.Helper()
 
-	return NewServer(logging.Testing(), backend, internalauth.AuthConfig{}, 0)
+	return NewServer(logging.Testing(), backend, internalauth.AuthConfig{}, 0, nil)
 }
 
 // newTestServerWithBulkLimit creates a Server with a mock backend and bulk limit for testing.
 func newTestServerWithBulkLimit(t *testing.T, backend Backend, bulkMaxSize int) *Server {
 	t.Helper()
 
-	return NewServer(logging.Testing(), backend, internalauth.AuthConfig{}, bulkMaxSize)
+	return NewServer(logging.Testing(), backend, internalauth.AuthConfig{}, bulkMaxSize, nil)
 }
 
 // newRequest creates an http.Request with chi URL params.

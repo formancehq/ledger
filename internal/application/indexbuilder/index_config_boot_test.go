@@ -96,7 +96,7 @@ func TestBootInitPreservesAddressQueryPinnedBeforeDrop(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, readStore.Close()) })
 	b = NewBuilder(mainStore, readStore, attributes.New(), b.logger, noop.NewMeterProvider().Meter("test"), DefaultBatchSize)
 	b.notifications = signal.NewNotifications()
-	c := ctrl.NewDefaultController(nil, b.pebbleStore, b.logger, b.attrs, b.readStore, nil, noop.NewMeterProvider().Meter("test"))
+	c := ctrl.NewDefaultController(nil, b.pebbleStore, b.logger, b.attrs, b.readStore, nil, noop.NewMeterProvider().Meter("test"), nil)
 	filter := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Address{Address: &commonpb.AddressMatch{Match: &commonpb.AddressMatch_HardcodedPrefix{HardcodedPrefix: "t-3:"}}}}
 	observed := &bootQueryWaitContext{Context: query.WithReadBarrierHorizon(ctx, 3), waiting: make(chan struct{})}
 	type result struct {

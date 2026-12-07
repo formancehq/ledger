@@ -64,7 +64,7 @@ func TestListTransactions_AlignsComplementWithPrimaryHorizon(t *testing.T) {
 	}))
 	require.NoError(t, readyBatch.Commit())
 
-	ctrl := NewDefaultController(nil, store, logger, attrs, rs, nil, meter)
+	ctrl := NewDefaultController(nil, store, logger, attrs, rs, nil, meter, nil)
 	notTimestamp := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Not{Not: &commonpb.NotFilter{
 		Filter: &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_BuiltinUint{
 			BuiltinUint: &commonpb.BuiltinUintCondition{
@@ -119,7 +119,7 @@ func TestListTransactions_ZeroCursor(t *testing.T) {
 	rs, err := readstore.New(t.TempDir(), logger, readstore.DefaultConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, rs.Close()) })
-	controller := NewDefaultController(nil, store, logger, attrs, rs, nil, noop.NewMeterProvider().Meter("test"))
+	controller := NewDefaultController(nil, store, logger, attrs, rs, nil, noop.NewMeterProvider().Meter("test"), nil)
 	collectIDs := func(after *uint64, pageSize uint32, reverse bool) []uint64 {
 		t.Helper()
 		page, err := controller.ListTransactions(t.Context(), ledger, pageSize, after, nil, reverse)

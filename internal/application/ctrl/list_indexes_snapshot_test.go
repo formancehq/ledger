@@ -50,7 +50,7 @@ func TestListIndexes_LivenessChecksShareScanSnapshot(t *testing.T) {
 	seedIndex(t, attrs, batch, ledgerB, k0)
 	require.NoError(t, batch.Commit())
 
-	ctrl := NewDefaultController(nil, store, logger, attrs, nil, nil, meter)
+	ctrl := NewDefaultController(nil, store, logger, attrs, nil, nil, meter, nil)
 
 	c, err := ctrl.ListIndexes(t.Context(), &servicepb.ListIndexesRequest{
 		Scope: servicepb.ListIndexesRequest_SCOPE_ALL,

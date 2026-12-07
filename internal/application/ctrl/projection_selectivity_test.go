@@ -100,7 +100,7 @@ func TestAggregateVolumesMainStoreOnlyFilterDoesNotWaitForReadProjection(t *test
 	cancel()
 
 	meter := noop.NewMeterProvider().Meter("test")
-	ctrl := NewDefaultController(nil, store, logging.NopZap(), attrs, rs, nil, meter)
+	ctrl := NewDefaultController(nil, store, logging.NopZap(), attrs, rs, nil, meter, nil)
 	filter := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Address{Address: &commonpb.AddressMatch{
 		Match: &commonpb.AddressMatch_HardcodedExact{HardcodedExact: "alice"},
 	}}}

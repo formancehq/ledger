@@ -120,7 +120,7 @@ func TestDatabricksPublicationFailureDoesNotAdvanceCursor(t *testing.T) {
 		},
 	).Times(1)
 	builder, store := newTestBuilder(t)
-	emitter := NewEmitter(store, sink, "test", proposer, builder, logging.Testing(), DefaultEmitterConfig())
+	emitter := NewEmitter(store, sink, "test", proposer, builder, logging.Testing(), DefaultEmitterConfig(), nil)
 	sequence := uint64(math.MaxInt64) + 1
 	err := emitter.publishBatch(t.Context(), []*eventspb.Event{{LogSequence: sequence}})
 	require.ErrorIs(t, err, cause)

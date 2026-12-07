@@ -11,6 +11,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/application/ctrl"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
+	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -21,15 +22,17 @@ type Server struct {
 	backend     Backend
 	authCfg     internalauth.AuthConfig
 	bulkMaxSize int
+	redactor    *sensitive.Service
 }
 
 // NewServer creates a new server instance (used by handlers).
-func NewServer(logger logging.Logger, backend Backend, authCfg internalauth.AuthConfig, bulkMaxSize int) *Server {
+func NewServer(logger logging.Logger, backend Backend, authCfg internalauth.AuthConfig, bulkMaxSize int, redactor *sensitive.Service) *Server {
 	return &Server{
 		logger:      logger,
 		backend:     backend,
 		authCfg:     authCfg,
 		bulkMaxSize: bulkMaxSize,
+		redactor:    redactor,
 	}
 }
 

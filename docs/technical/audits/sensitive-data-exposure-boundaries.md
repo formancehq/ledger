@@ -56,7 +56,7 @@ generated descriptors and authoritative documentation at the audited SHA.
 | --- | --- | --- |
 | A — Sensitivity taxonomy | Secrets include bearer/PAT tokens, OAuth client secrets, SASL/database/object-store passwords, webhook and cluster shared secrets, private signing/TLS key material, and credential-bearing URL components. `misc/proto/common.proto`, `internal/bootstrap/config.go`, sink/mirror/backup configs and operator `Secret` wiring provide concrete fields. | Names, endpoints, key IDs, public keys, certificate chains, secret references and configured-presence state are not automatically secret. Generic PII discovery and arbitrary business payload classification require a separate policy. |
 | B — Boundary and reachability | A disclosure exists only when a real registration, error path, serializer, exporter, artifact writer or reconciler moves the value to an observer outside its intended boundary. Follow registrations in HTTP/gRPC bootstrap, sink factories, telemetry modules, CLI commands and operator controllers. | In-memory possession by the component that needs a credential is not exposure. Do not claim that reflection or debug formatting is reachable without a production caller. |
-| C — Public projection | API docs define public error sanitization; handlers and service RPCs return ledger, sink, mirror, audit and log representations. The active projection stack is expected to centralize secret removal before wire encoding. Inventory get/list, HTTP/gRPC, unary/streaming and local/forwarded paths separately. | Authorization is owned by `authentication-authorization-boundaries`. API field presence, numbering and HTTP/gRPC parity unrelated to secrecy are owned by `api-boundary-contracts`. An authorized caller still must not receive fields the public contract redacts. |
+| C — Public projection | API docs define public error sanitization; handlers and service RPCs return ledger, sink, mirror, audit and log representations. Events and mirror configuration owners supply strategies to the startup-built `sensitive.Service`; HTTP/gRPC, historical reads and emitted events receive it through construction. Inventory get/list, HTTP/gRPC, unary/streaming and local/forwarded paths separately, checking that every boundary receives the configured service before wire encoding. | Authorization is owned by `authentication-authorization-boundaries`. API field presence, numbering and HTTP/gRPC parity unrelated to secrecy are owned by `api-boundary-contracts`. An authorized caller still must not receive fields the public contract redacts. |
 | D — Diagnostics and telemetry | `http-api.md` permits raw causes in correlated server diagnostics, but this is not permission to record credentials. `internal/adapter/apitrace`, HTTP recovery/error handling, gRPC encoding, sink failure state, logger adapters and `internal/infra/monitoring` are the propagation anchors. | Useful error context and correlation identifiers should remain. Generic log quality, cardinality and observability completeness are outside scope unless they create a confidentiality path. |
 | E — Authoritative versus projected data | Audit entries and ledger logs are chain-bound business truth; events and mirror configuration may derive from the authoritative form. Read projections must be detached and must not mutate signed, hashed, persisted, replayed or subsequently emitted objects. Use deterministic audit bytes/hash and later-consumer observations as controls. | Audit/checker soundness, event acknowledgement/cursor behavior and mirror source equivalence retain their existing owners unless the failure is caused by redaction or disclosure. |
 | F — Backup and restore | Backup documentation defines complete checkpoints and restore metadata. Inspect whether broad configuration or wrapped errors introduce runtime credentials into artifacts, manifests or status surfaces, and distinguish this from explicitly durable business configuration. | Restore parity belongs to `persistence-restore-replay`; lexical and final-operation path containment belongs to `filesystem-confinement-contracts`. Do not turn content inspection into archive traversal testing. |
@@ -142,8 +142,13 @@ configuration test preserves the accepted non-IAM trigger.
 
 ## Explicit connection-format projection oracle
 
-`internal/pkg/sensitive/strategies.go` selects PostgreSQL, NATS, ClickHouse or
-HTTP(S) policy by full protobuf field identity. Enumerate all `sensitive_url`
+`internal/application/events/public_redaction.go` declares the NATS,
+ClickHouse and HTTP sink field registrations;
+`internal/application/mirror/public_redaction.go` declares the PostgreSQL and
+HTTP mirror field registrations. At startup, `internal/bootstrap/module.go`
+passes both `PublicRedactionStrategies` registries to
+`sensitive.NewService`, which rejects duplicate or nil strategies.
+Enumerate all `sensitive_url`
 declarations independently and require a safe representative output for each;
 an unregistered annotated field must be fully masked. PostgreSQL keyword syntax
 is unsupported by projection and must be fully masked for every field. New
@@ -180,7 +185,8 @@ fixed markers are expected for unsupported formats and malformed components.
 Retain current/checkpoint gRPC, routed HTTP and CLI output regressions. Compare
 original protobufs and detached nested slices before/after projection. No worker,
 sink, persistence or signed/audit bytes may be mutated. Strategy regressions live
-in `internal/pkg/sensitive/strategies_test.go` and `projection_test.go`.
+in `internal/pkg/sensitive/strategies_test.go` and `public_projection_test.go`;
+the generic engine lives in `internal/pkg/sensitive/projection.go`.
 
 ## Surface inventory required at execution
 
@@ -331,7 +337,7 @@ tests alone do not establish the historical audit/log boundary; use the
 historical read oracle above. Sink reads retain their own projection contract.
 
 See [LedgerInfo](../architecture/subsystems/api/ledger-info.md) and regressions
-in internal/pkg/sensitive/projection_test.go, internal/adapter/http/ledger_info_contract_test.go
+in internal/pkg/sensitive/public_projection_test.go, internal/adapter/http/ledger_info_contract_test.go
 and internal/adapter/grpc/ledger_info_read_test.go.
 
 ### HTTP mirror transport diagnostic oracle
