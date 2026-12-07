@@ -40,7 +40,7 @@ func TestExactIDFilterPlansAndPaginates(t *testing.T) {
 				require.NoError(t, err)
 				profile := &QueryProfile{}
 				ctx := &compileCtx{target: target, ledgerName: ledger, kb: kb, pebbleReader: store.DB(), indexReader: store.DB(), profile: profile}
-				iter, err := compile(ctx, filter)
+				iter, err := compile[readstore.Asc](ctx, filter)
 				require.NoError(t, err)
 				items, hasMore, err := readstore.PaginateForward(iter, 1, nil)
 				require.NoError(t, err)
@@ -61,7 +61,7 @@ func TestExactIDFilterPlansAndPaginates(t *testing.T) {
 		require.NoError(t, err)
 		ctx := &compileCtx{target: target, ledgerName: ledger, kb: kb, pebbleReader: store.DB(), indexReader: store.DB()}
 		for page, want := range []uint64{0, 7} {
-			iter, err := compile(ctx, filter)
+			iter, err := compile[readstore.Asc](ctx, filter)
 			require.NoError(t, err)
 			var after []byte
 			if page > 0 {

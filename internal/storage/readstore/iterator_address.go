@@ -148,7 +148,10 @@ type AddressTxIterator[D Direction] struct {
 	view  *SliceIterator[D]
 }
 
-func newAddressTxIterator[D Direction](
+// AddressTx creates an iterator that, for each address produced by addrIter,
+// looks up all associated transaction IDs in the specified account→tx prefix
+// and produces them in D's direction.
+func AddressTx[D Direction](
 	reader dal.PebbleReader,
 	kb *dal.KeyBuilder,
 	ledgerName string,
@@ -166,31 +169,6 @@ func newAddressTxIterator[D Direction](
 	}
 }
 
-// NewAddressTxIterator creates an iterator that, for each address produced by
-// addrIter, looks up all associated transaction IDs in the specified
-// account→tx prefix and produces them in ascending order.
-func NewAddressTxIterator(
-	reader dal.PebbleReader,
-	kb *dal.KeyBuilder,
-	ledgerName string,
-	addrIter entitySource,
-	prefix byte,
-) *AddressTxIterator[Asc] {
-	return newAddressTxIterator[Asc](reader, kb, ledgerName, addrIter, prefix)
-}
-
-// NewReverseAddressTxIterator is NewAddressTxIterator in descending order,
-// over the same union.
-func NewReverseAddressTxIterator(
-	reader dal.PebbleReader,
-	kb *dal.KeyBuilder,
-	ledgerName string,
-	addrIter entitySource,
-	prefix byte,
-) *AddressTxIterator[Desc] {
-	return newAddressTxIterator[Desc](reader, kb, ledgerName, addrIter, prefix)
-}
-
 // ensureView materializes the union and, on success, borrows its sorted slice.
 func (it *AddressTxIterator[D]) ensureView() bool {
 	if !it.union.ensureMaterialized() {
@@ -198,7 +176,7 @@ func (it *AddressTxIterator[D]) ensureView() bool {
 	}
 
 	if it.view == nil {
-		it.view = newSliceIterator[D](it.union.txns)
+		it.view = Slice[D](it.union.txns)
 	}
 
 	return true
