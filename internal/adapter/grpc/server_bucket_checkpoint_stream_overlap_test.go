@@ -52,7 +52,7 @@ func TestListTransactionsServesOverlappingCheckpointStreams(t *testing.T) {
 		}
 		require.NoError(t, batch.Commit())
 	})
-	impl.localCtrl = ctrl.NewDefaultController(nil, impl.store, impl.logger, attrs, impl.readStore, nil, noop.NewMeterProvider().Meter("test"))
+	impl.localCtrl = ctrl.NewDefaultController(nil, impl.store, impl.logger, attrs, impl.readStore, nil, noop.NewMeterProvider().Meter("test"), nil)
 	req := &servicepb.ListTransactionsRequest{
 		Ledger: ledger,
 		Options: &commonpb.ListOptions{

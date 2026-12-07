@@ -17,7 +17,7 @@ func TestDefaultControllerGetSigningConfig(t *testing.T) {
 	t.Parallel()
 
 	store := newCtrlTestStore(t)
-	ctrl := NewDefaultController(nil, store, logging.NopZap(), attributes.New(), nil, nil, noop.NewMeterProvider().Meter("test"))
+	ctrl := NewDefaultController(nil, store, logging.NopZap(), attributes.New(), nil, nil, noop.NewMeterProvider().Meter("test"), nil)
 
 	requireSignatures, err := ctrl.GetSigningConfig(context.Background())
 	require.NoError(t, err)

@@ -61,11 +61,7 @@ type Manager struct {
 }
 
 // NewManager creates a new event Manager.
-func NewManager(store *dal.Store, attrs *attributes.Attributes, proposer Proposer, builder *plan.Builder, logger logging.Logger, notifications *signal.Notifications, redactors ...*publicconfig.Service) *Manager {
-	var redactor *publicconfig.Service
-	if len(redactors) > 0 {
-		redactor = redactors[0]
-	}
+func NewManager(store *dal.Store, attrs *attributes.Attributes, proposer Proposer, builder *plan.Builder, logger logging.Logger, notifications *signal.Notifications, redactor *publicconfig.Service) *Manager {
 
 	return &Manager{
 		store:          store,

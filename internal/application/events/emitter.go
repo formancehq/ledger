@@ -94,11 +94,7 @@ type Emitter struct {
 }
 
 // NewEmitter creates a new event emitter for a named sink.
-func NewEmitter(store *dal.Store, sink Sink, sinkName string, proposer Proposer, builder *plan.Builder, logger logging.Logger, config EmitterConfig, redactors ...*publicconfig.Service) *Emitter {
-	var redactor *publicconfig.Service
-	if len(redactors) > 0 {
-		redactor = redactors[0]
-	}
+func NewEmitter(store *dal.Store, sink Sink, sinkName string, proposer Proposer, builder *plan.Builder, logger logging.Logger, config EmitterConfig, redactor *publicconfig.Service) *Emitter {
 	if config.BatchSize <= 0 {
 		config.BatchSize = 64
 	}

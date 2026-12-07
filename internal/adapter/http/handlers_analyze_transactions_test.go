@@ -317,7 +317,7 @@ func TestHandleAnalyzeTransactions_FullRouteIntegration(t *testing.T) {
 			}, nil
 		}).AnyTimes()
 
-	handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
+	handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil, nil)
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/v3/my-ledger/analyze-transactions", nil)
@@ -407,7 +407,7 @@ func TestHandleAnalyzeTransactions_TemporalTimestamps(t *testing.T) {
 				TotalTransactions: 1,
 				FlowPatterns:      []*servicepb.FlowPattern{pattern},
 			}, nil)
-			handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
+			handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil, nil)
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v3/my-ledger/analyze-transactions", nil))
 			require.Equal(t, http.StatusOK, w.Code)

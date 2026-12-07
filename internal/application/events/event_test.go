@@ -228,7 +228,7 @@ func TestLogToEvent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			event := LogToEvent(tc.log)
+			event := LogToEvent(tc.log, nil)
 
 			require.Equal(t, EventApp, event.GetApp())
 			require.Equal(t, EventVersion, event.GetVersion())
@@ -280,7 +280,7 @@ func TestAccountMetadataUpdatedEventProjection(t *testing.T) {
 			},
 		}},
 	}
-	event := LogToEvent(log)
+	event := LogToEvent(log, nil)
 	require.Equal(t, commonpb.EventType_ACCOUNT_METADATA_UPDATED, event.GetType())
 
 	eventJSON, err := SerializeEvent(event, FormatJSON)
@@ -348,7 +348,7 @@ func TestSerializeEvent_JSONLedgerLogOutput(t *testing.T) {
 		Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{
 			Apply: &commonpb.ApplyLedgerLog{LedgerName: "orders", Log: wantLog},
 		}},
-	})
+	}, nil)
 
 	data, err := SerializeEvent(event, FormatJSON)
 	require.NoError(t, err)

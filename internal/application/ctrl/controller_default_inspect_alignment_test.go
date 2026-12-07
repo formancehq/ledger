@@ -77,7 +77,7 @@ func TestInspectIndexUsesRoutedBarrierAndMainSnapshotHorizon(t *testing.T) {
 	require.NoError(t, indexBatch.Commit())
 	rs.NotifyProgress()
 
-	ctrl := NewDefaultController(nil, store, logger, attrs, rs, nil, meter)
+	ctrl := NewDefaultController(nil, store, logger, attrs, rs, nil, meter, nil)
 	resp, err := ctrl.InspectIndex(query.WithReadBarrierHorizon(t.Context(), raftHorizon), &servicepb.InspectIndexRequest{
 		Ledger:      ledger,
 		TargetType:  commonpb.TargetType_TARGET_TYPE_ACCOUNT,

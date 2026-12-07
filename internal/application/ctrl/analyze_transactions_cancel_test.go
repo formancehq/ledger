@@ -52,7 +52,7 @@ func TestAnalyzeTransactions_CancellationReleasesSnapshotLock(t *testing.T) {
 	require.NoError(t, state.AppendLogs(batch, logs))
 	require.NoError(t, batch.Commit())
 
-	ctrl := NewDefaultController(nil, store, logger, attributes.New(), nil, nil, meter)
+	ctrl := NewDefaultController(nil, store, logger, attributes.New(), nil, nil, meter, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	progressCalls := 0

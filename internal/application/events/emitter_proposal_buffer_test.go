@@ -52,7 +52,7 @@ func TestProposeSinkUpdate_DoesNotMutateEarlierProposalBytes(t *testing.T) {
 
 	prop := &capturingProposer{}
 	builder, store := newTestBuilder(t)
-	emitter := NewEmitter(store, sink, "test-sink", prop, builder, logging.Testing(), DefaultEmitterConfig())
+	emitter := NewEmitter(store, sink, "test-sink", prop, builder, logging.Testing(), DefaultEmitterConfig(), nil)
 
 	const firstCursor uint64 = 42
 	const secondCursor uint64 = 99

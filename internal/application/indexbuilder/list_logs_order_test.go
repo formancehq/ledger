@@ -60,7 +60,7 @@ func TestListLogsPagesInBothOrders(t *testing.T) {
 	_, err := b.processLogs(t.Context(), 0, time.Time{})
 	require.NoError(t, err)
 
-	c := ctrl.NewDefaultController(nil, b.pebbleStore, b.logger, b.attrs, b.readStore, nil, noop.NewMeterProvider().Meter("ordered-logs"))
+	c := ctrl.NewDefaultController(nil, b.pebbleStore, b.logger, b.attrs, b.readStore, nil, noop.NewMeterProvider().Meter("ordered-logs"), nil)
 
 	ids := func(after uint64, pageSize uint32, reverse bool) []uint64 {
 		t.Helper()

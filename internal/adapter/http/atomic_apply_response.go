@@ -9,11 +9,7 @@ import (
 
 // atomicApplyResponse keeps the logs visible to the request-scoped JSON encoder.
 // ApplyResponse's legacy opaque marshaler cannot carry bigint options through.
-func atomicApplyResponse(response *servicepb.ApplyResponse, redactors ...*publicconfig.Service) any {
-	var redactor *publicconfig.Service
-	if len(redactors) > 0 {
-		redactor = redactors[0]
-	}
+func atomicApplyResponse(response *servicepb.ApplyResponse, redactor *publicconfig.Service) any {
 	if response == nil {
 		panic("atomic Apply returned no response")
 	}

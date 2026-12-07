@@ -87,9 +87,9 @@ func TestNATSSinkIntegration_AdmittedLedgerNames(t *testing.T) {
 			sink := &observedNATSSink{NATSSink: realSink, results: make(chan error), resume: make(chan struct{})}
 			cfg := events.DefaultEmitterConfig()
 			cfg.BatchSize = 2 // nil selection includes CREATED_LEDGER and all later events.
-			emitter := events.NewEmitter(store, sink, "nats", &directProposer{store: store}, newPlanBuilder(t, store), logging.Testing(), cfg)
+			emitter := events.NewEmitter(store, sink, "nats", &directProposer{store: store}, newPlanBuilder(t, store), logging.Testing(), cfg, nil)
 			healthy := &recordingSink{}
-			second := events.NewEmitter(store, healthy, "second", &directProposer{store: store}, newPlanBuilder(t, store), logging.Testing(), cfg)
+			second := events.NewEmitter(store, healthy, "second", &directProposer{store: store}, newPlanBuilder(t, store), logging.Testing(), cfg, nil)
 			emitter.Start()
 			defer emitter.Stop()
 			second.Start()
@@ -175,7 +175,7 @@ func TestNATSSinkIntegration_NameRetryAfterStreamRecovery(t *testing.T) {
 	cfg := events.DefaultEmitterConfig()
 	cfg.BatchSize = 2
 	cfg.EventTypes = map[commonpb.EventType]struct{}{} // Empty also selects all events.
-	emitter := events.NewEmitter(store, sink, "retry", &directProposer{store: store}, newPlanBuilder(t, store), logging.Testing(), cfg)
+	emitter := events.NewEmitter(store, sink, "retry", &directProposer{store: store}, newPlanBuilder(t, store), logging.Testing(), cfg, nil)
 	emitter.Start()
 	defer emitter.Stop()
 	// A real missing stream produces one failed attempt. Provisioning it is
@@ -211,7 +211,7 @@ func TestNATSSinkIntegration_NameRetryAfterStreamRecovery(t *testing.T) {
 		require.NoError(t, event.UnmarshalVT(msg.Data))
 		require.Equal(t, name, event.GetLedger())
 		require.Equal(t, uint64(i+1), event.GetLogSequence())
-		expected, err := events.SerializeEvent(events.LogToEvent(logs[i]), events.FormatProto)
+		expected, err := events.SerializeEvent(events.LogToEvent(logs[i], nil), events.FormatProto)
 		require.NoError(t, err)
 		require.Equal(t, expected, msg.Data, "retry must preserve final bytes")
 	}

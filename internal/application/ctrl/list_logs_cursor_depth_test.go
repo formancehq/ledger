@@ -78,7 +78,7 @@ func TestListLogs_CursorDoesNotConsumeFilterDepth(t *testing.T) {
 	}
 	require.Nil(t, domain.ValidateFilterForTarget(filter, commonpb.QueryTarget_QUERY_TARGET_LOGS))
 
-	ctrl := NewDefaultController(nil, store, logger, attrs, rs, nil, meter)
+	ctrl := NewDefaultController(nil, store, logger, attrs, rs, nil, meter, nil)
 
 	listIDs := func(afterSequence uint64) []uint64 {
 		t.Helper()

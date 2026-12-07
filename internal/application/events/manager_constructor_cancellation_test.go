@@ -76,7 +76,7 @@ func TestManager_ClosesStaleConstructorBeforeEmitterStartup(t *testing.T) {
 			config := &commonpb.SinkConfig{Name: "blocked-constructor", Type: &commonpb.SinkConfig_Nats{Nats: &commonpb.NatsSinkConfig{}}}
 			saveManagedSinkConfig(t, attrs, store, config)
 			proposer := &startupStatusProposer{store: store}
-			m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications())
+			m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications(), nil)
 			m.readSinkCursor = func(dal.PebbleGetter, string) (uint64, error) {
 				cursorReads.Add(1)
 
@@ -159,7 +159,7 @@ func TestManager_CancelsInProgressSinkConstruction(t *testing.T) {
 			config := &commonpb.SinkConfig{Name: "cancel-constructor", Type: &commonpb.SinkConfig_Nats{Nats: &commonpb.NatsSinkConfig{}}}
 			saveManagedSinkConfig(t, attrs, store, config)
 			proposer := &startupStatusProposer{store: store}
-			m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications())
+			m := NewManager(store, attrs, proposer, builder, logging.Testing(), signal.NewNotifications(), nil)
 			m.Start()
 			var stopDone <-chan struct{}
 			t.Cleanup(func() {

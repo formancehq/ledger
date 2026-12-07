@@ -110,7 +110,7 @@ func TestWorker_MalformedURLDoesNotDisclosePassword(t *testing.T) {
 	_, _, err = registry.Boundaries.PutWithCache(session, 0, key.Bytes(), &raftcmdpb.LedgerBoundaries{NextTransactionId: 1})
 	require.NoError(t, err)
 	require.NoError(t, session.Commit())
-	controller := ctrl.NewDefaultController(adm, store, logger, attrs, nil, nil, meters.Meter("test"))
+	controller := ctrl.NewDefaultController(adm, store, logger, attrs, nil, nil, meters.Meter("test"), nil)
 	ledger, err := controller.GetLedgerByName(ctx, ledgerName)
 	require.NoError(t, err)
 	require.Equal(t, commonpb.LedgerMode_LEDGER_MODE_MIRROR, ledger.GetMode())
@@ -262,7 +262,7 @@ func TestWorker_TransportErrorsDoNotDiscloseCredentials(t *testing.T) {
 						Type: &servicepb.Request_CreateLedger{CreateLedger: &servicepb.CreateLedgerRequest{Name: ledgerName, Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR, MirrorSource: config}},
 					}))
 					require.NoError(t, err)
-					controller := ctrl.NewDefaultController(adm, store, logger, attrs, nil, nil, meters.Meter("test"))
+					controller := ctrl.NewDefaultController(adm, store, logger, attrs, nil, nil, meters.Meter("test"), nil)
 					ledger, err := controller.GetLedgerByName(ctx, ledgerName)
 					require.NoError(t, err)
 					require.Equal(t, baseURL, ledger.GetMirrorSource().GetHttp().GetBaseUrl())

@@ -54,7 +54,7 @@ func TestProposeSinkUpdate_RetriesStaleProposal(t *testing.T) {
 
 	prop := &staleThenSuccessProposer{}
 	builder, store := newTestBuilder(t)
-	emitter := NewEmitter(store, sink, "test-sink", prop, builder, logging.Testing(), DefaultEmitterConfig())
+	emitter := NewEmitter(store, sink, "test-sink", prop, builder, logging.Testing(), DefaultEmitterConfig(), nil)
 
 	err := emitter.proposeSinkUpdate(context.Background(), &raftcmdpb.EventsSinkUpdate{
 		SinkName: "test-sink",

@@ -333,7 +333,7 @@ func newScopedHandler(t *testing.T, keySet oidc.KeySet) http.Handler {
 		Issuers:      []string{testAuthIssuer},
 		Service:      "ledger",
 		ScopeMapping: internalauth.DefaultMapping("ledger"),
-	}, version.Info{}, nil)
+	}, version.Info{}, nil, nil)
 }
 
 // walkRoutes enumerates every (method, pattern) the router registers.

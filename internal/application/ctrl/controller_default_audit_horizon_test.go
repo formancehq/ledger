@@ -55,7 +55,7 @@ func TestListAuditEntriesTrimsProjectionAheadOfMainSnapshot(t *testing.T) {
 			Value: &commonpb.StringCondition_Hardcoded{Hardcoded: "main"},
 		}},
 	}}}
-	ctrl := NewDefaultController(nil, store, logger, attributes.New(), rs, nil, meter)
+	ctrl := NewDefaultController(nil, store, logger, attributes.New(), rs, nil, meter, nil)
 
 	c, err := ctrl.ListAuditEntriesFrom(context.Background(), store, rs, 10, 0, filter, false)
 	require.NoError(t, err)

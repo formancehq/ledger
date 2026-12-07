@@ -112,7 +112,7 @@ func TestDefaultControllerListLogsOmitsUnknownPayloadFieldsWithoutMutatingStore(
 	require.NoError(t, err)
 	require.Contains(t, string(beforeBytes), canary)
 
-	ctrl := NewDefaultController(nil, store, logger, attributes.New(), rs, nil, noop.NewMeterProvider().Meter("test"))
+	ctrl := NewDefaultController(nil, store, logger, attributes.New(), rs, nil, noop.NewMeterProvider().Meter("test"), nil)
 	listed, err := ctrl.ListLogs(t.Context(), ledger, 0, 10, nil, false)
 	require.NoError(t, err)
 	logs, err := cursor.Collect(listed)
@@ -245,7 +245,7 @@ func newSecretProjectionTestController(store *dal.Store) *DefaultController {
 	logger := logging.FromContext(logging.TestingContext())
 	meter := noop.NewMeterProvider().Meter("test")
 
-	return NewDefaultController(nil, store, logger, attributes.New(), nil, nil, meter)
+	return NewDefaultController(nil, store, logger, attributes.New(), nil, nil, meter, nil)
 }
 
 func TestProjectAuditEntryForReadRedactsOrdersAndSignedPayload(t *testing.T) {

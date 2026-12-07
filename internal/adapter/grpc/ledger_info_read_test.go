@@ -96,7 +96,7 @@ func TestLedgerInfoListProgressUsesListingSnapshot(t *testing.T) {
 		}
 		require.NoError(t, batch.Commit())
 	})
-	controller := ctrl.NewDefaultController(nil, impl.store, impl.logger, attributes.New(), impl.readStore, nil, noop.NewMeterProvider().Meter("test"))
+	controller := ctrl.NewDefaultController(nil, impl.store, impl.logger, attributes.New(), impl.readStore, nil, noop.NewMeterProvider().Meter("test"), nil)
 	listing, err := controller.ListLedgers(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, listing.Close()) }()

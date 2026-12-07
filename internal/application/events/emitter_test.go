@@ -16,7 +16,7 @@ func TestEmitter_StopIdempotent(t *testing.T) {
 
 	logger := logging.Testing()
 	builder, store := newTestBuilder(t)
-	emitter := NewEmitter(store, sink, "test-sink", nil, builder, logger, DefaultEmitterConfig())
+	emitter := NewEmitter(store, sink, "test-sink", nil, builder, logger, DefaultEmitterConfig(), nil)
 
 	// Stop on a never-started emitter should be a no-op
 	emitter.Stop()
@@ -31,7 +31,7 @@ func TestEmitter_NonBlockingNotification(t *testing.T) {
 
 	logger := logging.Testing()
 	builder, store := newTestBuilder(t)
-	emitter := NewEmitter(store, sink, "test-sink", nil, builder, logger, DefaultEmitterConfig())
+	emitter := NewEmitter(store, sink, "test-sink", nil, builder, logger, DefaultEmitterConfig(), nil)
 
 	// Non-blocking notify should not panic even when emitter is not running
 	emitter.Notify()

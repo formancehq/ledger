@@ -140,12 +140,8 @@ func NewDefaultController(
 	readStore *readstore.Store,
 	usageStore *usagestore.Store,
 	meter metric.Meter,
-	redactors ...*publicconfig.Service,
+	redactor *publicconfig.Service,
 ) *DefaultController {
-	var redactor *publicconfig.Service
-	if len(redactors) > 0 {
-		redactor = redactors[0]
-	}
 	applyDuration, err := meter.Float64Histogram(
 		"ctrl.apply.duration",
 		metric.WithDescription("End-to-end duration of a batch Apply call"),

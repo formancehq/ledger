@@ -58,7 +58,7 @@ func TestEmitter_PublishBatch_ReportError_Dedups(t *testing.T) {
 		Times(2)
 
 	builder, store := newTestBuilder(t)
-	emitter := NewEmitter(store, sink, "test", proposer, builder, logger, DefaultEmitterConfig())
+	emitter := NewEmitter(store, sink, "test", proposer, builder, logger, DefaultEmitterConfig(), nil)
 
 	clock := time.Date(2026, 6, 9, 0, 0, 0, 0, time.UTC)
 	emitter.now = func() time.Time { return clock }
@@ -105,7 +105,7 @@ func TestEmitter_PublishBatch_ReportError_ReportsOnMessageChange(t *testing.T) {
 		Times(2)
 
 	builder, store := newTestBuilder(t)
-	emitter := NewEmitter(store, sink, "test", proposer, builder, logger, DefaultEmitterConfig())
+	emitter := NewEmitter(store, sink, "test", proposer, builder, logger, DefaultEmitterConfig(), nil)
 
 	clock := time.Date(2026, 6, 9, 0, 0, 0, 0, time.UTC)
 	emitter.now = func() time.Time { return clock }
@@ -152,7 +152,7 @@ func TestEmitter_PublishBatch_RecoverClearsFailureState(t *testing.T) {
 		Times(3)
 
 	builder, store := newTestBuilder(t)
-	emitter := NewEmitter(store, sink, "test", proposer, builder, logger, DefaultEmitterConfig())
+	emitter := NewEmitter(store, sink, "test", proposer, builder, logger, DefaultEmitterConfig(), nil)
 	emitter.now = func() time.Time { return time.Date(2026, 6, 9, 0, 0, 0, 0, time.UTC) }
 
 	batch := []*eventspb.Event{{LogSequence: 1}}
@@ -187,6 +187,6 @@ func TestEmitterHTTPFailurePersistsUsefulSanitizedDiagnostic(t *testing.T) {
 		return resolvedFuture(), nil
 	}).Times(1)
 	builder, store := newTestBuilder(t)
-	emitter := NewEmitter(store, sink, "test", proposer, builder, logging.Testing(), DefaultEmitterConfig())
+	emitter := NewEmitter(store, sink, "test", proposer, builder, logging.Testing(), DefaultEmitterConfig(), nil)
 	require.Error(t, emitter.publishBatch(context.Background(), []*eventspb.Event{{LogSequence: 1}}))
 }

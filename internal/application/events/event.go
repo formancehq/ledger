@@ -23,11 +23,7 @@ const (
 )
 
 // LogToEvent converts a committed global log entry into a domain event.
-func LogToEvent(log *commonpb.Log, redactors ...*publicconfig.Service) *eventspb.Event {
-	var redactor *publicconfig.Service
-	if len(redactors) > 0 {
-		redactor = redactors[0]
-	}
+func LogToEvent(log *commonpb.Log, redactor *publicconfig.Service) *eventspb.Event {
 	event := &eventspb.Event{
 		LogSequence: log.GetSequence(),
 		Log:         log,
