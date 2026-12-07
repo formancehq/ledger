@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
@@ -21,6 +22,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
+	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 )
 
@@ -111,7 +113,7 @@ var _ = Describe("Azure Blob Backup", Ordered, func() {
 
 		// Start single-node ledger server (backend config travels in the request).
 		var node *testutil.ServiceWithClient
-		ctx, node = testutil.SetupSingleNode()
+		ctx, node = testutil.SetupSingleNode(testserver.WithBackupCredentialsKey(strings.Repeat("a", 64))) //nolint:fatcontext // Ordered specs share the server context.
 		client = node.Client
 		clusterClient = node.ClusterClient
 	})

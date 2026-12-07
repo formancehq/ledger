@@ -5,6 +5,7 @@ package business
 import (
 	"context"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -20,6 +21,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
+	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 )
 
@@ -82,7 +84,7 @@ var _ = Describe("S3 Backup with explicit credentials", Ordered, func() {
 		GinkgoT().Setenv("AWS_SECRET_ACCESS_KEY", "INVALID_SECRET")
 
 		var node *testutil.ServiceWithClient
-		ctx, node = testutil.SetupSingleNode()
+		ctx, node = testutil.SetupSingleNode(testserver.WithBackupCredentialsKey(strings.Repeat("a", 64))) //nolint:fatcontext // Ordered specs share the server context.
 		client = node.Client
 		clusterClient = node.ClusterClient
 	})
