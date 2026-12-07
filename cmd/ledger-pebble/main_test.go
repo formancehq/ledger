@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -22,6 +24,29 @@ func TestPebbleCommandsRegistered(t *testing.T) {
 		require.Empty(t, remaining)
 		require.Equal(t, "ledger-pebble "+name, cmd.CommandPath())
 	}
+}
+
+func TestPebbleCheckMissingDatabase(t *testing.T) {
+	t.Parallel()
+
+	root := newRootCommand()
+	root.SetArgs([]string{"db", "check", filepath.Join(t.TempDir(), "missing")})
+	require.Error(t, root.Execute())
+}
+
+func TestPebbleExecutableExitStatus(t *testing.T) {
+	if os.Getenv("LEDGER_PEBBLE_EXIT_TEST") == "1" {
+		os.Args = []string{"ledger-pebble", "db", "check", filepath.Join(t.TempDir(), "missing")}
+		main()
+		return
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestPebbleExecutableExitStatus$")
+	cmd.Env = append(os.Environ(), "LEDGER_PEBBLE_EXIT_TEST=1")
+	err := cmd.Run()
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	require.Equal(t, 1, exitErr.ExitCode())
 }
 
 func TestPebbleInspectsLedgerSecondaryDatabases(t *testing.T) {
