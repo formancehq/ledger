@@ -282,7 +282,7 @@ cluster-wide committed value.
 | --- | --- | --- | --- |
 | `cluster.policy.desired_revision` | Gauge | `{revision}` | Revision configured on this server. |
 | `cluster.policy.applied_revision` | Gauge | `{revision}` | Revision in this server's applied FSM state; absent until a policy is applied or when the read fails. |
-| `cluster.policy.status` | Gauge | - | 0: configured revision and payload match applied configuration; 1: desired revision is newer; 2: applied revision is newer; 3: same revision with different configuration payload; 4: no applied policy; 5: applied-policy read failed. Capability activations are excluded from the comparison because they have an independent lifecycle. |
+| `cluster.policy.status` | Gauge | - | 0: configured revision and payload match applied configuration; 1: desired revision is newer; 2: applied revision is newer; 3: same revision with different configuration payload; 4: no applied policy; 5: applied-policy read failed. Capability activations are excluded from the comparison because they have an independent lifecycle. Once `UnifiedClusterConfig` is active, the comparison includes the flat technical settings configured on this server. |
 
 Alert on statuses 2, 3, or 5. Treat status 1 as pending only for a bounded
 rollout interval, and status 4 as startup pending only for a bounded interval.

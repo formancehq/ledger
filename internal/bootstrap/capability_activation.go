@@ -34,6 +34,20 @@ func activateReadyCapabilities(ctx context.Context, admit func(context.Context, 
 	}
 	for _, id := range ready {
 		if !states[uint32(id)] {
+			// TODO(next RC): Reassess the legacy-state prerequisite after proving
+			// every supported upgrade source has a committed config to import.
+			if id == capabilities.UnifiedClusterConfig {
+				if policy.GetRevision() == 0 {
+					continue
+				}
+				legacy, err := query.ReadClusterState(store)
+				if err != nil {
+					return fmt.Errorf("reading legacy cluster config before activation: %w", err)
+				}
+				if legacy == nil || legacy.GetConfig() == nil {
+					continue
+				}
+			}
 			if _, err := admit(ctx, &commonpb.CapabilityActivation{Id: uint32(id), Active: true}); err != nil {
 				return err
 			}

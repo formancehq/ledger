@@ -12,6 +12,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
+	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
@@ -34,6 +35,7 @@ func rollingUpdateBloomConfig(
 	servers []*testutil.ServiceWithClient,
 	leaderID *uint64,
 	expectedKeys uint64,
+	revision uint64,
 ) {
 	lid := *leaderID
 
@@ -44,7 +46,8 @@ func rollingUpdateBloomConfig(
 			continue
 		}
 
-		newInstruments := append(servers[i].Service.Instruments, withBloomVolumesExpectedKeys(expectedKeys))
+		newInstruments := append(servers[i].Service.Instruments,
+			withBloomVolumesExpectedKeys(expectedKeys), testserver.WithClusterPolicyRevision(revision))
 		testutil.RestartNodeWithInstruments(ctx, servers[i], newInstruments)
 
 		Eventually(servers[i]).
@@ -101,7 +104,8 @@ func rollingUpdateBloomConfig(
 
 	// Restart old leader with new config.
 	oldLeaderIdx := int(lid - 1)
-	newInstruments := append(servers[oldLeaderIdx].Service.Instruments, withBloomVolumesExpectedKeys(expectedKeys))
+	newInstruments := append(servers[oldLeaderIdx].Service.Instruments,
+		withBloomVolumesExpectedKeys(expectedKeys), testserver.WithClusterPolicyRevision(revision))
 	testutil.RestartNodeWithInstruments(ctx, servers[oldLeaderIdx], newInstruments)
 
 	Eventually(servers[oldLeaderIdx]).
@@ -147,7 +151,7 @@ var _ = Describe("Bloom filter config change preserves data", Ordered, func() {
 
 	It("should preserve volumes after bloom config change (resize up)", func() {
 		// Change bloom volumes from 10000 to 50000 — filter is rebuilt with more blocks.
-		rollingUpdateBloomConfig(ctx, servers, leaderID, 50000)
+		rollingUpdateBloomConfig(ctx, servers, leaderID, 50000, 2)
 
 		// All existing data must still be accessible — no false negatives.
 		expectVolumeAllNodes(ctx, servers, "bloom-test", "2000")
@@ -177,7 +181,7 @@ var _ = Describe("Bloom filter config change preserves data", Ordered, func() {
 
 	It("should preserve volumes after bloom config change (resize down)", func() {
 		// Change bloom volumes from 50000 to 5000 — filter rebuilt with fewer blocks.
-		rollingUpdateBloomConfig(ctx, servers, leaderID, 5000)
+		rollingUpdateBloomConfig(ctx, servers, leaderID, 5000, 3)
 
 		expectVolumeAllNodes(ctx, servers, "bloom-test", "5000")
 	})

@@ -875,13 +875,19 @@ the pod.
 
 ## Cluster Configuration Updates
 
-Some configuration parameters can be changed on a live cluster via a **rolling upgrade** -- restart nodes one by one with the new CLI flags. The new leader propagates the configuration change through Raft consensus so all nodes converge deterministically.
+Flag-derived cluster settings use one replicated policy revision. After the
+unified-config capability is active, change a setting by raising
+`--cluster-policy-revision` and rolling the new flags to every node. The leader
+retries reconciliation until the desired revision commits. Capability
+activation itself does not consume a revision.
 
 ### Mutable Parameters
 
 | Parameter | CLI Flag | Effect of change |
 |-----------|----------|-----------------|
 | Cache rotation threshold | `--cache-rotation-threshold` | Controls how many Raft entries per cache generation. Lower = less memory, more Pebble reads. Higher = more memory, fewer preloads. |
+| Bloom filter dimensions | `--bloom-*-expected-keys`, `--bloom-*-fp-rate` | Rebuilds affected filters from committed state. |
+| Audit hash algorithm | `--hash-algorithm` | Selects the hash function for future audit entries. |
 
 ### Immutable Parameters
 
@@ -894,12 +900,20 @@ These parameters are validated at boot and cannot be changed without `--unsafe-s
 
 ### How It Works
 
-Mutable config parameters are propagated through the Raft log to ensure all nodes apply the change at the same index. The mechanism:
+Mutable config parameters are propagated through the Raft log to ensure all nodes apply the change at the same index. After capability activation:
 
-1. When a node becomes **leader**, it compares its CLI config with the persisted cluster config in Pebble.
-2. If they differ, it proposes an `UpdateClusterConfig` entry through Raft.
-3. All nodes apply the config change at the same Raft index (deterministic).
-4. The change takes effect immediately -- no restart required for the nodes that already received the Raft entry.
+1. The leader compares its desired policy revision and full flag-derived config
+   with the committed policy on every reconciliation tick.
+2. A higher revision carries the policy and technical config in one Raft control.
+3. All nodes apply the policy and technical effects at the same Raft index.
+4. A former leader with an older revision cannot restore its local settings.
+
+During the binary rollout from a version without unified configuration, the
+new binary continues to use the released technical update. The capability
+activates only after every voter and learner advertises support; its apply
+copies the last committed technical config into the current policy revision.
+Keep the existing configuration flags unchanged during this binary rollout.
+After activation, raise the revision when changing a technical setting.
 
 The leader resolves the local zero sentinel to the effective default of 1000
 before comparing or serializing the desired cache rotation threshold. Omitted
@@ -935,21 +949,23 @@ rollback boundaries before it is used.
 To change `--cache-rotation-threshold` from 1000 to 500 on a 3-node cluster:
 
 ```bash
-# 1. Restart each follower with the new flag
+# 1. Choose revision R+1, where R is the currently applied policy revision.
+#    Restart each follower with --cache-rotation-threshold=500 and
+#    --cluster-policy-revision=R+1.
 #    (check cluster state to identify the leader first)
 ledgerctl cluster status
 
-# 2. Stop follower node 2, restart with new config
+# 2. Stop follower node 2, restart with both new settings
 # 3. Wait for node 2 to rejoin as follower
 # 4. Repeat for follower node 3
 
 # 5. Transfer leadership to an updated node
 ledgerctl cluster transfer-leader 2
 
-# 6. The new leader proposes the config change via Raft
+# 6. The new leader proposes the higher policy revision via Raft
 #    All nodes (including the old leader) apply it
 
-# 7. Restart the old leader with the new flag
+# 7. Restart the old leader with the new flag and revision
 ```
 
 ### Monitoring Convergence

@@ -60,6 +60,39 @@ func (r *ClusterReconciler) reconcileStatefulSetWithExec(ctx context.Context, le
 	if handled, result, err := r.resumeClaimTemplateRecovery(ctx, ledger); handled || err != nil {
 		return result, err
 	}
+	// Protect clusters while the new CRD admission rules are rolling out. An
+	// authenticated recovery owns its saved workload, so compare later desired
+	// storage only after that recovery has completed.
+	current := &appsv1.StatefulSet{}
+	err := r.Get(ctx, types.NamespacedName{Name: resourceName(ledger.Name), Namespace: ledger.Namespace}, current)
+	if client.IgnoreNotFound(err) != nil {
+		return ctrl.Result{}, err
+	}
+	if err == nil && metav1.IsControlledBy(current, ledger) {
+		for _, volume := range []string{"wal", "data"} {
+			wasPVC := slices.ContainsFunc(current.Spec.VolumeClaimTemplates, func(claim corev1.PersistentVolumeClaim) bool { return claim.Name == volume })
+			hostPathIndex := slices.IndexFunc(current.Spec.Template.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == volume && v.HostPath != nil })
+			wasHostPath := hostPathIndex >= 0
+			if !wasPVC && !wasHostPath {
+				continue // No trustworthy installed backend in an incomplete legacy template.
+			}
+			isPVC := slices.Contains(pvcVolumeNames(&ledger.Spec.Persistence), volume)
+			if wasPVC != isPVC {
+				return ctrl.Result{}, fmt.Errorf("%s storage backend is immutable after Cluster creation", volume)
+			}
+			if wasHostPath && !wasPVC && !isPVC {
+				var desired *ledgerv1alpha1.HostPathVolumeSpec
+				if volume == "wal" {
+					desired = ledger.Spec.Persistence.WAL.HostPath
+				} else {
+					desired = ledger.Spec.Persistence.Data.HostPath
+				}
+				if current.Spec.Template.Spec.Volumes[hostPathIndex].HostPath.Path != desired.Path {
+					return ctrl.Result{}, fmt.Errorf("%s hostPath path is immutable after Cluster creation", volume)
+				}
+			}
+		}
+	}
 
 	// Determine the TLS_MODE to apply this pass. The operator walks the
 	// StatefulSet through "optional" during a toggle so peers on either side
@@ -217,6 +250,12 @@ func (r *ClusterReconciler) reconcileStatefulSetWithExec(ctx context.Context, le
 			}
 		}
 		if volumeClaimTemplatesChanged(existing.Spec.VolumeClaimTemplates, desired.VolumeClaimTemplates) {
+			// Supported RCs use only wal/data template names, so ordinary size and
+			// profile changes use alignedClaimTemplates above. Keep this guarded
+			// path for an owned StatefulSet with unexpected extra legacy templates:
+			// it must not be deleted during an RC rollout or without a fresh
+			// ownership/identity check. The backend guard already rejected any
+			// WAL/data storage switch before reaching this point.
 			if scalingDown || deferRCVolumeClaimRecreation(ledger.Spec.Image.Tag, existing) {
 				logger.Info("deferring StatefulSet recreation until RC rollout converges")
 				desired.Template = preserveExistingStorageWiring(existing.Spec.Template, desired.Template)

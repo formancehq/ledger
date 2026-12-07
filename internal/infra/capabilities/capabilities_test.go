@@ -23,13 +23,17 @@ func TestCapabilityIDsAreStable(t *testing.T) {
 		{"StrictAccountTypes", StrictAccountTypes, 1},
 		{"StrictSigningKeyCreate", StrictSigningKeyCreate, 2},
 		{"RevertReversePostingOrder", RevertReversePostingOrder, 3},
+		{"UnifiedClusterConfig", UnifiedClusterConfig, 4},
 	}
 	ids := make([]CapabilityID, 0, len(pinned))
 	for _, p := range pinned {
 		require.Equal(t, p.want, uint32(p.id), p.name)
 		ids = append(ids, p.id)
 	}
+	require.Equal(t, uint32(UnifiedClusterConfig), commonpb.UnifiedClusterConfigCapabilityID, "commonpb mirror")
 	require.ElementsMatch(t, SupportedIDs(), ids, "every supported capability must be pinned")
+	_, err := Normalize(SupportedIDs())
+	require.NoError(t, err)
 }
 
 func TestStrictSigningKeyCreateWaitsForEveryMember(t *testing.T) {
@@ -61,6 +65,50 @@ func TestMembershipRequiredIDsIncludesOnlyActive(t *testing.T) {
 	}}
 	require.Equal(t, []uint32{4, 9}, MembershipRequiredIDs(policy))
 	require.Equal(t, []uint32{4, 9}, ActiveIDs(policy))
+}
+
+func TestUnifiedClusterConfigProposalDeclaresCapability(t *testing.T) {
+	t.Parallel()
+	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_SetClusterPolicy{
+		SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: &commonpb.ClusterPolicy{
+			Revision: 2, TechnicalConfigPresent: true, RotationThreshold: 500,
+		}},
+	}}
+	prepared, err := PrepareProposal(proposal)
+	require.NoError(t, err)
+	require.Equal(t, []CapabilityID{UnifiedClusterConfig}, prepared.RequiredCapabilities())
+	require.Equal(t, []uint32{uint32(UnifiedClusterConfig)}, proposal.GetRequiredCapabilities())
+	proposal.GetSetClusterPolicy().GetPolicy().SetTechnicalConfig(nil)
+	prepared, err = PrepareProposal(proposal)
+	require.NoError(t, err)
+	require.Empty(t, prepared.RequiredCapabilities(), "released policy proposals remain valid before activation")
+	require.Empty(t, proposal.GetRequiredCapabilities())
+}
+
+func TestSigningAndUnifiedConfigCapabilitiesCoexistDuringRollout(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}, SupportedIDs())
+	members := []Member{
+		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()},
+		{NodeID: 2, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}},
+		{NodeID: 3, Role: Learner, Reachable: true, Capabilities: SupportedIDs()},
+	}
+	ready, err := Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}, ready)
+	require.False(t, Evaluate(capabilityState(), []CapabilityID{UnifiedClusterConfig}, true, members).Allowed)
+	members[1].Capabilities = SupportedIDs()
+	ready, err = Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Equal(t, SupportedIDs(), ready)
+
+	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
+		{Id: uint32(StrictSigningKeyCreate), Active: true},
+		{Id: uint32(UnifiedClusterConfig), Active: true},
+	}}
+	require.NoError(t, ValidateSupportedActive(policy, SupportedIDs()))
+	require.Equal(t, []uint32{uint32(StrictSigningKeyCreate), uint32(UnifiedClusterConfig)}, MembershipRequiredIDs(policy))
+	require.True(t, Evaluate(FromPolicy(policy), []CapabilityID{StrictSigningKeyCreate, UnifiedClusterConfig}, true, members).Allowed)
 }
 
 func TestValidateSupportedActiveRefusesDowngrade(t *testing.T) {
@@ -211,7 +259,7 @@ func TestRevertCapabilityUsesDistinctIDAndPreservesStrictDeclaration(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}, prepared.RequiredCapabilities())
 	require.Equal(t, []uint32{1, 3}, proposal.GetRequiredCapabilities())
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}, SupportedIDs())
 }
 
 func TestFromPolicyRoundTrip(t *testing.T) {

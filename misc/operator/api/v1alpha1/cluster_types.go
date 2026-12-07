@@ -43,6 +43,9 @@ type ClusterList struct {
 // still needs a bump.
 // +kubebuilder:validation:XValidation:rule="(has(self.idempotencyTTL) == has(oldSelf.idempotencyTTL) && (!has(self.idempotencyTTL) || self.idempotencyTTL == oldSelf.idempotencyTTL) && has(self.metadataMaxEntries) == has(oldSelf.metadataMaxEntries) && (!has(self.metadataMaxEntries) || self.metadataMaxEntries == oldSelf.metadataMaxEntries) && has(self.metadataMaxKeyBytes) == has(oldSelf.metadataMaxKeyBytes) && (!has(self.metadataMaxKeyBytes) || self.metadataMaxKeyBytes == oldSelf.metadataMaxKeyBytes) && has(self.metadataMaxValueBytes) == has(oldSelf.metadataMaxValueBytes) && (!has(self.metadataMaxValueBytes) || self.metadataMaxValueBytes == oldSelf.metadataMaxValueBytes) && has(self.metadataMaxEntityBytes) == has(oldSelf.metadataMaxEntityBytes) && (!has(self.metadataMaxEntityBytes) || self.metadataMaxEntityBytes == oldSelf.metadataMaxEntityBytes) && has(self.metadataMaxCommandBytes) == has(oldSelf.metadataMaxCommandBytes) && (!has(self.metadataMaxCommandBytes) || self.metadataMaxCommandBytes == oldSelf.metadataMaxCommandBytes)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="changing idempotencyTTL or a metadata limit requires increasing clusterPolicyRevision"
 // +kubebuilder:validation:XValidation:rule="(has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) >= (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="clusterPolicyRevision must not decrease"
+// +kubebuilder:validation:XValidation:rule="(has(self.hashAlgorithm) == has(oldSelf.hashAlgorithm) && (!has(self.hashAlgorithm) || self.hashAlgorithm == oldSelf.hashAlgorithm) && has(self.bloom) == has(oldSelf.bloom) && (!has(self.bloom) || self.bloom == oldSelf.bloom) && (has(self.cache) && has(self.cache.rotationThreshold) ? self.cache.rotationThreshold : 0) == (has(oldSelf.cache) && has(oldSelf.cache.rotationThreshold) ? oldSelf.cache.rotationThreshold : 0)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="changing hashAlgorithm, bloom, or cache.rotationThreshold requires increasing clusterPolicyRevision"
+// +kubebuilder:validation:XValidation:rule="(has(self.persistence) && has(self.persistence.wal) && has(self.persistence.wal.hostPath)) == (has(oldSelf.persistence) && has(oldSelf.persistence.wal) && has(oldSelf.persistence.wal.hostPath)) && (!has(self.persistence) || !has(self.persistence.wal) || !has(self.persistence.wal.hostPath) || self.persistence.wal.hostPath.path == oldSelf.persistence.wal.hostPath.path)",message="WAL storage backend is immutable after Cluster creation, including hostPath.path"
+// +kubebuilder:validation:XValidation:rule="(has(self.persistence) && has(self.persistence.data) && has(self.persistence.data.hostPath)) == (has(oldSelf.persistence) && has(oldSelf.persistence.data) && has(oldSelf.persistence.data.hostPath)) && (!has(self.persistence) || !has(self.persistence.data) || !has(self.persistence.data.hostPath) || self.persistence.data.hostPath.path == oldSelf.persistence.data.hostPath.path)",message="data storage backend is immutable after Cluster creation, including hostPath.path"
 type ClusterSpec struct {
 	// Disabled requests a reversible stop. Identity, Raft membership and PVCs remain.
 	// +optional
@@ -206,7 +209,8 @@ type ClusterSpec struct {
 
 	// ClusterPolicyRevision is the monotonic revision number the leader must
 	// propose to replace the committed cluster policy. Bump this whenever you
-	// change idempotencyTTL or any metadata-limit field; the API server
+	// change idempotencyTTL, a metadata limit, hashAlgorithm, bloom, or
+	// cache.rotationThreshold; the API server
 	// rejects such a change without a bump, and rejects a decrease. The leader
 	// proposes the policy only when this exceeds the applied revision.
 	// Default: 1.
@@ -1113,7 +1117,8 @@ type IngressTLS struct {
 	SecretName string `json:"secretName,omitempty"`
 }
 
-// PersistenceSpec defines persistence configuration.
+// PersistenceSpec defines persistence configuration. The backing storage for
+// each volume is fixed at Cluster creation; capacity and policy can change.
 type PersistenceSpec struct {
 	// WAL persistence configuration.
 	// +optional

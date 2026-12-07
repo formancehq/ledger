@@ -25,6 +25,7 @@ func rollingUpdateThreshold(
 	servers []*testutil.ServiceWithClient,
 	leaderID *uint64,
 	newThreshold uint64,
+	revision uint64,
 ) {
 	lid := *leaderID
 
@@ -34,7 +35,8 @@ func rollingUpdateThreshold(
 			continue
 		}
 
-		newInstruments := append(servers[i].Service.Instruments, testserver.WithCacheRotationThreshold(newThreshold))
+		newInstruments := append(servers[i].Service.Instruments,
+			testserver.WithCacheRotationThreshold(newThreshold), testserver.WithClusterPolicyRevision(revision))
 		testutil.RestartNodeWithInstruments(ctx, servers[i], newInstruments)
 
 		Eventually(servers[i]).
@@ -78,7 +80,8 @@ func rollingUpdateThreshold(
 	}
 
 	oldLeaderIdx := int(lid - 1)
-	newInstruments := append(servers[oldLeaderIdx].Service.Instruments, testserver.WithCacheRotationThreshold(newThreshold))
+	newInstruments := append(servers[oldLeaderIdx].Service.Instruments,
+		testserver.WithCacheRotationThreshold(newThreshold), testserver.WithClusterPolicyRevision(revision))
 	testutil.RestartNodeWithInstruments(ctx, servers[oldLeaderIdx], newInstruments)
 
 	Eventually(servers[oldLeaderIdx]).
@@ -156,7 +159,7 @@ var _ = Describe("Rolling cluster config update", Ordered, func() {
 		createTxs(ctx, client, "test", 5, 100)
 		expectVolume(ctx, client, "test", "500")
 
-		rollingUpdateThreshold(ctx, servers, leaderID, 10)
+		rollingUpdateThreshold(ctx, servers, leaderID, 10, 2)
 
 		// Volumes survive cache reset on all nodes
 		expectVolumeAllNodes(ctx, servers, "test", "500")
@@ -169,7 +172,7 @@ var _ = Describe("Rolling cluster config update", Ordered, func() {
 	// --- 2nd rolling update: 10 → 20 (cache epoch must be persisted correctly) ---
 
 	It("should handle a second rolling update and preserve volumes", func() {
-		rollingUpdateThreshold(ctx, servers, leaderID, 20)
+		rollingUpdateThreshold(ctx, servers, leaderID, 20, 3)
 
 		// All nodes must agree on the volume after 2 rolling updates
 		expectVolumeAllNodes(ctx, servers, "test", "3500")
@@ -182,7 +185,7 @@ var _ = Describe("Rolling cluster config update", Ordered, func() {
 	// --- 3rd rolling update: 20 → 15 (another decrease, verifies epoch keeps incrementing) ---
 
 	It("should handle a third rolling update", func() {
-		rollingUpdateThreshold(ctx, servers, leaderID, 15)
+		rollingUpdateThreshold(ctx, servers, leaderID, 15, 4)
 
 		expectVolumeAllNodes(ctx, servers, "test", "8500")
 
@@ -193,7 +196,7 @@ var _ = Describe("Rolling cluster config update", Ordered, func() {
 	// --- No-op: 15 → 15 (no cache reset, no epoch bump) ---
 
 	It("should be a no-op when threshold unchanged", func() {
-		rollingUpdateThreshold(ctx, servers, leaderID, 15)
+		rollingUpdateThreshold(ctx, servers, leaderID, 15, 4)
 
 		// No cache reset expected — volumes intact, operations immediate
 		expectVolumeAllNodes(ctx, servers, "test", "10500")

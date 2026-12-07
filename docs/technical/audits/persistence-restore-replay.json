@@ -22,6 +22,7 @@
     "misc/proto/snapshot.proto",
     "misc/proto/restore.proto",
     "misc/proto/raft_cmd.proto",
+    "misc/proto/common.proto",
     "tests/antithesis/**",
     "tests/oracle/**",
     "tests/e2e/cluster/restore*_test.go",
@@ -39,6 +40,7 @@
     "docs/technical/audits/persistence-restore-replay.md",
     "docs/technical/architecture/audit-vs-technical-state.md",
     "docs/technical/architecture/subsystems/storage/README.md",
+    "docs/technical/architecture/subsystems/storage/control-state.md",
     "docs/technical/architecture/subsystems/backup/README.md",
     "docs/technical/architecture/subsystems/backup/incremental-restore-contract.md",
     "docs/technical/architecture/subsystems/checker/README.md",
@@ -58,7 +60,7 @@
     "Caches, preload state, peer read stores, usage stores, and other rebuildable local projections must not become authoritative over restored primary state. Their discard or reconstruction must converge from the complete restored history without overwriting primary values captured in the latest checkpoint.",
     "Raft-applied drain marker and release state advance with the applied index in the same Pebble batch, and qualifying member status fsyncs the WAL before certifying that index. Restart and in-cluster snapshot sync restore an active cutoff before admission; cross-cluster restore deliberately discards the cluster-transient drain state.",
     "Follower-sync staging holds exactly one session's checkpoint when activated. Every session retry against the same donor, like every donor fallback, empties the staging directory and resets progress before the new session. A file left by an earlier session that the new manifest does not list must never reach Pebble open: tied marker.manifest iterations resolve by unsorted directory order and can open a stale MANIFEST over the new WAL.",
-    "Every committed effect before a backup capture point that must survive cross-cluster restore is present in the flushed Pebble checkpoint, including audit history, primary projections, and operational policy. A second checkpoint after a committed mutation restores that mutation without an exported delta.",
+    "Every committed effect before a backup capture point that must survive cross-cluster restore is present in the flushed Pebble checkpoint, including audit history, primary projections, and operational policy. After unified cluster-configuration activation, the flat technical policy fields and historical derived cluster-state row must be captured together and agree on recovery. A second checkpoint after a committed mutation restores that mutation without an exported delta.",
     "A metadata-only Numscript execution is an audited business effect even when it creates no transaction. A checkpoint taken after that execution must capture the updated account metadata and audit history without inventing a transaction, reference, or next-ID advance. Restore must preserve those values and the next admitted operation.",
     "The backup uploads and verifies every checkpoint file, including a Pebble WAL file if present; publishes the new manifest only after all required objects exist; and prunes objects only after publication. A failed upload or manifest write leaves the previous manifest restorable.",
     "Restore rejects legacy manifests containing exports or a separate cluster-policy override before activating staging. Offline bootstrap and gRPC restore use the same checkpoint-only contract. This is the maintainer-approved PR #2600 RC artifact exception; rejection is not evidence that the old artifact remains recoverable after source loss."
@@ -69,7 +71,7 @@
     "Does a newly added durable cluster-local key inherit the whole-zone delete, or can it leak source identity or authority into the destination? Does a captured failed or successful business proposal leave the destination HLC behind the restored audit head?",
     "Is a candidate actually a restore/replay root cause, or only generic process re-exec, Raft snapshot transport/install ordering, checker blindness, read-index lag/rebuild, retry identity, configuration admission, or filesystem confinement already owned by a neighboring manifest?",
     "Can a follower-sync session retry, donor fallback, or abandoned attempt leave files the next manifest does not list (MANIFEST, WAL, marker, OPTIONS, SST) in the staging directory that is activated and opened? Which checkpoint does Pebble open when two sessions' marker files tie, and does the restored applied index then cover entries whose effects are absent?",
-    "Can a confirmed transaction or policy update before the capture point be omitted by the memtable flush or checkpoint file enumeration?",
+    "Can a confirmed transaction or policy update before the capture point be omitted by the memtable flush or checkpoint file enumeration? After unified configuration activation, does a second checkpoint restore the revisioned technical settings and their derived cluster-state row together, or can recovery silently select a divergent copy?",
     "Can object reuse, upload failure, manifest failure, or prune failure make the published manifest point to missing or corrupt content?",
     "Can either restore entry point accept a legacy export manifest or activate a partial second checkpoint?"
   ],
