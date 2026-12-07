@@ -18,7 +18,7 @@ import (
 // neither direction may compile at all, and those refusals are the other half
 // of the shared-semantics claim: a filter accepted descending but refused
 // ascending (or refused with a different message) is a direction-dependent API
-// contract, which is exactly what having two compilers risks.
+// contract.
 //
 // Every case below must fail in BOTH directions with the IDENTICAL error, and
 // each one enters through a shared refusal path — the early target guard,

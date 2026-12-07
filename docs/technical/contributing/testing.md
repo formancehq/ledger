@@ -51,7 +51,11 @@ Tests that launch AI workflow scripts or operate on synthetic Git repositories
 must start from `scripts/internal/testenv.Environment` (or
 `testenv.Command`). The helper removes an enclosing AI run's expected
 worktree/review/validation identity. A fixture then adds only its own synthetic
-identity explicitly.
+identity explicitly. The helper also sets `GIT_CONFIG_GLOBAL` to the null
+device and `GIT_CONFIG_NOSYSTEM=1`, so a developer's global settings such as
+`tag.gpgsign` or `commit.gpgsign` never reach a synthetic repository. A fixture
+that needs Git configuration must set it in the repository or pass it
+explicitly.
 
 Concurrent subprocess fixtures must use bounded, blocking synchronization and
 supervise process exit. A peer that fails before reaching a barrier must abort

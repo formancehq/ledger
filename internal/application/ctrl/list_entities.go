@@ -167,7 +167,7 @@ func listAscending[T interface{ ~string | ~uint64 }](indexReader dal.PebbleReade
 
 	var iter = compiled
 	if params.horizonKeep != nil {
-		iter = readstore.NewFilterIterator(compiled, params.horizonKeep)
+		iter = readstore.Filter(compiled, params.horizonKeep)
 	}
 	defer iter.Close()
 
@@ -262,7 +262,7 @@ func newReverseIterator[T interface{ ~string | ~uint64 }](indexReader dal.Pebble
 		// ahead of the main handle the payload reads use — trim to the horizon.
 		var rev readstore.ReverseIterator = it
 		if params.horizonKeep != nil {
-			rev = readstore.NewFilterReverseIterator(it, params.horizonKeep)
+			rev = readstore.Filter(it, params.horizonKeep)
 		}
 
 		return rev,
@@ -310,7 +310,7 @@ func listDescFiltered[T interface{ ~string | ~uint64 }](indexReader dal.PebbleRe
 
 	var iter = compiled
 	if params.horizonKeep != nil {
-		iter = readstore.NewFilterReverseIterator(compiled, params.horizonKeep)
+		iter = readstore.Filter(compiled, params.horizonKeep)
 	}
 
 	defer iter.Close()

@@ -4063,6 +4063,21 @@ type ClusterPolicyReader interface {
 	GetMetadataMaxEntityBytes() uint64
 	GetMetadataMaxCommandBytes() uint64
 	GetCapabilityActivations() CapabilityActivationListReader
+	GetTechnicalConfigPresent() bool
+	GetRotationThreshold() uint64
+	GetBloomVolumes() BloomTypeConfigReader
+	GetBloomMetadata() BloomTypeConfigReader
+	GetBloomReferences() BloomTypeConfigReader
+	GetBloomLedgers() BloomTypeConfigReader
+	GetBloomBoundaries() BloomTypeConfigReader
+	GetBloomTransactions() BloomTypeConfigReader
+	GetBloomSinkConfigs() BloomTypeConfigReader
+	GetBloomNumscriptVersions() BloomTypeConfigReader
+	GetBloomNumscriptContents() BloomTypeConfigReader
+	GetHashAlgorithm() HashAlgorithm
+	GetBloomLedgerMetadata() BloomTypeConfigReader
+	GetBloomPreparedQueries() BloomTypeConfigReader
+	GetBloomIndexes() BloomTypeConfigReader
 	Mutate() *ClusterPolicy
 }
 
@@ -4102,6 +4117,114 @@ func (r *clusterPolicyReadonly) GetMetadataMaxCommandBytes() uint64 {
 
 func (r *clusterPolicyReadonly) GetCapabilityActivations() CapabilityActivationListReader {
 	return NewCapabilityActivationListReader((*ClusterPolicy)(r).GetCapabilityActivations())
+}
+
+func (r *clusterPolicyReadonly) GetTechnicalConfigPresent() bool {
+	return (*ClusterPolicy)(r).GetTechnicalConfigPresent()
+}
+
+func (r *clusterPolicyReadonly) GetRotationThreshold() uint64 {
+	return (*ClusterPolicy)(r).GetRotationThreshold()
+}
+
+func (r *clusterPolicyReadonly) GetBloomVolumes() BloomTypeConfigReader {
+	v := (*ClusterPolicy)(r).GetBloomVolumes()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *clusterPolicyReadonly) GetBloomMetadata() BloomTypeConfigReader {
+	v := (*ClusterPolicy)(r).GetBloomMetadata()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *clusterPolicyReadonly) GetBloomReferences() BloomTypeConfigReader {
+	v := (*ClusterPolicy)(r).GetBloomReferences()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *clusterPolicyReadonly) GetBloomLedgers() BloomTypeConfigReader {
+	v := (*ClusterPolicy)(r).GetBloomLedgers()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *clusterPolicyReadonly) GetBloomBoundaries() BloomTypeConfigReader {
+	v := (*ClusterPolicy)(r).GetBloomBoundaries()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *clusterPolicyReadonly) GetBloomTransactions() BloomTypeConfigReader {
+	v := (*ClusterPolicy)(r).GetBloomTransactions()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *clusterPolicyReadonly) GetBloomSinkConfigs() BloomTypeConfigReader {
+	v := (*ClusterPolicy)(r).GetBloomSinkConfigs()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *clusterPolicyReadonly) GetBloomNumscriptVersions() BloomTypeConfigReader {
+	v := (*ClusterPolicy)(r).GetBloomNumscriptVersions()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *clusterPolicyReadonly) GetBloomNumscriptContents() BloomTypeConfigReader {
+	v := (*ClusterPolicy)(r).GetBloomNumscriptContents()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *clusterPolicyReadonly) GetHashAlgorithm() HashAlgorithm {
+	return (*ClusterPolicy)(r).GetHashAlgorithm()
+}
+
+func (r *clusterPolicyReadonly) GetBloomLedgerMetadata() BloomTypeConfigReader {
+	v := (*ClusterPolicy)(r).GetBloomLedgerMetadata()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *clusterPolicyReadonly) GetBloomPreparedQueries() BloomTypeConfigReader {
+	v := (*ClusterPolicy)(r).GetBloomPreparedQueries()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *clusterPolicyReadonly) GetBloomIndexes() BloomTypeConfigReader {
+	v := (*ClusterPolicy)(r).GetBloomIndexes()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
 }
 
 func (r *clusterPolicyReadonly) Mutate() *ClusterPolicy {

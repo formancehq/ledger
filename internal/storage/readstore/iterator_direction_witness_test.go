@@ -14,7 +14,7 @@ import (
 //
 // Go decides interface satisfaction structurally. While D appeared in no
 // method signature, the two instantiations had identical method sets and were
-// freely interchangeable: `PaginateReverse(NewSliceIterator(nil), 10, nil)`
+// freely interchangeable: `PaginateReverse(Slice[Asc](nil), 10, nil)`
 // compiled and would have returned a page in ascending order through a
 // descending cursor. Every ordinary `var _ EntityIterator = (*T)(nil)`
 // assertion in this package compiled just as happily before the fix as after,

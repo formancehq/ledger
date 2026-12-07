@@ -200,11 +200,11 @@ func conformancePairs() []iterPair {
 					require.NoError(t, s.DB().Set(AccountTxKey(kb, PrefixAccountTx, "l", "acc:1", id), nil, pebble.NoSync))
 				}
 
-				fwd := NewAddressTxIterator(s.DB(), dal.NewKeyBuilder(), "l",
+				fwd := AddressTx[Asc](s.DB(), dal.NewKeyBuilder(), "l",
 					newAliasingIter("acc:1"), PrefixAccountTx)
 				t.Cleanup(fwd.Close)
 
-				rev := NewReverseAddressTxIterator(s.DB(), dal.NewKeyBuilder(), "l",
+				rev := AddressTx[Desc](s.DB(), dal.NewKeyBuilder(), "l",
 					newAliasingIter("acc:1"), PrefixAccountTx)
 				t.Cleanup(rev.Close)
 
@@ -306,7 +306,7 @@ func conformancePairs() []iterPair {
 			build: func(t *testing.T) (EntityIterator, ReverseIterator) {
 				entities := [][]byte{[]byte("a"), []byte("b"), []byte("c")}
 
-				return newAliasingIter("a", "b", "c"), NewReverseSliceIterator(entities)
+				return newAliasingIter("a", "b", "c"), Slice[Desc](entities)
 			},
 			want:    []string{"a", "b", "c"},
 			entityB: stringEntity,
@@ -330,8 +330,8 @@ func conformancePairs() []iterPair {
 		{
 			name: "OrIterator",
 			build: func(t *testing.T) (EntityIterator, ReverseIterator) {
-				return NewOrIterator(newAliasingIter("a", "c"), newAliasingIter("b", "c")),
-					NewReverseOrIterator(newReverseAliasingIter("a", "c"), newReverseAliasingIter("b", "c"))
+				return Or[Asc](newAliasingIter("a", "c"), newAliasingIter("b", "c")),
+					Or[Desc](newReverseAliasingIter("a", "c"), newReverseAliasingIter("b", "c"))
 			},
 			want:    []string{"a", "b", "c"},
 			entityB: stringEntity,
@@ -340,8 +340,8 @@ func conformancePairs() []iterPair {
 		{
 			name: "AndIterator",
 			build: func(t *testing.T) (EntityIterator, ReverseIterator) {
-				return NewAndIterator(newAliasingIter("a", "b", "c", "d"), newAliasingIter("b", "c", "e")),
-					NewReverseAndIterator(newReverseAliasingIter("a", "b", "c", "d"), newReverseAliasingIter("b", "c", "e"))
+				return And[Asc](newAliasingIter("a", "b", "c", "d"), newAliasingIter("b", "c", "e")),
+					And[Desc](newReverseAliasingIter("a", "b", "c", "d"), newReverseAliasingIter("b", "c", "e"))
 			},
 			want:    []string{"b", "c"},
 			entityB: stringEntity,
@@ -350,8 +350,8 @@ func conformancePairs() []iterPair {
 		{
 			name: "NotIterator",
 			build: func(t *testing.T) (EntityIterator, ReverseIterator) {
-				return NewNotIterator(newAliasingIter("a", "b", "c", "d"), newAliasingIter("b", "d")),
-					NewReverseNotIterator(newReverseAliasingIter("a", "b", "c", "d"), newReverseAliasingIter("b", "d"))
+				return Not[Asc](newAliasingIter("a", "b", "c", "d"), newAliasingIter("b", "d")),
+					Not[Desc](newReverseAliasingIter("a", "b", "c", "d"), newReverseAliasingIter("b", "d"))
 			},
 			want:    []string{"a", "c"},
 			entityB: stringEntity,
@@ -362,8 +362,8 @@ func conformancePairs() []iterPair {
 			build: func(t *testing.T) (EntityIterator, ReverseIterator) {
 				keep := func(e []byte) (bool, error) { return string(e) != "b", nil }
 
-				return NewFilterIterator(newAliasingIter("a", "b", "c"), keep),
-					NewFilterReverseIterator(newReverseAliasingIter("a", "b", "c"), keep)
+				return Filter(newAliasingIter("a", "b", "c"), keep),
+					Filter(newReverseAliasingIter("a", "b", "c"), keep)
 			},
 			want:    []string{"a", "c"},
 			entityB: stringEntity,
@@ -589,10 +589,10 @@ func TestReverseComposites_PropagateChildError(t *testing.T) {
 		name string
 		iter ReverseIterator
 	}{
-		{"ReverseOr", NewReverseOrIterator(newFailing(), newReverseAliasingIter("a", "b"))},
-		{"ReverseAnd", NewReverseAndIterator(newFailing(), newReverseAliasingIter("a", "b"))},
-		{"ReverseNot", NewReverseNotIterator(newFailing(), newReverseAliasingIter("a"))},
-		{"FilterReverse", NewFilterReverseIterator(newFailing(), func([]byte) (bool, error) { return true, nil })},
+		{"ReverseOr", Or[Desc](newFailing(), newReverseAliasingIter("a", "b"))},
+		{"ReverseAnd", And[Desc](newFailing(), newReverseAliasingIter("a", "b"))},
+		{"ReverseNot", Not[Desc](newFailing(), newReverseAliasingIter("a"))},
+		{"FilterReverse", Filter(newFailing(), func([]byte) (bool, error) { return true, nil })},
 	}
 
 	for _, c := range cases {
@@ -625,7 +625,7 @@ func TestReverseNotIterator_SeekRepositionsConsumedChild(t *testing.T) {
 	universe := newReverseAliasingIter("a", "b", "c", "d")
 	excluded := newReverseAliasingIter("b", "d")
 
-	it := NewReverseNotIterator(universe, excluded)
+	it := Not[Desc](universe, excluded)
 	defer it.Close()
 
 	// Forward pass: difference is {c, a}; the child is consumed on the way.
@@ -653,13 +653,13 @@ func TestReverseAndIterator_OverNotWithConsumedChild(t *testing.T) {
 
 	// not = {a, c} (universe {a..d} minus {b, d}); other = {c, d}.
 	// The intersection is therefore exactly {c}.
-	not := NewReverseNotIterator(
+	not := Not[Desc](
 		newReverseAliasingIter("a", "b", "c", "d"),
 		newReverseAliasingIter("b", "d"),
 	)
 	other := newReverseAliasingIter("c", "d")
 
-	it := NewReverseAndIterator(not, other)
+	it := And[Desc](not, other)
 	defer it.Close()
 
 	require.Equal(t, []string{"c"}, drainRendered(it, renderString),

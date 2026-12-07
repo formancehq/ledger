@@ -17,7 +17,7 @@ func TestFilterIterator_SkipsAndKeepsSeekContract(t *testing.T) {
 		return (e[0]-'a')%2 == 0, nil // admits a, c, e
 	}
 
-	it := NewFilterIterator(newAliasingIter("a", "b", "c", "d", "e"), keepEven)
+	it := Filter(newAliasingIter("a", "b", "c", "d", "e"), keepEven)
 	defer it.Close()
 
 	var got []string
@@ -43,7 +43,7 @@ func TestFilterIterator_KeepErrorLatches(t *testing.T) {
 	t.Parallel()
 
 	probeErr := errors.New("probe failed")
-	it := NewFilterIterator(newAliasingIter("a", "b"), func(e []byte) (bool, error) {
+	it := Filter(newAliasingIter("a", "b"), func(e []byte) (bool, error) {
 		if string(e) == "b" {
 			return false, probeErr
 		}

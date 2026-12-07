@@ -142,6 +142,24 @@ Documentation is part of the change when behavior, architecture, interfaces, CLI
 
 Do not use `docs/drafts/**` as evidence of current behavior unless the task explicitly references that design.
 
+## Shared validation caches
+
+Run ad hoc Go builds, tests, generation, and `golangci-lint` through the
+repository's cache wrapper and pinned Nix environment:
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop --command <command>
+```
+
+This shares the managed Go and lint caches under
+`${LEDGER_AI_CACHE_ROOT:-$HOME/.cache/ledger-ai}` across worktrees. Never run a
+bare `go` command, even inside a bare `nix develop` shell: it uses the host's
+default Go cache. `bash scripts/agent-check` and `bash scripts/agent-check-pr`
+already enter the wrapper and Nix; do not wrap them again. If the wrapper or
+Nix is unavailable, report the blocker instead of using host tools. Report
+the exact command and worktree path. See
+`docs/technical/contributing/local-validation.md` for cache details.
+
 ## Definition of done
 
 A task is not complete when the code merely looks correct. Before handing work to another agent or a human reviewer:
@@ -192,7 +210,8 @@ packages, and checks diff whitespace. `agent-check-pr` adds applicable
 normalization, focused race tests, and affected subsystem suites.
 
 After modifying `.proto` files, run `just generate-proto` immediately.
-After changing a `//go:generate mockgen` interface, run `go generate ./...`.
+After changing a `//go:generate mockgen` interface, run
+`bash scripts/agent-validation-env --ephemeral nix develop --command go generate ./...`.
 Run tests appropriate to the touched subsystem; see `docs/technical/contributing/testing.md` for tagged/full suites and Docker requirements.
 
 ## Impact and code intelligence

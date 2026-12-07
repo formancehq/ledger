@@ -308,6 +308,8 @@ cancelled. Leadership loss separately wakes existing waiters with
 
 2. **Prepare ↔ Commit pipeline**: Within the FSM, batch processing is split into `PrepareEntries()` (CPU-bound: unmarshal, execute business logic, merge WriteSet, build Pebble batch) and `CommitPreparedBatch()` (I/O-bound: `batch.Commit()` to Pebble). A dedicated committer goroutine (`runCommitter`) reads from a buffered(1) `commitCh` channel, so batch N's commit runs concurrently with batch N+1's prepare. The committer also owns the ordered completion of each batch.
 
+Cache rotation and threshold changes interrupt this overlap. The applier isolates a legacy cluster-config update or a `SetClusterPolicy` control with `technical_config_present=true` when its threshold differs from the current cache threshold. It waits for the preceding Pebble commit before preparing that entry, because resetting both cache generations while the prior batch is still pending would expose stale Pebble values to admission preload.
+
 ```go
 type Applier struct {
     fsm                     *state.Machine

@@ -176,6 +176,9 @@ func TestPrepareForBackupResetsClusterPersistentZone(t *testing.T) {
 	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, 0xFE}, []byte("future-local")))
 	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, 0xFE}, []byte("future-business")))
 	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig}, []byte("replicated-config")))
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, &commonpb.ClusterPolicy{
+		Revision: 2, TechnicalConfigPresent: true, RotationThreshold: 500,
+	}))
 	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, dal.SubGlobRemovedMembers, 0x01}, []byte("source-tombstone")))
 	checkpointKey := dal.NewKeyBuilder().
 		PutZonePrefix(dal.ZoneGlobal, dal.SubGlobQueryCheckpoint).
@@ -217,6 +220,11 @@ func TestPrepareForBackupResetsClusterPersistentZone(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []byte("replicated-config"), value)
 	require.NoError(t, closer.Close())
+	policy, err := dal.ReadProto[*commonpb.ClusterPolicy](s, []byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy})
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), policy.GetRevision())
+	require.True(t, policy.GetTechnicalConfigPresent())
+	require.Equal(t, uint64(500), policy.GetRotationThreshold())
 	_, _, err = s.Get([]byte{dal.ZoneClusterPersistent, dal.SubGlobRemovedMembers, 0x01})
 	require.ErrorIs(t, err, pebble.ErrNotFound, "source removed-member tombstones must not survive")
 

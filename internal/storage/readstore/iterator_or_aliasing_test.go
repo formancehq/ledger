@@ -79,7 +79,7 @@ func TestOrIterator_DedupSurvivesAliasedChildBuffers(t *testing.T) {
 	left := newAliasingIter("alpha", "bravo")
 	right := newAliasingIter("alpha", "charlie")
 
-	it := NewOrIterator(left, right)
+	it := Or[Asc](left, right)
 	defer it.Close()
 
 	var got []string
@@ -152,7 +152,7 @@ func TestReverseOrIterator_DedupSurvivesAliasedChildBuffers(t *testing.T) {
 	left := newReverseAliasingIter("alpha", "charlie")
 	right := newReverseAliasingIter("bravo", "charlie")
 
-	it := NewReverseOrIterator(left, right)
+	it := Or[Desc](left, right)
 	defer it.Close()
 
 	var got []string
