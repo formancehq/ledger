@@ -86,6 +86,9 @@ func TestSealedBackupCredentialsAbsentFromCheckpointFiles(t *testing.T) {
 	path, err := store.CreateTemporaryCheckpoint("sealed-credentials")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.RemoveTemporaryCheckpoint("sealed-credentials")) })
+	root, err := os.OpenRoot(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, root.Close()) })
 	var files int
 	require.NoError(t, filepath.WalkDir(path, func(name string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -94,12 +97,17 @@ func TestSealedBackupCredentialsAbsentFromCheckpointFiles(t *testing.T) {
 		if entry.IsDir() {
 			return nil
 		}
-		body, err := os.ReadFile(name)
+		rel, err := filepath.Rel(path, name)
+		if err != nil {
+			return err
+		}
+		body, err := root.ReadFile(rel)
 		if err != nil {
 			return err
 		}
 		files++
 		require.NotContains(t, string(body), "checkpoint-credential-canary", "raw checkpoint file %s leaked the provider key", name)
+
 		return nil
 	}))
 	require.Positive(t, files, "checkpoint must contain files that would be uploaded")
