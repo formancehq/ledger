@@ -14,10 +14,13 @@ Signing is **optional by default** and can be made mandatory cluster-wide via `s
 
 `signature.Algorithm` currently has one implemented value: `ALGORITHM_ED25519 = 0`. The zero value deliberately identifies every v3.0 envelope and key registration, whose wire encoding omitted an algorithm field. `SignedApplyBatch`, `SignedLog`, and `RegisterSigningKeyRequest` carry additive algorithm fields. The corresponding internal order and registration log carry the same field. The in-memory key store binds each key ID to its algorithm and bytes; admission rejects an envelope whose algorithm differs from its registered key. `signing.verifierFor` centralizes algorithm-specific key length, signature length, and verification. New clients may request a response-signature algorithm through `ApplyRequest.response_signature_algorithm`; zero keeps the Ed25519 behavior used by old clients. Discovery keeps its legacy Ed25519 `response_signing` field and lists available signing keys in `response_signing_keys`.
 
-Go clients can use `actions.SignBatchWithSigner` with a `BatchSigner` that declares
-its algorithm and signs the exact protobuf payload bytes. The function rejects
-algorithms without a compiled verifier and signatures of the wrong length.
-`actions.SignBatch` remains the Ed25519 convenience API. The CLI still loads
+Code inside the Ledger module can use `actions.SignBatchWithSigner` with a
+`BatchSigner` that declares its algorithm and signs the exact protobuf payload
+bytes. These Go helpers use `internal/proto` types and are not importable by
+external Go clients. External clients use published protobuf bindings and sign
+the exact serialized `ApplyBatch` bytes. The function rejects algorithms without
+a compiled verifier and signatures of the wrong length. `actions.SignBatch`
+remains the module-local Ed25519 convenience API. The CLI still loads
 Ed25519 seeds; adding another algorithm will require its key provisioning and
 CLI representation.
 
@@ -54,7 +57,7 @@ registration history described above.
 
 ### Request signature: the whole batch, opaque
 
-The client builds an `ApplyBatch` (the ordered requests, their skippable reasons, and the batch idempotency key), serializes it once, and signs those exact bytes. Go clients can use `actions.SignBatch`. The resulting `SignedApplyBatch{key_id, signature, payload}` retains the original serialized payload; admission verifies those bytes before trusting their decoded contents. HTTP first decodes the payload for an untrusted semantic comparison, as described below; that comparison never authenticates it.
+The client builds an `ApplyBatch` (the ordered requests, their skippable reasons, and the batch idempotency key), serializes it once, and signs those exact bytes. Code inside the Ledger module can use `actions.SignBatch`; external clients use published protobuf bindings. The resulting `SignedApplyBatch{key_id, signature, payload}` retains the original serialized payload; admission verifies those bytes before trusting their decoded contents. HTTP first decodes the payload for an untrusted semantic comparison, as described below; that comparison never authenticates it.
 
 Two consequences:
 
