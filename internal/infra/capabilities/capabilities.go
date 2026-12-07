@@ -18,15 +18,17 @@ import (
 // The wire representation remains uint32 at protobuf and Raft JSON boundaries.
 type CapabilityID uint32
 
+// Values are persisted: append new capabilities at the end, never reorder or
+// remove one. TestCapabilityIDsAreStable pins every value.
 const (
-	StrictAccountTypes        CapabilityID = 1
-	StrictSigningKeyCreate    CapabilityID = 2
-	RevertReversePostingOrder CapabilityID = 3
-	TransactionUpdatedAt      CapabilityID = 6
+	StrictAccountTypes CapabilityID = iota + 1
+	StrictSigningKeyCreate
+	RevertReversePostingOrder
+	// UnifiedClusterConfig fences policy controls from legacy config updates.
+	// commonpb.UnifiedClusterConfigCapabilityID mirrors it for the domain layer.
+	UnifiedClusterConfig
+	TransactionUpdatedAt
 )
-
-// UnifiedClusterConfig fences policy controls from legacy config updates.
-const UnifiedClusterConfig CapabilityID = CapabilityID(commonpb.UnifiedClusterConfigCapabilityID)
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {

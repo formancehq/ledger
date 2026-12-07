@@ -61,7 +61,7 @@ func TestMaterializeIterator_PropagatesADrainFailure(t *testing.T) {
 	iter, err := readstore.NewEventResolveRangeIterator(rs.DB(), lower, upper, len(prefix), 1+8, 50)
 	require.NoError(t, err)
 
-	matIter, err := materializeIterator(iter, nil, nil)
+	matIter, err := materialize[readstore.Asc](iter, nil, nil)
 	require.Error(t, err, "a drain that failed must not be presented as a complete range")
 	require.Nil(t, matIter, "a SliceIterator cannot carry the failure, so none may be returned")
 }

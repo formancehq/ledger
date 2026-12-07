@@ -45,8 +45,8 @@ func addOtlpLogsFlags(flags *flag.FlagSet) {
 
 	flags.String(OtelLogsExporterFlag, "", "OpenTelemetry logs exporter")
 	flags.String(OtelLogsExporterOTLPModeFlag, "grpc", "OpenTelemetry logs OTLP exporter mode (grpc|http)")
-	flags.String(OtelLogsExporterOTLPEndpointFlag, "", "OpenTelemetry logs grpc endpoint")
-	flags.Bool(OtelLogsExporterOTLPInsecureFlag, false, "OpenTelemetry logs grpc insecure")
+	flags.String(OtelLogsExporterOTLPEndpointFlag, "", "OpenTelemetry logs OTLP endpoint (host:port)")
+	flags.Bool(OtelLogsExporterOTLPInsecureFlag, false, "OpenTelemetry logs OTLP insecure (no TLS)")
 	flags.String(LogLevelFlag, "", "Log level (error|info|debug|trace). Overrides --debug when set. Trace is stdout-only and never exported via OTLP.")
 }
 

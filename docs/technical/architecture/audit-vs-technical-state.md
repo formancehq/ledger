@@ -134,7 +134,7 @@ hash-bind their source date as of EN-1854, yet no checker pass currently compare
 those two derived log fields against it. This is an existing primary-store
 projection gap, not an exemption created by the mirror-date change.
 The later-change stamp `TransactionState.updated_at`, written by orders marked
-with capability 6, is part of the re-derived projection and is verified against
+with `TransactionUpdatedAt`, is part of the re-derived projection and is verified against
 the chain-bound order.
 
 Canonical `SubAttrLedger` and global `SubGlobLedgerInfo` are both primary-store
@@ -218,8 +218,8 @@ Because the apply path cannot read Pebble (invariant #3), the value comes from t
 cache the preload seeded — never from the order.
 
 **Revert is the canonical example.** `RevertTransactionOrder` carries only
-`transaction_id`, `force`, `at_effective_date`, and `metadata`. Capability ID 3
-is selected when the final proposal contains a revert, persists in the audit
+`transaction_id`, `force`, `at_effective_date`, and `metadata`.
+`RevertReversePostingOrder` is selected when the final proposal contains a revert, persists in the audit
 header, and selects the same posting sequence on replay.
 The original postings the FSM reverses are **not** on the order: admission
 preloads the target `TransactionState` (`addTransactionTargetNeeds`) and

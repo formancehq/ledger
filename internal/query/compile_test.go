@@ -43,7 +43,7 @@ func TestCompile_RejectsDeeplyNestedFilter(t *testing.T) {
 		target: commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
 	}
 
-	_, err := compile(ctx, filter)
+	_, err := compile[readstore.Asc](ctx, filter)
 	require.Error(t, err)
 	require.True(t, errors.Is(err, ErrFilterTooDeep),
 		"deeply-nested QueryFilter must trip the depth guard, got: %v", err)
@@ -76,7 +76,7 @@ func TestCompile_LedgerConditionOtherLedgerIsEmpty(t *testing.T) {
 		ledgerName: "ledger-a",
 	}
 
-	iter, err := compile(ctx, ledgerFilter("ledger-b"))
+	iter, err := compile[readstore.Asc](ctx, ledgerFilter("ledger-b"))
 	require.NoError(t, err)
 	require.NotNil(t, iter)
 	defer iter.Close()
@@ -100,7 +100,7 @@ func TestCompile_LedgerConditionMissingValue(t *testing.T) {
 		Filter: &commonpb.QueryFilter_Ledger{Ledger: &commonpb.LedgerCondition{}},
 	}
 
-	_, err := compile(ctx, filter)
+	_, err := compile[readstore.Asc](ctx, filter)
 	require.Error(t, err)
 }
 
@@ -139,7 +139,7 @@ func TestCompile_DepthBoundMatchesValidator(t *testing.T) {
 	require.Nil(t, domain.ValidateFilterForTarget(deepestOK, target),
 		"validator must accept MaxFilterDepth-1 combinators")
 	ctx := &compileCtx{target: target}
-	_, err := compile(ctx, deepestOK)
+	_, err := compile[readstore.Asc](ctx, deepestOK)
 	require.False(t, errors.Is(err, ErrFilterTooDeep),
 		"compile must not trip the depth guard at MaxFilterDepth-1 combinators (got: %v)", err)
 
@@ -149,7 +149,7 @@ func TestCompile_DepthBoundMatchesValidator(t *testing.T) {
 	require.NotNil(t, valErr, "validator must reject MaxFilterDepth combinators")
 	require.Contains(t, valErr.Error(), "nesting depth")
 	ctx = &compileCtx{target: target}
-	_, err = compile(ctx, tooDeep)
+	_, err = compile[readstore.Asc](ctx, tooDeep)
 	require.True(t, errors.Is(err, ErrFilterTooDeep),
 		"compile must trip the depth guard at MaxFilterDepth combinators (got: %v)", err)
 }

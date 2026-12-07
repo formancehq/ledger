@@ -18,24 +18,6 @@ type OrIterator[D Direction] struct {
 	exhausted bool
 }
 
-func newOrIterator[D Direction](children []Iterator[D]) *OrIterator[D] {
-	return &OrIterator[D]{
-		children: children,
-		valid:    make([]bool, len(children)),
-		cmp:      comparator[D](),
-	}
-}
-
-// NewOrIterator creates an ascending OR over the given children.
-func NewOrIterator(children ...EntityIterator) *OrIterator[Asc] {
-	return newOrIterator(children)
-}
-
-// NewReverseOrIterator creates a descending OR over the given children.
-func NewReverseOrIterator(children ...ReverseIterator) *OrIterator[Desc] {
-	return newOrIterator(children)
-}
-
 func (it *OrIterator[D]) Next() bool {
 	if it.exhausted || len(it.children) == 0 {
 		return false
@@ -138,10 +120,13 @@ func (it *OrIterator[D]) advanceToLeader() bool {
 	return true
 }
 
-// Or creates an OR over children travelling in D's direction. See And for why
-// both a generic and a named spelling exist.
-func Or[D Direction](children []Iterator[D]) *OrIterator[D] {
-	return newOrIterator(children)
+// Or creates an OR over children travelling in D's direction.
+func Or[D Direction](children ...Iterator[D]) *OrIterator[D] {
+	return &OrIterator[D]{
+		children: children,
+		valid:    make([]bool, len(children)),
+		cmp:      comparator[D](),
+	}
 }
 
 // Direction is the compile-time direction witness; see Iterator.Direction.

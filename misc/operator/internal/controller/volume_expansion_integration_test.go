@@ -48,7 +48,6 @@ func TestVolumeExpansionReconcilerPatchesPVCInEnvtest(t *testing.T) {
 		},
 	}
 	require.NoError(t, k8sClient.Create(ctx, cluster))
-
 	request := resource.MustParse("100Gi")
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: "data-ledger-auto-expand-0", Namespace: namespace},

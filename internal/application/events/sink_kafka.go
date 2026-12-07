@@ -62,18 +62,8 @@ type KafkaSink struct {
 func NewKafkaSink(cfg KafkaSinkConfig) (_ *KafkaSink, retErr error) {
 	sanitizer := newSinkErrorSanitizer(nil, cfg.SASLPassword)
 	defer sanitizer.sanitizeReturned(&retErr)
-	saramaCfg := sarama.NewConfig()
-	saramaCfg.Producer.Return.Successes = true
-	saramaCfg.Producer.Return.Errors = true
-
-	if cfg.TLS {
-		saramaCfg.Net.TLS.Enable = true
-		saramaCfg.Net.TLS.Config = &tls.Config{
-			MinVersion: tls.VersionTLS12,
-		}
-	}
-
-	if err := configureSASL(saramaCfg, cfg); err != nil {
+	saramaCfg, err := newKafkaProducerConfig(cfg)
+	if err != nil {
 		return nil, err
 	}
 
@@ -248,6 +238,53 @@ func completeKafkaDelivery(msg *sarama.ProducerMessage, producerErr *sarama.Prod
 	}
 
 	delivery <- producerErr
+}
+
+// newKafkaProducerConfig builds the sarama producer configuration for the sink.
+//
+// The emitter advances the sink cursor as soon as Publish returns, so a
+// broker acknowledgement must mean the record is durable. The producer
+// therefore waits for every in-sync replica (acks=all): with sarama's default
+// acks=1, a partition leader failover before replication would drop records
+// whose cursor had already advanced, and they would never be re-emitted.
+// acks=all is necessary but not sufficient: the topic must also set
+// min.insync.replicas >= 2 (the minimum ISR size for accepting a write) with
+// unclean leader election disabled, otherwise a leader alone in the ISR can
+// still acknowledge a record no other replica holds.
+// The idempotent producer, which requires a single in-flight request per
+// broker, keeps sarama's internal retries from duplicating or reordering
+// records within a partition, preserving per-ledger ordering.
+//
+// The protocol version is pinned to Kafka 2.1, the minimum supported broker
+// version documented in the events architecture page, rather than inherited
+// from sarama's default, so a dependency bump cannot silently change it.
+// Sarama still negotiates each request down to the versions a broker
+// advertises.
+func newKafkaProducerConfig(cfg KafkaSinkConfig) (*sarama.Config, error) {
+	saramaCfg := sarama.NewConfig()
+	saramaCfg.Version = sarama.V2_1_0_0
+	saramaCfg.Producer.Return.Successes = true
+	saramaCfg.Producer.Return.Errors = true
+	saramaCfg.Producer.RequiredAcks = sarama.WaitForAll
+	saramaCfg.Producer.Idempotent = true
+	saramaCfg.Net.MaxOpenRequests = 1
+
+	if cfg.TLS {
+		saramaCfg.Net.TLS.Enable = true
+		saramaCfg.Net.TLS.Config = &tls.Config{
+			MinVersion: tls.VersionTLS12,
+		}
+	}
+
+	if err := configureSASL(saramaCfg, cfg); err != nil {
+		return nil, err
+	}
+
+	if err := saramaCfg.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid Kafka producer configuration: %w", err)
+	}
+
+	return saramaCfg, nil
 }
 
 // configureSASL sets up SASL authentication on the sarama config if a mechanism is specified.

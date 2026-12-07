@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
 // Transaction builtins (id/timestamp/insertedAt/revertedAt) are transaction-only;
@@ -20,7 +21,7 @@ func TestCompileBuiltinUintCondition_RejectsNonTransactionTarget(t *testing.T) {
 	} {
 		ctx := &compileCtx{target: target}
 
-		_, err := compile(ctx, &commonpb.QueryFilter{
+		_, err := compile[readstore.Asc](ctx, &commonpb.QueryFilter{
 			Filter: &commonpb.QueryFilter_BuiltinUint{
 				BuiltinUint: &commonpb.BuiltinUintCondition{
 					Field: commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP,
