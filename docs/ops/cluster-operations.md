@@ -602,8 +602,10 @@ membership change holds that lock while waiting for the lost quorum, the force
 path cancels it rather than waiting. A capability-reconciler refresh and a
 pending `remove-node` without `--force` are both examples. A cancelled
 `remove-node` call fails with `Unavailable` and can be retried. A pending
-cluster policy activation is not cancelled, so the force path waits for it to
-apply.
+cluster policy activation is not cancelled: the force path can pass it while
+retaining its fence for ordinary membership changes and WAL maintenance. If
+the policy applies during force removal, its fence remains held until removal
+finishes.
 
 The force path refuses with `FailedPrecondition` while an unapplied membership
 change in the leader's log would add or promote the target, for example a

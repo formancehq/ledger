@@ -27,10 +27,17 @@ const preemptPollInterval = 10 * time.Millisecond
 // commits, which never happens without a quorum. They acquire it through
 // LockPreemptible so the emergency force path, which must work without a
 // quorum, can cancel them with LockPreempting instead of queueing behind them.
-// Cluster policy holders are not preemptible: membership stays locked until a
-// submitted capability activation applies.
+// Cluster policy holders are not cancelled: emergency removal may pass one
+// while preserving its fence for ordinary membership changes.
 type Coordinator struct {
 	sync.Mutex
+
+	stateMu              sync.Mutex
+	forceRemovalMu       sync.Mutex
+	policyActive         bool
+	policyReleasePending bool
+	forceActive          bool
+	forcePending         bool
 
 	waitForPriorMembership func(context.Context) error
 	stop                   <-chan struct{}
@@ -92,7 +99,18 @@ func (c *Coordinator) Configure(waitForPriorMembership func(context.Context) err
 }
 
 func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.Future[state.ApplyResult]), error) {
-	for !c.TryLock() {
+	for {
+		if c.TryLock() {
+			c.stateMu.Lock()
+			if !c.forcePending {
+				c.policyActive = true
+				c.stateMu.Unlock()
+
+				break
+			}
+			c.stateMu.Unlock()
+			c.Unlock()
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -101,7 +119,7 @@ func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.F
 	}
 	if c.waitForPriorMembership != nil {
 		if err := c.waitForPriorMembership(ctx); err != nil {
-			c.Unlock()
+			c.finishPolicy()
 
 			return nil, err
 		}
@@ -112,12 +130,12 @@ func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.F
 
 func (c *Coordinator) releaseAfter(future *futures.Future[state.ApplyResult]) {
 	if future == nil {
-		c.Unlock()
+		c.finishPolicy()
 
 		return
 	}
 	go func() {
-		defer c.Unlock()
+		defer c.finishPolicy()
 		waitCtx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		go func() {
@@ -131,4 +149,84 @@ func (c *Coordinator) releaseAfter(future *futures.Future[state.ApplyResult]) {
 		}()
 		_, _ = future.Wait(waitCtx)
 	}()
+}
+
+func (c *Coordinator) finishPolicy() {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	c.policyActive = false
+	if c.forceActive {
+		// Keep ordinary membership changes and WAL maintenance fenced until
+		// the emergency removal has finished, even if policy apply completes.
+		c.policyReleasePending = true
+
+		return
+	}
+	c.Unlock()
+}
+
+// AcquireForceRemoval lets an emergency direct removal pass a policy proposal
+// waiting for Raft apply. Once quorum is lost, that proposal cannot apply until
+// removal restores it. Removing a member cannot invalidate a capability that
+// was already safe for the larger member set. A consensus-based membership
+// change is cancelled so it releases the lock; WAL maintenance remains fenced.
+func (c *Coordinator) AcquireForceRemoval(ctx context.Context) (func(), error) {
+	for !c.forceRemovalMu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	c.stateMu.Lock()
+	c.forcePending = true
+	c.stateMu.Unlock()
+	for {
+		if err := ctx.Err(); err != nil {
+			c.stateMu.Lock()
+			c.forcePending = false
+			c.stateMu.Unlock()
+			c.forceRemovalMu.Unlock()
+
+			return nil, err
+		}
+		if c.TryLock() {
+			c.stateMu.Lock()
+			c.forcePending = false
+			c.stateMu.Unlock()
+
+			return func() {
+				c.Unlock()
+				c.forceRemovalMu.Unlock()
+			}, nil
+		}
+		c.stateMu.Lock()
+		if c.policyActive {
+			c.forcePending = false
+			c.forceActive = true
+			c.stateMu.Unlock()
+
+			return func() {
+				c.stateMu.Lock()
+				c.forceActive = false
+				if c.policyReleasePending {
+					c.policyReleasePending = false
+					c.Unlock()
+				}
+				c.stateMu.Unlock()
+				c.forceRemovalMu.Unlock()
+			}, nil
+		}
+		c.stateMu.Unlock()
+		c.holderMu.Lock()
+		if c.preempt != nil {
+			c.preempt(ErrConfChangePreempted)
+		}
+		c.holderMu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
