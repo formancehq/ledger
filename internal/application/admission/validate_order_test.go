@@ -38,8 +38,10 @@ func TestGeneratedOrderRecursiveValidation(t *testing.T) {
 	ledger := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 		Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{}},
 	}}}
+	var unavailable *proto.InputValidatorUnavailable
+	require.ErrorAs(t, ledger.ValidateInput(), &unavailable)
 	var actionRequired *proto.ApplyOrderDataRequired
-	require.ErrorAs(t, ledger.ValidateInput(), &actionRequired)
+	require.ErrorAs(t, ledger.ValidateInputWith(domain.AdmissionInputValidators()), &actionRequired)
 	require.NoError(t, ledger.ValidateInputLocal())
 
 	system := &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
@@ -48,7 +50,7 @@ func TestGeneratedOrderRecursiveValidation(t *testing.T) {
 		}},
 	}}}
 	var invalidURL *proto.SinkNatsUrlInvalid
-	require.ErrorAs(t, system.ValidateInput(), &invalidURL)
+	require.ErrorAs(t, system.ValidateInputWith(domain.AdmissionInputValidators()), &invalidURL)
 	require.ErrorAs(t, validateOrder(system), &invalidURL)
 }
 
@@ -92,7 +94,7 @@ func TestGeneratedMirrorSourceRecursiveValidation(t *testing.T) {
 					Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR, MirrorSource: tc.src,
 				}},
 			}}}
-			for _, err := range []error{order.ValidateInput(), validateOrder(order)} {
+			for _, err := range []error{order.ValidateInputWith(domain.AdmissionInputValidators()), validateOrder(order)} {
 				var field *proto.FieldError
 				require.ErrorAs(t, err, &field)
 				require.Equal(t, tc.code, field.Code)
@@ -832,6 +834,7 @@ func TestValidateOrder_MetadataKeys(t *testing.T) {
 						Payload: &raftcmdpb.LedgerScopedOrder_Apply{
 							Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
 								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+									Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}},
 									Metadata: map[string]*commonpb.MetadataValue{
 										"bad\x00key": {Type: &commonpb.MetadataValue_StringValue{StringValue: "v"}},
 									},
@@ -887,6 +890,7 @@ func TestValidateOrder_MetadataKeys(t *testing.T) {
 						Payload: &raftcmdpb.LedgerScopedOrder_Apply{
 							Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
 								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+									Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}},
 									AccountMetadata: map[string]*commonpb.MetadataMap{
 										"users:001": {
 											Values: map[string]*commonpb.MetadataValue{
@@ -1005,6 +1009,7 @@ func TestValidateOrder_MetadataValues(t *testing.T) {
 						Payload: &raftcmdpb.LedgerScopedOrder_Apply{
 							Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
 								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+									Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}},
 									Metadata: map[string]*commonpb.MetadataValue{
 										"category": commonpb.NewStringValue("safe\x00poison"),
 									},
@@ -1026,6 +1031,7 @@ func TestValidateOrder_MetadataValues(t *testing.T) {
 						Payload: &raftcmdpb.LedgerScopedOrder_Apply{
 							Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
 								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+									Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}},
 									AccountMetadata: map[string]*commonpb.MetadataMap{
 										"users:001": {
 											Values: map[string]*commonpb.MetadataValue{

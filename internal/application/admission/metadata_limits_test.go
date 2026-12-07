@@ -354,9 +354,9 @@ func TestValidateCommandMetadata_UnconfiguredLimitsReject(t *testing.T) {
 	)
 }
 
-// The size gate and the shape gate must agree on which maps exist, so both are
-// driven by walkOrderMetadata. Measuring one order through the byte accounting
-// and validating it through the shape gate pins that they see the same payload:
+// The size gate and the generated Order shape gate must agree on which maps
+// exist, so both use WalkOrderMetadata. Measuring one order through the byte
+// accounting and validating it through the generated gate pins the same payload:
 // a shape the walk misses would report zero bytes AND skip validation.
 func TestMetadataWalkCoversTheSamePayloadForSizeAndShape(t *testing.T) {
 	t.Parallel()
@@ -387,7 +387,7 @@ func TestMetadataWalkCoversTheSamePayloadForSizeAndShape(t *testing.T) {
 			},
 		},
 	})
-	require.NotNil(t, validateOrderMetadata(dirty))
+	require.ErrorIs(t, dirty.ValidateInputWith(domain.AdmissionInputValidators()), domain.ErrMetadataKeyInvalidChar)
 }
 
 // A nil per-account map carries nothing; it is skipped rather than reported, and
@@ -460,7 +460,7 @@ func TestValidateOrderMetadataShapeSelectsStableKey(t *testing.T) {
 		"a": metadataStringValue("invalid\x00"),
 	})
 	for range 100 {
-		err := validateOrderMetadata(order)
+		err := order.ValidateInputWith(domain.AdmissionInputValidators())
 		serializable, ok := err.(domain.SerializableError)
 		require.True(t, ok)
 		require.Equal(t, "a", domain.FailureFactsOf(serializable).Facts["key"])
