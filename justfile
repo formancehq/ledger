@@ -122,6 +122,7 @@ build-full:
 # Build the client application
 build-client:
     go build -o ./build/ledgerctl ./cmd/ledgerctl
+    go build -o ./build/ledger-pebble ./cmd/ledger-pebble
 
 # Run the application locally (single node)
 run:

@@ -28,7 +28,8 @@ ARG GOOS
 ARG BUILD_TAGS
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
-    go build -tags "${BUILD_TAGS}" -o ledgerctl ./cmd/ledgerctl
+    go build -tags "${BUILD_TAGS}" -o ledgerctl ./cmd/ledgerctl && \
+    go build -tags "${BUILD_TAGS}" -o ledger-pebble ./cmd/ledger-pebble
 
 FROM alpine:latest
 RUN apk --no-cache add ca-certificates tzdata bash bash-completion && \
@@ -39,6 +40,7 @@ SHELL ["/bin/bash", "-c"]
 WORKDIR /app
 COPY --from=build-server /build/ledger-server .
 COPY --from=build-ledgerctl /build/ledgerctl .
+COPY --from=build-ledgerctl /build/ledger-pebble .
 RUN mkdir -p /usr/share/bash-completion/completions && \
     ./ledgerctl completion bash > /usr/share/bash-completion/completions/ledgerctl
 ENTRYPOINT ["./ledger-server"]

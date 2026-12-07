@@ -8,7 +8,7 @@ a release branch.
 
 ## Release build
 
-The root `.goreleaser.yml` builds Ledger, `ledgerctl`, and the operator. A
+The root `.goreleaser.yml` builds Ledger, `ledgerctl`, `ledger-pebble`, and the operator. A
 release tag runs GoReleaser once. It publishes the existing Ledger archives
 and both `linux/amd64` and `linux/arm64` images: `ledger` and
 `ledger-operator`. The operator stays image-only. Both images use the Git
