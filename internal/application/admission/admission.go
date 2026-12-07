@@ -1982,7 +1982,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		)
 
 		if ref := createTx.CreateTransaction.GetNumscriptReference(); ref != nil && ref.GetName() != "" {
-			// The selector is already gated structurally (validateOrderContent),
+			// The selector is already gated by the LedgerApplyOrder input hook,
 			// so it is either "latest" or a full semver here.
 			content, rv, err := a.resolveNumscriptReference(overlay, ledgerName, ref.GetName(), ref.GetVersion(), &journal)
 			if notFound, missing := errors.AsType[*domain.ErrNumscriptNotFound](err); missing {

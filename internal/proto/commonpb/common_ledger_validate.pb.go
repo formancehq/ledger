@@ -18,6 +18,9 @@ var ledgerInputRegexTargetAccount_Addr_3 = regexp.MustCompile("^[a-zA-Z0-9_-]+(:
 // QueryFilterInputValidator names the custom input check for this message.
 const QueryFilterInputValidator = "query_filter_admission_shape"
 
+// PreparedQueryInputValidator names the custom input check for this message.
+const PreparedQueryInputValidator = "prepared_query_target"
+
 var ledgerInputRegexPreparedQuery_Name_1 = regexp.MustCompile("^[ -~]*$")
 
 // ValidateInput checks declared direct-field input requirements.
@@ -397,6 +400,9 @@ func (m *PreparedQuery) ValidateInputWith(validators proto.InputValidators) prot
 	}
 	if m == nil {
 		return nil
+	}
+	if err := validators.Validate(PreparedQueryInputValidator, m); err != nil {
+		return err
 	}
 	if child := m.GetFilter(); child != nil {
 		if err := child.ValidateInputWith(validators); err != nil {
