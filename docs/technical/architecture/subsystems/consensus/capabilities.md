@@ -105,8 +105,9 @@ serialized Node.Propose gate rechecks member evidence before index allocation.
 Emergency `ForceRemoveNode` may preempt a consensus-based membership change
 holding the coordinator. It may also preempt a capability activation while the
 activation waits for its membership barrier, before it is proposed. Once the
-activation is proposed, it is no longer preemptible, so the force path waits
-for a submitted activation to apply. Preemption is
+activation is proposed, it is no longer preemptible. The force path may pass
+the pending activation while retaining its fence for ordinary membership
+changes. Preemption and this policy exception are
 leader-local locking behavior and changes no Raft entry, persisted format, or
 apply path, so it needs no capability ID. See
 [force removal preemption](raft-consensus.md#force-removal-preempts-consensus-based-membership-changes).
