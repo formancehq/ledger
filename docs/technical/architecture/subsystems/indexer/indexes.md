@@ -165,9 +165,9 @@ in its normal fold batch, before advancing its native cursor. Unlike `llog`
 and `lldt`, these historical postings are not purged on ledger deletion.
 
 An existing RC read store whose cursor is already nonzero lacks the
-`[0xFE][0x0A]` fresh-projection marker and continues to use the native scan.
+`[0xFE][0x0B]` fresh-projection marker and continues to use the native scan.
 Only a read store recovered at cursor zero receives that marker, flushed before
-the normal cursor advances. A separate `[0xFE][0x0B]` global-posting cursor
+the normal cursor advances. A separate `[0xFE][0x0C]` global-posting cursor
 advances in the same batch as normal progress; an old binary running after a
 rollback cannot advance it. A global indexed query checks this cursor and the
 normal Raft certificate against its fixed main snapshot before consulting
