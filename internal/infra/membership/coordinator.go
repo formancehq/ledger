@@ -35,12 +35,19 @@ const preemptPollInterval = 10 * time.Millisecond
 // Cluster policy and drain holders first wait for prior membership changes to
 // apply, and drain also queries every member. Those waits can last as long as
 // the quorum loss, so the holder stays preemptible until it submits its own
-// entry (LockPreemptibleUntilSubmit). After submission it is not preemptible:
-// membership stays locked until a submitted capability activation applies. A
-// drain releases the lock once its marker is queued, because the queued
+// entry (LockPreemptibleUntilSubmit). After submission, emergency removal may
+// pass a policy holder while its fence remains in place for ordinary changes.
+// A drain releases the lock once its marker is queued, because the queued
 // marker then fences consensus-based membership changes on its own.
 type Coordinator struct {
 	sync.Mutex
+
+	stateMu              sync.Mutex
+	forceRemovalMu       sync.Mutex
+	policyActive         bool
+	policyReleasePending bool
+	forceActive          bool
+	forcePending         bool
 
 	waitForPriorMembership func(context.Context) error
 	stop                   <-chan struct{}
@@ -217,9 +224,24 @@ func (c *Coordinator) Configure(waitForPriorMembership func(context.Context) err
 // activation. The returned release keeps the lock until the proposed
 // activation applies, or releases it at once for a nil future.
 func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.Future[state.ApplyResult]), error) {
-	holderCtx, submit, cancel, err := c.lockUntilSubmit(ctx)
-	if err != nil {
-		return nil, err
+	var holderCtx context.Context
+	var submit func() error
+	var cancel context.CancelCauseFunc
+	for {
+		var err error
+		holderCtx, submit, cancel, err = c.lockUntilSubmit(ctx)
+		if err != nil {
+			return nil, err
+		}
+		c.stateMu.Lock()
+		pending := c.forcePending
+		c.stateMu.Unlock()
+		if !pending {
+			break
+		}
+		c.clearPreempt()
+		cancel(nil)
+		c.Unlock()
 	}
 	fail := func(err error) (func(*futures.Future[state.ApplyResult]), error) {
 		c.clearPreempt()
@@ -236,6 +258,9 @@ func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.F
 	if err := submit(); err != nil {
 		return fail(err)
 	}
+	c.stateMu.Lock()
+	c.policyActive = true
+	c.stateMu.Unlock()
 
 	return func(future *futures.Future[state.ApplyResult]) {
 		cancel(nil)
@@ -245,12 +270,12 @@ func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.F
 
 func (c *Coordinator) releaseAfter(future *futures.Future[state.ApplyResult]) {
 	if future == nil {
-		c.Unlock()
+		c.finishPolicy()
 
 		return
 	}
 	go func() {
-		defer c.Unlock()
+		defer c.finishPolicy()
 		waitCtx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		go func() {
@@ -264,4 +289,84 @@ func (c *Coordinator) releaseAfter(future *futures.Future[state.ApplyResult]) {
 		}()
 		_, _ = future.Wait(waitCtx)
 	}()
+}
+
+func (c *Coordinator) finishPolicy() {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	c.policyActive = false
+	if c.forceActive {
+		// Keep ordinary membership changes and WAL maintenance fenced until
+		// the emergency removal has finished, even if policy apply completes.
+		c.policyReleasePending = true
+
+		return
+	}
+	c.Unlock()
+}
+
+// AcquireForceRemoval lets an emergency direct removal pass a policy proposal
+// waiting for Raft apply. Once quorum is lost, that proposal cannot apply until
+// removal restores it. Removing a member cannot invalidate a capability that
+// was already safe for the larger member set. A consensus-based membership
+// change is cancelled so it releases the lock; WAL maintenance remains fenced.
+func (c *Coordinator) AcquireForceRemoval(ctx context.Context) (func(), error) {
+	for !c.forceRemovalMu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	c.stateMu.Lock()
+	c.forcePending = true
+	c.stateMu.Unlock()
+	for {
+		if err := ctx.Err(); err != nil {
+			c.stateMu.Lock()
+			c.forcePending = false
+			c.stateMu.Unlock()
+			c.forceRemovalMu.Unlock()
+
+			return nil, err
+		}
+		if c.TryLock() {
+			c.stateMu.Lock()
+			c.forcePending = false
+			c.stateMu.Unlock()
+
+			return func() {
+				c.Unlock()
+				c.forceRemovalMu.Unlock()
+			}, nil
+		}
+		c.stateMu.Lock()
+		if c.policyActive {
+			c.forcePending = false
+			c.forceActive = true
+			c.stateMu.Unlock()
+
+			return func() {
+				c.stateMu.Lock()
+				c.forceActive = false
+				if c.policyReleasePending {
+					c.policyReleasePending = false
+					c.Unlock()
+				}
+				c.stateMu.Unlock()
+				c.forceRemovalMu.Unlock()
+			}, nil
+		}
+		c.stateMu.Unlock()
+		c.holderMu.Lock()
+		if c.preempt != nil {
+			c.preempt(ErrConfChangePreempted)
+		}
+		c.holderMu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
