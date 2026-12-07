@@ -30,6 +30,7 @@
     "internal/application/mirror/**",
     "internal/application/admission/admission.go",
     "internal/application/admission/input_validators.go",
+    "internal/proto/input_utf8.go",
     "internal/application/admission/errors.go",
     "internal/application/admission/mirror_http_url_test.go",
     "internal/adapter/v2/source_postgres.go",
