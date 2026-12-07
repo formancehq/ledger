@@ -26,8 +26,6 @@ config:
                 cpu: "6"
                 memory: 12Gi
             config:
-              auth:
-                enabled: false
               pebble:
                 memTableStopWritesThreshold: 4
                 l0StopWritesThreshold: 256

@@ -357,6 +357,42 @@ func TestReconcileAuthKeys_TransientNonDistribution_AuthDisabled_NotPending(t *t
 		"auth-keys ConfigMap must be deleted for an auth-disabled cluster")
 }
 
+func TestReconcileAuthKeys_ExplicitDisableIgnoresGlobalCredentials(t *testing.T) {
+	t.Parallel()
+	const (
+		namespace = "ledger-v3"
+		// #nosec G101 -- This is a test fixture Secret name, not a credential.
+		secretName = "shared-cred-secret"
+	)
+	disabled := false
+	cluster := &ledgerv1alpha1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "benchmark", Namespace: namespace},
+		Spec: ledgerv1alpha1.ClusterSpec{
+			Auth: &ledgerv1alpha1.AuthorizationConfig{Enabled: &disabled},
+		},
+	}
+	credentials := matchingCredentials("shared", map[string]string{}, true, namespace, secretName)
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: namespace},
+		Data: map[string][]byte{
+			"pubkey.hex": []byte("deadbeef"),
+			"key-id":     []byte("kid-123"),
+		},
+	}
+	scheme := authKeysScheme(t)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(credentials, secret).Build()
+	r := &ClusterReconciler{Client: c, Scheme: scheme}
+
+	keys, pending, err := r.reconcileAuthKeys(t.Context(), cluster)
+	require.NoError(t, err)
+	require.Empty(t, keys)
+	require.False(t, pending.pending())
+
+	cm := &corev1.ConfigMap{}
+	err = c.Get(t.Context(), types.NamespacedName{Namespace: namespace, Name: authKeysConfigMapName(cluster.Name)}, cm)
+	require.True(t, apierrors.IsNotFound(err), "auth-disabled Cluster must not create an auth-keys ConfigMap")
+}
+
 // TestReconcileAuthKeys_IssuerBacked_AllUnresolved_NotPending is the regression
 // for the EN-1487 P1 finding: an OIDC-issuer-backed Cluster (auth enabled, issuer
 // set, no Ed25519 keys required) whose matching Credentials are ALL unresolved must
