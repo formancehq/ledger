@@ -34,6 +34,9 @@ var ledgerInputRegexExecuteNumscriptOrder_AccountMetadata_3 = regexp.MustCompile
 
 // ValidateInputLocal checks declared direct-field input requirements.
 func (m *Order) ValidateInputLocal() proto.ValidationError {
+	if m != nil && !proto.ValidInputUTF8(m.ProtoReflect()) {
+		return &proto.OrderInvalidUtf8{FieldError: proto.FieldError{Message: "raft.Order", Rule: "valid_utf8", PublicMessage: "request contains invalid UTF-8", Code: "ORDER_INVALID_UTF8"}}
+	}
 	return nil
 }
 

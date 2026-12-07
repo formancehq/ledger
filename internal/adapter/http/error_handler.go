@@ -13,13 +13,14 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 // kindToHTTPStatus maps a semantic ErrorKind to an HTTP status code. Adding
 // a new Kind without a branch fails the `exhaustive` golangci-lint rule;
 // that's the structural guarantee that drives this design (#431).
-func kindToHTTPStatus(k domain.ErrorKind) int {
+func kindToHTTPStatus(k ledgerproto.ErrorKind) int {
 	switch k { //exhaustive:enforce
 	case domain.KindValidation:
 		return http.StatusBadRequest
@@ -53,7 +54,7 @@ func kindToHTTPStatus(k domain.ErrorKind) int {
 // reason-shaped code from its Go type here would ship a contract the error
 // deliberately declined to make. These are the same generic codes this handler
 // already answers reason-less statuses with.
-func classifiedErrorCode(k domain.ErrorKind) string {
+func classifiedErrorCode(k ledgerproto.ErrorKind) string {
 	switch k { //exhaustive:enforce
 	case domain.KindValidation, domain.KindPrecondition:
 		return "INVALID_REQUEST"

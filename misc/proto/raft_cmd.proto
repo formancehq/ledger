@@ -24,6 +24,11 @@ import "signature.proto";
 // SystemScoped signing key operations, etc.) have no business error that maps
 // to an idempotent skip semantic.
 message Order {
+  option (common.utf8_input_rule) = {
+    valid_utf8: true
+    error_message: "request contains invalid UTF-8"
+    error_code: "ORDER_INVALID_UTF8"
+  };
   option (common.custom_input_validator) = "order_metadata_shape";
 
   oneof type {

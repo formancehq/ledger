@@ -184,6 +184,15 @@ func (m *InputValidationRule_CronNextOccurrence) CloneVT() isInputValidationRule
 	return r
 }
 
+func (m *InputValidationRule_ValidUtf8) CloneVT() isInputValidationRule_Constraint {
+	if m == nil {
+		return (*InputValidationRule_ValidUtf8)(nil)
+	}
+	r := new(InputValidationRule_ValidUtf8)
+	r.ValidUtf8 = m.ValidUtf8
+	return r
+}
+
 func (m *InputForbiddenStrings) CloneVT() *InputForbiddenStrings {
 	if m == nil {
 		return (*InputForbiddenStrings)(nil)
@@ -9684,6 +9693,23 @@ func (this *InputValidationRule_CronNextOccurrence) EqualVT(thatIface isInputVal
 		return false
 	}
 	if this.CronNextOccurrence != that.CronNextOccurrence {
+		return false
+	}
+	return true
+}
+
+func (this *InputValidationRule_ValidUtf8) EqualVT(thatIface isInputValidationRule_Constraint) bool {
+	that, ok := thatIface.(*InputValidationRule_ValidUtf8)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if this.ValidUtf8 != that.ValidUtf8 {
 		return false
 	}
 	return true
@@ -24740,6 +24766,23 @@ func (m *InputValidationRule_CronNextOccurrence) MarshalToSizedBufferVT(dAtA []b
 	}
 	i--
 	dAtA[i] = 0x68
+	return len(dAtA) - i, nil
+}
+func (m *InputValidationRule_ValidUtf8) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *InputValidationRule_ValidUtf8) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	i--
+	if m.ValidUtf8 {
+		dAtA[i] = 1
+	} else {
+		dAtA[i] = 0
+	}
+	i--
+	dAtA[i] = 0x70
 	return len(dAtA) - i, nil
 }
 func (m *InputForbiddenStrings) MarshalVT() (dAtA []byte, err error) {
@@ -45941,6 +45984,15 @@ func (m *InputValidationRule_CronNextOccurrence) SizeVT() (n int) {
 	n += 2
 	return n
 }
+func (m *InputValidationRule_ValidUtf8) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	n += 2
+	return n
+}
 func (m *InputForbiddenStrings) SizeVT() (n int) {
 	if m == nil {
 		return 0
@@ -55460,6 +55512,27 @@ func (m *InputValidationRule) UnmarshalVT(dAtA []byte) error {
 			}
 			b := bool(v != 0)
 			m.Constraint = &InputValidationRule_CronNextOccurrence{CronNextOccurrence: b}
+		case 14:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ValidUtf8", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			b := bool(v != 0)
+			m.Constraint = &InputValidationRule_ValidUtf8{ValidUtf8: b}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

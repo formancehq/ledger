@@ -8,6 +8,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -144,7 +145,7 @@ func TestMatchOrderSkip_UnspecifiedReason(t *testing.T) {
 type unknownReasonErr struct{}
 
 func (unknownReasonErr) Error() string { return "unknown" }
-func (unknownReasonErr) Kind() domain.ErrorKind {
+func (unknownReasonErr) Kind() ledgerproto.ErrorKind {
 	return domain.KindForReason(domain.ReasonCode("THIS_IS_NOT_A_KNOWN_REASON"))
 }
 func (unknownReasonErr) Reason() string                           { return "THIS_IS_NOT_A_KNOWN_REASON" }

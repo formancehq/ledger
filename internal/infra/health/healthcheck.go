@@ -22,6 +22,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
 	"github.com/formancehq/ledger/v3/internal/pkg/worker"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 )
 
@@ -54,8 +55,8 @@ type gateState struct {
 // Admission checks the gate before proposing an order, so retrying is safe.
 type errWriteGateNotReady struct{}
 
-func (errWriteGateNotReady) Error() string          { return "write gate has no current leadership verdict" }
-func (errWriteGateNotReady) Kind() domain.ErrorKind { return domain.KindUnavailable }
+func (errWriteGateNotReady) Error() string               { return "write gate has no current leadership verdict" }
+func (errWriteGateNotReady) Kind() ledgerproto.ErrorKind { return domain.KindUnavailable }
 
 var errGateNotReady domain.Classifiable = errWriteGateNotReady{}
 

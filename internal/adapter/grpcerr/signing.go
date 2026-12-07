@@ -9,6 +9,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 )
 
 const signingErrorDomain = "ledger.signing"
@@ -71,12 +72,12 @@ func localSigningReason(err error) (string, bool) {
 // signingFailure exposes only a coarse class and the signing reason, never
 // peer diagnostic text. reconstructedError retains the original status.
 type signingFailure struct {
-	kind   domain.ErrorKind
+	kind   ledgerproto.ErrorKind
 	reason string
 }
 
-func (e *signingFailure) Error() string          { return domain.PublicKindMessage(e.kind) }
-func (e *signingFailure) Kind() domain.ErrorKind { return e.kind }
+func (e *signingFailure) Error() string               { return domain.PublicKindMessage(e.kind) }
+func (e *signingFailure) Kind() ledgerproto.ErrorKind { return e.kind }
 
 func decodeSigningStatus(st *status.Status) error {
 	details := st.Details()

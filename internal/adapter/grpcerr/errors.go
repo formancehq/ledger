@@ -84,6 +84,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/adapter/apierr"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -100,7 +101,7 @@ const errorDomain = "ledger"
 // This is the one encode table. internal/adapter/grpc encodes through it,
 // kindForCode reverses it, and allowedWireCodes derives the validation policy
 // from it — so the encode and decode directions cannot drift apart.
-func CodeForKind(k domain.ErrorKind) codes.Code {
+func CodeForKind(k ledgerproto.ErrorKind) codes.Code {
 	switch k { //exhaustive:enforce
 	case domain.KindValidation:
 		return codes.InvalidArgument
@@ -357,7 +358,7 @@ func decodeReason(info *errdetails.ErrorInfo, st *status.Status) error {
 // build does not know, so the collapse of KindConflict and KindPrecondition
 // onto codes.FailedPrecondition is unavoidable here; decodeReason resolves it
 // from the reason whenever it can.
-func kindForCode(c codes.Code) domain.ErrorKind {
+func kindForCode(c codes.Code) ledgerproto.ErrorKind {
 	switch c {
 	case codes.InvalidArgument:
 		return domain.KindValidation

@@ -104,6 +104,10 @@ type NumscriptNameRequired struct{ FieldError }
 
 func (e *NumscriptNameRequired) Unwrap() error { return &e.FieldError }
 
+type OrderInvalidUtf8 struct{ FieldError }
+
+func (e *OrderInvalidUtf8) Unwrap() error { return &e.FieldError }
+
 type OrderPayloadRequired struct{ FieldError }
 
 func (e *OrderPayloadRequired) Unwrap() error { return &e.FieldError }

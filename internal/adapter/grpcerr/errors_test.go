@@ -12,6 +12,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/adapter/apierr"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -318,7 +319,7 @@ func TestDecode_ReasonFirst(t *testing.T) {
 		name     string
 		reason   string
 		code     codes.Code
-		wantKind domain.ErrorKind
+		wantKind ledgerproto.ErrorKind
 	}{
 		{"validation", domain.ErrReasonValidation, codes.InvalidArgument, domain.KindValidation},
 		{"not found", domain.ErrReasonLedgerNotFound, codes.NotFound, domain.KindNotFound},
@@ -362,7 +363,7 @@ func TestDecode_UnknownReasonFallsBackToCode(t *testing.T) {
 
 	tests := []struct {
 		code     codes.Code
-		wantKind domain.ErrorKind
+		wantKind ledgerproto.ErrorKind
 	}{
 		{codes.NotFound, domain.KindNotFound},
 		{codes.AlreadyExists, domain.KindAlreadyExists},
@@ -699,7 +700,7 @@ func TestDecode_ConflictAndPreconditionShareOneWireCode(t *testing.T) {
 	require.Equal(t, codes.FailedPrecondition, CodeForKind(domain.KindConflict))
 	require.Equal(t, codes.FailedPrecondition, CodeForKind(domain.KindPrecondition))
 
-	counts := map[domain.ErrorKind]int{}
+	counts := map[ledgerproto.ErrorKind]int{}
 
 	for rc, reason := range enumReasons(t) {
 		kind := domain.KindForReason(rc)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -20,10 +21,10 @@ import (
 // proves the concrete *state.ErrCoverageMiss round-trips with this same reason.
 type coverageMissDescribable struct{}
 
-func (coverageMissDescribable) Error() string          { return "preload coverage miss (test)" }
-func (coverageMissDescribable) Kind() domain.ErrorKind { return domain.KindInternal }
-func (coverageMissDescribable) Reason() string         { return domain.ErrReasonCoverageMiss }
-func (coverageMissDescribable) UncommittedFailure()    {}
+func (coverageMissDescribable) Error() string               { return "preload coverage miss (test)" }
+func (coverageMissDescribable) Kind() ledgerproto.ErrorKind { return domain.KindInternal }
+func (coverageMissDescribable) Reason() string              { return domain.ErrReasonCoverageMiss }
+func (coverageMissDescribable) UncommittedFailure()         {}
 
 // staleScript reads a balance DURING dependency resolution via balance() in a
 // var origin, so the apply-path re-resolution consults the Scope for @wallet's

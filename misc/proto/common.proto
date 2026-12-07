@@ -76,6 +76,9 @@ extend google.protobuf.MessageOptions {
   // Admission-only validator supplied explicitly by the caller. The generated
   // ValidateInputWith method resolves this identifier from its registry.
   string custom_input_validator = 71023;
+  // Check every populated string, including map keys and nested messages,
+  // before the other input rules on this message.
+  InputValidationRule utf8_input_rule = 71024;
 }
 
 // Legacy input rules retained for descriptor compatibility. New annotations
@@ -118,6 +121,7 @@ message InputValidationRule {
     bool semver_or_latest = 10;
     InputAllowedEnumValues allowed_enum_values = 12;
     bool cron_next_occurrence = 13;
+    bool valid_utf8 = 14;
   }
 }
 

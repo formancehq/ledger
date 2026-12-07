@@ -139,6 +139,7 @@ type InputValidationRuleReader interface {
 	GetSemverOrLatest() bool
 	GetAllowedEnumValues() InputAllowedEnumValuesReader
 	GetCronNextOccurrence() bool
+	GetValidUtf8() bool
 	WhichConstraint() InputValidationRule_ConstraintReaderCase
 	Mutate() *InputValidationRule
 }
@@ -237,6 +238,14 @@ func (r *inputValidationRuleReadonly) GetCronNextOccurrence() bool {
 	return v.CronNextOccurrence
 }
 
+func (r *inputValidationRuleReadonly) GetValidUtf8() bool {
+	v, ok := (*InputValidationRule)(r).GetConstraint().(*InputValidationRule_ValidUtf8)
+	if !ok || v == nil {
+		return (*InputValidationRule)(nil).GetValidUtf8()
+	}
+	return v.ValidUtf8
+}
+
 // InputValidationRule_ConstraintReaderCase identifies a selected oneof arm by its protobuf field number.
 type InputValidationRule_ConstraintReaderCase int32
 
@@ -252,6 +261,7 @@ const (
 	InputValidationRule_ConstraintReaderCase_SemverOrLatest     InputValidationRule_ConstraintReaderCase = 10
 	InputValidationRule_ConstraintReaderCase_AllowedEnumValues  InputValidationRule_ConstraintReaderCase = 12
 	InputValidationRule_ConstraintReaderCase_CronNextOccurrence InputValidationRule_ConstraintReaderCase = 13
+	InputValidationRule_ConstraintReaderCase_ValidUtf8          InputValidationRule_ConstraintReaderCase = 14
 )
 
 func (r *inputValidationRuleReadonly) WhichConstraint() InputValidationRule_ConstraintReaderCase {
@@ -276,6 +286,8 @@ func (r *inputValidationRuleReadonly) WhichConstraint() InputValidationRule_Cons
 		return InputValidationRule_ConstraintReaderCase_AllowedEnumValues
 	case *InputValidationRule_CronNextOccurrence:
 		return InputValidationRule_ConstraintReaderCase_CronNextOccurrence
+	case *InputValidationRule_ValidUtf8:
+		return InputValidationRule_ConstraintReaderCase_ValidUtf8
 	default:
 		return InputValidationRule_ConstraintReaderCase_Unset
 	}

@@ -3,6 +3,7 @@ package domain
 import (
 	"strings"
 
+	"github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -49,13 +50,13 @@ func ReasonString(code commonpb.ErrorReason) string {
 	return strings.TrimPrefix(code.String(), errorReasonPrefix)
 }
 
-// KindForReason returns the semantic ErrorKind for a reason. It re-derives the
+// KindForReason returns the semantic proto.ErrorKind for a reason. It re-derives the
 // kind a typed error reports from its reason alone, so a frozen idempotency
 // failure replays under the error's current classification and the checker can
 // verify the stored failure projection against the hash-chained AuditFailure
 // without the kind ever being persisted. Every typed error's Kind() must agree
 // with this switch — enforced by TestKindForReasonMatchesTypedErrors.
-func KindForReason(code commonpb.ErrorReason) ErrorKind {
+func KindForReason(code commonpb.ErrorReason) proto.ErrorKind {
 	//exhaustive:enforce
 	switch code {
 	case commonpb.ErrorReason_ERROR_REASON_VALIDATION,

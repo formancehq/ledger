@@ -7,6 +7,7 @@ import (
 
 	"github.com/formancehq/invariants"
 
+	"github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -83,7 +84,7 @@ type errValidation struct {
 func (e *errValidation) Error() string          { return e.err.Error() }
 func (e *errValidation) ValidationCode() string { return e.code }
 func (e *errValidation) Unwrap() error          { return e.err }
-func (*errValidation) Kind() ErrorKind          { return KindValidation }
+func (*errValidation) Kind() proto.ErrorKind    { return KindValidation }
 func (*errValidation) Reason() string           { return ErrReasonValidation }
 func (e *errValidation) FailureDetails() *commonpb.FailureDetails {
 	return mustFailureDetails(e.code, nil)
@@ -543,8 +544,8 @@ func (e *metadataFactFailure) Is(target error) bool {
 
 	return ok && e.key == other.key && errors.Is(e.cause, other.cause)
 }
-func (*metadataFactFailure) Kind() ErrorKind { return KindValidation }
-func (*metadataFactFailure) Reason() string  { return ErrReasonValidation }
+func (*metadataFactFailure) Kind() proto.ErrorKind { return KindValidation }
+func (*metadataFactFailure) Reason() string        { return ErrReasonValidation }
 func (e *metadataFactFailure) FailureDetails() *commonpb.FailureDetails {
 	switch {
 	case errors.Is(e.cause, ErrMetadataKeyInvalidChar):

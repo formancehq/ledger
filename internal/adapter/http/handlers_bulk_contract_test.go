@@ -28,6 +28,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
@@ -81,7 +82,7 @@ func TestHandleBulk_ProcessingResponseContract(t *testing.T) {
 
 	for _, tc := range []struct {
 		name   string
-		kind   domain.ErrorKind
+		kind   ledgerproto.ErrorKind
 		status int
 	}{
 		{"validation", domain.KindValidation, 400},
@@ -215,10 +216,10 @@ func TestHandleBulk_MatchesSingleRequestClassification(t *testing.T) {
 }
 
 // classifiedOnly is a domain.Classifiable with no public reason.
-type classifiedOnly struct{ kind domain.ErrorKind }
+type classifiedOnly struct{ kind ledgerproto.ErrorKind }
 
-func (c classifiedOnly) Error() string          { return "classified failure: /private/detail" }
-func (c classifiedOnly) Kind() domain.ErrorKind { return c.kind }
+func (c classifiedOnly) Error() string               { return "classified failure: /private/detail" }
+func (c classifiedOnly) Kind() ledgerproto.ErrorKind { return c.kind }
 
 func TestHandleBulk_IdempotencyContract(t *testing.T) {
 	t.Parallel()

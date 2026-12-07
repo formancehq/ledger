@@ -37,6 +37,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 )
 
 // Descriptor is the normalized view of a failure: everything a business-facing
@@ -44,7 +45,7 @@ import (
 // with Describe rather than building it by hand.
 type Descriptor struct {
 	// Kind is the semantic classification the surface maps to a status code.
-	Kind domain.ErrorKind
+	Kind ledgerproto.ErrorKind
 
 	// Reason is the stable, client-facing UPPER_SNAKE_CASE identifier.
 	Reason string
@@ -83,7 +84,7 @@ type Descriptor struct {
 // reason this build's enum does not know classified as the sender described it.
 type Remote struct {
 	// KindValue is the semantic kind observed off the wire.
-	KindValue domain.ErrorKind
+	KindValue ledgerproto.ErrorKind
 
 	// ReasonValue is the reason the sender stamped.
 	ReasonValue string
@@ -97,9 +98,9 @@ type Remote struct {
 
 var _ domain.Describable = (*Remote)(nil)
 
-func (e *Remote) Error() string          { return e.Msg }
-func (e *Remote) Kind() domain.ErrorKind { return e.KindValue }
-func (e *Remote) Reason() string         { return e.ReasonValue }
+func (e *Remote) Error() string               { return e.Msg }
+func (e *Remote) Kind() ledgerproto.ErrorKind { return e.KindValue }
+func (e *Remote) Reason() string              { return e.ReasonValue }
 
 // InvalidWireError reports a decoded failure whose reason and transport code
 // contradict each other: a reason this build knows, carried under a code that

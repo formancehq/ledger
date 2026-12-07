@@ -35,6 +35,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -1278,7 +1279,7 @@ type errIdempotencyKeyTooLong struct{}
 func (errIdempotencyKeyTooLong) Error() string {
 	return "idempotency key exceeds maximum length of 256 characters"
 }
-func (errIdempotencyKeyTooLong) Kind() domain.ErrorKind { return domain.KindValidation }
+func (errIdempotencyKeyTooLong) Kind() ledgerproto.ErrorKind { return domain.KindValidation }
 
 // The three admission guards in this file are domain.Classifiable and nothing
 // more. Each used to carry the generic VALIDATION reason, which duplicated its
@@ -1290,8 +1291,8 @@ var ErrIdempotencyKeyTooLong domain.Classifiable = errIdempotencyKeyTooLong{}
 // ErrIdempotencyKeyInvalidUTF8 is returned when an idempotency key contains invalid UTF-8.
 type errIdempotencyKeyInvalidUTF8 struct{}
 
-func (errIdempotencyKeyInvalidUTF8) Error() string          { return "idempotency key contains invalid UTF-8" }
-func (errIdempotencyKeyInvalidUTF8) Kind() domain.ErrorKind { return domain.KindValidation }
+func (errIdempotencyKeyInvalidUTF8) Error() string               { return "idempotency key contains invalid UTF-8" }
+func (errIdempotencyKeyInvalidUTF8) Kind() ledgerproto.ErrorKind { return domain.KindValidation }
 
 var ErrIdempotencyKeyInvalidUTF8 domain.Classifiable = errIdempotencyKeyInvalidUTF8{}
 
@@ -1310,7 +1311,7 @@ type errCheckpointOrderNotLast struct{}
 func (errCheckpointOrderNotLast) Error() string {
 	return "checkpoint trigger (CreateQueryCheckpoint) must be the last order in a bulk request"
 }
-func (errCheckpointOrderNotLast) Kind() domain.ErrorKind { return domain.KindValidation }
+func (errCheckpointOrderNotLast) Kind() ledgerproto.ErrorKind { return domain.KindValidation }
 
 var ErrCheckpointOrderNotLast domain.Classifiable = errCheckpointOrderNotLast{}
 
@@ -2282,11 +2283,6 @@ func (a *Admission) requestToOrder(ctx context.Context, req *servicepb.Request, 
 // requests. Cron syntax failures remain audited FSM outcomes; generated input
 // validation checks only the schedule's viability here.
 func (*Admission) validateOrder(order *raftcmdpb.Order) error {
-	// VT unmarshalling does not guarantee valid UTF-8 for protobuf strings.
-	// Replay and the checker require valid persisted protobuf strings.
-	if !validOrderUTF8(order.ProtoReflect()) {
-		return &domain.BusinessError{Err: invalidUTF8Order{}}
-	}
 	if err := order.ValidateInputWith(admissionInputValidators); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
