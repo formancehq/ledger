@@ -47,8 +47,8 @@ Live CreateLedger apply keeps the initial account-type validation shipped in
 RC.5, including for unmarked proposals from an RC.5 leader. Historical audit
 replay retains the earlier creation rule only for unmarked entries; marked
 entries use the strengthened validation. The RC.5 to RC.6 boundary requires
-the published-RC rolling validation below before RC.6 can be released. Do not
-activate the capability on a partially upgraded cluster.
+the stopped-upgrade validation below before RC.6 can be released. Activate
+the capability only after the stopped upgrade completes.
 
 `TransactionUpdatedAt` makes a transaction's `updatedAt` follow later metadata saves,
 metadata deletes and reverts. It activates under the same rule. Changes
@@ -171,14 +171,13 @@ Reverse-order reverts use `RevertReversePostingOrder`, distinct from
 `StrictAccountTypes` for STRICT account-metadata validation and
 `StrictSigningKeyCreate` for strict signing-key creation.
 After every member runs a binary that advertises `RevertReversePostingOrder`,
-its replicated activation must commit before revert proposals marked with it
-can be submitted to Raft.
-During coexistence, an RC.5 leader can still admit unmarked reverts with the
-historical posting order. An upgraded leader prepares reverts with `RevertReversePostingOrder` and
-rejects them before Raft submission while an RC.5 member lacks support.
-While an older member lacks `RevertReversePostingOrder`, reverts prepared by an upgraded leader are
-rejected before Raft admission with gRPC `Unavailable` and
-`CAPABILITY_UNAVAILABLE` (HTTP 503).
+its replicated activation must commit before new revert proposals can declare
+it.
+The stopped upgrade prevents RC.5 and RC.6 voters from coexisting. If an
+unsupported older member is present, an upgraded leader rejects reverts
+prepared with `RevertReversePostingOrder` before Raft submission with gRPC `Unavailable` and
+`CAPABILITY_UNAVAILABLE` (HTTP 503); this guard does not make a mixed-version
+rollout safe.
 Once every member advertises `RevertReversePostingOrder`, admission waits and re-prepares until
 activation commits. A request deadline can expire during that wait; retry with
 the original idempotency key after activation. Historical unmarked reverts
@@ -808,28 +807,10 @@ rehearses a specific local commit without fetching the release branch. The
 release-branch example refuses to run while `release/v3.0` lacks the integrated
 harness.
 
-For the RC.5 to RC.6 capability boundary, run the separate live rolling mode
-against the published RC.5 tag and the exact candidate commit:
-
-```bash
-UPGRADE_ROLLING_CAPABILITY=1 just test-rolling-upgrade v3.0.0-rc.5 <candidate-sha>
-```
-
-This mode replaces voters one at a time without maintenance. It commits
-transactions and a transaction metadata change while an RC.5 leader and a
-candidate voter coexist, transfers leadership to the candidate voter, commits
-another transaction through the RC.5 node, then upgrades the remaining voters
-and waits for `StrictAccountTypes`, `StrictSigningKeyCreate`,
-`RevertReversePostingOrder` and `TransactionUpdatedAt` to activate. It verifies
-a keyed historical revert under RC.5 semantics, a frozen retry after activation
-without another audit entry, a fresh chained revert with audit declaration
-`[3,5]`, a post-activation transaction and metadata change, unmarked
-mixed-version audit entries, a mixed-version `updatedAt` left at the insertion
-date and a post-activation one moved past it, equal account and transaction state and the
-audit/store checker on all three nodes. The source
-must be a published release and the candidate must contain this harness. Record
-the command and retained evidence in the RC.6 release validation report before
-claiming rolling compatibility; adding the test alone is not that evidence.
+RC.5 to RC.6 uses the operator-managed stopped-upgrade validation below. The
+live rolling capability mode does not validate this boundary: RC.5 and RC.6
+voters must never coexist. Retain the operator harness evidence in the RC.6
+release validation report before claiming upgrade support.
 
 The test creates a dedicated kind cluster and Chainsaw namespace. Three Pods
 mount separate persistent WAL and data claims and boot from an image containing

@@ -116,7 +116,7 @@ func TestNumscriptObservation_UnchangedInputKeepsCoverageMissFatal(t *testing.T)
 	_, err := producer.produceExecution(store, "test", false, &commonpb.Script{Plain: redirectedScript})
 	require.Equal(t, 2, reads, "the observation must succeed before re-resolution reaches the coverage miss")
 	require.NotErrorIs(t, err, domain.ErrStaleInputsResolution)
-	var describable domain.SerializableError
+	var describable domain.UncommittedFailure
 	require.ErrorAs(t, err, &describable)
 	require.Equal(t, domain.ErrReasonCoverageMiss, describable.Reason())
 }
