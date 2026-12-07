@@ -104,14 +104,17 @@ serializes peer removal with final proposal admission. Previously admitted
 proposals may commit after the removal. A consensus-based membership change
 that waits for a lost quorum must not block it: the force path cancels such a
 holder with `ErrConfChangePreempted` and the caller receives a retryable
-error. A cluster policy holder is never preempted. A preempted, cancelled,
-automatic, or inherited ConfChange stays in the log and can commit as soon as
+error. A cluster policy holder is never cancelled, but force removal may pass
+its pending apply while retaining its fence for ordinary changes. A preempted,
+cancelled, automatic, or inherited ConfChange stays in the log and can commit as soon as
 the removal shrinks the voter set. Check that the force path refuses a target
 that any unapplied entry would add or promote, scanning committed but
 unapplied entries, every term, and entries not yet in the WAL. Check that it
 never refuses forever: a pending refresh of a voter the quorum depends on must
 not block recovery, and the documented order, including the operator's deferred
 retry, must still restore a quorum.
+Check that a preempted ConfChange committing later, against the reduced
+configuration, still passes its idempotency and identity checks.
 Trace its synced Pebble force-removal intent before the live tracker mutation,
 then the snapshot-file replacement, WAL snapshot record, atomic Pebble peer
 deletion/tombstone/intent-deletion batch, and final Pebble WAL sync. A failed

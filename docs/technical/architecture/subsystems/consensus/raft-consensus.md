@@ -663,8 +663,8 @@ preemption it could hold the lock indefinitely, and the emergency
 `ForceRemoveNode`, the documented way to restore a quorum, queued behind it.
 
 `retryConfChange` therefore acquires the lock with
-`Coordinator.LockPreemptible`, and `ForceRemoveNode` acquires it with
-`Coordinator.LockPreempting`. The force path does the following, in order:
+`Coordinator.LockPreemptible`, and `ForceRemoveNode` uses
+`Coordinator.AcquireForceRemoval`. The force path does the following, in order:
 
 1. If the lock is free, it takes it.
 2. If a consensus-based change holds the lock, it cancels that change's context
@@ -679,12 +679,12 @@ ConfChange from the leader's log. Force removal shrinks the voter set, so the
 leader alone may become a quorum and commit that entry right away, without a
 waiter. Retrying the call reuses the existing idempotency checks.
 
-Cluster policy holders are not preemptible. The lock stays held until a
-submitted capability activation applies (see [capabilities](capabilities.md)),
-so the force path still waits for that apply. Without a quorum, that wait can
-block until the leader stops or loses leadership. The short `TryLock` holders
-(maintenance snapshots, learner auto-promotion, and drain preflight) are not
-preempted either.
+Cluster policy holders are not cancelled. A force removal may pass one while
+its proposal waits for Raft apply; the coordinator keeps the lock fence for
+ordinary membership changes until both operations finish. This avoids an
+activation wait that cannot complete without the quorum being restored.
+The short `TryLock` holders (maintenance snapshots, learner auto-promotion,
+and drain preflight) are not preempted.
 
 Preemption is leader-local admission behavior. It changes no Raft entry,
 persisted format, or apply path, so mixed versions still apply committed
