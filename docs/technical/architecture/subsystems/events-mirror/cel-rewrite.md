@@ -103,7 +103,7 @@ Actions never call CEL. Each carries plain parameters:
 
 ## Validation
 
-- **At admission** — `internal/application/admission/validate_order.go` compiles every rule via `celrewrite.NewRewriter`. The CEL predicate is compiled and typed against the scope's variant; every action's parameters are validated (regex compiles as RE2, metadata key/value pass the platform charset). A bad rule is rejected before the config reaches the audit chain.
+- **At admission** — `internal/application/admission/input_validators.go` compiles every rule via `celrewrite.NewRewriter`. The CEL predicate is compiled and typed against the scope's variant; every action's parameters are validated (regex compiles as RE2, metadata key/value pass the platform charset). A bad rule is rejected before the config reaches the audit chain.
 - **At translation time** — every output address (posting source/destination, metadata-op target, account-metadata keys) is validated with `invariants.ValidateLedgerAccountAddress` before the entry is returned. An invalid rewrite fails the batch, so the cursor does not advance and the worker retries.
 
 ## Behavioural notes

@@ -2270,12 +2270,28 @@ func (a *Admission) requestToOrder(ctx context.Context, req *servicepb.Request, 
 	} else if !a.ledgerRequestToOrder(order, req, overlay) && !a.systemRequestToOrder(order, req, batchSig, overlay) {
 		return nil, fmt.Errorf("unsupported request type: %T", req.GetType())
 	}
-	// Validate storage-safety invariants (null bytes in ledger names, metadata keys, etc.)
-	if err := validateOrder(order); err != nil {
+	// Validate the fully constructed order before it enters the Raft pipeline.
+	if err := a.validateOrder(order); err != nil {
 		return nil, err
 	}
 
 	return order, nil
+}
+
+// validateOrder is the common admission gate for converted HTTP, gRPC and bulk
+// requests. Cron syntax failures remain audited FSM outcomes; generated input
+// validation checks only the schedule's viability here.
+func (*Admission) validateOrder(order *raftcmdpb.Order) error {
+	// VT unmarshalling does not guarantee valid UTF-8 for protobuf strings.
+	// Replay and the checker require valid persisted protobuf strings.
+	if !validOrderUTF8(order.ProtoReflect()) {
+		return &domain.BusinessError{Err: invalidUTF8Order{}}
+	}
+	if err := order.ValidateInputWith(admissionInputValidators); err != nil {
+		return &domain.BusinessError{Err: err}
+	}
+
+	return nil
 }
 
 // applyRequestToOrder handles Apply's admission checks before wrapping its
