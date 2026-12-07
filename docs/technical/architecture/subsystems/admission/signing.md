@@ -16,6 +16,15 @@ Signing is **optional by default** and can be made mandatory cluster-wide via `s
 
 Admission rejects an unsupported key-registration algorithm before Raft. Request verification rejects an unsupported envelope algorithm before checking the signature. The public Apply handler rejects an unsupported response algorithm before execution. A client asking for a future algorithm must also require a signed response and verify the returned envelope's algorithm; an old server can ignore an additive request field and still return Ed25519 or an unsigned response. There is no fallback from an unsupported algorithm to Ed25519 on a current server.
 
+HTTP signed requests accept an optional `Formance-Signature-Algorithm` decimal
+enum header. Absence or `0` preserves Ed25519; an unsupported value is rejected
+before admission, and the signature length follows the selected verifier. The
+header alone selects the signed representation, so it cannot be ignored as an
+ordinary unsigned request. A future nonzero algorithm needs a server upgrade
+before HTTP clients send its header. A pre-upgrade HTTP server can ignore this
+new header, so future clients must verify server support before relying on it;
+the header alone is not a downgrade-proof negotiation with older binaries.
+
 A future client registering a nonzero-algorithm key must check the returned
 `RegisteredSigningKeyLog.algorithm` before trusting the registration: an older
 server can ignore the additive registration field and store a same-sized key as

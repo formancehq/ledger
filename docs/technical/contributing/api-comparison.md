@@ -456,6 +456,7 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | Structured gRPC error codes | ✅ | ✅ | BusinessError with ErrorInfo details |
 | **Security** |
 | Request signing (Ed25519) | ✅ | ❌ | Envelope pattern with signed_payload; the additive algorithm field defaults to Ed25519 for existing clients. Other values are rejected. |
+| HTTP request signature algorithm selector | ✅ | ❌ | Optional `Formance-Signature-Algorithm` decimal enum header; absent or `0` means Ed25519. Unknown values fail before admission and never fall back. The header alone selects the signed wrapper. |
 | Dynamic key management | ✅ | ❌ | Register/revoke/list keys via gRPC API (bootstrap: first key unsigned). Registration carries an algorithm selector; only Ed25519 is currently accepted. |
 | Response signing algorithm selection | ✅ | ❌ | `ApplyRequest.response_signature_algorithm` defaults to the existing Ed25519 behavior; future nonzero values are explicit requirements. `Discovery.response_signing_keys` lists available keys while the singular field remains Ed25519 for older clients. Clients must verify the returned envelope because an older server can ignore the additive request field. |
 | Require signatures | ✅ | ❌ | Optional enforcement via `signing require` API call |

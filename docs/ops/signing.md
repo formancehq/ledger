@@ -99,15 +99,20 @@ body key, `atomic` or `continueOnFailure` selector is accepted. Every operation'
 JWT scope is checked independently of the signing key. See the
 [atomic HTTP contract](../technical/architecture/subsystems/api/http-api.md#atomic-http-apply).
 
-Either signing header activates the signed representation, even if its value is
-empty. Supply both headers exactly once with nonempty values. Without either
-header, the route uses its ordinary unsigned REST body. JSON MIME parameters
+Either required signing header or `Formance-Signature-Algorithm` activates the
+signed representation, even if its value is empty. Supply the key ID and
+signature headers exactly once with nonempty values. The optional algorithm
+header is a decimal protobuf enum number; omit it or send `0` for Ed25519.
+Unknown, malformed or repeated algorithm values return 400, with no fallback.
+The signature length is validated for the selected algorithm. Without any
+signing header, the route uses its ordinary unsigned REST body. JSON MIME parameters
 such as `application/json; charset=utf-8` are accepted.
 
 ```http
 Content-Type: application/json
 Formance-Signing-Key-Id: ops
 Formance-Signature: <standard-base64 Ed25519 signature, 64 decoded bytes>
+Formance-Signature-Algorithm: 0
 ```
 
 The complete body is one JSON document:

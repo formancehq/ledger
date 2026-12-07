@@ -58,6 +58,13 @@ func ValidPublicKey(algorithm signaturepb.Algorithm, publicKey []byte) bool {
 	return ok && v.validPublicKey(publicKey)
 }
 
+// ValidSignature checks the encoded signature length for a supported algorithm.
+func ValidSignature(algorithm signaturepb.Algorithm, signature []byte) bool {
+	v, ok := verifierFor(algorithm)
+
+	return ok && v.validSignature(signature)
+}
+
 // Sign serializes an ApplyBatch and returns a SignedApplyBatch envelope
 // carrying the exact bytes signed by the client. The returned envelope is
 // opaque: the server verifies the signature against payload and then unmarshals
