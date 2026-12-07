@@ -381,6 +381,11 @@ func shellQuoteJoin(args []string) string {
 // go-libs var names are the ones this same operator injects in
 // appendMonitoringEnvVars, so both ends stay in sync.
 //
+// ledgerctl now falls back to these go-libs names itself when no standard
+// endpoint is set. The prologue stays because the operator also execs into
+// pods that still run an older ledgerctl during an upgrade. The standard names
+// it exports take precedence in both versions, so the two never disagree.
+//
 // A configured-but-unreachable collector can still spend up to the 5s flush
 // budget on exit; ledgerExecTimeout is sized above that so it never surfaces as
 // a spurious "context deadline exceeded".
