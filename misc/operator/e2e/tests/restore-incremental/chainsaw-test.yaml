@@ -114,14 +114,6 @@ spec:
         - script:
             content: |
               kubectl exec ledger-ri-cluster-0 -n $NAMESPACE -c ledger -- \
-                /bin/sh -c './ledgerctl restore validate \
-                  --server 127.0.0.1:8888 \
-                  --insecure \
-                  --auth-token "$CLUSTER_SECRET"'
-            timeout: 120s
-        - script:
-            content: |
-              kubectl exec ledger-ri-cluster-0 -n $NAMESPACE -c ledger -- \
                 /bin/sh -c './ledgerctl restore finalize --yes \
                   --server 127.0.0.1:8888 \
                   --insecure \

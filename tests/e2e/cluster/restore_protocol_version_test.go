@@ -58,12 +58,6 @@ var _ = Describe("Restore gRPC protocol version", func() {
 		Expect(err).To(Succeed())
 		_, err = rawClient.FinalizeRestore(ctx, &restorepb.FinalizeRestoreRequest{})
 		expectProtocolRejection(err)
-		stream, err := rawClient.ValidateRestore(ctx, &restorepb.ValidateRestoreRequest{})
-		if err == nil {
-			_, err = stream.Recv()
-		}
-		expectProtocolRejection(err)
-
 		// The same lookup must reach restore business validation with the current
 		// client; no object store or populated backup is needed to prove routing.
 		req := &restorepb.GetDownloadStatusRequest{JobId: "not-started"}

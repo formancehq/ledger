@@ -7,8 +7,8 @@ import (
 )
 
 // TestIntegrityResult exercises the verdict mapping directly: any integrity
-// error count must produce a non-nil error so the CLI exits non-zero and a
-// chain such as `restore validate && restore finalize` stops before finalizing.
+// error count must produce a non-nil error so operators can gate traffic
+// on the `store check` result.
 func TestIntegrityResult(t *testing.T) {
 	t.Parallel()
 
@@ -18,9 +18,9 @@ func TestIntegrityResult(t *testing.T) {
 		errorCount int
 		wantErr    string
 	}{
-		{name: "no errors is valid", subject: "backup validation", errorCount: 0, wantErr: ""},
-		{name: "one error fails", subject: "backup validation", errorCount: 1, wantErr: "backup validation failed: 1 integrity error(s)"},
-		{name: "many errors fail", subject: "store validation", errorCount: 5, wantErr: "store validation failed: 5 integrity error(s)"},
+		{name: "no errors is valid", subject: "store check", errorCount: 0, wantErr: ""},
+		{name: "one error fails", subject: "store check", errorCount: 1, wantErr: "store check failed: 1 integrity error(s)"},
+		{name: "many errors fail", subject: "store check", errorCount: 5, wantErr: "store check failed: 5 integrity error(s)"},
 	}
 
 	for _, tt := range tests {

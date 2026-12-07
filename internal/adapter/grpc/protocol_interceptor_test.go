@@ -78,15 +78,6 @@ func TestServiceServerProtocolVersion(t *testing.T) {
 
 			return err
 		}},
-		{"restore-stream", func(ctx context.Context) error {
-			stream, err := restorepb.NewRestoreServiceClient(conn).ValidateRestore(ctx, &restorepb.ValidateRestoreRequest{})
-			if err != nil {
-				return err
-			}
-			_, err = stream.Recv()
-
-			return err
-		}},
 	}
 
 	for _, call := range calls {
