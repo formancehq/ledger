@@ -158,7 +158,7 @@ func TestReconcileIndexesOldAuditCLIKeepsAttributionPending(t *testing.T) {
 	require.Len(t, commands, 3, "no singleton index needs mutation")
 }
 
-func TestReconcileIndexesCappedAuditAllowsAdditionsWithoutDrops(t *testing.T) {
+func TestReconcileIndexesCappedAuditAllowsSingletonDropsAndAdditions(t *testing.T) {
 	t.Parallel()
 	ledger := &ledgerv1alpha1.Ledger{}
 	ledger.UID = "resource-uid"
@@ -181,10 +181,11 @@ func TestReconcileIndexesCappedAuditAllowsAdditionsWithoutDrops(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.False(t, synced, "incomplete attribution must be retried")
-	require.Len(t, commands, 4)
+	require.Len(t, commands, 5)
 	require.Equal(t, "create", commands[3][1], "a missing desired index must still be created")
 	require.Contains(t, commands[3], "timestamp")
-	require.Equal(t, []string{"reference", "timestamp"}, ledger.Status.AppliedIndexes)
+	require.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "reference"}, commands[4], "only the independently attributed singleton may be dropped")
+	require.Equal(t, []string{"timestamp"}, ledger.Status.AppliedIndexes)
 }
 
 func TestReconcileIndexesAuditFailureDoesNotUseStaleStatus(t *testing.T) {

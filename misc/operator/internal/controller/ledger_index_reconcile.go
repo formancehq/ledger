@@ -138,8 +138,8 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	// audit flags. Keep singleton attribution working until the Ledger rolls.
 	oldAuditCLI := err != nil && (strings.Contains(err.Error(), "unknown flag: --all") || strings.Contains(err.Error(), "unknown flag: --decode-orders") || strings.Contains(err.Error(), "unknown flag: --max-entries"))
 	// An oversized prefix match cannot establish initial ownership, but it
-	// must not prevent unrelated missing indexes from being created forever.
-	// Keep deletion disabled until a complete audit read is possible.
+	// must not prevent independently attributed singleton indexes from being
+	// reconciled or unrelated missing indexes from being created.
 	auditCapped := err != nil && strings.Contains(err.Error(), "--all exceeded --max-")
 	if err != nil && !oldAuditCLI && !auditCapped {
 		return false, err
@@ -193,9 +193,6 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	}
 
 	diff := diffIndexes(desired, actual, applied)
-	if auditCapped {
-		diff.toDrop = nil
-	}
 
 	for _, mi := range diff.toCreate {
 		if _, createErr := exec(append(mi.createArgs(ledgerName), "--idempotency-key", creationPrefix+uuid.NewString())...); createErr != nil {
