@@ -33,28 +33,41 @@ indexes cannot supply a globally sequence-sorted page: `llog` keys are
 `lldt` is optional and may be in backfill. Materializing their results and
 sorting them globally also has unbounded memory and work for broad ranges.
 
-## Derived projection required before bounded-work claims
+## Global sequence projection required before bounded-work claims
 
-A future peer read-store projection can partition global sequences into fixed
-size blocks and store a presence bitmap for each ledger and each log ID, plus
-date min/max and exact date postings within each block. Boolean operations
-combine postings within a block and enumerate set bits in sequence order;
-NOT complements against that block's native-log universe bitmap, including
-system logs. A date range can skip blocks with no overlapping date and check
-exact postings in the rest. The block size bounds working memory. An adversarial
-date distribution may still require visiting many blocks; no strict O(page)
-visit guarantee should be stated until the cost shape is measured and proven.
+The global query's entity key is the native log sequence, never a ledger-local
+log ID. A peer read-store projection needs sequence-valued postings for ledger
+name and local log ID, plus date postings that can be resolved to sequences.
+A log with a local ID shared by another ledger contributes two distinct
+sequence positions to the ID posting. A system log belongs to the native-log
+universe but has no ledger, local ID, or date posting. Boolean operations work
+on sorted sequence sets; NOT subtracts from that universe. Exact-value leaves
+can stream in sequence order. A global date range is not monotone in sequence
+across ledgers, so it must materialize and sort candidates, as other value
+ranges in the current query compiler do. The response page is bounded, but a
+wide date range can use memory and work proportional to its candidates. This
+cost must be measured and documented; no O(page) claim is made.
+
+The existing `llog` and `lldt` keyspaces serve ledger-local compiled queries.
+Removing the ledger from either key would collide on local IDs and would not
+make date-ordered keys sequence-ordered. They can be removed only after those
+readers are migrated to the sequence projection. Their old on-disk encoding
+does not need to be retained if the peer read store is rebuilt safely during
+upgrade; no committed native log, audit record, snapshot, or backup may be
+discarded for that purpose.
 
 The projection is derived peer state, never FSM or audit truth. A migration
 must build it from released RC native logs without deleting or rewriting
-those logs. The indexer would commit block postings and a progress cursor in
-one read-store batch, resume from that cursor after restart, and fold new logs
-while historical backfill runs. Reads must use the current main-store scan
-until a projection readiness certificate covers their fixed main snapshot;
-they must not return a partial indexed page. Query checkpoints need the same
-certificate before their ready marker is published. Cross-cluster restore may
-rebuild this peer projection from restored native logs; a non-empty delta
-restore test must prove that outcome. This plan has not been implemented here.
+those logs. A fresh projection generation starts unready, replays native logs
+from sequence zero, and atomically commits postings with its progress cursor.
+The normal indexer folds new logs into that generation while historical
+backfill catches up; restart resumes from the durable cursor. Reads use the
+current main-store scan until the generation's readiness certificate covers
+their fixed main snapshot, and never return a partial indexed page. Query
+checkpoints need the same certificate before their ready marker is published.
+Cross-cluster restore may rebuild this peer projection from restored native
+logs; a non-empty delta restore test must prove that outcome. This plan has
+not been implemented here.
 
 ## Client and rolling-upgrade impact
 

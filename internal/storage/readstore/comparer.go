@@ -129,6 +129,18 @@ func readStoreSplit(key []byte) int {
 	if key[0] == PrefixInternal {
 		return len(key)
 	}
+	if key[0] == PrefixGlobalLogProperty {
+		switch key[1] {
+		case GlobalLogPropertyLedger:
+			return min(len(key), 2+dal.LedgerNameFixedSize)
+		case GlobalLogPropertyID:
+			return min(len(key), 2+8)
+		case GlobalLogPropertyDate:
+			return min(len(key), 2)
+		default:
+			return len(key)
+		}
+	}
 
 	// Ledger-scoped keys: [prefix_byte][ledger_name padded 64B][...].
 	if len(key) >= ledgerScopedPrefixLen {

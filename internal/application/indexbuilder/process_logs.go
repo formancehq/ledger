@@ -254,6 +254,16 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 
 			ledgerName := applyLog.Apply.GetLedgerName()
 			ledgerLog := applyLog.Apply.GetLog()
+			if applyLog.Apply == nil {
+				_ = batch.Cancel()
+
+				return cursor, historyReplayInvariantf("nil Apply payload")
+			}
+			if err := b.wb.WriteGlobalLogProperties(b.kb, ledgerName, ledgerLog.GetId(), ledgerLog.GetDate().GetData(), log.GetSequence(), ledgerLog != nil); err != nil {
+				_ = batch.Cancel()
+
+				return cursor, err
+			}
 
 			if ledgerLog == nil || ledgerLog.GetData() == nil {
 				continue

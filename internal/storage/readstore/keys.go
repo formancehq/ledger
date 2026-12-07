@@ -27,6 +27,7 @@ const (
 	PrefixTransactionInsertedAt byte = 0x0B // txiat — transaction inserted_at
 	PrefixAccountByAsset        byte = 0x0C // abya — account-by-asset inverted index (asset→account)
 	PrefixTransactionRevertedAt byte = 0x0D // rvat — transaction reverted_at
+	PrefixGlobalLogProperty     byte = 0x0E // global log property postings, keyed by global sequence
 
 	// PrefixInternal groups all non-ledger-scoped keys under a single prefix
 	// so that Comparer.Split can treat them uniformly (full key = prefix).
@@ -65,6 +66,28 @@ const (
 // one ADD/DEL event group per (account, color). A store without this marker
 // predates it and holds per-account touch rows.
 const AccountAssetFormatCells byte = 1
+
+const (
+	GlobalLogPropertyLedger byte = 0x01
+	GlobalLogPropertyID     byte = 0x02
+	GlobalLogPropertyDate   byte = 0x03
+)
+
+// GlobalLogLedgerPrefix groups a ledger's global log sequences. Ledger names
+// are properties here, not the identity of the log or a required query scope.
+func GlobalLogLedgerPrefix(kb *dal.KeyBuilder, ledgerName string) []byte {
+	return kb.Reset().PutByte(PrefixGlobalLogProperty).PutByte(GlobalLogPropertyLedger).
+		PutLedgerNameFixed(ledgerName).Snapshot()
+}
+
+func GlobalLogIDPrefix(kb *dal.KeyBuilder, logID uint64) []byte {
+	return kb.Reset().PutByte(PrefixGlobalLogProperty).PutByte(GlobalLogPropertyID).
+		PutUint64(logID).Snapshot()
+}
+
+func GlobalLogDatePrefix(kb *dal.KeyBuilder) []byte {
+	return kb.Reset().PutByte(PrefixGlobalLogProperty).PutByte(GlobalLogPropertyDate).Snapshot()
+}
 
 // AuditField discriminates the indexed field within the audit-index keyspace.
 const (
