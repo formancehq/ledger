@@ -35,6 +35,10 @@ type leaves[D readstore.Direction] interface {
 	// reader's pin for every entity under prefix.
 	eventResolve(ctx *compileCtx, prefix []byte) (readstore.Iterator[D], error)
 
+	// accountAssetResolve yields every account holding at least one live
+	// account-by-asset cell under prefix at the reader's pin.
+	accountAssetResolve(ctx *compileCtx, prefix []byte) (readstore.Iterator[D], error)
+
 	// prefixScan is an entity-ordered scan of one index prefix.
 	prefixScan(ctx *compileCtx, prefix []byte, entityOffset, entityLen int) (readstore.Iterator[D], error)
 
@@ -71,6 +75,10 @@ func (ascLeaves) accountPrefix(ctx *compileCtx, addrPrefix string) (readstore.It
 
 func (ascLeaves) eventResolve(ctx *compileCtx, prefix []byte) (readstore.Iterator[readstore.Asc], error) {
 	return readstore.NewEventResolveIterator(ctx.indexReader, prefix, ctx.pin)
+}
+
+func (ascLeaves) accountAssetResolve(ctx *compileCtx, prefix []byte) (readstore.Iterator[readstore.Asc], error) {
+	return readstore.NewAccountAssetResolveIterator(ctx.indexReader, prefix, ctx.pin)
 }
 
 func (ascLeaves) prefixScan(ctx *compileCtx, prefix []byte, entityOffset, entityLen int) (readstore.Iterator[readstore.Asc], error) {
@@ -112,6 +120,10 @@ func (descLeaves) accountPrefix(ctx *compileCtx, addrPrefix string) (readstore.I
 
 func (descLeaves) eventResolve(ctx *compileCtx, prefix []byte) (readstore.Iterator[readstore.Desc], error) {
 	return readstore.NewReverseEventResolveIterator(ctx.indexReader, prefix, ctx.pin)
+}
+
+func (descLeaves) accountAssetResolve(ctx *compileCtx, prefix []byte) (readstore.Iterator[readstore.Desc], error) {
+	return readstore.NewReverseAccountAssetResolveIterator(ctx.indexReader, prefix, ctx.pin)
 }
 
 func (descLeaves) prefixScan(ctx *compileCtx, prefix []byte, entityOffset, entityLen int) (readstore.Iterator[readstore.Desc], error) {

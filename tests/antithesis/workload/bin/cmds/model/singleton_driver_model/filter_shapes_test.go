@@ -109,14 +109,14 @@ func TestClassifyRejectedFilter(t *testing.T) {
 	require.True(t, classifyRejectedFilter(filterNot(filterReverted(true)), accounts).rejected)
 }
 
-// A has-asset leaf selects accounts whose volume rows are gone; every other arm,
-// and the complement a Not takes, selects only current accounts.
+// Every arm, has-asset included, selects only current accounts: an address the
+// account scan omits holds no volume cell either.
 func TestHasAssetComposesOverCurrentAccounts(t *testing.T) {
 	t.Parallel()
 
 	ls := buildLedger(t, oracletest.TxReq("world", "acc:1", "USD/2", 1))
 
-	require.True(t, matchAccountFilterIn(ls, filterHasAsset("USD", 2), "gone:1", false) == ls.HasEverAsset("gone:1", "USD", 2))
+	require.False(t, matchAccountFilterIn(ls, filterHasAsset("USD", 2), "gone:1", false))
 	require.False(t, matchAccountFilterIn(ls, filterNot(filterHasAsset("EUR", 2)), "gone:1", false))
 	require.False(t, matchAccountFilterIn(ls, filterAddrPrefix("gone:"), "gone:1", false))
 	require.False(t, matchAccountFilterIn(ls, filterAnd(), "gone:1", false))

@@ -65,7 +65,6 @@ when target-specific gates project it back to the main pin:
 
 - transaction and log membership use `query.MainHorizonKeep`;
 - account metadata and has-asset membership resolve events at the pin;
-  RC.5 first-touch rows remain readable as synthetic ADD events;
 - folded account membership retains the documented purged-address exception;
 - schema and `IndexVersionState` come from their owning pinned views.
 
@@ -83,12 +82,17 @@ non-empty ledger, and fold a later live touch at sequence 10 before backfill
 reaches 5. The writer must retain both ADD event keys; direct read-store
 resolution at pin 5 must find the earlier event. A query pinned before
 `CreateIndex` cannot use that index even if the touch predates its creation.
-On an RC.5 store, also
-verify that an eight-byte first-touch row resolves as an ADD at its stored
-sequence, that the live GC converts it atomically without changing admissible
-reads, and that frozen checkpoint copies remain readable through the dual
-reader. See `TestAccountAssetBackfillRepairsLaterLiveFirstTouch` and
-`TestAccountAssetLegacyRowsResolveAndMigrate` for regression seams.
+Membership is per held cell: an evicted cell resolves to DEL without hiding
+another color of the same account, and an EPHEMERAL cell funded and drained in
+one proposal resolves exactly as when the drain comes in a later proposal. A
+read store without the account-asset format marker must be rebuilt at boot
+before any `has asset` read is served, and a frozen checkpoint without the
+marker must refuse `has asset`. See
+`TestAccountAssetBackfillRepairsLaterLiveFirstTouch`,
+`TestAccountAssetMembershipFollowsHeldCells`,
+`TestNewUpgradesAccountAssetFormat`,
+`TestBootRebuildsAccountAssetIndexAfterFormatUpgrade` and
+`TestCompile_AccountHasAsset_RefusesUnmarkedReadIndex` for regression seams.
 
 ### Generated history classification and readiness
 
@@ -241,11 +245,20 @@ See [LedgerInfo](../architecture/subsystems/api/ledger-info.md).
 
 Current account memberships and immutable transaction mappings have different
 lifetimes. Live folding, generic replay and fast postings backfill exclude
-TRANSIENT cells from both, but purged/ephemeral cells only from current has-asset
-membership. Exercise draining, same-log net-zero and compensating transactions,
-including partial asset/color purges, with independent expected role mappings.
-TRANSIENT negative controls must use source and destination addresses without
-valid postings sharing their historical or has-asset keys. Keep a valid colored
+from both every TRANSIENT cell that has no persisted row when the proposal
+touches it: one never persisted, or one already drained and purged. A cell
+persisted before its account type became TRANSIENT follows the EPHEMERAL rule
+only while that row exists: it is indexed in both and stays a has-asset member
+until drained, and later proposals touching the purged cell are excluded
+again. Purged/ephemeral cells end current has-asset membership (a DEL event)
+but keep the transaction mappings already written.
+Exercise draining, same-log net-zero and compensating transactions, including
+partial asset/color purges and an account funded before it was retyped to
+TRANSIENT, then drained and touched again, with independent expected role
+mappings.
+TRANSIENT negative controls must use source and destination addresses with no
+persisted cell at that point and no valid postings sharing their
+historical or has-asset keys. Keep a valid colored
 posting on an otherwise excluded address as a positive control in each mode.
 This contract does not require complete current-account lifecycle cleanup.
 

@@ -3,44 +3,22 @@ package readstore
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 
-	"github.com/formancehq/invariants"
-
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
+	"github.com/cockroachdb/pebble/v2"
 )
 
 // indexEventRow is one decoded row in an event-backed read index. group aliases
 // the key and must be copied before advancing a Pebble iterator.
 type indexEventRow struct {
-	group  []byte
-	seq    uint64
-	op     byte
-	legacy bool
-}
-
-type indexEventRowSource interface {
-	Key() []byte
-	Value() []byte
+	group []byte
+	seq   uint64
+	op    byte
 }
 
 // parseIndexEventRow is the shared row decoder for forward and reverse pin
-// resolution. Account-by-asset also accepts RC.5 first-touch rows; all other
-// event zones use the common event suffix directly and do not read the value.
-func parseIndexEventRow(source indexEventRowSource, prefixLen int) (indexEventRow, bool) {
-	key := source.Key()
-	if len(key) == 0 {
-		return indexEventRow{}, false
-	}
-
-	if key[0] == PrefixAccountByAsset {
-		group, seq, legacy, ok := parseAccountAssetKey(source, prefixLen)
-		if !ok {
-			return indexEventRow{}, false
-		}
-
-		return indexEventRow{group: group, seq: seq, op: IndexEventAdd, legacy: legacy}, true
-	}
-
+// resolution and event GC. Every event zone uses the common suffix.
+func parseIndexEventRow(key []byte, prefixLen int) (indexEventRow, bool) {
 	group, seq, op, ok := parseEventKey(key, prefixLen)
 	if !ok {
 		return indexEventRow{}, false
@@ -69,45 +47,17 @@ func parseEventKey(key []byte, prefixLen int) (group []byte, seq uint64, op byte
 	return rest[:tpos], binary.BigEndian.Uint64(rest[tpos+1 : tpos+9]), rest[tpos+9], true
 }
 
-// parseAccountAssetKey accepts both the RC.5 first-touch row and the event
-// form. The old row's eight-byte value is a synthetic ADD at that sequence.
-// Its key sorts immediately before the event keys for the same account.
-// TODO: Remove the plain-row branch and its value decoder only after supported
-// upgrades, restores, and retained query checkpoints can no longer expose
-// RC.5 account-by-asset rows. Live GC completion alone is insufficient.
-func parseAccountAssetKey(source indexEventRowSource, prefixLen int) (group []byte, seq uint64, legacy bool, ok bool) {
-	key := source.Key()
-	if len(key) <= prefixLen || key[0] != PrefixAccountByAsset {
-		return nil, 0, false, false
-	}
-	account := key[prefixLen:]
-	if bytes.IndexByte(account, indexEventTerminator) >= 0 {
-		// The event suffix format is shared with metadata; this index only
-		// permits ADD because a historical asset touch is never revoked.
-		group, seq, op, valid := parseEventKey(key, prefixLen)
-
-		return group, seq, false, valid && op == IndexEventAdd
-	}
-	value := source.Value()
-	if len(value) != 8 || invariants.ValidateLedgerAccountAddress(string(account)) != nil {
-		return nil, 0, false, false
+// accountAssetCellRow decodes the row the raw iterator rests on after a move
+// that returned valid, and reports whether it belongs to cell.
+func accountAssetCellRow(iter *pebble.Iterator, valid bool, prefixLen int, cell []byte) (indexEventRow, bool, error) {
+	if !valid {
+		return indexEventRow{}, false, iter.Error()
 	}
 
-	return account, binary.BigEndian.Uint64(value), true, true
-}
-
-// accountAssetPrefixLen locates the precision byte after the asset base. GC
-// scans the entire zone, unlike a query whose prefix is already known.
-func accountAssetPrefixLen(key []byte) (int, bool) {
-	const assetStart = 1 + dal.LedgerNameFixedSize
-	if len(key) <= assetStart || key[0] != PrefixAccountByAsset {
-		return 0, false
+	row, ok := parseIndexEventRow(iter.Key(), prefixLen)
+	if !ok {
+		return indexEventRow{}, false, fmt.Errorf("malformed account-asset event key %x", iter.Key())
 	}
-	end := bytes.IndexByte(key[assetStart:], 0)
-	if end < 0 {
-		return 0, false
-	}
-	prefixLen := assetStart + end + 2 // NUL plus precision
 
-	return prefixLen, len(key) > prefixLen
+	return row, bytes.Equal(row.group, cell), nil
 }

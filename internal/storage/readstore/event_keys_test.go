@@ -1,6 +1,7 @@
 package readstore
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 
@@ -9,36 +10,19 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-type eventRowFixture struct {
-	key        []byte
-	value      []byte
-	valueReads int
-}
-
-func (f *eventRowFixture) Key() []byte { return f.key }
-func (f *eventRowFixture) Value() []byte {
-	f.valueReads++
-
-	return f.value
-}
-
 func TestParseIndexEventRowAcrossZones(t *testing.T) {
 	t.Parallel()
 
 	kb := dal.NewKeyBuilder()
 	assetPrefix := AccountByAssetPrefix(kb, "ledger", "USD", 2)
-	legacyKey := legacyAccountAssetKey(kb, "a")
 	tests := []struct {
-		name           string
-		key            []byte
-		value          []byte
-		prefixLen      int
-		wantGroup      []byte
-		wantSeq        uint64
-		wantOp         byte
-		wantLegacy     bool
-		wantOK         bool
-		wantValueReads int
+		name      string
+		key       []byte
+		prefixLen int
+		wantGroup []byte
+		wantSeq   uint64
+		wantOp    byte
+		wantOK    bool
 	}{
 		{
 			name:      "metadata DEL",
@@ -51,24 +35,19 @@ func TestParseIndexEventRowAcrossZones(t *testing.T) {
 			prefixLen: 1, wantGroup: []byte("b"), wantSeq: 7, wantOp: IndexEventAdd, wantOK: true,
 		},
 		{
-			name:      "account asset event",
-			key:       AccountByAssetEventKey(kb, "ledger", "USD", 2, "a", 9),
-			prefixLen: len(assetPrefix), wantGroup: []byte("a"), wantSeq: 9, wantOp: IndexEventAdd, wantOK: true,
+			name:      "account asset colored ADD",
+			key:       bytes.Clone(AccountByAssetEventKey(kb, "ledger", "USD", 2, "a", "RED", 9, IndexEventAdd)),
+			prefixLen: len(assetPrefix), wantGroup: []byte("a\x00RED"), wantSeq: 9, wantOp: IndexEventAdd, wantOK: true,
 		},
 		{
-			name: "account asset legacy row",
-			key:  legacyKey, value: binary.BigEndian.AppendUint64(nil, 11),
-			prefixLen: len(assetPrefix), wantGroup: []byte("a"), wantSeq: 11, wantOp: IndexEventAdd,
-			wantLegacy: true, wantOK: true, wantValueReads: 1,
+			name:      "account asset uncolored DEL",
+			key:       bytes.Clone(AccountByAssetEventKey(kb, "ledger", "USD", 2, "a", "", 11, IndexEventDel)),
+			prefixLen: len(assetPrefix), wantGroup: []byte("a\x00"), wantSeq: 11, wantOp: IndexEventDel, wantOK: true,
 		},
 		{
-			name:      "account asset DEL rejected",
-			key:       eventKey(assetPrefix, []byte("a"), 9, IndexEventDel),
+			name:      "unknown op rejected",
+			key:       eventKey(assetPrefix, []byte("a\x00"), 9, 0x02),
 			prefixLen: len(assetPrefix),
-		},
-		{
-			name: "malformed legacy stamp rejected",
-			key:  legacyKey, value: []byte{1}, prefixLen: len(assetPrefix), wantValueReads: 1,
 		},
 	}
 
@@ -76,10 +55,8 @@ func TestParseIndexEventRowAcrossZones(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			fixture := &eventRowFixture{key: test.key, value: test.value}
-			row, ok := parseIndexEventRow(fixture, test.prefixLen)
+			row, ok := parseIndexEventRow(test.key, test.prefixLen)
 			require.Equal(t, test.wantOK, ok)
-			require.Equal(t, test.wantValueReads, fixture.valueReads)
 			if !ok {
 				require.Equal(t, indexEventRow{}, row)
 
@@ -89,7 +66,6 @@ func TestParseIndexEventRowAcrossZones(t *testing.T) {
 			require.Equal(t, test.wantGroup, row.group)
 			require.Equal(t, test.wantSeq, row.seq)
 			require.Equal(t, test.wantOp, row.op)
-			require.Equal(t, test.wantLegacy, row.legacy)
 		})
 	}
 }
@@ -100,18 +76,15 @@ func BenchmarkParseIndexEventRow(b *testing.B) {
 	for _, test := range []struct {
 		name      string
 		key       []byte
-		value     []byte
 		prefixLen int
 	}{
-		{"metadata", eventKey([]byte{PrefixMetadataIndex}, []byte("accounts:alice"), 42, IndexEventAdd), nil, 1},
-		{"asset event", AccountByAssetEventKey(kb, "ledger", "USD", 2, "accounts:alice", 42), nil, len(assetPrefix)},
-		{"RC.5 asset row", legacyAccountAssetKey(kb, "accounts:alice"), binary.BigEndian.AppendUint64(nil, 42), len(assetPrefix)},
+		{"metadata", eventKey([]byte{PrefixMetadataIndex}, []byte("accounts:alice"), 42, IndexEventAdd), 1},
+		{"asset event", bytes.Clone(AccountByAssetEventKey(kb, "ledger", "USD", 2, "accounts:alice", "", 42, IndexEventAdd)), len(assetPrefix)},
 	} {
 		b.Run(test.name, func(b *testing.B) {
-			source := &eventRowFixture{key: test.key, value: test.value}
 			b.ReportAllocs()
 			for b.Loop() {
-				row, ok := parseIndexEventRow(source, test.prefixLen)
+				row, ok := parseIndexEventRow(test.key, test.prefixLen)
 				if !ok || row.seq != 42 {
 					b.Fatal("event row did not decode")
 				}

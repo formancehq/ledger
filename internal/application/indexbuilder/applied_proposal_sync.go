@@ -244,7 +244,7 @@ func (s *appliedProposalSync) close() error {
 // carried so the key matches the (account, asset, color) tuple isExcluded looks
 // up from each posting — dropping it would leave stale index rows for colored
 // evictions and wrongly exclude uncolored postings sharing the (account, asset).
-// Both categories are excluded from current-state memberships. Historical
+// Both categories end the cell's has-asset membership. Historical
 // account-to-transaction mappings must survive either kind of eviction.
 //
 // Empty when the order that produced the log evicted nothing.
@@ -276,18 +276,23 @@ type ledgerLogWithPurgedVolumes interface {
 	GetEphemeralVolumes() []*commonpb.TouchedVolume
 }
 
-// postingExclusions separates current account memberships from immutable
-// transaction history. Both sets are keyed by the full account/asset/color cell.
-// A nil pointer means that neither kind of membership is excluded.
+// postingExclusions classifies the cells a log's postings touch. Both sets are
+// keyed by the full account/asset/color cell; they are disjoint because the FSM
+// assigns each cell one end-of-proposal outcome. A nil pointer means no cell is
+// transient or evicted.
 type postingExclusions struct {
-	current    map[domain.AccountAssetKey]struct{}
-	historical map[domain.AccountAssetKey]struct{}
+	// transient cells are never written: they produce neither has-asset events
+	// nor transaction address mappings.
+	transient map[domain.AccountAssetKey]struct{}
+	// evicted cells were purged when the proposal committed: has-asset records
+	// them as no longer held, while address mappings keep their history.
+	evicted map[domain.AccountAssetKey]struct{}
 }
 
 // excludedForLog is shared by live folding, generic replay and fast postings
-// backfill. Only TRANSIENT cells are excluded from historical mappings;
-// EPHEMERAL eviction also excludes the cell from current has-asset membership.
-// mergeExcluded never mutates the proposal's cached transient set.
+// backfill. The FSM stamps an eviction on every log of the proposal that
+// touched the cell, so a cell funded and drained within one proposal is never
+// recorded as held, as when the drain comes in a later proposal.
 func (s *appliedProposalSync) excludedForLog(logSeq uint64, ledger string, log ledgerLogWithPurgedVolumes) *postingExclusions {
 	var transient map[domain.AccountAssetKey]struct{}
 	if s != nil {
@@ -295,28 +300,7 @@ func (s *appliedProposalSync) excludedForLog(logSeq uint64, ledger string, log l
 	}
 
 	return &postingExclusions{
-		current:    mergeExcluded(transient, extractPurgedVolumes(log)),
-		historical: transient,
+		transient: transient,
+		evicted:   extractPurgedVolumes(log),
 	}
-}
-
-// mergeExcluded unions two (account, asset, color) exclusion sets without mutating
-// either. The result is nil only when both inputs are empty.
-func mergeExcluded(a, b map[domain.AccountAssetKey]struct{}) map[domain.AccountAssetKey]struct{} {
-	if len(a) == 0 {
-		return b
-	}
-	if len(b) == 0 {
-		return a
-	}
-
-	out := make(map[domain.AccountAssetKey]struct{}, len(a)+len(b))
-	for k := range a {
-		out[k] = struct{}{}
-	}
-	for k := range b {
-		out[k] = struct{}{}
-	}
-
-	return out
 }

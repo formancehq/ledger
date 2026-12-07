@@ -294,19 +294,19 @@ func TestIndexPostingAddressMappingsSkipsExcludedAccounts(t *testing.T) {
 
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 42, "transient:source", "kept:dest", "USD", "",
-		true, true, true, &postingExclusions{current: excludedVolumes, historical: excludedVolumes},
+		true, true, true, &postingExclusions{transient: excludedVolumes},
 	))
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 43, "kept:source", "transient:dest", "USD", "",
-		true, true, true, &postingExclusions{current: excludedVolumes, historical: excludedVolumes},
+		true, true, true, &postingExclusions{transient: excludedVolumes},
 	))
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 44, "shared:account", "kept:dest", "USD", "",
-		true, true, true, &postingExclusions{current: excludedVolumes, historical: excludedVolumes},
+		true, true, true, &postingExclusions{transient: excludedVolumes},
 	))
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 45, "shared:account", "kept:dest", "EUR", "",
-		true, true, true, &postingExclusions{current: excludedVolumes, historical: excludedVolumes},
+		true, true, true, &postingExclusions{transient: excludedVolumes},
 	))
 	require.NoError(t, b.wb.Flush())
 
@@ -350,11 +350,11 @@ func TestIndexPostingAddressMappingsSkipsExcludedAccounts(t *testing.T) {
 	)))
 }
 
-// scanAccountByAsset returns the set of accounts recorded in the
-// account-by-asset index for (ledger, assetBase, precision).
+// scanAccountByAssetAtPin returns the accounts holding a cell of the prefix's
+// asset at pin, in account order.
 func scanAccountByAssetAtPin(t *testing.T, store *readstore.Store, prefix []byte, pin uint64) []string {
 	t.Helper()
-	iter, err := readstore.NewEventResolveIterator(store.DB(), prefix, pin)
+	iter, err := readstore.NewAccountAssetResolveIterator(store.DB(), prefix, pin)
 	require.NoError(t, err)
 	defer iter.Close()
 	var accounts []string
@@ -366,10 +366,12 @@ func scanAccountByAssetAtPin(t *testing.T, store *readstore.Store, prefix []byte
 	return accounts
 }
 
+// scanAccountByAsset returns the accounts currently holding a cell of
+// (ledger, assetBase, precision).
 func scanAccountByAsset(t *testing.T, store *readstore.Store, ledger, assetBase string, precision uint8) map[string]struct{} {
 	t.Helper()
 	prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), ledger, assetBase, precision)
-	iter, err := readstore.NewEventResolveIterator(store.DB(), prefix, ^uint64(0))
+	iter, err := readstore.NewAccountAssetResolveIterator(store.DB(), prefix, ^uint64(0))
 	require.NoError(t, err)
 	defer iter.Close()
 	out := make(map[string]struct{})
@@ -633,7 +635,7 @@ func TestIndexPostingAddressMappingsAccountByAssetExcludesTransient(t *testing.T
 
 	require.NoError(t, b.indexPostingAddressMappings(
 		b.kb, cfg, "test", 1, "accounts:alice", "accounts:bob", "USD/2", "",
-		false, false, false, &postingExclusions{current: excludedVolumes},
+		false, false, false, &postingExclusions{transient: excludedVolumes},
 	))
 	require.NoError(t, b.wb.Flush())
 

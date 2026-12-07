@@ -109,10 +109,10 @@ func TestGenAccountAssetFilterAssetOnly(t *testing.T) {
 	}, hegel.WithTestCases(1), hegel.WithDatabase(""), hegel.WithBackend(hegel.BackendURandom))
 }
 
-// TestAssetWindow checks the ever-touched account set and the has-asset page
-// window: every account a USD/2 posting touched (both sides, including the
-// source world) appears, ordered by address, with the exclusive cursor and
-// reverse applied — and an account that only touched a different asset does not.
+// TestAssetWindow checks the asset-holder set and the has-asset page window:
+// every account holding a USD/2 cell (both posting sides, including the source
+// world) appears, ordered by address, with the exclusive cursor and reverse
+// applied — and an account holding only a different asset does not.
 func TestAssetWindow(t *testing.T) {
 	t.Parallel()
 
@@ -122,10 +122,10 @@ func TestAssetWindow(t *testing.T) {
 		oracletest.TxReq("world", "acc:3", "EUR/2", 5),
 	)
 
-	// Ever-touched USD/2: acc:1, acc:2, world (source of both). acc:3 only EUR.
-	require.Equal(t, []string{"acc:1", "acc:2", "world"}, ls.EverAssetAccounts("USD", 2))
-	require.Equal(t, []string{"acc:3", "world"}, ls.EverAssetAccounts("EUR", 2))
-	require.Empty(t, ls.EverAssetAccounts("USD", 4)) // precision must match
+	// USD/2 holders: acc:1, acc:2, world (source of both). acc:3 only EUR.
+	require.Equal(t, []string{"acc:1", "acc:2", "world"}, ls.AssetHolders("USD", 2))
+	require.Equal(t, []string{"acc:3", "world"}, ls.AssetHolders("EUR", 2))
+	require.Empty(t, ls.AssetHolders("USD", 4)) // precision must match
 
 	// Full window, forward.
 	require.Equal(t, []string{"acc:1", "acc:2", "world"},

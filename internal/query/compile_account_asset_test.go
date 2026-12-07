@@ -104,7 +104,7 @@ func TestCompile_AccountHasAsset_PrefixScan(t *testing.T) {
 		{"accounts:bob", "USD", 2},
 		{"accounts:carol", "EUR", 2},
 	} {
-		key := readstore.AccountByAssetEventKey(kb, ledgerName, seed.assetBase, seed.precision, seed.account, 1)
+		key := readstore.AccountByAssetEventKey(kb, ledgerName, seed.assetBase, seed.precision, seed.account, "", 1, readstore.IndexEventAdd)
 		require.NoError(t, batch.SetBytes(key, nil))
 	}
 	require.NoError(t, batch.Commit())
@@ -167,7 +167,7 @@ func TestCompile_AccountHasAsset_PinExcludesLaterFirstTouch(t *testing.T) {
 		{"accounts:early", 5},
 		{"accounts:late", 9},
 	} {
-		key := readstore.AccountByAssetEventKey(kb, ledgerName, "USD", 2, seed.account, seed.seq)
+		key := readstore.AccountByAssetEventKey(kb, ledgerName, "USD", 2, seed.account, "", seed.seq, readstore.IndexEventAdd)
 		require.NoError(t, batch.SetBytes(key, nil))
 	}
 	require.NoError(t, batch.Commit())
@@ -294,4 +294,42 @@ func TestCompile_RevertedAt_PinExcludesLaterRevert(t *testing.T) {
 		"a revert folded past the pin must be invisible to the pinned read")
 	require.Equal(t, []uint64{7, 8}, scan(9),
 		"a pin covering both stamps serves both reverts")
+}
+
+// A read index without the per-cell format marker, such as a query checkpoint
+// taken before the upgrade, refuses has-asset rather than serving touch rows
+// that cannot answer membership.
+func TestCompile_AccountHasAsset_RefusesUnmarkedReadIndex(t *testing.T) {
+	t.Parallel()
+
+	const ledgerName = "ledger1"
+
+	logger := logging.FromContext(logging.TestingContext())
+	store, err := readstore.New(t.TempDir(), logger, readstore.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	batch := store.NewBatch()
+	require.NoError(t, batch.DeleteKey(readstore.AccountAssetFormatKey()))
+	require.NoError(t, batch.Commit())
+
+	assetID := indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET)
+	_, err = query.Compile(accountHasAssetFilter("USD", 2), query.CompileOptions{
+		IndexReader: store.DB(),
+		KeyBuilder:  dal.NewKeyBuilder(),
+		Target:      commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS,
+		LedgerName:  ledgerName,
+		LedgerInfo:  &commonpb.LedgerInfo{Name: ledgerName},
+		IndexRegistry: staticIndexLookup{
+			indexes.KeyFor(ledgerName, assetID): {Ledger: ledgerName, Id: assetID},
+		},
+		IndexVersionFor: func(string) (readstore.ResolvedIndexVersion, bool, error) {
+			return readstore.ResolvedIndexVersion{Version: 1, BindingKnown: true}, true, nil
+		},
+		MainReader: store.DB(),
+		Pin:        1,
+	})
+	var notFound *domain.ErrIndexNotFound
+	require.ErrorAs(t, err, &notFound)
+	require.Contains(t, notFound.Index, "create a new query checkpoint")
 }

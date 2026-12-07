@@ -3,7 +3,6 @@ package readstore
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -131,7 +130,10 @@ func TestGCEventZone(t *testing.T) {
 
 	// The survivors are exactly: live@25(ADD), old@10(ADD), span@10(ADD), span@40(DEL).
 	remaining := 0
-	it, err := s.DB().NewIter(nil)
+	it, err := s.DB().NewIter(&pebble.IterOptions{
+		LowerBound: []byte{PrefixMetadataIndex},
+		UpperBound: IncrementBytes([]byte{PrefixMetadataIndex}),
+	})
 	require.NoError(t, err)
 	defer func() { _ = it.Close() }()
 	for it.First(); it.Valid(); it.Next() {
@@ -196,7 +198,7 @@ func TestGCEventZone_HotGroupAndLateBackfill(t *testing.T) {
 			return EntityExistsEventKeyV(kb, "l", NamespaceAccount, "k", 1, false, []byte("a"), seq, IndexEventAdd)
 		}},
 		{"asset", PrefixAccountByAsset, func(kb *dal.KeyBuilder, seq uint64) []byte {
-			return AccountByAssetEventKey(kb, "l", "USD", 2, "accounts:a", seq)
+			return AccountByAssetEventKey(kb, "l", "USD", 2, "accounts:a", "", seq, IndexEventAdd)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -286,7 +288,7 @@ func BenchmarkGCEventZone_HotAssetSlice(b *testing.B) {
 		kb := dal.NewKeyBuilder()
 		batch := db.NewBatch()
 		for seq := uint64(1); seq <= 100_000; seq++ {
-			if err := batch.Set(AccountByAssetEventKey(kb, "l", "USD", 2, "accounts:hot", seq), nil, nil); err != nil {
+			if err := batch.Set(AccountByAssetEventKey(kb, "l", "USD", 2, "accounts:hot", "", seq, IndexEventAdd), nil, nil); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -310,64 +312,4 @@ func BenchmarkGCEventZone_HotAssetSlice(b *testing.B) {
 		}
 		b.StartTimer()
 	}
-}
-
-// Measure a full live-store migration of many distinct RC.5 membership rows.
-// The seed and flush are outside the timer; run with -benchtime=1x.
-func BenchmarkGCEventZone_LegacyAssetMigration(b *testing.B) {
-	const rows = 100_000
-	var totalRows, totalSlices int
-	for b.Loop() {
-		b.StopTimer()
-		store, err := New(b.TempDir(), logging.NopZap(), DefaultConfig())
-		if err != nil {
-			b.Fatal(err)
-		}
-		kb := dal.NewKeyBuilder()
-		seed := store.DB().NewBatch()
-		for i := range rows {
-			account := fmt.Sprintf("accounts:%06d", i)
-			key := legacyAccountAssetKey(kb, account)
-			if err := seed.Set(key, []byte{0, 0, 0, 0, 0, 0, 0, 1}, nil); err != nil {
-				b.Fatal(err)
-			}
-		}
-		if err := seed.Commit(pebble.NoSync); err != nil {
-			b.Fatal(err)
-		}
-		if err := seed.Close(); err != nil {
-			b.Fatal(err)
-		}
-		if err := store.DB().Flush(); err != nil {
-			b.Fatal(err)
-		}
-
-		b.StartTimer()
-		var resume []byte
-		converted, slices := 0, 0
-		for {
-			changed, next, err := GCEventZone(store.DB(), PrefixAccountByAsset, resume, 2, 4096)
-			if err != nil {
-				b.Fatal(err)
-			}
-			converted += changed
-			slices++
-			if next == nil {
-				break
-			}
-			resume = next
-		}
-		b.StopTimer()
-		if converted != rows {
-			b.Fatalf("converted %d of %d legacy rows", converted, rows)
-		}
-		totalRows += converted
-		totalSlices += slices
-		if err := store.Close(); err != nil {
-			b.Fatal(err)
-		}
-		b.StartTimer()
-	}
-	b.ReportMetric(float64(totalRows)/b.Elapsed().Seconds(), "rows/s")
-	b.ReportMetric(float64(totalSlices)/float64(b.N), "slices/op")
 }
