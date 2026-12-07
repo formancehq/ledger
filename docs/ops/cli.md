@@ -40,8 +40,8 @@ plugin deletes only the Cluster CR, leaving claim removal to retention policy.
 Releases publish platform archives on
 [GitHub](https://github.com/formancehq/ledger/releases):
 
-- Linux/macOS: `ledger_<version>_linux-amd64.tar.gz`, `ledger_<version>_darwin-arm64.tar.gz`, and the corresponding architectures. These archives contain `ledger-server` and `ledgerctl`.
-- Windows: `ledger_<version>_windows-amd64.zip` and `ledger_<version>_windows-arm64.zip`. These archives contain `ledgerctl.exe` only.
+- Linux/macOS: `ledger_<version>_linux-amd64.tar.gz`, `ledger_<version>_darwin-arm64.tar.gz`, and the corresponding architectures. These archives contain `ledger-server`, `ledgerctl`, and `ledger-pebble`.
+- Windows: `ledger_<version>_windows-amd64.zip` and `ledger_<version>_windows-arm64.zip`. These archives contain `ledgerctl.exe` and `ledger-pebble.exe`.
 
 `<version>` is the release tag, for example `ledger_v3.0.0-beta.0_darwin-arm64.tar.gz`,
 or, for nightly builds, the SemVer development version of the commit, for example
@@ -60,18 +60,19 @@ just build-client
 
 # Or directly with Go
 go build -o build/ledgerctl ./cmd/ledgerctl
+go build -o build/ledger-pebble ./cmd/ledger-pebble
 ```
 
 ## Offline Pebble inspection
 
-`ledgerctl pebble` exposes the Pebble tool's `db`, `find`, `lsm`, `manifest`,
+`ledger-pebble` exposes the Pebble tool's `db`, `find`, `lsm`, `manifest`,
 `remotecat`, `sstable`, `wal`, and `blob` commands. For example, run
-`ledgerctl pebble db lsm <data-directory>/live` to inspect the offline main database.
+`ledger-pebble db lsm <data-directory>/live` to inspect the offline main database.
 For Ledger's secondary databases, use `<data-directory>/read-indexes/readindex`
 with the default read-index directory, or `<configured-read-index-dir>/readindex`
 when `--read-index-dir` is set. The usage database path is
 `<data-directory>/usage/usagedb`.
-Run `ledgerctl pebble --help` or a nested command's `--help` for its flags.
+Run `ledger-pebble --help` or a nested command's `--help` for its flags.
 
 The tool opens databases read-only by default, but some subcommands explicitly
 modify files or databases. Use a copy or checkpoint for investigation, and

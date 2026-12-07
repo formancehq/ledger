@@ -8,6 +8,7 @@ WORKDIR /app
 ARG TARGETPLATFORM
 COPY $TARGETPLATFORM/ledger-server .
 COPY $TARGETPLATFORM/ledgerctl .
+COPY $TARGETPLATFORM/ledger-pebble .
 RUN mkdir -p /usr/share/bash-completion/completions && \
     ./ledgerctl completion bash > /usr/share/bash-completion/completions/ledgerctl
 ENTRYPOINT ["./ledger-server"]

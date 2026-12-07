@@ -52,6 +52,29 @@ builds:
   - amd64
   - arm64
 
+- binary: ledger-pebble
+  id: ledger-pebble
+  main: ./cmd/ledger-pebble
+  env:
+  - CGO_ENABLED=0
+  goos:
+  - linux
+  - darwin
+  goarch:
+  - amd64
+  - arm64
+
+- binary: ledger-pebble
+  id: ledger-pebble-windows
+  main: ./cmd/ledger-pebble
+  env:
+  - CGO_ENABLED=0
+  goos:
+  - windows
+  goarch:
+  - amd64
+  - arm64
+
 - binary: ledgerctl
   id: ledgerctl-windows
   main: ./cmd/ledgerctl
@@ -111,6 +134,7 @@ archives:
   ids:
   - ledger-server
   - ledgerctl
+  - ledger-pebble
   formats:
   - tar.gz
   name_template: '{{ .ProjectName }}_{{ if or (not .IsNightly) (index .Env "DEV_VERSION") }}v{{ end }}{{ .Version }}_{{ .Os }}-{{ .Arch }}'
@@ -118,6 +142,7 @@ archives:
 - id: ledger-windows
   ids:
   - ledgerctl-windows
+  - ledger-pebble-windows
   formats:
   - zip
   name_template: '{{ .ProjectName }}_{{ if or (not .IsNightly) (index .Env "DEV_VERSION") }}v{{ end }}{{ .Version }}_{{ .Os }}-{{ .Arch }}'
@@ -159,6 +184,7 @@ dockers_v2:
   ids:
   - ledger-server
   - ledgerctl
+  - ledger-pebble
   dockerfile: build.Dockerfile
   images:
   - "{{ .Env.IMAGE_REPOSITORY }}"
