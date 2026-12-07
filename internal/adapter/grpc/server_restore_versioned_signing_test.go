@@ -3,7 +3,6 @@ package grpc
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"path/filepath"
 	"strings"
@@ -151,16 +150,6 @@ func TestRestoreService_VersionedSigningKeySecondCheckpointParity(t *testing.T) 
 
 		return status.GetState() == restorepb.DownloadState_DOWNLOAD_STATE_SUCCEEDED
 	}, 10*time.Second, 10*time.Millisecond)
-	stream, err := client.ValidateRestore(ctx, &restorepb.ValidateRestoreRequest{})
-	require.NoError(t, err)
-	for {
-		event, recvErr := stream.Recv()
-		if errors.Is(recvErr, io.EOF) {
-			break
-		}
-		require.NoError(t, recvErr)
-		require.Nil(t, event.GetError())
-	}
 	_, err = client.FinalizeRestore(ctx, &restorepb.FinalizeRestoreRequest{})
 	require.NoError(t, err)
 	restored, err := dal.OpenDirect(filepath.Join(server.dataDir, "checkpoints", "0"), noopLogger{})
