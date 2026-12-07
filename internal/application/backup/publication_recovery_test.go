@@ -151,7 +151,8 @@ func TestPublicationRecoveryRejectsCorruptPreparedManifest(t *testing.T) {
 	job.PublicationIntent.PreparedManifestSha256 = digest
 	job.PublicationIntent.PreparedManifestSize = size
 	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey("bucket"), manifest))
-	require.NoError(t, storage.PutFile(t.Context(), key, bytes.NewReader([]byte("corrupt")), 7))
+	corrupt := bytes.Repeat([]byte("x"), len(data))
+	require.NoError(t, storage.PutFile(t.Context(), key, bytes.NewReader(corrupt), int64(len(corrupt))))
 	proposer := NewMockProposer(gomock.NewController(t))
 	require.ErrorContains(t, NewCleanup(nil, proposer, nil, nil, logging.Testing()).reconcilePublicationWithStorage(t.Context(), job, storage), "SHA-256 mismatch")
 }
