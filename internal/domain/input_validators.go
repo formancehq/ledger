@@ -19,6 +19,33 @@ var admissionInputValidators = ledgerproto.NewInputValidators(map[string]ledgerp
 
 		return ValidateOrderMetadataShape(order)
 	},
+	raftcmdpb.LedgerApplyOrderInputValidator: func(message googleproto.Message) ledgerproto.ValidationError {
+		apply, ok := message.(*raftcmdpb.LedgerApplyOrder)
+		if !ok {
+			return &ledgerproto.InputValidatorUnavailable{Name: raftcmdpb.LedgerApplyOrderInputValidator + ": expected LedgerApplyOrder"}
+		}
+
+		return ValidateLedgerApplyInputShape(apply)
+	},
+	raftcmdpb.UpdatePreparedQueryOrderInputValidator: func(message googleproto.Message) ledgerproto.ValidationError {
+		update, ok := message.(*raftcmdpb.UpdatePreparedQueryOrder)
+		if !ok {
+			return &ledgerproto.InputValidatorUnavailable{Name: raftcmdpb.UpdatePreparedQueryOrderInputValidator + ": expected UpdatePreparedQueryOrder"}
+		}
+		if update.Target == nil {
+			return nil
+		}
+
+		return ValidateFilterForTarget(update.GetFilter(), update.GetTarget())
+	},
+	commonpb.PreparedQueryInputValidator: func(message googleproto.Message) ledgerproto.ValidationError {
+		query, ok := message.(*commonpb.PreparedQuery)
+		if !ok {
+			return &ledgerproto.InputValidatorUnavailable{Name: commonpb.PreparedQueryInputValidator + ": expected PreparedQuery"}
+		}
+
+		return ValidateFilterForTarget(query.GetFilter(), query.GetTarget())
+	},
 	commonpb.QueryFilterInputValidator: func(message googleproto.Message) ledgerproto.ValidationError {
 		filter, ok := message.(*commonpb.QueryFilter)
 		if !ok {

@@ -24,6 +24,16 @@ func NewInputValidators(handlers map[string]InputValidator) InputValidators {
 	return InputValidators{handlers: handlerCopy}
 }
 
+// With returns a new registry containing one additional handler. The receiver
+// remains unchanged, so subsystem-specific validators can extend shared ones.
+func (v InputValidators) With(name string, handler InputValidator) InputValidators {
+	handlers := make(map[string]InputValidator, len(v.handlers)+1)
+	maps.Copy(handlers, v.handlers)
+	handlers[name] = handler
+
+	return InputValidators{handlers: handlers}
+}
+
 // Validate invokes a registered hook. Missing hooks are server configuration
 // errors, never successful validation of client input.
 func (v InputValidators) Validate(name string, message googleproto.Message) ValidationError {

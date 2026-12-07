@@ -18,25 +18,19 @@ Numscript and historical orders after resolution. Cron syntax errors also keep
 their audited FSM path; the generated admission rule checks only parseable
 schedules for a positive interval and a next occurrence.
 
-`LedgerApplyOrder.ValidateInput` checks its required action oneof and delegates
-to annotated action messages. `CreateTransactionOrder` delegates to each
-explicit posting. Admission calls the generated local checks before comparing
-transaction content sources, then calls the recursive method. That method
-validates every explicit posting address, amount, asset and color. The generated
-child error keeps its semantic type. `Order.ValidateInputWith` carries the
-admission validator registry through annotated children, including prepared
-query filters; their domain-owned shape check runs only at admission. Its
-custom handler also checks metadata key and value shape through the shared
-domain walker. The order validator also traverses the explicitly annotated
-ledger and system branches
-at the end of the admission gate. This centralizes the remaining generated checks for
-signing keys and provides a fallback for annotated descendants. Checks moved
-to this final traversal can report an error after a specialized check that
-previously followed them: for example, an invalid mirror rewrite takes
-precedence over an oversized initial account-type key. Shared admission reaches
-sink configuration through this recursive traversal. The HTTP add-sink handler
-checks only `SinkConfig.ValidateInputLocal` before Apply: malformed connector
-URLs reach admission and retain the `VALIDATION` HTTP response.
+`Order.ValidateInputWith` runs generated local rules, registered custom
+validators, and annotated descendants in one traversal. The `LedgerApplyOrder`
+hook checks transaction content-source selection before recursion reaches
+explicit postings. Prepared-query hooks check filters against their executable
+targets; the create-ledger hook checks mirror mode, source and mapping
+compilation. The root hook checks metadata key and value shape through the
+shared domain walker. Each child error retains its semantic type. The admission
+registry extends the domain registry with the mirror compiler hook, which
+depends on adapter code. The UTF-8 guard still runs before the traversal so
+malformed protobuf strings cannot enter Raft. Relative error order between
+independent fields is not a client contract. The HTTP add-sink handler checks
+only `SinkConfig.ValidateInputLocal` before Apply: malformed connector URLs
+reach admission and retain the `VALIDATION` HTTP response.
 
 | Document | Description |
 |----------|-------------|

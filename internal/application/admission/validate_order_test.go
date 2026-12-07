@@ -94,7 +94,7 @@ func TestGeneratedMirrorSourceRecursiveValidation(t *testing.T) {
 					Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR, MirrorSource: tc.src,
 				}},
 			}}}
-			for _, err := range []error{order.ValidateInputWith(domain.AdmissionInputValidators()), validateOrder(order)} {
+			for _, err := range []error{order.ValidateInputWith(admissionInputValidators), validateOrder(order)} {
 				var field *proto.FieldError
 				require.ErrorAs(t, err, &field)
 				require.Equal(t, tc.code, field.Code)
@@ -185,23 +185,23 @@ func TestGeneratedLedgerApplyOrderRecursiveValidation(t *testing.T) {
 	}}}
 	require.NoError(t, apply.ValidateInputLocal())
 	var missingAmount *proto.PostingAmountRequired
-	require.ErrorAs(t, apply.ValidateInput(), &missingAmount)
+	require.ErrorAs(t, apply.ValidateInputWith(admissionInputValidators), &missingAmount)
 
 	apply.GetCreateTransaction().Reference = strings.Repeat("r", domain.MaxTransactionReferenceLength+1)
 	var longReference *proto.TransactionReferenceTooLong
-	require.ErrorAs(t, apply.ValidateInput(), &longReference)
+	require.ErrorAs(t, apply.ValidateInputWith(admissionInputValidators), &longReference)
 
 	apply.GetCreateTransaction().Reference = ""
 	apply.GetCreateTransaction().Postings[1].Amount = &commonpb.Uint256{}
-	require.NoError(t, apply.ValidateInput())
+	require.NoError(t, apply.ValidateInputWith(admissionInputValidators))
 	apply.GetCreateTransaction().Postings[1] = nil
 	var emptyAddress *proto.AccountAddressEmpty
-	require.ErrorAs(t, apply.ValidateInput(), &emptyAddress)
+	require.ErrorAs(t, apply.ValidateInputWith(admissionInputValidators), &emptyAddress)
 
-	// Selecting a nil oneof arm still satisfies oneof presence; there is no
-	// child message to recurse into. Admission's content check handles it.
+	// A nil selected payload satisfies oneof presence but the custom content
+	// validator rejects it before recursion.
 	apply.Data = &raftcmdpb.LedgerApplyOrder_CreateTransaction{}
-	require.NoError(t, apply.ValidateInput())
+	require.ErrorIs(t, apply.ValidateInputWith(admissionInputValidators), domain.ErrEmptyTransaction)
 }
 
 func TestGeneratedInputByteLimitBoundaries(t *testing.T) {
@@ -366,6 +366,7 @@ func TestValidateOrder_TransactionReferenceFactBound(t *testing.T) {
 		Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
 			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
 				Reference: strings.Repeat("r", domain.MaxTransactionReferenceLength+1),
+				Script:    &commonpb.Script{Plain: "send [USD/2 1] (source = @world destination = @users:alice)"},
 			}},
 		}},
 	}}}
@@ -805,8 +806,8 @@ func TestValidateOrder_MetadataKeys(t *testing.T) {
 						Payload: &raftcmdpb.LedgerScopedOrder_Apply{
 							Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
 								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
-									// Content source required so the structural gate
-									// (validateOrderContent) doesn't reject the order
+									// Content source required so the LedgerApplyOrder
+									// input hook does not reject the order
 									// before metadata is even looked at.
 									Postings: []*commonpb.Posting{{
 										Source:      "world",
@@ -1906,7 +1907,7 @@ func TestValidateOrder_PreparedQueryRejectsLogIdWithoutCondition(t *testing.T) {
 			},
 		}}}
 		require.ErrorContains(t, validateOrder(create), "logId condition has no value", "create %s", name)
-		require.ErrorContains(t, create.ValidateInputWith(domain.AdmissionInputValidators()), "logId condition has no value", "generated create %s", name)
+		require.ErrorContains(t, create.ValidateInputWith(admissionInputValidators), "logId condition has no value", "generated create %s", name)
 		var missing *proto.InputValidatorUnavailable
 		require.ErrorAs(t, create.ValidateInput(), &missing)
 

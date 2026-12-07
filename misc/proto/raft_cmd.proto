@@ -173,6 +173,8 @@ message CreatePreparedQueryOrder {
 }
 
 message UpdatePreparedQueryOrder {
+  option (common.custom_input_validator) = "update_prepared_query_target";
+
   string name = 1 [
     (common.input_rules) = {
       non_zero: true
@@ -318,6 +320,8 @@ message SetQueryCheckpointScheduleOrder {
 message DeleteQueryCheckpointScheduleOrder {}
 
 message CreateLedgerOrder {
+  option (common.custom_input_validator) = "create_ledger_mirror_source";
+
   repeated common.SetMetadataFieldTypeCommand initial_schema = 1;
   common.LedgerMode mode = 2;
   common.MirrorSourceConfig mirror_source = 3 [
@@ -393,6 +397,8 @@ message PromoteLedgerOrder {}
 message DeleteLedgerOrder {}
 
 message LedgerApplyOrder {
+  option (common.custom_input_validator) = "ledger_apply_content";
+
   oneof data {
     option (common.oneof_input_rule) = {
       required: true

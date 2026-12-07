@@ -3015,6 +3015,8 @@ enum QueryMode {
 // (where the query is being created or invoked) on the surrounding request /
 // LedgerScopedOrder; it is intentionally NOT a field on the value itself.
 message PreparedQuery {
+  option (common.custom_input_validator) = "prepared_query_target";
+
   string name = 1 [
     (common.input_rules) = {
       non_zero: true

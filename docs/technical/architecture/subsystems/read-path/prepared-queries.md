@@ -67,7 +67,7 @@ The parser produces a `*commonpb.QueryFilter` — a typed proto that the FSM sto
 
 Two layers, following the project-wide pattern (see [admission / validation.md](../admission/validation.md)):
 
-**Admission (structural)** — protobuf `common.input_rules` on `PreparedQuery.name`, `UpdatePreparedQueryOrder.name`, and `DeletePreparedQueryOrder.name` generate `ValidateInput` checks for a non-empty name, printable ASCII, and a 256-byte maximum. `validateOrderPreparedQuery` calls those generated validators. The filter is also checked at admission, so a malformed filter is rejected before the order reaches Raft.
+**Admission (structural)** — protobuf `common.input_rules` on `PreparedQuery.name`, `UpdatePreparedQueryOrder.name`, and `DeletePreparedQueryOrder.name` generate checks for a non-empty name, printable ASCII, and a 256-byte maximum. `Order.ValidateInputWith` reaches those fields and invokes registered hooks on prepared-query messages to check filters against their executable targets. A malformed filter is rejected before the order reaches Raft.
 
 **FSM safeguard** — `domain.ValidatePreparedQueryName` remains in the Create, Update, and Delete handlers for committed or replayed orders. Changing that helper alone does not change admission validation; update the protobuf rules and regenerate validators when changing the input contract.
 
