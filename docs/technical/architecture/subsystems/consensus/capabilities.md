@@ -213,8 +213,9 @@ binary versions.
    rejects a new member or membership refresh that omits an active capability.
 9. Keep the capability active after activation. The policy processor rejects
    removal of an active capability.
-10. Update this document in the same change. Record the capability ID, the
-    semantic contract, the replay rule, and the rollout order.
+10. Update this document in the same change. Record the capability's constant
+    name, the semantic contract, the replay rule, and the rollout order; its
+    value is pinned in `TestCapabilityIDsAreStable`.
 
 Do not add a capability for a bug fix that restores the intended behavior when
 the old behavior was invalid. Add one when valid historical orders need to keep
