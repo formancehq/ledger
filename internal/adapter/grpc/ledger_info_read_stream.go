@@ -1,7 +1,7 @@
 package grpc
 
 import (
-	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
+	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
@@ -11,9 +11,9 @@ import (
 type ledgerInfoReadStream struct {
 	servicepb.BucketService_ListLedgersServer
 
-	redactor *publicconfig.Service
+	redactor *sensitive.Service
 }
 
 func (s ledgerInfoReadStream) Send(info *commonpb.LedgerInfo) error {
-	return s.BucketService_ListLedgersServer.Send(publicconfig.Redact(s.redactor, info))
+	return s.BucketService_ListLedgersServer.Send(sensitive.RedactWith(s.redactor, info))
 }

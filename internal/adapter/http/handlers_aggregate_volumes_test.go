@@ -250,7 +250,7 @@ func TestHandleAggregateVolumes_FullRouteIntegration(t *testing.T) {
 			}, nil
 		}).AnyTimes()
 
-	handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil, nil)
+	handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/v3/my-ledger/volumes", nil)
@@ -285,7 +285,7 @@ func TestHandleAggregateVolumes_EmitsColorAlways(t *testing.T) {
 			}, nil
 		})
 
-	handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil, nil)
+	handler := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/v3/my-ledger/volumes?collapseColors=true", nil)

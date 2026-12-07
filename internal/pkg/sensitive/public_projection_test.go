@@ -1,4 +1,4 @@
-package publicconfig_test
+package sensitive_test
 
 import (
 	"encoding/json"

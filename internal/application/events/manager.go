@@ -12,7 +12,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
-	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
+	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/pkg/worker"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -40,7 +40,7 @@ type Manager struct {
 	proposer       Proposer
 	builder        *plan.Builder
 	logger         logging.Logger
-	redactor       *publicconfig.Service
+	redactor       *sensitive.Service
 	notifications  *signal.Notifications
 
 	mu                  sync.Mutex
@@ -61,7 +61,7 @@ type Manager struct {
 }
 
 // NewManager creates a new event Manager.
-func NewManager(store *dal.Store, attrs *attributes.Attributes, proposer Proposer, builder *plan.Builder, logger logging.Logger, notifications *signal.Notifications, redactor *publicconfig.Service) *Manager {
+func NewManager(store *dal.Store, attrs *attributes.Attributes, proposer Proposer, builder *plan.Builder, logger logging.Logger, notifications *signal.Notifications, redactor *sensitive.Service) *Manager {
 	return &Manager{
 		store:          store,
 		sinkConfigAttr: attrs.SinkConfig,

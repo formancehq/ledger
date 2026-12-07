@@ -60,7 +60,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/transport"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/pkg/network"
-	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
+	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/pkg/reconciler"
 	"github.com/formancehq/ledger/v3/internal/pkg/signal"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
@@ -538,10 +538,10 @@ func Module() fx.Option {
 			}, fx.ResultTags(`name:"peer"`)),
 			// Provide a single AuthConfig used by gRPC and HTTP handlers.
 			fx.Annotate(buildAuthConfig, fx.ParamTags(``, ``, `optional:"true"`)),
-			func() *publicconfig.Service {
-				return publicconfig.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
+			func() *sensitive.Service {
+				return sensitive.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
 			},
-			fx.Annotate(func(cfg Config, logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, ss *state.SharedState, respSigner *signing.ResponseSigner, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *publicconfig.Service) servicepb.BucketServiceServer {
+			fx.Annotate(func(cfg Config, logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, ss *state.SharedState, respSigner *signing.ResponseSigner, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *sensitive.Service) servicepb.BucketServiceServer {
 				return grpcadp.NewBucketServiceServer(logger, c, localCtrl, s, rs, attrs, ss, respSigner, cfg.QueryProfileThreshold, cfg.ClusterID, meterProvider, n, servicePool, info, redactor)
 			}, fx.ParamTags(``, ``, ``, ``, ``, ``, ``, ``, ``, ``, ``, `name:"service"`, ``, ``)),
 			func(cfg Config, logger logging.Logger, s *dal.Store, applier *node.Applier) snapshotpb.SnapshotServiceServer {
@@ -658,8 +658,8 @@ func Module() fx.Option {
 				// projection when a primary restore leaves the usage cursor ahead.
 				return usagebuilder.NewBuilder(store, us, notifications, logger, meterProvider.Meter("usage.builder"), 0)
 			}, fx.ParamTags(``, ``, `name:"usage"`, ``, ``, ``)),
-			func(cfg Config, logger logging.Logger, backend httpcompat.Backend, authCfg internalauth.AuthConfig, info version.Info, applyService servicepb.BucketServiceServer, redactor *publicconfig.Service) http.Handler {
-				return httpcompat.NewHandler(logger, backend, authCfg, info, applyService, redactor)
+			func(cfg Config, logger logging.Logger, backend httpcompat.Backend, authCfg internalauth.AuthConfig, info version.Info, applyService servicepb.BucketServiceServer, redactor *sensitive.Service) http.Handler {
+				return httpcompat.NewHandler(logger, backend, authCfg, info, applyService, httpcompat.WithRedactor(redactor))
 			},
 			func(node *node.Node, ctrl ctrl.Controller) httpcompat.Backend {
 				return httpcompat.NewDefaultBackend(node, ctrl)
@@ -734,7 +734,7 @@ func Module() fx.Option {
 				us *usagestore.Store,
 				meterProvider metric.MeterProvider,
 				cfg Config,
-				redactor *publicconfig.Service,
+				redactor *sensitive.Service,
 			) (ctrl.Controller, *ctrl.DefaultController) {
 				defaultCtrl := ctrl.NewDefaultController(admission, store, logger, attrs, rs, us, meterProvider.Meter("ctrl"), redactor)
 

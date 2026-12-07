@@ -60,7 +60,7 @@ func TestPreparedQueryRoutesConsumeFullBody(t *testing.T) {
 				// A streaming request need not advertise its size.
 				req.ContentLength = -1
 				w := httptest.NewRecorder()
-				NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil, nil).ServeHTTP(w, req)
+				NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil).ServeHTTP(w, req)
 				require.Equal(t, tc.status, w.Code, w.Body.String())
 				if tc.errorCode != "" {
 					require.Equal(t, tc.errorCode, decodeResponse[ErrorResponse](t, w).ErrorCode)
@@ -106,7 +106,7 @@ func TestExecutePreparedQueryRouteParameterValues(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/v3/ledger1/prepared-queries/query/execute", strings.NewReader(`{"parameters":{"value":`+tc.raw+`}}`))
 			req.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
-			NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil, nil).ServeHTTP(w, req)
+			NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil).ServeHTTP(w, req)
 			if tc.want != nil {
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 

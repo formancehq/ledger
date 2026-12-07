@@ -9,13 +9,13 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/application/events"
 	"github.com/formancehq/ledger/v3/internal/application/mirror"
-	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
+	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
-var publicConfigTestRedactor = publicconfig.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
+var publicConfigTestRedactor = sensitive.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
 
 func TestAtomicApplyResponseRedactsSinkCredentialsAndSignaturePayload(t *testing.T) {
 	t.Parallel()

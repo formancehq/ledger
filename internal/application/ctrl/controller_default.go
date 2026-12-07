@@ -24,7 +24,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
-	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
+	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -119,7 +119,7 @@ type DefaultController struct {
 	attrs      *attributes.Attributes
 	readStore  *readstore.Store
 	usageStore *usagestore.Store
-	redactor   *publicconfig.Service
+	redactor   *sensitive.Service
 
 	// historical is true on clones produced by WithStores — reads are then
 	// served from a point-in-time checkpoint. usage counters are excluded
@@ -140,7 +140,7 @@ func NewDefaultController(
 	readStore *readstore.Store,
 	usageStore *usagestore.Store,
 	meter metric.Meter,
-	redactor *publicconfig.Service,
+	redactor *sensitive.Service,
 ) *DefaultController {
 	applyDuration, err := meter.Float64Histogram(
 		"ctrl.apply.duration",

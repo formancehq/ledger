@@ -13,7 +13,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/application/mirror"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
-	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
+	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -44,7 +44,7 @@ func TestLedgerInfoGRPCReadCredentialsCurrentAndCheckpoint(t *testing.T) {
 				require.NoError(t, state.SaveLedger(batch, "mirror", ledger))
 				require.NoError(t, batch.Commit())
 			})
-			impl.redactor = publicconfig.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
+			impl.redactor = sensitive.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
 			impl.localCtrl = ctrl.NewDefaultController(nil, impl.store, impl.logger, attributes.New(), impl.readStore, nil, noop.NewMeterProvider().Meter("test"), impl.redactor)
 			impl.ctrl = impl.localCtrl
 			for _, checkpoint := range []uint64{0, gateCheckpointID} {

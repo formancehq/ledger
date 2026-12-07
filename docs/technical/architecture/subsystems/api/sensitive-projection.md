@@ -2,10 +2,12 @@
 
 Public configuration reads must remove credentials while preserving supported
 connection hosts, paths and harmless options. `internal/pkg/sensitive.Redact` builds a detached public view when given
-a field-to-strategy registry. Bootstrap constructs one `publicconfig.Service`
+a field-to-strategy registry. Bootstrap constructs one `sensitive.Service`
 from registrations supplied by the events sink and mirror configuration owners.
 It injects the service into HTTP and gRPC servers, historical reads, and the
-event emitter. Each public boundary passes the service to `publicconfig.Redact`
+event emitter. Bootstrap passes `http.WithRedactor(service)` to the HTTP handler;
+handlers constructed without that option leave responses untouched. Each
+configured public boundary passes the service to `sensitive.RedactWith`
 before wire encoding. It is used by HTTP ledger
 get/list and sink reads, service gRPC ledger get/list (including checkpoints)
 and sink reads, atomic Apply sink and mirror-ledger creation logs, and outbound

@@ -21,7 +21,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
-	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
+	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -32,7 +32,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
-var historicalTestRedactor = publicconfig.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
+var historicalTestRedactor = sensitive.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
 
 func testProjectHistoricalLog(log *commonpb.Log) (*commonpb.Log, error) {
 	return projectHistoricalLog(historicalTestRedactor, log)

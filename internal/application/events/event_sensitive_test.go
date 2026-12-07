@@ -8,14 +8,14 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/application/mirror"
-	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
+	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/eventspb"
 )
 
 func TestOutboundEventRedactsCredentialBearingLogs(t *testing.T) {
 	t.Parallel()
-	redactor := publicconfig.NewService(PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
+	redactor := sensitive.NewService(PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
 
 	tests := []struct {
 		name   string

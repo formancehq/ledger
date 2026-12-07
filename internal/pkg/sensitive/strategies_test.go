@@ -1,4 +1,4 @@
-package publicconfig_test
+package sensitive_test
 
 import (
 	"net/url"
@@ -17,29 +17,28 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/application/events"
 	"github.com/formancehq/ledger/v3/internal/application/mirror"
-	"github.com/formancehq/ledger/v3/internal/pkg/publicconfig"
 	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
-var testRedactor = publicconfig.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
+var testRedactor = sensitive.NewService(events.PublicRedactionStrategies(), mirror.PublicRedactionStrategies())
 
-func Redact[T proto.Message](message T) T { return publicconfig.Redact(testRedactor, message) }
+func Redact[T proto.Message](message T) T { return sensitive.RedactWith(testRedactor, message) }
 
 func TestServiceRequiresUnambiguousOwnerRegistration(t *testing.T) {
 	t.Parallel()
 	field := protoreflect.FullName("common.HttpSinkConfig.endpoint")
 	strategy := func(string) string { return "masked" }
 	require.Panics(t, func() {
-		publicconfig.NewService(sensitive.Registry{field: strategy}, sensitive.Registry{field: strategy})
+		sensitive.NewService(sensitive.Registry{field: strategy}, sensitive.Registry{field: strategy})
 	})
 	require.Panics(t, func() {
-		publicconfig.NewService(sensitive.Registry{field: nil})
+		sensitive.NewService(sensitive.Registry{field: nil})
 	})
 	credentialURL := (&url.URL{Scheme: "https", User: url.UserPassword("user", "canary"), Host: "host", Path: "/path"}).String()
 	source := &commonpb.HttpSinkConfig{Endpoint: credentialURL}
-	require.Equal(t, sensitive.Marker, publicconfig.Redact(publicconfig.NewService(), source).GetEndpoint())
-	require.Equal(t, sensitive.Marker, publicconfig.Redact[*commonpb.HttpSinkConfig](nil, source).GetEndpoint())
+	require.Equal(t, sensitive.Marker, sensitive.RedactWith(sensitive.NewService(), source).GetEndpoint())
+	require.Equal(t, sensitive.Marker, sensitive.RedactWith[*commonpb.HttpSinkConfig](nil, source).GetEndpoint())
 	require.Equal(t, credentialURL, source.GetEndpoint())
 }
 
