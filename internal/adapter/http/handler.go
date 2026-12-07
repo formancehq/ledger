@@ -216,7 +216,7 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 				r.Get("/signing-config", knownQuery(server.handleGetSigningConfig))
 			})
 			r.With(requireLogsRead).Group(func(r chi.Router) {
-				r.Get("/_/logs", knownQuery(server.handleListGlobalLogs, "pageSize", "cursor", "reverse", "startDate", "endDate", "filter"))
+				r.Get("/_/logs", knownQuery(server.handleListLogsBySequence, "pageSize", "cursor", "reverse", "startDate", "endDate", "filter"))
 			})
 			r.With(requireIndexesRead).Group(func(r chi.Router) {
 				r.Get("/_/indexes", knownQuery(server.handleListBucketIndexes, "scope"))

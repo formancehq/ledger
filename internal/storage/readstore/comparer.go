@@ -129,13 +129,13 @@ func readStoreSplit(key []byte) int {
 	if key[0] == PrefixInternal {
 		return len(key)
 	}
-	if key[0] == PrefixGlobalLogProperty {
+	if key[0] == PrefixLogProperty {
 		switch key[1] {
-		case GlobalLogPropertyLedger:
+		case LogPropertyLedger:
 			return min(len(key), 2+dal.LedgerNameFixedSize)
-		case GlobalLogPropertyID:
+		case LogPropertyID:
 			return min(len(key), 2+8)
-		case GlobalLogPropertyDate:
+		case LogPropertyDate:
 			return min(len(key), 2)
 		default:
 			return len(key)

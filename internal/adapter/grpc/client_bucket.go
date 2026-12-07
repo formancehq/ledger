@@ -148,7 +148,7 @@ func (g *BucketGrpcClient) ListLogs(ctx context.Context, ledgerName string, afte
 	return NewUpstreamPeekCursor(ctx, stream), nil
 }
 
-func (g *BucketGrpcClient) ListGlobalLogs(ctx context.Context, ledgerAlias string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
+func (g *BucketGrpcClient) ListLogsBySequence(ctx context.Context, ledgerAlias string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
 	stream, err := g.client.ListLogs(ctx, &servicepb.ListLogsRequest{Ledger: ledgerAlias, Options: &commonpb.ListOptions{
 		PageSize: pageSize, Cursor: uint64ResumeToken(afterSequence), Reverse: reverse, Filter: filter,
 	}})

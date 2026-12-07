@@ -16,7 +16,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
-func TestReadGlobalLogsIndexedAcrossLedgers(t *testing.T) {
+func TestReadLogsBySequenceIndexedAcrossLedgers(t *testing.T) {
 	t.Parallel()
 	main := newTestStore(t)
 	apply := func(seq, id, date uint64, ledger string) *commonpb.Log {
@@ -35,9 +35,9 @@ func TestReadGlobalLogsIndexedAcrossLedgers(t *testing.T) {
 		ledger        string
 	}{{2, 1, 30, "a"}, {3, 1, 10, "b"}, {4, 2, 20, "a"}} {
 		for _, key := range [][]byte{
-			binary.BigEndian.AppendUint64(readstore.GlobalLogLedgerPrefix(kb, row.ledger), row.seq),
-			binary.BigEndian.AppendUint64(readstore.GlobalLogIDPrefix(kb, row.id), row.seq),
-			binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(readstore.GlobalLogDatePrefix(kb), row.date), row.seq),
+			binary.BigEndian.AppendUint64(readstore.LogPropertyLedgerPrefix(kb, row.ledger), row.seq),
+			binary.BigEndian.AppendUint64(readstore.LogPropertyIDPrefix(kb, row.id), row.seq),
+			binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(readstore.LogPropertyDatePrefix(kb), row.date), row.seq),
 		} {
 			require.NoError(t, batch.SetBytes(key, nil))
 		}
@@ -49,7 +49,7 @@ func TestReadGlobalLogsIndexedAcrossLedgers(t *testing.T) {
 	snap := index.NewSnapshot()
 	t.Cleanup(func() { _ = snap.Close() })
 	seqs := func(alias string, filter *commonpb.QueryFilter, after uint64, reverse bool) []uint64 {
-		cur, err := query.ReadGlobalLogsIndexed(context.Background(), handle, snap, alias, after, 10, reverse, filter, 5)
+		cur, err := query.ReadLogsBySequenceIndexed(context.Background(), handle, snap, alias, after, 10, reverse, filter, 5)
 		require.NoError(t, err)
 		logs := collectLogs(t, cur)
 		out := make([]uint64, len(logs))
@@ -80,7 +80,7 @@ func TestReadGlobalLogsIndexedAcrossLedgers(t *testing.T) {
 	require.Equal(t, []uint64{2}, seqs("", and, 0, false))
 	or := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Or{Or: &commonpb.OrFilter{Filters: []*commonpb.QueryFilter{ledger("a"), idFilter}}}}
 	require.Equal(t, []uint64{2, 3, 4}, seqs("", or, 0, false))
-	page, err := query.ReadGlobalLogsIndexed(t.Context(), handle, snap, "", 0, 2, false, or, 5)
+	page, err := query.ReadLogsBySequenceIndexed(t.Context(), handle, snap, "", 0, 2, false, or, 5)
 	require.NoError(t, err)
 	first := collectLogs(t, page)
 	require.Equal(t, []uint64{2, 3}, []uint64{first[0].GetSequence(), first[1].GetSequence()})

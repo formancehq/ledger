@@ -15,7 +15,7 @@ messages.
 when `reverse` is set. Without a filter it includes system logs. The
 deprecated `ListLogsRequest.ledger` field is an AND-combined alias for a
 ledger condition. The RPC requires `ledger:ReadLogs`. See the
-[global log read contract](../read-path/global-log-list.md) for filter,
+[log listing contract](../read-path/log-list-by-sequence.md) for filter,
 consistency, and rolling-upgrade details.
 
 The gRPC API provides a programmatic interface for interacting with the ledger cluster. It is used for:

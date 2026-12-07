@@ -1645,17 +1645,20 @@ func indexIDFromBackfillEntry(e readstore.BackfillEntry) *commonpb.IndexID {
 	return nil
 }
 
-// ListGlobalLogs pages one main-store snapshot in global sequence order. A
+// ListLogsBySequence pages one main-store snapshot in global sequence order. A
 // complete global property projection narrows candidates; older or lagging
 // read stores use the authoritative native-log scan instead.
-func (ctrl *DefaultController) ListGlobalLogs(ctx context.Context, ledgerAlias string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
-	if _, err := query.GlobalLogPredicate(filter); err != nil {
+func (ctrl *DefaultController) ListLogsBySequence(ctx context.Context, ledgerAlias string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
+	if _, err := query.LogPredicate(filter); err != nil {
 		return nil, err
 	}
-	useIndex := ctrl.readStore != nil && (ledgerAlias != "" || query.GlobalLogIndexCandidatePossible(filter))
+	project := func(log *commonpb.Log) (*commonpb.Log, error) {
+		return projectHistoricalLog(ctrl.redactor, log)
+	}
+	useIndex := ctrl.readStore != nil && (ledgerAlias != "" || query.LogPropertyIndexCandidatePossible(filter))
 	if useIndex {
 		probe := ctrl.readStore.NewSnapshot()
-		ready, readyErr := readstore.GlobalLogIndexReadyFrom(probe)
+		ready, readyErr := readstore.LogPropertyIndexReadyFrom(probe)
 		closeErr := probe.Close()
 		if err := errors.Join(readyErr, closeErr); err != nil {
 			return nil, err
@@ -1674,7 +1677,7 @@ func (ctrl *DefaultController) ListGlobalLogs(ctx context.Context, ledgerAlias s
 		releaseHold = func() {}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("opening global log read handle: %w", err)
+		return nil, fmt.Errorf("opening log list read handle: %w", err)
 	}
 	if useIndex {
 		mainSeq, seqErr := query.ReadLastSequence(handle)
@@ -1685,8 +1688,8 @@ func (ctrl *DefaultController) ListGlobalLogs(ctx context.Context, ledgerAlias s
 			return nil, seqErr
 		}
 		probe := ctrl.readStore.NewSnapshot()
-		ready, readyErr := readstore.GlobalLogIndexReadyFrom(probe)
-		progress, progressErr := ctrl.readStore.ReadGlobalLogProgressFrom(probe)
+		ready, readyErr := readstore.LogPropertyIndexReadyFrom(probe)
+		progress, progressErr := ctrl.readStore.ReadLogPropertyProgressFrom(probe)
 		closeErr := probe.Close()
 		if readyErr != nil || progressErr != nil || closeErr != nil {
 			releaseHold()
@@ -1704,8 +1707,8 @@ func (ctrl *DefaultController) ListGlobalLogs(ctx context.Context, ledgerAlias s
 			}
 			// Prove the selected snapshot itself contains the same complete
 			// generation and native progress observed by the readiness probe.
-			ready, readyErr = readstore.GlobalLogIndexReadyFrom(indexSnap)
-			progress, progressErr = ctrl.readStore.ReadGlobalLogProgressFrom(indexSnap)
+			ready, readyErr = readstore.LogPropertyIndexReadyFrom(indexSnap)
+			progress, progressErr = ctrl.readStore.ReadLogPropertyProgressFrom(indexSnap)
 			if readyErr != nil || progressErr != nil || !ready || progress < pin {
 				_ = indexSnap.Close()
 				releaseLease()
@@ -1714,9 +1717,9 @@ func (ctrl *DefaultController) ListGlobalLogs(ctx context.Context, ledgerAlias s
 					return nil, errors.Join(readyErr, progressErr)
 				}
 
-				return nil, fmt.Errorf("global log projection lost readiness at sequence %d", pin)
+				return nil, fmt.Errorf("log property projection lost readiness at sequence %d", pin)
 			}
-			logs, readErr := query.ReadGlobalLogsIndexed(ctx, handle, indexSnap, ledgerAlias, afterSequence, ClampFetchSize(pageSize), reverse, filter, pin)
+			logs, readErr := query.ReadLogsBySequenceIndexed(ctx, handle, indexSnap, ledgerAlias, afterSequence, ClampFetchSize(pageSize), reverse, filter, pin)
 			if readErr != nil {
 				_ = indexSnap.Close()
 				releaseLease()
@@ -1726,18 +1729,18 @@ func (ctrl *DefaultController) ListGlobalLogs(ctx context.Context, ledgerAlias s
 			}
 			closer := joinedCloser{indexSnap, releasingCloser{handle: handle, release: releaseLease}}
 
-			return &historicalCursor[*commonpb.Log]{inner: cursor.NewClosingCursor(logs, closer), project: projectHistoricalLog}, nil
+			return &historicalCursor[*commonpb.Log]{inner: cursor.NewClosingCursor(logs, closer), project: project}, nil
 		}
 	}
 	releaseHold()
-	logs, err := query.ReadGlobalLogs(ctx, handle, ledgerAlias, afterSequence, ClampFetchSize(pageSize), reverse, filter)
+	logs, err := query.ReadLogsBySequence(ctx, handle, ledgerAlias, afterSequence, ClampFetchSize(pageSize), reverse, filter)
 	if err != nil {
 		_ = handle.Close()
 
 		return nil, err
 	}
 
-	return &historicalCursor[*commonpb.Log]{inner: cursor.NewClosingCursor(logs, handle), project: projectHistoricalLog}, nil
+	return &historicalCursor[*commonpb.Log]{inner: cursor.NewClosingCursor(logs, handle), project: project}, nil
 }
 
 // ListLogs returns a cursor over logs for a specific ledger, ordered by

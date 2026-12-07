@@ -257,13 +257,13 @@ func (b *RoutedController) ListLogs(ctx context.Context, ledgerName string, afte
 	return c.ListLogs(b.withLocalBarrierHorizon(ctx, c, barrier), ledgerName, afterSequence, pageSize, filter, reverse)
 }
 
-func (b *RoutedController) ListGlobalLogs(ctx context.Context, ledgerAlias string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
+func (b *RoutedController) ListLogsBySequence(ctx context.Context, ledgerAlias string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
 	c, barrier, err := b.readCtrl(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	return c.ListGlobalLogs(b.withLocalBarrierHorizon(ctx, c, barrier), ledgerAlias, afterSequence, pageSize, filter, reverse)
+	return c.ListLogsBySequence(b.withLocalBarrierHorizon(ctx, c, barrier), ledgerAlias, afterSequence, pageSize, filter, reverse)
 }
 
 func (b *RoutedController) GetLog(ctx context.Context, sequence uint64) (*commonpb.Log, error) {

@@ -318,13 +318,13 @@ func (s *Store) WriteProgress(batch *dal.WriteSession, sequence uint64) error {
 		return err
 	}
 
-	return globalLogProgressCursor.Write(batch, sequence)
+	return logPropertyProgressCursor.Write(batch, sequence)
 }
 
-// ReadGlobalLogProgressFrom reads the sequence covered by global log postings
+// ReadLogPropertyProgressFrom reads the sequence covered by log property postings
 // from the same snapshot used for candidate reads.
-func (s *Store) ReadGlobalLogProgressFrom(reader dal.PebbleGetter) (uint64, error) {
-	return globalLogProgressCursor.Read(reader)
+func (s *Store) ReadLogPropertyProgressFrom(reader dal.PebbleGetter) (uint64, error) {
+	return logPropertyProgressCursor.Read(reader)
 }
 
 // ReadRaftProgress returns the Raft horizon certified by the normal read

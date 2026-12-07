@@ -9,7 +9,7 @@ The result is streamed back through gRPC with cursor-based pagination. Point
 reads and main-store-only queries use their own single main-store handle and do
 not wait for projections they do not consult.
 
-The indexed-list pipeline is deliberately uniform across `ListAccounts`, `ListTransactions`, and ledger-local LOGS queries. The public global `ListLogs` uses the native log sequence keyspace as its universe and can narrow candidates with a separately gated sequence-valued property projection; see [global-log-list.md](global-log-list.md). Point reads such as `GetAccount` and `GetTransaction`, plus main-store-only queries such as `ListLedgers`, use the controller layer but not the read-store iterator algebra. The differences between indexed lists are which read-store prefix is scanned and how iterators are composed.
+The indexed-list pipeline is deliberately uniform across `ListAccounts`, `ListTransactions`, and ledger-local LOGS queries. The public bucket-wide `ListLogs` uses the native log sequence keyspace as its universe and can narrow candidates with a separately gated sequence-valued property projection; see [log-list-by-sequence.md](log-list-by-sequence.md). Point reads such as `GetAccount` and `GetTransaction`, plus main-store-only queries such as `ListLedgers`, use the controller layer but not the read-store iterator algebra. The differences between indexed lists are which read-store prefix is scanned and how iterators are composed.
 
 ```mermaid
 sequenceDiagram
@@ -52,7 +52,7 @@ sequenceDiagram
 |-----|----------------------|-------------------|
 | `ListAccounts` | `:624` | `ListAccounts` |
 | `ListTransactions` | `:442` | `ListTransactions` |
-| `ListLogs` | `:860` | `ListGlobalLogs` |
+| `ListLogs` | `:860` | `ListLogsBySequence` |
 | `GetTransaction` | `:299` | `GetTransaction` |
 | `GetAccount` | `:606` | `GetAccount` |
 | `ListLedgers` | — | `ListLedgers` |

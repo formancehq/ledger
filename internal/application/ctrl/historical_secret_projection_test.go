@@ -62,7 +62,7 @@ func TestDefaultControllerGetLogReturnsProjectionWithoutMutatingStore(t *testing
 	require.NoError(t, err)
 	require.NotContains(t, projected.String(), secrets[1])
 	require.Nil(t, projected.GetResponseSignature())
-	listed, err := controller.ListGlobalLogs(t.Context(), "", 0, 2, nil, false)
+	listed, err := controller.ListLogsBySequence(t.Context(), "", 0, 2, nil, false)
 	require.NoError(t, err)
 	listedLogs, err := cursor.Collect(listed)
 	require.NoError(t, err)

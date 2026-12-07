@@ -463,22 +463,22 @@ func (wb *WriteBatch) WriteLedgerLogIndex(kb *dal.KeyBuilder, ledgerName string,
 	return wb.put(key, val[:])
 }
 
-// WriteGlobalLogProperties records an Apply log under its global sequence.
+// WriteLogProperties records an Apply log under its global sequence.
 // The ledger-local ID is only a property and may occur in multiple ledgers.
 // A nil LedgerLog still has a ledger posting, but no ID or date posting.
-func (wb *WriteBatch) WriteGlobalLogProperties(kb *dal.KeyBuilder, ledgerName string, logID, date, globalSequence uint64, hasLedgerLog bool) error {
-	key := binary.BigEndian.AppendUint64(GlobalLogLedgerPrefix(kb, ledgerName), globalSequence)
+func (wb *WriteBatch) WriteLogProperties(kb *dal.KeyBuilder, ledgerName string, logID, date, globalSequence uint64, hasLedgerLog bool) error {
+	key := binary.BigEndian.AppendUint64(LogPropertyLedgerPrefix(kb, ledgerName), globalSequence)
 	if err := wb.put(key, nil); err != nil {
 		return err
 	}
 	if !hasLedgerLog {
 		return nil
 	}
-	key = binary.BigEndian.AppendUint64(GlobalLogIDPrefix(kb, logID), globalSequence)
+	key = binary.BigEndian.AppendUint64(LogPropertyIDPrefix(kb, logID), globalSequence)
 	if err := wb.put(key, nil); err != nil {
 		return err
 	}
-	key = binary.BigEndian.AppendUint64(GlobalLogDatePrefix(kb), date)
+	key = binary.BigEndian.AppendUint64(LogPropertyDatePrefix(kb), date)
 	key = binary.BigEndian.AppendUint64(key, globalSequence)
 
 	return wb.put(key, nil)

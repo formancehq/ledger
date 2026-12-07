@@ -14,15 +14,15 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// GlobalLogPredicate compiles the supported LOGS conditions against complete
+// LogPredicate compiles the supported LOGS conditions against complete
 // native logs. The caller must scan one main-store snapshot in sequence order.
 // Keeping this compiler separate from the ledger-local ID compiler prevents
 // boolean leaves from silently mixing incompatible entity keys.
-func GlobalLogPredicate(filter *commonpb.QueryFilter) (func(*commonpb.Log) bool, error) {
-	return globalLogPredicate(filter, 0)
+func LogPredicate(filter *commonpb.QueryFilter) (func(*commonpb.Log) bool, error) {
+	return logPredicate(filter, 0)
 }
 
-func globalLogPredicate(filter *commonpb.QueryFilter, depth int) (func(*commonpb.Log) bool, error) {
+func logPredicate(filter *commonpb.QueryFilter, depth int) (func(*commonpb.Log) bool, error) {
 	if filter == nil {
 		return func(*commonpb.Log) bool { return true }, nil
 	}
@@ -56,7 +56,7 @@ func globalLogPredicate(filter *commonpb.QueryFilter, depth int) (func(*commonpb
 		return func(l *commonpb.Log) bool {
 			apply := l.GetPayload().GetApply()
 
-			return apply != nil && apply.GetLog() != nil && globalLogUintMatch(bounds, apply.GetLog().GetId())
+			return apply != nil && apply.GetLog() != nil && logUintMatch(bounds, apply.GetLog().GetId())
 		}, nil
 	case *commonpb.QueryFilter_LogBuiltinUint:
 		if f.LogBuiltinUint.GetField() != commonpb.LogBuiltinIndex_LOG_BUILTIN_INDEX_DATE {
@@ -73,10 +73,10 @@ func globalLogPredicate(filter *commonpb.QueryFilter, depth int) (func(*commonpb
 		return func(l *commonpb.Log) bool {
 			apply := l.GetPayload().GetApply()
 
-			return apply != nil && apply.GetLog() != nil && globalLogUintMatch(bounds, apply.GetLog().GetDate().GetData())
+			return apply != nil && apply.GetLog() != nil && logUintMatch(bounds, apply.GetLog().GetDate().GetData())
 		}, nil
 	case *commonpb.QueryFilter_Not:
-		child, err := globalLogPredicate(f.Not.GetFilter(), depth+1)
+		child, err := logPredicate(f.Not.GetFilter(), depth+1)
 		if err != nil {
 			return nil, err
 		}
@@ -85,7 +85,7 @@ func globalLogPredicate(filter *commonpb.QueryFilter, depth int) (func(*commonpb
 	case *commonpb.QueryFilter_And:
 		children := make([]func(*commonpb.Log) bool, 0, len(f.And.GetFilters()))
 		for _, part := range f.And.GetFilters() {
-			child, err := globalLogPredicate(part, depth+1)
+			child, err := logPredicate(part, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -104,7 +104,7 @@ func globalLogPredicate(filter *commonpb.QueryFilter, depth int) (func(*commonpb
 	case *commonpb.QueryFilter_Or:
 		children := make([]func(*commonpb.Log) bool, 0, len(f.Or.GetFilters()))
 		for _, part := range f.Or.GetFilters() {
-			child, err := globalLogPredicate(part, depth+1)
+			child, err := logPredicate(part, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -121,15 +121,15 @@ func globalLogPredicate(filter *commonpb.QueryFilter, depth int) (func(*commonpb
 			return false
 		}, nil
 	default:
-		return nil, domain.NewFilterCompilationError("unsupported global log condition: %T", filter.GetFilter())
+		return nil, domain.NewFilterCompilationError("unsupported log condition: %T", filter.GetFilter())
 	}
 }
 
-func globalLogUintMatch(b resolvedUintBounds, value uint64) bool {
+func logUintMatch(b resolvedUintBounds, value uint64) bool {
 	return !b.empty && (!b.hasMin || value >= b.min) && (!b.hasMax || value < b.max)
 }
 
-type globalLogCursor struct {
+type logSequenceCursor struct {
 	ctx       context.Context
 	iter      *pebble.Iterator
 	reverse   bool
@@ -138,7 +138,7 @@ type globalLogCursor struct {
 	match     func(*commonpb.Log) bool
 }
 
-func (c *globalLogCursor) Next() (*commonpb.Log, error) {
+func (c *logSequenceCursor) Next() (*commonpb.Log, error) {
 	if c.remaining == 0 {
 		return nil, io.EOF
 	}
@@ -173,7 +173,7 @@ func (c *globalLogCursor) Next() (*commonpb.Log, error) {
 		}
 		log := new(commonpb.Log)
 		if err := log.UnmarshalVT(value); err != nil {
-			return nil, fmt.Errorf("decoding global log: %w", err)
+			return nil, fmt.Errorf("decoding log: %w", err)
 		}
 		if c.match(log) {
 			c.remaining--
@@ -183,13 +183,13 @@ func (c *globalLogCursor) Next() (*commonpb.Log, error) {
 	}
 }
 
-func (c *globalLogCursor) Close() error { return c.iter.Close() }
+func (c *logSequenceCursor) Close() error { return c.iter.Close() }
 
-// ReadGlobalLogs scans the authoritative native-log keyspace in global
+// ReadLogsBySequence scans the authoritative native-log keyspace in global
 // sequence order. Its memory is page-bounded; selective filters can still
 // visit many nonmatching rows. A derived projection is required to bound work.
-func ReadGlobalLogs(ctx context.Context, reader dal.PebbleReader, ledgerAlias string, after uint64, size uint32, reverse bool, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.Log], error) {
-	match, err := GlobalLogPredicate(filter)
+func ReadLogsBySequence(ctx context.Context, reader dal.PebbleReader, ledgerAlias string, after uint64, size uint32, reverse bool, filter *commonpb.QueryFilter) (cursor.Cursor[*commonpb.Log], error) {
+	match, err := LogPredicate(filter)
 	if err != nil {
 		return nil, err
 	}
@@ -220,5 +220,5 @@ func ReadGlobalLogs(ctx context.Context, reader dal.PebbleReader, ledgerAlias st
 		return nil, err
 	}
 
-	return &globalLogCursor{ctx: ctx, iter: iter, reverse: reverse, remaining: size, match: match}, nil
+	return &logSequenceCursor{ctx: ctx, iter: iter, reverse: reverse, remaining: size, match: match}, nil
 }

@@ -14,7 +14,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-func TestReadGlobalLogsInterleavedAndBooleanFilters(t *testing.T) {
+func TestReadLogsBySequenceInterleavedAndBooleanFilters(t *testing.T) {
 	t.Parallel()
 	store := newTestStore(t)
 	apply := func(seq, id, date uint64, ledger string) *commonpb.Log {
@@ -29,7 +29,7 @@ func TestReadGlobalLogsInterleavedAndBooleanFilters(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = handle.Close() })
 	seqs := func(alias string, after uint64, size uint32, reverse bool, filter *commonpb.QueryFilter) []uint64 {
-		c, err := query.ReadGlobalLogs(t.Context(), handle, alias, after, size, reverse, filter)
+		c, err := query.ReadLogsBySequence(t.Context(), handle, alias, after, size, reverse, filter)
 		require.NoError(t, err)
 		logs := collectLogs(t, c)
 		out := make([]uint64, len(logs))
@@ -70,7 +70,7 @@ func TestReadGlobalLogsInterleavedAndBooleanFilters(t *testing.T) {
 	require.Equal(t, []uint64{1, 3, 5, 6}, seqs("", 0, 10, false, not))
 }
 
-func TestReadGlobalLogsAfterMainStoreRestart(t *testing.T) {
+func TestReadLogsBySequenceAfterMainStoreRestart(t *testing.T) {
 	t.Parallel()
 	logger := logging.FromContext(logging.TestingContext())
 	directory := t.TempDir()
@@ -87,7 +87,7 @@ func TestReadGlobalLogsAfterMainStoreRestart(t *testing.T) {
 	handle, err := reopened.NewReadHandle()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = handle.Close() })
-	cur, err := query.ReadGlobalLogs(t.Context(), handle, "", 1, 2, false, nil)
+	cur, err := query.ReadLogsBySequence(t.Context(), handle, "", 1, 2, false, nil)
 	require.NoError(t, err)
 	logs := collectLogs(t, cur)
 	require.Len(t, logs, 1)

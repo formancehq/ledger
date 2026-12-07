@@ -259,7 +259,7 @@ func (b *Builder) processLogs(ctx context.Context, cursor uint64, deadline time.
 
 				return cursor, historyReplayInvariantf("nil Apply payload")
 			}
-			if err := b.wb.WriteGlobalLogProperties(b.kb, ledgerName, ledgerLog.GetId(), ledgerLog.GetDate().GetData(), log.GetSequence(), ledgerLog != nil); err != nil {
+			if err := b.wb.WriteLogProperties(b.kb, ledgerName, ledgerLog.GetId(), ledgerLog.GetDate().GetData(), log.GetSequence(), ledgerLog != nil); err != nil {
 				_ = batch.Cancel()
 
 				return cursor, err

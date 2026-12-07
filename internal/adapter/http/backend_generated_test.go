@@ -1097,45 +1097,6 @@ func (c *MockBackendListAuditEntriesCall) DoAndReturn(f func(context.Context, ui
 	return c
 }
 
-// ListGlobalLogs mocks base method.
-func (m *MockBackend) ListGlobalLogs(ctx context.Context, ledgerAlias string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListGlobalLogs", ctx, ledgerAlias, afterSequence, pageSize, filter, reverse)
-	ret0, _ := ret[0].(cursor.Cursor[*commonpb.Log])
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// ListGlobalLogs indicates an expected call of ListGlobalLogs.
-func (mr *MockBackendMockRecorder) ListGlobalLogs(ctx, ledgerAlias, afterSequence, pageSize, filter, reverse any) *MockBackendListGlobalLogsCall {
-	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListGlobalLogs", reflect.TypeOf((*MockBackend)(nil).ListGlobalLogs), ctx, ledgerAlias, afterSequence, pageSize, filter, reverse)
-	return &MockBackendListGlobalLogsCall{Call: call}
-}
-
-// MockBackendListGlobalLogsCall wrap *gomock.Call
-type MockBackendListGlobalLogsCall struct {
-	*gomock.Call
-}
-
-// Return rewrite *gomock.Call.Return
-func (c *MockBackendListGlobalLogsCall) Return(arg0 cursor.Cursor[*commonpb.Log], arg1 error) *MockBackendListGlobalLogsCall {
-	c.Call = c.Call.Return(arg0, arg1)
-	return c
-}
-
-// Do rewrite *gomock.Call.Do
-func (c *MockBackendListGlobalLogsCall) Do(f func(context.Context, string, uint64, uint32, *commonpb.QueryFilter, bool) (cursor.Cursor[*commonpb.Log], error)) *MockBackendListGlobalLogsCall {
-	c.Call = c.Call.Do(f)
-	return c
-}
-
-// DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockBackendListGlobalLogsCall) DoAndReturn(f func(context.Context, string, uint64, uint32, *commonpb.QueryFilter, bool) (cursor.Cursor[*commonpb.Log], error)) *MockBackendListGlobalLogsCall {
-	c.Call = c.Call.DoAndReturn(f)
-	return c
-}
-
 // ListIndexes mocks base method.
 func (m *MockBackend) ListIndexes(ctx context.Context, req *servicepb.ListIndexesRequest) (cursor.Cursor[*commonpb.Index], error) {
 	m.ctrl.T.Helper()
@@ -1249,6 +1210,45 @@ func (c *MockBackendListLogsCall) Do(f func(context.Context, string, uint64, uin
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
 func (c *MockBackendListLogsCall) DoAndReturn(f func(context.Context, string, uint64, uint32, *commonpb.QueryFilter, bool) (cursor.Cursor[*commonpb.Log], error)) *MockBackendListLogsCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
+// ListLogsBySequence mocks base method.
+func (m *MockBackend) ListLogsBySequence(ctx context.Context, ledgerAlias string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListLogsBySequence", ctx, ledgerAlias, afterSequence, pageSize, filter, reverse)
+	ret0, _ := ret[0].(cursor.Cursor[*commonpb.Log])
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListLogsBySequence indicates an expected call of ListLogsBySequence.
+func (mr *MockBackendMockRecorder) ListLogsBySequence(ctx, ledgerAlias, afterSequence, pageSize, filter, reverse any) *MockBackendListLogsBySequenceCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLogsBySequence", reflect.TypeOf((*MockBackend)(nil).ListLogsBySequence), ctx, ledgerAlias, afterSequence, pageSize, filter, reverse)
+	return &MockBackendListLogsBySequenceCall{Call: call}
+}
+
+// MockBackendListLogsBySequenceCall wrap *gomock.Call
+type MockBackendListLogsBySequenceCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockBackendListLogsBySequenceCall) Return(arg0 cursor.Cursor[*commonpb.Log], arg1 error) *MockBackendListLogsBySequenceCall {
+	c.Call = c.Call.Return(arg0, arg1)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockBackendListLogsBySequenceCall) Do(f func(context.Context, string, uint64, uint32, *commonpb.QueryFilter, bool) (cursor.Cursor[*commonpb.Log], error)) *MockBackendListLogsBySequenceCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockBackendListLogsBySequenceCall) DoAndReturn(f func(context.Context, string, uint64, uint32, *commonpb.QueryFilter, bool) (cursor.Cursor[*commonpb.Log], error)) *MockBackendListLogsBySequenceCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

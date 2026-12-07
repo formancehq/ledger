@@ -35,7 +35,7 @@ The endpoint retains its 10-second header read timeout and 120-second idle timeo
 `GET /v3/{ledgerName}/logs` route is removed; its ledger-local cursors cannot
 be resumed on the global route. Use a ledger condition in `filter` and restart
 pagination. `GET /v3/_/logs/{sequence}` remains an ops-read point lookup.
-See [global log listing](../read-path/global-log-list.md).
+See [log listing by sequence](../read-path/log-list-by-sequence.md).
 
 ### Explicit metadata values
 

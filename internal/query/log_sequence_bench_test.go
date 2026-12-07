@@ -18,9 +18,9 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// BenchmarkReadGlobalLogsSparse records the cost of a late or absent match.
+// BenchmarkReadLogsBySequenceSparse records the cost of a late or absent match.
 // A two-row page currently visits the full native history in that case.
-func BenchmarkReadGlobalLogsSparse(b *testing.B) {
+func BenchmarkReadLogsBySequenceSparse(b *testing.B) {
 	for _, count := range []int{1000, 10000} {
 		b.Run(fmt.Sprintf("logs=%d", count), func(b *testing.B) {
 			logger := logging.FromContext(logging.TestingContext())
@@ -42,7 +42,7 @@ func BenchmarkReadGlobalLogsSparse(b *testing.B) {
 				if err != nil {
 					b.Fatal(err)
 				}
-				cur, err := query.ReadGlobalLogs(context.Background(), handle, "", 0, 2, false, filter)
+				cur, err := query.ReadLogsBySequence(context.Background(), handle, "", 0, 2, false, filter)
 				if err != nil {
 					b.Fatal(err)
 				}

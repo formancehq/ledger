@@ -49,10 +49,10 @@ func (c Uint64Cursor) Write(batch *dal.WriteSession, sequence uint64) error {
 // Package-level cursors, one per persisted progress key. Keys are unchanged
 // from the pre-refactor methods, so no on-disk migration is required.
 var (
-	progressCursor          = Uint64Cursor{key: ProgressKey()}
-	globalLogProgressCursor = Uint64Cursor{key: []byte{PrefixInternal, SubInternalGlobalLogProgress}}
-	appliedProposalCursor   = Uint64Cursor{key: AppliedProposalProgressKey()}
-	auditCursor             = Uint64Cursor{key: AuditProgressKey()}
-	readRaftCursor          = Uint64Cursor{key: ReadRaftProgressKey()}
-	auditRaftCursor         = Uint64Cursor{key: AuditRaftProgressKey()}
+	progressCursor            = Uint64Cursor{key: ProgressKey()}
+	logPropertyProgressCursor = Uint64Cursor{key: []byte{PrefixInternal, SubInternalLogPropertyProgress}}
+	appliedProposalCursor     = Uint64Cursor{key: AppliedProposalProgressKey()}
+	auditCursor               = Uint64Cursor{key: AuditProgressKey()}
+	readRaftCursor            = Uint64Cursor{key: ReadRaftProgressKey()}
+	auditRaftCursor           = Uint64Cursor{key: AuditRaftProgressKey()}
 )

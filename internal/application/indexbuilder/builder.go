@@ -873,7 +873,7 @@ func (b *Builder) loop(ctx context.Context) {
 			return nil
 		}
 		if err == nil && cursor == 0 {
-			err = b.readStore.MarkGlobalLogIndexFresh()
+			err = b.readStore.MarkLogPropertyIndexFresh()
 		}
 
 		return err

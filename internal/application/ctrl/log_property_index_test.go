@@ -17,7 +17,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
 
-func TestListGlobalLogsFallsBackUntilFreshProjectionCoversMain(t *testing.T) {
+func TestListLogsBySequenceFallsBackUntilFreshProjectionCoversMain(t *testing.T) {
 	t.Parallel()
 	store := newCtrlTestStore(t)
 	logs := []*commonpb.Log{
@@ -32,9 +32,9 @@ func TestListGlobalLogsFallsBackUntilFreshProjectionCoversMain(t *testing.T) {
 	rs, err := readstore.New(t.TempDir(), logging.NopZap(), readstore.DefaultConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = rs.Close() })
-	controller := NewDefaultController(nil, store, logging.NopZap(), attributes.New(), rs, nil, noop.NewMeterProvider().Meter("test"))
+	controller := NewDefaultController(nil, store, logging.NopZap(), attributes.New(), rs, nil, noop.NewMeterProvider().Meter("test"), nil)
 	list := func() []uint64 {
-		cur, err := controller.ListGlobalLogs(t.Context(), "a", 0, 10, nil, false)
+		cur, err := controller.ListLogsBySequence(t.Context(), "a", 0, 10, nil, false)
 		require.NoError(t, err)
 		got, err := cursor.Collect(cur)
 		require.NoError(t, err)
@@ -46,13 +46,13 @@ func TestListGlobalLogsFallsBackUntilFreshProjectionCoversMain(t *testing.T) {
 		return seqs
 	}
 	require.Equal(t, []uint64{2}, list(), "an RC read store uses the native scan")
-	require.NoError(t, rs.MarkGlobalLogIndexFresh())
+	require.NoError(t, rs.MarkLogPropertyIndexFresh())
 	require.Equal(t, []uint64{2}, list(), "a new projection still falls back while behind main")
 	indexBatch := rs.NewBatch()
 	wb := readstore.NewWriteBatch()
 	wb.Init(indexBatch)
-	require.NoError(t, wb.WriteGlobalLogProperties(dal.NewKeyBuilder(), "a", 1, 10, 2, true))
-	require.NoError(t, wb.WriteGlobalLogProperties(dal.NewKeyBuilder(), "b", 1, 20, 3, true))
+	require.NoError(t, wb.WriteLogProperties(dal.NewKeyBuilder(), "a", 1, 10, 2, true))
+	require.NoError(t, wb.WriteLogProperties(dal.NewKeyBuilder(), "b", 1, 20, 3, true))
 	require.NoError(t, rs.WriteProgress(indexBatch, 3))
 	require.NoError(t, rs.WriteRaftProgress(indexBatch, 3))
 	require.NoError(t, indexBatch.Commit())
@@ -72,7 +72,7 @@ func TestListGlobalLogsFallsBackUntilFreshProjectionCoversMain(t *testing.T) {
 	require.Equal(t, []uint64{2, 4}, list(), "a rolled-back writer must not certify missing global postings")
 	ledgerA := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Ledger{Ledger: &commonpb.LedgerCondition{Cond: &commonpb.StringCondition{Value: &commonpb.StringCondition_Hardcoded{Hardcoded: "a"}}}}}
 	notA := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Not{Not: &commonpb.NotFilter{Filter: ledgerA}}}
-	cur, err := controller.ListGlobalLogs(t.Context(), "", 0, 10, notA, false)
+	cur, err := controller.ListLogsBySequence(t.Context(), "", 0, 10, notA, false)
 	require.NoError(t, err)
 	nonA, err := cursor.Collect(cur)
 	require.NoError(t, err)

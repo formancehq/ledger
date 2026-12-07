@@ -289,7 +289,7 @@ func TestListLogs(t *testing.T) {
 		t.Parallel()
 
 		impl, mockCtrl := newListHandlerHarness(t)
-		mockCtrl.EXPECT().ListGlobalLogs(gomock.Any(), "main", uint64(0), uint32(3), gomock.Any(), false).
+		mockCtrl.EXPECT().ListLogsBySequence(gomock.Any(), "main", uint64(0), uint32(3), gomock.Any(), false).
 			Return(page(applyLog(101, 1), applyLog(103, 2), applyLog(105, 3)), nil)
 
 		stream := newFakeServerStream[commonpb.Log](t)
@@ -307,7 +307,7 @@ func TestListLogs(t *testing.T) {
 
 		impl, mockCtrl := newListHandlerHarness(t)
 		nonApply := &commonpb.Log{Sequence: 102, Payload: &commonpb.LogPayload{}}
-		mockCtrl.EXPECT().ListGlobalLogs(gomock.Any(), "main", gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		mockCtrl.EXPECT().ListLogsBySequence(gomock.Any(), "main", gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 			Return(page(applyLog(101, 1), nonApply, applyLog(105, 3)), nil)
 
 		stream := newFakeServerStream[commonpb.Log](t)
@@ -324,7 +324,7 @@ func TestListLogs(t *testing.T) {
 		t.Parallel()
 
 		impl, mockCtrl := newListHandlerHarness(t)
-		mockCtrl.EXPECT().ListGlobalLogs(gomock.Any(), "", uint64(0), gomock.Any(), gomock.Any(), false).Return(page[commonpb.Log](), nil)
+		mockCtrl.EXPECT().ListLogsBySequence(gomock.Any(), "", uint64(0), gomock.Any(), gomock.Any(), false).Return(page[commonpb.Log](), nil)
 		err := impl.ListLogs(&servicepb.ListLogsRequest{}, newFakeServerStream[commonpb.Log](t))
 		require.NoError(t, err)
 	})

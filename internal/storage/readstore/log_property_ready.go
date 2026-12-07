@@ -9,12 +9,12 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-var globalLogReadyKey = []byte{PrefixInternal, SubInternalGlobalLogIndexReady}
+var logPropertyReadyKey = []byte{PrefixInternal, SubInternalLogPropertyIndexReady}
 
-// GlobalLogIndexReadyFrom distinguishes a newly built projection from an RC
+// LogPropertyIndexReadyFrom distinguishes a newly built projection from an RC
 // read store whose pre-upgrade cursor skipped historical global postings.
-func GlobalLogIndexReadyFrom(reader dal.PebbleGetter) (bool, error) {
-	_, closer, err := reader.Get(globalLogReadyKey)
+func LogPropertyIndexReadyFrom(reader dal.PebbleGetter) (bool, error) {
+	_, closer, err := reader.Get(logPropertyReadyKey)
 	if errors.Is(err, pebble.ErrNotFound) {
 		return false, nil
 	}
@@ -25,18 +25,18 @@ func GlobalLogIndexReadyFrom(reader dal.PebbleGetter) (bool, error) {
 	return true, closer.Close()
 }
 
-// MarkGlobalLogIndexFresh is called only when the recovered normal indexer
+// MarkLogPropertyIndexFresh is called only when the recovered normal indexer
 // cursor is zero. Its progress and Raft certificate still gate every read.
-func (s *Store) MarkGlobalLogIndexFresh() error {
+func (s *Store) MarkLogPropertyIndexFresh() error {
 	progress, err := s.ReadProgress()
 	if err != nil {
 		return err
 	}
 	if progress != 0 {
-		return fmt.Errorf("cannot mark global log index fresh after native progress %d", progress)
+		return fmt.Errorf("cannot mark log property index fresh after native progress %d", progress)
 	}
 	batch := s.NewBatch()
-	if err := batch.SetBytes(globalLogReadyKey, []byte{1}); err != nil {
+	if err := batch.SetBytes(logPropertyReadyKey, []byte{1}); err != nil {
 		_ = batch.Cancel()
 
 		return err

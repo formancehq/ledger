@@ -20,7 +20,7 @@ their general materializing path.
 | Document | Description |
 |----------|-------------|
 | [query-pipeline.md](query-pipeline.md) | End-to-end read flow: ReadIndex barrier, fixed Raft projection horizon, Pebble snapshots, named compilation inputs, shared condition resolution, iterator algebra, current-account versus historical exact-address matching, pagination, streaming. |
-| [global-log-list.md](global-log-list.md) | Global ListLogs sequence, filter, cursor, indexed candidates, coverage gate, and RC migration gap. |
+| [log-list-by-sequence.md](log-list-by-sequence.md) | Bucket-wide ListLogs sequence, filter, cursor, indexed candidates, coverage gate, and RC migration gap. |
 | [iterator-seek-contract.md](iterator-seek-contract.md) | Shared bounded log/transaction leaves, absolute Seek semantics across the iterator algebra in both directions, the AddressTxIterator materialized union, and the seekFloor/seekCeil exhaustion-proof cache. |
 | [read-snapshot-consistency.md](read-snapshot-consistency.md) | Single-snapshot rule for controller reads that stitch LedgerInfo with attribute data. |
 | [readstore-event-keys.md](readstore-event-keys.md) | Shared decoding and pinned resolution of metadata, existence, and account-by-asset events; lease-bounded reclamation and edge-triggered GC cycles. |

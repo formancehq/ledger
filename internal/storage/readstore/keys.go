@@ -27,7 +27,7 @@ const (
 	PrefixTransactionInsertedAt byte = 0x0B // txiat — transaction inserted_at
 	PrefixAccountByAsset        byte = 0x0C // abya — account-by-asset inverted index (asset→account)
 	PrefixTransactionRevertedAt byte = 0x0D // rvat — transaction reverted_at
-	PrefixGlobalLogProperty     byte = 0x0E // global log property postings, keyed by global sequence
+	PrefixLogProperty           byte = 0x0E // log property postings, keyed by sequence
 
 	// PrefixInternal groups all non-ledger-scoped keys under a single prefix
 	// so that Comparer.Split can treat them uniformly (full key = prefix).
@@ -60,13 +60,13 @@ const (
 	// SubInternalAccountAssetFormat records the account-by-asset key format
 	// the 0x0C zone holds. Layout: [0xFE][0x0A] -> format byte.
 	SubInternalAccountAssetFormat byte = 0x0A
-	// SubInternalGlobalLogIndexReady marks a read store whose entire normal
-	// projection has been folded by a version writing global log properties.
-	SubInternalGlobalLogIndexReady byte = 0x0B
-	// SubInternalGlobalLogProgress is advanced only by a writer that emits the
+	// SubInternalLogPropertyIndexReady marks a read store whose entire normal
+	// projection has been folded by a version writing log property postings.
+	SubInternalLogPropertyIndexReady byte = 0x0B
+	// SubInternalLogPropertyProgress is advanced only by a writer that emits the
 	// global property postings. An older binary can advance normal progress
 	// during rollback without falsely certifying these new rows.
-	SubInternalGlobalLogProgress byte = 0x0C
+	SubInternalLogPropertyProgress byte = 0x0C
 )
 
 // AccountAssetFormatCells is the account-by-asset format keyed by volume cell:
@@ -75,25 +75,25 @@ const (
 const AccountAssetFormatCells byte = 1
 
 const (
-	GlobalLogPropertyLedger byte = 0x01
-	GlobalLogPropertyID     byte = 0x02
-	GlobalLogPropertyDate   byte = 0x03
+	LogPropertyLedger byte = 0x01
+	LogPropertyID     byte = 0x02
+	LogPropertyDate   byte = 0x03
 )
 
-// GlobalLogLedgerPrefix groups a ledger's global log sequences. Ledger names
+// LogPropertyLedgerPrefix groups a ledger's log sequences. Ledger names
 // are properties here, not the identity of the log or a required query scope.
-func GlobalLogLedgerPrefix(kb *dal.KeyBuilder, ledgerName string) []byte {
-	return kb.Reset().PutByte(PrefixGlobalLogProperty).PutByte(GlobalLogPropertyLedger).
+func LogPropertyLedgerPrefix(kb *dal.KeyBuilder, ledgerName string) []byte {
+	return kb.Reset().PutByte(PrefixLogProperty).PutByte(LogPropertyLedger).
 		PutLedgerNameFixed(ledgerName).Snapshot()
 }
 
-func GlobalLogIDPrefix(kb *dal.KeyBuilder, logID uint64) []byte {
-	return kb.Reset().PutByte(PrefixGlobalLogProperty).PutByte(GlobalLogPropertyID).
+func LogPropertyIDPrefix(kb *dal.KeyBuilder, logID uint64) []byte {
+	return kb.Reset().PutByte(PrefixLogProperty).PutByte(LogPropertyID).
 		PutUint64(logID).Snapshot()
 }
 
-func GlobalLogDatePrefix(kb *dal.KeyBuilder) []byte {
-	return kb.Reset().PutByte(PrefixGlobalLogProperty).PutByte(GlobalLogPropertyDate).Snapshot()
+func LogPropertyDatePrefix(kb *dal.KeyBuilder) []byte {
+	return kb.Reset().PutByte(PrefixLogProperty).PutByte(LogPropertyDate).Snapshot()
 }
 
 // AuditField discriminates the indexed field within the audit-index keyspace.

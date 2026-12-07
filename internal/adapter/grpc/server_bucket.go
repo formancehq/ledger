@@ -888,7 +888,7 @@ func (impl *BucketServiceServerImpl) ListLogs(req *servicepb.ListLogsRequest, st
 
 	pageSize := ctrl.ClampPageSize(opts.GetPageSize())
 
-	cur, err := c.ListGlobalLogs(ctx, req.GetLedger(), afterSequence, pageSizePlusOne(pageSize), opts.GetFilter(), page.ReadReverse(opts.GetReverse()))
+	cur, err := c.ListLogsBySequence(ctx, req.GetLedger(), afterSequence, pageSizePlusOne(pageSize), opts.GetFilter(), page.ReadReverse(opts.GetReverse()))
 	if err != nil {
 		return fmt.Errorf("listing logs: %w", err)
 	}

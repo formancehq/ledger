@@ -8,8 +8,8 @@ import (
 	"github.com/formancehq/ledger/v3/internal/query"
 )
 
-// handleListGlobalLogs handles GET /_/logs, paged by global sequence.
-func (s *Server) handleListGlobalLogs(w http.ResponseWriter, r *http.Request) {
+// handleListLogsBySequence handles GET /_/logs, paged by Log.sequence.
+func (s *Server) handleListLogsBySequence(w http.ResponseWriter, r *http.Request) {
 	page, ok := parsePageQuery(w, r)
 	if !ok {
 		return
@@ -72,7 +72,7 @@ func (s *Server) handleListGlobalLogs(w http.ResponseWriter, r *http.Request) {
 
 	filter := combineFilters(filters...)
 
-	cursor, err := s.backend.ListGlobalLogs(r.Context(), "", afterSequence, page.fetchSize(), filter, page.reverse)
+	cursor, err := s.backend.ListLogsBySequence(r.Context(), "", afterSequence, page.fetchSize(), filter, page.reverse)
 	if err != nil {
 		handleError(w, r, err)
 

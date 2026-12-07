@@ -20,6 +20,6 @@ version at that pin, and ignores membership events committed after it.
 ## Related
 
 - [Read path](../read-path/) — query consumer of the inverted index.
-- [Global log listing](../read-path/global-log-list.md) — sequence-valued property postings, coverage gate, native-scan fallback, and RC migration gap.
+- [Log listing by sequence](../read-path/log-list-by-sequence.md) — sequence-valued property postings, coverage gate, native-scan fallback, and RC migration gap.
 - [Storage](../storage/) — the read store is a separate Pebble DB with WAL disabled.
 - [Attributes](../attributes/) — the same source attributes the indexer projects from.
