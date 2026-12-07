@@ -10,22 +10,44 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace/noop"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 )
 
-// otelEnvVars lists every variable resolveTraceExport reads. Tests blank them
-// all first so the developer's or CI's own OTEL settings cannot leak in.
+// otelEnvVars lists every variable resolveTraceExport or the OTLP trace
+// exporters read. Tests blank them all first so the developer's or CI's own
+// OTEL settings (compression, TLS files, headers...) cannot leak in; the SDK
+// treats an empty value as unset.
 var otelEnvVars = []string{
 	"OTEL_SDK_DISABLED",
 	"OTEL_TRACES_EXPORTER",
+	"OTEL_TRACES_SAMPLER",
+	"OTEL_TRACES_SAMPLER_ARG",
 	"OTEL_EXPORTER_OTLP_ENDPOINT",
 	"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
 	"OTEL_EXPORTER_OTLP_PROTOCOL",
 	"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
 	"OTEL_EXPORTER_OTLP_INSECURE",
 	"OTEL_EXPORTER_OTLP_TRACES_INSECURE",
+	"OTEL_EXPORTER_OTLP_HEADERS",
+	"OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+	"OTEL_EXPORTER_OTLP_COMPRESSION",
+	"OTEL_EXPORTER_OTLP_TRACES_COMPRESSION",
+	"OTEL_EXPORTER_OTLP_TIMEOUT",
+	"OTEL_EXPORTER_OTLP_TRACES_TIMEOUT",
+	"OTEL_EXPORTER_OTLP_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_CLIENT_KEY",
+	"OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY",
+	"OTEL_BSP_SCHEDULE_DELAY",
+	"OTEL_BSP_EXPORT_TIMEOUT",
+	"OTEL_BSP_MAX_QUEUE_SIZE",
+	"OTEL_BSP_MAX_EXPORT_BATCH_SIZE",
 	serverTracesEnv,
 	serverTracesEndpointEnv,
 	serverTracesInsecureEnv,
@@ -81,7 +103,7 @@ func TestResolveTraceExport(t *testing.T) {
 			env:          podTraceEnv("collector.monitoring:4317", "grpc"),
 			wantEnabled:  true,
 			wantProtocol: "grpc",
-			wantFallback: &serverTraceEndpoint{hostPort: "collector.monitoring:4317", insecure: true, protocol: "grpc"},
+			wantFallback: &serverTraceEndpoint{hostPort: "collector.monitoring:4317", insecure: true, mode: "grpc"},
 		},
 		{
 			name:         "server endpoint enables export without OTEL_TRACES_EXPORTER",
@@ -95,7 +117,7 @@ func TestResolveTraceExport(t *testing.T) {
 			env:          podTraceEnv("collector:4318", "http"),
 			wantEnabled:  true,
 			wantProtocol: "http/protobuf",
-			wantFallback: &serverTraceEndpoint{hostPort: "collector:4318", insecure: true, protocol: "http/protobuf"},
+			wantFallback: &serverTraceEndpoint{hostPort: "collector:4318", insecure: true, mode: "http"},
 		},
 		{
 			name: "server endpoint scheme decides TLS",
@@ -128,7 +150,7 @@ func TestResolveTraceExport(t *testing.T) {
 			}(),
 			wantEnabled:  true,
 			wantProtocol: "grpc",
-			wantFallback: &serverTraceEndpoint{hostPort: "collector:4318", insecure: true, protocol: "http/protobuf"},
+			wantFallback: &serverTraceEndpoint{hostPort: "collector:4318", insecure: true, mode: "http"},
 		},
 		{
 			name: "OTEL_TRACES=false disables the pod fallback",
@@ -160,6 +182,42 @@ func TestResolveTraceExport(t *testing.T) {
 
 				return env
 			}(),
+		},
+		{
+			name: "standard protocol makes an invalid server mode irrelevant",
+			env: func() map[string]string {
+				env := podTraceEnv("collector:4317", "carrier-pigeon")
+				env["OTEL_EXPORTER_OTLP_PROTOCOL"] = "grpc"
+
+				return env
+			}(),
+			wantEnabled:  true,
+			wantProtocol: "grpc",
+			wantFallback: &serverTraceEndpoint{hostPort: "collector:4317", insecure: true, mode: "carrier-pigeon"},
+		},
+		{
+			name: "standard insecure variable keeps control of TLS",
+			env: func() map[string]string {
+				env := podTraceEnv("collector:4317", "grpc")
+				env["OTEL_EXPORTER_OTLP_INSECURE"] = "false"
+
+				return env
+			}(),
+			wantEnabled:  true,
+			wantProtocol: "grpc",
+			wantFallback: &serverTraceEndpoint{hostPort: "collector:4317", mode: "grpc"},
+		},
+		{
+			name: "standard traces insecure variable keeps control of TLS",
+			env: func() map[string]string {
+				env := podTraceEnv("http://collector:4317", "grpc")
+				env["OTEL_EXPORTER_OTLP_TRACES_INSECURE"] = "false"
+
+				return env
+			}(),
+			wantEnabled:  true,
+			wantProtocol: "grpc",
+			wantFallback: &serverTraceEndpoint{hostPort: "collector:4317", mode: "grpc"},
 		},
 		{
 			name: "OTEL_TRACES_EXPORTER=none ignores an invalid server mode",
@@ -215,16 +273,18 @@ func (s *recordingTraceService) Export(_ context.Context, req *coltracepb.Export
 }
 
 // runTracedInvocation does what main does for one CLI run: set up tracing,
-// emit the root span, and flush on exit. It restores the global OTel state
-// afterwards.
+// emit the root span, and flush on exit.
+//
+// Afterwards it installs an explicit no-op provider and propagator. Restoring
+// the saved globals would not work: OTel's initial globals are delegates, and
+// the first SetTracerProvider points them at the test provider for good.
+// No-op values behave like the unconfigured initial state.
 func runTracedInvocation(t *testing.T) {
 	t.Helper()
 
-	prevProvider := otel.GetTracerProvider()
-	prevPropagator := otel.GetTextMapPropagator()
 	t.Cleanup(func() {
-		otel.SetTracerProvider(prevProvider)
-		otel.SetTextMapPropagator(prevPropagator)
+		otel.SetTracerProvider(noop.NewTracerProvider())
+		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator())
 	})
 
 	shutdown := SetupTracing(t.Context(), "test")

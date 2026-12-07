@@ -1020,7 +1020,9 @@ needed.
 `OTEL_EXPORTER_OTLP_*` endpoint is set. Earlier releases sent spans to
 `localhost:4317` in a ledger pod and waited the full 5s flush timeout before
 exiting. After the upgrade, a `kubectl exec` invocation exports its spans to
-the pod's collector and exits promptly. Operator-run invocations already set
+the pod's collector, so it no longer waits on exit while that collector is
+reachable. An unreachable collector still costs up to the 5s flush timeout;
+set `OTEL_SDK_DISABLED=true` to skip tracing. Operator-run invocations already set
 the standard variables and are unchanged. This is a CLI-only change: no
 persisted state, Raft entry, audit record or wire format changes, and no
 stopped upgrade is needed. See [Distributed tracing](./cli.md#distributed-tracing-opentelemetry).

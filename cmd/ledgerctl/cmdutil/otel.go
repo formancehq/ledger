@@ -148,10 +148,13 @@ const (
 type serverTraceEndpoint struct {
 	// hostPort is passed to the SDK's WithEndpoint, like go-libs does.
 	hostPort string
+	// insecure adds WithInsecure. It is never set when a standard
+	// OTEL_EXPORTER_OTLP_(TRACES_)INSECURE variable is present: SDK options
+	// override the environment, so the option would silently defeat it.
 	insecure bool
-	// protocol is the go-libs mode translated to a standard OTLP protocol
-	// value; empty when the mode is not set.
-	protocol string
+	// mode is the raw go-libs mode (grpc|http). It is validated only when no
+	// standard protocol variable takes precedence over it.
+	mode string
 }
 
 // traceExportPlan is the resolved export decision. A nil fallback means the
@@ -208,11 +211,7 @@ func resolveTraceExport() (traceExportPlan, error) {
 			return traceExportPlan{}, nil
 		}
 
-		var err error
-		fallback, err = serverTraceEndpointFromEnv()
-		if err != nil {
-			return traceExportPlan{}, err
-		}
+		fallback = serverTraceEndpointFromEnv()
 	}
 
 	switch exporter {
@@ -231,7 +230,15 @@ func resolveTraceExport() (traceExportPlan, error) {
 		protocol = strings.ToLower(strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_PROTOCOL")))
 	}
 	if protocol == "" && fallback != nil {
-		protocol = fallback.protocol
+		switch mode := strings.ToLower(strings.TrimSpace(fallback.mode)); mode {
+		case "":
+		case "grpc":
+			protocol = "grpc"
+		case "http":
+			protocol = "http/protobuf"
+		default:
+			return traceExportPlan{}, fmt.Errorf("unsupported %s %q (use \"grpc\" or \"http\")", serverTracesModeEnv, mode)
+		}
 	}
 	if protocol == "" {
 		protocol = "grpc"
@@ -250,15 +257,23 @@ func resolveTraceExport() (traceExportPlan, error) {
 
 // serverTraceEndpointFromEnv reads the server's go-libs trace endpoint, or
 // returns nil when none is set. go-libs passes a bare host:port to the SDK and
-// selects plaintext with a separate insecure flag; an http:// or https://
-// prefix is also accepted, and its scheme then decides TLS.
-func serverTraceEndpointFromEnv() (*serverTraceEndpoint, error) {
+// selects plaintext with a separate insecure flag. As a ledgerctl extension
+// (go-libs would hand the value to WithEndpoint unchanged), an http:// or
+// https:// prefix is stripped and its scheme replaces the insecure flag.
+//
+// A standard OTEL_EXPORTER_OTLP_TRACES_INSECURE or OTEL_EXPORTER_OTLP_INSECURE
+// variable, when present, keeps control of TLS: the SDK reads it from the
+// environment, and no option is added that would override it.
+func serverTraceEndpointFromEnv() *serverTraceEndpoint {
 	raw := strings.TrimSpace(os.Getenv(serverTracesEndpointEnv))
 	if raw == "" {
-		return nil, nil
+		return nil
 	}
 
-	ep := &serverTraceEndpoint{hostPort: raw}
+	ep := &serverTraceEndpoint{
+		hostPort: raw,
+		mode:     os.Getenv(serverTracesModeEnv),
+	}
 	if insecure, err := strconv.ParseBool(strings.TrimSpace(os.Getenv(serverTracesInsecureEnv))); err == nil {
 		ep.insecure = insecure
 	}
@@ -268,17 +283,12 @@ func serverTraceEndpointFromEnv() (*serverTraceEndpoint, error) {
 		ep.insecure = u.Scheme == "http"
 	}
 
-	switch mode := strings.ToLower(strings.TrimSpace(os.Getenv(serverTracesModeEnv))); mode {
-	case "":
-	case "grpc":
-		ep.protocol = "grpc"
-	case "http":
-		ep.protocol = "http/protobuf"
-	default:
-		return nil, fmt.Errorf("unsupported %s %q (use \"grpc\" or \"http\")", serverTracesModeEnv, mode)
+	if strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_INSECURE")) != "" ||
+		strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_INSECURE")) != "" {
+		ep.insecure = false
 	}
 
-	return ep, nil
+	return ep
 }
 
 // grpcOptions returns the gRPC exporter options for the go-libs endpoint. A

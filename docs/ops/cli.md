@@ -200,7 +200,7 @@ ledgerctl ledgers list
 
 Every `ledgerctl` invocation is instrumented with OpenTelemetry. Each command opens a root span named after the command path (e.g. `ledgerctl transactions get`), and every gRPC call to the server is recorded as a child span. The W3C `traceparent` header is always propagated to the server, so the server-side spans join the same trace — this happens regardless of whether spans are exported, giving a single connected trace per invocation.
 
-Tracing is configured **entirely through the standard [OpenTelemetry SDK environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/)** — there are no `ledgerctl`-specific flags. Spans are only **exported** to a backend when an OTLP endpoint is configured; without one, the CLI never attempts a connection, so default usage is unaffected.
+Tracing is configured through the standard [OpenTelemetry SDK environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/), with the ledger server's go-libs variables as a fallback inside a ledger pod (see below). There are no `ledgerctl`-specific flags. Spans are only **exported** to a backend when an OTLP endpoint is configured; without one, the CLI never attempts a connection, so default usage is unaffected.
 
 | Environment variable | Default | Description |
 |----------------------|---------|-------------|
@@ -213,7 +213,7 @@ Tracing is configured **entirely through the standard [OpenTelemetry SDK environ
 | `OTEL_RESOURCE_ATTRIBUTES` | | Extra resource attributes (e.g. `deployment.environment=prod`). |
 | `OTEL_SDK_DISABLED` | `false` | Set to `true` to disable tracing entirely (no spans, no propagation). |
 
-**Inside a ledger pod.** The operator configures the server's tracing with the go-libs variables `OTEL_TRACES`, `OTEL_TRACES_EXPORTER_OTLP_ENDPOINT`, `OTEL_TRACES_EXPORTER_OTLP_INSECURE`, and `OTEL_TRACES_EXPORTER_OTLP_MODE` (`grpc` or `http`). It does not set the standard endpoint variables. When neither `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` nor `OTEL_EXPORTER_OTLP_ENDPOINT` is set, `ledgerctl` uses these variables instead, so a `kubectl exec` run exports to the same collector as the server. `OTEL_TRACES=false` then disables export. The standard variables always take precedence, including `OTEL_EXPORTER_OTLP_PROTOCOL` over the go-libs mode.
+**Inside a ledger pod.** The operator configures the server's tracing with the go-libs variables `OTEL_TRACES`, `OTEL_TRACES_EXPORTER_OTLP_ENDPOINT`, `OTEL_TRACES_EXPORTER_OTLP_INSECURE`, and `OTEL_TRACES_EXPORTER_OTLP_MODE` (`grpc` or `http`). It does not set the standard endpoint variables. When neither `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` nor `OTEL_EXPORTER_OTLP_ENDPOINT` is set, `ledgerctl` uses these variables instead, so a `kubectl exec` run exports to the same collector as the server. `OTEL_TRACES=false` then disables export. The standard variables always take precedence: `OTEL_EXPORTER_OTLP_PROTOCOL` over the go-libs mode, and `OTEL_EXPORTER_OTLP_INSECURE` over the go-libs insecure flag. Unlike the server, `ledgerctl` also accepts an `http://` or `https://` prefix on the go-libs endpoint; the scheme then selects plaintext or TLS.
 
 If an export is configured but the collector is unreachable, each invocation waits up to the 5s flush timeout before it exits. Set `OTEL_SDK_DISABLED=true` to skip tracing in that case.
 
