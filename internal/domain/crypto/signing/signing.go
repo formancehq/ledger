@@ -72,15 +72,54 @@ func ValidSignature(algorithm signaturepb.Algorithm, signature []byte) bool {
 // regardless of their protobuf implementation's quirks. Signing the batch (not
 // each request) authenticates its composition and ordering.
 func Sign(batch *servicepb.ApplyBatch, keyID string, privateKey ed25519.PrivateKey) (*signaturepb.SignedApplyBatch, error) {
+	return SignWith(batch, keyID, ed25519PayloadSigner{privateKey})
+}
+
+// PayloadSigner signs the exact serialized batch bytes and identifies the
+// algorithm placed in the envelope. Implementations for new algorithms must
+// be enabled by the verifier registry before they can be used.
+type PayloadSigner interface {
+	Algorithm() signaturepb.Algorithm
+	Sign([]byte) ([]byte, error)
+}
+
+type ed25519PayloadSigner struct{ privateKey ed25519.PrivateKey }
+
+func (s ed25519PayloadSigner) Algorithm() signaturepb.Algorithm {
+	return signaturepb.Algorithm_ALGORITHM_ED25519
+}
+
+func (s ed25519PayloadSigner) Sign(payload []byte) ([]byte, error) {
+	return ed25519.Sign(s.privateKey, payload), nil
+}
+
+// SignWith prepares an algorithm-bound client envelope. Only algorithms with
+// an implemented verifier are accepted; a signer cannot activate one alone.
+func SignWith(batch *servicepb.ApplyBatch, keyID string, signer PayloadSigner) (*signaturepb.SignedApplyBatch, error) {
+	if signer == nil {
+		return nil, fmt.Errorf("%w: nil signer", ErrUnsupportedAlgorithm)
+	}
+	algorithm := signer.Algorithm()
+	if !Supported(algorithm) {
+		return nil, fmt.Errorf("%w: %d", ErrUnsupportedAlgorithm, algorithm)
+	}
 	payload, err := batch.MarshalVT()
 	if err != nil {
 		return nil, fmt.Errorf("marshaling batch for signing: %w", err)
 	}
+	signature, err := signer.Sign(payload)
+	if err != nil {
+		return nil, fmt.Errorf("signing batch: %w", err)
+	}
+	if !ValidSignature(algorithm, signature) {
+		return nil, fmt.Errorf("%w: invalid signature length %d", ErrInvalidSignature, len(signature))
+	}
 
 	return &signaturepb.SignedApplyBatch{
 		KeyId:     keyID,
-		Signature: ed25519.Sign(privateKey, payload),
+		Signature: signature,
 		Payload:   payload,
+		Algorithm: algorithm,
 	}, nil
 }
 

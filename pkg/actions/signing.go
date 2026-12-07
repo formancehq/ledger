@@ -18,6 +18,21 @@ func GenerateTestKeypair() (ed25519.PublicKey, ed25519.PrivateKey, error) {
 	return ed25519.GenerateKey(rand.Reader)
 }
 
+// BatchSigner signs exact protobuf batch bytes and declares the algorithm used.
+// Ledger currently supports Ed25519 only. New implementations become usable
+// when the server verifier for their algorithm is deployed.
+type BatchSigner = signing.PayloadSigner
+
+// SignBatchWithSigner builds a signed request using an algorithm-bound signer.
+func SignBatchWithSigner(batch *servicepb.ApplyBatch, keyID string, signer BatchSigner) (*servicepb.ApplyRequest, error) {
+	sb, err := signing.SignWith(batch, keyID, signer)
+	if err != nil {
+		return nil, fmt.Errorf("signing batch: %w", err)
+	}
+
+	return servicepb.SignedApplyRequest(sb), nil
+}
+
 // SignBatch signs an ApplyBatch (the atomic unit: ordered requests + idempotency
 // key) and returns a signed ApplyRequest ready to pass to Apply. Signing the
 // whole batch authenticates its composition and ordering.

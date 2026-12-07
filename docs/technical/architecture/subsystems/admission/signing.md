@@ -14,6 +14,13 @@ Signing is **optional by default** and can be made mandatory cluster-wide via `s
 
 `signature.Algorithm` currently has one implemented value: `ALGORITHM_ED25519 = 0`. The zero value deliberately identifies every v3.0 envelope and key registration, whose wire encoding omitted an algorithm field. `SignedApplyBatch`, `SignedLog`, and `RegisterSigningKeyRequest` carry additive algorithm fields. The corresponding internal order and registration log carry the same field. The in-memory key store binds each key ID to its algorithm and bytes; admission rejects an envelope whose algorithm differs from its registered key. `signing.verifierFor` centralizes algorithm-specific key length, signature length, and verification. New clients may request a response-signature algorithm through `ApplyRequest.response_signature_algorithm`; zero keeps the Ed25519 behavior used by old clients. Discovery keeps its legacy Ed25519 `response_signing` field and lists available signing keys in `response_signing_keys`.
 
+Go clients can use `actions.SignBatchWithSigner` with a `BatchSigner` that declares
+its algorithm and signs the exact protobuf payload bytes. The function rejects
+algorithms without a compiled verifier and signatures of the wrong length.
+`actions.SignBatch` remains the Ed25519 convenience API. The CLI still loads
+Ed25519 seeds; adding another algorithm will require its key provisioning and
+CLI representation.
+
 Admission rejects an unsupported key-registration algorithm before Raft. Request verification rejects an unsupported envelope algorithm before checking the signature. The public Apply handler rejects an unsupported response algorithm before execution. A client asking for a future algorithm must also require a signed response and verify the returned envelope's algorithm; an old server can ignore an additive request field and still return Ed25519 or an unsigned response. There is no fallback from an unsupported algorithm to Ed25519 on a current server.
 
 HTTP signed requests accept an optional `Formance-Signature-Algorithm` decimal

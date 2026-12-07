@@ -3,6 +3,7 @@ package signing
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,6 +11,40 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
+
+type testPayloadSigner struct {
+	algorithm signaturepb.Algorithm
+	sign      func([]byte) ([]byte, error)
+}
+
+func (s testPayloadSigner) Algorithm() signaturepb.Algorithm    { return s.algorithm }
+func (s testPayloadSigner) Sign(payload []byte) ([]byte, error) { return s.sign(payload) }
+
+func TestSignWithAlgorithmBoundSigner(t *testing.T) {
+	t.Parallel()
+	pub, priv := generateTestKeypair(t)
+	batch := createLedgerBatch("test-key", "my-ledger")
+	signer := testPayloadSigner{algorithm: signaturepb.Algorithm_ALGORITHM_ED25519, sign: func(payload []byte) ([]byte, error) {
+		return ed25519.Sign(priv, payload), nil
+	}}
+	envelope, err := SignWith(batch, "key-1", signer)
+	require.NoError(t, err)
+	require.Equal(t, signaturepb.Algorithm_ALGORITHM_ED25519, envelope.GetAlgorithm())
+	require.NoError(t, Verify(envelope, pub))
+
+	signer.algorithm = 1
+	_, err = SignWith(batch, "key-1", signer)
+	require.ErrorIs(t, err, ErrUnsupportedAlgorithm)
+
+	signer.algorithm = signaturepb.Algorithm_ALGORITHM_ED25519
+	signer.sign = func([]byte) ([]byte, error) { return nil, errors.New("signer unavailable") }
+	_, err = SignWith(batch, "key-1", signer)
+	require.ErrorContains(t, err, "signer unavailable")
+
+	signer.sign = func([]byte) ([]byte, error) { return []byte("short"), nil }
+	_, err = SignWith(batch, "key-1", signer)
+	require.ErrorIs(t, err, ErrInvalidSignature)
+}
 
 func generateTestKeypair(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 	t.Helper()
