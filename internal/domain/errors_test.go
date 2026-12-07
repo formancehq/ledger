@@ -465,7 +465,7 @@ func TestEveryDomainErrorImplementsDescribable(t *testing.T) {
 				name := typeSpec.Name.Name
 
 				// Match Err<UpperCase>... (typed errors) or err<lowercase>...
-				// (unexported sentinel helpers). Skip "ErrorKind",
+				// (unexported sentinel helpers). Skip "proto.ErrorKind",
 				// "Describable", "BusinessError", and validationSentinel
 				// (covered by name='validationSentinel' below).
 				switch {

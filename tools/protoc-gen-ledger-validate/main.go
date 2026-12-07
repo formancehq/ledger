@@ -35,6 +35,7 @@ const (
 	oneofInputRuleExtensionName    = "common.oneof_input_rule"
 	validateNestedExtensionName    = "common.validate_nested_for_input"
 	customInputExtensionName       = "common.custom_input_validator"
+	utf8InputExtensionName         = "common.utf8_input_rule"
 )
 
 type fieldRule struct {
@@ -71,6 +72,7 @@ type messageRules struct {
 	oneofs  []oneofRule
 	nested  []*protogen.Field
 	custom  string
+	utf8    *fieldRule
 }
 
 type mapKeyRules struct {
@@ -88,7 +90,7 @@ func main() { protogen.Options{}.Run(generate) }
 
 func generate(gen *protogen.Plugin) error {
 	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
-	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, mapKeyRulesExtension, oneofInputRuleExtension, validateNestedExtension, customInputExtension protoreflect.ExtensionDescriptor
+	var requiredExtension, nonZeroExtension, maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, mapKeyRulesExtension, oneofInputRuleExtension, validateNestedExtension, customInputExtension, utf8InputExtension protoreflect.ExtensionDescriptor
 	for _, file := range gen.Files {
 		for _, candidate := range file.Extensions {
 			switch string(candidate.Desc.FullName()) {
@@ -128,6 +130,8 @@ func generate(gen *protogen.Plugin) error {
 				validateNestedExtension = candidate.Desc
 			case customInputExtensionName:
 				customInputExtension = candidate.Desc
+			case utf8InputExtensionName:
+				utf8InputExtension = candidate.Desc
 			}
 		}
 	}
@@ -153,7 +157,7 @@ func generate(gen *protogen.Plugin) error {
 	if err := resolver.RegisterExtension(dynamicpb.NewExtensionType(nonZeroExtension)); err != nil {
 		return fmt.Errorf("register extension: %w", err)
 	}
-	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, mapKeyRulesExtension, oneofInputRuleExtension, validateNestedExtension, customInputExtension} {
+	for _, extension := range []protoreflect.ExtensionDescriptor{maxBytesExtension, exactBytesExtension, errorMessageExtension, errorCodeExtension, regexExtension, regexErrorMessageExtension, regexErrorCodeExtension, urlExtension, requiredOneofExtension, oneofErrorMessageExtension, oneofErrorCodeExtension, inputRulesExtension, mapKeyRulesExtension, oneofInputRuleExtension, validateNestedExtension, customInputExtension, utf8InputExtension} {
 		if extension == nil {
 			continue
 		}
@@ -172,6 +176,15 @@ func generate(gen *protogen.Plugin) error {
 				return nil
 			}
 			var custom string
+			utf8Rule, err := readMessageUTF8Rule(message, utf8InputExtension, resolver)
+			if err != nil {
+				return err
+			}
+			if utf8Rule != nil {
+				if err := registerErrorCode(message.Desc.FullName(), utf8Rule.errorCode, utf8Rule.errorMessage, codes, typeNames); err != nil {
+					return err
+				}
+			}
 			if customInputExtension != nil {
 				present, value, err := readStringOption(message.Desc, customInputExtension, resolver)
 				if err != nil {
@@ -391,7 +404,7 @@ func generate(gen *protogen.Plugin) error {
 				}
 				oneofs = append(oneofs, oneofRule{oneof, errorMessage, errorCode})
 			}
-			if len(fields) > 0 || len(mapKeys) > 0 || len(oneofs) > 0 || len(nestedFields) > 0 || custom != "" {
+			if len(fields) > 0 || len(mapKeys) > 0 || len(oneofs) > 0 || len(nestedFields) > 0 || custom != "" || utf8Rule != nil {
 				for _, field := range message.Fields {
 					if field.GoName == "ValidateInput" || field.GoName == "ValidateInputLocal" || field.GoName == "ValidateInputWith" {
 						return fmt.Errorf("%s: field name collides with generated %s method", field.Desc.FullName(), field.GoName)
@@ -405,7 +418,7 @@ func generate(gen *protogen.Plugin) error {
 				slices.SortStableFunc(fields, func(a, b fieldRule) int { return int(a.field.Desc.Number() - b.field.Desc.Number()) })
 				slices.SortFunc(mapKeys, func(a, b mapKeyRules) int { return int(a.field.Desc.Number() - b.field.Desc.Number()) })
 				slices.SortFunc(nestedFields, func(a, b *protogen.Field) int { return int(a.Desc.Number() - b.Desc.Number()) })
-				messages = append(messages, messageRules{message, fields, mapKeys, oneofs, nestedFields, custom})
+				messages = append(messages, messageRules{message: message, fields: fields, mapKeys: mapKeys, oneofs: oneofs, nested: nestedFields, custom: custom, utf8: utf8Rule})
 			}
 			for _, nested := range message.Messages {
 				if err := visit(nested); err != nil {
@@ -454,6 +467,11 @@ func generate(gen *protogen.Plugin) error {
 				g.P("// ", localMethod, " checks declared direct-field input requirements.")
 			}
 			g.P("func (m *", item.message.GoIdent.GoName, ") ", localMethod, "() ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidationError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), " {")
+			if item.utf8 != nil {
+				g.P("if m != nil && !", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidInputUTF8", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "(m.ProtoReflect()) {")
+				g.P("return &", g.QualifiedGoIdent(protogen.GoIdent{GoName: errorTypeName(item.utf8.errorCode), GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{FieldError: ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "FieldError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "{Message: ", fmt.Sprintf("%q", item.message.Desc.FullName()), ", Rule: \"valid_utf8\", PublicMessage: ", fmt.Sprintf("%q", item.utf8.errorMessage), ", Code: ", fmt.Sprintf("%q", item.utf8.errorCode), "}}")
+				g.P("}")
+			}
 			for ruleIndex, rule := range item.fields {
 				oneof := rule.field.Desc.ContainingOneof()
 				if oneof != nil && !oneof.IsSynthetic() {
@@ -901,6 +919,30 @@ func readStructuredOneofRule(oneof *protogen.Oneof, extension protoreflect.Exten
 	rule := &oneofRule{oneof: oneof, errorMessage: msg.Get(fields.ByName("error_message")).String(), errorCode: msg.Get(fields.ByName("error_code")).String()}
 	if rule.errorMessage == "" || rule.errorCode == "" {
 		return nil, fmt.Errorf("%s: oneof input rule requires an error message and code", oneof.Desc.FullName())
+	}
+	return rule, nil
+}
+
+func readMessageUTF8Rule(message *protogen.Message, extension protoreflect.ExtensionDescriptor, resolver *protoregistry.Types) (*fieldRule, error) {
+	if extension == nil {
+		return nil, nil
+	}
+	present, value, err := readOption(message.Desc, extension, resolver)
+	if err != nil || !present {
+		return nil, err
+	}
+	option := value.Message()
+	fields := option.Descriptor().Fields()
+	constraint := option.WhichOneof(option.Descriptor().Oneofs().ByName("constraint"))
+	if constraint == nil || constraint.Name() != "valid_utf8" || !option.Get(constraint).Bool() {
+		return nil, fmt.Errorf("%s: UTF-8 input rule requires valid_utf8: true", message.Desc.FullName())
+	}
+	rule := &fieldRule{
+		errorMessage: option.Get(fields.ByName("error_message")).String(),
+		errorCode:    option.Get(fields.ByName("error_code")).String(),
+	}
+	if rule.errorMessage == "" || rule.errorCode == "" {
+		return nil, fmt.Errorf("%s: UTF-8 input rule requires an error message and code", message.Desc.FullName())
 	}
 	return rule, nil
 }
