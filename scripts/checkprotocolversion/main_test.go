@@ -13,6 +13,8 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/ledger/v3/scripts/internal/testenv"
 )
 
 func TestVerdict(t *testing.T) {
@@ -687,7 +689,7 @@ func writeFixture(t *testing.T, repo, path, content string) {
 func runGit(t *testing.T, repo string, args ...string) {
 	t.Helper()
 
-	cmd := exec.Command("git", args...)
+	cmd := testenv.Command(t, "git", args...)
 	cmd.Dir = repo
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(output))

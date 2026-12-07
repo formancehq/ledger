@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/ledger/v3/scripts/internal/testenv"
 )
 
 func TestAgentPushRequiresPassingCleanValidation(t *testing.T) {
@@ -245,26 +247,8 @@ func run(t *testing.T, dir string, env []string, name string, args ...string) st
 func runResult(dir string, env []string, name string, args ...string) (string, error) {
 	command := exec.Command(name, args...)
 	command.Dir = dir
-	command.Env = mergeEnvironment(os.Environ(), env)
+	command.Env = testenv.Environment(env...)
 	output, err := command.CombinedOutput()
 
 	return string(output), err
-}
-
-func mergeEnvironment(current, overrides []string) []string {
-	merged := make(map[string]string, len(current)+len(overrides))
-	for _, entry := range current {
-		key, value, _ := strings.Cut(entry, "=")
-		merged[key] = value
-	}
-	for _, entry := range overrides {
-		key, value, _ := strings.Cut(entry, "=")
-		merged[key] = value
-	}
-	result := make([]string, 0, len(merged))
-	for key, value := range merged {
-		result = append(result, key+"="+value)
-	}
-
-	return result
 }
