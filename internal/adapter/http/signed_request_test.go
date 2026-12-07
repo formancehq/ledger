@@ -68,6 +68,9 @@ func TestSignedHTTPRoutes_RejectUnsupportedAlgorithmHeader(t *testing.T) {
 	}{
 		{"unknown algorithm", []string{"1"}},
 		{"negative algorithm", []string{"-1"}},
+		{"negative zero", []string{"-0"}},
+		{"positive zero", []string{"+0"}},
+		{"leading zero", []string{"00"}},
 		{"non-numeric algorithm", []string{"ED25519"}},
 		{"duplicate algorithm", []string{"0", "0"}},
 		{"empty algorithm", []string{""}},

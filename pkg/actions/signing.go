@@ -20,7 +20,9 @@ func GenerateTestKeypair() (ed25519.PublicKey, ed25519.PrivateKey, error) {
 
 // BatchSigner signs exact protobuf batch bytes and declares the algorithm used.
 // This helper is for code inside the Ledger module: its Algorithm method uses
-// an internal protobuf type. Ledger currently supports Ed25519 only.
+// an internal protobuf type. Ledger currently supports Ed25519 only. A future
+// algorithm also requires this client library's compiled verifier, not just a
+// server upgrade: SignBatchWithSigner rejects unsupported algorithms locally.
 type BatchSigner = signing.PayloadSigner
 
 // SignBatchWithSigner builds a signed request using an algorithm-bound signer.

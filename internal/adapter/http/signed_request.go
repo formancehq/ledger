@@ -71,7 +71,7 @@ func signedRequest(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 			number, err := strconv.ParseInt(value, 10, 32)
-			if err != nil || number < 0 || !signing.Supported(signaturepb.Algorithm(number)) {
+			if err != nil || number < 0 || value != strconv.FormatInt(number, 10) || !signing.Supported(signaturepb.Algorithm(number)) {
 				writeBadRequest(w, "INVALID_REQUEST", errors.New("unsupported "+signedRequestAlgorithmHeader))
 
 				return

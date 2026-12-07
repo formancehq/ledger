@@ -18,8 +18,10 @@ Code inside the Ledger module can use `actions.SignBatchWithSigner` with a
 `BatchSigner` that declares its algorithm and signs the exact protobuf payload
 bytes. These Go helpers use `internal/proto` types and are not importable by
 external Go clients. External clients use published protobuf bindings and sign
-the exact serialized `ApplyBatch` bytes. The function rejects algorithms without
-a compiled verifier and signatures of the wrong length. `actions.SignBatch`
+the exact serialized `ApplyBatch` bytes. `SignBatchWithSigner` checks the
+client library's compiled verifier registry before invoking the signer, so a
+server-only upgrade cannot enable a new algorithm for this helper. It also
+rejects signatures of the wrong length. `actions.SignBatch`
 remains the module-local Ed25519 convenience API. The CLI still loads
 Ed25519 seeds; adding another algorithm will require its key provisioning and
 CLI representation.
