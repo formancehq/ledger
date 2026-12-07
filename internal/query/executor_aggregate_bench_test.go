@@ -125,12 +125,13 @@ func TestAggregateVolumes_OpensAccountAndVolumeIterators(t *testing.T) {
 type cancelAfterChecks struct {
 	context.Context
 
-	checks int
+	checks   int
+	cancelAt int
 }
 
 func (c *cancelAfterChecks) Err() error {
 	c.checks++
-	if c.checks >= 2 {
+	if c.checks >= c.cancelAt {
 		return context.Canceled
 	}
 
@@ -164,7 +165,7 @@ func TestAggregateScanCancellationDuringItem(t *testing.T) {
 	require.ErrorContains(t, err, "missing color/asset separator", "the malformed tail must be reached without cancellation")
 
 	t.Run("unfiltered", func(t *testing.T) {
-		ctx := &cancelAfterChecks{Context: t.Context()}
+		ctx := &cancelAfterChecks{Context: t.Context(), cancelAt: 2}
 		result, err := query.AggregateAllVolumesWithContext(ctx, handle, attrs.Volume, "l", query.AggregateOptions{})
 		require.ErrorIs(t, err, context.Canceled)
 		require.Nil(t, result)
@@ -180,11 +181,13 @@ func TestAggregateScanCancellationDuringItem(t *testing.T) {
 		uncancelled.Close()
 		require.ErrorContains(t, err, "missing color/asset separator", "the malformed tail must be reached without cancellation")
 
-		ctx := &cancelAfterChecks{Context: t.Context()}
+		// The account-boundary and first-volume checks pass. The third check
+		// fires after 256 volumes have been accumulated, before the bad tail.
+		ctx := &cancelAfterChecks{Context: t.Context(), cancelAt: 3}
 		result, err := query.AggregateVolumesWithContext(ctx, handle, attrs.Volume, "l", iter, query.AggregateOptions{})
 		require.ErrorIs(t, err, context.Canceled)
 		require.Nil(t, result)
-		require.GreaterOrEqual(t, ctx.checks, 2)
+		require.Equal(t, 3, ctx.checks)
 	})
 }
 
