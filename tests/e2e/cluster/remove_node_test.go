@@ -102,8 +102,7 @@ var _ = Describe("Remove node", func() {
 			})
 			Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
 			Expect(status.Convert(err).Message()).To(ContainSubstring(fmt.Sprintf("node %d (instance %x) was previously removed", followerID, removedPeer.GetInstanceId())))
-			Expect(status.Convert(err).Message()).To(ContainSubstring("Provision a replacement with a new WAL and instance ID"))
-			Expect(status.Convert(err).Message()).NotTo(ContainSubstring("forget-removed"))
+			Expect(status.Convert(err).Message()).To(ContainSubstring(fmt.Sprintf("ledgerctl cluster forget-removed %d %x", followerID, removedPeer.GetInstanceId())))
 		})
 
 		It("should have 2 nodes after removal", func() {
