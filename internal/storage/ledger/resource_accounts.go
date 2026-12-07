@@ -62,7 +62,8 @@ func (h accountsResourceHandler) ResolveFilter(opts common.ResourceQuery[any], o
 
 			return "address IN (?)", []any{bun.In(addresses)}, nil
 		default:
-			return filterAccountAddress(value.(string), "address"), nil, nil
+			where, args := filterAccountAddress(value.(string), "address")
+			return where, args, nil
 		}
 
 	case property == "first_usage" || property == "insertion_date" || property == "updated_at":
@@ -95,10 +96,13 @@ func (h accountsResourceHandler) ResolveFilter(opts common.ResourceQuery[any], o
 			selectBalance = selectBalance.Where("asset = ?", balanceRegex.FindAllStringSubmatch(property, 2)[0][1])
 		}
 
-		return h.store.db.NewSelect().
+		// Return the sub-select as a bound argument instead of its rendered
+		// text: the asset (taken from the property name) and the compared value
+		// are user-controlled and must never end up in SQL text that is parsed
+		// again for placeholders.
+		return "(?)", []any{h.store.db.NewSelect().
 			TableExpr("(?) balance", selectBalance).
-			ColumnExpr(fmt.Sprintf("balance %s ?", common.ConvertOperatorToSQL(operator)), value).
-			String(), nil, nil
+			ColumnExpr(fmt.Sprintf("balance %s ?", common.ConvertOperatorToSQL(operator)), value)}, nil
 	case property == "metadata":
 		return "metadata -> ? is not null", []any{value}, nil
 

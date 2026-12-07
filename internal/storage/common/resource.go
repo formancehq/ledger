@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/schema"
 
 	"github.com/formancehq/go-libs/v5/pkg/query"
 	"github.com/formancehq/go-libs/v5/pkg/storage/bun/paginate"
@@ -174,9 +175,23 @@ func (r *ResourceRepository[ResourceType, OptionsType]) buildFilteredDataset(q R
 		ModelTableExpr("(?) dataset", dataset)
 
 	if q.Builder != nil {
-		// Convert filters to where clause
+		// Convert filters to where clause.
+		//
+		// Each filter is resolved to its own (clause, args) pair and handed to
+		// the query builder as a single `?` placeholder bound to a
+		// boundFilterClause. The template bun parses for placeholders is
+		// therefore only made of `?` and the connectors written by the query
+		// builder (parentheses, and/or/not), never of resolved clause text, and
+		// it holds exactly one placeholder per argument. A clause's arguments
+		// are interpolated into that clause only, so a `?` or `?N` sequence in a
+		// filter value cannot consume the argument of another clause or change
+		// the structure of the statement (STRIX-244).
 		where, args, err := q.Builder.Build(query.ContextFn(func(key, operator string, value any) (string, []any, error) {
-			return r.resourceHandler.ResolveFilter(q, operator, key, value)
+			clause, clauseArgs, err := r.resourceHandler.ResolveFilter(q, operator, key, value)
+			if err != nil {
+				return "", nil, err
+			}
+			return "?", []any{boundFilterClause{query: clause, args: clauseArgs}}, nil
 		}))
 		if err != nil {
 			return nil, err
@@ -191,6 +206,28 @@ func (r *ResourceRepository[ResourceType, OptionsType]) buildFilteredDataset(q R
 	}
 
 	return r.resourceHandler.Project(q, dataset)
+}
+
+// boundFilterClause is a filter predicate returned by
+// RepositoryHandler.ResolveFilter together with its own arguments.
+//
+// It is passed to bun as an argument (a schema.QueryAppender), so bun appends
+// it at the position of its placeholder without parsing the surrounding where
+// template again. The clause text must be code-authored: only its own `?`
+// placeholders are replaced, by its own args. A clause without args is appended
+// verbatim (nothing to bind, nothing to parse).
+type boundFilterClause struct {
+	query string
+	args  []any
+}
+
+var _ schema.QueryAppender = boundFilterClause{}
+
+func (c boundFilterClause) AppendQuery(gen schema.QueryGen, b []byte) ([]byte, error) {
+	if len(c.args) == 0 {
+		return append(b, c.query...), nil
+	}
+	return gen.AppendQuery(b, c.query, c.args...), nil
 }
 
 func (r *ResourceRepository[ResourceType, OptionsType]) expand(dataset *bun.SelectQuery, q ResourceQuery[OptionsType]) (*bun.SelectQuery, error) {
