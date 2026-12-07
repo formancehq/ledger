@@ -44,17 +44,16 @@ type LedgerCRDSpec struct {
 	// read-only and provisioned entirely through this CRD: it lets you keep the
 	// mirror queryable without hand-running `ledgerctl indexes create`.
 	//
-	// Ownership semantics:
+	// Reconciliation semantics:
 	//   - Field ABSENT (nil) => unmanaged. The operator never lists, creates,
 	//     or drops indexes on this ledger. This is the safe default so an
 	//     operator upgrade does not touch pre-existing indexes.
 	//   - Field PRESENT (even empty {}) => managed. The operator reconciles the
-	//     indexes it owns to match this spec: it creates the declared indexes
-	//     and drops indexes it previously created that are no longer declared.
-	//     It only ever drops indexes it created itself (tracked in
-	//     status.appliedIndexes) — externally-created indexes and index kinds
-	//     this CRD cannot express are left untouched. An empty {} therefore
-	//     means "drop the indexes I previously managed", not "drop every index".
+	//     complete set of CRD-supported indexes to match this spec: it creates
+	//     missing declarations and drops supported indexes that are not declared,
+	//     including indexes created manually or by a previous Ledger CR.
+	//     Index kinds this CRD cannot express are left untouched. An empty {}
+	//     therefore drops every supported index.
 	//
 	// Index maintenance is independent of ledger immutability: editing this
 	// field never trips the SpecDrifted condition.
