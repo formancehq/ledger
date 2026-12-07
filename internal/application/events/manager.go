@@ -66,6 +66,7 @@ func NewManager(store *dal.Store, attrs *attributes.Attributes, proposer Propose
 	if len(redactors) > 0 {
 		redactor = redactors[0]
 	}
+
 	return &Manager{
 		store:          store,
 		sinkConfigAttr: attrs.SinkConfig,

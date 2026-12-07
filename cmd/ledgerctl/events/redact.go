@@ -51,7 +51,7 @@ func redactSinkConfigInPlace(cfg *commonpb.SinkConfig) {
 		}
 	case *commonpb.SinkConfig_Http:
 		if t.Http != nil {
-			if t.Http.Endpoint != "" {
+			if t.Http.GetEndpoint() != "" {
 				if endpoint, ok := redaction.RedactHTTPURL(t.Http.GetEndpoint(), 0); ok {
 					t.Http.Endpoint = endpoint
 				} else {

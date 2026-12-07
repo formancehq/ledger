@@ -20,6 +20,7 @@ func redactPostgresDSN(raw string) string {
 	}, 0); ok {
 		return result
 	}
+
 	return sensitive.Marker
 }
 
@@ -27,5 +28,6 @@ func redactMirrorHTTPURL(raw string) string {
 	if result, ok := redaction.RedactHTTPURL(raw, 0); ok {
 		return result
 	}
+
 	return sensitive.Marker
 }

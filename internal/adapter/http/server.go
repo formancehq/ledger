@@ -31,6 +31,7 @@ func NewServer(logger logging.Logger, backend Backend, authCfg internalauth.Auth
 	if len(redactors) > 0 {
 		redactor = redactors[0]
 	}
+
 	return &Server{
 		logger:      logger,
 		backend:     backend,

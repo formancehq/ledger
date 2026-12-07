@@ -10,6 +10,7 @@ import (
 // checkpoint selection and pagination. Controller/worker values stay intact.
 type ledgerInfoReadStream struct {
 	servicepb.BucketService_ListLedgersServer
+
 	redactor *publicconfig.Service
 }
 

@@ -30,6 +30,7 @@ func NewService(registries ...sensitive.Registry) *Service {
 			strategies[field] = strategy
 		}
 	}
+
 	return &Service{strategies: strategies}
 }
 
@@ -39,5 +40,6 @@ func Redact[T proto.Message](service *Service, message T) T {
 	if service == nil {
 		return sensitive.Redact(message, nil)
 	}
+
 	return sensitive.Redact(message, service.strategies)
 }

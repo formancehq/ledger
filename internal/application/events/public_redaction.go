@@ -27,6 +27,7 @@ func redactNATSURL(raw string) string {
 		}
 		servers[i] = result
 	}
+
 	return strings.Join(servers, ",")
 }
 
@@ -37,6 +38,7 @@ func redactClickHouseDSN(raw string) string {
 	if result, ok := redaction.RedactHTTPURL(raw, 0); ok {
 		return result
 	}
+
 	return sensitive.Marker
 }
 
@@ -44,5 +46,6 @@ func redactHTTPURL(raw string) string {
 	if result, ok := redaction.RedactHTTPURL(raw, 0); ok {
 		return result
 	}
+
 	return sensitive.Marker
 }
