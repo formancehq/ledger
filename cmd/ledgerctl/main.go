@@ -22,6 +22,7 @@ import (
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/ledgers"
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/logs"
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/numscripts"
+	"github.com/formancehq/ledger/v3/cmd/ledgerctl/pebble"
 	profilecmd "github.com/formancehq/ledger/v3/cmd/ledgerctl/profile"
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/provision"
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/queries"
@@ -96,6 +97,12 @@ func newRootCommand() *cobra.Command {
 			// environment. Shared with the shell-completion path, which must run
 			// the same resolution because cobra skips PersistentPreRunE during
 			// `__complete`.
+			// Pebble commands only inspect local files. Profile loading must not
+			// prevent offline diagnostics when the CLI config is unavailable.
+			if isPebbleCommand(cmd) {
+				return nil
+			}
+
 			return cmdutil.ResolveConnectionFlags(cmd)
 		},
 	}
@@ -160,11 +167,22 @@ func newRootCommand() *cobra.Command {
 	rootCmd.AddCommand(querycheckpoint.NewCommand())
 	rootCmd.AddCommand(queries.NewCommand())
 	rootCmd.AddCommand(numscripts.NewCommand())
+	rootCmd.AddCommand(pebble.NewCommand())
 
 	// Wire shell completion for every --ledger flag in the tree.
 	registerLedgerFlagCompletion(rootCmd)
 
 	return rootCmd
+}
+
+func isPebbleCommand(cmd *cobra.Command) bool {
+	for current := cmd; current != nil; current = current.Parent() {
+		if current.Name() == "pebble" && current.Parent() != nil && current.Parent().Name() == "ledgerctl" {
+			return true
+		}
+	}
+
+	return false
 }
 
 // registerLedgerFlagCompletion walks the command tree and attaches the

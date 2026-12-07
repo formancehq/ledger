@@ -65,19 +65,21 @@ go build -o build/ledger-pebble ./cmd/ledger-pebble
 
 ## Offline Pebble inspection
 
-`ledger-pebble` exposes the Pebble tool's `db`, `find`, `lsm`, `manifest`,
-`remotecat`, `sstable`, `wal`, and `blob` commands. For example, run
-`ledger-pebble db lsm <data-directory>/live` to inspect the offline main database.
+`ledgerctl pebble` (also available as `ledger-pebble`) exposes the Pebble
+tool's `db`, `find`, `lsm`, `manifest`, `remotecat`, `sstable`, `wal`, and `blob`
+commands. For example, run
+`ledgerctl pebble db lsm <data-directory>/live` to inspect the offline main database.
 For Ledger's secondary databases, use `<data-directory>/read-indexes/readindex`
 with the default read-index directory, or `<configured-read-index-dir>/readindex`
 when `--read-index-dir` is set. The usage database path is
 `<data-directory>/usage/usagedb`.
-Run `ledger-pebble --help` or a nested command's `--help` for its flags.
+Run `ledgerctl pebble --help` or a nested command's `--help` for its flags.
 
 The tool opens databases read-only by default, but some subcommands explicitly
 modify files or databases. Use a copy or checkpoint for investigation, and
 inspect the selected subcommand before running it against live data. These
-commands operate on local files; they do not connect to a Ledger server.
+commands operate on local files; they do not connect to a Ledger server or load
+connection profiles.
 
 ## Server compatibility
 

@@ -38,12 +38,15 @@ func TestPebbleExecutableExitStatus(t *testing.T) {
 	if os.Getenv("LEDGER_PEBBLE_EXIT_TEST") == "1" {
 		os.Args = []string{"ledger-pebble", "db", "check", filepath.Join(t.TempDir(), "missing")}
 		main()
+
 		return
 	}
 
-	cmd := exec.Command(os.Args[0], "-test.run=^TestPebbleExecutableExitStatus$")
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.Command(executable, "-test.run=^TestPebbleExecutableExitStatus$")
 	cmd.Env = append(os.Environ(), "LEDGER_PEBBLE_EXIT_TEST=1")
-	err := cmd.Run()
+	err = cmd.Run()
 	var exitErr *exec.ExitError
 	require.ErrorAs(t, err, &exitErr)
 	require.Equal(t, 1, exitErr.ExitCode())

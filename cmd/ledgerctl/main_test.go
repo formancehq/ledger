@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -10,6 +11,22 @@ import (
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
 )
+
+func TestPebbleCommandRunsWithoutProfile(t *testing.T) {
+	t.Parallel()
+
+	root := newRootCommand()
+	cmd, remaining, err := root.Find([]string{"pebble", "db", "check"})
+	require.NoError(t, err)
+	require.Empty(t, remaining)
+	require.Equal(t, "ledgerctl pebble db check", cmd.CommandPath())
+
+	root.SilenceErrors = true
+	root.SetArgs([]string{"--profile", "missing-profile", "pebble", "db", "check", filepath.Join(t.TempDir(), "missing")})
+	err = root.Execute()
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "profile")
+}
 
 // TestTransferLeaderCommandContract guards the operational command through the
 // real root, including both parent registrations and handler error propagation.
