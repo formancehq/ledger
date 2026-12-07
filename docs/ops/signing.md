@@ -229,7 +229,7 @@ omitted execution-time defaults remain omitted in the signed command.
 
 | Condition | HTTP result |
 | --- | --- |
-| Malformed wrapper; missing, empty or repeated signing headers; invalid payload/signature base64 or signature length; empty or non-atomic signed bulk | 400 |
+| Malformed wrapper; missing, empty or repeated required signing headers; malformed, repeated or unsupported algorithm header; invalid payload/signature base64 or signature length; empty or non-atomic signed bulk | 400 |
 | Signed payload cannot be decoded or its batch differs from the HTTP-derived operation | 403 `INVALID_SIGNATURE` |
 | Ordinary unsigned request while cluster signing is mandatory | 401 `MISSING_SIGNATURE` |
 | Invalid signature | 403 `INVALID_SIGNATURE` |

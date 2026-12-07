@@ -120,8 +120,9 @@ complete protobuf batch derived from the URL, body and `Idempotency-Key`.
 `Formance-Signing-Key-Id` and `Formance-Signature` headers carry its key ID and
 standard-base64 Ed25519 signature; the adapter assembles the existing
 `SignedApplyBatch`. Each header is required exactly once with a nonempty value;
-the signature must decode to 64 bytes. Either header activates signed handling,
-even if empty; neither header preserves the ordinary unsigned REST body. JSON
+the signature must decode to 64 bytes for Ed25519. Either required header or
+the optional `Formance-Signature-Algorithm` header activates signed handling,
+even if empty; absence of all three preserves the ordinary unsigned REST body. JSON
 MIME parameters are accepted. The complete decoded protobuf values must match before the original signed bytes
 reach admission. Atomic bulk preserves its header key, ignored per-entry `ik`,
 request order and skippable reasons. Signed non-atomic bulk returns 400.
@@ -140,7 +141,7 @@ and invalid signatures return 403 `INVALID_SIGNATURE`, unknown or revoked signin
 keys 403 `UNKNOWN_KEY_ID`. Mandatory missing signatures on ordinary unsigned
 requests return 401 `MISSING_SIGNATURE`. These `errorCode` values are v3-only;
 JWT failures keep `UNAUTHENTICATED`/`PERMISSION_DENIED`.
-Unsupported routes return 415 for either signing header; either signing header
+Unsupported routes return 415 for any signing header; any signing header
 with a non-JSON or missing content type also returns 415. Bulk 401/403
 cannot be suppressed by `continueOnFailure`, and all processing outcomes remain available. JWT authentication/scopes remain separate.
 Forwarded signing failures use dedicated validated `ledger.signing` ErrorInfo

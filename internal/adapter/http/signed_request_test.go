@@ -103,6 +103,31 @@ func TestSignedHTTPRoutes_AlgorithmHeaderAloneRequiresSignature(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 }
 
+func TestSignedHTTPRoutes_AlgorithmHeaderAloneRejectsUnsupportedBoundary(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, path, contentType string
+	}{
+		{"unsupported route", "/v3/ledger", "application/json"},
+		{"unsupported media type", "/v3/ledger/transactions", "text/plain"},
+		{"missing media type", "/v3/ledger/transactions", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			backend := NewMockBackend(gomock.NewController(t))
+			router := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
+			r := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{"postings":[]}`))
+			if tc.contentType != "" {
+				r.Header.Set("Content-Type", tc.contentType)
+			}
+			r.Header.Set("Formance-Signature-Algorithm", "0")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, r)
+			require.Equal(t, http.StatusUnsupportedMediaType, w.Code, w.Body.String())
+		})
+	}
+}
+
 // These cases exercise the public router and fail before the mocked controller
 // port. A successful Apply is forbidden: parsing or route binding must reject.
 func TestSignedHTTPRoutes_RejectMalformedEnvelope(t *testing.T) {

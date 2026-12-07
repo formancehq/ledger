@@ -73,15 +73,16 @@ headers cannot authenticate those bytes. Ordinary unsigned REST bodies remain
 available when signing is optional.
 
 HTTP transaction mutations use `Content-Type: application/json`, including MIME
-parameters. Either signing header activates the signed representation, even
-with an empty value; without either header the ordinary unsigned REST body is
+parameters. Any of the key ID, signature or algorithm headers activates the
+signed representation, even with an empty value; when none is present the ordinary unsigned REST body is
 used. The signed wrapper contains
 `request` (the legacy JSON body, or null for transaction metadata DELETE) and
 `payload` (standard-base64 exact protobuf batch bytes). The
 `Formance-Signing-Key-Id` and `Formance-Signature` headers carry the key ID and
-standard-base64 Ed25519 signature. Both headers are required exactly once and
-must be nonempty; the signature decodes to 64 bytes. The adapter assembles the
-existing `SignedApplyBatch{key_id, signature, payload}` from those inputs. The
+standard-base64 Ed25519 signature. Those two headers are required exactly once
+and must be nonempty; the optional algorithm header is absent or `0` for Ed25519.
+The signature length follows the selected algorithm (64 bytes for Ed25519).
+The adapter assembles the existing `SignedApplyBatch` from those inputs. The
 supported routes and client recipe are documented in
 [HTTP request signing](../../../../ops/signing.md#http-request-signing).
 
@@ -95,8 +96,9 @@ admission's key lookup and Ed25519 verification authenticate it. No HTTP signing
 key cache or alternative verifier is introduced. JWT scopes and caller attribution
 remain separate requirements.
 
-Malformed, missing, empty or repeated signing headers, invalid base64 and invalid
-signature length reject with 400 before admission. Either signing header with
+Malformed, missing, empty or repeated required headers, malformed, repeated or
+unsupported algorithm values, invalid base64 and invalid signature length reject
+with 400 before admission. Any signing header with
 a non-JSON or missing content type, or on an unsupported route, rejects with
 415; a signing attempt cannot silently become unsigned.
 
