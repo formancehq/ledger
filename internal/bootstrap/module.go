@@ -606,9 +606,7 @@ func Module() fx.Option {
 			keystore.NewKeyStore,
 			state.NewSharedState,
 			fx.Annotate(signal.NewNotifications, fx.ResultTags(`name:"events"`)),
-			fx.Annotate(func(store *dal.Store, attrs *attributes.Attributes, proposer events.Proposer, builder *plan.Builder, logger logging.Logger, notifications *signal.Notifications, redactor *publicconfig.Service) *events.Manager {
-				return events.NewManager(store, attrs, proposer, builder, logger, notifications, redactor)
-			}, fx.ParamTags(``, ``, ``, ``, ``, `name:"events"`, ``)),
+			fx.Annotate(events.NewManager, fx.ParamTags(``, ``, ``, ``, ``, `name:"events"`, ``)),
 			fx.Annotate(signal.NewNotifications, fx.ResultTags(`name:"mirror"`)),
 			fx.Annotate(signal.NewNotifications, fx.ResultTags(`name:"index"`)),
 			fx.Annotate(signal.NewNotifications, fx.ResultTags(`name:"usage"`)),
