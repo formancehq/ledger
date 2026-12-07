@@ -801,9 +801,10 @@ func nestedFieldNoCopy(obj map[string]any, fields ...string) (any, bool, error) 
 // success, including an idempotent replay of that success. AlreadyExists alone
 // is not proof of ownership: that ledger and its indexes may be external.
 //
-// A lost response can leave status.appliedIndexes stale. Once creation is
-// confirmed and the ledger is Ready, index reconciliation lists the registry
-// and converges its supported set to the current spec.
+// A lost response or status write can leave status.appliedIndexes incomplete.
+// Reconciliation recovers initial ownership from the successful creation batch
+// in audit and the current index creation dates, including across generation
+// changes. AlreadyExists alone remains insufficient evidence of ownership.
 func createLedgerWithExec(ledger *ledgerv1alpha1.Ledger, args []string, exec func(...string) error) error {
 	if err := exec(args...); err != nil {
 		return err

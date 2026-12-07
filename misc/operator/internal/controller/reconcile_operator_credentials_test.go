@@ -31,7 +31,7 @@ func TestReconcileOperatorCredentialsCreatesScopedCredential(t *testing.T) {
 	credentials := &ledgerv1alpha1.Credentials{}
 	require.NoError(t, r.Get(context.Background(), types.NamespacedName{Name: operatorCredentialsName(cluster)}, credentials))
 	require.Equal(t, operatorCredentialScopes, credentials.Spec.Scopes)
-	require.NotContains(t, credentials.Spec.Scopes, "ledger:ReadAudit")
+	require.Contains(t, credentials.Spec.Scopes, "ledger:ReadAudit")
 	require.Contains(t, credentials.Spec.Scopes, "ledger:ReadAccount")
 	require.Contains(t, credentials.Spec.Scopes, "ledger:ReadIndexes")
 	require.Contains(t, credentials.Spec.Scopes, "ledger:WriteIndexes")

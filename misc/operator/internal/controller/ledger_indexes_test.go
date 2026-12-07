@@ -240,7 +240,7 @@ func TestParseSchema_Empty(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// diffIndexes — complete supported set when managed
+// diffIndexes — ownership-scoped create/drop
 // ---------------------------------------------------------------------------
 
 func canonicalsOf(indexes []managedIndex) []string {
@@ -252,26 +252,135 @@ func canonicalsOf(indexes []managedIndex) []string {
 	return out
 }
 
-func TestDiffIndexesManagedSet(t *testing.T) {
+func TestDiffIndexes_AddOnly(t *testing.T) {
 	t.Parallel()
-	desired := desiredIndexes(&ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}})
-	diff := diffIndexes(desired, map[string]bool{"reference": true, "address": true, "metadata:account:old": true})
-	assert.Empty(t, diff.toCreate)
-	assert.Equal(t, []string{"address", "metadata:account:old"}, canonicalsOf(diff.toDrop))
-	assert.Equal(t, "account", diff.toDrop[1].target)
-	assert.Equal(t, "old", diff.toDrop[1].key)
 
-	empty := diffIndexes(nil, map[string]bool{"reference": true})
-	assert.Equal(t, []string{"reference"}, canonicalsOf(empty.toDrop))
+	desired := desiredIndexes(&ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference", "timestamp"}})
+	diff := diffIndexes(desired, map[string]bool{"reference": true}, nil)
+
+	assert.ElementsMatch(t, []string{"timestamp"}, canonicalsOf(diff.toCreate))
+	assert.Empty(t, diff.toDrop)
 }
 
-func TestNextAppliedIndexesTracksPartialProgress(t *testing.T) {
+func TestDiffIndexes_DropOnly(t *testing.T) {
 	t.Parallel()
-	got := nextAppliedIndexes([]string{"reference", "address"}, indexDiff{
+
+	// Previously applied "timestamp" no longer desired, still present → drop it.
+	desired := desiredIndexes(&ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}})
+	applied := []string{"reference", "timestamp"}
+	diff := diffIndexes(desired, map[string]bool{"reference": true, "timestamp": true}, applied)
+
+	assert.Empty(t, diff.toCreate)
+	require.Len(t, diff.toDrop, 1)
+	assert.Equal(t, "timestamp", diff.toDrop[0].canonical)
+	assert.Equal(t, "timestamp", diff.toDrop[0].typeFlag)
+}
+
+func TestDiffIndexes_KeepsExternallyCreated(t *testing.T) {
+	t.Parallel()
+
+	// "address" exists on the ledger but the operator never created it (not in
+	// applied) → it must NOT be dropped even though it isn't desired.
+	desired := desiredIndexes(&ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}})
+	diff := diffIndexes(desired, map[string]bool{"reference": true, "address": true}, []string{"reference"})
+
+	assert.Empty(t, diff.toCreate)
+	assert.Empty(t, diff.toDrop)
+}
+
+func TestDiffIndexes_RelinquishesAlreadyGoneOwnership(t *testing.T) {
+	t.Parallel()
+
+	// Applied "timestamp" is no longer desired AND already absent from actual.
+	// It must still appear in toDrop so the reconciler relinquishes ownership of
+	// it (no drop command will be issued since it is absent) — otherwise a later
+	// external recreate would be wrongly treated as operator-owned and dropped.
+	desired := desiredIndexes(&ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}})
+	diff := diffIndexes(desired, map[string]bool{"reference": true}, []string{"reference", "timestamp"})
+
+	assert.Empty(t, diff.toCreate)
+	require.Len(t, diff.toDrop, 1)
+	assert.Equal(t, "timestamp", diff.toDrop[0].canonical)
+}
+
+func TestDiffIndexes_EmptyManagedDropsPreviouslyApplied(t *testing.T) {
+	t.Parallel()
+
+	// spec.indexes: {} (managed, zero desired) drops only what the operator
+	// previously applied and still exists — not externally-created ones.
+	desired := desiredIndexes(&ledgerv1alpha1.LedgerIndexesSpec{})
+	diff := diffIndexes(desired, map[string]bool{"reference": true, "address": true}, []string{"reference"})
+
+	assert.Empty(t, diff.toCreate)
+	require.Len(t, diff.toDrop, 1)
+	assert.Equal(t, "reference", diff.toDrop[0].canonical)
+}
+
+// ---------------------------------------------------------------------------
+// nextAppliedIndexes — ownership tracking (never adopt externally-created)
+// ---------------------------------------------------------------------------
+
+func TestNextAppliedIndexes_TracksCreatesAndDrops(t *testing.T) {
+	t.Parallel()
+
+	diff := indexDiff{
 		toCreate: []managedIndex{{canonical: "timestamp"}},
 		toDrop:   []managedIndex{{canonical: "address"}},
-	})
+	}
+	got := nextAppliedIndexes([]string{"reference", "address"}, diff)
+
 	assert.Equal(t, []string{"reference", "timestamp"}, got)
+}
+
+// TestNextAppliedIndexes_DoesNotAdoptExisting is the ownership case from the
+// review: a desired index that already existed (so it is NOT in toCreate) must
+// not be recorded as owned, otherwise a later removal from spec would drop an
+// index the operator never created.
+func TestNextAppliedIndexes_DoesNotAdoptExisting(t *testing.T) {
+	t.Parallel()
+
+	// desired={reference}, actual already has reference => toCreate empty.
+	desired := desiredIndexes(&ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}})
+	diff := diffIndexes(desired, map[string]bool{"reference": true}, nil)
+	require.Empty(t, diff.toCreate)
+	require.Empty(t, diff.toDrop)
+
+	applied := nextAppliedIndexes(nil, diff)
+	assert.Empty(t, applied, "pre-existing index must not be adopted as owned")
+
+	// Now the user removes it from spec: it must NOT be dropped, since the
+	// operator never owned it.
+	emptyDesired := desiredIndexes(&ledgerv1alpha1.LedgerIndexesSpec{})
+	drop := diffIndexes(emptyDesired, map[string]bool{"reference": true}, applied)
+	assert.Empty(t, drop.toDrop, "externally-created index must never be dropped")
+}
+
+func TestNextAppliedIndexes_RecreatedIndexStaysOwned(t *testing.T) {
+	t.Parallel()
+
+	// Operator-owned "reference" was manually dropped out-of-band (actual empty)
+	// but is still desired => it is recreated and remains owned.
+	desired := desiredIndexes(&ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}})
+	diff := diffIndexes(desired, map[string]bool{}, []string{"reference"})
+	require.Len(t, diff.toCreate, 1)
+
+	assert.Equal(t, []string{"reference"}, nextAppliedIndexes([]string{"reference"}, diff))
+}
+
+func TestNextAppliedIndexes_Empty(t *testing.T) {
+	t.Parallel()
+
+	assert.Nil(t, nextAppliedIndexes(nil, indexDiff{}))
+}
+
+// TestNextAppliedIndexes_PartialProgress models the reconciler recording only
+// the operations that succeeded (createdOK/droppedOK) before an error return:
+// index "a" was created but "b" failed, so ownership must include "a".
+func TestNextAppliedIndexes_PartialProgress(t *testing.T) {
+	t.Parallel()
+
+	got := nextAppliedIndexes(nil, indexDiff{toCreate: []managedIndex{{canonical: "a"}}})
+	assert.Equal(t, []string{"a"}, got)
 }
 
 func TestDiffIndexes_MixedWithMetadataDrop(t *testing.T) {
@@ -281,9 +390,10 @@ func TestDiffIndexes_MixedWithMetadataDrop(t *testing.T) {
 		Transaction: []string{"reference"},
 		Metadata:    []ledgerv1alpha1.MetadataIndexSpec{{Target: "account", Key: "category", Type: "string"}},
 	})
+	applied := []string{"timestamp", "metadata:account:old"}
 	actual := map[string]bool{"timestamp": true, "metadata:account:old": true}
 
-	diff := diffIndexes(desired, actual)
+	diff := diffIndexes(desired, actual, applied)
 
 	assert.ElementsMatch(t, []string{"reference", "metadata:account:category"}, canonicalsOf(diff.toCreate))
 	assert.ElementsMatch(t, []string{"timestamp", "metadata:account:old"}, canonicalsOf(diff.toDrop))

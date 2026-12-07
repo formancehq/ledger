@@ -193,7 +193,8 @@ type listedIndex struct {
 			Key    string `json:"key"`
 		} `json:"metadata"`
 	} `json:"id"`
-	Ledger string `json:"ledger"`
+	Ledger    string `json:"ledger"`
+	CreatedAt string `json:"createdAt"`
 }
 
 // parseActualIndexes parses `indexes list --json` stdout into the set of
@@ -293,9 +294,17 @@ type indexDiff struct {
 	toDrop   []managedIndex
 }
 
-// diffIndexes computes the create/drop plan for every supported index in the
-// registry. An absent spec is handled by the caller before reaching this point.
-func diffIndexes(desired []managedIndex, actual map[string]bool) indexDiff {
+// diffIndexes computes the create/drop plan. Creates are desired indexes not
+// present in actual. Drops are ownership-scoped: only indexes the operator
+// previously created (applied) that are no longer desired — so externally-
+// created and CRD-unrepresentable indexes are never dropped.
+//
+// toDrop deliberately includes owned-but-no-longer-desired indexes even when
+// they are already absent from actual: the caller must relinquish ownership of
+// them (remove them from status.appliedIndexes) so a later external recreate is
+// not mistaken for operator-owned. The caller issues an actual drop command
+// only for the ones still present in actual (see reconcileIndexes).
+func diffIndexes(desired []managedIndex, actual map[string]bool, applied []string) indexDiff {
 	desiredByCanonical := make(map[string]struct{}, len(desired))
 	var diff indexDiff
 
@@ -306,7 +315,7 @@ func diffIndexes(desired []managedIndex, actual map[string]bool) indexDiff {
 		}
 	}
 
-	for canonical := range actual {
+	for _, canonical := range applied {
 		if _, stillDesired := desiredByCanonical[canonical]; stillDesired {
 			continue
 		}
@@ -319,16 +328,17 @@ func diffIndexes(desired []managedIndex, actual map[string]bool) indexDiff {
 			key:       key,
 		})
 	}
-	sort.Slice(diff.toDrop, func(i, j int) bool {
-		return diff.toDrop[i].canonical < diff.toDrop[j].canonical
-	})
 
 	return diff
 }
 
-// nextAppliedIndexes computes the observed supported set to persist in status
-// after applying successful creates and drops to the current registry listing.
-// The next pass relists rather than trusting this observation for mutations.
+// nextAppliedIndexes computes the observed operator-created set to persist in
+// status.appliedIndexes after applying diff: the audit-attributed set plus the
+// indexes just created, minus the indexes just dropped. The caller reconstructs
+// oldApplied from current audit attribution instead of trusting prior status.
+// Desired indexes already present without matching audit attribution are not
+// adopted. Attribution excludes replacements visible at its read; a manual
+// replacement between that read and an unguarded drop remains an accepted race.
 func nextAppliedIndexes(oldApplied []string, diff indexDiff) []string {
 	owned := make(map[string]struct{}, len(oldApplied)+len(diff.toCreate))
 	for _, canonical := range oldApplied {

@@ -44,16 +44,17 @@ type LedgerCRDSpec struct {
 	// read-only and provisioned entirely through this CRD: it lets you keep the
 	// mirror queryable without hand-running `ledgerctl indexes create`.
 	//
-	// Reconciliation semantics:
+	// Ownership semantics:
 	//   - Field ABSENT (nil) => unmanaged. The operator never lists, creates,
 	//     or drops indexes on this ledger. This is the safe default so an
 	//     operator upgrade does not touch pre-existing indexes.
 	//   - Field PRESENT (even empty {}) => managed. The operator reconciles the
-	//     complete set of CRD-supported indexes to match this spec: it creates
-	//     missing declarations and drops supported indexes that are not declared,
-	//     including indexes created manually or by a previous Ledger CR.
-	//     Index kinds this CRD cannot express are left untouched. An empty {}
-	//     therefore drops every supported index.
+	//     indexes it owns to match this spec: it creates the declared indexes
+	//     and drops indexes it previously created that are no longer declared.
+	//     It only ever drops indexes it created itself (tracked in
+	//     status.appliedIndexes) — externally-created indexes and index kinds
+	//     this CRD cannot express are left untouched. An empty {} therefore
+	//     means "drop the indexes I previously managed", not "drop every index".
 	//
 	// Index maintenance is independent of ledger immutability: editing this
 	// field never trips the SpecDrifted condition.
@@ -498,9 +499,11 @@ type LedgerCRDStatus struct {
 	// +optional
 	AppliedSpecHash string `json:"appliedSpecHash,omitempty"`
 
-	// AppliedIndexes is the observed set of CRD-supported index identifiers
-	// (canonical form), adjusted for successful commands in the last pass.
-	// The current registry and spec, not this status field, determine mutations.
+	// AppliedIndexes is the set of index identifiers (canonical form) the
+	// operator has created on this ledger, reconstructed from successful audit
+	// creations attributed to this resource UID and matching the current index.
+	// This is an observation, not deletion authority. Managed indexes must be
+	// changed through spec.indexes, not manually replaced during reconciliation.
 	// +optional
 	// +listType=atomic
 	AppliedIndexes []string `json:"appliedIndexes,omitempty"`

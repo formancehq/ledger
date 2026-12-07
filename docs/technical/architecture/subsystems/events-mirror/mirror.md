@@ -538,16 +538,12 @@ Separate ledger and index creation calls allow the mirror worker to ingest histo
 
 For initial provisioning, the operator calls `ledgerctl ledgers create` with all desired indexes (`--index`) and their metadata schema (`--schema`). The CLI sends one existing `ApplyBatch`: `CreateLedger(initialSchema, mirrorSource)` followed by every `CreateIndex`. The mirror manager can discover the ledger after apply, but no ingestion can commit between these orders. The indexbuilder therefore sees EMPTY when folding each initial index, on leaders and followers alike, and activates it without historical backfill (EN-2070). Invalid initial declarations reject the whole batch.
 
-The creation batch uses an idempotency key derived from the Kubernetes object
-UID and generation. An identical retry can recover a successful response within
-the server retention window. Later managed index reconciliation reads the
-current registry, so index convergence does not depend on recovering creation
-ownership or a prior status write.
+The creation batch uses an idempotency key derived from the Kubernetes object UID and generation. After an exec timeout or failed status write, an identical retry can recover the original success within the server retention window. Later reconciliation also recovers initial index ownership from the successful audit batch and matching current creation dates, including after status loss or a generation change. `AlreadyExists` alone never adopts external indexes.
 
 Later index changes still use `indexes create` / `indexes drop` / `ledgers set-metadata-type` over pod-exec. An index added after ingestion may legitimately need a backfill. Key semantics (see `misc/operator/internal/controller/ledger_index_reconcile.go`):
 
-- **Managed set.** When `spec.indexes` is present, the operator reconciles every CRD-supported registry index to the declaration, including externally created entries. Unrepresentable index kinds remain untouched. See [the reconciliation contract](../indexer/operator-ownership.md).
-- **Unmanaged by default.** Omitting `spec.indexes` (nil) means the operator never lists, creates, or drops indexes on the ledger. A present-but-empty `indexes: {}` means "managed with zero indexes" — it drops all CRD-supported indexes.
+- **Audit attribution.** The operator reconstructs `status.appliedIndexes` from singleton and initial-batch creations identified by the CR UID in audit idempotency keys and matched to the current index creation date. Existing external indexes and unrepresentable index kinds are not adopted. Manage operator-created indexes through the spec: manual replacement after verification but before an unconditional drop is an accepted race. See [the attribution contract](../indexer/operator-ownership.md).
+- **Unmanaged by default.** Omitting `spec.indexes` (nil) means the operator never lists, creates, or drops indexes on the ledger. A present-but-empty `indexes: {}` means "managed with zero indexes" — it drops only the indexes the operator previously created.
 - **Mutable, unlike the ledger itself.** `spec.indexes` is excluded from the immutability spec-hash, so editing it reconciles instead of raising `SpecDrifted`. Convergence is reported via the `IndexesSynced` status condition.
 - **Metadata schema is reconciled too.** A metadata index requires its field to be declared in the schema first, so initial provisioning passes it in `--schema`; for later additions the operator issues `ledgers set-metadata-type` before creating the index — and re-issues it when the declared `type` changes (which the server treats as a schema change that bumps the index forward-encoding version).
 

@@ -90,7 +90,7 @@ func testRealIndexStatusInterruption(t *testing.T, retryDesired bool) {
 	require.False(t, h.indexExists(), "restart must recover durable ownership and drop the withdrawn managed index")
 }
 
-func TestLedgerIndexOwnershipRealExternalManagedBySpec(t *testing.T) {
+func TestLedgerIndexOwnershipRealExternalNotAdopted(t *testing.T) {
 	t.Parallel()
 	for _, raceCreate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("createdAfterList=%t", raceCreate), func(t *testing.T) {
@@ -114,9 +114,7 @@ func TestLedgerIndexOwnershipRealExternalManagedBySpec(t *testing.T) {
 			_, err := h.controller(c).Reconcile(t.Context(), h.request())
 			require.NoError(t, err)
 			stored := h.read(c)
-			if !raceCreate {
-				require.Equal(t, []string{"reference"}, stored.Status.AppliedIndexes)
-			}
+			require.Empty(t, stored.Status.AppliedIndexes, "an external index cannot become operator-owned even when created between list and create")
 			if raceCreate {
 				condition := meta.FindStatusCondition(stored.Status.Conditions, conditionIndexesSynced)
 				require.NotNil(t, condition)
@@ -126,13 +124,13 @@ func TestLedgerIndexOwnershipRealExternalManagedBySpec(t *testing.T) {
 			require.NoError(t, c.Update(t.Context(), stored))
 			_, err = h.controller(c).Reconcile(t.Context(), h.request())
 			require.NoError(t, err)
-			require.False(t, h.indexExists(), "an explicitly empty spec removes supported external indexes")
+			require.True(t, h.indexExists(), "an external index must survive explicit removal from spec")
 			require.Empty(t, h.read(c).Status.AppliedIndexes)
 		})
 	}
 }
 
-func TestLedgerIndexOwnershipRealExternalReplacementDropped(t *testing.T) {
+func TestLedgerIndexOwnershipRealExternalReplacementNotDropped(t *testing.T) {
 	t.Parallel()
 	h := newRealIndexHarness(t)
 	c := h.client(interceptor.Funcs{})
@@ -157,9 +155,10 @@ func TestLedgerIndexOwnershipRealExternalReplacementDropped(t *testing.T) {
 	_, err = h.controller(c).Reconcile(t.Context(), h.request())
 	require.NoError(t, err)
 	require.Equal(t, 1, replacements)
-	// The managed spec removes even a replacement made after the registry list.
+	// Replacement happens after the full registry list, before audit attribution.
+	// Unlike replacement after attribution, this is detected and not dropped.
 	require.Empty(t, h.read(c).Status.AppliedIndexes)
-	require.False(t, h.indexExists())
+	require.True(t, h.indexExists())
 }
 
 func TestLedgerIndexOwnershipRealLostCreateResponse(t *testing.T) {
@@ -194,7 +193,7 @@ func TestLedgerIndexOwnershipRealLostCreateResponse(t *testing.T) {
 	require.False(t, h.indexExists(), "a lost create response must not lose the committed owner")
 }
 
-func TestLedgerIndexOwnershipRealRecreatedCRManagesExisting(t *testing.T) {
+func TestLedgerIndexOwnershipRealRecreatedCRDoesNotAdopt(t *testing.T) {
 	t.Parallel()
 	h := newRealIndexHarness(t)
 	c := h.client(interceptor.Funcs{})
@@ -209,12 +208,12 @@ func TestLedgerIndexOwnershipRealRecreatedCRManagesExisting(t *testing.T) {
 	_, err = h.controller(c).Reconcile(t.Context(), h.request())
 	require.NoError(t, err)
 	stored := h.read(c)
-	require.Equal(t, []string{"reference"}, stored.Status.AppliedIndexes)
+	require.Empty(t, stored.Status.AppliedIndexes)
 	stored.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
 	require.NoError(t, c.Update(t.Context(), stored))
 	_, err = h.controller(c).Reconcile(t.Context(), h.request())
 	require.NoError(t, err)
-	require.False(t, h.indexExists(), "the new managed CR controls the supported registry set")
+	require.True(t, h.indexExists(), "ownership belongs to the old UID, not the reused CR name")
 	require.Empty(t, h.read(c).Status.AppliedIndexes)
 }
 
