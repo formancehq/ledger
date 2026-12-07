@@ -354,12 +354,17 @@ rejects every nonzero registration algorithm, so it cannot produce a new
 committed key order. Mixed-version voters therefore apply all reachable
 registrations and existing audit entries identically. The versioned key prefix
 is only written by a nonzero order, and no such order is admitted in this
-change. A future algorithm activation must add a consensus capability or an
-equivalent stopped-upgrade boundary before it can commit a nonzero order; it
-must also prove replay, rollback, and retained-proof compatibility. The
-additive client envelope and response selector are handled before proposal
-submission and do not change this apply contract. No capability ID is needed
-for this preparatory change.
+change. A future nonzero key registration must have its own consensus-safe
+activation or an equivalent mandatory stopped-upgrade boundary before it can
+commit; it must also prove replay, rollback, and retained-proof compatibility.
+
+Request-audit proofs have a separate boundary: this change registers
+`SignedAuditAlgorithm`. A signed proposal with a nonzero selector declares that
+capability; the proposal guard waits for committed activation before submission.
+The declaration selects the algorithm-bound audit preimage during apply and
+replay; unmarked proposals retain the released preimage. This release has no
+nonzero request verifier, so currently admitted Ed25519 batches do not use the
+new preimage. The capability itself activates after every member advertises it.
 
 Removing `FailureDetails()` from uncommitted failures changes only Go types in
 order processing. Every committed entry applies identically on old and new
