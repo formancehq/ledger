@@ -27,7 +27,6 @@ type Server struct {
 
 // NewServer creates a new server instance (used by handlers).
 func NewServer(logger logging.Logger, backend Backend, authCfg internalauth.AuthConfig, bulkMaxSize int, redactor *publicconfig.Service) *Server {
-
 	return &Server{
 		logger:      logger,
 		backend:     backend,
