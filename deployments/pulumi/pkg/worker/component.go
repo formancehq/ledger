@@ -5,6 +5,7 @@ import (
 
 	appsv1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/apps/v1"
 	corev1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/core/v1"
+	networkingv1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/networking/v1"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumix"
 
@@ -25,8 +26,9 @@ func (args *Args) SetDefaults() {
 type Component struct {
 	pulumi.ResourceState
 
-	Deployment *appsv1.Deployment
-	Service    *corev1.Service
+	Deployment    *appsv1.Deployment
+	Service       *corev1.Service
+	NetworkPolicy *networkingv1.NetworkPolicy
 }
 
 type ComponentArgs struct {
@@ -50,6 +52,11 @@ func NewComponent(ctx *pulumi.Context, name string, args ComponentArgs, opts ...
 	cmp.Service, err = createService(ctx, args, cmp.Deployment, pulumi.Parent(cmp))
 	if err != nil {
 		return nil, fmt.Errorf("creating service: %w", err)
+	}
+
+	cmp.NetworkPolicy, err = createNetworkPolicy(ctx, args, pulumi.Parent(cmp))
+	if err != nil {
+		return nil, fmt.Errorf("creating network policy: %w", err)
 	}
 
 	if err := ctx.RegisterResourceOutputs(cmp, pulumi.Map{}); err != nil {
