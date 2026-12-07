@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/cockroachdb/pebble/v2"
+	"github.com/cockroachdb/pebble/v2/vfs"
+	"github.com/cockroachdb/pebble/v2/vfs/errorfs"
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
@@ -12,6 +15,25 @@ import (
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
+
+func TestReadSigningKeysPropagatesIteratorPositioningError(t *testing.T) {
+	t.Parallel()
+	toggle := &errorfs.Toggle{Injector: errorfs.ErrInjected.If(errorfs.Reads)}
+	db, err := pebble.Open("test", &pebble.Options{FS: errorfs.Wrap(vfs.NewMem(), toggle)})
+	require.NoError(t, err)
+	defer func() {
+		toggle.Off()
+		require.NoError(t, db.Close())
+	}()
+	require.NoError(t, db.Set([]byte{dal.ZoneGlobal, dal.SubGlobSigningKey, 'k'}, bytes.Repeat([]byte{0x11}, 32), pebble.Sync))
+	require.NoError(t, db.Flush())
+	toggle.On()
+	keys, malformed, err := query.ReadSigningKeys(db)
+	require.ErrorContains(t, err, "iterating signing keys")
+	require.ErrorContains(t, err, "injected error")
+	require.Nil(t, keys)
+	require.Nil(t, malformed)
+}
 
 func TestReadVersionedSigningKeyPreservesAlgorithmAndLargeKey(t *testing.T) {
 	t.Parallel()

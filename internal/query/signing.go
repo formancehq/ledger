@@ -93,6 +93,9 @@ func ReadSigningKeys(reader dal.PebbleReader) (map[string]SigningKeyEntry, []Mal
 
 		keys[keyID] = entry
 	}
+	if err := iter.Error(); err != nil {
+		return nil, nil, fmt.Errorf("iterating signing keys: %w", err)
+	}
 
 	// Non-Ed25519 keys use a separate prefix. The legacy row's first 32 bytes
 	// can contain any value, so an in-value version marker would be ambiguous.
@@ -133,6 +136,9 @@ func ReadSigningKeys(reader dal.PebbleReader) (map[string]SigningKeyEntry, []Mal
 			PublicKey:   publicKey.Bytes,
 			ParentKeyID: parentKeyID,
 		}
+	}
+	if err := v2Iter.Error(); err != nil {
+		return nil, nil, fmt.Errorf("iterating versioned signing keys: %w", err)
 	}
 
 	return keys, malformed, nil
