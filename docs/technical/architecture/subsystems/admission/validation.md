@@ -14,8 +14,12 @@ For domain-owned structural checks, a message can declare
 generated `ValidateInputWith`, which carries it through annotated child
 messages. `QueryFilter` uses this path for its bounded, admission-only shape
 walk. A missing registration is an internal error rather than a skipped check.
+`Order` uses the same path for metadata key and value shape. The domain's
+metadata walker remains shared with size accounting and FSM validation;
+the generated root method invokes it at admission. Replicated metadata size
+ceilings remain in `ValidateCommandMetadata` after policy lookup.
 The FSM continues to validate target-specific filter conditions during apply.
-The registry contains one immutable handler and is constructed once. The
+The registry contains immutable handlers and is constructed once. The
 filter shape walk runs once through the root order validator, visits at most
 the submitted tree, and rejects a path at the compiler's existing depth limit
 of 100. Orders without a prepared-query filter do not run the custom walk;

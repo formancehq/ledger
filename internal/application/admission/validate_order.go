@@ -30,11 +30,6 @@ func validateOrder(order *raftcmdpb.Order) error {
 			return &domain.BusinessError{Err: err}
 		}
 	}
-
-	if err := validateOrderMetadata(order); err != nil {
-		return &domain.BusinessError{Err: err}
-	}
-
 	if err := validateOrderContent(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
@@ -45,6 +40,8 @@ func validateOrder(order *raftcmdpb.Order) error {
 	if err := validateOrderMirrorSource(order); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
+	// The root hook validates metadata shape through the shared domain walker;
+	// recursive generated checks cover annotated descendants.
 	if err := order.ValidateInputWith(domain.AdmissionInputValidators()); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
@@ -117,13 +114,6 @@ func validOrderUTF8(root protoreflect.Message) bool {
 	}
 
 	return true
-}
-
-// validateOrderMetadata validates that all metadata keys and values in the order
-// are safe for Pebble key encoding. Shape only — the size contract is enforced
-// per command by validateCommandMetadata, which needs the replicated ceilings.
-func validateOrderMetadata(order *raftcmdpb.Order) domain.Describable {
-	return domain.ValidateOrderMetadataShape(order)
 }
 
 // validateOrderContent enforces structural well-formedness on the order

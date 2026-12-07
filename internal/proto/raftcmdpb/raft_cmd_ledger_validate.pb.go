@@ -10,6 +10,9 @@ import (
 	slices "slices"
 )
 
+// OrderInputValidator names the custom input check for this message.
+const OrderInputValidator = "order_metadata_shape"
+
 var ledgerInputRegexLedgerScopedOrder_Ledger_1 = regexp.MustCompile("^[a-zA-Z0-9._:-]*$")
 var ledgerInputRegexUpdatePreparedQueryOrder_Name_1 = regexp.MustCompile("^[ -~]*$")
 var ledgerInputRegexDeletePreparedQueryOrder_Name_1 = regexp.MustCompile("^[ -~]*$")
@@ -35,6 +38,9 @@ func (m *Order) ValidateInputWith(validators proto.InputValidators) proto.Valida
 	}
 	if m == nil {
 		return nil
+	}
+	if err := validators.Validate(OrderInputValidator, m); err != nil {
+		return err
 	}
 	if child := m.GetLedgerScoped(); child != nil {
 		if err := child.ValidateInputWith(validators); err != nil {

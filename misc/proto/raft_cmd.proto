@@ -24,6 +24,8 @@ import "signature.proto";
 // SystemScoped signing key operations, etc.) have no business error that maps
 // to an idempotent skip semantic.
 message Order {
+  option (common.custom_input_validator) = "order_metadata_shape";
+
   oneof type {
     LedgerScopedOrder ledger_scoped = 1 [(common.validate_nested_for_input) = true];
     SystemScopedOrder system_scoped = 2 [(common.validate_nested_for_input) = true];

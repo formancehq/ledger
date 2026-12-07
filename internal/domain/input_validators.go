@@ -5,11 +5,20 @@ import (
 
 	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 // The handlers are copied by NewInputValidators and cannot be changed after
 // initialization. They are used only by the admission path.
 var admissionInputValidators = ledgerproto.NewInputValidators(map[string]ledgerproto.InputValidator{
+	raftcmdpb.OrderInputValidator: func(message googleproto.Message) ledgerproto.ValidationError {
+		order, ok := message.(*raftcmdpb.Order)
+		if !ok {
+			return &ledgerproto.InputValidatorUnavailable{Name: raftcmdpb.OrderInputValidator + ": expected Order"}
+		}
+
+		return ValidateOrderMetadataShape(order)
+	},
 	commonpb.QueryFilterInputValidator: func(message googleproto.Message) ledgerproto.ValidationError {
 		filter, ok := message.(*commonpb.QueryFilter)
 		if !ok {
