@@ -134,7 +134,8 @@ Keep the original PVCs and committed history.
 Reverse-order reverts use capability ID 3, distinct from ID 1 for STRICT
 account-metadata validation and ID 2 for strict signing-key creation.
 After every member runs a binary that advertises ID 3, its replicated
-activation must commit before new revert proposals can declare ID 3.
+activation must commit before revert proposals marked with ID 3 can be
+submitted to Raft.
 During coexistence, an RC.5 leader can still admit unmarked reverts with the
 historical posting order. An upgraded leader prepares reverts with ID 3 and
 rejects them before Raft submission while an RC.5 member lacks support.
