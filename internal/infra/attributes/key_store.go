@@ -203,16 +203,17 @@ type Entry[T any] struct {
 	Deleted bool
 }
 
-// DerivedKeyStore overlays a local map of writes/deletions on top of a
-// ParentReader for reads and a *KeyStore for the eventual Merge writes.
-//
-// The two roles are split so the read side can be wrapped by the
-// coverage gate (state.gatedScope) without touching the writer path.
-// Writes always go through the concrete *KeyStore: Merge mutates the
-// parent registry directly, not via the interface.
+// derivedKeyWriter publishes an overlay's mutations during Merge.
+type derivedKeyWriter[T any] interface {
+	Put([]byte, T) (kv.Optional[T], IDWithTag, error)
+	Tombstone([]byte) (U128, uint64, error)
+}
+
+// DerivedKeyStore overlays local writes and deletions. The live FSM uses an
+// in-memory KeyStore as its backend; the coverage gate sits above the overlay.
 type DerivedKeyStore[K Key, T any] struct {
 	parent ParentReader[K, T]
-	writer *KeyStore[K, T]
+	writer derivedKeyWriter[T]
 
 	values    map[K]T
 	deletions map[K]struct{}
@@ -334,6 +335,15 @@ func (s *DerivedKeyStore[K, T]) Parent() ParentReader[K, T] {
 // DerivedKeyStore stays a pure in-batch overlay that falls through to the
 // underlying store on miss.
 func NewDerivedKeyStore[K Key, T any](store *KeyStore[K, T]) *DerivedKeyStore[K, T] {
+	return NewDerivedKeyStoreWithBackend[K](store)
+}
+
+// NewDerivedKeyStoreWithBackend builds an overlay with an explicit backend.
+// The live FSM uses NewDerivedKeyStore with its in-memory KeyStore.
+func NewDerivedKeyStoreWithBackend[K Key, T any](store interface {
+	ParentReader[K, T]
+	derivedKeyWriter[T]
+}) *DerivedKeyStore[K, T] {
 	return &DerivedKeyStore[K, T]{
 		parent:    store,
 		writer:    store,

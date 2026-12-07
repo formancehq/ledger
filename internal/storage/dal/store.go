@@ -141,10 +141,13 @@ func ValidateFreshRestoreTarget(dataDir string) error {
 // Store is a Pebble implementation of dal.Store
 // It stores balances and account metadata.
 type Store struct {
-	dbMu              sync.RWMutex // protects DB lifecycle (RestoreCheckpoint, Close)
-	snapshotMu        sync.Mutex   // serializes checkpoint creation (currentCheckPoint counter)
-	db                *pebble.DB
-	opts              *pebble.Options
+	dbMu            sync.RWMutex // protects DB lifecycle (RestoreCheckpoint, Close)
+	snapshotMu      sync.Mutex   // serializes checkpoint creation (currentCheckPoint counter)
+	db              *pebble.DB
+	reopenOptions   *pebble.Options // retained during restore, even when db is nil
+	ownedBlockCache *pebble.Cache   // one Store reference, separate from the open DB
+	closed          bool            // terminal; guarded by dbMu
+
 	logger            logging.Logger
 	dataDir           string
 	currentCheckPoint uint64
@@ -268,6 +271,7 @@ const (
 	SubHistoryAudit           byte = 0x02
 	SubHistoryAuditItem       byte = 0x03 // [ZoneHistory][SubHistoryAuditItem][audit_seq BE 8][order_idx BE 4] → AuditItem
 	SubHistoryAppliedProposal byte = 0x04 // [ZoneHistory][SubHistoryAppliedProposal][applied_proposal_seq BE 8] → AppliedProposal
+
 )
 
 // Idempotency sub-prefixes (zone 0x05).
@@ -430,15 +434,47 @@ func ZonePrefixUpperBound(zone, sub byte) []byte {
 	return PrefixUpperBound([]byte{zone, sub})
 }
 
-// NewStore creates a new Store instance.
+// StoreOption configures construction of a managed Pebble store.
+type StoreOption func(*storeConfig)
+
+type storeConfig struct {
+	blockCache *pebble.Cache
+}
+
+// WithBlockCache uses a caller-provided Pebble block cache. The store acquires
+// its own reference; the caller remains responsible for its original reference.
+// A nil cache uses the default selected by Config.CacheSize.
+func WithBlockCache(cache *pebble.Cache) StoreOption {
+	return func(cfg *storeConfig) { cfg.blockCache = cache }
+}
+
+// NewStore opens the managed Pebble store at dataDir.
 func NewStore(
 	dataDir string,
 	logger logging.Logger,
 	meter metric.Meter,
 	cfg Config,
+	options ...StoreOption,
 ) (*Store, error) {
+	var construction storeConfig
+	for _, option := range options {
+		option(&construction)
+	}
+
 	stallState := NewWriteStallState()
 	pebbleLogger := NewPebbleLogger(logger)
+	blockCache := construction.blockCache
+	if blockCache == nil {
+		blockCache = pebble.NewCache(cfg.CacheSize)
+	} else {
+		blockCache.Ref()
+	}
+	storeOwnsCache := false
+	defer func() {
+		if !storeOwnsCache {
+			blockCache.Unref()
+		}
+	}()
 
 	opts := &pebble.Options{
 		Logger:             pebbleLogger,
@@ -452,7 +488,7 @@ func NewStore(
 		L0CompactionThreshold: cfg.L0CompactionThreshold,
 		L0StopWritesThreshold: cfg.L0StopWritesThreshold,
 		LBaseMaxBytes:         cfg.LBaseMaxBytes,
-		Cache:                 pebble.NewCache(cfg.CacheSize),
+		Cache:                 blockCache,
 
 		// 3) Table sizes and compression (per-level, configurable).
 		TargetFileSizes: cfg.BuildTargetFileSizes(),
@@ -608,7 +644,8 @@ func NewStore(
 	}
 
 	store := &Store{
-		opts:                    opts,
+		reopenOptions:           opts,
+		ownedBlockCache:         blockCache,
 		logger:                  logger.WithField("cmp", "pebble"),
 		dataDir:                 dataDir,
 		currentCheckPoint:       latestCheckpointID,
@@ -632,6 +669,8 @@ func NewStore(
 
 	// Clean up any partial incoming checkpoint left by a crash during follower sync
 	store.cleanupIncomingRestore()
+
+	storeOwnsCache = true
 
 	return store, nil
 }
@@ -821,10 +860,21 @@ func CloseSafe(closeFn func() error) (err error) {
 	return closeFn()
 }
 
-// Close closes the Pebble database.
+// Close permanently closes the store and releases any block cache it owns.
 func (s *Store) Close() error {
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
+
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	s.reopenOptions = nil
+	if cache := s.ownedBlockCache; cache != nil {
+		// Release the Store's reference once, after closing the active DB.
+		s.ownedBlockCache = nil
+		defer cache.Unref()
+	}
 
 	db := s.db
 	if db != nil {
@@ -1482,6 +1532,13 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
 
+	// A failed restore can leave db nil while retaining the options and cache
+	// for a retry. Terminal Close releases them and cannot be reversed here.
+	if s.closed {
+		return ErrStoreClosed
+	}
+	opts := s.reopenOptions
+
 	checkpointDir := filepath.Join(s.dataDir, checkpointsDir, strconv.FormatUint(checkpointID, 10))
 
 	// Verify the checkpoint exists
@@ -1580,9 +1637,9 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 
 		// Reopen the original DB so the Store stays usable.
 		// FileCache must be cleared for the same reason as below.
-		s.opts.FileCache = nil
+		opts.FileCache = nil
 
-		revivedDB, openErr := pebble.Open(liveDirectory, s.opts)
+		revivedDB, openErr := pebble.Open(liveDirectory, opts)
 		if openErr != nil {
 			return fmt.Errorf("rollback failed (could not reopen original live): %w; original error: %w", openErr, reason)
 		}
@@ -1602,9 +1659,9 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	// reusing the stale pointer causes a panic in shard.Close ("element
 	// has outstanding references") because the old FileCache was already
 	// closed when the old DB was closed.
-	s.opts.FileCache = nil
+	opts.FileCache = nil
 
-	newDB, err := pebble.Open(stagingDirectory, s.opts)
+	newDB, err := pebble.Open(stagingDirectory, opts)
 	if err != nil {
 		return rollback(fmt.Errorf("opening staged database: %w", err))
 	}
@@ -1659,9 +1716,9 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	// correctness; the worst case is a stale live.discard/ that boot
 	// will sweep up.
 
-	s.opts.FileCache = nil
+	opts.FileCache = nil
 
-	publishedDB, err := pebble.Open(liveDirectory, s.opts)
+	publishedDB, err := pebble.Open(liveDirectory, opts)
 	if err != nil {
 		// We renamed staging to live so the new state is durable, but
 		// we cannot reopen it in-process. Surface the error; the next
@@ -1722,7 +1779,7 @@ func WithResetFunc(fn func(proto.Message)) ProtoCursorOption {
 
 // ProtoCursor implements Cursor[T] for Pebble where T is a proto.Message pointer.
 type ProtoCursor[T proto.Message] struct {
-	iter      *pebble.Iterator
+	iter      OrderedIterator
 	started   bool
 	elemTyp   reflect.Type
 	reuse     bool
@@ -1731,7 +1788,7 @@ type ProtoCursor[T proto.Message] struct {
 	item      T // reused when reuse=true
 }
 
-func NewProtoCursor[T proto.Message](iter *pebble.Iterator, opts ...ProtoCursorOption) *ProtoCursor[T] {
+func NewProtoCursor[T proto.Message](iter OrderedIterator, opts ...ProtoCursorOption) *ProtoCursor[T] {
 	var cfg protoCursorConfig
 	for _, o := range opts {
 		o(&cfg)

@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/domain/replay"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -99,9 +98,7 @@ func metaIndexID(key string) *commonpb.IndexID {
 func replayOne(t *testing.T, w replay.Writer, date *commonpb.Timestamp, payload *commonpb.LedgerLogPayload) error {
 	t.Helper()
 
-	return replay.ReplayLedgerLog("ledger", 1, payload, date, w,
-		map[string]map[string]*commonpb.AccountType{},
-		map[string][]accounttype.CompiledType{}, nil)
+	return replay.ReplayLedgerLog("ledger", 1, payload, date, w, nil, nil)
 }
 
 func TestReplayLedgerLog_AccountMetadataUpdated(t *testing.T) {

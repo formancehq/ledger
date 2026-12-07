@@ -225,10 +225,8 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 	}
 
 	// Validate postings against account types.
-	if compiled := compiledTypesFor(ctx.CompiledTypes, ledger, info); len(compiled) > 0 {
-		if typeErr := validatePostingsAgainstAccountTypes(result.Postings, compiled, info.GetDefaultEnforcementMode()); typeErr != nil {
-			return nil, typeErr
-		}
+	if typeErr := validateProposalPostingsAgainstAccountTypes(ctx, ledger, info, result.Postings); typeErr != nil {
+		return nil, typeErr
 	}
 
 	// Merge script metadata under caller metadata (caller wins collisions)
@@ -395,12 +393,11 @@ func validateTransactionAccountMetadataAddresses(ledger string, metadata map[str
 	if !ctx.hasCapability(capabilities.StrictAccountTypes) {
 		return domain.ValidateAccountMetadataAddresses(metadata)
 	}
-	compiled := compiledTypesFor(ctx.CompiledTypes, ledger, ctx.LedgerInfo)
 	for _, account := range slices.Sorted(maps.Keys(metadata)) {
 		if err := domain.ValidateAccountAddress(account); err != nil {
 			return err
 		}
-		if err := validateAccountAgainstAccountTypes(account, compiled, ctx.LedgerInfo.GetDefaultEnforcementMode()); err != nil {
+		if err := validateProposalAccountAgainstAccountTypes(ctx, ledger, ctx.LedgerInfo, account); err != nil {
 			return err
 		}
 	}

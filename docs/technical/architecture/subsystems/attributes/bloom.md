@@ -6,7 +6,9 @@ A bloom filter sits in front of each attribute cache. Its job is to **short-circ
 
 The bloom filter is a **preload-time performance optimisation** that materially reduces the load on Pebble for workloads dominated by writes to fresh accounts (the common case). The system is correct without consulting it, but a filter published as ready must be a superset of the installed attribute store: admission trusts a negative result and skips the Pebble read. Lifecycle transitions therefore keep readiness false whenever completeness is uncertain.
 
-Source: `internal/infra/bloom/bloom.go`.
+Source: `internal/infra/bloom/bloom.go`. The in-memory block algorithm lives in
+`internal/pkg/blockedbloom` and is shared with the checker. The production
+persistence format, dirty-block tracking, and metrics stay in `internal/infra/bloom`.
 
 ## Per-attribute filters
 
@@ -40,7 +42,7 @@ regression covers its existing spec validator independently.
 
 ## Structure — blocked filter
 
-Each filter is a **blocked** bloom filter (`internal/infra/bloom/filter.go:72-98`). Memory is laid out as fixed-size 512-bit blocks (one cache-line each), with `k` hash functions chosen via the standard `c · ln(2)` formula against the target false-positive rate.
+The [shared blocked Bloom filter](../../../../../internal/pkg/blockedbloom/filter.go) lays out memory in fixed-size 512-bit blocks (one cache line each).
 
 For each key:
 
@@ -50,7 +52,7 @@ For each key:
 
 A `MayContain` lookup is the same shape, with atomic loads on the bit words.
 
-`optimize()` (`filter.go:201-252`) computes `nbits` from the target false-positive rate and the expected key count, then derives `nhashes`. Concrete sizing is per-attribute.
+The production filter's [sizing code](../../../../../internal/infra/bloom/filter.go) uses `optimize` to compute `nbits` from the target false-positive rate and expected key count, then derive `nhashes` using `c · ln(2)`. Sizing is per attribute.
 
 ## Concurrency model
 

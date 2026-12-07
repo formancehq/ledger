@@ -1,6 +1,8 @@
 package state
 
 import (
+	"errors"
+
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
@@ -21,6 +23,24 @@ import (
 // projection) and the backup restore path (which persists it via
 // SaveIdempotencyKey), so the two never diverge.
 func IdempotencyValueFromAudit(entry *auditpb.AuditEntry, items []*auditpb.AuditItem) (*commonpb.IdempotencyKeyValue, bool) {
+	value, ok, _ := IdempotencyValueFromAuditStream(entry, func(visit func(*auditpb.AuditItem) error) error {
+		for _, item := range items {
+			if err := visit(item); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+
+	// This in-memory visitor cannot report an I/O error.
+	return value, ok
+}
+
+// IdempotencyValueFromAuditStream rebuilds the same outcome without retaining
+// the authenticated order bodies. visit is called only for a frozen outcome.
+func IdempotencyValueFromAuditStream(entry *auditpb.AuditEntry, visit func(func(*auditpb.AuditItem) error) error) (*commonpb.IdempotencyKeyValue, bool, error) {
+	var value *commonpb.IdempotencyKeyValue
 	switch out := entry.GetOutcome().(type) {
 	case *auditpb.AuditEntry_Failure:
 		reason := out.Failure.GetReason()
@@ -33,41 +53,46 @@ func IdempotencyValueFromAudit(entry *auditpb.AuditEntry, items []*auditpb.Audit
 		// (a normal reason), so no expiry re-derivation is needed to tell them
 		// apart.
 		if reason == commonpb.ErrorReason_ERROR_REASON_IDEMPOTENCY_KEY_CONFLICT {
-			return nil, false
+			return nil, false, nil
 		}
 
 		if !domain.IsFreezableFailure(domain.KindForReason(reason)) {
-			return nil, false
+			return nil, false, nil
 		}
 
-		return &commonpb.IdempotencyKeyValue{
-			Hash:      recomputeProposalHash(items),
+		value = &commonpb.IdempotencyKeyValue{
 			CreatedAt: entry.GetTimestamp().GetData(),
 			ExpiresAt: entry.GetIdempotency().GetExpiresAt(),
 			Failure: &commonpb.IdempotencyFailure{
 				Details: out.Failure.GetDetails(),
 			},
-		}, true
+		}
 
 	case *auditpb.AuditEntry_Success:
 		maxSeq := out.Success.GetMaxLogSequence()
 		if maxSeq == 0 {
-			return nil, false
+			return nil, false, nil
 		}
 
 		minSeq := out.Success.GetMinLogSequence()
 
-		return &commonpb.IdempotencyKeyValue{
-			Hash:             recomputeProposalHash(items),
+		value = &commonpb.IdempotencyKeyValue{
 			FirstLogSequence: minSeq,
 			LogCount:         uint32(maxSeq - minSeq + 1), // #nosec G115 -- The chain-verified audit outcome supplies the log bounds of one keyed proposal.
 			CreatedAt:        entry.GetTimestamp().GetData(),
 			ExpiresAt:        entry.GetIdempotency().GetExpiresAt(),
-		}, true
+		}
 
 	default:
-		return nil, false
+		return nil, false, nil
 	}
+	var err error
+	value.Hash, err = recomputeProposalHash(visit)
+	if err != nil {
+		return nil, false, err
+	}
+
+	return value, true, nil
 }
 
 // recomputeProposalHash re-derives a proposal's idempotency hash from its
@@ -75,17 +100,26 @@ func IdempotencyValueFromAudit(entry *auditpb.AuditEntry, items []*auditpb.Audit
 // byte-identical to what was frozen. The orders round-trip from the chain-bound
 // serialized_order bytes; a corrupt order would already have broken the audit
 // chain during verification, so a nil here only forces a loud hash mismatch.
-func recomputeProposalHash(items []*auditpb.AuditItem) []byte {
-	orders := make([]*raftcmdpb.Order, 0, len(items))
+func recomputeProposalHash(visit func(func(*auditpb.AuditItem) error) error) ([]byte, error) {
+	invalidOrder := errors.New("undecodable audit order")
+	stopped := errors.New("audit order hash consumer stopped")
+	var readErr error
+	digest := processing.HashOrderStream(func(yield func(*raftcmdpb.Order) bool) {
+		readErr = visit(func(item *auditpb.AuditItem) error {
+			order := &raftcmdpb.Order{}
+			if err := order.UnmarshalVT(item.GetSerializedOrder()); err != nil {
+				return invalidOrder
+			}
+			if !yield(order) {
+				return stopped
+			}
 
-	for _, item := range items {
-		order := &raftcmdpb.Order{}
-		if err := order.UnmarshalVT(item.GetSerializedOrder()); err != nil {
 			return nil
-		}
-
-		orders = append(orders, order)
+		})
+	})
+	if errors.Is(readErr, invalidOrder) {
+		return nil, nil
 	}
 
-	return processing.HashOrders(orders)
+	return digest, readErr
 }

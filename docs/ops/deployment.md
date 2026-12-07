@@ -1181,6 +1181,60 @@ The ServiceMonitor scrapes metrics from the `/metrics` endpoint on the HTTP port
 
 ## Advanced Configuration
 
+### Checker Audit Replay Resources
+
+Set `spec.checkerAuditReplay` to tune the disposable audit replay store used
+by `CheckStore` and restore validation. These settings are local to each
+server. They do not change the production attribute filters in `spec.bloom`,
+the primary Pebble store, or Raft state.
+
+```yaml
+spec:
+  checkerAuditReplay:
+    blockCacheBytes: 33554432
+    rotationInterval: 2500
+    referenceBloomBytes: 2097152
+    otherBloomBytes: 0
+```
+
+| Field under `spec.checkerAuditReplay` | Server default | Accepted integer values |
+|---|---:|---|
+| `blockCacheBytes` | 16 MiB | 1 MiB to 1 GiB, in bytes |
+| `memTableBytes` | 16 MiB | 1 MiB to 1 GiB of write batch memory before spilling, in bytes |
+| `rotationInterval` | 5,000 | 1 to 1,000,000,000 applied audit proposals |
+| `volumeBloomBytes` | 256 KiB | Bloom filter size for volumes |
+| `accountMetadataBloomBytes` | 256 KiB | Bloom filter size for account metadata |
+| `referenceBloomBytes` | 1 MiB | Bloom filter size for transaction references |
+| `transactionBloomBytes` | 256 KiB | Bloom filter size for transaction states |
+| `otherBloomBytes` | 16 KiB | Bloom filter size per remaining attribute type |
+
+Bloom sizes must be a multiple of 64 bytes, up to 64 MiB per filter. Zero
+disables the corresponding filter, so cache misses for that type read
+the scratch file. `blockCacheBytes` caps the page cache for that file.
+`otherBloomBytes` applies to ledgers, boundaries, sink
+configs, Numscript versions, Numscript contents, prepared queries, ledger
+metadata, and indexes.
+
+The operator passes supplied fields to the
+[server flags](cli.md#checker-audit-replay-flags) through the corresponding
+environment variables, in both normal and restore mode. It rolls the pods
+when the typed settings change. An omitted field leaves the server default
+in place unless its environment variable is already set through
+`spec.extraEnv`. When moving an existing setting to a typed field, remove
+that variable from `spec.extraEnv` in the same update. The operator rejects
+the duplicate instead of choosing one source.
+
+Install the matching Cluster CRD, operator, and Ledger server release before
+using these fields. Existing Cluster specs that omit them need no change.
+
+For large checks, budget space on the server's temporary filesystem, separate
+from the checker memory settings above. Set `TMPDIR` through `spec.extraEnv`
+if the default `/tmp` does not have enough space. The target directory must
+already exist, be writable by the server, and be on a disk-backed filesystem.
+Avoid a memory-backed `emptyDir` for this path. See
+[checker memory and temporary storage](../technical/architecture/subsystems/checker/checker.md#replay-memory-and-temporary-storage)
+for the scratch files and their lifetime.
+
 ### Raft Parameters
 
 #### Timeouts
@@ -1252,7 +1306,7 @@ The old Global-zone anchor at `{0x06, 0x0C}` belongs to a prior storage layout. 
 |-----------|----------------|---------------------|
 | `node-id` | Cluster confusion -- node becomes invisible | **Fatal error** |
 | `cluster-id` | Breaks inter-node communication | **Fatal error** |
-| `storage-schema-version` | Data layout incompatibility | **Fatal error** (never bypassable, even with `--unsafe-skip-config-validation`) |
+| `storage-schema-version` | Data layout incompatibility | Schema 2 migrates to schema 3 at startup. Incompatible mismatches are fatal and cannot be bypassed. |
 | metadata size limits in the committed cluster policy | Metadata protection silently disabled | **Fatal error** (never bypassable) when `--cluster-policy-revision` cannot supersede the applied policy |
 
 The idempotency TTL is **not** a persisted-config parameter: it lives in the Raft-replicated cluster policy and is changed by a policy revision bump, not a restart. See [Idempotency Keys](../technical/architecture/subsystems/admission/idempotency.md).
@@ -1270,12 +1324,12 @@ the audit key. Its rotation is not an implicit configuration change.
 - **First boot**: No persisted config exists -- current config is saved (no error)
 - **Restore flow**: Validation is skipped in restore mode (`--restore`)
 - **Prior-layout persisted config**: The old `{0x06, 0x0C}` anchor is always rejected; upgrading such a store is not treated as first boot
-- **Schema version mismatch**: Always fatal regardless of `--unsafe-skip-config-validation`, because data corruption is certain
+- **Schema version mismatch**: Startup supports the [schema 2 to 3 migration](upgrades.md#configuration-and-capability-state). Incompatible versions are rejected even with `--unsafe-skip-config-validation`.
 - **Cluster policy without metadata limits**: The committed policy carries the metadata size ceilings the server enforces on every write path. A leader's reconciler proposes a new policy only when `--cluster-policy-revision` exceeds the applied revision, so a policy committed without the ceilings cannot be repaired at the same revision. The node refuses to start and names the remedy — raise `--cluster-policy-revision`. Zero is never treated as "unlimited". See the [metadata size limits contract](../technical/architecture/subsystems/admission/metadata-limits.md)
 
 #### Override
 
-Use `--unsafe-skip-config-validation` to bypass safety checks for `node-id` and `cluster-id` mismatches and overwrite the persisted config. **Use only for intentional migrations.** Note that `storage-schema-version` mismatches and a cluster policy missing its metadata size limits are never bypassable. See [CLI Reference](./cli.md) for flag documentation.
+Use `--unsafe-skip-config-validation` to bypass safety checks for `node-id` and `cluster-id` mismatches and overwrite the persisted config. **Use only for intentional migrations.** Incompatible `storage-schema-version` mismatches and a cluster policy missing its metadata size limits are never bypassable. See [CLI Reference](./cli.md) for flag documentation.
 
 ### Upgrading from pre-#400 clusters
 

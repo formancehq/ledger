@@ -10,8 +10,11 @@ import (
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/holiman/uint256"
 
+	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
+
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
@@ -43,8 +46,20 @@ type clusterPolicyUpdate struct {
 	policy *commonpb.ClusterPolicy
 }
 
+// writeSetContext contains the state and hooks needed to apply one proposal.
+type writeSetContext struct {
+	state          **FSMState // recovery can replace the live state between proposals
+	registry       *StateRegistry
+	keys           *keystore.KeyStore
+	shared         *SharedState
+	logger         logging.Logger
+	sentinelMode   *bool
+	sentinelTracer **SentinelTracer
+	setSchedule    func(string)
+}
+
 type WriteSet struct {
-	fsm                 *Machine
+	env                 writeSetContext
 	attrs               *attributes.Attributes
 	Date                *commonpb.Timestamp
 	NextSequenceID      uint64
@@ -112,6 +127,9 @@ type WriteSet struct {
 	// no orders, hence no volume updates, so the absence of an entry at Merge
 	// time is impossible by design rather than an expected miss.
 	gatedLedgerTypes map[string]gatedLedgerType
+	// Isolated writers can omit cache-generation rows and history logs.
+	skipCacheSnapshot  bool
+	skipLogPersistence bool
 
 	// purgedByLog[i] is the deduplicated list of (account, asset) volumes
 	// drained to zero (had a prior non-zero balance, now zero and evicted
@@ -140,6 +158,8 @@ type WriteSet struct {
 	bloomUpdates bloom.BloomUpdates
 
 	// Pending query checkpoint changes for Merge.
+	// Only the isolated replayer consults its scratch rows instead.
+	skipLiveCheckpointIndex       bool
 	pendingQueryCheckpointSaves   []*raftcmdpb.QueryCheckpointState
 	pendingQueryCheckpointDeletes []uint64
 
@@ -197,9 +217,15 @@ func (b *WriteSet) QueueMirrorSync(w MirrorSyncWrite) {
 	b.pendingMirrorSyncs = append(b.pendingMirrorSyncs, w)
 }
 
-type mergeDirtyWord struct {
+type reversionWordKey struct {
 	ledgerName string
 	wordIndex  uint64
+}
+
+type mergeDirtyWord struct {
+	reversionWordKey
+
+	word uint64
 }
 
 // mergeDrained holds the overlay output until every zone has been flushed.
@@ -257,8 +283,7 @@ type mergeDrained struct {
 //     (08) → NumscriptVersion (09) → NumscriptContent (0A) → PreparedQuery
 //     (0B) → Index (0C). Cache writes are emitted paired with the attribute writes via
 //     mergeSimpleWithCache so the marshaled value bytes are shared.
-//     ZonePerLedger (0x03): SubPLReversions (01) → MirrorSourceHead (04) →
-//     MirrorStatus (06). Sub-prefix 05 is reserved and unused (EN-1513).
+//     ZonePerLedger (0x03): SubPLReversions → MirrorSourceHead → MirrorStatus.
 //     ZoneHistory (0x04): SubHistoryLog (01) via AppendLogs. SubHistoryAudit (02),
 //     AuditItem (03) and AppliedProposal (04) are written by applyProposal
 //     after Merge returns, preserving the global History ordering.
@@ -277,7 +302,7 @@ type mergeDrained struct {
 // write through its zone helper rather than appending it after finalization.
 func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.CreatedLogOrReference) error {
 	// A generation byte is shared by every attribute/cache flush in this batch.
-	genByte := byte(b.fsm.Registry.Cache.CurrentGeneration() % 2)
+	genByte := byte(b.env.registry.Cache.CurrentGeneration() % 2)
 	d, err := b.drainDerived()
 	if err != nil {
 		return err
@@ -293,8 +318,10 @@ func (b *WriteSet) Merge(batch *dal.WriteSession, logsOrRefs []*raftcmdpb.Create
 		return err
 	}
 	// History logs precede the later history rows written by applyProposal.
-	if err := AppendLogs(batch, createdLogs); err != nil {
-		return fmt.Errorf("failed appending pending logs: %w", err)
+	if !b.skipLogPersistence {
+		if err := AppendLogs(batch, createdLogs); err != nil {
+			return fmt.Errorf("failed appending pending logs: %w", err)
+		}
 	}
 	if err := b.Derived.Idempotency.Merge(batch); err != nil {
 		return fmt.Errorf("failed to merge idempotency keys: %w", err)
@@ -390,14 +417,9 @@ func (b *WriteSet) prepareMerge(d mergeDrained, logsOrRefs []*raftcmdpb.CreatedL
 	if err := b.checkAndRecordVolumes(d); err != nil {
 		return nil, nil, err
 	}
-	// Flush pending reversions to the authoritative in-memory bitset and
-	// collect the per-word dirty list. The Pebble writes for these dirty
-	// words happen in phase 3 (ZonePerLedger drain).
-	var dirtyWords []mergeDirtyWord
-
-	for _, txKey := range b.Derived.PendingReversions {
-		wi := b.fsm.Registry.SetReverted(txKey)
-		dirtyWords = append(dirtyWords, mergeDirtyWord{ledgerName: txKey.LedgerName, wordIndex: wi})
+	dirtyWords, err := b.prepareReversionWords()
+	if err != nil {
+		return nil, nil, err
 	}
 
 	createdLogs, err := b.annotateLogs(d.partResult, logsOrRefs)
@@ -408,11 +430,56 @@ func (b *WriteSet) prepareMerge(d mergeDrained, logsOrRefs []*raftcmdpb.CreatedL
 	return dirtyWords, createdLogs, nil
 }
 
+// prepareReversionWords marks the live bitset before the batch flush, as
+// usual. Audit replay instead folds the current proposal's bits onto committed
+// scratch words and never populates the live bitset.
+func (b *WriteSet) prepareReversionWords() ([]mergeDirtyWord, error) {
+	pending := b.Derived.PendingReversions
+	if len(pending) == 0 {
+		return nil, nil
+	}
+	if read := b.Derived.readReversionWord; read != nil {
+		return foldReversionWords(pending, read)
+	}
+
+	words := make([]mergeDirtyWord, 0, len(pending))
+	for _, txKey := range pending {
+		wi := b.env.registry.SetReverted(txKey)
+		words = append(words, mergeDirtyWord{reversionWordKey: reversionWordKey{txKey.LedgerName, wi}})
+	}
+
+	return words, nil
+}
+
+// foldReversionWords keeps at most one word per distinct key touched
+// by this proposal. Its result order follows first touch, not map iteration.
+func foldReversionWords(pending []domain.TransactionKey, read func(string, uint64) (uint64, error)) ([]mergeDirtyWord, error) {
+	positions := make(map[reversionWordKey]int, len(pending))
+	words := make([]mergeDirtyWord, 0, len(pending))
+	for _, txKey := range pending {
+		key := reversionWordKey{ledgerName: txKey.LedgerName, wordIndex: txKey.ID / 64}
+		pos, loaded := positions[key]
+		if !loaded {
+			word, err := read(key.ledgerName, key.wordIndex)
+			if err != nil {
+				return nil, fmt.Errorf("reading committed reversion word for %q: %w", key.ledgerName, err)
+			}
+			pos = len(words)
+			positions[key] = pos
+			words = append(words, mergeDirtyWord{reversionWordKey: key, word: word})
+		}
+
+		words[pos].word |= 1 << (txKey.ID % 64)
+	}
+
+	return words, nil
+}
+
 // checkAndRecordVolumes validates the logical and persisted partitions before any Pebble write.
 func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 	// Trace volume partitions for sentinel diagnostics.
-	if b.fsm.sentinelMode {
-		b.fsm.sentinelTracer.TraceVolumeUpdates(d.partResult.kept, d.partResult.transient, d.partResult.purged)
+	if b.env.sentinelMode != nil && *b.env.sentinelMode {
+		(*b.env.sentinelTracer).TraceVolumeUpdates(d.partResult.kept, d.partResult.transient, d.partResult.purged)
 	}
 
 	// Collect unique transient (account, asset) volumes per ledger for the
@@ -437,7 +504,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 	// (deleted from Pebble, but their deltas must still balance).
 	// Transient volumes are excluded: they are never written to Pebble and their
 	// individual zero-balance is verified separately by ValidateTransientVolumes.
-	if b.fsm.sentinelMode {
+	if b.env.sentinelMode != nil && *b.env.sentinelMode {
 		persistedUpdates := make([]attributes.Update[domain.VolumeKey, *raftcmdpb.VolumePair], 0, len(d.partResult.kept)+len(d.partResult.purged))
 		persistedUpdates = append(persistedUpdates, d.partResult.kept...)
 		persistedUpdates = append(persistedUpdates, d.partResult.purged...)
@@ -453,7 +520,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 					oldOut = u.Old.Value().GetOutput().ToBigInt().String()
 				}
 
-				b.fsm.logger.WithFields(map[string]any{
+				b.env.logger.WithFields(map[string]any{
 					"ledger":    u.Key.LedgerName,
 					"account":   u.Key.Account,
 					"asset":     u.Key.Asset,
@@ -466,7 +533,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 			}
 
 			for _, u := range d.partResult.transient {
-				b.fsm.logger.WithFields(map[string]any{
+				b.env.logger.WithFields(map[string]any{
 					"ledger":  u.Key.LedgerName,
 					"account": u.Key.Account,
 					"asset":   u.Key.Asset,
@@ -481,7 +548,7 @@ func (b *WriteSet) checkAndRecordVolumes(d mergeDrained) error {
 	}
 
 	// Defensive check: volumes must never decrease (stale base detection).
-	if b.fsm.sentinelMode {
+	if b.env.sentinelMode != nil && *b.env.sentinelMode {
 		if err := verifyVolumeUpdateMonotonicity(d.volumeUpdates); err != nil {
 			return err
 		}
@@ -573,57 +640,57 @@ func (b *WriteSet) flushAttributes(batch *dal.WriteSession, genByte byte, d merg
 	}
 
 	// SubAttrMetadata (0x02)
-	if err := flushAttributeAndCache(b.attrs.Metadata, batch, genByte, dal.SubAttrMetadata, d.metadataUpdates, d.metadataDeletions, &b.bloomUpdates.Metadata, "account metadata"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Metadata, batch, genByte, dal.SubAttrMetadata, d.metadataUpdates, d.metadataDeletions, &b.bloomUpdates.Metadata, "account metadata", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrTransaction (0x03)
-	if err := flushAttributeAndCache(b.attrs.Transaction, batch, genByte, dal.SubAttrTransaction, d.transactionUpdates, d.transactionDeletions, &b.bloomUpdates.Transactions, "transactions"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Transaction, batch, genByte, dal.SubAttrTransaction, d.transactionUpdates, d.transactionDeletions, &b.bloomUpdates.Transactions, "transactions", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrLedger (0x04)
-	if err := flushAttributeAndCache(b.attrs.Ledger, batch, genByte, dal.SubAttrLedger, d.ledgerUpdates, d.ledgerDeletions, &b.bloomUpdates.Ledgers, "ledgers"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Ledger, batch, genByte, dal.SubAttrLedger, d.ledgerUpdates, d.ledgerDeletions, &b.bloomUpdates.Ledgers, "ledgers", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrBoundary (0x05)
-	if err := flushAttributeAndCache(b.attrs.Boundary, batch, genByte, dal.SubAttrBoundary, d.boundaryUpdates, d.boundaryDeletions, &b.bloomUpdates.Boundaries, "boundaries"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Boundary, batch, genByte, dal.SubAttrBoundary, d.boundaryUpdates, d.boundaryDeletions, &b.bloomUpdates.Boundaries, "boundaries", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrReference (0x06)
-	if err := flushAttributeAndCache(b.attrs.References, batch, genByte, dal.SubAttrReference, d.referenceUpdates, d.referenceDeletions, &b.bloomUpdates.References, "references"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.References, batch, genByte, dal.SubAttrReference, d.referenceUpdates, d.referenceDeletions, &b.bloomUpdates.References, "references", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrLedgerMetadata (0x07)
-	if err := flushAttributeAndCache(b.attrs.LedgerMetadata, batch, genByte, dal.SubAttrLedgerMetadata, d.ledgerMetadataUpdates, d.ledgerMetadataDeletions, &b.bloomUpdates.LedgerMetadata, "ledger metadata"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.LedgerMetadata, batch, genByte, dal.SubAttrLedgerMetadata, d.ledgerMetadataUpdates, d.ledgerMetadataDeletions, &b.bloomUpdates.LedgerMetadata, "ledger metadata", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrSinkConfig (0x08)
-	if err := flushAttributeAndCache(b.attrs.SinkConfig, batch, genByte, dal.SubAttrSinkConfig, d.sinkConfigUpdates, d.sinkConfigDeletions, &b.bloomUpdates.SinkConfigs, "sink configs"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.SinkConfig, batch, genByte, dal.SubAttrSinkConfig, d.sinkConfigUpdates, d.sinkConfigDeletions, &b.bloomUpdates.SinkConfigs, "sink configs", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrNumscriptVersion (0x09)
-	if err := flushAttributeAndCache(b.attrs.NumscriptVersion, batch, genByte, dal.SubAttrNumscriptVersion, d.numscriptVersionUpdates, d.numscriptVersionDeletions, &b.bloomUpdates.NumscriptVersions, "numscript versions"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.NumscriptVersion, batch, genByte, dal.SubAttrNumscriptVersion, d.numscriptVersionUpdates, d.numscriptVersionDeletions, &b.bloomUpdates.NumscriptVersions, "numscript versions", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrNumscriptContent (0x0A)
-	if err := flushAttributeAndCache(b.attrs.NumscriptContent, batch, genByte, dal.SubAttrNumscriptContent, d.numscriptContentUpdates, d.numscriptContentDeletions, &b.bloomUpdates.NumscriptContents, "numscript contents"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.NumscriptContent, batch, genByte, dal.SubAttrNumscriptContent, d.numscriptContentUpdates, d.numscriptContentDeletions, &b.bloomUpdates.NumscriptContents, "numscript contents", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrPreparedQuery (0x0B)
-	if err := flushAttributeAndCache(b.attrs.PreparedQuery, batch, genByte, dal.SubAttrPreparedQuery, d.preparedQueryUpdates, d.preparedQueryDeletions, &b.bloomUpdates.PreparedQueries, "prepared queries"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.PreparedQuery, batch, genByte, dal.SubAttrPreparedQuery, d.preparedQueryUpdates, d.preparedQueryDeletions, &b.bloomUpdates.PreparedQueries, "prepared queries", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
 	// SubAttrIndex (0x0C) — bucket-scoped index registry (per-ledger or bucket).
-	if err := flushAttributeAndCache(b.attrs.Index, batch, genByte, dal.SubAttrIndex, d.indexUpdates, d.indexDeletions, &b.bloomUpdates.Indexes, "indexes"); err != nil {
+	if err := flushAttributeAndCache(b.attrs.Index, batch, genByte, dal.SubAttrIndex, d.indexUpdates, d.indexDeletions, &b.bloomUpdates.Indexes, "indexes", !b.skipCacheSnapshot); err != nil {
 		return err
 	}
 
@@ -636,7 +703,7 @@ func (b *WriteSet) flushVolumes(batch *dal.WriteSession, genByte byte, partResul
 	// purged go through applyEphemeralPurge (attribute Delete + cache tombstone);
 	// transient go through tombstoneVolumeCache (cache absence, no Pebble attribute
 	// write).
-	if err := mergeSimpleWithCache(b.attrs.Volume, batch, genByte, dal.SubAttrVolume, partResult.kept); err != nil {
+	if err := mergeSimpleWithCache(b.attrs.Volume, batch, genByte, dal.SubAttrVolume, partResult.kept, !b.skipCacheSnapshot); err != nil {
 		return fmt.Errorf("failed merging volume attributes: %w", err)
 	}
 
@@ -668,15 +735,17 @@ func (b *WriteSet) flushPerLedger(batch *dal.WriteSession, dirtyWords []mergeDir
 
 	// SubPLReversions (0x01)
 	for _, dw := range dirtyWords {
-		word := b.fsm.Registry.Reversions[dw.ledgerName].Word(dw.wordIndex)
+		word := dw.word
+		if b.Derived.readReversionWord == nil {
+			word = b.env.registry.Reversions[dw.ledgerName].Word(dw.wordIndex)
+		}
 		if err := SaveReversionWord(batch, dw.ledgerName, dw.wordIndex, word); err != nil {
 			return fmt.Errorf("saving reversion word for %q: %w", dw.ledgerName, err)
 		}
 	}
 
-	// SubPLMirrorSourceHead (0x04), MirrorStatus (0x06) — two sub-prefixes
-	// drained in order, one pass each (0x05 is reserved/unused since
-	// EN-1513). Keys within a
+	// MirrorSourceHead and MirrorStatus — two sub-prefixes
+	// drained in order, one pass each. Keys within a
 	// sub-prefix sort by ledger name (not sorted here — the monotonicity
 	// contract is at the (zone, sub) granularity only).
 	for _, w := range b.pendingMirrorSyncs {
@@ -727,8 +796,8 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 				return fmt.Errorf("deleting signing key: %w", err)
 			}
 
-			if b.fsm.keyStore != nil {
-				b.fsm.keyStore.RemovePublicKey(update.keyID)
+			if b.env.keys != nil {
+				b.env.keys.RemovePublicKey(update.keyID)
 			}
 		} else {
 			err := SaveSigningKey(batch, update.keyID, update.publicKey, update.parentKeyID)
@@ -736,8 +805,8 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 				return fmt.Errorf("saving signing key: %w", err)
 			}
 
-			if b.fsm.keyStore != nil {
-				b.fsm.keyStore.AddPublicKey(update.keyID, update.publicKey, update.parentKeyID)
+			if b.env.keys != nil {
+				b.env.keys.AddPublicKey(update.keyID, update.publicKey, update.parentKeyID)
 			}
 		}
 	}
@@ -749,7 +818,7 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 			return fmt.Errorf("saving signing config: %w", err)
 		}
 
-		b.fsm.sharedState.SetRequireSignatures(b.pendingSigningConfigUpdate.requireSignatures)
+		b.env.shared.SetRequireSignatures(b.pendingSigningConfigUpdate.requireSignatures)
 	}
 
 	// SubGlobMaintenanceMode (0x09)
@@ -759,7 +828,7 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 			return fmt.Errorf("saving maintenance mode: %w", err)
 		}
 
-		b.fsm.sharedState.SetMaintenanceMode(b.pendingMaintenanceModeUpdate.enabled)
+		b.env.shared.SetMaintenanceMode(b.pendingMaintenanceModeUpdate.enabled)
 	}
 
 	// SubGlobClusterPolicy (0x13)
@@ -769,7 +838,7 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 			return fmt.Errorf("saving cluster policy: %w", err)
 		}
 
-		b.fsm.State.UpdateClusterPolicy(b.pendingClusterPolicyUpdate.policy)
+		b.state().UpdateClusterPolicy(b.pendingClusterPolicyUpdate.policy)
 	}
 
 	// SubGlobQueryCheckpoint (0x0A) — saves then deletes, both on the same
@@ -787,18 +856,19 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 		}
 	}
 
-	// Keep the in-memory live-ID set in lockstep with the persisted rows so the
-	// next proposal's cap/existence checks see this proposal's effect.
-	for _, cp := range b.pendingQueryCheckpointSaves {
-		b.fsm.State.LiveQueryCheckpointIDs[cp.GetCheckpointId()] = struct{}{}
-	}
-
-	for _, cpID := range b.pendingQueryCheckpointDeletes {
-		delete(b.fsm.State.LiveQueryCheckpointIDs, cpID)
+	// The live FSM keeps its presence index in memory. An isolated
+	// replayer reads the committed rows from its own scratch store.
+	if !b.skipLiveCheckpointIndex {
+		for _, cp := range b.pendingQueryCheckpointSaves {
+			b.state().LiveQueryCheckpointIDs[cp.GetCheckpointId()] = struct{}{}
+		}
+		for _, cpID := range b.pendingQueryCheckpointDeletes {
+			delete(b.state().LiveQueryCheckpointIDs, cpID)
+		}
 	}
 
 	// SubGlobNextQueryCheckpointID (0x0B)
-	if b.NextQueryCheckpointID != b.fsm.State.NextQueryCheckpointID {
+	if b.NextQueryCheckpointID != b.state().NextQueryCheckpointID {
 		if err := StoreNextQueryCheckpointID(batch, b.NextQueryCheckpointID); err != nil {
 			return fmt.Errorf("storing next query checkpoint ID: %w", err)
 		}
@@ -818,11 +888,15 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 			}
 		}
 
-		b.fsm.setQueryCheckpointSchedule(*b.queryCheckpointScheduleUpdate)
+		if b.env.setSchedule != nil {
+			b.env.setSchedule(*b.queryCheckpointScheduleUpdate)
+		} else {
+			b.state().QueryCheckpointSchedule = *b.queryCheckpointScheduleUpdate
+		}
 	}
 
 	// SubGlobNextLedgerID (0x10)
-	if b.NextLedgerID != b.fsm.State.NextLedgerID {
+	if b.NextLedgerID != b.state().NextLedgerID {
 		if err := StoreNextLedgerID(batch, b.NextLedgerID); err != nil {
 			return fmt.Errorf("storing next ledger ID: %w", err)
 		}
@@ -854,7 +928,7 @@ func (b *WriteSet) finalizeMerge(batch *dal.WriteSession) error {
 		}
 
 		// Clean in-memory reversion bitset and Pebble words — not needed after deletion.
-		delete(b.fsm.Registry.Reversions, ledgerName)
+		delete(b.env.registry.Reversions, ledgerName)
 
 		if err := DeleteReversionsByLedger(batch, ledgerName); err != nil {
 			return fmt.Errorf("deleting reversions for %q: %w", ledgerName, err)
@@ -862,18 +936,29 @@ func (b *WriteSet) finalizeMerge(batch *dal.WriteSession) error {
 	}
 
 	// In-memory FSM state finalisation.
-	b.fsm.State.NextSequenceID = b.NextSequenceID
-	b.fsm.State.NextLedgerID = b.NextLedgerID
-	b.fsm.State.NextQueryCheckpointID = b.NextQueryCheckpointID
+	b.state().NextSequenceID = b.NextSequenceID
+	b.state().NextLedgerID = b.NextLedgerID
+	b.state().NextQueryCheckpointID = b.NextQueryCheckpointID
 
 	return nil
 }
 
 func NewWriteSet(fsm *Machine) *WriteSet {
+	return newWriteSet(writeSetContext{
+		state: &fsm.State, registry: fsm.Registry, keys: fsm.keyStore,
+		shared: fsm.sharedState, logger: fsm.logger,
+		sentinelMode: &fsm.sentinelMode, sentinelTracer: &fsm.sentinelTracer,
+		setSchedule: fsm.setQueryCheckpointSchedule,
+	}, NewDerivedRegistry(fsm.Registry))
+}
+
+func (b *WriteSet) state() *FSMState { return *b.env.state }
+
+func newWriteSet(env writeSetContext, derived *DerivedRegistry) *WriteSet {
 	ws := &WriteSet{
-		fsm:     fsm,
-		attrs:   fsm.Registry.Attrs,
-		Derived: NewDerivedRegistry(fsm.Registry),
+		env:     env,
+		attrs:   env.registry.Attrs,
+		Derived: derived,
 	}
 
 	ws.ledgers = newRawAccessor[domain.LedgerKey, *commonpb.LedgerInfo, commonpb.LedgerInfoReader](ws.Derived.Ledgers)
@@ -897,11 +982,11 @@ func NewWriteSet(fsm *Machine) *WriteSet {
 // raw engine (Derived → KeyStore → cache).
 func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.Date = at
-	b.NextSequenceID = b.fsm.State.NextSequenceID
-	b.NextAuditSequenceID = b.fsm.State.NextAuditSequenceID
-	b.LastAuditHash = b.fsm.State.LastAuditHash
-	b.NextLedgerID = b.fsm.State.NextLedgerID
-	b.NextQueryCheckpointID = b.fsm.State.NextQueryCheckpointID
+	b.NextSequenceID = b.state().NextSequenceID
+	b.NextAuditSequenceID = b.state().NextAuditSequenceID
+	b.LastAuditHash = b.state().LastAuditHash
+	b.NextLedgerID = b.state().NextLedgerID
+	b.NextQueryCheckpointID = b.state().NextQueryCheckpointID
 	b.Derived.Reset()
 
 	b.pendingSigningKeyUpdates = b.pendingSigningKeyUpdates[:0]
@@ -939,10 +1024,11 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 // SaveLedgerMetadata, signing, maintenance, …) — their state changes flow through the Scope
 // mutations the processor already did.
 //
-// Hot-path note: zero allocation per signal; the (order, log) pointers
-// already exist and the dispatch is a single type switch.
+// The (order, log) pointers already exist. Keep per-order bookkeeping in
+// this dispatch so Merge does not need to walk the audit orders again.
 func (b *WriteSet) Absorb(order *raftcmdpb.Order, log *commonpb.Log) {
 	switch p := log.GetPayload().GetType().(type) {
+	case *commonpb.LogPayload_Apply:
 	case *commonpb.LogPayload_AddedEventsSink:
 		cfg := p.AddedEventsSink.GetConfig()
 		b.Derived.SinkConfigs.Put(domain.SinkConfigKey{Name: cfg.GetName()}, cfg)
@@ -1155,8 +1241,24 @@ func compareVolumeKeys(a, b domain.VolumeKey) int {
 // (the gated pass never covered this key) — a distinction partitionVolumes
 // needs, since only the latter is an invariant violation.
 type gatedLedgerType struct {
-	compiled []accounttype.CompiledType
-	found    bool
+	compiled    []accounttype.CompiledType
+	definitions commonpb.LedgerInfo_AccountTypesMapReader
+	matches     map[string]commonpb.AccountTypeReader
+	found       bool
+}
+
+func (g gatedLedgerType) match(address string) commonpb.AccountTypeReader {
+	if g.matches != nil {
+		return g.matches[address]
+	}
+	if g.definitions != nil {
+		return accounttype.FindMatchingTypeReader(address, g.definitions)
+	}
+	if len(g.compiled) == 0 {
+		return nil
+	}
+
+	return accounttype.FindMatchingType(address, g.compiled)
 }
 
 // ValidateTransientVolumes checks that all transient account volumes have zero balance.
@@ -1175,6 +1277,16 @@ type gatedLedgerType struct {
 // every handler-level read so a missing ledger declaration surfaces as
 // *ErrCoverageMiss instead of an opaque "ledger not found" skip.
 func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Describable {
+	return b.validateTransientVolumes(scope, false, nil)
+}
+
+// ValidateTransientVolumesWithAccountTypes uses a caller-supplied definition
+// stream. With no stream it inspects inline definitions one at a time.
+func (b *WriteSet) ValidateTransientVolumesWithAccountTypes(scope processing.Scope, visit func(string, func(string, commonpb.AccountTypeReader) bool) error) domain.Describable {
+	return b.validateTransientVolumes(scope, true, visit)
+}
+
+func (b *WriteSet) validateTransientVolumes(scope processing.Scope, stream bool, visit func(string, func(string, commonpb.AccountTypeReader) bool) error) domain.Describable {
 	// Published on the WriteSet rather than kept local: partitionVolumes
 	// consumes it at Merge time so the same gated resolution drives both the
 	// zero-balance assertion here and the persistence classification there,
@@ -1204,9 +1316,14 @@ func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Descr
 				continue
 			}
 
-			entry = gatedLedgerType{
-				compiled: accounttype.CompileTypes(info.Mutate().GetAccountTypes()),
-				found:    true,
+			entry = gatedLedgerType{found: true}
+			switch {
+			case visit != nil:
+				entry.matches = make(map[string]commonpb.AccountTypeReader)
+			case stream:
+				entry.definitions = info.GetAccountTypes()
+			default:
+				entry.compiled = accounttype.CompileTypes(info.Mutate().GetAccountTypes())
 			}
 			b.gatedLedgerTypes[key.LedgerName] = entry
 		}
@@ -1215,7 +1332,21 @@ func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Descr
 			continue
 		}
 
-		matched := accounttype.FindMatchingType(key.Account, entry.compiled)
+		if entry.matches != nil {
+			if _, resolved := entry.matches[key.Account]; !resolved {
+				var readErr error
+				match := accounttype.FindMatchingNamedTypeStream(key.Account, func(yield func(string, commonpb.AccountTypeReader) bool) {
+					readErr = visit(key.LedgerName, yield)
+				})
+				if readErr != nil {
+					storageFaults = append(storageFaults, storageFault{key, domain.StoreFailure("matching account type for transient volume", readErr)})
+
+					continue
+				}
+				entry.matches[key.Account] = match
+			}
+		}
+		matched := entry.match(key.Account)
 		if matched == nil || matched.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
 			continue
 		}
@@ -1295,9 +1426,9 @@ func (b *WriteSet) ValidateTransientVolumes(scope processing.Scope) domain.Descr
 	return &domain.ErrTransientAccountNonZero{Accounts: accounts}
 }
 
-// GetReverted is the bool-valued reversion probe — stays discrete (no Reader).
+// GetReverted is the reversion probe. Live apply reads its in-memory bitset.
 func (b *WriteSet) GetReverted(key domain.TransactionKey) (bool, error) {
-	return b.Derived.GetReverted(key), nil
+	return b.Derived.GetReverted(key)
 }
 
 // PutReverted records a reversion in the pending bitset. Idempotent under
@@ -1318,7 +1449,7 @@ func (b *WriteSet) GetIdempotencyKey(key domain.IdempotencyKey) (commonpb.Idempo
 		return nil, err
 	}
 
-	if b.fsm.Registry.Idempotency.IsExpired(value, b.Date.GetData()) {
+	if b.env.registry.Idempotency.IsExpired(value, b.Date.GetData()) {
 		return nil, nil
 	}
 
@@ -1350,13 +1481,33 @@ func (b *WriteSet) RemoveSigningKey(keyID string) {
 
 // HasSigningKey observes the ordered proposal overlay before committed state.
 func (b *WriteSet) HasSigningKey(keyID string) bool {
+	if exists, staged := b.StagedSigningKey(keyID); staged {
+		return exists
+	}
+
+	return b.env.keys.HasKey(keyID)
+}
+
+// StagedSigningKey reports the resulting presence and whether the proposal
+// staged any change for the key.
+func (b *WriteSet) StagedSigningKey(keyID string) (exists, staged bool) {
 	for _, update := range slices.Backward(b.pendingSigningKeyUpdates) {
 		if update.keyID == keyID {
-			return !update.remove
+			return !update.remove, true
 		}
 	}
 
-	return b.fsm.keyStore.HasKey(keyID)
+	return false, false
+}
+
+// VisitStagedSigningUpdates visits changes in proposal order. The visitor can
+// stop iteration by returning false.
+func (b *WriteSet) VisitStagedSigningUpdates(visit func(keyID, parentID string, remove bool) bool) {
+	for _, u := range b.pendingSigningKeyUpdates {
+		if !visit(u.keyID, u.parentKeyID, u.remove) {
+			return
+		}
+	}
 }
 
 // effectiveSigningKey is one key ID's state after the proposal's pending updates
@@ -1397,16 +1548,32 @@ func (b *WriteSet) effectiveSigningKeys() map[string]effectiveSigningKey {
 // returns sorted committed children, and the pending half walks
 // pendingSigningKeyUpdates, whose order is fixed by the applied proposal.
 func (b *WriteSet) GetSigningKeyChildren(keyID string) []string {
+	var children []string
+	b.VisitStagedSigningChildren(keyID, func(visit func(string)) bool {
+		for _, child := range b.env.keys.GetChildren(keyID) {
+			visit(child)
+		}
+
+		return true
+	}, func(child string) {
+		children = append(children, child)
+	})
+
+	return children
+}
+
+// VisitStagedSigningChildren overlays the current proposal on the supplied
+// committed child stream. The stream returns false if its traversal fails.
+func (b *WriteSet) VisitStagedSigningChildren(keyID string, committed func(visit func(string)) bool, visit func(string)) {
 	effective := b.effectiveSigningKeys()
 
-	var children []string
-
-	// A key the proposal touched is answered by the fold below, whatever its
-	// committed parent was, so the two halves cannot both yield it.
-	for _, child := range b.fsm.keyStore.GetChildren(keyID) {
+	// A key the proposal touched is answered by its overlay instead.
+	if !committed(func(child string) {
 		if _, touched := effective[child]; !touched {
-			children = append(children, child)
+			visit(child)
 		}
+	}) {
+		return
 	}
 
 	seen := make(map[string]struct{}, len(effective))
@@ -1419,11 +1586,9 @@ func (b *WriteSet) GetSigningKeyChildren(keyID string) []string {
 		seen[update.keyID] = struct{}{}
 
 		if state := effective[update.keyID]; !state.removed && state.parentKeyID == keyID {
-			children = append(children, update.keyID)
+			visit(update.keyID)
 		}
 	}
-
-	return children
 }
 
 func (b *WriteSet) SetRequireSignatures(require bool) {
@@ -1446,7 +1611,7 @@ func (b *WriteSet) GetClusterPolicy() *commonpb.ClusterPolicy {
 		return b.pendingClusterPolicyUpdate.policy
 	}
 
-	return b.fsm.State.ClusterPolicy
+	return b.state().ClusterPolicy
 }
 
 func (b *WriteSet) SetClusterPolicy(policy *commonpb.ClusterPolicy) {
@@ -1670,8 +1835,8 @@ func (b *WriteSet) DeleteQueryCheckpoint(checkpointID uint64) {
 // computed directly rather than counting saves and deletes independently. Used
 // by the create handler to enforce the replicated policy cap.
 func (b *WriteSet) LiveQueryCheckpointCount() uint64 {
-	live := make(map[uint64]struct{}, len(b.fsm.State.LiveQueryCheckpointIDs)+len(b.pendingQueryCheckpointSaves))
-	for id := range b.fsm.State.LiveQueryCheckpointIDs {
+	live := make(map[uint64]struct{}, len(b.state().LiveQueryCheckpointIDs)+len(b.pendingQueryCheckpointSaves))
+	for id := range b.state().LiveQueryCheckpointIDs {
 		live[id] = struct{}{}
 	}
 
@@ -1690,19 +1855,27 @@ func (b *WriteSet) LiveQueryCheckpointCount() uint64 {
 // for this proposal's staged creates/deletes (staged wins over the recovered
 // set). Used by the delete handler to reject a non-live id.
 func (b *WriteSet) QueryCheckpointExists(id uint64) bool {
-	if slices.Contains(b.pendingQueryCheckpointDeletes, id) {
-		return false
+	if exists, staged := b.StagedQueryCheckpoint(id); staged {
+		return exists
 	}
+	_, ok := b.state().LiveQueryCheckpointIDs[id]
 
+	return ok
+}
+
+// StagedQueryCheckpoint reports the resulting presence and whether the
+// proposal staged any change for the checkpoint.
+func (b *WriteSet) StagedQueryCheckpoint(id uint64) (exists, staged bool) {
+	if slices.Contains(b.pendingQueryCheckpointDeletes, id) {
+		return false, true
+	}
 	for _, cp := range b.pendingQueryCheckpointSaves {
 		if cp.GetCheckpointId() == id {
-			return true
+			return true, true
 		}
 	}
 
-	_, ok := b.fsm.State.LiveQueryCheckpointIDs[id]
-
-	return ok
+	return false, false
 }
 
 // BloomUpdates returns the canonical keys collected during Merge for bloom filter updates.

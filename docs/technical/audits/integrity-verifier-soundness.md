@@ -75,13 +75,27 @@ until the independent [challenge](../contributing/ai-audit-challenge.md) at the
 same SHA tries to disprove it. Preserve stable finding identities and keep one
 root cause across multiple affected passes or callers.
 
+The ordered audit log cursor is backed only by the disposable store of the
+isolated replay. With a missing interior live row, require both the gap signal
+and correct matching of the next row by sequence. With a late audit break,
+require the independent log-payload signal in the verified prefix and no
+audit-derived substitution past it. The projection merge must join on raw
+keys, retain unmatched rows on either side, and distinguish iterator failure
+from an exhausted side. Compare diagnostics within each pass without assuming
+their historical order.
+
+Post-commit verification may persist a new merge base only in the disposable
+replay store. Require that it use the cumulative replay bytes before the
+proposal-boundary purge, independent of the stored snapshot under test. Probe
+later deltas, moves and deletes, and confirm a missing volume stays absent.
+
 ## Production source map
 
 | Boundary | Sources and required evidence |
 | --- | --- |
 | Pass selection and verdict | `internal/application/check/checker.go`: trace `Check`, every comparison and early exit. Inventory current calls, not a frozen count from the documentation table. `Check` returns execution errors and emits corruption through its callback; progress and a nil return are not alone a healthy verdict. |
 | Source chain and bounds | `verifyAuditHashChain`, `newProposalBoundaryReader`, `internal/query/audit.go`, `log.go`, `applied_proposal.go`, `internal/infra/state/audit_envelope.go`, `batch.go`, `machine.go`: identify entry/item/log/proposal key ranges and cardinalities, hash inputs and the verified source of replay inputs. Include first/last inclusivity and iterator terminal errors. |
-| Reconstruction | `checker.go`, `replay_store.go`, `internal/domain/replay/`, `internal/domain/processing/processor*.go`: establish order-to-log-to-projection provenance. Inspect producer code to establish semantics and correlated defects, without treating producer agreement as an independent oracle. |
+| Reconstruction | `checker.go`, `audit_expectation.go`, `projection_merge.go`, `replay_store.go`, `auditreplay/replayer.go`, `auditreplay/proposal_executor.go`, `internal/infra/state/isolated_write_set.go`, `internal/domain/replay/`, `internal/domain/processing/processor*.go`: establish order-to-log-to-projection provenance. Inspect producer code to establish semantics and correlated defects, without treating producer agreement as an independent oracle. |
 | Projection coverage | Inventory volumes, metadata, transactions and post-commit volumes, reversions, exclusions, idempotency outcomes, indexes, mirror position, numscript content/latest pointers, ledger presence/schema/account types/boundaries/references, signing and query checkpoints from actual calls. For query checkpoints include live rows, the next-ID allocator and schedule; derive the allocator from all audited creations even after deletion, and fold schedule set/delete in order. Map each field to expected-source and stored-row scans, including deletion and unmatched rows. This discovery list must be refreshed on the audited SHA. |
 | Storage boundary | `internal/storage/dal/`, `internal/infra/attributes/`: primary snapshot and cursor semantics. The checker does not read peer-store data for a verdict. Broad globs are counterevidence sources, not a general storage or index audit. |
 | Result consumption | `internal/adapter/grpc/server_bucket.go` (`CheckStore`), `server_restore.go` (`CheckRestore`), `cmd/ledgerctl/store/check.go`, `bootstrap.go`: trace events, transport errors and final decisions. A staged store has no peer readstore; it cannot certify peer contents. Restore correctness itself belongs to the persistence domain. |
@@ -119,6 +133,80 @@ this manifest.
   were removed. A partial fold can emit a mismatch/incomplete signal and stop;
   the contract does not demand every corruption be enumerated after failure.
 
+## Audit replay input and cache evidence
+
+Read `audit_hash_stream.go` and `audit_proposal_stream.go` under
+`internal/application/check`. A group that exceeds the hash buffer is
+read again from the same pinned snapshot only after authentication. Check
+that each consumer releases prior input rows and decoded orders, that a
+read error during execution prevents proposal commit, and that replay
+keeps one write set and one order-index sequence for the entire proposal.
+
+Trace the replay-specific backend in `internal/application/check/auditreplay`
+from the checker-owned scratch store and cache configuration through the
+checker proposal scope to `state.NewIsolatedWriteSet` derived-store
+initialization. The checker owns scratch staging and error handling; the
+shared write set keeps its pending buffers private. Follow the live write set too:
+its `KeyStore` must not acquire scratch-store read-through. Filter sizing and
+replay rotation affect only resource use; Bloom positives still consult the ordered scratch store,
+and a negative result is sound only for an initially empty scratch store whose
+successful writes are all tracked across rotations. Use the rotation fixtures
+in `auditreplay/replayer_test.go` and the read-through fixture in
+`auditreplay/keys_test.go` to check cache refill, the evicted volume's previous
+value, tombstone shadowing, and read errors. A scratch read error must not
+silently become a missing row or a healthy verdict.
+
+## Scratch projection comparisons
+
+In `audit_log_evidence.go` and `audit_metadata_timeline.go`, trace every
+witness back to the verified audit item and preserve the fresh-log window.
+The stored log must never seed the skip whitelist or saved-metadata witness.
+Check that a lookup uses a strict predecessor and that replay reconciliation
+removes mutations the skipped order could not have written. In
+`audit_point_evidence.go`, distinguish the lowest claim sequence from the
+first observed owner or revert. Check the append-order regression fixture
+for account types. A scratch read failure must remain a verification error.
+
+For the Numscript, index, ledger metadata and query checkpoint scratch
+projections, trace creation, replacement and deletion before comparing the
+stored and expected physical keys. Volume or metadata contents from a
+stored row cannot justify the expected row. Verify both findings when an
+alias replaces the canonical key. For isolated checkpoint existence, test
+staged-before-scratch precedence and a read error before commit.
+
+Transaction metadata lives in scratch field rows rather than a merge
+history. Verify that compaction retains the effect of deleting a field from
+an earlier flush. A field missing on one side must not be masked by a
+different surplus field or by agreement on the transaction base row.
+For large posting lists, verify the scratch ordinals and require a
+mismatch on permutation. Ledger deletion must clear both scratch keyspaces.
+
+For the independent signing fold, verify that a registration replaces its
+previous parent edge, and that consuming an edge prevents cycles and self
+references from re-enqueuing the key. The scratch findings retain class and
+key order, including malformed-row findings when the audit fold is truncated.
+The canonical audit replayer also uses a scratch signing index. It must
+merge the sorted committed children and the ordered pending overlay exactly
+as live apply does. No stale parent row may survive an upsert; index changes
+and the emitted logs must share a commit.
+
+For the purge buffer, force a spill across multiple ledgers and check the
+pre-purge snapshot before flushing. First-touch ordering and boundary
+semantics must agree between the inline and scratch paths.
+
+In `idempotency_projection.go`, the frozen rows define which (key hash, creation
+time) pairs to retain. Their values do not seed expected outcomes. Only an
+eligible chain-verified audit entry fills a place in the index. Check the
+refreeze, empty-history and tampered-outcome fixtures: a missing audit match
+must not look like legitimate expiry of a row that still exists.
+
+In `reversion_projection.go`, verify the join against sparse persisted words
+and check that a noncanonical row cannot satisfy an expected word. In
+`exclusion_projection.go`, trace the stored and replay-derived write paths
+separately. The ordered comparison must preserve the identity of each color
+bucket and report unmatched tuples on either side. Check scratch I/O errors
+alongside corrupt-input cases: an unreadable index is not evidence of absence.
+
 ## Numscript lifecycle evidence
 
 Trace `numscript_projection.go` together with the selected-log hook in
@@ -144,10 +232,11 @@ format, snapshot or peer-store read, and leaves alignment rules unchanged.
 ## Ledger policy evidence
 
 `internal/application/check/ledger_policy.go` verifies canonical `SubAttrLedger`
-and global `SubGlobLedgerInfo` separately against ledger information exported
-by `internal/infra/state/audit_replay.go`. The existing isolated FSM replay is
-fed successful chain-verified audit proposals; stored logs and either stored
-ledger projection are not its policy oracle. Record actual persisted keys as
+and global `SubGlobLedgerInfo` separately against the canonical scratch policy
+read through `auditreplay.Result.Reader`. `auditreplay.Replayer` submits
+successful chain-verified proposals to the canonical processor via the
+checker scope and commits their projections through the shared write set. Neither stored
+logs nor either stored ledger projection seed the expected policy. Record actual persisted keys as
 well as embedded names. Agreement between the two stored copies is insufficient
 when both are corrupted.
 
@@ -178,8 +267,8 @@ changes verification only, with no persisted format or apply-semantic change.
 ## Allocation-boundary and audit-item evidence
 
 `compareBoundaries` must receive `nextTransactionId` and `nextLogId` solely from
-the completed existing `AuditReplayer` store after successful chain-verified
-history. Stored logs, live boundaries and a separate unchecked serialized-order
+ordered scratch rows read through `auditreplay.Result.Reader` after
+successful chain-verified history. Stored logs, live boundaries and a separate unchecked serialized-order
 scan are not allocation oracles. An incomplete chain or replay suppresses final
 boundary comparison rather than comparing prefix state with the final store.
 A successful chain-verified entry with an undecodable or typeless order must
@@ -214,8 +303,8 @@ incomplete replay and cancellation.
 
 The operational budget is one linear retained-item traversal, with one parent
 lookup per distinct encountered sequence and only the previous parent cached,
-plus `O(ledgers)` boundary export from the existing replay. Check deterministic
-cost shape and representative benchmark evidence; an extreme sparse parent
+plus a streaming merge of the live and scratch boundary rows. Check
+deterministic cost shape and representative benchmark evidence; an extreme sparse parent
 sequence must not induce absent-sequence enumeration. No additional business
 replay, persisted/wire/hash change or migration is authorized, and protocol
 revision remains `40`. Bare-prefix boundary-row coverage and stream send-error

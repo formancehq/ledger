@@ -8,6 +8,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -88,4 +89,29 @@ func TestProcessAddAccountType_ConflictSelectionDeterministic(t *testing.T) {
 
 		ctrl.Finish()
 	}
+}
+
+func TestAuditReplayAccountTypeValidationKeepsFirstRejection(t *testing.T) {
+	t.Parallel()
+
+	info := &commonpb.LedgerInfo{
+		DefaultEnforcementMode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT,
+		AccountTypes: map[string]*commonpb.AccountType{
+			"invalid":     {Pattern: "users:{"},
+			"valid-users": {Pattern: "users:{id}"},
+		},
+	}
+	postings := []*commonpb.Posting{
+		{Source: "world", Destination: "users:ok"},
+		{Source: "unmatched-first", Destination: "unmatched-second"},
+	}
+	streamed := validateProposalPostingsAgainstAccountTypes(&Context{auditReplay: true}, "ledger", info.AsReader(), postings)
+	live := validateProposalPostingsAgainstAccountTypes(&Context{CompiledTypes: make(map[string][]accounttype.CompiledType)}, "ledger", info.AsReader(), postings)
+	require.Equal(t, &domain.ErrAccountNotMatchingType{Address: "unmatched-first"}, streamed)
+	require.Equal(t, live, streamed)
+	require.NoError(t, validateProposalPostingsAgainstAccountTypes(&Context{auditReplay: true}, "ledger", info.AsReader(), postings[:1]))
+
+	delete(info.GetAccountTypes(), "valid-users")
+	require.NoError(t, validateProposalPostingsAgainstAccountTypes(&Context{auditReplay: true}, "ledger", info.AsReader(), postings),
+		"an invalid legacy definition alone must not enable enforcement")
 }

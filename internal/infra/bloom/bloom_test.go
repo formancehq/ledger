@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/pkg/blockedbloom"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -122,7 +123,7 @@ func TestFilter_PersistAndRestore(t *testing.T) {
 	}
 
 	// Simulate restore into a fresh filter (only the flushed blocks).
-	restored := newBlockedFilter(f.filter.NumBits(), f.filter.K())
+	restored := blockedbloom.New(f.filter.NumBits(), f.filter.K())
 	for idx, data := range persisted {
 		restored.SetBlock(idx, unmarshalBlock(data))
 	}
@@ -277,7 +278,7 @@ func TestFilter_OrBlockPreservesConcurrentAdds(t *testing.T) {
 	persisted := maps.Collect(original.dirtyBlocks())
 
 	// Phase 2: fresh filter simulates restart. FSM adds keys BEFORE restore.
-	restored := newBlockedFilter(original.filter.NumBits(), original.filter.K())
+	restored := blockedbloom.New(original.filter.NumBits(), original.filter.K())
 
 	newKeys := make([]uint64, 200)
 	for i := range newKeys {
@@ -301,7 +302,7 @@ func TestFilter_OrBlockPreservesConcurrentAdds(t *testing.T) {
 	}
 
 	// Phase 3: demonstrate that SetBlock WOULD destroy new keys (the old bug).
-	buggy := newBlockedFilter(original.filter.NumBits(), original.filter.K())
+	buggy := blockedbloom.New(original.filter.NumBits(), original.filter.K())
 
 	for _, key := range newKeys {
 		buggy.Add(key)

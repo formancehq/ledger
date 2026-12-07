@@ -9,7 +9,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	domainreplay "github.com/formancehq/ledger/v3/internal/domain/replay"
-	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
@@ -228,8 +227,7 @@ func TestSimulateEphemeralPurgeSkipsWorldAccount(t *testing.T) {
 func TestCheckReversionInvariantsValidCreationAndRevert(t *testing.T) {
 	t.Parallel()
 
-	knownTxIDs := make(map[string]*bitset.Bitset)
-	revertedTxIDs := make(map[string]*bitset.Bitset)
+	reversions := newReversionProjection(newTestReplayStore(t))
 	var errors []*servicepb.CheckStoreError
 
 	callback := func(event *servicepb.CheckStoreEvent) {
@@ -239,39 +237,42 @@ func TestCheckReversionInvariantsValidCreationAndRevert(t *testing.T) {
 	}
 
 	// Create tx 1
-	checkReversionInvariants("ledger", 1, &commonpb.LedgerLogPayload{
+	require.NoError(t, reversions.observe("ledger", 1, &commonpb.LedgerLogPayload{
 		Payload: &commonpb.LedgerLogPayload_CreatedTransaction{
 			CreatedTransaction: &commonpb.CreatedTransaction{
 				Transaction: &commonpb.Transaction{Id: 1},
 			},
 		},
-	}, knownTxIDs, revertedTxIDs, callback)
+	}, callback))
 
 	require.Empty(t, errors)
 
 	// Revert tx 1 (valid)
-	checkReversionInvariants("ledger", 2, &commonpb.LedgerLogPayload{
+	require.NoError(t, reversions.observe("ledger", 2, &commonpb.LedgerLogPayload{
 		Payload: &commonpb.LedgerLogPayload_RevertedTransaction{
 			RevertedTransaction: &commonpb.RevertedTransaction{
 				RevertedTransactionId: 1,
 				RevertTransaction:     &commonpb.Transaction{Id: 2},
 			},
 		},
-	}, knownTxIDs, revertedTxIDs, callback)
+	}, callback))
 
 	require.Empty(t, errors, "valid revert should produce no errors")
 
 	// Verify tx 1 is tracked as reverted
-	require.True(t, revertedTxIDs["ledger"].Test(1))
+	reverted, err := reversions.reverted.test("ledger", 1)
+	require.NoError(t, err)
+	require.True(t, reverted)
 	// Verify revert tx (ID 2) is tracked as known
-	require.True(t, knownTxIDs["ledger"].Test(2))
+	known, err := reversions.known.test("ledger", 2)
+	require.NoError(t, err)
+	require.True(t, known)
 }
 
 func TestCheckReversionInvariantsDoubleRevert(t *testing.T) {
 	t.Parallel()
 
-	knownTxIDs := make(map[string]*bitset.Bitset)
-	revertedTxIDs := make(map[string]*bitset.Bitset)
+	reversions := newReversionProjection(newTestReplayStore(t))
 	var errors []*servicepb.CheckStoreError
 
 	callback := func(event *servicepb.CheckStoreEvent) {
@@ -281,35 +282,35 @@ func TestCheckReversionInvariantsDoubleRevert(t *testing.T) {
 	}
 
 	// Create tx 1
-	checkReversionInvariants("ledger", 1, &commonpb.LedgerLogPayload{
+	require.NoError(t, reversions.observe("ledger", 1, &commonpb.LedgerLogPayload{
 		Payload: &commonpb.LedgerLogPayload_CreatedTransaction{
 			CreatedTransaction: &commonpb.CreatedTransaction{
 				Transaction: &commonpb.Transaction{Id: 1},
 			},
 		},
-	}, knownTxIDs, revertedTxIDs, callback)
+	}, callback))
 
 	// Revert tx 1 (valid)
-	checkReversionInvariants("ledger", 2, &commonpb.LedgerLogPayload{
+	require.NoError(t, reversions.observe("ledger", 2, &commonpb.LedgerLogPayload{
 		Payload: &commonpb.LedgerLogPayload_RevertedTransaction{
 			RevertedTransaction: &commonpb.RevertedTransaction{
 				RevertedTransactionId: 1,
 				RevertTransaction:     &commonpb.Transaction{Id: 2},
 			},
 		},
-	}, knownTxIDs, revertedTxIDs, callback)
+	}, callback))
 
 	require.Empty(t, errors)
 
 	// Double-revert tx 1
-	checkReversionInvariants("ledger", 3, &commonpb.LedgerLogPayload{
+	require.NoError(t, reversions.observe("ledger", 3, &commonpb.LedgerLogPayload{
 		Payload: &commonpb.LedgerLogPayload_RevertedTransaction{
 			RevertedTransaction: &commonpb.RevertedTransaction{
 				RevertedTransactionId: 1,
 				RevertTransaction:     &commonpb.Transaction{Id: 3},
 			},
 		},
-	}, knownTxIDs, revertedTxIDs, callback)
+	}, callback))
 
 	require.Len(t, errors, 1)
 	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH, errors[0].GetErrorType())
@@ -319,8 +320,7 @@ func TestCheckReversionInvariantsDoubleRevert(t *testing.T) {
 func TestCheckReversionInvariantsRevertNonExistent(t *testing.T) {
 	t.Parallel()
 
-	knownTxIDs := make(map[string]*bitset.Bitset)
-	revertedTxIDs := make(map[string]*bitset.Bitset)
+	reversions := newReversionProjection(newTestReplayStore(t))
 	var errors []*servicepb.CheckStoreError
 
 	callback := func(event *servicepb.CheckStoreEvent) {
@@ -330,14 +330,14 @@ func TestCheckReversionInvariantsRevertNonExistent(t *testing.T) {
 	}
 
 	// Revert tx 999 without ever creating it
-	checkReversionInvariants("ledger", 1, &commonpb.LedgerLogPayload{
+	require.NoError(t, reversions.observe("ledger", 1, &commonpb.LedgerLogPayload{
 		Payload: &commonpb.LedgerLogPayload_RevertedTransaction{
 			RevertedTransaction: &commonpb.RevertedTransaction{
 				RevertedTransactionId: 999,
 				RevertTransaction:     &commonpb.Transaction{Id: 1},
 			},
 		},
-	}, knownTxIDs, revertedTxIDs, callback)
+	}, callback))
 
 	require.Len(t, errors, 1)
 	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_REVERTED_MISMATCH, errors[0].GetErrorType())
@@ -347,8 +347,7 @@ func TestCheckReversionInvariantsRevertNonExistent(t *testing.T) {
 func TestCheckReversionInvariantsMultipleLedgersIsolated(t *testing.T) {
 	t.Parallel()
 
-	knownTxIDs := make(map[string]*bitset.Bitset)
-	revertedTxIDs := make(map[string]*bitset.Bitset)
+	reversions := newReversionProjection(newTestReplayStore(t))
 	var errors []*servicepb.CheckStoreError
 
 	callback := func(event *servicepb.CheckStoreEvent) {
@@ -358,23 +357,23 @@ func TestCheckReversionInvariantsMultipleLedgersIsolated(t *testing.T) {
 	}
 
 	// Create tx 1 in ledger-a
-	checkReversionInvariants("ledger-a", 1, &commonpb.LedgerLogPayload{
+	require.NoError(t, reversions.observe("ledger-a", 1, &commonpb.LedgerLogPayload{
 		Payload: &commonpb.LedgerLogPayload_CreatedTransaction{
 			CreatedTransaction: &commonpb.CreatedTransaction{
 				Transaction: &commonpb.Transaction{Id: 1},
 			},
 		},
-	}, knownTxIDs, revertedTxIDs, callback)
+	}, callback))
 
 	// Try to revert tx 1 from ledger-b (different ledger — tx 1 doesn't exist there)
-	checkReversionInvariants("ledger-b", 2, &commonpb.LedgerLogPayload{
+	require.NoError(t, reversions.observe("ledger-b", 2, &commonpb.LedgerLogPayload{
 		Payload: &commonpb.LedgerLogPayload_RevertedTransaction{
 			RevertedTransaction: &commonpb.RevertedTransaction{
 				RevertedTransactionId: 1,
 				RevertTransaction:     &commonpb.Transaction{Id: 1},
 			},
 		},
-	}, knownTxIDs, revertedTxIDs, callback)
+	}, callback))
 
 	require.Len(t, errors, 1, "ledgers should be isolated for reversion tracking")
 	require.Contains(t, errors[0].GetMessage(), "non-existent")
@@ -383,8 +382,7 @@ func TestCheckReversionInvariantsMultipleLedgersIsolated(t *testing.T) {
 func TestCheckReversionInvariantsNilPayload(t *testing.T) {
 	t.Parallel()
 
-	knownTxIDs := make(map[string]*bitset.Bitset)
-	revertedTxIDs := make(map[string]*bitset.Bitset)
+	reversions := newReversionProjection(newTestReplayStore(t))
 	var errors []*servicepb.CheckStoreError
 
 	callback := func(event *servicepb.CheckStoreEvent) {
@@ -394,11 +392,11 @@ func TestCheckReversionInvariantsNilPayload(t *testing.T) {
 	}
 
 	// Nil RevertedTransaction payload should not panic
-	checkReversionInvariants("ledger", 1, &commonpb.LedgerLogPayload{
+	require.NoError(t, reversions.observe("ledger", 1, &commonpb.LedgerLogPayload{
 		Payload: &commonpb.LedgerLogPayload_RevertedTransaction{
 			RevertedTransaction: nil,
 		},
-	}, knownTxIDs, revertedTxIDs, callback)
+	}, callback))
 
 	require.Empty(t, errors)
 }

@@ -148,7 +148,7 @@ func (v *logBoundsVerifier) markIncomplete(reason string) {
 // short-circuit would otherwise absorb every inverted range whose max happens
 // to be 0, and the coverage check is only meaningful over a range the three
 // before it have already accepted.
-func (v *logBoundsVerifier) observeSuccess(entry *auditpb.AuditEntry, items []*auditpb.AuditItem) {
+func (v *logBoundsVerifier) observeSuccess(entry *auditpb.AuditEntry, sequences []uint64) {
 	if v.incompleteReason != "" {
 		return
 	}
@@ -195,7 +195,7 @@ func (v *logBoundsVerifier) observeSuccess(entry *auditpb.AuditEntry, items []*a
 		return
 	}
 
-	if reason := rangeItemCoverage(entry, items, minSeq, maxSeq); reason != "" {
+	if reason := rangeItemCoverage(entry, sequences, minSeq, maxSeq); reason != "" {
 		v.markIncomplete(reason)
 
 		return
@@ -240,24 +240,14 @@ func (v *logBoundsVerifier) observeSuccess(entry *auditpb.AuditEntry, items []*a
 // The range is never walked. A forged entry can declare 1..MaxUint64, and
 // enumerating that to find the first hole would hang the audit fold; the walk
 // below is over the items, so its cost is bounded by rows that actually exist.
-func rangeItemCoverage(entry *auditpb.AuditEntry, items []*auditpb.AuditItem, minSeq, maxSeq uint64) string {
+func rangeItemCoverage(entry *auditpb.AuditEntry, sequences []uint64, minSeq, maxSeq uint64) string {
 	// minSeq >= 1 here (maxSeq > 0 and the contiguity test above pinned minSeq
 	// to expectedMax+1), so the width cannot overflow.
 	width := maxSeq - minSeq + 1
 
-	inRange := make([]uint64, 0, len(items))
-
-	for _, item := range items {
-		logSeq := item.GetLogSequence()
-		if logSeq < minSeq || logSeq > maxSeq {
-			continue
-		}
-
-		inRange = append(inRange, logSeq)
-	}
-
-	slices.Sort(inRange)
-	inRange = slices.Compact(inRange)
+	// The caller only retains sequences inside the declared range.
+	slices.Sort(sequences)
+	inRange := slices.Compact(sequences)
 
 	if uint64(len(inRange)) == width {
 		return ""

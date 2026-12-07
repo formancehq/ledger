@@ -109,11 +109,17 @@ func processCreateLedger(ledger string, order *raftcmdpb.CreateLedgerOrder, ctx 
 		Name:                   ledger,
 		Id:                     ledgerID,
 		CreatedAt:              createdAt,
-		MetadataSchema:         populateInitialSchema(order.GetInitialSchema()),
 		Mode:                   order.GetMode(),
 		MirrorSource:           order.GetMirrorSource(),
 		AccountTypes:           canonicalAccountTypes,
 		DefaultEnforcementMode: order.GetDefaultEnforcementMode(),
+	}
+	if ctx.metadataSchema == nil {
+		info.MetadataSchema = populateInitialSchema(order.GetInitialSchema())
+	}
+	if ctx.accountTypes != nil {
+		// The successful CreateLedger log seeds the isolated policy rows.
+		info.AccountTypes = nil
 	}
 	s.Ledgers().Put(domain.LedgerKey{Name: ledger}, info)
 	s.Boundaries().Put(domain.LedgerKey{Name: ledger}, &raftcmdpb.LedgerBoundaries{

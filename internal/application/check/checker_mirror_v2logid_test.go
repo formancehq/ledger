@@ -1,7 +1,6 @@
 package check
 
 import (
-	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -41,21 +40,23 @@ func collectMirrorV2LogIDEvents(t *testing.T, store *dal.Store, attrs *attribute
 	defer func() { _ = handle.Close() }()
 
 	chainBound := newChainBoundState()
-	maps.Copy(chainBound.maxMirrorV2LogID, maxV2)
+	chainBound.logEvidence.replay = newTestReplayStore(t)
+	for name, maximum := range maxV2 {
+		require.NoError(t, chainBound.observeMirrorHighWater(name, maximum))
+	}
 
-	deletedInReplay := make(map[string]struct{}, len(deletedLedgers))
 	for _, name := range deletedLedgers {
-		deletedInReplay[name] = struct{}{}
+		require.NoError(t, chainBound.logEvidence.replay.observeLedgerLife(name, false))
 	}
 
 	var got []*servicepb.CheckStoreError
 
-	checker.compareMirrorV2LogID(handle, chainBound, deletedInReplay, func(event *servicepb.CheckStoreEvent) {
+	require.NoError(t, checker.compareMirrorV2LogID(t.Context(), handle, chainBound.logEvidence.replay, func(event *servicepb.CheckStoreEvent) {
 		if e, ok := event.GetType().(*servicepb.CheckStoreEvent_Error); ok &&
 			e.Error.GetErrorType() == servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_MIRROR_V2LOGID_MISMATCH {
 			got = append(got, e.Error)
 		}
-	})
+	}))
 
 	return got
 }
