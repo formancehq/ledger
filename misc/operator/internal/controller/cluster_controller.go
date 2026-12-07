@@ -388,6 +388,9 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 	if err := r.reconcileClusterSecretForTLSState(ctx, ledger, false); err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconciling ClusterSecret: %w", err)
 	}
+	if err := r.reconcileBackupCredentialsKey(ctx, ledger); err != nil {
+		return ctrl.Result{}, fmt.Errorf("reconciling backup credentials key: %w", err)
+	}
 	if ledger.Status.Upgrade != nil {
 		if err := r.reconcileServiceAccount(ctx, ledger); err != nil {
 			return ctrl.Result{}, fmt.Errorf("reconciling ServiceAccount during stopped upgrade: %w", err)
@@ -456,6 +459,9 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 		logger.Error(err, "failed to reconcile cluster secret")
 
 		return ctrl.Result{}, fmt.Errorf("reconciling ClusterSecret: %w", err)
+	}
+	if err := r.reconcileBackupCredentialsKey(ctx, ledger); err != nil {
+		return ctrl.Result{}, fmt.Errorf("reconciling backup credentials key: %w", err)
 	}
 
 	if ledger.Spec.Auth != nil && ledger.Spec.Auth.Enabled != nil && *ledger.Spec.Auth.Enabled && !operatorCredentialReady {

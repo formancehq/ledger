@@ -1481,10 +1481,20 @@ use the previous leader-local path so old and new voters apply identical job
 entries during a rolling upgrade. After it activates,
 use the same ambient AWS credential chain on all nodes
 (for example, a pod identity) for follower execution without request credentials.
-Explicit S3 credentials are copied to the Raft Start order and active job in
-plaintext so the follower can authenticate. They may remain in retained Raft
-logs and snapshots after the job finishes; protect those stores and backups as
-secrets. Azure backups stay on the leader until `BackupNodeAffinity` activates.
+Explicit S3 or Azure credentials are encrypted before the Raft Start order and active
+job are written. The operator creates a dedicated per-cluster Secret holding a
+random 32-byte key and injects `BACKUP_CREDENTIALS_KEY` into every Ledger pod,
+including TLS-disabled clusters. Outside the operator, set the same
+`--backup-credentials-key` (64 hex characters) on every node. The server
+rejects credential-bearing backups when the key is missing or malformed after
+`BackupNodeAffinity` has activated; the earlier leader-local path carries no
+provider credentials in Raft.
+Preserve the operator Secret across upgrades and recovery. Credential-bearing
+Starts require `SealedBackupCredentials` capability ID 8, which activates only
+after every member upgrades. An old leader can still write plaintext during
+the mixed-version window; pause such backups until the rollout completes if
+that window is unacceptable. Old Raft entries and checkpoints are not
+retroactively encrypted. Azure backups stay on the leader until `BackupNodeAffinity` activates.
 After that, Azure backups can run on a
 follower. Without an explicit Azure account key, configure working ambient
 Azure authentication on every eligible executor node. The first backup for an

@@ -4931,6 +4931,7 @@ type BackupCredentials struct {
 	//
 	//	*BackupCredentials_S3
 	//	*BackupCredentials_Azure
+	//	*BackupCredentials_Sealed
 	Provider      isBackupCredentials_Provider `protobuf_oneof:"provider"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4991,6 +4992,15 @@ func (x *BackupCredentials) GetAzure() *AzureBackupCredentials {
 	return nil
 }
 
+func (x *BackupCredentials) GetSealed() []byte {
+	if x != nil {
+		if x, ok := x.Provider.(*BackupCredentials_Sealed); ok {
+			return x.Sealed
+		}
+	}
+	return nil
+}
+
 type isBackupCredentials_Provider interface {
 	isBackupCredentials_Provider()
 }
@@ -5003,9 +5013,17 @@ type BackupCredentials_Azure struct {
 	Azure *AzureBackupCredentials `protobuf:"bytes,2,opt,name=azure,proto3,oneof"`
 }
 
+type BackupCredentials_Sealed struct {
+	// AES-256-GCM envelope. New Start orders use this arm so Raft, Pebble
+	// checkpoints and uploaded backups never contain provider secrets.
+	Sealed []byte `protobuf:"bytes,3,opt,name=sealed,proto3,oneof"`
+}
+
 func (*BackupCredentials_S3) isBackupCredentials_Provider() {}
 
 func (*BackupCredentials_Azure) isBackupCredentials_Provider() {}
+
+func (*BackupCredentials_Sealed) isBackupCredentials_Provider() {}
 
 type S3BackupCredentials struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
@@ -6863,10 +6881,11 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\vdestination\x18\x02 \x01(\v2\x17.raft.BackupDestinationR\vdestination\x12(\n" +
 	"\x10executor_node_id\x18\x03 \x01(\x04R\x0eexecutorNodeId\x129\n" +
 	"\vcredentials\x18\x04 \x01(\v2\x17.raft.BackupCredentialsR\vcredentials\x12)\n" +
-	"\x10remote_execution\x18\x05 \x01(\bR\x0fremoteExecution\"\x82\x01\n" +
+	"\x10remote_execution\x18\x05 \x01(\bR\x0fremoteExecution\"\x9c\x01\n" +
 	"\x11BackupCredentials\x12+\n" +
 	"\x02s3\x18\x01 \x01(\v2\x19.raft.S3BackupCredentialsH\x00R\x02s3\x124\n" +
-	"\x05azure\x18\x02 \x01(\v2\x1c.raft.AzureBackupCredentialsH\x00R\x05azureB\n" +
+	"\x05azure\x18\x02 \x01(\v2\x1c.raft.AzureBackupCredentialsH\x00R\x05azure\x12\x18\n" +
+	"\x06sealed\x18\x03 \x01(\fH\x00R\x06sealedB\n" +
 	"\n" +
 	"\bprovider\"e\n" +
 	"\x13S3BackupCredentials\x12\"\n" +
@@ -7395,6 +7414,7 @@ func file_raft_cmd_proto_init() {
 	file_raft_cmd_proto_msgTypes[60].OneofWrappers = []any{
 		(*BackupCredentials_S3)(nil),
 		(*BackupCredentials_Azure)(nil),
+		(*BackupCredentials_Sealed)(nil),
 	}
 	file_raft_cmd_proto_msgTypes[70].OneofWrappers = []any{
 		(*CreatedLogOrReference_CreatedLog)(nil),

@@ -54,17 +54,26 @@ error. An unreachable member remains the preferred executor, so its next
 attempt also fails visibly. Once Raft removes that member, the leader selects
 itself for the next backup; successful publication then records the leader as
 the new preferred executor. Azure uses this path after `BackupNodeAffinity`
-activates; until then it remains leader-local. Explicit
-S3 or Azure credentials are carried in the Start order and active job so the
-assigned follower can use them; V1
-stores them **in plaintext in Raft logs and active transient state**. Terminal
-history clears them, but Raft retention and snapshots can retain them. Limit
-access to Raft storage and backups accordingly.
+activates; until then it remains leader-local. Explicit S3 or Azure credentials
+are sealed with AES-256-GCM before Start is proposed. Raft, active transient
+state and checkpoint backups carry only ciphertext. Every node needs the same
+32-byte key through `--backup-credentials-key` (64 hex characters) or
+`BACKUP_CREDENTIALS_KEY`; the key is never committed to Raft. A missing key
+fails a backup that needs to carry credentials. A wrong key on the selected
+follower prevents it from opening storage and the coordinator fails the job
+after its lease expires. The operator creates a dedicated Kubernetes Secret
+and injects it in every pod regardless of TLS mode. Preserve that Secret when
+replacing the operator: losing it prevents recovery of in-flight jobs.
+Key rotation is not supported in this version; replacing the key while a
+sealed job is active makes that job unreadable.
+Previously written plaintext Start entries and checkpoints remain plaintext
+until normal Raft retention removes them; encryption is not retroactive.
 
 After `BackupNodeAffinity` activates, `BackupOrder.Start` and its active
-`BackupJob` carry a provider-specific `BackupCredentials` oneof. Until then,
+`BackupJob` carry a `BackupCredentials` oneof. New Starts use its sealed arm;
+legacy jobs may use a provider-specific plaintext arm. Until then,
 backups run on the leader so explicit credentials are not needed by a follower.
-The FSM clones the envelope when it stores the
+The FSM clones the sealed envelope when it stores the
 active job and clears it from terminal history. This adds fields to internal
 Raft messages without changing existing field numbers or the public gRPC
 backup request. The manifest format and restore path are unchanged.
@@ -96,8 +105,9 @@ even when the manifest contains many SSTs. The old writer's conditional `PutObje
 fails. A failed S3 read or fence leaves the slot occupied for a later cleanup
 retry. On a chain with no prior restore point the fence is a manifest without
 checkpoint files, which restore rejects until the next successful backup
-replaces it. Local object-store jobs also keep explicit credentials in their active Raft job so
-a successor can reconcile after leader failure; terminal history removes them.
+replaces it. Local object-store jobs also keep sealed explicit credentials in
+their active Raft job so a successor can reconcile after leader failure;
+terminal history removes them.
 
 Terminal jobs are retained under `SubTransientBackupJobHistory`, ordered by
 completed Raft index and destination key. The committed `ClusterPolicy` limit
@@ -238,6 +248,15 @@ uses the prior path. After activation, the cluster's committed policy requires
 this capability; an older binary cannot safely join or start. Roll forward with
 a corrected binary if a defect appears after activation. Keep the S3 restore
 point and the current RC snapshot before enabling the new binary in a cluster.
+
+Capability ID 8 (`SealedBackupCredentials`) activates only after every voter
+and learner advertises support for the ciphertext envelope. New leaders require
+ID 8 on Starts carrying explicit credentials, so those backups fail admission
+while old members remain. Existing plaintext jobs remain readable to permit
+their completion. An old leader can still start a plaintext job during the
+mixed-version window; suspend credential-bearing backups until all members
+have upgraded if that window is unacceptable. Once ID 8 is active, an old
+binary cannot rejoin. Rollback then requires a corrected forward binary.
 
 A checkpoint file is verified on download against its manifest size and the
 SHA-256 embedded in its content-addressed key. This detects corrupted objects;

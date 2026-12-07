@@ -777,11 +777,19 @@ func (impl *ClusterServiceServerImpl) Backup(ctx context.Context, req *clusterpb
 // backupCredentials maps the public provider oneof into the Raft job envelope.
 func backupCredentials(storage *commonpb.BackupStorage) *raftcmdpb.BackupCredentials {
 	if s3 := storage.GetS3(); s3 != nil {
+		if s3.GetAccessKeyId() == "" && s3.GetSecretAccessKey() == "" {
+			return nil
+		}
+
 		return &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{
 			AccessKeyId: s3.GetAccessKeyId(), SecretAccessKey: s3.GetSecretAccessKey(),
 		}}}
 	}
 	if azure := storage.GetAzure(); azure != nil {
+		if azure.GetAccountKey() == "" {
+			return nil
+		}
+
 		return &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{Azure: &raftcmdpb.AzureBackupCredentials{
 			AccountKey: azure.GetAccountKey(),
 		}}}

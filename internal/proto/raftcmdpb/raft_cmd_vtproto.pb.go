@@ -1973,6 +1973,19 @@ func (m *BackupCredentials_Azure) CloneVT() isBackupCredentials_Provider {
 	return r
 }
 
+func (m *BackupCredentials_Sealed) CloneVT() isBackupCredentials_Provider {
+	if m == nil {
+		return (*BackupCredentials_Sealed)(nil)
+	}
+	r := new(BackupCredentials_Sealed)
+	if rhs := m.Sealed; rhs != nil {
+		tmpBytes := make([]byte, len(rhs))
+		copy(tmpBytes, rhs)
+		r.Sealed = tmpBytes
+	}
+	return r
+}
+
 func (m *S3BackupCredentials) CloneVT() *S3BackupCredentials {
 	if m == nil {
 		return (*S3BackupCredentials)(nil)
@@ -6012,6 +6025,23 @@ func (this *BackupCredentials_Azure) EqualVT(thatIface isBackupCredentials_Provi
 		if !p.EqualVT(q) {
 			return false
 		}
+	}
+	return true
+}
+
+func (this *BackupCredentials_Sealed) EqualVT(thatIface isBackupCredentials_Provider) bool {
+	that, ok := thatIface.(*BackupCredentials_Sealed)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if string(this.Sealed) != string(that.Sealed) {
+		return false
 	}
 	return true
 }
@@ -11489,6 +11519,20 @@ func (m *BackupCredentials_Azure) MarshalToSizedBufferVT(dAtA []byte) (int, erro
 	}
 	return len(dAtA) - i, nil
 }
+func (m *BackupCredentials_Sealed) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *BackupCredentials_Sealed) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	i -= len(m.Sealed)
+	copy(dAtA[i:], m.Sealed)
+	i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.Sealed)))
+	i--
+	dAtA[i] = 0x1a
+	return len(dAtA) - i, nil
+}
 func (m *S3BackupCredentials) MarshalVT() (dAtA []byte, err error) {
 	if m == nil {
 		return nil, nil
@@ -15080,6 +15124,16 @@ func (m *BackupCredentials_Azure) SizeVT() (n int) {
 		l = m.Azure.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
+	return n
+}
+func (m *BackupCredentials_Sealed) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.Sealed)
+	n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	return n
 }
 func (m *S3BackupCredentials) SizeVT() (n int) {
@@ -27262,6 +27316,39 @@ func (m *BackupCredentials) UnmarshalVT(dAtA []byte) error {
 				}
 				m.Provider = &BackupCredentials_Azure{Azure: v}
 			}
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Sealed", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			v := make([]byte, postIndex-iNdEx)
+			copy(v, dAtA[iNdEx:postIndex])
+			m.Provider = &BackupCredentials_Sealed{Sealed: v}
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex

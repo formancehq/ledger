@@ -5986,6 +5986,7 @@ func NewBackupOrderStartListReader(s []*BackupOrderStart) BackupOrderStartListRe
 type BackupCredentialsReader interface {
 	GetS3() S3BackupCredentialsReader
 	GetAzure() AzureBackupCredentialsReader
+	GetSealed() []byte
 	WhichProvider() BackupCredentials_ProviderReaderCase
 	Mutate() *BackupCredentials
 }
@@ -6008,13 +6009,22 @@ func (r *backupCredentialsReadonly) GetAzure() AzureBackupCredentialsReader {
 	return v.Azure.AsReader()
 }
 
+func (r *backupCredentialsReadonly) GetSealed() []byte {
+	v, ok := (*BackupCredentials)(r).GetProvider().(*BackupCredentials_Sealed)
+	if !ok || v == nil {
+		return bytes.Clone((*BackupCredentials)(nil).GetSealed())
+	}
+	return bytes.Clone(v.Sealed)
+}
+
 // BackupCredentials_ProviderReaderCase identifies a selected oneof arm by its protobuf field number.
 type BackupCredentials_ProviderReaderCase int32
 
 const (
-	BackupCredentials_ProviderReaderCase_Unset BackupCredentials_ProviderReaderCase = 0
-	BackupCredentials_ProviderReaderCase_S3    BackupCredentials_ProviderReaderCase = 1
-	BackupCredentials_ProviderReaderCase_Azure BackupCredentials_ProviderReaderCase = 2
+	BackupCredentials_ProviderReaderCase_Unset  BackupCredentials_ProviderReaderCase = 0
+	BackupCredentials_ProviderReaderCase_S3     BackupCredentials_ProviderReaderCase = 1
+	BackupCredentials_ProviderReaderCase_Azure  BackupCredentials_ProviderReaderCase = 2
+	BackupCredentials_ProviderReaderCase_Sealed BackupCredentials_ProviderReaderCase = 3
 )
 
 func (r *backupCredentialsReadonly) WhichProvider() BackupCredentials_ProviderReaderCase {
@@ -6023,6 +6033,8 @@ func (r *backupCredentialsReadonly) WhichProvider() BackupCredentials_ProviderRe
 		return BackupCredentials_ProviderReaderCase_S3
 	case *BackupCredentials_Azure:
 		return BackupCredentials_ProviderReaderCase_Azure
+	case *BackupCredentials_Sealed:
+		return BackupCredentials_ProviderReaderCase_Sealed
 	default:
 		return BackupCredentials_ProviderReaderCase_Unset
 	}

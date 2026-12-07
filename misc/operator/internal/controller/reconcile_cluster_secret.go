@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -16,6 +18,63 @@ import (
 )
 
 const clusterSecretKey = "cluster-secret"
+const backupCredentialsKeySecretDataKey = "backup-credentials-key" // #nosec G101 -- Kubernetes Secret data field name, not credential material.
+
+// reconcileBackupCredentialsKey preserves one encryption key for the lifetime
+// of the Cluster, including TLS transitions and ordinary pod restarts.
+func (r *ClusterReconciler) reconcileBackupCredentialsKey(ctx context.Context, ledger *ledgerv1alpha1.Cluster) error {
+	// Do not silently rotate a lost key already referenced by a live workload:
+	// in-flight ciphertext in Raft could no longer be decrypted.
+	existing := &corev1.Secret{}
+	lookup := types.NamespacedName{Name: backupCredentialsKeySecretName(ledger.Name), Namespace: ledger.Namespace}
+	secretExists := false
+	if err := r.Get(ctx, lookup, existing); apierrors.IsNotFound(err) {
+		sts := &appsv1.StatefulSet{}
+		if err := r.Get(ctx, types.NamespacedName{Name: resourceName(ledger.Name), Namespace: ledger.Namespace}, sts); err == nil {
+			for _, container := range sts.Spec.Template.Spec.Containers {
+				for _, env := range container.Env {
+					if env.Name == "BACKUP_CREDENTIALS_KEY" && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name == lookup.Name {
+						return errors.New("backup credentials key Secret is missing while the StatefulSet references it; restore the original Secret")
+					}
+				}
+			}
+		} else if !apierrors.IsNotFound(err) {
+			return fmt.Errorf("checking StatefulSet before creating backup credentials key: %w", err)
+		}
+	} else if err != nil {
+		return fmt.Errorf("reading backup credentials key Secret: %w", err)
+	} else {
+		secretExists = true
+		if key := existing.Data[backupCredentialsKeySecretDataKey]; len(key) != 64 {
+			return errors.New("backup credentials key Secret is missing or malformed; restore the original 64-character hex key")
+		} else if decoded, err := hex.DecodeString(string(key)); err != nil || len(decoded) != 32 {
+			return errors.New("backup credentials key Secret is malformed; restore the original 64-character hex key")
+		}
+	}
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Name: backupCredentialsKeySecretName(ledger.Name), Namespace: ledger.Namespace,
+	}}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, secret, func() error {
+		secret.Labels = commonLabels(ledger)
+		if secret.Data == nil {
+			secret.Data = make(map[string][]byte)
+		}
+		if len(secret.Data[backupCredentialsKeySecretDataKey]) == 0 {
+			if secretExists {
+				return errors.New("backup credentials key disappeared during reconciliation; restore the original Secret")
+			}
+			key, err := generateRandomToken(32)
+			if err != nil {
+				return fmt.Errorf("generating backup credentials key: %w", err)
+			}
+			secret.Data[backupCredentialsKeySecretDataKey] = []byte(key)
+		}
+
+		return setOwnedControllerReference(ledger, secret, r.Scheme, "Secret")
+	})
+
+	return err
+}
 
 // reconcileClusterSecret ensures a Secret exists with a random cluster
 // secret for inter-node authentication. The caller is expected to invoke

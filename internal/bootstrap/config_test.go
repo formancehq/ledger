@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"net"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,6 +115,15 @@ func validBaseConfig() Config {
 			DataResumeThreshold: 0.75,
 		},
 	}
+}
+
+func TestValidateBackupCredentialsKey(t *testing.T) {
+	t.Parallel()
+	cfg := validBaseConfig()
+	cfg.BackupCredentialsKey = "short"
+	require.ErrorContains(t, cfg.Validate(), "--backup-credentials-key")
+	cfg.BackupCredentialsKey = strings.Repeat("a", 64)
+	require.NoError(t, cfg.Validate())
 }
 
 func TestValidateHealthCheckInterval(t *testing.T) {

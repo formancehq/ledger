@@ -23,6 +23,7 @@ type Worker struct {
 	store            *dal.Store
 	logger           logging.Logger
 	nodeID           uint64
+	credentialCipher *CredentialCipher
 	readinessTimeout time.Duration
 }
 
@@ -31,8 +32,13 @@ type AppliedWaiter interface {
 	WaitForApplied(context.Context, uint64) error
 }
 
-func NewWorker(jobs BackupJobState, leader LeaderProbe, applied AppliedWaiter, store *dal.Store, logger logging.Logger, nodeID uint64) *Worker {
-	return &Worker{jobs: jobs, leader: leader, applied: applied, store: store, logger: logger.WithField("cmp", "backup-worker"), nodeID: nodeID, readinessTimeout: 30 * time.Second}
+func NewWorker(jobs BackupJobState, leader LeaderProbe, applied AppliedWaiter, store *dal.Store, logger logging.Logger, nodeID uint64, credentialCipher ...*CredentialCipher) *Worker {
+	w := &Worker{jobs: jobs, leader: leader, applied: applied, store: store, logger: logger.WithField("cmp", "backup-worker"), nodeID: nodeID, readinessTimeout: 30 * time.Second}
+	if len(credentialCipher) != 0 {
+		w.credentialCipher = credentialCipher[0]
+	}
+
+	return w
 }
 
 type workerRun struct {
@@ -98,12 +104,13 @@ func assignedRemoteJob(job *raftcmdpb.BackupJob, nodeID uint64) bool {
 		return false
 	}
 
-	return job.GetDestination().GetS3() != nil ||
-		(job.GetDestination().GetAzure() != nil && job.GetCredentials().GetAzure() != nil)
+	return job.GetDestination().GetS3() != nil || job.GetDestination().GetAzure() != nil
 }
 
 func (w *Worker) execute(ctx context.Context, job *raftcmdpb.BackupJob, token ExecutorLease) {
-	storage, err := retryStorageForJob(ctx, job, storageForJob)
+	storage, err := retryStorageForJob(ctx, job, func(job *raftcmdpb.BackupJob) (backupinfra.Storage, error) {
+		return storageForJob(job, w.credentialCipher)
+	})
 	if err != nil {
 		if ctx.Err() == nil {
 			w.logger.WithField("error", err).Errorf("remote backup storage initialization failed")

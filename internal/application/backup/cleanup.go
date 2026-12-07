@@ -68,11 +68,12 @@ type LiveJobsProbe interface {
 // decision. Expiry only permits a Fail proposal; it does not fence a remote
 // object-store operation already in flight.
 type Cleanup struct {
-	state    StaleProvider
-	proposer Proposer
-	probe    LeaderProbe
-	live     LiveJobsProbe
-	logger   logging.Logger
+	state            StaleProvider
+	proposer         Proposer
+	probe            LeaderProbe
+	live             LiveJobsProbe
+	logger           logging.Logger
+	credentialCipher *CredentialCipher
 
 	Interval time.Duration
 }
@@ -80,8 +81,8 @@ type Cleanup struct {
 // NewCleanup wires the dependencies. Defaults for Interval are filled
 // in if the caller leaves them at zero so the service is usable with
 // NewCleanup(...).Run(ctx) in fx.
-func NewCleanup(s StaleProvider, proposer Proposer, probe LeaderProbe, live LiveJobsProbe, logger logging.Logger) *Cleanup {
-	return &Cleanup{
+func NewCleanup(s StaleProvider, proposer Proposer, probe LeaderProbe, live LiveJobsProbe, logger logging.Logger, credentialCipher ...*CredentialCipher) *Cleanup {
+	c := &Cleanup{
 		state:    s,
 		proposer: proposer,
 		probe:    probe,
@@ -89,6 +90,11 @@ func NewCleanup(s StaleProvider, proposer Proposer, probe LeaderProbe, live Live
 		logger:   logger.WithField("cmp", "backup-cleanup"),
 		Interval: DefaultCleanupInterval,
 	}
+	if len(credentialCipher) != 0 {
+		c.credentialCipher = credentialCipher[0]
+	}
+
+	return c
 }
 
 // Run blocks until ctx is cancelled, ticking the cleanup once per
@@ -173,7 +179,7 @@ func (c *Cleanup) reconcilePublication(ctx context.Context, job *raftcmdpb.Backu
 	if dst.GetS3() == nil && dst.GetAzure() == nil {
 		return errors.New("publication intent has no object storage destination")
 	}
-	storage, err := storageForJob(job)
+	storage, err := storageForJob(job, c.credentialCipher)
 	if err != nil {
 		return err
 	}

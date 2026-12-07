@@ -190,6 +190,7 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 
 	// Shared secret for inter-node authentication
 	runCmd.Flags().String("cluster-secret", "", "Shared secret for inter-node gRPC authentication. Requires TLS (--tls-mode != disabled) — the secret would otherwise be sent in plaintext.")
+	runCmd.Flags().String("backup-credentials-key", "", "64-character hex key for encrypting backup provider credentials in Raft and checkpoints; set identically on every node")
 
 	// Ed25519 authentication keys
 	runCmd.Flags().String("auth-ed25519-keys", "", "Path to JSON file with Ed25519 public keys and scopes for authentication")
@@ -649,6 +650,7 @@ func LoadConfig(ctx context.Context, cmd *cobra.Command) (*bootstrap.Config, err
 
 	// Cluster secret for inter-node authentication
 	cfg.ClusterSecret = getString("cluster-secret", "")
+	cfg.BackupCredentialsKey = getString("backup-credentials-key", "")
 
 	// Authentication configuration
 	ed25519KeysFile := getString("auth-ed25519-keys", "")

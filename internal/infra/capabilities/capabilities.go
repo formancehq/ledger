@@ -35,6 +35,10 @@ const (
 // member can decode and apply the new Raft fields.
 const BackupNodeAffinity CapabilityID = 7
 
+// SealedBackupCredentials gates the encrypted Start envelope until every
+// member can decode it and use the out-of-band backup credentials key.
+const SealedBackupCredentials CapabilityID = 8
+
 // IDs 5 and 6 were advertised by unreleased backup builds. Keep them
 // unassigned so development cluster state cannot be reinterpreted later.
 
@@ -50,7 +54,7 @@ func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupNodeAffinity}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupNodeAffinity, SealedBackupCredentials}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {

@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -176,6 +177,7 @@ type Config struct {
 	TLSConfig              TLSConfig
 	AuthConfig             AuthFlagConfig
 	ClusterSecret          string
+	BackupCredentialsKey   string
 	Restore                bool
 	// RestoreListen is the bind host for restore-mode servers (gRPC + HTTP).
 	// Defaults (via EffectiveRestoreListen) to "127.0.0.1" so the destructive
@@ -271,6 +273,9 @@ func (c Config) redactedCopy() configAlias {
 	if redacted.ClusterSecret != "" {
 		redacted.ClusterSecret = RedactedSecretPlaceholder
 	}
+	if redacted.BackupCredentialsKey != "" {
+		redacted.BackupCredentialsKey = RedactedSecretPlaceholder
+	}
 
 	// PoolConfig.AuthToken carries the inter-node bearer token (set to the
 	// cluster secret); redact it too even though it is populated after startup.
@@ -301,6 +306,12 @@ func (c Config) MarshalJSON() ([]byte, error) {
 func (c Config) Validate() error {
 	if c.ClusterID == "" {
 		return errors.New("--cluster-id is required")
+	}
+	if c.BackupCredentialsKey != "" {
+		key, err := hex.DecodeString(c.BackupCredentialsKey)
+		if err != nil || len(key) != 32 {
+			return errors.New("--backup-credentials-key must be 64 hexadecimal characters (32 bytes)")
+		}
 	}
 	if err := c.validatePeerGRPCPort(); err != nil {
 		return err

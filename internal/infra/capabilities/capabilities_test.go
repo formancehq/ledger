@@ -27,6 +27,7 @@ func TestCapabilityIDsAreStable(t *testing.T) {
 		{"UnifiedClusterConfig", UnifiedClusterConfig, 4},
 		{"TransactionUpdatedAt", TransactionUpdatedAt, 5},
 		{"BackupNodeAffinity", BackupNodeAffinity, 7},
+		{"SealedBackupCredentials", SealedBackupCredentials, 8},
 	}
 	ids := make([]CapabilityID, 0, len(pinned))
 	for _, p := range pinned {
@@ -72,7 +73,7 @@ func TestMembershipRequiredIDsIncludesOnlyActive(t *testing.T) {
 
 func TestSigningAndUnifiedConfigCapabilitiesCoexistDuringRollout(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupNodeAffinity}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupNodeAffinity, SealedBackupCredentials}, SupportedIDs())
 	members := []Member{
 		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()},
 		{NodeID: 2, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}},
@@ -197,7 +198,7 @@ func TestRevertCapabilityUsesDistinctID(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder, TransactionUpdatedAt}, prepared.RequiredCapabilities())
 	require.Equal(t, []uint32{1, 3, 5}, proposal.GetRequiredCapabilities())
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupNodeAffinity}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupNodeAffinity, SealedBackupCredentials}, SupportedIDs())
 }
 
 func TestFromPolicyRoundTrip(t *testing.T) {
@@ -333,4 +334,19 @@ func TestBackupNodeAffinityWaitsForEveryMember(t *testing.T) {
 	ready, err = Ready(SupportedIDs(), members)
 	require.NoError(t, err)
 	require.Contains(t, ready, BackupNodeAffinity)
+}
+
+func TestSealedBackupCredentialsWaitsForEveryMember(t *testing.T) {
+	t.Parallel()
+	members := []Member{
+		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()},
+		{NodeID: 2, Role: Voter, Reachable: true, Capabilities: []CapabilityID{BackupNodeAffinity}},
+	}
+	ready, err := Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.NotContains(t, ready, SealedBackupCredentials)
+	members[1].Capabilities = SupportedIDs()
+	ready, err = Ready(SupportedIDs(), members)
+	require.NoError(t, err)
+	require.Contains(t, ready, SealedBackupCredentials)
 }

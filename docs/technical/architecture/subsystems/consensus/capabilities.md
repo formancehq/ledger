@@ -128,12 +128,23 @@ Until then, backups remain leader-local with the released Raft job encoding.
 A remote `BackupOrder.Start` declares ID 7 and sets `remote_execution=true`,
 authorizing only the named follower to prepare the checkpoint after durable
 local application. An absent or false mode retains leader-local behavior. The
-Start may carry plaintext provider credentials in the typed envelope; the
+legacy Start may carry plaintext provider credentials in the typed envelope; the
 active job retains them only until its terminal transition.
 The leader reads committed activation before choosing the backup path. An
 unreadable policy fails the backup rather than allowing legacy GC after a new
 manifest might have been published. Activation cannot be reversed, so an old
 binary cannot rejoin after ID 7 activates.
+
+Capability ID 8 (`SealedBackupCredentials`) gates the AES-256-GCM credential
+envelope in `BackupOrder.Start`. New leaders require ID 8 for every Start that
+carries explicit provider credentials. Until every member supports ID 8,
+those Starts fail admission; old members continue decoding the legacy Start
+and existing in-flight jobs can finish. The key is node-local configuration,
+not an FSM input. Apply stores opaque ciphertext identically on every node;
+the assigned executor decrypts outside apply. An old leader can still emit a
+legacy plaintext Start during the mixed-version window, so operators must
+suspend such backups if that exposure is unacceptable. After activation an
+older binary cannot join; rollback is forward-only.
 
 After activation, new `PublishIntent`, versioned `Complete`, and fenced `Fail`
 proposals declare ID 7. The intent is an explicit persisted order variant:
@@ -151,7 +162,7 @@ The unreleased scalar credential encoding is not supported for recovery.
 `BackupJob` field numbers 15 and 16 remain available. Azure follower execution
 requires ID 7, so publication recovery has a durable Raft intent. Terminal history
 clears the typed envelope, while retained Raft entries may still contain
-plaintext credentials.
+legacy plaintext credentials.
 
 `StrictAccountTypes` marks CreateTransaction and
 ExecuteNumscript proposals when preparation observes committed activation. For

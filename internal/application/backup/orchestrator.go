@@ -240,14 +240,15 @@ func (r *ExecutorRegistry) IsAliveJob(job *raftcmdpb.BackupJob) bool {
 // while the new leader's cleanup loop frees the destination slot —
 // the second writer race flemzord raised on PR #401.
 type Orchestrator struct {
-	proposer       Proposer
-	store          *dal.Store
-	logger         logging.Logger
-	nodeID         uint64
-	registry       *ExecutorRegistry
-	jobs           BackupJobState
-	affinityActive func() (bool, error)
-	memberIDs      func() []uint64
+	proposer         Proposer
+	store            *dal.Store
+	logger           logging.Logger
+	nodeID           uint64
+	registry         *ExecutorRegistry
+	jobs             BackupJobState
+	affinityActive   func() (bool, error)
+	memberIDs        func() []uint64
+	credentialCipher *CredentialCipher
 
 	// mu guards leaderCtx / leaderCancel. RunFull reads
 	// leaderCtx once and derive a child context for the run; the read
@@ -269,7 +270,7 @@ type Orchestrator struct {
 // cancellation error. Bootstrap calls OnLeadershipChange on startup
 // (and on every transition thereafter) so the orchestrator's state
 // tracks the node's actual leadership.
-func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger, nodeID uint64, registry *ExecutorRegistry, jobs BackupJobState, memberIDs func() []uint64) *Orchestrator {
+func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger, nodeID uint64, registry *ExecutorRegistry, jobs BackupJobState, memberIDs func() []uint64, credentialCipher ...*CredentialCipher) *Orchestrator {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -283,6 +284,9 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 		memberIDs:    memberIDs,
 		leaderCtx:    cancelled,
 		leaderCancel: cancel,
+	}
+	if len(credentialCipher) != 0 {
+		o.credentialCipher = credentialCipher[0]
 	}
 	o.affinityActive = func() (bool, error) {
 		if store == nil {
@@ -448,11 +452,16 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 	// the caller still recognises them.
 	start := fullStart(jobID, dst, executor)
 	if len(typed) != 0 && typed[0] != nil && (executor != o.nodeID || inventoryMode) {
+		sealed, err := o.credentialCipher.seal(jobID, typed[0])
+		if err != nil {
+			return nil, err
+		}
 		unmarked := start
 		start = func(p *raftcmdpb.Proposal) {
 			unmarked(p)
-			p.GetBatch().GetTechnicalUpdates()[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetStart().Credentials = typed[0].CloneVT()
+			p.GetBatch().GetTechnicalUpdates()[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetStart().Credentials = sealed.CloneVT()
 			p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
+			p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.SealedBackupCredentials))
 		}
 	}
 	if executor != o.nodeID {

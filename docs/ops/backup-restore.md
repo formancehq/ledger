@@ -138,11 +138,11 @@ storage flags and sends them in the backup RPC. The S3
 values are absent from shell text and process arguments. Use the normal TLS
 configuration to protect the RPC transport.
 
-The leader includes explicit S3 or Azure credentials in the Raft Start order so an
-assigned follower, or a successor reconciling a publication, can use them.
-They are plaintext in Raft logs and active backup state. Terminal job history
-clears them, but normal Raft retention can keep older entries. Protect Raft
-volumes and snapshots accordingly.
+The leader seals explicit S3 or Azure credentials before proposing the Raft
+Start order so an assigned follower, or a successor reconciling a publication,
+can use them. New Raft logs and active backup state contain ciphertext;
+terminal job history clears the envelope. Older plaintext entries may remain
+under normal Raft retention. Protect those volumes and snapshots accordingly.
 
 If a referenced Secret or key is missing, Kubernetes cannot start the container;
 credential delivery does not silently fall back to ambient authentication. The
@@ -257,6 +257,15 @@ oldest entries at the same Raft apply position. A policy from an earlier
 release with no limit uses 100. This history is cluster-local technical state
 and is cleared by cross-cluster restore. It is separate from Kubernetes
 `BackupRun` history and from object-store restore points.
+
+After `BackupNodeAffinity` activates, credential-bearing S3 and Azure backups require the same
+`--backup-credentials-key` (or `BACKUP_CREDENTIALS_KEY`) on all nodes. The
+operator creates and injects a stable per-cluster Secret. Keep a secure copy of
+that Secret before replacing the cluster: restoring a Raft checkpoint with an
+active encrypted backup job requires the original key to finish or reconcile
+that job. The key is not stored in the backup artifact. A backup with explicit
+credentials fails if the key is absent. Previously produced Raft checkpoints
+may still contain plaintext credentials.
 
 One destination namespace (backend plus `bucket-id`) has one current restorable
 checkpoint. Each successful run replaces its manifest. S3 may retain

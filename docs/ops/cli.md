@@ -4731,6 +4731,15 @@ the value configured on the existing cluster nodes
 
 ---
 
+### Server Backup Credentials Key Flag
+
+`--backup-credentials-key` is separate from the Raft cluster secret. It accepts
+a 32-byte AES-256-GCM key encoded as 64 hex characters. Configure the same
+value on every node for credential-bearing backups after backup affinity
+activates. The operator generates a dedicated Kubernetes Secret and supplies
+the flag through `BACKUP_CREDENTIALS_KEY`. Key rotation is not supported in
+this version; preserve the key across node restarts and operator upgrades.
+
 ### Server Cluster Secret Flag
 
 | Flag | Type | Default | Description |

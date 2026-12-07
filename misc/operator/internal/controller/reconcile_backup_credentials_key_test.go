@@ -1,0 +1,62 @@
+package controller
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	ledgerv1alpha1 "github.com/formancehq/ledger/misc/operator/api/v1alpha1"
+)
+
+func fixtureBackupKeySecret(cluster *ledgerv1alpha1.Cluster) *corev1.Secret {
+	return controlledByCluster(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Name: backupCredentialsKeySecretName(cluster.Name), Namespace: cluster.Namespace,
+	}, Data: map[string][]byte{backupCredentialsKeySecretDataKey: []byte(strings.Repeat("a", 64))}}, cluster)
+}
+
+func TestBackupCredentialsKeySecretStableAndInjected(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	scheme := authKeysScheme(t)
+	require.NoError(t, appsv1.AddToScheme(scheme))
+	cluster := &ledgerv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default", UID: types.UID("cluster-uid")}}
+	client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).Build()
+	r := &ClusterReconciler{Client: client, Scheme: scheme}
+	require.NoError(t, r.reconcileBackupCredentialsKey(ctx, cluster))
+	secret := &corev1.Secret{}
+	name := types.NamespacedName{Name: backupCredentialsKeySecretName(cluster.Name), Namespace: cluster.Namespace}
+	require.NoError(t, client.Get(ctx, name, secret))
+	first := string(secret.Data[backupCredentialsKeySecretDataKey])
+	require.Len(t, first, 64)
+	require.NoError(t, r.reconcileBackupCredentialsKey(ctx, cluster))
+	require.NoError(t, client.Get(ctx, name, secret))
+	require.Equal(t, first, string(secret.Data[backupCredentialsKeySecretDataKey]))
+
+	for _, mode := range []string{tlsModeDisabled, tlsModeRequired} {
+		spec := buildStatefulSetSpec(cluster, "spec-hash", nil, mode)
+		var found bool
+		for _, env := range spec.Template.Spec.Containers[0].Env {
+			if env.Name == "BACKUP_CREDENTIALS_KEY" {
+				found = true
+				require.Equal(t, name.Name, env.ValueFrom.SecretKeyRef.Name)
+				require.Equal(t, backupCredentialsKeySecretDataKey, env.ValueFrom.SecretKeyRef.Key)
+			}
+		}
+		require.True(t, found, "backup key must be injected regardless of TLS mode")
+	}
+	// An absent key referenced by existing pods must never be replaced with
+	// random bytes: that would make an in-flight Raft job unreadable.
+	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: resourceName(cluster.Name), Namespace: cluster.Namespace}}
+	sts.Spec = buildStatefulSetSpec(cluster, "spec-hash", nil, tlsModeDisabled)
+	require.NoError(t, client.Create(ctx, sts))
+	require.NoError(t, client.Delete(ctx, secret))
+	err := r.reconcileBackupCredentialsKey(ctx, cluster)
+	require.ErrorContains(t, err, "restore the original Secret")
+}

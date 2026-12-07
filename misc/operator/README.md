@@ -43,6 +43,12 @@ The Ledger Operator manages `Cluster` and `EventSink` custom resources to automa
 - **Observability** with OpenTelemetry traces, Prometheus metrics, and Pyroscope profiling
 - **Security** with TLS, OIDC authentication, and Ed25519 response signing
 - **Backups** to S3-compatible backends, with [recoverable Job provisioning](../../docs/ops/backup-restore.md#scheduling-with-the-kubernetes-operator) and sibling-run exclusion
+
+The operator creates a per-cluster `ledger-<name>-backup-credentials-key` Secret
+and injects its stable key as `BACKUP_CREDENTIALS_KEY` into Ledger pods. Preserve
+this Secret across cluster recovery; encrypted in-flight backup jobs require
+the original key. The key is independent of TLS and is not included in the
+backup artifact.
 - **Event sinks** reconciled into Ledger's Raft-replicated runtime configuration
 - **Credentials** for application-level access control
 

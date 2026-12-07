@@ -716,6 +716,9 @@ message BackupCredentials {
   oneof provider {
     S3BackupCredentials s3 = 1;
     AzureBackupCredentials azure = 2;
+    // AES-256-GCM envelope. New Start orders use this arm so Raft, Pebble
+    // checkpoints and uploaded backups never contain provider secrets.
+    bytes sealed = 3;
   }
 }
 
