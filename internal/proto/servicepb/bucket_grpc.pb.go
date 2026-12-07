@@ -91,7 +91,7 @@ type BucketServiceClient interface {
 	GetAuditEntry(ctx context.Context, in *GetAuditEntryRequest, opts ...grpc.CallOption) (*auditpb.AuditEntry, error)
 	// GetEventsSinks returns the current per-sink configurations and statuses
 	GetEventsSinks(ctx context.Context, in *GetEventsSinksRequest, opts ...grpc.CallOption) (*GetEventsSinksResponse, error)
-	// ListLogs streams system logs; when ledger is set, streams only logs for that ledger
+	// ListLogs streams a finite, globally ordered page of committed logs.
 	ListLogs(ctx context.Context, in *ListLogsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[commonpb.Log], error)
 	// GetLog returns a single system log by sequence number
 	GetLog(ctx context.Context, in *GetLogRequest, opts ...grpc.CallOption) (*commonpb.Log, error)
@@ -645,7 +645,7 @@ type BucketServiceServer interface {
 	GetAuditEntry(context.Context, *GetAuditEntryRequest) (*auditpb.AuditEntry, error)
 	// GetEventsSinks returns the current per-sink configurations and statuses
 	GetEventsSinks(context.Context, *GetEventsSinksRequest) (*GetEventsSinksResponse, error)
-	// ListLogs streams system logs; when ledger is set, streams only logs for that ledger
+	// ListLogs streams a finite, globally ordered page of committed logs.
 	ListLogs(*ListLogsRequest, grpc.ServerStreamingServer[commonpb.Log]) error
 	// GetLog returns a single system log by sequence number
 	GetLog(context.Context, *GetLogRequest) (*commonpb.Log, error)

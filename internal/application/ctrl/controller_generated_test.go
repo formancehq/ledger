@@ -390,6 +390,21 @@ func (mr *MockControllerMockRecorder) ListAuditEntries(ctx, pageSize, afterSeque
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAuditEntries", reflect.TypeOf((*MockController)(nil).ListAuditEntries), ctx, pageSize, afterSequence, filter, reverse)
 }
 
+// ListGlobalLogs mocks base method.
+func (m *MockController) ListGlobalLogs(ctx context.Context, ledgerAlias string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListGlobalLogs", ctx, ledgerAlias, afterSequence, pageSize, filter, reverse)
+	ret0, _ := ret[0].(cursor.Cursor[*commonpb.Log])
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListGlobalLogs indicates an expected call of ListGlobalLogs.
+func (mr *MockControllerMockRecorder) ListGlobalLogs(ctx, ledgerAlias, afterSequence, pageSize, filter, reverse any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListGlobalLogs", reflect.TypeOf((*MockController)(nil).ListGlobalLogs), ctx, ledgerAlias, afterSequence, pageSize, filter, reverse)
+}
+
 // ListIndexes mocks base method.
 func (m *MockController) ListIndexes(ctx context.Context, req *servicepb.ListIndexesRequest) (cursor.Cursor[*commonpb.Index], error) {
 	m.ctrl.T.Helper()

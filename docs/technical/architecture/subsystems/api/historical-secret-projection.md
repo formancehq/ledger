@@ -7,8 +7,8 @@ HTTP routes that consume the same controller. The projection descends into
 serialized audit orders and signed request batches, where protobuf field
 annotations cannot reach nested bytes. Unknown protobuf fields are removed
 because their confidentiality is not known. URLs and DSNs use registered
-format-specific redactors. Per-ledger `ListLogs` currently has no annotated
-sensitive payload variants, but its projection also removes unknown fields
+format-specific redactors. Global `ListLogs` includes system payload variants
+that may carry sensitive configuration; its projection also removes unknown fields
 that could contain credentials from a newer schema.
 
 If a stored serialized order or signed batch cannot be decoded or safely

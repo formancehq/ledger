@@ -432,7 +432,7 @@ JWT/anonymous policy; no new endpoint or authorization requirement is introduced
 | Aggregate volumes | ✅ | ✅ | Per-asset aggregated volumes for filtered accounts (direct RPC, no prepared query needed). Exact totals, including above 2^256 (`BigUint` on gRPC since `v3.0.0-rc.5`) |
 | Account date fields (`firstUsage`/`insertionDate`/`updatedAt`) | ❌ | ✅ | Intentionally removed — not returned, not filterable, not paginatable. Replacement: typed `datetime` account metadata + index ([details](#6--account-date-fields-first_usage-insertion_date-updated_at)) |
 | **Logs** |
-| List logs | ✅ | ✅ | HTTP `GET /v3/{ledgerName}/logs` accepts text or structured JSON `id` filters (exact/range); the gRPC stream accepts the equivalent `QueryFilter` protobuf. `ledger == "foo"` selects one ledger when its opt-in index is ready. |
+| List logs | ✅ | ✅ | HTTP `GET /v3/_/logs` and gRPC `ListLogs` list native global sequences. `ledger == "foo"` selects one ledger; system logs appear without a filter. |
 | **Import/Export** |
 | Import logs | ⚠️ | ✅ | Interface defined but not implemented |
 | Export logs | ⚠️ | ✅ | Interface defined but not implemented |
@@ -1542,7 +1542,7 @@ Read endpoints comparison with the original ledger:
 | `GET /v3/{ledgerName}/accounts/{address}/balances` | ❌ | ✅ | Get account balances |
 | `GET /v3/{ledgerName}/accounts/{address}/volumes` | ❌ | ✅ | Get account volumes |
 | `GET /v3/{ledgerName}/volumes` | ✅ | ✅ | Aggregate volumes (per-asset, generic account `filter`) |
-| `GET /v3/{ledgerName}/logs` | ✅ | ✅ | List per-ledger logs, ascending by ledger-local log id unless `reverse=true` ([pagination](#pagination)). Ledger-scoped read → requires `ledger:read` (granular `ledger:ReadLedger`) on both transports |
+| `GET /v3/_/logs` | ✅ | ✅ | List system and ledger logs by global sequence, ascending unless `reverse=true` ([pagination](#pagination)). Requires granular `ledger:ReadLogs` on both transports. |
 | `GET /v3/{ledgerName}/stats` | ✅ | ✅ | Ledger usage statistics (transaction, volume, reference, posting, log, revert, Numscript-execution, ephemeral-evicted and transient-used counts). A missing or deleted ledger returns `404 LEDGER_NOT_FOUND` |
 | `GET /v3/{ledgerName}` | ✅ | ✅ | Get ledger info |
 | `POST /v3/{ledgerName}/promote` | ✅ | ❌ | Promote mirror ledger to normal mode |
@@ -1610,7 +1610,7 @@ Every paged list uses the same page token on both transports
 `{key: K}` serves the rows strictly after K, `{key: K, back: true}` the page
 that ends strictly before K, and `{back: true}` the last page; an empty token
 serves the first page. Every page comes back in the requested order. The key
-is the endpoint's position: decimal transaction id, ledger-local log id or
+is the endpoint's position: decimal transaction id, global log sequence or
 audit sequence; account address; ledger or numscript name; signing-key id;
 decimal id or address for prepared queries (by target); base64url of the
 encoded metadata value for index inspection. A malformed token, or a key that
@@ -1621,7 +1621,7 @@ is not a valid position for the endpoint, is `InvalidArgument` over gRPC and
 
 | Surface | Request | Response |
 |---------|---------|----------|
-| HTTP lists: `GET /v3/` (ledgers), `/v3/{ledgerName}/accounts`, `/transactions`, `/logs`, `/numscripts`, `/v3/_/audit-entries`, `/v3/_/signing-keys` | `pageSize` (default 100, clamped to 1000), `cursor`, `reverse=true` | `{"data": [...], "next": "<token>", "previous": "<token>", "hasMore": <bool>}`; `next` and `previous` omitted when there is no such page, `hasMore` set iff `next` is |
+| HTTP lists: `GET /v3/` (ledgers), `/v3/{ledgerName}/accounts`, `/transactions`, `/numscripts`, `/v3/_/logs`, `/v3/_/audit-entries`, `/v3/_/signing-keys` | `pageSize` (default 100, clamped to 1000), `cursor`, `reverse=true` | `{"data": [...], "next": "<token>", "previous": "<token>", "hasMore": <bool>}`; `next` and `previous` omitted when there is no such page, `hasMore` set iff `next` is |
 | gRPC paged list RPCs: `ListLedgers`, `ListAccounts`, `ListTransactions`, `ListLogs`, `ListNumscripts`, `ListAuditEntries`, `ListSigningKeys` | `ListOptions.page_size`, `cursor`, `reverse` | `x-next-cursor` and `x-previous-cursor` trailers |
 | Prepared-query execution (`LIST` mode), both transports | `pageSize` (zero/absent defaults to 100, clamped to 1000), `cursor`, `reverse`; a supplied HTTP `pageSize` query parameter overrides the body, including empty/zero | `cursor.pageSize` reports the effective size; `cursor.next`, `cursor.previous`, `cursor.hasMore` |
 | Index inspection (`distinctValues` / `facets`), both transports | `pageSize`, `cursor` | `nextCursor` / `previousCursor` (gRPC `next_cursor` / `previous_cursor`), `hasMore` |
@@ -1770,7 +1770,7 @@ Paged list RPCs follow the shared `ListOptions` contract and publish the
 | `ListNumscriptVersions` | List the latest pointer and every stored version | ✅ |
 | `ListAuditEntries` | Stream audit log entries (success + failure). Request is `{ options }` only — no dedicated filter fields. Follows the shared `ListOptions` contract: cursor/page_size/reverse/checkpoint_id plus a bare-audit-field `QueryFilter` (outcome, ledger, caller_subject, order_type, idempotency_key, seq, proposal_id, timestamp, log_seq — bare fields resolved against the audit query target, EN-1549 replacing the old `audit[...]` syntax) resolved through the audit secondary index. `idempotency_key` supports equality and prefix matching and may return several historical entries after key reuse. Ledger scope and outcome selection are expressed as filter conditions | ✅ |
 | `GetAuditEntry` | Get a single audit entry by sequence number; `requiredCapabilities` exposes the committed proposal declaration when present | ✅ |
-| `ListLogs` | Stream system logs for a ledger (requires `ledger` field). Follows the shared `ListOptions` contract: cursor/page_size/reverse (descending ledger-local id)/checkpoint_id plus `log_id` and date filters. Ledger-scoped read → requires `ledger:read` (granular `ledger:ReadLedger`), same as the HTTP `GET /v3/{ledgerName}/logs` route | ✅ |
+| `ListLogs` | Finite global log page by exclusive `Log.sequence`, including system logs without a filter. Supports cursor/page_size/reverse/checkpoint_id plus ledger, local log ID and date filters. The published `ledger` field remains as a deprecated AND-combined alias. Requires granular `ledger:ReadLogs`, as does HTTP `GET /v3/_/logs`. Old local-ID cursors must be discarded. | ✅ |
 | `GetLog` | Get a single system log by bucket-wide sequence number. No ledger identity in the request → requires `ledger` ops-read (granular `ledger:ReadOps`), like the HTTP `GET /v3/_/logs/{sequence}` route | ✅ |
 | `ListSigningKeys` | Stream registered signing keys, paged by key id | ✅ |
 | `GetSigningConfig` | Get the write-signing policy (`require_signatures`) | ✅ |

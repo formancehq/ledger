@@ -1,5 +1,14 @@
 # Coordinated-upgrade capabilities
 
+The global `BucketService.ListLogs` change adds `AUTH_SCOPE_LOGS_READ` to
+`common.proto`, which is shared with internal protocol definitions. This enum
+value is service method authorization metadata only; it is not included in
+Raft commands, FSM apply, snapshots, backups, audit records, or capability
+derivation. Old voters ignore the new service policy descriptor while all
+voters continue to apply committed entries identically. No capability ID or
+state migration is needed. The service request fields keep their published
+wire numbers and types, and `grpcprotocol.Version` remains 40.
+
 Ledger's capability metadata is the protocol foundation for changing FSM
 semantics after every member supports the new rule. It is separate from the
 client-facing gRPC protocol revision. Before activation commits, producers

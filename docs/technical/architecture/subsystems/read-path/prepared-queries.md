@@ -243,7 +243,7 @@ audit-targeted. See [query-filter.md](query-filter.md).
 **REST prepared-query targets are `ACCOUNTS`, `TRANSACTIONS` and `LOGS`** (EN-1503).
 For each target `query.Execute` hydrates exactly one `PreparedQueryCursor` result
 field: `account_data`, `transaction_data` or `log_data`. The LOGS path reuses the
-direct `ListLogs` machinery — the compiled LOGS iterator yields per-ledger logIDs,
+ledger-local compiled query machinery — the LOGS iterator yields per-ledger logIDs,
 `ReadLedgerLogsCompiled` resolves them to global sequences through the log read-index
 and reads the log payloads from Pebble (`query.EnrichLogs`). Consequently the
 log-only filter fields (`date`, `ledger`) are valid only when the target is

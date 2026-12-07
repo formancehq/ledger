@@ -268,14 +268,13 @@ func TestListAccounts(t *testing.T) {
 	})
 }
 
-// TestListLogs pins the defensive cursorOf branch: a log with no Apply
-// payload must NOT publish a bogus "0" trailer (the proto allows other
-// payload kinds even if today's controller only yields Apply).
+// TestListLogs pins global sequence cursors, including system logs.
 func TestListLogs(t *testing.T) {
 	t.Parallel()
 
 	applyLog := func(id uint64) *commonpb.Log {
 		return &commonpb.Log{
+			Sequence: id,
 			Payload: &commonpb.LogPayload{
 				Type: &commonpb.LogPayload_Apply{
 					Apply: &commonpb.ApplyLedgerLog{
@@ -286,11 +285,11 @@ func TestListLogs(t *testing.T) {
 		}
 	}
 
-	t.Run("peek fires → trailer is ledger-local log id", func(t *testing.T) {
+	t.Run("peek fires → trailer is global sequence", func(t *testing.T) {
 		t.Parallel()
 
 		impl, mockCtrl := newListHandlerHarness(t)
-		mockCtrl.EXPECT().ListLogs(gomock.Any(), "main", uint64(0), uint32(3), gomock.Any(), false).
+		mockCtrl.EXPECT().ListGlobalLogs(gomock.Any(), "main", uint64(0), uint32(3), gomock.Any(), false).
 			Return(page(applyLog(1), applyLog(2), applyLog(3)), nil)
 
 		stream := newFakeServerStream[commonpb.Log](t)
@@ -303,12 +302,12 @@ func TestListLogs(t *testing.T) {
 		require.Equal(t, "2", stream.trailerCursor())
 	})
 
-	t.Run("non-Apply payload produces empty trailer (defensive)", func(t *testing.T) {
+	t.Run("system payload uses global sequence trailer", func(t *testing.T) {
 		t.Parallel()
 
 		impl, mockCtrl := newListHandlerHarness(t)
-		nonApply := &commonpb.Log{Payload: &commonpb.LogPayload{}} // no Apply oneof set
-		mockCtrl.EXPECT().ListLogs(gomock.Any(), "main", gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		nonApply := &commonpb.Log{Sequence: 2, Payload: &commonpb.LogPayload{}}
+		mockCtrl.EXPECT().ListGlobalLogs(gomock.Any(), "main", gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 			Return(page(applyLog(1), nonApply, applyLog(3)), nil)
 
 		stream := newFakeServerStream[commonpb.Log](t)
@@ -318,18 +317,16 @@ func TestListLogs(t *testing.T) {
 		}
 
 		require.NoError(t, impl.ListLogs(req, stream))
-		// Last sent item is `nonApply` → cursorOf returns "" → no trailer.
-		// Beats publishing `"0"` which would trap clients in an infinite
-		// resume loop against an unreachable id.
-		require.Empty(t, stream.trailerCursor())
+		require.Equal(t, "2", stream.trailerCursor())
 	})
 
-	t.Run("empty ledger rejected", func(t *testing.T) {
+	t.Run("empty ledger lists globally", func(t *testing.T) {
 		t.Parallel()
 
-		impl, _ := newListHandlerHarness(t)
+		impl, mockCtrl := newListHandlerHarness(t)
+		mockCtrl.EXPECT().ListGlobalLogs(gomock.Any(), "", uint64(0), gomock.Any(), gomock.Any(), false).Return(page[commonpb.Log](), nil)
 		err := impl.ListLogs(&servicepb.ListLogsRequest{}, newFakeServerStream[commonpb.Log](t))
-		require.ErrorContains(t, err, "ledger name is required")
+		require.NoError(t, err)
 	})
 }
 

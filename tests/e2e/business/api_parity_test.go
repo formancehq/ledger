@@ -318,7 +318,7 @@ var _ = Describe("REST and gRPC business parity", func() {
 		Expect(err).To(Succeed())
 		Expect(gLogs).NotTo(BeEmpty())
 		hLogs := parityDecode[struct{ Data []struct{ Sequence uint64 } }](parityHTTP(http.MethodGet,
-			"/"+ledger+"/logs?endDate="+url.QueryEscape(firstDate.AsTime().Add(500*time.Nanosecond).Format(time.RFC3339Nano)), "", http.StatusOK))
+			"/_/logs?filter="+url.QueryEscape(fmt.Sprintf("ledger == %q", ledger))+"&endDate="+url.QueryEscape(firstDate.AsTime().Add(500*time.Nanosecond).Format(time.RFC3339Nano)), "", http.StatusOK))
 		Expect(hLogs.Data).To(HaveLen(len(gLogs)))
 		for i, log := range gLogs {
 			Expect(hLogs.Data[i].Sequence).To(Equal(log.GetSequence()))

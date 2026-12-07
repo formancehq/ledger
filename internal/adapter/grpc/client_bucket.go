@@ -148,6 +148,17 @@ func (g *BucketGrpcClient) ListLogs(ctx context.Context, ledgerName string, afte
 	return NewUpstreamPeekCursor(ctx, stream), nil
 }
 
+func (g *BucketGrpcClient) ListGlobalLogs(ctx context.Context, ledgerAlias string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
+	stream, err := g.client.ListLogs(ctx, &servicepb.ListLogsRequest{Ledger: ledgerAlias, Options: &commonpb.ListOptions{
+		PageSize: pageSize, Cursor: uint64ResumeToken(afterSequence), Reverse: reverse, Filter: filter,
+	}})
+	if err != nil {
+		return nil, err
+	}
+
+	return NewUpstreamPeekCursor(ctx, stream), nil
+}
+
 func (g *BucketGrpcClient) ListLedgers(ctx context.Context) (cursor.Cursor[*commonpb.LedgerInfo], error) {
 	// Drain every leader page via x-next-cursor. The Controller.ListLedgers
 	// interface does not propagate the caller's cursor to the leader, so a

@@ -633,10 +633,20 @@ func TestFixedPolicyValidTokenWithoutScopeReturnsPermissionDenied(t *testing.T) 
 func TestListLogsAndGetLogKeepDistinctFixedScopes(t *testing.T) {
 	t.Parallel()
 
-	t.Run("ledger read lists logs but cannot fetch a bucket log", func(t *testing.T) {
+	t.Run("ledger read cannot list global logs", func(t *testing.T) {
+		t.Parallel()
+		server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, anonymousAuthConfig(internalauth.ScopeLedgersRead))
+		stream, err := client.ListLogs(context.Background(), &servicepb.ListLogsRequest{})
+		require.NoError(t, err)
+		_, err = stream.Recv()
+		require.Equal(t, codes.Unauthenticated, status.Code(err))
+		require.Zero(t, server.listLogsCalls.Load())
+	})
+
+	t.Run("logs read lists logs but cannot fetch a bucket log", func(t *testing.T) {
 		t.Parallel()
 
-		server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, anonymousAuthConfig(internalauth.ScopeLedgersRead))
+		server, client := newAuthInterceptorServer(t, ServiceAuthPolicyPublic, anonymousAuthConfig(internalauth.ScopeLogsRead))
 		stream, err := client.ListLogs(context.Background(), &servicepb.ListLogsRequest{})
 		require.NoError(t, err)
 		_, err = stream.Recv()

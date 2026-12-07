@@ -166,9 +166,9 @@
       "operationId": "listLogs",
       "status": "changed",
       "v3": [
-        "GET /v3/{ledgerName}/logs"
+        "GET /v3/_/logs"
       ],
-      "notes": "`startTime` and `endTime` become `startDate` and `endDate`, which require the builtin `LOG_BUILTIN_INDEX_DATE` index. Paginate with `cursor`, which takes a v3 page token; v2 cursors and `after` are not accepted."
+      "notes": "The v3 route is global and requires `ledger:ReadLogs`. Add a ledger condition to `filter`; `startTime` and `endTime` become `startDate` and `endDate`. Paginate with a new global-sequence `cursor`; v2 and former ledger-local cursors cannot be resumed."
     },
     "GET /_/info": {
       "operationId": "v2GetInfo",
@@ -400,9 +400,9 @@
       "operationId": "v2ListLogs",
       "status": "changed",
       "v3": [
-        "GET /v3/{ledgerName}/logs"
+        "GET /v3/_/logs"
       ],
-      "notes": "`LOG_BUILTIN_INDEX_DATE` is required to filter by date (`startDate`/`endDate`, or `date` in `filter`). `pit` and `sort` are not accepted. Paginate with `cursor`, which takes a v3 page token; v2 cursors and `after` are not accepted."
+      "notes": "The v3 route is global and requires `ledger:ReadLogs`. Add a ledger condition to `filter`; date filters no longer require a per-ledger index. `pit` and `sort` are not accepted. Restart pagination with a global-sequence cursor; v2 and former ledger-local cursors cannot be resumed."
     },
     "POST /v2/{ledger}/logs/import": {
       "operationId": "v2ImportLogs",

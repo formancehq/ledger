@@ -89,9 +89,9 @@ service BucketService {
   rpc GetEventsSinks(GetEventsSinksRequest) returns (GetEventsSinksResponse) {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_OPS_READ };
   }
-  // ListLogs streams system logs; when ledger is set, streams only logs for that ledger
+  // ListLogs streams a finite, globally ordered page of committed logs.
   rpc ListLogs(ListLogsRequest) returns (stream common.Log) {
-    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_LEDGER_READ };
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_LOGS_READ };
   }
   // GetLog returns a single system log by sequence number
   rpc GetLog(GetLogRequest) returns (common.Log) {
@@ -1076,7 +1076,7 @@ message GetAuditEntryRequest {
 // ============================================================================
 
 message ListLogsRequest {
-  // ledger is the required ledger name to scope the log listing.
+  // Deprecated alias for a ledger filter. Combined with options.filter by AND.
   string ledger = 1;
   common.ListOptions options = 2;
 }

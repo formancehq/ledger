@@ -876,10 +876,6 @@ func (impl *BucketServiceServerImpl) ListLogs(req *servicepb.ListLogsRequest, st
 	}
 	defer cleanup()
 
-	if req.GetLedger() == "" {
-		return domain.ErrLedgerNameRequired
-	}
-
 	page, err := query.DecodeCursor(opts.GetCursor())
 	if err != nil {
 		return err
@@ -892,30 +888,13 @@ func (impl *BucketServiceServerImpl) ListLogs(req *servicepb.ListLogsRequest, st
 
 	pageSize := ctrl.ClampPageSize(opts.GetPageSize())
 
-	cur, err := c.ListLogs(ctx, req.GetLedger(), afterSequence, pageSizePlusOne(pageSize), opts.GetFilter(), page.ReadReverse(opts.GetReverse()))
+	cur, err := c.ListGlobalLogs(ctx, req.GetLedger(), afterSequence, pageSizePlusOne(pageSize), opts.GetFilter(), page.ReadReverse(opts.GetReverse()))
 	if err != nil {
 		return fmt.Errorf("listing logs: %w", err)
 	}
 
-	// The cursor MUST be the ledger-local LedgerLog.Id — DefaultController.ListLogs
-	// seeks the compiled log iterator, keyed by ledger-local id, past
-	// afterSequence. Emitting the global raft sequence (Log.Sequence) would
-	// skip valid ledger logs on the next page as soon as the two diverge
-	// (after ledger creation or with >1 ledger).
-	//
-	// Defensive: if a non-apply payload ever reaches this path (today the
-	// ListLogs filter only yields Apply logs, but the proto leaves room for
-	// future payload kinds), GetApply() returns nil and Id defaults to 0 —
-	// which would publish a bogus key "0" and trap the client in an infinite
-	// resume loop. Return an empty key in that case so no link is published
-	// through that log.
 	return sendPagedToStream(ctx, cur, stream, "log", pageSize, page, func(l *commonpb.Log) string {
-		apply := l.GetPayload().GetApply()
-		if apply == nil {
-			return ""
-		}
-
-		return strconv.FormatUint(apply.GetLog().GetId(), 10)
+		return strconv.FormatUint(l.GetSequence(), 10)
 	})
 }
 

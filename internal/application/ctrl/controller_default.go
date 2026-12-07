@@ -1645,6 +1645,24 @@ func indexIDFromBackfillEntry(e readstore.BackfillEntry) *commonpb.IndexID {
 	return nil
 }
 
+// ListGlobalLogs pages a single main-store snapshot in global sequence order.
+// It does not depend on the asynchronous read index, so a lagging indexer
+// cannot hide committed native logs from this read.
+func (ctrl *DefaultController) ListGlobalLogs(ctx context.Context, ledgerAlias string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error) {
+	handle, err := ctrl.store.NewReadHandle()
+	if err != nil {
+		return nil, fmt.Errorf("opening global log read handle: %w", err)
+	}
+	logs, err := query.ReadGlobalLogs(ctx, handle, ledgerAlias, afterSequence, ClampFetchSize(pageSize), reverse, filter)
+	if err != nil {
+		_ = handle.Close()
+
+		return nil, err
+	}
+
+	return &historicalCursor[*commonpb.Log]{inner: cursor.NewClosingCursor(logs, handle), project: projectHistoricalLog}, nil
+}
+
 // ListLogs returns a cursor over logs for a specific ledger, ordered by
 // ledger-local log ID, ascending unless reverse. afterSequence is exclusive
 // in either order. The per-ledger log index is unconditionally maintained by

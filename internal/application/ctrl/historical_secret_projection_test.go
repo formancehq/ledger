@@ -57,10 +57,17 @@ func TestDefaultControllerGetLogReturnsProjectionWithoutMutatingStore(t *testing
 	require.NoError(t, state.AppendLogs(batch, []*commonpb.Log{stored}))
 	require.NoError(t, batch.Commit())
 
-	projected, err := newSecretProjectionTestController(store).GetLog(context.Background(), stored.GetSequence())
+	controller := newSecretProjectionTestController(store)
+	projected, err := controller.GetLog(context.Background(), stored.GetSequence())
 	require.NoError(t, err)
 	require.NotContains(t, projected.String(), secrets[1])
 	require.Nil(t, projected.GetResponseSignature())
+	listed, err := controller.ListGlobalLogs(t.Context(), "", 0, 2, nil, false)
+	require.NoError(t, err)
+	listedLogs, err := cursor.Collect(listed)
+	require.NoError(t, err)
+	require.Len(t, listedLogs, 1)
+	require.NotContains(t, listedLogs[0].String(), secrets[1])
 
 	handle, err := store.NewReadHandle()
 	require.NoError(t, err)

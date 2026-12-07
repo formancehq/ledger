@@ -16,11 +16,11 @@ import (
 	"github.com/formancehq/ledger/v3/pkg/pagecursor"
 )
 
-func TestHandleListLedgerLogs_Success(t *testing.T) {
+func TestHandleListGlobalLogs_Success(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+	backend.EXPECT().ListGlobalLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, _ string, _ uint64, _ uint32, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Log], error) {
 			return cursor.NewSliceCursor([]*commonpb.Log{
 				{Sequence: 1},
@@ -31,29 +31,29 @@ func TestHandleListLedgerLogs_Success(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/logs", nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/_/logs", nil, map[string]string{
 		"ledgerName": "ledger1",
 	})
 
-	srv.handleListLedgerLogs(w, r)
+	srv.handleListGlobalLogs(w, r)
 
 	require.Equal(t, http.StatusOK, w.Code)
 }
 
-func TestHandleListLedgerLogs_JSONOutput(t *testing.T) {
+func TestHandleListGlobalLogs_JSONOutput(t *testing.T) {
 	t.Parallel()
 	wantLog := &commonpb.LedgerLog{Id: 3, Data: &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_SavedMetadata{SavedMetadata: &commonpb.SavedMetadata{
 		Target:   &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "alice"}}},
 		Metadata: map[string]*commonpb.MetadataValue{"tier": commonpb.NewStringValue("gold")},
 	}}}}
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(
+	backend.EXPECT().ListGlobalLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(
 		cursor.NewSliceCursor([]*commonpb.Log{{Sequence: 7, Payload: &commonpb.LogPayload{Type: &commonpb.LogPayload_Apply{Apply: &commonpb.ApplyLedgerLog{LedgerName: "ledger1", Log: wantLog}}}}}), nil,
 	)
 	srv := newTestServer(t, backend)
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/logs", nil, map[string]string{"ledgerName": "ledger1"})
-	srv.handleListLedgerLogs(w, r)
+	r := newRequest(t, http.MethodGet, "/_/logs", nil, map[string]string{"ledgerName": "ledger1"})
+	srv.handleListGlobalLogs(w, r)
 	require.Equal(t, http.StatusOK, w.Code)
 	require.NotContains(t, w.Body.String(), `"savedMetadata":`)
 	require.Contains(t, w.Body.String(), `"type":"SET_METADATA"`)
@@ -74,11 +74,11 @@ func TestHandleListLedgerLogs_JSONOutput(t *testing.T) {
 	require.JSONEq(t, `{"id":3,"type":"SET_METADATA","data":{"targetType":"ACCOUNT","targetId":"alice","metadata":{"tier":"gold"}}}`, string(response.Data[0].Payload.Apply.Log))
 }
 
-func TestHandleListLedgerLogs_Empty(t *testing.T) {
+func TestHandleListGlobalLogs_Empty(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+	backend.EXPECT().ListGlobalLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, _ string, _ uint64, _ uint32, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Log], error) {
 			return cursor.NewSliceCursor[*commonpb.Log](nil), nil
 		},
@@ -86,97 +86,99 @@ func TestHandleListLedgerLogs_Empty(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/logs", nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/_/logs", nil, map[string]string{
 		"ledgerName": "ledger1",
 	})
 
-	srv.handleListLedgerLogs(w, r)
+	srv.handleListGlobalLogs(w, r)
 
 	require.Equal(t, http.StatusOK, w.Code)
 }
 
-func TestHandleListLedgerLogs_MissingLedgerName(t *testing.T) {
+func TestHandleListGlobalLogs_WithoutLedger(t *testing.T) {
 	t.Parallel()
 
-	srv := newTestServer(t, NewMockBackend(gomock.NewController(t)))
+	backend := NewMockBackend(gomock.NewController(t))
+	backend.EXPECT().ListGlobalLogs(gomock.Any(), "", gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(cursor.NewSliceCursor[*commonpb.Log](nil), nil)
+	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
 	r := newRequest(t, http.MethodGet, "/logs", nil, map[string]string{
 		"ledgerName": "",
 	})
 
-	srv.handleListLedgerLogs(w, r)
+	srv.handleListGlobalLogs(w, r)
 
-	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.Equal(t, http.StatusOK, w.Code)
 }
 
-func TestHandleListLedgerLogs_InvalidPageSize(t *testing.T) {
+func TestHandleListGlobalLogs_InvalidPageSize(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, NewMockBackend(gomock.NewController(t)))
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/logs?pageSize=abc", nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/_/logs?pageSize=abc", nil, map[string]string{
 		"ledgerName": "ledger1",
 	})
 
-	srv.handleListLedgerLogs(w, r)
+	srv.handleListGlobalLogs(w, r)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestHandleListLedgerLogs_InvalidCursor(t *testing.T) {
+func TestHandleListGlobalLogs_InvalidCursor(t *testing.T) {
 	t.Parallel()
 
 	for _, token := range []string{"notacursor", pagecursor.Cursor{Key: "notanumber"}.Encode()} {
 		srv := newTestServer(t, NewMockBackend(gomock.NewController(t)))
 
 		w := httptest.NewRecorder()
-		r := newRequest(t, http.MethodGet, "/ledger1/logs?cursor="+token, nil, map[string]string{
+		r := newRequest(t, http.MethodGet, "/_/logs?cursor="+token, nil, map[string]string{
 			"ledgerName": "ledger1",
 		})
 
-		srv.handleListLedgerLogs(w, r)
+		srv.handleListGlobalLogs(w, r)
 
 		require.Equal(t, http.StatusBadRequest, w.Code, token)
 	}
 }
 
-func TestHandleListLedgerLogs_InvalidStartDate(t *testing.T) {
+func TestHandleListGlobalLogs_InvalidStartDate(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, NewMockBackend(gomock.NewController(t)))
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/logs?startDate=not-a-date", nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/_/logs?startDate=not-a-date", nil, map[string]string{
 		"ledgerName": "ledger1",
 	})
 
-	srv.handleListLedgerLogs(w, r)
+	srv.handleListGlobalLogs(w, r)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestHandleListLedgerLogs_InvalidEndDate(t *testing.T) {
+func TestHandleListGlobalLogs_InvalidEndDate(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, NewMockBackend(gomock.NewController(t)))
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/logs?endDate=not-a-date", nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/_/logs?endDate=not-a-date", nil, map[string]string{
 		"ledgerName": "ledger1",
 	})
 
-	srv.handleListLedgerLogs(w, r)
+	srv.handleListGlobalLogs(w, r)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestHandleListLedgerLogs_WithDateFilters(t *testing.T) {
+func TestHandleListGlobalLogs_WithDateFilters(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+	backend.EXPECT().ListGlobalLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, _ string, _ uint64, _ uint32, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Log], error) {
 			return cursor.NewSliceCursor[*commonpb.Log](nil), nil
 		},
@@ -184,21 +186,21 @@ func TestHandleListLedgerLogs_WithDateFilters(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/logs?startDate=2024-01-01T00:00:00Z&endDate=2024-12-31T23:59:59Z", nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/_/logs?startDate=2024-01-01T00:00:00Z&endDate=2024-12-31T23:59:59Z", nil, map[string]string{
 		"ledgerName": "ledger1",
 	})
 
-	srv.handleListLedgerLogs(w, r)
+	srv.handleListGlobalLogs(w, r)
 
 	require.Equal(t, http.StatusOK, w.Code)
 }
 
-// TestHandleListLedgerLogs_DateBounds is the EN-1542 acceptance suite: it
+// TestHandleListGlobalLogs_DateBounds is the EN-1542 acceptance suite: it
 // validates that pre-epoch and malformed startDate/endDate values are rejected
 // with a 400 BEFORE the backend is invoked, and that epoch / post-epoch values
 // produce exact microsecond bounds with start-inclusive / end-exclusive
 // semantics. It shares parseFilterDateMicros with handleListTransactions.
-func TestHandleListLedgerLogs_DateBounds(t *testing.T) {
+func TestHandleListGlobalLogs_DateBounds(t *testing.T) {
 	t.Parallel()
 
 	// mustMicros mirrors the handler's RFC3339 -> unsigned micros conversion so
@@ -327,7 +329,7 @@ func TestHandleListLedgerLogs_DateBounds(t *testing.T) {
 
 			backend := NewMockBackend(gomock.NewController(t))
 			if tc.wantBackend {
-				backend.EXPECT().ListLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				backend.EXPECT().ListGlobalLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 					func(_ context.Context, _ string, _ uint64, _ uint32, filter *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Log], error) {
 						capturedFilter = filter
 
@@ -337,17 +339,17 @@ func TestHandleListLedgerLogs_DateBounds(t *testing.T) {
 			} else {
 				// On a validation error the backend must never be reached: any
 				// call fails the test.
-				backend.EXPECT().ListLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+				backend.EXPECT().ListGlobalLogs(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			}
 
 			srv := newTestServer(t, backend)
 
 			w := httptest.NewRecorder()
-			r := newRequest(t, http.MethodGet, "/ledger1/logs?"+tc.query, nil, map[string]string{
+			r := newRequest(t, http.MethodGet, "/_/logs?"+tc.query, nil, map[string]string{
 				"ledgerName": "ledger1",
 			})
 
-			srv.handleListLedgerLogs(w, r)
+			srv.handleListGlobalLogs(w, r)
 
 			require.Equal(t, tc.wantStatus, w.Code, "body: %s", w.Body.String())
 
@@ -387,11 +389,11 @@ func TestHandleListLedgerLogs_DateBounds(t *testing.T) {
 	}
 }
 
-func TestHandleListLedgerLogs_WithCursor(t *testing.T) {
+func TestHandleListGlobalLogs_WithCursor(t *testing.T) {
 	t.Parallel()
 
 	backend := NewMockBackend(gomock.NewController(t))
-	backend.EXPECT().ListLogs(gomock.Any(), "ledger1", uint64(42), uint32(11), gomock.Any(), true).DoAndReturn(
+	backend.EXPECT().ListGlobalLogs(gomock.Any(), "", uint64(42), uint32(11), gomock.Any(), true).DoAndReturn(
 		func(_ context.Context, _ string, _ uint64, _ uint32, _ *commonpb.QueryFilter, _ bool) (cursor.Cursor[*commonpb.Log], error) {
 			return cursor.NewSliceCursor[*commonpb.Log](nil), nil
 		},
@@ -399,11 +401,11 @@ func TestHandleListLedgerLogs_WithCursor(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	r := newRequest(t, http.MethodGet, "/ledger1/logs?pageSize=10&cursor="+pagecursor.Cursor{Key: "42", Back: true}.Encode(), nil, map[string]string{
+	r := newRequest(t, http.MethodGet, "/_/logs?pageSize=10&cursor="+pagecursor.Cursor{Key: "42", Back: true}.Encode(), nil, map[string]string{
 		"ledgerName": "ledger1",
 	})
 
-	srv.handleListLedgerLogs(w, r)
+	srv.handleListGlobalLogs(w, r)
 
 	require.Equal(t, http.StatusOK, w.Code)
 }

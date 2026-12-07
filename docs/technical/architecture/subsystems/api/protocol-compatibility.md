@@ -892,6 +892,23 @@ This change does not alter persisted member identities, Raft transport,
 committed entry application, audit history, snapshots or backups, and requires
 no persisted-state migration. Existing configured high IDs remain intact.
 
+## Global ListLogs semantics at revision 40
+
+`BucketService.ListLogs` keeps its method, request and response types, and
+published field numbers. `ListLogsRequest.ledger = 1` is deprecated but still
+decoded; it intersects the explicit filter. The RPC now lists native logs
+globally by exclusive `Log.sequence`, including system logs without a filter,
+and requires `ledger:ReadLogs`. Existing per-ledger local-ID cursor tokens are
+syntactically valid but no longer represent the same position; clients must
+discard them. During rolling upgrade, old and new nodes expose different
+selection, ordering and grants, so clients need both `ReadLedger` and
+`ReadLogs` until the rollout completes and must restart pagination afterward.
+The removed HTTP ledger-log route is replaced by `GET /v3/_/logs` with the
+same global semantics. The default `ledger:read` virtual scope expands to
+`ReadLogs`; custom mappings require an explicit update. No persisted, Raft,
+snapshot, backup or audit format changes; `grpcprotocol.Version` stays 40.
+
+
 ## Granular scope naming during the RC line
 
 The 14 Ledger granular authorization labels change from

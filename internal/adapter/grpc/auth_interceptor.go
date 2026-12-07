@@ -331,6 +331,8 @@ func authScope(scope commonpb.AuthScope) (internalauth.Scope, error) {
 	switch scope {
 	case commonpb.AuthScope_AUTH_SCOPE_LEDGER_READ:
 		return internalauth.ScopeLedgersRead, nil
+	case commonpb.AuthScope_AUTH_SCOPE_LOGS_READ:
+		return internalauth.ScopeLogsRead, nil
 	case commonpb.AuthScope_AUTH_SCOPE_LEDGER_WRITE:
 		return internalauth.ScopeLedgersWrite, nil
 	case commonpb.AuthScope_AUTH_SCOPE_TRANSACTION_READ:

@@ -152,8 +152,8 @@ the causal cross-projection certificate:
   absent accounts as address-only rows. The has-asset event leaf still resolves
   membership at the pin, so fold-ahead touches do not leak into account results.
 
-Consumers: `listEntities` (ListTransactions/ListAccounts/ListLogs — including
-the reverse LOGS arm, whose unfiltered scan also iterates the read index),
+Consumers: `listEntities` (ListTransactions/ListAccounts and ledger-local
+compiled LOGS queries, whose reverse arm also iterates the read index),
 `AggregateVolumes`, and the prepared-query executor. `InspectIndex` is a
 projection consumer too: it waits for a read-index Raft certificate covering
 the fixed main snapshot, pins that snapshot's native sequence, resolves the

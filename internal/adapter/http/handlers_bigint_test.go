@@ -58,7 +58,7 @@ func TestOpenAPIMonetaryHeaderCoverage(t *testing.T) {
 	require.NoError(t, err)
 	expected := map[string]bool{
 		"v3CreateTransaction": true, "v3GetTransaction": true, "v3ListLedgerTransactions": true,
-		"v3RevertTransaction": true, "v3BulkOperations": true, "v3ListLedgerLogs": true,
+		"v3RevertTransaction": true, "v3BulkOperations": true, "v3ListGlobalLogs": true,
 		"v3GetLog": true, "v3ExecutePreparedQuery": true, "v3GetAccount": true,
 		"v3ListAccounts": true, "v3AggregateVolumes": true, "v3AnalyzeTransactions": true,
 	}

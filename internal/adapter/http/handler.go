@@ -48,6 +48,7 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 
 	// Granular scope-bound middleware helpers
 	requireLedgersRead := internalauth.RequireScope(authCfg, internalauth.ScopeLedgersRead)
+	requireLogsRead := internalauth.RequireScope(authCfg, internalauth.ScopeLogsRead)
 	requireLedgersWrite := internalauth.RequireScope(authCfg, internalauth.ScopeLedgersWrite)
 	requireIndexesRead := internalauth.RequireScope(authCfg, internalauth.ScopeIndexesRead)
 	requireIndexesWrite := internalauth.RequireScope(authCfg, internalauth.ScopeIndexesWrite)
@@ -169,7 +170,6 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 				r.Get("/", knownQuery(server.handleListAllLedgers, "pageSize", "cursor", "reverse"))
 				r.Get("/{ledgerName}", knownQuery(server.handleGetLedger))
 				r.Get("/{ledgerName}/stats", knownQuery(server.handleGetLedgerStats))
-				r.Get("/{ledgerName}/logs", knownQuery(server.handleListLedgerLogs, "pageSize", "cursor", "reverse", "startDate", "endDate", "filter"))
 				r.Get("/{ledgerName}/numscripts", knownQuery(server.handleListNumscripts, "pageSize", "cursor", "reverse"))
 				r.Get("/{ledgerName}/numscripts/{name}", knownQuery(server.handleGetNumscript, "version"))
 				r.Get("/{ledgerName}/numscripts/{name}/usage", knownQuery(server.handleGetNumscriptUsage))
@@ -214,6 +214,9 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 				r.Get("/events-sinks", knownQuery(server.handleGetEventsSinks))
 				r.Get("/signing-keys", knownQuery(server.handleListSigningKeys, "pageSize", "cursor", "reverse"))
 				r.Get("/signing-config", knownQuery(server.handleGetSigningConfig))
+			})
+			r.With(requireLogsRead).Group(func(r chi.Router) {
+				r.Get("/_/logs", knownQuery(server.handleListGlobalLogs, "pageSize", "cursor", "reverse", "startDate", "endDate", "filter"))
 			})
 			r.With(requireIndexesRead).Group(func(r chi.Router) {
 				r.Get("/_/indexes", knownQuery(server.handleListBucketIndexes, "scope"))

@@ -38,6 +38,7 @@ var (
 	ScopeClusterWrite      Scope = "ledger:WriteCluster"
 	ScopeIndexesRead       Scope = "ledger:ReadIndexes"
 	ScopeIndexesWrite      Scope = "ledger:WriteIndexes"
+	ScopeLogsRead          Scope = "ledger:ReadLogs"
 )
 
 // AllGranularScopes is the complete set of valid granular scopes for validation.
@@ -59,6 +60,7 @@ var AllGranularScopes = map[Scope]struct{}{
 	ScopeClusterWrite:      {},
 	ScopeIndexesRead:       {},
 	ScopeIndexesWrite:      {},
+	ScopeLogsRead:          {},
 }
 
 // ScopeMapping maps virtual scopes (the ones in JWT tokens, e.g. "ledger:read")
@@ -81,6 +83,7 @@ func DefaultMapping(service string) ScopeMapping {
 			ScopeOpsRead,
 			ScopeQueriesRead,
 			ScopeIndexesRead,
+			ScopeLogsRead,
 		},
 		service + ":write": {
 			ScopeLedgersWrite,

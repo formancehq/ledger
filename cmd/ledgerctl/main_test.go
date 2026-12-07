@@ -94,8 +94,8 @@ func TestLedgerFlagCompletionRegistered(t *testing.T) {
 	require.NotZero(t, withLedgerFlag, "expected at least one command with a --ledger flag")
 }
 
-// TestLedgerFlagRequired asserts that every command exposing --ledger marks it
-// mandatory: ledger-scoped commands never infer the ledger they operate on.
+// TestLedgerFlagRequired asserts ledger-scoped commands require --ledger.
+// Global logs list is the intentional optional-filter exception.
 func TestLedgerFlagRequired(t *testing.T) {
 	t.Parallel()
 
@@ -107,9 +107,12 @@ func TestLedgerFlagRequired(t *testing.T) {
 	walk = func(cmd *cobra.Command) {
 		if flag := cmd.Flag(cmdutil.LedgerFlagName); flag != nil {
 			withLedgerFlag++
-
-			require.Equalf(t, []string{"true"}, flag.Annotations[cobra.BashCompOneRequiredFlag],
-				"command %q exposes --ledger without marking it required", cmd.CommandPath())
+			if cmd.CommandPath() == "ledgerctl logs list" {
+				require.Empty(t, flag.Annotations[cobra.BashCompOneRequiredFlag])
+			} else {
+				require.Equalf(t, []string{"true"}, flag.Annotations[cobra.BashCompOneRequiredFlag],
+					"command %q exposes --ledger without marking it required", cmd.CommandPath())
+			}
 		}
 
 		for _, sub := range cmd.Commands() {

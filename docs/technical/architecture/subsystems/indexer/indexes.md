@@ -139,7 +139,7 @@ The protobuf oneof annotations in `common.proto` are the build-enforced classifi
 
 ### Log-date completeness (EN-1987)
 
-A date-filtered `ListLogs` must cover the same ledger-local log universe as
+A date-filtered ledger-local compiled log query must cover the same ledger-local log universe as
 the unfiltered listing, including schema/index configuration logs and the
 `CreateIndex` log itself. An all-covering date range must return that entire
 listing; its complement must be empty.

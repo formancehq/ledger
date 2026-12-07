@@ -2696,15 +2696,15 @@ ledgerctl logs list [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--ledger` | *(required)* | Name of the ledger |
+| `--ledger` | *(empty)* | Deprecated alias for a ledger filter; omitted includes all ledgers and system logs |
 | `--expand` | `false` | Expand details within each log entry |
 
 Also honors the [Shared Flag Contract](#shared-flag-contract) (`--page-size`, `--cursor`, `--reverse`, `--filter`, `--checkpoint-id`, `--json`, `--yaml`, `--timeout`).
 
 **Behavior:**
-- Streams system log entries for a specific ledger from the server, oldest first (ascending ledger-local log id); `--reverse` lists newest first
+- Streams system and ledger log entries globally, oldest first by global sequence; `--reverse` lists newest first
 - Each entry shows: sequence number, log type, ledger name, and details
-- The `--ledger` flag is required
+- `--ledger` intersects the explicit filter; contradictory selections return an empty page
 - After the page, the command prints the [page hints](#page-tokens): `Previous page — go back with --cursor <token>` when an earlier page exists and `More results available — resume with --cursor <token>` when a later one does
 
 **Example:**

@@ -29,6 +29,14 @@ The endpoint retains its 10-second header read timeout and 120-second idle timeo
 
 ## HTTP REST API
 
+`GET /v3/_/logs` lists system and ledger logs globally by exclusive
+`Log.sequence`, with `filter`, `cursor`, `pageSize`, `reverse`, `startDate`, and
+`endDate`. It requires `ledger:ReadLogs`. The former
+`GET /v3/{ledgerName}/logs` route is removed; its ledger-local cursors cannot
+be resumed on the global route. Use a ledger condition in `filter` and restart
+pagination. `GET /v3/_/logs/{sequence}` remains an ops-read point lookup.
+See [global log listing](../read-path/global-log-list.md).
+
 ### Explicit metadata values
 
 HTTP metadata writes accept the existing scalar JSON values by default. A

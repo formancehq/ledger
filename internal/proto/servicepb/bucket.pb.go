@@ -6036,7 +6036,7 @@ func (x *GetAuditEntryRequest) GetSequence() uint64 {
 
 type ListLogsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// ledger is the required ledger name to scope the log listing.
+	// Deprecated alias for a ledger filter. Combined with options.filter by AND.
 	Ledger        string                `protobuf:"bytes,1,opt,name=ledger,proto3" json:"ledger,omitempty"`
 	Options       *commonpb.ListOptions `protobuf:"bytes,2,opt,name=options,proto3" json:"options,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -9996,7 +9996,7 @@ const file_bucket_proto_rawDesc = "" +
 	"\x10ListAuditEntries\x12\x1f.ledger.ListAuditEntriesRequest\x1a\x11.audit.AuditEntry\"\x06\xd2\xd5\"\x02\x10\a0\x01\x12H\n" +
 	"\rGetAuditEntry\x12\x1c.ledger.GetAuditEntryRequest\x1a\x11.audit.AuditEntry\"\x06\xd2\xd5\"\x02\x10\a\x12W\n" +
 	"\x0eGetEventsSinks\x12\x1d.ledger.GetEventsSinksRequest\x1a\x1e.ledger.GetEventsSinksResponse\"\x06\xd2\xd5\"\x02\x10\t\x12:\n" +
-	"\bListLogs\x12\x17.ledger.ListLogsRequest\x1a\v.common.Log\"\x06\xd2\xd5\"\x02\x10\x010\x01\x124\n" +
+	"\bListLogs\x12\x17.ledger.ListLogsRequest\x1a\v.common.Log\"\x06\xd2\xd5\"\x02\x10\x120\x01\x124\n" +
 	"\x06GetLog\x12\x15.ledger.GetLogRequest\x1a\v.common.Log\"\x06\xd2\xd5\"\x02\x10\t\x12O\n" +
 	"\x0fListSigningKeys\x12\x1e.ledger.ListSigningKeysRequest\x1a\x12.common.SigningKey\"\x06\xd2\xd5\"\x02\x10\t0\x01\x12]\n" +
 	"\x10GetSigningConfig\x12\x1f.ledger.GetSigningConfigRequest\x1a .ledger.GetSigningConfigResponse\"\x06\xd2\xd5\"\x02\x10\t\x12H\n" +

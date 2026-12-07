@@ -9,7 +9,7 @@ The result is streamed back through gRPC with cursor-based pagination. Point
 reads and main-store-only queries use their own single main-store handle and do
 not wait for projections they do not consult.
 
-The indexed-list pipeline is deliberately uniform across `ListAccounts`, `ListTransactions`, and `ListLogs`. Point reads such as `GetAccount` and `GetTransaction`, plus main-store-only queries such as `ListLedgers`, use the controller layer but not the read-store iterator algebra. The differences between indexed lists are which read-store prefix is scanned and how iterators are composed.
+The indexed-list pipeline is deliberately uniform across `ListAccounts`, `ListTransactions`, and ledger-local LOGS queries. The public global `ListLogs` uses the native log sequence keyspace instead; see [global-log-list.md](global-log-list.md). Point reads such as `GetAccount` and `GetTransaction`, plus main-store-only queries such as `ListLedgers`, use the controller layer but not the read-store iterator algebra. The differences between indexed lists are which read-store prefix is scanned and how iterators are composed.
 
 ```mermaid
 sequenceDiagram
@@ -52,7 +52,7 @@ sequenceDiagram
 |-----|----------------------|-------------------|
 | `ListAccounts` | `:624` | `ListAccounts` |
 | `ListTransactions` | `:442` | `ListTransactions` |
-| `ListLogs` | `:1121` | `ListLogs` |
+| `ListLogs` | `:860` | `ListGlobalLogs` |
 | `GetTransaction` | `:299` | `GetTransaction` |
 | `GetAccount` | `:606` | `GetAccount` |
 | `ListLedgers` | — | `ListLedgers` |
@@ -191,7 +191,7 @@ The page token carries only the exclusive resume position and its direction (for
 
 Multiple concurrent readers share snapshots cheaply (Pebble's snapshot is a versioned reference, not a copy).
 
-For `ListLogs`, the index snapshot and read lease remain live through
+For ledger-local compiled log reads, the index snapshot and read lease remain live through
 `ReadLedgerLogsCompiled` while the page is loaded; the earlier release timing
 applies to the `ListAccounts` and `ListTransactions` paths.
 
@@ -330,7 +330,7 @@ Every paged list exchanges **page tokens** built by `pkg/pagecursor`. A token is
 | Endpoint | Key |
 |----------|-----|
 | Transactions | transaction id, decimal |
-| Logs | ledger-local log id, decimal |
+| Global logs | native log sequence, decimal |
 | Audit entries | audit sequence, decimal |
 | Accounts | address |
 | Ledgers, numscripts | name |

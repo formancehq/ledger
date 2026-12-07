@@ -41,7 +41,7 @@ account, transaction, or log is now on the canonical surface.
 |----------|---|---|---|---|---|
 | `GET /v3/{ledger}/accounts` | filter (ACCOUNTS) | — | `after`(addr), `pageSize`, `reverse` | — | canonical |
 | `GET /v3/{ledger}/transactions` | filter (TRANSACTIONS) | `startDate`,`endDate` | `after`(txID), `pageSize`, `reverse` | — | canonical |
-| `GET /v3/{ledger}/logs` | filter (LOGS) | `startDate`,`endDate` | `after`(logID), `pageSize` | — | canonical |
+| `GET /v3/_/logs` | filter (LOGS) | `startDate`,`endDate` | `cursor`(global sequence), `pageSize`, `reverse` | — | canonical |
 | `GET /v3/_/audit-entries` | filter (AUDIT) | — | `after`(seq), `pageSize`, `reverse` | — | canonical |
 | `GET /v3/{ledger}/volumes` | filter (ACCOUNTS) | — | — | `useMaxPrecision`, `collapseColors`, `groupByPrefixes` | canonical |
 | `GET /v3/{ledger}/accounts/{addr}` | — | — | — | `collapseColors` | option-only |

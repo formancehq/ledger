@@ -4,14 +4,14 @@ The CQRS read side (`internal/application/ctrl` reads, `internal/query`,
 `internal/storage/readstore`). Default live reads routed through `readCtrl` use
 a `ReadIndex` quorum barrier to establish an applied-state horizon. Point reads
 and unfiltered account/transaction queries then use the main store only.
-Filtered account/transaction queries, every log query, and `InspectIndex`
+Filtered account/transaction queries, ledger-local compiled log queries, and `InspectIndex`
 additionally wait for the read index to align with that horizon before iterating
 it. `stale` removes only the Raft barrier, checkpoint pairs are already frozen,
 and audit-index and usagestore exceptions are documented in the
 [consensus matrix](../consensus/raft-consensus.md#linearizable-reads-via-readindex)
 and the pipeline pages.
 
-Log-date first pages stream from the existing date index because log dates
+Ledger-local compiled log-date first pages stream from the existing date index because log dates
 and IDs share the FSM's monotone order; transaction date ranges still use
 their general materializing path.
 
@@ -20,6 +20,7 @@ their general materializing path.
 | Document | Description |
 |----------|-------------|
 | [query-pipeline.md](query-pipeline.md) | End-to-end read flow: ReadIndex barrier, fixed Raft projection horizon, Pebble snapshots, named compilation inputs, shared condition resolution, iterator algebra, current-account versus historical exact-address matching, pagination, streaming. |
+| [global-log-list.md](global-log-list.md) | Global ListLogs sequence, filter, cursor, scan cost, and derived-projection upgrade plan. |
 | [iterator-seek-contract.md](iterator-seek-contract.md) | Shared bounded log/transaction leaves, absolute Seek semantics across the iterator algebra in both directions, the AddressTxIterator materialized union, and the seekFloor/seekCeil exhaustion-proof cache. |
 | [read-snapshot-consistency.md](read-snapshot-consistency.md) | Single-snapshot rule for controller reads that stitch LedgerInfo with attribute data. |
 | [readstore-event-keys.md](readstore-event-keys.md) | Shared decoding and pinned resolution of metadata, existence, and account-by-asset events; lease-bounded reclamation and edge-triggered GC cycles. |

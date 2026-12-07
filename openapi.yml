@@ -412,10 +412,6 @@ paths:
               operationId: v3ListAccounts
               parameters:
                 ledgerName: '$request.path.ledgerName'
-            ListLedgerLogs:
-              operationId: v3ListLedgerLogs
-              parameters:
-                ledgerName: '$request.path.ledgerName'
             SaveNumscriptInLedger:
               operationId: v3SaveNumscript
               parameters:
@@ -538,16 +534,16 @@ paths:
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
 
-  /v3/{ledgerName}/logs:
+  /v3/_/logs:
     get:
-      summary: List logs for a ledger
+      summary: List committed logs globally
       description: |
-        Lists log entries for a specific ledger, paged by ledger-local log ID
-        (ascending unless `reverse=true`).
-        Requires the builtin `LOG` index to be enabled on the ledger via `CreateIndex`.
-        Requires `ledger:read` scope.
-      operationId: v3ListLedgerLogs
-      x-speakeasy-name-override: ListLedgerLogs
+        Lists system and ledger logs by exclusive global sequence, ascending
+        unless `reverse=true`. A ledger condition in `filter` narrows the list.
+        Requires `ledger:ReadLogs` (included in the default `ledger:read` mapping).
+        Cursors from the former per-ledger route use local IDs and cannot be reused.
+      operationId: v3ListGlobalLogs
+      x-speakeasy-name-override: ListGlobalLogs
       tags:
         - Logs
       security:
@@ -556,7 +552,6 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Consistency'
         - $ref: '#/components/parameters/BigIntAsString'
-        - $ref: '#/components/parameters/LedgerName'
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/PageCursor'
         - name: reverse
@@ -564,7 +559,7 @@ paths:
           schema:
             type: boolean
             default: false
-          description: List in descending ledger-local log ID order when true.
+          description: List in descending global sequence order when true.
         - name: startDate
           in: query
           schema:
@@ -575,7 +570,6 @@ paths:
             A sub-microsecond bound is rounded up to the next stored microsecond.
             Must be on or after the Unix epoch (1970-01-01T00:00:00Z); earlier
             dates are rejected with a 400.
-            Requires the builtin `LOG_DATE` index to be enabled on the ledger.
         - name: endDate
           in: query
           schema:
@@ -586,7 +580,6 @@ paths:
             A sub-microsecond bound is rounded up to the next stored microsecond.
             Must be on or after the Unix epoch (1970-01-01T00:00:00Z); earlier
             dates are rejected with a 400.
-            Requires the builtin `LOG_DATE` index to be enabled on the ledger.
         - $ref: '#/components/parameters/ListFilter'
       responses:
         '200':
@@ -6585,7 +6578,7 @@ components:
         textual form:
 
           - transactions: decimal transaction id
-          - logs: decimal ledger-local log id
+          - logs: decimal global log sequence
           - audit entries: decimal audit sequence
           - accounts: address
           - ledgers and numscripts: name

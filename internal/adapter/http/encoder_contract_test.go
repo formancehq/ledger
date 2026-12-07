@@ -75,7 +75,7 @@ var jsonWriterFiles = map[string]bool{
 	"handlers_list_account_types.go": true, "handlers_list_accounts.go": true,
 	"handlers_list_all_ledgers.go": true, "handlers_list_audit_entries.go": true,
 	"handlers_list_bucket_indexes.go": true, "handlers_list_ledger_indexes.go": true,
-	"handlers_list_ledger_logs.go": true, "handlers_list_numscript_versions.go": true,
+	"handlers_list_global_logs.go": true, "handlers_list_numscript_versions.go": true,
 	"handlers_list_numscripts.go": true, "handlers_list_prepared_queries.go": true,
 	"handlers_list_signing_keys.go": true, "handlers_list_transactions.go": true,
 	"handlers_promote_ledger.go": true, "handlers_revert_transaction.go": true,

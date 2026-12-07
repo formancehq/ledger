@@ -17,7 +17,10 @@ func NewListCommand() *cobra.Command {
 		Use:     "list",
 		Aliases: cmdutil.ListAliases,
 		Short:   "List system logs",
-		Long: `List system log entries via gRPC streaming.
+		Long: `List system and ledger log entries globally by sequence via gRPC streaming.
+
+Without --ledger, logs from every ledger and system logs are included.
+--ledger is a deprecated alias for a ledger filter and intersects --filter.
 
 Filter fields (--filter), the same in the textual grammar and the JSON DSL:
 logId (==, ranges, between), date (RFC3339 or unix microseconds) and ledger.
@@ -34,7 +37,7 @@ Examples:
 		RunE:              runList,
 	}
 
-	cmdutil.AddLedgerFlag(cmd)
+	cmd.Flags().String(cmdutil.LedgerFlagName, "", "Deprecated alias for a ledger filter")
 	cmdutil.AddPaginationFlags(cmd, cmdutil.PaginationOptions{SupportsReverse: true})
 	cmdutil.AddFilterFlags(cmd, cmdutil.FilterOptions{
 		FilterHelp: `Filter expression: textual grammar ('date >= "2026-01-01T00:00:00Z"') or JSON DSL ('{"$gte":{"logId":100}}')`,

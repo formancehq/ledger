@@ -41,6 +41,8 @@ type Controller interface {
 	// may add further conditions (e.g. date ranges). Use a LogIdCondition in
 	// the filter for pagination.
 	ListLogs(ctx context.Context, ledgerName string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error)
+	// ListGlobalLogs pages all native logs by exclusive global sequence.
+	ListGlobalLogs(ctx context.Context, ledgerAlias string, afterSequence uint64, pageSize uint32, filter *commonpb.QueryFilter, reverse bool) (cursor.Cursor[*commonpb.Log], error)
 	GetLog(ctx context.Context, sequence uint64) (*commonpb.Log, error)
 
 	// Audit operations
