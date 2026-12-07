@@ -86,6 +86,12 @@ func TestFilterHelpExamplesAreValid(t *testing.T) {
 
 	var walk func(cmd *cobra.Command)
 	walk = func(cmd *cobra.Command) {
+		// Pebble's offline inspection commands use Pebble's own --filter
+		// syntax, not Ledger query filters. Their help is owned by Pebble.
+		if cmd.CommandPath() == "ledgerctl pebble" {
+			return
+		}
+
 		if cmd.LocalFlags().Lookup("filter") != nil {
 			path := cmd.CommandPath()
 			parse, ok := parsers[path]
