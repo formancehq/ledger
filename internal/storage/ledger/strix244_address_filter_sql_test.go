@@ -71,9 +71,9 @@ func TestStrix244AddressFilterPlaceholderConfusion(t *testing.T) {
 		"strix244:tango": {"marker": "decoy-victim-marker"},
 	}, now))
 
-	// Seed a third account carrying metadata whose VALUE equals an attacker
-	// payload, so any cross-wiring between the address literal and the
-	// metadata argument is visible.
+	// Seed a third account that has no `stage` metadata and matches none of
+	// the filters below. It widens the row set that a broken filter could
+	// return; no scenario expects it in the results.
 	tx2 := ledger.NewTransaction().
 		WithPostings(ledger.NewPosting("world", "strix244:tango", "USD", big.NewInt(100))).
 		WithTimestamp(now).
