@@ -41,6 +41,7 @@ func globalLogPredicate(filter *commonpb.QueryFilter, depth int) (func(*commonpb
 
 		return func(l *commonpb.Log) bool {
 			apply := l.GetPayload().GetApply()
+
 			return apply != nil && apply.GetLedgerName() == name
 		}, nil
 	case *commonpb.QueryFilter_LogId:
