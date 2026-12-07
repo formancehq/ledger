@@ -78,21 +78,35 @@ active job and clears it from terminal history. This adds fields to internal
 Raft messages without changing existing field numbers or the public gRPC
 backup request. The manifest format and restore path are unchanged.
 
-After `BackupNodeAffinity` activates on every member, Raft also holds the
-last published manifest and ETag per destination and the
-last SST inventory per executor node. Ordinary backups read the previous
-manifest and ETag from that committed state. They read object storage only to
-bootstrap an existing chain without a Raft record, or to reconcile a
-publication. A node's inventory is usable only when its local
+After `BackupNodeAffinity` activates on every member, Raft holds a bounded
+reference to the last published manifest and its ETag per destination, plus
+the last manifest reference per executor node. The referenced object is stored
+under a content-addressed key in the destination before its reference is
+committed. Each read checks the key, exact size, and SHA-256; a missing or
+corrupt object fails the backup rather than trusting an unverified inventory.
+Ordinary backups fetch this object to select the previous checkpoint and to
+reuse the executor's SST hashes. A referenced per-node inventory is used only
+for the same destination; another destination may need different credentials,
+so its executor falls back to local prehashes or hashing the checkpoint.
+Older inline Raft records remain readable.
+A node's inventory is usable only when its local
 `STORE_INCARNATION` sidecar matches the incarnation recorded with the backup.
 The sidecar survives process restarts and rotates before a checkpoint replaces
 `live/`. Node IDs and Pebble SST numbers alone do not identify bytes:
 `000010.sst` on two nodes can contain unrelated data. The inventory records a
 physical file namespace, not a cross-node content index.
 
-Both local and follower executors write the prepared result to a job-specific
-object. The coordinator commits `PublishIntent` with the prepared manifest,
-expected ETag and store incarnation before its conditional manifest write.
+Both local and follower executors write the prepared manifest to a
+content-addressed object and a small job-specific result containing its
+reference. The coordinator commits `PublishIntent` with this key, exact size,
+SHA-256, expected ETag and store incarnation before its conditional manifest
+write. The prepared object is retained because both a pending intent and the
+last published Raft record can refer to it; this version has no object pruning.
+Prepared manifests have a 1 GiB decode limit; the result rendezvous object
+remains below its 64 MiB limit because it carries only the reference and
+upload counters. The successor verifies the prepared bytes before deciding
+whether to complete or fence a pending publication. If the object is missing
+or corrupt, it leaves the destination occupied for a later recovery attempt.
 After publication it reads back the manifest and ETag, then commits `Complete`,
 updating the destination record and executor inventory in the same FSM batch as
 job termination. A crash after publication but before `Complete` leaves the
@@ -228,11 +242,15 @@ retention design before enabling pruning. Existing manifests without
 the hint. Restore ignores the hint.
 The Raft inventory capability needs no manifest migration: a legacy
 destination is read once from S3 and gets a Raft record on its next successful
-backup. Restore ignores the optional publication fence. The full prepared
-manifest is carried in one Raft intent; very large manifests can exceed the
-deployment's Raft proposal size limit. Such a backup fails before S3
-publication and leaves the previous restore point intact. The inventory will
-need chunking if this limit is reached in production.
+backup. Restore ignores the optional publication fence. The prepared manifest
+is written as a content-addressed object before its bounded reference enters
+Raft. Existing inline intents and published records remain readable. No
+published RC advertises `BackupNodeAffinity`, so a released RC activates it
+only after every voter runs this binary. Development clusters that already
+activated this capability with an earlier PR image must pause backups during
+the image rollout; the earlier image cannot apply a referenced intent. After
+a referenced record is committed, rolling back to that earlier image is not
+supported without restoring a checkpoint from before the rollout.
 
 ### Rollout and rollback
 

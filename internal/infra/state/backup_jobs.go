@@ -273,7 +273,7 @@ func (s *BackupJobsState) PublishIntent(batch *dal.WriteSession, intent *raftcmd
 	if job == nil {
 		return ErrBackupJobNotFound
 	}
-	if job.GetKind() != raftcmdpb.BackupKind_BACKUP_KIND_FULL || job.GetPublicationIntent() != nil || len(intent.GetManifestJson()) == 0 || intent.GetStoreIncarnation() == "" {
+	if job.GetKind() != raftcmdpb.BackupKind_BACKUP_KIND_FULL || job.GetPublicationIntent() != nil || (len(intent.GetManifestJson()) == 0 && (intent.GetPreparedManifestKey() == "" || len(intent.GetPreparedManifestSha256()) != 32 || intent.GetPreparedManifestSize() <= 0)) || intent.GetStoreIncarnation() == "" {
 		return errors.New("backup: invalid or duplicate publication intent")
 	}
 	intentCopy := intent.CloneVT()
@@ -334,10 +334,13 @@ func (s *BackupJobsState) Complete(
 			return nil, errors.New("backup: published manifest version is missing")
 		}
 		record := &raftcmdpb.BackupPublishedCheckpoint{
-			ManifestJson:     intent.GetManifestJson(),
-			ManifestVersion:  complete.GetManifestVersion(),
-			ExecutorNodeId:   job.GetExecutorNodeId(),
-			StoreIncarnation: intent.GetStoreIncarnation(),
+			ManifestJson:           intent.GetManifestJson(),
+			PreparedManifestKey:    intent.GetPreparedManifestKey(),
+			PreparedManifestSha256: intent.GetPreparedManifestSha256(),
+			PreparedManifestSize:   intent.GetPreparedManifestSize(),
+			ManifestVersion:        complete.GetManifestVersion(),
+			ExecutorNodeId:         job.GetExecutorNodeId(),
+			StoreIncarnation:       intent.GetStoreIncarnation(),
 		}
 		data, err := record.MarshalVT()
 		if err != nil {

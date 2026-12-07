@@ -199,11 +199,20 @@ func (c *Cleanup) reconcilePublicationWithStorage(ctx context.Context, job *raft
 		return err
 	}
 	intent := job.GetPublicationIntent()
+	prepared := intent.GetManifestJson() // Legacy inline intents remain recoverable.
+	if intent.GetPreparedManifestKey() != "" {
+		prepared, err = readPreparedManifest(ctx, storage, dst.GetBucketId(), intent.GetPreparedManifestKey(), intent.GetPreparedManifestSha256(), intent.GetPreparedManifestSize())
+		if err != nil {
+			// Without verified bytes we cannot distinguish a completed write from
+			// an old manifest. Retain the job and retry after storage recovers.
+			return fmt.Errorf("read committed publication intent: %w", err)
+		}
+	}
 	actual, err := json.Marshal(manifest)
 	if err != nil {
 		return err
 	}
-	if bytes.Equal(actual, intent.GetManifestJson()) {
+	if bytes.Equal(actual, prepared) {
 		var result backupinfra.Result
 		result.FilesUploaded = int(intent.GetFilesUploaded())       // #nosec G115 -- Successful upload counts are bounded by the manifest file count.
 		result.TotalFiles = int(intent.GetTotalFiles())             // #nosec G115 -- The intent count was produced from a checkpoint file count.
@@ -232,7 +241,7 @@ func (c *Cleanup) reconcilePublicationWithStorage(ctx context.Context, job *raft
 		if err != nil {
 			return err
 		}
-		if bytes.Equal(actual, intent.GetManifestJson()) {
+		if bytes.Equal(actual, prepared) {
 			return errors.New("publication won the race with the manifest fence; retry reconciliation")
 		}
 	}

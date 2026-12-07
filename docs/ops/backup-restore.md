@@ -323,9 +323,10 @@ The selected executor flushes memtables, then creates a **temporary Pebble check
 
 #### Step 2: Identify checkpoint objects
 
-The coordinator reads the last published manifest and ETag from Raft after
-the inventory capability activates. For an existing destination without a
-Raft record, it reads object storage once. The executor lists every checkpoint file and
+The coordinator reads the last published manifest reference and ETag from Raft
+after the inventory capability activates, then loads and verifies the referenced
+object. For an existing destination without a Raft record, it reads the current
+manifest from object storage. The executor lists every checkpoint file and
 hashes mutable files. A matching node-local SST filename and size can reuse
 its Raft-recorded hash only when the store incarnation matches. It lists destination
 objects; a cached hash whose object is missing is recomputed before upload.
@@ -337,8 +338,9 @@ SSTs are immutable, but files such as Pebble MANIFEST can grow under the same na
 #### Step 3: Upload and Manifest
 
 New files are uploaded to the storage backend. Once ID 7 activates,
-S3 and Azure executors, whether local or on a follower, write a job-specific
-prepared result to object storage. The leader commits a Raft publication
+S3 and Azure executors, whether local or on a follower, write a
+content-addressed prepared manifest and a small job-specific result with its
+key, size, and SHA-256 to object storage. The leader commits a Raft publication
 intent, conditionally replaces the manifest, reads back its ETag, and commits
 completion. On failover, the new leader completes a matching publication or
 fences the previous writer before releasing the job. A temporary object-store
@@ -415,7 +417,7 @@ sequenceDiagram
     Executor->>Pebble: Flush and create temporary checkpoint
     Executor->>Raft: Read own SST inventory
     Executor->>Storage: List and upload missing checkpoint objects
-    Executor->>Storage: Write prepared result
+    Executor->>Storage: Write prepared manifest and result reference
     Executor-->>Leader: Result available
     Leader->>Raft: Commit publication intent
     Leader->>Storage: Conditionally replace manifest

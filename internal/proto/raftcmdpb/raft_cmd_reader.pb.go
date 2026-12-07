@@ -6380,6 +6380,9 @@ type BackupPublicationIntentReader interface {
 	GetBytesUploaded() int64
 	GetSstBytesUploaded() int64
 	GetSstBytes() int64
+	GetPreparedManifestKey() string
+	GetPreparedManifestSha256() []byte
+	GetPreparedManifestSize() int64
 	Mutate() *BackupPublicationIntent
 }
 
@@ -6431,6 +6434,18 @@ func (r *backupPublicationIntentReadonly) GetSstBytesUploaded() int64 {
 
 func (r *backupPublicationIntentReadonly) GetSstBytes() int64 {
 	return (*BackupPublicationIntent)(r).GetSstBytes()
+}
+
+func (r *backupPublicationIntentReadonly) GetPreparedManifestKey() string {
+	return (*BackupPublicationIntent)(r).GetPreparedManifestKey()
+}
+
+func (r *backupPublicationIntentReadonly) GetPreparedManifestSha256() []byte {
+	return bytes.Clone((*BackupPublicationIntent)(r).GetPreparedManifestSha256())
+}
+
+func (r *backupPublicationIntentReadonly) GetPreparedManifestSize() int64 {
+	return (*BackupPublicationIntent)(r).GetPreparedManifestSize()
 }
 
 func (r *backupPublicationIntentReadonly) Mutate() *BackupPublicationIntent {
@@ -6494,6 +6509,9 @@ type BackupPublishedCheckpointReader interface {
 	GetManifestVersion() string
 	GetExecutorNodeId() uint64
 	GetStoreIncarnation() string
+	GetPreparedManifestKey() string
+	GetPreparedManifestSha256() []byte
+	GetPreparedManifestSize() int64
 	Mutate() *BackupPublishedCheckpoint
 }
 
@@ -6513,6 +6531,18 @@ func (r *backupPublishedCheckpointReadonly) GetExecutorNodeId() uint64 {
 
 func (r *backupPublishedCheckpointReadonly) GetStoreIncarnation() string {
 	return (*BackupPublishedCheckpoint)(r).GetStoreIncarnation()
+}
+
+func (r *backupPublishedCheckpointReadonly) GetPreparedManifestKey() string {
+	return (*BackupPublishedCheckpoint)(r).GetPreparedManifestKey()
+}
+
+func (r *backupPublishedCheckpointReadonly) GetPreparedManifestSha256() []byte {
+	return bytes.Clone((*BackupPublishedCheckpoint)(r).GetPreparedManifestSha256())
+}
+
+func (r *backupPublishedCheckpointReadonly) GetPreparedManifestSize() int64 {
+	return (*BackupPublishedCheckpoint)(r).GetPreparedManifestSize()
 }
 
 func (r *backupPublishedCheckpointReadonly) Mutate() *BackupPublishedCheckpoint {

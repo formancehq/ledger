@@ -2067,10 +2067,17 @@ func (m *BackupPublicationIntent) CloneVT() *BackupPublicationIntent {
 	r.BytesUploaded = m.BytesUploaded
 	r.SstBytesUploaded = m.SstBytesUploaded
 	r.SstBytes = m.SstBytes
+	r.PreparedManifestKey = m.PreparedManifestKey
+	r.PreparedManifestSize = m.PreparedManifestSize
 	if rhs := m.ManifestJson; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
 		r.ManifestJson = tmpBytes
+	}
+	if rhs := m.PreparedManifestSha256; rhs != nil {
+		tmpBytes := make([]byte, len(rhs))
+		copy(tmpBytes, rhs)
+		r.PreparedManifestSha256 = tmpBytes
 	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
@@ -2091,10 +2098,17 @@ func (m *BackupPublishedCheckpoint) CloneVT() *BackupPublishedCheckpoint {
 	r.ManifestVersion = m.ManifestVersion
 	r.ExecutorNodeId = m.ExecutorNodeId
 	r.StoreIncarnation = m.StoreIncarnation
+	r.PreparedManifestKey = m.PreparedManifestKey
+	r.PreparedManifestSize = m.PreparedManifestSize
 	if rhs := m.ManifestJson; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
 		r.ManifestJson = tmpBytes
+	}
+	if rhs := m.PreparedManifestSha256; rhs != nil {
+		tmpBytes := make([]byte, len(rhs))
+		copy(tmpBytes, rhs)
+		r.PreparedManifestSha256 = tmpBytes
 	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
@@ -6187,6 +6201,15 @@ func (this *BackupPublicationIntent) EqualVT(that *BackupPublicationIntent) bool
 	if this.SstBytes != that.SstBytes {
 		return false
 	}
+	if this.PreparedManifestKey != that.PreparedManifestKey {
+		return false
+	}
+	if string(this.PreparedManifestSha256) != string(that.PreparedManifestSha256) {
+		return false
+	}
+	if this.PreparedManifestSize != that.PreparedManifestSize {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -6213,6 +6236,15 @@ func (this *BackupPublishedCheckpoint) EqualVT(that *BackupPublishedCheckpoint) 
 		return false
 	}
 	if this.StoreIncarnation != that.StoreIncarnation {
+		return false
+	}
+	if this.PreparedManifestKey != that.PreparedManifestKey {
+		return false
+	}
+	if string(this.PreparedManifestSha256) != string(that.PreparedManifestSha256) {
+		return false
+	}
+	if this.PreparedManifestSize != that.PreparedManifestSize {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -11756,6 +11788,25 @@ func (m *BackupPublicationIntent) MarshalToSizedBufferVT(dAtA []byte) (int, erro
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.PreparedManifestSize != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.PreparedManifestSize))
+		i--
+		dAtA[i] = 0x78
+	}
+	if len(m.PreparedManifestSha256) > 0 {
+		i -= len(m.PreparedManifestSha256)
+		copy(dAtA[i:], m.PreparedManifestSha256)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.PreparedManifestSha256)))
+		i--
+		dAtA[i] = 0x72
+	}
+	if len(m.PreparedManifestKey) > 0 {
+		i -= len(m.PreparedManifestKey)
+		copy(dAtA[i:], m.PreparedManifestKey)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.PreparedManifestKey)))
+		i--
+		dAtA[i] = 0x6a
+	}
 	if m.SstBytes != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytes))
 		i--
@@ -11855,6 +11906,25 @@ func (m *BackupPublishedCheckpoint) MarshalToSizedBufferVT(dAtA []byte) (int, er
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.PreparedManifestSize != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.PreparedManifestSize))
+		i--
+		dAtA[i] = 0x38
+	}
+	if len(m.PreparedManifestSha256) > 0 {
+		i -= len(m.PreparedManifestSha256)
+		copy(dAtA[i:], m.PreparedManifestSha256)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.PreparedManifestSha256)))
+		i--
+		dAtA[i] = 0x32
+	}
+	if len(m.PreparedManifestKey) > 0 {
+		i -= len(m.PreparedManifestKey)
+		copy(dAtA[i:], m.PreparedManifestKey)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.PreparedManifestKey)))
+		i--
+		dAtA[i] = 0x2a
 	}
 	if len(m.StoreIncarnation) > 0 {
 		i -= len(m.StoreIncarnation)
@@ -15266,6 +15336,17 @@ func (m *BackupPublicationIntent) SizeVT() (n int) {
 	if m.SstBytes != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.SstBytes))
 	}
+	l = len(m.PreparedManifestKey)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	l = len(m.PreparedManifestSha256)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.PreparedManifestSize != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.PreparedManifestSize))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -15290,6 +15371,17 @@ func (m *BackupPublishedCheckpoint) SizeVT() (n int) {
 	l = len(m.StoreIncarnation)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	l = len(m.PreparedManifestKey)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	l = len(m.PreparedManifestSha256)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.PreparedManifestSize != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.PreparedManifestSize))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -28180,6 +28272,91 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
+		case 13:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PreparedManifestKey", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.PreparedManifestKey = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 14:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PreparedManifestSha256", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.PreparedManifestSha256 = append(m.PreparedManifestSha256[:0], dAtA[iNdEx:postIndex]...)
+			if m.PreparedManifestSha256 == nil {
+				m.PreparedManifestSha256 = []byte{}
+			}
+			iNdEx = postIndex
+		case 15:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PreparedManifestSize", wireType)
+			}
+			m.PreparedManifestSize = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.PreparedManifestSize |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -28348,6 +28525,91 @@ func (m *BackupPublishedCheckpoint) UnmarshalVT(dAtA []byte) error {
 			}
 			m.StoreIncarnation = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
+		case 5:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PreparedManifestKey", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.PreparedManifestKey = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 6:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PreparedManifestSha256", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.PreparedManifestSha256 = append(m.PreparedManifestSha256[:0], dAtA[iNdEx:postIndex]...)
+			if m.PreparedManifestSha256 == nil {
+				m.PreparedManifestSha256 = []byte{}
+			}
+			iNdEx = postIndex
+		case 7:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PreparedManifestSize", wireType)
+			}
+			m.PreparedManifestSize = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.PreparedManifestSize |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

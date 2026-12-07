@@ -770,6 +770,10 @@ message BackupPublicationIntent {
   int64 bytes_uploaded = 10;
   int64 sst_bytes_uploaded = 11;
   int64 sst_bytes = 12;
+  // Content-addressed prepared manifest, durable before this order is proposed.
+  string prepared_manifest_key = 13;
+  bytes prepared_manifest_sha256 = 14;
+  int64 prepared_manifest_size = 15;
 }
 
 // Last successfully published checkpoint for one destination or one executor.
@@ -779,6 +783,9 @@ message BackupPublishedCheckpoint {
   string manifest_version = 2;
   uint64 executor_node_id = 3;
   string store_incarnation = 4;
+  string prepared_manifest_key = 5;
+  bytes prepared_manifest_sha256 = 6;
+  int64 prepared_manifest_size = 7;
 }
 
 // BackupOrderFail moves the active entry to the history store with a

@@ -484,6 +484,22 @@ func TestBackupJobsState_PublicationIntentPersistsAndFencesFailure(t *testing.T)
 	require.Nil(t, s.PublishedByNode(8), "another node's SST numbers are unrelated")
 }
 
+func TestBackupJobsState_PublishedReferenceStaysBounded(t *testing.T) {
+	t.Parallel()
+	s := NewBackupJobsState()
+	_, _, err := s.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destA(), ExecutorNodeId: 7})
+	require.NoError(t, err)
+	intent := &raftcmdpb.BackupPublicationIntent{JobId: 42, PreparedManifestKey: "a/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 70 << 20, StoreIncarnation: "incarnation"}
+	require.NoError(t, s.PublishIntent(nil, intent))
+	_, err = s.Complete(nil, 101, &raftcmdpb.BackupOrderComplete{JobId: 42, ManifestVersion: "etag-1"}, 0)
+	require.NoError(t, err)
+	record := s.PublishedByDestination(destA())
+	require.Empty(t, record.GetManifestJson())
+	require.Equal(t, intent.GetPreparedManifestKey(), record.GetPreparedManifestKey())
+	require.Equal(t, intent.GetPreparedManifestSha256(), record.GetPreparedManifestSha256())
+	require.Equal(t, intent.GetPreparedManifestSize(), record.GetPreparedManifestSize())
+}
+
 func TestBackupJobsState_FencedFailureUpdatesDestinationWithoutNodeHashInventory(t *testing.T) {
 	t.Parallel()
 	s := NewBackupJobsState()

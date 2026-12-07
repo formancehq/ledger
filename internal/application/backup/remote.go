@@ -32,6 +32,9 @@ type BackupJobState interface {
 type remoteResult struct {
 	Token            ExecutorLease         `json:"token"`
 	Manifest         *backupinfra.Manifest `json:"manifest,omitempty"`
+	ManifestKey      string                `json:"manifestKey,omitempty"`
+	ManifestSHA256   []byte                `json:"manifestSha256,omitempty"`
+	ManifestSize     int64                 `json:"manifestSize,omitempty"`
 	Result           *backupinfra.Result   `json:"result,omitempty"`
 	StoreIncarnation string                `json:"storeIncarnation,omitempty"`
 	Error            string                `json:"error,omitempty"`
@@ -64,11 +67,38 @@ func readRemoteResult(ctx context.Context, storage backupinfra.Storage, bucketID
 	if result.Token != token {
 		return nil, fmt.Errorf("%w: wrong Raft generation", errInvalidRemoteResult)
 	}
+	if result.ManifestKey != "" {
+		manifestData, err := readPreparedManifest(ctx, storage, bucketID, result.ManifestKey, result.ManifestSHA256, result.ManifestSize)
+		if err != nil {
+			if errors.Is(err, errInvalidPreparedManifest) {
+				return nil, fmt.Errorf("%w: %w", errInvalidRemoteResult, err)
+			}
+
+			return nil, err
+		}
+		result.Manifest, err = backupinfra.DecodeManifest(manifestData)
+		if err != nil {
+			return nil, fmt.Errorf("%w: decode prepared manifest: %w", errInvalidRemoteResult, err)
+		}
+	}
 
 	return &result, nil
 }
 
 func writeRemoteResult(ctx context.Context, storage backupinfra.Storage, bucketID string, result remoteResult) error {
+	if result.Manifest != nil {
+		result.Manifest.ExecutorNodeID = result.Token.ExecutorNode
+		manifestData, err := json.Marshal(result.Manifest)
+		if err != nil {
+			return fmt.Errorf("marshal prepared manifest: %w", err)
+		}
+		result.ManifestKey, result.ManifestSHA256, result.ManifestSize, err = storePreparedManifest(ctx, storage, bucketID, manifestData)
+		if err != nil {
+			return err
+		}
+		// The rendezvous object stays small even when the SST inventory grows.
+		result.Manifest = nil
+	}
 	data, err := json.Marshal(result)
 	if err != nil {
 		return err

@@ -78,7 +78,13 @@ func TestPublishWithIntentCommitsBeforeManifestSwap(t *testing.T) {
 		intent := p.GetBatch().GetTechnicalUpdates()[0].GetBackupOrder().GetPublishIntent()
 		require.NotNil(t, intent)
 		require.Equal(t, uint64(42), intent.GetJobId())
-		_, _, err := backupinfra.ReadManifestVersioned(ctx, storage, backupinfra.ManifestKey("bucket"))
+		require.Empty(t, intent.GetManifestJson())
+		require.Len(t, intent.GetPreparedManifestSha256(), sha256.Size)
+		require.Less(t, p.SizeVT(), 64<<20)
+		preparedBytes, err := readPreparedManifest(ctx, storage, "bucket", intent.GetPreparedManifestKey(), intent.GetPreparedManifestSha256(), intent.GetPreparedManifestSize())
+		require.NoError(t, err)
+		require.Contains(t, string(preparedBytes), "000010.sst")
+		_, _, err = backupinfra.ReadManifestVersioned(ctx, storage, backupinfra.ManifestKey("bucket"))
 		require.NoError(t, err)
 		reader, err := storage.GetFile(ctx, backupinfra.ManifestKey("bucket"))
 		require.ErrorIs(t, err, backupinfra.ErrFileNotFound, "manifest must not exist before Raft intent")
@@ -98,6 +104,75 @@ func TestPublishWithIntentCommitsBeforeManifestSwap(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(7), published.ExecutorNodeID)
 	require.Equal(t, len(prepared.Checkpoint.Files), storage.checkpointGets, "each object must be checked once before the Raft intent")
+}
+
+func TestLargePreparedManifestStaysOutsideRaftAndResult(t *testing.T) {
+	storage := newRemoteStorage()
+	job, manifest := publicationTestJob(t, "")
+	manifest.Checkpoint.Timestamp = strings.Repeat("x", 65<<20)
+	for _, file := range manifest.Checkpoint.Files {
+		require.NoError(t, storage.PutFile(t.Context(), file.Key, bytes.NewReader([]byte("sst")), 3))
+	}
+	token := ExecutorLease{JobID: 42, StartIndex: 10, ExecutorNode: 7}
+	require.NoError(t, writeRemoteResult(t.Context(), storage, "bucket", remoteResult{Token: token, Manifest: manifest, Result: &backupinfra.Result{FilesUploaded: 1}, StoreIncarnation: "node-7-store"}))
+	reader, err := storage.GetFile(t.Context(), remoteObjectKey("bucket", token, "result.json"))
+	require.NoError(t, err)
+	resultBytes, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.NoError(t, reader.Close())
+	require.Less(t, len(resultBytes), 64<<20)
+	require.NotContains(t, string(resultBytes), `"manifest":`)
+	report, err := readRemoteResult(t.Context(), storage, "bucket", token)
+	require.NoError(t, err)
+	require.Equal(t, manifest.Checkpoint.Timestamp, report.Manifest.Checkpoint.Timestamp)
+	proposer := NewMockProposer(gomock.NewController(t))
+	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, p *raftcmdpb.Proposal) error {
+		intent := p.GetBatch().GetTechnicalUpdates()[0].GetBackupOrder().GetPublishIntent()
+		require.NotNil(t, intent)
+		require.Less(t, p.SizeVT(), 64<<20)
+		require.Empty(t, intent.GetManifestJson())
+
+		return nil
+	})
+	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry(), nil, nil)
+	_, _, err = o.publishWithIntent(t.Context(), storage, job.GetDestination(), &backupinfra.Manifest{}, "", 42, 7, report)
+	require.NoError(t, err)
+}
+
+func TestPublicationRecoveryRejectsCorruptPreparedManifest(t *testing.T) {
+	t.Parallel()
+	storage := newRemoteStorage()
+	job, manifest := publicationTestJob(t, "")
+	data := job.GetPublicationIntent().GetManifestJson()
+	key, digest, size, err := storePreparedManifest(t.Context(), storage, "bucket", data)
+	require.NoError(t, err)
+	job.PublicationIntent.ManifestJson = nil
+	job.PublicationIntent.PreparedManifestKey = key
+	job.PublicationIntent.PreparedManifestSha256 = digest
+	job.PublicationIntent.PreparedManifestSize = size
+	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey("bucket"), manifest))
+	require.NoError(t, storage.PutFile(t.Context(), key, bytes.NewReader([]byte("corrupt")), 7))
+	proposer := NewMockProposer(gomock.NewController(t))
+	require.ErrorContains(t, NewCleanup(nil, proposer, nil, nil, logging.Testing()).reconcilePublicationWithStorage(t.Context(), job, storage), "SHA-256 mismatch")
+}
+
+func TestPublicationRecoveryCompletesReferencedManifest(t *testing.T) {
+	t.Parallel()
+	storage := newRemoteStorage()
+	job, manifest := publicationTestJob(t, "")
+	key, digest, size, err := storePreparedManifest(t.Context(), storage, "bucket", job.GetPublicationIntent().GetManifestJson())
+	require.NoError(t, err)
+	job.PublicationIntent.ManifestJson = nil
+	job.PublicationIntent.PreparedManifestKey = key
+	job.PublicationIntent.PreparedManifestSha256 = digest
+	job.PublicationIntent.PreparedManifestSize = size
+	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey("bucket"), manifest))
+	proposer := NewMockProposer(gomock.NewController(t))
+	proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, p *raftcmdpb.Proposal) error {
+		require.NotNil(t, p.GetBatch().GetTechnicalUpdates()[0].GetBackupOrder().GetComplete())
+		return nil
+	})
+	require.NoError(t, NewCleanup(nil, proposer, nil, nil, logging.Testing()).reconcilePublicationWithStorage(t.Context(), job, storage))
 }
 
 func TestPublicationRecoveryFencesDelayedPreviousLeader(t *testing.T) {

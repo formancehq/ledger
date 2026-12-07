@@ -194,7 +194,7 @@ func (w *Worker) executeWithStorage(ctx context.Context, job *raftcmdpb.BackupJo
 	}()
 
 	name := fmt.Sprintf("backup-%016x", token.JobID)
-	incarnation, inventory, inventoryErr := nodeInventory(w.store, w.jobs, w.nodeID)
+	incarnation, inventory, inventoryErr := nodeInventory(ctx, w.store, storage, dst, w.jobs, w.nodeID)
 	var manifest *backupinfra.Manifest
 	var result *backupinfra.Result
 	runErr := inventoryErr

@@ -21,7 +21,9 @@
 package backup
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -385,8 +387,15 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 		if !ok {
 			return nil, errors.New("backup affinity capability active without Raft publication state")
 		}
-		if published := state.PublishedByDestination(dst); published != nil && len(published.GetManifestJson()) != 0 {
-			previous, err = backup.DecodeManifest(published.GetManifestJson())
+		if published := state.PublishedByDestination(dst); published != nil && (len(published.GetManifestJson()) != 0 || published.GetPreparedManifestKey() != "") {
+			manifestData := published.GetManifestJson()
+			if published.GetPreparedManifestKey() != "" {
+				manifestData, err = readPreparedManifest(ctx, storage, dst.GetBucketId(), published.GetPreparedManifestKey(), published.GetPreparedManifestSha256(), published.GetPreparedManifestSize())
+				if err != nil {
+					return nil, fmt.Errorf("read committed backup manifest: %w", err)
+				}
+			}
+			previous, err = backup.DecodeManifest(manifestData)
 			if err != nil {
 				return nil, fmt.Errorf("decode committed backup manifest: %w", err)
 			}
@@ -534,7 +543,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 		var incarnation string
 		var inventory map[string]backup.CheckpointFile
 		if inventoryMode {
-			incarnation, inventory, runErr = nodeInventory(o.store, o.jobs, o.nodeID)
+			incarnation, inventory, runErr = nodeInventory(runCtx, o.store, storage, dst, o.jobs, o.nodeID)
 		}
 		if runErr == nil {
 			manifest, result, runErr = backup.PrepareBackup(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName, incarnation, inventory)
@@ -621,10 +630,22 @@ func (o *Orchestrator) publishWithIntent(ctx context.Context, storage backup.Sto
 	report.Manifest.ExecutorNodeID = executor
 	data, err := json.Marshal(report.Manifest)
 	if err != nil {
-		return "", false, fmt.Errorf("marshal prepared manifest for Raft: %w", err)
+		return "", false, fmt.Errorf("marshal prepared manifest: %w", err)
+	}
+	key, digest, size := report.ManifestKey, report.ManifestSHA256, report.ManifestSize
+	if key == "" {
+		key, digest, size, err = storePreparedManifest(ctx, storage, dst.GetBucketId(), data)
+		if err != nil {
+			return "", false, err
+		}
+	} else {
+		actual := sha256.Sum256(data)
+		if err := preparedManifestIdentity(dst.GetBucketId(), key, digest, size); err != nil || int64(len(data)) != size || !bytes.Equal(actual[:], digest) {
+			return "", false, errors.New("prepared manifest changed after result publication")
+		}
 	}
 	intent := &raftcmdpb.BackupPublicationIntent{
-		JobId: jobID, ManifestJson: data, ExpectedManifestVersion: expectedVersion,
+		JobId: jobID, PreparedManifestKey: key, PreparedManifestSha256: digest, PreparedManifestSize: size, ExpectedManifestVersion: expectedVersion,
 		StoreIncarnation: report.StoreIncarnation,
 		FilesUploaded:    uint64(report.Result.FilesUploaded),    // #nosec G115 -- A successful upload count cannot be negative.
 		TotalFiles:       uint64(report.Result.TotalFiles),       // #nosec G115 -- A successful file count cannot be negative.
