@@ -349,22 +349,13 @@ new index-only token during a rolling upgrade, but mixed voters execute any
 accepted order identically. No capability ID or persisted migration is needed.
 
 Signature algorithm fields added to `RegisterSigningKeyOrder` and its audit log
-default to zero, which is the released Ed25519 encoding. Current admission
-rejects every nonzero registration algorithm, so it cannot produce a new
-committed key order. Mixed-version voters therefore apply all reachable
-registrations and existing audit entries identically. The versioned key prefix
-is only written by a nonzero order, and no such order is admitted in this
-change. A future nonzero key registration must have its own consensus-safe
-activation or an equivalent mandatory stopped-upgrade boundary before it can
-commit; it must also prove replay, rollback, and retained-proof compatibility.
-
-Request-audit proofs have a separate boundary: this change registers
-`SignedAuditAlgorithm`. A signed proposal with a nonzero selector declares that
-capability; the proposal guard waits for committed activation before submission.
-The declaration selects the algorithm-bound audit preimage during apply and
-replay; unmarked proposals retain the released preimage. This release has no
-nonzero request verifier, so currently admitted Ed25519 batches do not use the
-new preimage. The capability itself activates after every member advertises it.
+default to zero for Ed25519. All signing keys use one length-framed row and all
+signed audit entries bind the algorithm number, including zero. This change
+requires a stopped upgrade and a fresh schema-4 store; mixed-version voters
+cannot apply signed entries identically. No signing-specific capability ID is
+registered. Current admission rejects nonzero algorithms. A later algorithm
+requires its own consensus-safe activation or stopped boundary before its
+first key or signature commits.
 
 Removing `FailureDetails()` from uncommitted failures changes only Go types in
 order processing. Every committed entry applies identically on old and new
@@ -414,12 +405,9 @@ No capability ID, migration, wire revision, or stopped upgrade is needed.
 
 ### Allocating an ID
 
-`SignedAuditAlgorithm` is the declaration for an algorithm-bound request audit
-proof. Admission stamps it on a signed proposal with a nonzero algorithm
-selector. The proposal guard waits for committed activation and support from
-every member. Unmarked proposals retain the released audit preimage during
-mixed-version apply and historical replay; current Ed25519 proposals do not
-require the new declaration. This release adds no nonzero verifier.
+The signing-format replacement allocates no capability ID. Schema 4 rejects
+earlier stores, and deployment uses a stopped boundary instead of a
+mixed-version apply interval. This release adds no nonzero verifier.
 
 Append the constant at the end of the `iota` block in
 `internal/infra/capabilities/capabilities.go`, add it to `SupportedIDs()`, and

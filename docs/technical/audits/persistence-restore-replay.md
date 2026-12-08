@@ -68,14 +68,13 @@ admission or query behavior when a wrong restored value could remain latent.
 
 ### Signing-key format and recovery
 
-Ed25519 keys retain the legacy `SubGlobSigningKey` row. A nonzero-algorithm key
-uses the `SubGlobSigningKeyV2` (`0x1A`) row, which frames the algorithm, complete
-public key, and parent key ID. The audit must compare all three fields, not just
-the key ID or a 32-byte prefix. Current admission accepts only Ed25519; a test
+Every signing key uses the `SubGlobSigningKey` row, which frames the algorithm,
+complete public key and parent key ID. The audit must compare all three fields,
+including the full key bytes. Current admission accepts only Ed25519; a test
 may apply a synthetic nonzero-algorithm order through the FSM to exercise the
 future persisted format without making that algorithm available to clients.
 
-For restore evidence, register a versioned key and take a first checkpoint.
+For restore evidence, register a framed key and take a first checkpoint.
 Commit a revocation and replacement with distinct key bytes, then publish a
 second checkpoint to the same destination. Restore the second checkpoint through
 a production entry point. Compare the source and restored key IDs, algorithms,
@@ -85,18 +84,15 @@ gate. Replay the committed registration and revocation orders and compare the
 resulting key state and audit evidence with uninterrupted execution. Test that
 unsupported algorithms remain unavailable for new admission.
 
-Committed-history replay must retain the released signature sub-payload
-preimage for proposals without `SignedAuditAlgorithm`, including an opaque
-algorithm selector copied by an old leader. A marked proposal binds a nonzero
-selector in that sub-payload; Ed25519 adds no selector. The marker is included
-in the full audit hash preimage through the capability declaration. Compare
-audit evidence for marked and unmarked proposals separately after restore.
+Committed-history replay binds the algorithm number in every signed audit
+entry's sub-payload, including zero for Ed25519. Compare source and restored
+audit evidence under that single schema-4 preimage. An older persisted store
+must be rejected at boot without rewriting its key rows or audit history, and
+restore finalization must reject its checkpoint before preparation or publication.
 
-For decodable rows, recovery and listing reject a key ID present under both
-prefixes. A malformed legacy row is reported and skipped before duplicate
-detection; a same-ID versioned row can be returned. Treat this as altered
-storage outside the recovery guarantee, and do not claim that cross-prefix
-duplicate detection covers that case. The checker reports the malformed row.
+Recovery and listing read one signing-key prefix. A malformed row is reported
+and skipped; the checker reports it as an integrity error. This behavior does
+not make altered storage a supported recovery input.
 
 ## Dynamic checks and ownership
 

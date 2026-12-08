@@ -78,8 +78,8 @@ func (ks *KeyStore) HasKey(keyID string) bool {
 // an existing key ID, and this map is what the revocation cascade walks
 // (state.WriteSet.GetSigningKeyChildren). Keeping the stale edge would make that
 // cascade restart-dependent: every other representation of the parent drops it —
-// the persisted row (state.SaveSigningKey writes a bare public key when the
-// parent is empty), the store recovery rebuilds from those rows, the checker's replay (check.signingVerifier)
+// the persisted row (state.SaveSigningKey writes an empty parent in its framed
+// value), the store recovery rebuilds from those rows, the checker's replay (check.signingVerifier)
 // — so an un-restarted replica would cascade the reassigned key while a restarted
 // one would not, and the two would emit different
 // RevokedSigningKeyLog.cascadedKeyIds for the same order. That breaks invariants

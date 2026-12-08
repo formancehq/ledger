@@ -50,6 +50,13 @@ func TestCheckBootstrapSourceConfig(t *testing.T) {
 	batch = store.OpenWriteSession()
 	require.NoError(t, batch.SetProto(key, &commonpb.PersistedConfig{ClusterId: "source-cluster"}))
 	require.NoError(t, batch.Commit())
+	require.ErrorContains(t, checkBootstrapSourceConfig(store), "staged backup storage schema 0 is incompatible")
+
+	batch = store.OpenWriteSession()
+	require.NoError(t, batch.SetProto(key, &commonpb.PersistedConfig{
+		ClusterId: "source-cluster", StorageSchemaVersion: dal.CurrentStorageSchemaVersion,
+	}))
+	require.NoError(t, batch.Commit())
 	require.NoError(t, checkBootstrapSourceConfig(store))
 }
 

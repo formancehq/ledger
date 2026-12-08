@@ -32,9 +32,8 @@ func TestDiscoveryKeepsLegacyEd25519KeyAndListsAlgorithms(t *testing.T) {
 	}}
 	response, err := impl.Discovery(t.Context(), &servicepb.DiscoveryRequest{})
 	require.NoError(t, err)
-	require.Equal(t, signer.KeyID(), response.GetResponseSigning().GetKeyId())
 	require.Len(t, response.GetResponseSigningKeys(), 1)
-	require.Equal(t, response.GetResponseSigning(), response.GetResponseSigningKeys()[0])
+	require.Equal(t, signer.KeyID(), response.GetResponseSigningKeys()[0].GetKeyId())
 }
 
 // TestAdoptForwardedSnapshotIfTrusted_TrustsClusterInternal verifies that

@@ -3632,10 +3632,9 @@ func (x *ServerInfo) GetProtocolVersion() string {
 
 type DiscoveryResponse struct {
 	state               protoimpl.MessageState  `protogen:"open.v1"`
-	ResponseSigning     *ResponseSigningInfo    `protobuf:"bytes,1,opt,name=response_signing,json=responseSigning,proto3" json:"response_signing,omitempty"`               // Response signing config (nil if disabled)
 	ServerInfo          *ServerInfo             `protobuf:"bytes,2,opt,name=server_info,json=serverInfo,proto3" json:"server_info,omitempty"`                              // Server build metadata
 	ClusterPolicy       *commonpb.ClusterPolicy `protobuf:"bytes,3,opt,name=cluster_policy,json=clusterPolicy,proto3" json:"cluster_policy,omitempty"`                     // Committed policy (nil before initialization)
-	ResponseSigningKeys []*ResponseSigningInfo  `protobuf:"bytes,4,rep,name=response_signing_keys,json=responseSigningKeys,proto3" json:"response_signing_keys,omitempty"` // All available response algorithms; legacy field remains Ed25519
+	ResponseSigningKeys []*ResponseSigningInfo  `protobuf:"bytes,4,rep,name=response_signing_keys,json=responseSigningKeys,proto3" json:"response_signing_keys,omitempty"` // Available response algorithms
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -3668,13 +3667,6 @@ func (x *DiscoveryResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use DiscoveryResponse.ProtoReflect.Descriptor instead.
 func (*DiscoveryResponse) Descriptor() ([]byte, []int) {
 	return file_bucket_proto_rawDescGZIP(), []int{47}
-}
-
-func (x *DiscoveryResponse) GetResponseSigning() *ResponseSigningInfo {
-	if x != nil {
-		return x.ResponseSigning
-	}
-	return nil
 }
 
 func (x *DiscoveryResponse) GetServerInfo() *ServerInfo {
@@ -9520,13 +9512,12 @@ const file_bucket_proto_rawDesc = "" +
 	"build_date\x18\x03 \x01(\tR\tbuildDate\x12\x1d\n" +
 	"\n" +
 	"go_version\x18\x04 \x01(\tR\tgoVersion\x12)\n" +
-	"\x10protocol_version\x18\x05 \x01(\tR\x0fprotocolVersion\"\x9f\x02\n" +
-	"\x11DiscoveryResponse\x12F\n" +
-	"\x10response_signing\x18\x01 \x01(\v2\x1b.ledger.ResponseSigningInfoR\x0fresponseSigning\x123\n" +
+	"\x10protocol_version\x18\x05 \x01(\tR\x0fprotocolVersion\"\xef\x01\n" +
+	"\x11DiscoveryResponse\x123\n" +
 	"\vserver_info\x18\x02 \x01(\v2\x12.ledger.ServerInfoR\n" +
 	"serverInfo\x12<\n" +
 	"\x0ecluster_policy\x18\x03 \x01(\v2\x15.common.ClusterPolicyR\rclusterPolicy\x12O\n" +
-	"\x15response_signing_keys\x18\x04 \x03(\v2\x1b.ledger.ResponseSigningInfoR\x13responseSigningKeys\"\x7f\n" +
+	"\x15response_signing_keys\x18\x04 \x03(\v2\x1b.ledger.ResponseSigningInfoR\x13responseSigningKeysJ\x04\b\x01\x10\x02R\x10response_signing\"\x7f\n" +
 	"\x13ResponseSigningInfo\x12\x1d\n" +
 	"\n" +
 	"public_key\x18\x01 \x01(\fR\tpublicKey\x12\x15\n" +
@@ -10326,192 +10317,191 @@ var file_bucket_proto_depIdxs = []int32{
 	152, // 58: ledger.ListNumscriptVersionsRequest.read:type_name -> common.ReadOptions
 	161, // 59: ledger.ListNumscriptVersionsResponse.versions:type_name -> common.NumscriptVersionEntry
 	136, // 60: ledger.ScriptReference.vars:type_name -> ledger.ScriptReference.VarsEntry
-	54,  // 61: ledger.DiscoveryResponse.response_signing:type_name -> ledger.ResponseSigningInfo
-	52,  // 62: ledger.DiscoveryResponse.server_info:type_name -> ledger.ServerInfo
-	162, // 63: ledger.DiscoveryResponse.cluster_policy:type_name -> common.ClusterPolicy
-	54,  // 64: ledger.DiscoveryResponse.response_signing_keys:type_name -> ledger.ResponseSigningInfo
-	155, // 65: ledger.ResponseSigningInfo.algorithm:type_name -> signature.Algorithm
-	163, // 66: ledger.CreateTransactionPayload.postings:type_name -> common.Posting
-	164, // 67: ledger.CreateTransactionPayload.script:type_name -> common.Script
-	165, // 68: ledger.CreateTransactionPayload.timestamp:type_name -> common.Timestamp
-	137, // 69: ledger.CreateTransactionPayload.metadata:type_name -> ledger.CreateTransactionPayload.MetadataEntry
-	138, // 70: ledger.CreateTransactionPayload.account_metadata:type_name -> ledger.CreateTransactionPayload.AccountMetadataEntry
-	48,  // 71: ledger.CreateTransactionPayload.script_reference:type_name -> ledger.ScriptReference
-	164, // 72: ledger.ExecuteNumscriptPayload.script:type_name -> common.Script
-	48,  // 73: ledger.ExecuteNumscriptPayload.script_reference:type_name -> ledger.ScriptReference
-	165, // 74: ledger.ExecuteNumscriptPayload.timestamp:type_name -> common.Timestamp
-	139, // 75: ledger.ExecuteNumscriptPayload.metadata:type_name -> ledger.ExecuteNumscriptPayload.MetadataEntry
-	140, // 76: ledger.ExecuteNumscriptPayload.account_metadata:type_name -> ledger.ExecuteNumscriptPayload.AccountMetadataEntry
-	141, // 77: ledger.RevertTransactionPayload.metadata:type_name -> ledger.RevertTransactionPayload.MetadataEntry
-	55,  // 78: ledger.LedgerAction.create_transaction:type_name -> ledger.CreateTransactionPayload
-	166, // 79: ledger.LedgerAction.add_metadata:type_name -> common.SaveMetadataCommand
-	57,  // 80: ledger.LedgerAction.revert_transaction:type_name -> ledger.RevertTransactionPayload
-	167, // 81: ledger.LedgerAction.delete_metadata:type_name -> common.DeleteMetadataCommand
-	60,  // 82: ledger.LedgerAction.add_account_type:type_name -> ledger.AddAccountTypeRequest
-	61,  // 83: ledger.LedgerAction.remove_account_type:type_name -> ledger.RemoveAccountTypeRequest
-	62,  // 84: ledger.LedgerAction.set_default_enforcement_mode:type_name -> ledger.SetDefaultEnforcementModeRequest
-	56,  // 85: ledger.LedgerAction.execute_numscript:type_name -> ledger.ExecuteNumscriptPayload
-	58,  // 86: ledger.LedgerApplyRequest.action:type_name -> ledger.LedgerAction
-	168, // 87: ledger.LedgerApplyRequest.skippable_reasons:type_name -> common.ErrorReason
-	169, // 88: ledger.AddAccountTypeRequest.account_type:type_name -> common.AccountType
-	151, // 89: ledger.SetDefaultEnforcementModeRequest.enforcement_mode:type_name -> common.ChartEnforcementMode
-	151, // 90: ledger.SetDefaultEnforcementModeLedgerRequest.enforcement_mode:type_name -> common.ChartEnforcementMode
-	169, // 91: ledger.AddAccountTypeLedgerRequest.account_type:type_name -> common.AccountType
-	70,  // 92: ledger.GetPrimaryMetricsResponse.metrics:type_name -> ledger.PebbleMetrics
-	70,  // 93: ledger.GetSecondaryMetricsResponse.metrics:type_name -> ledger.PebbleMetrics
-	71,  // 94: ledger.PebbleMetrics.block_cache:type_name -> ledger.BlockCacheMetrics
-	72,  // 95: ledger.PebbleMetrics.compact:type_name -> ledger.CompactMetrics
-	73,  // 96: ledger.PebbleMetrics.flush:type_name -> ledger.FlushMetrics
-	74,  // 97: ledger.PebbleMetrics.mem_table:type_name -> ledger.MemTableMetrics
-	75,  // 98: ledger.PebbleMetrics.snapshots:type_name -> ledger.SnapshotsMetrics
-	76,  // 99: ledger.PebbleMetrics.table:type_name -> ledger.TableMetrics
-	77,  // 100: ledger.PebbleMetrics.table_cache:type_name -> ledger.TableCacheMetrics
-	78,  // 101: ledger.PebbleMetrics.wal:type_name -> ledger.WALMetrics
-	79,  // 102: ledger.PebbleMetrics.keys:type_name -> ledger.KeysMetrics
-	80,  // 103: ledger.PebbleMetrics.levels:type_name -> ledger.LevelMetrics
-	83,  // 104: ledger.CheckStoreEvent.error:type_name -> ledger.CheckStoreError
-	84,  // 105: ledger.CheckStoreEvent.progress:type_name -> ledger.CheckStoreProgress
-	1,   // 106: ledger.CheckStoreError.error_type:type_name -> ledger.CheckStoreErrorType
-	147, // 107: ledger.ListAuditEntriesRequest.options:type_name -> common.ListOptions
-	147, // 108: ledger.ListLogsRequest.options:type_name -> common.ListOptions
-	157, // 109: ledger.GetEventsSinksResponse.sinks:type_name -> common.SinkConfig
-	170, // 110: ledger.GetEventsSinksResponse.sink_statuses:type_name -> common.SinkStatus
-	142, // 111: ledger.GetMetadataSchemaStatusResponse.account_fields:type_name -> ledger.GetMetadataSchemaStatusResponse.AccountFieldsEntry
-	143, // 112: ledger.GetMetadataSchemaStatusResponse.transaction_fields:type_name -> ledger.GetMetadataSchemaStatusResponse.TransactionFieldsEntry
-	144, // 113: ledger.GetMetadataSchemaStatusResponse.ledger_fields:type_name -> ledger.GetMetadataSchemaStatusResponse.LedgerFieldsEntry
-	159, // 114: ledger.MetadataFieldStatus.declared_type:type_name -> common.MetadataType
-	99,  // 115: ledger.AnalyzeAccountsResponse.patterns:type_name -> ledger.AccountPattern
-	96,  // 116: ledger.AnalyzeAccountsEvent.progress:type_name -> ledger.AnalyzeProgress
-	95,  // 117: ledger.AnalyzeAccountsEvent.result:type_name -> ledger.AnalyzeAccountsResponse
-	96,  // 118: ledger.AnalyzeTransactionsEvent.progress:type_name -> ledger.AnalyzeProgress
-	102, // 119: ledger.AnalyzeTransactionsEvent.result:type_name -> ledger.AnalyzeTransactionsResponse
-	100, // 120: ledger.AccountPattern.segments:type_name -> ledger.PatternSegment
-	2,   // 121: ledger.PatternSegment.type:type_name -> ledger.PatternSegmentType
-	103, // 122: ledger.AnalyzeTransactionsResponse.flow_patterns:type_name -> ledger.FlowPattern
-	3,   // 123: ledger.FlowPattern.structure:type_name -> ledger.PostingStructure
-	104, // 124: ledger.FlowPattern.postings:type_name -> ledger.NormalizedPosting
-	105, // 125: ledger.FlowPattern.temporal:type_name -> ledger.TemporalStats
-	107, // 126: ledger.FlowPattern.volume_stats:type_name -> ledger.AssetVolumeStats
-	165, // 127: ledger.TemporalStats.first_seen:type_name -> common.Timestamp
-	165, // 128: ledger.TemporalStats.last_seen:type_name -> common.Timestamp
-	106, // 129: ledger.TemporalStats.peak_hours:type_name -> ledger.HourBucket
-	171, // 130: ledger.CreatePreparedQueryRequest.query:type_name -> common.PreparedQuery
-	172, // 131: ledger.UpdatePreparedQueryRequest.filter:type_name -> common.QueryFilter
-	173, // 132: ledger.UpdatePreparedQueryRequest.target:type_name -> common.QueryTarget
-	171, // 133: ledger.ListPreparedQueriesResponse.queries:type_name -> common.PreparedQuery
-	145, // 134: ledger.ExecutePreparedQueryRequest.parameters:type_name -> ledger.ExecutePreparedQueryRequest.ParametersEntry
-	174, // 135: ledger.ExecutePreparedQueryRequest.mode:type_name -> common.QueryMode
-	175, // 136: ledger.ExecutePreparedQueryResponse.cursor:type_name -> common.PreparedQueryCursor
-	176, // 137: ledger.ExecutePreparedQueryResponse.aggregate:type_name -> common.AggregateResult
-	119, // 138: ledger.GetIndexStatusResponse.indexes:type_name -> ledger.IndexEntry
-	160, // 139: ledger.GetIndexRequest.id:type_name -> common.IndexID
-	160, // 140: ledger.GetIndexEntryStatusRequest.id:type_name -> common.IndexID
-	177, // 141: ledger.IndexEntry.index:type_name -> common.Index
-	5,   // 142: ledger.ListIndexesRequest.scope:type_name -> ledger.ListIndexesRequest.Scope
-	172, // 143: ledger.AggregateVolumesRequest.filter:type_name -> common.QueryFilter
-	124, // 144: ledger.QueryProfile.root_iterator:type_name -> ledger.IteratorProfile
-	124, // 145: ledger.IteratorProfile.children:type_name -> ledger.IteratorProfile
-	158, // 146: ledger.InspectIndexRequest.target_type:type_name -> common.TargetType
-	4,   // 147: ledger.InspectIndexRequest.mode:type_name -> ledger.InspectIndexMode
-	127, // 148: ledger.InspectIndexResponse.distinct_values:type_name -> ledger.InspectDistinctValues
-	129, // 149: ledger.InspectIndexResponse.facets:type_name -> ledger.InspectFacets
-	130, // 150: ledger.InspectIndexResponse.summary:type_name -> ledger.InspectSummary
-	178, // 151: ledger.InspectDistinctValues.values:type_name -> common.MetadataValue
-	178, // 152: ledger.InspectFacet.value:type_name -> common.MetadataValue
-	128, // 153: ledger.InspectFacets.facets:type_name -> ledger.InspectFacet
-	178, // 154: ledger.InspectSummary.min:type_name -> common.MetadataValue
-	178, // 155: ledger.InspectSummary.max:type_name -> common.MetadataValue
-	169, // 156: ledger.CreateLedgerRequest.AccountTypesEntry.value:type_name -> common.AccountType
-	178, // 157: ledger.CreateLedgerRequest.MetadataEntry.value:type_name -> common.MetadataValue
-	178, // 158: ledger.SaveLedgerMetadataRequest.MetadataEntry.value:type_name -> common.MetadataValue
-	178, // 159: ledger.CreateTransactionPayload.MetadataEntry.value:type_name -> common.MetadataValue
-	179, // 160: ledger.CreateTransactionPayload.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	178, // 161: ledger.ExecuteNumscriptPayload.MetadataEntry.value:type_name -> common.MetadataValue
-	179, // 162: ledger.ExecuteNumscriptPayload.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	178, // 163: ledger.RevertTransactionPayload.MetadataEntry.value:type_name -> common.MetadataValue
-	93,  // 164: ledger.GetMetadataSchemaStatusResponse.AccountFieldsEntry.value:type_name -> ledger.MetadataFieldStatus
-	93,  // 165: ledger.GetMetadataSchemaStatusResponse.TransactionFieldsEntry.value:type_name -> ledger.MetadataFieldStatus
-	93,  // 166: ledger.GetMetadataSchemaStatusResponse.LedgerFieldsEntry.value:type_name -> ledger.MetadataFieldStatus
-	180, // 167: ledger.ExecutePreparedQueryRequest.ParametersEntry.value:type_name -> common.ParameterValue
-	181, // 168: ledger.allowed_skippable_reasons:extendee -> google.protobuf.FieldOptions
-	168, // 169: ledger.allowed_skippable_reasons:type_name -> common.ErrorReason
-	14,  // 170: ledger.BucketService.ListLedgers:input_type -> ledger.ListLedgersRequest
-	15,  // 171: ledger.BucketService.GetLedger:input_type -> ledger.GetLedgerRequest
-	6,   // 172: ledger.BucketService.GetAccount:input_type -> ledger.GetAccountRequest
-	7,   // 173: ledger.BucketService.GetTransaction:input_type -> ledger.GetTransactionRequest
-	9,   // 174: ledger.BucketService.ListTransactions:input_type -> ledger.ListTransactionsRequest
-	10,  // 175: ledger.BucketService.ListAccounts:input_type -> ledger.ListAccountsRequest
-	16,  // 176: ledger.BucketService.Apply:input_type -> ledger.ApplyRequest
-	66,  // 177: ledger.BucketService.GetPrimaryMetrics:input_type -> ledger.GetPrimaryMetricsRequest
-	68,  // 178: ledger.BucketService.GetSecondaryMetrics:input_type -> ledger.GetSecondaryMetricsRequest
-	81,  // 179: ledger.BucketService.CheckStore:input_type -> ledger.CheckStoreRequest
-	85,  // 180: ledger.BucketService.ListAuditEntries:input_type -> ledger.ListAuditEntriesRequest
-	86,  // 181: ledger.BucketService.GetAuditEntry:input_type -> ledger.GetAuditEntryRequest
-	89,  // 182: ledger.BucketService.GetEventsSinks:input_type -> ledger.GetEventsSinksRequest
-	87,  // 183: ledger.BucketService.ListLogs:input_type -> ledger.ListLogsRequest
-	88,  // 184: ledger.BucketService.GetLog:input_type -> ledger.GetLogRequest
-	30,  // 185: ledger.BucketService.ListSigningKeys:input_type -> ledger.ListSigningKeysRequest
-	31,  // 186: ledger.BucketService.GetSigningConfig:input_type -> ledger.GetSigningConfigRequest
-	51,  // 187: ledger.BucketService.Discovery:input_type -> ledger.DiscoveryRequest
-	91,  // 188: ledger.BucketService.GetMetadataSchemaStatus:input_type -> ledger.GetMetadataSchemaStatusRequest
-	94,  // 189: ledger.BucketService.AnalyzeAccounts:input_type -> ledger.AnalyzeAccountsRequest
-	101, // 190: ledger.BucketService.AnalyzeTransactions:input_type -> ledger.AnalyzeTransactionsRequest
-	111, // 191: ledger.BucketService.ListPreparedQueries:input_type -> ledger.ListPreparedQueriesRequest
-	113, // 192: ledger.BucketService.ExecutePreparedQuery:input_type -> ledger.ExecutePreparedQueryRequest
-	115, // 193: ledger.BucketService.GetIndexStatus:input_type -> ledger.GetIndexStatusRequest
-	117, // 194: ledger.BucketService.GetIndex:input_type -> ledger.GetIndexRequest
-	118, // 195: ledger.BucketService.GetIndexEntryStatus:input_type -> ledger.GetIndexEntryStatusRequest
-	120, // 196: ledger.BucketService.ListIndexes:input_type -> ledger.ListIndexesRequest
-	121, // 197: ledger.BucketService.GetLedgerStats:input_type -> ledger.GetLedgerStatsRequest
-	122, // 198: ledger.BucketService.AggregateVolumes:input_type -> ledger.AggregateVolumesRequest
-	43,  // 199: ledger.BucketService.GetNumscript:input_type -> ledger.GetNumscriptRequest
-	38,  // 200: ledger.BucketService.AnalyzeNumscript:input_type -> ledger.AnalyzeNumscriptRequest
-	44,  // 201: ledger.BucketService.ListNumscripts:input_type -> ledger.ListNumscriptsRequest
-	47,  // 202: ledger.BucketService.GetTemplateUsage:input_type -> ledger.GetTemplateUsageRequest
-	45,  // 203: ledger.BucketService.ListNumscriptVersions:input_type -> ledger.ListNumscriptVersionsRequest
-	125, // 204: ledger.BucketService.InspectIndex:input_type -> ledger.InspectIndexRequest
-	131, // 205: ledger.BucketService.Barrier:input_type -> ledger.BarrierRequest
-	182, // 206: ledger.BucketService.ListLedgers:output_type -> common.LedgerInfo
-	182, // 207: ledger.BucketService.GetLedger:output_type -> common.LedgerInfo
-	183, // 208: ledger.BucketService.GetAccount:output_type -> common.Account
-	8,   // 209: ledger.BucketService.GetTransaction:output_type -> ledger.GetTransactionResponse
-	146, // 210: ledger.BucketService.ListTransactions:output_type -> common.Transaction
-	183, // 211: ledger.BucketService.ListAccounts:output_type -> common.Account
-	18,  // 212: ledger.BucketService.Apply:output_type -> ledger.ApplyResponse
-	67,  // 213: ledger.BucketService.GetPrimaryMetrics:output_type -> ledger.GetPrimaryMetricsResponse
-	69,  // 214: ledger.BucketService.GetSecondaryMetrics:output_type -> ledger.GetSecondaryMetricsResponse
-	82,  // 215: ledger.BucketService.CheckStore:output_type -> ledger.CheckStoreEvent
-	184, // 216: ledger.BucketService.ListAuditEntries:output_type -> audit.AuditEntry
-	184, // 217: ledger.BucketService.GetAuditEntry:output_type -> audit.AuditEntry
-	90,  // 218: ledger.BucketService.GetEventsSinks:output_type -> ledger.GetEventsSinksResponse
-	156, // 219: ledger.BucketService.ListLogs:output_type -> common.Log
-	156, // 220: ledger.BucketService.GetLog:output_type -> common.Log
-	185, // 221: ledger.BucketService.ListSigningKeys:output_type -> common.SigningKey
-	32,  // 222: ledger.BucketService.GetSigningConfig:output_type -> ledger.GetSigningConfigResponse
-	53,  // 223: ledger.BucketService.Discovery:output_type -> ledger.DiscoveryResponse
-	92,  // 224: ledger.BucketService.GetMetadataSchemaStatus:output_type -> ledger.GetMetadataSchemaStatusResponse
-	97,  // 225: ledger.BucketService.AnalyzeAccounts:output_type -> ledger.AnalyzeAccountsEvent
-	98,  // 226: ledger.BucketService.AnalyzeTransactions:output_type -> ledger.AnalyzeTransactionsEvent
-	112, // 227: ledger.BucketService.ListPreparedQueries:output_type -> ledger.ListPreparedQueriesResponse
-	114, // 228: ledger.BucketService.ExecutePreparedQuery:output_type -> ledger.ExecutePreparedQueryResponse
-	116, // 229: ledger.BucketService.GetIndexStatus:output_type -> ledger.GetIndexStatusResponse
-	177, // 230: ledger.BucketService.GetIndex:output_type -> common.Index
-	119, // 231: ledger.BucketService.GetIndexEntryStatus:output_type -> ledger.IndexEntry
-	177, // 232: ledger.BucketService.ListIndexes:output_type -> common.Index
-	186, // 233: ledger.BucketService.GetLedgerStats:output_type -> common.LedgerStats
-	176, // 234: ledger.BucketService.AggregateVolumes:output_type -> common.AggregateResult
-	187, // 235: ledger.BucketService.GetNumscript:output_type -> common.NumscriptInfo
-	41,  // 236: ledger.BucketService.AnalyzeNumscript:output_type -> ledger.AnalyzeNumscriptResponse
-	187, // 237: ledger.BucketService.ListNumscripts:output_type -> common.NumscriptInfo
-	188, // 238: ledger.BucketService.GetTemplateUsage:output_type -> common.TemplateUsage
-	46,  // 239: ledger.BucketService.ListNumscriptVersions:output_type -> ledger.ListNumscriptVersionsResponse
-	126, // 240: ledger.BucketService.InspectIndex:output_type -> ledger.InspectIndexResponse
-	132, // 241: ledger.BucketService.Barrier:output_type -> ledger.BarrierResponse
-	206, // [206:242] is the sub-list for method output_type
-	170, // [170:206] is the sub-list for method input_type
-	169, // [169:170] is the sub-list for extension type_name
-	168, // [168:169] is the sub-list for extension extendee
-	0,   // [0:168] is the sub-list for field type_name
+	52,  // 61: ledger.DiscoveryResponse.server_info:type_name -> ledger.ServerInfo
+	162, // 62: ledger.DiscoveryResponse.cluster_policy:type_name -> common.ClusterPolicy
+	54,  // 63: ledger.DiscoveryResponse.response_signing_keys:type_name -> ledger.ResponseSigningInfo
+	155, // 64: ledger.ResponseSigningInfo.algorithm:type_name -> signature.Algorithm
+	163, // 65: ledger.CreateTransactionPayload.postings:type_name -> common.Posting
+	164, // 66: ledger.CreateTransactionPayload.script:type_name -> common.Script
+	165, // 67: ledger.CreateTransactionPayload.timestamp:type_name -> common.Timestamp
+	137, // 68: ledger.CreateTransactionPayload.metadata:type_name -> ledger.CreateTransactionPayload.MetadataEntry
+	138, // 69: ledger.CreateTransactionPayload.account_metadata:type_name -> ledger.CreateTransactionPayload.AccountMetadataEntry
+	48,  // 70: ledger.CreateTransactionPayload.script_reference:type_name -> ledger.ScriptReference
+	164, // 71: ledger.ExecuteNumscriptPayload.script:type_name -> common.Script
+	48,  // 72: ledger.ExecuteNumscriptPayload.script_reference:type_name -> ledger.ScriptReference
+	165, // 73: ledger.ExecuteNumscriptPayload.timestamp:type_name -> common.Timestamp
+	139, // 74: ledger.ExecuteNumscriptPayload.metadata:type_name -> ledger.ExecuteNumscriptPayload.MetadataEntry
+	140, // 75: ledger.ExecuteNumscriptPayload.account_metadata:type_name -> ledger.ExecuteNumscriptPayload.AccountMetadataEntry
+	141, // 76: ledger.RevertTransactionPayload.metadata:type_name -> ledger.RevertTransactionPayload.MetadataEntry
+	55,  // 77: ledger.LedgerAction.create_transaction:type_name -> ledger.CreateTransactionPayload
+	166, // 78: ledger.LedgerAction.add_metadata:type_name -> common.SaveMetadataCommand
+	57,  // 79: ledger.LedgerAction.revert_transaction:type_name -> ledger.RevertTransactionPayload
+	167, // 80: ledger.LedgerAction.delete_metadata:type_name -> common.DeleteMetadataCommand
+	60,  // 81: ledger.LedgerAction.add_account_type:type_name -> ledger.AddAccountTypeRequest
+	61,  // 82: ledger.LedgerAction.remove_account_type:type_name -> ledger.RemoveAccountTypeRequest
+	62,  // 83: ledger.LedgerAction.set_default_enforcement_mode:type_name -> ledger.SetDefaultEnforcementModeRequest
+	56,  // 84: ledger.LedgerAction.execute_numscript:type_name -> ledger.ExecuteNumscriptPayload
+	58,  // 85: ledger.LedgerApplyRequest.action:type_name -> ledger.LedgerAction
+	168, // 86: ledger.LedgerApplyRequest.skippable_reasons:type_name -> common.ErrorReason
+	169, // 87: ledger.AddAccountTypeRequest.account_type:type_name -> common.AccountType
+	151, // 88: ledger.SetDefaultEnforcementModeRequest.enforcement_mode:type_name -> common.ChartEnforcementMode
+	151, // 89: ledger.SetDefaultEnforcementModeLedgerRequest.enforcement_mode:type_name -> common.ChartEnforcementMode
+	169, // 90: ledger.AddAccountTypeLedgerRequest.account_type:type_name -> common.AccountType
+	70,  // 91: ledger.GetPrimaryMetricsResponse.metrics:type_name -> ledger.PebbleMetrics
+	70,  // 92: ledger.GetSecondaryMetricsResponse.metrics:type_name -> ledger.PebbleMetrics
+	71,  // 93: ledger.PebbleMetrics.block_cache:type_name -> ledger.BlockCacheMetrics
+	72,  // 94: ledger.PebbleMetrics.compact:type_name -> ledger.CompactMetrics
+	73,  // 95: ledger.PebbleMetrics.flush:type_name -> ledger.FlushMetrics
+	74,  // 96: ledger.PebbleMetrics.mem_table:type_name -> ledger.MemTableMetrics
+	75,  // 97: ledger.PebbleMetrics.snapshots:type_name -> ledger.SnapshotsMetrics
+	76,  // 98: ledger.PebbleMetrics.table:type_name -> ledger.TableMetrics
+	77,  // 99: ledger.PebbleMetrics.table_cache:type_name -> ledger.TableCacheMetrics
+	78,  // 100: ledger.PebbleMetrics.wal:type_name -> ledger.WALMetrics
+	79,  // 101: ledger.PebbleMetrics.keys:type_name -> ledger.KeysMetrics
+	80,  // 102: ledger.PebbleMetrics.levels:type_name -> ledger.LevelMetrics
+	83,  // 103: ledger.CheckStoreEvent.error:type_name -> ledger.CheckStoreError
+	84,  // 104: ledger.CheckStoreEvent.progress:type_name -> ledger.CheckStoreProgress
+	1,   // 105: ledger.CheckStoreError.error_type:type_name -> ledger.CheckStoreErrorType
+	147, // 106: ledger.ListAuditEntriesRequest.options:type_name -> common.ListOptions
+	147, // 107: ledger.ListLogsRequest.options:type_name -> common.ListOptions
+	157, // 108: ledger.GetEventsSinksResponse.sinks:type_name -> common.SinkConfig
+	170, // 109: ledger.GetEventsSinksResponse.sink_statuses:type_name -> common.SinkStatus
+	142, // 110: ledger.GetMetadataSchemaStatusResponse.account_fields:type_name -> ledger.GetMetadataSchemaStatusResponse.AccountFieldsEntry
+	143, // 111: ledger.GetMetadataSchemaStatusResponse.transaction_fields:type_name -> ledger.GetMetadataSchemaStatusResponse.TransactionFieldsEntry
+	144, // 112: ledger.GetMetadataSchemaStatusResponse.ledger_fields:type_name -> ledger.GetMetadataSchemaStatusResponse.LedgerFieldsEntry
+	159, // 113: ledger.MetadataFieldStatus.declared_type:type_name -> common.MetadataType
+	99,  // 114: ledger.AnalyzeAccountsResponse.patterns:type_name -> ledger.AccountPattern
+	96,  // 115: ledger.AnalyzeAccountsEvent.progress:type_name -> ledger.AnalyzeProgress
+	95,  // 116: ledger.AnalyzeAccountsEvent.result:type_name -> ledger.AnalyzeAccountsResponse
+	96,  // 117: ledger.AnalyzeTransactionsEvent.progress:type_name -> ledger.AnalyzeProgress
+	102, // 118: ledger.AnalyzeTransactionsEvent.result:type_name -> ledger.AnalyzeTransactionsResponse
+	100, // 119: ledger.AccountPattern.segments:type_name -> ledger.PatternSegment
+	2,   // 120: ledger.PatternSegment.type:type_name -> ledger.PatternSegmentType
+	103, // 121: ledger.AnalyzeTransactionsResponse.flow_patterns:type_name -> ledger.FlowPattern
+	3,   // 122: ledger.FlowPattern.structure:type_name -> ledger.PostingStructure
+	104, // 123: ledger.FlowPattern.postings:type_name -> ledger.NormalizedPosting
+	105, // 124: ledger.FlowPattern.temporal:type_name -> ledger.TemporalStats
+	107, // 125: ledger.FlowPattern.volume_stats:type_name -> ledger.AssetVolumeStats
+	165, // 126: ledger.TemporalStats.first_seen:type_name -> common.Timestamp
+	165, // 127: ledger.TemporalStats.last_seen:type_name -> common.Timestamp
+	106, // 128: ledger.TemporalStats.peak_hours:type_name -> ledger.HourBucket
+	171, // 129: ledger.CreatePreparedQueryRequest.query:type_name -> common.PreparedQuery
+	172, // 130: ledger.UpdatePreparedQueryRequest.filter:type_name -> common.QueryFilter
+	173, // 131: ledger.UpdatePreparedQueryRequest.target:type_name -> common.QueryTarget
+	171, // 132: ledger.ListPreparedQueriesResponse.queries:type_name -> common.PreparedQuery
+	145, // 133: ledger.ExecutePreparedQueryRequest.parameters:type_name -> ledger.ExecutePreparedQueryRequest.ParametersEntry
+	174, // 134: ledger.ExecutePreparedQueryRequest.mode:type_name -> common.QueryMode
+	175, // 135: ledger.ExecutePreparedQueryResponse.cursor:type_name -> common.PreparedQueryCursor
+	176, // 136: ledger.ExecutePreparedQueryResponse.aggregate:type_name -> common.AggregateResult
+	119, // 137: ledger.GetIndexStatusResponse.indexes:type_name -> ledger.IndexEntry
+	160, // 138: ledger.GetIndexRequest.id:type_name -> common.IndexID
+	160, // 139: ledger.GetIndexEntryStatusRequest.id:type_name -> common.IndexID
+	177, // 140: ledger.IndexEntry.index:type_name -> common.Index
+	5,   // 141: ledger.ListIndexesRequest.scope:type_name -> ledger.ListIndexesRequest.Scope
+	172, // 142: ledger.AggregateVolumesRequest.filter:type_name -> common.QueryFilter
+	124, // 143: ledger.QueryProfile.root_iterator:type_name -> ledger.IteratorProfile
+	124, // 144: ledger.IteratorProfile.children:type_name -> ledger.IteratorProfile
+	158, // 145: ledger.InspectIndexRequest.target_type:type_name -> common.TargetType
+	4,   // 146: ledger.InspectIndexRequest.mode:type_name -> ledger.InspectIndexMode
+	127, // 147: ledger.InspectIndexResponse.distinct_values:type_name -> ledger.InspectDistinctValues
+	129, // 148: ledger.InspectIndexResponse.facets:type_name -> ledger.InspectFacets
+	130, // 149: ledger.InspectIndexResponse.summary:type_name -> ledger.InspectSummary
+	178, // 150: ledger.InspectDistinctValues.values:type_name -> common.MetadataValue
+	178, // 151: ledger.InspectFacet.value:type_name -> common.MetadataValue
+	128, // 152: ledger.InspectFacets.facets:type_name -> ledger.InspectFacet
+	178, // 153: ledger.InspectSummary.min:type_name -> common.MetadataValue
+	178, // 154: ledger.InspectSummary.max:type_name -> common.MetadataValue
+	169, // 155: ledger.CreateLedgerRequest.AccountTypesEntry.value:type_name -> common.AccountType
+	178, // 156: ledger.CreateLedgerRequest.MetadataEntry.value:type_name -> common.MetadataValue
+	178, // 157: ledger.SaveLedgerMetadataRequest.MetadataEntry.value:type_name -> common.MetadataValue
+	178, // 158: ledger.CreateTransactionPayload.MetadataEntry.value:type_name -> common.MetadataValue
+	179, // 159: ledger.CreateTransactionPayload.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	178, // 160: ledger.ExecuteNumscriptPayload.MetadataEntry.value:type_name -> common.MetadataValue
+	179, // 161: ledger.ExecuteNumscriptPayload.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	178, // 162: ledger.RevertTransactionPayload.MetadataEntry.value:type_name -> common.MetadataValue
+	93,  // 163: ledger.GetMetadataSchemaStatusResponse.AccountFieldsEntry.value:type_name -> ledger.MetadataFieldStatus
+	93,  // 164: ledger.GetMetadataSchemaStatusResponse.TransactionFieldsEntry.value:type_name -> ledger.MetadataFieldStatus
+	93,  // 165: ledger.GetMetadataSchemaStatusResponse.LedgerFieldsEntry.value:type_name -> ledger.MetadataFieldStatus
+	180, // 166: ledger.ExecutePreparedQueryRequest.ParametersEntry.value:type_name -> common.ParameterValue
+	181, // 167: ledger.allowed_skippable_reasons:extendee -> google.protobuf.FieldOptions
+	168, // 168: ledger.allowed_skippable_reasons:type_name -> common.ErrorReason
+	14,  // 169: ledger.BucketService.ListLedgers:input_type -> ledger.ListLedgersRequest
+	15,  // 170: ledger.BucketService.GetLedger:input_type -> ledger.GetLedgerRequest
+	6,   // 171: ledger.BucketService.GetAccount:input_type -> ledger.GetAccountRequest
+	7,   // 172: ledger.BucketService.GetTransaction:input_type -> ledger.GetTransactionRequest
+	9,   // 173: ledger.BucketService.ListTransactions:input_type -> ledger.ListTransactionsRequest
+	10,  // 174: ledger.BucketService.ListAccounts:input_type -> ledger.ListAccountsRequest
+	16,  // 175: ledger.BucketService.Apply:input_type -> ledger.ApplyRequest
+	66,  // 176: ledger.BucketService.GetPrimaryMetrics:input_type -> ledger.GetPrimaryMetricsRequest
+	68,  // 177: ledger.BucketService.GetSecondaryMetrics:input_type -> ledger.GetSecondaryMetricsRequest
+	81,  // 178: ledger.BucketService.CheckStore:input_type -> ledger.CheckStoreRequest
+	85,  // 179: ledger.BucketService.ListAuditEntries:input_type -> ledger.ListAuditEntriesRequest
+	86,  // 180: ledger.BucketService.GetAuditEntry:input_type -> ledger.GetAuditEntryRequest
+	89,  // 181: ledger.BucketService.GetEventsSinks:input_type -> ledger.GetEventsSinksRequest
+	87,  // 182: ledger.BucketService.ListLogs:input_type -> ledger.ListLogsRequest
+	88,  // 183: ledger.BucketService.GetLog:input_type -> ledger.GetLogRequest
+	30,  // 184: ledger.BucketService.ListSigningKeys:input_type -> ledger.ListSigningKeysRequest
+	31,  // 185: ledger.BucketService.GetSigningConfig:input_type -> ledger.GetSigningConfigRequest
+	51,  // 186: ledger.BucketService.Discovery:input_type -> ledger.DiscoveryRequest
+	91,  // 187: ledger.BucketService.GetMetadataSchemaStatus:input_type -> ledger.GetMetadataSchemaStatusRequest
+	94,  // 188: ledger.BucketService.AnalyzeAccounts:input_type -> ledger.AnalyzeAccountsRequest
+	101, // 189: ledger.BucketService.AnalyzeTransactions:input_type -> ledger.AnalyzeTransactionsRequest
+	111, // 190: ledger.BucketService.ListPreparedQueries:input_type -> ledger.ListPreparedQueriesRequest
+	113, // 191: ledger.BucketService.ExecutePreparedQuery:input_type -> ledger.ExecutePreparedQueryRequest
+	115, // 192: ledger.BucketService.GetIndexStatus:input_type -> ledger.GetIndexStatusRequest
+	117, // 193: ledger.BucketService.GetIndex:input_type -> ledger.GetIndexRequest
+	118, // 194: ledger.BucketService.GetIndexEntryStatus:input_type -> ledger.GetIndexEntryStatusRequest
+	120, // 195: ledger.BucketService.ListIndexes:input_type -> ledger.ListIndexesRequest
+	121, // 196: ledger.BucketService.GetLedgerStats:input_type -> ledger.GetLedgerStatsRequest
+	122, // 197: ledger.BucketService.AggregateVolumes:input_type -> ledger.AggregateVolumesRequest
+	43,  // 198: ledger.BucketService.GetNumscript:input_type -> ledger.GetNumscriptRequest
+	38,  // 199: ledger.BucketService.AnalyzeNumscript:input_type -> ledger.AnalyzeNumscriptRequest
+	44,  // 200: ledger.BucketService.ListNumscripts:input_type -> ledger.ListNumscriptsRequest
+	47,  // 201: ledger.BucketService.GetTemplateUsage:input_type -> ledger.GetTemplateUsageRequest
+	45,  // 202: ledger.BucketService.ListNumscriptVersions:input_type -> ledger.ListNumscriptVersionsRequest
+	125, // 203: ledger.BucketService.InspectIndex:input_type -> ledger.InspectIndexRequest
+	131, // 204: ledger.BucketService.Barrier:input_type -> ledger.BarrierRequest
+	182, // 205: ledger.BucketService.ListLedgers:output_type -> common.LedgerInfo
+	182, // 206: ledger.BucketService.GetLedger:output_type -> common.LedgerInfo
+	183, // 207: ledger.BucketService.GetAccount:output_type -> common.Account
+	8,   // 208: ledger.BucketService.GetTransaction:output_type -> ledger.GetTransactionResponse
+	146, // 209: ledger.BucketService.ListTransactions:output_type -> common.Transaction
+	183, // 210: ledger.BucketService.ListAccounts:output_type -> common.Account
+	18,  // 211: ledger.BucketService.Apply:output_type -> ledger.ApplyResponse
+	67,  // 212: ledger.BucketService.GetPrimaryMetrics:output_type -> ledger.GetPrimaryMetricsResponse
+	69,  // 213: ledger.BucketService.GetSecondaryMetrics:output_type -> ledger.GetSecondaryMetricsResponse
+	82,  // 214: ledger.BucketService.CheckStore:output_type -> ledger.CheckStoreEvent
+	184, // 215: ledger.BucketService.ListAuditEntries:output_type -> audit.AuditEntry
+	184, // 216: ledger.BucketService.GetAuditEntry:output_type -> audit.AuditEntry
+	90,  // 217: ledger.BucketService.GetEventsSinks:output_type -> ledger.GetEventsSinksResponse
+	156, // 218: ledger.BucketService.ListLogs:output_type -> common.Log
+	156, // 219: ledger.BucketService.GetLog:output_type -> common.Log
+	185, // 220: ledger.BucketService.ListSigningKeys:output_type -> common.SigningKey
+	32,  // 221: ledger.BucketService.GetSigningConfig:output_type -> ledger.GetSigningConfigResponse
+	53,  // 222: ledger.BucketService.Discovery:output_type -> ledger.DiscoveryResponse
+	92,  // 223: ledger.BucketService.GetMetadataSchemaStatus:output_type -> ledger.GetMetadataSchemaStatusResponse
+	97,  // 224: ledger.BucketService.AnalyzeAccounts:output_type -> ledger.AnalyzeAccountsEvent
+	98,  // 225: ledger.BucketService.AnalyzeTransactions:output_type -> ledger.AnalyzeTransactionsEvent
+	112, // 226: ledger.BucketService.ListPreparedQueries:output_type -> ledger.ListPreparedQueriesResponse
+	114, // 227: ledger.BucketService.ExecutePreparedQuery:output_type -> ledger.ExecutePreparedQueryResponse
+	116, // 228: ledger.BucketService.GetIndexStatus:output_type -> ledger.GetIndexStatusResponse
+	177, // 229: ledger.BucketService.GetIndex:output_type -> common.Index
+	119, // 230: ledger.BucketService.GetIndexEntryStatus:output_type -> ledger.IndexEntry
+	177, // 231: ledger.BucketService.ListIndexes:output_type -> common.Index
+	186, // 232: ledger.BucketService.GetLedgerStats:output_type -> common.LedgerStats
+	176, // 233: ledger.BucketService.AggregateVolumes:output_type -> common.AggregateResult
+	187, // 234: ledger.BucketService.GetNumscript:output_type -> common.NumscriptInfo
+	41,  // 235: ledger.BucketService.AnalyzeNumscript:output_type -> ledger.AnalyzeNumscriptResponse
+	187, // 236: ledger.BucketService.ListNumscripts:output_type -> common.NumscriptInfo
+	188, // 237: ledger.BucketService.GetTemplateUsage:output_type -> common.TemplateUsage
+	46,  // 238: ledger.BucketService.ListNumscriptVersions:output_type -> ledger.ListNumscriptVersionsResponse
+	126, // 239: ledger.BucketService.InspectIndex:output_type -> ledger.InspectIndexResponse
+	132, // 240: ledger.BucketService.Barrier:output_type -> ledger.BarrierResponse
+	205, // [205:241] is the sub-list for method output_type
+	169, // [169:205] is the sub-list for method input_type
+	168, // [168:169] is the sub-list for extension type_name
+	167, // [167:168] is the sub-list for extension extendee
+	0,   // [0:167] is the sub-list for field type_name
 }
 
 func init() { file_bucket_proto_init() }

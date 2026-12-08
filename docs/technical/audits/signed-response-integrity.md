@@ -27,12 +27,10 @@ client action after verification. Check whether a path is reachable before
 calling a missing signature a product defect. A disabled verification flag is
 an explicit trust choice.
 
-For algorithm selection, distinguish a new server's pre-execution refusal of an
-unavailable nonzero signer from an old server that ignores the additive field.
-The latter can return a valid Ed25519 envelope or no signature; the client
-must require an envelope with the requested algorithm. When several signers
-are configured, compare each advertised key with an actual signature and
-keep the legacy Discovery field tied to Ed25519.
+For algorithm selection, verify that an unavailable nonzero signer is refused
+before execution. A client must require an envelope with its requested
+algorithm. When several signers are configured, compare each advertised key
+with an actual signature and verify each list entry's algorithm.
 
 The command-level regression oracle includes transaction set-metadata and
 delete-metadata acknowledgements and numscript save's returned name/version.

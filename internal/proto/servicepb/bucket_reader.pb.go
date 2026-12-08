@@ -3962,7 +3962,6 @@ func NewServerInfoListReader(s []*ServerInfo) ServerInfoListReader { return serv
 // DiscoveryResponseReader provides read-only access to DiscoveryResponse.
 // Call Mutate() to obtain a mutable clone.
 type DiscoveryResponseReader interface {
-	GetResponseSigning() ResponseSigningInfoReader
 	GetServerInfo() ServerInfoReader
 	GetClusterPolicy() commonpb.ClusterPolicyReader
 	GetResponseSigningKeys() ResponseSigningInfoListReader
@@ -3970,14 +3969,6 @@ type DiscoveryResponseReader interface {
 }
 
 type discoveryResponseReadonly DiscoveryResponse
-
-func (r *discoveryResponseReadonly) GetResponseSigning() ResponseSigningInfoReader {
-	v := (*DiscoveryResponse)(r).GetResponseSigning()
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
 
 func (r *discoveryResponseReadonly) GetServerInfo() ServerInfoReader {
 	v := (*DiscoveryResponse)(r).GetServerInfo()

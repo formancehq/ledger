@@ -278,10 +278,14 @@ const (
 
 // Global and cluster-persistent sub-prefixes. Existing sub-prefix numbers are
 // retained; the zone byte determines their restore lifetime.
+// CurrentStorageSchemaVersion fences the signing-key row and audit hash format.
+const CurrentStorageSchemaVersion uint32 = 4
+
 const (
-	SubGlobLastAppliedIndex      byte = 0x01
-	SubGlobLastAppliedTimestamp  byte = 0x02
-	SubGlobLedgerInfo            byte = 0x03
+	SubGlobLastAppliedIndex     byte = 0x01
+	SubGlobLastAppliedTimestamp byte = 0x02
+	SubGlobLedgerInfo           byte = 0x03
+	// SubGlobSigningKey stores one length-framed algorithm, public key and parent.
 	SubGlobSigningKey            byte = 0x04
 	SubGlobSigningConfig         byte = 0x05
 	SubGlobSinkCursor            byte = 0x06
@@ -339,10 +343,6 @@ const (
 	// SubGlobForceRemoveIntent stores the leader-local recovery intent before
 	// an unlogged force removal mutates Raft membership.
 	SubGlobForceRemoveIntent byte = 0x19
-	// SubGlobSigningKeyV2 stores algorithm-bound signing keys. It has a
-	// separate prefix because arbitrary Ed25519 public-key bytes make an
-	// in-value magic prefix ambiguous with the legacy key-row encoding.
-	SubGlobSigningKeyV2 byte = 0x1A
 )
 
 // ClusterTransient sub-prefixes (zone 0x07).

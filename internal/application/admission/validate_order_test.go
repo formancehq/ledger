@@ -1439,13 +1439,9 @@ func TestValidateOrder_MirrorIAMDoesNotReadPGSSLMODE(t *testing.T) {
 	}
 }
 
-// TestValidateOrderSigningKey pins EN-1515: the stored SubGlobSigningKey value
-// layout is [publicKey 32B][parentKeyID variable] (state.SaveSigningKey), and
-// the reader (query.ReadSigningKeys) splits at a hard-coded 32. Before this
-// gate, nothing on the server write path checked the public_key length —
-// admission copied the bytes verbatim, the FSM validated only the key ID —
-// so a raw gRPC client bypassing the CLI's client-side check could persist a
-// short row that panicked the boot-path reader.
+// TestValidateOrderSigningKey pins EN-1515: admission validates each public
+// key against its selected algorithm before the FSM stores the length-framed
+// row. A raw gRPC client cannot bypass the Ed25519 key-length requirement.
 func TestValidateOrderSigningKey(t *testing.T) {
 	t.Parallel()
 

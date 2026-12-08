@@ -394,6 +394,11 @@ func (s *RestoreServiceServerImpl) FinalizeRestore(ctx context.Context, _ *resto
 		if persisted == nil {
 			return nil, status.Error(codes.FailedPrecondition, "staged backup has no persisted config")
 		}
+		if persisted.GetStorageSchemaVersion() != dal.CurrentStorageSchemaVersion {
+			return nil, status.Errorf(codes.FailedPrecondition,
+				"staged backup storage schema %d is incompatible with required schema %d",
+				persisted.GetStorageSchemaVersion(), dal.CurrentStorageSchemaVersion)
+		}
 		s.mu.Lock()
 		s.sourceConfigChecked = true
 		s.mu.Unlock()

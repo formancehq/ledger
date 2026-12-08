@@ -81,7 +81,7 @@ the restart path, and maintenance mode (`SubGlobMaintenanceMode`, read into
 shared state on recovery by `recovery.go` and consulted before a write is
 accepted, with no `compare*` pass) — are tracked integrity gaps, not approved
 exemptions. The signing projections (`SubGlobSigningKey`,
-`SubGlobSigningKeyV2`, `SubGlobSigningConfig`) are verified by
+`SubGlobSigningConfig`) are verified by
 `signingVerifier` (`internal/application/check/signing.go`) against the
 chain-bound signing orders; maintenance mode has the identical shape and gap but
 is deliberately deferred.

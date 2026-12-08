@@ -9,7 +9,6 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -31,38 +30,28 @@ func TestCallerSnapshotPayloadPreservesRC1ScopeNames(t *testing.T) {
 	require.False(t, bytes.Contains(oldPayload, []byte("ledger:ReadTransaction")))
 }
 
-func TestSignaturePayloadBindsFutureAlgorithmWithoutChangingEd25519(t *testing.T) {
+func TestSignaturePayloadBindsAlgorithmForEverySignedEntry(t *testing.T) {
 	t.Parallel()
-	legacy := &signaturepb.SignedApplyBatch{
+	ed25519 := &signaturepb.SignedApplyBatch{
 		KeyId: "key", Signature: []byte("signature"), Payload: []byte("batch"),
 	}
-	legacyBytes := goldenBuildSignature(legacy)
-	require.Equal(t, legacyBytes, buildSignaturePayload(legacy, false))
+	ed25519Bytes := goldenBuildSignature(ed25519)
+	require.Equal(t, ed25519Bytes, buildSignaturePayload(ed25519))
 
 	future := &signaturepb.SignedApplyBatch{
-		KeyId: legacy.GetKeyId(), Signature: legacy.GetSignature(), Payload: legacy.GetPayload(),
+		KeyId: ed25519.GetKeyId(), Signature: ed25519.GetSignature(), Payload: ed25519.GetPayload(),
 		Algorithm: signaturepb.Algorithm(1),
 	}
-	require.Equal(t, legacyBytes, buildSignaturePayload(future, false), "unmarked entries keep the released preimage")
-	want := append(bytes.Clone(legacyBytes), 0, 0, 0, 1)
-	require.Equal(t, want, buildSignaturePayload(future, true))
-	require.Equal(t, legacyBytes, buildSignaturePayload(legacy, true))
+	require.Equal(t, goldenBuildSignature(future), buildSignaturePayload(future))
+	require.NotEqual(t, ed25519Bytes, buildSignaturePayload(future))
 
 	entry := &auditpb.AuditEntry{Sequence: 1, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{}}, Signature: future}
-	unmarked, err := BuildHashedHeaderPayload(entry)
+	futureHeader, err := BuildHashedHeaderPayload(entry)
 	require.NoError(t, err)
-	entry.Signature = legacy
-	legacyHeader, err := BuildHashedHeaderPayload(entry)
+	entry.Signature = ed25519
+	ed25519Header, err := BuildHashedHeaderPayload(entry)
 	require.NoError(t, err)
-	require.Equal(t, legacyHeader, unmarked)
-	entry.Signature = future
-	entry.RequiredCapabilities = []uint32{uint32(capabilities.SignedAuditAlgorithm)}
-	marked, err := BuildHashedHeaderPayload(entry)
-	require.NoError(t, err)
-	entry.Signature = legacy
-	markedEd25519, err := BuildHashedHeaderPayload(entry)
-	require.NoError(t, err)
-	require.NotEqual(t, markedEd25519, marked)
+	require.NotEqual(t, ed25519Header, futureHeader)
 }
 
 // TestHashChain_Envelope_Golden pins the WHOLE chain spec — both the
@@ -460,6 +449,7 @@ func goldenBuildSignature(sb *signaturepb.SignedApplyBatch) []byte {
 	buf = goldenLenString(buf, sb.GetKeyId())
 	buf = goldenLenBytes(buf, sb.GetSignature())
 	buf = goldenLenBytes(buf, sb.GetPayload())
+	buf = goldenU32(buf, uint32(sb.GetAlgorithm()))
 
 	return buf
 }

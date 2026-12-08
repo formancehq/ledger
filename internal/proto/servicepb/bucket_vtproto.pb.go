@@ -1221,7 +1221,6 @@ func (m *DiscoveryResponse) CloneVT() *DiscoveryResponse {
 		return (*DiscoveryResponse)(nil)
 	}
 	r := new(DiscoveryResponse)
-	r.ResponseSigning = m.ResponseSigning.CloneVT()
 	r.ServerInfo = m.ServerInfo.CloneVT()
 	r.ClusterPolicy = m.ClusterPolicy.CloneVT()
 	if rhs := m.ResponseSigningKeys; rhs != nil {
@@ -5086,9 +5085,6 @@ func (this *DiscoveryResponse) EqualVT(that *DiscoveryResponse) bool {
 	if this == that {
 		return true
 	} else if this == nil || that == nil {
-		return false
-	}
-	if !this.ResponseSigning.EqualVT(that.ResponseSigning) {
 		return false
 	}
 	if !this.ServerInfo.EqualVT(that.ServerInfo) {
@@ -11145,16 +11141,6 @@ func (m *DiscoveryResponse) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
 		dAtA[i] = 0x12
-	}
-	if m.ResponseSigning != nil {
-		size, err := m.ResponseSigning.MarshalToSizedBufferVT(dAtA[:i])
-		if err != nil {
-			return 0, err
-		}
-		i -= size
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-		i--
-		dAtA[i] = 0xa
 	}
 	return len(dAtA) - i, nil
 }
@@ -17462,10 +17448,6 @@ func (m *DiscoveryResponse) SizeVT() (n int) {
 	}
 	var l int
 	_ = l
-	if m.ResponseSigning != nil {
-		l = m.ResponseSigning.SizeVT()
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
 	if m.ServerInfo != nil {
 		l = m.ServerInfo.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
@@ -26464,42 +26446,6 @@ func (m *DiscoveryResponse) UnmarshalVT(dAtA []byte) error {
 			return fmt.Errorf("proto: DiscoveryResponse: illegal tag %d (wire type %d)", fieldNum, wire)
 		}
 		switch fieldNum {
-		case 1:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field ResponseSigning", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			if m.ResponseSigning == nil {
-				m.ResponseSigning = &ResponseSigningInfo{}
-			}
-			if err := m.ResponseSigning.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-				return err
-			}
-			iNdEx = postIndex
 		case 2:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ServerInfo", wireType)

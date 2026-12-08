@@ -31,7 +31,7 @@ func TestSigningVerifierChecksVersionedKeyAlgorithm(t *testing.T) {
 	verifier.applyOrder(order)
 	write := func(algorithm signaturepb.Algorithm) {
 		batch := store.OpenWriteSession()
-		require.NoError(t, state.SaveVersionedSigningKey(batch, "future", keystore.PublicKey{
+		require.NoError(t, state.SaveSigningKey(batch, "future", keystore.PublicKey{
 			Algorithm: algorithm, Bytes: keyBytes,
 		}, ""))
 		require.NoError(t, batch.Commit())
@@ -63,7 +63,7 @@ func writeSigningKey(t *testing.T, store *dal.Store, keyID string, publicKey []b
 	t.Helper()
 
 	batch := store.OpenWriteSession()
-	require.NoError(t, state.SaveSigningKey(batch, keyID, publicKey, parentKeyID))
+	require.NoError(t, state.SaveSigningKey(batch, keyID, keystore.PublicKey{Bytes: publicKey}, parentKeyID))
 	require.NoError(t, batch.Commit())
 }
 
@@ -557,7 +557,7 @@ func TestSigningVerifier_Compare(t *testing.T) {
 				servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH,
 			},
 			wantSubstrings: [][]string{
-				{"root", "undecodable", "shorter than an Ed25519 public key", "3"},
+				{"root", "undecodable", "invalid signing key row", "3"},
 				{"root", "missing from the store"},
 			},
 		},

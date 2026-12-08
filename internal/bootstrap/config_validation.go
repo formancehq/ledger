@@ -17,11 +17,11 @@ import (
 )
 
 // CurrentStorageSchemaVersion is the storage schema version that this binary
-// expects. Schema 3 atomically splits schema 2's policy into configuration and
-// capability state during the coordinated stopped upgrade. Schema 2 is the
-// v3.0.0-rc.1 baseline and requires the once-committed audit key.
+// expects. Schema 4 uses one length-framed signing-key row and an
+// algorithm-bound audit preimage. Earlier schemas are intentionally rejected;
+// their signing history cannot be replayed under this contract.
 // The old ZoneGlobal boot anchor is rejected before the current layout is read.
-const CurrentStorageSchemaVersion uint32 = 3
+const CurrentStorageSchemaVersion = dal.CurrentStorageSchemaVersion
 
 // SchemaVersionError is returned when the persisted storage schema version is
 // incompatible with the running binary. This is NOT bypassable with
@@ -72,23 +72,6 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 		return migrateControlState(store, current)
 	}
 
-	// Backfill StorageSchemaVersion for configs persisted before this field existed.
-	// Treat version 0 as version 1 (the schema that existed before versioning was added).
-	needsBackfill := false
-
-	if persisted.GetStorageSchemaVersion() == 0 {
-		persisted.StorageSchemaVersion = 1
-		needsBackfill = true
-
-		logger.Infof("Backfilling storage-schema-version=1 into persisted config")
-	}
-
-	if needsBackfill {
-		if err := persistConfig(store, persisted); err != nil {
-			return fmt.Errorf("backfilling persisted config: %w", err)
-		}
-	}
-
 	// Schema version check — never bypassable, even with --unsafe-skip-config-validation.
 	if persisted.GetStorageSchemaVersion() > current.GetStorageSchemaVersion() {
 		return &SchemaVersionError{
@@ -98,7 +81,7 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 		}
 	}
 
-	if persisted.GetStorageSchemaVersion() < current.GetStorageSchemaVersion() && persisted.GetStorageSchemaVersion() != 2 {
+	if persisted.GetStorageSchemaVersion() < current.GetStorageSchemaVersion() {
 		return &SchemaVersionError{
 			Persisted: persisted.GetStorageSchemaVersion(),
 			Current:   current.GetStorageSchemaVersion(),
@@ -146,15 +129,12 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 		return mismatches[0]
 	}
 
-	if persisted.GetStorageSchemaVersion() == 2 {
-		return migrateControlState(store, current)
-	}
 	policy, err := dal.ReadProto[*commonpb.ClusterPolicy](store, []byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy})
 	if err != nil {
 		return err
 	}
 	if policy == nil {
-		return errors.New("schema 3 is missing its cluster policy")
+		return errors.New("schema 4 is missing its cluster policy")
 	}
 
 	return nil

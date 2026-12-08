@@ -828,14 +828,12 @@ func (x *ServerInfo) MarshalJSON() ([]byte, error) {
 
 func (x *DiscoveryResponse) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
-		ResponseSigning     any `json:"responseSigning,omitempty,omitzero"`
 		ServerInfo          any `json:"serverInfo,omitempty,omitzero"`
 		ClusterPolicy       any `json:"clusterPolicy,omitempty,omitzero"`
 		ResponseSigningKeys any `json:"responseSigningKeys"`
 	}{
-		ResponseSigning: x.ResponseSigning,
-		ServerInfo:      x.ServerInfo,
-		ClusterPolicy:   x.ClusterPolicy,
+		ServerInfo:    x.ServerInfo,
+		ClusterPolicy: x.ClusterPolicy,
 		ResponseSigningKeys: func() any {
 			if x.ResponseSigningKeys == nil {
 				return []any{}

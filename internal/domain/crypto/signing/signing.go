@@ -42,8 +42,7 @@ func verifierFor(algorithm signaturepb.Algorithm) (verifier, bool) {
 	}
 }
 
-// Supported reports algorithms with an implemented verifier. Zero is Ed25519
-// so envelopes written by v3.0 remain valid without rewriting.
+// Supported reports algorithms with an implemented verifier.
 func Supported(algorithm signaturepb.Algorithm) bool {
 	_, ok := verifierFor(algorithm)
 

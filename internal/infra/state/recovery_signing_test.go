@@ -6,18 +6,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// TestRecoverState_SurvivesMalformedSigningKeyRow is the boot-path regression
-// test for the length guard in query.ReadSigningKeys.
-//
-// Before the guard, recovery sliced value[:ed25519.PublicKeySize] on every
-// SubGlobSigningKey row it read. Go bounds-checks that slice expression before
-// the copy, so a row shorter than 32 bytes panicked — and since signing key rows
-// are written through Raft, every replica held the same row and crash-looped
-// together. The length check was also written after the slice, so it could never
-// have fired.
+// TestRecoverState_SurvivesMalformedSigningKeyRow covers a truncated framed
+// signing-key row in the boot-time reader.
 //
 // The assertion that matters is that boot completes and the decodable keys still
 // load: dropping the malformed row silently would stop authorizing requests
@@ -34,7 +28,7 @@ func TestRecoverState_SurvivesMalformedSigningKeyRow(t *testing.T) {
 	}
 
 	batch := dataStore.OpenWriteSession()
-	require.NoError(t, SaveSigningKey(batch, "good-key", good, ""))
+	require.NoError(t, SaveSigningKey(batch, "good-key", keystore.PublicKey{Bytes: good}, ""))
 
 	// Written raw rather than through SaveSigningKey, which always emits a full
 	// public key: a short value can only come from disk corruption or tampering,

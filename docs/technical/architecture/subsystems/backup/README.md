@@ -7,6 +7,11 @@ under a destination namespace (`bucket-id`). Each successful backup replaces the
 current manifest. A destination has one current restore point; Kubernetes
 `BackupRun` retention does not retain object-store history.
 
+Schema-4 restore finalization requires a schema-4 persisted configuration in
+the staged checkpoint. It rejects older checkpoints before preparing or
+publishing them; older signed proofs cannot be replayed under the new audit
+hash format.
+
 The leader proposes a `BackupOrder.Start` through Raft before it starts work.
 The FSM reserves a destination slot keyed by `CanonicalDestinationKey`; another
 backup of the same destination is rejected. The leader cancels its executor on

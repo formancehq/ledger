@@ -4,6 +4,9 @@ Kubernetes operator for deploying and managing high-availability [Formance Ledge
 
 The embedded operator requires a complete StatefulSet stop when an image
 upgrade crosses one of its listed release boundaries (`mandatoryStopVersions`).
+The signing schema-4 boundary is different: RC.7 requires a fresh cluster, so
+the controller rejects an RC.6-to-RC.7 image update on an existing StatefulSet
+before changing resources. See the [schema-4 boundary](../../docs/ops/upgrades.md#signing-schema-4-boundary-next-rc).
 The [server upgrade guide](../../docs/ops/upgrades.md#release-requirement-from-v300-rc1)
 lists each boundary and why it needs a stop. At such a boundary the operator
 uses the drain barrier to stop writes and wait for durable replication,

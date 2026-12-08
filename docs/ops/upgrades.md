@@ -19,6 +19,23 @@ fresh-volume cutover of its own. Persisted, Raft, snapshot, backup, and audit
 formats stay the same. Published Ledger HTTP and gRPC contracts are unchanged,
 including gRPC protocol revision 40.
 
+## Signing schema-4 boundary (next RC)
+
+The next RC deliberately replaces the signing-key row and signed audit hash
+formats. It requires a fresh schema-4 store. Startup rejects schemas 0–3
+before changing their persisted configuration; it does not migrate committed
+business data, audit history, cluster state or checkpoints from those schemas.
+The Operator rejects RC.6-to-RC.7 image upgrades on an existing StatefulSet
+before changing cluster resources. Provision a new cluster with empty volumes;
+do not mix it with older voters or restore an older checkpoint into it.
+Rollback on schema-4 volumes is
+unsupported. Retain the old volumes and their matching binary separately if
+the previous RC must remain available. This is a maintainer-approved exception
+to the forward-upgrade and historical-proof requirements below for this RC.
+Clients must also switch Discovery response-signing reads from the removed
+singular `response_signing` field to `response_signing_keys`. The protocol
+revision remains 40, so coordinate the client rollout with the fresh cluster.
+
 ## Granular index scopes
 
 New `ledger:ReadIndexes` grants ledger-targeted and bucket-wide index
@@ -342,15 +359,6 @@ keep those flags unchanged during the binary rollout.
 metadata deletes and reverts; unmarked historical changes keep the insertion
 date.
 
-This target binary also registers `SignedAuditAlgorithm`. It changes no current
-Ed25519 audit preimage: a proposal without this marker uses the released
-signature hash format. No nonzero request algorithm is enabled in this release.
-Before enabling one in a later release, every member must advertise this
-capability and its activation must commit. A nonzero-algorithm proposal then
-carries the marker, which selects the algorithm-bound audit preimage during
-apply and historical replay. Do not send nonzero selectors during the binary
-rollout.
-
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Legacy technical configuration proceeds
 independently until `UnifiedClusterConfig` activates. Subsequent technical
@@ -371,9 +379,7 @@ UPGRADE_TRANSITION=rc4-to-rc5 RELEASE_BRANCH=release/v3.0 just test-release-oper
 This builds the exact release-branch target locally and exercises retained PVCs,
 non-empty replay, drain release, and integrity checks. It does not publish a release.
 
-Binary rollback to RC.4 closes at migration commit, before activation. Once
-`SignedAuditAlgorithm` activates, rollback to any binary that does not support
-that capability is also unsafe, even while all signatures remain Ed25519. A failed
+Binary rollback to RC.4 closes at migration commit, before activation. A failed
 fsync aborts boot but can leave the complete new batch visible; treat an uncertain
 migration as non-rollbackable. Recover using the target binary and retained
 volumes. Alternatively restore a separately retained pre-upgrade backup with its

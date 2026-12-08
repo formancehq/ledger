@@ -1,8 +1,8 @@
 # Signing (Ed25519)
 
-The protocol names the signing algorithm explicitly. Ed25519 is currently the only supported value, including for newly registered keys. Existing clients omit the field and continue to use Ed25519. An unsupported request or key-registration algorithm is rejected; it is never interpreted as Ed25519. A client that requests a future response algorithm must verify the returned algorithm before consuming the response.
+The protocol names the signing algorithm explicitly. Ed25519 is currently the only supported value, including for newly registered keys. The zero value selects Ed25519. An unsupported request or key-registration algorithm is rejected; it is never interpreted as Ed25519. A client that requests a future response algorithm must verify the returned algorithm before consuming the response.
 
-The server can read algorithm-bound key records and audit proofs in preparation for a later algorithm. No operator setting enables another algorithm today. After an algorithm is implemented, deploy its readers and verifiers to every voter before admitting its first key or signature. Block rollback to a v3.0 binary after that first write: it cannot read the versioned key rows and might mistake a cluster with only those rows for a fresh unsigned-bootstrap cluster. Keep the Ed25519 response signer configured for existing clients.
+The server stores every key and audit proof in an algorithm-bound format in preparation for a later algorithm. No operator setting enables another algorithm today. Schema 4 requires a fresh store and rejects all earlier persisted schema versions; existing volumes, checkpoints and audit proofs cannot be carried forward. Upgrade every voter at a stopped boundary. Rollback on schema-4 volumes is unsupported. After an algorithm is implemented, deploy its readers and verifiers to every voter before admitting its first key or signature. Keep the Ed25519 response signer configured for clients that use it.
 
 The ledger supports Ed25519 signing in two directions:
 

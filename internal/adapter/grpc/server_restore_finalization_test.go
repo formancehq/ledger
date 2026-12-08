@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
@@ -37,7 +38,7 @@ func stagedFinalizationServer(t *testing.T, options ...RestoreServiceOption) *Re
 	batch := store.OpenWriteSession()
 	require.NoError(t, state.SaveLedger(batch, "restored-ledger", &commonpb.LedgerInfo{Name: "restored-ledger"}))
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
-		&commonpb.PersistedConfig{ClusterId: "source-cluster"}))
+		&commonpb.PersistedConfig{ClusterId: "source-cluster", StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
 	require.NoError(t, batch.Commit())
 	server.stagingStore = store
 	server.downloaded = true
@@ -100,6 +101,26 @@ func TestFinalizeRestoreWithoutPersistedConfigRejectsBeforePreparation(t *testin
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	require.Contains(t, status.Convert(err).Message(), "no persisted config")
 	require.NotNil(t, server.stagingStore, "rejection must leave staging available")
+	marker, err := node.ReadRestoredMarker(server.dataDir)
+	require.NoError(t, err)
+	require.Nil(t, marker)
+}
+
+func TestFinalizeRestoreRejectsOlderSigningSchemaBeforePreparation(t *testing.T) {
+	t.Parallel()
+	server := stagedFinalizationServer(t)
+	batch := server.stagingStore.OpenWriteSession()
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
+		&commonpb.PersistedConfig{ClusterId: "source-cluster", StorageSchemaVersion: 3}))
+	require.NoError(t, batch.Commit())
+
+	_, err := server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Contains(t, status.Convert(err).Message(), "storage schema 3 is incompatible")
+	require.NotNil(t, server.stagingStore, "rejection must leave staging available")
+	persisted, err := query.ReadPersistedConfig(server.stagingStore)
+	require.NoError(t, err)
+	require.Equal(t, uint32(3), persisted.GetStorageSchemaVersion())
 	marker, err := node.ReadRestoredMarker(server.dataDir)
 	require.NoError(t, err)
 	require.Nil(t, marker)
@@ -364,9 +385,9 @@ func TestFinalizeRestorePublishesCompleteCheckpoint(t *testing.T) {
 	for i := range signingMaterial {
 		signingMaterial[i] = 0x5a
 	}
-	require.NoError(t, state.SaveSigningKey(batch, "strict-restored", signingMaterial, "root-b"))
+	require.NoError(t, state.SaveSigningKey(batch, "strict-restored", keystore.PublicKey{Bytes: signingMaterial}, "root-b"))
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
-		&commonpb.PersistedConfig{ClusterId: "source-cluster"}))
+		&commonpb.PersistedConfig{ClusterId: "source-cluster", StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterTransient, dal.SubTransientDrainState}, &raftcmdpb.DrainState{
 		Epoch: "source-epoch", Index: 1, Members: []uint64{1, 2, 3}, PriorEpochs: []string{"released-source-epoch"},
 	}))

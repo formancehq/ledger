@@ -1300,9 +1300,6 @@ func (impl *BucketServiceServerImpl) Discovery(_ context.Context, _ *servicepb.D
 			PublicKey: signer.PublicKeyBytes(), KeyId: signer.KeyID(), Algorithm: algorithm,
 		}
 		resp.ResponseSigningKeys = append(resp.ResponseSigningKeys, info)
-		if algorithm == signaturepb.Algorithm_ALGORITHM_ED25519 {
-			resp.ResponseSigning = info
-		}
 	}
 	sort.Slice(resp.GetResponseSigningKeys(), func(i, j int) bool {
 		return resp.GetResponseSigningKeys()[i].GetAlgorithm() < resp.GetResponseSigningKeys()[j].GetAlgorithm()

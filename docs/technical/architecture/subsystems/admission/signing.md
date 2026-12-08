@@ -12,7 +12,7 @@ Signing is **optional by default** and can be made mandatory cluster-wide via `s
 
 ### Algorithm selection and compatibility
 
-`signature.Algorithm` currently has one implemented value: `ALGORITHM_ED25519 = 0`. The zero value deliberately identifies every v3.0 envelope and key registration, whose wire encoding omitted an algorithm field. `SignedApplyBatch`, `SignedLog`, and `RegisterSigningKeyRequest` carry additive algorithm fields. The corresponding internal order and registration log carry the same field. The in-memory key store binds each key ID to its algorithm and bytes; admission rejects an envelope whose algorithm differs from its registered key. `signing.verifierFor` centralizes algorithm-specific key length, signature length, and verification. New clients may request a response-signature algorithm through `ApplyRequest.response_signature_algorithm`; zero keeps the Ed25519 behavior used by old clients. Discovery keeps its legacy Ed25519 `response_signing` field and lists available signing keys in `response_signing_keys`.
+`signature.Algorithm` currently has one implemented value: `ALGORITHM_ED25519 = 0`. `SignedApplyBatch`, `SignedLog`, and `RegisterSigningKeyRequest` carry algorithm fields. The corresponding internal order and registration log carry the same field. The in-memory key store binds each key ID to its algorithm and bytes; admission rejects an envelope whose algorithm differs from its registered key. `signing.verifierFor` centralizes algorithm-specific key length, signature length, and verification. Clients may request a response-signature algorithm through `ApplyRequest.response_signature_algorithm`; zero selects Ed25519. Discovery lists available signing keys only in `response_signing_keys`.
 
 Code inside the Ledger module can use `actions.SignBatchWithSigner` with a
 `BatchSigner` that declares its algorithm and signs the exact protobuf payload
@@ -26,40 +26,48 @@ remains the module-local Ed25519 convenience API. The CLI still loads
 Ed25519 seeds; adding another algorithm will require its key provisioning and
 CLI representation.
 
-Admission rejects an unsupported key-registration algorithm before Raft. Request verification rejects an unsupported envelope algorithm before checking the signature. The public Apply handler rejects an unsupported response algorithm before execution. A client asking for a future algorithm must also require a signed response and verify the returned envelope's algorithm; an old server can ignore an additive request field and still return Ed25519 or an unsigned response. There is no fallback from an unsupported algorithm to Ed25519 on a current server.
+Admission rejects an unsupported key-registration algorithm before Raft. Request verification rejects an unsupported envelope algorithm before checking the signature. The public Apply handler rejects an unsupported response algorithm before execution. A client asking for a future algorithm must also require a signed response and verify the returned envelope's algorithm. There is no fallback from an unsupported algorithm to Ed25519.
 
-Clients must not send the new algorithm field or other unknown protobuf fields
-to a pre-upgrade server as a way to negotiate support. The released Ed25519
-envelope omits the algorithm field. A pre-upgrade leader may preserve unknown
-envelope fields in a committed proposal without interpreting them; such client
-inputs are outside the supported mixed-version contract. No nonzero algorithm
-is enabled by this change. `SignedAuditAlgorithm` is the committed activation
-boundary for the hash of a nonzero request algorithm. A later change that
-enables one must test mixed-version apply and historical
-audit replay before clients can send nonzero selectors.
+This signing format requires a stopped upgrade to a fresh schema-4 store. An
+older server cannot be used to negotiate algorithm support, and no nonzero
+algorithm is enabled by this change. Future algorithms require their own
+verifier and deterministic apply behavior across every voter before admission.
 
 HTTP signed requests accept an optional `Formance-Signature-Algorithm` decimal
 enum header. Absence or `0` preserves Ed25519; an unsupported value is rejected
 before admission, and the signature length follows the selected verifier. The
 header alone selects the signed representation, so it cannot be ignored as an
 ordinary unsigned request. A future nonzero algorithm needs a server upgrade
-before HTTP clients send its header. A pre-upgrade HTTP server can ignore this
-new header, so future clients must verify server support before relying on it;
-the header alone is not a downgrade-proof negotiation with older binaries.
+before HTTP clients send its header. Clients must verify the server's selected
+algorithm rather than relying on the header as proof of negotiation.
 
-A future client registering a nonzero-algorithm key must check the returned
-`RegisteredSigningKeyLog.algorithm` before trusting the registration: an older
-server can ignore the additive registration field and store a same-sized key as
-Ed25519. The same rule applies to requested response algorithms. Admission
+A future client registering a nonzero-algorithm key should check the returned
+`RegisteredSigningKeyLog.algorithm` before trusting the registration. The same
+rule applies to requested response algorithms. Admission
 prevents an active key ID or two registrations in one batch from changing
 algorithm; a durable historical key-ID reuse fence must be implemented before
 enabling a second algorithm if key IDs must remain unique after revocation.
 
-This change does **not** enable another algorithm or change persisted Ed25519 bytes. Ed25519 keys still use `SubGlobSigningKey` with `[32-byte public key][parent key ID]`. A nonzero-algorithm key uses the separate `SubGlobSigningKeyV2` prefix (`0x1A`) and a versioned, length-framed algorithm/key/parent value. An in-value magic prefix cannot distinguish the formats because any Ed25519 public key can start with those bytes. Recovery and listing read both prefixes, reject duplicate IDs when the legacy row is decodable, and retain an unknown algorithm's bytes without authorizing its use. A malformed legacy row is reported and skipped before duplicate detection; a same-ID versioned row can therefore be returned. The checker reports the malformed row, but recovery does not guarantee behavior for altered storage. The checker compares the algorithm and bytes against audited registration orders. The current checkpoint-only backup preserves the persisted rows and audit history together; incremental export replay is no longer supported.
+This change does **not** enable another algorithm. Every key, including Ed25519,
+uses `SubGlobSigningKey` with a versioned, length-framed algorithm, complete
+public key and parent ID. Recovery and listing read only this format, retain
+unknown algorithm bytes without authorizing their use, and report malformed
+rows to the checker. The checker compares algorithm and bytes against audited
+registration orders. Checkpoint backups preserve these rows and their audit
+history together; incremental export replay is no longer supported.
 
-The audit signature payload for Ed25519 remains the length-prefixed key ID, signature, and payload. A proposal marked with `SignedAuditAlgorithm` appends a nonzero algorithm's four-byte number; unmarked proposals retain the released hash preimage even if an old leader copied an opaque selector into Raft. Historical registrations retain their original public key and algorithm in the audit log, even after the active key is revoked. Verifiers must retain each algorithm's verification implementation for the full audit retention period; revocation only stops new admission.
+The audit signature payload is the length-prefixed key ID, signature and payload,
+followed by the algorithm's four-byte number, including zero for Ed25519. Every
+signed proposal uses this one preimage; there is no signing-specific capability
+marker. Registrations retain their public key and algorithm in the audit log
+after revocation. Verifiers must retain each algorithm's verification
+implementation for the full audit retention period of this schema.
 
-A future nonzero key registration must wait for its own consensus-safe activation or an equivalent mandatory stopped-upgrade boundary before it can commit. A nonzero request signature must wait for committed `SignedAuditAlgorithm` activation after every member advertises support for the audit preimage. Rollback to RC.4 is already unsafe after the storage migration commits, before capability activation. Independently, once `SignedAuditAlgorithm` activates, a binary that does not support that capability cannot reopen the cluster, even if every signature is still Ed25519. The first nonzero key write needs a further format-specific rollback fence against older binaries that cannot read the new key prefix and might reopen unsigned bootstrap if no legacy key remains; it is not the first rollback boundary. Adding an algorithm still requires its verifier and signer, client/SDK/CLI support, key provisioning, and size/latency/retention benchmarks.
+Schema 4 rejects older stores at boot without migrating or rewriting them. An
+older binary also rejects schema 4, so rollback on the same volumes is not
+supported. A future nonzero algorithm still needs its verifier and signer,
+client/SDK/CLI support, key provisioning, a consensus-safe rollout boundary,
+and size, latency and retention benchmarks.
 
 Server response signatures are node-local response artifacts. Ledger does not
 persist their signing keys or those envelopes in the audit history. A client
@@ -176,11 +184,10 @@ Public keys and signing config live under Pebble zone `Global`:
 
 | Sub | Content |
 |-----|---------|
-| `SubGlobSigningKey` | Legacy Ed25519 public key and parent per active key ID. |
-| `SubGlobSigningKeyV2` | Versioned algorithm, full public key and parent for a future nonzero algorithm. |
+| `SubGlobSigningKey` | Versioned algorithm, complete public key and parent per active key ID. |
 | `SubGlobSigningConfig` | Cluster-wide `require_signatures` flag. |
 
-An in-memory `KeyStore` mirrors the on-disk rows for hot lookups during admission. Recovery reads both persisted key prefixes; checkpoint-only cross-cluster restore carries their original rows and audit history.
+An in-memory `KeyStore` mirrors the on-disk rows for hot lookups during admission. Recovery reads the single key prefix; checkpoint-only cross-cluster restore carries its rows and audit history.
 
 ### Lifecycle
 

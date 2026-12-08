@@ -137,49 +137,16 @@ func appendAuditItems(b *dal.WriteSession, auditSequence uint64, items ...*audit
 	return nil
 }
 
-// SaveSigningKey stores an Ed25519 public key in the batch.
-// The value format is [publicKey (32 bytes)][parentKeyID (UTF-8 variable)].
-// Backward-compatible: existing 32-byte values are treated as root keys (no parent).
-func SaveSigningKey(b *dal.WriteSession, keyID string, publicKey []byte, parentKeyID string) error {
-	b.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSigningKeyV2).PutString(keyID)
-	if err := b.DeleteKey(b.KeyBuilder.Consume()); err != nil {
-		return fmt.Errorf("removing previous versioned signing key: %w", err)
-	}
-	b.KeyBuilder.
-		PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSigningKey).
-		PutString(keyID)
-
-	value := publicKey
-	if parentKeyID != "" {
-		value = make([]byte, len(publicKey)+len(parentKeyID))
-		copy(value, publicKey)
-		copy(value[len(publicKey):], parentKeyID)
-	}
-
-	err := b.SetBytes(b.KeyBuilder.Consume(), value)
+// SaveSigningKey stores a length-framed algorithm, public key and parent under
+// the single signing-key prefix.
+func SaveSigningKey(b *dal.WriteSession, keyID string, key keystore.PublicKey, parentKeyID string) error {
+	value, err := keystore.EncodeSigningKeyRow(key, parentKeyID)
 	if err != nil {
-		return fmt.Errorf("saving signing key: %w", err)
-	}
-
-	return nil
-}
-
-// SaveVersionedSigningKey stores a non-Ed25519 key under a separate global
-// prefix. No current admission path can call this: Ed25519 is the only enabled
-// algorithm. A future rollout must upgrade every voter before admitting such
-// keys, since an older FSM does not understand this prefix or its audit hash.
-func SaveVersionedSigningKey(b *dal.WriteSession, keyID string, key keystore.PublicKey, parentKeyID string) error {
-	value, err := keystore.EncodeVersionedRow(key, parentKeyID)
-	if err != nil {
-		return fmt.Errorf("encoding versioned signing key: %w", err)
+		return fmt.Errorf("encoding signing key: %w", err)
 	}
 	b.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSigningKey).PutString(keyID)
-	if err := b.DeleteKey(b.KeyBuilder.Consume()); err != nil {
-		return fmt.Errorf("removing previous legacy signing key: %w", err)
-	}
-	b.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSigningKeyV2).PutString(keyID)
 	if err := b.SetBytes(b.KeyBuilder.Consume(), value); err != nil {
-		return fmt.Errorf("saving versioned signing key: %w", err)
+		return fmt.Errorf("saving signing key: %w", err)
 	}
 
 	return nil
@@ -194,10 +161,6 @@ func DeleteSigningKey(b *dal.WriteSession, keyID string) error {
 	err := b.DeleteKey(b.KeyBuilder.Consume())
 	if err != nil {
 		return fmt.Errorf("deleting signing key: %w", err)
-	}
-	b.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSigningKeyV2).PutString(keyID)
-	if err := b.DeleteKey(b.KeyBuilder.Consume()); err != nil {
-		return fmt.Errorf("deleting versioned signing key: %w", err)
 	}
 
 	return nil

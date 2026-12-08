@@ -720,7 +720,7 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 		}
 	}
 
-	// SubGlobSigningKey (0x04) or SubGlobSigningKeyV2 (0x1A) — Pebble write
+	// SubGlobSigningKey (0x04) — Pebble write
 	// paired with in-memory keyStore
 	// mutation; a batch.Commit failure leaves the keyStore mutated and
 	// unsynced with Pebble, matching the prior behaviour.
@@ -735,15 +735,9 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 				b.fsm.keyStore.RemovePublicKey(update.keyID)
 			}
 		} else {
-			var err error
-			if update.algorithm == signaturepb.Algorithm_ALGORITHM_ED25519 {
-				err = SaveSigningKey(batch, update.keyID, update.publicKey, update.parentKeyID)
-			} else {
-				err = SaveVersionedSigningKey(batch, update.keyID, keystore.PublicKey{
-					Algorithm: update.algorithm, Bytes: update.publicKey,
-				}, update.parentKeyID)
-			}
-			if err != nil {
+			if err := SaveSigningKey(batch, update.keyID, keystore.PublicKey{
+				Algorithm: update.algorithm, Bytes: update.publicKey,
+			}, update.parentKeyID); err != nil {
 				return fmt.Errorf("saving signing key: %w", err)
 			}
 
