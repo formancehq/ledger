@@ -39,7 +39,9 @@ func TestCheckForceRemoveConflict(t *testing.T) {
 	}{
 		{name: "promotion of target", changeType: raftpb.ConfChangeAddNode, nodeID: 3, conflict: true},
 		{name: "learner addition of target", changeType: raftpb.ConfChangeAddLearnerNode, nodeID: 3, conflict: true},
-		{name: "identity refresh of target", changeType: raftpb.ConfChangeUpdateNode, nodeID: 3, conflict: true},
+		// A refresh leaves the Raft configuration unchanged, and refusing one
+		// targeting a voter the quorum depends on would block recovery forever.
+		{name: "identity refresh of target", changeType: raftpb.ConfChangeUpdateNode, nodeID: 3},
 		// Raft ignores removing an absent member and the tombstone key is the
 		// same identity, so a late consensus removal cannot re-add the node.
 		{name: "removal of target", changeType: raftpb.ConfChangeRemoveNode, nodeID: 3},

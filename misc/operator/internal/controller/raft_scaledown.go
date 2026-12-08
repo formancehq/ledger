@@ -92,6 +92,13 @@ func podExecWithTimeout(ctx context.Context, cfg *rest.Config, clientset kuberne
 	return podExec(execCtx, cfg, clientset, namespace, podName, container, command)
 }
 
+// nodeToRemove is a scale-down target classified by its pod state.
+type nodeToRemove struct {
+	ordinal int32
+	nodeID  int32
+	crashed bool
+}
+
 // raftScaleDown removes Raft nodes before StatefulSet scale-down.
 // Every removed ordinal must pass the Raft membership check, regardless of
 // its current Pod incarnation. Nodes are removed sequentially within each group.
@@ -132,12 +139,6 @@ func raftScaleDown(ctx context.Context, cfg *rest.Config, clientset kubernetes.I
 	// absence. A missing or Pending replacement may reuse a joined ordinal.
 	// Force-removing crashed nodes first restores quorum for subsequent
 	// consensus-based removals.
-	type nodeToRemove struct {
-		ordinal int32
-		nodeID  int32
-		crashed bool
-	}
-
 	var (
 		crashedNodes []nodeToRemove
 		aliveNodes   []nodeToRemove
@@ -161,15 +162,59 @@ func raftScaleDown(ctx context.Context, cfg *rest.Config, clientset kubernetes.I
 	}
 
 	// Remove crashed nodes first with --force.
-	for _, n := range crashedNodes {
-		if err := removeNodeWithExec(ctx, cfg, clientset, ledger.Namespace, pod0, container, serverAddr, tlsMode, n.nodeID, true, exec); err != nil {
-			return err
-		}
+	if err := forceRemoveCrashedNodes(ctx, crashedNodes, func(nodeID int32) error {
+		return removeNodeWithExec(ctx, cfg, clientset, ledger.Namespace, pod0, container, serverAddr, tlsMode, nodeID, true, exec)
+	}); err != nil {
+		return err
 	}
 
 	// Remove alive nodes normally (highest ordinal first, already sorted).
 	for _, n := range aliveNodes {
 		if err := removeNodeWithExec(ctx, cfg, clientset, ledger.Namespace, pod0, container, serverAddr, tlsMode, n.nodeID, false, exec); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// forceRemoveCrashedNodes force-removes every crashed node before returning an
+// error. The leader refuses to force-remove a node while an unapplied
+// membership change, such as its pending promotion, would add it back; that
+// change applies only once the other crashed voters are gone. Failed removals
+// are therefore deferred and retried once after another crashed node has been
+// removed; with no such removal a retry cannot succeed, so the first error is
+// returned. A node that still fails is left to the next reconcile, which skips
+// nodes already absent.
+func forceRemoveCrashedNodes(ctx context.Context, crashedNodes []nodeToRemove, remove func(nodeID int32) error) error {
+	logger := log.FromContext(ctx)
+
+	var (
+		deferred []nodeToRemove
+		firstErr error
+		removed  bool
+	)
+	for _, n := range crashedNodes {
+		if err := remove(n.nodeID); err != nil {
+			logger.Info("deferring force removal until the other crashed nodes are removed",
+				"nodeID", n.nodeID,
+				"error", err.Error(),
+			)
+			deferred = append(deferred, n)
+			if firstErr == nil {
+				firstErr = err
+			}
+
+			continue
+		}
+		removed = true
+	}
+	if !removed {
+		return firstErr
+	}
+
+	for _, n := range deferred {
+		if err := remove(n.nodeID); err != nil {
 			return err
 		}
 	}
