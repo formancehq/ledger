@@ -72,12 +72,10 @@ history, and cluster state. RC.7 does not have to read or migrate those
 releases' Pebble records, Raft logs, snapshots, or backup artifacts. This is
 an explicit exception to the usual data-preserving RC upgrade requirement.
 RC.7 may also break the published API contract, including gRPC and HTTP. No
-particular API break is approved by this policy alone: each change must name
-the affected methods, fields or behavior, client impact, migration steps, and
-rollout boundary. An incompatible gRPC contract must use a new protocol
-revision so old clients fail before business handlers run. Update the
-protocol CI gate and all affected clients in the same delivery plan. For HTTP,
-document how old clients detect incompatibility and move to the new contract.
+client migration plan is required by this exception. The developer introducing
+an API change decides whether to change the gRPC protocol revision. The
+current protocol CI gate still rejects revision changes and unlisted wire
+breaks, so adapt it if the chosen change requires that.
 RC.8 and later releases must preserve state and the API contract established
 by RC.7, subject to the normal release policy. Never wipe storage implicitly
 at startup.
@@ -87,9 +85,8 @@ transition: both flows retain the existing volumes. Do not start RC.7 on RC.6
 volumes unless a separately tested migration exists. Before tagging RC.7,
 define and test an explicit cutover that stops the old cluster and initializes
 fresh storage. The release notes must list the data and volumes discarded,
-the backup formats RC.7 can restore, the operator procedure, the API client
-upgrade steps, and the point after which rollback requires the retained RC.6
-volumes and RC.6 binaries.
+the backup formats RC.7 can restore, the operator procedure, and the rollback
+boundary. Rollback to RC.6 requires retained RC.6 volumes and RC.6 binaries.
 If the cutover or its operator support is not ready, delay RC.7. Do not infer
 that the storage-break decision alone makes the release safe to publish.
 
@@ -138,9 +135,9 @@ supported recovery point. If the source volumes are lost before then, the
 target binary cannot recover the post-checkpoint history in the old artifact.
 This is an accepted recovery gap, not a data migration.
 
-Through RC.6, keep the service gRPC revision at 40. RC.7 must introduce a new
-revision if its gRPC contract becomes incompatible. Document client
-impact and upgrade steps for behavior or configuration changes. See the
+Through RC.6, keep the service gRPC revision at 40. For RC.7, the author
+decides whether to change it. For other RC updates, document client impact and
+upgrade steps for behavior or configuration changes. See the
 [protocol policy](../technical/architecture/subsystems/api/protocol-compatibility.md#maintaining-the-revision).
 RC updates are sequential: upgrade from `v3.0.0-rc.1` to `v3.0.0-rc.2`
 before proceeding to `v3.0.0-rc.3`. The same rule applies to each release

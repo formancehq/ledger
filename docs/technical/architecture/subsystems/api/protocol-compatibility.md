@@ -452,26 +452,24 @@ this change's compatibility argument is the unchanged committed execution path.
 ## Maintaining the revision
 
 Through RC.6, the revision is frozen at `"40"`: do not increment
-`pkg/grpcprotocol.Version`. Preserve published gRPC service
-and method names, request and response types, protobuf field numbers, wire
-types, field identity, and enum numbers so existing clients can call and decode
-the service. RC.7 may introduce an explicitly reviewed incompatible API
-contract. If its gRPC contract changes incompatibly, increment the revision so
-older clients fail before business handlers run. Do not select or bump that
-revision for a storage-only change. The implementation PR must update and test
-the protocol CI gate, clients, generated bindings, operator rollout, and
-release notes together with the actual break. The revision identifies the
-wire contract; it does not freeze every behavior or configuration setting.
+`pkg/grpcprotocol.Version`. Preserve published gRPC service and method names,
+request and response types, protobuf field numbers, wire types, field identity,
+and enum numbers so existing clients can call and decode the service. RC.7 may
+break this contract. The author of the RC.7 change decides whether to change
+the protocol revision. The current CI gate rejects revision changes and
+unlisted wire breaks; adapt it if the chosen change requires that. The
+revision identifies the wire contract; it does not freeze every behavior or
+configuration setting.
 
-The author of a service change must identify its effect on published clients.
+Outside the RC.7 exception, the author of a service change must identify its
+effect on published clients.
 Removing or renaming a published RPC, changing its request or response type,
 or removing, renumbering, or repurposing a published field or enum value is not
 allowed through RC.6 outside a [wire exception](#wire-exceptions). RC.7 may
-make such a change under its one-time compatibility exception. Behavior and
-configuration changes can ship when their effect and upgrade steps are
-documented in the PR and user guidance. Reviewers
-must check whether a client can still decode the response and how it must
-handle any changed result. A revision bump does not replace this assessment.
+make such a change under its one-time compatibility exception. Outside that
+exception, behavior and configuration changes need documented client impact
+and upgrade steps. Reviewers of those changes must check whether a client can
+still decode the response and how it must handle any changed result.
 Documentation-only changes need no client assessment.
 
 ### Wire exceptions
@@ -482,11 +480,13 @@ that type is accepted. The revision gate cannot protect such a change:
 clients built before it pass the gate and misdecode the type, and so does a
 node that receives it from a peer on the other side of the change. Bumping the
 revision is not the remedy through RC.6, because it would reject existing
-clients on every RPC. RC.7 must use a new revision for an incompatible gRPC
-contract under the one-time exception above. That requires an explicit client
-rollout.
+clients on every RPC. For RC.7, the author chooses whether to keep or change
+the revision. The current gate requires a listed exception for an unchanged
+revision with a wire break; it must be adapted if the chosen RC.7 change does
+not use that mechanism.
 
-An exception therefore needs all of the following in the same PR:
+Through RC.6, a listed wire exception needs all of the following in the same
+PR:
 
 1. An entry in `misc/proto/wire-exceptions.json` naming the declaration, the
    `buf` rule, the finding text up to its documentation link, and a stop.
@@ -533,8 +533,8 @@ except for the one-time RC.7 reset. See
 ### Automated enforcement
 
 `PROTOCOL_BASE_SHA=<commit> just check-protocol-version` currently enforces the
-wire part of the freeze. An RC.7 PR that changes the revision must update this
-gate and its tests in the same PR; this policy change alone does not bypass CI.
+wire part of the freeze. An RC.7 PR may adapt this gate and its tests to match
+its chosen API change; this policy change alone does not bypass CI.
 The required `Dirty` check and the `invariants` check run it on pull requests
 and merge-queue entries against the target tip, including after a PR changes
 base. `agent-check-pr` runs it when `misc/proto/**`, `pkg/grpcprotocol/**` or

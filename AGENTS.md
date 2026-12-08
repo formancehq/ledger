@@ -8,11 +8,12 @@ This file is the always-loaded entry point for AI agents working on Ledger v3. K
 with a one-time compatibility exception for `v3.0.0-rc.7`. RC.7 may break the
 persisted storage format and discard business data, audit history, and cluster
 state from RC.1 through RC.6. It need not read or migrate those formats. RC.7
-may also break the published API contract, including gRPC and HTTP. Each
-actual API break needs an explicit client impact assessment and rollout plan.
+may also break the published API contract, including gRPC and HTTP. The author
+of an RC.7 API change decides whether to change the protocol revision.
 From RC.7 onward, preserve released persisted state and the new API contract.
-Changes to behavior or configuration can ship when client impact and upgrade
-steps are documented. Follow [the upgrade policy](docs/ops/upgrades.md#release-requirement-from-v300-rc1).
+Outside this exception, changes to behavior or configuration can ship when
+client impact and upgrade steps are documented. Follow
+[the upgrade policy](docs/ops/upgrades.md#release-requirement-from-v300-rc1).
 
 Each RC update is upgraded sequentially from the immediately preceding RC in
 the same release line. The operator rejects skipped RCs by comparing the
@@ -45,8 +46,7 @@ on startup. Do not assume RC.6 and RC.7 voters can coexist.
   not required.
 - Preserve published gRPC services, methods, request and response types, field
   numbers, wire types, field identity, and enum numbers during the RC, except
-  for an explicitly reviewed RC.7 API break. Document affected clients,
-  generated bindings, the rollout, and how incompatible calls are rejected.
+  for an RC.7 API break.
 - Preserve field and enum numbers stored in released Raft, snapshots, backups,
   and audit records on supported upgrade paths. RC.7 may drop internal-only
   RC.1–RC.6 persisted formats under the destructive cutover. Other internal-only
@@ -57,12 +57,10 @@ on startup. Do not assume RC.6 and RC.7 voters can coexist.
 
 ### Service protocol revision — RC.7 exception
 
-`pkg/grpcprotocol.Version` stays at `"40"` through RC.6. An incompatible RC.7
-gRPC contract must use a new revision so older clients fail before business
-handlers run. The same change must update the protocol CI gate, server and
-client bindings, operator rollout, tests, and release notes. Do not bump the
-revision for a storage-only change. Assess and document client impact for
-behavior and configuration changes as well. Read the
+`pkg/grpcprotocol.Version` stays at `"40"` through RC.6. For RC.7, the author
+may keep that revision or change it, based on the actual API change. The
+current protocol CI gate rejects revision changes and unlisted wire breaks;
+update it if the chosen RC.7 change requires that. Read the
 [protocol maintenance rules](docs/technical/architecture/subsystems/api/protocol-compatibility.md#maintaining-the-revision)
 before modifying this contract.
 
