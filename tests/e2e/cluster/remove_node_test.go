@@ -341,13 +341,18 @@ var _ = Describe("Remove node", func() {
 			Expect(err).To(HaveOccurred())
 		})
 
-		It("should reject force-removing a non-existent node", func() {
+		// An absent node with no pending addition is already removed: the
+		// call succeeds without changing the membership.
+		It("should succeed without change when force-removing a non-existent node", func() {
 			lid := *leaderID
 			_, err := servers[lid-1].ClusterClient.RemoveNode(ctx, &clusterpb.RemoveNodeRequest{
 				NodeId: 99,
 				Force:  true,
 			})
-			Expect(err).To(HaveOccurred())
+			Expect(err).NotTo(HaveOccurred())
+			state, err := servers[lid-1].ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(state.GetNodes()).To(HaveLen(countInstances))
 		})
 
 		It("should reject force-removing with zero node ID", func() {
@@ -383,12 +388,15 @@ var _ = Describe("Remove node", func() {
 			Expect(err).To(HaveOccurred())
 		})
 
-		It("should reject removing a node that is not in the cluster", func() {
+		It("should succeed without change when removing a node that is not in the cluster", func() {
 			lid := *leaderID
 			_, err := servers[lid-1].ClusterClient.RemoveNode(ctx, &clusterpb.RemoveNodeRequest{
 				NodeId: 99,
 			})
-			Expect(err).To(HaveOccurred())
+			Expect(err).NotTo(HaveOccurred())
+			state, err := servers[lid-1].ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(state.GetNodes()).To(HaveLen(countInstances))
 		})
 
 		It("should reject removing with zero node ID", func() {

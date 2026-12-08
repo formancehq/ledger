@@ -783,11 +783,46 @@ Two other change types targeting the node do not block the call:
   refresh commit.
 
 The refusal does not block recovery. Only promotions and learner additions are
-refused. A promotion targets a learner, which does not count toward the quorum,
-and the target of a learner addition is not yet a member, so the call returns
-`ErrNodeNotInCluster` before the check. Force-removing the other unreachable
-voters makes the leader a quorum. The pending promotion then commits and
-applies, and the target can be force-removed afterwards.
+refused. A promotion targets a learner, which does not count toward the quorum.
+Force-removing the other unreachable voters makes the leader a quorum. The
+pending promotion then commits and applies, and the target can be
+force-removed afterwards.
+
+#### Removing an absent node verifies the absence
+
+A node absent from the configuration may still have a learner addition in the
+leader's log, waiting for a quorum. The operator removes ordinals from the
+highest down and deletes a Pod once its removal succeeds, so reporting such a
+node as removed would let the addition commit later, for example after the
+crashed voters are force-removed, and leave a learner without a Pod.
+
+`RemoveNode` and `ForceRemoveNode` therefore run the same log scan for an
+absent target while holding the membership lock. They return
+`ErrForceRemovePendingConfChange` (`FailedPrecondition`) when an unapplied
+`AddNode` or `AddLearnerNode` targets it, and succeed without any mutation
+otherwise.
+
+The consensus path checks locally first, so a pending addition fails fast even
+without a quorum. A clean check could still come from a partitioned former
+leader whose peers have since added the node, so it then confirms its
+leadership with a quorum `ReadIndex`, waits until the read index and every entry
+committed at the first check are applied locally, and checks again. The wait
+also makes a removal of its own that committed just before the check write its
+tombstone first. The force path stays leader-local: it is the emergency path
+for a lost quorum and already trusts raw Raft leadership. Neither path returns
+`ErrNodeNotInCluster` any more; servers before `v3.0.0-rc.6` returned it as
+`NotFound`.
+
+The check covers additions already in the leader's log. It does not fence a
+node that has not asked to join yet: a Pending Pod with a fresh WAL can still
+start and commit `JoinAsLearner` after its absence is verified and before the
+operator reduces the StatefulSet replicas. The status-based check of earlier
+releases has the same window.
+
+The operator trusts the `remove-node` result alone only when pod-0 runs
+`v3.0.0-rc.6` or later, a mandatory stopped upgrade, so no older server leads a
+cluster it manages that way. With an older image it keeps the status-based
+check.
 
 ### Why a Partition Cannot Commit Two Histories
 

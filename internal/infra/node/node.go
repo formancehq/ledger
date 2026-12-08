@@ -85,13 +85,17 @@ var (
 	// ErrCannotRemoveSelf is returned when trying to remove the leader node itself.
 	ErrCannotRemoveSelf = errors.New("cannot remove the leader node; transfer leadership first")
 
-	// ErrNodeNotInCluster is returned when trying to remove a node that is not a cluster member.
+	// ErrNodeNotInCluster is returned when an operation targets a node that is
+	// not a cluster member. RemoveNode and ForceRemoveNode do not return it:
+	// they verify the absence and succeed.
 	ErrNodeNotInCluster = errors.New("node is not a member of the cluster")
 
-	// ErrForceRemovePendingConfChange is returned by ForceRemoveNode when the
-	// leader's log holds an unapplied ConfChange that adds or promotes the
-	// target. Force removal bypasses the log, so that entry could commit
-	// afterwards and re-add the node it just removed.
+	// ErrForceRemovePendingConfChange is returned by RemoveNode and
+	// ForceRemoveNode when the leader's log holds an unapplied ConfChange that
+	// adds or promotes the target. Force removal bypasses the log, so that entry
+	// could commit afterwards and re-add the node it just removed; for an absent
+	// target, reporting it removed would let the caller delete a node that is
+	// about to join.
 	ErrForceRemovePendingConfChange = errors.New("an unapplied configuration change targets this node")
 
 	// ErrNodeRemoved is returned by AddLearner / JoinAsLearner when the
@@ -3198,6 +3202,22 @@ func (node *Node) retryConfChange(
 	proposeFn func() error,
 	postApplyFn func(ctx context.Context, committedIndex uint64) error,
 ) error {
+	return node.retryConfChangeThen(ctx, proposalID, nodeID, name, expectedTypes, proposeFn, postApplyFn, nil)
+}
+
+// retryConfChangeThen is retryConfChange with an onAbsent hook. When proposeFn
+// returns ErrNodeNotInCluster, a non-nil onAbsent replaces that error and runs
+// while confChangeMu is still held.
+func (node *Node) retryConfChangeThen(
+	ctx context.Context,
+	proposalID string,
+	nodeID uint64,
+	name string,
+	expectedTypes []raftpb.ConfChangeType,
+	proposeFn func() error,
+	postApplyFn func(ctx context.Context, committedIndex uint64) error,
+	onAbsent func(ctx context.Context) error,
+) error {
 	if err := node.WaitLeaderReady(ctx); err != nil {
 		return err
 	}
@@ -3209,6 +3229,9 @@ func (node *Node) retryConfChange(
 	defer unlock()
 
 	err := node.retryConfChangeLocked(ctx, proposalID, nodeID, name, expectedTypes, proposeFn, postApplyFn)
+	if onAbsent != nil && errors.Is(err, ErrNodeNotInCluster) {
+		err = onAbsent(ctx)
+	}
 	if err != nil && callerCtx.Err() == nil && errors.Is(context.Cause(ctx), membership.ErrConfChangePreempted) {
 		return fmt.Errorf("%s: %w: %w", name, membership.ErrConfChangePreempted, err)
 	}
@@ -3739,7 +3762,13 @@ func (node *Node) RemoveNode(ctx context.Context, nodeID uint64) error {
 		return node.waitForRemovalApplied(ctx, nodeID, capturedInstanceID, committedIndex)
 	}
 
-	return node.retryConfChange(
+	// An absent target is already removed once no unapplied entry would add
+	// it; a node that is still joining must not be reported removed.
+	onAbsent := func(ctx context.Context) error {
+		return node.confirmRemovedLocked(ctx, nodeID)
+	}
+
+	return node.retryConfChangeThen(
 		ctx,
 		proposalID,
 		nodeID,
@@ -3747,6 +3776,7 @@ func (node *Node) RemoveNode(ctx context.Context, nodeID uint64) error {
 		[]raftpb.ConfChangeType{raftpb.ConfChangeRemoveNode},
 		proposeFn,
 		postApplyFn,
+		onAbsent,
 	)
 }
 
@@ -3956,6 +3986,10 @@ func (node *Node) isRemovalPending(nodeID uint64, instanceID []byte) bool {
 // right after this call. The call therefore refuses with
 // ErrForceRemovePendingConfChange while an unapplied entry would add or
 // promote nodeID; see forceRemoveConflict.
+//
+// A node absent from the configuration is already removed: the call returns
+// nil without any mutation once the same scan finds no unapplied entry that
+// would add it.
 func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 	if err := node.confChangeMu.LockPreempting(ctx); err != nil {
 		return err
@@ -3963,8 +3997,19 @@ func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 	defer node.confChangeMu.Unlock()
 
 	var scan forceRemoveScan
+
+	return scanLogTail(ctx, func() error {
+		return node.forceRemoveLocked(ctx, nodeID, &scan)
+	})
+}
+
+// scanLogTail calls pass until it stops returning errForceRemoveScanIncomplete
+// or errForceRemoveLogUnsettled. Each pass runs one bounded orchestrate
+// command; a pass that finds a ConfChange not yet carried by a Ready waits
+// forceRemoveSettlePollInterval before the next.
+func scanLogTail(ctx context.Context, pass func() error) error {
 	for {
-		err := node.forceRemoveLocked(ctx, nodeID, &scan)
+		err := pass()
 		if errors.Is(err, errForceRemoveScanIncomplete) {
 			// Each pass reads a bounded part of the log tail so the Raft
 			// loop keeps running; the next pass resumes after it.
@@ -3986,6 +4031,58 @@ func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 		case <-time.After(forceRemoveSettlePollInterval):
 		}
 	}
+}
+
+// confirmRemovedLocked verifies that nodeID is absent from the Raft
+// configuration and that no unapplied entry would add it, while the caller
+// holds confChangeMu. It returns ErrForceRemovePendingConfChange otherwise.
+//
+// A local check alone could come from a partitioned former leader whose peers
+// have since added the node, so a clean first check is confirmed by a quorum
+// ReadIndex. The call then waits for the read index and every entry committed
+// at the first check to apply locally, so a removal that committed just before
+// has written its tombstone, and checks again on the confirmed log. A pending
+// addition fails fast in the first check, even without a quorum.
+func (node *Node) confirmRemovedLocked(ctx context.Context, nodeID uint64) error {
+	var scan forceRemoveScan
+	check := func() (uint64, error) {
+		var committed uint64
+		err := scanLogTail(ctx, func() error {
+			return node.execClusterCommand(ctx, true, func() error {
+				status := node.rawNode.Status()
+				if status.RaftState != raft.StateLeader {
+					return ErrNotLeader
+				}
+				if err := node.forceRemoveConflict(nodeID, status.GetTerm(), &scan); err != nil {
+					return err
+				}
+				if _, ok := status.Progress[nodeID]; ok {
+					return fmt.Errorf("%w: node %d joined the configuration while its removal was checked; retry",
+						ErrForceRemovePendingConfChange, nodeID)
+				}
+				committed = status.GetCommit()
+
+				return nil
+			})
+		})
+
+		return committed, err
+	}
+
+	committed, err := check()
+	if err != nil {
+		return err
+	}
+	readIndex, err := node.ReadIndex(ctx)
+	if err != nil {
+		return fmt.Errorf("confirming leadership before reporting node %d removed: %w", nodeID, err)
+	}
+	if err := node.fsm.WaitForApplied(ctx, max(committed, readIndex)); err != nil {
+		return fmt.Errorf("waiting for committed membership changes to apply: %w", err)
+	}
+	_, err = check()
+
+	return err
 }
 
 // forceRemoveSettlePollInterval paces ForceRemoveNode while a proposed
@@ -4032,12 +4129,13 @@ func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *fo
 			return ErrCannotRemoveSelf
 		}
 
-		if _, ok := status.Progress[nodeID]; !ok {
-			return ErrNodeNotInCluster
-		}
-
 		if err := node.forceRemoveConflict(nodeID, status.GetTerm(), scan); err != nil {
 			return err
+		}
+
+		if _, ok := status.Progress[nodeID]; !ok {
+			// Already absent, and no unapplied entry would add it.
+			return nil
 		}
 
 		// Look up the target peer's identity before applying the

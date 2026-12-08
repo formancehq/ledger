@@ -208,6 +208,68 @@ func TestForceRemoveNodeAllowsTargetOfUnappliedRefresh(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// TestRemoveNodeVerifiesAbsence covers a target that is not in the Raft
+// configuration yet. The operator removes the highest ordinal first and treats
+// success as proof the node is gone. A pending learner addition must therefore
+// be refused, or it commits after the other dead voters are removed and leaves
+// a learner whose pod was deleted. With nothing pending, removal of an absent
+// node succeeds without mutating anything.
+func TestRemoveNodeVerifiesAbsence(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	n, setup, m := startForceRemoveLateCommitNode(ctx, t)
+	require.NoError(t, n.RemoveNode(ctx, 9), "consensus removal of an absent node with nothing pending succeeds")
+	require.NoError(t, n.ForceRemoveNode(ctx, 9), "force removal of an absent node with nothing pending succeeds")
+
+	instance2 := []byte("0000000000000002")
+	instance3 := []byte("0000000000000003")
+	require.NoError(t, n.AddLearner(ctx, 2, "node-2:7000", "node-2:8000", instance2, nil))
+	require.NoError(t, n.PromoteLearner(ctx, 2))
+	require.ElementsMatch(t, []uint64{1, 2}, n.confState.Load().GetVoters())
+
+	// Node 2 never answers, so the learner addition of 3 cannot commit.
+	addition := make(chan error, 1)
+	go func() { addition <- n.AddLearner(ctx, 3, "node-3:7000", "node-3:8000", instance3, nil) }()
+	additionIndex := waitForConfChangeInWAL(t, n, raftpb.ConfChangeAddLearnerNode, 3)
+
+	err := n.ForceRemoveNode(ctx, 3)
+	require.ErrorIs(t, err, ErrForceRemovePendingConfChange, "an absent node about to be added is not removed")
+	require.ErrorContains(t, err, "ConfChangeAddLearnerNode of node 3")
+	select {
+	case err := <-addition:
+		require.ErrorIs(t, err, membership.ErrConfChangePreempted)
+	case <-ctx.Done():
+		t.Fatal("AddLearner was not preempted")
+	}
+	removed, err := m.IsRemoved(3, instance3)
+	require.NoError(t, err)
+	require.False(t, removed)
+
+	// The consensus path refuses from its local check, without waiting for
+	// the quorum its ReadIndex would need.
+	removeCtx, removeCancel := context.WithTimeout(ctx, 5*time.Second)
+	err = n.RemoveNode(removeCtx, 3)
+	removeCancel()
+	require.ErrorIs(t, err, ErrForceRemovePendingConfChange)
+
+	// Removing the dead voter lets the addition commit; node 3 becomes a
+	// learner and can then be removed.
+	require.NoError(t, n.ForceRemoveNode(ctx, 2))
+	require.Eventually(t, func() bool {
+		return setup.fsm.LastPersistedIndex() >= additionIndex
+	}, 10*time.Second, time.Millisecond, "the preempted learner addition did not apply")
+	require.Contains(t, n.confState.Load().GetLearners(), uint64(3))
+	require.NoError(t, n.ForceRemoveNode(ctx, 3))
+	require.Empty(t, n.confState.Load().GetLearners())
+	removed, err = m.IsRemoved(3, instance3)
+	require.NoError(t, err)
+	require.True(t, removed)
+	require.NoError(t, n.ForceRemoveNode(ctx, 3), "repeating a completed removal succeeds")
+}
+
 // waitForConfChangeInWAL returns the index of the first WAL entry proposing
 // changeType for nodeID.
 func waitForConfChangeInWAL(t *testing.T, n *Node, changeType raftpb.ConfChangeType, nodeID uint64) uint64 {

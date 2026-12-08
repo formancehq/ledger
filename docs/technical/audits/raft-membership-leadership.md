@@ -117,6 +117,10 @@ not block recovery, and the documented order, including the operator's deferred
 retry, must still restore a quorum. Check that the scan holds the Raft loop for a
 bounded time per pass, and that a late refresh replayed at startup cannot wire a
 removed node back after the boot-time reconcile.
+Removal of an absent node must succeed only when no unapplied entry would add
+it; check that neither path reports a node removed while its learner addition
+is pending, and that the operator relies on that result only for servers that
+verify it.
 Trace its synced Pebble force-removal intent before the live tracker mutation,
 then the snapshot-file replacement, WAL snapshot record, and synchronized
 Pebble peer-deletion/tombstone/intent-deletion batch. A failed batch write or

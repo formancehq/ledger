@@ -528,9 +528,9 @@ ledgerctl cluster status
 
 - After removal, the removed node will no longer receive Raft messages or log entries
 - The removed node should be stopped by the operator after the removal is confirmed
-- Retrying an already-committed removal returns gRPC `NotFound` with reason `RAFT_NODE_NOT_IN_CLUSTER`; verify `cluster status` and treat absence as the successful postcondition
+- Retrying an already-committed removal succeeds without any change. For a node absent from the configuration, the leader first checks that no unapplied configuration change would add it, such as a learner addition still waiting for quorum, and returns `FailedPrecondition` if one would; retry after it applies. Servers before `v3.0.0-rc.6` returned gRPC `NotFound` with reason `RAFT_NODE_NOT_IN_CLUSTER`, and absence in `cluster status` was the postcondition
 - If the caller stops waiting after the ConfChange commits but before its FSM batch is durable, the RPC returns `Unavailable` with reason `RAFT_NODE_REMOVAL_COMMITTED` and the committed Raft index. The removed identity remains blocked from rejoining while apply catches up.
-- During Kubernetes scale-down, the operator checks structured `cluster status --json` for every removed ordinal, including Pending or missing replacement Pods, and again after any removal error. Pod state never proves that a stable node ID is absent. Replicas are reduced and PVC deletions are issued only after each ordinal is already absent or its removal succeeds; an unresolved membership check/removal retains replicas and PVCs. Earlier removals may already have committed and are recognized on retry. See the [operator scale-down contract](../../misc/operator/README.md#overview).
+- During Kubernetes scale-down with a pod-0 image of `v3.0.0-rc.6` or later, the operator calls `remove-node` for every removed ordinal, including Pending or missing replacement Pods, and only its success proves the node is gone; a status read could report a node absent while its addition is still pending. With older images it checks structured `cluster status --json` before each removal and again after any removal error. Pod state never proves that a stable node ID is absent. Replicas are reduced and PVC deletions are issued only after each ordinal is already absent or its removal succeeds; an unresolved membership check/removal retains replicas and PVCs. Earlier removals may already have committed and are recognized on retry. See the [operator scale-down contract](../../misc/operator/README.md#overview).
 - Removing a voter reduces the cluster quorum size; ensure the remaining cluster can still form a majority
 - For a 3-node cluster, removing one voter leaves a 2-node cluster where both nodes must be available for writes
 
@@ -635,8 +635,8 @@ cluster state and retry only if the target is still present and the storage
 fault has been resolved. When durable ConfState excludes the peer, startup
 uses the same synchronized batch to delete the marked peer row and intent
 and write the removed-member tombstone before serving joins. If this repair
-fails, startup fails. A retry is neither needed
-nor possible when the member is already absent.
+fails, startup fails. A retry is not needed when the member is already absent;
+it succeeds without any change.
 
 **When to use:**
 
