@@ -45,8 +45,7 @@ type RequestProcessor struct {
 type Context struct {
 	requiredCapabilities []uint32
 	// auditReplay executes recorded business intent without operational quotas.
-	auditReplay                 bool
-	checkMirrorPromotionCatchUp bool
+	auditReplay bool
 
 	// MirrorPromotionProgress reads the FSM's committed source observation plus
 	// technical updates staged earlier in this proposal. Audit replay bypasses
@@ -281,13 +280,12 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	// per-apply fields (Boundaries, LedgerInfo) are populated by the apply
 	// orchestrators.
 	ctx := &Context{
-		auditReplay:                 auditReplay,
-		requiredCapabilities:        slices.Clone(requiredCapabilities),
-		checkMirrorPromotionCatchUp: slices.Contains(requiredCapabilities, uint32(capabilities.MirrorPromotionCatchUp)),
-		NumscriptCache:              p.numscriptCache,
-		CompiledTypes:               p.compiledTypesCache,
-		AssetCache:                  p.assetCache,
-		batchInitialNextTxID:        make(map[string]uint64),
+		auditReplay:          auditReplay,
+		requiredCapabilities: slices.Clone(requiredCapabilities),
+		NumscriptCache:       p.numscriptCache,
+		CompiledTypes:        p.compiledTypesCache,
+		AssetCache:           p.assetCache,
+		batchInitialNextTxID: make(map[string]uint64),
 	}
 	if len(mirrorProgress) != 0 {
 		ctx.MirrorPromotionProgress = mirrorProgress[0]

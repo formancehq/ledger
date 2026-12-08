@@ -307,8 +307,8 @@ orders use the strengthened validation. Existing ledgers are not rewritten.
 RC.4 also drops the Numscript library version `description` when it applies a
 save, so old and new voters would store different library entries and audit
 bytes for a described save. The stopped boundary prevents that coexistence.
-The mirror promotion FSM result for new marked proposals changes when the
-promotion capability is activated after the target rollout.
+Mirror promotion now applies its catch-up check directly in the FSM. The next
+RC does not replay or migrate storage written by the preceding RC for this change.
 RC adjacency remains mandatory.
 The `rc.5` to `rc.6` transition requires a full stop for the published
 `ValidateRestore` RPC removal. The `rc.6` to `rc.7` transition also requires
@@ -429,9 +429,6 @@ original posting order during apply and audit replay.
 This target binary also registers `UnifiedClusterConfig`. Its
 activation gates the later move of technical settings into flat `ClusterPolicy` fields;
 keep those flags unchanged during the binary rollout.
-`MirrorPromotionCatchUp` (ID 5) activates automatically
-after all current members advertise support; marked promotions use the FSM
-catch-up gate.
 
 `TransactionUpdatedAt` stamps a transaction's `updatedAt` on later metadata saves,
 metadata deletes and reverts; unmarked historical changes keep the insertion
@@ -881,18 +878,12 @@ the separate
 [Cluster Configuration Updates](./cluster-operations.md#cluster-configuration-updates)
 procedure.
 
-## Mirror promotion capability activation
+## Mirror promotion storage break
 
-For an upgrade from published RC.4 to a build containing the mirror promotion
-catch-up check, complete the coordinated stop and restart with the existing
-volumes. Wait until every voter and learner runs the new binary and its
-committed membership record advertises capability ID `5`. The leader then
-activates the capability automatically through a separate durable control.
-Audited writes wait while activation is pending. Confirm that capability ID `5`
-is active before an administrator promotes a mirror. Historical unmarked RC.4
-promotions retain their original FSM apply behavior during Raft replay. No
-Operator field, server flag, or cluster-policy revision bump is required for
-activation.
+The next RC applies the mirror promotion catch-up rule directly in the FSM.
+It does not provide a migration or replay compatibility for storage from an
+older RC. Start a fresh cluster for this RC; do not restart an older cluster
+on the new binary with its existing volumes.
 
 ## Metadata-limit replay recovery
 
