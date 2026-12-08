@@ -131,9 +131,7 @@ named follower to prepare the checkpoint after durable local application.
 An absent or false remote mode retains leader-local execution. Once ID 7 is
 active, apply rejects an unmarked full-backup Start so a legacy request queued
 before activation cannot publish outside the Raft protocol. The released
-leader-local Start has no credential field. An intermediate unreleased build
-may have written plaintext credentials in the typed envelope; its active job
-retains them only until its terminal transition.
+leader-local Start has no credential field.
 The leader reads committed activation before choosing the backup path. An
 unreadable policy fails the backup rather than allowing legacy GC after a new
 manifest might have been published. Activation cannot be reversed, so an old
@@ -146,10 +144,8 @@ those Starts fail admission; members on the published RC continue decoding
 the credential-free legacy Start, and existing in-flight jobs can finish. The
 key is node-local configuration,
 not an FSM input. Apply stores opaque ciphertext identically on every node;
-the assigned executor decrypts outside apply. A leader running an intermediate
-unreleased build that supported plaintext credentials could emit such a Start;
-the published RC cannot. Once ID 8 activates, a binary without ID 8 cannot
-rejoin; roll forward with a corrected binary.
+the assigned executor decrypts outside apply. Once ID 8 activates, a binary
+without ID 8 cannot rejoin; roll forward with a corrected binary.
 
 After activation, new `PublishIntent`, versioned `Complete`, and fenced `Fail`
 proposals declare ID 7. The intent is an explicit persisted order variant:
@@ -166,8 +162,7 @@ The unreleased scalar credential encoding is not supported for recovery.
 `BackupOrderStart.credentials` uses the next available field number, 4;
 `BackupJob` field numbers 15 and 16 remain available. Azure follower execution
 requires ID 7, so publication recovery has a durable Raft intent. Terminal history
-clears the typed envelope. Raft entries from intermediate unreleased builds
-may still contain plaintext credentials until normal retention removes them.
+clears the typed envelope.
 
 `StrictAccountTypes` marks CreateTransaction and
 ExecuteNumscript proposals when preparation observes committed activation. For

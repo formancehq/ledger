@@ -387,13 +387,10 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 		if !ok {
 			return nil, errors.New("backup affinity capability active without Raft publication state")
 		}
-		if published := state.PublishedByDestination(dst); published != nil && (len(published.GetManifestJson()) != 0 || published.GetPreparedManifestKey() != "") {
-			manifestData := published.GetManifestJson()
-			if published.GetPreparedManifestKey() != "" {
-				manifestData, err = readPreparedManifest(ctx, storage, dst.GetBucketId(), published.GetPreparedManifestKey(), published.GetPreparedManifestSha256(), published.GetPreparedManifestSize())
-				if err != nil {
-					return nil, fmt.Errorf("read committed backup manifest: %w", err)
-				}
+		if published := state.PublishedByDestination(dst); published != nil && published.GetPreparedManifestKey() != "" {
+			manifestData, readErr := readPreparedManifest(ctx, storage, dst.GetBucketId(), published.GetPreparedManifestKey(), published.GetPreparedManifestSha256(), published.GetPreparedManifestSize())
+			if readErr != nil {
+				return nil, fmt.Errorf("read committed backup manifest: %w", readErr)
 			}
 			previous, err = backup.DecodeManifest(manifestData)
 			if err != nil {

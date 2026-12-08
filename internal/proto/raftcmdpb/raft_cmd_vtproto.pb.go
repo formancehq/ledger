@@ -2069,11 +2069,6 @@ func (m *BackupPublicationIntent) CloneVT() *BackupPublicationIntent {
 	r.SstBytes = m.SstBytes
 	r.PreparedManifestKey = m.PreparedManifestKey
 	r.PreparedManifestSize = m.PreparedManifestSize
-	if rhs := m.ManifestJson; rhs != nil {
-		tmpBytes := make([]byte, len(rhs))
-		copy(tmpBytes, rhs)
-		r.ManifestJson = tmpBytes
-	}
 	if rhs := m.PreparedManifestSha256; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -2100,11 +2095,6 @@ func (m *BackupPublishedCheckpoint) CloneVT() *BackupPublishedCheckpoint {
 	r.StoreIncarnation = m.StoreIncarnation
 	r.PreparedManifestKey = m.PreparedManifestKey
 	r.PreparedManifestSize = m.PreparedManifestSize
-	if rhs := m.ManifestJson; rhs != nil {
-		tmpBytes := make([]byte, len(rhs))
-		copy(tmpBytes, rhs)
-		r.ManifestJson = tmpBytes
-	}
 	if rhs := m.PreparedManifestSha256; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -2129,11 +2119,6 @@ func (m *BackupOrderFail) CloneVT() *BackupOrderFail {
 	r.JobId = m.JobId
 	r.Message = m.Message
 	r.FencedManifestVersion = m.FencedManifestVersion
-	if rhs := m.FencedManifestJson; rhs != nil {
-		tmpBytes := make([]byte, len(rhs))
-		copy(tmpBytes, rhs)
-		r.FencedManifestJson = tmpBytes
-	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -6168,9 +6153,6 @@ func (this *BackupPublicationIntent) EqualVT(that *BackupPublicationIntent) bool
 	if this.JobId != that.JobId {
 		return false
 	}
-	if string(this.ManifestJson) != string(that.ManifestJson) {
-		return false
-	}
 	if this.ExpectedManifestVersion != that.ExpectedManifestVersion {
 		return false
 	}
@@ -6226,9 +6208,6 @@ func (this *BackupPublishedCheckpoint) EqualVT(that *BackupPublishedCheckpoint) 
 	} else if this == nil || that == nil {
 		return false
 	}
-	if string(this.ManifestJson) != string(that.ManifestJson) {
-		return false
-	}
 	if this.ManifestVersion != that.ManifestVersion {
 		return false
 	}
@@ -6267,9 +6246,6 @@ func (this *BackupOrderFail) EqualVT(that *BackupOrderFail) bool {
 		return false
 	}
 	if this.Message != that.Message {
-		return false
-	}
-	if string(this.FencedManifestJson) != string(that.FencedManifestJson) {
 		return false
 	}
 	if this.FencedManifestVersion != that.FencedManifestVersion {
@@ -11791,80 +11767,73 @@ func (m *BackupPublicationIntent) MarshalToSizedBufferVT(dAtA []byte) (int, erro
 	if m.PreparedManifestSize != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.PreparedManifestSize))
 		i--
-		dAtA[i] = 0x78
+		dAtA[i] = 0x70
 	}
 	if len(m.PreparedManifestSha256) > 0 {
 		i -= len(m.PreparedManifestSha256)
 		copy(dAtA[i:], m.PreparedManifestSha256)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.PreparedManifestSha256)))
 		i--
-		dAtA[i] = 0x72
+		dAtA[i] = 0x6a
 	}
 	if len(m.PreparedManifestKey) > 0 {
 		i -= len(m.PreparedManifestKey)
 		copy(dAtA[i:], m.PreparedManifestKey)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.PreparedManifestKey)))
 		i--
-		dAtA[i] = 0x6a
+		dAtA[i] = 0x62
 	}
 	if m.SstBytes != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytes))
 		i--
-		dAtA[i] = 0x60
+		dAtA[i] = 0x58
 	}
 	if m.SstBytesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytesUploaded))
 		i--
-		dAtA[i] = 0x58
+		dAtA[i] = 0x50
 	}
 	if m.BytesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.BytesUploaded))
 		i--
-		dAtA[i] = 0x50
+		dAtA[i] = 0x48
 	}
 	if m.TotalBytes != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.TotalBytes))
 		i--
-		dAtA[i] = 0x48
+		dAtA[i] = 0x40
 	}
 	if m.SstFilesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstFilesUploaded))
 		i--
-		dAtA[i] = 0x40
+		dAtA[i] = 0x38
 	}
 	if m.SstFiles != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstFiles))
 		i--
-		dAtA[i] = 0x38
+		dAtA[i] = 0x30
 	}
 	if m.TotalFiles != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.TotalFiles))
 		i--
-		dAtA[i] = 0x30
+		dAtA[i] = 0x28
 	}
 	if m.FilesUploaded != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.FilesUploaded))
 		i--
-		dAtA[i] = 0x28
+		dAtA[i] = 0x20
 	}
 	if len(m.StoreIncarnation) > 0 {
 		i -= len(m.StoreIncarnation)
 		copy(dAtA[i:], m.StoreIncarnation)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.StoreIncarnation)))
 		i--
-		dAtA[i] = 0x22
+		dAtA[i] = 0x1a
 	}
 	if len(m.ExpectedManifestVersion) > 0 {
 		i -= len(m.ExpectedManifestVersion)
 		copy(dAtA[i:], m.ExpectedManifestVersion)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ExpectedManifestVersion)))
-		i--
-		dAtA[i] = 0x1a
-	}
-	if len(m.ManifestJson) > 0 {
-		i -= len(m.ManifestJson)
-		copy(dAtA[i:], m.ManifestJson)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ManifestJson)))
 		i--
 		dAtA[i] = 0x12
 	}
@@ -11910,45 +11879,38 @@ func (m *BackupPublishedCheckpoint) MarshalToSizedBufferVT(dAtA []byte) (int, er
 	if m.PreparedManifestSize != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.PreparedManifestSize))
 		i--
-		dAtA[i] = 0x38
+		dAtA[i] = 0x30
 	}
 	if len(m.PreparedManifestSha256) > 0 {
 		i -= len(m.PreparedManifestSha256)
 		copy(dAtA[i:], m.PreparedManifestSha256)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.PreparedManifestSha256)))
 		i--
-		dAtA[i] = 0x32
+		dAtA[i] = 0x2a
 	}
 	if len(m.PreparedManifestKey) > 0 {
 		i -= len(m.PreparedManifestKey)
 		copy(dAtA[i:], m.PreparedManifestKey)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.PreparedManifestKey)))
 		i--
-		dAtA[i] = 0x2a
+		dAtA[i] = 0x22
 	}
 	if len(m.StoreIncarnation) > 0 {
 		i -= len(m.StoreIncarnation)
 		copy(dAtA[i:], m.StoreIncarnation)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.StoreIncarnation)))
 		i--
-		dAtA[i] = 0x22
+		dAtA[i] = 0x1a
 	}
 	if m.ExecutorNodeId != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.ExecutorNodeId))
 		i--
-		dAtA[i] = 0x18
+		dAtA[i] = 0x10
 	}
 	if len(m.ManifestVersion) > 0 {
 		i -= len(m.ManifestVersion)
 		copy(dAtA[i:], m.ManifestVersion)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ManifestVersion)))
-		i--
-		dAtA[i] = 0x12
-	}
-	if len(m.ManifestJson) > 0 {
-		i -= len(m.ManifestJson)
-		copy(dAtA[i:], m.ManifestJson)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ManifestJson)))
 		i--
 		dAtA[i] = 0xa
 	}
@@ -11989,13 +11951,6 @@ func (m *BackupOrderFail) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.FencedManifestVersion)
 		copy(dAtA[i:], m.FencedManifestVersion)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.FencedManifestVersion)))
-		i--
-		dAtA[i] = 0x22
-	}
-	if len(m.FencedManifestJson) > 0 {
-		i -= len(m.FencedManifestJson)
-		copy(dAtA[i:], m.FencedManifestJson)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.FencedManifestJson)))
 		i--
 		dAtA[i] = 0x1a
 	}
@@ -15300,10 +15255,6 @@ func (m *BackupPublicationIntent) SizeVT() (n int) {
 	if m.JobId != 0 {
 		n += 9
 	}
-	l = len(m.ManifestJson)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
 	l = len(m.ExpectedManifestVersion)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
@@ -15357,10 +15308,6 @@ func (m *BackupPublishedCheckpoint) SizeVT() (n int) {
 	}
 	var l int
 	_ = l
-	l = len(m.ManifestJson)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
 	l = len(m.ManifestVersion)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
@@ -15397,10 +15344,6 @@ func (m *BackupOrderFail) SizeVT() (n int) {
 		n += 9
 	}
 	l = len(m.Message)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	l = len(m.FencedManifestJson)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
@@ -28024,40 +27967,6 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 			iNdEx += 8
 		case 2:
 			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field ManifestJson", wireType)
-			}
-			var byteLen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				byteLen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if byteLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + byteLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.ManifestJson = append(m.ManifestJson[:0], dAtA[iNdEx:postIndex]...)
-			if m.ManifestJson == nil {
-				m.ManifestJson = []byte{}
-			}
-			iNdEx = postIndex
-		case 3:
-			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ExpectedManifestVersion", wireType)
 			}
 			var stringLen uint64
@@ -28088,7 +27997,7 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 			}
 			m.ExpectedManifestVersion = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 4:
+		case 3:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field StoreIncarnation", wireType)
 			}
@@ -28120,7 +28029,7 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 			}
 			m.StoreIncarnation = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 5:
+		case 4:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field FilesUploaded", wireType)
 			}
@@ -28139,7 +28048,7 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 6:
+		case 5:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field TotalFiles", wireType)
 			}
@@ -28158,7 +28067,7 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 7:
+		case 6:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SstFiles", wireType)
 			}
@@ -28177,7 +28086,7 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 8:
+		case 7:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SstFilesUploaded", wireType)
 			}
@@ -28196,7 +28105,7 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 9:
+		case 8:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field TotalBytes", wireType)
 			}
@@ -28215,7 +28124,7 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 10:
+		case 9:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field BytesUploaded", wireType)
 			}
@@ -28234,7 +28143,7 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 11:
+		case 10:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SstBytesUploaded", wireType)
 			}
@@ -28253,7 +28162,7 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 12:
+		case 11:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field SstBytes", wireType)
 			}
@@ -28272,7 +28181,7 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 13:
+		case 12:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field PreparedManifestKey", wireType)
 			}
@@ -28304,7 +28213,7 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 			}
 			m.PreparedManifestKey = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 14:
+		case 13:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field PreparedManifestSha256", wireType)
 			}
@@ -28338,7 +28247,7 @@ func (m *BackupPublicationIntent) UnmarshalVT(dAtA []byte) error {
 				m.PreparedManifestSha256 = []byte{}
 			}
 			iNdEx = postIndex
-		case 15:
+		case 14:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field PreparedManifestSize", wireType)
 			}
@@ -28410,40 +28319,6 @@ func (m *BackupPublishedCheckpoint) UnmarshalVT(dAtA []byte) error {
 		switch fieldNum {
 		case 1:
 			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field ManifestJson", wireType)
-			}
-			var byteLen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				byteLen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if byteLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + byteLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.ManifestJson = append(m.ManifestJson[:0], dAtA[iNdEx:postIndex]...)
-			if m.ManifestJson == nil {
-				m.ManifestJson = []byte{}
-			}
-			iNdEx = postIndex
-		case 2:
-			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ManifestVersion", wireType)
 			}
 			var stringLen uint64
@@ -28474,7 +28349,7 @@ func (m *BackupPublishedCheckpoint) UnmarshalVT(dAtA []byte) error {
 			}
 			m.ManifestVersion = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 3:
+		case 2:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ExecutorNodeId", wireType)
 			}
@@ -28493,7 +28368,7 @@ func (m *BackupPublishedCheckpoint) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
-		case 4:
+		case 3:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field StoreIncarnation", wireType)
 			}
@@ -28525,7 +28400,7 @@ func (m *BackupPublishedCheckpoint) UnmarshalVT(dAtA []byte) error {
 			}
 			m.StoreIncarnation = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 5:
+		case 4:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field PreparedManifestKey", wireType)
 			}
@@ -28557,7 +28432,7 @@ func (m *BackupPublishedCheckpoint) UnmarshalVT(dAtA []byte) error {
 			}
 			m.PreparedManifestKey = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 6:
+		case 5:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field PreparedManifestSha256", wireType)
 			}
@@ -28591,7 +28466,7 @@ func (m *BackupPublishedCheckpoint) UnmarshalVT(dAtA []byte) error {
 				m.PreparedManifestSha256 = []byte{}
 			}
 			iNdEx = postIndex
-		case 7:
+		case 6:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field PreparedManifestSize", wireType)
 			}
@@ -28704,40 +28579,6 @@ func (m *BackupOrderFail) UnmarshalVT(dAtA []byte) error {
 			m.Message = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		case 3:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field FencedManifestJson", wireType)
-			}
-			var byteLen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				byteLen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if byteLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + byteLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.FencedManifestJson = append(m.FencedManifestJson[:0], dAtA[iNdEx:postIndex]...)
-			if m.FencedManifestJson == nil {
-				m.FencedManifestJson = []byte{}
-			}
-			iNdEx = postIndex
-		case 4:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field FencedManifestVersion", wireType)
 			}

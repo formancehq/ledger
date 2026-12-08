@@ -199,14 +199,11 @@ func (c *Cleanup) reconcilePublicationWithStorage(ctx context.Context, job *raft
 		return err
 	}
 	intent := job.GetPublicationIntent()
-	prepared := intent.GetManifestJson() // Legacy inline intents remain recoverable.
-	if intent.GetPreparedManifestKey() != "" {
-		prepared, err = readPreparedManifest(ctx, storage, dst.GetBucketId(), intent.GetPreparedManifestKey(), intent.GetPreparedManifestSha256(), intent.GetPreparedManifestSize())
-		if err != nil {
-			// Without verified bytes we cannot distinguish a completed write from
-			// an old manifest. Retain the job and retry after storage recovers.
-			return fmt.Errorf("read committed publication intent: %w", err)
-		}
+	prepared, err := readPreparedManifest(ctx, storage, dst.GetBucketId(), intent.GetPreparedManifestKey(), intent.GetPreparedManifestSha256(), intent.GetPreparedManifestSize())
+	if err != nil {
+		// Without verified bytes we cannot distinguish a completed write from
+		// an old manifest. Retain the job and retry after storage recovers.
+		return fmt.Errorf("read committed publication intent: %w", err)
 	}
 	actual, err := json.Marshal(manifest)
 	if err != nil {

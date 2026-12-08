@@ -67,6 +67,9 @@ func TestCredentialCipherRejectsMissingOrInvalidKey(t *testing.T) {
 	var missing *CredentialCipher
 	_, err = missing.seal(42, &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{}}})
 	require.ErrorContains(t, err, "--backup-credentials-key")
+	plain := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "old-key"}}}
+	_, err = testCredentialCipher(t).open(42, plain)
+	require.ErrorContains(t, err, "not sealed")
 }
 
 func TestSealedBackupCredentialsAbsentFromCheckpointFiles(t *testing.T) {

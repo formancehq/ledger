@@ -6369,7 +6369,6 @@ func NewBackupOrderCompleteListReader(s []*BackupOrderComplete) BackupOrderCompl
 // Call Mutate() to obtain a mutable clone.
 type BackupPublicationIntentReader interface {
 	GetJobId() uint64
-	GetManifestJson() []byte
 	GetExpectedManifestVersion() string
 	GetStoreIncarnation() string
 	GetFilesUploaded() uint64
@@ -6390,10 +6389,6 @@ type backupPublicationIntentReadonly BackupPublicationIntent
 
 func (r *backupPublicationIntentReadonly) GetJobId() uint64 {
 	return (*BackupPublicationIntent)(r).GetJobId()
-}
-
-func (r *backupPublicationIntentReadonly) GetManifestJson() []byte {
-	return bytes.Clone((*BackupPublicationIntent)(r).GetManifestJson())
 }
 
 func (r *backupPublicationIntentReadonly) GetExpectedManifestVersion() string {
@@ -6505,7 +6500,6 @@ func NewBackupPublicationIntentListReader(s []*BackupPublicationIntent) BackupPu
 // BackupPublishedCheckpointReader provides read-only access to BackupPublishedCheckpoint.
 // Call Mutate() to obtain a mutable clone.
 type BackupPublishedCheckpointReader interface {
-	GetManifestJson() []byte
 	GetManifestVersion() string
 	GetExecutorNodeId() uint64
 	GetStoreIncarnation() string
@@ -6516,10 +6510,6 @@ type BackupPublishedCheckpointReader interface {
 }
 
 type backupPublishedCheckpointReadonly BackupPublishedCheckpoint
-
-func (r *backupPublishedCheckpointReadonly) GetManifestJson() []byte {
-	return bytes.Clone((*BackupPublishedCheckpoint)(r).GetManifestJson())
-}
 
 func (r *backupPublishedCheckpointReadonly) GetManifestVersion() string {
 	return (*BackupPublishedCheckpoint)(r).GetManifestVersion()
@@ -6604,7 +6594,6 @@ func NewBackupPublishedCheckpointListReader(s []*BackupPublishedCheckpoint) Back
 type BackupOrderFailReader interface {
 	GetJobId() uint64
 	GetMessage() string
-	GetFencedManifestJson() []byte
 	GetFencedManifestVersion() string
 	Mutate() *BackupOrderFail
 }
@@ -6617,10 +6606,6 @@ func (r *backupOrderFailReadonly) GetJobId() uint64 {
 
 func (r *backupOrderFailReadonly) GetMessage() string {
 	return (*BackupOrderFail)(r).GetMessage()
-}
-
-func (r *backupOrderFailReadonly) GetFencedManifestJson() []byte {
-	return bytes.Clone((*BackupOrderFail)(r).GetFencedManifestJson())
 }
 
 func (r *backupOrderFailReadonly) GetFencedManifestVersion() string {

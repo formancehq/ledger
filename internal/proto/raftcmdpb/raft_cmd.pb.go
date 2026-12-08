@@ -5281,21 +5281,20 @@ func (x *BackupOrderComplete) GetSstBytes() int64 {
 type BackupPublicationIntent struct {
 	state                   protoimpl.MessageState `protogen:"open.v1"`
 	JobId                   uint64                 `protobuf:"fixed64,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
-	ManifestJson            []byte                 `protobuf:"bytes,2,opt,name=manifest_json,json=manifestJson,proto3" json:"manifest_json,omitempty"`
-	ExpectedManifestVersion string                 `protobuf:"bytes,3,opt,name=expected_manifest_version,json=expectedManifestVersion,proto3" json:"expected_manifest_version,omitempty"`
-	StoreIncarnation        string                 `protobuf:"bytes,4,opt,name=store_incarnation,json=storeIncarnation,proto3" json:"store_incarnation,omitempty"`
-	FilesUploaded           uint64                 `protobuf:"varint,5,opt,name=files_uploaded,json=filesUploaded,proto3" json:"files_uploaded,omitempty"`
-	TotalFiles              uint64                 `protobuf:"varint,6,opt,name=total_files,json=totalFiles,proto3" json:"total_files,omitempty"`
-	SstFiles                uint64                 `protobuf:"varint,7,opt,name=sst_files,json=sstFiles,proto3" json:"sst_files,omitempty"`
-	SstFilesUploaded        uint64                 `protobuf:"varint,8,opt,name=sst_files_uploaded,json=sstFilesUploaded,proto3" json:"sst_files_uploaded,omitempty"`
-	TotalBytes              int64                  `protobuf:"varint,9,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
-	BytesUploaded           int64                  `protobuf:"varint,10,opt,name=bytes_uploaded,json=bytesUploaded,proto3" json:"bytes_uploaded,omitempty"`
-	SstBytesUploaded        int64                  `protobuf:"varint,11,opt,name=sst_bytes_uploaded,json=sstBytesUploaded,proto3" json:"sst_bytes_uploaded,omitempty"`
-	SstBytes                int64                  `protobuf:"varint,12,opt,name=sst_bytes,json=sstBytes,proto3" json:"sst_bytes,omitempty"`
+	ExpectedManifestVersion string                 `protobuf:"bytes,2,opt,name=expected_manifest_version,json=expectedManifestVersion,proto3" json:"expected_manifest_version,omitempty"`
+	StoreIncarnation        string                 `protobuf:"bytes,3,opt,name=store_incarnation,json=storeIncarnation,proto3" json:"store_incarnation,omitempty"`
+	FilesUploaded           uint64                 `protobuf:"varint,4,opt,name=files_uploaded,json=filesUploaded,proto3" json:"files_uploaded,omitempty"`
+	TotalFiles              uint64                 `protobuf:"varint,5,opt,name=total_files,json=totalFiles,proto3" json:"total_files,omitempty"`
+	SstFiles                uint64                 `protobuf:"varint,6,opt,name=sst_files,json=sstFiles,proto3" json:"sst_files,omitempty"`
+	SstFilesUploaded        uint64                 `protobuf:"varint,7,opt,name=sst_files_uploaded,json=sstFilesUploaded,proto3" json:"sst_files_uploaded,omitempty"`
+	TotalBytes              int64                  `protobuf:"varint,8,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
+	BytesUploaded           int64                  `protobuf:"varint,9,opt,name=bytes_uploaded,json=bytesUploaded,proto3" json:"bytes_uploaded,omitempty"`
+	SstBytesUploaded        int64                  `protobuf:"varint,10,opt,name=sst_bytes_uploaded,json=sstBytesUploaded,proto3" json:"sst_bytes_uploaded,omitempty"`
+	SstBytes                int64                  `protobuf:"varint,11,opt,name=sst_bytes,json=sstBytes,proto3" json:"sst_bytes,omitempty"`
 	// Content-addressed prepared manifest, durable before this order is proposed.
-	PreparedManifestKey    string `protobuf:"bytes,13,opt,name=prepared_manifest_key,json=preparedManifestKey,proto3" json:"prepared_manifest_key,omitempty"`
-	PreparedManifestSha256 []byte `protobuf:"bytes,14,opt,name=prepared_manifest_sha256,json=preparedManifestSha256,proto3" json:"prepared_manifest_sha256,omitempty"`
-	PreparedManifestSize   int64  `protobuf:"varint,15,opt,name=prepared_manifest_size,json=preparedManifestSize,proto3" json:"prepared_manifest_size,omitempty"`
+	PreparedManifestKey    string `protobuf:"bytes,12,opt,name=prepared_manifest_key,json=preparedManifestKey,proto3" json:"prepared_manifest_key,omitempty"`
+	PreparedManifestSha256 []byte `protobuf:"bytes,13,opt,name=prepared_manifest_sha256,json=preparedManifestSha256,proto3" json:"prepared_manifest_sha256,omitempty"`
+	PreparedManifestSize   int64  `protobuf:"varint,14,opt,name=prepared_manifest_size,json=preparedManifestSize,proto3" json:"prepared_manifest_size,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -5335,13 +5334,6 @@ func (x *BackupPublicationIntent) GetJobId() uint64 {
 		return x.JobId
 	}
 	return 0
-}
-
-func (x *BackupPublicationIntent) GetManifestJson() []byte {
-	if x != nil {
-		return x.ManifestJson
-	}
-	return nil
 }
 
 func (x *BackupPublicationIntent) GetExpectedManifestVersion() string {
@@ -5439,13 +5431,12 @@ func (x *BackupPublicationIntent) GetPreparedManifestSize() int64 {
 // This is cluster technical state; cross-cluster restore discards it.
 type BackupPublishedCheckpoint struct {
 	state                  protoimpl.MessageState `protogen:"open.v1"`
-	ManifestJson           []byte                 `protobuf:"bytes,1,opt,name=manifest_json,json=manifestJson,proto3" json:"manifest_json,omitempty"`
-	ManifestVersion        string                 `protobuf:"bytes,2,opt,name=manifest_version,json=manifestVersion,proto3" json:"manifest_version,omitempty"`
-	ExecutorNodeId         uint64                 `protobuf:"varint,3,opt,name=executor_node_id,json=executorNodeId,proto3" json:"executor_node_id,omitempty"`
-	StoreIncarnation       string                 `protobuf:"bytes,4,opt,name=store_incarnation,json=storeIncarnation,proto3" json:"store_incarnation,omitempty"`
-	PreparedManifestKey    string                 `protobuf:"bytes,5,opt,name=prepared_manifest_key,json=preparedManifestKey,proto3" json:"prepared_manifest_key,omitempty"`
-	PreparedManifestSha256 []byte                 `protobuf:"bytes,6,opt,name=prepared_manifest_sha256,json=preparedManifestSha256,proto3" json:"prepared_manifest_sha256,omitempty"`
-	PreparedManifestSize   int64                  `protobuf:"varint,7,opt,name=prepared_manifest_size,json=preparedManifestSize,proto3" json:"prepared_manifest_size,omitempty"`
+	ManifestVersion        string                 `protobuf:"bytes,1,opt,name=manifest_version,json=manifestVersion,proto3" json:"manifest_version,omitempty"`
+	ExecutorNodeId         uint64                 `protobuf:"varint,2,opt,name=executor_node_id,json=executorNodeId,proto3" json:"executor_node_id,omitempty"`
+	StoreIncarnation       string                 `protobuf:"bytes,3,opt,name=store_incarnation,json=storeIncarnation,proto3" json:"store_incarnation,omitempty"`
+	PreparedManifestKey    string                 `protobuf:"bytes,4,opt,name=prepared_manifest_key,json=preparedManifestKey,proto3" json:"prepared_manifest_key,omitempty"`
+	PreparedManifestSha256 []byte                 `protobuf:"bytes,5,opt,name=prepared_manifest_sha256,json=preparedManifestSha256,proto3" json:"prepared_manifest_sha256,omitempty"`
+	PreparedManifestSize   int64                  `protobuf:"varint,6,opt,name=prepared_manifest_size,json=preparedManifestSize,proto3" json:"prepared_manifest_size,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -5478,13 +5469,6 @@ func (x *BackupPublishedCheckpoint) ProtoReflect() protoreflect.Message {
 // Deprecated: Use BackupPublishedCheckpoint.ProtoReflect.Descriptor instead.
 func (*BackupPublishedCheckpoint) Descriptor() ([]byte, []int) {
 	return file_raft_cmd_proto_rawDescGZIP(), []int{65}
-}
-
-func (x *BackupPublishedCheckpoint) GetManifestJson() []byte {
-	if x != nil {
-		return x.ManifestJson
-	}
-	return nil
 }
 
 func (x *BackupPublishedCheckpoint) GetManifestVersion() string {
@@ -5537,8 +5521,7 @@ type BackupOrderFail struct {
 	Message string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	// Present only when a pending S3 writer has been fenced by a different
 	// manifest version. Updates Raft's destination view before freeing it.
-	FencedManifestJson    []byte `protobuf:"bytes,3,opt,name=fenced_manifest_json,json=fencedManifestJson,proto3" json:"fenced_manifest_json,omitempty"`
-	FencedManifestVersion string `protobuf:"bytes,4,opt,name=fenced_manifest_version,json=fencedManifestVersion,proto3" json:"fenced_manifest_version,omitempty"`
+	FencedManifestVersion string `protobuf:"bytes,3,opt,name=fenced_manifest_version,json=fencedManifestVersion,proto3" json:"fenced_manifest_version,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -5585,13 +5568,6 @@ func (x *BackupOrderFail) GetMessage() string {
 		return x.Message
 	}
 	return ""
-}
-
-func (x *BackupOrderFail) GetFencedManifestJson() []byte {
-	if x != nil {
-		return x.FencedManifestJson
-	}
-	return nil
 }
 
 func (x *BackupOrderFail) GetFencedManifestVersion() string {
@@ -6960,39 +6936,36 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"totalBytes\x12%\n" +
 	"\x0ebytes_uploaded\x18\f \x01(\x03R\rbytesUploaded\x12,\n" +
 	"\x12sst_bytes_uploaded\x18\r \x01(\x03R\x10sstBytesUploaded\x12\x1b\n" +
-	"\tsst_bytes\x18\x0e \x01(\x03R\bsstBytes\"\x88\x05\n" +
+	"\tsst_bytes\x18\x0e \x01(\x03R\bsstBytes\"\xe3\x04\n" +
 	"\x17BackupPublicationIntent\x12\x15\n" +
-	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x12#\n" +
-	"\rmanifest_json\x18\x02 \x01(\fR\fmanifestJson\x12:\n" +
-	"\x19expected_manifest_version\x18\x03 \x01(\tR\x17expectedManifestVersion\x12+\n" +
-	"\x11store_incarnation\x18\x04 \x01(\tR\x10storeIncarnation\x12%\n" +
-	"\x0efiles_uploaded\x18\x05 \x01(\x04R\rfilesUploaded\x12\x1f\n" +
-	"\vtotal_files\x18\x06 \x01(\x04R\n" +
+	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x12:\n" +
+	"\x19expected_manifest_version\x18\x02 \x01(\tR\x17expectedManifestVersion\x12+\n" +
+	"\x11store_incarnation\x18\x03 \x01(\tR\x10storeIncarnation\x12%\n" +
+	"\x0efiles_uploaded\x18\x04 \x01(\x04R\rfilesUploaded\x12\x1f\n" +
+	"\vtotal_files\x18\x05 \x01(\x04R\n" +
 	"totalFiles\x12\x1b\n" +
-	"\tsst_files\x18\a \x01(\x04R\bsstFiles\x12,\n" +
-	"\x12sst_files_uploaded\x18\b \x01(\x04R\x10sstFilesUploaded\x12\x1f\n" +
-	"\vtotal_bytes\x18\t \x01(\x03R\n" +
+	"\tsst_files\x18\x06 \x01(\x04R\bsstFiles\x12,\n" +
+	"\x12sst_files_uploaded\x18\a \x01(\x04R\x10sstFilesUploaded\x12\x1f\n" +
+	"\vtotal_bytes\x18\b \x01(\x03R\n" +
 	"totalBytes\x12%\n" +
-	"\x0ebytes_uploaded\x18\n" +
-	" \x01(\x03R\rbytesUploaded\x12,\n" +
-	"\x12sst_bytes_uploaded\x18\v \x01(\x03R\x10sstBytesUploaded\x12\x1b\n" +
-	"\tsst_bytes\x18\f \x01(\x03R\bsstBytes\x122\n" +
-	"\x15prepared_manifest_key\x18\r \x01(\tR\x13preparedManifestKey\x128\n" +
-	"\x18prepared_manifest_sha256\x18\x0e \x01(\fR\x16preparedManifestSha256\x124\n" +
-	"\x16prepared_manifest_size\x18\x0f \x01(\x03R\x14preparedManifestSize\"\xe6\x02\n" +
-	"\x19BackupPublishedCheckpoint\x12#\n" +
-	"\rmanifest_json\x18\x01 \x01(\fR\fmanifestJson\x12)\n" +
-	"\x10manifest_version\x18\x02 \x01(\tR\x0fmanifestVersion\x12(\n" +
-	"\x10executor_node_id\x18\x03 \x01(\x04R\x0eexecutorNodeId\x12+\n" +
-	"\x11store_incarnation\x18\x04 \x01(\tR\x10storeIncarnation\x122\n" +
-	"\x15prepared_manifest_key\x18\x05 \x01(\tR\x13preparedManifestKey\x128\n" +
-	"\x18prepared_manifest_sha256\x18\x06 \x01(\fR\x16preparedManifestSha256\x124\n" +
-	"\x16prepared_manifest_size\x18\a \x01(\x03R\x14preparedManifestSize\"\xac\x01\n" +
+	"\x0ebytes_uploaded\x18\t \x01(\x03R\rbytesUploaded\x12,\n" +
+	"\x12sst_bytes_uploaded\x18\n" +
+	" \x01(\x03R\x10sstBytesUploaded\x12\x1b\n" +
+	"\tsst_bytes\x18\v \x01(\x03R\bsstBytes\x122\n" +
+	"\x15prepared_manifest_key\x18\f \x01(\tR\x13preparedManifestKey\x128\n" +
+	"\x18prepared_manifest_sha256\x18\r \x01(\fR\x16preparedManifestSha256\x124\n" +
+	"\x16prepared_manifest_size\x18\x0e \x01(\x03R\x14preparedManifestSize\"\xc1\x02\n" +
+	"\x19BackupPublishedCheckpoint\x12)\n" +
+	"\x10manifest_version\x18\x01 \x01(\tR\x0fmanifestVersion\x12(\n" +
+	"\x10executor_node_id\x18\x02 \x01(\x04R\x0eexecutorNodeId\x12+\n" +
+	"\x11store_incarnation\x18\x03 \x01(\tR\x10storeIncarnation\x122\n" +
+	"\x15prepared_manifest_key\x18\x04 \x01(\tR\x13preparedManifestKey\x128\n" +
+	"\x18prepared_manifest_sha256\x18\x05 \x01(\fR\x16preparedManifestSha256\x124\n" +
+	"\x16prepared_manifest_size\x18\x06 \x01(\x03R\x14preparedManifestSize\"z\n" +
 	"\x0fBackupOrderFail\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\x120\n" +
-	"\x14fenced_manifest_json\x18\x03 \x01(\fR\x12fencedManifestJson\x126\n" +
-	"\x17fenced_manifest_version\x18\x04 \x01(\tR\x15fencedManifestVersion\"\xa4\x01\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x126\n" +
+	"\x17fenced_manifest_version\x18\x03 \x01(\tR\x15fencedManifestVersion\"\xa4\x01\n" +
 	"\x13IdempotencyEviction\x12#\n" +
 	"\rcutoff_micros\x18\x01 \x01(\x06R\fcutoffMicros\x12*\n" +
 	"\x11pebble_key_hashes\x18\x02 \x03(\fR\x0fpebbleKeyHashes\x12<\n" +

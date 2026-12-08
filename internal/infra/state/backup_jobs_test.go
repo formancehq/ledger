@@ -449,7 +449,7 @@ func TestBackupJobsState_PublicationIntentPersistsAndFencesFailure(t *testing.T)
 	batch := store.OpenWriteSession()
 	_, _, err := s.Start(batch, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destA(), ExecutorNodeId: 7})
 	require.NoError(t, err)
-	intent := &raftcmdpb.BackupPublicationIntent{JobId: 42, ManifestJson: []byte(`{"checkpoint":{"files":{"000010.sst":{"size":3,"key":"a/data/000010.sst.hash"}}}}`), StoreIncarnation: "incarnation"}
+	intent := &raftcmdpb.BackupPublicationIntent{JobId: 42, PreparedManifestKey: "a/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 123, StoreIncarnation: "incarnation"}
 	require.NoError(t, s.PublishIntent(batch, intent))
 	require.NoError(t, batch.Commit())
 
@@ -494,7 +494,6 @@ func TestBackupJobsState_PublishedReferenceStaysBounded(t *testing.T) {
 	_, err = s.Complete(nil, 101, &raftcmdpb.BackupOrderComplete{JobId: 42, ManifestVersion: "etag-1"}, 0)
 	require.NoError(t, err)
 	record := s.PublishedByDestination(destA())
-	require.Empty(t, record.GetManifestJson())
 	require.Equal(t, intent.GetPreparedManifestKey(), record.GetPreparedManifestKey())
 	require.Equal(t, intent.GetPreparedManifestSha256(), record.GetPreparedManifestSha256())
 	require.Equal(t, intent.GetPreparedManifestSize(), record.GetPreparedManifestSize())
@@ -505,18 +504,13 @@ func TestBackupJobsState_FencedFailureUpdatesDestinationWithoutNodeHashInventory
 	s := NewBackupJobsState()
 	_, _, err := s.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destA(), ExecutorNodeId: 7})
 	require.NoError(t, err)
-	require.NoError(t, s.PublishIntent(nil, &raftcmdpb.BackupPublicationIntent{JobId: 42, ManifestJson: []byte(`{"checkpoint":{}}`), StoreIncarnation: "node-7"}))
-	const fencedManifest = `{"executorNodeId":3,"checkpoint":{}}`
-	fail := &raftcmdpb.BackupOrderFail{JobId: 42, FencedManifestJson: []byte(fencedManifest), FencedManifestVersion: "etag-fence"}
+	require.NoError(t, s.PublishIntent(nil, &raftcmdpb.BackupPublicationIntent{JobId: 42, PreparedManifestKey: "a/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 123, StoreIncarnation: "node-7"}))
+	fail := &raftcmdpb.BackupOrderFail{JobId: 42, FencedManifestVersion: "etag-fence"}
 	_, err = s.Fail(nil, 101, fail, 0)
 	require.NoError(t, err)
-	for i := range fail.GetFencedManifestJson() {
-		fail.FencedManifestJson[i] = 'x'
-	}
 	require.Nil(t, s.ActiveByDestination(destA()))
-	require.Equal(t, uint64(3), s.PublishedByDestination(destA()).GetExecutorNodeId())
+	require.Zero(t, s.PublishedByDestination(destA()).GetExecutorNodeId())
 	require.Equal(t, "etag-fence", s.PublishedByDestination(destA()).GetManifestVersion())
-	require.Equal(t, fencedManifest, string(s.PublishedByDestination(destA()).GetManifestJson()))
 	require.Nil(t, s.PublishedByNode(7), "aborted checkpoint must not become node inventory")
 }
 
@@ -525,12 +519,12 @@ func TestBackupJobsState_FencedFailureWithoutManifestRequiresBootstrap(t *testin
 	s := NewBackupJobsState()
 	_, _, err := s.Start(nil, 100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 42, Destination: destA(), ExecutorNodeId: 7})
 	require.NoError(t, err)
-	require.NoError(t, s.PublishIntent(nil, &raftcmdpb.BackupPublicationIntent{JobId: 42, ManifestJson: []byte(`{"checkpoint":{}}`), StoreIncarnation: "node-7"}))
+	require.NoError(t, s.PublishIntent(nil, &raftcmdpb.BackupPublicationIntent{JobId: 42, PreparedManifestKey: "a/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 123, StoreIncarnation: "node-7"}))
 	_, err = s.Fail(nil, 101, &raftcmdpb.BackupOrderFail{JobId: 42, FencedManifestVersion: "etag-fence"}, 0)
 	require.NoError(t, err)
 	require.Nil(t, s.ActiveByDestination(destA()))
 	require.Equal(t, "etag-fence", s.PublishedByDestination(destA()).GetManifestVersion())
-	require.Empty(t, s.PublishedByDestination(destA()).GetManifestJson(), "next backup reloads the fenced manifest from object storage")
+	require.Empty(t, s.PublishedByDestination(destA()).GetPreparedManifestKey(), "next backup reloads the fenced manifest from object storage")
 	require.Nil(t, s.PublishedByNode(7))
 }
 

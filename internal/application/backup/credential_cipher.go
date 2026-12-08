@@ -65,9 +65,11 @@ func (c *CredentialCipher) seal(jobID uint64, credentials *raftcmdpb.BackupCrede
 }
 
 func (c *CredentialCipher) open(jobID uint64, credentials *raftcmdpb.BackupCredentials) (*raftcmdpb.BackupCredentials, error) {
-	if credentials == nil || credentials.GetSealed() == nil {
-		// Existing in-flight jobs from the previous version remain readable.
-		return credentials, nil
+	if credentials == nil {
+		return nil, nil
+	}
+	if credentials.GetSealed() == nil {
+		return nil, errors.New("backup credentials are not sealed")
 	}
 	if c == nil || c.aead == nil {
 		return nil, errors.New("sealed backup credentials require --backup-credentials-key on this node")

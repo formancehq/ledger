@@ -46,7 +46,7 @@ func TestBackupStartPreparedBeforeActivationIsFencedAtApply(t *testing.T) {
 	stale := start(10, false)
 	require.NoError(t, apply(1, &raftcmdpb.Proposal{Id: 1, Payload: &raftcmdpb.Proposal_CapabilityActivation{CapabilityActivation: &commonpb.CapabilityActivation{Id: uint32(capabilities.BackupNodeAffinity), Active: true}}}))
 	require.NoError(t, apply(2, start(11, true)))
-	require.NoError(t, apply(3, &raftcmdpb.Proposal{Id: 12, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: &raftcmdpb.BackupPublicationIntent{JobId: 11, ManifestJson: []byte(`{"checkpoint":{}}`), StoreIncarnation: "node-7"}}}}}}}))
+	require.NoError(t, apply(3, &raftcmdpb.Proposal{Id: 12, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: &raftcmdpb.BackupPublicationIntent{JobId: 11, PreparedManifestKey: "bucket/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 123, StoreIncarnation: "node-7"}}}}}}}))
 	require.NoError(t, apply(4, &raftcmdpb.Proposal{Id: 13, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{JobId: 11, ManifestVersion: "etag-new"}}}}}}}))
 	require.Nil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst))
 	require.Equal(t, "etag-new", fsm.Registry.BackupJobs.PublishedByDestination(dst).GetManifestVersion())
@@ -71,7 +71,7 @@ func TestBackupOrphanFailAndPublicationIntentApplyInEitherOrder(t *testing.T) {
 			applied, err := fsm.ApplyEntries(t.Context(), store, makeEntry(t, 1, start))
 			require.NoError(t, err)
 			require.NoError(t, applied.Results[0].Error)
-			intent := proposal(2, &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: &raftcmdpb.BackupPublicationIntent{JobId: 42, ManifestJson: []byte(`{"checkpoint":{}}`), StoreIncarnation: "node-7"}}})
+			intent := proposal(2, &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: &raftcmdpb.BackupPublicationIntent{JobId: 42, PreparedManifestKey: "bucket/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 123, StoreIncarnation: "node-7"}}})
 			fail := proposal(3, &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Fail{Fail: &raftcmdpb.BackupOrderFail{JobId: 42, Message: "stale orphan"}}})
 			first, second := intent, fail
 			if !intentFirst {

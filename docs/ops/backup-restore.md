@@ -264,8 +264,7 @@ operator creates and injects a stable per-cluster Secret. Keep a secure copy of
 that Secret before replacing the cluster: restoring a Raft checkpoint with an
 active encrypted backup job requires the original key to finish or reconcile
 that job. The key is not stored in the backup artifact. A backup with explicit
-credentials fails if the key is absent. Previously produced Raft checkpoints
-may still contain plaintext credentials.
+credentials fails if the key is absent.
 
 One destination namespace (backend plus `bucket-id`) has one current restorable
 checkpoint. Each successful run replaces its manifest. S3 may retain

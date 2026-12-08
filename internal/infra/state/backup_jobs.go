@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -273,7 +272,7 @@ func (s *BackupJobsState) PublishIntent(batch *dal.WriteSession, intent *raftcmd
 	if job == nil {
 		return ErrBackupJobNotFound
 	}
-	if job.GetKind() != raftcmdpb.BackupKind_BACKUP_KIND_FULL || job.GetPublicationIntent() != nil || (len(intent.GetManifestJson()) == 0 && (intent.GetPreparedManifestKey() == "" || len(intent.GetPreparedManifestSha256()) != 32 || intent.GetPreparedManifestSize() <= 0)) || intent.GetStoreIncarnation() == "" {
+	if job.GetKind() != raftcmdpb.BackupKind_BACKUP_KIND_FULL || job.GetPublicationIntent() != nil || intent.GetPreparedManifestKey() == "" || len(intent.GetPreparedManifestSha256()) != 32 || intent.GetPreparedManifestSize() <= 0 || intent.GetStoreIncarnation() == "" {
 		return errors.New("backup: invalid or duplicate publication intent")
 	}
 	intentCopy := intent.CloneVT()
@@ -334,7 +333,6 @@ func (s *BackupJobsState) Complete(
 			return nil, errors.New("backup: published manifest version is missing")
 		}
 		record := &raftcmdpb.BackupPublishedCheckpoint{
-			ManifestJson:           intent.GetManifestJson(),
 			PreparedManifestKey:    intent.GetPreparedManifestKey(),
 			PreparedManifestSha256: intent.GetPreparedManifestSha256(),
 			PreparedManifestSize:   intent.GetPreparedManifestSize(),
@@ -398,15 +396,7 @@ func (s *BackupJobsState) Fail(
 		if fail.GetFencedManifestVersion() == "" {
 			return nil, ErrBackupPublicationMustBeFenced
 		}
-		var hint struct {
-			ExecutorNodeID uint64 `json:"executorNodeId"`
-		}
-		if len(fail.GetFencedManifestJson()) != 0 {
-			if err := json.Unmarshal(fail.GetFencedManifestJson(), &hint); err != nil {
-				return nil, fmt.Errorf("decoding fenced manifest executor hint: %w", err)
-			}
-		}
-		record := &raftcmdpb.BackupPublishedCheckpoint{ManifestJson: bytes.Clone(fail.GetFencedManifestJson()), ManifestVersion: fail.GetFencedManifestVersion(), ExecutorNodeId: hint.ExecutorNodeID}
+		record := &raftcmdpb.BackupPublishedCheckpoint{ManifestVersion: fail.GetFencedManifestVersion()}
 		data, err := record.MarshalVT()
 		if err != nil {
 			return nil, err

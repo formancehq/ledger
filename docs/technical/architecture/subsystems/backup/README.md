@@ -69,15 +69,11 @@ and injects it in every pod regardless of TLS mode. Preserve that Secret when
 replacing the operator: losing it prevents recovery of in-flight jobs.
 Key rotation is not supported in this version; replacing the key while a
 sealed job is active makes that job unreadable.
-The published RC has no credential field in its Raft Start. Plaintext Start
-entries written by intermediate unreleased builds, and checkpoints containing
-them, remain plaintext until normal Raft retention removes them; encryption is
-not retroactive.
+The published RC has no credential field in its Raft Start.
 
 After `BackupNodeAffinity` activates, `BackupOrder.Start` and its active
-`BackupJob` carry a `BackupCredentials` oneof. New Starts use its sealed arm;
-jobs from intermediate unreleased builds may use a provider-specific plaintext
-arm. Before affinity activation, backups run on the leader so explicit
+`BackupJob` carry a `BackupCredentials` oneof. Starts use its sealed arm.
+Before affinity activation, backups run on the leader so explicit
 credentials are not needed by a follower.
 The FSM clones the sealed envelope when it stores the
 active job and clears it from terminal history. This adds fields to internal
@@ -94,7 +90,6 @@ Ordinary backups fetch this object to select the previous checkpoint and to
 reuse the executor's SST hashes. A referenced per-node inventory is used only
 for the same destination; another destination may need different credentials,
 so its executor falls back to local prehashes or hashing the checkpoint.
-Older inline Raft records remain readable.
 A node's inventory is usable only when its local
 `STORE_INCARNATION` sidecar matches the incarnation recorded with the backup.
 The sidecar survives process restarts and rotates before a checkpoint replaces
@@ -256,13 +251,12 @@ The Raft inventory capability needs no manifest migration: a legacy
 destination is read once from S3 and gets a Raft record on its next successful
 backup. Restore ignores the optional publication fence. The prepared manifest
 is written as a content-addressed object before its bounded reference enters
-Raft. Existing inline intents and published records remain readable. No
-published RC advertises `BackupNodeAffinity`, so a released RC activates it
-only after every voter runs this binary. Development clusters that already
-activated this capability with an earlier PR image must pause backups during
-the image rollout; the earlier image cannot apply a referenced intent. After
-a referenced record is committed, rolling back to that earlier image is not
-supported without restoring a checkpoint from before the rollout.
+Raft. No published RC advertises `BackupNodeAffinity`, so a released RC activates it
+only after every voter runs this binary. Development clusters that ran an
+earlier image of this PR with inline Raft manifests or plaintext credential
+envelopes cannot be resumed with this binary. Recreate those clusters from a
+supported backup before testing this version. Rolling back to an earlier PR
+image after a referenced record is committed is unsupported.
 
 ### Rollout and rollback
 
@@ -282,10 +276,7 @@ point and the current RC snapshot before enabling the new binary in a cluster.
 Capability ID 8 (`SealedBackupCredentials`) activates only after every voter
 and learner advertises support for the ciphertext envelope. New leaders require
 ID 8 on Starts carrying explicit credentials, so those backups fail admission
-while old members remain. Existing plaintext jobs remain readable to permit
-their completion. An old leader can still start a plaintext job during the
-mixed-version window; suspend credential-bearing backups until all members
-have upgraded if that window is unacceptable. Once ID 8 is active, an old
+while old members remain. Once ID 8 is active, an old
 binary cannot rejoin. Rollback then requires a corrected forward binary.
 
 A checkpoint file is verified on download against its manifest size and the
