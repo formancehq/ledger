@@ -22,8 +22,11 @@ func TestValidateCheckpointOnlyManifest(t *testing.T) {
 		manifest Manifest
 		want     string
 	}{
-		{name: "checkpoint", manifest: Manifest{Checkpoint: checkpoint}},
-		{name: "missing checkpoint", manifest: Manifest{}, want: "no checkpoint files"},
+		{name: "checkpoint", manifest: Manifest{FormatVersion: CurrentManifestFormatVersion, Checkpoint: checkpoint}},
+		{name: "old checkpoint", manifest: Manifest{Checkpoint: checkpoint}, want: "unsupported backup manifest format"},
+		{name: "exports", manifest: Manifest{FormatVersion: CurrentManifestFormatVersion, Checkpoint: checkpoint, Exports: []byte(`[{"type":"log"}]`)}, want: "incremental backup manifests"},
+		{name: "policy", manifest: Manifest{FormatVersion: CurrentManifestFormatVersion, Checkpoint: checkpoint, ClusterPolicy: []byte(`{}`)}, want: "incremental backup manifests"},
+		{name: "missing checkpoint", manifest: Manifest{FormatVersion: CurrentManifestFormatVersion}, want: "no checkpoint files"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

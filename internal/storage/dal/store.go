@@ -357,10 +357,7 @@ const (
 	// from a complete scan. It lives outside SubGlobBloom so the prior binary's
 	// block reader ignores it during rollback.
 	SubGlobBloomProjectionSeal byte = 0x16
-	// SubGlobMembershipFormat stores the format revision for the persisted
-	// cluster membership directory.
-	SubGlobMembershipFormat byte = 0x17
-	SubGlobCapabilityState  byte = 0x18
+	SubGlobCapabilityState     byte = 0x18
 	// SubGlobForceRemoveIntent stores the leader-local recovery intent before
 	// an unlogged force removal mutates Raft membership.
 	SubGlobForceRemoveIntent byte = 0x19
@@ -392,8 +389,7 @@ const (
 )
 
 // ---------------------------------------------------------------------------
-// Legacy constants — kept as aliases for backward compatibility in call sites.
-// New code should use Zone* / SubAttr* / SubCache* directly.
+// Canonical key encoding constants.
 // ---------------------------------------------------------------------------
 
 // Canonical key separators used inside attribute canonical keys

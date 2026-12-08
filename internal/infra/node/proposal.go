@@ -85,17 +85,6 @@ func NewProposal(commandID uint64, command *raftcmdpb.Proposal) (*Proposal, erro
 			}
 		}
 	}
-	for _, order := range command.GetOrders() {
-		policy := order.GetSystemScoped().GetSetClusterPolicy().GetPolicy()
-		if policy == nil {
-			continue
-		}
-		for _, activation := range policy.GetCapabilityActivations() {
-			if activation != nil && activation.GetActive() {
-				proposal.activePolicyCapabilities = append(proposal.activePolicyCapabilities, capabilities.CapabilityID(activation.GetId()))
-			}
-		}
-	}
 
 	return proposal, nil
 }

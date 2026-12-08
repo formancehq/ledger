@@ -176,9 +176,9 @@ func TestFreshJoinRestartAfterPreConfigCheckpointKeepsGate(t *testing.T) {
 	require.NoError(t, setup.wal.Append(&raftpb.HardState{Term: new(uint64(1)), Commit: new(uint64(2))},
 		[]*raftpb.Entry{{Index: new(uint64(1)), Term: new(uint64(1))}, {Index: new(uint64(2)), Term: new(uint64(1))}}))
 	require.NoError(t, setup.wal.CreateSnapshot(2, confState, nil))
-	config := commands.NewCommand()
+	config := commands.NewTechnicalCommand()
 	config.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
-	config.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{
+	config.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{
 		ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: 1000},
 	}}}
 	configData, err := config.MarshalVT()
@@ -249,9 +249,9 @@ func TestNewNodeFreshLearnerRequiresCheckpointBeforeRetainedLogReplay(t *testing
 		Voters: []uint64{2}, Learners: []uint64{1},
 	}))
 
-	proposal := commands.NewCommand()
+	proposal := commands.NewTechnicalCommand()
 	proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterConfig)
-	proposal.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{
+	proposal.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{
 		ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: 1000},
 	}}}
 	data, err := proposal.MarshalVT()

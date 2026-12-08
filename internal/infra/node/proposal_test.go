@@ -111,30 +111,6 @@ func TestNewProposalReservesPredictedIndexCapacity(t *testing.T) {
 	}
 }
 
-func TestNewProposalDerivesActivePolicyCapabilities(t *testing.T) {
-	command := &raftcmdpb.Proposal{
-		Id: 1,
-		Orders: []*raftcmdpb.Order{{
-			Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
-				Payload: &raftcmdpb.SystemScopedOrder_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyOrder{
-					Policy: &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
-						{Id: 7, Active: true},
-						{Id: 8, Active: false},
-					}},
-				}},
-			}},
-		}},
-	}
-
-	proposal, err := NewProposal(1, command)
-	require.NoError(t, err)
-	require.Equal(t, []capabilities.CapabilityID{7}, proposal.ActivePolicyCapabilities())
-
-	active := proposal.ActivePolicyCapabilities()
-	active[0] = 99
-	require.Equal(t, []capabilities.CapabilityID{7}, proposal.ActivePolicyCapabilities(), "candidate metadata must be defensive")
-}
-
 func TestNewProposalDerivesActivePolicyCapabilitiesFromNativePolicy(t *testing.T) {
 	command := &raftcmdpb.Proposal{
 		Id: 1,

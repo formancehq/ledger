@@ -3,8 +3,6 @@ package admission
 import (
 	"context"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -65,49 +63,6 @@ func TestProductionAdmissionDeclaresMixedBatchCapabilitiesOnce(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestCapabilityActivationRetryRepreparesBeforeSubmission(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		store := createTestStore(t)
-		proposer := NewMockProposer(gomock.NewController(t))
-		attempts := 0
-		proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, proposal *node.Proposal) (*futures.Future[state.ApplyResult], error) {
-			attempts++
-			if attempts == 1 {
-				require.Empty(t, proposal.RequiredCapabilities(), "the first attempt was prepared before activation")
-				policy, err := query.ReadClusterPolicy(store)
-				require.NoError(t, err)
-				policy.CapabilityActivations = []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}}
-				batch := store.OpenWriteSession()
-				require.NoError(t, state.SaveClusterPolicy(batch, policy))
-				require.NoError(t, batch.Commit())
-
-				return nil, capabilities.ErrActivationPending
-			}
-			require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes}, proposal.RequiredCapabilities())
-			proposal.Resolve(nil, nil)
-			future := futures.New[state.ApplyResult]()
-			future.Resolve(state.ApplyResult{AppliedIndex: 1}, nil)
-
-			return future, nil
-		}).Times(2)
-		admission, reader := createTestAdmissionWithReader(t, store, proposer)
-		request := servicepb.UnsignedApplyRequest("", &servicepb.Request{Type: &servicepb.Request_Apply{
-			Apply: &servicepb.LedgerApplyRequest{Ledger: testLedgerName, Action: &servicepb.LedgerAction{
-				Data: &servicepb.LedgerAction_CreateTransaction{CreateTransaction: &servicepb.CreateTransactionPayload{
-					Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1)}},
-				}},
-			}},
-		}})
-		original := request.CloneVT()
-		_, err := admission.Admit(attributedTestContext(t.Context()), request)
-		require.NoError(t, err)
-		require.Equal(t, 2, attempts)
-		require.True(t, original.EqualVT(request))
-		require.Equal(t, int64(1), recordedActionCounts(t, reader)[mActionTotal]["create_transaction"])
-	})
-}
-
 func TestCapabilityTransitionThroughProductionAdmission(t *testing.T) {
 	t.Parallel()
 	proposer := NewMockProposer(gomock.NewController(t))
@@ -138,19 +93,6 @@ func TestCapabilityTransitionRejectsDeactivationBeforeSubmission(t *testing.T) {
 	ctx := internalauth.WithSystemActor(t.Context(), commands.ComponentClusterPolicy)
 	_, err := admission.AdmitCapabilityTransition(ctx, &commonpb.CapabilityActivation{Id: 7})
 	require.ErrorContains(t, err, "must activate")
-}
-
-func TestCapabilityActivationRetryHonorsCancellation(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		proposer := NewMockProposer(gomock.NewController(t))
-		proposer.EXPECT().Propose(gomock.Any(), gomock.Any()).Return(nil, capabilities.ErrActivationPending).AnyTimes()
-		admission, _ := createTestAdmissionWithReader(t, createTestStore(t), proposer)
-		ctx, cancel := context.WithTimeout(attributedTestContext(t.Context()), 100*time.Millisecond)
-		defer cancel()
-		_, err := admission.Admit(ctx, businessWrite("activation-timeout"))
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-	})
 }
 
 func TestCapabilityActivationDoesNotRetryAfterSubmission(t *testing.T) {

@@ -115,21 +115,9 @@ func validateClusterPolicyMetadataLimits(policy *commonpb.ClusterPolicy) domain.
 // The released order handler above retains its original audited replay behavior.
 func (p *RequestProcessor) ProcessClusterPolicy(proposal *raftcmdpb.SetClusterPolicyProposal, factory ScopeFactory) domain.Describable {
 	policy := proposal.GetPolicy()
-	if proposal.GetConfigurationOnly() && (policy == nil || len(policy.GetCapabilityActivations()) != 0) {
-		return &domain.ErrClusterPolicyInvalid{Detail: "cluster policy cannot contain capabilities"}
-	}
 	scope, err := factory.NewScope(nil)
 	if err != nil {
 		return &domain.ErrInvalidExecutionPlan{Reason_: err.Error()}
-	}
-	if proposal.GetConfigurationOnly() {
-		policy = policy.CloneVT()
-		policy.CapabilityActivations = scope.GetClusterPolicy().CloneVT().GetCapabilityActivations()
-	}
-	for _, activation := range scope.GetClusterPolicy().GetCapabilityActivations() {
-		if activation.GetId() == commonpb.UnifiedClusterConfigCapabilityID && activation.GetActive() && !policy.GetTechnicalConfigPresent() {
-			return &domain.ErrClusterPolicyInvalid{Detail: "unified cluster configuration is required after activation"}
-		}
 	}
 	_, processErr := applyClusterPolicy(policy, scope)
 

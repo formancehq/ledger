@@ -2404,9 +2404,7 @@ func (c *Checker) verifyAuditHashChain(
 				markUnreplayedExecutionMetadata(items, decoded, chainBound)
 			}
 
-			if slices.Contains(entry.GetRequiredCapabilities(), uint32(capabilities.TransactionUpdatedAt)) {
-				collectTransactionUpdatedAt(items, decoded, success, entry.GetTimestamp(), result.transactionUpdatedAt)
-			}
+			collectTransactionUpdatedAt(items, decoded, success, entry.GetTimestamp(), result.transactionUpdatedAt)
 
 			// Fold signing orders from this successful entry, over the SAME fresh-log
 			// window collectExpectedSkippable uses. AuditSuccess.{Min,Max}LogSequence

@@ -261,14 +261,6 @@ var _ = Describe("Remove node", func() {
 		It("should restore quorum by force-removing both stopped followers", func() {
 			lid := *leaderID
 
-			// Activation holds the membership coordinator until its proposal applies.
-			// Finish it while the cluster still has quorum before stopping voters.
-			Eventually(func(g Gomega) {
-				response, err := servers[lid-1].Client.Discovery(ctx, &servicepb.DiscoveryRequest{})
-				g.Expect(err).To(Succeed())
-				g.Expect(capabilities.ActiveIDs(response.GetClusterPolicy())).To(ConsistOf(capabilities.IDsAsUint32(capabilities.SupportedIDs())))
-			}).Within(30 * time.Second).Should(Succeed())
-
 			// Stop both followers
 			var followerIDs []uint64
 			for _, srv := range servers {

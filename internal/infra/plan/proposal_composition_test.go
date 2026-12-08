@@ -35,11 +35,11 @@ func TestRun_RejectsUnsupportedTechnicalComposition(t *testing.T) {
 					}
 					build, err := builder.Build(needs, nil)
 					require.NoError(t, err)
-					cmd := &raftcmdpb.Proposal{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{update}}
+					cmd := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{update}}}}
 					if withOrders {
-						cmd.Orders = []*raftcmdpb.Order{{}}
+						cmd.GetBatch().Orders = []*raftcmdpb.Order{{}}
 					} else {
-						cmd.TechnicalUpdates = append(cmd.TechnicalUpdates, &raftcmdpb.TechnicalUpdate{
+						cmd.GetBatch().TechnicalUpdates = append(cmd.GetBatch().TechnicalUpdates, &raftcmdpb.TechnicalUpdate{
 							Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{MirrorSync: &raftcmdpb.MirrorSyncUpdate{LedgerName: "mirror"}},
 						})
 					}
@@ -96,11 +96,11 @@ func TestRun_AllowsSupportedTechnicalComposition(t *testing.T) {
 			builder := newSubmitTestBuilder(t, tracker)
 			build, err := builder.Build(NewCoverage(), nil)
 			require.NoError(t, err)
-			cmd := &raftcmdpb.Proposal{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
+			cmd := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
 				Kind: &raftcmdpb.TechnicalUpdate_MirrorSync{MirrorSync: &raftcmdpb.MirrorSyncUpdate{LedgerName: "mirror"}},
-			}}}
+			}}}}}
 			if withOrders {
-				cmd.Orders = []*raftcmdpb.Order{{}}
+				cmd.GetBatch().Orders = []*raftcmdpb.Order{{}}
 			}
 			proposeErr := errors.New("reached proposer")
 			_, err = builder.Run(t.Context(), cmd, build, func(*raftcmdpb.Proposal) error { return nil }, stubFailingProposer{err: proposeErr})
@@ -125,7 +125,7 @@ func TestRun_AllowsStandaloneOperationalUpdate(t *testing.T) {
 			builder := newSubmitTestBuilder(t, tracker)
 			build, err := builder.Build(NewCoverage(), nil)
 			require.NoError(t, err)
-			cmd := &raftcmdpb.Proposal{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{update}}
+			cmd := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{update}}}}
 			proposeErr := errors.New("reached proposer")
 			_, err = builder.Run(t.Context(), cmd, build, func(*raftcmdpb.Proposal) error { return nil }, stubFailingProposer{err: proposeErr})
 			require.ErrorIs(t, err, proposeErr)

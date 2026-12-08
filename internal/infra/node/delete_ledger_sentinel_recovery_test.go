@@ -51,9 +51,7 @@ func TestDeleteLedgerSentinelRecovery(t *testing.T) {
 				var initial raftcmdpb.Proposal
 				require.NoError(t, initial.UnmarshalVT(createDeleted.GetData()))
 				// This fixture models historical mixed policy/business entries.
-				initial.Orders = initial.GetBatch().GetOrders()
-				initial.Payload = nil
-				initial.Orders = append([]*raftcmdpb.Order{{Type: &raftcmdpb.Order_SystemScoped{
+				initial.GetBatch().Orders = append([]*raftcmdpb.Order{{Type: &raftcmdpb.Order_SystemScoped{
 					SystemScoped: &raftcmdpb.SystemScopedOrder{Payload: &raftcmdpb.SystemScopedOrder_SetClusterPolicy{
 						SetClusterPolicy: &raftcmdpb.SetClusterPolicyOrder{Policy: &commonpb.ClusterPolicy{
 							Revision: 1, QueryCheckpointLimit: 10,
@@ -64,7 +62,7 @@ func TestDeleteLedgerSentinelRecovery(t *testing.T) {
 							MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
 						}},
 					}},
-				}}}, initial.GetOrders()...)
+				}}}, initial.GetBatch().GetOrders()...)
 				var err error
 				createDeleted.Data, err = initial.MarshalVT()
 				require.NoError(t, err)
@@ -230,8 +228,8 @@ func makeDeleteSentinelEntry(t *testing.T, index uint64, ledger string, deleting
 			Principal: &commonpb.CallerSnapshot_AuthDisabled{AuthDisabled: &commonpb.AuthDisabledCaller{}},
 		},
 		ExecutionPlan: &raftcmdpb.ExecutionPlan{Attributes: plans},
-		Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: ls},
-			Technical: &raftcmdpb.OrderTechnical{CoverageBits: []byte{byte(1<<len(plans)) - 1}}}},
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: ls},
+			Technical: &raftcmdpb.OrderTechnical{CoverageBits: []byte{byte(1<<len(plans)) - 1}}}}}},
 	}
 	data, err := proposal.MarshalVT()
 	require.NoError(t, err)

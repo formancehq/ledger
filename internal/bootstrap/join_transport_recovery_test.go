@@ -31,6 +31,13 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/wal"
 )
 
+func seedClusterState(t *testing.T, store *dal.Store, cfg *commonpb.ClusterConfig) {
+	t.Helper()
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig}, &commonpb.PersistedClusterState{Config: cfg}))
+	require.NoError(t, batch.Commit())
+}
+
 // The joining listener must remain closed through the actual production
 // preflight. Committed registration has to retain a retry owner even though
 // optional TLS cannot yet establish a TCP connection to the learner.

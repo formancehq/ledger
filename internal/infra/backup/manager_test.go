@@ -407,6 +407,63 @@ func TestRunBackup_ClassifiesStaleVsOrphanDeletions(t *testing.T) {
 	require.ErrorIs(t, err, ErrFileNotFound, "the orphan must have been pruned")
 }
 
+// Old backup destinations are refused without replacing the manifest or
+// pruning any remote objects, including orphaned exports.
+func TestRunBackup_RefusesOldManifestWithoutRemoteMutation(t *testing.T) {
+	t.Parallel()
+
+	const bucketID = "bucket"
+
+	store := newBackupTestStore(t)
+
+	seed := store.OpenWriteSession()
+	require.NoError(t, seed.SetProto(coldLogKey(1), createLedgerLog(1, "ledger", 1)))
+	require.NoError(t, seed.SetProto(coldAuditKey(1), auditSuccess(1, 1, 1)))
+	require.NoError(t, seed.Commit())
+	require.NoError(t, store.Flush())
+
+	storage := newInMemoryBackupStorage()
+
+	// 1. Full backup — baseline checkpoint, no exports.
+	_, err := RunBackup(context.Background(), logging.Testing(), store, storage, bucketID, "bk-1")
+	require.NoError(t, err)
+
+	// 2. Simulate an old RC manifest and its one referenced export object.
+	incManifest, err := ReadManifest(context.Background(), storage, ManifestKey(bucketID))
+	require.NoError(t, err)
+	legacyExport := bucketID + "/exports/logs-00000000000000000002-00000000000000000010-00000.bin"
+	incManifest.Exports = []byte(`[{"type":"log"}]`)
+	require.NoError(t, storage.PutFile(context.Background(), legacyExport, bytes.NewReader([]byte("legacy")), 6))
+	require.NoError(t, WriteManifest(context.Background(), storage, ManifestKey(bucketID), incManifest))
+
+	// 3. Inject an old-format export object that no manifest references.
+	orphanExport := bucketID + "/exports/logs-00000000000000900000-00000000000000900001-00000.bin"
+	require.NoError(t, storage.PutFile(context.Background(), orphanExport,
+		bytes.NewReader([]byte("garbage")), int64(len("garbage"))))
+
+	// 4. Mutate + compact so a backup would otherwise replace the manifest.
+	mutate := store.OpenWriteSession()
+	for seq := uint64(11); seq <= 30; seq++ {
+		require.NoError(t, mutate.SetProto(coldLogKey(seq), createLedgerLog(seq, "ledger", uint32(seq))))
+	}
+	require.NoError(t, mutate.Commit())
+	require.NoError(t, store.CompactAll())
+
+	_, err = RunBackup(context.Background(), logging.Testing(), store, storage, bucketID, "bk-3")
+	require.ErrorContains(t, err, "refusing to replace or prune")
+
+	newManifest, err := ReadManifest(context.Background(), storage, ManifestKey(bucketID))
+	require.NoError(t, err)
+	require.JSONEq(t, string(incManifest.Exports), string(newManifest.Exports))
+	incManifest.Exports = newManifest.Exports
+	require.Equal(t, incManifest, newManifest)
+
+	_, err = storage.GetFile(context.Background(), orphanExport)
+	require.NoError(t, err, "incompatible destination objects must be left intact")
+	_, err = storage.GetFile(context.Background(), legacyExport)
+	require.NoError(t, err)
+}
+
 // inMemoryBackupStorage is a fully-functional in-memory Storage implementation
 // (unlike recordingStorage which discards PutFile bodies). It lets tests
 // exercise manifest and object cleanup without a real storage backend.

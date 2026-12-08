@@ -142,6 +142,7 @@ func TestScope_TechnicalUpdate_CoverageMissShortCircuits(t *testing.T) {
 
 	applyBatch := dataStore.OpenWriteSession()
 	defer func() { _ = applyBatch.Cancel() }()
+	proposal.Payload = &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: proposal.GetTechnicalUpdates()}}
 
 	fsm.writeSet.Reset(proposal.GetDate())
 	buffer := fsm.writeSet
@@ -224,6 +225,7 @@ func TestScope_TechnicalUpdate_PerUpdateCoverageIsolation(t *testing.T) {
 
 	applyBatch := dataStore.OpenWriteSession()
 	defer func() { _ = applyBatch.Cancel() }()
+	proposal.Payload = &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: proposal.GetTechnicalUpdates()}}
 
 	fsm.writeSet.Reset(proposal.GetDate())
 	buffer := fsm.writeSet

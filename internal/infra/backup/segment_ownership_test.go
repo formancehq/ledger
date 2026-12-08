@@ -14,8 +14,8 @@ import (
 // hash64 is a well-formed stand-in for the hex sha256 CheckpointFileKey appends.
 func hash64() string { return strings.Repeat("ab", sha256HexLen/2) }
 
-// TestKeyBuildersProduceOwnedKeys pins the checkpoint key builder to the
-// recogniser that guards pruning. If a shape changes and the
+// TestKeyBuildersProduceOwnedKeys pins the checkpoint key builder to its
+// pruning recogniser. If the shape changes and the
 // recogniser is not updated with it, the prune silently stops deleting that
 // chain's own orphans — a leak rather than a loud failure — so this is the
 // anti-drift gate for that pairing.
@@ -100,7 +100,7 @@ func TestPruneOrphans_LeavesNestedChainObjects(t *testing.T) {
 // manifest included.
 //
 // Before the ownership rule, the parent's prune deleted every object of the
-// child chain because the listing by prefix returns them.
+// child chain — the listing by prefix returns them.
 func TestRunBackup_PreservesNestedChain(t *testing.T) {
 	t.Parallel()
 

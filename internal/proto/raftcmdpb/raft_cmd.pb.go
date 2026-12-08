@@ -4562,7 +4562,6 @@ type BackupOrder struct {
 	//	*BackupOrder_Start
 	//	*BackupOrder_Complete
 	//	*BackupOrder_Fail
-	//	*BackupOrder_PublishIntent
 	Op            isBackupOrder_Op `protobuf_oneof:"op"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4632,15 +4631,6 @@ func (x *BackupOrder) GetFail() *BackupOrderFail {
 	return nil
 }
 
-func (x *BackupOrder) GetPublishIntent() *BackupPublicationIntent {
-	if x != nil {
-		if x, ok := x.Op.(*BackupOrder_PublishIntent); ok {
-			return x.PublishIntent
-		}
-	}
-	return nil
-}
-
 type isBackupOrder_Op interface {
 	isBackupOrder_Op()
 }
@@ -4657,17 +4647,11 @@ type BackupOrder_Fail struct {
 	Fail *BackupOrderFail `protobuf:"bytes,3,opt,name=fail,proto3,oneof"`
 }
 
-type BackupOrder_PublishIntent struct {
-	PublishIntent *BackupPublicationIntent `protobuf:"bytes,4,opt,name=publish_intent,json=publishIntent,proto3,oneof"`
-}
-
 func (*BackupOrder_Start) isBackupOrder_Op() {}
 
 func (*BackupOrder_Complete) isBackupOrder_Op() {}
 
 func (*BackupOrder_Fail) isBackupOrder_Op() {}
-
-func (*BackupOrder_PublishIntent) isBackupOrder_Op() {}
 
 // BackupOrderStart proposes a new backup. The apply path rejects the
 // order when a Running job already targets the same destination — that
@@ -6648,7 +6632,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x05batch\x18\v \x01(\v2\x14.raft.ExecutionBatchH\x00R\x05batch\x12N\n" +
 	"\x12set_cluster_policy\x18\f \x01(\v2\x1e.raft.SetClusterPolicyProposalH\x00R\x10setClusterPolicy\x12S\n" +
 	"\x15capability_activation\x18\r \x01(\v2\x1c.common.CapabilityActivationH\x00R\x14capabilityActivationB\t\n" +
-	"\apayload\"\x8e\x04\n" +
+	"\apayload\"\xae\x04\n" +
 	"\x0fTechnicalUpdate\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x129\n" +
 	"\vmirror_sync\x18\x02 \x01(\v2\x16.raft.MirrorSyncUpdateH\x00R\n" +
@@ -6662,7 +6646,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\fdrain_marker\x18\t \x01(\v2\x11.raft.DrainMarkerH\x00R\vdrainMarker\x129\n" +
 	"\rdrain_release\x18\n" +
 	" \x01(\v2\x12.raft.DrainReleaseH\x00R\fdrainReleaseB\x06\n" +
-	"\x04kind\"=\n" +
+	"\x04kindJ\x04\b\a\x10\bR\x18incremental_backup_order\"=\n" +
 	"\vDrainMarker\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\tR\x05epoch\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\x04R\amembers\"$\n" +
@@ -6716,12 +6700,11 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\tsst_bytes\x18\x15 \x01(\x03R\bsstBytes\x12)\n" +
 	"\x10remote_execution\x18\x16 \x01(\bR\x0fremoteExecution\x12\x1f\n" +
 	"\vduration_ms\x18\x17 \x01(\x03R\n" +
-	"durationMs\"\xf1\x01\n" +
+	"durationMs\"\xa9\x01\n" +
 	"\vBackupOrder\x12.\n" +
 	"\x05start\x18\x01 \x01(\v2\x16.raft.BackupOrderStartH\x00R\x05start\x127\n" +
 	"\bcomplete\x18\x02 \x01(\v2\x19.raft.BackupOrderCompleteH\x00R\bcomplete\x12+\n" +
-	"\x04fail\x18\x03 \x01(\v2\x15.raft.BackupOrderFailH\x00R\x04fail\x12F\n" +
-	"\x0epublish_intent\x18\x04 \x01(\v2\x1d.raft.BackupPublicationIntentH\x00R\rpublishIntentB\x04\n" +
+	"\x04fail\x18\x03 \x01(\v2\x15.raft.BackupOrderFailH\x00R\x04failB\x04\n" +
 	"\x02op\"\xf4\x01\n" +
 	"\x10BackupOrderStart\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x129\n" +
@@ -7129,39 +7112,38 @@ var file_raft_cmd_proto_depIdxs = []int32{
 	59,  // 118: raft.BackupOrder.start:type_name -> raft.BackupOrderStart
 	63,  // 119: raft.BackupOrder.complete:type_name -> raft.BackupOrderComplete
 	66,  // 120: raft.BackupOrder.fail:type_name -> raft.BackupOrderFail
-	64,  // 121: raft.BackupOrder.publish_intent:type_name -> raft.BackupPublicationIntent
-	54,  // 122: raft.BackupOrderStart.destination:type_name -> raft.BackupDestination
-	60,  // 123: raft.BackupOrderStart.credentials:type_name -> raft.BackupCredentials
-	61,  // 124: raft.BackupCredentials.s3:type_name -> raft.S3BackupCredentials
-	62,  // 125: raft.BackupCredentials.azure:type_name -> raft.AzureBackupCredentials
-	120, // 126: raft.MirrorSyncUpdate.error:type_name -> common.MirrorSyncError
-	121, // 127: raft.EventsSinkUpdate.error:type_name -> common.SinkError
-	122, // 128: raft.CreatedLogOrReference.created_log:type_name -> common.Log
-	123, // 129: raft.VolumePair.input:type_name -> common.Uint256
-	123, // 130: raft.VolumePair.output:type_name -> common.Uint256
-	74,  // 131: raft.ExecutionPlan.attributes:type_name -> raft.AttributeCoverage
-	76,  // 132: raft.ExecutionPlan.idempotency_keys:type_name -> raft.ReloadIdempotencyKey
-	81,  // 133: raft.AttributeCoverage.id:type_name -> raft.AttributeID
-	75,  // 134: raft.AttributeCoverage.value:type_name -> raft.AttributeValue
-	124, // 135: raft.ReloadIdempotencyKey.value:type_name -> common.IdempotencyKeyValue
-	111, // 136: raft.CreateLedgerOrder.AccountTypesEntry.value:type_name -> common.AccountType
-	125, // 137: raft.CreateLedgerOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	125, // 138: raft.MirrorCreatedTransaction.MetadataEntry.value:type_name -> common.MetadataValue
-	126, // 139: raft.MirrorCreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	125, // 140: raft.MirrorSavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
-	125, // 141: raft.MirrorRevertedTransaction.MetadataEntry.value:type_name -> common.MetadataValue
-	125, // 142: raft.CreateTransactionOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	126, // 143: raft.CreateTransactionOrder.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	125, // 144: raft.ExecuteNumscriptOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	126, // 145: raft.ExecuteNumscriptOrder.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	125, // 146: raft.SaveMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	125, // 147: raft.RevertTransactionOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	125, // 148: raft.SaveLedgerMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	149, // [149:149] is the sub-list for method output_type
-	149, // [149:149] is the sub-list for method input_type
-	149, // [149:149] is the sub-list for extension type_name
-	149, // [149:149] is the sub-list for extension extendee
-	0,   // [0:149] is the sub-list for field type_name
+	54,  // 121: raft.BackupOrderStart.destination:type_name -> raft.BackupDestination
+	60,  // 122: raft.BackupOrderStart.credentials:type_name -> raft.BackupCredentials
+	61,  // 123: raft.BackupCredentials.s3:type_name -> raft.S3BackupCredentials
+	62,  // 124: raft.BackupCredentials.azure:type_name -> raft.AzureBackupCredentials
+	120, // 125: raft.MirrorSyncUpdate.error:type_name -> common.MirrorSyncError
+	121, // 126: raft.EventsSinkUpdate.error:type_name -> common.SinkError
+	122, // 127: raft.CreatedLogOrReference.created_log:type_name -> common.Log
+	123, // 128: raft.VolumePair.input:type_name -> common.Uint256
+	123, // 129: raft.VolumePair.output:type_name -> common.Uint256
+	74,  // 130: raft.ExecutionPlan.attributes:type_name -> raft.AttributeCoverage
+	76,  // 131: raft.ExecutionPlan.idempotency_keys:type_name -> raft.ReloadIdempotencyKey
+	81,  // 132: raft.AttributeCoverage.id:type_name -> raft.AttributeID
+	75,  // 133: raft.AttributeCoverage.value:type_name -> raft.AttributeValue
+	124, // 134: raft.ReloadIdempotencyKey.value:type_name -> common.IdempotencyKeyValue
+	111, // 135: raft.CreateLedgerOrder.AccountTypesEntry.value:type_name -> common.AccountType
+	125, // 136: raft.CreateLedgerOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	125, // 137: raft.MirrorCreatedTransaction.MetadataEntry.value:type_name -> common.MetadataValue
+	126, // 138: raft.MirrorCreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	125, // 139: raft.MirrorSavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
+	125, // 140: raft.MirrorRevertedTransaction.MetadataEntry.value:type_name -> common.MetadataValue
+	125, // 141: raft.CreateTransactionOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	126, // 142: raft.CreateTransactionOrder.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	125, // 143: raft.ExecuteNumscriptOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	126, // 144: raft.ExecuteNumscriptOrder.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	125, // 145: raft.SaveMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	125, // 146: raft.RevertTransactionOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	125, // 147: raft.SaveLedgerMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	148, // [148:148] is the sub-list for method output_type
+	148, // [148:148] is the sub-list for method input_type
+	148, // [148:148] is the sub-list for extension type_name
+	148, // [148:148] is the sub-list for extension extendee
+	0,   // [0:148] is the sub-list for field type_name
 }
 
 func init() { file_raft_cmd_proto_init() }
@@ -7244,7 +7226,6 @@ func file_raft_cmd_proto_init() {
 		(*BackupOrder_Start)(nil),
 		(*BackupOrder_Complete)(nil),
 		(*BackupOrder_Fail)(nil),
-		(*BackupOrder_PublishIntent)(nil),
 	}
 	file_raft_cmd_proto_msgTypes[59].OneofWrappers = []any{
 		(*BackupCredentials_S3)(nil),

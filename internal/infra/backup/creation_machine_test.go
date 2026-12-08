@@ -89,7 +89,7 @@ func applySigningEntry(t *testing.T, machine *state.Machine, store *dal.Store, i
 
 	proposal := &raftcmdpb.Proposal{
 		Id:             index,
-		Orders:         orders,
+		Payload:        &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}},
 		Date:           &commonpb.Timestamp{Data: 1700000000 + index},
 		ExecutionPlan:  &raftcmdpb.ExecutionPlan{},
 		CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterConfig),

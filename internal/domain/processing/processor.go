@@ -3,7 +3,6 @@ package processing
 import (
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/zeebo/blake3"
@@ -13,7 +12,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -43,7 +41,6 @@ type RequestProcessor struct {
 // apply-child handlers. Per-batch fields (caches) are owned by the
 // *RequestProcessor and live for the lifetime of a ProcessOrders call.
 type Context struct {
-	requiredCapabilities []uint32
 	// auditReplay executes recorded business intent without operational quotas.
 	auditReplay bool
 
@@ -103,24 +100,16 @@ type Context struct {
 	AssetCache     map[string]cachedAssetPrecision
 }
 
-func (ctx *Context) hasCapability(id capabilities.CapabilityID) bool {
-	return slices.Contains(ctx.requiredCapabilities, uint32(id))
-}
-
 // stampTransactionUpdate records the scope date as the last update of an
-// existing transaction when the order carries capability TransactionUpdatedAt.
+// existing transaction.
 func (ctx *Context) stampTransactionUpdate(state *commonpb.TransactionState) {
-	if ctx.hasCapability(capabilities.TransactionUpdatedAt) {
-		state.UpdatedAt = ctx.Scope.GetDate().Mutate()
-	}
+	state.UpdatedAt = ctx.Scope.GetDate().Mutate()
 }
 
 // stampTransactionUpdateAt is stampTransactionUpdate with the source date of
 // a mirror ingest.
 func (ctx *Context) stampTransactionUpdateAt(state *commonpb.TransactionState, sourceDate *commonpb.Timestamp) {
-	if ctx.hasCapability(capabilities.TransactionUpdatedAt) {
-		state.UpdatedAt = sourceDate.CloneVT()
-	}
+	state.UpdatedAt = sourceDate.CloneVT()
 }
 
 // NewRequestProcessor creates a new RequestProcessor with the given meter.
@@ -255,19 +244,16 @@ func (r *OrdersResult) recordCreatedLog(log *commonpb.Log) bool {
 // Successive calls return independent scopes — the previous scope's
 // coverage map is never mutated. Per-order isolation is therefore
 // structural: order N's scope cannot read keys declared by order M.
-// requiredCapabilities is the declaration persisted on the proposal; nil
-// retains historical unmarked behavior.
-func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
-	return p.processOrders(orders, scopeFactory, sink, false, requiredCapabilities)
+func (p *RequestProcessor) ProcessOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, _ []uint32) (*OrdersResult, domain.Describable) {
+	return p.processOrders(orders, scopeFactory, sink, false)
 }
 
-// ProcessAuditedOrders replays recorded business effects under their persisted
-// capability declaration. Operational quotas are live apply concerns.
-func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
-	return p.processOrders(orders, scopeFactory, sink, true, requiredCapabilities)
+// ProcessAuditedOrders replays recorded business effects without operational quotas.
+func (p *RequestProcessor) ProcessAuditedOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, _ []uint32) (*OrdersResult, domain.Describable) {
+	return p.processOrders(orders, scopeFactory, sink, true)
 }
 
-func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool, requiredCapabilities []uint32) (*OrdersResult, domain.Describable) {
+func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory ScopeFactory, sink SignalSink, auditReplay bool) (*OrdersResult, domain.Describable) {
 	clear(p.compiledTypesCache)
 	clear(p.assetCache)
 
@@ -277,7 +263,6 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 	// orchestrators.
 	ctx := &Context{
 		auditReplay:          auditReplay,
-		requiredCapabilities: slices.Clone(requiredCapabilities),
 		NumscriptCache:       p.numscriptCache,
 		CompiledTypes:        p.compiledTypesCache,
 		AssetCache:           p.assetCache,

@@ -94,7 +94,7 @@ func TestBackup_UncommittedRejectionKeepsHLCParityAfterSecondCheckpoint(t *testi
 		}
 
 		return &raftcmdpb.Proposal{
-			Id: id, Orders: []*raftcmdpb.Order{order},
+			Id: id, Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}},
 			Date:           &commonpb.Timestamp{Data: auditedTimestamp + 1_000_000},
 			Idempotency:    &commonpb.Idempotency{Key: key},
 			ExecutionPlan:  &raftcmdpb.ExecutionPlan{},

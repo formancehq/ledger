@@ -604,7 +604,9 @@ func TestBackupJobsState_RestoreSkipsCompletedJobs(t *testing.T) {
 }
 
 // TestBackupJobsState_HistoryKeyTieBreaker guards against two terminal
-// jobs sharing a CompletedAtAppliedIndex. The destination
+// jobs sharing a CompletedAtAppliedIndex (a single proposal can carry
+// two BackupOrder entries, so the FSM may
+// terminate two jobs under the same applied index). The destination
 // key suffix on the history key keeps both rows distinct in Pebble.
 func TestBackupJobsState_HistoryKeyTieBreaker(t *testing.T) {
 	t.Parallel()

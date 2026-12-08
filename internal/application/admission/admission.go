@@ -626,40 +626,20 @@ func (a *Admission) admit(ctx context.Context, prepare func(context.Context, *co
 			a.recordActionOutcome(ctx, orders, &err)
 		}
 	}()
-	for {
-		prepared, prepareErr := prepare(ctx, caller.Snapshot())
-		if prepared != nil {
-			orders = prepared.orders
-		}
-		if prepareErr != nil {
-			return nil, prepareErr
-		}
-		fsmFuture, cleanup, proposeErr := propose(ctx, prepared.command, prepared.build)
-		if proposeErr != nil {
-			if !errors.Is(proposeErr, capabilities.ErrActivationPending) {
-				return nil, proposeErr
-			}
-			timer := time.NewTimer(clusterPolicyReadyPollInterval)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-
-				return nil, fmt.Errorf("waiting for capability activation: %w", ctx.Err())
-			case <-timer.C:
-			}
-			if err := a.writeGate.CheckWritesAllowed(); err != nil {
-				return nil, err
-			}
-			if err := a.waitLeaderReady(ctx); err != nil {
-				return nil, err
-			}
-
-			continue
-		}
-		defer cleanup()
-
-		return a.resolveAdmissionResult(ctx, prepared.command, fsmFuture)
+	prepared, prepareErr := prepare(ctx, caller.Snapshot())
+	if prepared != nil {
+		orders = prepared.orders
 	}
+	if prepareErr != nil {
+		return nil, prepareErr
+	}
+	fsmFuture, cleanup, proposeErr := propose(ctx, prepared.command, prepared.build)
+	if proposeErr != nil {
+		return nil, proposeErr
+	}
+	defer cleanup()
+
+	return a.resolveAdmissionResult(ctx, prepared.command, fsmFuture)
 }
 
 func (a *Admission) proposeClusterPolicy(ctx context.Context, command *raftcmdpb.Proposal, build *plan.BuildResult) (*futures.Future[state.ApplyResult], func(), error) {
@@ -902,7 +882,6 @@ func (a *Admission) proposeAdmission(ctx context.Context, cmd *raftcmdpb.Proposa
 		if errors.Is(err, capabilities.ErrActivationPending) || errors.Is(err, capabilities.ErrCapabilityUnsupported) {
 			return nil, nil, err
 		}
-
 		// Distinguish proposer error (queue full / shutdown) from
 		// marshal / guard errors via the runner's phase sentinels.
 		// The marshal and guard wrappers carry their own diagnostic
@@ -951,8 +930,8 @@ func (a *Admission) proposeAdmission(ctx context.Context, cmd *raftcmdpb.Proposa
 		guard.ReleaseLoaders()
 		a.proposeQueueInflight.Add(-1)
 
-		// The proposal was already enqueued. Keep its completion handle so
-		// capability activation retains the membership fence after cancellation.
+		// The proposal was already enqueued. Keep its completion handle so the
+		// caller can observe its final outcome after cancellation.
 		return fsmFuture, nil, err
 	}
 

@@ -131,9 +131,6 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 		default:
 			// Unknown technical updates violate the committed proposal
 			// contract and must surface rather than silently diverge.
-			// An old IndexReady payload at field 8 now decodes as AuditKey
-			// and is rejected by its length check, unless it happens to
-			// contain exactly 32 bytes. Mixed revisions are unsupported.
 			return fmt.Errorf("technical_updates[%d]: unsupported kind %T", i, kind)
 		}
 	}

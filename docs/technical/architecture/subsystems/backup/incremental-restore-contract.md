@@ -35,11 +35,11 @@ prune unreferenced objects. Filesystem backup prunes checkpoint objects after
 publication. The manifest write is the publication boundary: an incomplete
 upload must leave the prior manifest restorable.
 
-Both gRPC restore and offline bootstrap require checkpoint files and
-`formatVersion: 1`. They reject all earlier backup formats. Start a new backup
-chain in a new destination namespace after the approved RC.7 storage break;
-the old artifact cannot be migrated by this binary. Old incremental Raft
-backup orders are likewise unsupported.
+Both gRPC restore and offline bootstrap require version-2 checkpoint manifests.
+They reject earlier manifests, including those with export segments or a
+separate cluster-policy override. RC.7 also refuses earlier WAL and data
+volumes. Operators must retain the matching older binary and its volumes to
+read an old artifact; RC.7 cannot reconstruct its post-checkpoint delta.
 
 `PrepareForBackup` discards source cluster-local state after the download and
 before activation. The audit secret remains with the chain. Source Raft applied
