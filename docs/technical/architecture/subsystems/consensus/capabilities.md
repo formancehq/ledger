@@ -468,6 +468,11 @@ Old and new voters therefore exchange the same individual messages during a
 rolling upgrade, and committed entries retain the same FSM and replay
 semantics. This transport-only size bound requires no capability ID.
 
+Test-only overrides on `peerConnection` (`livenessTimeout`, `watchdogInterval`,
+`reconnectDelay`) default to the unchanged production constants when zero,
+preserving wire format, transport timing, and FSM semantics; they require no
+capability ID.
+
 ## Restart refresh
 
 The rc.4-to-rc.5 peer service port migration changes the endpoint stored in

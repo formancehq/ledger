@@ -4,10 +4,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [[ "${1:-}" == "--fuzz-inventory" || "${1:-}" == "--doc-issue-keys" ]]; then
-    exec go run ./scripts "$@"
+    exec go -C "$SCRIPT_DIR" run . "$@"
 fi
 
 bash "$SCRIPT_DIR/check-dashboard-test-reachability"
 bash "$SCRIPT_DIR/check-tools-test-reachability"
-go run ./scripts "$@"
-go run ./scripts/checkoperatorci
+go -C "$SCRIPT_DIR" run . "$@"
+go -C "$SCRIPT_DIR" run ./checkoperatorci

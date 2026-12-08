@@ -85,7 +85,7 @@ for unrepresentable values.
 From the repository root, use the pinned Go environment to convert the export:
 
 ```bash
-nix develop --command go run ./scripts/clickhouse-account-metadata < legacy.jsonl > nested.jsonl
+nix develop --command go -C scripts run ./clickhouse-account-metadata < legacy.jsonl > nested.jsonl
 ```
 
 Continue only if the command exits successfully. Retain both files for

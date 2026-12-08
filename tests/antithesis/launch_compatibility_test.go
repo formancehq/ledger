@@ -1,3 +1,5 @@
+//go:build antithesis
+
 package antithesis_test
 
 import (

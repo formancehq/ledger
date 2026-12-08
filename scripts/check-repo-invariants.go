@@ -28,6 +28,11 @@ func main() {
 		os.Exit(2)
 	}
 
+	if err := chdirToRepositoryRoot(); err != nil {
+		fmt.Fprintf(os.Stderr, "check-repo-invariants: locating repository root: %v\n", err)
+		os.Exit(1)
+	}
+
 	var pathspec []string
 	if docIssueKeysOnly {
 		pathspec = []string{"docs/"}
@@ -109,6 +114,15 @@ func main() {
 
 func printFinding(item finding) {
 	fmt.Printf("%s:%d:%d: ERROR: %s\n", item.path, item.line, item.column, item.message)
+}
+
+func chdirToRepositoryRoot() error {
+	output, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return err
+	}
+
+	return os.Chdir(strings.TrimSpace(string(output)))
 }
 
 func repositoryFiles(pathspec ...string) ([]string, error) {

@@ -78,6 +78,7 @@ needs_e2e=false
 needs_scenarios=false
 needs_schemathesis=false
 needs_operator=false
+needs_antithesis_unit=false
 needs_protocol=false
 needs_proto_lint=false
 needs_capability_contract=false
@@ -190,13 +191,13 @@ classify_path() {
             needs_precommit=true
             return
             ;;
-        tests/antithesis/*)
+        tests/antithesis/*.go|tests/antithesis/*.sh|tests/oracle/*|tests/numscriptgen/*)
             needs_precommit=true
+            needs_antithesis_unit=true
             return
             ;;
-        tests/oracle/*)
+        tests/antithesis/*)
             needs_precommit=true
-            append_package "./$(dirname "$path")"
             return
             ;;
         tools/*)
@@ -319,6 +320,9 @@ fi
 if [[ "$needs_operator" == true ]]; then
     gates+=(test-operator)
 fi
+if [[ "$needs_antithesis_unit" == true ]]; then
+    gates+=(test-antithesis-unit)
+fi
 if [[ "$needs_protocol" == true ]]; then
     gates+=(protocol-revision)
 fi
@@ -405,7 +409,7 @@ if [[ "$needs_protocol" == true ]]; then
     PROTOCOL_BASE_SHA="$base_sha" just check-protocol-version
 fi
 if [[ "$needs_proto_lint" == true ]]; then
-    go run ./scripts/lintproto
+    go -C scripts run ./lintproto
     just test-buf-plugin
 fi
 if [[ "$needs_full" == true ]]; then
@@ -418,7 +422,7 @@ else
     if [[ "$needs_tooling" == true ]]; then
         # Tooling fixtures use scripts/internal/testenv to exclude an outer
         # review binding without changing the validator's own exact identity.
-        go test -race ./scripts/... -timeout 10m
+        go -C scripts test -race ./... -timeout 10m
     fi
     if [[ ${#changed_packages[@]} -gt 0 ]]; then
         go test -race "${changed_packages[@]}" -timeout 10m
@@ -435,6 +439,9 @@ if [[ "$needs_schemathesis" == true ]]; then
 fi
 if [[ "$needs_operator" == true ]]; then
     go -C misc/operator test ./... -timeout 20m
+fi
+if [[ "$needs_antithesis_unit" == true ]]; then
+    go test -race -tags antithesis ./tests/oracle/... ./tests/numscriptgen/... ./tests/antithesis -timeout 10m
 fi
 
 if [[ "$has_change" == false ]]; then

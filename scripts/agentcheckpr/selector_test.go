@@ -183,6 +183,11 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			expected: []string{"pre-commit", "agent-check"},
 		},
 		{
+			name:     "antithesis oracle test",
+			paths:    []string{"tests/oracle/model_test.go"},
+			expected: []string{"pre-commit", "agent-check", "test-antithesis-unit"},
+		},
+		{
 			name:      "production file renamed outside gated paths",
 			basePaths: []string{"internal/domain/example.go"},
 			renames: [][2]string{
