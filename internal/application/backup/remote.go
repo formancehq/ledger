@@ -44,7 +44,10 @@ func remoteObjectKey(bucketID string, token ExecutorLease, suffix string) string
 	return fmt.Sprintf("%s/remote-jobs/%016x-%016x-%016x.%s", bucketID, token.JobID, token.StartIndex, token.ExecutorNode, suffix)
 }
 
-func readRemoteResult(ctx context.Context, storage backupinfra.Storage, bucketID string, token ExecutorLease) (*remoteResult, error) {
+// readRemoteResultReference validates the small rendezvous object without
+// fetching the prepared manifest, so the coordinator can take over the lease
+// before a potentially slow download.
+func readRemoteResultReference(ctx context.Context, storage backupinfra.Storage, bucketID string, token ExecutorLease) (*remoteResult, error) {
 	reader, err := storage.GetFile(ctx, remoteObjectKey(bucketID, token, "result.json"))
 	if errors.Is(err, backupinfra.ErrFileNotFound) {
 		return nil, nil
@@ -67,22 +70,46 @@ func readRemoteResult(ctx context.Context, storage backupinfra.Storage, bucketID
 	if result.Token != token {
 		return nil, fmt.Errorf("%w: wrong Raft generation", errInvalidRemoteResult)
 	}
-	if result.ManifestKey != "" {
-		manifestData, err := readPreparedManifest(ctx, storage, bucketID, result.ManifestKey, result.ManifestSHA256, result.ManifestSize)
-		if err != nil {
-			if errors.Is(err, errInvalidPreparedManifest) {
-				return nil, fmt.Errorf("%w: %w", errInvalidRemoteResult, err)
-			}
-
-			return nil, err
-		}
-		result.Manifest, err = backupinfra.DecodeManifest(manifestData)
-		if err != nil {
-			return nil, fmt.Errorf("%w: decode prepared manifest: %w", errInvalidRemoteResult, err)
+	if result.ManifestKey != "" || len(result.ManifestSHA256) != 0 || result.ManifestSize != 0 {
+		if err := preparedManifestIdentity(bucketID, result.ManifestKey, result.ManifestSHA256, result.ManifestSize); err != nil {
+			return nil, fmt.Errorf("%w: %w", errInvalidRemoteResult, err)
 		}
 	}
 
 	return &result, nil
+}
+
+// loadRemoteManifest runs under the coordinator's liveness marker for remote
+// jobs; the local path calls it without a remote lease.
+func loadRemoteManifest(ctx context.Context, storage backupinfra.Storage, bucketID string, result *remoteResult) error {
+	if result.ManifestKey != "" {
+		manifestData, err := readPreparedManifest(ctx, storage, bucketID, result.ManifestKey, result.ManifestSHA256, result.ManifestSize)
+		if err != nil {
+			if errors.Is(err, errInvalidPreparedManifest) {
+				return fmt.Errorf("%w: %w", errInvalidRemoteResult, err)
+			}
+
+			return err
+		}
+		result.Manifest, err = backupinfra.DecodeManifest(manifestData)
+		if err != nil {
+			return fmt.Errorf("%w: decode prepared manifest: %w", errInvalidRemoteResult, err)
+		}
+	}
+
+	return nil
+}
+
+func readRemoteResult(ctx context.Context, storage backupinfra.Storage, bucketID string, token ExecutorLease) (*remoteResult, error) {
+	result, err := readRemoteResultReference(ctx, storage, bucketID, token)
+	if err != nil || result == nil {
+		return result, err
+	}
+	if err := loadRemoteManifest(ctx, storage, bucketID, result); err != nil {
+		return nil, err
+	}
+
+	return result, nil
 }
 
 func writeRemoteResult(ctx context.Context, storage backupinfra.Storage, bucketID string, result remoteResult) error {
@@ -121,7 +148,7 @@ func (o *Orchestrator) awaitRemote(ctx context.Context, storage backupinfra.Stor
 	var lastReadErr error
 	for {
 		var pollErr error
-		result, err := readRemoteResult(ctx, storage, bucketID, token)
+		result, err := readRemoteResultReference(ctx, storage, bucketID, token)
 		if err != nil {
 			if errors.Is(err, errInvalidRemoteResult) {
 				return nil, fmt.Errorf("read remote backup result: %w", err)

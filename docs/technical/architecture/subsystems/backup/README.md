@@ -42,7 +42,10 @@ using the previous ETag. Before committing the publication intent, it checks
 every referenced object key with at most 16 concurrent existence requests; a
 missing object or failed check prevents publication. It then proposes
 `BackupOrder.Complete`. After the follower reports its result, the coordinator
-owns the liveness marker until publication and terminal apply finish. A stale
+checks the result token and prepared-manifest reference, takes over the remote
+lease, then downloads and verifies the manifest while it owns the liveness
+marker. A slow manifest download cannot expire the follower lease. The
+coordinator remains live until publication and terminal apply finish. A stale
 orphan `Fail` submitted after `PublishIntent` is a proposal rejection, not an
 FSM failure. Transient result or heartbeat read errors, including errors while
 streaming the result body, are retried while the

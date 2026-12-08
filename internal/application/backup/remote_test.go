@@ -93,6 +93,28 @@ func (s *remoteStorage) ListFiles(_ context.Context, prefix string) ([]string, e
 	return keys, nil
 }
 
+type delayedPreparedRead struct {
+	*remoteStorage
+
+	delay     time.Duration
+	onRead    func()
+	readCount int
+}
+
+func (s *delayedPreparedRead) GetFile(ctx context.Context, key string) (io.ReadCloser, error) {
+	if strings.Contains(key, "/remote-jobs/manifest-") {
+		s.readCount++
+		select {
+		case <-time.After(s.delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		s.onRead()
+	}
+
+	return s.remoteStorage.GetFile(ctx, key)
+}
+
 type flakyCoordinatorReads struct {
 	*remoteStorage
 
@@ -179,16 +201,19 @@ func TestCoordinatorRetriesTransientRemoteReads(t *testing.T) {
 	}
 }
 
-func TestCoordinatorRejectsMalformedAndWrongGenerationResults(t *testing.T) {
+func TestCoordinatorRejectsMalformedWrongGenerationAndInvalidReferenceResults(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"malformed", "wrong-generation"} {
+	for _, kind := range []string{"malformed", "wrong-generation", "invalid-reference"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			token := ExecutorLease{JobID: 42, StartIndex: 7, ExecutorNode: 2}
 			storage := newRemoteStorage()
-			if kind == "malformed" {
+			switch kind {
+			case "malformed":
 				require.NoError(t, storage.PutFile(t.Context(), remoteObjectKey("bucket-test", token, "result.json"), bytes.NewReader([]byte("{")), 1))
-			} else {
+			case "invalid-reference":
+				require.NoError(t, writeRemoteResult(t.Context(), storage, "bucket-test", remoteResult{Token: token, ManifestKey: "wrong-key", ManifestSHA256: bytes.Repeat([]byte{1}, 32), ManifestSize: 10}))
+			default:
 				require.NoError(t, writeRemoteResult(t.Context(), storage, "bucket-test", remoteResult{Token: ExecutorLease{JobID: 43, StartIndex: 7, ExecutorNode: 2}}))
 				wrongKey := remoteObjectKey("bucket-test", ExecutorLease{JobID: 43, StartIndex: 7, ExecutorNode: 2}, "result.json")
 				reader, err := storage.GetFile(t.Context(), wrongKey)
@@ -574,6 +599,37 @@ func TestRemoteBackupPublishesAfterFollowerResult(t *testing.T) {
 	keys, err := storage.ListFiles(context.Background(), dst.GetBucketId()+"/")
 	require.NoError(t, err)
 	require.True(t, slices.Contains(keys, key), "publishing must not prune checkpoint objects")
+}
+
+func TestCoordinatorOwnsLeaseDuringSlowPreparedManifestRead(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		dst := testDestination()
+		base := newRemoteStorage()
+		hash := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		key := backupinfra.CheckpointFileKey(dst.GetBucketId(), "000010.sst", hash)
+		require.NoError(t, base.PutFile(t.Context(), key, bytes.NewReader(nil), 0))
+		manifest := &backupinfra.Manifest{Checkpoint: &backupinfra.CheckpointManifest{LastAppliedIndex: 7, Files: map[string]backupinfra.CheckpointFile{"000010.sst": {Key: key, Size: 0}}}}
+		result := &backupinfra.Result{LastAppliedIndex: 7, TotalFiles: 1}
+		state := &remoteJobState{}
+		registry := NewExecutorRegistry()
+		storage := &delayedPreparedRead{remoteStorage: base, delay: remoteLeaseTimeout + time.Second}
+		storage.onRead = func() {
+			job := state.ActiveByDestination(dst)
+			require.NotNil(t, job)
+			require.True(t, registry.IsAliveJob(job), "coordinator must own the job after the follower lease expires")
+		}
+		proposer := &remoteProposer{state: state, storage: base, bucketID: dst.GetBucketId(), manifest: manifest, result: result, storeIncarnation: "incarnation"}
+		o := NewOrchestrator(proposer, nil, logging.Testing(), 1, registry, state, nil)
+		o.OnLeadershipChange(true)
+		got, err := o.runFullOnce(t.Context(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, true)
+		require.NoError(t, err)
+		require.Equal(t, result, got)
+		require.Equal(t, 1, storage.readCount)
+		require.Len(t, proposer.orders, 3)
+		require.NotNil(t, proposer.orders[1].GetPublishIntent())
+		require.NotNil(t, proposer.orders[2].GetComplete())
+	})
 }
 
 func TestAzureRemoteStartCarriesTypedCredentials(t *testing.T) {
