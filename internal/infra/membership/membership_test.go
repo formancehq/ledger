@@ -1032,3 +1032,40 @@ func TestWalkConfChangeContexts_MultiRemoveAllowed(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []uint64{1, 2}, seen)
 }
+
+// TestMembership_DropRemovedPeersAbsentFrom pins the post-replay cleanup. WAL
+// replay writes peer rows through FSM apply without touching the cache, so the
+// boot-time reconcile cannot see them. A replayed refresh of a force-removed
+// node must be dropped before Rehydrate; a replayed addition whose ConfState
+// update was lost in a crash must be kept.
+func TestMembership_DropRemovedPeersAbsentFrom(t *testing.T) {
+	t.Parallel()
+
+	ps := newTestPeerStore(t)
+	require.NoError(t, ps.Put(7, "self:1", "self:2", fixedInstanceID(7), nil))
+	require.NoError(t, ps.Put(1, "voter1:1", "voter1:2", fixedInstanceID(1), nil))
+	m, err := NewMembership(ps, noopTransport{}, noopPool{}, 7, "self:1", "self:2", fixedInstanceID(7), logging.Testing(), NoopClusterPolicyProvider)
+	require.NoError(t, err)
+	m.Start()
+
+	// Node 2 was force-removed: tombstone written, row deleted.
+	require.NoError(t, ps.Put(2, "dead:1", "dead:2", fixedInstanceID(2), nil))
+	require.NoError(t, m.UnregisterAndBlacklist(2, fixedInstanceID(2), 1))
+	cs := &raftpb.ConfState{Voters: []uint64{1, 7}}
+
+	// Replay rewrites node 2's row (late refresh) and node 3's row (committed
+	// learner addition whose ConfState update was lost).
+	require.NoError(t, ps.Put(2, "dead:3", "dead:4", fixedInstanceID(2), nil))
+	require.NoError(t, ps.Put(3, "learner:1", "learner:2", fixedInstanceID(3), nil))
+
+	require.NoError(t, m.DropRemovedPeersAbsentFrom(cs))
+	require.NoError(t, m.Rehydrate())
+
+	got := m.PeerAddresses()
+	require.NotContains(t, got, uint64(2), "a replayed row of a removed identity must not be rehydrated")
+	require.Contains(t, got, uint64(3), "a row without a tombstone may be a committed addition")
+	require.Contains(t, got, uint64(1))
+	rows, err := ps.LoadAll()
+	require.NoError(t, err)
+	require.NotContains(t, rows, uint64(2))
+}

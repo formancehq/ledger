@@ -217,7 +217,7 @@ func (impl *ClusterServiceServerImpl) BeginDrain(ctx context.Context, req *clust
 		if currentEpoch != req.GetEpoch() {
 			return nil, status.Error(codes.FailedPrecondition, "cluster is already draining under another epoch")
 		}
-		decision, err := impl.node.BeginDrain(ctx, req.GetEpoch(), nil, 0)
+		decision, err := impl.node.BeginDrain(ctx, req.GetEpoch(), nil, 0, nil)
 		if err != nil {
 			return nil, drainBeginError(err)
 		}
@@ -225,12 +225,12 @@ func (impl *ClusterServiceServerImpl) BeginDrain(ctx context.Context, req *clust
 		return &clusterpb.BeginDrainResponse{CutoffIndex: decision.GetIndex(), Members: decision.GetMembers()}, nil
 	}
 	var decision *raftcmdpb.DrainState
-	err := impl.node.WithStableDrainMembership(ctx, func() error {
+	err := impl.node.WithStableDrainMembership(ctx, func(ctx context.Context, submit func() error) error {
 		members, term, err := impl.preflightDrainMembers(ctx, false)
 		if err != nil {
 			return err
 		}
-		decision, err = impl.node.BeginDrain(ctx, req.GetEpoch(), members, term)
+		decision, err = impl.node.BeginDrain(ctx, req.GetEpoch(), members, term, submit)
 
 		return err
 	})
@@ -260,12 +260,12 @@ func (impl *ClusterServiceServerImpl) EndDrain(ctx context.Context, req *cluster
 		return leader.EndDrain(ctx, req)
 	}
 	var decision *raftcmdpb.DrainState
-	err := impl.node.WithStableDrainMembership(ctx, func() error {
+	err := impl.node.WithStableDrainMembership(ctx, func(ctx context.Context, submit func() error) error {
 		_, term, err := impl.preflightDrainMembers(ctx, true)
 		if err != nil {
 			return err
 		}
-		decision, err = impl.node.EndDrain(ctx, req.GetEpoch(), term)
+		decision, err = impl.node.EndDrain(ctx, req.GetEpoch(), term, submit)
 
 		return err
 	})
@@ -334,6 +334,12 @@ func drainPeerPreflightError(ctx context.Context, id uint64, err error) error {
 }
 
 func drainBeginError(err error) error {
+	// A force removal preempted the drain before it proposed its marker. The
+	// wrapped error may carry a peer's Canceled status from the preflight;
+	// report the standard retryable code instead.
+	if errors.Is(err, raftmembership.ErrConfChangePreempted) {
+		return status.Error(codes.Unavailable, err.Error())
+	}
 	if _, ok := status.FromError(err); ok {
 		return err
 	}

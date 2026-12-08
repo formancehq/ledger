@@ -97,3 +97,97 @@ func TestLockPreemptibleUnlockClearsHolder(t *testing.T) {
 		c.Unlock()
 	})
 }
+
+// A capability activation waiting for its membership barrier during a quorum
+// loss has submitted nothing yet, so force removal cancels it.
+func TestLockPreemptingCancelsClusterPolicyBeforeSubmission(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		var c Coordinator
+		barrierStarted := make(chan struct{})
+		c.Configure(func(ctx context.Context) error {
+			close(barrierStarted)
+			<-ctx.Done()
+
+			return ctx.Err()
+		}, nil, nil)
+
+		acquired := make(chan error, 1)
+		go func() {
+			release, err := c.AcquireClusterPolicy(context.Background())
+			if release != nil {
+				release(nil)
+			}
+			acquired <- err
+		}()
+		<-barrierStarted
+
+		require.NoError(t, c.LockPreempting(context.Background()))
+		err := <-acquired
+		require.ErrorIs(t, err, ErrConfChangePreempted)
+		require.ErrorIs(t, err, context.Canceled)
+		c.Unlock()
+	})
+}
+
+// After submit the holder keeps the lock; a preemption that won the race
+// makes submit fail so the caller never proposes.
+func TestLockPreemptibleUntilSubmit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("submitted holder is not preemptible", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			var c Coordinator
+			holderCtx, submit, unlock, err := c.LockPreemptibleUntilSubmit(context.Background())
+			require.NoError(t, err)
+			require.NoError(t, submit())
+
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			require.ErrorIs(t, c.LockPreempting(ctx), context.DeadlineExceeded)
+			require.NoError(t, holderCtx.Err())
+
+			unlock()
+			require.NoError(t, c.LockPreempting(context.Background()))
+			c.Unlock()
+		})
+	})
+
+	t.Run("submit after preemption fails", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			var c Coordinator
+			holderCtx, submit, unlock, err := c.LockPreemptibleUntilSubmit(context.Background())
+			require.NoError(t, err)
+
+			acquired := make(chan error, 1)
+			go func() { acquired <- c.LockPreempting(context.Background()) }()
+			<-holderCtx.Done()
+			require.ErrorIs(t, submit(), ErrConfChangePreempted)
+			unlock()
+			require.NoError(t, <-acquired)
+			c.Unlock()
+		})
+	})
+}
+
+// A force removal whose own request already ended must not cancel another
+// operation.
+func TestLockPreemptingDoesNotPreemptAfterCancellation(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		var c Coordinator
+		holderCtx, unlock := c.LockPreemptible(context.Background())
+		defer unlock()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		require.ErrorIs(t, c.LockPreempting(ctx), context.Canceled)
+		require.NoError(t, holderCtx.Err(), "a cancelled force path must not preempt the holder")
+	})
+}

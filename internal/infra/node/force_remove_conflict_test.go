@@ -84,7 +84,7 @@ func TestForceRemoveConflictScansUnappliedLogTail(t *testing.T) {
 
 		n := newNode(t, normalEntry(1), confChangeEntry(t, 2, raftpb.ConfChangeAddNode, 3), normalEntry(3))
 		n.lastRaftApplied.Store(1)
-		require.ErrorIs(t, n.forceRemoveConflict(3), ErrForceRemovePendingConfChange)
+		require.ErrorIs(t, n.forceRemoveConflict(3, 1, &forceRemoveScan{}), ErrForceRemovePendingConfChange)
 	})
 
 	t.Run("applied WAL entry", func(t *testing.T) {
@@ -94,7 +94,7 @@ func TestForceRemoveConflictScansUnappliedLogTail(t *testing.T) {
 		// may remove, and nothing in the log can re-add it.
 		n := newNode(t, normalEntry(1), confChangeEntry(t, 2, raftpb.ConfChangeAddNode, 3), normalEntry(3))
 		n.lastRaftApplied.Store(2)
-		require.NoError(t, n.forceRemoveConflict(3))
+		require.NoError(t, n.forceRemoveConflict(3, 1, &forceRemoveScan{}))
 	})
 
 	t.Run("entry of the Ready being persisted", func(t *testing.T) {
@@ -103,7 +103,7 @@ func TestForceRemoveConflictScansUnappliedLogTail(t *testing.T) {
 		n := newNode(t, normalEntry(1))
 		n.lastRaftApplied.Store(1)
 		n.readyEntriesInFlight = []*raftpb.Entry{confChangeEntry(t, 2, raftpb.ConfChangeAddNode, 3)}
-		require.ErrorIs(t, n.forceRemoveConflict(3), ErrForceRemovePendingConfChange)
+		require.ErrorIs(t, n.forceRemoveConflict(3, 1, &forceRemoveScan{}), ErrForceRemovePendingConfChange)
 	})
 
 	t.Run("ConfChange not yet in a Ready", func(t *testing.T) {
@@ -111,6 +111,35 @@ func TestForceRemoveConflictScansUnappliedLogTail(t *testing.T) {
 
 		n := newNode(t, normalEntry(1))
 		n.confChangeAwaitingReady = true
-		require.ErrorIs(t, n.forceRemoveConflict(3), errForceRemoveLogUnsettled)
+		require.ErrorIs(t, n.forceRemoveConflict(3, 1, &forceRemoveScan{}), errForceRemoveLogUnsettled)
+	})
+
+	// Each pass reads a bounded part of the tail, resumes where the previous
+	// pass stopped, and finds a conflict beyond the first budget.
+	t.Run("bounded passes resume the scan", func(t *testing.T) {
+		t.Parallel()
+
+		n := newNode(t, normalEntry(1), normalEntry(2), normalEntry(3), normalEntry(4),
+			confChangeEntry(t, 5, raftpb.ConfChangeAddLearnerNode, 3))
+		scan := &forceRemoveScan{batches: 2, batchBytes: 1}
+
+		require.ErrorIs(t, n.forceRemoveConflict(3, 1, scan), errForceRemoveScanIncomplete)
+		require.EqualValues(t, 3, scan.next)
+		require.ErrorIs(t, n.forceRemoveConflict(3, 1, scan), errForceRemoveScanIncomplete)
+		require.EqualValues(t, 5, scan.next)
+		require.ErrorIs(t, n.forceRemoveConflict(3, 1, scan), ErrForceRemovePendingConfChange)
+	})
+
+	// A term change can replace entries the earlier passes checked, so the
+	// scan restarts from the applied index.
+	t.Run("term change restarts the scan", func(t *testing.T) {
+		t.Parallel()
+
+		n := newNode(t, normalEntry(1), confChangeEntry(t, 2, raftpb.ConfChangeAddNode, 3), normalEntry(3))
+		scan := &forceRemoveScan{term: 1, next: 4}
+		require.NoError(t, n.forceRemoveConflict(3, 1, scan), "entries below next were already checked in this term")
+
+		scan = &forceRemoveScan{term: 1, next: 4}
+		require.ErrorIs(t, n.forceRemoveConflict(3, 2, scan), ErrForceRemovePendingConfChange)
 	})
 }

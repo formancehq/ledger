@@ -657,6 +657,50 @@ func (m *Membership) ReconcileAgainstConfState(cs *raftpb.ConfState) error {
 	return nil
 }
 
+// DropRemovedPeersAbsentFrom deletes every Pebble peer row whose node is
+// absent from cs and whose exact (nodeID, instanceID) identity has a removal
+// tombstone. NewNode calls it after WAL replay and before Rehydrate: replay
+// can rewrite the row of a force-removed node through FSM apply, for example a
+// refresh that committed after the removal, and Rehydrate would otherwise load
+// it into the cache and transport.
+//
+// Rows without a tombstone are kept. A crash after the WAL commit was durable
+// but before the new ConfState was persisted lets replay write a committed
+// addition that cs does not contain yet; that row is not stale.
+func (m *Membership) DropRemovedPeersAbsentFrom(cs *raftpb.ConfState) error {
+	stored, err := m.store.LoadAll()
+	if err != nil {
+		return fmt.Errorf("loading peers from pebble: %w", err)
+	}
+
+	stale := make([]uint64, 0)
+	for nodeID, row := range stored {
+		if confStateContains(cs, nodeID) || nodeID == m.selfNodeID {
+			continue
+		}
+		removed, err := m.store.IsRemoved(nodeID, row.InstanceID)
+		if err != nil {
+			return fmt.Errorf("checking removal of peer %d: %w", nodeID, err)
+		}
+		if removed {
+			stale = append(stale, nodeID)
+		}
+	}
+	slices.Sort(stale)
+
+	for _, nodeID := range stale {
+		m.logger.WithFields(map[string]any{
+			"peer_id": nodeID,
+		}).Infof("Dropping replayed peer row of a removed member")
+
+		if err := m.Unregister(nodeID); err != nil {
+			return fmt.Errorf("dropping removed peer %d: %w", nodeID, err)
+		}
+	}
+
+	return nil
+}
+
 // confStateContains reports whether nodeID appears in the ConfState's
 // Voters or Learners list.
 func confStateContains(cs *raftpb.ConfState, nodeID uint64) bool {

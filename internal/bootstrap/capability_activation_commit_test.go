@@ -58,9 +58,9 @@ func TestCapabilityActivationDirectThroughRaftAfterDrain(t *testing.T) {
 	}
 	require.Eventually(t, raftNode.IsLeader, 5*time.Second, time.Millisecond)
 	require.NoError(t, raftNode.WaitLeaderReady(ctx))
-	_, err := raftNode.BeginDrain(ctx, "direct-activation", []uint64{1}, 0)
+	_, err := raftNode.BeginDrain(ctx, "direct-activation", []uint64{1}, 0, nil)
 	require.NoError(t, err)
-	_, err = raftNode.EndDrain(ctx, "direct-activation", 0)
+	_, err = raftNode.EndDrain(ctx, "direct-activation", 0, nil)
 	require.NoError(t, err)
 	business := commands.NewCommand(&raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 		Ledger: "after-drain", Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},

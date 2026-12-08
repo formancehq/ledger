@@ -25,7 +25,7 @@ func TestDrainProducersEmitNativeTechnicalPayloads(t *testing.T) {
 		{
 			name: "marker",
 			propose: func(ctx context.Context, n *Node) error {
-				_, err := n.BeginDrain(ctx, "epoch", []uint64{1, 2}, 0)
+				_, err := n.BeginDrain(ctx, "epoch", []uint64{1, 2}, 0, nil)
 
 				return err
 			},
@@ -40,7 +40,7 @@ func TestDrainProducersEmitNativeTechnicalPayloads(t *testing.T) {
 				n.fsm.State.DrainState = &raftcmdpb.DrainState{Epoch: "epoch"}
 			},
 			propose: func(ctx context.Context, n *Node) error {
-				_, err := n.EndDrain(ctx, "epoch", 0)
+				_, err := n.EndDrain(ctx, "epoch", 0, nil)
 
 				return err
 			},
@@ -191,7 +191,7 @@ func TestStableDrainMembershipWaitsForConfChangeAndHonorsCancellation(t *testing
 	n.confChangeMu.Lock()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := n.WithStableDrainMembership(ctx, func() error {
+	err := n.WithStableDrainMembership(ctx, func(context.Context, func() error) error {
 		t.Fatal("callback ran before membership change completed")
 
 		return nil

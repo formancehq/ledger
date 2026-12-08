@@ -2932,6 +2932,8 @@ ledgerctl cluster remove-node <node-id> [flags]
 - Use only for permanently unreachable nodes where consensus-based removal would block
 - Useful when a downed node causes quorum loss (e.g., 3→1 scale-down with a crashed node)
 - The change is persisted to the WAL snapshot and survives leader restarts
+- Cancels a consensus-based membership change waiting for quorum, and a capability activation or drain still waiting before it proposes its entry; those callers fail with a retryable error. It waits for an already proposed capability activation to apply
+- Returns `FailedPrecondition` when an unapplied configuration change in the leader's log would add or promote the node. The message names the change and its log index. Force-remove the other unreachable voters first; the change then applies and the retry succeeds
 
 **Example:**
 

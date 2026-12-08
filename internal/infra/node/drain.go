@@ -77,7 +77,11 @@ func (node *Node) waitForPriorMembership(ctx context.Context) error {
 // BeginDrain proposes the Raft-ordered admission cutoff. All proposals that
 // cross Propose before this marker are ahead of it in the local queue. The
 // FSM enforces the cutoff by Raft index even after a leadership change.
-func (node *Node) BeginDrain(ctx context.Context, epoch string, members []uint64, expectedTerm uint64) (*raftcmdpb.DrainState, error) {
+//
+// A non-nil submit is called right before the marker is proposed; the call
+// returns its error without proposing. WithStableDrainMembership passes its
+// submit so every earlier wait stays preemptible by ForceRemoveNode.
+func (node *Node) BeginDrain(ctx context.Context, epoch string, members []uint64, expectedTerm uint64, submit func() error) (*raftcmdpb.DrainState, error) {
 	if epoch == "" || len(epoch) > 128 {
 		return nil, errors.New("drain epoch must contain 1 to 128 bytes")
 	}
@@ -119,6 +123,11 @@ func (node *Node) BeginDrain(ctx context.Context, epoch string, members []uint64
 	}
 	proposal.drainMarker = true
 	proposal.expectedTerm = expectedTerm
+	if submit != nil {
+		if err := submit(); err != nil {
+			return nil, err
+		}
+	}
 
 	// The same tracker lock used by business admission serializes our queue
 	// insertion with its final proposal step. PredictedIndex stays zero because
@@ -149,8 +158,9 @@ func (node *Node) BeginDrain(ctx context.Context, epoch string, members []uint64
 
 // EndDrain commits an epoch-matched release marker. Admission stays closed
 // until this marker is applied locally, and every follower reopens at the
-// same Raft position before applying subsequent writes.
-func (node *Node) EndDrain(ctx context.Context, epoch string, expectedTerm uint64) (*raftcmdpb.DrainState, error) {
+// same Raft position before applying subsequent writes. A non-nil submit is
+// called right before the release marker is proposed, as in BeginDrain.
+func (node *Node) EndDrain(ctx context.Context, epoch string, expectedTerm uint64, submit func() error) (*raftcmdpb.DrainState, error) {
 	if epoch == "" || len(epoch) > 128 {
 		return nil, errors.New("drain epoch must contain 1 to 128 bytes")
 	}
@@ -182,6 +192,11 @@ func (node *Node) EndDrain(ctx context.Context, epoch string, expectedTerm uint6
 	}
 	proposal.releaseMarker = true
 	proposal.expectedTerm = expectedTerm
+	if submit != nil {
+		if err := submit(); err != nil {
+			return nil, err
+		}
+	}
 	node.indexTracker.Lock()
 	future, err := node.Propose(ctx, proposal)
 	node.indexTracker.Unlock()

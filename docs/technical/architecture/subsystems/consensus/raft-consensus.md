@@ -691,12 +691,34 @@ ConfChange from the leader's log. Force removal shrinks the voter set, so the
 leader alone may become a quorum and commit that entry right away, without a
 waiter. Retrying the call reuses the existing idempotency checks.
 
-Cluster policy holders are not preemptible. The lock stays held until a
-submitted capability activation applies (see [capabilities](capabilities.md)),
-so the force path still waits for that apply. Without a quorum, that wait can
-block until the leader stops or loses leadership. The short `TryLock` holders
-(maintenance snapshots, learner auto-promotion, and drain preflight) are not
-preempted either.
+Capability activation and drain hold the lock while they wait on
+preconditions, then submit their own entry. They acquire it with
+`Coordinator.LockPreemptibleUntilSubmit`, and stay preemptible until they
+submit:
+
+- A capability activation is preemptible while `AcquireClusterPolicy` waits
+  for the membership barrier, an empty entry that needs a quorum to commit. It
+  becomes non-preemptible when `AcquireClusterPolicy` returns, just before the
+  activation is proposed. The lock then stays held until the submitted
+  activation applies (see [capabilities](capabilities.md)), so the force path
+  still waits for that apply. Without a quorum, that wait can block until the
+  leader stops or loses leadership.
+- `BeginDrain` and `EndDrain` are preemptible during the membership barrier,
+  the preflight that queries every member, and their leader-readiness and
+  applied-index waits. They call `submit` right before proposing the drain
+  marker or release marker, and keep the lock afterwards. A preempted drain
+  returns `Unavailable`.
+
+A preempted activation or drain returns `ErrConfChangePreempted` wrapping
+`context.Canceled` without proposing anything; a barrier entry it already
+proposed is empty and harmless if it commits later. `submit` and the
+preemption take the same mutex, so an operation is either preempted before it
+proposes or keeps the lock. The short `TryLock` holders (maintenance snapshots
+and learner auto-promotion) are not preempted.
+
+The force path checks its own context under the holder mutex before every
+preemption attempt, so a force removal whose request already ended never
+cancels another operation.
 
 Preemption is leader-local admission behavior. It changes no Raft entry,
 persisted format, or apply path, so mixed versions still apply committed
@@ -725,6 +747,15 @@ A ConfChange that RawNode holds but no Ready has carried yet is not readable.
 `confChangeAwaitingReady`, and handing out the next Ready clears it. While it is
 set, `ForceRemoveNode` keeps the lock and retries every 10 ms.
 
+The unapplied tail can be large when the leader's FSM lags. One orchestrate
+pass reads at most four WAL batches of 4 MiB, records where it stopped, and
+returns; `ForceRemoveNode` resubmits the command and the next pass resumes
+there, so the Raft loop keeps running between passes. The entries below that
+position stay valid while the term is unchanged, because a leader only appends
+to its log; a term change restarts the scan. Only the pass that reaches the end
+of the log writes the intent, in the same orchestrate pass as its last check.
+The `raft.force_remove.conflict_scan.duration` histogram records each pass.
+
 If an `AddNode` or `AddLearnerNode` entry targets the node, the call fails
 with `ErrForceRemovePendingConfChange`, which gRPC maps to
 `FailedPrecondition`. The error names the change type and log index.
@@ -737,9 +768,16 @@ Two other change types targeting the node do not block the call:
 - A late `UpdateNode`: Raft leaves the configuration unchanged. FSM apply still
   writes the peer row, but `finishReady` keeps a node absent from the live
   configuration out of the cache and transport, and startup drops the row
-  through `ReconcileAgainstConfState`. A checkpoint taken before that restart
-  carries the row to followers, which may dial the dead address until they
-  restart; Raft never counts it. Refusing instead could block recovery forever:
+  through `ReconcileAgainstConfState`. WAL replay can rewrite that row through
+  FSM apply after this reconcile, and `Rehydrate` would then load it into the
+  cache and transport. After replay, `DropRemovedPeersAbsentFrom` therefore
+  deletes every Pebble row that is absent from the durable ConfState and whose
+  exact identity has a removal tombstone. It keeps rows without a tombstone:
+  after a crash between the durable commit and the ConfState update, replay
+  writes a committed addition that the durable ConfState does not list yet. A
+  checkpoint
+  taken before that restart carries the row to followers, which may dial the
+  dead address until they restart; Raft never counts it. Refusing instead could block recovery forever:
   a voter refreshes its own row after a restart, and if it dies before the
   refresh commits while the quorum depends on it, no other removal lets the
   refresh commit.
