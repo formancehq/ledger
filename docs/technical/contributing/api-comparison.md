@@ -1238,8 +1238,10 @@ from pre-existing cells via `isNewVolumeUpdate`, off the preloaded prior value),
 but it is still not a flag flip: accounts are addressed only as `VolumeKey` or
 `MetadataKey`, both *embedding* `AccountKey` rather than being keyed by it, so
 an account-level date needs a distinct attribute key. The incarnation attribute
-provides that key for response dates. Its audit-based local migration and store
-checker are implemented; an index would still be needed for date filtering or ordering.
+provides that key for response dates. The audit-based store checker verifies
+the incarnation projection; an index would still be needed for date filtering
+or ordering. RC.6 requires a fresh schema-4 cluster rather than migrating an
+RC.5 store; see [the upgrade procedure](../../ops/upgrades.md).
 Typed `datetime` account metadata covers the *filtering* use cases on machinery
 that already exists. Date *ordering* is not replaced — see the read side below.
 
