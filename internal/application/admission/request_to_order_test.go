@@ -509,12 +509,8 @@ func TestRequestToOrder_FamilyConversionSideEffects(t *testing.T) {
 		},
 	}, nil, overlay)
 	require.NoError(t, err)
-	content, ok := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: "ledger", Name: "pay", Version: "1.0.0"})
-	require.True(t, ok)
-	require.Equal(t, "send [USD 1] (source = @world destination = @alice)", content)
-	latest, ok := overlay.numscriptLatest.Get(numscriptNameKey{Ledger: "ledger", Name: "pay"})
-	require.True(t, ok)
-	require.Equal(t, "1.0.0", latest)
+	_, recorded := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: "ledger", Name: "pay", Version: "1.0.0"})
+	require.False(t, recorded, "a save is visible only to the references after it, so script resolution records it in batch order")
 
 	config := &commonpb.SinkConfig{
 		Name: "events",

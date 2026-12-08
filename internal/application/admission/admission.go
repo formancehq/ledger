@@ -1993,6 +1993,14 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			continue
 		}
 
+		// A reference resolves against the saves before it in the batch, as
+		// the FSM applies them. A later save must not hide an absence.
+		if save := ls.GetSaveNumscript(); save != nil {
+			overlay.recordNumscriptSave(ls.GetLedger(), save.GetName(), save.GetVersion(), save.GetContent())
+
+			continue
+		}
+
 		applyPayload, ok := ls.GetPayload().(*raftcmdpb.LedgerScopedOrder_Apply)
 		if !ok {
 			continue
@@ -2440,8 +2448,7 @@ func (a *Admission) applyRequestToOrder(ctx context.Context, order *raftcmdpb.Or
 	return nil
 }
 
-// ledgerRequestToOrder handles ledger-scoped requests other than Apply. It
-// records SaveNumscript in the overlay for later requests in the same batch.
+// ledgerRequestToOrder handles ledger-scoped requests other than Apply.
 func (a *Admission) ledgerRequestToOrder(order *raftcmdpb.Order, req *servicepb.Request, overlay *bulkOverlay) bool {
 	switch reqType := req.GetType().(type) {
 	case *servicepb.Request_CreateLedger:
@@ -2564,13 +2571,6 @@ func (a *Admission) ledgerRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 				},
 			},
 		})
-
-		overlay.recordNumscriptSave(
-			reqType.SaveNumscript.GetLedger(),
-			reqType.SaveNumscript.GetName(),
-			reqType.SaveNumscript.GetVersion(),
-			reqType.SaveNumscript.GetContent(),
-		)
 	case *servicepb.Request_AddAccountType:
 		wrapLedgerScoped(order, &raftcmdpb.LedgerScopedOrder{
 			Ledger: reqType.AddAccountType.GetLedger(),

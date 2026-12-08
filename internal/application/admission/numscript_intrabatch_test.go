@@ -12,6 +12,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -462,6 +463,49 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 	require.Equal(t, []plan.AbsentKey{absentKey(dal.SubAttrNumscriptContent,
 		domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "pay", Version: "1.0.0"}.Bytes())}, perOrder[0].Absent)
 	require.Equal(t, "1.0.0", createTxOf(bare[0]).GetNumscriptReference().GetVersion())
+}
+
+// TestResolveScripts_ReferenceSeesOnlyEarlierSaves pins that a reference
+// resolves against the saves before it in the batch, as the FSM applies them: a
+// later save must not hide the absence the order is bound to.
+func TestResolveScripts_ReferenceSeesOnlyEarlierSaves(t *testing.T) {
+	t.Parallel()
+
+	contentKey := domain.NumscriptEntryKey{LedgerName: numscriptReplayLedger, Name: "pay", Version: "1.0.0"}.Bytes()
+	pointerKey := domain.NumscriptVersionKey{LedgerName: numscriptReplayLedger, Name: "pay"}.Bytes()
+	destKey := domain.NewVolumeKey(numscriptReplayLedger, "alice", "USD/2", "")
+
+	for _, tc := range []struct {
+		name      string
+		selector  string
+		saveFirst bool
+		absent    []plan.AbsentKey
+	}{
+		{name: "exact after save", selector: "1.0.0", saveFirst: true},
+		{name: "latest after save", selector: "latest", saveFirst: true},
+		{name: "exact before save", selector: "1.0.0", absent: []plan.AbsentKey{absentKey(dal.SubAttrNumscriptContent, contentKey)}},
+		{name: "latest before save", selector: "latest", absent: []plan.AbsentKey{absentKey(dal.SubAttrNumscriptVersion, pointerKey)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			admission, _ := createTestAdmission(t, createTestStore(t))
+			requests, refIdx := []*servicepb.Request{numscriptReplayReference("pay", tc.selector), numscriptReplaySave("pay", "1.0.0")}, 0
+			if tc.saveFirst {
+				requests, refIdx = []*servicepb.Request{numscriptReplaySave("pay", "1.0.0"), numscriptReplayReference("pay", tc.selector)}, 1
+			}
+
+			batch, overlay, err := admission.requestsToOrders(t.Context(), requests, nil)
+			require.NoError(t, err)
+			needs, perOrder, err := admission.extractPreloadNeeds(t.Context(), batch, overlay)
+			require.NoError(t, err)
+			require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), batch, overlay, needs, perOrder, false))
+
+			require.Equal(t, tc.absent, perOrder[refIdx].Absent)
+			require.Equal(t, tc.saveFirst, needs.Has(dal.SubAttrVolume, destKey.Bytes()),
+				"only a reference after the save plans its content")
+		})
+	}
 }
 
 // TestResolveScripts_MissingNumscriptReferenceDeclaresFSMReads pins the exact
