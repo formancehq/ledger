@@ -28,6 +28,19 @@ func validationCode(code string) error {
 	return &proto.FieldError{Code: code}
 }
 
+func TestGeneratedInitialAccountTypeMapValidation(t *testing.T) {
+	t.Parallel()
+	create := &raftcmdpb.CreateLedgerOrder{AccountTypes: map[string]*commonpb.AccountType{
+		"wallet":  {Pattern: "users:{id}"},
+		"missing": nil,
+	}}
+	require.NoError(t, create.ValidateInput())
+	create.AccountTypes["wallet"] = &commonpb.AccountType{Pattern: string(make([]byte, 4097))}
+	require.ErrorIs(t, create.ValidateInput(), domain.ErrAccountTypePatternTooLong)
+	create.AccountTypes = map[string]*commonpb.AccountType{"a": {}, string(make([]byte, 257)): {}}
+	require.ErrorIs(t, create.ValidateInput(), domain.ErrAccountTypeNameTooLong)
+}
+
 func TestValidateOrder_LedgerScopedPayloadRequired(t *testing.T) {
 	t.Parallel()
 

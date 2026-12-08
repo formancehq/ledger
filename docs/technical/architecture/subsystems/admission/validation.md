@@ -12,19 +12,21 @@ public message explicitly.
 For domain-owned structural checks, a message can declare
 `common.custom_input_validator`. Domain and admission register their hooks in
 `internal/proto` during package initialization. Generated `ValidateInput` uses
-those hooks as it traverses annotated child
-messages. `QueryFilter` uses this path for its bounded, admission-only shape
-walk. Prepared queries use it for target-dependent filter checks;
-`LedgerApplyOrder` uses it for content-source selection. Admission extends the
-domain registry with the create-ledger mirror configuration compiler because
-that handler depends on adapter packages. A missing registration is an internal
-error rather than a skipped check. `Order` uses the same path for metadata key
-and value shape. The domain's
+those hooks as it traverses annotated child messages. `QueryFilter` uses this
+path for its bounded, admission-only shape walk. Prepared queries use it for
+target-dependent filter checks; `LedgerApplyOrder` uses it for content-source
+selection. Admission registers the create-ledger mirror configuration compiler
+because that handler depends on adapter packages. The plugin generates a list
+of all required hooks; admission checks it during package initialization and
+fails before serving if any hook is missing. A package that imports only
+generated protobuf types does not load domain or admission hooks: a direct
+`ValidateInput` call that needs one returns `InputValidatorUnavailable`.
+`Order` uses the same path for metadata key and value shape. The domain's
 metadata walker remains shared with size accounting and FSM validation;
 the generated root method invokes it at admission. Replicated metadata size
 ceilings remain in `ValidateCommandMetadata` after policy lookup.
 The FSM continues to validate target-specific filter conditions during apply.
-The registry contains immutable handlers and is constructed once. The
+The registry is sealed after the startup check. The
 filter shape walk runs once through the root order validator, visits at most
 the submitted tree, and rejects a path at the compiler's existing depth limit
 of 100. Orders without a prepared-query filter do not run the custom walk;

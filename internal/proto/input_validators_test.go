@@ -36,3 +36,22 @@ func TestInputValidatorRegistryRejectsInvalidRegistration(t *testing.T) {
 		registry.register("shape", handler)
 	})
 }
+
+func TestInputValidatorRegistryChecksRequiredHooksBeforeRequests(t *testing.T) {
+	t.Parallel()
+	registry := &inputValidatorRegistry{}
+	handler := func(googleproto.Message) ValidationError { return nil }
+	registry.register("first", handler)
+	var missing *InputValidatorUnavailable
+	require.ErrorAs(t, registry.checkRequired([]string{"first", "second"}), &missing)
+	require.Equal(t, "second", missing.Name)
+	require.PanicsWithValue(t, "input validator registration after validation", func() {
+		registry.register("second", handler)
+	})
+
+	complete := &inputValidatorRegistry{}
+	complete.register("first", handler)
+	complete.register("second", handler)
+	require.NoError(t, complete.checkRequired([]string{"first", "second"}))
+	require.NoError(t, complete.validate("second", nil))
+}

@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	_ "github.com/formancehq/ledger/v3/internal/application/admission" // Registers the create-ledger input hook.
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -62,17 +61,4 @@ func TestGeneratedTargetAccountValidation(t *testing.T) {
 	var field *proto.FieldError
 	require.ErrorAs(t, err, &field)
 	require.Equal(t, "addr", field.Path)
-}
-
-func TestGeneratedInitialAccountTypeMapValidation(t *testing.T) {
-	t.Parallel()
-	create := &raftcmdpb.CreateLedgerOrder{AccountTypes: map[string]*commonpb.AccountType{
-		"wallet":  {Pattern: "users:{id}"},
-		"missing": nil,
-	}}
-	require.NoError(t, create.ValidateInput())
-	create.AccountTypes["wallet"] = &commonpb.AccountType{Pattern: string(make([]byte, 4097))}
-	require.ErrorIs(t, create.ValidateInput(), domain.ErrAccountTypePatternTooLong)
-	create.AccountTypes = map[string]*commonpb.AccountType{"a": {}, string(make([]byte, 257)): {}}
-	require.ErrorIs(t, create.ValidateInput(), domain.ErrAccountTypeNameTooLong)
 }

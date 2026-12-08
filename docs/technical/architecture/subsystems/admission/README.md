@@ -26,7 +26,8 @@ targets; the create-ledger hook checks mirror mode, source and mapping
 compilation. The root hook checks metadata key and value shape through the
 shared domain walker. Each child error retains its semantic type. Domain and
 admission register their own hooks in `internal/proto` during package
-initialization; the mirror compiler hook depends on adapter code. The UTF-8
+initialization; the generated manifest is checked before admission can serve.
+The mirror compiler hook depends on adapter code. The UTF-8
 guard still runs before the traversal so
 malformed protobuf strings cannot enter Raft. Relative error order between
 independent fields is not a client contract. The HTTP add-sink handler checks

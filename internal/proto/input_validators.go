@@ -11,8 +11,8 @@ import (
 type InputValidator func(googleproto.Message) ValidationError
 
 // inputValidatorRegistry is populated by the packages that own custom input
-// rules during initialization. Its first custom-hook invocation seals
-// registration, so a request cannot observe a partially updated set of handlers.
+// rules during initialization. Checking the required hooks or invoking one
+// seals registration, so a request cannot observe a partially updated set.
 type inputValidatorRegistry struct {
 	mu       sync.Mutex
 	handlers map[string]InputValidator
@@ -44,6 +44,25 @@ func (r *inputValidatorRegistry) register(name string, handler InputValidator) {
 		r.handlers = make(map[string]InputValidator)
 	}
 	r.handlers[name] = handler
+}
+
+// CheckRequiredInputValidators verifies every custom hook declared by the
+// generated schema and seals the registry. Admission calls this during package
+// initialization, before it can accept a request.
+func CheckRequiredInputValidators() error {
+	return registeredInputValidators.checkRequired(requiredInputValidatorNames[:])
+}
+
+func (r *inputValidatorRegistry) checkRequired(names []string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sealed = true
+	for _, name := range names {
+		if r.handlers[name] == nil {
+			return &InputValidatorUnavailable{Name: name}
+		}
+	}
+	return nil
 }
 
 // ValidateRegisteredInput invokes a registered hook. Missing hooks are server

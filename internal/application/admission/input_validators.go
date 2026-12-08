@@ -21,6 +21,9 @@ func init() {
 
 			return validateCreateLedgerMirrorInput(create)
 		})
+	if err := ledgerproto.CheckRequiredInputValidators(); err != nil {
+		panic(err)
+	}
 }
 
 func validateCreateLedgerMirrorInput(create *raftcmdpb.CreateLedgerOrder) ledgerproto.ValidationError {
