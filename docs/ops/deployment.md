@@ -1491,10 +1491,13 @@ rejects credential-bearing backups when the key is missing or malformed after
 provider credentials in Raft.
 Preserve the operator Secret across upgrades and recovery. Credential-bearing
 Starts require `SealedBackupCredentials` capability ID 8, which activates only
-after every member upgrades. An old leader can still write plaintext during
-the mixed-version window; pause such backups until the rollout completes if
-that window is unacceptable. Old Raft entries and checkpoints are not
-retroactively encrypted. Azure backups stay on the leader until `BackupNodeAffinity` activates.
+after every member upgrades. The published RC has no credential field in its
+Raft Start, so its leader cannot write plaintext credentials during a supported
+rolling upgrade. An intermediate unreleased build that supported a plaintext
+credential envelope could have written such entries; suspend credential-bearing
+backups while replacing that build if this exposure is unacceptable. Its older
+Raft entries and checkpoints are not retroactively encrypted. Azure backups
+stay on the leader until `BackupNodeAffinity` capability ID 7 activates.
 After that, Azure backups can run on a
 follower. Without an explicit Azure account key, configure working ambient
 Azure authentication on every eligible executor node. The first backup for an
@@ -1526,8 +1529,8 @@ the CRD or server flag; keep its desired policy consistent across nodes.
 
 S3 backup objects are not pruned after capability activation; the same applies
 to Azure after its required capability activates. Budget object
-storage for superseded checkpoints and orphaned uploads. After capability
-activation, rollback to a binary that lacks this capability is unsupported:
+storage for superseded checkpoints and orphaned uploads. Once ID 7 or ID 8
+activates, rollback to a binary that lacks that active ID is unsupported:
 cluster capability deactivation is rejected. A forward fix is required if the
 new backup path fails. Existing manifests remain restorable; the optional
 executor hint is ignored by older backup readers.

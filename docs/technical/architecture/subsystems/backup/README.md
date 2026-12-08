@@ -69,13 +69,16 @@ and injects it in every pod regardless of TLS mode. Preserve that Secret when
 replacing the operator: losing it prevents recovery of in-flight jobs.
 Key rotation is not supported in this version; replacing the key while a
 sealed job is active makes that job unreadable.
-Previously written plaintext Start entries and checkpoints remain plaintext
-until normal Raft retention removes them; encryption is not retroactive.
+The published RC has no credential field in its Raft Start. Plaintext Start
+entries written by intermediate unreleased builds, and checkpoints containing
+them, remain plaintext until normal Raft retention removes them; encryption is
+not retroactive.
 
 After `BackupNodeAffinity` activates, `BackupOrder.Start` and its active
 `BackupJob` carry a `BackupCredentials` oneof. New Starts use its sealed arm;
-legacy jobs may use a provider-specific plaintext arm. Until then,
-backups run on the leader so explicit credentials are not needed by a follower.
+jobs from intermediate unreleased builds may use a provider-specific plaintext
+arm. Before affinity activation, backups run on the leader so explicit
+credentials are not needed by a follower.
 The FSM clones the sealed envelope when it stores the
 active job and clears it from terminal history. This adds fields to internal
 Raft messages without changing existing field numbers or the public gRPC
