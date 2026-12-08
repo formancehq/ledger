@@ -153,13 +153,15 @@ RC.4 also drops the Numscript library version `description` when it applies a
 save, so old and new voters would store different library entries and audit
 bytes for a described save. The stopped boundary prevents that coexistence.
 RC adjacency remains mandatory.
-The `rc.5` to `rc.6` transition also requires a full stop. RC.6 checks each
-declared Numscript resolution input before re-resolving dependencies, so a
-metadata shift that redirects a balance read returns retryable
+The `rc.5` to `rc.6` transition also requires a full stop. New RC.6 orders
+carry cumulative checkpoints of distinct Numscript resolution inputs. Apply
+compares them during coverage-gated resolution before following a changed
+dependency. A metadata shift that redirects a balance read returns retryable
 `STALE_INPUTS_RESOLUTION`; RC.5 classifies the same coverage miss as fatal.
 The operator drains and stops every RC.5 voter before RC.6 starts. Retain the
-data and WAL volumes. Orders committed before RC.6 carry no individual
-observations and keep their historical aggregate-hash behavior on replay.
+data and WAL volumes. Orders committed by RC.5 carry only the historical
+aggregate hash and retain that behavior on replay; intermediate orders with
+individual observations retain their pre-resolution checks.
 Clients can retry a stale response against the upgraded cluster; no request
 shape or service protocol revision changes.
 The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
@@ -828,6 +830,10 @@ window, disables maintenance, and verifies the original
 account, commits another transaction, checks its readback on every voter, and
 runs the audit and derived-state checker on each voter. Missing observations or
 an unexpected write success fail the run.
+For RC.5 to RC.6, the source also commits a Numscript transaction with a
+balance dependency and only the historical aggregate hash. The stopped
+upgrade restarts a target voter for replay and compares that transaction's
+account result across all voters.
 
 This local test does not cover backup restore, snapshot installation, operator
 rollout, or every business operation and persisted record type. It requires

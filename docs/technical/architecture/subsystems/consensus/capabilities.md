@@ -299,11 +299,13 @@ unchanged.
 Numscript resolution-input classification changes at the RC.5-to-RC.6 stopped
 boundary without a capability ID. A metadata value can redirect resolution to
 an undeclared balance before the historical aggregate hash can be compared;
-RC.5 rejects that coverage miss as fatal. RC.6 adds per-input observations to
-the order's technical payload and compares their declared keys through the
-coverage gate first, returning retryable stale when a value moved. An order
-without observations keeps the historical aggregate-hash path on replay; the
-presence of observations is the persisted semantic marker, independent of
+RC.5 rejects that coverage miss as fatal. New RC.6 orders carry cumulative
+checkpoints for distinct resolution inputs in their technical payload. Apply
+compares each checkpoint during coverage-gated resolution before following a
+changed dependency, returning retryable stale when a value moved. Historical
+orders carrying individual observations retain their pre-resolution checks;
+older orders carrying only the aggregate hash retain that replay path. The
+checkpoint payload is the new persisted semantic marker, independent of
 node-local state. The operator drains and stops all RC.5 voters before any RC.6
 voter starts, so mixed-version apply of new marked orders is not supported.
 The field is additive, existing persisted orders remain decodable, and no
