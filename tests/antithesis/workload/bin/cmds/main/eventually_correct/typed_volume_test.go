@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
@@ -53,6 +54,9 @@ func typedVolumes(input, output, balance string) *commonpb.VolumesWithBalance {
 }
 
 func TestTypedVolumeValidationSDK(t *testing.T) {
+	if !assert.Enabled {
+		t.Skip("requires enable_antithesis_sdk for SDK emission")
+	}
 	t.Parallel()
 	const (
 		balanced          = "double-entry: sum of balances should be 0"

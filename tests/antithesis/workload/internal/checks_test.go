@@ -3,6 +3,7 @@ package internal
 import (
 	"testing"
 
+	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -39,6 +40,9 @@ func requireForbiddenObservation(t *testing.T, events []sdktest.Event, message s
 }
 
 func TestCheckAccountVolumesSDK(t *testing.T) {
+	if !assert.Enabled {
+		t.Skip("requires enable_antithesis_sdk for SDK emission")
+	}
 	t.Parallel()
 	const (
 		missing = "account volume entry has missing required fields"
@@ -113,6 +117,9 @@ func TestCheckAccountVolumesSDK(t *testing.T) {
 }
 
 func TestCheckPostCommitVolumesSDK(t *testing.T) {
+	if !assert.Enabled {
+		t.Skip("requires enable_antithesis_sdk for SDK emission")
+	}
 	t.Parallel()
 	const (
 		missing = "post-commit volume entry has missing required fields"
