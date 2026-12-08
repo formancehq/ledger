@@ -132,3 +132,34 @@ func TestCreateLedgerDoesNotClaimExternalIndexes(t *testing.T) {
 	require.Error(t, err)
 	require.Empty(t, ledger.Status.AppliedIndexes)
 }
+
+func TestInitialIndexReplacementDuringAuditReadIsNotDropped(t *testing.T) {
+	t.Parallel()
+	ledger := newLedger("test", "default", "cluster", "L")
+	ledger.UID = types.UID("creation-uid")
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
+	listCalls := 0
+	_, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		if args[0] == "audit" {
+			return initialAuditFixture, nil
+		}
+		if slices.Contains(args, "--creation-key-prefix") {
+			return "[]", nil
+		}
+		if args[1] == "list" {
+			listCalls++
+			date := "1970-01-01T00:00:00.001234Z"
+			if listCalls > 1 {
+				date = "1970-01-01T00:00:00.001235Z"
+			}
+
+			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"` + date + `"}]`, nil
+		}
+		t.Fatal("an externally replaced index must not be dropped")
+
+		return "", nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, listCalls)
+	require.Empty(t, ledger.Status.AppliedIndexes)
+}

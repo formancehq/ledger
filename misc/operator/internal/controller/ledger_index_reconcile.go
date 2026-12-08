@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 
@@ -133,7 +134,10 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		return false, err
 	}
 	initialPrefix := "operator-ledger-create:" + string(ledger.UID) + ":"
-	initialOut, err := exec("audit", "list", "--filter", "idempotency_key ^= \""+initialPrefix+"\"", "--all", "--max-entries", "64", "--max-bytes", "4194304", "--expand", "--decode-orders", "--json")
+	var initialOut string
+	if len(actual) != 0 {
+		initialOut, err = exec("audit", "list", "--filter", "idempotency_key ^= \""+initialPrefix+"\"", "--all", "--max-entries", "64", "--max-bytes", "4194304", "--checkpoint-id", "0", "--cursor", "", "--expand", "--decode-orders", "--json")
+	}
 	// During an Operator-first upgrade, the old pod's ledgerctl lacks these
 	// audit flags. Keep singleton attribution working until the Ledger rolls.
 	oldAuditCLI := err != nil && (strings.Contains(err.Error(), "unknown flag: --all") || strings.Contains(err.Error(), "unknown flag: --decode-orders") || strings.Contains(err.Error(), "unknown flag: --max-entries"))
@@ -144,7 +148,7 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	if err != nil && !oldAuditCLI && !auditCapped {
 		return false, err
 	}
-	if !oldAuditCLI && !auditCapped {
+	if len(actual) != 0 && !oldAuditCLI && !auditCapped {
 		initial, err := initialIndexesFromAudit(initialOut, ledgerName, initialPrefix, currentDates)
 		if err != nil {
 			return false, err
@@ -204,14 +208,55 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		changed = true
 	}
 
+	var freshActual, freshAttributed map[string]bool
+	if len(diff.toDrop) != 0 {
+		// Recheck once after audit retrieval. An index replaced while the audit
+		// was read must not inherit the earlier ownership decision.
+		freshOut, listErr := exec("indexes", "list", "--ledger", ledgerName, "--json")
+		if listErr != nil {
+			return false, listErr
+		}
+		var parseErr error
+		freshActual, parseErr = parseActualIndexes(freshOut)
+		if parseErr != nil {
+			return false, parseErr
+		}
+		freshAttributedOut, listErr := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix)
+		if listErr != nil {
+			return false, listErr
+		}
+		freshAttributed, parseErr = parseActualIndexes(freshAttributedOut)
+		if parseErr != nil {
+			return false, parseErr
+		}
+		if !oldAuditCLI && !auditCapped {
+			freshDates, dateErr := currentIndexCreationDates(freshOut, ledgerName)
+			if dateErr != nil {
+				return false, dateErr
+			}
+			freshInitial, auditErr := initialIndexesFromAudit(initialOut, ledgerName, initialPrefix, freshDates)
+			if auditErr != nil {
+				return false, auditErr
+			}
+			for canonical := range freshInitial {
+				freshAttributed[canonical] = true
+			}
+		}
+	}
+
 	for _, mi := range diff.toDrop {
+		if !freshAttributed[mi.canonical] {
+			applied = slices.DeleteFunc(applied, func(canonical string) bool { return canonical == mi.canonical })
+
+			return false, nil
+		}
 		// Attribution was checked against the current creation in Ledger. A manual
 		// replacement after that check can race this unguarded drop; operator-managed
 		// indexes must only be changed through the Kubernetes declaration.
 		// Issue a drop command only for indexes still present; ones already
 		// gone out-of-band need no command but must still be relinquished from
 		// ownership below so a later external recreate is not mistaken as ours.
-		if actual[mi.canonical] {
+		if freshActual[mi.canonical] {
 			if _, dropErr := exec(mi.dropArgs(ledgerName)...); dropErr != nil && !isLedgerNotFound(dropErr) {
 				return false, dropErr
 			}

@@ -39,13 +39,14 @@ cannot establish attribution.
 
 Indexes included in the original ledger-create proposal use a different key:
 `operator-ledger-create:<Ledger CR UID>:<generation>`. The operator also queries
-`audit list --filter 'idempotency_key ^= "operator-ledger-create:<UID>:"' --all --max-entries 64 --max-bytes 4194304 --expand --decode-orders --json` for that UID. The audit command returns generic decoded orders; the operator applies the ownership rule. The prefix is the sole server-side predicate so the query scans only this CR's attempts; the operator checks success after retrieval. The count and byte limits fail closed if the matching audit set is unexpectedly large. It accepts
+`audit list --filter 'idempotency_key ^= "operator-ledger-create:<UID>:"' --all --max-entries 64 --max-bytes 4194304 --checkpoint-id 0 --cursor '' --expand --decode-orders --json` for that UID when current indexes exist. The explicit checkpoint and cursor select the live store from the start, regardless of inherited CLI settings. The audit command returns generic decoded orders; the operator applies the ownership rule. The prefix is the sole server-side predicate so the query scans only this CR's attempts; the operator checks success after retrieval. The count and byte limits fail closed if the matching audit set is unexpectedly large. It accepts
 only a successful, fresh batch whose first order creates the named ledger and
 whose remaining orders create supported indexes for that same ledger. The
 orders and log sequences must cover the whole successful batch in order. Each
 current index must retain the batch timestamp as its creation date. The UID
 prevents a recreated CR from claiming a previous CR's indexes; date matching
-excludes known replacements. When the audit walk exceeds either cap, the
+excludes known replacements. Before a drop, the operator rereads the registry
+and attribution to detect replacements made during the audit lookup. When the audit walk exceeds either cap, the
 operator keeps initial attribution pending, creates missing desired indexes,
 and may drop independently attributed singleton indexes; it requeues with
 attribution pending. An append-only oversized match may keep attribution

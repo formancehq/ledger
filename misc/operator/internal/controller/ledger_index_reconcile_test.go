@@ -48,10 +48,10 @@ func TestReconcileIndexes_CreateConflictDoesNotAdopt(t *testing.T) {
 			require.False(t, synced)
 			if firstCreated {
 				require.Equal(t, []string{"reference"}, ledger.Status.AppliedIndexes)
-				require.Len(t, commands, 5)
+				require.Len(t, commands, 4)
 			} else {
 				require.Empty(t, ledger.Status.AppliedIndexes)
-				require.Len(t, commands, 4)
+				require.Len(t, commands, 3)
 			}
 
 			// The next reconciliation observes the externally created index and
@@ -60,7 +60,7 @@ func TestReconcileIndexes_CreateConflictDoesNotAdopt(t *testing.T) {
 			synced, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 				commands = append(commands, args)
 				if args[0] == "audit" {
-					require.Equal(t, []string{"audit", "list", "--filter", "idempotency_key ^= \"operator-ledger-create:resource-uid:\"", "--all", "--max-entries", "64", "--max-bytes", "4194304", "--expand", "--decode-orders", "--json"}, args)
+					require.Equal(t, []string{"audit", "list", "--filter", "idempotency_key ^= \"operator-ledger-create:resource-uid:\"", "--all", "--max-entries", "64", "--max-bytes", "4194304", "--checkpoint-id", "0", "--cursor", "", "--expand", "--decode-orders", "--json"}, args)
 
 					return "[]", nil
 				}
@@ -128,8 +128,8 @@ func TestReconcileIndexesOldAuditCLI(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.False(t, synced)
-			require.Len(t, commands, 4, "only the singleton-owned index may be dropped")
-			require.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "reference"}, commands[3])
+			require.Len(t, commands, 6, "only the singleton-owned index may be dropped")
+			require.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "reference"}, commands[5])
 			require.Empty(t, ledger.Status.AppliedIndexes)
 		})
 	}
@@ -181,10 +181,10 @@ func TestReconcileIndexesCappedAuditAllowsSingletonDropsAndAdditions(t *testing.
 	})
 	require.NoError(t, err)
 	require.False(t, synced, "incomplete attribution must be retried")
-	require.Len(t, commands, 5)
+	require.Len(t, commands, 7)
 	require.Equal(t, "create", commands[3][1], "a missing desired index must still be created")
 	require.Contains(t, commands[3], "timestamp")
-	require.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "reference"}, commands[4], "only the independently attributed singleton may be dropped")
+	require.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "reference"}, commands[6], "only the independently attributed singleton may be dropped")
 	require.Equal(t, []string{"timestamp"}, ledger.Status.AppliedIndexes)
 }
 
