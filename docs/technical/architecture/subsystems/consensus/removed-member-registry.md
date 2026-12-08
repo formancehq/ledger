@@ -163,11 +163,12 @@ This path is intentionally leader-local: `rawNode.ApplyConfChange` mutates only 
 
 1. Validate the required member identity and write and sync a `ZoneClusterPersistent` force-removal intent with its `(nodeID, instanceID, removedAt)`, then call `rawNode.ApplyConfChange(cc)` — irreversible live tracker mutation; returns the new `ConfState`.
 2. `wal.UpdateSnapshotConfState(cs)` — WAL write, ordered before Pebble per EN-1413.
-3. `membership.CompleteForceRemove(nodeID, instanceID, removedAt)` performs a Pebble batch atomic between:
+3. `membership.CompleteForceRemove(nodeID, instanceID, removedAt)` commits and synchronizes a Pebble batch atomic between:
    - Delete of the peer row.
    - Put of `RemovedMembers[nodeID, instanceID]`.
    - Delete of the force-removal intent.
-4. Sync Pebble's WAL so the peer deletion, tombstone, and intent deletion survive a power loss. A sync failure is terminal; startup repairs any remaining intent.
+
+The batch's `CommitSync` is the durability boundary for the peer deletion, tombstone, and intent deletion. A sync failure is terminal; startup repairs any remaining intent. There is no separate Pebble WAL barrier after the batch.
 
 The `instanceID` is read and validated from the peer's Membership row before `rawNode.ApplyConfChange`, so an invalid identity cannot leave RawNode mutated without its tombstone. No explicit parameter needs to travel on the remove RPC. The membership read uses the in-memory cache populated at boot from Pebble and is outside the FSM hot path, so invariants #3/#6/#9 do not apply.
 

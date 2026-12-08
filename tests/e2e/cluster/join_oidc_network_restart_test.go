@@ -3,25 +3,29 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
 	"github.com/formancehq/ledger/v3/internal/infra/membership"
+	"github.com/formancehq/ledger/v3/internal/pkg/network"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
@@ -46,6 +50,36 @@ func (o *synchronizedOutput) String() string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.b.String()
+}
+
+// TestOIDCJoinerChild runs only in the subprocess launched by the E2E spec.
+// The parent transfers already-bound sockets through ExtraFiles before releasing them.
+func TestOIDCJoinerChild(t *testing.T) {
+	raw := os.Getenv("LEDGER_OIDC_JOINER_ARGS")
+	if raw == "" {
+		return
+	}
+	var args []string
+	if err := json.Unmarshal([]byte(raw), &args); err != nil {
+		t.Fatal(err)
+	}
+	listeners := make([]net.Listener, 4)
+	for i := range listeners {
+		file := os.NewFile(uintptr(3+i), fmt.Sprintf("joiner-listener-%d", i))
+		listener, err := net.FileListener(file)
+		_ = file.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		listeners[i] = listener
+	}
+	cmd := cmdserver.NewRunCommandWithBindings(network.Bindings{
+		HTTP: listeners[0], Service: listeners[1], Peer: listeners[2], Raft: listeners[3],
+	})
+	cmd.SetArgs(args)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Only the OIDC HTTP response is perturbed. WAL, Pebble, PVCs and Raft traffic
@@ -84,10 +118,10 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 		leaderWAL, leaderData := GinkgoT().TempDir(), GinkgoT().TempDir()
 		joinerWAL, joinerData := GinkgoT().TempDir(), GinkgoT().TempDir()
 
-		common := func(id int, lease *testserver.NodeLease, walDir, dataDir string) []testservice.Instrumentation {
+		common := func(id int, lease *testserver.NodeLease, walDir, dataDir string, output io.Writer) []testservice.Instrumentation {
 			return append(testserver.DefaultTestInstruments(testserver.TestNodeConfig{
 				NodeID: id, ClusterID: "oidc-network-restart", Ports: lease.Ports(),
-				WalDir: walDir, DataDir: dataDir, Output: GinkgoWriter, TickInterval: 100 * time.Millisecond,
+				WalDir: walDir, DataDir: dataDir, Output: output, TickInterval: 100 * time.Millisecond,
 			}),
 				testserver.WithTLSMode("required"),
 				testserver.WithTLSCertFile(certs.ServerCertFile),
@@ -97,7 +131,8 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 			)
 		}
 
-		leaderInstruments := append(common(1, leaderLease, leaderWAL, leaderData), testserver.WithBootstrap())
+		leaderOutput := &synchronizedOutput{}
+		leaderInstruments := append(common(1, leaderLease, leaderWAL, leaderData, io.MultiWriter(GinkgoWriter, leaderOutput)), testserver.WithBootstrap())
 		leader := leaderLease.NewService(cmdserver.NewRunCommandWithBindings, testservice.WithInstruments(leaderInstruments...))
 		Expect(leader.Start(ctx)).To(Succeed())
 		DeferCleanup(func() {
@@ -114,37 +149,18 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 			g.Expect(state.GetLeader()).To(Equal(uint64(1)))
 		}).Within(10 * time.Second).Should(Succeed())
 
-		// Run the joiner in another process: a failed Fx startup in the test
-		// process keeps its Pebble lock and listeners open until process exit.
-		binary := filepath.Join(GinkgoT().TempDir(), "ledger")
-		build := exec.Command("go", "build", "-o", binary, ".")
-		build.Dir = filepath.Clean("../../..")
-		buildOutput, err := build.CombinedOutput()
-		Expect(err).To(Succeed(), string(buildOutput))
-
-		// The child process will listen on these ports. Release each temporary
-		// listener before starting it, then reuse the same addresses on restart.
-		joinerListeners := make([]net.Listener, 3)
-		for i := range joinerListeners {
-			joinerListeners[i], err = net.Listen("tcp", "127.0.0.1:0")
-			Expect(err).To(Succeed())
-		}
-		httpAddr := joinerListeners[0].Addr().String()
-		raftAddr := joinerListeners[1].Addr().String()
-		grpcAddr := joinerListeners[2].Addr().String()
-		for _, listener := range joinerListeners {
-			Expect(listener.Close()).To(Succeed())
-		}
-		_, httpPort, err := net.SplitHostPort(httpAddr)
-		Expect(err).To(Succeed())
-		_, raftPort, err := net.SplitHostPort(raftAddr)
-		Expect(err).To(Succeed())
-		_, grpcPort, err := net.SplitHostPort(grpcAddr)
-		Expect(err).To(Succeed())
+		// Failed Fx startup holds Pebble's lock until the process exits. Transfer
+		// the lease's bound sockets to the child before releasing them here.
+		joinerLease := testserver.AllocateNodeLease()
+		httpAddr := fmt.Sprintf("127.0.0.1:%d", joinerLease.Ports().HTTP())
+		httpPort := fmt.Sprint(joinerLease.Ports().HTTP())
+		raftPort := fmt.Sprint(joinerLease.Ports().Raft())
+		grpcPort := fmt.Sprint(joinerLease.Ports().GRPC())
+		peerPort := fmt.Sprint(joinerLease.Ports().Peer())
 		joinerArgs := []string{
 			"run", "--node-id", "2", "--cluster-id", "oidc-network-restart",
 			"--http-port", httpPort, "--wal-dir", joinerWAL, "--data-dir", joinerData,
-			"--bind-addr", ":" + raftPort, "--grpc-port", grpcPort,
+			"--bind-addr", ":" + raftPort, "--grpc-port", grpcPort, "--grpc-peer-port", peerPort,
 			"--maintenance-interval", "5s", "--raft-tick-interval", "100ms",
 			"--raft-heartbeat-tick", "1", "--raft-election-tick", "10",
 			"--health-wal-threshold", "1", "--health-data-threshold", "1",
@@ -155,14 +171,42 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 			"--join", fmt.Sprintf("127.0.0.1:%d", leaderLease.Ports().Raft()),
 			"--auth-enabled", "--auth-issuer", issuer.URL, "--auth-service", "ledger",
 		}
+		startJoiner := func(childCtx context.Context, output io.Writer) *exec.Cmd {
+			argsJSON, err := json.Marshal(joinerArgs[1:])
+			Expect(err).To(Succeed())
+			binary, err := os.Executable()
+			Expect(err).To(Succeed())
+			bindings := joinerLease.NextGeneration()
+			listeners := []net.Listener{bindings.HTTP, bindings.Service, bindings.Peer, bindings.Raft}
+			files := make([]*os.File, 0, len(listeners))
+			for _, listener := range listeners {
+				file, fileErr := listener.(*net.TCPListener).File()
+				Expect(fileErr).To(Succeed())
+				files = append(files, file)
+			}
+			child := exec.CommandContext(childCtx, binary, "-test.run=^TestOIDCJoinerChild$")
+			child.Env = append(os.Environ(), "LEDGER_OIDC_JOINER_ARGS="+string(argsJSON))
+			child.ExtraFiles = files
+			child.Stdout, child.Stderr = output, output
+			startErr := child.Start()
+			for _, file := range files {
+				Expect(file.Close()).To(Succeed())
+			}
+			for _, listener := range listeners {
+				Expect(listener.Close()).To(Succeed())
+			}
+			Expect(startErr).To(Succeed())
+			return child
+		}
 		firstCtx, cancelFirst := context.WithTimeout(ctx, 30*time.Second)
 		defer cancelFirst()
-		first := exec.CommandContext(firstCtx, binary, joinerArgs...)
-		firstOutput, firstErr := first.CombinedOutput()
-		fmt.Fprintln(GinkgoWriter, "First joiner output:\n", string(firstOutput))
-		Expect(firstCtx.Err()).NotTo(HaveOccurred(), "first joiner timed out:\n%s", string(firstOutput))
-		Expect(firstErr).To(HaveOccurred(), string(firstOutput))
-		Expect(string(firstOutput)).To(ContainSubstring("discovering OIDC configuration"))
+		firstOutput := &bytes.Buffer{}
+		first := startJoiner(firstCtx, firstOutput)
+		firstErr := first.Wait()
+		fmt.Fprintln(GinkgoWriter, "First joiner output:\n", firstOutput.String())
+		Expect(firstCtx.Err()).NotTo(HaveOccurred(), "first joiner timed out:\n%s", firstOutput.String())
+		Expect(firstErr).To(HaveOccurred(), firstOutput.String())
+		Expect(firstOutput.String()).To(ContainSubstring("discovering OIDC configuration"))
 		// The learner now waits for a donor checkpoint before replay, so the
 		// old rehydration log no longer appears on this startup path. Check the
 		// durable peer row directly while the first process is stopped.
@@ -176,11 +220,10 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 
 		// Restore the only faulted network endpoint and restart the same node
 		// against the same WAL and Pebble directories.
+		leaderOutputBeforeRestart := len(leaderOutput.String())
 		oidcAvailable.Store(true)
 		secondOutput := &synchronizedOutput{}
-		second := exec.Command(binary, joinerArgs...)
-		second.Stdout, second.Stderr = secondOutput, secondOutput
-		Expect(second.Start()).To(Succeed())
+		second := startJoiner(ctx, secondOutput)
 		secondDone := make(chan error, 1)
 		go func() { secondDone <- second.Wait() }()
 		DeferCleanup(func() {
@@ -195,9 +238,10 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 			}
 			return false
 		}).Within(15*time.Second).Should(BeTrue(), secondOutput.String())
-		Expect(secondOutput.String()).To(ContainSubstring("Restart detected: WAL already has ConfState"))
-		Eventually(secondOutput.String).Within(5 * time.Second).
-			Should(ContainSubstring("Peer 1 connected on high priority stream"))
+		Eventually(secondOutput.String).Within(15 * time.Second).
+			Should(ContainSubstring("Restart detected: WAL already has ConfState"))
+		Eventually(func() string { return leaderOutput.String()[leaderOutputBeforeRestart:] }).Within(5 * time.Second).
+			Should(ContainSubstring("Peer 2 connected on high priority stream"))
 
 		// A missing outbound peer route emits this on every Raft tick. A healthy
 		// restarted learner must neither drop messages nor rely on its peers'

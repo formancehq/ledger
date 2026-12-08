@@ -3911,10 +3911,6 @@ func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 			// tombstone. Stop admission until startup can repair the stale row.
 			return &terminalNodeError{cause: fmt.Errorf("force-remove atomic batch: %w", err)}
 		}
-		if err := node.membership.PeerStore().SyncWAL(); err != nil {
-			return &terminalNodeError{cause: fmt.Errorf("syncing force-remove tombstone: %w", err)}
-		}
-
 		node.logger.WithFields(map[string]any{
 			"removedNodeID": nodeID,
 			"voters":        cs.GetVoters(),
