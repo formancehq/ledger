@@ -9,10 +9,9 @@ import (
 )
 
 const (
-	// Version stays at 40 through RC.6. RC.7 must use a new revision for an
-	// explicitly reviewed incompatible API contract, with a client rollout and
-	// an updated protocol CI gate. Behavior changes require a documented client
-	// impact assessment.
+	// Version is frozen during the v3 release-candidate phase: published
+	// service methods, message types, fields, and enum numbers stay stable.
+	// Behavior changes require a documented client impact assessment.
 	// See docs/technical/architecture/subsystems/api/protocol-compatibility.md.
 	// A compiled constant also identifies local builds without release ldflags.
 	Version = "40"
