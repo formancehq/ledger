@@ -50,6 +50,7 @@ message Sample { FIELD }
 		{"custom validator method collision", `option (common.custom_input_validator) = "shape"; string validate_input_local = 1;`, "collides with generated ValidateInputLocal"},
 		{"empty custom validator", `option (common.custom_input_validator) = "";`, "non-empty snake_case identifier"},
 		{"invalid custom validator", `option (common.custom_input_validator) = "domain.Validate";`, "non-empty snake_case identifier"},
+		{"duplicate custom validator", `option (common.custom_input_validator) = "child_shape";`, "already used by common.Child"},
 		{"nonzero message", `google.protobuf.FieldOptions value = 1 [(common.non_zero_for_input) = true];`, "requires a scalar field"},
 		{"nonzero repeated", `repeated string value = 1 [(common.non_zero_for_input) = true];`, "singular field"},
 		{"nonzero false", `string value = 1 [(common.non_zero_for_input) = false];`, "remove the annotation"},
@@ -163,6 +164,13 @@ string cron = 32 [(common.input_rules) = { cron_next_occurrence: true error_mess
 	generated, err := os.ReadFile(filepath.Join(dir, "internal", "proto", "commonpb", "positive_ledger_validate.pb.go"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	hooks, err := os.ReadFile(filepath.Join(dir, "internal", "proto", "input_validation_hooks.pb.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(hooks), `var requiredInputValidatorNames = [...]string{`) || !strings.Contains(string(hooks), `"child_shape",`) {
+		t.Errorf("generated required-hook manifest missing child_shape: %s", hooks)
 	}
 	if earlier, later := strings.Index(string(generated), "m.GetEarlier()"), strings.Index(string(generated), "m.GetLater()"); earlier < 0 || later < 0 || earlier > later {
 		t.Errorf("nested validation must follow field-number order: earlier=%d later=%d", earlier, later)
