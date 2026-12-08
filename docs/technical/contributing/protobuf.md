@@ -80,7 +80,10 @@ rather than an automatic service revision bump. See the
 [service protocol contract](../architecture/subsystems/api/protocol-compatibility.md)
 for the gate, client obligations, and review criteria. Starting with
 `v3.0.0-rc.1`, existing persisted data must remain readable or have a safe
-migration. Follow the [upgrade policy](../../ops/upgrades.md#release-requirement-from-v300-rc1).
+migration, except for the one-time
+[RC.7 storage break](../../ops/upgrades.md#one-time-destructive-storage-break-in-rc7).
+That exception permits discarding RC.1–RC.6 internal persisted formats and
+data. It does not relax the public service wire contract.
 
 CI enforces the service wire freeze with
 `PROTOCOL_BASE_SHA=<target-sha> just check-protocol-version`. It fails if the
@@ -93,9 +96,11 @@ change; review behavior changes separately for client impact.
 1. Edit the `.proto` file in `misc/proto/`.
 2. Preserve published service and method names, request and response types,
    field numbers, wire types, field identity, and enum numbers. Internal-only
-   fields may change only when existing persisted data remains readable or has
-   a safe migration, and the release upgrade contract remains satisfied. The
-   RC.3 to RC.4 payload cutover requires a full stop and the corresponding
+   fields may change when the supported persisted data remains readable or has
+   a safe migration. RC.7 may instead drop RC.1–RC.6 internal persisted fields
+   under the explicit destructive cutover. The release upgrade contract
+   otherwise remains in force. The RC.3 to RC.4 payload cutover requires a full
+   stop with the corresponding
    [operator support](../../ops/upgrades.md#proposal-payload-cutover).
    Reserve removed numbers and names when they must not be reused; a
    reservation does not replace migration.

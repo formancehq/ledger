@@ -55,13 +55,34 @@ metadata deletes and reverts. It activates under the same rule. Changes
 committed before activation stay unmarked and leave `updatedAt` at the
 transaction's insertion date; existing transactions are not rewritten.
 
-`v3.0.0-rc.1` is the first supported v3 persisted-state baseline. Every later
-v3 release, including another RC and the stable release, must provide a tested
-forward upgrade from the preceding released version. Preserve committed
-business data, audit history, and the state needed to resume the cluster. Ship
-and test a safe migration when a format changes. A full data wipe or external
-reconstruction is not an acceptable release upgrade. Beta and development
+`v3.0.0-rc.1` is the first supported v3 persisted-state baseline, except for
+the one-time RC.6 to RC.7 storage break below. Other v3 releases, including
+another RC and the stable release, must provide a tested forward upgrade from
+the preceding released version. Preserve committed business data, audit
+history, and the state needed to resume the cluster. Ship and test a safe
+migration when a format changes. A full data wipe or external reconstruction
+is not an acceptable upgrade outside the RC.7 exception. Beta and development
 revisions before `v3.0.0-rc.1` remain outside this guarantee.
+
+### One-time destructive storage break in RC.7
+
+The RC.7 release may use a storage format incompatible with RC.1 through RC.6.
+The RC.6 to RC.7 transition may discard their persisted business data, audit
+history, and cluster state. RC.7 does not have to read or migrate those
+releases' Pebble records, Raft logs, snapshots, or backup artifacts. This is
+an explicit exception to the usual data-preserving RC upgrade requirement.
+It does not authorize a public gRPC wire break or an implicit wipe at startup.
+RC.8 and later releases must preserve state written by RC.7 and subsequent RCs.
+
+An operator must not use the normal rolling or stopped upgrade flow for this
+transition: both flows retain the existing volumes. Do not start RC.7 on RC.6
+volumes unless a separately tested migration exists. Before tagging RC.7,
+define and test an explicit cutover that stops the old cluster and initializes
+fresh storage. The release notes must list the data and volumes discarded,
+the backup formats RC.7 can restore, the operator procedure, and the point
+after which rollback requires the retained RC.6 volumes and RC.6 binaries.
+If the cutover or its operator support is not ready, delay RC.7. Do not infer
+that the storage-break decision alone makes the release safe to publish.
 
 ### Account-by-asset index after RC.5
 
@@ -113,7 +134,8 @@ impact and upgrade steps of behavior or configuration changes. See the
 [protocol policy](../technical/architecture/subsystems/api/protocol-compatibility.md#maintaining-the-revision).
 RC updates are sequential: upgrade from `v3.0.0-rc.1` to `v3.0.0-rc.2`
 before proceeding to `v3.0.0-rc.3`. The same rule applies to each release
-line. Skipping an RC is not supported. For operator-managed clusters, the
+line, including the RC.6 to RC.7 destructive cutover. Skipping an RC is not
+supported. For operator-managed clusters, the
 operator compares the current StatefulSet template's Ledger image tag with
 the effective requested image tag: `spec.image.tag`, or `LEDGER_IMAGE_TAG`
 from the operator deployment when that field is omitted (`latest` if neither
@@ -125,7 +147,9 @@ version. RC adjacency uses the development tag's `vX.Y.Z-rc.N` baseline, while
 rollout checks retain the complete image tag. Changes between builds of one RC,
 or between its development and published tags, require the current rollout to
 finish. Moving to the next RC, including a development build of that RC, still
-requires adjacency and any mandatory stopped upgrade.
+requires adjacency and any mandatory stopped upgrade. RC.7 also requires the
+separate destructive cutover above; listing it in `mandatoryStopVersions`
+alone would retain the old volumes.
 If the StatefulSet is temporarily absent during recreation, restore the image
 tag still used by its orphaned Pods before requesting the next RC. If only PVCs
 remain, restore the source StatefulSet before changing the image tag.

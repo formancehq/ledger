@@ -4,10 +4,12 @@ This file is the always-loaded entry point for AI agents working on Ledger v3. K
 
 ## Release status — v3 release candidate
 
-**CRITICAL:** `v3.0.0-rc.1` is the first supported v3 persisted-state baseline.
-Every later v3 release must preserve committed business data, audit history,
-and cluster state from the preceding released version. Ship and test a migration
-when a format changes; a wipe or external reconstruction is not an upgrade.
+**CRITICAL:** `v3.0.0-rc.1` is the first supported v3 persisted-state baseline,
+with a one-time exception for `v3.0.0-rc.7`. RC.7 may break the persisted
+storage format and discard business data, audit history, and cluster state from
+RC.1 through RC.6. It need not read or migrate those formats. The exception
+does not apply to published service APIs or later RCs. From RC.7 onward,
+preserve released persisted state again.
 Changes to behavior or configuration can ship when client impact and upgrade
 steps are documented. Follow [the upgrade policy](docs/ops/upgrades.md#release-requirement-from-v300-rc1).
 
@@ -21,8 +23,17 @@ The operator's `mandatoryStopVersions` lists those boundaries; the
 [upgrade guide](docs/ops/upgrades.md#release-requirement-from-v300-rc1) gives
 each one's reason and procedure.
 
+RC.6 to RC.7 is an exception to the data-preserving RC upgrade contract. Do
+not treat the existing stopped-upgrade flow as a storage reset: it retains
+volumes. RC.7 requires an explicit, documented, tested destructive cutover.
+Before release, define the affected volumes and backup formats, operator
+behavior, data-loss scope, and rollback boundary. Never erase data implicitly
+on startup. Do not assume RC.6 and RC.7 voters can coexist.
+
 - Classify persisted, Raft, snapshot, backup, and audit changes against the RC
-  baseline. Include a tested migration or prove existing data remains valid.
+  baseline. RC.7 may explicitly drop RC.1–RC.6 storage compatibility under the
+  destructive cutover. Otherwise include a tested migration or prove existing
+  data remains valid.
 - The checkpoint-only backup change in PR #2600 is a maintainer-approved,
   narrow exception for previously published RC incremental backup artifacts.
   The target restore paths reject manifests with exports or a policy sidecar.
@@ -34,10 +45,11 @@ each one's reason and procedure.
 - Preserve published gRPC services, methods, request and response types, field
   numbers, wire types, field identity, and enum numbers during the RC.
 - Preserve field and enum numbers stored in released Raft, snapshots, backups,
-  and audit records. Internal-only format changes require a safe migration and
-  a rollout design that accounts for any mandatory stopped boundary. Reserve
-  removed numbers and names when they must not be reused; a reservation does
-  not migrate data.
+  and audit records on supported upgrade paths. RC.7 may drop internal-only
+  RC.1–RC.6 persisted formats under the destructive cutover. Other internal-only
+  format changes require a safe migration and a rollout design that accounts
+  for any mandatory stopped boundary. Reserve removed numbers and names when
+  they must not be reused; a reservation does not migrate data.
 - Read `docs/technical/contributing/protobuf.md` before changing `.proto` files.
 
 ### Service protocol revision — frozen during the release-candidate phase
