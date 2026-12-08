@@ -79,16 +79,43 @@ Avoid global variables for command flags. Use a struct to hold options and extra
 
 ## Pre-commit Checks
 
+The direnv setup installs the Git hooks automatically in the primary checkout
+when Git uses its default hooks directory. Linked worktrees share these hooks
+and do not reinstall them with their disposable Python environments. If you do
+not use direnv, run `uv run --locked pre-commit install --install-hooks` from
+the Nix development shell in the primary checkout. If you set `core.hooksPath`,
+keep using your custom hook setup. The commit hooks use staged paths to select
+subsystem checks.
+The Go formatter receives the staged Go paths. It does not run the full Go
+normalization or package tests at commit time.
+
+Both Protobuf hooks run when you stage changes to a `.proto` file under `misc/proto/`.
+Changes to generator sources or the vtprotobuf postprocessor also trigger
+generation. Changes to Buf configuration, the Buf plugin, or its lint runner
+trigger linting. Each selected hook runs its `just` recipe for the whole module.
+If the generation hook updates files, review and stage them before retrying
+the commit.
+
+The dashboard hook runs `just test-dashboards` when you stage Jsonnet inputs
+or generated dashboards. Review and stage any updated outputs before retrying
+the commit.
+
+Git pre-commit hooks do not receive deleted files. Run
+`just generate-proto lint-proto` after deleting a schema and
+`just test-dashboards` after deleting a dashboard input or output.
+`just pre-commit` still runs all checks in CI regardless of which paths changed.
+
 Before completing a PR candidate, run the base-sensitive local selector:
 
 ```bash
 AI_REVIEW_BASE_SHA=<base-sha> bash scripts/agent-check-pr
 ```
 
-For relevant inputs this runs the repository's straightforward pre-commit
-recipe once, followed by focused validation. Documentation-only changes skip
-Go normalization. The pinned Nix entry point clears inherited `GOROOT` and does
-not use a login shell. See [Local validation](local-validation.md).
+Unlike commit hooks, this selects checks from the complete diff against the PR
+base, including deletions. Ordinary Go changes run Go normalization and
+focused race tests; documentation-only changes skip Go normalization. The
+pinned Nix entry point clears inherited `GOROOT` and does not use a login
+shell. See [Local validation](local-validation.md).
 
 ## Mock Generation
 

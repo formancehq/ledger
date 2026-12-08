@@ -71,6 +71,7 @@ if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
 fi
 
 needs_precommit=false
+needs_go_normalization=false
 needs_full=false
 needs_tooling=false
 needs_e2e=false
@@ -80,6 +81,7 @@ needs_operator=false
 needs_protocol=false
 needs_proto_lint=false
 needs_capability_contract=false
+needs_dashboards=false
 has_change=false
 # Gate selection runs under the host bash, before the Nix re-exec below; macOS
 # ships bash 3.2, where "${arr[@]}" on an empty array is an unbound-variable
@@ -120,6 +122,7 @@ classify_path() {
         internal/domain/processing/*.go|internal/application/admission/*.go|internal/infra/plan/*.go|internal/infra/membership/*.go|internal/infra/node/*.go)
             if [[ "$path" != *_test.go ]]; then
                 needs_capability_contract=true
+                needs_precommit=true
             fi
             ;;
     esac
@@ -130,7 +133,11 @@ classify_path() {
     esac
 
     case "$path" in
-        docs/*|README.md|CONTRIBUTING.md|LICENSE|LICENSE.md)
+        docs/*|README.md|CONTRIBUTING.md|LICENSE|LICENSE.md|TODO|codecov.yml)
+            return
+            ;;
+        misc/devenv/monitoring-dashboards/jsonnet/*|misc/devenv/monitoring-dashboards/config/dashboards/*)
+            needs_dashboards=true
             return
             ;;
         go.mod|go.sum|flake.nix|flake.lock|.golangci.yml|.golangci.yaml|misc/proto/*|internal/proto/*)
@@ -150,7 +157,9 @@ classify_path() {
             return
             ;;
         internal/adapter/http/*|internal/adapter/json/*|internal/adapter/v2/*)
-            needs_precommit=true
+            if [[ "$path" != *.go ]]; then
+                needs_precommit=true
+            fi
             needs_schemathesis=true
             ;;
         tests/schemathesis/*)
@@ -198,7 +207,10 @@ classify_path() {
 
     case "$path" in
         *.go)
-            needs_precommit=true
+            case "$path" in
+                cmd/*.go|internal/*.go) needs_go_normalization=true ;;
+                *) needs_precommit=true ;;
+            esac
             append_package "./$(dirname "$path")"
             if [[ "$status" == D ]]; then
                 needs_full=true
@@ -226,12 +238,29 @@ while IFS= read -r -d '' path; do
     classify_path A "$path"
 done < <(git ls-files --others --exclude-standard -z)
 
+normalization_recipes=()
+if [[ "$needs_full" == true || "$needs_precommit" == true ]]; then
+    normalization_recipes+=(pre-commit)
+else
+    if [[ "$needs_go_normalization" == true ]]; then
+        # go:generate can read interfaces in other packages. Keep Go
+        # normalization module-wide even though race tests are package-scoped.
+        normalization_recipes+=(fuzz-inventory-check generate)
+    fi
+    if [[ "$needs_dashboards" == true ]]; then
+        normalization_recipes+=(test-dashboards)
+    fi
+    if [[ "$needs_go_normalization" == true ]]; then
+        normalization_recipes+=(tidy lint)
+    fi
+fi
+
 gates=()
 if [[ "$needs_full" == true ]]; then
     gates+=(agent-check-full)
 else
-    if [[ "$needs_precommit" == true ]]; then
-        gates+=(pre-commit)
+    if [[ -n "${normalization_recipes[0]:-}" ]]; then
+        gates+=("${normalization_recipes[@]}")
     fi
     gates+=(agent-check)
     if [[ "$needs_tooling" == true ]]; then
@@ -317,9 +346,9 @@ if [[ -n "${VALIDATION_RUN_DIR:-}" ]]; then
 fi
 
 if [[ "$mode" == normalize ]]; then
-    if [[ "$needs_precommit" == true || "$needs_full" == true ]]; then
+    if [[ -n "${normalization_recipes[0]:-}" ]]; then
         echo "==> agent-check-pr: normalization"
-        bash "$SCRIPT_DIR/agent-just" pre-commit
+        bash "$SCRIPT_DIR/agent-just" "${normalization_recipes[@]}"
     else
         echo "==> agent-check-pr: normalization not applicable"
     fi
@@ -341,8 +370,8 @@ fi
 if [[ "$needs_full" == true ]]; then
     bash "$SCRIPT_DIR/agent-check-full"
 else
-    if [[ "$needs_precommit" == true ]]; then
-        bash "$SCRIPT_DIR/agent-just" pre-commit
+    if [[ -n "${normalization_recipes[0]:-}" ]]; then
+        bash "$SCRIPT_DIR/agent-just" "${normalization_recipes[@]}"
     fi
     bash "$SCRIPT_DIR/agent-check"
     if [[ "$needs_tooling" == true ]]; then

@@ -3,6 +3,27 @@ default_install_hook_types: [pre-commit, commit-msg, pre-push]
 repos:
 - repo: local
   hooks:
+  - id: lint-proto
+    stages: [pre-commit]
+    name: lint-proto
+    entry: just lint-proto
+    language: system
+    files: ^(misc/proto/|tools/buf-plugin-ledger/|scripts/(lintproto|internal/bufplugin)/)
+    pass_filenames: false
+  - id: generate-proto
+    stages: [pre-commit]
+    name: generate-proto
+    entry: just generate-proto
+    language: system
+    files: ^(misc/proto/.*\.proto$|tools/protoc-gen-|scripts/fix-vtproto-capability-length\.go$)
+    pass_filenames: false
+  - id: test-dashboards
+    stages: [pre-commit]
+    name: test-dashboards
+    entry: just test-dashboards
+    language: system
+    files: ^misc/devenv/monitoring-dashboards/(jsonnet/|config/dashboards/)
+    pass_filenames: false
   - id: golangci-lint-fmt
     stages: [pre-commit]
     name: golangci-lint-fmt

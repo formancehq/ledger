@@ -80,6 +80,26 @@ production cache-index registration. Confirm execution against the
 selected Kubernetes assets with the race detector; merely compiling these
 functions or running root-module tests does not establish this evidence.
 
+## Dashboard validation layers
+
+Staged Jsonnet inputs and rendered dashboards select `test-dashboards` in the
+Git commit hook. Git hooks do not receive deleted paths; test the PR selector
+with the exact base-to-worktree diff when evaluating deletions. For changes
+limited to dashboard sources or outputs, the selector runs `test-dashboards`
+directly. If another path requires `just pre-commit` or the full fallback, the
+same recipe runs through full normalization. The `Dirty` job continues to
+run `just pre-commit` on every applicable CI run.
+
+## Focused Go validation
+
+For ordinary Go edits, the PR selector keeps the fuzz inventory check, Go
+generation, tidy, lint, and race tests for the affected packages. Trace the
+selector through `--normalize` and the normal run to confirm they use the same
+normalization recipes. Check the HTTP and protocol paths separately: the
+focused Go profile must not suppress their subsystem gates. The complete
+normalization recipe remains reachable through the `Dirty` job and the broader
+local validation paths.
+
 ## Ownership and deduplication
 
 | Owner | Boundary |

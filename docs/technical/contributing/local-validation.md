@@ -226,9 +226,19 @@ re-linked the eight main packages on every run (about 10s warm versus 1.1s);
 the CI `Build` job still links the binaries. It does not run the full pre-commit recipe or unit suite.
 
 `AI_REVIEW_BASE_SHA=<sha> bash scripts/agent-check-pr` is the normal PR path.
-It classifies the exact base-to-worktree diff, runs the straightforward
-pre-commit recipe only when Go/generated/tooling inputs are involved, runs the
-baseline, and adds focused race or affected subsystem tests.
+It classifies the exact base-to-worktree diff, runs the baseline, and adds
+normalization and focused tests based on the paths that changed. For ordinary
+Go additions and edits under `cmd/` and `internal/`, it runs `just
+fuzz-inventory-check generate tidy lint` and race tests for the changed
+packages. Go generation stays module-wide because generators can read source
+from other packages. HTTP paths still select Schemathesis. The focused Go path
+adds dashboard checks only when the diff also includes dashboard inputs or
+outputs. Schema, operator, toolchain, shared interfaces, and other paths that
+already require broader validation keep those checks.
+`TODO` and `codecov.yml` changes require the baseline only. Dashboard Jsonnet
+inputs and rendered dashboards select `test-dashboards` plus the baseline when
+no other change requires full normalization. A mixed diff that requires
+`just pre-commit` gets the dashboard checks through that recipe.
 Changes under `tools/` select pre-commit. That recipe runs tests for the
 `protoc-gen-reader`, `protoc-gen-rpcauth`, and `buf-plugin-ledger` nested Go
 modules in the pinned Nix environment. The baseline inventory gate checks that
