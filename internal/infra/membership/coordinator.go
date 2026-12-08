@@ -224,29 +224,9 @@ func (c *Coordinator) Configure(waitForPriorMembership func(context.Context) err
 // activation. The returned release keeps the lock until the proposed
 // activation applies, or releases it at once for a nil future.
 func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.Future[state.ApplyResult]), error) {
-	var holderCtx context.Context
-	var submit func() error
-	var cancel context.CancelCauseFunc
-	for {
-		var err error
-		holderCtx, submit, cancel, err = c.lockUntilSubmit(ctx)
-		if err != nil {
-			return nil, err
-		}
-		c.stateMu.Lock()
-		pending := c.forcePending
-		c.stateMu.Unlock()
-		if !pending {
-			break
-		}
-		c.clearPreempt()
-		cancel(nil)
-		c.Unlock()
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(preemptPollInterval):
-		}
+	holderCtx, submit, cancel, err := c.lockPolicyUntilSubmit(ctx)
+	if err != nil {
+		return nil, err
 	}
 	fail := func(err error) (func(*futures.Future[state.ApplyResult]), error) {
 		c.clearPreempt()
@@ -271,6 +251,29 @@ func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.F
 		cancel(nil)
 		c.releaseAfter(future)
 	}, nil
+}
+
+func (c *Coordinator) lockPolicyUntilSubmit(ctx context.Context) (context.Context, func() error, context.CancelCauseFunc, error) {
+	for {
+		holderCtx, submit, cancel, err := c.lockUntilSubmit(ctx)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		c.stateMu.Lock()
+		pending := c.forcePending
+		c.stateMu.Unlock()
+		if !pending {
+			return holderCtx, submit, cancel, nil
+		}
+		c.clearPreempt()
+		cancel(nil)
+		c.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, nil, nil, ctx.Err()
+		case <-time.After(preemptPollInterval):
+		}
+	}
 }
 
 func (c *Coordinator) releaseAfter(future *futures.Future[state.ApplyResult]) {
