@@ -17,6 +17,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 )
 
 // balanceReadingScript reads a balance DURING dependency resolution via
@@ -358,7 +359,7 @@ send $m ( source = @world destination = @x )`,
 			var execErr *domain.ErrNumscriptExecution
 			require.ErrorAs(t, err, &execErr)
 			require.Contains(t, execErr.Detail, tc.detail)
-			require.Equal(t, domain.KindPrecondition, err.Kind())
+			require.Equal(t, ledgerproto.KindPrecondition, err.Kind())
 		})
 	}
 }

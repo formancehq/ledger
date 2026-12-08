@@ -22,7 +22,7 @@ import (
 type coverageMissDescribable struct{}
 
 func (coverageMissDescribable) Error() string               { return "preload coverage miss (test)" }
-func (coverageMissDescribable) Kind() ledgerproto.ErrorKind { return domain.KindInternal }
+func (coverageMissDescribable) Kind() ledgerproto.ErrorKind { return ledgerproto.KindInternal }
 func (coverageMissDescribable) Reason() string              { return domain.ErrReasonCoverageMiss }
 func (coverageMissDescribable) UncommittedFailure()         {}
 

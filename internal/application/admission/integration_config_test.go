@@ -77,7 +77,7 @@ func TestAdmissionRejectsInvalidIntegrationConfigBeforeProposal(t *testing.T) {
 			_, err := a.Admit(attributedTestContext(t.Context()), servicepb.UnsignedApplyRequest("", tc.request))
 			var business *domain.BusinessError
 			require.ErrorAs(t, err, &business)
-			require.Equal(t, domain.KindValidation, business.Kind())
+			require.Equal(t, validationproto.KindValidation, business.Kind())
 			require.Equal(t, domain.ErrReasonValidation, business.Reason())
 			message, facts, overridden := domain.PublicErrorDetails(business)
 			require.True(t, overridden)
