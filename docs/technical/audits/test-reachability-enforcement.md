@@ -82,6 +82,11 @@ functions or running root-module tests does not establish this evidence.
 
 ## Dashboard validation layers
 
+Run the installed Git hooks from outside direnv when checking local validation
+reachability. Commit Go and YAML fixtures, then push to a local bare remote
+with the hook tools absent from the outer `PATH`. The hooks must load the
+pinned tools and preserve failures from the underlying commands.
+
 Staged Jsonnet inputs and rendered dashboards select `test-dashboards` in the
 Git commit hook. Git hooks do not receive deleted paths; test the PR selector
 with the exact base-to-worktree diff when evaluating deletions. For changes

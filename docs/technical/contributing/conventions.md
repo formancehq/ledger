@@ -86,6 +86,11 @@ not use direnv, run `uv run --locked pre-commit install --install-hooks` from
 the Nix development shell in the primary checkout. If you set `core.hooksPath`,
 keep using your custom hook setup. The commit hooks use staged paths to select
 subsystem checks.
+
+Once installed, local hooks can run from a shell without direnv. They load
+the pinned Nix development tools when needed, and YAML lint uses the locked
+Python dependencies. Keep `nix` on `PATH` when running Git outside the shell.
+
 The Go formatter receives the staged Go paths. It does not run the full Go
 normalization or package tests at commit time.
 

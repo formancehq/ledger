@@ -6,35 +6,35 @@ repos:
   - id: lint-proto
     stages: [pre-commit]
     name: lint-proto
-    entry: just lint-proto
+    entry: bash scripts/git-hook-tool just lint-proto
     language: system
     files: ^(misc/proto/|tools/buf-plugin-ledger/|scripts/(lintproto|internal/bufplugin)/)
     pass_filenames: false
   - id: generate-proto
     stages: [pre-commit]
     name: generate-proto
-    entry: just generate-proto
+    entry: bash scripts/git-hook-tool just generate-proto
     language: system
     files: ^(misc/proto/.*\.proto$|tools/protoc-gen-|scripts/fix-vtproto-capability-length\.go$)
     pass_filenames: false
   - id: test-dashboards
     stages: [pre-commit]
     name: test-dashboards
-    entry: just test-dashboards
+    entry: bash scripts/git-hook-tool just test-dashboards
     language: system
     files: ^misc/devenv/monitoring-dashboards/(jsonnet/|config/dashboards/)
     pass_filenames: false
   - id: golangci-lint-fmt
     stages: [pre-commit]
     name: golangci-lint-fmt
-    description: Fast linters runner for Go. Formats all files in the repo.
-    entry: golangci-lint fmt
+    description: Format staged Go files.
+    entry: bash scripts/git-hook-tool golangci-lint fmt
     types: [go]
     language: system
   - id: yamllint
     stages: [pre-commit]
     name: yamllint
-    entry: yamllint
+    entry: bash scripts/git-hook-tool uv run --locked yamllint
     language: system
     files: \.((yaml|yml)(.age)?)$
     require_serial: true
@@ -42,8 +42,10 @@ repos:
     stages: [pre-commit, pre-push]
     name: trufflehog
     description: Detect secrets in your data.
-    entry: bash -c "unset GIT_WORK_TREE; trufflehog --no-update git file://$PWD --since-commit HEAD --results=verified,unknown,unverified,filtered_unverified --exclude-paths .trufflehog-exclude-paths.txt --fail"
+    # The pinned Nix package already disables TruffleHog's self-update.
+    entry: bash scripts/git-hook-tool bash -c 'unset GIT_WORK_TREE; exec trufflehog git "file://$PWD" --since-commit HEAD --results=verified,unknown,unverified,filtered_unverified --exclude-paths .trufflehog-exclude-paths.txt --fail'
     language: system
+    pass_filenames: false
 - repo: https://github.com/pre-commit/pre-commit-hooks
   rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
   hooks:

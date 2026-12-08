@@ -173,6 +173,7 @@
           default = pkgs.mkShell {
             packages = ciPackages ++ localPackages;
             GOTOOLCHAIN = "local";
+            LEDGER_GIT_HOOKS_IN_NIX = "1";
 
             shellHook = ''
               # Auto-configure envtest assets for operator integration tests.
