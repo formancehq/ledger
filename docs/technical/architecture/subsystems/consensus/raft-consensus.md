@@ -694,10 +694,10 @@ entries identically.
 
 A ConfChange left in the leader's log can commit after a force removal: a
 preempted call, a cancelled RPC, a learner auto-promotion, or an entry
-inherited from a previous term. When that entry adds, promotes, or refreshes
-the force-removed node, applying it recreates the voter or learner in Raft and
-the peer row in Pebble while the removal tombstone remains. A promotion of a
-dead learner would then cost the quorum the removal just restored.
+inherited from a previous term. When that entry adds or promotes the
+force-removed node, applying it puts the node back into the Raft configuration
+and recreates its peer row while the removal tombstone remains. A promotion of
+a dead learner would then cost the quorum the removal just restored.
 
 Apply cannot skip such an entry: the force-removal tombstone stays local to the
 leader until a snapshot carries it, so followers would apply the same entry
@@ -713,18 +713,31 @@ A ConfChange that RawNode holds but no Ready has carried yet is not readable.
 `confChangeAwaitingReady`, and handing out the next Ready clears it. While it is
 set, `ForceRemoveNode` keeps the lock and retries every 10 ms.
 
-If an entry adds, promotes, or refreshes the target, the call fails with
-`ErrForceRemovePendingConfChange`, which gRPC maps to `FailedPrecondition`. The
-error names the change type and log index. A pending `RemoveNode` of the target
-does not block the call: Raft ignores removing an absent member, and its
-tombstone uses the same `(nodeID, instanceID)` key, so only the informational
-reason changes.
+If an `AddNode` or `AddLearnerNode` entry targets the node, the call fails
+with `ErrForceRemovePendingConfChange`, which gRPC maps to
+`FailedPrecondition`. The error names the change type and log index.
 
-The refusal does not block recovery. Every ConfChange of the leader targets one
-node, and the target is still a learner until its promotion applies, so it does
-not count toward the quorum. Force-removing the other unreachable voters makes
-the leader a quorum. The pending change then commits and applies, and the
-target can be force-removed afterwards.
+Two other change types targeting the node do not block the call:
+
+- A late `RemoveNode`: Raft ignores removing an absent member, and its
+  tombstone uses the same `(nodeID, instanceID)` key, so only the
+  informational reason changes.
+- A late `UpdateNode`: Raft leaves the configuration unchanged. FSM apply still
+  writes the peer row, but `finishReady` keeps a node absent from the live
+  configuration out of the cache and transport, and startup drops the row
+  through `ReconcileAgainstConfState`. A checkpoint taken before that restart
+  carries the row to followers, which may dial the dead address until they
+  restart; Raft never counts it. Refusing instead could block recovery forever:
+  a voter refreshes its own row after a restart, and if it dies before the
+  refresh commits while the quorum depends on it, no other removal lets the
+  refresh commit.
+
+The refusal does not block recovery. Only promotions and learner additions are
+refused. A promotion targets a learner, which does not count toward the quorum,
+and the target of a learner addition is not yet a member, so the call returns
+`ErrNodeNotInCluster` before the check. Force-removing the other unreachable
+voters makes the leader a quorum. The pending promotion then commits and
+applies, and the target can be force-removed afterwards.
 
 ### Why a Partition Cannot Commit Two Histories
 

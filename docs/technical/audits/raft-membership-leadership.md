@@ -107,9 +107,11 @@ holder with `ErrConfChangePreempted` and the caller receives a retryable
 error. A cluster policy holder is never preempted. A preempted, cancelled,
 automatic, or inherited ConfChange stays in the log and can commit as soon as
 the removal shrinks the voter set. Check that the force path refuses a target
-that any unapplied entry would add, promote, or refresh, scanning committed
-but unapplied entries, every term, and entries not yet in the WAL, and that the
-documented recovery order still restores a quorum.
+that any unapplied entry would add or promote, scanning committed but
+unapplied entries, every term, and entries not yet in the WAL. Check that it
+never refuses forever: a pending refresh of a voter the quorum depends on must
+not block recovery, and the documented order, including the operator's deferred
+retry, must still restore a quorum.
 Trace its synced Pebble force-removal intent before the live tracker mutation,
 then the snapshot-file replacement, WAL snapshot record, atomic Pebble peer
 deletion/tombstone/intent-deletion batch, and final Pebble WAL sync. A failed

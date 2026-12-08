@@ -606,13 +606,13 @@ cluster policy activation is not cancelled, so the force path waits for it to
 apply.
 
 The force path refuses with `FailedPrecondition` while an unapplied membership
-change in the leader's log would add, promote, or refresh the target, for
-example a promotion of the target that was waiting for the lost quorum. If it
-ran, that change could commit right after the removal and make the dead node a
-voter again. The error names the change and its log index. Force-remove the
-other unreachable voters first; the change then applies, and the retry
-succeeds. The Kubernetes operator retries the same node, so a refused node
-blocks its scale-down until you remove the other voters by hand.
+change in the leader's log would add or promote the target, for example a
+promotion of the target that was waiting for the lost quorum. If it ran, that
+change could commit right after the removal and make the dead node a voter
+again. The error names the change and its log index. Force-remove the other
+unreachable voters first; the promotion then applies, and the retry succeeds.
+The Kubernetes operator does this itself: during scale-down it defers a refused
+node and retries it after removing the other crashed nodes.
 
 The force path then:
 

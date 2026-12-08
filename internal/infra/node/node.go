@@ -89,9 +89,9 @@ var (
 	ErrNodeNotInCluster = errors.New("node is not a member of the cluster")
 
 	// ErrForceRemovePendingConfChange is returned by ForceRemoveNode when the
-	// leader's log holds an unapplied ConfChange that adds, promotes or
-	// refreshes the target. Force removal bypasses the log, so that entry
-	// could commit afterwards and re-add the node it just removed.
+	// leader's log holds an unapplied ConfChange that adds or promotes the
+	// target. Force removal bypasses the log, so that entry could commit
+	// afterwards and re-add the node it just removed.
 	ErrForceRemovePendingConfChange = errors.New("an unapplied configuration change targets this node")
 
 	// ErrNodeRemoved is returned by AddLearner / JoinAsLearner when the
@@ -1821,6 +1821,13 @@ func (node *Node) finishReady(result readyResult, stop chan struct{}) error {
 				if ctx == nil {
 					return fmt.Errorf("invariant: committed registration for node %d has no identity context", nodeID)
 				}
+				if t == raftpb.ConfChangeUpdateNode && !confStateHasMember(node.confState.Load(), nodeID) {
+					// A refresh that committed after ForceRemoveNode removed
+					// the node. Raft ignores it; keep the dead peer out of the
+					// cache and transport. FSM apply still writes its row,
+					// which startup drops through ReconcileAgainstConfState.
+					return nil
+				}
 				if err := node.membership.Set(nodeID, ctx.RaftAddress, ctx.ServiceAddress, ctx.InstanceID, ctx.Capabilities); err != nil {
 					return fmt.Errorf("invariant: applying membership cache update: %w", err)
 				}
@@ -2341,6 +2348,10 @@ func (node *Node) proposeConfChange(cc raftpb.ConfChangeI) error {
 	node.confChangeAwaitingReady = true
 
 	return node.rawNode.ProposeConfChange(cc)
+}
+
+func confStateHasMember(cs *raftpb.ConfState, nodeID uint64) bool {
+	return slices.Contains(cs.GetVoters(), nodeID) || slices.Contains(cs.GetLearners(), nodeID)
 }
 
 func entriesContainConfChange(entries []*raftpb.Entry) bool {
@@ -3149,7 +3160,7 @@ func (node *Node) proposeConfChangeAndWait(
 // with membership.ErrConfChangePreempted instead of waiting for its commit. The
 // preempted entry stays in the log and may commit as soon as force removal
 // shrinks the voter set; ForceRemoveNode refuses to remove a node that such an
-// entry would add, promote or refresh.
+// entry would add or promote.
 //
 // Every successful return is gated on the correlated entry's durable local FSM
 // application while confChangeMu is still held. The future in finishReady
@@ -3918,8 +3929,8 @@ func (node *Node) isRemovalPending(nodeID uint64, instanceID []byte) bool {
 // Cancelling a change does not remove its entry from the log. Shrinking the
 // voter set can make the leader alone a quorum, so that entry may commit
 // right after this call. The call therefore refuses with
-// ErrForceRemovePendingConfChange while an unapplied entry would add, promote
-// or refresh nodeID; see forceRemoveConflict.
+// ErrForceRemovePendingConfChange while an unapplied entry would add or
+// promote nodeID; see forceRemoveConflict.
 func (node *Node) ForceRemoveNode(ctx context.Context, nodeID uint64) error {
 	if err := node.confChangeMu.LockPreempting(ctx); err != nil {
 		return err
@@ -4048,13 +4059,19 @@ func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64) error {
 }
 
 // forceRemoveConflict rejects a force removal of nodeID while an unapplied
-// ConfChange entry would add, promote or refresh it. Such an entry could
-// commit once force removal shrinks the voter set, recreating the voter and
-// peer row the removal deletes. The check cannot be made at apply time
-// instead: the force-removal tombstone is local to the leader until a
-// snapshot carries it, so followers would apply the same entry differently.
-// A late RemoveNode of the same node is allowed: Raft ignores removing an
-// absent member, and its tombstone fences the same identity.
+// ConfChange entry would add or promote it. Such an entry could commit once
+// force removal shrinks the voter set and put the node back into the Raft
+// configuration. The check cannot be made at apply time instead: the
+// force-removal tombstone is local to the leader until a snapshot carries it,
+// so followers would apply the same entry differently.
+//
+// Other changes targeting nodeID stay allowed. A late RemoveNode is ignored by
+// Raft for an absent member, and its tombstone fences the same identity. A
+// late UpdateNode leaves the Raft configuration unchanged; it only rewrites the
+// peer row, which finishReady keeps out of the cache and transport and startup
+// drops through ReconcileAgainstConfState. Refusing it could block recovery
+// forever: a voter refreshes its own row after a restart, and when that voter
+// is needed for the quorum no other removal lets the refresh commit.
 //
 // It scans the whole unapplied log tail: the WAL from the Raft applied index,
 // which follows FSM application, plus the entries of the Ready being
@@ -4095,7 +4112,7 @@ func (node *Node) forceRemoveConflict(nodeID uint64) error {
 }
 
 // checkForceRemoveConflict returns ErrForceRemovePendingConfChange when an
-// entry adds, promotes or refreshes nodeID.
+// entry adds or promotes nodeID.
 func checkForceRemoveConflict(entries []*raftpb.Entry, nodeID uint64) error {
 	for _, entry := range entries {
 		cc, ok, err := membership.UnmarshalConfChangeV2(entry)
@@ -4106,7 +4123,10 @@ func checkForceRemoveConflict(entries []*raftpb.Entry, nodeID uint64) error {
 			continue
 		}
 		for _, change := range cc.GetChanges() {
-			if change.GetNodeId() != nodeID || change.GetType() == raftpb.ConfChangeRemoveNode {
+			if change.GetNodeId() != nodeID {
+				continue
+			}
+			if change.GetType() != raftpb.ConfChangeAddNode && change.GetType() != raftpb.ConfChangeAddLearnerNode {
 				continue
 			}
 

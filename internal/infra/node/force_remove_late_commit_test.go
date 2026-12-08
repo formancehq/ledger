@@ -28,55 +28,9 @@ func TestForceRemoveNodeRefusesTargetOfUnappliedPromotion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
-	m := newTestMembership(t)
+	n, setup, m := startForceRemoveLateCommitNode(ctx, t)
 	instance2 := []byte("0000000000000002")
 	instance3 := []byte("0000000000000003")
-	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
-		return m.WriteConfChange(entry, session)
-	})
-	n, err := NewNode(
-		NodeConfig{
-			NodeID:                 1,
-			WalDir:                 setup.walDir,
-			AdvertiseAddr:          "node-1:7000",
-			ServiceAdvertiseAddr:   "node-1:8000",
-			InstanceID:             []byte("0000000000000001"),
-			TickInterval:           time.Millisecond,
-			ProcessingTickInterval: time.Millisecond,
-			MaintenanceInterval:    time.Hour,
-		},
-		newForceRemoveTransport(t), setup.applier, logging.Testing(),
-		noop.NewMeterProvider().Meter("force-remove-late-commit"), setup.wal, setup.fsm,
-		setup.applier.recovery, setup.applier.synchronizer,
-		m, setup.responseSink,
-	)
-	require.NoError(t, err)
-
-	ready := make(chan struct{})
-	runErr := make(chan error, 1)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		runErr <- n.Run(context.Background(), ready)
-	}()
-	t.Cleanup(func() {
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stopCancel()
-		require.NoError(t, n.Stop(stopCtx))
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Error("Node.Run did not finish shutdown")
-		}
-	})
-	select {
-	case <-ready:
-	case err := <-runErr:
-		t.Fatalf("Node.Run exited before readiness: %v", err)
-	case <-ctx.Done():
-		t.Fatal("Node.Run did not become ready")
-	}
-	require.Eventually(t, n.IsLeader, 5*time.Second, time.Millisecond)
 	require.NoError(t, n.AddLearner(ctx, 2, "node-2:7000", "node-2:8000", instance2, nil))
 	require.NoError(t, n.AddLearner(ctx, 3, "node-3:7000", "node-3:8000", instance3, nil))
 
@@ -89,7 +43,7 @@ func TestForceRemoveNodeRefusesTargetOfUnappliedPromotion(t *testing.T) {
 	go func() { promotion <- n.PromoteLearner(ctx, 3) }()
 	promotionIndex := waitForConfChangeInWAL(t, n, raftpb.ConfChangeAddNode, 3)
 
-	err = n.ForceRemoveNode(ctx, 3)
+	err := n.ForceRemoveNode(ctx, 3)
 	require.ErrorIs(t, err, ErrForceRemovePendingConfChange,
 		"force-removing the target of an unapplied promotion must be refused")
 	require.ErrorContains(t, err, "ConfChangeAddNode of node 3")
@@ -141,6 +95,113 @@ func TestForceRemoveNodeRefusesTargetOfUnappliedPromotion(t *testing.T) {
 	require.True(t, removed)
 
 	// The single remaining voter serves quorum operations again.
+	readCtx, readCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer readCancel()
+	_, err = n.ReadIndex(readCtx)
+	require.NoError(t, err)
+}
+
+// startForceRemoveLateCommitNode runs a sole-voter node through the real Run,
+// Ready, WAL and FSM pipeline with ConfChanges applied to its membership.
+// Remote peers never answer.
+func startForceRemoveLateCommitNode(ctx context.Context, t *testing.T) (*Node, *testApplierSetup, *membership.Membership) {
+	t.Helper()
+
+	m := newTestMembership(t)
+	setup := newTestApplierSetupWithConfChangeHandler(t, make(LocalResponses, 1024), func(entry *raftpb.Entry, session *dal.WriteSession) error {
+		return m.WriteConfChange(entry, session)
+	})
+	n, err := NewNode(
+		NodeConfig{
+			NodeID:                 1,
+			WalDir:                 setup.walDir,
+			AdvertiseAddr:          "node-1:7000",
+			ServiceAdvertiseAddr:   "node-1:8000",
+			InstanceID:             []byte("0000000000000001"),
+			TickInterval:           time.Millisecond,
+			ProcessingTickInterval: time.Millisecond,
+			MaintenanceInterval:    time.Hour,
+		},
+		newForceRemoveTransport(t), setup.applier, logging.Testing(),
+		noop.NewMeterProvider().Meter("force-remove-late-commit"), setup.wal, setup.fsm,
+		setup.applier.recovery, setup.applier.synchronizer,
+		m, setup.responseSink,
+	)
+	require.NoError(t, err)
+
+	ready := make(chan struct{})
+	runErr := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// Run outlives the test deadline until cleanup stops the node.
+		runErr <- n.Run(context.WithoutCancel(ctx), ready)
+	}()
+	t.Cleanup(func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stopCancel()
+		require.NoError(t, n.Stop(stopCtx))
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("Node.Run did not finish shutdown")
+		}
+	})
+	select {
+	case <-ready:
+	case err := <-runErr:
+		t.Fatalf("Node.Run exited before readiness: %v", err)
+	case <-ctx.Done():
+		t.Fatal("Node.Run did not become ready")
+	}
+	require.Eventually(t, n.IsLeader, 5*time.Second, time.Millisecond)
+
+	return n, setup, m
+}
+
+// TestForceRemoveNodeAllowsTargetOfUnappliedRefresh covers the refresh a voter
+// proposes for itself after a restart. With voters {1,2} and node 2 dead before
+// its refresh commits, no other removal can let that refresh commit, so
+// refusing it would block recovery forever. The late refresh leaves the Raft
+// configuration unchanged and must not wire the removed node back.
+func TestForceRemoveNodeAllowsTargetOfUnappliedRefresh(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	n, setup, m := startForceRemoveLateCommitNode(ctx, t)
+	instance2 := []byte("0000000000000002")
+	require.NoError(t, n.AddLearner(ctx, 2, "node-2:7000", "node-2:8000", instance2, nil))
+	require.NoError(t, n.PromoteLearner(ctx, 2))
+	require.ElementsMatch(t, []uint64{1, 2}, n.confState.Load().GetVoters())
+
+	refresh := make(chan error, 1)
+	go func() {
+		refresh <- n.RefreshMembership(ctx, 2, "node-2:7001", "node-2:8001", instance2, nil)
+	}()
+	refreshIndex := waitForConfChangeInWAL(t, n, raftpb.ConfChangeUpdateNode, 2)
+
+	require.NoError(t, n.ForceRemoveNode(ctx, 2))
+	select {
+	case err := <-refresh:
+		require.ErrorIs(t, err, membership.ErrConfChangePreempted)
+	case <-ctx.Done():
+		t.Fatal("RefreshMembership was not preempted")
+	}
+
+	// Node 1 alone is now the quorum, so the refresh commits and applies.
+	require.Eventually(t, func() bool {
+		return setup.fsm.LastPersistedIndex() >= refreshIndex
+	}, 10*time.Second, time.Millisecond, "the preempted refresh did not apply after quorum shrank")
+	require.ElementsMatch(t, []uint64{1}, n.confState.Load().GetVoters())
+	require.Empty(t, n.confState.Load().GetLearners())
+	_, wired := m.PeerAddresses()[2]
+	require.False(t, wired, "a late refresh must not wire the force-removed node back")
+	removed, err := m.IsRemoved(2, instance2)
+	require.NoError(t, err)
+	require.True(t, removed)
+
 	readCtx, readCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer readCancel()
 	_, err = n.ReadIndex(readCtx)
