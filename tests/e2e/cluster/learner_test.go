@@ -36,6 +36,10 @@ func phantomPeer() (raftAddr, serviceAddr string, instanceID []byte) {
 	return testserver.AllocateDeadAddress(), testserver.AllocateDeadAddress(), identity[:]
 }
 
+func phantomCapabilities() []uint32 {
+	return capabilities.IDsAsUint32(capabilities.SupportedIDs())
+}
+
 // waitForLearner polls the cluster state on the leader until the given node appears as a learner.
 func waitForLearner(clusterClient clusterpb.ClusterServiceClient, leaderID uint64, learnerNodeID uint64) {
 	Eventually(func(g Gomega) {
@@ -75,7 +79,7 @@ var _ = Describe("Learner node", func() {
 				RaftAddress:    raftAddr,
 				ServiceAddress: serviceAddr,
 				InstanceId:     instanceID,
-				Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+				Capabilities:   phantomCapabilities(),
 			})
 			Expect(err).To(Succeed())
 
@@ -189,7 +193,7 @@ var _ = Describe("Learner node", func() {
 				RaftAddress:    raftAddr,
 				ServiceAddress: serviceAddr,
 				InstanceId:     instanceID,
-				Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+				Capabilities:   phantomCapabilities(),
 			})
 			Expect(err).To(Succeed())
 
@@ -244,7 +248,7 @@ var _ = Describe("Learner node", func() {
 				RaftAddress:    raftAddr,
 				ServiceAddress: serviceAddr,
 				InstanceId:     instanceID,
-				Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+				Capabilities:   phantomCapabilities(),
 			})
 			Expect(err).To(Succeed())
 			waitForLearner(servers[lid-1].ClusterClient, lid, 5)
@@ -331,7 +335,7 @@ var _ = Describe("Learner node", func() {
 				RaftAddress:    raftAddr,
 				ServiceAddress: serviceAddr,
 				InstanceId:     instanceID,
-				Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+				Capabilities:   phantomCapabilities(),
 			})
 			Expect(err).To(Succeed())
 
@@ -342,7 +346,7 @@ var _ = Describe("Learner node", func() {
 				RaftAddress:    raftAddr,
 				ServiceAddress: serviceAddr,
 				InstanceId:     instanceID,
-				Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+				Capabilities:   phantomCapabilities(),
 			})
 			Expect(err).To(HaveOccurred())
 		})
@@ -358,7 +362,7 @@ var _ = Describe("Learner node", func() {
 				RaftAddress:    raftAddr,
 				ServiceAddress: serviceAddr,
 				InstanceId:     instanceID,
-				Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+				Capabilities:   phantomCapabilities(),
 			})
 			Expect(err).To(Succeed())
 
