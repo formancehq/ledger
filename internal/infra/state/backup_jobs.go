@@ -219,6 +219,7 @@ func canonicalAzureEndpoint(accountName, endpoint string) string {
 // Start opens a new full backup job for the given destination and
 // executor. Returns (job, true, nil) on success and (existing, false,
 // ErrBackupInProgress) when the destination is already running a job.
+// The kind is supplied by the backup order that starts the job.
 func (s *BackupJobsState) Start(
 	batch *dal.WriteSession,
 	raftIndex uint64,

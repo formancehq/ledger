@@ -57,6 +57,12 @@ func DecodeEntries(entries []*raftpb.Entry) ([]DecodedEntry, error) {
 
 			return nil, fmt.Errorf("unmarshaling proposal at raft index %d: %w", entries[i].GetIndex(), err)
 		}
+		if cmd.GetPayload() == nil && (len(cmd.GetOrders()) != 0 || len(cmd.GetTechnicalUpdates()) != 0) {
+			cmd.ReturnToVTPool()
+			ReleaseDecodedEntries(decoded[:i])
+
+			return nil, fmt.Errorf("unsupported pre-RC.7 proposal payload at raft index %d", entries[i].GetIndex())
+		}
 
 		decoded[i].Proposal = cmd
 	}

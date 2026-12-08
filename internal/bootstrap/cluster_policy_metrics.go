@@ -8,7 +8,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.uber.org/fx"
 
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -89,7 +88,7 @@ func registerClusterPolicyMetrics(store *dal.Store, cfg Config, meter metric.Met
 
 // desiredClusterPolicy is shared by reconciliation and observation so that
 // both compare the same operator-controlled fields across capability rollout.
-func desiredClusterPolicy(cfg Config, applied *commonpb.ClusterPolicy) *commonpb.ClusterPolicy {
+func desiredClusterPolicy(cfg Config, _ *commonpb.ClusterPolicy) *commonpb.ClusterPolicy {
 	desired := &commonpb.ClusterPolicy{
 		Revision:                    cfg.ClusterPolicyRevision,
 		IdempotencyTtlMicros:        uint64(cfg.IdempotencyTTL.Microseconds()), // #nosec G115 -- Config validation rejects negative idempotency TTLs before bootstrap.
@@ -101,23 +100,13 @@ func desiredClusterPolicy(cfg Config, applied *commonpb.ClusterPolicy) *commonpb
 		MetadataMaxEntityBytes:      cfg.MetadataMaxEntityBytes,
 		MetadataMaxCommandBytes:     cfg.MetadataMaxCommandBytes,
 	}
-	if applied != nil {
-		desired.CapabilityActivations = make([]*commonpb.CapabilityActivation, 0, len(applied.GetCapabilityActivations()))
-		for _, activation := range applied.GetCapabilityActivations() {
-			if activation != nil {
-				desired.CapabilityActivations = append(desired.CapabilityActivations, activation.CloneVT())
-			}
-		}
+	cfg.RaftConfig.SetDefaults()
+	technical := cfg.BloomConfig.CloneVT()
+	if technical == nil {
+		technical = &commonpb.ClusterConfig{}
 	}
-	// TODO(next RC): Remove this pre-activation omission only if the supported
-	// rolling-upgrade matrix no longer includes voters that cannot read the
-	// unified technical fields in a policy proposal.
-	if capabilities.UnifiedClusterConfigActive(applied) {
-		cfg.RaftConfig.SetDefaults()
-		technical := cfg.BloomConfig.CloneVT()
-		technical.RotationThreshold = cfg.RaftConfig.RotationThreshold
-		desired.SetTechnicalConfig(technical)
-	}
+	technical.RotationThreshold = cfg.RaftConfig.RotationThreshold
+	desired.SetTechnicalConfig(technical)
 
 	return desired
 }

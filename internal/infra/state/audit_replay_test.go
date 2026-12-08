@@ -1,7 +1,6 @@
 package state
 
 import (
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,78 +11,20 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 )
 
-func TestAuditReplayerAppliesLegacyAggregateHashNumscriptOrder(t *testing.T) {
-	t.Parallel()
-	const script = `vars { monetary $amount = balance(@bank, USD/2) }
-send $amount (source = @world destination = @bank:legacy-proof)`
-	// Pin the RC.5 aggregate-hash format for bank=100 so the target cannot
-	// silently replace the historical hash algorithm.
-	legacyHash, err := hex.DecodeString("5f32b2cf34cc4636572e6d30a5e8466388e52a055584843336b55ae0a0fb180a")
-	require.NoError(t, err)
-	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
-	order := func(payload *raftcmdpb.LedgerScopedOrder) *raftcmdpb.Order {
-		return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: payload}}
-	}
-	_, err = replayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{order(&raftcmdpb.LedgerScopedOrder{
-		Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
-	})})
-	require.NoError(t, err)
-	_, err = replayer.Replay(&commonpb.Timestamp{Data: 2}, []*raftcmdpb.Order{order(&raftcmdpb.LedgerScopedOrder{
-		Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
-			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
-				Postings: []*commonpb.Posting{{Source: "world", Destination: "bank", Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(100)}},
-			}},
-		}},
-	})})
-	require.NoError(t, err)
-	legacy := order(&raftcmdpb.LedgerScopedOrder{
-		Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
-			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
-				Script: &commonpb.Script{Plain: script},
-			}},
-		}},
-	})
-	legacy.Technical = &raftcmdpb.OrderTechnical{InputsResolutionHash: legacyHash}
-	require.Empty(t, legacy.GetTechnical().GetInputCheckpoints())
-	encoded, err := legacy.MarshalVT()
-	require.NoError(t, err)
-	decoded := new(raftcmdpb.Order)
-	require.NoError(t, decoded.UnmarshalVT(encoded))
-	wrong := new(raftcmdpb.Order)
-	require.NoError(t, wrong.UnmarshalVT(encoded))
-	wrong.Technical.InputsResolutionHash[0] ^= 1
-	_, err = replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{wrong})
-	require.Error(t, err, "the replay must check the legacy aggregate hash")
-	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{decoded})
-	require.NoError(t, err)
-	require.Len(t, logs, 1)
-	postings := logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
-	require.Len(t, postings, 1)
-	require.Equal(t, uint64(100), postings[0].GetAmount().ToBigInt().Uint64())
-	require.Equal(t, "bank:legacy-proof", postings[0].GetDestination())
-}
-
-func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
+func TestAuditReplayRevertUsesReversePostingOrder(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name             string
 		expectedPostings []*commonpb.Posting
-		capability       bool
 	}{
-		{name: "historical proposal", expectedPostings: []*commonpb.Posting{
-			newPosting("A", "world", "USD", 10), newPosting("B", "A", "USD", 10),
-		}},
 		{name: "reverse posting order proposal", expectedPostings: []*commonpb.Posting{
 			newPosting("B", "A", "USD", 10), newPosting("A", "world", "USD", 10),
-		}, capability: true},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -102,9 +43,6 @@ func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
 			revert.GetLedgerScoped().GetApply().GetRevertTransaction().Force = true
 			proposal := makeProposal(2, revert)
 			proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, buildVolumePreloads([]*raftcmdpb.Order{initial.GetOrders()[1]})...)
-			if tc.capability {
-				proposal.RequiredCapabilities = []uint32{uint32(capabilities.RevertReversePostingOrder)}
-			}
 			result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal))
 			require.NoError(t, err)
 			require.NoError(t, result.Results[0].Error)
@@ -175,9 +113,8 @@ func TestAuditReplayerDisablesWAL(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// Successful creations from before the strengthened rule remain valid business
-// history, even when their initial types are rejected for new orders.
-func TestAuditReplayerPreservesLegacyCreateLedgerAccountTypes(t *testing.T) {
+// The new epoch uses the same initial account-type rule during apply and replay.
+func TestAuditReplayerRejectsInvalidInitialAccountTypes(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -202,16 +139,8 @@ func TestAuditReplayerPreservesLegacyCreateLedgerAccountTypes(t *testing.T) {
 			logs, err := replayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{
 				createLedgerOrderWithAccountTypes("historical", tc.types),
 			})
-			require.NoError(t, err)
-			require.Len(t, logs, 1)
-			require.Len(t, logs[0].GetPayload().GetCreateLedger().GetAccountTypes(), len(tc.types))
-			strictReplayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, strictReplayer.Close()) })
-			_, err = strictReplayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{
-				createLedgerOrderWithAccountTypes("strict", tc.types),
-			}, uint32(capabilities.StrictAccountTypes))
-			require.Error(t, err, "the persisted capability must select strict validation during replay")
+			require.Nil(t, logs)
+			require.Error(t, err)
 		})
 	}
 }
@@ -390,7 +319,7 @@ func TestAuditReplayerLedgerBoundaries(t *testing.T) {
 	require.Empty(t, boundaries, "canonical deletion removes the ledger boundary")
 }
 
-func TestAuditReplayerPreservesAccountMetadataCapabilityEra(t *testing.T) {
+func TestAuditReplayerRejectsUntypedAccountMetadata(t *testing.T) {
 	t.Parallel()
 	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
 	require.NoError(t, err)
@@ -415,9 +344,6 @@ func TestAuditReplayerPreservesAccountMetadataCapabilityEra(t *testing.T) {
 			}}},
 		}}}
 	}
-	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 2}, []*raftcmdpb.Order{transaction()})
-	require.NoError(t, err)
-	require.Len(t, logs, 1)
-	_, err = replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{transaction()}, 1)
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 2}, []*raftcmdpb.Order{transaction()})
 	require.ErrorContains(t, err, "account does not match any account type pattern: rogue:1")
 }

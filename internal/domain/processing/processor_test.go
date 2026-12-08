@@ -186,7 +186,7 @@ func TestHashOrders_MatchesHashProposal(t *testing.T) {
 		},
 	}
 
-	require.Equal(t, processor.HashProposal(&raftcmdpb.Proposal{Orders: orders}), HashOrders(orders),
+	require.Equal(t, processor.HashProposal(&raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}}}), HashOrders(orders),
 		"HashOrders must be byte-identical to HashProposal so the checker re-derives the frozen hash")
 }
 

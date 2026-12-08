@@ -180,17 +180,16 @@ func (c *Cleanup) tick(ctx context.Context) {
 	}
 }
 
-// reconcilePublication either finalizes the intent already visible in S3 or
-// changes the old manifest's ETag before releasing the destination. The
-// conditional S3 write fences a delayed Put from the previous leader.
-func (c *Cleanup) reconcilePublication(ctx context.Context, job *raftcmdpb.BackupJob) error {
-	dst := job.GetDestination()
-	if dst.GetS3() == nil && dst.GetAzure() == nil {
-		return errors.New("publication intent has no object storage destination")
-	}
-	storage, err := storageForJob(job, c.credentialCipher)
-	if err != nil {
-		return err
+func (c *Cleanup) failOrphan(ctx context.Context, jobID uint64, kind raftcmdpb.BackupKind) error {
+	cmd := commands.NewTechnicalCommand()
+	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentBackup)
+	failMessage := "orphan: no live executor on this leader"
+
+	switch kind {
+	case raftcmdpb.BackupKind_BACKUP_KIND_FULL:
+		fullFail(jobID, failMessage)(cmd)
+	default:
+		return fmt.Errorf("unknown backup kind: %v", kind)
 	}
 
 	return c.reconcilePublicationWithStorage(ctx, job, storage)

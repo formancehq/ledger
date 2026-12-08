@@ -11,12 +11,6 @@ if [ "${LEDGER_UPGRADE_SHELL:-}" != 1 ]; then
 fi
 source_ref="$1"
 target_ref="$2"
-if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
-	[ "$source_ref" = v3.0.0-rc.5 ] || { echo 'capability rolling test requires published rc.5' >&2; exit 2; }
-	[ "$(gh release view "$source_ref" --json isDraft --jq '.isDraft')" = false ] || {
-		echo "$source_ref is not a published release" >&2; exit 2;
-	}
-fi
 [ -z "$(git -C "$repo" status --porcelain)" ] || {
 	echo "the harness checkout must be clean so its recorded SHA identifies the test code" >&2
 	exit 2
@@ -97,7 +91,6 @@ if [ "${KEEP_CLUSTER:-}" = 1 ]; then chainsaw_args+=(--skip-delete); fi
 UPGRADE_CLUSTER_SCRIPT="$script_dir/cluster_upgrade.sh" \
 UPGRADE_KUBECONFIG="$workdir/kubeconfig" UPGRADE_KUBE_CONTEXT="kind-$cluster" \
 UPGRADE_SOURCE_IMAGE="$source_image" UPGRADE_TARGET_IMAGE="$target_image" \
-	UPGRADE_ROLLING_CAPABILITY="${UPGRADE_ROLLING_CAPABILITY:-}" \
 UPGRADE_EVIDENCE_DIR="$workdir" \
 	chainsaw test --config "$script_dir/chainsaw/config.yaml" \
 		--test-dir "$script_dir/chainsaw" --kube-context "kind-$cluster" \

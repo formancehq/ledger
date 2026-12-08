@@ -95,31 +95,6 @@ protocol revision 40 are unchanged.
 
 ## Release requirement from v3.0.0-rc.1
 
-This guide names capabilities by their constants in
-[`capabilities.go`](../../internal/infra/capabilities/capabilities.go), which
-maps each one to the number shown in error messages.
-
-The new transaction and Numscript account-metadata validation activates with
-`StrictAccountTypes` after all members advertise support. Before activation commits,
-CreateTransaction and ExecuteNumscript proposals remain unmarked and retain
-their original metadata validation. A proposal whose preparation observes
-committed activation carries `StrictAccountTypes` in the Raft proposal and
-audit entry.
-An in-flight proposal prepared just before activation commits can still be
-submitted unmarked afterward; its marker determines apply and replay behavior.
-Historical unmarked proposals retain their original validation.
-Live CreateLedger apply keeps the initial account-type validation shipped in
-RC.5, including for unmarked proposals from an RC.5 leader. Historical audit
-replay retains the earlier creation rule only for unmarked entries; marked
-entries use the strengthened validation. The RC.5 to RC.6 boundary requires
-the stopped-upgrade validation below before RC.6 can be released. Activate
-the capability only after the stopped upgrade completes.
-
-`TransactionUpdatedAt` makes a transaction's `updatedAt` follow later metadata saves,
-metadata deletes and reverts. It activates under the same rule. Changes
-committed before activation stay unmarked and leave `updatedAt` at the
-transaction's insertion date; existing transactions are not rewritten.
-
 `v3.0.0-rc.1` is the first supported v3 persisted-state baseline, except for
 the one-time RC.6 to RC.7 compatibility break below. Other v3 releases,
 including another RC and the stable release, must provide a tested forward
@@ -129,7 +104,29 @@ migration when a format changes. A full data wipe or external reconstruction
 is not an acceptable upgrade outside the RC.7 exception. Beta and development
 revisions before `v3.0.0-rc.1` remain outside this guarantee.
 
-### One-time compatibility break in RC.7
+### RC.7 incompatible epoch exception
+
+`v3.0.0-rc.7` is a maintainer-authorized exception to the RC compatibility
+rules below. It starts a new storage and protocol epoch within the v3.0 RC
+line. It does not upgrade retained WAL or data volumes from RC.1–RC.6, restore
+their backup manifests, replay their Raft or audit history, or support mixed
+voters or older clients. Start a new cluster with empty WAL and data volumes.
+The operator refuses an image upgrade that would reuse an older StatefulSet's
+PVCs and does not delete PVCs or remote backup objects. Retain the previous
+binary and volumes if historical data must remain accessible. There is no
+binary rollback on volumes written by RC.7; recovery uses a backup created by
+RC.7 and its matching binary. This exception does not waive crash recovery,
+same-version Raft replay, audit verification, or current-format backup restore.
+The RC.1–RC.6 migration and rolling-upgrade procedures later in this guide
+describe those released transitions only. They are not an RC.6→RC.7 procedure.
+
+For RC.7, the latest account-type, signing-key, revert-posting-order, and
+transaction-`updatedAt` rules apply to every newly committed order. No old
+capability activation or mixed-version rehearsal is required or supported at
+this epoch boundary. Historical RC.1–RC.6 capability procedures below are
+retained only to explain those published releases.
+
+#### Maintainer decision and release requirements
 
 The Ledger maintainer approved this one-time storage exception to release RC.7
 sooner. A migration that preserves data is likely possible with downtime.
@@ -168,83 +165,15 @@ formats RC.7 can restore, the operator procedure, and the rollback boundary.
 After a fresh-storage cutover, rollback to RC.6 requires retained RC.6 volumes
 and RC.6 binaries.
 
-#### RC.7 backup cutover
+### Account-by-asset index in RC.7
 
-See the [RC.7 changelog](rc7-changelog.md) for client effects.
-
-RC.7 backup accepts checkpoint manifests with `formatVersion: 1`. Earlier
-manifests, including unversioned checkpoint-only manifests, and Raft histories
-with the removed incremental backup orders cannot be used with this binary.
-RC.7 persists storage schema 4 and refuses earlier schema 2 or 3 volumes on
-boot, including a Pod restart under an unchanged mutable image tag. The
-operator guard is an earlier admission check; the server check is the final
-boundary when Kubernetes cannot establish the binary identity.
-The operator rejects an RC.1–RC.6 to RC.7 image change on an existing
-StatefulSet, including development tags. It also rejects an unverifiable
-target such as `latest` or `v3.0.0` while those older RC volumes remain; an
-alias could otherwise point to an RC.7 binary. If the StatefulSet has
-disappeared, retained Pods or PVCs still prevent this image change. A Pod with
-the same mutable alias is not proof of image identity.
-The operator also rejects RC.7 hostPath creation when neither the StatefulSet
-nor a Pod already running the requested image exists. Kubernetes cannot show
-whether the host directories still hold RC.6 data or WAL. For an alias such as
-`latest`, the operator cannot establish the binary identity from the tag
-alone; operators must use fresh hostPath directories for a new RC.7 cluster.
-
-1. Pin the source Cluster to RC.6, install the target Operator, then stop
-   client writes and backup schedules on RC.6. For a PVC-backed Cluster
-   with retention set to `Retain`, set `spec.disabled: true` using an operator
-   that supports [suspension](../../misc/operator/README.md#reversible-suspension).
-   Wait for `Suspended` and confirm all source Pods have terminated. Leave the
-   source Cluster, PVCs and backup namespace intact.
-2. Create a separate Cluster with a pinned RC.7 image in a new namespace,
-   with a new cluster ID,
-   fresh data and Raft WAL PVCs, and a new backup destination prefix. Do not
-   attach RC.6 volumes or set a restore source from RC.6.
-3. Verify that every RC.7 voter is ready. Submit and read back a transaction,
-   complete a schema-4 backup, and verify that the RC.7 backup can be restored.
-4. Switch client traffic after verification. To roll back, stop RC.7 before
-   resuming RC.6 on its original volumes with its original binaries. Writes
-   accepted by RC.7 are absent from RC.6.
-
-This cutover starts with empty business data, audit history and cluster state.
-It performs no migration. Test the complete procedure with populated source
-volumes and the published RC.6 binary before tagging RC.7.
-
-### Account-by-asset index after RC.5
-
-`has asset` lists the accounts that hold a volume cell of the asset, in any
-color. An EPHEMERAL account stops matching once its cells for that asset are
-purged, whether the proposal that funded it or a later one drained it; a
-TRANSIENT account matches only through a cell persisted before its type became
-TRANSIENT, until that cell is drained; a NORMAL account keeps its cell at zero
-balance and keeps matching. RC.5 listed every account that had touched the
-asset, except TRANSIENT cells and an EPHEMERAL account funded and drained
-within one proposal, so the answer depended on how orders were grouped. Clients that expected drained
-EPHEMERAL accounts in `has asset` results no longer receive them.
-
-The read index records one event per volume cell. RC.5 rows carry neither
-color nor eviction and cannot be converted. On its first start, each upgraded
-replica deletes its account-by-asset rows when it opens its read store, before
-serving any query, and rebuilds every `account-asset` index from the retained
-log. The rebuild is local and automatic: no index is
-dropped or recreated through Raft, and no operator step is needed. Until a
-replica's rebuild completes, its `has asset` queries fail with
-`INDEX_BUILDING`; other filters are unaffected. A restart during the rebuild
-resumes it. During a rolling upgrade, RC.5 replicas keep their previous
-answers. Query checkpoints created before the upgrade keep their RC.5 rows and
-answer `has asset` with `INDEX_NOT_FOUND`, or with `INDEX_BUILDING` when the
-index was still building at capture. A checkpoint is frozen, so neither state
-changes: create a new checkpoint after the replica's rebuild completes to query
-it.
-No persisted business data, Raft entry, audit record, or protocol revision
-changes, and no stopped upgrade is needed.
-
-Rolling a replica back to RC.5 after it started on this release is not
-supported: RC.5 reads the account-by-asset zone as one row per account and
-cannot interpret per-cell events. This follows the [Preflight](#preflight)
-rule that an older binary never starts on storage already opened by a newer
-one.
+`has asset` lists accounts with a volume cell for the asset, in any color.
+EPHEMERAL accounts stop matching after their cells are purged; TRANSIENT
+accounts match only while a cell persisted before the type change remains;
+NORMAL accounts retain a zero-balance cell. RC.7 writes one read-index event
+per volume cell in its fresh storage epoch. RC.6 index rows cannot be read or
+converted by RC.7, and no RC.6-to-RC.7 index rebuild is offered. See the
+[read-index format](../technical/architecture/subsystems/read-path/readstore-event-keys.md).
 
 **Maintainer-approved backup artifact exception (PR #2600):** the
 checkpoint-only backup release does not restore incremental export manifests
@@ -977,6 +906,12 @@ rehearses a specific local commit without fetching the release branch. The
 release-branch example refuses to run while `release/v3.0` lacks the integrated
 harness.
 
+The rolling-upgrade harness below applies only to release pairs with a
+validated coexistence contract. Do not run it as an RC.6→RC.7 acceptance
+check: RC.7 requires an empty-volume cluster. Validate RC.7 by starting fresh,
+committing writes, restarting every voter, replaying its WAL, installing a
+same-version snapshot, checking the audit chain, and restoring an RC.7 backup.
+
 The test creates a dedicated kind cluster and Chainsaw namespace. Three Pods
 mount separate persistent WAL and data claims and boot from an image containing
 the compiled source binary. It creates a ledger and transaction through gRPC,
@@ -1183,16 +1118,13 @@ drain and stop every RC.4 member before starting any RC.5 member.
 
 ### Restore validation RPC removal
 
-The RC.5-to-RC.6 transition requires a stopped upgrade because the published
-`RestoreService.ValidateRestore` RPC and its messages are removed at unchanged
-protocol revision 40. Stop every RC.5 server before starting RC.6; operators
-not managing the cluster must enforce the same boundary. Existing clients that
-call `ValidateRestore` receive `Unimplemented` from RC.6, and clients rebuilt
-against RC.6 no longer have that method. Complete any restore on an older
-restore-mode server or replace that server before using the new finalization
-flow. After startup, run `ledgerctl store check` before opening client traffic
-if business and audit integrity checking is required. This exception changes
-no persisted, Raft, snapshot, backup, or audit format.
+`RestoreService.ValidateRestore` was removed at protocol revision 40. Existing
+clients that call it receive `Unimplemented`, and rebuilt clients no longer
+have that method. RC.7 also removes the `ClusterService.IncrementalBackup`
+RPC; old callers receive `Unimplemented`. A fresh RC.7 cluster must use the
+current restore finalization flow and version-2 checkpoint backups. Run
+`ledgerctl store check` before opening client traffic when business and audit
+integrity checking is required.
 
 ### REST and gRPC input validation
 

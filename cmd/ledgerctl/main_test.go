@@ -557,10 +557,10 @@ func mustStringFlag(t *testing.T, set *pflag.FlagSet, name string) string {
 
 // Kubernetes resolves backup Secret references into these environment variables.
 // Exercise the production command tree, env binder and storage protobuf builder
-// for both RPC commands, including ambient auth and explicit CLI precedence.
+// for the backup command, including ambient auth and explicit CLI precedence.
 // This test changes process environment and therefore cannot run in parallel.
 func TestBackupCredentialsFromEnvironment(t *testing.T) {
-	for _, subcommand := range []string{"backup", "incremental-backup"} {
+	for _, subcommand := range []string{"backup"} {
 		for _, mode := range []string{"secret-env", "ambient", "explicit-flags"} {
 			t.Run(subcommand+"/"+mode, func(t *testing.T) {
 				access, secret := "AUDIT_S3_ACCESS_69da", "AUDIT_S3_SECRET_71ca+/='\"$(false)" // #nosec G101 -- Synthetic fixture values used to test parsing or redaction.

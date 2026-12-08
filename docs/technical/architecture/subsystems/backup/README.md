@@ -1,5 +1,11 @@
 # Backup and restore
 
+Starting with the incompatible RC.7 epoch, backup manifests carry
+`formatVersion: 2`. Restore and a new backup attempt both refuse an existing
+manifest without this version before replacing its manifest or pruning remote
+objects. Operators must use a separate destination for the new epoch; old
+objects remain available to their matching older binary.
+
 ## Current contract
 
 A backup is one complete Pebble checkpoint, published to S3 or Azure Blob Storage
@@ -236,7 +242,8 @@ For filesystem destinations, `internal/infra/backup/manager.go` enforces this or
 2. Read the previous manifest and list destination objects.
 3. Upload every object the new manifest needs but storage lacks.
 4. Publish the new manifest.
-5. Prune checkpoint objects no longer referenced.
+5. Prune checkpoint objects no longer referenced. Old export objects are left
+   untouched; RC.7 never writes or manages them.
 
 No deletion precedes step 4. If upload or manifest publication fails, the
 previous manifest still points to its intact objects. An upload can leave an
@@ -330,19 +337,20 @@ Cross-cluster preparation classifies the checkpoint's Pebble zones as follows:
 | `ZoneCache` | Deleted | The destination re-seeds its own cache from preserved state. |
 
 The old export and replay implementation has been removed. Previously emitted
-backup artifacts without `formatVersion: 1` are unsupported. The Raft FSM does
-not apply previously committed incremental job orders.
+incremental backup artifacts are intentionally unsupported and their remote
+objects remain untouched; see the recovery steps in
+`docs/ops/backup-restore.md`. Earlier RC data requires the matching older
+binary and volumes; RC.7 cannot recover an old artifact's post-checkpoint
+delta. RC.7 requires fresh Raft state and does not replay incremental job
+orders committed by earlier RCs.
 
 ## Published compatibility surfaces
 
-`ClusterService.IncrementalBackup` remains a published RPC during the RC. The
-server routes it to the full-checkpoint executor and returns zero export
-counts. `ledgerctl store incremental-backup` is a hidden alias for
-`store backup`. The operator CRDs expose only checkpoint runs and one
-`spec.schedule` cron expression. The old incremental Raft order is removed.
-Its former field number is intentionally not reserved: RC.7 rejects retained
-RC.6 state and starts on fresh volumes. The supported RC.7 cutover therefore
-does not present old Raft entries to this schema.
+RC.7 exposes only `ClusterService.Backup` and `ledgerctl store backup` for
+checkpoint backups. The operator CRDs expose only checkpoint runs and one
+`spec.schedule` cron expression. RC.7 never proposes or applies the historical
+`IncrementalBackupOrder` Raft command. Old voters cannot join the RC.7 epoch.
+The old exporter and replay tests were removed with their implementation.
 
 ## Tests and limits
 

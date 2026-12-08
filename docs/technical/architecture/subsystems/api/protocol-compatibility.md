@@ -484,6 +484,9 @@ they can still call the affected RPC or decode its response where applicable.
 The changelog is the client impact assessment for RC.7. A client migration
 plan is optional.
 
+RC.7 keeps revision 40 for its targeted RPC removals and lists each removal
+as a wire exception. Deploy RC.7 as a fresh cluster.
+
 Outside the RC.7 exception, the author of a service change must identify its
 effect on published clients.
 Removing or renaming a published RPC, changing its request or response type,
@@ -652,7 +655,7 @@ checkpoint and export objects move from `<bucketID>/backups/{data,exports}/` to
 
 The protobuf contract is untouched: no field is added, removed, renumbered, or
 retyped. What changes is the interpretation of `bucket_id`. A byte-identical
-`Backup`, `IncrementalBackup`, or `StartDownloadBackup` request writes and reads
+`Backup` or `StartDownloadBackup` request writes and reads
 a different set of object locations against a revision 28 and a revision 29
 server. A revision 28 client that passed the gate against a revision 29 server
 would publish or look for a manifest the other never reads, so an incremental
@@ -871,12 +874,24 @@ new bindings omit the method. Operators use `CheckStore` after normal startup
 when they need business and audit integrity evidence. No restore path runs
 Checker before activation.
 
-The operator makes RC.6 a mandatory stopped upgrade from RC.5. Stop every
-older server before starting RC.6, and complete or abandon any in-progress
-restore on an older restore-mode server before using RC.6. A cluster outside
-operator control must enforce the same stop. The removal changes no persisted,
+The operator refuses an in-place RC.6-to-RC.7 upgrade. Start RC.7 with fresh
+WAL and data volumes; complete or abandon any in-progress restore on the older
+cluster before switching clients. A cluster outside operator control must use
+the same fresh-volume boundary. The removal changes no persisted,
 Raft, snapshot, backup, or audit format. See the
 [upgrade steps](../../../../ops/upgrades.md#restore-validation-rpc-removal).
+
+## Incremental backup RPC removal at revision 40
+
+RC.7 removes `ClusterService.IncrementalBackup` and its request and response
+messages under a [wire exception](#wire-exceptions). Older clients calling
+that method receive `Unimplemented`; regenerated clients expose only
+`ClusterService.Backup` for checkpoint backup. The hidden
+`ledgerctl store incremental-backup` alias is also removed. Clients must use
+`Backup` and read its checkpoint file counters. The operator refuses to reuse
+earlier RC volumes when deploying RC.7, so an older server cannot join that
+cluster. The removal changes no current checkpoint, audit or business data
+format; backup manifests from earlier RCs remain unsupported.
 
 ## Query-checkpoint schedule admission
 

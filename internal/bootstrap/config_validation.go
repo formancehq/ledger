@@ -59,6 +59,7 @@ func validateRestoredStorageSchema(dataDir string) error {
 	})
 }
 
+
 // SchemaVersionError is returned when the persisted storage schema version is
 // incompatible with the running binary. This is NOT bypassable with
 // --unsafe-skip-config-validation because data corruption is certain.
@@ -121,7 +122,7 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 		// First boot: persist current config
 		logger.Infof("First boot detected, persisting configuration for future safety checks (schema version %d)", CurrentStorageSchemaVersion)
 
-		return persistControlState(store, current)
+		return initializeControlState(store, current)
 	}
 
 	// Schema version check — never bypassable, even with --unsafe-skip-config-validation.
@@ -175,7 +176,7 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 				}).Infof("WARNING: configuration mismatch overridden by --unsafe-skip-config-validation")
 			}
 			// Force-overwrite persisted config
-			return persistControlState(store, current)
+			return initializeControlState(store, current)
 		}
 		// Return the first mismatch as a fatal error
 		return mismatches[0]
@@ -192,7 +193,7 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 	return nil
 }
 
-func persistControlState(store *dal.Store, config *commonpb.PersistedConfig) error {
+func initializeControlState(store *dal.Store, config *commonpb.PersistedConfig) error {
 	policy, err := query.ReadClusterPolicy(store)
 	if err != nil {
 		return err

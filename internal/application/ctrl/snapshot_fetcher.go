@@ -215,7 +215,6 @@ func isSessionExpired(err error) bool {
 }
 
 func (f *grpcSnapshotFetcher) checkSnapshotReadiness(ctx context.Context, client snapshotpb.SnapshotServiceClient, minAppliedIndex uint64) error {
-	// TODO(v3.0.0-rc.1): remove this compatibility probe before v3.0.0-rc.2.
 	probeCtx, cancel := context.WithTimeout(ctx, snapshotReadinessTimeout)
 	defer cancel()
 
@@ -223,13 +222,6 @@ func (f *grpcSnapshotFetcher) checkSnapshotReadiness(ctx context.Context, client
 		MinAppliedIndex: minAppliedIndex,
 	})
 	if err != nil {
-		// Mixed-version clusters may contain a donor that predates this probe.
-		// Keep the existing PrepareSnapshot path as the compatibility fallback;
-		// newer donors still get the cheap readiness filter.
-		if status.Code(err) == codes.Unimplemented {
-			return nil
-		}
-
 		return fmt.Errorf("checking snapshot readiness: %w", err)
 	}
 	if resp.GetReady() {

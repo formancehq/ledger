@@ -34,10 +34,6 @@ const (
 	ClusterService_CompactSecondary_FullMethodName           = "/cluster.ClusterService/CompactSecondary"
 	ClusterService_CreateCheckpoint_FullMethodName           = "/cluster.ClusterService/CreateCheckpoint"
 	ClusterService_Backup_FullMethodName                     = "/cluster.ClusterService/Backup"
-	ClusterService_StartBackup_FullMethodName                = "/cluster.ClusterService/StartBackup"
-	ClusterService_GetBackupStatus_FullMethodName            = "/cluster.ClusterService/GetBackupStatus"
-	ClusterService_ListBackupHistory_FullMethodName          = "/cluster.ClusterService/ListBackupHistory"
-	ClusterService_IncrementalBackup_FullMethodName          = "/cluster.ClusterService/IncrementalBackup"
 	ClusterService_ListQueryCheckpoints_FullMethodName       = "/cluster.ClusterService/ListQueryCheckpoints"
 	ClusterService_GetQueryCheckpointInfo_FullMethodName     = "/cluster.ClusterService/GetQueryCheckpointInfo"
 	ClusterService_GetQueryCheckpointSchedule_FullMethodName = "/cluster.ClusterService/GetQueryCheckpointSchedule"
@@ -90,15 +86,6 @@ type ClusterServiceClient interface {
 	// The caller specifies the storage destination (filesystem or S3) in the request.
 	// The request is forwarded to the leader (SST files are node-local).
 	Backup(ctx context.Context, in *BackupRequest, opts ...grpc.CallOption) (*BackupResponse, error)
-	// StartBackup commits a backup job and returns before checkpoint preparation.
-	StartBackup(ctx context.Context, in *BackupRequest, opts ...grpc.CallOption) (*StartBackupResponse, error)
-	// GetBackupStatus reads a running job or its retained terminal result.
-	GetBackupStatus(ctx context.Context, in *GetBackupStatusRequest, opts ...grpc.CallOption) (*GetBackupStatusResponse, error)
-	// ListBackupHistory reads terminal jobs retained in cluster technical state.
-	ListBackupHistory(ctx context.Context, in *ListBackupHistoryRequest, opts ...grpc.CallOption) (*ListBackupHistoryResponse, error)
-	// IncrementalBackup exports new log and audit entries since the last export.
-	// Can run on any node (log/audit sequences are identical across replicas).
-	IncrementalBackup(ctx context.Context, in *IncrementalBackupRequest, opts ...grpc.CallOption) (*IncrementalBackupResponse, error)
 	// ListQueryCheckpoints lists all existing query checkpoints.
 	// Reads from replicated Pebble state (available on any node).
 	ListQueryCheckpoints(ctx context.Context, in *ListQueryCheckpointsRequest, opts ...grpc.CallOption) (*ListQueryCheckpointsResponse, error)
@@ -268,46 +255,6 @@ func (c *clusterServiceClient) Backup(ctx context.Context, in *BackupRequest, op
 	return out, nil
 }
 
-func (c *clusterServiceClient) StartBackup(ctx context.Context, in *BackupRequest, opts ...grpc.CallOption) (*StartBackupResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(StartBackupResponse)
-	err := c.cc.Invoke(ctx, ClusterService_StartBackup_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *clusterServiceClient) GetBackupStatus(ctx context.Context, in *GetBackupStatusRequest, opts ...grpc.CallOption) (*GetBackupStatusResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GetBackupStatusResponse)
-	err := c.cc.Invoke(ctx, ClusterService_GetBackupStatus_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *clusterServiceClient) ListBackupHistory(ctx context.Context, in *ListBackupHistoryRequest, opts ...grpc.CallOption) (*ListBackupHistoryResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListBackupHistoryResponse)
-	err := c.cc.Invoke(ctx, ClusterService_ListBackupHistory_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *clusterServiceClient) IncrementalBackup(ctx context.Context, in *IncrementalBackupRequest, opts ...grpc.CallOption) (*IncrementalBackupResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(IncrementalBackupResponse)
-	err := c.cc.Invoke(ctx, ClusterService_IncrementalBackup_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *clusterServiceClient) ListQueryCheckpoints(ctx context.Context, in *ListQueryCheckpointsRequest, opts ...grpc.CallOption) (*ListQueryCheckpointsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListQueryCheckpointsResponse)
@@ -385,15 +332,6 @@ type ClusterServiceServer interface {
 	// The caller specifies the storage destination (filesystem or S3) in the request.
 	// The request is forwarded to the leader (SST files are node-local).
 	Backup(context.Context, *BackupRequest) (*BackupResponse, error)
-	// StartBackup commits a backup job and returns before checkpoint preparation.
-	StartBackup(context.Context, *BackupRequest) (*StartBackupResponse, error)
-	// GetBackupStatus reads a running job or its retained terminal result.
-	GetBackupStatus(context.Context, *GetBackupStatusRequest) (*GetBackupStatusResponse, error)
-	// ListBackupHistory reads terminal jobs retained in cluster technical state.
-	ListBackupHistory(context.Context, *ListBackupHistoryRequest) (*ListBackupHistoryResponse, error)
-	// IncrementalBackup exports new log and audit entries since the last export.
-	// Can run on any node (log/audit sequences are identical across replicas).
-	IncrementalBackup(context.Context, *IncrementalBackupRequest) (*IncrementalBackupResponse, error)
 	// ListQueryCheckpoints lists all existing query checkpoints.
 	// Reads from replicated Pebble state (available on any node).
 	ListQueryCheckpoints(context.Context, *ListQueryCheckpointsRequest) (*ListQueryCheckpointsResponse, error)
@@ -457,18 +395,6 @@ func (UnimplementedClusterServiceServer) CreateCheckpoint(context.Context, *Crea
 }
 func (UnimplementedClusterServiceServer) Backup(context.Context, *BackupRequest) (*BackupResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Backup not implemented")
-}
-func (UnimplementedClusterServiceServer) StartBackup(context.Context, *BackupRequest) (*StartBackupResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method StartBackup not implemented")
-}
-func (UnimplementedClusterServiceServer) GetBackupStatus(context.Context, *GetBackupStatusRequest) (*GetBackupStatusResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method GetBackupStatus not implemented")
-}
-func (UnimplementedClusterServiceServer) ListBackupHistory(context.Context, *ListBackupHistoryRequest) (*ListBackupHistoryResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method ListBackupHistory not implemented")
-}
-func (UnimplementedClusterServiceServer) IncrementalBackup(context.Context, *IncrementalBackupRequest) (*IncrementalBackupResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method IncrementalBackup not implemented")
 }
 func (UnimplementedClusterServiceServer) ListQueryCheckpoints(context.Context, *ListQueryCheckpointsRequest) (*ListQueryCheckpointsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListQueryCheckpoints not implemented")
@@ -770,78 +696,6 @@ func _ClusterService_Backup_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ClusterService_StartBackup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(BackupRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(ClusterServiceServer).StartBackup(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: ClusterService_StartBackup_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ClusterServiceServer).StartBackup(ctx, req.(*BackupRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _ClusterService_GetBackupStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetBackupStatusRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(ClusterServiceServer).GetBackupStatus(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: ClusterService_GetBackupStatus_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ClusterServiceServer).GetBackupStatus(ctx, req.(*GetBackupStatusRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _ClusterService_ListBackupHistory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListBackupHistoryRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(ClusterServiceServer).ListBackupHistory(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: ClusterService_ListBackupHistory_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ClusterServiceServer).ListBackupHistory(ctx, req.(*ListBackupHistoryRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _ClusterService_IncrementalBackup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(IncrementalBackupRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(ClusterServiceServer).IncrementalBackup(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: ClusterService_IncrementalBackup_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ClusterServiceServer).IncrementalBackup(ctx, req.(*IncrementalBackupRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _ClusterService_ListQueryCheckpoints_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListQueryCheckpointsRequest)
 	if err := dec(in); err != nil {
@@ -962,22 +816,6 @@ var ClusterService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Backup",
 			Handler:    _ClusterService_Backup_Handler,
-		},
-		{
-			MethodName: "StartBackup",
-			Handler:    _ClusterService_StartBackup_Handler,
-		},
-		{
-			MethodName: "GetBackupStatus",
-			Handler:    _ClusterService_GetBackupStatus_Handler,
-		},
-		{
-			MethodName: "ListBackupHistory",
-			Handler:    _ClusterService_ListBackupHistory_Handler,
-		},
-		{
-			MethodName: "IncrementalBackup",
-			Handler:    _ClusterService_IncrementalBackup_Handler,
 		},
 		{
 			MethodName: "ListQueryCheckpoints",

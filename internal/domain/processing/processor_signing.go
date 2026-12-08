@@ -2,7 +2,6 @@ package processing
 
 import (
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -19,7 +18,7 @@ func processRegisterSigningKey(order *raftcmdpb.RegisterSigningKeyOrder, ctx *Co
 			return nil, err
 		}
 	}
-	if ctx.hasCapability(capabilities.StrictSigningKeyCreate) && ctx.Scope.HasSigningKey(order.GetKeyId()) {
+	if ctx.Scope.HasSigningKey(order.GetKeyId()) {
 		return nil, &domain.ErrSigningKeyAlreadyExists{KeyID: order.GetKeyId()}
 	}
 

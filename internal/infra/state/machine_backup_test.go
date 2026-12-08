@@ -238,9 +238,8 @@ func TestApplyBackupOrder_HistoryEntryWrittenOnComplete(t *testing.T) {
 	require.Equal(t, uint64(42), job.GetLastLogSequence())
 }
 
-// TestApplyBackupOrder_NilOpFailsLoudly pins CLAUDE.md invariant #7
-// on the backup carrier: a malformed proposal with no oneof set
-// must surface as a fatal apply error, never as a silent no-op.
+// TestApplyBackupOrder_NilOpFailsLoudly pins invariant #7: a malformed
+// proposal with no oneof set must surface as a fatal apply error.
 func TestApplyBackupOrder_NilOpFailsLoudly(t *testing.T) {
 	t.Parallel()
 
@@ -248,7 +247,7 @@ func TestApplyBackupOrder_NilOpFailsLoudly(t *testing.T) {
 	batch := store.OpenWriteSession()
 	defer func() { _ = batch.Cancel() }()
 
-	err := fsm.applyBackupOrder(batch, 1, &raftcmdpb.BackupOrder{})
+	err := fsm.applyBackupOrder(batch, 1, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "invariant")
 }

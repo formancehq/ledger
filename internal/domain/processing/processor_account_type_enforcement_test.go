@@ -7,7 +7,6 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -80,12 +79,9 @@ func TestProcessOrdersStrictAccountTypesCapability(t *testing.T) {
 		addresses    []string
 		mode         commonpb.ChartEnforcementMode
 		wantAddress  string
-		legacy       bool
 		execute      bool
 		metadataOnly bool
 	}{
-		{name: "historical transaction", addresses: []string{"rogue:1"}, mode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT, legacy: true},
-		{name: "historical ExecuteNumscript", script: `set_account_meta(@rogue:1, "k", "v")`, mode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT, legacy: true, execute: true, metadataOnly: true},
 		{name: "caller metadata", addresses: []string{"rogue:9", "rogue:1"}, mode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT, wantAddress: "rogue:1"},
 		{name: "first address wins across error types", addresses: []string{"zzz invalid", "rogue:1"}, mode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT, wantAddress: "rogue:1"},
 		{name: "Numscript metadata", script: `set_account_meta(@rogue:1, "k", "v")`, mode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT, wantAddress: "rogue:1"},
@@ -133,17 +129,10 @@ send [USD/2 100] (source = @world destination = @users:1)`
 			orders := []*raftcmdpb.Order{requestToOrder(t, request)}
 			var result *OrdersResult
 			var processErr domain.Describable
-			if test.legacy {
-				result, processErr = processor.ProcessOrders(orders, mockFactory(scope), noopSink{}, nil)
-			} else {
-				result, processErr = processor.ProcessOrders(orders, mockFactory(scope), noopSink{}, []uint32{uint32(capabilities.StrictAccountTypes)})
-			}
+			result, processErr = processor.ProcessOrders(orders, mockFactory(scope), noopSink{}, nil)
 			if test.wantAddress == "" {
 				require.Nil(t, processErr)
 				require.NotNil(t, result)
-				if test.legacy {
-					require.Contains(t, written, "rogue:1")
-				}
 
 				return
 			}

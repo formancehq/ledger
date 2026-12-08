@@ -99,27 +99,6 @@ service ClusterService {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_WRITE };
   }
 
-  // StartBackup commits a backup job and returns before checkpoint preparation.
-  rpc StartBackup(BackupRequest) returns (StartBackupResponse) {
-    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_WRITE };
-  }
-
-  // GetBackupStatus reads a running job or its retained terminal result.
-  rpc GetBackupStatus(GetBackupStatusRequest) returns (GetBackupStatusResponse) {
-    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_READ };
-  }
-
-  // ListBackupHistory reads terminal jobs retained in cluster technical state.
-  rpc ListBackupHistory(ListBackupHistoryRequest) returns (ListBackupHistoryResponse) {
-    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_READ };
-  }
-
-  // IncrementalBackup exports new log and audit entries since the last export.
-  // Can run on any node (log/audit sequences are identical across replicas).
-  rpc IncrementalBackup(IncrementalBackupRequest) returns (IncrementalBackupResponse) {
-    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_WRITE };
-  }
-
   // ListQueryCheckpoints lists all existing query checkpoints.
   // Reads from replicated Pebble state (available on any node).
   rpc ListQueryCheckpoints(ListQueryCheckpointsRequest) returns (ListQueryCheckpointsResponse) {
@@ -421,26 +400,6 @@ message BackupResponse {
   fixed64 last_audit_sequence = 6; // Audit sequence at checkpoint time
   fixed64 last_applied_index = 7;  // Raft applied index at checkpoint time
   uint32 orphans_deleted = 8;      // Orphan files pruned from storage (leftovers from failed runs)
-}
-
-// ============================================================================
-// Incremental Backup Messages
-// ============================================================================
-
-message IncrementalBackupRequest {
-  string base_path = 1;             // Reserved for future use
-  string bucket_id = 2;             // Namespace prefix for backup files (default: cluster-id)
-  common.BackupStorage storage = 3; // Backup storage backend (s3 or azure)
-}
-
-message IncrementalBackupResponse {
-  fixed64 log_entries_exported = 1;   // Number of log entries exported
-  fixed64 audit_entries_exported = 2; // Number of audit entries exported
-  uint32 segments_uploaded = 3;      // Number of segments uploaded
-  int64 duration_ms = 4;             // Wall-clock duration in milliseconds
-  fixed64 last_log_sequence = 5;      // Last exported log sequence
-  fixed64 last_audit_sequence = 6;    // Last exported audit sequence
-  uint32 orphans_deleted = 7;         // Orphan export segments pruned from storage
 }
 
 // ============================================================================

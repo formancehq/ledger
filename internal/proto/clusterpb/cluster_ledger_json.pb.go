@@ -512,38 +512,6 @@ func (x *BackupResponse) MarshalJSON() ([]byte, error) {
 	})
 }
 
-func (x *IncrementalBackupRequest) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(struct {
-		BasePath string `json:"basePath"`
-		BucketId string `json:"bucketId"`
-		Storage  any    `json:"storage,omitempty,omitzero"`
-	}{
-		BasePath: x.BasePath,
-		BucketId: x.BucketId,
-		Storage:  x.Storage,
-	})
-}
-
-func (x *IncrementalBackupResponse) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(struct {
-		LogEntriesExported   uint64 `json:"logEntriesExported"`
-		AuditEntriesExported uint64 `json:"auditEntriesExported"`
-		SegmentsUploaded     uint32 `json:"segmentsUploaded"`
-		DurationMs           int64  `json:"durationMs"`
-		LastLogSequence      uint64 `json:"lastLogSequence"`
-		LastAuditSequence    uint64 `json:"lastAuditSequence"`
-		OrphansDeleted       uint32 `json:"orphansDeleted"`
-	}{
-		LogEntriesExported:   x.LogEntriesExported,
-		AuditEntriesExported: x.AuditEntriesExported,
-		SegmentsUploaded:     x.SegmentsUploaded,
-		DurationMs:           x.DurationMs,
-		LastLogSequence:      x.LastLogSequence,
-		LastAuditSequence:    x.LastAuditSequence,
-		OrphansDeleted:       x.OrphansDeleted,
-	})
-}
-
 func (x *CompactPrimaryRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 	}{})

@@ -57,19 +57,19 @@ func TestLedgerctlCommand_TLSModes(t *testing.T) {
 		{
 			name:           "disabled emits --insecure",
 			tlsMode:        tlsModeDisabled,
-			wantContains:   []string{"--insecure", `--auth-token "${OPERATOR_AUTH_TOKEN:-${LEDGERCTL_AUTH_TOKEN:-}}"`, `--server "` + serverAddr + `"`},
+			wantContains:   []string{"--insecure", `--auth-token "${OPERATOR_AUTH_TOKEN:-}"`, `--server "` + serverAddr + `"`},
 			wantNotContain: []string{"--tls-ca-cert"},
 		},
 		{
 			name:           "required emits --tls-ca-cert and no --insecure",
 			tlsMode:        tlsModeRequired,
-			wantContains:   []string{`--tls-ca-cert "$TLS_CA_CERT_FILE"`, `--auth-token "${OPERATOR_AUTH_TOKEN:-${LEDGERCTL_AUTH_TOKEN:-}}"`, `--server "` + serverAddr + `"`},
+			wantContains:   []string{`--tls-ca-cert "$TLS_CA_CERT_FILE"`, `--auth-token "${OPERATOR_AUTH_TOKEN:-}"`, `--server "` + serverAddr + `"`},
 			wantNotContain: []string{"--insecure"},
 		},
 		{
 			name:           "optional emits --tls-ca-cert and no --insecure",
 			tlsMode:        tlsModeOptional,
-			wantContains:   []string{`--tls-ca-cert "$TLS_CA_CERT_FILE"`, `--auth-token "${OPERATOR_AUTH_TOKEN:-${LEDGERCTL_AUTH_TOKEN:-}}"`},
+			wantContains:   []string{`--tls-ca-cert "$TLS_CA_CERT_FILE"`, `--auth-token "${OPERATOR_AUTH_TOKEN:-}"`},
 			wantNotContain: []string{"--insecure"},
 		},
 	}
@@ -103,7 +103,7 @@ func TestLedgerctlCommandUsesManagedCredentialScopes(t *testing.T) {
 	require.Contains(t, cmd[2], "--scopes "+strings.Join(operatorCredentialScopes, ",")+" --expiration")
 }
 
-func TestLedgerctlCommandUsesRC4TokenOnlyWithoutManagedCredential(t *testing.T) {
+func TestLedgerctlCommandUsesOnlyManagedCredential(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	// #nosec G306 -- The stub ledgerctl must be executable by the test process.
@@ -120,8 +120,8 @@ fi
 		env  []string
 		want string
 	}{
-		{"rc.4 pod", []string{"LEDGERCTL_AUTH_TOKEN=legacy-token"}, "legacy-token"},
-		{"rc.5 pod", []string{"LEDGERCTL_AUTH_TOKEN=legacy-token", "OPERATOR_SIGNING_KEY=seed", "OPERATOR_SIGNING_KEY_ID=key-id"}, "managed-token"},
+		{"legacy token ignored", []string{"LEDGERCTL_AUTH_TOKEN=legacy-token"}, ""},
+		{"managed credential", []string{"LEDGERCTL_AUTH_TOKEN=legacy-token", "OPERATOR_SIGNING_KEY=seed", "OPERATOR_SIGNING_KEY_ID=key-id"}, "managed-token"},
 		{"no auth", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

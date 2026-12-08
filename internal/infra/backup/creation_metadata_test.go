@@ -40,7 +40,7 @@ func applyMetadataCreation(t *testing.T, machine *state.Machine, store *dal.Stor
 		bits[i/8] |= 1 << (i % 8)
 		order.Technical = &raftcmdpb.OrderTechnical{CoverageBits: bits}
 	}
-	proposal := &raftcmdpb.Proposal{Id: index, Orders: orders, Date: &commonpb.Timestamp{Data: 1700000000 + index},
+	proposal := &raftcmdpb.Proposal{Id: index, Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}}, Date: &commonpb.Timestamp{Data: 1700000000 + index},
 		ExecutionPlan: plan, CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterConfig)}
 	data, err := proposal.MarshalVT()
 	require.NoError(t, err)

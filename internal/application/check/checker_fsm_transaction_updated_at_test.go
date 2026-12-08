@@ -91,9 +91,9 @@ func applyUpdatedAtProposal(t *testing.T, machine *state.Machine, store *dal.Sto
 	}
 
 	proposal := &raftcmdpb.Proposal{
-		Id:     index,
-		Orders: orders,
-		Date:   &commonpb.Timestamp{Data: 1700000000 + index},
+		Id:      index,
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}},
+		Date:    &commonpb.Timestamp{Data: 1700000000 + index},
 		CallerSnapshot: &commonpb.CallerSnapshot{
 			Principal: &commonpb.CallerSnapshot_AuthDisabled{AuthDisabled: &commonpb.AuthDisabledCaller{}},
 		},
@@ -201,8 +201,6 @@ func TestCheckerFSMTransactionUpdatedAt(t *testing.T) {
 				result := applyUpdatedAtProposal(t, machine, store, attrs, uint64(3+i), marked, []uint64{txID}, step.order)
 				updatedAt := readUpdatedAtTransaction(t, store, attrs, txID).GetUpdatedAt()
 				switch {
-				case !marked:
-					require.Nil(t, updatedAt, step.name)
 				case step.unchanged:
 					require.Equal(t, previous.GetData(), updatedAt.GetData(), step.name)
 				default:

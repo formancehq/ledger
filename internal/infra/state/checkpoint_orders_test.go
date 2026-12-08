@@ -61,6 +61,7 @@ func TestValidateCheckpointEntryPositions(t *testing.T) {
 			Id:     idx,
 			Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{}}}}}},
 		}
+		sealProposal(cmd)
 		data, err := cmd.MarshalVT()
 		require.NoError(t, err)
 
@@ -78,6 +79,7 @@ func TestValidateCheckpointEntryPositions(t *testing.T) {
 				},
 			}}},
 		}
+		sealProposal(cmd)
 		data, err := cmd.MarshalVT()
 		require.NoError(t, err)
 
@@ -133,7 +135,7 @@ func TestProposalRequiresCheckpoint(t *testing.T) {
 	}}
 
 	require.False(t, ProposalRequiresCheckpoint(&raftcmdpb.Proposal{}))
-	require.False(t, ProposalRequiresCheckpoint(&raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{apply}}))
-	require.True(t, ProposalRequiresCheckpoint(&raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{apply, chkpt}}))
-	require.True(t, ProposalRequiresCheckpoint(&raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{chkpt}}))
+	require.False(t, ProposalRequiresCheckpoint(sealProposal(&raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{apply}})))
+	require.True(t, ProposalRequiresCheckpoint(sealProposal(&raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{apply, chkpt}})))
+	require.True(t, ProposalRequiresCheckpoint(sealProposal(&raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{chkpt}})))
 }

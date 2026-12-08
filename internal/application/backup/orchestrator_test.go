@@ -149,16 +149,6 @@ func TestProposalBuilders_Full(t *testing.T) {
 	require.Equal(t, "boom", fail.GetMessage())
 }
 
-func TestLocalFullBackupStartNeedsNoCapability(t *testing.T) {
-	t.Parallel()
-	capture := &proposalCapture{}
-	o := newOrchestrator(recordingProposer(t, capture, state.ErrBackupInProgress), nil)
-	_, err := o.runFullOnce(t.Context(), testDestination(), nil, nil, nil, "", o.nodeID, nil)
-	require.ErrorIs(t, err, state.ErrBackupInProgress)
-	require.Len(t, capture.all(), 1)
-	require.Empty(t, capture.all()[0].GetRequiredCapabilities())
-}
-
 func TestProposeAndWait(t *testing.T) {
 	t.Parallel()
 

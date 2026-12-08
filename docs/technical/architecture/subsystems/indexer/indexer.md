@@ -163,9 +163,8 @@ membership. A late historical backfill can append an earlier sequence after a
 live fold; readers resolve the latest event of each cell at or below their pin.
 The event GC uses the same lease watermark and committed-write epoch as metadata
 events and reclaims evicted cells whole. Ledger deletion range-deletes the
-entire zone. A read store written before per-cell events lacks the format
-marker; `readstore.New` deletes the zone and returns every live account-asset
-index to an initial build, which boot then backfills.
+entire zone. RC.7 creates this keyspace in per-cell form and does not migrate
+older read-store formats.
 
 The work stays linear in posting count, with constant-time membership probes and
 at most four historical puts per posting (two ANY, one SOURCE, one DESTINATION)

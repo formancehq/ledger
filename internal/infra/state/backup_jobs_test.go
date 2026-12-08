@@ -363,10 +363,19 @@ func TestBackupJobsState_DifferentDestinationsRunInParallel(t *testing.T) {
 	require.Len(t, snap, 2)
 }
 
-func TestBackupJobsState_RejectsIncrementalKind(t *testing.T) {
+func TestBackupJobsState_ConcurrentFullBackupsShareDestinationSlot(t *testing.T) {
 	t.Parallel()
+
+	// Two full backups pointing at the same destination
+	// still contend on the same slot — same on-S3 manifest, same lock.
 	s := NewBackupJobsState()
-	_, ok, err := s.Start(nil, 1100, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL, &raftcmdpb.BackupOrderStart{
+
+	_, _, err := s.Start(nil, 1000, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
+		JobId: 1, Destination: destA(),
+	})
+	require.NoError(t, err)
+
+	_, ok, err := s.Start(nil, 1100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
 		JobId: 2, Destination: destA(),
 	})
 	require.ErrorContains(t, err, "unsupported kind")
@@ -619,7 +628,9 @@ func TestBackupJobsState_RestoreSkipsCompletedJobs(t *testing.T) {
 }
 
 // TestBackupJobsState_HistoryKeyTieBreaker guards against two terminal
-// jobs sharing a CompletedAtAppliedIndex. The destination
+// jobs sharing a CompletedAtAppliedIndex (a single proposal can carry
+// two BackupOrder entries, so the FSM may
+// terminate two jobs under the same applied index). The destination
 // key suffix on the history key keeps both rows distinct in Pebble.
 func TestBackupJobsState_HistoryKeyTieBreaker(t *testing.T) {
 	t.Parallel()

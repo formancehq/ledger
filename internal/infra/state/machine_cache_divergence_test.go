@@ -676,6 +676,7 @@ func buildProposalWithLeaderPreloads(
 
 func mustMakeEntry(t *testing.T, index uint64, proposal *raftcmdpb.Proposal) *raftpb.Entry {
 	t.Helper()
+	sealProposal(proposal)
 	if proposal.GetCallerSnapshot() == nil {
 		proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterPolicy)
 	}

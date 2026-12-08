@@ -840,47 +840,6 @@ func backupFileCount(count int) uint32 {
 	return uint32(count) // #nosec G115 -- The preceding checks bound count to the uint32 range.
 }
 
-func (impl *ClusterServiceServerImpl) IncrementalBackup(ctx context.Context, req *clusterpb.IncrementalBackupRequest) (*clusterpb.IncrementalBackupResponse, error) {
-	// Incremental used to skip the leader-routing step because log/audit
-	// sequences are identical across replicas. Now the FSM owns the
-	// destination slot and only the leader can drive a Raft proposal,
-	// so we forward like the full path.
-	if !impl.node.IsLeader() {
-		client, err := impl.leaderClient()
-		if err != nil {
-			return nil, err
-		}
-
-		return client.IncrementalBackup(ctx, req)
-	}
-
-	storage, dst, err := impl.extractBackupDestination(req.GetStorage(), req.GetBasePath(), req.GetBucketId())
-	if err != nil {
-		return nil, err
-	}
-
-	// Preserve the published RPC while making every new backup a checkpoint.
-	// The old response has no file counters; its export counters remain zero.
-	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage, backupCredentials(req.GetStorage()))
-	if err != nil {
-		if errors.Is(err, state.ErrBackupInProgress) {
-			return nil, fmt.Errorf("backup already in progress for this destination: %w", err)
-		}
-
-		return nil, fmt.Errorf("backup failed: %w", err)
-	}
-
-	return &clusterpb.IncrementalBackupResponse{
-		LogEntriesExported:   0,
-		AuditEntriesExported: 0,
-		SegmentsUploaded:     0,
-		OrphansDeleted:       backupFileCount(result.OrphansDeleted),
-		DurationMs:           result.Duration.Milliseconds(),
-		LastLogSequence:      result.LastLogSequence,
-		LastAuditSequence:    result.LastAuditSequence,
-	}, nil
-}
-
 func RegisterClusterService(registrar ggrpc.ServiceRegistrar, clusterServiceServer clusterpb.ClusterServiceServer) {
 	clusterpb.RegisterClusterServiceServer(registrar, clusterServiceServer)
 }

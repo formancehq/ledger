@@ -506,6 +506,8 @@ message TechnicalUpdate {
     DrainMarker drain_marker = 9; // Operator-initiated write-admission cutoff.
     DrainRelease drain_release = 10; // Operator-initiated, Raft-ordered return to admission.
   }
+  reserved 7;
+  reserved "incremental_backup_order";
 }
 
 // DrainMarker is an idempotent, Raft-ordered shutdown barrier. The first
@@ -556,13 +558,13 @@ message DrainState {
 
 // BackupKind distinguishes the two flavours of backup we support. They
 // share the lifecycle (Start → Progress* → Complete|Fail) but the
-// underlying upload work differs: a full backup ships every checkpoint
-// file once and re-uses unchanged ones across runs; an incremental
-// backup ships log/audit export segments since the last checkpoint.
+// The upload ships every checkpoint file once and re-uses unchanged ones
+// across runs.
 enum BackupKind {
   BACKUP_KIND_UNSPECIFIED = 0;
   BACKUP_KIND_FULL = 1;
-  BACKUP_KIND_INCREMENTAL = 2;
+  reserved 2;
+  reserved "BACKUP_KIND_INCREMENTAL";
 }
 
 // BackupJobStatus tracks where a job is in its lifecycle. Only Running is
@@ -680,7 +682,6 @@ message BackupOrder {
     BackupOrderStart start = 1;
     BackupOrderComplete complete = 2;
     BackupOrderFail fail = 3;
-    BackupPublicationIntent publish_intent = 4;
   }
 }
 

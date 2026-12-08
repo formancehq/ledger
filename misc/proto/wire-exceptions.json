@@ -41,6 +41,12 @@
       "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
       "message": "Field \"3\" with name \"response_signing_keys\" on message \"DiscoveryResponse\" changed type from \"common.ClusterPolicy\" to \"ledger.ResponseSigningInfo\".",
       "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "cluster.ClusterService",
+      "rule": "RPC_NO_DELETE",
+      "message": "Previously present RPC \"IncrementalBackup\" on service \"ClusterService\" was deleted.",
+      "stop": "v3.0.0-rc.7"
     }
   ]
 }

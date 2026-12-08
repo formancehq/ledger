@@ -3,7 +3,6 @@ package backup
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"testing"
 
@@ -23,72 +22,60 @@ import (
 
 func TestProposalPayloadPolicyCheckpointRestore(t *testing.T) {
 	t.Parallel()
-	for _, legacyDelta := range []bool{false, true} {
-		t.Run(fmt.Sprintf("legacy_delta_%t", legacyDelta), func(t *testing.T) {
-			t.Parallel()
-			source, store, _ := newCreationTestMachine(t)
-			policy := source.State.ClusterPolicy.CloneVT()
-			policy.Revision = 2
-			applyPolicy := func(index uint64, modern bool) {
-				p := &raftcmdpb.Proposal{Id: index, Date: &commonpb.Timestamp{Data: 1700000000 + index},
-					CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
-					Orders:         []*raftcmdpb.Order{{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{Payload: &raftcmdpb.SystemScopedOrder_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyOrder{Policy: policy.CloneVT()}}}}}},
-				}
-				wire := p
-				if modern {
-					wire.Orders = nil
-					wire.Payload = &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: policy.CloneVT()}}
-				}
-				data, err := wire.MarshalVT()
-				require.NoError(t, err)
-				result, err := source.ApplyEntries(t.Context(), store, &raftpb.Entry{Index: new(index), Term: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: data})
-				require.NoError(t, err)
-				require.NoError(t, result.Results[0].Error)
-				require.Equal(t, !modern, result.Results[0].AuditEntryWritten)
-			}
-			applyPolicy(1, false)
-			storage := newInMemoryBackupStorage()
-			_, err := RunBackup(t.Context(), logging.Testing(), store, storage, "payload", "full")
-			require.NoError(t, err)
-			policy.Revision = 3
-			policy.IdempotencyTtlMicros = 50000
-			if legacyDelta {
-				applyPolicy(2, false)
-			} // Historical entry after the checkpoint.
-			policy.Revision = 4
-			policy.QueryCheckpointLimit = 21
-			applyPolicy(source.State.LastAppliedIndex+1, true)
-			applyPolicy(source.State.LastAppliedIndex+1, true) // Native no-op consumes neither audit nor log sequence.
-			second, err := RunBackup(t.Context(), logging.Testing(), store, storage, "payload", "second")
-			require.NoError(t, err)
-			require.NotNil(t, second)
-			manifest, err := ReadManifest(t.Context(), storage, ManifestKey("payload"))
-			require.NoError(t, err)
-			restored := restoreAuditKeyCheckpoint(t, storage, manifest)
-			actual, err := query.ReadClusterPolicy(restored)
-			require.NoError(t, err)
-			require.True(t, proto.Equal(policy, actual), "second checkpoint must carry updated policy")
-			auditKeyCheckerClean(t, store)
-			auditKeyCheckerClean(t, restored)
-
-			recovered := recoveredAuditKeyMachine(t, restored)
-			require.True(t, proto.Equal(policy, recovered.State.ClusterPolicy))
-			// Recovery must preserve the policy and the next revision's conflict
-			// check, rather than resetting policy to destination defaults.
-			conflict := policy.CloneVT()
-			conflict.QueryCheckpointLimit++
-			p := &raftcmdpb.Proposal{Id: 10, Date: &commonpb.Timestamp{Data: 1700000010}, CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
-				Payload: &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: conflict}},
-			}
-			data, err := p.MarshalVT()
-			require.NoError(t, err)
-			result, err := recovered.ApplyEntries(t.Context(), restored, &raftpb.Entry{Index: new(recovered.State.LastAppliedIndex + 1), Term: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: data})
-			require.NoError(t, err)
-			require.Error(t, result.Results[0].Error)
-			require.False(t, result.Results[0].AuditEntryWritten)
-			require.True(t, proto.Equal(policy, recovered.State.ClusterPolicy))
-		})
+	source, store, _ := newCreationTestMachine(t)
+	policy := source.State.ClusterPolicy.CloneVT()
+	policy.Revision = 2
+	applyPolicy := func(index uint64) {
+		p := &raftcmdpb.Proposal{Id: index, Date: &commonpb.Timestamp{Data: 1700000000 + index},
+			CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
+			Payload:        &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: policy.CloneVT()}},
+		}
+		data, err := p.MarshalVT()
+		require.NoError(t, err)
+		result, err := source.ApplyEntries(t.Context(), store, &raftpb.Entry{Index: new(index), Term: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: data})
+		require.NoError(t, err)
+		require.NoError(t, result.Results[0].Error)
+		require.False(t, result.Results[0].AuditEntryWritten)
 	}
+	applyPolicy(1)
+	storage := newInMemoryBackupStorage()
+	_, err := RunBackup(t.Context(), logging.Testing(), store, storage, "payload", "full")
+	require.NoError(t, err)
+	policy.IdempotencyTtlMicros = 50000
+	policy.Revision = 3
+	policy.QueryCheckpointLimit = 21
+	applyPolicy(source.State.LastAppliedIndex + 1)
+	applyPolicy(source.State.LastAppliedIndex + 1) // Native no-op consumes neither audit nor log sequence.
+	second, err := RunBackup(t.Context(), logging.Testing(), store, storage, "payload", "second")
+	require.NoError(t, err)
+	require.NotNil(t, second)
+	manifest, err := ReadManifest(t.Context(), storage, ManifestKey("payload"))
+	require.NoError(t, err)
+	require.Empty(t, manifest.Exports)
+	require.Nil(t, manifest.ClusterPolicy)
+	restored := restoreAuditKeyCheckpoint(t, storage, manifest)
+	actual, err := query.ReadClusterPolicy(restored)
+	require.NoError(t, err)
+	require.True(t, proto.Equal(policy, actual), "second checkpoint must carry updated policy")
+	auditKeyCheckerClean(t, store)
+	auditKeyCheckerClean(t, restored)
+
+	recovered := recoveredAuditKeyMachine(t, restored)
+	require.True(t, proto.Equal(policy, recovered.State.ClusterPolicy))
+	// Recovery must preserve the policy and the next revision's conflict
+	// check, rather than resetting policy to destination defaults.
+	conflict := policy.CloneVT()
+	conflict.QueryCheckpointLimit++
+	p := &raftcmdpb.Proposal{Id: 10, Date: &commonpb.Timestamp{Data: 1700000010}, CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
+		Payload: &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: conflict}},
+	}
+	data, err := p.MarshalVT()
+	require.NoError(t, err)
+	result, err := recovered.ApplyEntries(t.Context(), restored, &raftpb.Entry{Index: new(recovered.State.LastAppliedIndex + 1), Term: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: data})
+	require.NoError(t, err)
+	require.Error(t, result.Results[0].Error)
+	require.False(t, result.Results[0].AuditEntryWritten)
+	require.True(t, proto.Equal(policy, recovered.State.ClusterPolicy))
 }
 
 // A policy-only mutation still changes the complete checkpoint. A failed

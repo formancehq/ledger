@@ -168,9 +168,9 @@ func (e *testEngine) processAndCommit(orders ...*raftcmdpb.Order) []*commonpb.Lo
 	e.t.Helper()
 
 	proposal := &raftcmdpb.Proposal{
-		Id:     e.raftIndex,
-		Orders: orders,
-		Date:   &commonpb.Timestamp{Data: 1700000000 + e.raftIndex},
+		Id:      e.raftIndex,
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}},
+		Date:    &commonpb.Timestamp{Data: 1700000000 + e.raftIndex},
 	}
 
 	// Track which keys were modified in this batch
@@ -186,7 +186,7 @@ func (e *testEngine) processAndCommit(orders ...*raftcmdpb.Order) []*commonpb.Lo
 		modifiedTxStates: modifiedTxStates,
 		reverted:         make(map[string]bool),
 	}
-	resp, procErr := e.processor.ProcessOrders(proposal.GetOrders(), constantCheckScopeFactory{scope: store}, &emitterImpl{engine: e}, nil)
+	resp, procErr := e.processor.ProcessOrders(proposal.GetBatch().GetOrders(), constantCheckScopeFactory{scope: store}, &emitterImpl{engine: e}, nil)
 	require.NoError(e.t, procErr)
 
 	// CreatedLogs is pre-filtered by ProcessOrders.
@@ -372,14 +372,14 @@ func (e *testEngine) appendAuditEntry(batch *dal.WriteSession, proposal *raftcmd
 
 	hashAlgorithm := commonpb.HashAlgorithm_HASH_ALGORITHM_BLAKE3
 	hashGenerator := processing.NewHashGenerator(hashAlgorithm, e.clusterID)
-	serializedOrders := marshalOrdersForTest(proposal.GetOrders())
+	serializedOrders := marshalOrdersForTest(proposal.GetBatch().GetOrders())
 	minLogSeq, maxLogSeq := testLogSequenceRange(results)
 
 	entry := &auditpb.AuditEntry{
 		Sequence:       e.nextAuditSequenceID,
 		Timestamp:      proposal.GetDate(),
 		ProposalId:     proposal.GetId(),
-		OrderCount:     uint32(len(proposal.GetOrders())),
+		OrderCount:     uint32(len(proposal.GetBatch().GetOrders())),
 		HashVersion:    uint32(hashAlgorithm),
 		CallerSnapshot: testCallerSnapshot(),
 		Outcome: &auditpb.AuditEntry_Success{

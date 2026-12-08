@@ -8,4 +8,3 @@ spec:
     repository: ledger
     tag: e2e
     pullPolicy: Never
-

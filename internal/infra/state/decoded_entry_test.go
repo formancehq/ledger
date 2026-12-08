@@ -32,7 +32,7 @@ func marshalProposal(t *testing.T, id uint64) []byte {
 			},
 		}}},
 	}
-	data, err := cmd.MarshalVT()
+	data, err := sealProposal(cmd).MarshalVT()
 	require.NoError(t, err)
 
 	return data
@@ -52,7 +52,7 @@ func marshalCheckpointProposal(t *testing.T, id uint64) []byte {
 			},
 		}}},
 	}
-	data, err := cmd.MarshalVT()
+	data, err := sealProposal(cmd).MarshalVT()
 	require.NoError(t, err)
 
 	return data
@@ -60,6 +60,16 @@ func marshalCheckpointProposal(t *testing.T, id uint64) []byte {
 
 func TestDecodeEntries(t *testing.T) {
 	t.Parallel()
+
+	t.Run("pre-RC.7 top-level orders are refused", func(t *testing.T) {
+		t.Parallel()
+		legacy := &raftcmdpb.Proposal{Id: 7, Orders: []*raftcmdpb.Order{{}}}
+		data, err := legacy.MarshalVT()
+		require.NoError(t, err)
+		decoded, err := DecodeEntries([]*raftpb.Entry{entWith(7, 1, raftpb.EntryNormal, data)})
+		require.Nil(t, decoded)
+		require.ErrorContains(t, err, "unsupported pre-RC.7 proposal payload")
+	})
 
 	t.Run("nil input", func(t *testing.T) {
 		t.Parallel()

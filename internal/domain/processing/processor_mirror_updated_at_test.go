@@ -38,10 +38,11 @@ func TestMirrorIngestTransactionUpdatedAt(t *testing.T) {
 			wantDate: sourceDate,
 		},
 		{
-			name:    "unmarked save",
-			entry:   &raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_SavedMetadata{SavedMetadata: &raftcmdpb.MirrorSavedMetadata{Target: txTarget, Metadata: map[string]*commonpb.MetadataValue{"k": commonpb.NewStringValue("v")}}}},
-			state:   &commonpb.TransactionState{CreatedByLog: 1},
-			wantPut: true,
+			name:     "save without capability marker",
+			entry:    &raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_SavedMetadata{SavedMetadata: &raftcmdpb.MirrorSavedMetadata{Target: txTarget, Metadata: map[string]*commonpb.MetadataValue{"k": commonpb.NewStringValue("v")}}}},
+			state:    &commonpb.TransactionState{CreatedByLog: 1},
+			wantPut:  true,
+			wantDate: sourceDate,
 		},
 		{
 			name:    "marked save of the current value",
@@ -184,11 +185,7 @@ func TestMirrorRevertTransactionUpdatedAt(t *testing.T) {
 			_, processErr := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{}, marker)
 			require.Nil(t, processErr)
 			require.NotNil(t, orig)
-			if marked {
-				require.True(t, sourceDate.EqualVT(orig.GetUpdatedAt()))
-			} else {
-				require.Nil(t, orig.GetUpdatedAt())
-			}
+			require.True(t, sourceDate.EqualVT(orig.GetUpdatedAt()))
 		})
 	}
 }

@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -49,24 +50,29 @@ func TestControlStateSchemaTwoRejectedWithoutMutation(t *testing.T) {
 	require.Equal(t, uint32(2), anchor.GetStorageSchemaVersion())
 }
 
-func TestRC7RejectsSchemaThreeStorage(t *testing.T) {
+// Old RC volumes must be refused without mutation, even with the unsafe
+// identity override. Their data remains available to the matching old binary.
+func TestOldControlStateIsRejectedWithoutMutation(t *testing.T) {
 	t.Parallel()
-	store := newTestStore(t)
-	cfg := validBaseConfig()
-	batch := store.OpenWriteSession()
-	require.NoError(t, SavePersistedConfig(batch, &commonpb.PersistedConfig{
-		NodeId: cfg.RaftConfig.NodeID, ClusterId: cfg.ClusterID, StorageSchemaVersion: 3,
-	}))
-	require.NoError(t, batch.Commit())
-	for _, force := range []bool{false, true} {
-		err := ValidateOrPersistConfig(store, cfg, logging.Testing(), force)
-		var schemaErr *SchemaVersionError
-		require.ErrorAs(t, err, &schemaErr)
-		require.Equal(t, uint32(3), schemaErr.Persisted)
-		require.Equal(t, CurrentStorageSchemaVersion, schemaErr.Current)
-		require.False(t, schemaErr.Downgrade)
+	for _, version := range []uint32{0, 1, 2, 3} {
+		t.Run(strconv.FormatUint(uint64(version), 10), func(t *testing.T) {
+			t.Parallel()
+			store, err := dal.NewStore(t.TempDir(), logging.Testing(), noop.Meter{}, dal.DefaultConfig())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			cfg := validBaseConfig()
+			anchor := &commonpb.PersistedConfig{NodeId: cfg.RaftConfig.NodeID, ClusterId: cfg.ClusterID, StorageSchemaVersion: version}
+			batch := store.OpenWriteSession()
+			require.NoError(t, SavePersistedConfig(batch, anchor))
+			require.NoError(t, batch.Commit())
+			for _, force := range []bool{false, true} {
+				var versionErr *SchemaVersionError
+				require.ErrorAs(t, ValidateOrPersistConfig(store, cfg, logging.Testing(), force), &versionErr)
+				require.Equal(t, version, versionErr.Persisted)
+				stored, err := LoadPersistedConfig(store)
+				require.NoError(t, err)
+				require.True(t, anchor.EqualVT(stored))
+			}
+		})
 	}
-	anchor, err := LoadPersistedConfig(store)
-	require.NoError(t, err)
-	require.Equal(t, uint32(3), anchor.GetStorageSchemaVersion(), "rejected boot must not rewrite the old anchor")
 }

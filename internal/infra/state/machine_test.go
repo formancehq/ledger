@@ -236,6 +236,7 @@ func makeProposal(id uint64, orders ...*raftcmdpb.Order) *raftcmdpb.Proposal {
 	return &raftcmdpb.Proposal{
 		Id:             id,
 		Orders:         orders,
+		Payload:        &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}},
 		Date:           &commonpb.Timestamp{Data: 1700000000 + id},
 		CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
 		ExecutionPlan: &raftcmdpb.ExecutionPlan{
@@ -254,6 +255,18 @@ func makeProposal(id uint64, orders ...*raftcmdpb.Order) *raftcmdpb.Proposal {
 // for a follow-up. None of the existing tests exercise per-order
 // isolation, so the shortcut is acceptable.
 func sealProposal(p *raftcmdpb.Proposal) *raftcmdpb.Proposal {
+	if p.GetPayload() == nil && (len(p.GetOrders()) != 0 || len(p.GetTechnicalUpdates()) != 0) {
+		p.Payload = &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{
+			Orders: p.GetOrders(), TechnicalUpdates: p.GetTechnicalUpdates(),
+		}}
+	} else if batch := p.GetBatch(); batch != nil {
+		if len(p.GetOrders()) != 0 {
+			batch.Orders = p.GetOrders()
+		}
+		if len(p.GetTechnicalUpdates()) != 0 {
+			batch.TechnicalUpdates = p.GetTechnicalUpdates()
+		}
+	}
 	plans := p.GetExecutionPlan().GetAttributes()
 	if len(plans) == 0 {
 		return p

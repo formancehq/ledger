@@ -1,4 +1,18 @@
-# Coordinated-upgrade capabilities
+# Coordinated-upgrade capabilities (historical rollout design)
+
+## RC.7 status
+
+RC.7 starts with fresh stores and accepts no mixed-version cluster. All new
+business orders use the current account-type, signing-key, revert-order, and
+transaction-updated-at semantics. The automatic capability activation worker
+and final business-proposal activation barrier have been removed. The generic
+wire declarations, detached policy state, and membership evidence remain in
+the implementation, but no RC.6 activation is a prerequisite for RC.7 writes.
+The design below records the RC.1–RC.6 rollout and is not an RC.7 upgrade
+procedure. See [current control state](../storage/control-state.md) and
+[the RC.7 epoch boundary](../../../../ops/upgrades.md#rc7-incompatible-epoch-exception).
+
+## Historical design
 
 Ledger's capability metadata is the protocol foundation for changing FSM
 semantics after every member supports the new rule. It is separate from the
