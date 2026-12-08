@@ -371,7 +371,9 @@ UPGRADE_TRANSITION=rc4-to-rc5 RELEASE_BRANCH=release/v3.0 just test-release-oper
 This builds the exact release-branch target locally and exercises retained PVCs,
 non-empty replay, drain release, and integrity checks. It does not publish a release.
 
-Binary rollback to RC.4 closes at migration commit, before activation. A failed
+Binary rollback to RC.4 closes at migration commit, before activation. Once
+`SignedAuditAlgorithm` activates, rollback to any binary that does not support
+that capability is also unsafe, even while all signatures remain Ed25519. A failed
 fsync aborts boot but can leave the complete new batch visible; treat an uncertain
 migration as non-rollbackable. Recover using the target binary and retained
 volumes. Alternatively restore a separately retained pre-upgrade backup with its
