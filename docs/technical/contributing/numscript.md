@@ -506,8 +506,10 @@ of the distinct typed keys and values observed so far, including absent
 metadata. Admission appends a digest only when a query batch introduces a new
 key. Apply compares each new-key digest before the next dependent query and
 checks repeated keys against their previously seen values. Changed metadata returns
-retryable stale before resolution reaches an undeclared balance; a matching
-prefix followed by an undeclared read remains a fatal admission
+retryable stale before resolution reaches an undeclared balance. If a repeated
+read changes during admission, it also returns retryable stale so the client
+can re-admit against current state. A matching prefix followed by an undeclared
+read remains a fatal admission
 under-declaration. Checkpoint bytes grow with the number of batches that add a
 new key, while repeated reads of the same key add no bytes. Static scripts
 carry none. Older committed entries retain their aggregate-hash behavior

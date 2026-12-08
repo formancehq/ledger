@@ -87,7 +87,7 @@ message OrderTechnical {
   // Cumulative digests of distinct inputs when a Numscript query batch adds a
   // new key. New orders use these to detect changed inputs before following an
   // undeclared key; older orders retain their aggregate hash comparison.
-  repeated bytes input_checkpoints = 6;
+  repeated bytes input_checkpoints = 5;
 }
 
 // LedgerScopedOrder is the wrapper for every Order variant that targets a

@@ -6341,7 +6341,7 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 			copy(dAtA[i:], m.InputCheckpoints[iNdEx])
 			i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.InputCheckpoints[iNdEx])))
 			i--
-			dAtA[i] = 0x32
+			dAtA[i] = 0x2a
 		}
 	}
 	if len(m.RevertTargetDigest) > 0 {
@@ -14704,7 +14704,7 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 				m.RevertTargetDigest = []byte{}
 			}
 			iNdEx = postIndex
-		case 6:
+		case 5:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field InputCheckpoints", wireType)
 			}

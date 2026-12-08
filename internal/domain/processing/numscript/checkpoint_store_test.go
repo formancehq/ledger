@@ -74,6 +74,13 @@ func TestCheckpointStore_RepeatedKeyChangedValueIsStale(t *testing.T) {
 	applySource.balance = big.NewInt(200)
 	_, err = apply.GetBalances(ctx, query)
 	require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
+	admissionSource := &mutableCheckpointSource{balance: big.NewInt(100)}
+	admission = NewCheckpointStore(NewStore(admissionSource, false), nil, false)
+	_, err = admission.GetBalances(ctx, query)
+	require.NoError(t, err)
+	admissionSource.balance = big.NewInt(200)
+	_, err = admission.GetBalances(ctx, query)
+	require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
 }
 
 func TestCheckpointStore_BatchOrderDoesNotChangeDigest(t *testing.T) {

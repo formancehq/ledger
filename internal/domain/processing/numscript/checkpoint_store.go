@@ -134,11 +134,7 @@ func (s *CheckpointStore) GetAccountsMetadata(ctx context.Context, query numscri
 func (s *CheckpointStore) record(key checkpointKey, value string) (bool, error) {
 	if previous, exists := s.records[key]; exists {
 		if previous != value {
-			if s.expected != nil {
-				return false, domain.ErrStaleInputsResolution
-			}
-
-			return false, &domain.ErrInvalidExecutionPlan{Reason_: "Numscript resolution read one key with different values"}
+			return false, domain.ErrStaleInputsResolution
 		}
 
 		return false, nil
