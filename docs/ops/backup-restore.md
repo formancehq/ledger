@@ -492,12 +492,14 @@ Calls `RestoreService.FinalizeRestore` (unary). This commits the staged backup a
 
 `FinalizeRestore` does not run Checker. A completed download verifies checkpoint
 format, confined paths, file sizes, and SHA-256, and finalization requires the
-source persisted config to be present. These checks do not prove audit-chain or
+source persisted config to be present at storage schema 4. RC.5 schema-3 backups
+are rejected before preparation. These checks do not prove audit-chain or
 business consistency. The `ValidateRestore` RPC, its messages, and the CLI
 command have been removed under the RC.6 wire exception. An older restore-mode
 server can still require validation; complete its restore or replace it before
-using this flow. The RC.5-to-RC.6 upgrade must be stopped. Protocol revision
-40 remains unchanged; no persisted format or Raft apply semantics change.
+using this flow. RC.5 to RC.6 requires a new cluster with empty storage; see the
+[storage break](upgrades.md#rc5-to-rc6-account-incarnation-storage-break).
+Protocol revision 40 remains unchanged by the RPC removal.
 
 Finalization performs these steps:
 

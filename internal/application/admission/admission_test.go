@@ -27,6 +27,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -98,6 +99,17 @@ func createTestStoreWithoutPolicy(t *testing.T) *dal.Store {
 	return s
 }
 
+func testCommittedPolicyFromStore(store *dal.Store) func() (commonpb.ClusterPolicyReader, error) {
+	return func() (commonpb.ClusterPolicyReader, error) {
+		policy, err := query.ReadClusterPolicy(store)
+		if err != nil {
+			return nil, err
+		}
+
+		return policy.AsReader(), nil
+	}
+}
+
 // createTestAdmission creates an Admission instance for testing.
 // It returns both the Admission and the Attributes so tests can set up
 // transaction state directly in Pebble.
@@ -127,11 +139,23 @@ func createTestAdmission(t *testing.T, store *dal.Store) (*Admission, *attribute
 		attrs,
 		numscript.NewNumscriptCache(0),
 		func(context.Context) error { return nil },
+		testCommittedPolicyFromStore(store),
 	), attrs
 }
 
 func attributedTestContext(ctx context.Context) context.Context {
 	return internalauth.WithSystemActor(ctx, commands.ComponentClusterPolicy)
+}
+
+func TestAccountNeedsAlwaysIncludeIncarnation(t *testing.T) {
+	t.Parallel()
+	account := domain.AccountKey{LedgerName: testLedgerName, Account: "user:alice"}.Bytes()
+	needs := plan.NewCoverage()
+	addVolumeNeed(needs, testLedgerName, "user:alice", "USD", "")
+	addAccountMetadataNeed(needs, testLedgerName, "user:alice", "status")
+	require.True(t, needs.Has(dal.SubAttrAccountIncarnation, account))
+	require.Equal(t, 1, needs.Count(dal.SubAttrVolume))
+	require.Equal(t, 1, needs.Count(dal.SubAttrMetadata))
 }
 
 func TestExtractNeededVolumes(t *testing.T) {
@@ -184,6 +208,8 @@ func TestExtractNeededVolumes(t *testing.T) {
 
 		require.True(t, needs.Has(dal.SubAttrVolume, worldKey.Bytes()), "should have world volume key")
 		require.True(t, needs.Has(dal.SubAttrVolume, aliceKey.Bytes()), "should have alice volume key")
+		require.True(t, needs.Has(dal.SubAttrAccountIncarnation, domain.AccountKey{LedgerName: "test-ledger", Account: "world"}.Bytes()))
+		require.True(t, needs.Has(dal.SubAttrAccountIncarnation, domain.AccountKey{LedgerName: "test-ledger", Account: "user:alice"}.Bytes()))
 	})
 
 	t.Run("extracts volumes for revert transaction", func(t *testing.T) {

@@ -150,7 +150,7 @@ func TestValidateOrPersistConfig_ForceOverride(t *testing.T) {
 	require.Equal(t, "cluster-b", persisted.GetClusterId())
 }
 
-func TestValidateOrPersistConfig_SchemaVersionBackfill(t *testing.T) {
+func TestValidateOrPersistConfig_RejectsUnversionedStorageWithoutMutation(t *testing.T) {
 	t.Parallel()
 	store := newTestStore(t)
 	logger := logging.Testing()
@@ -169,32 +169,16 @@ func TestValidateOrPersistConfig_SchemaVersionBackfill(t *testing.T) {
 	}
 	err := ValidateOrPersistConfig(store, cfg, logger, false)
 
-	if CurrentStorageSchemaVersion > 1 {
-		// A pre-versioning store is a v1 store. Once the binary requires a
-		// newer schema, that store must be rejected as too-old (never
-		// silently upgraded) — but the version-0 → version-1 backfill must
-		// still have been persisted first.
-		require.Error(t, err)
-
-		var schemaErr *SchemaVersionError
-		require.ErrorAs(t, err, &schemaErr)
-		require.False(t, schemaErr.Downgrade)
-		require.Equal(t, uint32(1), schemaErr.Persisted)
-		require.Equal(t, CurrentStorageSchemaVersion, schemaErr.Current)
-
-		persisted, err := LoadPersistedConfig(store)
-		require.NoError(t, err)
-		require.Equal(t, uint32(1), persisted.GetStorageSchemaVersion())
-
-		return
-	}
-
-	// Version 1 == current: backfill to version 1 and succeed.
-	require.NoError(t, err)
+	require.Error(t, err)
+	var schemaErr *SchemaVersionError
+	require.ErrorAs(t, err, &schemaErr)
+	require.False(t, schemaErr.Downgrade)
+	require.Zero(t, schemaErr.Persisted)
+	require.Equal(t, CurrentStorageSchemaVersion, schemaErr.Current)
 
 	persisted, err := LoadPersistedConfig(store)
 	require.NoError(t, err)
-	require.Equal(t, uint32(1), persisted.GetStorageSchemaVersion())
+	require.Zero(t, persisted.GetStorageSchemaVersion())
 }
 
 func TestValidateOrPersistConfig_SchemaVersionTooNew(t *testing.T) {
@@ -338,5 +322,25 @@ func TestValidateOrPersistConfig_SchemaVersionTooOld(t *testing.T) {
 		// Version 1 == current: should pass.
 		err := ValidateOrPersistConfig(store, cfg, logger, false)
 		require.NoError(t, err)
+	}
+}
+
+func TestValidateOrPersistConfig_RejectsPreviousRCStorage(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	batch := store.OpenWriteSession()
+	require.NoError(t, SavePersistedConfig(batch, &commonpb.PersistedConfig{
+		NodeId:               1,
+		ClusterId:            "test",
+		StorageSchemaVersion: 3,
+	}))
+	require.NoError(t, batch.Commit())
+	cfg := Config{RaftConfig: node.NodeConfig{NodeID: 1}, ClusterID: "test"}
+	for _, force := range []bool{false, true} {
+		err := ValidateOrPersistConfig(store, cfg, logging.Testing(), force)
+		var versionErr *SchemaVersionError
+		require.ErrorAs(t, err, &versionErr)
+		require.Equal(t, uint32(3), versionErr.Persisted)
+		require.Equal(t, CurrentStorageSchemaVersion, versionErr.Current)
 	}
 }

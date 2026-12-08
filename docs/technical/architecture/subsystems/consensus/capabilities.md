@@ -9,6 +9,11 @@ RC.4 to RC.5 still requires a coordinated stopped restart to install the
 capability-aware baseline. Later capabilities require validated mixed-version
 behavior before a follower-first rolling deployment.
 
+The existing `StrictAccountTypes` and `StrictSigningKeyCreate` capabilities
+retain IDs 1 and 2. Reverse-order reverts use ID 3, and unified cluster
+configuration uses ID 4. Account incarnations are part of the storage schema
+and do not use a capability activation.
+
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
 It is synced before the live Raft mutation. On startup, it selects repair for
@@ -80,14 +85,17 @@ before activation commits.
 
 The membership coordinator fences membership changes through apply, and the
 serialized Node.Propose gate rechecks member evidence before index allocation.
-The same gate pauses all audited order batches whenever all current members
-support a locally implemented but inactive capability. The capability remains
-inactive in the committed view until activation applies, and membership is
-locked through apply, so this barrier covers the entire in-flight interval.
+The same gate pauses all audited order batches when all current members
+acknowledge an inactive, automatically activated capability. The capability remains inactive in the
+committed view until activation applies, and membership is locked through
+apply, so the barrier covers the entire in-flight interval.
 This includes operational orders such as maintenance-mode changes and query
-checkpoints. Native configuration and capability controls bypass this barrier. This
-conservative MVP avoids feature-specific admission predicates and closes the
-drain-release interval for every future capability. Admission retries only a
+checkpoints. Native configuration and capability controls bypass this barrier.
+`UnifiedClusterConfig` does not pause business orders while its separate
+committed-policy and legacy-config prerequisites are pending.
+The shared readiness check keeps the reconciler and business admission aligned
+on this prerequisite.
+Admission retries only a
 pre-submission activation-pending rejection, after releasing preparation guards.
 A marked proposal blocked only by the proposing node's own evidence, for
 capabilities its binary implements, is also rejected as activation-pending. A
@@ -296,22 +304,6 @@ RC.5 outcomes. The same stopped-upgrade drain applies every RC.4 entry under
 RC.4 before RC.5 starts. The proposal payload and capability registry remain
 unchanged.
 
-Numscript resolution-input classification changes at the RC.6-to-RC.7 stopped
-boundary without a capability ID. A metadata value can redirect resolution to
-an undeclared balance before the historical aggregate hash can be compared;
-RC.6 rejects that coverage miss as fatal. New RC.7 orders carry eight-byte
-checkpoints chained from the preceding checkpoint and the sorted new inputs
-in each query batch; repeated reads add no checkpoint. Apply
-compares each checkpoint during coverage-gated resolution before following a
-changed dependency, returning retryable stale when a value moved. Historical
-orders carrying only the aggregate hash retain that replay path. The
-checkpoint payload is the new persisted semantic marker, independent of
-node-local state. The operator drains and stops all RC.6 voters before any RC.7
-voter starts, so mixed-version apply of new marked orders is not supported.
-The field is additive, existing persisted orders remain decodable, and no
-service gRPC field or revision changes. No capability activation is needed
-because the stopped boundary prevents old voters from seeing marked orders.
-
 A change confined to read paths needs no capability either, even when it
 touches a file the capability-contract gate watches. `common.proto` also
 defines service response types that no order carries, and `internal/infra/plan`
@@ -400,13 +392,14 @@ number changes.
 
 ## Rollout and recovery
 
-For `RevertReversePostingOrder`, stop every RC.5 voter before starting any RC.6 voter.
-The leader activates it only after every current member advertises support;
-marked reverts wait for that activation. Follow the
-[RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
+For `RevertReversePostingOrder`, the leader activates it only after every
+current member advertises support; marked reverts wait for that activation.
+RC.5 to RC.6 has an approved storage break and cannot roll one member at a
+time. Follow the [RC upgrade runbook](../../../../ops/upgrades.md#rc5-to-rc6-account-incarnation-storage-break).
 Other incompatible features may require a stopped upgrade as listed in the
-runbook. An old leader cannot be made safe by upgrading only the other nodes
-when a stopped boundary is required. Restart, snapshot
+runbook. An old
+leader cannot be made safe by upgrading only the other nodes when a stopped
+boundary is required. Restart, snapshot
 install, restore, and downgrade code must preserve the policy. Membership
 changes are not used as a rolling activation mechanism. `Node.Propose` evaluates the authoritative
 policy while holding the proposal and index-tracker guards, before reserving a

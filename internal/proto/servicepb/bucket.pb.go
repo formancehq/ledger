@@ -288,6 +288,9 @@ const (
 	// mirror source than the state replayed from verified audit orders. Applies
 	// independently to canonical FSM attributes and global ledger information.
 	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH CheckStoreErrorType = 32
+	// A stored account incarnation row differs from the projection reconstructed
+	// from audited history. The message identifies the first divergent row key.
+	CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH CheckStoreErrorType = 33
 )
 
 // Enum value maps for CheckStoreErrorType.
@@ -326,6 +329,7 @@ var (
 		30: "CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED",
 		31: "CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH",
 		32: "CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH",
+		33: "CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH",
 	}
 	CheckStoreErrorType_value = map[string]int32{
 		"CHECK_STORE_ERROR_TYPE_UNSPECIFIED":                            0,
@@ -361,6 +365,7 @@ var (
 		"CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED":                          30,
 		"CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH":                   31,
 		"CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH":                   32,
+		"CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH":           33,
 	}
 )
 
@@ -9932,7 +9937,7 @@ const file_bucket_proto_rawDesc = "" +
 	"!NUMSCRIPT_DIAGNOSTIC_KIND_VERSION\x10\x01\x12$\n" +
 	" NUMSCRIPT_DIAGNOSTIC_KIND_SYNTAX\x10\x02\x12%\n" +
 	"!NUMSCRIPT_DIAGNOSTIC_KIND_FEATURE\x10\x03\x12%\n" +
-	"!NUMSCRIPT_DIAGNOSTIC_KIND_COMPILE\x10\x04*\xe5\f\n" +
+	"!NUMSCRIPT_DIAGNOSTIC_KIND_COMPILE\x10\x04*\x9e\r\n" +
 	"\x13CheckStoreErrorType\x12&\n" +
 	"\"CHECK_STORE_ERROR_TYPE_UNSPECIFIED\x10\x00\x12(\n" +
 	"$CHECK_STORE_ERROR_TYPE_HASH_MISMATCH\x10\x01\x12'\n" +
@@ -9967,7 +9972,8 @@ const file_bucket_proto_rawDesc = "" +
 	"2CHECK_STORE_ERROR_TYPE_LOG_VERIFICATION_INCOMPLETE\x10\x1d\x12(\n" +
 	"$CHECK_STORE_ERROR_TYPE_LOG_UNAUDITED\x10\x1e\x12/\n" +
 	"+CHECK_STORE_ERROR_TYPE_LOG_PAYLOAD_MISMATCH\x10\x1f\x12/\n" +
-	"+CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH\x10 *W\n" +
+	"+CHECK_STORE_ERROR_TYPE_LEDGER_INFO_MISMATCH\x10 \x127\n" +
+	"3CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH\x10!*W\n" +
 	"\x12PatternSegmentType\x12\x1e\n" +
 	"\x1aPATTERN_SEGMENT_TYPE_FIXED\x10\x00\x12!\n" +
 	"\x1dPATTERN_SEGMENT_TYPE_VARIABLE\x10\x01*\x9c\x01\n" +

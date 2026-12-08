@@ -85,8 +85,8 @@ import (
 // It is used to decide whether a joining node needs to register as a learner.
 type walFreshStart bool
 
-func publishCapabilityGate(membership *raftmembership.Membership, policy *commonpb.ClusterPolicy) error {
-	return membership.SetCapabilityGate(capabilities.MembershipRequiredIDs(policy))
+func publishCapabilityGate(membership *raftmembership.Membership, policy commonpb.ClusterPolicyReader) error {
+	return membership.SetCapabilityGate(capabilities.ActiveIDsReader(policy))
 }
 
 // nodeProvideResult groups the outputs of the Node provider so we can also
@@ -141,12 +141,13 @@ func newCapabilityActivationReconciler(admission *admission.Admission, store *da
 		if !raftNode.IsLeader() {
 			return
 		}
-		if err := raftNode.RefreshSelfMembership(ctx, capabilities.IDsAsUint32(capabilities.SupportedIDs())); err != nil {
+		advertised := capabilities.IDsAsUint32(capabilities.SupportedIDs())
+		if err := raftNode.RefreshSelfMembership(ctx, advertised); err != nil {
 			logger.WithFields(map[string]any{"error": err}).Errorf("Capability evidence refresh failed; activation will retry")
 
 			return
 		}
-		if err := activateReadyCapabilities(ctx, admission.AdmitCapabilityTransition, store, raftNode.IsLeader, raftNode.CapabilityMembers, capabilities.SupportedIDs()); err != nil {
+		if err := activateReadyCapabilities(ctx, admission.AdmitCapabilityTransition, store, raftNode.IsLeader, raftNode.CapabilityMembers, capabilities.AutomaticallyActivatedIDs()); err != nil {
 			logger.WithFields(map[string]any{"error": err}).Errorf("Capability activation failed; will retry from committed policy")
 		}
 	}, clusterPolicyReconcileInterval)}
@@ -270,7 +271,7 @@ func Module() fx.Option {
 						return err
 					}
 
-					return publishCapabilityGate(membership, recovered.ClusterPolicy)
+					return publishCapabilityGate(membership, recovered.ClusterPolicy.AsReader())
 				}))
 				if err := recovery.RecoverState(); err != nil {
 					return nil, fmt.Errorf("recovering FSM state at boot: %w", err)
@@ -372,7 +373,7 @@ func Module() fx.Option {
 
 						return membership.WriteConfChange(entry, session, policy)
 					},
-					func(policy *commonpb.ClusterPolicy) {
+					func(policy commonpb.ClusterPolicyReader) {
 						if err := publishCapabilityGate(membership, policy); err != nil {
 							logger.WithFields(map[string]any{"error": err}).Errorf("Publishing committed capability policy failed")
 						}
@@ -407,6 +408,7 @@ func Module() fx.Option {
 					LocalResponses node.LocalResponses
 				},
 			) (nodeProvideResult, error) {
+				params.NodeConfig.AdvertisedCapabilities = capabilities.IDsAsUint32(capabilities.SupportedIDs())
 				// Check WAL emptiness before NewNode writes the initial snapshot.
 				snapshot, err := params.WAL.Snapshot()
 				if err != nil {
@@ -668,6 +670,7 @@ func Module() fx.Option {
 			func(
 				cfg Config,
 				node *node.Node,
+				machine *state.Machine,
 				store *dal.Store,
 				logger logging.Logger,
 				builder *plan.Builder,
@@ -699,6 +702,7 @@ func Module() fx.Option {
 					attrs,
 					numscript.NewNumscriptCache(cfg.NumscriptCacheSize),
 					node.WaitLeaderReady,
+					func() (commonpb.ClusterPolicyReader, error) { return machine.CommittedClusterPolicy(), nil },
 					opts...,
 				)
 			},
@@ -857,6 +861,7 @@ func Module() fx.Option {
 				lc fx.Lifecycle,
 				cfg Config,
 				logger logging.Logger,
+				store *dal.Store,
 				termination startupTerminationParams,
 			) {
 				if !shouldRunJoinPreflight(cfg, logger) {
@@ -1251,10 +1256,14 @@ func Module() fx.Option {
 // from the final command, while policy and membership are the committed
 // snapshots captured at the serialized admission boundary.
 func validateProposalCapabilityAdmission(policy *commonpb.ClusterPolicy, proposal *node.Proposal, members []capabilities.Member, self uint64) error {
-	return validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, self, capabilities.SupportedIDs())
+	return validateProposalCapabilityAdmissionWithActivationSet(policy, proposal, members, self, capabilities.SupportedIDs(), capabilities.AutomaticallyActivatedIDs())
 }
 
 func validateProposalCapabilityAdmissionWithSupported(policy *commonpb.ClusterPolicy, proposal *node.Proposal, members []capabilities.Member, self uint64, supported []capabilities.CapabilityID) error {
+	return validateProposalCapabilityAdmissionWithActivationSet(policy, proposal, members, self, supported, supported)
+}
+
+func validateProposalCapabilityAdmissionWithActivationSet(policy *commonpb.ClusterPolicy, proposal *node.Proposal, members []capabilities.Member, self uint64, supported, automatic []capabilities.CapabilityID) error {
 	if proposal == nil {
 		return errors.New("raft proposal gate received a nil proposal")
 	}
@@ -1272,11 +1281,16 @@ func validateProposalCapabilityAdmissionWithSupported(policy *commonpb.ClusterPo
 		return err
 	}
 	if proposal.HasBusinessOrders() {
-		ready, err := capabilities.Ready(supported, members)
+		ready, err := capabilities.Ready(automatic, members)
 		if err != nil {
 			return err
 		}
 		for _, id := range ready {
+			// Unified cluster configuration has its own committed-policy and
+			// legacy-config prerequisites; it does not change business orders.
+			if id == capabilities.UnifiedClusterConfig {
+				continue
+			}
 			if !state.Activations[id] {
 				return fmt.Errorf("%w: ready capability %d has not committed", capabilities.ErrActivationPending, id)
 			}
@@ -1490,6 +1504,7 @@ func registerMetricsLifecycle(lc fx.Lifecycle, name string, register func() (met
 func joinPreflightHook(cfg Config, logger logging.Logger) fx.Hook {
 	return fx.Hook{
 		OnStart: func(ctx context.Context) error {
+			cfg.RaftConfig.AdvertisedCapabilities = capabilities.IDsAsUint32(capabilities.SupportedIDs())
 			logger.WithFields(map[string]any{
 				"nodeID":         cfg.RaftConfig.NodeID,
 				"raftAddress":    cfg.RaftConfig.AdvertiseAddr,
@@ -1528,6 +1543,7 @@ func membershipRefreshHook(cfg Config, membership *raftmembership.Membership, lo
 
 	return fx.Hook{
 		OnStart: func(ctx context.Context) error {
+			cfg.RaftConfig.AdvertisedCapabilities = capabilities.IDsAsUint32(capabilities.SupportedIDs())
 			cfg.RaftConfig.Peers = recoveredRefreshPeers(cfg.RaftConfig.NodeID, membership.PeerAddresses())
 			if len(cfg.RaftConfig.Peers) == 0 {
 				return nil // A single-member cluster has no remote membership to refresh.
@@ -1644,7 +1660,7 @@ func tryAddLearner(ctx context.Context, cfg Config, tlsCfg TLSConfig, logger log
 		RaftAddress:    cfg.RaftConfig.AdvertiseAddr,
 		ServiceAddress: cfg.PeerServiceAdvertiseAddr(),
 		InstanceId:     instanceID,
-		Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+		Capabilities:   slices.Clone(cfg.RaftConfig.AdvertisedCapabilities),
 	}
 
 	dialPeer, err := newMembershipPeerDialer(cfg, tlsCfg)
@@ -1828,7 +1844,7 @@ func tryRefreshMembershipOnce(ctx context.Context, cfg Config, tlsCfg TLSConfig,
 		RaftAddress:    cfg.RaftConfig.AdvertiseAddr,
 		ServiceAddress: cfg.PeerServiceAdvertiseAddr(),
 		InstanceId:     instanceID,
-		Capabilities:   capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+		Capabilities:   slices.Clone(cfg.RaftConfig.AdvertisedCapabilities),
 	}
 
 	dialPeer, err := newMembershipPeerDialer(cfg, tlsCfg)

@@ -37,7 +37,7 @@ func stagedFinalizationServer(t *testing.T, options ...RestoreServiceOption) *Re
 	batch := store.OpenWriteSession()
 	require.NoError(t, state.SaveLedger(batch, "restored-ledger", &commonpb.LedgerInfo{Name: "restored-ledger"}))
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
-		&commonpb.PersistedConfig{ClusterId: "source-cluster"}))
+		&commonpb.PersistedConfig{ClusterId: "source-cluster", StorageSchemaVersion: dal.AccountIncarnationSchemaVersion}))
 	require.NoError(t, batch.Commit())
 	server.stagingStore = store
 	server.downloaded = true
@@ -100,6 +100,23 @@ func TestFinalizeRestoreWithoutPersistedConfigRejectsBeforePreparation(t *testin
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	require.Contains(t, status.Convert(err).Message(), "no persisted config")
 	require.NotNil(t, server.stagingStore, "rejection must leave staging available")
+	marker, err := node.ReadRestoredMarker(server.dataDir)
+	require.NoError(t, err)
+	require.Nil(t, marker)
+}
+
+func TestFinalizeRestoreRejectsPreviousRCStorageBeforePreparation(t *testing.T) {
+	t.Parallel()
+	server := stagedFinalizationServer(t)
+	batch := server.stagingStore.OpenWriteSession()
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
+		&commonpb.PersistedConfig{ClusterId: "source-cluster", StorageSchemaVersion: dal.AccountIncarnationSchemaVersion - 1}))
+	require.NoError(t, batch.Commit())
+
+	_, err := server.FinalizeRestore(t.Context(), &restorepb.FinalizeRestoreRequest{})
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.ErrorContains(t, err, "staged backup uses storage schema 3")
+	require.NotNil(t, server.stagingStore)
 	marker, err := node.ReadRestoredMarker(server.dataDir)
 	require.NoError(t, err)
 	require.Nil(t, marker)
@@ -366,7 +383,7 @@ func TestFinalizeRestorePublishesCompleteCheckpoint(t *testing.T) {
 	}
 	require.NoError(t, state.SaveSigningKey(batch, "strict-restored", signingMaterial, "root-b"))
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
-		&commonpb.PersistedConfig{ClusterId: "source-cluster"}))
+		&commonpb.PersistedConfig{ClusterId: "source-cluster", StorageSchemaVersion: dal.AccountIncarnationSchemaVersion}))
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterTransient, dal.SubTransientDrainState}, &raftcmdpb.DrainState{
 		Epoch: "source-epoch", Index: 1, Members: []uint64{1, 2, 3}, PriorEpochs: []string{"released-source-epoch"},
 	}))

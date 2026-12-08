@@ -119,9 +119,10 @@ func mergeSimpleWithCache[K attributes.Key, V proto.Message](
 
 // flushAttributeAndCache writes a pre-computed batch of attribute updates and
 // deletions to ZoneAttributes (0xF1) + ZoneCache (0xFF), and tracks the
-// canonical keys for bloom updates. It is the Pebble-write half of
-// mergeAndTrackBloom — the in-memory overlay merge (derived.Merge()) is the
-// caller's responsibility, so callers can interleave overlay merges with the
+// canonical keys for bloom updates when bloomSlice is non-nil. It is the
+// Pebble-write half of mergeAndTrackBloom — the in-memory overlay merge
+// (derived.Merge()) is the caller's responsibility, so callers can interleave
+// overlay merges with the
 // cross-attribute side effects (counter aggregation, etc.) and still flush
 // in zone+sub-prefix monotone order.
 func flushAttributeAndCache[K attributes.Key, V proto.Message](
@@ -138,8 +139,10 @@ func flushAttributeAndCache[K attributes.Key, V proto.Message](
 		return fmt.Errorf("failed merging %s attributes: %w", label, err)
 	}
 
-	for _, update := range updates {
-		*bloomSlice = append(*bloomSlice, update.ID)
+	if bloomSlice != nil {
+		for _, update := range updates {
+			*bloomSlice = append(*bloomSlice, update.ID)
+		}
 	}
 
 	for _, deletion := range deletions {

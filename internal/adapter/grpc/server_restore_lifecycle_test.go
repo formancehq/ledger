@@ -528,7 +528,7 @@ func restoreCheckpointFixture(t *testing.T) (*backup.Manifest, map[string][]byte
 	require.NoError(t, err)
 	batch := store.OpenWriteSession()
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
-		&commonpb.PersistedConfig{ClusterId: "source-cluster"}))
+		&commonpb.PersistedConfig{ClusterId: "source-cluster", StorageSchemaVersion: dal.AccountIncarnationSchemaVersion}))
 	require.NoError(t, batch.Commit())
 	require.NoError(t, store.Close())
 

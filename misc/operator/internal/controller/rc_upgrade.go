@@ -178,6 +178,10 @@ func validateRCUpgrade(target string, sts *appsv1.StatefulSet) error {
 			(sourceRC.ordinal == ^uint64(0) || targetRC.ordinal != sourceRC.ordinal+1)) {
 		return fmt.Errorf("unsupported RC upgrade %s -> %s: only the immediately next RC in the same release line is allowed", source, target)
 	}
+	if sourceRC.version.Major() == 3 && sourceRC.version.Minor() == 0 && sourceRC.version.Patch() == 0 &&
+		sourceRC.ordinal == 5 && targetRC.ordinal == 6 {
+		return fmt.Errorf("unsupported RC upgrade %s -> %s: RC.6 requires storage schema 4 and cannot open RC.5 volumes; provision a new cluster with empty storage", source, target)
+	}
 	if !rolloutConverged(sts) {
 		return fmt.Errorf("cannot upgrade %s -> %s until the current StatefulSet rollout is complete", source, target)
 	}
