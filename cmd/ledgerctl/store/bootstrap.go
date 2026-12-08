@@ -276,6 +276,10 @@ func checkBootstrapSourceConfig(store *dal.Store) error {
 	if persisted == nil {
 		return errors.New("staged backup has no persisted config")
 	}
+	if persisted.GetStorageSchemaVersion() != dal.AccountIncarnationSchemaVersion {
+		return fmt.Errorf("staged backup uses storage schema %d; this binary requires schema %d",
+			persisted.GetStorageSchemaVersion(), dal.AccountIncarnationSchemaVersion)
+	}
 
 	return nil
 }

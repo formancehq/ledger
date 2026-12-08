@@ -317,6 +317,13 @@ func (f *folder) processLog(log *commonpb.Log, touched map[domain.AccountKey]str
 			}
 		}
 	}
+	if updated := data.GetAccountMetadataUpdated(); updated != nil {
+		for account, metadata := range updated.GetAccountMetadata() {
+			if len(metadata.GetValues()) > 0 {
+				add(account)
+			}
+		}
+	}
 	if reverted := data.GetRevertedTransaction(); reverted != nil {
 		for _, posting := range reverted.GetRevertTransaction().GetPostings() {
 			add(posting.GetSource())
