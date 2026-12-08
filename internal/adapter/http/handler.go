@@ -192,7 +192,7 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 			// ledger scope is expressed via the `filter` query parameter. They live
 			// under the reserved `/v3/_/…` system segment so they cannot collide
 			// with `/v3/{ledgerName}` routes: the ledger name `_` is reserved at
-			// admission (admission.ErrLedgerNameReservedPrefix), keeping the system
+			// admission (LEDGER_NAME_RESERVED_PREFIX), keeping the system
 			// namespace `/v3/_/…` and the ledger namespace disjoint by construction.
 			r.With(requireAuditRead).Group(func(r chi.Router) {
 				r.Get("/_/audit-entries", knownQuery(server.handleListAuditEntries, "pageSize", "cursor", "reverse", "filter"))
@@ -204,7 +204,7 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 			// These live under the reserved `_` path segment (`/v3/_/logs`,
 			// `/v3/_/indexes`, …) so they cannot collide with
 			// `/v3/{ledgerName}` routes: the ledger name `_` is reserved
-			// (admission.ErrLedgerNameReservedPrefix), so the system namespace
+			// (LEDGER_NAME_RESERVED_PREFIX), so the system namespace
 			// `/v3/_/…` and the ledger namespace `/v3/{ledgerName}/…` are
 			// disjoint by construction. Adding a new bucket-wide route under
 			// `/_` therefore needs no extra reserved-name bookkeeping — the `_`

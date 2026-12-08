@@ -46,8 +46,9 @@ The final converted-order gate is beside `requestToOrder` in
 
 For a new transaction, exercise the registered HTTP create route, atomic HTTP
 Apply and service gRPC Apply. A missing posting amount must fail before Raft,
-including when an earlier order in the batch is valid. On the transaction
-route, JSON `null` reaches the same presence validation; atomic HTTP Apply's
+including when an earlier order in the batch is valid. The presence rule
+comes from `internal/proto/commonpb/common_ledger_validate.pb.go`. On the
+transaction route, JSON `null` reaches the same presence validation; atomic HTTP Apply's
 strict decoder rejects `null` earlier. Check the resulting validation response,
 no new transaction or audit log, and successful reuse of the unconsumed key
 with a corrected posting. Numeric and decimal-string HTTP zero and a present

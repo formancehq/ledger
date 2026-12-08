@@ -22,6 +22,12 @@ func validateOrder(order *raftcmdpb.Order) error {
 	return (&Admission{}).validateOrder(order)
 }
 
+// Match generated validation errors by their stable code without recreating
+// admission-owned sentinels for the same protobuf rule.
+func validationCode(code string) error {
+	return &proto.FieldError{Code: code}
+}
+
 func TestValidateOrder_LedgerScopedPayloadRequired(t *testing.T) {
 	t.Parallel()
 
@@ -118,7 +124,7 @@ func TestGeneratedLedgerNameReservation(t *testing.T) {
 			require.ErrorAs(t, order.ValidateInputLocal(), &reserved)
 			require.Equal(t, "ledger", reserved.Path)
 			require.Equal(t, "forbidden_strings", reserved.Rule)
-			require.ErrorIs(t, reserved, ErrLedgerNameReservedPrefix)
+			require.ErrorIs(t, reserved, validationCode("LEDGER_NAME_RESERVED_PREFIX"))
 		})
 	}
 	valid := &raftcmdpb.LedgerScopedOrder{Ledger: "_internal", Payload: &raftcmdpb.LedgerScopedOrder_DeleteLedger{}}
@@ -462,7 +468,7 @@ func TestValidateOrder_LedgerName(t *testing.T) {
 					},
 				},
 			},
-			wantErr: ErrLedgerNameReservedPrefix,
+			wantErr: validationCode("LEDGER_NAME_RESERVED_PREFIX"),
 		},
 		{
 			// The guard covers every ledger-scoped order, not just CreateLedger.
@@ -477,7 +483,7 @@ func TestValidateOrder_LedgerName(t *testing.T) {
 					},
 				},
 			},
-			wantErr: ErrLedgerNameReservedPrefix,
+			wantErr: validationCode("LEDGER_NAME_RESERVED_PREFIX"),
 		},
 		{
 			name: "reserved '_system' ledger name rejected",
@@ -491,7 +497,7 @@ func TestValidateOrder_LedgerName(t *testing.T) {
 					},
 				},
 			},
-			wantErr: ErrLedgerNameReservedPrefix,
+			wantErr: validationCode("LEDGER_NAME_RESERVED_PREFIX"),
 		},
 		{
 			// The guard covers every ledger-scoped order, not just CreateLedger.
@@ -506,7 +512,7 @@ func TestValidateOrder_LedgerName(t *testing.T) {
 					},
 				},
 			},
-			wantErr: ErrLedgerNameReservedPrefix,
+			wantErr: validationCode("LEDGER_NAME_RESERVED_PREFIX"),
 		},
 		{
 			// The exact names "_" and "_system" are reserved; other names
@@ -608,10 +614,10 @@ func TestValidateOrder_CreateIndexTarget(t *testing.T) {
 		id      *commonpb.IndexID
 		wantErr error
 	}{
-		{name: "missing index ID is rejected", wantErr: ErrIndexTargetUnsupported},
-		{name: "missing index kind is rejected", id: &commonpb.IndexID{}, wantErr: ErrIndexTargetUnsupported},
-		{name: "nil metadata index is rejected", id: &commonpb.IndexID{Kind: &commonpb.IndexID_Metadata{}}, wantErr: ErrIndexTargetUnsupported},
-		{name: "unknown transaction builtin is rejected", id: indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex(999)), wantErr: ErrIndexTargetUnsupported},
+		{name: "missing index ID is rejected", wantErr: validationCode("INDEX_TARGET_UNSUPPORTED")},
+		{name: "missing index kind is rejected", id: &commonpb.IndexID{}, wantErr: validationCode("INDEX_TARGET_UNSUPPORTED")},
+		{name: "nil metadata index is rejected", id: &commonpb.IndexID{Kind: &commonpb.IndexID_Metadata{}}, wantErr: validationCode("INDEX_TARGET_UNSUPPORTED")},
+		{name: "unknown transaction builtin is rejected", id: indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex(999)), wantErr: validationCode("INDEX_TARGET_UNSUPPORTED")},
 		{
 			name: "metadata index on ACCOUNT is valid",
 			id:   indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, "color"),
@@ -623,7 +629,7 @@ func TestValidateOrder_CreateIndexTarget(t *testing.T) {
 		{
 			name:    "metadata index on LEDGER is rejected",
 			id:      indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_LEDGER, "color"),
-			wantErr: ErrIndexTargetUnsupported,
+			wantErr: validationCode("INDEX_TARGET_UNSUPPORTED"),
 		},
 		{
 			name: "tx builtin index is valid",
@@ -636,7 +642,7 @@ func TestValidateOrder_CreateIndexTarget(t *testing.T) {
 		{
 			name:    "account builtin UNSPECIFIED is rejected",
 			id:      indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_UNSPECIFIED),
-			wantErr: ErrIndexTargetUnsupported,
+			wantErr: validationCode("INDEX_TARGET_UNSUPPORTED"),
 		},
 		{
 			name: "log builtin DATE is valid",
@@ -645,7 +651,7 @@ func TestValidateOrder_CreateIndexTarget(t *testing.T) {
 		{
 			name:    "log builtin UNSPECIFIED is rejected",
 			id:      indexes.LogBuiltinID(commonpb.LogBuiltinIndex_LOG_BUILTIN_INDEX_UNSPECIFIED),
-			wantErr: ErrIndexTargetUnsupported,
+			wantErr: validationCode("INDEX_TARGET_UNSUPPORTED"),
 		},
 	}
 
@@ -1331,7 +1337,7 @@ func TestValidateOrderContent(t *testing.T) {
 			ct: &raftcmdpb.CreateTransactionOrder{
 				Postings: []*commonpb.Posting{{Source: "world", Destination: "users:alice", Asset: "USD"}},
 			},
-			wantErr: ErrPostingAmountRequired,
+			wantErr: validationCode("POSTING_AMOUNT_REQUIRED"),
 		},
 		{
 			name: "posting without source",
@@ -1373,7 +1379,7 @@ func TestValidateOrderContent(t *testing.T) {
 			ct: &raftcmdpb.CreateTransactionOrder{
 				Postings: []*commonpb.Posting{posting, {Source: "world", Destination: "users:alice", Asset: "USD"}},
 			},
-			wantErr: ErrPostingAmountRequired,
+			wantErr: validationCode("POSTING_AMOUNT_REQUIRED"),
 		},
 		{
 			name: "first posting shape precedes second posting presence",
@@ -1507,7 +1513,7 @@ func TestValidateOrder_MirrorIAMRegion(t *testing.T) {
 					AwsIamAuth: &commonpb.PostgresAwsIamAuth{Region: ""},
 				},
 			}},
-			wantErr: ErrMirrorIAMRegionRequired,
+			wantErr: validationCode("MIRROR_IAM_REGION_REQUIRED"),
 		},
 		{
 			name: "postgres mirror IAM TLS policy belongs to source construction",
@@ -1535,7 +1541,7 @@ func TestValidateOrder_MirrorIAMRegion(t *testing.T) {
 					AwsIamAuth: &commonpb.PostgresAwsIamAuth{Region: "eu-west-1"},
 				},
 			}},
-			wantErr: ErrMirrorPostgresURLInvalid,
+			wantErr: validationCode("MIRROR_POSTGRES_URL_INVALID"),
 		},
 		{
 			name: "http mirror source unaffected",
@@ -1860,17 +1866,17 @@ func TestValidateOrderSigningKey(t *testing.T) {
 		{
 			name:    "nil public key rejected",
 			order:   registerOrder(nil),
-			wantErr: ErrSigningKeyInvalidLength,
+			wantErr: validationCode("SIGNING_KEY_INVALID_LENGTH"),
 		},
 		{
 			name:    "31-byte public key rejected",
 			order:   registerOrder(bytes.Repeat([]byte{0x11}, 31)),
-			wantErr: ErrSigningKeyInvalidLength,
+			wantErr: validationCode("SIGNING_KEY_INVALID_LENGTH"),
 		},
 		{
 			name:    "33-byte public key rejected",
 			order:   registerOrder(bytes.Repeat([]byte{0x11}, 33)),
-			wantErr: ErrSigningKeyInvalidLength,
+			wantErr: validationCode("SIGNING_KEY_INVALID_LENGTH"),
 		},
 		{
 			name:  "unrelated order is ignored",

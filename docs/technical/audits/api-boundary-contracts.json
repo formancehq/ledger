@@ -26,7 +26,7 @@
     "internal/application/admission/admission.go",
     "internal/application/admission/input_validators.go",
     "internal/proto/input_utf8.go",
-    "internal/application/admission/posting_amount_required.go",
+    "internal/proto/commonpb/common_ledger_validate.pb.go",
     "internal/proto/raftcmdpb/raft_cmd_ledger_validate.pb.go",
     "tests/schemathesis/**",
     "tests/sdk/**",

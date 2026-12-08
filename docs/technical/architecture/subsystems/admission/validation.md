@@ -198,11 +198,10 @@ This keeps driver parsing and ambient settings out of the admission critical pat
 without weakening the runtime credential boundary.
 
 Validation runs through `validateOrder` for HTTP, gRPC and bulk requests before
-proposal, without rewriting the configuration. Rejections use admission-only
-`VALIDATION` errors with safe messages; the generated typed errors retain
-code-based matching with the internal sentinels
-`ErrMirrorPostgresURLInvalid`, `ErrSinkNATSURLInvalid` and
-`ErrSinkClickHouseURLInvalid`. They produce no audited
+proposal, without rewriting the configuration. Rejections use generated typed
+`VALIDATION` errors with safe messages and the stable codes
+`MIRROR_POSTGRES_URL_INVALID`, `SINK_NATS_URL_INVALID` and
+`SINK_CLICKHOUSE_URL_INVALID`. They produce no audited
 failure fact. The three connector checks run regardless of optional build tags.
 
 This is a request policy, not an FSM invariant. Existing committed configurations,

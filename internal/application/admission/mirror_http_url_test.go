@@ -55,7 +55,7 @@ func TestValidateOrder_MirrorHTTPURL(t *testing.T) {
 			if tc.valid {
 				require.NoError(t, err)
 			} else {
-				require.ErrorIs(t, err, ErrMirrorHTTPURLInvalid)
+				require.ErrorIs(t, err, validationCode("MIRROR_HTTP_URL_INVALID"))
 				require.NotContains(t, err.Error(), "password")
 			}
 			require.True(t, original.EqualVT(order), "validation must not rewrite accepted configuration")
@@ -87,7 +87,7 @@ func TestAdmission_MalformedHTTPMirrorRejectedBeforeProposal(t *testing.T) {
 			}},
 		},
 	}}))
-	require.ErrorIs(t, err, ErrMirrorHTTPURLInvalid)
+	require.ErrorIs(t, err, validationCode("MIRROR_HTTP_URL_INVALID"))
 	require.Contains(t, err.Error(), "mirrorSource.http.baseUrl")
 	require.NotContains(t, err.Error(), password)
 	require.NotContains(t, logs.String(), password)
