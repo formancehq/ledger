@@ -18,15 +18,16 @@ Numscript and historical orders after resolution. Cron syntax errors also keep
 their audited FSM path; the generated admission rule checks only parseable
 schedules for a positive interval and a next occurrence.
 
-`Order.ValidateInputWith` runs generated local rules, registered custom
+`Order.ValidateInput` runs generated local rules, registered custom
 validators, and annotated descendants in one traversal. The `LedgerApplyOrder`
 hook checks transaction content-source selection before recursion reaches
 explicit postings. Prepared-query hooks check filters against their executable
 targets; the create-ledger hook checks mirror mode, source and mapping
 compilation. The root hook checks metadata key and value shape through the
-shared domain walker. Each child error retains its semantic type. The admission
-registry extends the domain registry with the mirror compiler hook, which
-depends on adapter code. The UTF-8 guard still runs before the traversal so
+shared domain walker. Each child error retains its semantic type. Domain and
+admission register their own hooks in `internal/proto` during package
+initialization; the mirror compiler hook depends on adapter code. The UTF-8
+guard still runs before the traversal so
 malformed protobuf strings cannot enter Raft. Relative error order between
 independent fields is not a client contract. The HTTP add-sink handler checks
 only `SinkConfig.ValidateInputLocal` before Apply: malformed connector URLs
