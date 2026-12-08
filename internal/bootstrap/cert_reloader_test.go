@@ -4,11 +4,16 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/require"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
@@ -216,4 +221,154 @@ func copyFile(t *testing.T, src, dst string) {
 	require.NoError(t, err)
 	require.NoError(t, tmp.Close())
 	require.NoError(t, os.Rename(tmp.Name(), dst))
+}
+
+// feedbackLogger records reloader logs. Each error line also raises a Write
+// event on a log file next to the certificate, as fsnotify does when the
+// process log is redirected into the watched directory.
+type feedbackLogger struct {
+	logging.Logger
+
+	mu     sync.Mutex
+	errors []string
+	infos  []string
+
+	events  chan<- fsnotify.Event
+	logFile string
+	// maxFeedback bounds the injected events so a looping reloader ends the
+	// test instead of spinning forever.
+	maxFeedback int
+}
+
+func (l *feedbackLogger) Errorf(format string, args ...any) {
+	l.mu.Lock()
+	l.errors = append(l.errors, fmt.Sprintf(format, args...))
+	n := len(l.errors)
+	l.mu.Unlock()
+
+	if n <= l.maxFeedback {
+		l.events <- fsnotify.Event{Name: l.logFile, Op: fsnotify.Write}
+	}
+}
+
+func (l *feedbackLogger) Infof(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.infos = append(l.infos, fmt.Sprintf(format, args...))
+}
+
+func (l *feedbackLogger) snapshot() (errs, infos []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return slices.Clone(l.errors), slices.Clone(l.infos)
+}
+
+// TestCertReloader_MissingCertDoesNotLoopOnSiblingWrites is the EN-3627
+// regression: with the certificate deleted and the process log written in the
+// certificate's directory, every error line used to trigger another reload and
+// another error line.
+func TestCertReloader_MissingCertDoesNotLoopOnSiblingWrites(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		certs := generateTestCerts(t)
+		dir := filepath.Dir(certs.ServerCertFile)
+
+		r, err := NewCertReloader(TLSConfig{
+			CertFile: certs.ServerCertFile,
+			KeyFile:  certs.ServerKeyFile,
+			CAFile:   certs.CACertFile,
+		})
+		require.NoError(t, err)
+
+		initial, err := r.GetCertificate(nil)
+		require.NoError(t, err)
+
+		events := make(chan fsnotify.Event, 128)
+		logger := &feedbackLogger{
+			Logger:      logging.Testing(),
+			events:      events,
+			logFile:     filepath.Join(dir, "server.log"),
+			maxFeedback: 64,
+		}
+
+		go r.watch(t.Context(), logger, events, nil)
+		defer r.Stop()
+
+		backup := filepath.Join(t.TempDir(), "server-cert.pem")
+		copyFile(t, certs.ServerCertFile, backup)
+		require.NoError(t, os.Remove(certs.ServerCertFile))
+		events <- fsnotify.Event{Name: certs.ServerCertFile, Op: fsnotify.Remove}
+		events <- fsnotify.Event{Name: dir, Op: fsnotify.Write}
+		for range 10 {
+			events <- fsnotify.Event{Name: filepath.Join(dir, "server.log"), Op: fsnotify.Write}
+		}
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		errs, _ := logger.snapshot()
+		require.Len(t, errs, 1, "a missing certificate must be reported once, not once per event: %v", errs)
+		require.Contains(t, errs[0], "no such file or directory")
+
+		cur, err := r.GetCertificate(nil)
+		require.NoError(t, err)
+		require.Same(t, initial, cur, "the last good certificate must keep being served")
+
+		copyFile(t, backup, certs.ServerCertFile)
+		events <- fsnotify.Event{Name: certs.ServerCertFile, Op: fsnotify.Create}
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		cur, err = r.GetCertificate(nil)
+		require.NoError(t, err)
+		require.NotSame(t, initial, cur, "restoring the certificate must reload it")
+
+		errs, infos := logger.snapshot()
+		require.Len(t, errs, 1)
+		require.Len(t, infos, 1, "recovery must be reported once: %v", infos)
+	})
+}
+
+// TestCertReloader_ReloadsOnlyOnTriggerPaths checks the event filter: a write
+// to another file in the certificate's directory is ignored, while the
+// Kubernetes `..data` swap entry reloads.
+func TestCertReloader_ReloadsOnlyOnTriggerPaths(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		certs := generateTestCerts(t)
+		dir := filepath.Dir(certs.ServerCertFile)
+
+		r, err := NewCertReloader(TLSConfig{
+			CertFile: certs.ServerCertFile,
+			KeyFile:  certs.ServerKeyFile,
+		})
+		require.NoError(t, err)
+
+		initial, err := r.GetCertificate(nil)
+		require.NoError(t, err)
+
+		events := make(chan fsnotify.Event, 1)
+		go r.watch(t.Context(), logging.Testing(), events, nil)
+		defer r.Stop()
+
+		events <- fsnotify.Event{Name: filepath.Join(dir, "server.log"), Op: fsnotify.Write}
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		cur, err := r.GetCertificate(nil)
+		require.NoError(t, err)
+		require.Same(t, initial, cur, "an unrelated file must not trigger a reload")
+
+		events <- fsnotify.Event{Name: filepath.Join(dir, "..data"), Op: fsnotify.Create}
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		cur, err = r.GetCertificate(nil)
+		require.NoError(t, err)
+		require.NotSame(t, initial, cur, "the ..data swap must trigger a reload")
+	})
 }

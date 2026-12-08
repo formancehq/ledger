@@ -4794,6 +4794,12 @@ leaf cert and the inbound trust pool without restarting the node. Outbound
 `*tls.Config`); a CA-bundle rotation on the trust side still requires a
 process restart on each client node.
 
+Only events on the configured files, or on the Kubernetes `..data` entry of
+their directory, trigger a reload; other files in the same directory, such as
+a redirected log, are ignored. When a file becomes unreadable the node keeps
+serving the last loaded certificates and logs the failure once per distinct
+error, then once more at info level when a reload succeeds again.
+
 `--tls-require-client-cert` is the opt-in switch to enforced mTLS. With it
 set, peers without a valid CA-signed certificate are rejected at the TLS
 layer before any application code runs. Without it (default), the configured

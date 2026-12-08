@@ -30,6 +30,10 @@ import (
 // reassigns it.
 var certReloaderPollInterval = time.Minute
 
+// certReloaderDebounce coalesces the events of one rotation (cert, key and CA
+// written in sequence) into a single reload.
+const certReloaderDebounce = 100 * time.Millisecond
+
 // CertReloader keeps the current TLS server key pair, client key pair, and
 // trust pool in memory and refreshes them when the backing files change. It
 // is wired into tls.Config via GetCertificate / GetClientCertificate /
@@ -42,8 +46,8 @@ var certReloaderPollInterval = time.Minute
 //     instance even if Start is never called (used by short-lived CLIs and
 //     tests, which don't need background reloading).
 //   - Start(ctx, logger) launches the fsnotify watcher and a polling fallback.
-//     The watcher reloads on any write/rename event on the cert, key, or CA
-//     files (or on their parent directory, to track atomic K8s swaps).
+//     The watcher reloads on write/rename events on the cert, key, or CA
+//     files, or on the `..data` entry of their directory (atomic K8s swaps).
 //   - Stop() drains the watcher; Start/Stop are idempotent and safe to call
 //     in any order.
 type CertReloader struct {
@@ -228,8 +232,24 @@ func (r *CertReloader) run(ctx context.Context, logger logging.Logger) {
 		}
 	}
 
+	r.watch(ctx, logger, watcher.Events, watcher.Errors)
+}
+
+// watch consumes watcher events and the polling tick until ctx or Stop ends
+// it. Nil event channels leave the polling tick as the only trigger.
+//
+// Only events on a configured file, or on the `..data` entry of its directory,
+// schedule a reload, so a file written next to an unreadable certificate (the
+// process log, for instance) cannot drive a reload loop. A burst of events
+// within certReloaderDebounce triggers one reload.
+func (r *CertReloader) watch(ctx context.Context, logger logging.Logger, events <-chan fsnotify.Event, errs <-chan error) {
 	ticker := time.NewTicker(certReloaderPollInterval)
 	defer ticker.Stop()
+
+	triggers := r.reloadTriggers()
+	reporter := reloadReporter{logger: logger}
+
+	var debounce <-chan time.Time
 
 	for {
 		select {
@@ -238,10 +258,12 @@ func (r *CertReloader) run(ctx context.Context, logger logging.Logger) {
 		case <-r.stopCh:
 			return
 		case <-ticker.C:
-			if err := r.reload(); err != nil {
-				logger.Errorf("cert reloader: poll reload failed: %v", err)
-			}
-		case ev, ok := <-watcher.Events:
+			reporter.report(r.reload())
+		case <-debounce:
+			debounce = nil
+
+			reporter.report(r.reload())
+		case ev, ok := <-events:
 			if !ok {
 				return
 			}
@@ -250,10 +272,14 @@ func (r *CertReloader) run(ctx context.Context, logger logging.Logger) {
 				continue
 			}
 
-			if err := r.reload(); err != nil {
-				logger.Errorf("cert reloader: fsnotify reload failed: %v", err)
+			if _, ok := triggers[filepath.Clean(ev.Name)]; !ok {
+				continue
 			}
-		case err, ok := <-watcher.Errors:
+
+			if debounce == nil {
+				debounce = time.After(certReloaderDebounce)
+			}
+		case err, ok := <-errs:
 			if !ok {
 				return
 			}
@@ -266,21 +292,48 @@ func (r *CertReloader) run(ctx context.Context, logger logging.Logger) {
 // pollLoop runs the TTL fallback alone — used when fsnotify cannot be created
 // (e.g. inotify watch count exhausted on the host).
 func (r *CertReloader) pollLoop(ctx context.Context, logger logging.Logger) {
-	ticker := time.NewTicker(certReloaderPollInterval)
-	defer ticker.Stop()
+	r.watch(ctx, logger, nil, nil)
+}
 
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-r.stopCh:
-			return
-		case <-ticker.C:
-			if err := r.reload(); err != nil {
-				logger.Errorf("cert reloader: poll reload failed: %v", err)
-			}
+// reloadReporter logs reload outcomes only when they change: the first
+// failure, a different failure, and the recovery. A file that stays
+// unreadable is reported once, however many events or ticks retry it.
+type reloadReporter struct {
+	logger  logging.Logger
+	lastErr string
+}
+
+func (rr *reloadReporter) report(err error) {
+	if err == nil {
+		if rr.lastErr != "" {
+			rr.logger.Infof("cert reloader: reload succeeded after failure: %s", rr.lastErr)
+			rr.lastErr = ""
 		}
+
+		return
 	}
+
+	if msg := err.Error(); msg != rr.lastErr {
+		rr.logger.Errorf("cert reloader: reload failed: %v", err)
+		rr.lastErr = msg
+	}
+}
+
+// reloadTriggers returns the event paths that schedule a reload: each
+// configured file and the `..data` entry Kubernetes swaps in its directory.
+func (r *CertReloader) reloadTriggers() map[string]struct{} {
+	out := map[string]struct{}{}
+
+	for _, p := range []string{r.cfg.CertFile, r.cfg.KeyFile, r.cfg.CAFile} {
+		if p == "" {
+			continue
+		}
+
+		out[filepath.Clean(p)] = struct{}{}
+		out[filepath.Join(filepath.Dir(p), "..data")] = struct{}{}
+	}
+
+	return out
 }
 
 // watchPaths returns the set of files and parent directories to register with
