@@ -57,9 +57,6 @@ type Context struct {
 	// CreateTransactionOrder handlers see, so the dispatcher stages it here for
 	// the stale-inputs check. Empty when the order carries no resolution hash.
 	InputsResolutionHash []byte
-	// InputObservations permit a value-shift check before re-resolution follows
-	// changed metadata to a key absent from this order's coverage.
-	InputObservations []*raftcmdpb.InputObservation
 	// InputCheckpoints are cumulative digests of admission's distinct inputs.
 	InputCheckpoints [][]byte
 
@@ -527,8 +524,6 @@ func HashOrders(orders []*raftcmdpb.Order) []byte {
 //     script re-resolves at a changed balance and would otherwise differ — turning
 //     a legitimate replay into an IDEMPOTENCY_KEY_CONFLICT (EN-1406 P1-3). It is a
 //     preload/staleness hint, not logical identity.
-//   - input_observations: individual admission-time values used to detect a
-//     changed dependency before re-resolution follows it to an undeclared key.
 //   - input_checkpoints: cumulative admission-time distinct-input digests used
 //     by new orders to detect a change before the next dependent query.
 //   - preload_unavailable: an admission-forwarding marker, never logical identity.
@@ -598,7 +593,6 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 	// the stale-inputs check in the numscript producer, which only sees the
 	// CreateTransactionOrder.
 	ctx.InputsResolutionHash = order.GetTechnical().GetInputsResolutionHash()
-	ctx.InputObservations = order.GetTechnical().GetInputObservations()
 	ctx.InputCheckpoints = order.GetTechnical().GetInputCheckpoints()
 	ctx.RevertTargetDigest = order.GetTechnical().GetRevertTargetDigest()
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.

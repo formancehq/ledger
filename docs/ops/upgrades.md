@@ -160,8 +160,7 @@ dependency. A metadata shift that redirects a balance read returns retryable
 `STALE_INPUTS_RESOLUTION`; RC.5 classifies the same coverage miss as fatal.
 The operator drains and stops every RC.5 voter before RC.6 starts. Retain the
 data and WAL volumes. Orders committed by RC.5 carry only the historical
-aggregate hash and retain that behavior on replay; intermediate orders with
-individual observations retain their pre-resolution checks.
+aggregate hash and retain that behavior on replay.
 Clients can retry a stale response against the upgraded cluster; no request
 shape or service protocol revision changes.
 The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance

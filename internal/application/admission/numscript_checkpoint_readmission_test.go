@@ -67,6 +67,7 @@ send [USD/2 100] (source = $src destination = @merchant)`
 		volume, readErr := h.admission.attrs.Volume.Get(reader, domain.NewVolumeKey("metadata-replay", account, "USD/2", "").Bytes())
 		require.NoError(t, readErr)
 		require.NotNil(t, volume)
+
 		return volume.GetInput().ToBigInt().Sub(volume.GetInput().ToBigInt(), volume.GetOutput().ToBigInt()).String()
 	}
 	require.Equal(t, "1000", readBalance("reserve"), "rejected proposal must not debit reserve")

@@ -16,7 +16,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 type numscriptPostingProducer struct {
@@ -27,18 +26,12 @@ type numscriptPostingProducer struct {
 	// OrderTechnical, staged on Context by the dispatcher) — the baseline the
 	// stale-inputs check re-resolves against. Empty means nothing to check.
 	inputsResolutionHash []byte
-	inputObservations    []*raftcmdpb.InputObservation
 	inputCheckpoints     [][]byte
 }
 
 func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, force bool, script *commonpb.Script) (*produceResult, domain.Describable) {
 	if script == nil || script.GetPlain() == "" {
 		return nil, domain.ErrScriptRequired
-	}
-	if len(p.inputCheckpoints) == 0 {
-		if err := p.checkInputObservations(s, ledgerName, force); err != nil {
-			return nil, err
-		}
 	}
 
 	// Re-resolve against the coverage-gated Scope (preloaded cache values only).
@@ -331,44 +324,6 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		TransactionMetadata: txMeta,
 		AccountsMetadata:    accountsMeta,
 	}, nil
-}
-
-// checkInputObservations reads only the keys admission declared for this order.
-// A changed value is rejected before dependency resolution can follow it to an
-// undeclared key. The gated Scope still rejects a malformed declaration.
-func (p *numscriptPostingProducer) checkInputObservations(s Scope, ledgerName string, force bool) domain.Describable {
-	source := &scopeValueSource{store: s, ledgerName: ledgerName}
-	for _, observation := range p.inputObservations {
-		if observation == nil || len(observation.GetValueHash()) == 0 {
-			return &domain.ErrInvalidExecutionPlan{Reason_: "invalid Numscript input observation"}
-		}
-		var value string
-		switch {
-		case observation.GetMetadata():
-			read, present, err := source.Metadata(observation.GetAccount(), observation.GetKey())
-			if err != nil {
-				return domain.StoreFailure("checking Numscript metadata observation", err)
-			}
-			if present {
-				value = read
-			} else {
-				value = numscript.ObservationAbsentMetadata()
-			}
-		case force:
-			value = numscript.MaxForceBalance.String()
-		default:
-			balance, err := source.Balance(observation.GetAccount(), observation.GetAsset(), observation.GetColor())
-			if err != nil {
-				return domain.StoreFailure("checking Numscript balance observation", err)
-			}
-			value = balance.String()
-		}
-		if !bytes.Equal(observation.GetValueHash(), numscript.HashInputObservation(observation, value)) {
-			return domain.ErrStaleInputsResolution
-		}
-	}
-
-	return nil
 }
 
 // scopeValueSource reads balances and metadata through the FSM apply Scope.

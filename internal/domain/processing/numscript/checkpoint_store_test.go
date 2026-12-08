@@ -3,7 +3,6 @@ package numscript
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math/big"
 	"testing"
 
@@ -12,7 +11,6 @@ import (
 	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 func TestCheckpointStore_MutableReadAttempted(t *testing.T) {
@@ -104,34 +102,6 @@ func TestCheckpointStore_MetadataBatchBindsAbsence(t *testing.T) {
 	require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
 }
 
-func TestCheckpointWireSize(t *testing.T) {
-	t.Parallel()
-	for _, count := range []int{1, 2, 10, 100} {
-		observations := make([]*raftcmdpb.InputObservation, count)
-		checkpoints := make([][]byte, count)
-		for i := range observations {
-			observations[i] = &raftcmdpb.InputObservation{
-				Account: fmt.Sprintf("accounts:treasury:%03d", i), Asset: "USD/2", ValueHash: make([]byte, 32),
-			}
-			checkpoints[i] = make([]byte, 8)
-		}
-		current := (&raftcmdpb.OrderTechnical{InputsResolutionHash: make([]byte, 32), InputObservations: observations}).SizeVT()
-		candidate := (&raftcmdpb.OrderTechnical{InputCheckpoints: checkpoints}).SizeVT()
-		proposalSize := func(technical *raftcmdpb.OrderTechnical) int {
-			return (&raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{
-				Orders: []*raftcmdpb.Order{{Technical: technical}},
-			}}}).SizeVT()
-		}
-		currentProposal := proposalSize(&raftcmdpb.OrderTechnical{InputsResolutionHash: make([]byte, 32), InputObservations: observations})
-		candidateProposal := proposalSize(&raftcmdpb.OrderTechnical{InputCheckpoints: checkpoints})
-		t.Logf("distinct inputs=%d: technical %d -> %d bytes; proposal %d -> %d bytes", count, current, candidate, currentProposal, candidateProposal)
-	}
-	currentRepeated := (&raftcmdpb.OrderTechnical{InputsResolutionHash: make([]byte, 32), InputObservations: []*raftcmdpb.InputObservation{{Account: "treasury", Asset: "USD/2", ValueHash: make([]byte, 32)}}}).SizeVT()
-	repeated := [][]byte{make([]byte, 8)}
-	candidateRepeated := (&raftcmdpb.OrderTechnical{InputCheckpoints: repeated}).SizeVT()
-	t.Logf("100 repeated reads of one input: current=%d bytes candidate=%d bytes", currentRepeated, candidateRepeated)
-}
-
 type checkpointBenchmarkSource struct{}
 
 func (checkpointBenchmarkSource) Balance(_, _, _ string) (*big.Int, error) {
@@ -151,13 +121,13 @@ send $amt (source = $src destination = @merchant)`
 	if parseErr != nil {
 		b.Fatal(parseErr)
 	}
-	for _, mode := range []string{"observations", "distinct_inputs"} {
+	for _, mode := range []string{"aggregate_hash", "distinct_inputs"} {
 		b.Run(mode, func(b *testing.B) {
 			b.ReportAllocs()
 			for range b.N {
 				store := NewStore(checkpointBenchmarkSource{}, false)
 				var resolver numscriptlib.Store
-				if mode == "observations" {
+				if mode == "aggregate_hash" {
 					recording := NewRecordingStore(store, false)
 					resolver = recording
 					_, resolveErr := SafeResolveDependencies(parsed, context.Background(), nil, resolver)
@@ -165,7 +135,6 @@ send $amt (source = $src destination = @merchant)`
 						b.Fatal(resolveErr)
 					}
 					_ = recording.Hash()
-					_ = recording.Observations()
 				} else {
 					checkpointing := NewCheckpointStore(store, nil, false)
 					resolver = checkpointing

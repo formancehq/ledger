@@ -33,9 +33,8 @@ and stores the first eight bytes of XXH3-128 in
 against the local map and stores no additional digest. Apply repeats the
 resolution through the coverage-gated cache, compares each checkpoint before
 the next dependent query, and rejects a mismatch as
-`STALE_INPUTS_RESOLUTION`. Historical orders keep their existing observation
-or aggregate-hash path. New orders do not carry the old aggregate hash or
-individual observations. The checkpoint field is technical state, excluded
+`STALE_INPUTS_RESOLUTION`. Historical orders keep their existing aggregate-hash path. New orders do not
+carry the old aggregate hash. The checkpoint field is technical state, excluded
 from audit and idempotency business-intent hashes.
 
 ## Alternatives considered

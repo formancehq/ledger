@@ -82,15 +82,13 @@ func TestHashOrders_ExcludesInputsResolutionHash(t *testing.T) {
 		"a DIFFERENT resolution hash (retry re-resolved at a changed balance) must still hash identically")
 }
 
-func TestHashOrders_ExcludesInputObservations(t *testing.T) {
+func TestHashOrders_ExcludesInputCheckpoints(t *testing.T) {
 	t.Parallel()
 	order := &raftcmdpb.Order{
 		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "L"}},
 	}
 	baseline := HashOrders([]*raftcmdpb.Order{order})
-	order.Technical = &raftcmdpb.OrderTechnical{InputObservations: []*raftcmdpb.InputObservation{{
-		Metadata: true, Account: "config", Key: "payout_account", ValueHash: []byte{1, 2, 3},
-	}}}
+	order.Technical = &raftcmdpb.OrderTechnical{InputCheckpoints: [][]byte{{1, 2, 3}}}
 	require.Equal(t, baseline, HashOrders([]*raftcmdpb.Order{order}))
 }
 

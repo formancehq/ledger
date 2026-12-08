@@ -499,7 +499,7 @@ Without this, a batch where order N spends funds order N−1 credits (or reads m
 
 When resolution's outcome depends on a current value (a `meta()`-resolved account, a `balance()`-derived amount), the preloaded key set is correct only for the *admission-time* state. If that value changes before the FSM applies the transaction, the preload set may be wrong.
 
-For new orders, admission records the values resolution reads in a `CheckpointStore` and writes cumulative eight-byte XXH3 digests into the order's technical sub-message. At apply time the FSM re-runs `ResolveDependencies` against a `Store` backed **only** by preloaded cache values (via the coverage-gated `Scope` — no Pebble reads, respecting the hot-path invariant), comparing digests as resolution proceeds. A mismatch returns `ErrStaleInputsResolution` (`Kind=Unavailable`, `codes.Unavailable`, retryable): the client retries, and admission re-resolves against the new values. Historical orders retain the `RecordingStore` aggregate-hash and per-input-observation paths.
+For new orders, admission records the values resolution reads in a `CheckpointStore` and writes cumulative eight-byte XXH3 digests into the order's technical sub-message. At apply time the FSM re-runs `ResolveDependencies` against a `Store` backed **only** by preloaded cache values (via the coverage-gated `Scope` — no Pebble reads, respecting the hot-path invariant), comparing digests as resolution proceeds. A mismatch returns `ErrStaleInputsResolution` (`Kind=Unavailable`, `codes.Unavailable`, retryable): the client retries, and admission re-resolves against the new values. Historical orders retain the `RecordingStore` aggregate-hash path.
 
 New orders carry `OrderTechnical.input_checkpoints`: cumulative eight-byte XXH3 digests
 of the distinct typed keys and values observed so far, including absent
@@ -510,9 +510,9 @@ retryable stale before resolution reaches an undeclared balance; a matching
 prefix followed by an undeclared read remains a fatal admission
 under-declaration. Checkpoint bytes grow with the number of batches that add a
 new key, while repeated reads of the same key add no bytes. Static scripts
-carry none. Older committed entries retain their per-input observations or
-aggregate-hash behavior during replay. Checkpoints are excluded from audit
-and idempotency business-intent hashes.
+carry none. Older committed entries retain their aggregate-hash behavior
+during replay. Checkpoints are excluded from audit and idempotency
+business-intent hashes.
 
 This design uses the first eight bytes of XXH3-128 for each checkpoint.
 XXH3 is non-cryptographic, so the shorter payload increases the chance that

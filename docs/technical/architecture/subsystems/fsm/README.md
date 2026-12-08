@@ -6,7 +6,7 @@ New Numscript orders carry cumulative distinct-input digests in their technical
 payload. Apply compares a digest after each new-key batch and checks repeated
 values before the resolver's next dependent query. A changed
 value is retryable while a matching prefix followed by an undeclared read stays
-fatal. Historical orders retain their per-input observation or aggregate-hash
+fatal. Historical orders retain their aggregate-hash
 path. See
 [coverage-gate.md](coverage-gate.md).
 

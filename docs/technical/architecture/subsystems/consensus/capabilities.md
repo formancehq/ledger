@@ -303,8 +303,7 @@ RC.5 rejects that coverage miss as fatal. New RC.6 orders carry cumulative
 checkpoints for distinct resolution inputs in their technical payload. Apply
 compares each checkpoint during coverage-gated resolution before following a
 changed dependency, returning retryable stale when a value moved. Historical
-orders carrying individual observations retain their pre-resolution checks;
-older orders carrying only the aggregate hash retain that replay path. The
+orders carrying only the aggregate hash retain that replay path. The
 checkpoint payload is the new persisted semantic marker, independent of
 node-local state. The operator drains and stops all RC.5 voters before any RC.6
 voter starts, so mixed-version apply of new marked orders is not supported.

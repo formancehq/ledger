@@ -104,11 +104,10 @@ checks repeated values through the per-order gated Scope before the next
 dependent query. A changed metadata value returns retryable stale
 before resolution can follow it to an undeclared account. With matching
 checkpoints, a later coverage miss is a genuine under-declaration and remains
-fatal. Older orders retain their individual `input_observations` or
-aggregate-hash path on replay. A fixed, always-declared key such as a revert
-target uses its own digest check.
+fatal. Older orders retain their aggregate-hash path on replay. A fixed,
+always-declared key such as a revert target uses its own digest check.
 
-Rejecting on mismatch is not the same as tolerating an under-declaration. A coverage miss must stay what [coverage-gate.md](coverage-gate.md) says it is — an admission bug — so the observation check runs *before* the gate can fire for this cause, and never in place of it.
+Rejecting on mismatch is not the same as tolerating an under-declaration. A coverage miss must stay what [coverage-gate.md](coverage-gate.md) says it is — an admission bug — so the checkpoint check runs *before* the gate can fire for this cause, and never in place of it.
 
 That is a different thing from the `attrCode` → resolver registry described in the next section, which **is** central. Conflating the two is what made the older wording confusing:
 

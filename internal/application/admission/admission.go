@@ -2261,7 +2261,6 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// the historical aggregate hash; static scripts carry no checkpoints.
 			// Technical is shared with the coverage-bits pass.
 			orderTechnical(order).InputsResolutionHash = nil
-			orderTechnical(order).InputObservations = nil
 			orderTechnical(order).InputCheckpoints = discovered.Checkpoints
 
 			// Fold this script's effects into the batch accumulator so a later
