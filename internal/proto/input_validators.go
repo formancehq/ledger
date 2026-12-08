@@ -62,6 +62,7 @@ func (r *inputValidatorRegistry) checkRequired(names []string) error {
 			return &InputValidatorUnavailable{Name: name}
 		}
 	}
+
 	return nil
 }
 
