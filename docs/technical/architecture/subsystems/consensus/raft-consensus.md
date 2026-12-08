@@ -674,10 +674,10 @@ preemption it could hold the lock indefinitely, and the emergency
 
 The preempted call returns an error that wraps both
 `ErrConfChangePreempted` and `context.Canceled`, so gRPC callers receive
-`Unavailable` and may retry. Like any cancelled membership wait, the preempted
-ConfChange may already be in the leader's log and can still commit once the
-force removal restores a quorum. Retrying it reuses the existing idempotency
-checks.
+`Unavailable` and may retry. Cancelling the caller does not remove its
+ConfChange from the leader's log. Force removal shrinks the voter set, so the
+leader alone may become a quorum and commit that entry right away, without a
+waiter. Retrying the call reuses the existing idempotency checks.
 
 Cluster policy holders are not preemptible. The lock stays held until a
 submitted capability activation applies (see [capabilities](capabilities.md)),
@@ -689,6 +689,42 @@ preempted either.
 Preemption is leader-local admission behavior. It changes no Raft entry,
 persisted format, or apply path, so mixed versions still apply committed
 entries identically.
+
+#### Force removal refuses a node targeted by an unapplied ConfChange
+
+A ConfChange left in the leader's log can commit after a force removal: a
+preempted call, a cancelled RPC, a learner auto-promotion, or an entry
+inherited from a previous term. When that entry adds, promotes, or refreshes
+the force-removed node, applying it recreates the voter or learner in Raft and
+the peer row in Pebble while the removal tombstone remains. A promotion of a
+dead learner would then cost the quorum the removal just restored.
+
+Apply cannot skip such an entry: the force-removal tombstone stays local to the
+leader until a snapshot carries it, so followers would apply the same entry
+differently. `ForceRemoveNode` therefore checks before it writes its intent.
+On the orchestrate goroutine, while holding the membership lock, it scans:
+
+1. the WAL from the Raft applied index, which follows FSM application, to its
+   last index, covering committed but unapplied entries from any term;
+2. the entries of the Ready that `processReady` is persisting.
+
+A ConfChange that RawNode holds but no Ready has carried yet is not readable.
+`proposeConfChange` and the stepping of a `MsgApp` carrying a ConfChange set
+`confChangeAwaitingReady`, and handing out the next Ready clears it. While it is
+set, `ForceRemoveNode` keeps the lock and retries every 10 ms.
+
+If an entry adds, promotes, or refreshes the target, the call fails with
+`ErrForceRemovePendingConfChange`, which gRPC maps to `FailedPrecondition`. The
+error names the change type and log index. A pending `RemoveNode` of the target
+does not block the call: Raft ignores removing an absent member, and its
+tombstone uses the same `(nodeID, instanceID)` key, so only the informational
+reason changes.
+
+The refusal does not block recovery. Every ConfChange of the leader targets one
+node, and the target is still a learner until its promotion applies, so it does
+not count toward the quorum. Force-removing the other unreachable voters makes
+the leader a quorum. The pending change then commits and applies, and the
+target can be force-removed afterwards.
 
 ### Why a Partition Cannot Commit Two Histories
 

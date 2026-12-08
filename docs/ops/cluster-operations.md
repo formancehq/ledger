@@ -603,7 +603,18 @@ path cancels it rather than waiting. A capability-reconciler refresh and a
 pending `remove-node` without `--force` are both examples. A cancelled
 `remove-node` call fails with `Unavailable` and can be retried. A pending
 cluster policy activation is not cancelled, so the force path waits for it to
-apply. The force path then:
+apply.
+
+The force path refuses with `FailedPrecondition` while an unapplied membership
+change in the leader's log would add, promote, or refresh the target, for
+example a promotion of the target that was waiting for the lost quorum. If it
+ran, that change could commit right after the removal and make the dead node a
+voter again. The error names the change and its log index. Force-remove the
+other unreachable voters first; the change then applies, and the retry
+succeeds. The Kubernetes operator retries the same node, so a refused node
+blocks its scale-down until you remove the other voters by hand.
+
+The force path then:
 
 1. `ForceRemoveNode` validates the required member identity and durably records it and the removal timestamp in a dedicated, synced Pebble intent key, then directly calls `rawNode.ApplyConfChange()` on the leader, bypassing the Raft log. This immediately recalculates the live quorum and can advance the live commit index before persistence.
 2. The updated `ConfState` is persisted to the WAL snapshot immediately (before the peer row is deleted, so a crash between the two heals to "voter absent, orphan address" rather than "voter present, unreachable")
