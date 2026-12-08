@@ -10,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	ledgerv1alpha1 "github.com/formancehq/ledger/misc/operator/api/v1alpha1"
@@ -59,4 +60,28 @@ func TestBackupCredentialsKeySecretStableAndInjected(t *testing.T) {
 	require.NoError(t, client.Delete(ctx, secret))
 	err := r.reconcileBackupCredentialsKey(ctx, cluster)
 	require.ErrorContains(t, err, "restore the original Secret")
+}
+
+func TestBackupCredentialsKeyMissingWithRetainedStatefulSetResources(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		resource client.Object
+	}{
+		{name: "data PVC", resource: &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "data-ledger-test-0", Namespace: "default"}}},
+		{name: "WAL PVC", resource: &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "wal-ledger-test-0", Namespace: "default"}}},
+		{name: "orphan Pod", resource: &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "ledger-test-0", Namespace: "default"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			scheme := authKeysScheme(t)
+			require.NoError(t, appsv1.AddToScheme(scheme))
+			cluster := &ledgerv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default", UID: types.UID("cluster-uid")}}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, tc.resource).Build()
+			r := &ClusterReconciler{Client: c, Scheme: scheme}
+			err := r.reconcileBackupCredentialsKey(ctx, cluster)
+			require.ErrorContains(t, err, "restore the original Secret")
+		})
+	}
 }

@@ -146,6 +146,48 @@ func (failedResultBody) Read([]byte) (int, error) {
 	return 0, errors.New("temporary result body failure")
 }
 
+type flakyPreparedReads struct {
+	*remoteStorage
+
+	failGet bool
+	reads   int
+}
+
+func (s *flakyPreparedReads) GetFile(ctx context.Context, key string) (io.ReadCloser, error) {
+	if strings.Contains(key, "/remote-jobs/manifest-") {
+		s.reads++
+		if s.reads == 1 {
+			if s.failGet {
+				return nil, errors.New("temporary prepared manifest GET failure")
+			}
+
+			return io.NopCloser(io.MultiReader(strings.NewReader("{"), failedResultBody{})), nil
+		}
+	}
+
+	return s.remoteStorage.GetFile(ctx, key)
+}
+
+func TestCoordinatorRetriesPreparedManifestAfterLeaseTakeover(t *testing.T) {
+	t.Parallel()
+	for _, failGet := range []bool{true, false} {
+		t.Run(map[bool]string{true: "get", false: "body"}[failGet], func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				token := ExecutorLease{JobID: 42, StartIndex: 7, ExecutorNode: 2}
+				storage := &flakyPreparedReads{remoteStorage: newRemoteStorage(), failGet: failGet}
+				report := remoteResult{Token: token, Manifest: &backupinfra.Manifest{Checkpoint: &backupinfra.CheckpointManifest{Files: map[string]backupinfra.CheckpointFile{"CURRENT": {Size: 1, Key: "bucket-test/data/CURRENT.hash"}}}}}
+				require.NoError(t, writeRemoteResult(t.Context(), storage.remoteStorage, "bucket-test", report))
+				ref, err := readRemoteResultReference(t.Context(), storage.remoteStorage, "bucket-test", token)
+				require.NoError(t, err)
+				require.NoError(t, retryRemoteManifest(t.Context(), storage, "bucket-test", ref))
+				require.NotNil(t, ref.Manifest)
+				require.Equal(t, 2, storage.reads)
+			})
+		})
+	}
+}
+
 func (s *flakyCoordinatorReads) GetVersionedFile(ctx context.Context, key string) (io.ReadCloser, string, error) {
 	if strings.HasSuffix(key, ".heartbeat") {
 		s.heartbeatReads++

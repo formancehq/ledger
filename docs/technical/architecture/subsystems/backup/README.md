@@ -45,7 +45,10 @@ missing object or failed check prevents publication. It then proposes
 checks the result token and prepared-manifest reference, takes over the remote
 lease, then downloads and verifies the manifest while it owns the liveness
 marker. A slow manifest download cannot expire the follower lease. The
-coordinator remains live until publication and terminal apply finish. A stale
+coordinator retries transient manifest GET and body-read failures for up to
+45 seconds after the first failed read, while invalid references, hash mismatches, and
+malformed manifests fail immediately. It remains live until publication and
+terminal apply finish. A stale
 orphan `Fail` submitted after `PublishIntent` is a proposal rejection, not an
 FSM failure. Transient result or heartbeat read errors, including errors while
 streaming the result body, are retried while the

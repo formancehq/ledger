@@ -1485,8 +1485,11 @@ random 32-byte key and injects `BACKUP_CREDENTIALS_KEY` into every Ledger pod,
 including TLS-disabled clusters. Outside the operator, set the same
 `--backup-credentials-key` (64 hex characters) on every node. The server
 rejects credential-bearing backups when the key is missing or malformed.
-Preserve the operator Secret across upgrades and recovery. Credential-bearing
-Starts require `SealedBackupCredentials` capability ID 8. Older plaintext
+Preserve the operator Secret across upgrades and recovery. If the Secret is
+lost while the StatefulSet, its Pods, or its PVCs remain,
+restore the original Secret before reconciling; the operator refuses to
+generate a replacement key for retained cluster state.
+Credential-bearing Starts require `SealedBackupCredentials` capability ID 8. Older plaintext
 credential envelopes are unsupported. Azure backups can run on a
 follower. Without an explicit Azure account key, configure working ambient
 Azure authentication on every eligible executor node. The first backup for an

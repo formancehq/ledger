@@ -12,6 +12,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	ledgerv1alpha1 "github.com/formancehq/ledger/misc/operator/api/v1alpha1"
@@ -38,7 +39,29 @@ func (r *ClusterReconciler) reconcileBackupCredentialsKey(ctx context.Context, l
 					}
 				}
 			}
-		} else if !apierrors.IsNotFound(err) {
+		} else if apierrors.IsNotFound(err) {
+			// The StatefulSet can be temporarily absent during recreation while
+			// its Pods or PVCs still hold Raft state sealed with the old key.
+			name := resourceName(ledger.Name)
+			pods := &corev1.PodList{}
+			if err := r.storageAPIReader().List(ctx, pods, client.InNamespace(ledger.Namespace)); err != nil {
+				return fmt.Errorf("listing Pods before creating backup credentials key: %w", err)
+			}
+			for _, pod := range pods.Items {
+				if hasStatefulSetOrdinal(pod.Name, name) {
+					return errors.New("backup credentials key Secret is missing while cluster Pods remain; restore the original Secret")
+				}
+			}
+			claims := &corev1.PersistentVolumeClaimList{}
+			if err := r.storageAPIReader().List(ctx, claims, client.InNamespace(ledger.Namespace)); err != nil {
+				return fmt.Errorf("listing PVCs before creating backup credentials key: %w", err)
+			}
+			for _, claim := range claims.Items {
+				if hasStatefulSetOrdinal(claim.Name, "wal-"+name) || hasStatefulSetOrdinal(claim.Name, "data-"+name) {
+					return errors.New("backup credentials key Secret is missing while cluster PVCs remain; restore the original Secret")
+				}
+			}
+		} else {
 			return fmt.Errorf("checking StatefulSet before creating backup credentials key: %w", err)
 		}
 	} else if err != nil {

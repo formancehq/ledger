@@ -518,7 +518,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 					}
 				}
 				if runErr == nil {
-					runErr = loadRemoteManifest(runCtx, storage, dst.GetBucketId(), report)
+					runErr = retryRemoteManifest(runCtx, storage, dst.GetBucketId(), report)
 				}
 				if runErr == nil && report.Error != "" {
 					runErr = fmt.Errorf("remote backup executor: %s", report.Error)

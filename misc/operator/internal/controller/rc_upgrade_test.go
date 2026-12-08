@@ -215,6 +215,9 @@ func TestReconcileRejectsSkippedRCWhenStatefulSetIsBeingRecreated(t *testing.T) 
 
 	cluster.Spec.Image.Tag = "v3.0.0-rc.1"
 	require.NoError(t, c.Update(ctx, cluster))
+	// An orphan Pod proves persisted cluster state may remain. Supply the
+	// original backup key before recreating its StatefulSet.
+	require.NoError(t, c.Create(ctx, fixtureBackupKeySecret(cluster)))
 	_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
 	require.NoError(t, err)
 	require.NoError(t, c.Get(ctx, stsKey, sts))

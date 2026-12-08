@@ -100,6 +100,34 @@ func loadRemoteManifest(ctx context.Context, storage backupinfra.Storage, bucket
 	return nil
 }
 
+// retryRemoteManifest runs only after the coordinator takes ownership of the
+// completed remote lease. A transient object-store read must not discard a
+// valid result, while invalid references and bytes fail immediately.
+func retryRemoteManifest(ctx context.Context, storage backupinfra.Storage, bucketID string, result *remoteResult) error {
+	err := loadRemoteManifest(ctx, storage, bucketID, result)
+	if err == nil || errors.Is(err, errInvalidRemoteResult) {
+		return err
+	}
+	// The first read may legitimately stream a large manifest for longer than
+	// the remote lease. The coordinator owns the job now, so bound only the
+	// retry window after a transient failure.
+	retryCtx, cancel := context.WithTimeout(ctx, remoteLeaseTimeout)
+	defer cancel()
+	ticker := time.NewTicker(remotePollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-retryCtx.Done():
+			return fmt.Errorf("prepared manifest remained unreadable: %w (last read: %w)", retryCtx.Err(), err)
+		case <-ticker.C:
+		}
+		err = loadRemoteManifest(retryCtx, storage, bucketID, result)
+		if err == nil || errors.Is(err, errInvalidRemoteResult) {
+			return err
+		}
+	}
+}
+
 func readRemoteResult(ctx context.Context, storage backupinfra.Storage, bucketID string, token ExecutorLease) (*remoteResult, error) {
 	result, err := readRemoteResultReference(ctx, storage, bucketID, token)
 	if err != nil || result == nil {
