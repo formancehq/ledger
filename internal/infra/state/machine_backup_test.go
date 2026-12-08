@@ -21,6 +21,39 @@ func TestBackupHistoryLimitUsesCommittedCapabilityAndPolicy(t *testing.T) {
 	require.Equal(t, DefaultBackupHistoryLimit, fsm.backupHistoryLimit())
 }
 
+func TestBackupStartPreparedBeforeActivationIsFencedAtApply(t *testing.T) {
+	t.Parallel()
+	fsm, store, _ := newTestMachine(t)
+	dst := &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "objects"}}}
+	start := func(id uint64, marked bool) *raftcmdpb.Proposal {
+		p := &raftcmdpb.Proposal{Id: id, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: id, Destination: dst, ExecutorNodeId: 7}}}}}}}
+		if marked {
+			p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
+		}
+
+		return p
+	}
+	apply := func(index uint64, p *raftcmdpb.Proposal) error {
+		t.Helper()
+		applied, err := fsm.ApplyEntries(t.Context(), store, makeEntry(t, index, p))
+		require.NoError(t, err)
+
+		return applied.Results[0].Error
+	}
+
+	// This proposal is built while the capability is still inactive, then
+	// held until after a new-mode backup has started and completed.
+	stale := start(10, false)
+	require.NoError(t, apply(1, &raftcmdpb.Proposal{Id: 1, Payload: &raftcmdpb.Proposal_CapabilityActivation{CapabilityActivation: &commonpb.CapabilityActivation{Id: uint32(capabilities.BackupNodeAffinity), Active: true}}}))
+	require.NoError(t, apply(2, start(11, true)))
+	require.NoError(t, apply(3, &raftcmdpb.Proposal{Id: 12, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{JobId: 11}}}}}}}))
+	require.Nil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst))
+	require.ErrorIs(t, apply(4, stale), ErrBackupLegacyStartAfterActivation)
+	require.Nil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst), "rejected Start must not reserve a job or trigger storage work")
+	// A rejection is per-proposal, so subsequent new-mode Starts still work.
+	require.NoError(t, apply(5, start(13, true)))
+}
+
 func TestBackupOrphanFailAndPublicationIntentApplyInEitherOrder(t *testing.T) {
 	t.Parallel()
 	for _, intentFirst := range []bool{true, false} {

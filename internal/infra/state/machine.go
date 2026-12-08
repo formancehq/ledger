@@ -1496,7 +1496,8 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		if errors.Is(err, ErrBackupInProgress) ||
 			errors.Is(err, ErrBackupJobIDCollision) ||
 			errors.Is(err, ErrBackupJobNotFound) ||
-			errors.Is(err, ErrBackupPublicationMustBeFenced) {
+			errors.Is(err, ErrBackupPublicationMustBeFenced) ||
+			errors.Is(err, ErrBackupLegacyStartAfterActivation) {
 			return &ApplyResult{
 				ProposalID: proposal.GetId(),
 				Error:      err,

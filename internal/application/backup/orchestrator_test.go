@@ -160,6 +160,25 @@ func TestProposalBuilders_Full(t *testing.T) {
 	require.Equal(t, "boom", fail.GetMessage())
 }
 
+func TestLocalFullBackupStartDeclaresAffinityOnlyInNewMode(t *testing.T) {
+	t.Parallel()
+	for _, newMode := range []bool{false, true} {
+		t.Run(map[bool]string{false: "legacy", true: "affinity"}[newMode], func(t *testing.T) {
+			t.Parallel()
+			capture := &proposalCapture{}
+			o := newOrchestrator(recordingProposer(t, capture, state.ErrBackupInProgress), nil)
+			_, err := o.runFullOnce(t.Context(), testDestination(), nil, nil, nil, "", o.nodeID, newMode)
+			require.ErrorIs(t, err, state.ErrBackupInProgress)
+			require.Len(t, capture.all(), 1)
+			if newMode {
+				require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, capture.all()[0].GetRequiredCapabilities())
+			} else {
+				require.Empty(t, capture.all()[0].GetRequiredCapabilities())
+			}
+		})
+	}
+}
+
 // Old RC incremental jobs still need a Fail order to release their persisted
 // destination reservation during a rolling upgrade.
 func TestIncrementalFailBuildsLegacyOrder(t *testing.T) {

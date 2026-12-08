@@ -460,6 +460,13 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 	// proposeTechnical's apply-error wrapping (%w), so errors.Is at
 	// the caller still recognises them.
 	start := fullStart(jobID, dst, executor)
+	if inventoryMode || executor != o.nodeID {
+		unmarked := start
+		start = func(p *raftcmdpb.Proposal) {
+			unmarked(p)
+			p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
+		}
+	}
 	if len(typed) != 0 && typed[0] != nil && (executor != o.nodeID || inventoryMode) {
 		sealed, err := o.credentialCipher.seal(jobID, typed[0])
 		if err != nil {
@@ -469,7 +476,6 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 		start = func(p *raftcmdpb.Proposal) {
 			unmarked(p)
 			p.GetBatch().GetTechnicalUpdates()[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetStart().Credentials = sealed.CloneVT()
-			p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
 			p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.SealedBackupCredentials))
 		}
 	}
@@ -478,9 +484,6 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 		start = func(p *raftcmdpb.Proposal) {
 			unmarked(p)
 			p.GetBatch().GetTechnicalUpdates()[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetStart().RemoteExecution = true
-			if !slices.Contains(p.GetRequiredCapabilities(), uint32(capabilities.BackupNodeAffinity)) {
-				p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
-			}
 		}
 	}
 	if err := o.proposeAndWait(runCtx, start); err != nil {

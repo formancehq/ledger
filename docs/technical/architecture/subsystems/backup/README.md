@@ -138,6 +138,11 @@ Before capability activation, completion orders retain the legacy fields and
 omit upload counters. Direct object-store publication uses a conditional
 manifest write even on that path, so a delayed legacy-mode request cannot
 overwrite a newer restore point after leadership changes.
+Every new full-backup Start declares `BackupNodeAffinity`, including a Start
+executed locally on the leader. Once activation applies, the FSM rejects an
+unmarked full-backup Start before reserving a job. This fences a request that
+selected the legacy path before activation but reached Raft afterwards; it
+cannot upload or prune objects under the legacy publication protocol.
 
 The leader's remote lease is identified by the existing
 `(job_id, started_at_applied_index, executor_node_id)` tuple. The heartbeat

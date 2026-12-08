@@ -125,9 +125,12 @@ It also gates pruning of terminal backup history under the committed
 to retain the records they already know how to write. A policy without that
 field uses the deterministic default of 100 after activation.
 Until then, backups remain leader-local with the released Raft job encoding.
-A remote `BackupOrder.Start` declares ID 7 and sets `remote_execution=true`,
-authorizing only the named follower to prepare the checkpoint after durable
-local application. An absent or false mode retains leader-local behavior. The
+A new-mode `BackupOrder.Start` declares ID 7 even when the leader executes it
+locally. A remote Start also sets `remote_execution=true`, authorizing only the
+named follower to prepare the checkpoint after durable local application.
+An absent or false remote mode retains leader-local execution. Once ID 7 is
+active, apply rejects an unmarked full-backup Start so a legacy request queued
+before activation cannot publish outside the Raft protocol. The
 legacy Start may carry plaintext provider credentials in the typed envelope; the
 active job retains them only until its terminal transition.
 The leader reads committed activation before choosing the backup path. An

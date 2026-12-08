@@ -9,6 +9,11 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
+// ErrBackupLegacyStartAfterActivation rejects a Start prepared before the
+// affinity protocol activated but ordered after activation. Such a runner
+// would publish and prune outside the Raft publication protocol.
+var ErrBackupLegacyStartAfterActivation = errors.New("backup: legacy start after backup affinity activation")
+
 // applyBackupOrder dispatches one full-backup lifecycle order against the
 // FSM-managed BackupJobsState. Per-job rejections — destination already
 // running, wrong job_id, job_id already used on another destination —
