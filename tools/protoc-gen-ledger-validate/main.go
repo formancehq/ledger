@@ -406,12 +406,12 @@ func generate(gen *protogen.Plugin) error {
 			}
 			if len(fields) > 0 || len(mapKeys) > 0 || len(oneofs) > 0 || len(nestedFields) > 0 || custom != "" || utf8Rule != nil {
 				for _, field := range message.Fields {
-					if field.GoName == "ValidateInput" || field.GoName == "ValidateInputLocal" || field.GoName == "ValidateInputWith" {
+					if field.GoName == "ValidateInput" || field.GoName == "ValidateInputLocal" {
 						return fmt.Errorf("%s: field name collides with generated %s method", field.Desc.FullName(), field.GoName)
 					}
 				}
 				for _, oneof := range message.Oneofs {
-					if !oneof.Desc.IsSynthetic() && (oneof.GoName == "ValidateInput" || oneof.GoName == "ValidateInputLocal" || oneof.GoName == "ValidateInputWith") {
+					if !oneof.Desc.IsSynthetic() && (oneof.GoName == "ValidateInput" || oneof.GoName == "ValidateInputLocal") {
 						return fmt.Errorf("%s: oneof name collides with generated %s method", oneof.Desc.FullName(), oneof.GoName)
 					}
 				}
@@ -579,32 +579,27 @@ func generate(gen *protogen.Plugin) error {
 			}
 			g.P("return nil")
 			g.P("}")
-			registryType := g.QualifiedGoIdent(protogen.GoIdent{GoName: "InputValidators", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"})
 			errorType := g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidationError", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"})
 			if len(item.nested) == 0 && item.custom == "" {
-				g.P("// ValidateInputWith checks this message with an explicit validator registry.")
-				g.P("func (m *", item.message.GoIdent.GoName, ") ValidateInputWith(_ ", registryType, ") ", errorType, " { return m.ValidateInput() }")
 				continue
 			}
-			g.P("// ValidateInput checks this message without registered custom validators.")
-			g.P("func (m *", item.message.GoIdent.GoName, ") ValidateInput() ", errorType, " { return m.ValidateInputWith(", registryType, "{}) }")
-			g.P("// ValidateInputWith checks this message and selected child messages with registered validators.")
-			g.P("func (m *", item.message.GoIdent.GoName, ") ValidateInputWith(validators ", registryType, ") ", errorType, " {")
+			g.P("// ValidateInput checks this message and selected child messages with registered validators.")
+			g.P("func (m *", item.message.GoIdent.GoName, ") ValidateInput() ", errorType, " {")
 			g.P("if err := m.ValidateInputLocal(); err != nil { return err }")
 			g.P("if m == nil { return nil }")
 			if item.custom != "" {
-				g.P("if err := validators.Validate(", item.message.GoIdent.GoName, "InputValidator, m); err != nil { return err }")
+				g.P("if err := ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "ValidateRegisteredInput", GoImportPath: "github.com/formancehq/ledger/v3/internal/proto"}), "(", item.message.GoIdent.GoName, "InputValidator, m); err != nil { return err }")
 			}
 			for _, field := range item.nested {
 				if field.Desc.IsMap() {
 					g.P("for _, key := range ", g.QualifiedGoIdent(protogen.GoIdent{GoName: "Sorted", GoImportPath: "slices"}), "(", g.QualifiedGoIdent(protogen.GoIdent{GoName: "Keys", GoImportPath: "maps"}), "(m.Get", field.GoName, "())) {")
-					g.P("if child := m.Get", field.GoName, "()[key]; child != nil { if err := child.ValidateInputWith(validators); err != nil { return err } }")
+					g.P("if child := m.Get", field.GoName, "()[key]; child != nil { if err := child.ValidateInput(); err != nil { return err } }")
 				} else if field.Desc.IsList() {
 					g.P("for _, child := range m.Get", field.GoName, "() {")
-					g.P("if err := child.ValidateInputWith(validators); err != nil { return err }")
+					g.P("if err := child.ValidateInput(); err != nil { return err }")
 				} else {
 					g.P("if child := m.Get", field.GoName, "(); child != nil {")
-					g.P("if err := child.ValidateInputWith(validators); err != nil { return err }")
+					g.P("if err := child.ValidateInput(); err != nil { return err }")
 				}
 				g.P("}")
 			}

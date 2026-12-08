@@ -66,7 +66,7 @@ accounting rule. Only the policy committed at apply determines the outcome.
 ## Where the limits are enforced
 
 **Public admission** validates metadata shape, including key characters and
-NUL restrictions, through `Order.ValidateInputWith` and its domain-registered
+NUL restrictions, through `Order.ValidateInput` and its domain-registered
 custom handler. It prepares coverage and submits the ordinary business proposal
 without deciding mutable cluster-policy ceilings.
 The existing FSM handlers evaluate them after idempotency lookup. This covers

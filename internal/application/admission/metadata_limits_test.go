@@ -388,7 +388,7 @@ func TestMetadataWalkCoversTheSamePayloadForSizeAndShape(t *testing.T) {
 			},
 		},
 	})
-	require.ErrorIs(t, dirty.ValidateInputWith(domain.AdmissionInputValidators()), domain.ErrMetadataKeyInvalidChar)
+	require.ErrorIs(t, dirty.ValidateInput(), domain.ErrMetadataKeyInvalidChar)
 }
 
 // A nil per-account map carries nothing; it is skipped rather than reported, and
@@ -461,7 +461,7 @@ func TestValidateOrderMetadataShapeSelectsStableKey(t *testing.T) {
 		"a": metadataStringValue("invalid\x00"),
 	})
 	for range 100 {
-		err := order.ValidateInputWith(domain.AdmissionInputValidators())
+		err := order.ValidateInput()
 		serializable, ok := err.(domain.SerializableError)
 		require.True(t, ok)
 		require.Equal(t, "a", domain.FailureFactsOf(serializable).Facts["key"])

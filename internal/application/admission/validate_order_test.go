@@ -49,10 +49,8 @@ func TestGeneratedOrderRecursiveValidation(t *testing.T) {
 	ledger := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 		Ledger: "ledger", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{}},
 	}}}
-	var unavailable *proto.InputValidatorUnavailable
-	require.ErrorAs(t, ledger.ValidateInput(), &unavailable)
 	var actionRequired *proto.ApplyOrderDataRequired
-	require.ErrorAs(t, ledger.ValidateInputWith(domain.AdmissionInputValidators()), &actionRequired)
+	require.ErrorAs(t, ledger.ValidateInput(), &actionRequired)
 	require.NoError(t, ledger.ValidateInputLocal())
 
 	system := &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
@@ -61,7 +59,7 @@ func TestGeneratedOrderRecursiveValidation(t *testing.T) {
 		}},
 	}}}
 	var invalidURL *proto.SinkNatsUrlInvalid
-	require.ErrorAs(t, system.ValidateInputWith(domain.AdmissionInputValidators()), &invalidURL)
+	require.ErrorAs(t, system.ValidateInput(), &invalidURL)
 	require.ErrorAs(t, validateOrder(system), &invalidURL)
 }
 
@@ -105,7 +103,7 @@ func TestGeneratedMirrorSourceRecursiveValidation(t *testing.T) {
 					Mode: commonpb.LedgerMode_LEDGER_MODE_MIRROR, MirrorSource: tc.src,
 				}},
 			}}}
-			for _, err := range []error{order.ValidateInputWith(admissionInputValidators), validateOrder(order)} {
+			for _, err := range []error{order.ValidateInput(), validateOrder(order)} {
 				var field *proto.FieldError
 				require.ErrorAs(t, err, &field)
 				require.Equal(t, tc.code, field.Code)
@@ -196,23 +194,23 @@ func TestGeneratedLedgerApplyOrderRecursiveValidation(t *testing.T) {
 	}}}
 	require.NoError(t, apply.ValidateInputLocal())
 	var missingAmount *proto.PostingAmountRequired
-	require.ErrorAs(t, apply.ValidateInputWith(admissionInputValidators), &missingAmount)
+	require.ErrorAs(t, apply.ValidateInput(), &missingAmount)
 
 	apply.GetCreateTransaction().Reference = strings.Repeat("r", domain.MaxTransactionReferenceLength+1)
 	var longReference *proto.TransactionReferenceTooLong
-	require.ErrorAs(t, apply.ValidateInputWith(admissionInputValidators), &longReference)
+	require.ErrorAs(t, apply.ValidateInput(), &longReference)
 
 	apply.GetCreateTransaction().Reference = ""
 	apply.GetCreateTransaction().Postings[1].Amount = &commonpb.Uint256{}
-	require.NoError(t, apply.ValidateInputWith(admissionInputValidators))
+	require.NoError(t, apply.ValidateInput())
 	apply.GetCreateTransaction().Postings[1] = nil
 	var emptyAddress *proto.AccountAddressEmpty
-	require.ErrorAs(t, apply.ValidateInputWith(admissionInputValidators), &emptyAddress)
+	require.ErrorAs(t, apply.ValidateInput(), &emptyAddress)
 
 	// A nil selected payload satisfies oneof presence but the custom content
 	// validator rejects it before recursion.
 	apply.Data = &raftcmdpb.LedgerApplyOrder_CreateTransaction{}
-	require.ErrorIs(t, apply.ValidateInputWith(admissionInputValidators), domain.ErrEmptyTransaction)
+	require.ErrorIs(t, apply.ValidateInput(), domain.ErrEmptyTransaction)
 }
 
 func TestGeneratedInputByteLimitBoundaries(t *testing.T) {
@@ -1921,9 +1919,7 @@ func TestValidateOrder_PreparedQueryRejectsLogIdWithoutCondition(t *testing.T) {
 			},
 		}}}
 		require.ErrorContains(t, validateOrder(create), "logId condition has no value", "create %s", name)
-		require.ErrorContains(t, create.ValidateInputWith(admissionInputValidators), "logId condition has no value", "generated create %s", name)
-		var missing *proto.InputValidatorUnavailable
-		require.ErrorAs(t, create.ValidateInput(), &missing)
+		require.ErrorContains(t, create.ValidateInput(), "logId condition has no value", "generated create %s", name)
 
 		update := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_UpdatePreparedQuery{
@@ -1931,7 +1927,7 @@ func TestValidateOrder_PreparedQueryRejectsLogIdWithoutCondition(t *testing.T) {
 			},
 		}}}
 		require.ErrorContains(t, validateOrder(update), "logId condition has no value", "update %s", name)
-		require.ErrorContains(t, update.ValidateInputWith(domain.AdmissionInputValidators()), "logId condition has no value", "generated update %s", name)
+		require.ErrorContains(t, update.ValidateInput(), "logId condition has no value", "generated update %s", name)
 	}
 }
 

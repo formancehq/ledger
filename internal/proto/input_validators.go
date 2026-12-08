@@ -2,7 +2,7 @@ package proto
 
 import (
 	"fmt"
-	"maps"
+	"sync"
 
 	googleproto "google.golang.org/protobuf/proto"
 )
@@ -10,34 +10,53 @@ import (
 // InputValidator checks an admission-only property of a protobuf message.
 type InputValidator func(googleproto.Message) ValidationError
 
-// InputValidators is an immutable registry passed through generated validators.
-// Construction copies the supplied map so callers cannot change its handlers
-// while a request is being validated.
-type InputValidators struct {
+// inputValidatorRegistry is populated by the packages that own custom input
+// rules during initialization. Its first custom-hook invocation seals
+// registration, so a request cannot observe a partially updated set of handlers.
+type inputValidatorRegistry struct {
+	mu       sync.Mutex
 	handlers map[string]InputValidator
+	sealed   bool
 }
 
-func NewInputValidators(handlers map[string]InputValidator) InputValidators {
-	handlerCopy := make(map[string]InputValidator, len(handlers))
-	maps.Copy(handlerCopy, handlers)
+var registeredInputValidators inputValidatorRegistry
 
-	return InputValidators{handlers: handlerCopy}
+// RegisterInputValidator installs a custom admission rule. Call it from the
+// owning package's init function. Duplicate, nil, and late registrations are
+// programming errors and panic rather than changing validation at runtime.
+func RegisterInputValidator(name string, handler InputValidator) {
+	registeredInputValidators.register(name, handler)
 }
 
-// With returns a new registry containing one additional handler. The receiver
-// remains unchanged, so subsystem-specific validators can extend shared ones.
-func (v InputValidators) With(name string, handler InputValidator) InputValidators {
-	handlers := make(map[string]InputValidator, len(v.handlers)+1)
-	maps.Copy(handlers, v.handlers)
-	handlers[name] = handler
-
-	return InputValidators{handlers: handlers}
+func (r *inputValidatorRegistry) register(name string, handler InputValidator) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.sealed {
+		panic("input validator registration after validation")
+	}
+	if name == "" || handler == nil {
+		panic("input validator name and handler are required")
+	}
+	if r.handlers[name] != nil {
+		panic(fmt.Sprintf("input validator %q is already registered", name))
+	}
+	if r.handlers == nil {
+		r.handlers = make(map[string]InputValidator)
+	}
+	r.handlers[name] = handler
 }
 
-// Validate invokes a registered hook. Missing hooks are server configuration
-// errors, never successful validation of client input.
-func (v InputValidators) Validate(name string, message googleproto.Message) ValidationError {
-	handler := v.handlers[name]
+// ValidateRegisteredInput invokes a registered hook. Missing hooks are server
+// configuration errors, never successful validation of client input.
+func ValidateRegisteredInput(name string, message googleproto.Message) ValidationError {
+	return registeredInputValidators.validate(name, message)
+}
+
+func (r *inputValidatorRegistry) validate(name string, message googleproto.Message) ValidationError {
+	r.mu.Lock()
+	r.sealed = true
+	handler := r.handlers[name]
+	r.mu.Unlock()
 	if handler == nil {
 		return &InputValidatorUnavailable{Name: name}
 	}
