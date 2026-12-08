@@ -20,17 +20,17 @@ var ErrConfChangePreempted = errors.New("membership change preempted by force re
 // cancelling the current holder and retrying the lock.
 const preemptPollInterval = 10 * time.Millisecond
 
-// Coordinator serializes Raft membership changes with cluster policy updates.
-// Its lock is held until a proposed policy has applied.
-//
-// Consensus-based membership changes hold the lock until their ConfChange
-// commits, which never happens without a quorum. They acquire it through
-// LockPreemptible so the emergency force path, which must work without a
-// quorum, can cancel them with LockPreempting instead of queueing behind them.
-// Cluster policy holders are not cancelled: emergency removal may pass one
-// while preserving its fence for ordinary membership changes.
+// Coordinator serializes ordinary Raft membership changes with cluster policy
+// updates. ordinaryMu spans the result wait; Mutex spans admission only.
+// Emergency removal can pass an ordinary wait without cancelling its caller.
+// A submitted cluster policy keeps both fences until apply; emergency removal
+// may pass it while preserving its fence for ordinary membership changes.
 type Coordinator struct {
 	sync.Mutex
+
+	// ordinaryMu is the logical membership reservation. Waiting for Raft never
+	// holds Mutex, so emergency removal can pass an unresolved proposal.
+	ordinaryMu sync.Mutex
 
 	stateMu              sync.Mutex
 	forceRemovalMu       sync.Mutex
@@ -47,6 +47,39 @@ type Coordinator struct {
 	// holder, or nil when the lock is free or held by a non-preemptible owner.
 	holderMu sync.Mutex
 	preempt  context.CancelCauseFunc
+}
+
+// AcquireOrdinary reserves the next consensus membership operation. The caller
+// releases this reservation only after its result or cancellation is known.
+func (c *Coordinator) AcquireOrdinary(ctx context.Context) (func(), error) {
+	for !c.ordinaryMu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(preemptPollInterval):
+		}
+	}
+
+	return c.ordinaryMu.Unlock, nil
+}
+
+// TryLockOrdinary is for short maintenance and automatic promotion sections.
+func (c *Coordinator) TryLockOrdinary() bool {
+	if !c.ordinaryMu.TryLock() {
+		return false
+	}
+	if !c.TryLock() {
+		c.ordinaryMu.Unlock()
+
+		return false
+	}
+
+	return true
+}
+
+func (c *Coordinator) UnlockOrdinary() {
+	c.Unlock()
+	c.ordinaryMu.Unlock()
 }
 
 // LockPreemptible acquires the lock for a consensus-based membership change.
@@ -99,6 +132,10 @@ func (c *Coordinator) Configure(waitForPriorMembership func(context.Context) err
 }
 
 func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.Future[state.ApplyResult]), error) {
+	releaseOrdinary, err := c.AcquireOrdinary(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for {
 		if c.TryLock() {
 			c.stateMu.Lock()
@@ -113,6 +150,8 @@ func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.F
 		}
 		select {
 		case <-ctx.Done():
+			releaseOrdinary()
+
 			return nil, ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
@@ -120,21 +159,26 @@ func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.F
 	if c.waitForPriorMembership != nil {
 		if err := c.waitForPriorMembership(ctx); err != nil {
 			c.finishPolicy()
+			releaseOrdinary()
 
 			return nil, err
 		}
 	}
 
-	return c.releaseAfter, nil
+	return func(future *futures.Future[state.ApplyResult]) {
+		c.releaseAfter(future, releaseOrdinary)
+	}, nil
 }
 
-func (c *Coordinator) releaseAfter(future *futures.Future[state.ApplyResult]) {
+func (c *Coordinator) releaseAfter(future *futures.Future[state.ApplyResult], releaseOrdinary func()) {
 	if future == nil {
 		c.finishPolicy()
+		releaseOrdinary()
 
 		return
 	}
 	go func() {
+		defer releaseOrdinary()
 		defer c.finishPolicy()
 		waitCtx, cancel := context.WithCancel(context.Background())
 		defer cancel()

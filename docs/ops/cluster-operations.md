@@ -597,11 +597,11 @@ off-cluster backup instead. See
 
 **How it works:**
 
-`ForceRemoveNode` first takes the membership lock. If a consensus-based
-membership change holds that lock while waiting for the lost quorum, the force
-path cancels it rather than waiting. A capability-reconciler refresh and a
-pending `remove-node` without `--force` are both examples. A cancelled
-`remove-node` call fails with `Unavailable` and can be retried. A pending
+`ForceRemoveNode` takes the short membership admission lock. A consensus-based
+change waiting for the lost quorum keeps its own result waiter and an ordinary
+operation reservation, but releases that lock. The force path can restore
+quorum while a capability-reconciler refresh or normal `remove-node` waits;
+the original call can then commit and finish. A pending
 cluster policy activation is not cancelled: the force path can pass it while
 retaining its fence for ordinary membership changes and WAL maintenance. If
 the policy applies during force removal, its fence remains held until removal

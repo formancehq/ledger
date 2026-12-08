@@ -464,3 +464,17 @@ the coordinated restart. A future feature must register a stable activation ID,
 stamp its final persisted proposals, and provide deterministic replay semantics.
 The generic pending-admission fence already covers all audited order batches;
 features must not add a separate activation switch.
+
+## Membership wait separation
+
+Ordinary membership operations now retain a leader-local reservation while
+waiting for their correlated ConfChange to commit and apply, but release the
+short admission lock after dispatch. Emergency force removal can pass that
+wait and restore quorum without cancelling the original caller. Cluster-policy
+activation still waits for earlier membership apply before submission and
+fences later ordinary membership until its own apply; emergency removal may
+pass a submitted policy while preserving that fence. The admission policy is
+always derived from committed state. This changes neither ConfChange bytes,
+policy records, persisted formats, nor deterministic FSM apply, so old and new
+voters interpret the same committed entries during a rolling upgrade. No new
+capability ID or service protocol revision is required.

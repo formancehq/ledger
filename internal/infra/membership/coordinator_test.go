@@ -102,6 +102,33 @@ func TestLockPreemptibleUnlockClearsHolder(t *testing.T) {
 	})
 }
 
+func TestOrdinaryReservationLetsForcePassButFencesPolicy(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		var c Coordinator
+		releaseOrdinary, err := c.AcquireOrdinary(t.Context())
+		require.NoError(t, err)
+		require.False(t, c.TryLockOrdinary())
+
+		// The admission lock is free while the ordinary operation waits for
+		// Raft. Emergency removal can use it without cancelling that waiter.
+		releaseForce, err := c.AcquireForceRemoval(t.Context())
+		require.NoError(t, err)
+		releaseForce()
+
+		policyCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err = c.AcquireClusterPolicy(policyCtx)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+
+		releaseOrdinary()
+		policyRelease, err := c.AcquireClusterPolicy(t.Context())
+		require.NoError(t, err)
+		policyRelease(nil)
+	})
+}
+
 func TestForceRemovalPassesPendingPolicyWithoutReleasingItsFence(t *testing.T) {
 	for _, policyCompletesFirst := range []bool{false, true} {
 		t.Run(map[bool]string{false: "removal completes first", true: "policy completes first"}[policyCompletesFirst], func(t *testing.T) {

@@ -15,10 +15,8 @@ import (
 )
 
 // A consensus-based membership change waiting for a lost quorum must not block
-// the emergency force path that restores the quorum. Before preemption, the
-// capability activation reconciler's RefreshSelfMembership held confChangeMu
-// with no deadline and ForceRemoveNode queued behind it forever.
-func TestForceRemoveNodePreemptsPendingConfChange(t *testing.T) {
+// the emergency force path that restores the quorum.
+func TestForceRemoveNodePassesPendingConfChange(t *testing.T) {
 	t.Parallel()
 
 	// Real time: a goroutine blocked on sync.Mutex is not durably blocked, so a
@@ -57,9 +55,11 @@ func TestForceRemoveNodePreemptsPendingConfChange(t *testing.T) {
 	})
 
 	// The caller has no deadline, like the reconciler's worker context.
+	pendingCtx, cancelPending := context.WithCancel(context.Background())
+	defer cancelPending()
 	pendingErr := make(chan error, 1)
 	go func() {
-		pendingErr <- n.retryConfChange(context.Background(), "pending-refresh", 1, "RefreshMembership",
+		pendingErr <- n.retryConfChange(pendingCtx, "pending-refresh", 1, "RefreshMembership",
 			[]raftpb.ConfChangeType{raftpb.ConfChangeUpdateNode},
 			func() error { return nil }, nil)
 	}()
@@ -70,8 +70,9 @@ func TestForceRemoveNodePreemptsPendingConfChange(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("pending ConfChange did not propose")
 	}
-	// The holder takes the lock before it submits its first command.
-	require.False(t, n.confChangeMu.TryLock(), "the pending ConfChange must hold the membership lock")
+	require.True(t, n.confChangeMu.TryLock(), "the pending change must release the admission lock")
+	n.confChangeMu.Unlock()
+	require.False(t, n.confChangeMu.TryLockOrdinary(), "the pending change must retain its ordinary reservation")
 
 	forceErr := make(chan error, 1)
 	go func() { forceErr <- n.ForceRemoveNode(context.Background(), 2) }()
@@ -84,11 +85,11 @@ func TestForceRemoveNodePreemptsPendingConfChange(t *testing.T) {
 
 	select {
 	case err := <-pendingErr:
-		require.ErrorIs(t, err, membership.ErrConfChangePreempted)
-		require.ErrorIs(t, err, context.Canceled, "preemption must stay retryable for gRPC callers")
-	case <-time.After(5 * time.Second):
-		t.Fatal("preempted ConfChange did not return")
+		t.Fatalf("force removal cancelled the pending change: %v", err)
+	default:
 	}
+	cancelPending()
+	require.ErrorIs(t, <-pendingErr, context.Canceled)
 	require.True(t, n.confChangeMu.TryLock(), "both operations must release the membership lock")
 	n.confChangeMu.Unlock()
 }

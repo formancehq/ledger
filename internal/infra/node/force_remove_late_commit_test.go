@@ -51,19 +51,17 @@ func TestForceRemoveNodeRefusesTargetOfUnappliedPromotion(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, removed, "a refused force removal must not write a tombstone")
 
-	// The refused call still preempted the promotion's caller; the entry
-	// remains in the log.
+	// The refused call leaves the original waiter intact.
 	select {
 	case err := <-promotion:
-		require.ErrorIs(t, err, membership.ErrConfChangePreempted)
-		require.ErrorIs(t, err, context.Canceled)
-	case <-ctx.Done():
-		t.Fatal("PromoteLearner was not preempted")
+		t.Fatalf("promotion returned before quorum recovery: %v", err)
+	default:
 	}
 
 	// Removing the other unreachable voter makes node 1 a quorum. The
-	// preempted promotion then commits and applies without a waiter.
+	// promotion then commits and applies with its original waiter.
 	require.NoError(t, n.ForceRemoveNode(ctx, 2))
+	require.NoError(t, <-promotion)
 	require.Eventually(t, func() bool {
 		return setup.fsm.LastPersistedIndex() >= promotionIndex
 	}, 10*time.Second, time.Millisecond, "the preempted promotion did not apply after quorum shrank")
@@ -185,9 +183,9 @@ func TestForceRemoveNodeAllowsTargetOfUnappliedRefresh(t *testing.T) {
 	require.NoError(t, n.ForceRemoveNode(ctx, 2))
 	select {
 	case err := <-refresh:
-		require.ErrorIs(t, err, membership.ErrConfChangePreempted)
+		require.NoError(t, err)
 	case <-ctx.Done():
-		t.Fatal("RefreshMembership was not preempted")
+		t.Fatal("RefreshMembership did not resolve after quorum recovery")
 	}
 
 	// Node 1 alone is now the quorum, so the refresh commits and applies.

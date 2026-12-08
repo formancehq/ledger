@@ -434,10 +434,9 @@ type Node struct {
 	// Distinct committed indexes for one ordinal coexist during follower replay.
 	pendingRemovals pendingRemovalSet
 
-	// confChangeMu serializes external ConfChange operations (AddLearner,
-	// RemoveNode, PromoteLearner) so that only one proposal is in-flight at a
-	// time. This avoids unnecessary retries caused by etcd/raft silently
-	// dropping concurrent ConfChange proposals.
+	// confChangeMu reserves one ordinary membership operation until apply, but
+	// holds its admission mutex only while dispatching each proposal attempt.
+	// Emergency force removal can pass an ordinary operation waiting for quorum.
 	confChangeMu membership.Coordinator
 
 	// lastAutoPromote tracks the last time an auto-promotion was proposed for
@@ -1068,11 +1067,11 @@ func (node *Node) doMaintenance() error {
 	// A membership operation may be waiting on the orchestrator while Run
 	// joins maintenance during shutdown. Retry on the next tick instead of
 	// blocking task shutdown behind that operation.
-	if !node.confChangeMu.TryLock() {
+	if !node.confChangeMu.TryLockOrdinary() {
 		return nil
 	}
 	err = node.wal.CreateSnapshot(capturedIndex, node.confState.Load(), nil)
-	node.confChangeMu.Unlock()
+	node.confChangeMu.UnlockOrdinary()
 	if err != nil {
 		// The WAL directory is gone: every later acknowledgement is unrecoverable,
 		// so the next tick has nothing to retry.
@@ -3113,6 +3112,9 @@ func (node *Node) proposeConfChangeAndWait(
 	proposeFn func() error,
 	timeout time.Duration,
 ) (uint64, bool, error) {
+	// Admission is serialized, but the Raft commit and FSM apply waits below
+	// hold only the logical ordinary-operation reservation.
+	node.confChangeMu.Lock()
 	err := node.execClusterCommand(ctx, false, func() error {
 		current, ok := node.pendingConfChanges.Load(proposalID)
 		if !ok {
@@ -3127,6 +3129,7 @@ func (node *Node) proposeConfChangeAndWait(
 
 		return proposeFn()
 	})
+	node.confChangeMu.Unlock()
 	if err != nil {
 		return 0, false, err
 	}
@@ -3148,22 +3151,20 @@ func (node *Node) proposeConfChangeAndWait(
 	return committedIndex, true, nil
 }
 
-// retryConfChange acquires confChangeMu and retries a ConfChange proposal until
+// retryConfChange reserves ordinary membership and retries a ConfChange until
 // it commits or the context is cancelled. etcd/raft silently drops ConfChange
 // proposals when another is pending; this method handles that transparently.
 //
 // Proposals wait for leader readiness first: the removed-member registry and
 // instance identities checked before proposing live in the store, and a leader
 // elected while its store is behind its Raft log (see shouldTickRaft) restores
-// them only once its FSM has caught up. ForceRemoveNode does not pass through
-// here and keeps working without a quorum: it cancels the change in progress
-// with membership.ErrConfChangePreempted instead of waiting for its commit. The
-// preempted entry stays in the log and may commit as soon as force removal
-// shrinks the voter set; ForceRemoveNode refuses to remove a node that such an
-// entry would add or promote.
+// them only once its FSM has caught up. ForceRemoveNode bypasses the ordinary
+// reservation while the caller waits, so shrinking the voter set can commit
+// the original entry. It refuses to remove a node that entry would add or
+// promote.
 //
 // Every successful return is gated on the correlated entry's durable local FSM
-// application while confChangeMu is still held. The future in finishReady
+// application while the ordinary reservation is still held. The future in finishReady
 // resolves after the ConfState WAL update but before the async applier has
 // processed the entry, so commit alone is not a sufficient response boundary.
 // With no hook, retryConfChange supplies the common applied-index barrier used
@@ -3184,22 +3185,19 @@ func (node *Node) retryConfChange(
 		return err
 	}
 
-	// The change cannot commit without a quorum, so ForceRemoveNode may cancel
-	// it to restore one; see membership.Coordinator.
-	callerCtx := ctx
-	ctx, unlock := node.confChangeMu.LockPreemptible(callerCtx)
-	defer unlock()
-
-	err := node.retryConfChangeLocked(ctx, proposalID, nodeID, name, expectedTypes, proposeFn, postApplyFn)
-	if err != nil && callerCtx.Err() == nil && errors.Is(context.Cause(ctx), membership.ErrConfChangePreempted) {
-		return fmt.Errorf("%s: %w: %w", name, membership.ErrConfChangePreempted, err)
+	// Reserve ordinary membership until the correlated entry has applied (or
+	// the caller cancels). Force removal uses the short admission lock directly.
+	release, err := node.confChangeMu.AcquireOrdinary(ctx)
+	if err != nil {
+		return err
 	}
+	defer release()
 
-	return err
+	return node.retryConfChangeLocked(ctx, proposalID, nodeID, name, expectedTypes, proposeFn, postApplyFn)
 }
 
-// retryConfChangeLocked runs the retryConfChange proposal loop while the caller
-// holds confChangeMu.
+// retryConfChangeLocked runs the retry loop while the caller owns the ordinary
+// reservation. It takes the short admission lock for each dispatch only.
 func (node *Node) retryConfChangeLocked(
 	ctx context.Context,
 	proposalID string,
@@ -3337,14 +3335,14 @@ func (node *Node) AddLearner(ctx context.Context, nodeID uint64, raftAddr, servi
 // marker with external Raft membership changes. The callback must not call a
 // membership operation, which would acquire confChangeMu again.
 func (node *Node) WithStableDrainMembership(ctx context.Context, fn func() error) error {
-	for !node.confChangeMu.TryLock() {
+	for !node.confChangeMu.TryLockOrdinary() {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	defer node.confChangeMu.Unlock()
+	defer node.confChangeMu.UnlockOrdinary()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -4147,10 +4145,10 @@ func checkForceRemoveConflict(entries []*raftpb.Entry, nodeID uint64) error {
 func (node *Node) checkAndPromoteLearners() error {
 	// Skip if an external ConfChange operation (AddLearner, RemoveNode, etc.)
 	// is in-flight. etcd/raft would silently drop our proposal anyway.
-	if !node.confChangeMu.TryLock() {
+	if !node.confChangeMu.TryLockOrdinary() {
 		return nil
 	}
-	defer node.confChangeMu.Unlock()
+	defer node.confChangeMu.UnlockOrdinary()
 
 	status := node.rawNode.Status()
 	if status.RaftState != raft.StateLeader {

@@ -652,48 +652,39 @@ serialized membership operation, rather than allocating one per attempt. It
 changes no Raft entry, persisted format, quorum, or apply behavior, so mixed
 release-candidate versions continue to apply identical committed entries.
 
-#### Force removal preempts consensus-based membership changes
+#### Force removal passes consensus-based membership waits
 
 Consensus-based membership changes (`AddLearner`, `RemoveNode`,
 `PromoteLearner`, and `RefreshMembership`, which the leader's capability
-activation reconciler calls on its own every second) hold the membership
-coordinator lock until their ConfChange commits and applies. Without a quorum,
-that commit never happens. The reconciler's context has no deadline, so before
-preemption it could hold the lock indefinitely, and the emergency
-`ForceRemoveNode`, the documented way to restore a quorum, queued behind it.
-
-`retryConfChange` therefore acquires the lock with
-`Coordinator.LockPreemptible`, and `ForceRemoveNode` uses
-`Coordinator.AcquireForceRemoval`. The force path does the following, in order:
-
-1. If the lock is free, it takes it.
-2. If a consensus-based change holds the lock, it cancels that change's context
-   with `membership.ErrConfChangePreempted`. It cancels every preemptible holder
-   it finds, including one that acquired the lock after a previous attempt.
-3. It retries every 10 ms until it holds the lock or its own context ends.
-
-The preempted call returns an error that wraps both
-`ErrConfChangePreempted` and `context.Canceled`, so gRPC callers receive
-`Unavailable` and may retry. Cancelling the caller does not remove its
-ConfChange from the leader's log. Force removal shrinks the voter set, so the
-leader alone may become a quorum and commit that entry right away, without a
-waiter. Retrying the call reuses the existing idempotency checks.
+activation reconciler calls on its own every second) retain an ordinary
+operation reservation until their ConfChange commits and applies. The short
+admission lock is held only while dispatching each proposal attempt on the
+Raft orchestrator. Without a quorum, the request keeps its correlated waiter
+and reservation, but releases the admission lock. `ForceRemoveNode` can take
+that lock through `Coordinator.AcquireForceRemoval`, shrink the voter set, and
+let the original ConfChange commit and apply. Its caller may then succeed
+without an artificial preemption error. Other ordinary membership changes,
+automatic promotion, drain preflight, WAL snapshot publication, and cluster
+policy admission wait for the reservation to finish or for its caller to
+cancel. A cancelled caller still cannot remove an already proposed Raft entry;
+the log guard below handles its late effects.
 
 Cluster policy holders are not cancelled. A force removal may pass one while
 its proposal waits for Raft apply; the coordinator keeps the lock fence for
 ordinary membership changes until both operations finish. This avoids an
 activation wait that cannot complete without the quorum being restored.
-The short `TryLock` holders (maintenance snapshots, learner auto-promotion,
-and drain preflight) are not preempted.
+The short maintenance and automatic-promotion holders acquire both the
+reservation and admission lock. Force removal waits only for their short
+admission section, never for a consensus result.
 
-Preemption is leader-local admission behavior. It changes no Raft entry,
+This is leader-local admission behavior. It changes no Raft entry,
 persisted format, or apply path, so mixed versions still apply committed
 entries identically.
 
 #### Force removal refuses a node targeted by an unapplied ConfChange
 
 A ConfChange left in the leader's log can commit after a force removal: a
-preempted call, a cancelled RPC, a learner auto-promotion, or an entry
+waiting call, a cancelled RPC, a learner auto-promotion, or an entry
 inherited from a previous term. When that entry adds or promotes the
 force-removed node, applying it puts the node back into the Raft configuration
 and recreates its peer row while the removal tombstone remains. A promotion of
