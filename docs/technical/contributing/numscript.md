@@ -508,10 +508,13 @@ key. Apply compares each new-key digest before the next dependent query and
 checks repeated keys against their previously seen values. Changed metadata returns
 retryable stale before resolution reaches an undeclared balance. If a repeated
 read changes during admission, discovery fails before proposal. For an unkeyed
-request, admission returns `DEPENDENCY_DISCOVERY_FAILED`; for a keyed request,
-it forwards an order marked `preload_unavailable` so the FSM can replay a frozen
-result or return `PRELOAD_UNAVAILABLE`. These admission outcomes are distinct
-from the apply-time `STALE_INPUTS_RESOLUTION` response. A matching prefix
+request, admission wraps the failure in `ErrDependencyDiscoveryFailed`, but the
+public response retains its `ErrStaleInputsResolution` cause: retryable
+`STALE_INPUTS_RESOLUTION` / `Unavailable`. For a keyed request, admission
+forwards an order marked `preload_unavailable` so the FSM can replay a frozen
+result or return `PRELOAD_UNAVAILABLE`. Apply-time drift also returns
+`STALE_INPUTS_RESOLUTION`, so that public reason alone does not identify which
+phase detected the change. A matching prefix
 followed by an undeclared read remains a fatal admission under-declaration.
 Checkpoint bytes grow with the number of batches that add a
 new key, while repeated reads of the same key add no bytes. Static scripts
