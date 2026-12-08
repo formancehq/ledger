@@ -33,8 +33,7 @@ func TestApplyEntriesSelectsTransactionAccountMetadataCapability(t *testing.T) {
 			})
 			create.GetLedgerScoped().GetCreateLedger().DefaultEnforcementMode = commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT
 			createProposal := makeProposal(1, create)
-			_, err := capabilities.PrepareProposal(createProposal)
-			require.NoError(t, err)
+			require.Empty(t, createProposal.GetRequiredCapabilities(), "CreateLedger has no capability dependency")
 			created, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, createProposal))
 			require.NoError(t, err)
 			require.NoError(t, created.Results[0].Error)
@@ -48,9 +47,7 @@ func TestApplyEntriesSelectsTransactionAccountMetadataCapability(t *testing.T) {
 			metadataID, _ := attributes.MakeKey(metadataKey.Bytes())
 			proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, declareTestPlan(metadataID, dal.SubAttrMetadata))
 			if tc.marked {
-				prepared, err := capabilities.PrepareProposal(proposal)
-				require.NoError(t, err)
-				require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes}, prepared.RequiredCapabilities())
+				proposal.RequiredCapabilities = []uint32{uint32(capabilities.StrictAccountTypes)}
 			} else {
 				require.Empty(t, proposal.GetRequiredCapabilities(), "historical entries carry no capability marker")
 			}

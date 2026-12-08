@@ -5,6 +5,7 @@ import (
 	"maps"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -99,10 +100,20 @@ func processMirrorIngest(ledger string, order *raftcmdpb.MirrorIngestOrder, ctx 
 	// Created and reverted transactions must carry the source v2 log date.
 	// The mirror translator owns this declaration; accepting a missing date
 	// would silently fall back to the v3 apply time and corrupt insertedAt / updatedAt.
+	// Under capability TransactionUpdatedAt the date also stamps updatedAt on
+	// a transaction whose metadata the entry changes.
 	switch entry.GetData().(type) {
 	case *raftcmdpb.MirrorLogEntry_CreatedTransaction, *raftcmdpb.MirrorLogEntry_RevertedTransaction:
 		if entry.GetDate() == nil {
 			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "mirror transaction is missing its source v2 log date"}
+		}
+	case *raftcmdpb.MirrorLogEntry_SavedMetadata, *raftcmdpb.MirrorLogEntry_DeletedMetadata:
+		_, onTransaction := entry.GetSavedMetadata().GetTarget().GetTarget().(*commonpb.Target_TransactionId)
+		if !onTransaction {
+			_, onTransaction = entry.GetDeletedMetadata().GetTarget().GetTarget().(*commonpb.Target_TransactionId)
+		}
+		if onTransaction && entry.GetDate() == nil && ctx.hasCapability(capabilities.TransactionUpdatedAt) {
+			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "mirror transaction metadata is missing its source v2 log date"}
 		}
 	}
 
@@ -161,7 +172,7 @@ func processMirrorIngest(ledger string, order *raftcmdpb.MirrorIngestOrder, ctx 
 	case *raftcmdpb.MirrorLogEntry_SavedMetadata:
 		var err domain.Describable
 
-		logPayload, err = processMirrorSavedMetadata(ledger, data.SavedMetadata, ctx)
+		logPayload, err = processMirrorSavedMetadata(ledger, data.SavedMetadata, entry.GetDate(), ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -169,7 +180,7 @@ func processMirrorIngest(ledger string, order *raftcmdpb.MirrorIngestOrder, ctx 
 	case *raftcmdpb.MirrorLogEntry_DeletedMetadata:
 		var err domain.Describable
 
-		logPayload, err = processMirrorDeletedMetadata(ledger, data.DeletedMetadata, ctx)
+		logPayload, err = processMirrorDeletedMetadata(ledger, data.DeletedMetadata, entry.GetDate(), ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -351,7 +362,7 @@ func processMirrorCreatedTransaction(ledger string, ct *raftcmdpb.MirrorCreatedT
 //
 // Previous values are no longer captured into the log: the indexer
 // resolves prior encoded values via the reverse map on apply.
-func processMirrorSavedMetadata(ledger string, sm *raftcmdpb.MirrorSavedMetadata, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
+func processMirrorSavedMetadata(ledger string, sm *raftcmdpb.MirrorSavedMetadata, sourceDate *commonpb.Timestamp, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
 	s := ctx.Scope
 
 	if sm.GetTarget() != nil {
@@ -380,6 +391,9 @@ func processMirrorSavedMetadata(ledger string, sm *raftcmdpb.MirrorSavedMetadata
 						state.Metadata = make(map[string]*commonpb.MetadataValue)
 					}
 
+					if metadataChanges(state.GetMetadata(), sm.GetMetadata()) {
+						ctx.stampTransactionUpdateAt(state, sourceDate)
+					}
 					maps.Copy(state.GetMetadata(), sm.GetMetadata())
 
 					s.TransactionStates().Put(txKey, state)
@@ -402,7 +416,7 @@ func processMirrorSavedMetadata(ledger string, sm *raftcmdpb.MirrorSavedMetadata
 //
 // Previous values are no longer captured into the log: the indexer
 // resolves prior encoded values via the reverse map on apply.
-func processMirrorDeletedMetadata(ledger string, dm *raftcmdpb.MirrorDeletedMetadata, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
+func processMirrorDeletedMetadata(ledger string, dm *raftcmdpb.MirrorDeletedMetadata, sourceDate *commonpb.Timestamp, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
 	s := ctx.Scope
 
 	if dm.GetTarget() != nil {
@@ -426,6 +440,9 @@ func processMirrorDeletedMetadata(ledger string, dm *raftcmdpb.MirrorDeletedMeta
 			if stateReader != nil && stateReader.GetMetadata() != nil {
 				state := stateReader.Mutate()
 
+				if _, exists := state.GetMetadata()[dm.GetKey()]; exists {
+					ctx.stampTransactionUpdateAt(state, sourceDate)
+				}
 				delete(state.GetMetadata(), dm.GetKey())
 
 				s.TransactionStates().Put(txKey, state)
@@ -497,6 +514,7 @@ func processMirrorRevertedTransaction(ledger string, rt *raftcmdpb.MirrorReverte
 		origState := origReader.Mutate()
 		origState.RevertedByTransaction = revertTxID
 		origState.RevertedAt = timestamp
+		ctx.stampTransactionUpdateAt(origState, sourceDate)
 		s.TransactionStates().Put(origKey, origState)
 	}
 

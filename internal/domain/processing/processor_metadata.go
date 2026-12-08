@@ -93,6 +93,9 @@ func processAddMetadata(ledger string, order *raftcmdpb.SaveMetadataOrder, ctx *
 			state.Metadata = make(map[string]*commonpb.MetadataValue)
 		}
 
+		if metadataChanges(state.GetMetadata(), order.GetMetadata()) {
+			ctx.stampTransactionUpdate(state)
+		}
 		maps.Copy(state.GetMetadata(), order.GetMetadata())
 
 		s.TransactionStates().Put(txKey, state)
@@ -183,6 +186,7 @@ func processDeleteMetadata(ledger string, order *raftcmdpb.DeleteMetadataOrder, 
 		}
 
 		delete(state.GetMetadata(), order.GetKey())
+		ctx.stampTransactionUpdate(state)
 		s.TransactionStates().Put(txKey, state)
 	}
 
@@ -194,4 +198,16 @@ func processDeleteMetadata(ledger string, order *raftcmdpb.DeleteMetadataOrder, 
 			},
 		},
 	}, nil
+}
+
+// metadataChanges reports whether saving update over current adds a key or
+// changes a value.
+func metadataChanges(current, update map[string]*commonpb.MetadataValue) bool {
+	for key, value := range update {
+		if old, ok := current[key]; !ok || !old.EqualVT(value) {
+			return true
+		}
+	}
+
+	return false
 }

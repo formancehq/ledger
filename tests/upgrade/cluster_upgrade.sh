@@ -358,8 +358,24 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 		]' <<<"$historical_revert" >/dev/null
 	wait_consistent false
 	mixed_old_key="$ledger-mixed-old-leader"
+	mixed_metadata_key="$ledger-mixed-metadata"
 	mixed_new_key="$ledger-mixed-new-leader"
 	after_activation_key="$ledger-after-activation"
+	after_activation_metadata_key="$ledger-after-activation-metadata"
+	tx_id="$(cli "${followers[0]}" transactions list --ledger "$ledger" --json |
+		jq -er '.[] | select(.reference == "before-upgrade") | .id')"
+	# Reads every voter through the candidate CLI, which decodes updatedAt.
+	check_transaction() {
+		local expected="" i actual
+		for i in 0 1 2; do
+			actual="$(cli_via "${followers[0]}" "$i" transactions get "$tx_id" --ledger "$ledger" --json |
+				jq -cS .transaction)" || return 1
+			[ -n "$expected" ] || expected="$actual"
+			[ "$actual" = "$expected" ] || { echo "transaction mismatch on node $((i+1))" >&2; return 1; }
+		done
+		printf '%s\n' "$expected"
+	}
+	epoch() { jq -n --arg t "$1" '$t | capture("^(?<s>[^.Z]+)(\\.(?<f>[0-9]+))?Z$") | ((.s + "Z") | fromdate) + ("0." + (.f // "0") | tonumber)'; }
 	assert_capability_audit() {
 		local key="$1" expected="$2"
 		cli "${followers[0]}" audit list --filter "idempotency_key == \"$key\"" \
@@ -375,6 +391,14 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	cli "${followers[0]}" transactions create --ledger "$ledger" --posting world,bank,1,USD \
 		--reference mixed-old-leader --idempotency-key "$mixed_old_key"
 	wait_consistent false
+	cli "${followers[0]}" transactions set-metadata "$tx_id" --ledger "$ledger" \
+		--metadata phase=mixed --idempotency-key "$mixed_metadata_key"
+	wait_consistent false
+	tx="$(check_transaction)"
+	jq -e '.metadata.phase == "mixed" and .updatedAt == .insertedAt' <<<"$tx" >/dev/null || {
+		echo "unmarked metadata change moved updatedAt: $tx" >&2; exit 1;
+	}
+	assert_capability_audit "$mixed_metadata_key" '[]'
 	cli "$((original_leader-1))" cluster transfer-leader "$((followers[0]+1))"
 	wait_consistent false
 	[ "$(cluster_health | cut -d' ' -f1)" = "$((followers[0]+1))" ] || {
@@ -413,6 +437,7 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	wait_capability_activation "${followers[0]}" 1
 	wait_capability_activation "${followers[0]}" 2
 	wait_capability_activation "${followers[0]}" 3
+	wait_capability_activation "${followers[0]}" 5
 	retried_revert="$(cli "${followers[0]}" transactions revert 1 --ledger "$ledger" \
 		--idempotency-key "$historical_revert_key" --yes --json --timeout 120s)"
 	jq -e --argjson original "$historical_revert" '
@@ -465,8 +490,17 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 		[ "$(account_balance "$i" upgrade:intermediate)" = 0 ]
 		[ "$(account_balance "$i" upgrade:destination)" = 10 ]
 	done
-	assert_capability_audit "$first_revert_key" '[3]'
-	assert_capability_audit "$chained_revert_key" '[3]'
+	assert_capability_audit "$first_revert_key" '[3,5]'
+	assert_capability_audit "$chained_revert_key" '[3,5]'
+	cli "${followers[0]}" transactions set-metadata "$tx_id" --ledger "$ledger" \
+		--metadata phase=target --idempotency-key "$after_activation_metadata_key" --timeout 120s
+	wait_consistent false
+	tx="$(check_transaction)"
+	jq -e '.metadata.phase == "target"' <<<"$tx" >/dev/null
+	[ "$(jq -n --argjson u "$(epoch "$(jq -r .updatedAt <<<"$tx")")" --argjson i "$(epoch "$(jq -r .insertedAt <<<"$tx")")" '$u > $i')" = true ] || {
+		echo "marked metadata change did not move updatedAt: $tx" >&2; exit 1;
+	}
+	assert_capability_audit "$after_activation_metadata_key" '[5]'
 	for i in 0 1 2; do cli "$i" store check; done
 	echo 'PASS: published RC.5 and candidate mixed-version writes, leadership transfer, activation, audit and retained data'
 	exit 0

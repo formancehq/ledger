@@ -50,6 +50,11 @@ entries use the strengthened validation. The RC.5 to RC.6 boundary requires
 the published-RC rolling validation below before RC.6 can be released. Do not
 activate the capability on a partially upgraded cluster.
 
+`TransactionUpdatedAt` makes a transaction's `updatedAt` follow later metadata saves,
+metadata deletes and reverts. It activates under the same rule. Changes
+committed before activation stay unmarked and leave `updatedAt` at the
+transaction's insertion date; existing transactions are not rewritten.
+
 `v3.0.0-rc.1` is the first supported v3 persisted-state baseline. Every later
 v3 release, including another RC and the stable release, must provide a tested
 forward upgrade from the preceding released version. Preserve committed
@@ -157,8 +162,8 @@ Reverse-order reverts use `RevertReversePostingOrder`, distinct from
 `StrictAccountTypes` for STRICT account-metadata validation and
 `StrictSigningKeyCreate` for strict signing-key creation.
 After every member runs a binary that advertises `RevertReversePostingOrder`,
-its replicated activation must commit before new revert proposals can declare
-it.
+its replicated activation must commit before revert proposals marked with it
+can be submitted to Raft.
 During coexistence, an RC.5 leader can still admit unmarked reverts with the
 historical posting order. An upgraded leader prepares reverts with `RevertReversePostingOrder` and
 rejects them before Raft submission while an RC.5 member lacks support.
@@ -249,6 +254,10 @@ original posting order during apply and audit replay.
 This target binary also registers `UnifiedClusterConfig`. Its
 activation gates the later move of technical settings into flat `ClusterPolicy` fields;
 keep those flags unchanged during the binary rollout.
+
+`TransactionUpdatedAt` stamps a transaction's `updatedAt` on later metadata saves,
+metadata deletes and reverts; unmarked historical changes keep the insertion
+date.
 
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Legacy technical configuration proceeds
@@ -797,13 +806,17 @@ UPGRADE_ROLLING_CAPABILITY=1 just test-rolling-upgrade v3.0.0-rc.5 <candidate-sh
 ```
 
 This mode replaces voters one at a time without maintenance. It commits
-transactions while an RC.5 leader and a candidate voter coexist, transfers
-leadership to the candidate voter, commits another transaction through the RC.5
-node, then upgrades the remaining voters. It verifies a keyed historical
-revert under RC.5 semantics, a frozen retry after activation without another
-audit entry, a fresh chained revert with audit declaration `[3]`, a
-post-activation write, mixed-version audit entries, equal account state and
-the audit/store checker on all three nodes. The source
+transactions and a transaction metadata change while an RC.5 leader and a
+candidate voter coexist, transfers leadership to the candidate voter, commits
+another transaction through the RC.5 node, then upgrades the remaining voters
+and waits for `StrictAccountTypes`, `StrictSigningKeyCreate`,
+`RevertReversePostingOrder` and `TransactionUpdatedAt` to activate. It verifies
+a keyed historical revert under RC.5 semantics, a frozen retry after activation
+without another audit entry, a fresh chained revert with audit declaration
+`[3,5]`, a post-activation transaction and metadata change, unmarked
+mixed-version audit entries, a mixed-version `updatedAt` left at the insertion
+date and a post-activation one moved past it, equal account and transaction state and the
+audit/store checker on all three nodes. The source
 must be a published release and the candidate must contain this harness. Record
 the command and retained evidence in the RC.6 release validation report before
 claiming rolling compatibility; adding the test alone is not that evidence.

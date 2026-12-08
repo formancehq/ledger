@@ -745,8 +745,8 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	}
 	prepared := &preparedBatchOrders{orders: orders}
 
-	// Step 1: Extract preload needs and capabilities in one order traversal.
-	a.collectPreloadNeeds(prepared, overlay, capabilities.ActiveIDs(policy))
+	// Step 1: Extract preload needs and capability dependencies.
+	a.collectPreloadNeeds(prepared, overlay, capabilities.Active(policy))
 
 	// The batch idempotency key is preloaded once for the whole proposal. It
 	// rides on the first order's needs — idempotency keys are not coverage-gated
@@ -1755,11 +1755,12 @@ func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder)
 	}
 }
 
-// collectPreloadNeeds records coverage and capability dependencies in one pass.
-func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *bulkOverlay, activeCapabilities []uint32) {
+// collectPreloadNeeds records coverage and capability dependencies.
+func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *bulkOverlay, activeCapabilities []capabilities.CapabilityID) {
 	orders := prepared.orders
 	aggregate := plan.NewCoverage()
 	perOrder := make([]*plan.Coverage, len(orders))
+	var required []uint32
 
 	for orderIdx, order := range orders {
 		p := plan.NewCoverage()
@@ -1770,25 +1771,24 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 		case *raftcmdpb.Order_SystemScoped:
 			extractSystemScopedNeeds(p, orderType.SystemScoped)
 		}
-		if slices.Contains(activeCapabilities, uint32(capabilities.StrictAccountTypes)) &&
-			!slices.Contains(prepared.requiredCapabilities, uint32(capabilities.StrictAccountTypes)) && capabilities.RequiresStrictAccountTypes(order) {
-			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.StrictAccountTypes))
+
+		for _, id := range activeCapabilities {
+			if !slices.Contains(required, uint32(id)) && capabilities.Requires(id, order) {
+				required = append(required, uint32(id))
+			}
 		}
-		if slices.Contains(activeCapabilities, uint32(capabilities.StrictSigningKeyCreate)) &&
-			!slices.Contains(prepared.requiredCapabilities, uint32(capabilities.StrictSigningKeyCreate)) && capabilities.RequiresStrictSigningKeyCreate(order) {
-			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.StrictSigningKeyCreate))
-		}
-		if capabilities.RequiresRevertReversePostingOrder(order) && !slices.Contains(prepared.requiredCapabilities, uint32(capabilities.RevertReversePostingOrder)) {
-			prepared.requiredCapabilities = append(prepared.requiredCapabilities, uint32(capabilities.RevertReversePostingOrder))
+		if capabilities.RequiresRevertReversePostingOrder(order) && !slices.Contains(required, uint32(capabilities.RevertReversePostingOrder)) {
+			required = append(required, uint32(capabilities.RevertReversePostingOrder))
 		}
 
 		perOrder[orderIdx] = p
 		aggregate.Merge(p)
 	}
+	slices.Sort(required)
 
 	prepared.needs = aggregate
 	prepared.perOrder = perOrder
-	slices.Sort(prepared.requiredCapabilities)
+	prepared.requiredCapabilities = required
 }
 
 // orderTechnical returns the order's OrderTechnical sub-message, creating it on

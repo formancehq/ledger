@@ -46,8 +46,7 @@ func TestProposalSerializesPreparedCapabilityAfterPredictedIndex(t *testing.T) {
 			}},
 		}},
 	}}}
-	_, err := capabilities.PrepareProposal(command)
-	require.NoError(t, err)
+	command.RequiredCapabilities = []uint32{uint32(capabilities.StrictAccountTypes)}
 	proposal, err := NewProposal(1, command)
 	require.NoError(t, err)
 	proposal.SetPredictedIndex(42)
@@ -72,6 +71,17 @@ func TestNewProposalMarksUnifiedClusterConfigWithoutReplacingBusinessMarker(t *t
 	require.NoError(t, decoded.UnmarshalVT(proposal.Data()))
 	require.Equal(t, want, decoded.GetRequiredCapabilities())
 	require.Equal(t, []capabilities.CapabilityID{capabilities.StrictAccountTypes, capabilities.UnifiedClusterConfig}, proposal.RequiredCapabilities())
+}
+
+func TestNewProposalLeavesLegacyPolicyControlUnmarked(t *testing.T) {
+	t.Parallel()
+	command := &raftcmdpb.Proposal{Id: 1, Payload: &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
+		Policy: &commonpb.ClusterPolicy{Revision: 2},
+	}}}
+	proposal, err := NewProposal(1, command)
+	require.NoError(t, err)
+	require.Empty(t, command.GetRequiredCapabilities(), "released policy proposals remain valid before activation")
+	require.Empty(t, proposal.RequiredCapabilities())
 }
 
 func TestNewProposalAppendsPredictedIndexWithoutMutatingPrefix(t *testing.T) {

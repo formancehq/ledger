@@ -16,9 +16,9 @@ func TestCollectPreloadNeedsSelectsSigningCapabilityAfterActivation(t *testing.T
 	}}}
 	admission := new(Admission)
 	before := &preparedBatchOrders{orders: []*raftcmdpb.Order{order}}
-	admission.collectPreloadNeeds(before, nil, []uint32{uint32(capabilities.StrictAccountTypes)})
+	admission.collectPreloadNeeds(before, nil, []capabilities.CapabilityID{capabilities.StrictAccountTypes})
 	require.Empty(t, before.requiredCapabilities)
 	after := &preparedBatchOrders{orders: []*raftcmdpb.Order{order}}
-	admission.collectPreloadNeeds(after, nil, []uint32{uint32(capabilities.StrictAccountTypes), uint32(capabilities.StrictSigningKeyCreate)})
+	admission.collectPreloadNeeds(after, nil, []capabilities.CapabilityID{capabilities.StrictAccountTypes, capabilities.StrictSigningKeyCreate})
 	require.Equal(t, []uint32{uint32(capabilities.StrictSigningKeyCreate)}, after.requiredCapabilities)
 }
