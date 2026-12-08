@@ -5702,5 +5702,5 @@ Follow the complete [migration procedure](clickhouse-account-metadata.md),
 including preflights, backup, source preservation, import and verification.
 
 Checkpoint restoration includes operational policy directly from Pebble. Both
-`ledgerctl store bootstrap` and server restore reject legacy manifests with a
-separate policy override; see the [restore contract](../technical/architecture/subsystems/backup/incremental-restore-contract.md#operational-cluster-policy).
+`ledgerctl store bootstrap` and server restore require backup manifests with
+`formatVersion: 1`; see the [restore contract](../technical/architecture/subsystems/backup/incremental-restore-contract.md#operational-cluster-policy).

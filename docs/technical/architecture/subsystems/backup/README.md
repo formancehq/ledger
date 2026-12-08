@@ -19,7 +19,7 @@ leadership loss. A successor reconciles any publication intent before releasing
 the destination slot; jobs without an intent can be failed immediately.
 The FSM records lifecycle orders without blocking on object upload.
 
-Once `BackupNodeAffinity` activates automatically, a
+Backups require `BackupNodeAffinity` activation. Once active, a
 manifest records the executor node as an optional hint. The next leader prefers
 that node if it is a follower and the request uses explicit credentials or the
 nodes' ambient provider credential chain. The follower observes the applied
@@ -56,8 +56,7 @@ leader proposes Fail and returns the
 error. An unreachable member remains the preferred executor, so its next
 attempt also fails visibly. Once Raft removes that member, the leader selects
 itself for the next backup; successful publication then records the leader as
-the new preferred executor. Azure uses this path after `BackupNodeAffinity`
-activates; until then it remains leader-local. Explicit S3 or Azure credentials
+the new preferred executor. Azure uses the same path. Explicit S3 or Azure credentials
 are sealed with AES-256-GCM before Start is proposed. Raft, active transient
 state and checkpoint backups carry only ciphertext. Every node needs the same
 32-byte key through `--backup-credentials-key` (64 hex characters) or
@@ -71,16 +70,15 @@ Key rotation is not supported in this version; replacing the key while a
 sealed job is active makes that job unreadable.
 The published RC has no credential field in its Raft Start.
 
-After `BackupNodeAffinity` activates, `BackupOrder.Start` and its active
+`BackupOrder.Start` and its active
 `BackupJob` carry a `BackupCredentials` oneof. Starts use its sealed arm.
-Before affinity activation, backups run on the leader so explicit
-credentials are not needed by a follower.
+Before affinity activation, new backups fail without creating a job.
 The FSM clones the sealed envelope when it stores the
 active job and clears it from terminal history. This adds fields to internal
 Raft messages without changing existing field numbers or the public gRPC
-backup request. The manifest format and restore path are unchanged.
+backup request. The manifest now carries a required format version.
 
-After `BackupNodeAffinity` activates on every member, Raft holds a bounded
+Raft holds a bounded
 reference to the last published manifest and its ETag per destination, plus
 the last manifest reference per executor node. The referenced object is stored
 under a content-addressed key in the destination before its reference is
@@ -135,16 +133,9 @@ credentials or publication manifests. Cross-cluster restore clears the history.
 `limit=0` returns every entry actually retained, including entries written
 before capability activation when pruning was not yet active.
 
-Before capability activation, completion orders retain the existing
-`files_uploaded` counter and omit the additional upload and size counters.
-Direct object-store publication uses a conditional
-manifest write even on that path, so a delayed legacy-mode request cannot
-overwrite a newer restore point after leadership changes.
-Every new full-backup Start declares `BackupNodeAffinity`, including a Start
-executed locally on the leader. Once activation applies, the FSM rejects an
-unmarked full-backup Start before reserving a job. This fences a request that
-selected the legacy path before activation but reached Raft afterwards; it
-cannot upload or prune objects under the legacy publication protocol.
+Every full-backup Start declares `BackupNodeAffinity`, including a Start
+executed locally on the leader. The FSM rejects an unmarked Start before
+reserving a job.
 
 The leader's remote lease is identified by the existing
 `(job_id, started_at_applied_index, executor_node_id)` tuple. The heartbeat
@@ -218,13 +209,13 @@ capture point. The Raft WAL is not uploaded.
 
 ## Publication and failure ordering
 
-Before the capability activates, `internal/infra/backup/manager.go` enforces this order:
+For filesystem destinations, `internal/infra/backup/manager.go` enforces this order:
 
 1. Finish the local Pebble checkpoint and enumerate/hash its files.
 2. Read the previous manifest and list destination objects.
 3. Upload every object the new manifest needs but storage lacks.
 4. Publish the new manifest.
-5. Prune checkpoint objects and obsolete export objects no longer referenced.
+5. Prune checkpoint objects no longer referenced.
 
 No deletion precedes step 4. If upload or manifest publication fails, the
 previous manifest still points to its intact objects. An upload can leave an
@@ -234,7 +225,7 @@ The prune owns only the current chain's key shapes, so a nested `bucket-id`
 listing does not authorize deleting another chain's objects. Distinct chains
 should nevertheless use disjoint namespaces.
 
-After capability activation for S3, the worker uploads immutable objects and returns
+For S3 and Azure, the worker uploads immutable objects and returns
 the prepared manifest. Before committing the publication intent, the leader
 checks each referenced object once by exact key with an S3 HEAD request (or
 Azure blob properties request), without listing historical objects. It also
@@ -244,34 +235,22 @@ ETag conditional `PutObject` (`If-Match`, or `If-None-Match` for a new chain).
 There is no S3 garbage collection in this first version: failover and delayed
 workers can leave orphaned objects, and deleting by a stale leader's inventory
 could remove a newer backup's files. Monitor storage growth and use an explicit
-retention design before enabling pruning. Existing manifests without
-`executorNodeId` are accepted and cause one leader-local backup to establish
-the hint. Restore ignores the hint.
-The Raft inventory capability needs no manifest migration: a legacy
-destination is read once from S3 and gets a Raft record on its next successful
-backup. Restore ignores the optional publication fence. The prepared manifest
-is written as a content-addressed object before its bounded reference enters
-Raft. No published RC advertises `BackupNodeAffinity`, so a released RC activates it
-only after every voter runs this binary. Development clusters that ran an
-earlier image of this PR with inline Raft manifests or plaintext credential
-envelopes cannot be resumed with this binary. Recreate those clusters from a
-supported backup before testing this version. Rolling back to an earlier PR
-image after a referenced record is committed is unsupported.
+retention design before enabling pruning. A current-format manifest without
+an executor hint selects the leader for the next backup. Restore ignores the hint.
+The prepared manifest is written as a content-addressed object before its
+bounded reference enters Raft. Published manifests carry `formatVersion: 1`.
+Older manifests, including those with incremental exports or a policy sidecar,
+are rejected. Restore ignores the optional publication fence.
 
 ### Rollout and rollback
 
 `BackupNodeAffinity` is advertised by the new binary and activated only when
-all members support it. During a
-rolling upgrade, backups remain leader-local until `BackupNodeAffinity`
-activates, so old and new voters apply the same orders. The S3 manifest read
-and full hashing path remains in use until activation.
-After activation, the first successful backup of each destination
-establishes its Raft publication record and the first backup on each node
-establishes that node's SST inventory. Before activation, a binary rollback
-uses the prior path. After activation, the cluster's committed policy requires
-this capability; an older binary cannot safely join or start. Roll forward with
-a corrected binary if a defect appears after activation. Keep the S3 restore
-point and the current RC snapshot before enabling the new binary in a cluster.
+all members support it. Backups fail until activation. The first successful
+backup of each destination establishes its Raft publication record, and the
+first backup on each node establishes that node's SST inventory. Older backup
+manifests and persisted incremental Raft orders are unsupported. Deploy this
+storage break only with the approved next-RC upgrade procedure; rolling back
+to an older binary after new orders commit is unsupported.
 
 Capability ID 8 (`SealedBackupCredentials`) activates only after every voter
 and learner advertises support for the ciphertext envelope. New leaders require
@@ -290,7 +269,7 @@ appropriate object-store access controls.
 The online restore service downloads the manifest and checkpoint files into a
 fresh staging directory, validates file paths through a root-scoped filesystem
 capability, and checks size and hash. A manifest without checkpoint files or
-with legacy incremental exports or a policy sidecar is rejected before staging
+with an unsupported format version or unknown legacy fields is rejected before staging
 can be finalized. Neither gRPC finalization nor offline `store bootstrap` runs
 Checker. Both paths require a readable source persisted config before
 preparation; offline bootstrap also opens the downloaded Pebble checkpoint and
@@ -334,22 +313,17 @@ Cross-cluster preparation classifies the checkpoint's Pebble zones as follows:
 | `ZoneCache` | Deleted | The destination re-seeds its own cache from preserved state. |
 
 The old export and replay implementation has been removed. Previously emitted
-incremental backup artifacts are intentionally unsupported; see the recovery
-steps in `docs/ops/backup-restore.md`. If source volumes disappear before a
-new checkpoint is published, the target restore path cannot recover an old
-artifact's post-checkpoint delta. The Raft FSM still applies previously
-committed incremental job orders during a rolling RC upgrade.
+backup artifacts without `formatVersion: 1` are unsupported. The Raft FSM does
+not apply previously committed incremental job orders.
 
 ## Published compatibility surfaces
 
 `ClusterService.IncrementalBackup` remains a published RPC during the RC. The
-new server routes it to the normal full-checkpoint executor and returns zero
-legacy export counts. `ledgerctl store incremental-backup` is a hidden alias
-for `store backup`. The operator CRDs expose only checkpoint runs and one
-`spec.schedule` cron expression. Existing `IncrementalBackupOrder` Raft
-numbers and FSM application remain so old and new voters interpret committed
-entries identically during a rolling upgrade; new leaders never propose them.
-The old exporter and replay tests were removed with their implementation.
+server routes it to the full-checkpoint executor and returns zero export
+counts. `ledgerctl store incremental-backup` is a hidden alias for
+`store backup`. The operator CRDs expose only checkpoint runs and one
+`spec.schedule` cron expression. The old incremental Raft order is removed;
+its published field number remains reserved.
 
 ## Tests and limits
 

@@ -208,17 +208,18 @@ func canonicalAzureEndpoint(accountName, endpoint string) string {
 	return canonicalEndpoint(endpoint)
 }
 
-// Start opens a new backup job for the given destination, kind and
+// Start opens a new full backup job for the given destination and
 // executor. Returns (job, true, nil) on success and (existing, false,
 // ErrBackupInProgress) when the destination is already running a job.
-// The kind is carried by the *order* (BackupOrder vs IncrementalBackupOrder)
-// so it is supplied as an argument rather than inferred from any field.
 func (s *BackupJobsState) Start(
 	batch *dal.WriteSession,
 	raftIndex uint64,
 	kind raftcmdpb.BackupKind,
 	start *raftcmdpb.BackupOrderStart,
 ) (*raftcmdpb.BackupJob, bool, error) {
+	if kind != raftcmdpb.BackupKind_BACKUP_KIND_FULL {
+		return nil, false, fmt.Errorf("backup: unsupported kind %v", kind)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

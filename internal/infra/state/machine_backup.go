@@ -9,10 +9,9 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// ErrBackupLegacyStartAfterActivation rejects a Start prepared before the
-// affinity protocol activated but ordered after activation. Such a runner
-// would publish and prune outside the Raft publication protocol.
-var ErrBackupLegacyStartAfterActivation = errors.New("backup: legacy start after backup affinity activation")
+// ErrBackupStartRequiresAffinity rejects a Start that cannot use the
+// publication-intent protocol.
+var ErrBackupStartRequiresAffinity = errors.New("backup: start requires backup affinity capability")
 
 // applyBackupOrder dispatches one full-backup lifecycle order against the
 // FSM-managed BackupJobsState. Per-job rejections — destination already
@@ -33,12 +32,11 @@ var ErrBackupLegacyStartAfterActivation = errors.New("backup: legacy start after
 func (fsm *Machine) applyBackupOrder(
 	batch *dal.WriteSession,
 	raftIndex uint64,
-	kind raftcmdpb.BackupKind,
 	order *raftcmdpb.BackupOrder,
 ) error {
 	switch op := order.GetOp().(type) {
 	case *raftcmdpb.BackupOrder_Start:
-		return fsm.dispatchBackupStart(batch, raftIndex, kind, op.Start)
+		return fsm.dispatchBackupStart(batch, raftIndex, raftcmdpb.BackupKind_BACKUP_KIND_FULL, op.Start)
 	case *raftcmdpb.BackupOrder_Complete:
 		return fsm.dispatchBackupComplete(batch, raftIndex, op.Complete)
 	case *raftcmdpb.BackupOrder_PublishIntent:
@@ -56,30 +54,6 @@ func (fsm *Machine) applyBackupOrder(
 		return errors.New("invariant: backup order with nil op (every builder must set exactly one kind)")
 	default:
 		return fmt.Errorf("backup order: unknown op type %T", op)
-	}
-}
-
-// applyIncrementalBackupOrder mirrors applyBackupOrder for the
-// incremental pipeline. Sharing the carrier shape but branching on the
-// order type keeps the proto explicit about which pipeline owns the
-// destination slot — no in-band "kind" field to remember on every Start.
-func (fsm *Machine) applyIncrementalBackupOrder(
-	batch *dal.WriteSession,
-	raftIndex uint64,
-	order *raftcmdpb.IncrementalBackupOrder,
-) error {
-	switch op := order.GetOp().(type) {
-	case *raftcmdpb.IncrementalBackupOrder_Start:
-		return fsm.dispatchBackupStart(batch, raftIndex, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL, op.Start)
-	case *raftcmdpb.IncrementalBackupOrder_Complete:
-		return fsm.dispatchBackupComplete(batch, raftIndex, op.Complete)
-	case *raftcmdpb.IncrementalBackupOrder_Fail:
-		return fsm.dispatchBackupFail(batch, raftIndex, op.Fail)
-	case nil:
-		// See applyBackupOrder above — same invariant.
-		return errors.New("invariant: incremental backup order with nil op (every builder must set exactly one kind)")
-	default:
-		return fmt.Errorf("incremental backup order: unknown op type %T", op)
 	}
 }
 

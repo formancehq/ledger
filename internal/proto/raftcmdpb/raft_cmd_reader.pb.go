@@ -4786,7 +4786,6 @@ type TechnicalUpdateReader interface {
 	GetIdempotencyEviction() IdempotencyEvictionReader
 	GetClusterConfig() commonpb.ClusterConfigReader
 	GetBackupOrder() BackupOrderReader
-	GetIncrementalBackupOrder() IncrementalBackupOrderReader
 	GetAuditKey() []byte
 	GetDrainMarker() DrainMarkerReader
 	GetDrainRelease() DrainReleaseReader
@@ -4840,14 +4839,6 @@ func (r *technicalUpdateReadonly) GetBackupOrder() BackupOrderReader {
 	return v.BackupOrder.AsReader()
 }
 
-func (r *technicalUpdateReadonly) GetIncrementalBackupOrder() IncrementalBackupOrderReader {
-	v, ok := (*TechnicalUpdate)(r).GetKind().(*TechnicalUpdate_IncrementalBackupOrder)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.IncrementalBackupOrder.AsReader()
-}
-
 func (r *technicalUpdateReadonly) GetAuditKey() []byte {
 	v, ok := (*TechnicalUpdate)(r).GetKind().(*TechnicalUpdate_AuditKey)
 	if !ok || v == nil {
@@ -4876,16 +4867,15 @@ func (r *technicalUpdateReadonly) GetDrainRelease() DrainReleaseReader {
 type TechnicalUpdate_KindReaderCase int32
 
 const (
-	TechnicalUpdate_KindReaderCase_Unset                  TechnicalUpdate_KindReaderCase = 0
-	TechnicalUpdate_KindReaderCase_MirrorSync             TechnicalUpdate_KindReaderCase = 2
-	TechnicalUpdate_KindReaderCase_EventsSink             TechnicalUpdate_KindReaderCase = 3
-	TechnicalUpdate_KindReaderCase_IdempotencyEviction    TechnicalUpdate_KindReaderCase = 4
-	TechnicalUpdate_KindReaderCase_ClusterConfig          TechnicalUpdate_KindReaderCase = 5
-	TechnicalUpdate_KindReaderCase_BackupOrder            TechnicalUpdate_KindReaderCase = 6
-	TechnicalUpdate_KindReaderCase_IncrementalBackupOrder TechnicalUpdate_KindReaderCase = 7
-	TechnicalUpdate_KindReaderCase_AuditKey               TechnicalUpdate_KindReaderCase = 8
-	TechnicalUpdate_KindReaderCase_DrainMarker            TechnicalUpdate_KindReaderCase = 9
-	TechnicalUpdate_KindReaderCase_DrainRelease           TechnicalUpdate_KindReaderCase = 10
+	TechnicalUpdate_KindReaderCase_Unset               TechnicalUpdate_KindReaderCase = 0
+	TechnicalUpdate_KindReaderCase_MirrorSync          TechnicalUpdate_KindReaderCase = 2
+	TechnicalUpdate_KindReaderCase_EventsSink          TechnicalUpdate_KindReaderCase = 3
+	TechnicalUpdate_KindReaderCase_IdempotencyEviction TechnicalUpdate_KindReaderCase = 4
+	TechnicalUpdate_KindReaderCase_ClusterConfig       TechnicalUpdate_KindReaderCase = 5
+	TechnicalUpdate_KindReaderCase_BackupOrder         TechnicalUpdate_KindReaderCase = 6
+	TechnicalUpdate_KindReaderCase_AuditKey            TechnicalUpdate_KindReaderCase = 8
+	TechnicalUpdate_KindReaderCase_DrainMarker         TechnicalUpdate_KindReaderCase = 9
+	TechnicalUpdate_KindReaderCase_DrainRelease        TechnicalUpdate_KindReaderCase = 10
 )
 
 func (r *technicalUpdateReadonly) WhichKind() TechnicalUpdate_KindReaderCase {
@@ -4900,8 +4890,6 @@ func (r *technicalUpdateReadonly) WhichKind() TechnicalUpdate_KindReaderCase {
 		return TechnicalUpdate_KindReaderCase_ClusterConfig
 	case *TechnicalUpdate_BackupOrder:
 		return TechnicalUpdate_KindReaderCase_BackupOrder
-	case *TechnicalUpdate_IncrementalBackupOrder:
-		return TechnicalUpdate_KindReaderCase_IncrementalBackupOrder
 	case *TechnicalUpdate_AuditKey:
 		return TechnicalUpdate_KindReaderCase_AuditKey
 	case *TechnicalUpdate_DrainMarker:
@@ -5771,119 +5759,6 @@ func (l backupOrderListReadonly) Range(yield func(int, BackupOrderReader) bool) 
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewBackupOrderListReader(s []*BackupOrder) BackupOrderListReader {
 	return backupOrderListReadonly(s)
-}
-
-// IncrementalBackupOrderReader provides read-only access to IncrementalBackupOrder.
-// Call Mutate() to obtain a mutable clone.
-type IncrementalBackupOrderReader interface {
-	GetStart() BackupOrderStartReader
-	GetComplete() BackupOrderCompleteReader
-	GetFail() BackupOrderFailReader
-	WhichOp() IncrementalBackupOrder_OpReaderCase
-	Mutate() *IncrementalBackupOrder
-}
-
-type incrementalBackupOrderReadonly IncrementalBackupOrder
-
-func (r *incrementalBackupOrderReadonly) GetStart() BackupOrderStartReader {
-	v, ok := (*IncrementalBackupOrder)(r).GetOp().(*IncrementalBackupOrder_Start)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.Start.AsReader()
-}
-
-func (r *incrementalBackupOrderReadonly) GetComplete() BackupOrderCompleteReader {
-	v, ok := (*IncrementalBackupOrder)(r).GetOp().(*IncrementalBackupOrder_Complete)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.Complete.AsReader()
-}
-
-func (r *incrementalBackupOrderReadonly) GetFail() BackupOrderFailReader {
-	v, ok := (*IncrementalBackupOrder)(r).GetOp().(*IncrementalBackupOrder_Fail)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.Fail.AsReader()
-}
-
-// IncrementalBackupOrder_OpReaderCase identifies a selected oneof arm by its protobuf field number.
-type IncrementalBackupOrder_OpReaderCase int32
-
-const (
-	IncrementalBackupOrder_OpReaderCase_Unset    IncrementalBackupOrder_OpReaderCase = 0
-	IncrementalBackupOrder_OpReaderCase_Start    IncrementalBackupOrder_OpReaderCase = 1
-	IncrementalBackupOrder_OpReaderCase_Complete IncrementalBackupOrder_OpReaderCase = 2
-	IncrementalBackupOrder_OpReaderCase_Fail     IncrementalBackupOrder_OpReaderCase = 3
-)
-
-func (r *incrementalBackupOrderReadonly) WhichOp() IncrementalBackupOrder_OpReaderCase {
-	switch (*IncrementalBackupOrder)(r).GetOp().(type) {
-	case *IncrementalBackupOrder_Start:
-		return IncrementalBackupOrder_OpReaderCase_Start
-	case *IncrementalBackupOrder_Complete:
-		return IncrementalBackupOrder_OpReaderCase_Complete
-	case *IncrementalBackupOrder_Fail:
-		return IncrementalBackupOrder_OpReaderCase_Fail
-	default:
-		return IncrementalBackupOrder_OpReaderCase_Unset
-	}
-}
-
-func (r *incrementalBackupOrderReadonly) Mutate() *IncrementalBackupOrder {
-	return (*IncrementalBackupOrder)(r).CloneVT()
-}
-
-// AsReader returns a read-only view of this IncrementalBackupOrder.
-func (m *IncrementalBackupOrder) AsReader() IncrementalBackupOrderReader {
-	if m == nil {
-		return nil
-	}
-	return (*incrementalBackupOrderReadonly)(m)
-}
-
-// Mutate returns a mutable deep clone of this IncrementalBackupOrder.
-func (m *IncrementalBackupOrder) Mutate() *IncrementalBackupOrder {
-	return m.CloneVT()
-}
-
-// IncrementalBackupOrderListReader provides read-only iteration over []*IncrementalBackupOrder.
-type IncrementalBackupOrderListReader interface {
-	Len() int
-	Get(i int) IncrementalBackupOrderReader
-	Range(yield func(int, IncrementalBackupOrderReader) bool)
-}
-
-type incrementalBackupOrderListReadonly []*IncrementalBackupOrder
-
-func (l incrementalBackupOrderListReadonly) Len() int { return len(l) }
-
-func (l incrementalBackupOrderListReadonly) Get(i int) IncrementalBackupOrderReader {
-	v := l[i]
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (l incrementalBackupOrderListReadonly) Range(yield func(int, IncrementalBackupOrderReader) bool) {
-	for i, v := range l {
-		var r IncrementalBackupOrderReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(i, r) {
-			return
-		}
-	}
-}
-
-// NewIncrementalBackupOrderListReader wraps s for read-only iteration. The returned
-// view aliases the underlying slice; do not mutate s afterwards.
-func NewIncrementalBackupOrderListReader(s []*IncrementalBackupOrder) IncrementalBackupOrderListReader {
-	return incrementalBackupOrderListReadonly(s)
 }
 
 // BackupOrderStartReader provides read-only access to BackupOrderStart.

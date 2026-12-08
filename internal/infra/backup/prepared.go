@@ -11,30 +11,11 @@ import (
 
 const preparedObjectCheckConcurrency = 16
 
-// PublishPreparedBackup makes an already-uploaded checkpoint the current
-// restore point. Remote backups deliberately do not prune in this first
-// version: a delayed delete from an old coordinator could race a new job.
-func PublishPreparedBackup(ctx context.Context, storage Storage, bucketID string, previous *Manifest, previousVersion string, prepared *Manifest, executorNodeID uint64) error {
-	versioned, ok := storage.(ConditionalManifestStorage)
-	if !ok {
-		return errors.New("conditional manifest writes are required for prepared backups")
-	}
-	if err := ValidatePreparedBackup(ctx, storage, bucketID, previous, prepared, executorNodeID); err != nil {
-		return err
-	}
-	prepared.ExecutorNodeID = executorNodeID
-
-	return WriteManifestIfVersion(ctx, versioned, ManifestKey(bucketID), prepared, previousVersion)
-}
-
 // ValidatePreparedBackup checks immutable objects and monotonic checkpoint
 // positions before a coordinator commits a recoverable publication intent.
 func ValidatePreparedBackup(ctx context.Context, storage Storage, bucketID string, previous *Manifest, prepared *Manifest, executorNodeID uint64) error {
 	if prepared == nil || prepared.Checkpoint == nil || len(prepared.Checkpoint.Files) == 0 {
 		return errors.New("prepared backup has no checkpoint files")
-	}
-	if len(prepared.Exports) != 0 || prepared.ClusterPolicy != nil {
-		return errors.New("prepared backup contains legacy sidecar data")
 	}
 	if executorNodeID == 0 {
 		return errors.New("prepared backup has no executor node")

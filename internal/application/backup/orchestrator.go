@@ -369,7 +369,7 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 		return nil, err
 	}
 	if !affinityActive {
-		return o.runFullOnce(ctx, dst, storage, nil, nil, "", o.nodeID, false)
+		return nil, errors.New("backup requires BackupNodeAffinity activation")
 	}
 	// The single capability also gates durable publication intents, so Azure
 	// can select a follower as soon as affinity is active.
@@ -420,10 +420,10 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	}
 	o.logger.WithFields(map[string]any{"executorNodeID": executor, "coordinatorNodeID": o.nodeID, "remote": executor != o.nodeID, "bucketID": dst.GetBucketId()}).Infof("backup executor selected")
 
-	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, true, credentials)
+	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, credentials)
 }
 
-func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, inventoryMode bool, typed ...*raftcmdpb.BackupCredentials) (*backup.Result, error) {
+func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, credentials *raftcmdpb.BackupCredentials) (*backup.Result, error) {
 	jobID := commands.GenerateRandomID()
 
 	// Wrap the caller's ctx so leadership loss cancels the upload
@@ -457,15 +457,13 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 	// proposeTechnical's apply-error wrapping (%w), so errors.Is at
 	// the caller still recognises them.
 	start := fullStart(jobID, dst, executor)
-	if inventoryMode || executor != o.nodeID {
-		unmarked := start
-		start = func(p *raftcmdpb.Proposal) {
-			unmarked(p)
-			p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
-		}
+	unmarked := start
+	start = func(p *raftcmdpb.Proposal) {
+		unmarked(p)
+		p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
 	}
-	if len(typed) != 0 && typed[0] != nil && (executor != o.nodeID || inventoryMode) {
-		sealed, err := o.credentialCipher.seal(jobID, typed[0])
+	if credentials != nil {
+		sealed, err := o.credentialCipher.seal(jobID, credentials)
 		if err != nil {
 			return nil, err
 		}
@@ -533,11 +531,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 				}
 				if runErr == nil {
 					result = report.Result
-					if inventoryMode {
-						publishedVersion, publicationPending, runErr = o.publishWithIntent(runCtx, storage, dst, previous, version, jobID, executor, report)
-					} else {
-						runErr = backup.PublishPreparedBackup(runCtx, storage, dst.GetBucketId(), previous, version, report.Manifest, executor)
-					}
+					publishedVersion, publicationPending, runErr = o.publishWithIntent(runCtx, storage, dst, previous, version, jobID, executor, report)
 				}
 			}
 		}
@@ -545,36 +539,30 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 		var manifest *backup.Manifest
 		var incarnation string
 		var inventory map[string]backup.CheckpointFile
-		if inventoryMode {
-			incarnation, inventory, runErr = nodeInventory(runCtx, o.store, storage, dst, o.jobs, o.nodeID)
-		}
+		incarnation, inventory, runErr = nodeInventory(runCtx, o.store, storage, dst, o.jobs, o.nodeID)
 		if runErr == nil {
 			manifest, result, runErr = backup.PrepareBackup(runCtx, o.logger, o.store, storage, dst.GetBucketId(), checkpointName, incarnation, inventory)
 		}
 		if runErr == nil {
-			if inventoryMode {
-				job := o.jobs.ActiveByDestination(dst)
-				if job == nil || job.GetJobId() != jobID {
-					runErr = errors.New("local backup Start was not visible in applied state")
-				} else {
-					report := remoteResult{Token: ExecutorLease{JobID: jobID, StartIndex: job.GetStartedAtAppliedIndex(), ExecutorNode: executor}, Manifest: manifest, Result: result, StoreIncarnation: incarnation}
-					runErr = writeRemoteResult(runCtx, storage, dst.GetBucketId(), report)
-					if runErr == nil {
-						var stored *remoteResult
-						stored, runErr = readRemoteResult(runCtx, storage, dst.GetBucketId(), report.Token)
-						if runErr == nil && stored == nil {
-							runErr = errors.New("local prepared result missing from object storage")
-						}
-						if runErr == nil {
-							report = *stored
-						}
+			job := o.jobs.ActiveByDestination(dst)
+			if job == nil || job.GetJobId() != jobID {
+				runErr = errors.New("local backup Start was not visible in applied state")
+			} else {
+				report := remoteResult{Token: ExecutorLease{JobID: jobID, StartIndex: job.GetStartedAtAppliedIndex(), ExecutorNode: executor}, Manifest: manifest, Result: result, StoreIncarnation: incarnation}
+				runErr = writeRemoteResult(runCtx, storage, dst.GetBucketId(), report)
+				if runErr == nil {
+					var stored *remoteResult
+					stored, runErr = readRemoteResult(runCtx, storage, dst.GetBucketId(), report.Token)
+					if runErr == nil && stored == nil {
+						runErr = errors.New("local prepared result missing from object storage")
 					}
 					if runErr == nil {
-						publishedVersion, publicationPending, runErr = o.publishWithIntent(runCtx, storage, dst, previous, version, jobID, executor, &report)
+						report = *stored
 					}
 				}
-			} else {
-				runErr = backup.PublishPreparedBackup(runCtx, storage, dst.GetBucketId(), previous, version, manifest, executor)
+				if runErr == nil {
+					publishedVersion, publicationPending, runErr = o.publishWithIntent(runCtx, storage, dst, previous, version, jobID, executor, &report)
+				}
 			}
 		}
 	default:
@@ -596,8 +584,6 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 
 	var complete func(*raftcmdpb.Proposal)
 	switch {
-	case !inventoryMode:
-		complete = fullCompleteLegacy(jobID, result)
 	case conditional != nil:
 		complete = fullCompleteWithVersion(jobID, result, publishedVersion)
 	default:
@@ -773,20 +759,6 @@ func fullComplete(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal)
 	})
 }
 
-// Old voters already persist FilesUploaded. Keep that existing counter in the
-// legacy order; the additional counters require the activated capability.
-func fullCompleteLegacy(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal) {
-	return wrapFullBackupOrder(&raftcmdpb.BackupOrder{
-		Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{
-			JobId:             jobID,
-			LastLogSequence:   result.LastLogSequence,
-			LastAuditSequence: result.LastAuditSequence,
-			LastAppliedIndex:  result.LastAppliedIndex,
-			FilesUploaded:     uint64(result.FilesUploaded), // #nosec G115 -- The result counts successful file uploads and cannot be negative.
-		}},
-	})
-}
-
 func fullCompleteWithCapability(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal) {
 	base := fullComplete(jobID, result)
 
@@ -820,21 +792,4 @@ func fullFail(jobID uint64, message string) func(*raftcmdpb.Proposal) {
 			Message: message,
 		}},
 	})
-}
-
-// incrementalFail releases an orphaned incremental job from an older RC leader.
-// New leaders never start incremental jobs, but must clean up their persisted
-// reservations during a rolling upgrade.
-func incrementalFail(jobID uint64, message string) func(*raftcmdpb.Proposal) {
-	return func(p *raftcmdpb.Proposal) {
-		p.GetBatch().TechnicalUpdates = append(p.GetBatch().TechnicalUpdates, &raftcmdpb.TechnicalUpdate{
-			Kind: &raftcmdpb.TechnicalUpdate_IncrementalBackupOrder{
-				IncrementalBackupOrder: &raftcmdpb.IncrementalBackupOrder{
-					Op: &raftcmdpb.IncrementalBackupOrder_Fail{Fail: &raftcmdpb.BackupOrderFail{
-						JobId: jobID, Message: message,
-					}},
-				},
-			},
-		})
-	}
 }

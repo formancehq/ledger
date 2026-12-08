@@ -278,14 +278,10 @@ func (c *Cleanup) failOrphan(ctx context.Context, jobID uint64, kind raftcmdpb.B
 	cmd.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentBackup)
 	failMessage := "orphan: no live executor on this leader"
 
-	switch kind {
-	case raftcmdpb.BackupKind_BACKUP_KIND_FULL:
-		fullFail(jobID, failMessage)(cmd)
-	case raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL:
-		incrementalFail(jobID, failMessage)(cmd)
-	default:
+	if kind != raftcmdpb.BackupKind_BACKUP_KIND_FULL {
 		return fmt.Errorf("unknown backup kind: %v", kind)
 	}
+	fullFail(jobID, failMessage)(cmd)
 
 	// Route through the high-level Proposer (the bootstrap adapter
 	// calls proposeTechnical). Both the Raft accept and FSM apply waits

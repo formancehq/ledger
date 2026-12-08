@@ -162,7 +162,6 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	}
 
 	prevCheckpointKeys := checkpointKeySet(prevManifest)
-	prevExportKeys := exportKeySet(prevManifest)
 	manifestReadDone := time.Now()
 
 	// 4. Determine which files still need uploading. A file whose
@@ -277,7 +276,7 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 		return nil, nil, fmt.Errorf("reading last audit sequence from checkpoint: %w", err)
 	}
 
-	// 7. Write updated manifest with new checkpoint and empty exports
+	// 7. Write updated manifest with the new checkpoint.
 	newManifest := &Manifest{
 		Checkpoint: &CheckpointManifest{
 			Timestamp:         time.Now().UTC().Format(time.RFC3339Nano),
@@ -286,7 +285,6 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 			LastAuditSequence: lastAuditSeq,
 			Files:             checkpointFiles,
 		},
-		Exports: nil,
 	}
 	preparationDone := time.Now()
 	logger.WithFields(map[string]any{
@@ -336,9 +334,9 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	}
 
 	// 8. Prune orphans now that the new manifest is committed. The manifest is
-	// the authoritative inventory; anything under data/ or exports/ not in it is
-	// dead weight — this includes both the stale checkpoint files this run
-	// replaced and every export segment obsoleted by the new checkpoint, plus
+	// the authoritative inventory; anything under data/ not in it is
+	// dead weight — this includes stale checkpoint files this run
+	// replaced, plus
 	// files leaked by earlier runs that crashed before writing a manifest (the
 	// diff step, which compares against the *previous manifest*, cannot reach
 	// those). Running the prune strictly after WriteManifest is what makes the
@@ -349,15 +347,9 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	}
 
 	deletedCheckpointKeys := pruneOrphans(ctx, logger, storage, checkpointKeyspace(bucketID), expectedKeys)
-	// A full backup writes Exports: nil, so every export segment in storage is
-	// removed here. When this full backup follows one or more incrementals, the
-	// previous committed manifest referenced those export segments as live
-	// objects now rolled up into the new checkpoint — deleting them is ordinary
-	// supersede churn (files_deleted), not a failed-run leftover (orphans_deleted).
-	deletedExportKeys := pruneOrphans(ctx, logger, storage, exportKeyspace(bucketID), nil)
 
 	// Classify every deletion: a key the PREVIOUS manifest referenced — as a
-	// checkpoint file OR an export segment — is something this run superseded,
+	// checkpoint file — is something this run superseded,
 	// ordinary churn reported as BackupResponse.files_deleted. A key no manifest
 	// referenced is a true orphan (leaked by a run that crashed before writing a
 	// manifest), reported as orphans_deleted.
@@ -366,14 +358,6 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 
 	for _, key := range deletedCheckpointKeys {
 		if _, wasReferenced := prevCheckpointKeys[key]; wasReferenced {
-			filesDeleted++
-		} else {
-			orphansDeleted++
-		}
-	}
-
-	for _, key := range deletedExportKeys {
-		if _, wasReferenced := prevExportKeys[key]; wasReferenced {
 			filesDeleted++
 		} else {
 			orphansDeleted++
@@ -395,9 +379,8 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 
 	return &Result{
 		FilesUploaded: len(toUpload),
-		// FilesDeleted counts objects this run superseded — checkpoint files and
-		// export segments the previous manifest referenced that the new manifest
-		// no longer does (normal roll-up churn). OrphansDeleted counts everything
+		// FilesDeleted counts checkpoint objects this run superseded.
+		// OrphansDeleted counts everything
 		// else the post-manifest prune removed: files leaked by earlier runs that
 		// crashed before writing a manifest.
 		FilesDeleted:      filesDeleted,
@@ -431,14 +414,6 @@ func checkpointKeyspace(bucketID string) keyspace {
 	return keyspace{
 		root:  CheckpointPrefix(bucketID),
 		owned: func(key string) bool { return ownsCheckpointKey(bucketID, key) },
-	}
-}
-
-// exportKeyspace identifies old RC export objects under exports/ for cleanup.
-func exportKeyspace(bucketID string) keyspace {
-	return keyspace{
-		root:  ExportPrefix(bucketID),
-		owned: func(key string) bool { return ownsExportKey(bucketID, key) },
 	}
 }
 
@@ -515,24 +490,6 @@ func checkpointKeySet(manifest *Manifest) map[string]struct{} {
 	keys := make(map[string]struct{}, len(manifest.Checkpoint.Files))
 	for _, cf := range manifest.Checkpoint.Files {
 		keys[cf.Key] = struct{}{}
-	}
-
-	return keys
-}
-
-// exportKeySet returns the set of export-segment object keys a manifest
-// references. Used to classify prune deletions: a deleted export key present
-// here was a live segment the previous manifest owned that a new full
-// checkpoint superseded — normal roll-up churn, not an orphan. A nil or
-// export-less manifest yields an empty set.
-func exportKeySet(manifest *Manifest) map[string]struct{} {
-	if manifest == nil {
-		return map[string]struct{}{}
-	}
-
-	keys := make(map[string]struct{}, len(manifest.Exports))
-	for _, seg := range manifest.Exports {
-		keys[seg.Key] = struct{}{}
 	}
 
 	return keys

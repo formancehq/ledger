@@ -363,23 +363,15 @@ func TestBackupJobsState_DifferentDestinationsRunInParallel(t *testing.T) {
 	require.Len(t, snap, 2)
 }
 
-func TestBackupJobsState_FullAndIncrementalShareDestinationSlot(t *testing.T) {
+func TestBackupJobsState_RejectsIncrementalKind(t *testing.T) {
 	t.Parallel()
-
-	// A full and an incremental backup pointing at the same destination
-	// still contend on the same slot — same on-S3 manifest, same lock.
 	s := NewBackupJobsState()
-
-	_, _, err := s.Start(nil, 1000, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
-		JobId: 1, Destination: destA(),
-	})
-	require.NoError(t, err)
-
 	_, ok, err := s.Start(nil, 1100, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL, &raftcmdpb.BackupOrderStart{
 		JobId: 2, Destination: destA(),
 	})
-	require.ErrorIs(t, err, ErrBackupInProgress)
+	require.ErrorContains(t, err, "unsupported kind")
 	require.False(t, ok)
+	require.Empty(t, s.Snapshot())
 }
 
 func TestBackupJobsState_CompleteCarriesFinalCounters(t *testing.T) {
@@ -565,7 +557,7 @@ func TestBackupJobsState_RestoreFromStore(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, _, err = s.Start(batch, 110, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL, &raftcmdpb.BackupOrderStart{
+	_, _, err = s.Start(batch, 110, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
 		JobId: 2, Destination: destB(), ExecutorNodeId: 7,
 	})
 	require.NoError(t, err)
@@ -594,7 +586,7 @@ func TestBackupJobsState_RestoreFromStore(t *testing.T) {
 	rB := s.ActiveByDestination(destB())
 	require.NotNil(t, rB)
 	require.Equal(t, uint64(2), rB.GetJobId())
-	require.Equal(t, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL, rB.GetKind())
+	require.Equal(t, raftcmdpb.BackupKind_BACKUP_KIND_FULL, rB.GetKind())
 }
 
 func TestBackupJobsState_RestoreSkipsCompletedJobs(t *testing.T) {
@@ -629,9 +621,7 @@ func TestBackupJobsState_RestoreSkipsCompletedJobs(t *testing.T) {
 }
 
 // TestBackupJobsState_HistoryKeyTieBreaker guards against two terminal
-// jobs sharing a CompletedAtAppliedIndex (a single proposal can carry
-// both a BackupOrder and an IncrementalBackupOrder, so the FSM may
-// terminate two jobs under the same applied index). The destination
+// jobs sharing a CompletedAtAppliedIndex. The destination
 // key suffix on the history key keeps both rows distinct in Pebble.
 func TestBackupJobsState_HistoryKeyTieBreaker(t *testing.T) {
 	t.Parallel()
@@ -647,13 +637,12 @@ func TestBackupJobsState_HistoryKeyTieBreaker(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, _, err = s.Start(batch, 110, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL, &raftcmdpb.BackupOrderStart{
+	_, _, err = s.Start(batch, 110, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
 		JobId: 2, Destination: destB(),
 	})
 	require.NoError(t, err)
 
-	// Both jobs Complete under the same raftIndex — the proto-level
-	// shape that motivates the tie-breaker.
+	// Both jobs Complete under the same raftIndex to exercise the tie-breaker.
 	_, err = s.Complete(batch, 300, &raftcmdpb.BackupOrderComplete{JobId: 1}, 0)
 	require.NoError(t, err)
 	_, err = s.Complete(batch, 300, &raftcmdpb.BackupOrderComplete{JobId: 2}, 0)

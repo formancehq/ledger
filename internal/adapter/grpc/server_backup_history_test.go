@@ -41,7 +41,7 @@ func TestListBackupHistoryNewestFirstAndBounded(t *testing.T) {
 	require.Equal(t, "full", response.GetEntries()[0].GetKind())
 
 	batch := store.OpenWriteSession()
-	_, _, err = jobs.Start(batch, 30, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL, &raftcmdpb.BackupOrderStart{JobId: 3, Destination: destination, ExecutorNodeId: 7})
+	_, _, err = jobs.Start(batch, 30, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{JobId: 3, Destination: destination, ExecutorNodeId: 7})
 	require.NoError(t, err)
 	_, err = jobs.Complete(batch, 31, &raftcmdpb.BackupOrderComplete{JobId: 3, SegmentsUploaded: 4}, 3)
 	require.NoError(t, err)
@@ -49,7 +49,7 @@ func TestListBackupHistoryNewestFirstAndBounded(t *testing.T) {
 	response, err = server.ListBackupHistory(t.Context(), &clusterpb.ListBackupHistoryRequest{Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, response.GetEntries(), 1)
-	require.Equal(t, "incremental", response.GetEntries()[0].GetKind())
+	require.Equal(t, "full", response.GetEntries()[0].GetKind())
 	require.Equal(t, uint64(4), response.GetEntries()[0].GetSegmentsUploaded())
 	batch = store.OpenWriteSession()
 	require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{BackupHistoryLimit: 2}))

@@ -210,15 +210,9 @@ cannot interpret per-cell events. This follows the [Preflight](#preflight)
 rule that an older binary never starts on storage already opened by a newer
 one.
 
-**Maintainer-approved backup artifact exception (PR #2600):** the
-checkpoint-only backup release does not restore incremental export manifests
-published by earlier RCs. This exception applies only to object-store backup
-artifacts; the upgrade on retained volumes still preserves committed business
-data, audit history, and cluster state. A new checkpoint backup must complete
-and be verified after the target binary starts before that destination is a
-supported recovery point. If the source volumes are lost before then, the
-target binary cannot recover the post-checkpoint history in the old artifact.
-This is an accepted recovery gap, not a data migration.
+The earlier checkpoint-only artifact exception from PR #2600 is subsumed by
+the next-RC backup storage break above. A manifest without the new format
+version is rejected even when it contains a complete checkpoint.
 
 Through RC.6, keep the service gRPC revision at 40. For RC.7, the author
 decides whether to change it. From RC.8 through the remaining release

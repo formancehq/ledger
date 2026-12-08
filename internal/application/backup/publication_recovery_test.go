@@ -230,5 +230,7 @@ func TestPublicationRecoveryFencesMissingFirstManifest(t *testing.T) {
 	for _, file := range prepared.Checkpoint.Files {
 		require.NoError(t, storage.PutFile(ctx, file.Key, bytes.NewReader([]byte("sst")), 3))
 	}
-	require.NoError(t, backupinfra.PublishPreparedBackup(ctx, storage, "bucket", fence, version, prepared, 7))
+	require.NoError(t, backupinfra.ValidatePreparedBackup(ctx, storage, "bucket", fence, prepared, 7))
+	prepared.ExecutorNodeID = 7
+	require.NoError(t, backupinfra.WriteManifestIfVersion(ctx, storage, backupinfra.ManifestKey("bucket"), prepared, version))
 }

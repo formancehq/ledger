@@ -406,7 +406,7 @@ var _ = Describe("Restore", Ordered, func() {
 
 			manifest, err := readS3Manifest(ctx, s3Client)
 			Expect(err).To(Succeed())
-			Expect(manifest.Exports).To(BeEmpty())
+			Expect(manifest.FormatVersion).To(Equal(backup.ManifestFormatVersion))
 			Expect(manifest.Checkpoint.Files).NotTo(BeEmpty())
 			Expect(manifest.Checkpoint.LastLogSequence).To(BeNumerically(">=", scheduleDeletionLogSequence))
 			Expect(manifest.Checkpoint.LastLogSequence).To(BeNumerically(">", deltaCheckpointMaxSequence))
@@ -436,7 +436,7 @@ var _ = Describe("Restore", Ordered, func() {
 
 			manifestAfter, err := readS3Manifest(ctx, s3Client)
 			Expect(err).To(Succeed())
-			Expect(manifestAfter.Exports).To(BeEmpty())
+			Expect(manifestAfter.FormatVersion).To(Equal(backup.ManifestFormatVersion))
 			Expect(manifestAfter.Checkpoint.LastLogSequence).To(BeNumerically(">", logSequenceBefore))
 		})
 
@@ -464,7 +464,7 @@ var _ = Describe("Restore", Ordered, func() {
 				"unchanged checkpoint objects should be reused")
 			after, err := readS3Manifest(ctx, s3Client)
 			Expect(err).To(Succeed())
-			Expect(after.Exports).To(BeEmpty())
+			Expect(after.FormatVersion).To(Equal(backup.ManifestFormatVersion))
 			reusedFile := false
 			for name, previous := range before.Checkpoint.Files {
 				if current, ok := after.Checkpoint.Files[name]; ok && current.Key == previous.Key {

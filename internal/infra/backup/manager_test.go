@@ -222,9 +222,8 @@ func TestPruneOrphans_DeletesUnexpectedKeysAndKeepsExpected(t *testing.T) {
 	require.Equal(t, []string{"p/orphan"}, deleted)
 }
 
-// TestPruneOrphans_EmptyExpectedDeletesAll verifies the "wipe-everything"
-// branch used by RunBackup for the exports/ prefix after a full backup
-// (which always resets manifest.Exports to nil).
+// TestPruneOrphans_EmptyExpectedDeletesAll verifies that a chain-owned
+// checkpoint object is removed when none are expected.
 func TestPruneOrphans_EmptyExpectedDeletesAll(t *testing.T) {
 	t.Parallel()
 
@@ -296,10 +295,8 @@ func TestRunBackup_InvokesPruneForBothPrefixes(t *testing.T) {
 	storage.EXPECT().DeleteFile(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 
 	// CheckpointPrefix is listed twice: once for the existence check (step 4)
-	// and once by the post-manifest prune (step 8). ExportPrefix is listed once
-	// by the prune.
+	// and once by the post-manifest prune (step 8).
 	storage.EXPECT().ListFiles(gomock.Any(), CheckpointPrefix(bucketID)).Return(nil, nil).Times(2)
-	storage.EXPECT().ListFiles(gomock.Any(), ExportPrefix(bucketID)).Return(nil, nil)
 
 	result, err := RunBackup(context.Background(), logging.Testing(), store, storage, bucketID, "test-backup")
 	require.NoError(t, err)
@@ -408,79 +405,6 @@ func TestRunBackup_ClassifiesStaleVsOrphanDeletions(t *testing.T) {
 	// miscounted as a stale file.
 	_, err = storage.GetFile(context.Background(), orphanKey)
 	require.ErrorIs(t, err, ErrFileNotFound, "the orphan must have been pruned")
-}
-
-// TestRunBackup_ClassifiesSupersededExportsAsFiles verifies that legacy export
-// segments referenced by the previous manifest are counted as
-// FilesDeleted (ordinary supersede churn), while an export object no manifest
-// ever referenced is counted as OrphansDeleted. Regression: previously every
-// export deletion was miscounted as an orphan.
-func TestRunBackup_ClassifiesSupersededExportsAsFiles(t *testing.T) {
-	t.Parallel()
-
-	const bucketID = "bucket"
-
-	store := newBackupTestStore(t)
-
-	seed := store.OpenWriteSession()
-	require.NoError(t, seed.SetProto(coldLogKey(1), createLedgerLog(1, "ledger", 1)))
-	require.NoError(t, seed.SetProto(coldAuditKey(1), auditSuccess(1, 1, 1)))
-	require.NoError(t, seed.Commit())
-	require.NoError(t, store.Flush())
-
-	storage := newInMemoryBackupStorage()
-
-	// 1. Full backup — baseline checkpoint, no exports.
-	_, err := RunBackup(context.Background(), logging.Testing(), store, storage, bucketID, "bk-1")
-	require.NoError(t, err)
-
-	// 2. Simulate an old RC manifest and its one referenced export object.
-	incManifest, err := ReadManifest(context.Background(), storage, ManifestKey(bucketID))
-	require.NoError(t, err)
-	legacyExport := bucketID + "/exports/logs-00000000000000000002-00000000000000000010-00000.bin"
-	incManifest.Exports = []ExportSegment{{Type: "log", StartSeq: 2, EndSeq: 10, Key: legacyExport, Size: 6}}
-	require.NoError(t, storage.PutFile(context.Background(), legacyExport, bytes.NewReader([]byte("legacy")), 6))
-	require.NoError(t, WriteManifest(context.Background(), storage, ManifestKey(bucketID), incManifest))
-	prevExportKeys := exportKeySet(incManifest)
-	prevCheckpointKeys := checkpointKeySet(incManifest)
-
-	// 3. Inject an old-format export object that no manifest references.
-	orphanExport := bucketID + "/exports/logs-00000000000000900000-00000000000000900001-00000.bin"
-	require.NoError(t, storage.PutFile(context.Background(), orphanExport,
-		bytes.NewReader([]byte("garbage")), int64(len("garbage"))))
-
-	// 4. Mutate + compact so the new full checkpoint's SST set differs, then run
-	// a full backup that rolls the exports up and prunes everything under exports/.
-	mutate := store.OpenWriteSession()
-	for seq := uint64(11); seq <= 30; seq++ {
-		require.NoError(t, mutate.SetProto(coldLogKey(seq), createLedgerLog(seq, "ledger", uint32(seq))))
-	}
-	require.NoError(t, mutate.Commit())
-	require.NoError(t, store.CompactAll())
-
-	full, err := RunBackup(context.Background(), logging.Testing(), store, storage, bucketID, "bk-3")
-	require.NoError(t, err)
-
-	newManifest, err := ReadManifest(context.Background(), storage, ManifestKey(bucketID))
-	require.NoError(t, err)
-	newCheckpointKeys := checkpointKeySet(newManifest)
-
-	expectedStaleCheckpoints := 0
-	for k := range prevCheckpointKeys {
-		if _, stillReferenced := newCheckpointKeys[k]; !stillReferenced {
-			expectedStaleCheckpoints++
-		}
-	}
-
-	// Every superseded checkpoint file AND every rolled-up export segment counts
-	// as FilesDeleted; the injected, never-referenced export is the only orphan.
-	require.Equal(t, expectedStaleCheckpoints+len(prevExportKeys), full.FilesDeleted,
-		"superseded checkpoint files and rolled-up export segments must all count as FilesDeleted")
-	require.Equal(t, 1, full.OrphansDeleted,
-		"only the never-referenced injected export must count as an orphan")
-
-	_, err = storage.GetFile(context.Background(), orphanExport)
-	require.ErrorIs(t, err, ErrFileNotFound, "the orphan export must have been pruned")
 }
 
 // inMemoryBackupStorage is a fully-functional in-memory Storage implementation

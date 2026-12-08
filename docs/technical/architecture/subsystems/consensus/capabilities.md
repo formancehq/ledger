@@ -121,44 +121,30 @@ coordinator, follower flow, provider-specific credential envelope, Raft-held
 destination publication metadata, and per-node SST inventories after
 every voter and learner advertises support.
 It also gates pruning of terminal backup history under the committed
-`ClusterPolicy.backup_history_limit`: before activation, older voters continue
-to retain the records they already know how to write. A policy without that
-field uses the deterministic default of 100 after activation.
-Until then, backups remain leader-local with the released Raft job encoding.
-A new-mode `BackupOrder.Start` declares ID 7 even when the leader executes it
-locally. A remote Start also sets `remote_execution=true`, authorizing only the
-named follower to prepare the checkpoint after durable local application.
-An absent or false remote mode retains leader-local execution. Once ID 7 is
-active, apply rejects an unmarked full-backup Start so a legacy request queued
-before activation cannot publish outside the Raft protocol. The released
-leader-local Start has no credential field.
-The leader reads committed activation before choosing the backup path. An
-unreadable policy fails the backup rather than allowing legacy GC after a new
-manifest might have been published. Activation cannot be reversed, so an old
-binary cannot rejoin after ID 7 activates.
+`ClusterPolicy.backup_history_limit`; a policy without that field uses the
+deterministic default of 100. Backups fail until ID 7 activates. Every
+`BackupOrder.Start` declares ID 7, even when the leader executes locally. A
+remote Start sets `remote_execution=true`, authorizing only the named follower
+to prepare the checkpoint after durable local application. The FSM rejects an
+unmarked Start before reserving a job. An unreadable policy also fails the
+backup. Previously published Raft backup orders are unsupported across the
+approved next-RC storage break.
 
 Capability ID 8 (`SealedBackupCredentials`) gates the AES-256-GCM credential
 envelope in `BackupOrder.Start`. New leaders require ID 8 for every Start that
 carries explicit provider credentials. Until every member supports ID 8,
-those Starts fail admission; members on the published RC continue decoding
-the credential-free legacy Start, and existing in-flight jobs can finish. The
-key is node-local configuration,
+those Starts fail admission. The key is node-local configuration,
 not an FSM input. Apply stores opaque ciphertext identically on every node;
 the assigned executor decrypts outside apply. Once ID 8 activates, a binary
 without ID 8 cannot rejoin; roll forward with a corrected binary.
 
-After activation, new `PublishIntent`, versioned `Complete`, and fenced `Fail`
-proposals declare ID 7. The intent is an explicit persisted order variant:
-replay dispatches from
+`PublishIntent`, versioned `Complete`, and fenced `Fail` proposals declare ID 7.
+The intent is an explicit persisted order variant: replay dispatches from
 that variant and the optional completion/failure fields, never from the current
-policy or node-local state. Old Start/Complete/Fail entries retain their
-released behavior. The new state lives in `ZoneClusterTransient` and is removed
-by cross-cluster restore. This ID also guards mixed-version rollout: no voter
-sees the new variant until all advertise support. Once activated, rollback to a
-binary without ID 7 is not supported; roll forward with a corrected binary.
+policy or node-local state. The new state lives in `ZoneClusterTransient` and
+is removed by cross-cluster restore. Once activated, rollback to a binary
+without ID 7 is unsupported.
 
-The released leader-local Start and job encoding has no credential fields.
-The unreleased scalar credential encoding is not supported for recovery.
 `BackupOrderStart.credentials` uses the next available field number, 4;
 `BackupJob` field numbers 15 and 16 remain available. Azure follower execution
 requires ID 7, so publication recovery has a durable Raft intent. Terminal history

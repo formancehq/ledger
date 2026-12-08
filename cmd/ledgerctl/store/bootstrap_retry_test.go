@@ -254,7 +254,7 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 			manifest, err := backup.ReadManifest(ctx, storage, backup.ManifestKey("retry"))
 			require.NoError(t, err)
 			require.NoError(t, backup.ValidateCheckpointOnlyManifest(manifest))
-			require.Empty(t, manifest.Exports)
+			require.Equal(t, backup.ManifestFormatVersion, manifest.FormatVersion)
 			requireBootstrapRetryVolumes(t, source, uint64(100+deltaCount))
 
 			var corruptKey string

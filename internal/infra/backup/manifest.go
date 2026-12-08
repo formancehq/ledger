@@ -11,66 +11,24 @@ import (
 	"io"
 )
 
-// Manifest describes the published checkpoint. Exports and ClusterPolicy are
-// retained only to decode and reject legacy backup artifacts during restore.
+const ManifestFormatVersion uint32 = 1
+
+// Manifest describes one published checkpoint in the current backup format.
 type Manifest struct {
-	Checkpoint *CheckpointManifest `json:"checkpoint"`
-	Exports    []ExportSegment     `json:"exports"`
-	// ExecutorNodeID is an affinity hint. Older manifests omit it.
+	FormatVersion uint32              `json:"formatVersion"`
+	Checkpoint    *CheckpointManifest `json:"checkpoint"`
+	// ExecutorNodeID is an affinity hint; a publication fence may omit it.
 	ExecutorNodeID uint64 `json:"executorNodeId,omitempty"`
 	// PublicationFence changes the ETag of an otherwise unchanged manifest
 	// when a successor leader aborts an in-flight publisher after failover.
 	PublicationFence string `json:"publicationFence,omitempty"`
-	// ClusterPolicy is a legacy out-of-band policy override. Current checkpoints
-	// include the policy directly in Pebble and do not write this field.
-	ClusterPolicy *ClusterPolicySnapshot `json:"clusterPolicy,omitempty"`
 }
 
-// ClusterPolicySnapshot is the legacy policy-only backup representation.
-type ClusterPolicySnapshot struct {
-	AppliedIndex        uint64 `json:"appliedIndex"`
-	Data                []byte `json:"data"` // deterministic ClusterPolicy protobuf bytes
-	ConfigurationAbsent bool   `json:"-"`
-}
+func (manifest Manifest) MarshalJSON() ([]byte, error) {
+	type wire Manifest
+	manifest.FormatVersion = ManifestFormatVersion
 
-type controlStateSnapshotData struct {
-	Version             uint32 `json:"version"`
-	Policy              []byte `json:"policy"`
-	ConfigurationAbsent bool   `json:"configurationAbsent,omitempty"`
-}
-
-func (snapshot ClusterPolicySnapshot) MarshalJSON() ([]byte, error) {
-	return json.Marshal(struct {
-		AppliedIndex uint64                   `json:"appliedIndex"`
-		Data         controlStateSnapshotData `json:"data"`
-	}{AppliedIndex: snapshot.AppliedIndex, Data: controlStateSnapshotData{Version: 1, Policy: snapshot.Data, ConfigurationAbsent: snapshot.ConfigurationAbsent}})
-}
-
-func (snapshot *ClusterPolicySnapshot) UnmarshalJSON(data []byte) error {
-	var wire struct {
-		AppliedIndex uint64          `json:"appliedIndex"`
-		Data         json.RawMessage `json:"data"`
-	}
-	if err := json.Unmarshal(data, &wire); err != nil {
-		return err
-	}
-	snapshot.AppliedIndex = wire.AppliedIndex
-	if len(wire.Data) != 0 && wire.Data[0] == '{' {
-		var payload controlStateSnapshotData
-		if err := json.Unmarshal(wire.Data, &payload); err != nil {
-			return err
-		}
-		if payload.Version != 1 {
-			return fmt.Errorf("unsupported control-state snapshot version %d", payload.Version)
-		}
-		snapshot.Data = payload.Policy
-		snapshot.ConfigurationAbsent = payload.ConfigurationAbsent
-
-		return nil
-	}
-	snapshot.ConfigurationAbsent = false
-
-	return json.Unmarshal(wire.Data, &snapshot.Data)
+	return json.Marshal(wire(manifest))
 }
 
 // CheckpointManifest describes a full Pebble checkpoint upload.
@@ -142,15 +100,6 @@ func (cf CheckpointFile) CopyVerified(dst io.Writer, src io.Reader) (int64, erro
 	return n, nil
 }
 
-// ExportSegment describes a legacy incremental export segment stored on S3.
-type ExportSegment struct {
-	Type     string `json:"type"` // "log", "audit", "auditItem", or "appliedProposal"
-	StartSeq uint64 `json:"startSeq"`
-	EndSeq   uint64 `json:"endSeq"`
-	Key      string `json:"key"` // S3 object key
-	Size     int64  `json:"size"`
-}
-
 // ReadManifest reads and decodes a manifest from storage.
 func ReadManifest(ctx context.Context, storage Storage, key string) (*Manifest, error) {
 	reader, err := storage.GetFile(ctx, key)
@@ -172,20 +121,24 @@ func ReadManifest(ctx context.Context, storage Storage, key string) (*Manifest, 
 // and offline bootstrap command use this helper after their own size guards.
 func DecodeManifest(data []byte) (*Manifest, error) {
 	var manifest Manifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&manifest); err != nil {
 		return nil, fmt.Errorf("decoding manifest: %w", err)
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("decoding manifest: trailing data: %w", err)
+	}
+	if manifest.FormatVersion != ManifestFormatVersion {
+		return nil, fmt.Errorf("unsupported backup manifest format version %d", manifest.FormatVersion)
 	}
 
 	return &manifest, nil
 }
 
-// ValidateCheckpointOnlyManifest rejects backup formats that require the
-// removed export replay path. Both restore entry points call this before
-// creating or activating staging state.
+// ValidateCheckpointOnlyManifest checks that a current-format manifest has a
+// usable checkpoint before creating or activating staging state.
 func ValidateCheckpointOnlyManifest(manifest *Manifest) error {
-	if len(manifest.Exports) != 0 || manifest.ClusterPolicy != nil {
-		return errors.New("incremental backup manifests are no longer supported; take a new checkpoint backup")
-	}
 	if manifest.Checkpoint == nil || len(manifest.Checkpoint.Files) == 0 {
 		return errors.New("backup manifest contains no checkpoint files")
 	}

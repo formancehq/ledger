@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -77,22 +76,22 @@ func TestPrepareDownloadRejectsLegacyManifest(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name     string
-		manifest backup.Manifest
+		name string
+		data string
+		want string
 	}{
-		{name: "exports", manifest: backup.Manifest{Checkpoint: &backup.CheckpointManifest{Files: checkpointFilesFor(1)}, Exports: []backup.ExportSegment{{Type: "log", StartSeq: 1, EndSeq: 1, Key: "old"}}}},
-		{name: "policy", manifest: backup.Manifest{Checkpoint: &backup.CheckpointManifest{Files: checkpointFilesFor(1)}, ClusterPolicy: &backup.ClusterPolicySnapshot{AppliedIndex: 1, Data: []byte{1}}}},
+		{name: "unversioned", data: `{"checkpoint":{"files":{}}}`, want: "unsupported backup manifest format version"},
+		{name: "exports", data: `{"formatVersion":1,"checkpoint":{"files":{}},"exports":[{"type":"log"}]}`, want: `unknown field "exports"`},
+		{name: "policy", data: `{"formatVersion":1,"checkpoint":{"files":{}},"clusterPolicy":{"appliedIndex":1}}`, want: `unknown field "clusterPolicy"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			data, err := json.Marshal(tc.manifest)
-			require.NoError(t, err)
 			mock := NewMockStorage(gomock.NewController(t))
-			mock.EXPECT().GetFile(gomock.Any(), backup.ManifestKey(testRestoreClusterID)).Return(io.NopCloser(strings.NewReader(string(data))), nil)
+			mock.EXPECT().GetFile(gomock.Any(), backup.ManifestKey(testRestoreClusterID)).Return(io.NopCloser(strings.NewReader(tc.data)), nil)
 			s := newServerForTest(t, staticFactory(mock))
-			_, _, err = s.prepareDownload(context.Background(), &restorepb.StartDownloadBackupRequest{}, staticFactory(mock))
+			_, _, err := s.prepareDownload(context.Background(), &restorepb.StartDownloadBackupRequest{}, staticFactory(mock))
 			require.Equal(t, codes.FailedPrecondition, status.Code(err))
-			require.Contains(t, err.Error(), "incremental backup manifests")
+			require.Contains(t, err.Error(), tc.want)
 		})
 	}
 }

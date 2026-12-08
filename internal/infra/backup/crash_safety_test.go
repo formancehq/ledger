@@ -436,5 +436,4 @@ func TestRunBackup_SecondBackupSucceedsEvenWhenDeletesFail(t *testing.T) {
 	manifest, err := ReadManifest(context.Background(), storage, ManifestKey(bucketID))
 	require.NoError(t, err)
 	require.NotNil(t, manifest.Checkpoint)
-	require.Empty(t, manifest.Exports)
 }

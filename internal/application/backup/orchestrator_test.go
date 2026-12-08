@@ -107,6 +107,7 @@ func extractFullOrder(p *raftcmdpb.Proposal) *raftcmdpb.BackupOrder {
 
 func newOrchestrator(prop Proposer, store *dal.Store) *Orchestrator {
 	o := NewOrchestrator(prop, store, logging.Testing(), 1, NewExecutorRegistry(), nil, nil)
+	o.affinityActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
 
 	return o
@@ -142,12 +143,6 @@ func TestProposalBuilders_Full(t *testing.T) {
 	require.Equal(t, uint64(12), complete.GetFilesUploaded())
 
 	p = commands.NewTechnicalCommand()
-	fullCompleteLegacy(7, &backup.Result{LastLogSequence: 1_000, FilesUploaded: 12, TotalBytes: 100})(p)
-	require.Empty(t, p.GetRequiredCapabilities())
-	require.Equal(t, uint64(12), extractFullOrder(p).GetComplete().GetFilesUploaded(), "old voters already persist this counter")
-	require.Zero(t, extractFullOrder(p).GetComplete().GetTotalBytes())
-
-	p = commands.NewTechnicalCommand()
 	fullCompleteWithCapability(7, &backup.Result{FilesUploaded: 12})(p)
 	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, p.GetRequiredCapabilities())
 	require.Equal(t, uint64(12), extractFullOrder(p).GetComplete().GetFilesUploaded())
@@ -160,39 +155,14 @@ func TestProposalBuilders_Full(t *testing.T) {
 	require.Equal(t, "boom", fail.GetMessage())
 }
 
-func TestLocalFullBackupStartDeclaresAffinityOnlyInNewMode(t *testing.T) {
+func TestLocalFullBackupStartDeclaresAffinity(t *testing.T) {
 	t.Parallel()
-	for _, newMode := range []bool{false, true} {
-		t.Run(map[bool]string{false: "legacy", true: "affinity"}[newMode], func(t *testing.T) {
-			t.Parallel()
-			capture := &proposalCapture{}
-			o := newOrchestrator(recordingProposer(t, capture, state.ErrBackupInProgress), nil)
-			_, err := o.runFullOnce(t.Context(), testDestination(), nil, nil, nil, "", o.nodeID, newMode)
-			require.ErrorIs(t, err, state.ErrBackupInProgress)
-			require.Len(t, capture.all(), 1)
-			if newMode {
-				require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, capture.all()[0].GetRequiredCapabilities())
-			} else {
-				require.Empty(t, capture.all()[0].GetRequiredCapabilities())
-			}
-		})
-	}
-}
-
-// Old RC incremental jobs still need a Fail order to release their persisted
-// destination reservation during a rolling upgrade.
-func TestIncrementalFailBuildsLegacyOrder(t *testing.T) {
-	t.Parallel()
-
-	p := commands.NewTechnicalCommand()
-	incrementalFail(7, "orphan: no live executor on this leader")(p)
-	require.Len(t, p.GetBatch().GetTechnicalUpdates(), 1)
-	kind, ok := p.GetBatch().GetTechnicalUpdates()[0].GetKind().(*raftcmdpb.TechnicalUpdate_IncrementalBackupOrder)
-	require.True(t, ok)
-	fail := kind.IncrementalBackupOrder.GetFail()
-	require.NotNil(t, fail)
-	require.Equal(t, uint64(7), fail.GetJobId())
-	require.Equal(t, "orphan: no live executor on this leader", fail.GetMessage())
+	capture := &proposalCapture{}
+	o := newOrchestrator(recordingProposer(t, capture, state.ErrBackupInProgress), nil)
+	_, err := o.runFullOnce(t.Context(), testDestination(), nil, nil, nil, "", o.nodeID, nil)
+	require.ErrorIs(t, err, state.ErrBackupInProgress)
+	require.Len(t, capture.all(), 1)
+	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, capture.all()[0].GetRequiredCapabilities())
 }
 
 func TestProposeAndWait(t *testing.T) {
@@ -394,12 +364,7 @@ func TestRunFull_HappyPath(t *testing.T) {
 	prop := recordingProposer(t, capture, nil)
 
 	o := newOrchestrator(prop, store)
-	dst := &raftcmdpb.BackupDestination{
-		BucketId: bucketID,
-		Target: &raftcmdpb.BackupDestination_S3{
-			S3: &raftcmdpb.S3BackupTarget{Bucket: "ledger-backups", Region: "eu-west-1"},
-		},
-	}
+	dst := &raftcmdpb.BackupDestination{BucketId: bucketID}
 
 	res, err := o.RunFull(context.Background(), dst, storage, nil)
 	require.NoError(t, err, "first full backup against an empty store must succeed")
@@ -415,9 +380,9 @@ func TestRunFull_HappyPath(t *testing.T) {
 	require.NotNil(t, extractFullOrder(all[1]).GetComplete(), "last proposal must be Complete")
 	require.Equal(t, start.GetJobId(), extractFullOrder(all[1]).GetComplete().GetJobId())
 	require.Positive(t, res.FilesUploaded)
-	require.Equal(t, uint64(res.FilesUploaded), extractFullOrder(all[1]).GetComplete().GetFilesUploaded(), "legacy execution must preserve the existing upload counter")
-	require.Zero(t, extractFullOrder(all[1]).GetComplete().GetTotalBytes(), "new counters require capability activation")
-	require.Empty(t, all[1].GetRequiredCapabilities())
+	require.Equal(t, uint64(res.FilesUploaded), extractFullOrder(all[1]).GetComplete().GetFilesUploaded())
+	require.Equal(t, res.TotalBytes, extractFullOrder(all[1]).GetComplete().GetTotalBytes())
+	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, all[1].GetRequiredCapabilities())
 
 	// Manifest landed.
 	storage.mu.Lock()
@@ -437,12 +402,7 @@ func TestRunFull_StartRejectionShortCircuits(t *testing.T) {
 	prop := recordingProposer(t, capture, state.ErrBackupInProgress)
 
 	o := newOrchestrator(prop, newTempStore(t))
-	dst := &raftcmdpb.BackupDestination{
-		BucketId: "busy-full",
-		Target: &raftcmdpb.BackupDestination_S3{
-			S3: &raftcmdpb.S3BackupTarget{Bucket: "b", Region: "r"},
-		},
-	}
+	dst := &raftcmdpb.BackupDestination{BucketId: "busy-full"}
 	storage := &stubStorage{}
 
 	_, err := o.RunFull(context.Background(), dst, storage, nil)

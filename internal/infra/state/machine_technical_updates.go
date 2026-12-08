@@ -20,7 +20,7 @@ import (
 // coverage_bits so the scope passed to its handler admits only the keys
 // the proposer declared for that single update — symmetric to Order.
 // Payloads that read no cache state (EventsSinkUpdate,
-// IdempotencyEviction, ClusterConfig, BackupOrder, IncrementalBackupOrder)
+// IdempotencyEviction, ClusterConfig, BackupOrder)
 // ship with empty bits and never consult their scope.
 //
 // MirrorSync stages its writes in the same WriteSet as ProcessOrders and
@@ -29,7 +29,7 @@ import (
 // one technical update, and only MirrorSync may accompany orders. Historical
 // committed compositions retain their existing interpretation during replay.
 //
-// Backup lifecycle handlers (BackupOrder / IncrementalBackupOrder) return
+// Backup lifecycle handlers (BackupOrder) return
 // the typed sentinels ErrBackupInProgress / ErrBackupJobNotFound /
 // ErrBackupJobIDCollision / ErrBackupPublicationMustBeFenced directly;
 // machine.applyProposal recognises
@@ -126,16 +126,11 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 			}
 		case *raftcmdpb.TechnicalUpdate_BackupOrder:
 			if kind.BackupOrder.GetStart() != nil &&
-				capabilities.FromPolicy(fsm.State.ClusterPolicy).Activations[capabilities.BackupNodeAffinity] &&
 				!slices.Contains(proposal.GetRequiredCapabilities(), uint32(capabilities.BackupNodeAffinity)) {
-				return ErrBackupLegacyStartAfterActivation
+				return ErrBackupStartRequiresAffinity
 			}
-			if err := fsm.applyBackupOrder(batch, raftIndex, raftcmdpb.BackupKind_BACKUP_KIND_FULL, kind.BackupOrder); err != nil {
+			if err := fsm.applyBackupOrder(batch, raftIndex, kind.BackupOrder); err != nil {
 				return fmt.Errorf("applying technical_updates[%d] backup order: %w", i, err)
-			}
-		case *raftcmdpb.TechnicalUpdate_IncrementalBackupOrder:
-			if err := fsm.applyIncrementalBackupOrder(batch, raftIndex, kind.IncrementalBackupOrder); err != nil {
-				return fmt.Errorf("applying technical_updates[%d] incremental backup order: %w", i, err)
 			}
 		default:
 			// Unknown technical updates violate the committed proposal

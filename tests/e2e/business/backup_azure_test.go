@@ -153,7 +153,7 @@ var _ = Describe("Azure Blob Backup", Ordered, func() {
 		Expect(err).To(Succeed())
 		Expect(manifest.Checkpoint).NotTo(BeNil())
 		Expect(manifest.Checkpoint.Files).NotTo(BeEmpty())
-		Expect(manifest.Exports).To(BeEmpty())
+		Expect(manifest.FormatVersion).To(Equal(backup.ManifestFormatVersion))
 		Expect(manifest.Checkpoint.LastLogSequence).To(Equal(resp.GetLastLogSequence()))
 		Expect(manifest.Checkpoint.LastAuditSequence).To(Equal(resp.GetLastAuditSequence()))
 
@@ -178,7 +178,7 @@ var _ = Describe("Azure Blob Backup", Ordered, func() {
 		Expect(response.GetLastAuditSequence()).To(BeNumerically(">", before.Checkpoint.LastAuditSequence))
 		after, err := readAzureBackupManifest(ctx, azureClient)
 		Expect(err).To(Succeed())
-		Expect(after.Exports).To(BeEmpty())
+		Expect(after.FormatVersion).To(Equal(backup.ManifestFormatVersion))
 		Expect(after.Checkpoint).NotTo(BeNil())
 		Expect(after.Checkpoint.Files).NotTo(BeEmpty())
 		Expect(after.Checkpoint.LastLogSequence).To(Equal(response.GetLastLogSequence()))

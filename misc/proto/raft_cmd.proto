@@ -492,9 +492,11 @@ message Proposal {
 // Order shape: a bytes coverage_bits bitset over ExecutionPlan.attributes
 // + the actual payload. Empty bits mean "no read coverage admitted" —
 // payloads that don't read cache state (EventsSinkUpdate,
-// IdempotencyEviction, ClusterConfig, BackupOrder, IncrementalBackupOrder)
+// IdempotencyEviction, ClusterConfig, BackupOrder)
 // ship with empty bits.
 message TechnicalUpdate {
+  reserved 7;
+  reserved "incremental_backup_order";
   bytes coverage_bits = 1;
   oneof kind {
     MirrorSyncUpdate mirror_sync = 2;
@@ -502,7 +504,6 @@ message TechnicalUpdate {
     IdempotencyEviction idempotency_eviction = 4;
     common.ClusterConfig cluster_config = 5;
     BackupOrder backup_order = 6;                          // Full-backup lifecycle
-    IncrementalBackupOrder incremental_backup_order = 7;  // Incremental-backup lifecycle
     bytes audit_key = 8;  // One-time replicated audit key initialization.
     DrainMarker drain_marker = 9; // Operator-initiated write-admission cutoff.
     DrainRelease drain_release = 10; // Operator-initiated, Raft-ordered return to admission.
@@ -681,19 +682,6 @@ message BackupOrder {
     BackupOrderComplete complete = 2;
     BackupOrderFail fail = 3;
     BackupPublicationIntent publish_intent = 4;
-  }
-}
-
-// IncrementalBackupOrder mirrors BackupOrder for the incremental
-// pipeline. Sharing the carrier shape but keeping the orders distinct
-// makes the two-pipeline split explicit in the proto and lets the apply
-// path branch on the order type instead of on a field inside it.
-message IncrementalBackupOrder {
-
-  oneof op {
-    BackupOrderStart start = 1;
-    BackupOrderComplete complete = 2;
-    BackupOrderFail fail = 3;
   }
 }
 

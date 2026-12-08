@@ -37,15 +37,6 @@ func TestPrepareBackupSkipsPreviousS3ManifestRead(t *testing.T) {
 	require.NotNil(t, result)
 }
 
-func TestLegacyManifestWithoutExecutorOrFenceStillDecodes(t *testing.T) {
-	t.Parallel()
-	manifest, err := DecodeManifest([]byte(`{"checkpoint":{"files":{"000010.sst":{"size":3,"key":"bucket/data/000010.sst.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}`))
-	require.NoError(t, err)
-	require.NoError(t, ValidateCheckpointOnlyManifest(manifest))
-	require.Zero(t, manifest.ExecutorNodeID)
-	require.Empty(t, manifest.PublicationFence)
-}
-
 // versionedTestStorage models the manifest compare-and-swap while retaining
 // the existing in-memory object store's real Get/List/Put behavior.
 type versionedTestStorage struct {
@@ -94,7 +85,9 @@ func TestPublishPreparedBackupFencesStaleManifestAndRejectsRegression(t *testing
 	previous, version, err := ReadManifestVersioned(ctx, storage, ManifestKey("bucket"))
 	require.NoError(t, err)
 	require.Empty(t, version)
-	require.NoError(t, PublishPreparedBackup(ctx, storage, "bucket", previous, version, first, 2))
+	require.NoError(t, ValidatePreparedBackup(ctx, storage, "bucket", previous, first, 2))
+	first.ExecutorNodeID = 2
+	require.NoError(t, WriteManifestIfVersion(ctx, storage, ManifestKey("bucket"), first, version))
 	published, nextVersion, err := ReadManifestVersioned(ctx, storage, ManifestKey("bucket"))
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), published.ExecutorNodeID)
@@ -102,10 +95,12 @@ func TestPublishPreparedBackupFencesStaleManifestAndRejectsRegression(t *testing
 
 	second, _, err := PrepareBackup(ctx, logging.Testing(), store, storage, "bucket", "second", "", nil)
 	require.NoError(t, err)
-	require.ErrorIs(t, PublishPreparedBackup(ctx, storage, "bucket", previous, version, second, 3), ErrManifestVersionChanged)
+	require.NoError(t, ValidatePreparedBackup(ctx, storage, "bucket", previous, second, 3))
+	second.ExecutorNodeID = 3
+	require.ErrorIs(t, WriteManifestIfVersion(ctx, storage, ManifestKey("bucket"), second, version), ErrManifestVersionChanged)
 	published.Checkpoint.LastAppliedIndex = second.Checkpoint.LastAppliedIndex + 1
 	second.Checkpoint.LastAppliedIndex = 0
-	require.ErrorContains(t, PublishPreparedBackup(ctx, storage, "bucket", published, nextVersion, second, 3), "regresses")
+	require.ErrorContains(t, ValidatePreparedBackup(ctx, storage, "bucket", published, second, 3), "regresses")
 	actual, err := ReadManifest(ctx, storage, ManifestKey("bucket"))
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), actual.ExecutorNodeID)

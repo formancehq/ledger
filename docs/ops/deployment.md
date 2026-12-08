@@ -1476,9 +1476,7 @@ curl http://localhost:9000/cluster/state
 
 The server automatically activates the `BackupNodeAffinity` Raft capability
 after every cluster member advertises support. There is no deployment flag.
-Until `BackupNodeAffinity` activates, backups
-use the previous leader-local path so old and new voters apply identical job
-entries during a rolling upgrade. After it activates,
+Until `BackupNodeAffinity` activates, new backups fail. After it activates,
 use the same ambient AWS credential chain on all nodes
 (for example, a pod identity) for follower execution without request credentials.
 Explicit S3 or Azure credentials are encrypted before the Raft Start order and active
@@ -1486,19 +1484,10 @@ job are written. The operator creates a dedicated per-cluster Secret holding a
 random 32-byte key and injects `BACKUP_CREDENTIALS_KEY` into every Ledger pod,
 including TLS-disabled clusters. Outside the operator, set the same
 `--backup-credentials-key` (64 hex characters) on every node. The server
-rejects credential-bearing backups when the key is missing or malformed after
-`BackupNodeAffinity` has activated; the earlier leader-local path carries no
-provider credentials in Raft.
+rejects credential-bearing backups when the key is missing or malformed.
 Preserve the operator Secret across upgrades and recovery. Credential-bearing
-Starts require `SealedBackupCredentials` capability ID 8, which activates only
-after every member upgrades. The published RC has no credential field in its
-Raft Start, so its leader cannot write plaintext credentials during a supported
-rolling upgrade. An intermediate unreleased build that supported a plaintext
-credential envelope could have written such entries; suspend credential-bearing
-backups while replacing that build if this exposure is unacceptable. Its older
-Raft entries and checkpoints are not retroactively encrypted. Azure backups
-stay on the leader until `BackupNodeAffinity` capability ID 7 activates.
-After that, Azure backups can run on a
+Starts require `SealedBackupCredentials` capability ID 8. Older plaintext
+credential envelopes are unsupported. Azure backups can run on a
 follower. Without an explicit Azure account key, configure working ambient
 Azure authentication on every eligible executor node. The first backup for an
 existing destination runs on the leader and records its node ID; later backups
@@ -1513,11 +1502,8 @@ Monitor `backup executor selected`, `Backup diff computed`,
 `executorNodeID`, `filesUploaded`, and `totalFiles` to measure reuse.
 `--backup-history-limit` defaults to 100 terminal jobs. With the Kubernetes
 Operator, set `Cluster.spec.backupHistoryLimit` (minimum 1) and increase
-`Cluster.spec.clusterPolicyRevision` in the same update, **after** every voter
-has upgraded and `BackupNodeAffinity` has activated. During a mixed-version
-rollout, an older leader can commit the higher policy revision while ignoring
-the new limit. If this already happened, increase the revision again after
-activation so the limit is applied. When running the server
+`Cluster.spec.clusterPolicyRevision` in the same update after
+`BackupNodeAffinity` has activated. When running the server
 directly, change the flag with a higher `--cluster-policy-revision` after the
 same activation point; the
 committed policy controls deterministic
@@ -1532,8 +1518,8 @@ to Azure after its required capability activates. Budget object
 storage for superseded checkpoints and orphaned uploads. Once ID 7 or ID 8
 activates, rollback to a binary that lacks that active ID is unsupported:
 cluster capability deactivation is rejected. A forward fix is required if the
-new backup path fails. Existing manifests remain restorable; the optional
-executor hint is ignored by older backup readers.
+new backup path fails. Manifests without `formatVersion: 1` are rejected by
+the new reader; use a new destination namespace after the storage break.
 
 #### Raft Data Backup
 

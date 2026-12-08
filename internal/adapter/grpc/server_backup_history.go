@@ -48,8 +48,6 @@ func (impl *ClusterServiceServerImpl) ListBackupHistory(_ context.Context, req *
 		switch job.GetKind() {
 		case raftcmdpb.BackupKind_BACKUP_KIND_FULL:
 			kind = "full"
-		case raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL:
-			kind = "incremental"
 		default:
 			return nil, status.Error(codes.Internal, fmt.Sprintf("unexpected backup kind %s", job.GetKind()))
 		}

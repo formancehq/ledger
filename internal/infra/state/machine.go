@@ -1486,7 +1486,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 			}, nil
 		}
 
-		// Backup lifecycle handlers (BackupOrder / IncrementalBackupOrder)
+		// Backup lifecycle handlers (BackupOrder)
 		// surface per-job rejections (ErrBackupInProgress, ErrBackupJobNotFound,
 		// ErrBackupJobIDCollision, ErrBackupPublicationMustBeFenced) as typed
 		// sentinels. The caller wants
@@ -1497,7 +1497,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 			errors.Is(err, ErrBackupJobIDCollision) ||
 			errors.Is(err, ErrBackupJobNotFound) ||
 			errors.Is(err, ErrBackupPublicationMustBeFenced) ||
-			errors.Is(err, ErrBackupLegacyStartAfterActivation) {
+			errors.Is(err, ErrBackupStartRequiresAffinity) {
 			return &ApplyResult{
 				ProposalID: proposal.GetId(),
 				Error:      err,

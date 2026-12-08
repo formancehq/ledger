@@ -58,7 +58,7 @@ func newRecoveryFixture(t *testing.T) *recoveryFixture {
 	t.Helper()
 	f := &recoveryFixture{
 		t: t, store: newTempStore(t), jobs: state.NewBackupJobsState(),
-		objects: map[string][]byte{}, dst: testDestination(),
+		objects: map[string][]byte{}, dst: &raftcmdpb.BackupDestination{BucketId: "bucket-test"},
 		errLost: errors.New("injected proposal response unavailable"),
 	}
 	ctrl := gomock.NewController(t)
@@ -282,7 +282,6 @@ func (f *recoveryFixture) assertRestorable(lastSeq uint64) {
 	require.NoError(f.t, err)
 	require.NotEmpty(f.t, manifest.Checkpoint.Files)
 	require.Equal(f.t, lastSeq, manifest.Checkpoint.LastLogSequence)
-	require.Empty(f.t, manifest.Exports)
 	checkpoint := f.t.TempDir()
 	for name, file := range manifest.Checkpoint.Files {
 		body, ok := f.objects[file.Key]

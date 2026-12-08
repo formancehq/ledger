@@ -50,7 +50,7 @@ func TestBackupStartPreparedBeforeActivationIsFencedAtApply(t *testing.T) {
 	require.NoError(t, apply(4, &raftcmdpb.Proposal{Id: 13, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{JobId: 11, ManifestVersion: "etag-new"}}}}}}}))
 	require.Nil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst))
 	require.Equal(t, "etag-new", fsm.Registry.BackupJobs.PublishedByDestination(dst).GetManifestVersion())
-	require.ErrorIs(t, apply(5, stale), ErrBackupLegacyStartAfterActivation)
+	require.ErrorIs(t, apply(5, stale), ErrBackupStartRequiresAffinity)
 	require.Nil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst), "rejected Start must not reserve a job or trigger storage work")
 	require.Equal(t, "etag-new", fsm.Registry.BackupJobs.PublishedByDestination(dst).GetManifestVersion(), "rejected Start must not replace the committed manifest")
 	// A rejection is per-proposal, so subsequent new-mode Starts still work.
@@ -65,7 +65,12 @@ func TestBackupOrphanFailAndPublicationIntentApplyInEitherOrder(t *testing.T) {
 			fsm, store, _ := newTestMachine(t)
 			dst := &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "objects"}}}
 			proposal := func(id uint64, order *raftcmdpb.BackupOrder) *raftcmdpb.Proposal {
-				return &raftcmdpb.Proposal{Id: id, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: order}}}}
+				p := &raftcmdpb.Proposal{Id: id, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: order}}}}
+				if order.GetStart() != nil {
+					p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
+				}
+
+				return p
 			}
 			start := proposal(1, &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: 42, Destination: dst, ExecutorNodeId: 7}}})
 			applied, err := fsm.ApplyEntries(t.Context(), store, makeEntry(t, 1, start))
@@ -121,7 +126,7 @@ func TestApplyBackupOrder_RejectsBusyDestination(t *testing.T) {
 	// First Start succeeds and lands on the active map.
 	batch1 := store.OpenWriteSession()
 
-	require.NoError(t, fsm.applyBackupOrder(batch1, 1_000, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{
+	require.NoError(t, fsm.applyBackupOrder(batch1, 1_000, &raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
 			JobId:       42,
 			Destination: dst,
@@ -133,7 +138,7 @@ func TestApplyBackupOrder_RejectsBusyDestination(t *testing.T) {
 	// via the error return — machine.applyProposal converts it to
 	// ApplyResult.Error so the proposer learns about it.
 	batch2 := store.OpenWriteSession()
-	err := fsm.applyBackupOrder(batch2, 1_100, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{
+	err := fsm.applyBackupOrder(batch2, 1_100, &raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
 			JobId:       43,
 			Destination: dst,
@@ -155,7 +160,7 @@ func TestApplyBackupOrder_UnknownJobReturnsNotFound(t *testing.T) {
 	batch := store.OpenWriteSession()
 	defer func() { _ = batch.Cancel() }()
 
-	err := fsm.applyBackupOrder(batch, 1, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{
+	err := fsm.applyBackupOrder(batch, 1, &raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{
 			JobId: 99,
 		}},
@@ -183,14 +188,14 @@ func TestApplyBackupOrder_HistoryEntryWrittenOnComplete(t *testing.T) {
 	}
 
 	batch := store.OpenWriteSession()
-	require.NoError(t, fsm.applyBackupOrder(batch, 1_000, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{
+	require.NoError(t, fsm.applyBackupOrder(batch, 1_000, &raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
 			JobId:       7,
 			Destination: dst,
 		}},
 	}))
 
-	require.NoError(t, fsm.applyBackupOrder(batch, 2_500, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{
+	require.NoError(t, fsm.applyBackupOrder(batch, 2_500, &raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{
 			JobId:             7,
 			LastLogSequence:   42,
@@ -222,61 +227,9 @@ func TestApplyBackupOrder_HistoryEntryWrittenOnComplete(t *testing.T) {
 	require.Equal(t, uint64(42), job.GetLastLogSequence())
 }
 
-// TestApplyIncrementalBackupOrder_LifecycleAllOps exercises the
-// incremental dispatcher's four branches (Start, Progress, Complete,
-// Fail) plus the no-op nil branch. The lifecycle is the same as the
-// full path through a different proto carrier; this test guards
-// against the two paths drifting apart.
-func TestApplyIncrementalBackupOrder_LifecycleAllOps(t *testing.T) {
-	t.Parallel()
-
-	fsm, store, _ := newTestMachine(t)
-	dst := &raftcmdpb.BackupDestination{
-		BucketId: "bucket-incremental",
-		Target: &raftcmdpb.BackupDestination_S3{
-			S3: &raftcmdpb.S3BackupTarget{Bucket: "b", Region: "r"},
-		},
-	}
-
-	batch := store.OpenWriteSession()
-	defer func() { _ = batch.Cancel() }()
-
-	// Start
-	require.NoError(t, fsm.applyIncrementalBackupOrder(batch, 100, &raftcmdpb.IncrementalBackupOrder{
-		Op: &raftcmdpb.IncrementalBackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
-			JobId: 21, Destination: dst,
-		}},
-	}))
-
-	// A duplicate Start surfaces ErrBackupInProgress on the error return.
-	err := fsm.applyIncrementalBackupOrder(batch, 105, &raftcmdpb.IncrementalBackupOrder{
-		Op: &raftcmdpb.IncrementalBackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{
-			JobId: 22, Destination: dst,
-		}},
-	})
-	require.ErrorIs(t, err, ErrBackupInProgress)
-
-	// Fail for an unknown job_id surfaces ErrBackupJobNotFound.
-	err = fsm.applyIncrementalBackupOrder(batch, 112, &raftcmdpb.IncrementalBackupOrder{
-		Op: &raftcmdpb.IncrementalBackupOrder_Fail{Fail: &raftcmdpb.BackupOrderFail{
-			JobId: 999, Message: "missing",
-		}},
-	})
-	require.ErrorIs(t, err, ErrBackupJobNotFound)
-
-	// Complete terminates the real one.
-	require.NoError(t, fsm.applyIncrementalBackupOrder(batch, 200, &raftcmdpb.IncrementalBackupOrder{
-		Op: &raftcmdpb.IncrementalBackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{
-			JobId: 21, LastLogSequence: 5,
-		}},
-	}))
-	require.Nil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst), "Complete must free the slot")
-}
-
 // TestApplyBackupOrder_NilOpFailsLoudly pins CLAUDE.md invariant #7
-// on the backup carriers: a malformed proposal with no oneof set
+// on the backup carrier: a malformed proposal with no oneof set
 // must surface as a fatal apply error, never as a silent no-op.
-// Same expectation on the incremental dispatcher.
 func TestApplyBackupOrder_NilOpFailsLoudly(t *testing.T) {
 	t.Parallel()
 
@@ -284,11 +237,7 @@ func TestApplyBackupOrder_NilOpFailsLoudly(t *testing.T) {
 	batch := store.OpenWriteSession()
 	defer func() { _ = batch.Cancel() }()
 
-	err := fsm.applyBackupOrder(batch, 1, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrder{})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "invariant")
-
-	err = fsm.applyIncrementalBackupOrder(batch, 2, &raftcmdpb.IncrementalBackupOrder{})
+	err := fsm.applyBackupOrder(batch, 1, &raftcmdpb.BackupOrder{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "invariant")
 }
@@ -307,7 +256,7 @@ func TestBackupJobsState_ForEachActiveCallsBack(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	_, _, err = s.Start(nil, 101, raftcmdpb.BackupKind_BACKUP_KIND_INCREMENTAL, &raftcmdpb.BackupOrderStart{
+	_, _, err = s.Start(nil, 101, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
 		JobId: 2,
 		Destination: &raftcmdpb.BackupDestination{
 			BucketId: "b2",

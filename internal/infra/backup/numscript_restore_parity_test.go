@@ -379,7 +379,6 @@ set_tx_meta("route", "inline")`, map[string]string{"amt": "USD/2 300"}, nil))
 	manifest, err := ReadManifest(ctx, storage, ManifestKey(bucketID))
 	require.NoError(t, err)
 	require.NotNil(t, manifest.Checkpoint)
-	require.Empty(t, manifest.Exports)
 
 	// The restored cluster reads the second complete checkpoint.
 	restored := restoreAuditKeyCheckpoint(t, storage, manifest)

@@ -1579,15 +1579,6 @@ func (m *TechnicalUpdate_BackupOrder) CloneVT() isTechnicalUpdate_Kind {
 	return r
 }
 
-func (m *TechnicalUpdate_IncrementalBackupOrder) CloneVT() isTechnicalUpdate_Kind {
-	if m == nil {
-		return (*TechnicalUpdate_IncrementalBackupOrder)(nil)
-	}
-	r := new(TechnicalUpdate_IncrementalBackupOrder)
-	r.IncrementalBackupOrder = m.IncrementalBackupOrder.CloneVT()
-	return r
-}
-
 func (m *TechnicalUpdate_AuditKey) CloneVT() isTechnicalUpdate_Kind {
 	if m == nil {
 		return (*TechnicalUpdate_AuditKey)(nil)
@@ -1862,54 +1853,6 @@ func (m *BackupOrder_PublishIntent) CloneVT() isBackupOrder_Op {
 	}
 	r := new(BackupOrder_PublishIntent)
 	r.PublishIntent = m.PublishIntent.CloneVT()
-	return r
-}
-
-func (m *IncrementalBackupOrder) CloneVT() *IncrementalBackupOrder {
-	if m == nil {
-		return (*IncrementalBackupOrder)(nil)
-	}
-	r := new(IncrementalBackupOrder)
-	if m.Op != nil {
-		r.Op = m.Op.(interface {
-			CloneVT() isIncrementalBackupOrder_Op
-		}).CloneVT()
-	}
-	if len(m.unknownFields) > 0 {
-		r.unknownFields = make([]byte, len(m.unknownFields))
-		copy(r.unknownFields, m.unknownFields)
-	}
-	return r
-}
-
-func (m *IncrementalBackupOrder) CloneMessageVT() proto.Message {
-	return m.CloneVT()
-}
-
-func (m *IncrementalBackupOrder_Start) CloneVT() isIncrementalBackupOrder_Op {
-	if m == nil {
-		return (*IncrementalBackupOrder_Start)(nil)
-	}
-	r := new(IncrementalBackupOrder_Start)
-	r.Start = m.Start.CloneVT()
-	return r
-}
-
-func (m *IncrementalBackupOrder_Complete) CloneVT() isIncrementalBackupOrder_Op {
-	if m == nil {
-		return (*IncrementalBackupOrder_Complete)(nil)
-	}
-	r := new(IncrementalBackupOrder_Complete)
-	r.Complete = m.Complete.CloneVT()
-	return r
-}
-
-func (m *IncrementalBackupOrder_Fail) CloneVT() isIncrementalBackupOrder_Op {
-	if m == nil {
-		return (*IncrementalBackupOrder_Fail)(nil)
-	}
-	r := new(IncrementalBackupOrder_Fail)
-	r.Fail = m.Fail.CloneVT()
 	return r
 }
 
@@ -5286,31 +5229,6 @@ func (this *TechnicalUpdate_BackupOrder) EqualVT(thatIface isTechnicalUpdate_Kin
 	return true
 }
 
-func (this *TechnicalUpdate_IncrementalBackupOrder) EqualVT(thatIface isTechnicalUpdate_Kind) bool {
-	that, ok := thatIface.(*TechnicalUpdate_IncrementalBackupOrder)
-	if !ok {
-		return false
-	}
-	if this == that {
-		return true
-	}
-	if this == nil && that != nil || this != nil && that == nil {
-		return false
-	}
-	if p, q := this.IncrementalBackupOrder, that.IncrementalBackupOrder; p != q {
-		if p == nil {
-			p = &IncrementalBackupOrder{}
-		}
-		if q == nil {
-			q = &IncrementalBackupOrder{}
-		}
-		if !p.EqualVT(q) {
-			return false
-		}
-	}
-	return true
-}
-
 func (this *TechnicalUpdate_AuditKey) EqualVT(thatIface isTechnicalUpdate_Kind) bool {
 	that, ok := thatIface.(*TechnicalUpdate_AuditKey)
 	if !ok {
@@ -5808,109 +5726,6 @@ func (this *BackupOrder_PublishIntent) EqualVT(thatIface isBackupOrder_Op) bool 
 		}
 		if q == nil {
 			q = &BackupPublicationIntent{}
-		}
-		if !p.EqualVT(q) {
-			return false
-		}
-	}
-	return true
-}
-
-func (this *IncrementalBackupOrder) EqualVT(that *IncrementalBackupOrder) bool {
-	if this == that {
-		return true
-	} else if this == nil || that == nil {
-		return false
-	}
-	if this.Op == nil && that.Op != nil {
-		return false
-	} else if this.Op != nil {
-		if that.Op == nil {
-			return false
-		}
-		if !this.Op.(interface {
-			EqualVT(isIncrementalBackupOrder_Op) bool
-		}).EqualVT(that.Op) {
-			return false
-		}
-	}
-	return string(this.unknownFields) == string(that.unknownFields)
-}
-
-func (this *IncrementalBackupOrder) EqualMessageVT(thatMsg proto.Message) bool {
-	that, ok := thatMsg.(*IncrementalBackupOrder)
-	if !ok {
-		return false
-	}
-	return this.EqualVT(that)
-}
-func (this *IncrementalBackupOrder_Start) EqualVT(thatIface isIncrementalBackupOrder_Op) bool {
-	that, ok := thatIface.(*IncrementalBackupOrder_Start)
-	if !ok {
-		return false
-	}
-	if this == that {
-		return true
-	}
-	if this == nil && that != nil || this != nil && that == nil {
-		return false
-	}
-	if p, q := this.Start, that.Start; p != q {
-		if p == nil {
-			p = &BackupOrderStart{}
-		}
-		if q == nil {
-			q = &BackupOrderStart{}
-		}
-		if !p.EqualVT(q) {
-			return false
-		}
-	}
-	return true
-}
-
-func (this *IncrementalBackupOrder_Complete) EqualVT(thatIface isIncrementalBackupOrder_Op) bool {
-	that, ok := thatIface.(*IncrementalBackupOrder_Complete)
-	if !ok {
-		return false
-	}
-	if this == that {
-		return true
-	}
-	if this == nil && that != nil || this != nil && that == nil {
-		return false
-	}
-	if p, q := this.Complete, that.Complete; p != q {
-		if p == nil {
-			p = &BackupOrderComplete{}
-		}
-		if q == nil {
-			q = &BackupOrderComplete{}
-		}
-		if !p.EqualVT(q) {
-			return false
-		}
-	}
-	return true
-}
-
-func (this *IncrementalBackupOrder_Fail) EqualVT(thatIface isIncrementalBackupOrder_Op) bool {
-	that, ok := thatIface.(*IncrementalBackupOrder_Fail)
-	if !ok {
-		return false
-	}
-	if this == that {
-		return true
-	}
-	if this == nil && that != nil || this != nil && that == nil {
-		return false
-	}
-	if p, q := this.Fail, that.Fail; p != q {
-		if p == nil {
-			p = &BackupOrderFail{}
-		}
-		if q == nil {
-			q = &BackupOrderFail{}
 		}
 		if !p.EqualVT(q) {
 			return false
@@ -10504,25 +10319,6 @@ func (m *TechnicalUpdate_BackupOrder) MarshalToSizedBufferVT(dAtA []byte) (int, 
 	}
 	return len(dAtA) - i, nil
 }
-func (m *TechnicalUpdate_IncrementalBackupOrder) MarshalToVT(dAtA []byte) (int, error) {
-	size := m.SizeVT()
-	return m.MarshalToSizedBufferVT(dAtA[:size])
-}
-
-func (m *TechnicalUpdate_IncrementalBackupOrder) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
-	i := len(dAtA)
-	if m.IncrementalBackupOrder != nil {
-		size, err := m.IncrementalBackupOrder.MarshalToSizedBufferVT(dAtA[:i])
-		if err != nil {
-			return 0, err
-		}
-		i -= size
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-		i--
-		dAtA[i] = 0x3a
-	}
-	return len(dAtA) - i, nil
-}
 func (m *TechnicalUpdate_AuditKey) MarshalToVT(dAtA []byte) (int, error) {
 	size := m.SizeVT()
 	return m.MarshalToSizedBufferVT(dAtA[:size])
@@ -11271,105 +11067,6 @@ func (m *BackupOrder_PublishIntent) MarshalToSizedBufferVT(dAtA []byte) (int, er
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
 		dAtA[i] = 0x22
-	}
-	return len(dAtA) - i, nil
-}
-func (m *IncrementalBackupOrder) MarshalVT() (dAtA []byte, err error) {
-	if m == nil {
-		return nil, nil
-	}
-	size := m.SizeVT()
-	dAtA = make([]byte, size)
-	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
-	if err != nil {
-		return nil, err
-	}
-	return dAtA[:n], nil
-}
-
-func (m *IncrementalBackupOrder) MarshalToVT(dAtA []byte) (int, error) {
-	size := m.SizeVT()
-	return m.MarshalToSizedBufferVT(dAtA[:size])
-}
-
-func (m *IncrementalBackupOrder) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
-	if m == nil {
-		return 0, nil
-	}
-	i := len(dAtA)
-	_ = i
-	var l int
-	_ = l
-	if m.unknownFields != nil {
-		i -= len(m.unknownFields)
-		copy(dAtA[i:], m.unknownFields)
-	}
-	if vtmsg, ok := m.Op.(interface {
-		MarshalToSizedBufferVT([]byte) (int, error)
-	}); ok {
-		size, err := vtmsg.MarshalToSizedBufferVT(dAtA[:i])
-		if err != nil {
-			return 0, err
-		}
-		i -= size
-	}
-	return len(dAtA) - i, nil
-}
-
-func (m *IncrementalBackupOrder_Start) MarshalToVT(dAtA []byte) (int, error) {
-	size := m.SizeVT()
-	return m.MarshalToSizedBufferVT(dAtA[:size])
-}
-
-func (m *IncrementalBackupOrder_Start) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
-	i := len(dAtA)
-	if m.Start != nil {
-		size, err := m.Start.MarshalToSizedBufferVT(dAtA[:i])
-		if err != nil {
-			return 0, err
-		}
-		i -= size
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-		i--
-		dAtA[i] = 0xa
-	}
-	return len(dAtA) - i, nil
-}
-func (m *IncrementalBackupOrder_Complete) MarshalToVT(dAtA []byte) (int, error) {
-	size := m.SizeVT()
-	return m.MarshalToSizedBufferVT(dAtA[:size])
-}
-
-func (m *IncrementalBackupOrder_Complete) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
-	i := len(dAtA)
-	if m.Complete != nil {
-		size, err := m.Complete.MarshalToSizedBufferVT(dAtA[:i])
-		if err != nil {
-			return 0, err
-		}
-		i -= size
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-		i--
-		dAtA[i] = 0x12
-	}
-	return len(dAtA) - i, nil
-}
-func (m *IncrementalBackupOrder_Fail) MarshalToVT(dAtA []byte) (int, error) {
-	size := m.SizeVT()
-	return m.MarshalToSizedBufferVT(dAtA[:size])
-}
-
-func (m *IncrementalBackupOrder_Fail) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
-	i := len(dAtA)
-	if m.Fail != nil {
-		size, err := m.Fail.MarshalToSizedBufferVT(dAtA[:i])
-		if err != nil {
-			return 0, err
-		}
-		i -= size
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-		i--
-		dAtA[i] = 0x1a
 	}
 	return len(dAtA) - i, nil
 }
@@ -14687,18 +14384,6 @@ func (m *TechnicalUpdate_BackupOrder) SizeVT() (n int) {
 	}
 	return n
 }
-func (m *TechnicalUpdate_IncrementalBackupOrder) SizeVT() (n int) {
-	if m == nil {
-		return 0
-	}
-	var l int
-	_ = l
-	if m.IncrementalBackupOrder != nil {
-		l = m.IncrementalBackupOrder.SizeVT()
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	return n
-}
 func (m *TechnicalUpdate_AuditKey) SizeVT() (n int) {
 	if m == nil {
 		return 0
@@ -15034,55 +14719,6 @@ func (m *BackupOrder_PublishIntent) SizeVT() (n int) {
 	_ = l
 	if m.PublishIntent != nil {
 		l = m.PublishIntent.SizeVT()
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	return n
-}
-func (m *IncrementalBackupOrder) SizeVT() (n int) {
-	if m == nil {
-		return 0
-	}
-	var l int
-	_ = l
-	if vtmsg, ok := m.Op.(interface{ SizeVT() int }); ok {
-		n += vtmsg.SizeVT()
-	}
-	n += len(m.unknownFields)
-	return n
-}
-
-func (m *IncrementalBackupOrder_Start) SizeVT() (n int) {
-	if m == nil {
-		return 0
-	}
-	var l int
-	_ = l
-	if m.Start != nil {
-		l = m.Start.SizeVT()
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	return n
-}
-func (m *IncrementalBackupOrder_Complete) SizeVT() (n int) {
-	if m == nil {
-		return 0
-	}
-	var l int
-	_ = l
-	if m.Complete != nil {
-		l = m.Complete.SizeVT()
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
-	return n
-}
-func (m *IncrementalBackupOrder_Fail) SizeVT() (n int) {
-	if m == nil {
-		return 0
-	}
-	var l int
-	_ = l
-	if m.Fail != nil {
-		l = m.Fail.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	return n
@@ -24980,47 +24616,6 @@ func (m *TechnicalUpdate) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &TechnicalUpdate_BackupOrder{BackupOrder: v}
 			}
 			iNdEx = postIndex
-		case 7:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field IncrementalBackupOrder", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			if oneof, ok := m.Kind.(*TechnicalUpdate_IncrementalBackupOrder); ok {
-				if err := oneof.IncrementalBackupOrder.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-			} else {
-				v := &IncrementalBackupOrder{}
-				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-				m.Kind = &TechnicalUpdate_IncrementalBackupOrder{IncrementalBackupOrder: v}
-			}
-			iNdEx = postIndex
 		case 8:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field AuditKey", wireType)
@@ -26871,180 +26466,6 @@ func (m *BackupOrder) UnmarshalVT(dAtA []byte) error {
 					return err
 				}
 				m.Op = &BackupOrder_PublishIntent{PublishIntent: v}
-			}
-			iNdEx = postIndex
-		default:
-			iNdEx = preIndex
-			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
-			if err != nil {
-				return err
-			}
-			if (skippy < 0) || (iNdEx+skippy) < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if (iNdEx + skippy) > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
-			iNdEx += skippy
-		}
-	}
-
-	if iNdEx > l {
-		return io.ErrUnexpectedEOF
-	}
-	return nil
-}
-func (m *IncrementalBackupOrder) UnmarshalVT(dAtA []byte) error {
-	l := len(dAtA)
-	iNdEx := 0
-	for iNdEx < l {
-		preIndex := iNdEx
-		var wire uint64
-		for shift := uint(0); ; shift += 7 {
-			if shift >= 64 {
-				return protohelpers.ErrIntOverflow
-			}
-			if iNdEx >= l {
-				return io.ErrUnexpectedEOF
-			}
-			b := dAtA[iNdEx]
-			iNdEx++
-			wire |= uint64(b&0x7F) << shift
-			if b < 0x80 {
-				break
-			}
-		}
-		fieldNum := int32(wire >> 3)
-		wireType := int(wire & 0x7)
-		if wireType == 4 {
-			return fmt.Errorf("proto: IncrementalBackupOrder: wiretype end group for non-group")
-		}
-		if fieldNum <= 0 {
-			return fmt.Errorf("proto: IncrementalBackupOrder: illegal tag %d (wire type %d)", fieldNum, wire)
-		}
-		switch fieldNum {
-		case 1:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field Start", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			if oneof, ok := m.Op.(*IncrementalBackupOrder_Start); ok {
-				if err := oneof.Start.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-			} else {
-				v := &BackupOrderStart{}
-				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-				m.Op = &IncrementalBackupOrder_Start{Start: v}
-			}
-			iNdEx = postIndex
-		case 2:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field Complete", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			if oneof, ok := m.Op.(*IncrementalBackupOrder_Complete); ok {
-				if err := oneof.Complete.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-			} else {
-				v := &BackupOrderComplete{}
-				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-				m.Op = &IncrementalBackupOrder_Complete{Complete: v}
-			}
-			iNdEx = postIndex
-		case 3:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field Fail", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			if oneof, ok := m.Op.(*IncrementalBackupOrder_Fail); ok {
-				if err := oneof.Fail.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-			} else {
-				v := &BackupOrderFail{}
-				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-					return err
-				}
-				m.Op = &IncrementalBackupOrder_Fail{Fail: v}
 			}
 			iNdEx = postIndex
 		default:
