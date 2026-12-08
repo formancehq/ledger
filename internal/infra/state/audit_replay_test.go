@@ -52,7 +52,7 @@ send $amount (source = @world destination = @bank:legacy-proof)`
 		}},
 	})
 	legacy.Technical = &raftcmdpb.OrderTechnical{InputsResolutionHash: legacyHash}
-	require.Empty(t, legacy.Technical.InputCheckpoints)
+	require.Empty(t, legacy.GetTechnical().GetInputCheckpoints())
 	encoded, err := legacy.MarshalVT()
 	require.NoError(t, err)
 	decoded := new(raftcmdpb.Order)
