@@ -1159,12 +1159,18 @@ documented:
    release's cron parser panic during apply. Each node still running that
    release stops when it applies or replays the entry. The new release records
    an `INVALID_CRON_EXPRESSION` failure for the entry, so a node stopped by it
-   recovers once it runs the new release.
+   recovers once it runs the new release. The stopped node persists nothing for
+   the entry, so after the upgrade it records the same failure as its peers.
 
 Before upgrading, run `ledgerctl query-checkpoint get-schedule`. If the schedule
 has a time zone prefix other than `UTC`, replace it with an unprefixed or `UTC`
 expression. Do not submit prefixed schedules until every node runs the new
 release. See [query checkpoints](../technical/architecture/subsystems/read-path/query-checkpoints.md#time-zone-prefix).
+
+Replacing the schedule does not change entries already in the Raft log, nor
+entries a leader still running the previous release commits during the upgrade.
+The new release applies them exactly as the previous release does, except for
+case 3, so cases 1 and 2 remain for them.
 
 ## Repairing historical transaction address indexes
 
