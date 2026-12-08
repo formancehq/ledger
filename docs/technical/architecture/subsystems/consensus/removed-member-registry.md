@@ -219,7 +219,7 @@ may exclude the peer while its tombstone is absent. The force-removal intent is
 written and synced before the live Raft mutation. On restart, if durable
 ConfState excludes the marked node, startup atomically deletes its stale peer
 row, writes a tombstone for the named identity, and deletes the intent in one
-Pebble batch. It syncs Pebble's WAL before serving admission.
+Pebble batch. The batch's `CommitSync` completes before serving admission.
 If ConfState still includes it, startup deletes and syncs only the intent. A
 failed repair or intent cleanup prevents startup. Other peer rows
 absent from the snapshot ConfState are not tombstoned by this repair, because
