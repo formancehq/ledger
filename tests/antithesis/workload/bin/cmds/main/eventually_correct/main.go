@@ -151,13 +151,13 @@ func checkBalanced(ctx context.Context, client servicepb.BucketServiceClient, le
 			d := internal.Details{"ledger": ledger, "account": account.GetAddress(), "asset": entry.GetAsset(), "color": entry.GetColor()}
 			vwb := entry.GetVolumes()
 			if vwb == nil || vwb.GetBalance() == nil {
-				assert.Always(false, "double-entry: account volume balance field is absent", d)
+				assert.Unreachable("double-entry: account volume balance field is absent", d)
 
 				continue
 			}
 			bal, err := vwb.GetBalance().ToBigInt()
 			if err != nil {
-				assert.Always(false, "double-entry: account volume balance is invalid", d.With(internal.Details{"error": err.Error()}))
+				assert.Unreachable("double-entry: account volume balance is invalid", d.With(internal.Details{"error": err.Error()}))
 
 				continue
 			}
@@ -255,7 +255,7 @@ func checkVolumesConsistentAttempt(ctx context.Context, client servicepb.BucketS
 			vol := entry.GetVolumes()
 			d := details.With(internal.Details{"account": account.GetAddress(), "asset": asset, "color": color})
 			if vol == nil || vol.GetInput() == nil || vol.GetOutput() == nil || vol.GetBalance() == nil {
-				assert.Always(false, "cross-check: account volume has missing required fields", d)
+				assert.Unreachable("cross-check: account volume has missing required fields", d)
 
 				continue
 			}
@@ -263,7 +263,7 @@ func checkVolumesConsistentAttempt(ctx context.Context, client servicepb.BucketS
 			outputVal, outputErr := vol.GetOutput().ToBigInt()
 			balanceVal, balErr := vol.GetBalance().ToBigInt()
 			if inputErr != nil || outputErr != nil || balErr != nil {
-				assert.Always(false, "cross-check: account volume has invalid typed amount", d.With(internal.Details{
+				assert.Unreachable("cross-check: account volume has invalid typed amount", d.With(internal.Details{
 					"inputErr": inputErr, "outputErr": outputErr, "balErr": balErr,
 				}))
 
@@ -299,13 +299,13 @@ func checkVolumesConsistentAttempt(ctx context.Context, client servicepb.BucketS
 			}
 
 			if actualVol.GetBalance() == nil {
-				assert.Always(false, "cross-check: GetAccount volume balance is absent", d)
+				assert.Unreachable("cross-check: GetAccount volume balance is absent", d)
 
 				continue
 			}
 			actualBalance, actualErr := actualVol.GetBalance().ToBigInt()
 			if actualErr != nil {
-				assert.Always(false, "cross-check: GetAccount volume balance is invalid", d.With(internal.Details{"error": actualErr.Error()}))
+				assert.Unreachable("cross-check: GetAccount volume balance is invalid", d.With(internal.Details{"error": actualErr.Error()}))
 
 				continue
 			}
