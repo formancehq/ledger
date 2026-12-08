@@ -128,6 +128,10 @@ audit history, and the state needed to resume the cluster. Ship and test a safe
 migration when a format changes. A full data wipe or external reconstruction
 is not an acceptable upgrade outside the RC.7 exception. Beta and development
 revisions before `v3.0.0-rc.1` remain outside this guarantee.
+The next RC has a maintainer-approved exception for mirror promotion storage:
+it starts on fresh storage without migration or replay of older RC data. See
+[Mirror promotion storage break](#mirror-promotion-storage-break). Other
+upgrade paths retain the forward-upgrade requirement.
 
 ### One-time compatibility break in RC.7
 
@@ -307,8 +311,6 @@ orders use the strengthened validation. Existing ledgers are not rewritten.
 RC.4 also drops the Numscript library version `description` when it applies a
 save, so old and new voters would store different library entries and audit
 bytes for a described save. The stopped boundary prevents that coexistence.
-Mirror promotion now applies its catch-up check directly in the FSM. The next
-RC does not replay or migrate storage written by the preceding RC for this change.
 RC adjacency remains mandatory.
 The `rc.5` to `rc.6` transition requires a full stop for the published
 `ValidateRestore` RPC removal. The `rc.6` to `rc.7` transition also requires
@@ -362,9 +364,6 @@ and validate the mandatory stopped boundary before clients submit them. The
 operator drain path is in place; [PR #2404](https://github.com/formancehq/ledger/pull/2404)
 coordinates that boundary. Until `rc.4` is active, clients must not submit
 explicit-target updates; use delete plus create for target changes.
-Promotion orders committed by `rc.3` must be applied durably on every member
-before the stopped upgrade begins. Audit replay reconstructs their original
-results after the restart.
 When the running version precedes a mandatory boundary, pin the target to a
 canonical version tag. Moving or non-canonical tags such as `latest` cannot
 prove whether the boundary is crossed, so the operator blocks the change.
@@ -924,11 +923,6 @@ failure, forking the authoritative audit hash. Admission on a new leader alone
 cannot protect an old leader or previously committed proposals.
 
 The published `rc.1` binary cannot participate in an operator-owned drain.
-The `rc.3` to `rc.4` transition uses the operator-required stopped restart.
-The operator drains every voter, stops all old Pods, and retains their PVCs
-before starting the target image. This prevents old and new FSMs from applying
-the same promotion with different outcomes.
-
 1. With every voter still on the source binary, establish a healthy, consistent
    audit history and take a backup. Existing divergent history is an incident;
    this fix does not reconcile or rewrite it.

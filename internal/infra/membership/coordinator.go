@@ -242,6 +242,11 @@ func (c *Coordinator) AcquireClusterPolicy(ctx context.Context) (func(*futures.F
 		c.clearPreempt()
 		cancel(nil)
 		c.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(preemptPollInterval):
+		}
 	}
 	fail := func(err error) (func(*futures.Future[state.ApplyResult]), error) {
 		c.clearPreempt()

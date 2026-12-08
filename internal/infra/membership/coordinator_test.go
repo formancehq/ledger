@@ -135,6 +135,36 @@ func TestLockPreemptingCancelsClusterPolicyBeforeSubmission(t *testing.T) {
 	})
 }
 
+func TestForceRemovalPreemptsClusterPolicyBeforeSubmission(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		var c Coordinator
+		barrierStarted := make(chan struct{})
+		c.Configure(func(ctx context.Context) error {
+			close(barrierStarted)
+			<-ctx.Done()
+
+			return ctx.Err()
+		}, nil, nil)
+
+		acquired := make(chan error, 1)
+		go func() {
+			release, err := c.AcquireClusterPolicy(context.Background())
+			if release != nil {
+				release(nil)
+			}
+			acquired <- err
+		}()
+		<-barrierStarted
+
+		forceRelease, err := c.AcquireForceRemoval(context.Background())
+		require.NoError(t, err)
+		require.ErrorIs(t, <-acquired, ErrConfChangePreempted)
+		forceRelease()
+	})
+}
+
 // After submit the holder keeps the lock; a preemption that won the race
 // makes submit fail so the caller never proposes.
 func TestLockPreemptibleUntilSubmit(t *testing.T) {
