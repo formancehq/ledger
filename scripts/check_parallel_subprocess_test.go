@@ -44,6 +44,25 @@ func TestSpawn(t *testing.T) {
 	t.Parallel()
 	_, _ = syscall.ForkExec("/bin/true", nil, nil)
 }`},
+		{"Parallel in a closure invoked in place", `package p
+import ("os/exec"; "testing")
+func TestSpawn(t *testing.T) {
+	func() { t.Parallel() }()
+	_ = exec.Command("true").Run()
+}`},
+		{"aliased testing", `package p
+import ("os/exec"; tst "testing")
+func TestSpawn(t *tst.T) {
+	t.Parallel()
+	_ = exec.Command("true").Run()
+}`},
+		{"dot-imported testing", `package p
+import ("os/exec"; . "testing")
+func TestSpawn(t *T) {
+	t.Parallel()
+	_ = exec.Command("true").Run()
+}`},
+		{"raw string import path", "package p\nimport (`os/exec`; \"testing\")\nfunc TestSpawn(t *testing.T) {\n\tt.Parallel()\n\t_ = exec.Command(\"true\").Run()\n}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -103,6 +122,19 @@ func TestNoSpawn(t *testing.T) {
 	t.Parallel()
 	exec := runner{}
 	_ = exec.Command("true")
+}`,
+		}},
+		{"Parallel on a variable shadowing the test parameter", map[string]string{
+			"cmd/p/testmain_test.go": walTestMain,
+			"cmd/p/p_test.go": `package p
+import ("os/exec"; "testing")
+var other *testing.T
+func TestSpawn(t *testing.T) {
+	_ = exec.Command("true").Run()
+	{
+		t := other
+		t.Parallel()
+	}
 }`,
 		}},
 		{"binary without a WAL TestMain", map[string]string{

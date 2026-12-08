@@ -21,7 +21,8 @@ import (
 // sequential; its own subtests may be parallel.
 //
 // A binary opens WALs when its TestMain calls waltest.UseSmallSegments, which
-// the testing guide requires of every such binary.
+// the testing guide requires of every such binary in the untagged root-module
+// suite.
 const parallelSubprocessMessage = "in a test binary that opens WALs, a test that starts a subprocess must not call" +
 	" t.Parallel() at top level: the forked child holds the WAL locks until it execs, which fails" +
 	" close-then-reopen in concurrent tests; keep the test sequential and parallelize its subtests instead"
@@ -67,7 +68,7 @@ func checkParallelSubprocessIn(sources map[string][]byte) ([]finding, error) {
 	for _, path := range paths {
 		source := sources[path]
 		if !bytes.Contains(source, []byte("UseSmallSegments")) &&
-			!bytes.Contains(source, []byte(`"os/exec"`)) &&
+			!bytes.Contains(source, []byte("os/exec")) &&
 			!bytes.Contains(source, []byte("StartProcess")) &&
 			!bytes.Contains(source, []byte("ForkExec")) {
 			continue
@@ -101,7 +102,7 @@ func checkParallelSubprocessIn(sources map[string][]byte) ([]finding, error) {
 
 func subprocessImports(file *ast.File) (map[string]importedNames, error) {
 	imports := map[string]importedNames{}
-	for _, importPath := range []string{"os/exec", "os", "syscall", waltestPackage} {
+	for _, importPath := range []string{"os/exec", "os", "syscall", "testing", waltestPackage} {
 		imports[importPath] = importedNames{names: map[string]struct{}{}}
 	}
 	for _, spec := range file.Imports {
@@ -164,8 +165,8 @@ func parallelSubprocessTests(path string, testFile subprocessTestFile) []finding
 		if !ok || test.Recv != nil || test.Body == nil || !strings.HasPrefix(test.Name.Name, "Test") {
 			continue
 		}
-		parameter := testingTParameter(test)
-		if parameter == "" {
+		parameter := testingTParameter(test, testFile.imports["testing"])
+		if parameter == nil || parameter.Obj == nil {
 			continue
 		}
 
@@ -181,16 +182,27 @@ func parallelSubprocessTests(path string, testFile subprocessTestFile) []finding
 			continue
 		}
 
+		// A literal invoked in place runs as part of the test itself.
+		invokedInPlace := map[*ast.FuncLit]bool{}
+		ast.Inspect(test.Body, func(node ast.Node) bool {
+			if call, ok := node.(*ast.CallExpr); ok {
+				if literal, ok := call.Fun.(*ast.FuncLit); ok {
+					invokedInPlace[literal] = true
+				}
+			}
+
+			return true
+		})
 		ast.Inspect(test.Body, func(node ast.Node) bool {
 			switch node := node.(type) {
 			case *ast.FuncLit:
-				return false
+				return invokedInPlace[node]
 			case *ast.CallExpr:
 				selector, ok := node.Fun.(*ast.SelectorExpr)
 				if !ok || selector.Sel.Name != "Parallel" || len(node.Args) != 0 {
 					return true
 				}
-				if receiver, ok := selector.X.(*ast.Ident); ok && receiver.Name == parameter {
+				if receiver, ok := selector.X.(*ast.Ident); ok && receiver.Obj == parameter.Obj {
 					findings = append(findings, goFinding(testFile.fileSet, path, node.Pos(), parallelSubprocessMessage))
 				}
 			}
@@ -202,22 +214,17 @@ func parallelSubprocessTests(path string, testFile subprocessTestFile) []finding
 	return findings
 }
 
-// testingTParameter returns the name of test's *testing.T parameter, or "" if
-// it has none.
-func testingTParameter(test *ast.FuncDecl) string {
+// testingTParameter returns test's *testing.T parameter, or nil if it has none.
+func testingTParameter(test *ast.FuncDecl, testing importedNames) *ast.Ident {
 	for _, field := range test.Type.Params.List {
 		star, ok := field.Type.(*ast.StarExpr)
-		if !ok {
+		if !ok || len(field.Names) != 1 {
 			continue
 		}
-		selector, ok := star.X.(*ast.SelectorExpr)
-		if !ok || selector.Sel.Name != "T" || len(field.Names) != 1 {
-			continue
-		}
-		if packageName, ok := selector.X.(*ast.Ident); ok && packageName.Name == "testing" {
-			return field.Names[0].Name
+		if callsImportedFunction(star.X, testing.names, testing.dot, "T") {
+			return field.Names[0]
 		}
 	}
 
-	return ""
+	return nil
 }

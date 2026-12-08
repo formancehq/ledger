@@ -48,9 +48,9 @@ The current rules are:
    locks until it execs, which fails a concurrent close-then-reopen. Its
    subtests may be parallel. A binary opens WALs when a `TestMain` in its
    directory calls `waltest.UseSmallSegments`, which the
-   [testing guide](../contributing/testing.md) requires of every such binary.
-   Only calls lexically inside the test function count: a helper that starts a
-   process is not followed.
+   [testing guide](../contributing/testing.md) requires of every such binary
+   in the untagged root-module suite. Only calls lexically inside the test
+   function count: a helper that starts a process is not followed.
 
 The FSM boundary is recursive and consists of:
 
