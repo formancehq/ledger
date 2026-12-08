@@ -610,7 +610,7 @@ Raft and service pools follow the configured TLS policy for inter-node calls.
 
 If `--tls-ca-cert-file` is provided, the server enables optional client certificate verification (`tls.VerifyClientCertIfGiven`) by default. Set `--tls-require-client-cert` to switch the posture to `tls.RequireAndVerifyClientCert` — peers without a CA-signed certificate are rejected at the TLS layer before any application code runs.
 
-Certificate files are watched with fsnotify and re-read with a 60 s polling fallback. The watcher also watches each file's directory but reloads only on events for a configured file or the directory's Kubernetes `..data` entry, so writes to other files in that directory never trigger a reload. Events within 100 ms are coalesced into one reload. A failed reload keeps the last loaded certificates and is logged once per distinct error, with one info line on recovery. What reloads live without a node restart:
+Certificate files are watched with fsnotify and re-read with a 60 s polling fallback. The watcher also watches each file's directory but reloads only on events for a configured file or the directory's Kubernetes `..data` entry, so writes to other files in that directory never trigger a reload. Events within 100 ms are coalesced into one reload. If the certificate or key fails to load, nothing is replaced; if only the CA file fails, the new certificate and key are applied and the previous CA trust pool is kept. A failure is logged once until its error changes, with one info line on recovery. What reloads live without a node restart:
 
 - **Server leaf cert/key** (every inbound handshake reads from the reloader).
 - **Server's `ClientCAs` trust pool** (`GetConfigForClient` is invoked per inbound handshake).

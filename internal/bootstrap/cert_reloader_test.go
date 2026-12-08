@@ -372,3 +372,100 @@ func TestCertReloader_ReloadsOnlyOnTriggerPaths(t *testing.T) {
 		require.NotSame(t, initial, cur, "the ..data swap must trigger a reload")
 	})
 }
+
+// TestCertReloader_CoalescesRotationEvents replaces the certificate, then the
+// key, within one debounce window. A reload between the two writes would load
+// a mismatched pair and log an error.
+func TestCertReloader_CoalescesRotationEvents(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		certs := generateTestCerts(t)
+
+		r, err := NewCertReloader(TLSConfig{
+			CertFile: certs.ServerCertFile,
+			KeyFile:  certs.ServerKeyFile,
+		})
+		require.NoError(t, err)
+
+		next, err := testserver.GenerateTestCerts(t.TempDir())
+		require.NoError(t, err)
+
+		events := make(chan fsnotify.Event, 2)
+		logger := &feedbackLogger{Logger: logging.Testing()}
+
+		go r.watch(t.Context(), logger, events, nil)
+		defer r.Stop()
+
+		copyFile(t, next.ServerCertFile, certs.ServerCertFile)
+		events <- fsnotify.Event{Name: certs.ServerCertFile, Op: fsnotify.Create}
+
+		time.Sleep(certReloaderDebounce / 2)
+
+		copyFile(t, next.ServerKeyFile, certs.ServerKeyFile)
+		events <- fsnotify.Event{Name: certs.ServerKeyFile, Op: fsnotify.Create}
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		errs, _ := logger.snapshot()
+		require.Empty(t, errs, "the cert and key writes must be reloaded together")
+
+		want, err := r.GetCertificate(nil)
+		require.NoError(t, err)
+
+		nextPair, err := NewCertReloader(TLSConfig{CertFile: next.ServerCertFile, KeyFile: next.ServerKeyFile})
+		require.NoError(t, err)
+		wantCert, err := nextPair.GetCertificate(nil)
+		require.NoError(t, err)
+		require.Equal(t, certFingerprint(t, wantCert.Certificate[0]), certFingerprint(t, want.Certificate[0]))
+	})
+}
+
+// TestCertReloader_RelativePathsReloadOnFsnotify rotates a keypair configured
+// with relative paths. The poll interval exceeds the deadline, so only an
+// fsnotify event matched against the relative paths can reload it.
+func TestCertReloader_RelativePathsReloadOnFsnotify(t *testing.T) {
+	dir := t.TempDir()
+	first, err := testserver.GenerateTestCerts(dir)
+	require.NoError(t, err)
+
+	t.Chdir(dir)
+
+	r, err := NewCertReloader(TLSConfig{
+		CertFile: filepath.Base(first.ServerCertFile),
+		KeyFile:  filepath.Base(first.ServerKeyFile),
+	})
+	require.NoError(t, err)
+
+	watcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = watcher.Close() })
+
+	for _, p := range r.watchPaths() {
+		require.NoError(t, watcher.Add(p))
+	}
+
+	go r.watch(t.Context(), logging.Testing(), watcher.Events, watcher.Errors)
+	defer r.Stop()
+
+	initial, err := r.GetCertificate(nil)
+	require.NoError(t, err)
+	initialFP := certFingerprint(t, initial.Certificate[0])
+
+	second, err := testserver.GenerateTestCerts(t.TempDir())
+	require.NoError(t, err)
+
+	copyFile(t, second.ServerCertFile, first.ServerCertFile)
+	copyFile(t, second.ServerKeyFile, first.ServerKeyFile)
+
+	require.Eventually(t, func() bool {
+		cert, getErr := r.GetCertificate(nil)
+		if getErr != nil {
+			return false
+		}
+
+		return certFingerprint(t, cert.Certificate[0]) != initialFP
+	}, 10*time.Second, 50*time.Millisecond,
+		"a relative-path rotation must reload through fsnotify")
+}

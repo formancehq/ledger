@@ -4796,9 +4796,11 @@ process restart on each client node.
 
 Only events on the configured files, or on the Kubernetes `..data` entry of
 their directory, trigger a reload; other files in the same directory, such as
-a redirected log, are ignored. When a file becomes unreadable the node keeps
-serving the last loaded certificates and logs the failure once per distinct
-error, then once more at info level when a reload succeeds again.
+a redirected log, are ignored. If the certificate or key fails to load,
+nothing is replaced; if only the CA file fails, the new certificate and key
+are applied and the previous CA trust pool is kept. A failure is logged once
+until its error changes, then once more at info level when a reload succeeds
+again.
 
 `--tls-require-client-cert` is the opt-in switch to enforced mTLS. With it
 set, peers without a valid CA-signed certificate are rejected at the TLS
