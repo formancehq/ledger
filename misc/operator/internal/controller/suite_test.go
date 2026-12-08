@@ -219,14 +219,20 @@ var clusterUpdateBackoff = wait.Backoff{Steps: 100, Duration: 50 * time.Millisec
 // not rejected by an optimistic-concurrency conflict. It returns the final
 // error, including admission rejections, unchanged.
 func updateCluster(key client.ObjectKey, mutate func(*ledgerv1alpha1.Cluster)) error {
+	return updateClusterWith(ctx, k8sClient, key, mutate)
+}
+
+// updateClusterWith is updateCluster against an explicit client, so the retry
+// loop can be exercised with injected conflicts.
+func updateClusterWith(ctx context.Context, c client.Client, key client.ObjectKey, mutate func(*ledgerv1alpha1.Cluster)) error {
 	return retry.RetryOnConflict(clusterUpdateBackoff, func() error {
 		current := &ledgerv1alpha1.Cluster{}
-		if err := k8sClient.Get(ctx, key, current); err != nil {
+		if err := c.Get(ctx, key, current); err != nil {
 			return err
 		}
 		mutate(current)
 
-		return k8sClient.Update(ctx, current)
+		return c.Update(ctx, current)
 	})
 }
 
