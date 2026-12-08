@@ -18,8 +18,10 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/application/check"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -102,19 +104,20 @@ func TestRestoreService_VersionedSigningKeySecondCheckpointParity(t *testing.T) 
 		MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
 		MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
 	})
-	apply := func(index uint64, material []byte, revoke bool) {
-		t.Helper()
-		register := &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+	register := func(id, parent string, material []byte, algorithm signaturepb.Algorithm) *raftcmdpb.Order {
+		return &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
 			Payload: &raftcmdpb.SystemScopedOrder_RegisterSigningKey{RegisterSigningKey: &raftcmdpb.RegisterSigningKeyOrder{
-				KeyId: "future", PublicKey: material, Algorithm: signaturepb.Algorithm(1),
+				KeyId: id, ParentKeyId: parent, PublicKey: material, Algorithm: algorithm,
 			}},
 		}}}
-		orders := []*raftcmdpb.Order{register}
-		if revoke {
-			orders = append([]*raftcmdpb.Order{{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
-				Payload: &raftcmdpb.SystemScopedOrder_RevokeSigningKey{RevokeSigningKey: &raftcmdpb.RevokeSigningKeyOrder{KeyId: "future"}},
-			}}}}, orders...)
-		}
+	}
+	revoke := func(id string) *raftcmdpb.Order {
+		return &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{
+			Payload: &raftcmdpb.SystemScopedOrder_RevokeSigningKey{RevokeSigningKey: &raftcmdpb.RevokeSigningKeyOrder{KeyId: id}},
+		}}}
+	}
+	apply := func(index uint64, orders ...*raftcmdpb.Order) {
+		t.Helper()
 		proposal := &raftcmdpb.Proposal{Id: index, Orders: orders, Date: &commonpb.Timestamp{Data: 1700000000 + index},
 			ExecutionPlan: &raftcmdpb.ExecutionPlan{}, CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterConfig)}
 		data, marshalErr := proto.Marshal(proposal)
@@ -127,12 +130,14 @@ func TestRestoreService_VersionedSigningKeySecondCheckpointParity(t *testing.T) 
 		require.NoError(t, result.Results[0].Error)
 	}
 	storage := &versionedSigningBackupStorage{files: make(map[string][]byte)}
+	rootKey := bytes.Repeat([]byte{0x11}, 32)
 	firstKey := bytes.Repeat([]byte{0xa5}, 2048)
 	replacementKey := bytes.Repeat([]byte{0x5a}, 2048)
-	apply(1, firstKey, false)
+	apply(1, register("root", "", rootKey, signaturepb.Algorithm_ALGORITHM_ED25519))
+	apply(2, register("future", "root", firstKey, signaturepb.Algorithm(1)))
 	first, err := backup.RunBackup(ctx, logging.Testing(), source, storage, bucketID, "first")
 	require.NoError(t, err)
-	apply(2, replacementKey, true)
+	apply(3, revoke("future"), register("future", "root", replacementKey, signaturepb.Algorithm(1)))
 	second, err := backup.RunBackup(ctx, logging.Testing(), source, storage, bucketID, "second")
 	require.NoError(t, err)
 	require.Greater(t, second.LastLogSequence, first.LastLogSequence)
@@ -167,7 +172,13 @@ func TestRestoreService_VersionedSigningKeySecondCheckpointParity(t *testing.T) 
 		return keys
 	}
 	require.Equal(t, read(source), read(restored))
-	require.Equal(t, query.SigningKeyEntry{Algorithm: signaturepb.Algorithm(1), PublicKey: replacementKey}, read(restored)["future"])
+	require.Equal(t, query.SigningKeyEntry{Algorithm: signaturepb.Algorithm(1), PublicKey: replacementKey, ParentKeyID: "root"}, read(restored)["future"])
+	recovered, recoveredKeys := strictSigningRestoreMachineWithKeys(t, restored, "")
+	require.NoError(t, state.NewRecovery(recovered, restored).RecoverState())
+	key, ok := recoveredKeys.GetKey("future")
+	require.True(t, ok)
+	require.Equal(t, keystore.PublicKey{Algorithm: signaturepb.Algorithm(1), Bytes: replacementKey}, key)
+	require.Equal(t, []string{"future"}, recoveredKeys.GetChildren("root"))
 	var findings []*servicepb.CheckStoreError
 	checker := check.NewChecker(restored, attributes.New(), logging.Testing())
 	require.NoError(t, checker.Check(ctx, func(event *servicepb.CheckStoreEvent) {
