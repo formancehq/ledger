@@ -5,25 +5,23 @@ import (
 
 	v2 "github.com/formancehq/ledger/v3/internal/adapter/v2"
 	"github.com/formancehq/ledger/v3/internal/adapter/v2/celrewrite"
-	"github.com/formancehq/ledger/v3/internal/domain"
 	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-// The admission registry extends domain-owned rules with checks that depend
-// on adapter packages. NewInputValidators and With both copy their handlers.
-var admissionInputValidators = domain.AdmissionInputValidators().With(
-	raftcmdpb.CreateLedgerOrderInputValidator,
-	func(message googleproto.Message) ledgerproto.ValidationError {
-		create, ok := message.(*raftcmdpb.CreateLedgerOrder)
-		if !ok {
-			return &ledgerproto.InputValidatorUnavailable{Name: raftcmdpb.CreateLedgerOrderInputValidator + ": expected CreateLedgerOrder"}
-		}
+// The mirror rule depends on adapter packages, so admission registers it.
+func init() {
+	ledgerproto.RegisterInputValidator(raftcmdpb.CreateLedgerOrderInputValidator,
+		func(message googleproto.Message) ledgerproto.ValidationError {
+			create, ok := message.(*raftcmdpb.CreateLedgerOrder)
+			if !ok {
+				return &ledgerproto.InputValidatorUnavailable{Name: raftcmdpb.CreateLedgerOrderInputValidator + ": expected CreateLedgerOrder"}
+			}
 
-		return validateCreateLedgerMirrorInput(create)
-	},
-)
+			return validateCreateLedgerMirrorInput(create)
+		})
+}
 
 func validateCreateLedgerMirrorInput(create *raftcmdpb.CreateLedgerOrder) ledgerproto.ValidationError {
 	source := create.GetMirrorSource()

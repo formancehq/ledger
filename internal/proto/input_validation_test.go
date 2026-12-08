@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	googleproto "google.golang.org/protobuf/proto"
 
+	_ "github.com/formancehq/ledger/v3/internal/application/admission" // Registers the create-ledger input hook.
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -66,16 +66,13 @@ func TestGeneratedTargetAccountValidation(t *testing.T) {
 
 func TestGeneratedInitialAccountTypeMapValidation(t *testing.T) {
 	t.Parallel()
-	validators := proto.NewInputValidators(map[string]proto.InputValidator{
-		raftcmdpb.CreateLedgerOrderInputValidator: func(googleproto.Message) proto.ValidationError { return nil },
-	})
 	create := &raftcmdpb.CreateLedgerOrder{AccountTypes: map[string]*commonpb.AccountType{
 		"wallet":  {Pattern: "users:{id}"},
 		"missing": nil,
 	}}
-	require.NoError(t, create.ValidateInputWith(validators))
+	require.NoError(t, create.ValidateInput())
 	create.AccountTypes["wallet"] = &commonpb.AccountType{Pattern: string(make([]byte, 4097))}
-	require.ErrorIs(t, create.ValidateInputWith(validators), domain.ErrAccountTypePatternTooLong)
+	require.ErrorIs(t, create.ValidateInput(), domain.ErrAccountTypePatternTooLong)
 	create.AccountTypes = map[string]*commonpb.AccountType{"a": {}, string(make([]byte, 257)): {}}
-	require.ErrorIs(t, create.ValidateInputWith(validators), domain.ErrAccountTypeNameTooLong)
+	require.ErrorIs(t, create.ValidateInput(), domain.ErrAccountTypeNameTooLong)
 }

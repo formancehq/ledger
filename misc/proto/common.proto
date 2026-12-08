@@ -73,8 +73,8 @@ extend google.protobuf.FileOptions {
 
 extend google.protobuf.MessageOptions {
   bool ledger_json_manual = 71005;
-  // Admission-only validator supplied explicitly by the caller. The generated
-  // ValidateInputWith method resolves this identifier from its registry.
+  // Admission-only validator registered by its owning Go package during
+  // initialization. Generated ValidateInput resolves it from internal/proto.
   string custom_input_validator = 71023;
   // Check every populated string, including map keys and nested messages,
   // before the other input rules on this message.

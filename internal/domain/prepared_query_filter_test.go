@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -453,9 +452,7 @@ func TestValidateFilterForTargetStillAcceptsLogIdWithoutCondition(t *testing.T) 
 	f := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_LogId{LogId: &commonpb.LogIdCondition{}}}
 	require.NoError(t, domain.ValidateFilterForTarget(f, commonpb.QueryTarget_QUERY_TARGET_LOGS))
 	require.ErrorContains(t, domain.ValidateFilterAdmissionShape(f), "logId condition has no value")
-	require.ErrorContains(t, f.ValidateInputWith(domain.AdmissionInputValidators()), "logId condition has no value")
-	var missing *ledgerproto.InputValidatorUnavailable
-	require.ErrorAs(t, f.ValidateInput(), &missing)
+	require.ErrorContains(t, f.ValidateInput(), "logId condition has no value")
 }
 
 // TestValidateFilterAdmissionShapeAcceptsUnboundedRanges pins that a range set

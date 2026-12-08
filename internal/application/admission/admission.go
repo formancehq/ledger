@@ -2283,7 +2283,7 @@ func (a *Admission) requestToOrder(ctx context.Context, req *servicepb.Request, 
 // requests. Cron syntax failures remain audited FSM outcomes; generated input
 // validation checks only the schedule's viability here.
 func (*Admission) validateOrder(order *raftcmdpb.Order) error {
-	if err := order.ValidateInputWith(admissionInputValidators); err != nil {
+	if err := order.ValidateInput(); err != nil {
 		return &domain.BusinessError{Err: err}
 	}
 
