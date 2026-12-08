@@ -76,7 +76,7 @@ func TestCreateLedgerOwnershipAfterLostResponse(t *testing.T) {
 	var dropped []string
 	_, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 		if args[0] == "audit" {
-			require.Equal(t, []string{"audit", "list", "--filter", "timestamp == 1234", "--all", "--max-entries", "64", "--max-bytes", "4194304", "--checkpoint-id", "0", "--cursor", "", "--consistency", "linearizable", "--expand", "--decode-orders", "--json"}, args)
+			require.Equal(t, []string{"audit", "list", "--filter", "timestamp == 1234", "--all", "--max-entries", "64", "--max-bytes", "4194304", "--checkpoint-id", "0", "--cursor", "", "--consistency", "linearizable", "--expand", "--expand-idempotency-prefix", "operator-ledger-create:creation-uid:", "--decode-orders", "--json"}, args)
 
 			return initialAuditFixture, nil
 		}
@@ -120,6 +120,36 @@ func TestInitialIndexRemovalUsesExactCreationTimestamp(t *testing.T) {
 			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
 		default:
 			drops++
+
+			return "", nil
+		}
+	})
+	require.NoError(t, err)
+	require.False(t, synced)
+	require.Equal(t, 1, drops)
+}
+
+func TestInitialIndexRemovalSurvivesUnrelatedCappedDate(t *testing.T) {
+	t.Parallel()
+	ledger := newLedger("test", "default", "cluster", "L")
+	ledger.UID = types.UID("creation-uid")
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
+	drops := 0
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		switch {
+		case args[0] == "audit" && args[3] == "timestamp == 1233":
+			return "", errors.New("--all exceeded --max-bytes (4194304)")
+		case args[0] == "audit":
+			require.Equal(t, "timestamp == 1234", args[3])
+
+			return initialAuditFixture, nil
+		case slices.Contains(args, "--creation-key-prefix"):
+			return "[]", nil
+		case args[1] == "list":
+			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"},{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001233Z"}]`, nil
+		default:
+			drops++
+			require.Equal(t, "reference", args[len(args)-1])
 
 			return "", nil
 		}

@@ -80,10 +80,14 @@ Use indexed exact creation-timestamp lookups so an arbitrarily large
 idempotency-key prefix history cannot block recovery. Registry and audit reads
 that authorize removal must explicitly request linearizable consistency.
 The audit walk still stops at its entry or protobuf-byte limit while receiving,
-before retaining an unexpectedly oversized timestamp match. Exceeding either limit fails attribution
-closed and keeps index reconciliation retrying. It must still declare required
-metadata fields and create missing desired indexes. Initial-batch attribution
-remains pending, while independently attributed singleton indexes may be dropped.
+before retaining an unexpectedly oversized timestamp match. Expand only headers
+with the current CR UID's creation-key prefix, counting the header bytes retained
+alongside expanded entries. Reduce each date's response to verified index
+identities before fetching another date. Exceeding either limit fails attribution
+closed for that date and keeps index reconciliation retrying. It must still
+declare required metadata fields and create missing desired indexes. Independently
+attributed indexes, including initial indexes from other dates and singleton
+indexes, may be dropped.
 Additional matching keys under the same UID prefix must not make an earlier
 creation timestamp lookup exceed the cap or block removal of owned indexes.
 

@@ -44,6 +44,35 @@ func TestLedgerIndexOwnershipRealStatusInterruption(t *testing.T) {
 	}
 }
 
+func TestLedgerIndexOwnershipRealInitialBatchAfterStatusInterruption(t *testing.T) {
+	t.Parallel()
+	h := newRealIndexHarnessWithInitialIndexes(t)
+	writes := 0
+	c := h.client(interceptor.Funcs{SubResourceUpdate: func(ctx context.Context, c client.Client, resource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+		if resource == "status" && writes == 0 {
+			writes++
+
+			return errors.New("injected status persistence failure")
+		}
+
+		return c.SubResource(resource).Update(ctx, obj, opts...)
+	}})
+	// The creation batch committed in Ledger, but Kubernetes never recorded its
+	// owned set. A fresh controller must recover ownership from the real audit.
+	stored := h.read(c)
+	stored.Status.AppliedIndexes = []string{"reference"}
+	require.ErrorContains(t, c.Status().Update(t.Context(), stored), "injected status persistence failure")
+	stored = h.read(c)
+	require.Empty(t, stored.Status.AppliedIndexes)
+	require.True(t, h.indexExists())
+	stored.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
+	require.NoError(t, c.Update(t.Context(), stored))
+	_, err := h.controller(c).Reconcile(t.Context(), h.request())
+	require.NoError(t, err)
+	require.False(t, h.indexExists())
+	require.Empty(t, h.read(c).Status.AppliedIndexes)
+}
+
 func testRealIndexStatusInterruption(t *testing.T, retryDesired bool) {
 	t.Helper()
 	h := newRealIndexHarness(t)
@@ -226,6 +255,14 @@ type realIndexHarness struct {
 }
 
 func newRealIndexHarness(t *testing.T) *realIndexHarness {
+	return newRealIndexHarnessWithCreateMode(t, false)
+}
+
+func newRealIndexHarnessWithInitialIndexes(t *testing.T) *realIndexHarness {
+	return newRealIndexHarnessWithCreateMode(t, true)
+}
+
+func newRealIndexHarnessWithCreateMode(t *testing.T, initialIndexes bool) *realIndexHarness {
 	t.Helper()
 	endpoint, cli := os.Getenv("LEDGER_INDEX_TEST_SERVER"), os.Getenv("LEDGERCTL_BINARY")
 	if endpoint == "" || cli == "" {
@@ -240,7 +277,12 @@ func newRealIndexHarness(t *testing.T) *realIndexHarness {
 		Spec:       ledgerv1alpha1.LedgerCRDSpec{ClusterRef: "test-cluster", Name: name, Indexes: &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}}},
 		Status:     ledgerv1alpha1.LedgerCRDStatus{Phase: ledgerv1alpha1.LedgerPhaseReady},
 	}}
-	_, err := h.run("ledgers", "create", name)
+	createArgs := []string{"ledgers", "create"}
+	if initialIndexes {
+		createArgs = append(createArgs, "--index", "reference", "--idempotency-key", "operator-ledger-create:"+string(h.ledger.UID)+":1")
+	}
+	createArgs = append(createArgs, name)
+	_, err := h.run(createArgs...)
 	require.NoError(t, err)
 
 	return h

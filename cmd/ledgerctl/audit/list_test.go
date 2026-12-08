@@ -7,12 +7,15 @@ import (
 	"io"
 	"net"
 	"os"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/pterm/pterm"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
@@ -27,13 +30,15 @@ type pagedAuditServer struct {
 
 	cursors     []string
 	expandedKey string
+	headerKeys  [2]string
+	expanded    []uint64
 }
 
 func (s *pagedAuditServer) ListAuditEntries(req *servicepb.ListAuditEntriesRequest, stream grpc.ServerStreamingServer[auditpb.AuditEntry]) error {
 	cursor := req.GetOptions().GetCursor()
 	s.cursors = append(s.cursors, cursor)
 	if cursor == "" {
-		if err := stream.Send(&auditpb.AuditEntry{Sequence: 1}); err != nil {
+		if err := stream.Send(&auditpb.AuditEntry{Sequence: 1, Idempotency: &commonpb.Idempotency{Key: s.headerKeys[0]}}); err != nil {
 			return err
 		}
 		stream.SetTrailer(metadata.Pairs(cmdutil.NextCursorTrailerKey, "page-2"))
@@ -41,10 +46,12 @@ func (s *pagedAuditServer) ListAuditEntries(req *servicepb.ListAuditEntriesReque
 		return nil
 	}
 
-	return stream.Send(&auditpb.AuditEntry{Sequence: 2})
+	return stream.Send(&auditpb.AuditEntry{Sequence: 2, Idempotency: &commonpb.Idempotency{Key: s.headerKeys[1]}})
 }
 
 func (s *pagedAuditServer) GetAuditEntry(_ context.Context, req *servicepb.GetAuditEntryRequest) (*auditpb.AuditEntry, error) {
+	s.expanded = append(s.expanded, req.GetSequence())
+
 	return &auditpb.AuditEntry{Sequence: req.GetSequence(), Idempotency: &commonpb.Idempotency{Key: s.expandedKey}}, nil
 }
 
@@ -80,6 +87,18 @@ func TestAuditListAllDecodedOrders(t *testing.T) {
 	require.NoError(t, json.Unmarshal(output, &decoded))
 	require.Len(t, decoded, 2)
 	require.Equal(t, []string{"", "page-2"}, backend.cursors)
+	backend.headerKeys = [2]string{strings.Repeat("unrelated", 12), "operator-ledger-create:uid:1"}
+	backend.expandedKey = strings.Repeat("expanded", 8)
+	require.NoError(t, cmd.Flags().Set("expand-idempotency-prefix", "operator-ledger-create:"))
+	headerSize := proto.Size(&auditpb.AuditEntry{Sequence: 1, Idempotency: &commonpb.Idempotency{Key: backend.headerKeys[0]}}) + proto.Size(&auditpb.AuditEntry{Sequence: 2, Idempotency: &commonpb.Idempotency{Key: backend.headerKeys[1]}})
+	expandedSize := proto.Size(&auditpb.AuditEntry{Sequence: 2, Idempotency: &commonpb.Idempotency{Key: backend.expandedKey}})
+	limit := headerSize + expandedSize - proto.Size(&auditpb.AuditEntry{Sequence: 2, Idempotency: &commonpb.Idempotency{Key: backend.headerKeys[1]}}) - 1
+	require.NoError(t, cmd.Flags().Set("max-bytes", strconv.Itoa(limit)))
+	backend.expanded = nil
+	require.ErrorContains(t, runList(cmd, nil), "--max-bytes")
+	require.Equal(t, []uint64{2}, backend.expanded)
+	require.NoError(t, cmd.Flags().Set("max-bytes", "16777216"))
+	require.NoError(t, cmd.Flags().Set("expand-idempotency-prefix", ""))
 	require.NoError(t, cmd.Flags().Set("max-entries", "1"))
 	require.ErrorContains(t, runList(cmd, nil), "--max-entries")
 	require.NoError(t, cmd.Flags().Set("max-entries", "1000"))

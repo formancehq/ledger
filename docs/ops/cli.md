@@ -2511,6 +2511,7 @@ ledgerctl audit list [flags]
 | `--max-entries` | `1000` | Maximum entries retained by `--all` |
 | `--max-bytes` | `16777216` | Maximum protobuf bytes retained by `--all` |
 | `--decode-orders` | `false` | With `--expand`, include decoded order JSON in structured output |
+| `--expand-idempotency-prefix` | empty | With `--expand`, expand only entries whose idempotency key starts with this prefix; other entries remain headers |
 
 With `--expand --decode-orders --json` (or `--yaml`), each result contains
 `entry` (the full audit entry) and `orders` (decoded orders in audit-item order).

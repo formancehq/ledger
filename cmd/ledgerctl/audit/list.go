@@ -79,6 +79,7 @@ Examples:
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 	cmd.Flags().Bool("expand", false, "Expand orders within each audit entry")
 	cmd.Flags().Bool("decode-orders", false, "Include decoded order JSON with expanded structured audit entries")
+	cmd.Flags().String("expand-idempotency-prefix", "", "Expand only entries with an idempotency key matching this prefix")
 	cmd.Flags().Int("max-entries", 1000, "Maximum audit entries retained by --all")
 	cmd.Flags().Int("max-bytes", 16<<20, "Maximum protobuf bytes retained by --all")
 
@@ -97,11 +98,15 @@ func runList(cmd *cobra.Command, _ []string) error {
 	defer cancel()
 
 	expand, _ := cmd.Flags().GetBool("expand")
+	expandPrefix, _ := cmd.Flags().GetString("expand-idempotency-prefix")
 	decodeOrders, _ := cmd.Flags().GetBool("decode-orders")
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	yamlOutput, _ := cmd.Flags().GetBool("yaml")
 	if decodeOrders && (!expand || (!jsonOutput && !yamlOutput)) {
 		return errors.New("--decode-orders requires --expand and --json or --yaml")
+	}
+	if expandPrefix != "" && !expand {
+		return errors.New("--expand-idempotency-prefix requires --expand")
 	}
 	pgn := cmdutil.GetPaginationFlags(cmd)
 	maxEntries, _ := cmd.Flags().GetInt("max-entries")
@@ -164,8 +169,11 @@ func runList(cmd *cobra.Command, _ []string) error {
 	cursors := cmdutil.CursorsFromTrailer(trailer)
 
 	if expand {
-		retainedBytes := 0
+		// The headers remain resident while expanded entries replace them.
 		for i, entry := range entries {
+			if expandPrefix != "" && !strings.HasPrefix(entry.GetIdempotency().GetKey(), expandPrefix) {
+				continue
+			}
 			full, err := client.GetAuditEntry(ctx, &servicepb.GetAuditEntryRequest{
 				Sequence: entry.GetSequence(),
 			})
@@ -174,7 +182,7 @@ func runList(cmd *cobra.Command, _ []string) error {
 			}
 
 			if pgn.All {
-				retainedBytes += proto.Size(full)
+				retainedBytes += proto.Size(full) - proto.Size(entry)
 				if retainedBytes > maxBytes {
 					return fmt.Errorf("--all exceeded --max-bytes (%d); narrow the filter or use --cursor", maxBytes)
 				}

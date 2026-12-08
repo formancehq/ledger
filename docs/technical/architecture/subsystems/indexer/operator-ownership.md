@@ -39,15 +39,18 @@ cannot establish attribution.
 
 Indexes included in the original ledger-create proposal use a different key:
 `operator-ledger-create:<Ledger CR UID>:<generation>`. The operator also queries
-`audit list --filter 'timestamp == <createdAt-microseconds>' --all --max-entries 64 --max-bytes 4194304 --checkpoint-id 0 --cursor '' --consistency linearizable --expand --decode-orders --json`
+`audit list --filter 'timestamp == <createdAt-microseconds>' --all --max-entries 64 --max-bytes 4194304 --checkpoint-id 0 --cursor '' --consistency linearizable --expand --expand-idempotency-prefix 'operator-ledger-create:<UID>:' --decode-orders --json`
 once per distinct current index creation timestamp. The explicit checkpoint,
 cursor, and consistency flags select a live linearizable read regardless of
 inherited CLI settings. The audit command returns generic decoded orders; the
 operator checks the UID key prefix and applies the ownership rule. Effective
 timestamps advance between proposals, so an exact timestamp lookup is bounded
 by the matching proposal rather than the number of later creation attempts.
-The count and byte limits still fail closed if the timestamp lookup returns an
-unexpectedly large result. It accepts
+Only headers with the matching UID prefix are expanded; unrelated batches at
+the same timestamp cannot consume the expanded-entry budget. The count and
+byte limits still fail closed if the timestamp lookup returns an unexpectedly
+large result. Each date is decoded and reduced to verified index identities
+before the next date is fetched. It accepts
 only a successful, fresh batch whose first order creates the named ledger and
 whose remaining orders create supported indexes for that same ledger. The
 orders and log sequences must cover the whole successful batch in order. Each
@@ -56,10 +59,11 @@ prevents a recreated CR from claiming a previous CR's indexes; date matching
 excludes known replacements. Before a drop, the operator rereads the registry
 and attribution to detect replacements made during the audit lookup. Both
 registry reads used to authorize a drop explicitly request linearizable
-consistency. When a timestamp lookup exceeds either cap, the
-operator keeps initial attribution pending, creates missing desired indexes,
-and may drop independently attributed singleton indexes; it requeues with
-attribution pending, but cannot block safe additions. Additional attempts under
+consistency. When one timestamp lookup exceeds either cap, the
+operator keeps attribution for that date pending while retaining independently
+verified ownership from other dates. It creates missing desired indexes and
+may drop independently attributed indexes; it requeues with attribution pending.
+Additional attempts under
 the UID prefix do not change the result of an earlier timestamp lookup.
 Other audit read failures, apart from the old-CLI compatibility case, stop
 reconciliation before any mutation. Initial
