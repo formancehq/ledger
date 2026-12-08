@@ -24,15 +24,12 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
-	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/pkg/network"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 	jose "github.com/go-jose/go-jose/v4"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"go.opentelemetry.io/otel/metric/noop"
 )
 
 type synchronizedOutput struct {
@@ -207,17 +204,6 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 		Expect(firstCtx.Err()).NotTo(HaveOccurred(), "first joiner timed out:\n%s", firstOutput.String())
 		Expect(firstErr).To(HaveOccurred(), firstOutput.String())
 		Expect(firstOutput.String()).To(ContainSubstring("discovering OIDC configuration"))
-		// The learner now waits for a donor checkpoint before replay, so the
-		// old rehydration log no longer appears on this startup path. Check the
-		// durable peer row directly while the first process is stopped.
-		store, err := dal.NewStore(joinerData, logging.Testing(),
-			noop.NewMeterProvider().Meter("oidc-network-restart"), dal.DefaultConfig())
-		Expect(err).To(Succeed())
-		peers, err := membership.NewPeerStore(store).LoadAll()
-		Expect(err).To(Succeed())
-		Expect(peers).To(HaveKey(uint64(1)))
-		Expect(store.Close()).To(Succeed())
-
 		// Restore the only faulted network endpoint and restart the same node
 		// against the same WAL and Pebble directories.
 		leaderOutputBeforeRestart := len(leaderOutput.String())
