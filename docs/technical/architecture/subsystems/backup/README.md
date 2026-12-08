@@ -137,8 +137,9 @@ credentials or publication manifests. Cross-cluster restore clears the history.
 `limit=0` returns every entry actually retained, including entries written
 before capability activation when pruning was not yet active.
 
-Before capability activation, completion orders retain the legacy fields and
-omit upload counters. Direct object-store publication uses a conditional
+Before capability activation, completion orders retain the existing
+`files_uploaded` counter and omit the additional upload and size counters.
+Direct object-store publication uses a conditional
 manifest write even on that path, so a delayed legacy-mode request cannot
 overwrite a newer restore point after leadership changes.
 Every new full-backup Start declares `BackupNodeAffinity`, including a Start

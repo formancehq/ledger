@@ -144,7 +144,7 @@ func TestProposalBuilders_Full(t *testing.T) {
 	p = commands.NewTechnicalCommand()
 	fullCompleteLegacy(7, &backup.Result{LastLogSequence: 1_000, FilesUploaded: 12, TotalBytes: 100})(p)
 	require.Empty(t, p.GetRequiredCapabilities())
-	require.Zero(t, extractFullOrder(p).GetComplete().GetFilesUploaded(), "old voters must see legacy counters")
+	require.Equal(t, uint64(12), extractFullOrder(p).GetComplete().GetFilesUploaded(), "old voters already persist this counter")
 	require.Zero(t, extractFullOrder(p).GetComplete().GetTotalBytes())
 
 	p = commands.NewTechnicalCommand()
@@ -415,7 +415,8 @@ func TestRunFull_HappyPath(t *testing.T) {
 	require.NotNil(t, extractFullOrder(all[1]).GetComplete(), "last proposal must be Complete")
 	require.Equal(t, start.GetJobId(), extractFullOrder(all[1]).GetComplete().GetJobId())
 	require.Positive(t, res.FilesUploaded)
-	require.Zero(t, extractFullOrder(all[1]).GetComplete().GetFilesUploaded(), "legacy execution must not persist new counters before activation")
+	require.Equal(t, uint64(res.FilesUploaded), extractFullOrder(all[1]).GetComplete().GetFilesUploaded(), "legacy execution must preserve the existing upload counter")
+	require.Zero(t, extractFullOrder(all[1]).GetComplete().GetTotalBytes(), "new counters require capability activation")
 	require.Empty(t, all[1].GetRequiredCapabilities())
 
 	// Manifest landed.

@@ -776,8 +776,8 @@ func fullComplete(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal)
 	})
 }
 
-// Old voters do not persist upload counters. Keep the legacy order wire
-// identical until the capability has been committed cluster-wide.
+// Old voters already persist FilesUploaded. Keep that existing counter in the
+// legacy order; the additional counters require the activated capability.
 func fullCompleteLegacy(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal) {
 	return wrapFullBackupOrder(&raftcmdpb.BackupOrder{
 		Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{
@@ -785,6 +785,7 @@ func fullCompleteLegacy(jobID uint64, result *backup.Result) func(*raftcmdpb.Pro
 			LastLogSequence:   result.LastLogSequence,
 			LastAuditSequence: result.LastAuditSequence,
 			LastAppliedIndex:  result.LastAppliedIndex,
+			FilesUploaded:     uint64(result.FilesUploaded), // #nosec G115 -- The result counts successful file uploads and cannot be negative.
 		}},
 	})
 }
