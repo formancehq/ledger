@@ -98,6 +98,18 @@ binding path in the same branch. These are local admission binding and encoded
 fixture measurements, not end-to-end transaction throughput or actual WAL
 growth. Cross-branch timing has host variability.
 
+A cardinality benchmark now runs dependency resolution with 1, 8, and 32
+distinct or repeated balance reads. On an Apple M5 Pro, a 100-iteration local
+run for 32 distinct reads measured 109,488 ns/op and 624 allocations for
+checkpoints versus 21,379 ns/op and 495 allocations for the legacy aggregate
+hash. The minimal encoded technical order was 323 versus 36 bytes. With 32
+repeated reads of one key, checkpoints measured 11,923 ns/op, 450 allocations,
+and 12 bytes versus 14,879 ns/op, 480 allocations, and 36 bytes. These figures
+describe a microbenchmark, not transaction throughput or measured WAL growth;
+the encoded order size is only the proposal's technical portion. They confirm
+the distinct-input cost shape above and leave the production limit decision
+dependent on representative end-to-end workloads.
+
 Regression coverage must show metadata redirect returning stale before an
 undeclared balance read, matching checkpoints followed by genuine
 under-declaration remaining fatal, absent metadata being bound, repeated

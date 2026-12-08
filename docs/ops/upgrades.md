@@ -831,8 +831,10 @@ runs the audit and derived-state checker on each voter. Missing observations or
 an unexpected write success fail the run.
 For RC.5 to RC.6, the source also commits a Numscript transaction with a
 balance dependency and only the historical aggregate hash. The stopped
-upgrade restarts a target voter for replay and compares that transaction's
-account result across all voters.
+upgrade restarts a target voter and compares the retained transaction result
+across all voters. The focused audit-replay regression also executes an encoded
+aggregate-hash order against pre-transaction state under the target binary;
+the restart check alone does not reapply an already durable entry.
 
 This local test does not cover backup restore, snapshot installation, operator
 rollout, or every business operation and persisted record type. It requires

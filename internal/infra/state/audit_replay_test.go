@@ -1,6 +1,7 @@
 package state
 
 import (
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,59 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 )
+
+func TestAuditReplayerAppliesLegacyAggregateHashNumscriptOrder(t *testing.T) {
+	t.Parallel()
+	const script = `vars { monetary $amount = balance(@bank, USD/2) }
+send $amount (source = @world destination = @bank:legacy-proof)`
+	// Pin the RC.5 aggregate-hash format for bank=100 so the target cannot
+	// silently replace the historical hash algorithm.
+	legacyHash, err := hex.DecodeString("5f32b2cf34cc4636572e6d30a5e8466388e52a055584843336b55ae0a0fb180a")
+	require.NoError(t, err)
+	replayer, err := NewAuditReplayer(logging.Testing(), "test-cluster")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, replayer.Close()) })
+	order := func(payload *raftcmdpb.LedgerScopedOrder) *raftcmdpb.Order {
+		return &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: payload}}
+	}
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 1}, []*raftcmdpb.Order{order(&raftcmdpb.LedgerScopedOrder{
+		Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}},
+	})})
+	require.NoError(t, err)
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 2}, []*raftcmdpb.Order{order(&raftcmdpb.LedgerScopedOrder{
+		Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+				Postings: []*commonpb.Posting{{Source: "world", Destination: "bank", Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(100)}},
+			}},
+		}},
+	})})
+	require.NoError(t, err)
+	legacy := order(&raftcmdpb.LedgerScopedOrder{
+		Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
+				Script: &commonpb.Script{Plain: script},
+			}},
+		}},
+	})
+	legacy.Technical = &raftcmdpb.OrderTechnical{InputsResolutionHash: legacyHash}
+	require.Empty(t, legacy.Technical.InputCheckpoints)
+	encoded, err := legacy.MarshalVT()
+	require.NoError(t, err)
+	decoded := new(raftcmdpb.Order)
+	require.NoError(t, decoded.UnmarshalVT(encoded))
+	wrong := new(raftcmdpb.Order)
+	require.NoError(t, wrong.UnmarshalVT(encoded))
+	wrong.Technical.InputsResolutionHash[0] ^= 1
+	_, err = replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{wrong})
+	require.Error(t, err, "the replay must check the legacy aggregate hash")
+	logs, err := replayer.Replay(&commonpb.Timestamp{Data: 3}, []*raftcmdpb.Order{decoded})
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	postings := logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
+	require.Len(t, postings, 1)
+	require.Equal(t, uint64(100), postings[0].GetAmount().ToBigInt().Uint64())
+	require.Equal(t, "bank:legacy-proof", postings[0].GetDestination())
+}
 
 func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
 	t.Parallel()

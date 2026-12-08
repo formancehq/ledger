@@ -126,8 +126,8 @@ stores a new checkpoint only when a query batch discovers a key; apply compares
 new checkpoints and checks repeated values before re-resolution can follow
 changed metadata to an undeclared key. A shifted value must be retryable; a
 matching checkpoint prefix followed by an undeclared read must remain fatal. Older
-committed orders retain their individual-observation or aggregate-hash
-behavior on replay. Exercise all paths, repeated and batched reads, and a
+committed orders retain their aggregate-hash behavior on replay. Exercise both
+paths, repeated and batched reads, and a
 successful second admission; see
 [preload.md](../architecture/subsystems/fsm/preload.md#coverage-derived-from-a-read-must-bind-that-read).
 

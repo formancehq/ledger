@@ -3,7 +3,9 @@ package numscript
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,6 +13,7 @@ import (
 	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 func TestCheckpointStore_MutableReadAttempted(t *testing.T) {
@@ -144,6 +147,104 @@ send $amt (source = $src destination = @merchant)`
 					}
 					_ = checkpointing.Checkpoints()
 				}
+			}
+		})
+	}
+}
+
+// BenchmarkResolutionBindingCardinality measures the admission resolution path
+// at distinct and repeated input counts; run it with -benchmem for allocations.
+func BenchmarkResolutionBindingCardinality(b *testing.B) {
+	for _, count := range []int{1, 8, 32} {
+		for _, repeated := range []bool{false, true} {
+			var script strings.Builder
+			script.WriteString("vars {\n")
+			for i := range count {
+				account := i
+				if repeated {
+					account = 0
+				}
+				fmt.Fprintf(&script, "monetary $m%d = balance(@account%d, USD/2)\n", i, account)
+			}
+			script.WriteString("}\nsend $m0 (source = @world destination = @merchant)")
+			cache := NewNumscriptCache(16)
+			parsed, err := cache.GetOrParse(script.String())
+			if err != nil {
+				b.Fatal(err)
+			}
+			for _, mode := range []string{"aggregate_hash", "checkpoints"} {
+				b.Run(fmt.Sprintf("count=%d/repeated=%t/%s", count, repeated, mode), func(b *testing.B) {
+					b.ReportAllocs()
+					for range b.N {
+						store := NewStore(checkpointBenchmarkSource{}, false)
+						if mode == "aggregate_hash" {
+							recording := NewRecordingStore(store, false)
+							_, err := SafeResolveDependencies(parsed, context.Background(), nil, recording)
+							if err != nil {
+								b.Fatal(err)
+							}
+							order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{InputsResolutionHash: recording.Hash()}}
+							encoded, marshalErr := order.MarshalVT()
+							if marshalErr != nil {
+								b.Fatal(marshalErr)
+							}
+							b.ReportMetric(float64(len(encoded)), "technical-bytes")
+						} else {
+							checkpoints := NewCheckpointStore(store, nil, false)
+							_, err := SafeResolveDependencies(parsed, context.Background(), nil, checkpoints)
+							if err != nil {
+								b.Fatal(err)
+							}
+							order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{InputCheckpoints: checkpoints.Checkpoints()}}
+							encoded, marshalErr := order.MarshalVT()
+							if marshalErr != nil {
+								b.Fatal(marshalErr)
+							}
+							b.ReportMetric(float64(len(encoded)), "technical-bytes")
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestCheckpointProposalSizeAtRepresentativeCardinality(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		repeated bool
+		maxBytes int
+	}{
+		{name: "distinct", maxBytes: 400},
+		{name: "repeated", repeated: true, maxBytes: 16},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var script strings.Builder
+			script.WriteString("vars {\n")
+			for i := range 32 {
+				account := i
+				if tc.repeated {
+					account = 0
+				}
+				fmt.Fprintf(&script, "monetary $m%d = balance(@account%d, USD/2)\n", i, account)
+			}
+			script.WriteString("}\nsend $m0 (source = @world destination = @merchant)")
+			cache := NewNumscriptCache(16)
+			parsed, err := cache.GetOrParse(script.String())
+			require.NoError(t, err)
+			checkpoints := NewCheckpointStore(NewStore(checkpointBenchmarkSource{}, false), nil, false)
+			_, resolveErr := SafeResolveDependencies(parsed, context.Background(), nil, checkpoints)
+			require.NoError(t, resolveErr)
+			order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{InputCheckpoints: checkpoints.Checkpoints()}}
+			encoded, marshalErr := order.MarshalVT()
+			require.NoError(t, marshalErr)
+			require.LessOrEqual(t, len(encoded), tc.maxBytes)
+			if tc.repeated {
+				require.Len(t, checkpoints.Checkpoints(), 1)
+			} else {
+				require.Len(t, checkpoints.Checkpoints(), 32)
 			}
 		})
 	}
