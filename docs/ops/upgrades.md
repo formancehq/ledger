@@ -56,31 +56,40 @@ committed before activation stay unmarked and leave `updatedAt` at the
 transaction's insertion date; existing transactions are not rewritten.
 
 `v3.0.0-rc.1` is the first supported v3 persisted-state baseline, except for
-the one-time RC.6 to RC.7 storage break below. Other v3 releases, including
-another RC and the stable release, must provide a tested forward upgrade from
-the preceding released version. Preserve committed business data, audit
-history, and the state needed to resume the cluster. Ship and test a safe
+the one-time RC.6 to RC.7 compatibility break below. Other v3 releases,
+including another RC and the stable release, must provide a tested forward
+upgrade from the preceding released version. Preserve committed business data,
+audit history, and the state needed to resume the cluster. Ship and test a safe
 migration when a format changes. A full data wipe or external reconstruction
 is not an acceptable upgrade outside the RC.7 exception. Beta and development
 revisions before `v3.0.0-rc.1` remain outside this guarantee.
 
-### One-time destructive storage break in RC.7
+### One-time compatibility break in RC.7
 
 The RC.7 release may use a storage format incompatible with RC.1 through RC.6.
 The RC.6 to RC.7 transition may discard their persisted business data, audit
 history, and cluster state. RC.7 does not have to read or migrate those
 releases' Pebble records, Raft logs, snapshots, or backup artifacts. This is
 an explicit exception to the usual data-preserving RC upgrade requirement.
-It does not authorize a public gRPC wire break or an implicit wipe at startup.
-RC.8 and later releases must preserve state written by RC.7 and subsequent RCs.
+RC.7 may also break the published API contract, including gRPC and HTTP. No
+particular API break is approved by this policy alone: each change must name
+the affected methods, fields or behavior, client impact, migration steps, and
+rollout boundary. An incompatible gRPC contract must use a new protocol
+revision so old clients fail before business handlers run. Update the
+protocol CI gate and all affected clients in the same delivery plan. For HTTP,
+document how old clients detect incompatibility and move to the new contract.
+RC.8 and later releases must preserve state and the API contract established
+by RC.7, subject to the normal release policy. Never wipe storage implicitly
+at startup.
 
 An operator must not use the normal rolling or stopped upgrade flow for this
 transition: both flows retain the existing volumes. Do not start RC.7 on RC.6
 volumes unless a separately tested migration exists. Before tagging RC.7,
 define and test an explicit cutover that stops the old cluster and initializes
 fresh storage. The release notes must list the data and volumes discarded,
-the backup formats RC.7 can restore, the operator procedure, and the point
-after which rollback requires the retained RC.6 volumes and RC.6 binaries.
+the backup formats RC.7 can restore, the operator procedure, the API client
+upgrade steps, and the point after which rollback requires the retained RC.6
+volumes and RC.6 binaries.
 If the cutover or its operator support is not ready, delay RC.7. Do not infer
 that the storage-break decision alone makes the release safe to publish.
 
@@ -129,8 +138,9 @@ supported recovery point. If the source volumes are lost before then, the
 target binary cannot recover the post-checkpoint history in the old artifact.
 This is an accepted recovery gap, not a data migration.
 
-During the RC line, keep the service gRPC revision at 40 and document the client
-impact and upgrade steps of behavior or configuration changes. See the
+Through RC.6, keep the service gRPC revision at 40. RC.7 must introduce a new
+revision if its gRPC contract becomes incompatible. Document client
+impact and upgrade steps for behavior or configuration changes. See the
 [protocol policy](../technical/architecture/subsystems/api/protocol-compatibility.md#maintaining-the-revision).
 RC updates are sequential: upgrade from `v3.0.0-rc.1` to `v3.0.0-rc.2`
 before proceeding to `v3.0.0-rc.3`. The same rule applies to each release

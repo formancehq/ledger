@@ -5,11 +5,12 @@ This file is the always-loaded entry point for AI agents working on Ledger v3. K
 ## Release status — v3 release candidate
 
 **CRITICAL:** `v3.0.0-rc.1` is the first supported v3 persisted-state baseline,
-with a one-time exception for `v3.0.0-rc.7`. RC.7 may break the persisted
-storage format and discard business data, audit history, and cluster state from
-RC.1 through RC.6. It need not read or migrate those formats. The exception
-does not apply to published service APIs or later RCs. From RC.7 onward,
-preserve released persisted state again.
+with a one-time compatibility exception for `v3.0.0-rc.7`. RC.7 may break the
+persisted storage format and discard business data, audit history, and cluster
+state from RC.1 through RC.6. It need not read or migrate those formats. RC.7
+may also break the published API contract, including gRPC and HTTP. Each
+actual API break needs an explicit client impact assessment and rollout plan.
+From RC.7 onward, preserve released persisted state and the new API contract.
 Changes to behavior or configuration can ship when client impact and upgrade
 steps are documented. Follow [the upgrade policy](docs/ops/upgrades.md#release-requirement-from-v300-rc1).
 
@@ -43,7 +44,9 @@ on startup. Do not assume RC.6 and RC.7 voters can coexist.
 - Compatibility with beta or development revisions before `v3.0.0-rc.1` is
   not required.
 - Preserve published gRPC services, methods, request and response types, field
-  numbers, wire types, field identity, and enum numbers during the RC.
+  numbers, wire types, field identity, and enum numbers during the RC, except
+  for an explicitly reviewed RC.7 API break. Document affected clients,
+  generated bindings, the rollout, and how incompatible calls are rejected.
 - Preserve field and enum numbers stored in released Raft, snapshots, backups,
   and audit records on supported upgrade paths. RC.7 may drop internal-only
   RC.1–RC.6 persisted formats under the destructive cutover. Other internal-only
@@ -52,13 +55,14 @@ on startup. Do not assume RC.6 and RC.7 voters can coexist.
   they must not be reused; a reservation does not migrate data.
 - Read `docs/technical/contributing/protobuf.md` before changing `.proto` files.
 
-### Service protocol revision — frozen during the release-candidate phase
+### Service protocol revision — RC.7 exception
 
-Do not increment `pkg/grpcprotocol.Version`; it stays at `"40"` during the v3
-release-candidate phase. Assess and document the effect of behavior or
-configuration changes on existing clients. Escalate a wire change that cannot
-preserve client decoding instead of bumping the revision; an accepted one
-ships as a listed wire exception behind a mandatory stopped upgrade. Read the
+`pkg/grpcprotocol.Version` stays at `"40"` through RC.6. An incompatible RC.7
+gRPC contract must use a new revision so older clients fail before business
+handlers run. The same change must update the protocol CI gate, server and
+client bindings, operator rollout, tests, and release notes. Do not bump the
+revision for a storage-only change. Assess and document client impact for
+behavior and configuration changes as well. Read the
 [protocol maintenance rules](docs/technical/architecture/subsystems/api/protocol-compatibility.md#maintaining-the-revision)
 before modifying this contract.
 

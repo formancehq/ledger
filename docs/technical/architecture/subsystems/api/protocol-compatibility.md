@@ -15,8 +15,10 @@ Each server supports exactly one revision. There is no negotiation, historical
 format support, or bypass flag. An advisory warning would not enforce the
 requirement; exact commit matching would also reject builds whose service
 contract has not changed. Release SemVer does not currently encode the
-compatibility of development revisions. During the RC line, revision 40 is
-frozen and the published gRPC wire contract must remain compatible.
+compatibility of development revisions. Through RC.6, revision 40 is frozen
+and the published gRPC wire contract must remain compatible except for listed
+wire exceptions. RC.7 has a one-time
+[compatibility exception](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
 
 `UpdatePreparedQueryRequest` adds a presence-tracked `target` field without
 changing existing field numbers or revision 40. Admission requires it and
@@ -449,20 +451,27 @@ this change's compatibility argument is the unchanged committed execution path.
 
 ## Maintaining the revision
 
-Ledger v3 is in its release-candidate phase. The revision is frozen at `"40"`:
-do not increment `pkg/grpcprotocol.Version`. Preserve published gRPC service
+Through RC.6, the revision is frozen at `"40"`: do not increment
+`pkg/grpcprotocol.Version`. Preserve published gRPC service
 and method names, request and response types, protobuf field numbers, wire
 types, field identity, and enum numbers so existing clients can call and decode
-the service. The revision identifies this wire contract; it does not freeze
-every behavior or configuration setting for the release-candidate phase.
+the service. RC.7 may introduce an explicitly reviewed incompatible API
+contract. If its gRPC contract changes incompatibly, increment the revision so
+older clients fail before business handlers run. Do not select or bump that
+revision for a storage-only change. The implementation PR must update and test
+the protocol CI gate, clients, generated bindings, operator rollout, and
+release notes together with the actual break. The revision identifies the
+wire contract; it does not freeze every behavior or configuration setting.
 
 The author of a service change must identify its effect on published clients.
 Removing or renaming a published RPC, changing its request or response type,
 or removing, renumbering, or repurposing a published field or enum value is not
-allowed during the RC outside a [wire exception](#wire-exceptions). Behavior and configuration changes can ship when their
-effect and upgrade steps are documented in the PR and user guidance. Reviewers
+allowed through RC.6 outside a [wire exception](#wire-exceptions). RC.7 may
+make such a change under its one-time compatibility exception. Behavior and
+configuration changes can ship when their effect and upgrade steps are
+documented in the PR and user guidance. Reviewers
 must check whether a client can still decode the response and how it must
-handle any changed result. Do not bump the revision to avoid this assessment.
+handle any changed result. A revision bump does not replace this assessment.
 Documentation-only changes need no client assessment.
 
 ### Wire exceptions
@@ -472,8 +481,10 @@ only as a listed exception, when breaking decoding for existing clients of
 that type is accepted. The revision gate cannot protect such a change:
 clients built before it pass the gate and misdecode the type, and so does a
 node that receives it from a peer on the other side of the change. Bumping the
-revision is not the remedy during the RC, because it would reject existing
-clients on every RPC.
+revision is not the remedy through RC.6, because it would reject existing
+clients on every RPC. RC.7 must use a new revision for an incompatible gRPC
+contract under the one-time exception above. That requires an explicit client
+rollout.
 
 An exception therefore needs all of the following in the same PR:
 
@@ -515,19 +526,21 @@ The service wire contract is separate from the
 An additive service field must preserve decoding in both directions. A change
 confined to a persisted or Raft message does not automatically change the service
 protocol; inspect any shared types exposed through the service API. Existing
-persisted and audited data must remain readable, or have a safe migration. See
+persisted and audited data must remain readable, or have a safe migration,
+except for the one-time RC.7 reset. See
 [protobuf contributor rules](../../../contributing/protobuf.md).
 
 ### Automated enforcement
 
-`PROTOCOL_BASE_SHA=<commit> just check-protocol-version` enforces the wire part
-of the freeze.
+`PROTOCOL_BASE_SHA=<commit> just check-protocol-version` currently enforces the
+wire part of the freeze. An RC.7 PR that changes the revision must update this
+gate and its tests in the same PR; this policy change alone does not bypass CI.
 The required `Dirty` check and the `invariants` check run it on pull requests
 and merge-queue entries against the target tip, including after a PR changes
 base. `agent-check-pr` runs it when `misc/proto/**`, `pkg/grpcprotocol/**` or
 the operator's `required_upgrade.go` changes.
 
-1. The check reads `Version` at the base and in the worktree. Any change fails.
+1. The current check reads `Version` at the base and in the worktree. Any change fails.
 2. The check runs `buf breaking` between the base and the worktree with the
    rules in `misc/proto/buf.yaml` (`WIRE`, `SERVICE_NO_DELETE`,
    `RPC_NO_DELETE`). Deleting, renumbering, or retyping a field is reported;
