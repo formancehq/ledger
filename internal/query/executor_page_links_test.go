@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/pkg/pagecursor"
@@ -115,5 +115,5 @@ func TestExecute_InvalidCursorIsAValidationError(t *testing.T) {
 
 	var invalid *query.ErrInvalidCursor
 	require.ErrorAs(t, err, &invalid)
-	require.Equal(t, domain.KindValidation, invalid.Kind())
+	require.Equal(t, ledgerproto.KindValidation, invalid.Kind())
 }

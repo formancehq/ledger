@@ -13,7 +13,7 @@ type invalidIntegrationConfig struct {
 }
 
 func (e *invalidIntegrationConfig) Error() string             { return e.message }
-func (*invalidIntegrationConfig) Kind() ledgerproto.ErrorKind { return domain.KindValidation }
+func (*invalidIntegrationConfig) Kind() ledgerproto.ErrorKind { return ledgerproto.KindValidation }
 func (*invalidIntegrationConfig) Reason() string              { return domain.ErrReasonValidation }
 func (e *invalidIntegrationConfig) PublicDetails() (string, map[string]string, bool) {
 	return e.message, nil, true

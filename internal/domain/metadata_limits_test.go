@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -268,7 +269,7 @@ func TestMetadataLimitsValidateMapBoundaries(t *testing.T) {
 
 			require.NotNil(t, err)
 			require.Equal(t, ErrReasonMetadataLimitExceeded, err.Reason())
-			require.Equal(t, KindValidation, err.Kind())
+			require.Equal(t, ledgerproto.KindValidation, err.Kind())
 
 			meta := auditedFacts(t, err).Facts
 			require.Equal(t, tc.wantDimension, meta["dimension"])
@@ -363,7 +364,7 @@ func TestMetadataLimitsValidateCommandBytes(t *testing.T) {
 	require.Equal(t, MetadataLimitDimensionCommand, auditedFacts(t, err).Facts["dimension"])
 	require.Equal(t, "100", auditedFacts(t, err).Facts["limit"])
 	require.Equal(t, "101", auditedFacts(t, err).Facts["actual"])
-	require.Equal(t, KindValidation, err.Kind())
+	require.Equal(t, ledgerproto.KindValidation, err.Kind())
 }
 
 func TestMetadataLimitsValidateKey(t *testing.T) {

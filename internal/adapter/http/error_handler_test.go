@@ -22,12 +22,13 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 func TestKindResourceExhaustedMapsTo429(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, http.StatusTooManyRequests, kindToHTTPStatus(domain.KindResourceExhausted))
+	require.Equal(t, http.StatusTooManyRequests, kindToHTTPStatus(ledgerproto.KindResourceExhausted))
 }
 
 func TestCapabilityRejectionMapsToRetryableHTTPStatus(t *testing.T) {

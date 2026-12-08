@@ -10,6 +10,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -255,7 +256,7 @@ func TestValidateCommandMetadata_EveryOrderShape(t *testing.T) {
 			var d domain.SerializableError
 			require.ErrorAs(t, err, &d)
 			require.Equal(t, domain.ErrReasonMetadataLimitExceeded, d.Reason())
-			require.Equal(t, domain.KindValidation, d.Kind())
+			require.Equal(t, ledgerproto.KindValidation, d.Kind())
 			require.Equal(t, tc.wantDimension, domain.FailureFactsOf(d).Facts["dimension"])
 		})
 	}
