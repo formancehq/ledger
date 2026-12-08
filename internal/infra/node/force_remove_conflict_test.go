@@ -1,0 +1,114 @@
+package node
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.etcd.io/raft/v3/raftpb"
+	"google.golang.org/protobuf/proto"
+)
+
+func confChangeEntry(t *testing.T, index uint64, changeType raftpb.ConfChangeType, nodeID uint64) *raftpb.Entry {
+	t.Helper()
+
+	data, err := proto.Marshal(&raftpb.ConfChangeV2{
+		Changes: []*raftpb.ConfChangeSingle{{Type: new(changeType), NodeId: new(nodeID)}},
+	})
+	require.NoError(t, err)
+
+	return &raftpb.Entry{
+		Term:  proto.Uint64(1),
+		Index: new(index),
+		Type:  new(raftpb.EntryConfChangeV2),
+		Data:  data,
+	}
+}
+
+func normalEntry(index uint64) *raftpb.Entry {
+	return &raftpb.Entry{Term: proto.Uint64(1), Index: new(index), Type: new(raftpb.EntryNormal)}
+}
+
+func TestCheckForceRemoveConflict(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		changeType raftpb.ConfChangeType
+		nodeID     uint64
+		conflict   bool
+	}{
+		{name: "promotion of target", changeType: raftpb.ConfChangeAddNode, nodeID: 3, conflict: true},
+		{name: "learner addition of target", changeType: raftpb.ConfChangeAddLearnerNode, nodeID: 3, conflict: true},
+		{name: "identity refresh of target", changeType: raftpb.ConfChangeUpdateNode, nodeID: 3, conflict: true},
+		// Raft ignores removing an absent member and the tombstone key is the
+		// same identity, so a late consensus removal cannot re-add the node.
+		{name: "removal of target", changeType: raftpb.ConfChangeRemoveNode, nodeID: 3},
+		{name: "promotion of another node", changeType: raftpb.ConfChangeAddNode, nodeID: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := checkForceRemoveConflict([]*raftpb.Entry{
+				normalEntry(5),
+				confChangeEntry(t, 6, tc.changeType, tc.nodeID),
+			}, 3)
+			if !tc.conflict {
+				require.NoError(t, err)
+
+				return
+			}
+			require.ErrorIs(t, err, ErrForceRemovePendingConfChange)
+			require.ErrorContains(t, err, tc.changeType.String()+" of node 3 at log index 6")
+		})
+	}
+}
+
+func TestForceRemoveConflictScansUnappliedLogTail(t *testing.T) {
+	t.Parallel()
+
+	newNode := func(t *testing.T, entries ...*raftpb.Entry) *Node {
+		t.Helper()
+
+		setup := newTestApplierSetup(t)
+		if len(entries) > 0 {
+			require.NoError(t, setup.wal.Append(nil, entries))
+		}
+
+		return &Node{wal: setup.wal}
+	}
+
+	t.Run("unapplied WAL entry", func(t *testing.T) {
+		t.Parallel()
+
+		n := newNode(t, normalEntry(1), confChangeEntry(t, 2, raftpb.ConfChangeAddNode, 3), normalEntry(3))
+		n.lastRaftApplied.Store(1)
+		require.ErrorIs(t, n.forceRemoveConflict(3), ErrForceRemovePendingConfChange)
+	})
+
+	t.Run("applied WAL entry", func(t *testing.T) {
+		t.Parallel()
+
+		// The promotion already applied: node 3 is a voter that force removal
+		// may remove, and nothing in the log can re-add it.
+		n := newNode(t, normalEntry(1), confChangeEntry(t, 2, raftpb.ConfChangeAddNode, 3), normalEntry(3))
+		n.lastRaftApplied.Store(2)
+		require.NoError(t, n.forceRemoveConflict(3))
+	})
+
+	t.Run("entry of the Ready being persisted", func(t *testing.T) {
+		t.Parallel()
+
+		n := newNode(t, normalEntry(1))
+		n.lastRaftApplied.Store(1)
+		n.readyEntriesInFlight = []*raftpb.Entry{confChangeEntry(t, 2, raftpb.ConfChangeAddNode, 3)}
+		require.ErrorIs(t, n.forceRemoveConflict(3), ErrForceRemovePendingConfChange)
+	})
+
+	t.Run("ConfChange not yet in a Ready", func(t *testing.T) {
+		t.Parallel()
+
+		n := newNode(t, normalEntry(1))
+		n.confChangeAwaitingReady = true
+		require.ErrorIs(t, n.forceRemoveConflict(3), errForceRemoveLogUnsettled)
+	})
+}

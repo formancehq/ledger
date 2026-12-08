@@ -695,6 +695,13 @@ func classifyGRPCError(ctx context.Context, err error, logger logging.Logger) er
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 
+	// A force removal refused because an unapplied ConfChange would re-add
+	// the node succeeds after the operator removes the other unreachable
+	// voters and the change applies.
+	if errors.Is(err, node.ErrForceRemovePendingConfChange) {
+		return status.Error(codes.FailedPrecondition, err.Error())
+	}
+
 	// Convert ErrNodeRemoved to FailedPrecondition (EN-1045 blacklist).
 	if errors.Is(err, node.ErrNodeRemoved) {
 		return status.Error(codes.FailedPrecondition, err.Error())
