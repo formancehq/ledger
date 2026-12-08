@@ -111,7 +111,7 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 
 	desired := desiredIndexes(ledger.Spec.Indexes)
 
-	listOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json")
+	listOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--consistency", "linearizable")
 	if err != nil {
 		return false, err
 	}
@@ -125,7 +125,7 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		return false, err
 	}
 
-	attributedOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix)
+	attributedOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--consistency", "linearizable")
 	if err != nil {
 		return false, err
 	}
@@ -134,9 +134,24 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		return false, err
 	}
 	initialPrefix := "operator-ledger-create:" + string(ledger.UID) + ":"
-	var initialOut string
-	if len(actual) != 0 {
-		initialOut, err = exec("audit", "list", "--filter", "idempotency_key ^= \""+initialPrefix+"\"", "--all", "--max-entries", "64", "--max-bytes", "4194304", "--checkpoint-id", "0", "--cursor", "", "--expand", "--decode-orders", "--json")
+	// Each current index supplies the timestamp of the only proposal that
+	// could have created it. Query that indexed value directly, then verify the
+	// UID and complete creation batch in initialIndexesFromAudit. A broad key
+	// prefix query would materialize every attempt before pagination.
+	initialOut := make(map[string]string)
+	dates := make([]string, 0, len(currentDates))
+	for _, date := range currentDates {
+		dates = append(dates, date)
+	}
+	sort.Strings(dates)
+	for _, date := range dates {
+		if _, ok := initialOut[date]; ok {
+			continue
+		}
+		initialOut[date], err = exec("audit", "list", "--filter", "timestamp == "+date, "--all", "--max-entries", "64", "--max-bytes", "4194304", "--checkpoint-id", "0", "--cursor", "", "--consistency", "linearizable", "--expand", "--decode-orders", "--json")
+		if err != nil {
+			break
+		}
 	}
 	// During an Operator-first upgrade, the old pod's ledgerctl lacks these
 	// audit flags. Keep singleton attribution working until the Ledger rolls.
@@ -148,13 +163,17 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	if err != nil && !oldAuditCLI && !auditCapped {
 		return false, err
 	}
-	if len(actual) != 0 && !oldAuditCLI && !auditCapped {
-		initial, err := initialIndexesFromAudit(initialOut, ledgerName, initialPrefix, currentDates)
-		if err != nil {
-			return false, err
-		}
-		for canonical := range initial {
-			attributed[canonical] = true
+	if !oldAuditCLI && !auditCapped {
+		for date, output := range initialOut {
+			initial, parseErr := initialIndexesFromAudit(output, ledgerName, initialPrefix, currentDates)
+			if parseErr != nil {
+				return false, parseErr
+			}
+			for canonical := range initial {
+				if currentDates[canonical] == date {
+					attributed[canonical] = true
+				}
+			}
 		}
 	}
 	for canonical := range attributed {
@@ -212,7 +231,7 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	if len(diff.toDrop) != 0 {
 		// Recheck once after audit retrieval. An index replaced while the audit
 		// was read must not inherit the earlier ownership decision.
-		freshOut, listErr := exec("indexes", "list", "--ledger", ledgerName, "--json")
+		freshOut, listErr := exec("indexes", "list", "--ledger", ledgerName, "--json", "--consistency", "linearizable")
 		if listErr != nil {
 			return false, listErr
 		}
@@ -221,7 +240,7 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		if parseErr != nil {
 			return false, parseErr
 		}
-		freshAttributedOut, listErr := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix)
+		freshAttributedOut, listErr := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--consistency", "linearizable")
 		if listErr != nil {
 			return false, listErr
 		}
@@ -234,12 +253,16 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 			if dateErr != nil {
 				return false, dateErr
 			}
-			freshInitial, auditErr := initialIndexesFromAudit(initialOut, ledgerName, initialPrefix, freshDates)
-			if auditErr != nil {
-				return false, auditErr
-			}
-			for canonical := range freshInitial {
-				freshAttributed[canonical] = true
+			for date, output := range initialOut {
+				freshInitial, auditErr := initialIndexesFromAudit(output, ledgerName, initialPrefix, freshDates)
+				if auditErr != nil {
+					return false, auditErr
+				}
+				for canonical := range freshInitial {
+					if freshDates[canonical] == date {
+						freshAttributed[canonical] = true
+					}
+				}
 			}
 		}
 	}

@@ -39,18 +39,28 @@ cannot establish attribution.
 
 Indexes included in the original ledger-create proposal use a different key:
 `operator-ledger-create:<Ledger CR UID>:<generation>`. The operator also queries
-`audit list --filter 'idempotency_key ^= "operator-ledger-create:<UID>:"' --all --max-entries 64 --max-bytes 4194304 --checkpoint-id 0 --cursor '' --expand --decode-orders --json` for that UID when current indexes exist. The explicit checkpoint and cursor select the live store from the start, regardless of inherited CLI settings. The audit command returns generic decoded orders; the operator applies the ownership rule. The prefix is the sole server-side predicate so the query scans only this CR's attempts; the operator checks success after retrieval. The count and byte limits fail closed if the matching audit set is unexpectedly large. It accepts
+`audit list --filter 'timestamp == <createdAt-microseconds>' --all --max-entries 64 --max-bytes 4194304 --checkpoint-id 0 --cursor '' --consistency linearizable --expand --decode-orders --json`
+once per distinct current index creation timestamp. The explicit checkpoint,
+cursor, and consistency flags select a live linearizable read regardless of
+inherited CLI settings. The audit command returns generic decoded orders; the
+operator checks the UID key prefix and applies the ownership rule. Effective
+timestamps advance between proposals, so an exact timestamp lookup is bounded
+by the matching proposal rather than the number of later creation attempts.
+The count and byte limits still fail closed if the timestamp lookup returns an
+unexpectedly large result. It accepts
 only a successful, fresh batch whose first order creates the named ledger and
 whose remaining orders create supported indexes for that same ledger. The
 orders and log sequences must cover the whole successful batch in order. Each
 current index must retain the batch timestamp as its creation date. The UID
 prevents a recreated CR from claiming a previous CR's indexes; date matching
 excludes known replacements. Before a drop, the operator rereads the registry
-and attribution to detect replacements made during the audit lookup. When the audit walk exceeds either cap, the
+and attribution to detect replacements made during the audit lookup. Both
+registry reads used to authorize a drop explicitly request linearizable
+consistency. When a timestamp lookup exceeds either cap, the
 operator keeps initial attribution pending, creates missing desired indexes,
 and may drop independently attributed singleton indexes; it requeues with
-attribution pending. An append-only oversized match may keep attribution
-pending, but cannot block safe additions.
+attribution pending, but cannot block safe additions. Additional attempts under
+the UID prefix do not change the result of an earlier timestamp lookup.
 Other audit read failures, apart from the old-CLI compatibility case, stop
 reconciliation before any mutation. Initial
 ownership is reconstructed even when Kubernetes status was lost and the spec
@@ -71,12 +81,15 @@ A later deletion and recreation changes the observed date; schema retyping
 preserves it. Date equality is used with verified singleton creation evidence,
 not as a universal identity for arbitrary orders inside a batch.
 
-The CLI filters audit entries by idempotency-key prefix using the secondary audit index, then fetches item details for matching candidates. A failed
+The CLI filters audit entries by each current index's exact creation timestamp
+using the secondary audit index, then checks the key prefix and fetches item
+details for matching candidates. A failed
 read does not authorize a deletion or return partial attribution as success.
 Recovery requires accessible audit history. Audit history is permanent primary
 state under the checkpoint restore contract; this command does not invent
-evidence if history cannot be read. Lookup cost is proportional to the number of creation attempts for the given prefix, not to the total
-audit history, and remains bounded by the entry and byte limits and command timeout.
+evidence if history cannot be read. Lookup cost is proportional to the
+current index set and matching creation proposals, not the total audit history
+or the number of later attempts under the same prefix.
 
 ## Mutation order and interruption
 

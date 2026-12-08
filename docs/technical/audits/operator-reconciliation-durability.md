@@ -76,14 +76,16 @@ explicitly empty spec drops attributed indexes; unrelated, failed, replayed or
 replaced indexes remain untouched. During an Operator-first upgrade, an older
 Ledger CLI may defer this attribution until the CLI is upgraded. Test with a
 filter-faithful fake and real Ledger/CLI evidence where available.
-The audit walk must stop at its entry or protobuf-byte limit while receiving,
-before retaining an oversized page. Exceeding either limit fails attribution
+Use indexed exact creation-timestamp lookups so an arbitrarily large
+idempotency-key prefix history cannot block recovery. Registry and audit reads
+that authorize removal must explicitly request linearizable consistency.
+The audit walk still stops at its entry or protobuf-byte limit while receiving,
+before retaining an unexpectedly oversized timestamp match. Exceeding either limit fails attribution
 closed and keeps index reconciliation retrying. It must still declare required
 metadata fields and create missing desired indexes. Initial-batch attribution
 remains pending, while independently attributed singleton indexes may be dropped.
-A caller can add enough matching
-keys to keep the cap exceeded because audit history is append-only; this must
-not permanently block safe additions.
+Additional matching keys under the same UID prefix must not make an earlier
+creation timestamp lookup exceed the cap or block removal of owned indexes.
 
 ## Mirror promotion recovery boundary
 

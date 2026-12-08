@@ -76,9 +76,13 @@ func TestCreateLedgerOwnershipAfterLostResponse(t *testing.T) {
 	var dropped []string
 	_, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 		if args[0] == "audit" {
+			require.Equal(t, []string{"audit", "list", "--filter", "timestamp == 1234", "--all", "--max-entries", "64", "--max-bytes", "4194304", "--checkpoint-id", "0", "--cursor", "", "--consistency", "linearizable", "--expand", "--decode-orders", "--json"}, args)
+
 			return initialAuditFixture, nil
 		}
 		if args[1] == "list" {
+			require.Contains(t, args, "--consistency")
+			require.Contains(t, args, "linearizable")
 			if slices.Contains(args, "--creation-key-prefix") {
 				return "[]", nil // The initial multi-order batch is not a singleton create.
 			}
@@ -95,6 +99,35 @@ func TestCreateLedgerOwnershipAfterLostResponse(t *testing.T) {
 }
 
 const initialAuditFixture = `[{"entry":{"timestamp":{"data":"1234"},"idempotency":{"key":"operator-ledger-create:creation-uid:1"},"success":{"minLogSequence":"8","maxLogSequence":"10"},"orderCount":3,"items":[{"logSequence":"8"},{"orderIndex":1,"logSequence":"9"},{"orderIndex":2,"logSequence":"10"}]},"orders":[{"ledgerScoped":{"ledger":"L","createLedger":{}}},{"ledgerScoped":{"ledger":"L","apply":{"createIndex":{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}}}},{"ledgerScoped":{"ledger":"L","apply":{"createIndex":{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"}}}}}]}]`
+
+func TestInitialIndexRemovalUsesExactCreationTimestamp(t *testing.T) {
+	t.Parallel()
+	ledger := newLedger("test", "default", "cluster", "L")
+	ledger.UID = types.UID("creation-uid")
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
+	drops := 0
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		switch {
+		case args[0] == "audit":
+			// A prefix query would make later attempts affect this removal.
+			// The exact creation timestamp identifies its own proposal.
+			require.Equal(t, "timestamp == 1234", args[3])
+
+			return initialAuditFixture, nil
+		case slices.Contains(args, "--creation-key-prefix"):
+			return "[]", nil
+		case args[1] == "list":
+			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
+		default:
+			drops++
+
+			return "", nil
+		}
+	})
+	require.NoError(t, err)
+	require.False(t, synced)
+	require.Equal(t, 1, drops)
+}
 
 func TestInitialIndexesFromAuditRejectsUnownedBatches(t *testing.T) {
 	t.Parallel()
@@ -141,12 +174,17 @@ func TestInitialIndexReplacementDuringAuditReadIsNotDropped(t *testing.T) {
 	listCalls := 0
 	_, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 		if args[0] == "audit" {
+			require.Equal(t, "timestamp == 1234", args[3])
+
 			return initialAuditFixture, nil
 		}
 		if slices.Contains(args, "--creation-key-prefix") {
+			require.Equal(t, "linearizable", args[len(args)-1])
+
 			return "[]", nil
 		}
 		if args[1] == "list" {
+			require.Equal(t, "linearizable", args[len(args)-1])
 			listCalls++
 			date := "1970-01-01T00:00:00.001234Z"
 			if listCalls > 1 {

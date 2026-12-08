@@ -14,11 +14,10 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
-// filterIndexesByCreationKey uses the idempotency-key index on the audit
-// projection to find creation records whose key shares the operator prefix,
-// then applies attributedIndex to confirm each entry really matches the tracked
-// registry row. The index eliminates the full audit scan; a prefix operand is
-// safe because each attempt appends a unique suffix after the UID segment.
+// filterIndexesByCreationKey uses the audit timestamp index to find the
+// proposal that created each current registry row. attributedIndex then checks
+// the key prefix and the complete singleton creation evidence. This avoids
+// materializing an arbitrarily large set of later attempts under the prefix.
 func filterIndexesByCreationKey(ctx context.Context, client servicepb.BucketServiceClient, ledger, prefix string, entries []*commonpb.Index) ([]*commonpb.Index, error) {
 	if len(entries) == 0 {
 		return []*commonpb.Index{}, nil
@@ -30,25 +29,26 @@ func filterIndexesByCreationKey(ctx context.Context, client servicepb.BucketServ
 	}
 
 	matched := make(map[string]bool)
-	cursor := ""
-	seen := make(map[string]bool)
-
-	// Build an idempotency-key prefix filter so the server uses the secondary
-	// audit index instead of scanning every entry.
-	filter := &commonpb.QueryFilter{
-		Filter: &commonpb.QueryFilter_Audit{
-			Audit: &commonpb.AuditCondition{
-				Field:     commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY,
-				Condition: &commonpb.AuditCondition_StringPrefix{StringPrefix: prefix},
-			},
-		},
-	}
-
-	for {
+	seenDates := make(map[uint64]bool)
+	for _, index := range entries {
+		if index.GetCreatedAt() == nil {
+			continue
+		}
+		date := index.GetCreatedAt().GetData()
+		if seenDates[date] {
+			continue
+		}
+		seenDates[date] = true
+		// A proposal's effective timestamp strictly advances. Querying the
+		// indexed creation timestamp bounds work to that proposal regardless of
+		// how many later attempts share the operator's key prefix.
+		filter := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Audit{Audit: &commonpb.AuditCondition{
+			Field:     commonpb.AuditField_AUDIT_FIELD_TIMESTAMP,
+			Condition: &commonpb.AuditCondition_UintCond{UintCond: &commonpb.UintCondition{Min: &date, Max: &date}},
+		}}}
 		stream, err := client.ListAuditEntries(ctx, &servicepb.ListAuditEntriesRequest{
 			Options: &commonpb.ListOptions{
-				Cursor:   cursor,
-				PageSize: 1000,
+				PageSize: 2,
 				Filter:   filter,
 			},
 		})
@@ -80,15 +80,9 @@ func filterIndexesByCreationKey(ctx context.Context, client servicepb.BucketServ
 				matched[canonical] = true
 			}
 		}
-		next := cmdutil.NextCursorFromTrailer(stream.Trailer())
-		if next == "" {
-			break
+		if next := cmdutil.NextCursorFromTrailer(stream.Trailer()); next != "" {
+			return nil, errors.New("creation timestamp matched multiple audit entries")
 		}
-		if seen[next] {
-			return nil, errors.New("creation audit pagination repeated cursor")
-		}
-		seen[next] = true
-		cursor = next
 	}
 
 	result := make([]*commonpb.Index, 0, len(matched))

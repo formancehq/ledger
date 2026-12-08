@@ -3,7 +3,6 @@ package indexes
 import (
 	"context"
 	"net"
-	"strings"
 	"testing"
 	"time"
 
@@ -88,35 +87,23 @@ func TestAttributedIndex(t *testing.T) {
 type creationAuditServer struct {
 	servicepb.UnimplementedBucketServiceServer
 
-	entry    *auditpb.AuditEntry
-	mode     string
-	prefixes chan string
+	entry *auditpb.AuditEntry
+	mode  string
 }
 
-// ListAuditEntries expects the idempotency-key prefix filter that
-// filterIndexesByCreationKey now passes to avoid a full audit scan.
+// ListAuditEntries models a narrow lookup for the current index's creation
+// timestamp, regardless of how many other attempts share its key prefix.
 func (s *creationAuditServer) ListAuditEntries(req *servicepb.ListAuditEntriesRequest, stream grpc.ServerStreamingServer[auditpb.AuditEntry]) error {
 	filter := req.GetOptions().GetFilter().GetAudit()
-	if filter == nil || filter.GetField() != commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY || filter.GetStringPrefix() == "" {
-		return status.Error(codes.InvalidArgument, "expected idempotency-key prefix filter")
-	}
-	if s.prefixes != nil {
-		s.prefixes <- filter.GetStringPrefix()
-	}
-	if req.GetOptions().GetCursor() == "" {
-		stream.SetTrailer(metadata.Pairs(cmdutil.NextCursorTrailerKey, "page2"))
-
-		return stream.Send(&auditpb.AuditEntry{Sequence: 1})
+	if filter == nil || filter.GetField() != commonpb.AuditField_AUDIT_FIELD_TIMESTAMP || filter.GetUintCond().GetMin() != 1234 || filter.GetUintCond().GetMax() != 1234 || req.GetOptions().GetCursor() != "" {
+		return status.Error(codes.InvalidArgument, "expected exact creation timestamp filter")
 	}
 	if s.mode == "stream error" {
 		return status.Error(codes.Unavailable, "audit unavailable")
 	}
-	if !strings.HasPrefix(s.entry.GetIdempotency().GetKey(), filter.GetStringPrefix()) {
-		return nil
-	}
 	header := proto.Clone(s.entry).(*auditpb.AuditEntry)
 	header.Items = nil
-	if s.mode == "repeated cursor" {
+	if s.mode == "multiple matches" {
 		stream.SetTrailer(metadata.Pairs(cmdutil.NextCursorTrailerKey, "page2"))
 	}
 
@@ -132,9 +119,9 @@ func (s *creationAuditServer) GetAuditEntry(_ context.Context, req *servicepb.Ge
 
 	return s.entry, nil
 }
-func TestCreationAuditPagination(t *testing.T) {
+func TestCreationAuditTimestampLookup(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"success", "stream error", "get error", "repeated cursor"} {
+	for _, mode := range []string{"success", "stream error", "get error", "multiple matches"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			entry, idx := creationAuditFixture(t)

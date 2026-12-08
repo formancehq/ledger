@@ -78,7 +78,7 @@ func TestReconcileIndexes_CreateConflictDoesNotAdopt(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.True(t, synced)
-			require.Len(t, commands, 3)
+			require.Len(t, commands, 2, "indexes without creation timestamps need no initial-batch audit lookup")
 			require.NotContains(t, ledger.Status.AppliedIndexes, "timestamp")
 		})
 	}
