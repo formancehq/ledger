@@ -44,7 +44,7 @@ func TestStrictSigningKeyCreateRollingAdmission(t *testing.T) {
 	require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(preexisting, proposal, members, supported), capabilities.ErrCapabilityUnsupported)
 	members[1].Capabilities = supported
 	require.ErrorIs(t, validateProposalCapabilityAdmissionWithSupported(preexisting, proposal, members, supported), capabilities.ErrActivationPending)
-	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}, {Id: uint32(capabilities.StrictSigningKeyCreate), Active: true}, {Id: uint32(capabilities.MirrorPromotionCatchUp), Active: true}}}
+	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.StrictAccountTypes), Active: true}, {Id: uint32(capabilities.StrictSigningKeyCreate), Active: true}}}
 	require.NoError(t, validateProposalCapabilityAdmissionWithSupported(policy, proposal, members, supported))
 }
 

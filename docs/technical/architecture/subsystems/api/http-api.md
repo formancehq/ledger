@@ -906,7 +906,7 @@ The `Retry-After` header is used to indicate when a client should retry a reques
 
 3. **`KindUnavailable` domain errors** (`errorCode` = the error's `Reason()`) — the whole kind shares the contract: an index still building, writes blocked on clock skew, a node syncing. Anything `kindToHTTPStatus` maps to `503` gets the header.
 
-4. **Capability unavailable during upgrade** (`errorCode: CAPABILITY_UNAVAILABLE`) — a promotion or revert needs a capability that a current member does not yet support, or replicated activation has not committed. The refusal is gRPC `Unavailable` and HTTP `503` on both local and forwarded requests. Retry the same request and idempotency key after activation.
+4. **Capability unavailable during upgrade** (`errorCode: CAPABILITY_UNAVAILABLE`) — a capability-gated operation such as a revert needs support from every current member and replicated activation. The refusal is gRPC `Unavailable` and HTTP `503` on both local and forwarded requests. Retry the same request and idempotency key after activation.
 
 5. **Bare gRPC `Unavailable` statuses** (`errorCode: UNAVAILABLE`) — an internal forwarding failure surfaced by the read path: a forwarded stream torn down mid-transfer (peer connection churn during a syncing follower's leader fallback), or a peer connection missing from the pool. `errorMessage` uses a generic public message.
 

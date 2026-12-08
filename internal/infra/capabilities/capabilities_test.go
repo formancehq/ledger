@@ -24,7 +24,6 @@ func TestCapabilityIDsAreStable(t *testing.T) {
 		{"StrictSigningKeyCreate", StrictSigningKeyCreate, 2},
 		{"RevertReversePostingOrder", RevertReversePostingOrder, 3},
 		{"UnifiedClusterConfig", UnifiedClusterConfig, 4},
-		{"MirrorPromotionCatchUp", MirrorPromotionCatchUp, 5},
 	}
 	ids := make([]CapabilityID, 0, len(pinned))
 	for _, p := range pinned {
@@ -88,7 +87,7 @@ func TestUnifiedClusterConfigProposalDeclaresCapability(t *testing.T) {
 
 func TestSigningAndUnifiedConfigCapabilitiesCoexistDuringRollout(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, MirrorPromotionCatchUp}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}, SupportedIDs())
 	members := []Member{
 		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()},
 		{NodeID: 2, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}},
@@ -253,8 +252,8 @@ func TestPrepareProposalMarksMixedCapabilitiesInIDOrder(t *testing.T) {
 	proposal := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{promote, transaction, registration, revert}}}}
 	prepared, err := PrepareProposal(proposal)
 	require.NoError(t, err)
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, MirrorPromotionCatchUp}, prepared.RequiredCapabilities())
-	require.Equal(t, []uint32{1, 2, 3, 5}, proposal.GetRequiredCapabilities())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder}, prepared.RequiredCapabilities())
+	require.Equal(t, []uint32{1, 2, 3}, proposal.GetRequiredCapabilities())
 }
 
 func TestStrictAccountTypesActivation(t *testing.T) {
@@ -285,7 +284,7 @@ func TestRevertCapabilityUsesDistinctIDAndPreservesStrictDeclaration(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{StrictAccountTypes, RevertReversePostingOrder}, prepared.RequiredCapabilities())
 	require.Equal(t, []uint32{1, 3}, proposal.GetRequiredCapabilities())
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, MirrorPromotionCatchUp}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig}, SupportedIDs())
 }
 
 func TestFromPolicyRoundTrip(t *testing.T) {
