@@ -46,12 +46,15 @@ func TestBackupStartPreparedBeforeActivationIsFencedAtApply(t *testing.T) {
 	stale := start(10, false)
 	require.NoError(t, apply(1, &raftcmdpb.Proposal{Id: 1, Payload: &raftcmdpb.Proposal_CapabilityActivation{CapabilityActivation: &commonpb.CapabilityActivation{Id: uint32(capabilities.BackupNodeAffinity), Active: true}}}))
 	require.NoError(t, apply(2, start(11, true)))
-	require.NoError(t, apply(3, &raftcmdpb.Proposal{Id: 12, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{JobId: 11}}}}}}}))
+	require.NoError(t, apply(3, &raftcmdpb.Proposal{Id: 12, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: &raftcmdpb.BackupPublicationIntent{JobId: 11, ManifestJson: []byte(`{"checkpoint":{}}`), StoreIncarnation: "node-7"}}}}}}}))
+	require.NoError(t, apply(4, &raftcmdpb.Proposal{Id: 13, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{JobId: 11, ManifestVersion: "etag-new"}}}}}}}))
 	require.Nil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst))
-	require.ErrorIs(t, apply(4, stale), ErrBackupLegacyStartAfterActivation)
+	require.Equal(t, "etag-new", fsm.Registry.BackupJobs.PublishedByDestination(dst).GetManifestVersion())
+	require.ErrorIs(t, apply(5, stale), ErrBackupLegacyStartAfterActivation)
 	require.Nil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst), "rejected Start must not reserve a job or trigger storage work")
+	require.Equal(t, "etag-new", fsm.Registry.BackupJobs.PublishedByDestination(dst).GetManifestVersion(), "rejected Start must not replace the committed manifest")
 	// A rejection is per-proposal, so subsequent new-mode Starts still work.
-	require.NoError(t, apply(5, start(13, true)))
+	require.NoError(t, apply(6, start(14, true)))
 }
 
 func TestBackupOrphanFailAndPublicationIntentApplyInEitherOrder(t *testing.T) {
