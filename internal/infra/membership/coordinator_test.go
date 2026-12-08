@@ -250,6 +250,37 @@ func TestLockPreemptingDoesNotPreemptAfterCancellation(t *testing.T) {
 	})
 }
 
+func TestForceRemovalDoesNotPreemptAfterCancellation(t *testing.T) {
+	t.Parallel()
+
+	var c Coordinator
+	holderCtx, unlock := c.LockPreemptible(context.Background())
+	defer unlock()
+
+	c.holderMu.Lock()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		release, err := c.AcquireForceRemoval(ctx)
+		if release != nil {
+			release()
+		}
+		result <- err
+	}()
+	require.Eventually(t, func() bool {
+		c.stateMu.Lock()
+		defer c.stateMu.Unlock()
+
+		return c.forcePending
+	}, time.Second, time.Millisecond)
+	cancel()
+	c.holderMu.Unlock()
+
+	require.ErrorIs(t, <-result, context.Canceled)
+	require.NoError(t, holderCtx.Err(), "a cancelled force request must not preempt the holder")
+}
+
 func TestForceRemovalPassesPendingPolicyWithoutReleasingItsFence(t *testing.T) {
 	for _, policyCompletesFirst := range []bool{false, true} {
 		t.Run(map[bool]string{false: "removal completes first", true: "policy completes first"}[policyCompletesFirst], func(t *testing.T) {

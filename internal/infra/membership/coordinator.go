@@ -368,7 +368,9 @@ func (c *Coordinator) AcquireForceRemoval(ctx context.Context) (func(), error) {
 		}
 		c.stateMu.Unlock()
 		c.holderMu.Lock()
-		if c.preempt != nil {
+		// A request cancelled while waiting for holderMu must not preempt
+		// another operation on its way out.
+		if ctx.Err() == nil && c.preempt != nil {
 			c.preempt(ErrConfChangePreempted)
 		}
 		c.holderMu.Unlock()
