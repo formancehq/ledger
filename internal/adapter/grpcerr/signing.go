@@ -91,11 +91,11 @@ func decodeSigningStatus(st *status.Status) error {
 	switch reason := info.GetReason(); reason {
 	case SigningReasonMissingSignature:
 		if st.Code() == codes.Unauthenticated {
-			return &signingFailure{kind: domain.KindUnauthenticated, reason: reason}
+			return &signingFailure{kind: ledgerproto.KindUnauthenticated, reason: reason}
 		}
 	case SigningReasonInvalidSignature, SigningReasonUnknownKeyID:
 		if st.Code() == codes.PermissionDenied {
-			return &signingFailure{kind: domain.KindPermissionDenied, reason: reason}
+			return &signingFailure{kind: ledgerproto.KindPermissionDenied, reason: reason}
 		}
 	}
 

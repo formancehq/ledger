@@ -1279,7 +1279,7 @@ type errIdempotencyKeyTooLong struct{}
 func (errIdempotencyKeyTooLong) Error() string {
 	return "idempotency key exceeds maximum length of 256 characters"
 }
-func (errIdempotencyKeyTooLong) Kind() ledgerproto.ErrorKind { return domain.KindValidation }
+func (errIdempotencyKeyTooLong) Kind() ledgerproto.ErrorKind { return ledgerproto.KindValidation }
 
 // The three admission guards in this file are domain.Classifiable and nothing
 // more. Each used to carry the generic VALIDATION reason, which duplicated its
@@ -1292,7 +1292,7 @@ var ErrIdempotencyKeyTooLong domain.Classifiable = errIdempotencyKeyTooLong{}
 type errIdempotencyKeyInvalidUTF8 struct{}
 
 func (errIdempotencyKeyInvalidUTF8) Error() string               { return "idempotency key contains invalid UTF-8" }
-func (errIdempotencyKeyInvalidUTF8) Kind() ledgerproto.ErrorKind { return domain.KindValidation }
+func (errIdempotencyKeyInvalidUTF8) Kind() ledgerproto.ErrorKind { return ledgerproto.KindValidation }
 
 var ErrIdempotencyKeyInvalidUTF8 domain.Classifiable = errIdempotencyKeyInvalidUTF8{}
 
@@ -1311,7 +1311,7 @@ type errCheckpointOrderNotLast struct{}
 func (errCheckpointOrderNotLast) Error() string {
 	return "checkpoint trigger (CreateQueryCheckpoint) must be the last order in a bulk request"
 }
-func (errCheckpointOrderNotLast) Kind() ledgerproto.ErrorKind { return domain.KindValidation }
+func (errCheckpointOrderNotLast) Kind() ledgerproto.ErrorKind { return ledgerproto.KindValidation }
 
 var ErrCheckpointOrderNotLast domain.Classifiable = errCheckpointOrderNotLast{}
 
@@ -1838,7 +1838,7 @@ func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause erro
 		// meta()-referenced key deleted after an earlier success), so under a key
 		// it falls through to the provenance branch below, which forwards it.
 		dre, hasProvenance := errors.AsType[*numscript.DependencyResolutionError](cause)
-		stateDependent := d.Kind() == domain.KindPrecondition && hasProvenance && dre.MutableReadAttempted
+		stateDependent := d.Kind() == ledgerproto.KindPrecondition && hasProvenance && dre.MutableReadAttempted
 
 		if !hasIdempotencyKey || (!refIsLatest && !stateDependent) {
 			return false, &domain.BusinessError{Err: d}

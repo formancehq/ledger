@@ -23,9 +23,9 @@ func TestSigningStatusRoundTrip(t *testing.T) {
 		kind   ledgerproto.ErrorKind
 		reason string
 	}{
-		{signing.ErrMissingSignature, codes.Unauthenticated, domain.KindUnauthenticated, SigningReasonMissingSignature},
-		{signing.ErrInvalidSignature, codes.PermissionDenied, domain.KindPermissionDenied, SigningReasonInvalidSignature},
-		{signing.ErrUnknownKeyID, codes.PermissionDenied, domain.KindPermissionDenied, SigningReasonUnknownKeyID},
+		{signing.ErrMissingSignature, codes.Unauthenticated, ledgerproto.KindUnauthenticated, SigningReasonMissingSignature},
+		{signing.ErrInvalidSignature, codes.PermissionDenied, ledgerproto.KindPermissionDenied, SigningReasonInvalidSignature},
+		{signing.ErrUnknownKeyID, codes.PermissionDenied, ledgerproto.KindPermissionDenied, SigningReasonUnknownKeyID},
 	} {
 		t.Run(tc.err.Error(), func(t *testing.T) {
 			t.Parallel()

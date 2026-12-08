@@ -163,7 +163,7 @@ func TestAdmissionRejectsNonURLConnectionsBeforeProposal(t *testing.T) {
 			require.ErrorAs(t, err, &business)
 			message, facts, public := domain.PublicErrorDetails(business)
 			require.True(t, public)
-			require.Equal(t, domain.KindValidation, business.Kind())
+			require.Equal(t, proto.KindValidation, business.Kind())
 			require.Equal(t, domain.ErrReasonValidation, business.Reason())
 			require.Equal(t, publicMessages[field.Code], message)
 			require.Equal(t, field.PublicMessage, message)

@@ -32,9 +32,9 @@ func TestCheckQueryCheckpointProjectionReady(t *testing.T) {
 		wantKind   ledgerproto.ErrorKind
 	}{
 		{name: "ready", reqs: []*servicepb.Request{checkpoint}},
-		{name: "disabled", reqs: []*servicepb.Request{checkpoint}, disabled: true, wantReason: domain.ErrReasonAuditDisabled, wantKind: domain.KindPrecondition},
-		{name: "rebuilding", reqs: []*servicepb.Request{checkpoint}, rebuilding: true, wantReason: domain.ErrReasonIndexBuilding, wantKind: domain.KindUnavailable},
-		{name: "mixed batch", reqs: []*servicepb.Request{nonCheckpoint, checkpoint}, disabled: true, wantReason: domain.ErrReasonAuditDisabled, wantKind: domain.KindPrecondition},
+		{name: "disabled", reqs: []*servicepb.Request{checkpoint}, disabled: true, wantReason: domain.ErrReasonAuditDisabled, wantKind: ledgerproto.KindPrecondition},
+		{name: "rebuilding", reqs: []*servicepb.Request{checkpoint}, rebuilding: true, wantReason: domain.ErrReasonIndexBuilding, wantKind: ledgerproto.KindUnavailable},
+		{name: "mixed batch", reqs: []*servicepb.Request{nonCheckpoint, checkpoint}, disabled: true, wantReason: domain.ErrReasonAuditDisabled, wantKind: ledgerproto.KindPrecondition},
 		{name: "unrelated request", reqs: []*servicepb.Request{nonCheckpoint}, disabled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

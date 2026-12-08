@@ -85,16 +85,16 @@ func TestHandleBulk_ProcessingResponseContract(t *testing.T) {
 		kind   ledgerproto.ErrorKind
 		status int
 	}{
-		{"validation", domain.KindValidation, 400},
-		{"not-found", domain.KindNotFound, 404},
-		{"already-exists", domain.KindAlreadyExists, 409},
-		{"conflict", domain.KindConflict, 409},
-		{"precondition", domain.KindPrecondition, 400},
-		{"unavailable", domain.KindUnavailable, 503},
-		{"unauthenticated", domain.KindUnauthenticated, 401},
-		{"permission-denied", domain.KindPermissionDenied, 403},
-		{"internal", domain.KindInternal, 500},
-		{"resource-exhausted", domain.KindResourceExhausted, 429},
+		{"validation", ledgerproto.KindValidation, 400},
+		{"not-found", ledgerproto.KindNotFound, 404},
+		{"already-exists", ledgerproto.KindAlreadyExists, 409},
+		{"conflict", ledgerproto.KindConflict, 409},
+		{"precondition", ledgerproto.KindPrecondition, 400},
+		{"unavailable", ledgerproto.KindUnavailable, 503},
+		{"unauthenticated", ledgerproto.KindUnauthenticated, 401},
+		{"permission-denied", ledgerproto.KindPermissionDenied, 403},
+		{"internal", ledgerproto.KindInternal, 500},
+		{"resource-exhausted", ledgerproto.KindResourceExhausted, 429},
 	} {
 		for _, compact := range []bool{false, true} {
 			for _, continuation := range []bool{false, true} {
@@ -170,8 +170,8 @@ func TestHandleBulk_MatchesSingleRequestClassification(t *testing.T) {
 	}{
 		{"idempotency-key-too-long", admission.ErrIdempotencyKeyTooLong, http.StatusBadRequest, "INVALID_REQUEST"},
 		{"idempotency-key-invalid-utf8", admission.ErrIdempotencyKeyInvalidUTF8, http.StatusBadRequest, "INVALID_REQUEST"},
-		{"classified-unavailable", classifiedOnly{domain.KindUnavailable}, http.StatusServiceUnavailable, "UNAVAILABLE"},
-		{"classified-internal", classifiedOnly{domain.KindInternal}, http.StatusInternalServerError, "INTERNAL_ERROR"},
+		{"classified-unavailable", classifiedOnly{ledgerproto.KindUnavailable}, http.StatusServiceUnavailable, "UNAVAILABLE"},
+		{"classified-internal", classifiedOnly{ledgerproto.KindInternal}, http.StatusInternalServerError, "INTERNAL_ERROR"},
 		{"typed-not-found", commonpb.NewNotFoundError("ledger %s not found", "ledger1"), http.StatusNotFound, "NOT_FOUND"},
 		{"typed-not-found-empty-message", commonpb.NewNotFoundError(""), http.StatusNotFound, "NOT_FOUND"},
 		{"not-found-sentinel", fmt.Errorf("reading ledger: %w", domain.ErrNotFound), http.StatusNotFound, "NOT_FOUND"},

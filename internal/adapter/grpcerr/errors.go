@@ -103,25 +103,25 @@ const errorDomain = "ledger"
 // from it — so the encode and decode directions cannot drift apart.
 func CodeForKind(k ledgerproto.ErrorKind) codes.Code {
 	switch k { //exhaustive:enforce
-	case domain.KindValidation:
+	case ledgerproto.KindValidation:
 		return codes.InvalidArgument
-	case domain.KindNotFound:
+	case ledgerproto.KindNotFound:
 		return codes.NotFound
-	case domain.KindAlreadyExists:
+	case ledgerproto.KindAlreadyExists:
 		return codes.AlreadyExists
-	case domain.KindConflict:
+	case ledgerproto.KindConflict:
 		return codes.FailedPrecondition
-	case domain.KindPrecondition:
+	case ledgerproto.KindPrecondition:
 		return codes.FailedPrecondition
-	case domain.KindUnavailable:
+	case ledgerproto.KindUnavailable:
 		return codes.Unavailable
-	case domain.KindUnauthenticated:
+	case ledgerproto.KindUnauthenticated:
 		return codes.Unauthenticated
-	case domain.KindPermissionDenied:
+	case ledgerproto.KindPermissionDenied:
 		return codes.PermissionDenied
-	case domain.KindInternal:
+	case ledgerproto.KindInternal:
 		return codes.Internal
-	case domain.KindResourceExhausted:
+	case ledgerproto.KindResourceExhausted:
 		return codes.ResourceExhausted
 	}
 
@@ -361,22 +361,22 @@ func decodeReason(info *errdetails.ErrorInfo, st *status.Status) error {
 func kindForCode(c codes.Code) ledgerproto.ErrorKind {
 	switch c {
 	case codes.InvalidArgument:
-		return domain.KindValidation
+		return ledgerproto.KindValidation
 	case codes.NotFound:
-		return domain.KindNotFound
+		return ledgerproto.KindNotFound
 	case codes.AlreadyExists:
-		return domain.KindAlreadyExists
+		return ledgerproto.KindAlreadyExists
 	case codes.FailedPrecondition:
-		return domain.KindPrecondition
+		return ledgerproto.KindPrecondition
 	case codes.ResourceExhausted:
-		return domain.KindResourceExhausted
+		return ledgerproto.KindResourceExhausted
 	case codes.Unavailable:
-		return domain.KindUnavailable
+		return ledgerproto.KindUnavailable
 	case codes.Unauthenticated:
-		return domain.KindUnauthenticated
+		return ledgerproto.KindUnauthenticated
 	case codes.PermissionDenied:
-		return domain.KindPermissionDenied
+		return ledgerproto.KindPermissionDenied
 	default:
-		return domain.KindInternal
+		return ledgerproto.KindInternal
 	}
 }

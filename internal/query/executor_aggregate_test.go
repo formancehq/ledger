@@ -12,6 +12,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -356,7 +357,7 @@ func TestExecute_NilFilterAggregateValidatesPinnedTarget(t *testing.T) {
 	var targetErr *query.ErrPreparedQueryAggregateTarget
 	require.ErrorAs(t, err, &targetErr)
 	require.Equal(t, commonpb.QueryTarget_QUERY_TARGET_TRANSACTIONS, targetErr.Target)
-	require.Equal(t, domain.KindValidation, targetErr.Kind())
+	require.Equal(t, ledgerproto.KindValidation, targetErr.Kind())
 	require.Equal(t, uint64(100), rs.Leases().BeginGC(100), "validation failure must release the reservation")
 }
 

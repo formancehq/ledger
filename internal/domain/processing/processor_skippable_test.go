@@ -98,7 +98,7 @@ func TestMatchOrderSkip_RejectsKindInternal(t *testing.T) {
 	t.Parallel()
 
 	internalReason := commonpb.ErrorReason_ERROR_REASON_INVALID_EXECUTION_PLAN
-	require.Equal(t, domain.KindInternal, domain.KindForReason(internalReason),
+	require.Equal(t, ledgerproto.KindInternal, domain.KindForReason(internalReason),
 		"this test assumes INVALID_EXECUTION_PLAN classifies as KindInternal")
 
 	order := &raftcmdpb.Order{

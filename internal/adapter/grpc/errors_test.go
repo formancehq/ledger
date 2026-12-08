@@ -27,6 +27,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -1004,7 +1005,7 @@ func TestConvertToGRPCError_AlreadyGRPCStatus(t *testing.T) {
 
 func TestKindResourceExhaustedMapsToGRPC(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, codes.ResourceExhausted, grpcerr.CodeForKind(domain.KindResourceExhausted))
+	require.Equal(t, codes.ResourceExhausted, grpcerr.CodeForKind(ledgerproto.KindResourceExhausted))
 }
 
 // extractErrorInfo extracts the ErrorInfo detail from a gRPC status.

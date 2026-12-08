@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 )
@@ -72,7 +73,7 @@ func TestQueryArgumentErrorsAreClassifiableOnly(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			require.Equal(t, domain.KindValidation, err.Kind())
+			require.Equal(t, ledgerproto.KindValidation, err.Kind())
 
 			_, describable := any(err).(domain.Describable)
 			require.False(t, describable,

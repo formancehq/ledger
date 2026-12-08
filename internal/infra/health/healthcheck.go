@@ -56,7 +56,7 @@ type gateState struct {
 type errWriteGateNotReady struct{}
 
 func (errWriteGateNotReady) Error() string               { return "write gate has no current leadership verdict" }
-func (errWriteGateNotReady) Kind() ledgerproto.ErrorKind { return domain.KindUnavailable }
+func (errWriteGateNotReady) Kind() ledgerproto.ErrorKind { return ledgerproto.KindUnavailable }
 
 var errGateNotReady domain.Classifiable = errWriteGateNotReady{}
 

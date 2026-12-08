@@ -32,7 +32,9 @@ func (e *ErrPreparedQueryAggregateTarget) Error() string {
 	return "AGGREGATE_VOLUMES mode is only valid for ACCOUNTS target queries, this query targets " + commonpb.TargetHumanName(e.Target)
 }
 
-func (*ErrPreparedQueryAggregateTarget) Kind() ledgerproto.ErrorKind { return domain.KindValidation }
+func (*ErrPreparedQueryAggregateTarget) Kind() ledgerproto.ErrorKind {
+	return ledgerproto.KindValidation
+}
 
 // ErrQueryModeUnsupported rejects a QueryMode this build does not implement —
 // a caller sending an enum value from a newer protocol revision, or an
@@ -46,7 +48,7 @@ func (e *ErrQueryModeUnsupported) Error() string {
 	return fmt.Sprintf("unsupported query mode: %v", e.Mode)
 }
 
-func (*ErrQueryModeUnsupported) Kind() ledgerproto.ErrorKind { return domain.KindValidation }
+func (*ErrQueryModeUnsupported) Kind() ledgerproto.ErrorKind { return ledgerproto.KindValidation }
 
 // ErrQueryModeReverseUnsupported rejects reverse on a mode that does not page:
 // an aggregate has no order to invert.
@@ -58,7 +60,9 @@ func (e *ErrQueryModeReverseUnsupported) Error() string {
 	return fmt.Sprintf("reverse is not supported in query mode %v", e.Mode)
 }
 
-func (*ErrQueryModeReverseUnsupported) Kind() ledgerproto.ErrorKind { return domain.KindValidation }
+func (*ErrQueryModeReverseUnsupported) Kind() ledgerproto.ErrorKind {
+	return ledgerproto.KindValidation
+}
 
 var (
 	_ domain.Classifiable = (*ErrPreparedQueryAggregateTarget)(nil)

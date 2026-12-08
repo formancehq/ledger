@@ -44,7 +44,7 @@ func (e *ErrCoverageMiss) Error() string {
 		e.Attribute, e.IDHex, e.RaftIndex)
 }
 
-func (*ErrCoverageMiss) Kind() ledgerproto.ErrorKind { return domain.KindInternal }
+func (*ErrCoverageMiss) Kind() ledgerproto.ErrorKind { return ledgerproto.KindInternal }
 func (*ErrCoverageMiss) Reason() string              { return domain.ErrReasonCoverageMiss }
 func (*ErrCoverageMiss) UncommittedFailure()         {}
 

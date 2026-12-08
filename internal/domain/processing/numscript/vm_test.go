@@ -15,6 +15,7 @@ import (
 	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgerproto "github.com/formancehq/ledger/v3/internal/proto"
 )
 
 type mapValueSource struct {
@@ -128,7 +129,7 @@ func requireCompileError(t *testing.T, err domain.Describable) string {
 
 	var compileErr *domain.ErrNumscriptCompile
 	require.ErrorAs(t, err, &compileErr)
-	require.Equal(t, domain.KindValidation, compileErr.Kind())
+	require.Equal(t, ledgerproto.KindValidation, compileErr.Kind())
 	require.True(t, domain.IsFreezableFailure(compileErr.Kind()))
 
 	return compileErr.Detail
@@ -627,7 +628,7 @@ send $m ( source = @world destination = @dst )`,
 			var execErr *domain.ErrNumscriptExecution
 			require.ErrorAs(t, err, &execErr)
 			require.Contains(t, execErr.Detail, tc.detail)
-			require.Equal(t, domain.KindPrecondition, err.Kind())
+			require.Equal(t, ledgerproto.KindPrecondition, err.Kind())
 			require.Equal(t, domain.ErrReasonNumscriptExecutionError, err.Reason())
 		})
 	}

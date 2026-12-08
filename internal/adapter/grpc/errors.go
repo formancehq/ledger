@@ -40,7 +40,7 @@ func maintenanceRetryPushback(err error) metadata.MD {
 type validationError struct{ msg string }
 
 func (e *validationError) Error() string             { return e.msg }
-func (*validationError) Kind() ledgerproto.ErrorKind { return domain.KindValidation }
+func (*validationError) Kind() ledgerproto.ErrorKind { return ledgerproto.KindValidation }
 
 // errEnvelopesRequired guards Apply against an empty batch. "Envelope" is a
 // servicepb transport carrier (a signed/unsigned request wrapper), not a

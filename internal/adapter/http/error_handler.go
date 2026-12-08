@@ -22,25 +22,25 @@ import (
 // that's the structural guarantee that drives this design (#431).
 func kindToHTTPStatus(k ledgerproto.ErrorKind) int {
 	switch k { //exhaustive:enforce
-	case domain.KindValidation:
+	case ledgerproto.KindValidation:
 		return http.StatusBadRequest
-	case domain.KindNotFound:
+	case ledgerproto.KindNotFound:
 		return http.StatusNotFound
-	case domain.KindAlreadyExists:
+	case ledgerproto.KindAlreadyExists:
 		return http.StatusConflict
-	case domain.KindConflict:
+	case ledgerproto.KindConflict:
 		return http.StatusConflict
-	case domain.KindPrecondition:
+	case ledgerproto.KindPrecondition:
 		return http.StatusBadRequest
-	case domain.KindUnavailable:
+	case ledgerproto.KindUnavailable:
 		return http.StatusServiceUnavailable
-	case domain.KindUnauthenticated:
+	case ledgerproto.KindUnauthenticated:
 		return http.StatusUnauthorized
-	case domain.KindPermissionDenied:
+	case ledgerproto.KindPermissionDenied:
 		return http.StatusForbidden
-	case domain.KindInternal:
+	case ledgerproto.KindInternal:
 		return http.StatusInternalServerError
-	case domain.KindResourceExhausted:
+	case ledgerproto.KindResourceExhausted:
 		return http.StatusTooManyRequests
 	}
 
@@ -56,21 +56,21 @@ func kindToHTTPStatus(k ledgerproto.ErrorKind) int {
 // already answers reason-less statuses with.
 func classifiedErrorCode(k ledgerproto.ErrorKind) string {
 	switch k { //exhaustive:enforce
-	case domain.KindValidation, domain.KindPrecondition:
+	case ledgerproto.KindValidation, ledgerproto.KindPrecondition:
 		return "INVALID_REQUEST"
-	case domain.KindNotFound:
+	case ledgerproto.KindNotFound:
 		return "NOT_FOUND"
-	case domain.KindAlreadyExists, domain.KindConflict:
+	case ledgerproto.KindAlreadyExists, ledgerproto.KindConflict:
 		return "CONFLICT"
-	case domain.KindUnavailable:
+	case ledgerproto.KindUnavailable:
 		return "UNAVAILABLE"
-	case domain.KindUnauthenticated:
+	case ledgerproto.KindUnauthenticated:
 		return "UNAUTHENTICATED"
-	case domain.KindPermissionDenied:
+	case ledgerproto.KindPermissionDenied:
 		return "PERMISSION_DENIED"
-	case domain.KindResourceExhausted:
+	case ledgerproto.KindResourceExhausted:
 		return "RESOURCE_EXHAUSTED"
-	case domain.KindInternal:
+	case ledgerproto.KindInternal:
 		return "INTERNAL_ERROR"
 	}
 
@@ -140,9 +140,9 @@ func classifyError(err error) errorClass {
 	// A signing rejection answers the same whether raised here or decoded
 	// from the leader.
 	if reason, ok := grpcerr.SigningReason(err); ok {
-		kind := domain.KindPermissionDenied
+		kind := ledgerproto.KindPermissionDenied
 		if reason == grpcerr.SigningReasonMissingSignature {
-			kind = domain.KindUnauthenticated
+			kind = ledgerproto.KindUnauthenticated
 		}
 
 		return errorClass{status: kindToHTTPStatus(kind), code: reason, message: domain.PublicKindMessage(kind)}
@@ -207,7 +207,7 @@ func classifyError(err error) errorClass {
 	// here exactly as it answers codes.InvalidArgument on the gRPC surface.
 	// KindInternal keeps the sanitiser: a server fault must not echo its
 	// message to the client.
-	if c, ok := errors.AsType[domain.Classifiable](err); ok && c.Kind() != domain.KindInternal {
+	if c, ok := errors.AsType[domain.Classifiable](err); ok && c.Kind() != ledgerproto.KindInternal {
 		return errorClass{
 			status:  kindToHTTPStatus(c.Kind()),
 			code:    classifiedErrorCode(c.Kind()),

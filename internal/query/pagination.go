@@ -41,7 +41,7 @@ type ErrInvalidCursor struct {
 func (e *ErrInvalidCursor) Error() string { return e.Err.Error() }
 func (e *ErrInvalidCursor) Unwrap() error { return e.Err }
 
-func (*ErrInvalidCursor) Kind() ledgerproto.ErrorKind { return domain.KindValidation }
+func (*ErrInvalidCursor) Kind() ledgerproto.ErrorKind { return ledgerproto.KindValidation }
 
 var _ domain.Classifiable = (*ErrInvalidCursor)(nil)
 

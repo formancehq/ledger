@@ -31,38 +31,25 @@ var ErrNotFound = errors.New("not found")
 // acquire a public reason. Anything with no Kind at all (signing.*, raft.*, ctx errors, AWS
 // smithy, etc.) is sanitised by convertToGRPCError's defence-in-depth default
 // branch. See #431 and EN-2081.
-const (
-	KindValidation        = proto.KindValidation
-	KindNotFound          = proto.KindNotFound
-	KindAlreadyExists     = proto.KindAlreadyExists
-	KindConflict          = proto.KindConflict
-	KindPrecondition      = proto.KindPrecondition
-	KindUnavailable       = proto.KindUnavailable
-	KindUnauthenticated   = proto.KindUnauthenticated
-	KindPermissionDenied  = proto.KindPermissionDenied
-	KindInternal          = proto.KindInternal
-	KindResourceExhausted = proto.KindResourceExhausted
-)
-
 // PublicKindMessage is the generic presentation for classified errors that
 // do not declare a stable reason or facts. Their Error() text is diagnostic.
 func PublicKindMessage(k proto.ErrorKind) string {
 	switch k { //exhaustive:enforce
-	case KindValidation, KindPrecondition:
+	case proto.KindValidation, proto.KindPrecondition:
 		return "invalid request"
-	case KindNotFound:
+	case proto.KindNotFound:
 		return "not found"
-	case KindAlreadyExists, KindConflict:
+	case proto.KindAlreadyExists, proto.KindConflict:
 		return "conflict"
-	case KindUnavailable:
+	case proto.KindUnavailable:
 		return "unavailable"
-	case KindUnauthenticated:
+	case proto.KindUnauthenticated:
 		return "unauthenticated"
-	case KindPermissionDenied:
+	case proto.KindPermissionDenied:
 		return "permission denied"
-	case KindInternal:
+	case proto.KindInternal:
 		return "internal error"
-	case KindResourceExhausted:
+	case proto.KindResourceExhausted:
 		return "resource exhausted"
 	}
 
@@ -240,7 +227,7 @@ func (e *ReplayedFailure) Reason() string        { return e.ErrReason }
 // not produce a definitive business result.
 func IsFreezableFailure(k proto.ErrorKind) bool {
 	switch k {
-	case KindValidation, KindNotFound, KindAlreadyExists, KindConflict, KindPrecondition:
+	case proto.KindValidation, proto.KindNotFound, proto.KindAlreadyExists, proto.KindConflict, proto.KindPrecondition:
 		return true
 	default:
 		return false
@@ -345,7 +332,7 @@ type ErrSequenceExhausted struct {
 func (e *ErrSequenceExhausted) Error() string {
 	return fmt.Sprintf("%s exhausted: cannot allocate another identifier", e.Counter)
 }
-func (*ErrSequenceExhausted) Kind() proto.ErrorKind { return KindResourceExhausted }
+func (*ErrSequenceExhausted) Kind() proto.ErrorKind { return proto.KindResourceExhausted }
 func (*ErrSequenceExhausted) Reason() string        { return ErrReasonSequenceExhausted }
 
 // BusinessError wraps a domain failure so it can flow through code paths that
@@ -422,7 +409,7 @@ type validationSentinel struct {
 
 func (e *validationSentinel) Error() string          { return e.msg }
 func (e *validationSentinel) ValidationCode() string { return e.code }
-func (*validationSentinel) Kind() proto.ErrorKind    { return KindValidation }
+func (*validationSentinel) Kind() proto.ErrorKind    { return proto.KindValidation }
 func (*validationSentinel) Reason() string           { return ErrReasonValidation }
 
 // The fact set is empty: a validation sentinel has no occurrence-specific
@@ -452,7 +439,7 @@ func NewValidationSentinel(code, msg string) SerializableError {
 type errAuditDisabled struct{}
 
 func (errAuditDisabled) Error() string         { return "audit log is disabled on this server" }
-func (errAuditDisabled) Kind() proto.ErrorKind { return KindPrecondition }
+func (errAuditDisabled) Kind() proto.ErrorKind { return proto.KindPrecondition }
 func (errAuditDisabled) Reason() string        { return ErrReasonAuditDisabled }
 
 var ErrAuditDisabled Describable = errAuditDisabled{}
@@ -463,7 +450,7 @@ type errMaintenanceMode struct{}
 func (errMaintenanceMode) Error() string {
 	return "cluster is in maintenance mode: write operations are blocked"
 }
-func (errMaintenanceMode) Kind() proto.ErrorKind { return KindUnavailable }
+func (errMaintenanceMode) Kind() proto.ErrorKind { return proto.KindUnavailable }
 func (errMaintenanceMode) Reason() string        { return ErrReasonMaintenanceMode }
 
 var ErrMaintenanceMode Describable = errMaintenanceMode{}
@@ -474,7 +461,7 @@ type errStaleProposal struct{}
 func (errStaleProposal) Error() string {
 	return "proposal rejected: predicted index mismatch (stale tracker after leadership transition)"
 }
-func (errStaleProposal) Kind() proto.ErrorKind { return KindUnavailable }
+func (errStaleProposal) Kind() proto.ErrorKind { return proto.KindUnavailable }
 func (errStaleProposal) Reason() string        { return ErrReasonStaleProposal }
 
 var ErrStaleProposal Describable = errStaleProposal{}
@@ -497,7 +484,7 @@ type errStaleInputsResolution struct{}
 func (errStaleInputsResolution) Error() string {
 	return "inputs resolution is stale: the state admission resolved changed between admission and apply; retry"
 }
-func (errStaleInputsResolution) Kind() proto.ErrorKind { return KindUnavailable }
+func (errStaleInputsResolution) Kind() proto.ErrorKind { return proto.KindUnavailable }
 func (errStaleInputsResolution) Reason() string        { return ErrReasonStaleInputsResolution }
 
 var ErrStaleInputsResolution Describable = errStaleInputsResolution{}
@@ -519,7 +506,7 @@ type errPreloadUnavailable struct{}
 func (errPreloadUnavailable) Error() string {
 	return "preload unavailable: admission could not build the preload for this order; retry"
 }
-func (errPreloadUnavailable) Kind() proto.ErrorKind { return KindUnavailable }
+func (errPreloadUnavailable) Kind() proto.ErrorKind { return proto.KindUnavailable }
 func (errPreloadUnavailable) Reason() string        { return ErrReasonPreloadUnavailable }
 
 var ErrPreloadUnavailable Describable = errPreloadUnavailable{}
@@ -531,7 +518,7 @@ type errWritesBlockedDiskFull struct{}
 func (errWritesBlockedDiskFull) Error() string {
 	return "writes blocked: disk usage exceeds threshold"
 }
-func (errWritesBlockedDiskFull) Kind() proto.ErrorKind { return KindResourceExhausted }
+func (errWritesBlockedDiskFull) Kind() proto.ErrorKind { return proto.KindResourceExhausted }
 func (errWritesBlockedDiskFull) Reason() string        { return ErrReasonWritesBlockedDiskFull }
 
 var ErrWritesBlockedDiskFull Describable = errWritesBlockedDiskFull{}
@@ -543,7 +530,7 @@ type errWritesBlockedClockSkew struct{}
 func (errWritesBlockedClockSkew) Error() string {
 	return "writes blocked: clock skew exceeds threshold"
 }
-func (errWritesBlockedClockSkew) Kind() proto.ErrorKind { return KindUnavailable }
+func (errWritesBlockedClockSkew) Kind() proto.ErrorKind { return proto.KindUnavailable }
 func (errWritesBlockedClockSkew) Reason() string        { return ErrReasonWritesBlockedClockSkew }
 
 var ErrWritesBlockedClockSkew Describable = errWritesBlockedClockSkew{}
@@ -630,7 +617,7 @@ type ErrLedgerAlreadyExists struct {
 }
 
 func (e *ErrLedgerAlreadyExists) Error() string       { return "ledger already exists: " + e.Name }
-func (*ErrLedgerAlreadyExists) Kind() proto.ErrorKind { return KindAlreadyExists }
+func (*ErrLedgerAlreadyExists) Kind() proto.ErrorKind { return proto.KindAlreadyExists }
 func (*ErrLedgerAlreadyExists) Reason() string        { return ErrReasonLedgerAlreadyExists }
 
 // ErrLedgerNotFound — referenced ledger does not exist.
@@ -639,7 +626,7 @@ type ErrLedgerNotFound struct {
 }
 
 func (e *ErrLedgerNotFound) Error() string       { return "ledger does not exist: " + e.Name }
-func (*ErrLedgerNotFound) Kind() proto.ErrorKind { return KindNotFound }
+func (*ErrLedgerNotFound) Kind() proto.ErrorKind { return proto.KindNotFound }
 func (*ErrLedgerNotFound) Reason() string        { return ErrReasonLedgerNotFound }
 
 // ErrLedgerDeleted — write targets a soft-deleted ledger.
@@ -648,7 +635,7 @@ type ErrLedgerDeleted struct {
 }
 
 func (e *ErrLedgerDeleted) Error() string       { return "ledger has been deleted: " + e.Name }
-func (*ErrLedgerDeleted) Kind() proto.ErrorKind { return KindConflict }
+func (*ErrLedgerDeleted) Kind() proto.ErrorKind { return proto.KindConflict }
 func (*ErrLedgerDeleted) Reason() string        { return ErrReasonLedgerDeleted }
 
 // ErrIdempotencyKeyConflict — idempotency key reused with different content.
@@ -659,7 +646,7 @@ type ErrIdempotencyKeyConflict struct {
 func (e *ErrIdempotencyKeyConflict) Error() string {
 	return fmt.Sprintf("idempotency key conflict: key %q used with different request content", e.Key)
 }
-func (*ErrIdempotencyKeyConflict) Kind() proto.ErrorKind { return KindAlreadyExists }
+func (*ErrIdempotencyKeyConflict) Kind() proto.ErrorKind { return proto.KindAlreadyExists }
 func (*ErrIdempotencyKeyConflict) Reason() string        { return ErrReasonIdempotencyKeyConflict }
 
 // ErrTransactionReferenceConflict — reference already exists in the same ledger.
@@ -678,7 +665,7 @@ type ErrTransactionReferenceConflict struct {
 func (e *ErrTransactionReferenceConflict) Error() string {
 	return fmt.Sprintf("transaction reference %q already exists in ledger %s", e.Reference, e.Ledger)
 }
-func (*ErrTransactionReferenceConflict) Kind() proto.ErrorKind { return KindAlreadyExists }
+func (*ErrTransactionReferenceConflict) Kind() proto.ErrorKind { return proto.KindAlreadyExists }
 func (*ErrTransactionReferenceConflict) Reason() string        { return ErrReasonTransactionReferenceConflict }
 
 // ErrInvalidSkippableReason — the caller listed an ErrorReason in
@@ -699,7 +686,7 @@ type ErrInvalidSkippableReason struct {
 func (e *ErrInvalidSkippableReason) Error() string {
 	return fmt.Sprintf("invalid skippable_reasons entry %q: not in the operation's business whitelist", ReasonString(e.Provided))
 }
-func (*ErrInvalidSkippableReason) Kind() proto.ErrorKind { return KindValidation }
+func (*ErrInvalidSkippableReason) Kind() proto.ErrorKind { return proto.KindValidation }
 func (*ErrInvalidSkippableReason) Reason() string        { return ErrReasonValidation }
 
 // ErrTransactionNotFound — transaction ID is beyond the known range.
@@ -710,7 +697,7 @@ type ErrTransactionNotFound struct {
 func (e *ErrTransactionNotFound) Error() string {
 	return fmt.Sprintf("transaction %d does not exist", e.TransactionID)
 }
-func (*ErrTransactionNotFound) Kind() proto.ErrorKind { return KindNotFound }
+func (*ErrTransactionNotFound) Kind() proto.ErrorKind { return proto.KindNotFound }
 func (*ErrTransactionNotFound) Reason() string        { return ErrReasonTransactionNotFound }
 
 // ErrTransactionReferenceNotFound is returned when a transaction reference does not
@@ -722,7 +709,7 @@ type ErrTransactionReferenceNotFound struct {
 func (e *ErrTransactionReferenceNotFound) Error() string {
 	return fmt.Sprintf("transaction with reference %q does not exist", e.Reference)
 }
-func (*ErrTransactionReferenceNotFound) Kind() proto.ErrorKind { return KindNotFound }
+func (*ErrTransactionReferenceNotFound) Kind() proto.ErrorKind { return proto.KindNotFound }
 func (*ErrTransactionReferenceNotFound) Reason() string        { return ErrReasonTransactionReferenceNotFound }
 
 // ErrTransactionTargetMissing is returned when a TargetTransaction is empty
@@ -737,7 +724,7 @@ type ErrTransactionAlreadyReverted struct {
 func (e *ErrTransactionAlreadyReverted) Error() string {
 	return fmt.Sprintf("transaction %d is already reverted", e.TransactionID)
 }
-func (*ErrTransactionAlreadyReverted) Kind() proto.ErrorKind { return KindConflict }
+func (*ErrTransactionAlreadyReverted) Kind() proto.ErrorKind { return proto.KindConflict }
 func (*ErrTransactionAlreadyReverted) Reason() string        { return ErrReasonTransactionAlreadyReverted }
 
 // ErrRevertTargetCreatedInBatch — a revert targeted a transaction created by an
@@ -759,7 +746,7 @@ func (e *ErrRevertTargetCreatedInBatch) Error() string {
 		e.TransactionID,
 	)
 }
-func (*ErrRevertTargetCreatedInBatch) Kind() proto.ErrorKind { return KindValidation }
+func (*ErrRevertTargetCreatedInBatch) Kind() proto.ErrorKind { return proto.KindValidation }
 func (*ErrRevertTargetCreatedInBatch) Reason() string        { return ErrReasonRevertTargetCreatedInBatch }
 
 // ErrInsufficientFunds is returned when a source account does not have enough
@@ -805,7 +792,7 @@ func (e *ErrInsufficientFunds) Error() string {
 		e.Account, e.Asset, e.Color, e.Amount, e.Balance,
 	)
 }
-func (*ErrInsufficientFunds) Kind() proto.ErrorKind { return KindPrecondition }
+func (*ErrInsufficientFunds) Kind() proto.ErrorKind { return proto.KindPrecondition }
 func (*ErrInsufficientFunds) Reason() string        { return ErrReasonInsufficientFunds }
 
 // ErrVolumeOverflow — a posting would push an account's volume past 2^256.
@@ -829,7 +816,7 @@ func (e *ErrVolumeOverflow) Error() string {
 		e.Side, e.Account, e.Asset, e.Color, e.Current, e.Amount,
 	)
 }
-func (*ErrVolumeOverflow) Kind() proto.ErrorKind { return KindPrecondition }
+func (*ErrVolumeOverflow) Kind() proto.ErrorKind { return proto.KindPrecondition }
 func (*ErrVolumeOverflow) Reason() string        { return ErrReasonVolumeOverflow }
 
 // ErrBalanceNotFound — balance for a source account cannot be determined.
@@ -841,7 +828,7 @@ type ErrBalanceNotFound struct {
 func (e *ErrBalanceNotFound) Error() string {
 	return fmt.Sprintf("balance not found for account %q asset %q", e.Account, e.Asset)
 }
-func (*ErrBalanceNotFound) Kind() proto.ErrorKind { return KindPrecondition }
+func (*ErrBalanceNotFound) Kind() proto.ErrorKind { return proto.KindPrecondition }
 func (*ErrBalanceNotFound) Reason() string        { return ErrReasonBalanceNotFound }
 
 // ErrSinkAlreadyExists — adding a sink that already exists.
@@ -850,7 +837,7 @@ type ErrSinkAlreadyExists struct {
 }
 
 func (e *ErrSinkAlreadyExists) Error() string       { return "event sink already exists: " + e.Name }
-func (*ErrSinkAlreadyExists) Kind() proto.ErrorKind { return KindAlreadyExists }
+func (*ErrSinkAlreadyExists) Kind() proto.ErrorKind { return proto.KindAlreadyExists }
 func (*ErrSinkAlreadyExists) Reason() string        { return ErrReasonSinkAlreadyExists }
 
 // MaxSinkBatchSize is the server-side cap on SinkConfig.BatchSize. The
@@ -872,7 +859,7 @@ func (e *ErrSinkBatchSizeTooLarge) Error() string {
 	return fmt.Sprintf("event sink %q has batchSize=%d, exceeds maximum %d",
 		e.Name, e.BatchSize, e.Max)
 }
-func (*ErrSinkBatchSizeTooLarge) Kind() proto.ErrorKind { return KindValidation }
+func (*ErrSinkBatchSizeTooLarge) Kind() proto.ErrorKind { return proto.KindValidation }
 func (*ErrSinkBatchSizeTooLarge) Reason() string        { return ErrReasonSinkBatchSizeTooLarge }
 
 // ErrMetadataNotFound — deleting a metadata key that does not exist.
@@ -884,7 +871,7 @@ type ErrMetadataNotFound struct {
 func (e *ErrMetadataNotFound) Error() string {
 	return fmt.Sprintf("metadata key %q not found on %s", e.Key, e.Target)
 }
-func (*ErrMetadataNotFound) Kind() proto.ErrorKind { return KindNotFound }
+func (*ErrMetadataNotFound) Kind() proto.ErrorKind { return proto.KindNotFound }
 func (*ErrMetadataNotFound) Reason() string        { return ErrReasonMetadataNotFound }
 
 // ErrSinkNotFound — removing a sink that does not exist.
@@ -893,7 +880,7 @@ type ErrSinkNotFound struct {
 }
 
 func (e *ErrSinkNotFound) Error() string       { return "event sink not found: " + e.Name }
-func (*ErrSinkNotFound) Kind() proto.ErrorKind { return KindNotFound }
+func (*ErrSinkNotFound) Kind() proto.ErrorKind { return proto.KindNotFound }
 func (*ErrSinkNotFound) Reason() string        { return ErrReasonSinkNotFound }
 
 // ErrSinkControllerMismatch rejects a conditional removal whose controller
@@ -906,7 +893,7 @@ type ErrSinkControllerMismatch struct {
 func (e *ErrSinkControllerMismatch) Error() string {
 	return fmt.Sprintf("event sink %q is not owned by controller %q", e.Name, e.ControllerID)
 }
-func (*ErrSinkControllerMismatch) Kind() proto.ErrorKind { return KindConflict }
+func (*ErrSinkControllerMismatch) Kind() proto.ErrorKind { return proto.KindConflict }
 func (*ErrSinkControllerMismatch) Reason() string        { return ErrReasonSinkControllerMismatch }
 
 // ErrInvalidCronExpression — cron expression is invalid.
@@ -918,7 +905,7 @@ type ErrInvalidCronExpression struct {
 func (e *ErrInvalidCronExpression) Error() string {
 	return fmt.Sprintf("invalid cron expression %q: %s", e.Expression, e.Details)
 }
-func (*ErrInvalidCronExpression) Kind() proto.ErrorKind { return KindValidation }
+func (*ErrInvalidCronExpression) Kind() proto.ErrorKind { return proto.KindValidation }
 func (*ErrInvalidCronExpression) Reason() string        { return ErrReasonInvalidCronExpression }
 
 // ErrLedgerInMirrorMode — write attempted on a mirror-mode ledger.
@@ -929,7 +916,7 @@ type ErrLedgerInMirrorMode struct {
 func (e *ErrLedgerInMirrorMode) Error() string {
 	return fmt.Sprintf("ledger %s is in mirror mode: write operations are blocked", e.Name)
 }
-func (*ErrLedgerInMirrorMode) Kind() proto.ErrorKind { return KindConflict }
+func (*ErrLedgerInMirrorMode) Kind() proto.ErrorKind { return proto.KindConflict }
 func (*ErrLedgerInMirrorMode) Reason() string        { return ErrReasonLedgerInMirrorMode }
 
 // ErrLedgerNotInMirrorMode — mirror-only operation attempted on a normal-mode ledger.
@@ -940,7 +927,7 @@ type ErrLedgerNotInMirrorMode struct {
 func (e *ErrLedgerNotInMirrorMode) Error() string {
 	return fmt.Sprintf("ledger %s is not in mirror mode", e.Name)
 }
-func (*ErrLedgerNotInMirrorMode) Kind() proto.ErrorKind { return KindPrecondition }
+func (*ErrLedgerNotInMirrorMode) Kind() proto.ErrorKind { return proto.KindPrecondition }
 func (*ErrLedgerNotInMirrorMode) Reason() string        { return ErrReasonLedgerNotInMirrorMode }
 
 // ErrMirrorV2LogIDGap — a mirror ingest arrived with a v2LogId beyond the next
@@ -949,7 +936,7 @@ func (*ErrLedgerNotInMirrorMode) Reason() string        { return ErrReasonLedger
 // gap means the persisted high-water mark or the source cursor is ahead of the
 // applied prefix — corruption/tampering, impossible in normal operation. The FSM
 // rejects the order without mutation rather than silently applying past the gap
-// (which would desync nodes) or skipping it. KindInternal: server-side
+// (which would desync nodes) or skipping it. proto.KindInternal: server-side
 // data-corruption invariant, not a client mistake (invariant #7 fail-loud on an
 // impossible-by-design branch).
 type ErrMirrorV2LogIDGap struct {
@@ -961,14 +948,14 @@ type ErrMirrorV2LogIDGap struct {
 func (e *ErrMirrorV2LogIDGap) Error() string {
 	return fmt.Sprintf("invariant: mirror v2LogId gap on ledger %s: got %d, expected %d", e.Name, e.Got, e.Expected)
 }
-func (*ErrMirrorV2LogIDGap) Kind() proto.ErrorKind { return KindInternal }
+func (*ErrMirrorV2LogIDGap) Kind() proto.ErrorKind { return proto.KindInternal }
 func (*ErrMirrorV2LogIDGap) Reason() string        { return ErrReasonMirrorV2LogIDGap }
 
 // ErrMirrorV2LogIDInvalid — a mirror ingest carried a v2LogId of 0. Source v2
 // log ids are 1-based, so 0 is malformed/tampered. The FSM rejects it before any
 // mutation rather than applying it: a 0 is never recorded as the high-water mark,
 // so applying it would leave it re-appliable forever (no marker stops the
-// replay). KindInternal: server-side data-corruption invariant, not a client
+// replay). proto.KindInternal: server-side data-corruption invariant, not a client
 // mistake (invariant #7 fail-loud on an impossible-by-design branch).
 type ErrMirrorV2LogIDInvalid struct {
 	Name string
@@ -977,7 +964,7 @@ type ErrMirrorV2LogIDInvalid struct {
 func (e *ErrMirrorV2LogIDInvalid) Error() string {
 	return fmt.Sprintf("invariant: mirror ingest on ledger %s carries invalid v2LogId 0 (source v2 log ids are 1-based)", e.Name)
 }
-func (*ErrMirrorV2LogIDInvalid) Kind() proto.ErrorKind { return KindInternal }
+func (*ErrMirrorV2LogIDInvalid) Kind() proto.ErrorKind { return proto.KindInternal }
 func (*ErrMirrorV2LogIDInvalid) Reason() string        { return ErrReasonMirrorV2LogIDInvalid }
 
 // ErrPreparedQueryAlreadyExists — creating a prepared query that already exists.
@@ -989,7 +976,7 @@ type ErrPreparedQueryAlreadyExists struct {
 func (e *ErrPreparedQueryAlreadyExists) Error() string {
 	return fmt.Sprintf("prepared query %s/%s already exists", e.Ledger, e.Name)
 }
-func (*ErrPreparedQueryAlreadyExists) Kind() proto.ErrorKind { return KindAlreadyExists }
+func (*ErrPreparedQueryAlreadyExists) Kind() proto.ErrorKind { return proto.KindAlreadyExists }
 func (*ErrPreparedQueryAlreadyExists) Reason() string        { return ErrReasonPreparedQueryAlreadyExists }
 
 // ErrPreparedQueryNotFound — prepared query does not exist.
@@ -1001,7 +988,7 @@ type ErrPreparedQueryNotFound struct {
 func (e *ErrPreparedQueryNotFound) Error() string {
 	return fmt.Sprintf("prepared query %s/%s not found", e.Ledger, e.Name)
 }
-func (*ErrPreparedQueryNotFound) Kind() proto.ErrorKind { return KindNotFound }
+func (*ErrPreparedQueryNotFound) Kind() proto.ErrorKind { return proto.KindNotFound }
 func (*ErrPreparedQueryNotFound) Reason() string        { return ErrReasonPreparedQueryNotFound }
 
 // ErrIndexAlreadyExists — a fresh creation targets an existing index.
@@ -1010,14 +997,14 @@ type ErrIndexAlreadyExists struct {
 }
 
 func (e *ErrIndexAlreadyExists) Error() string       { return "index already exists: " + e.Index }
-func (*ErrIndexAlreadyExists) Kind() proto.ErrorKind { return KindAlreadyExists }
+func (*ErrIndexAlreadyExists) Kind() proto.ErrorKind { return proto.KindAlreadyExists }
 func (*ErrIndexAlreadyExists) Reason() string        { return ErrReasonIndexAlreadyExists }
 
 // ErrSigningKeyAlreadyExists rejects a registration without changing the key.
 type ErrSigningKeyAlreadyExists struct{ KeyID string }
 
 func (e *ErrSigningKeyAlreadyExists) Error() string       { return "signing key already exists: " + e.KeyID }
-func (*ErrSigningKeyAlreadyExists) Kind() proto.ErrorKind { return KindAlreadyExists }
+func (*ErrSigningKeyAlreadyExists) Kind() proto.ErrorKind { return proto.KindAlreadyExists }
 func (*ErrSigningKeyAlreadyExists) Reason() string        { return ErrReasonSigningKeyAlreadyExists }
 
 // ErrIndexNotFound — query references an index that does not exist.
@@ -1026,7 +1013,7 @@ type ErrIndexNotFound struct {
 }
 
 func (e *ErrIndexNotFound) Error() string       { return "index not found: " + e.Index }
-func (*ErrIndexNotFound) Kind() proto.ErrorKind { return KindPrecondition }
+func (*ErrIndexNotFound) Kind() proto.ErrorKind { return proto.KindPrecondition }
 func (*ErrIndexNotFound) Reason() string        { return ErrReasonIndexNotFound }
 
 // ErrMetadataFieldNotInSchema — CreateIndex targets a metadata key that
@@ -1039,7 +1026,7 @@ type ErrMetadataFieldNotInSchema struct {
 func (e *ErrMetadataFieldNotInSchema) Error() string {
 	return "metadata field not declared in schema: " + e.Target + "/" + e.Key
 }
-func (*ErrMetadataFieldNotInSchema) Kind() proto.ErrorKind { return KindPrecondition }
+func (*ErrMetadataFieldNotInSchema) Kind() proto.ErrorKind { return proto.KindPrecondition }
 func (*ErrMetadataFieldNotInSchema) Reason() string        { return ErrReasonMetadataFieldNotInSchema }
 
 // ErrIndexBuilding — query references an index that is still being built.
@@ -1049,7 +1036,7 @@ type ErrIndexBuilding struct {
 }
 
 func (e *ErrIndexBuilding) Error() string       { return "index is still building: " + e.Index }
-func (*ErrIndexBuilding) Kind() proto.ErrorKind { return KindUnavailable }
+func (*ErrIndexBuilding) Kind() proto.ErrorKind { return proto.KindUnavailable }
 func (*ErrIndexBuilding) Reason() string        { return ErrReasonIndexBuilding }
 
 // ErrCheckpointNotReady — a read targets a query checkpoint of which either
@@ -1067,7 +1054,7 @@ func (*ErrIndexBuilding) Reason() string        { return ErrReasonIndexBuilding 
 // never applied the checkpoint's creation, or whose audit projection is
 // disabled or failed, keeps answering this until the checkpoint is deleted and
 // recreated. Mirrors
-// ErrIndexBuilding — maps to KindUnavailable so gRPC clients retry deterministically
+// ErrIndexBuilding — maps to proto.KindUnavailable so gRPC clients retry deterministically
 // instead of receiving an opaque, non-retryable Unknown.
 type ErrCheckpointNotReady struct {
 	CheckpointID uint64
@@ -1076,7 +1063,7 @@ type ErrCheckpointNotReady struct {
 func (e *ErrCheckpointNotReady) Error() string {
 	return fmt.Sprintf("query checkpoint %d is still materializing on this replica", e.CheckpointID)
 }
-func (*ErrCheckpointNotReady) Kind() proto.ErrorKind { return KindUnavailable }
+func (*ErrCheckpointNotReady) Kind() proto.ErrorKind { return proto.KindUnavailable }
 func (*ErrCheckpointNotReady) Reason() string        { return ErrReasonCheckpointNotReady }
 
 // ErrIndexInconsistent — read path detects a structural inconsistency between
@@ -1093,7 +1080,7 @@ type ErrIndexInconsistent struct {
 func (e *ErrIndexInconsistent) Error() string {
 	return fmt.Sprintf("index %s is inconsistent: %s", e.Index, e.Detail)
 }
-func (*ErrIndexInconsistent) Kind() proto.ErrorKind { return KindInternal }
+func (*ErrIndexInconsistent) Kind() proto.ErrorKind { return proto.KindInternal }
 func (*ErrIndexInconsistent) Reason() string        { return ErrReasonIndexInconsistent }
 
 // PublicDetails omits the index identity and raw storage diagnostics while
@@ -1117,7 +1104,7 @@ func (e *ErrNumscriptNotFound) Error() string {
 
 	return "numscript not found: " + e.Name
 }
-func (*ErrNumscriptNotFound) Kind() proto.ErrorKind { return KindNotFound }
+func (*ErrNumscriptNotFound) Kind() proto.ErrorKind { return proto.KindNotFound }
 func (*ErrNumscriptNotFound) Reason() string        { return ErrReasonNumscriptNotFound }
 
 // ErrNumscriptVersionAlreadyExists — saving a semver version that already
@@ -1130,7 +1117,7 @@ type ErrNumscriptVersionAlreadyExists struct {
 func (e *ErrNumscriptVersionAlreadyExists) Error() string {
 	return fmt.Sprintf("numscript %q version %s already exists", e.Name, e.Version)
 }
-func (*ErrNumscriptVersionAlreadyExists) Kind() proto.ErrorKind { return KindAlreadyExists }
+func (*ErrNumscriptVersionAlreadyExists) Kind() proto.ErrorKind { return proto.KindAlreadyExists }
 func (*ErrNumscriptVersionAlreadyExists) Reason() string {
 	return ErrReasonNumscriptVersionAlreadyExists
 }
@@ -1143,7 +1130,7 @@ type ErrNumscriptInvalidVersion struct {
 func (e *ErrNumscriptInvalidVersion) Error() string {
 	return fmt.Sprintf("invalid numscript version %q: must be semver (major.minor.patch) or \"latest\"", e.Version)
 }
-func (*ErrNumscriptInvalidVersion) Kind() proto.ErrorKind { return KindValidation }
+func (*ErrNumscriptInvalidVersion) Kind() proto.ErrorKind { return proto.KindValidation }
 func (*ErrNumscriptInvalidVersion) Reason() string        { return ErrReasonNumscriptInvalidVersion }
 
 // ErrAccountNotMatchingType — account address doesn't match any active account type pattern.
@@ -1154,7 +1141,7 @@ type ErrAccountNotMatchingType struct {
 func (e *ErrAccountNotMatchingType) Error() string {
 	return "account does not match any account type pattern: " + e.Address
 }
-func (*ErrAccountNotMatchingType) Kind() proto.ErrorKind { return KindPrecondition }
+func (*ErrAccountNotMatchingType) Kind() proto.ErrorKind { return proto.KindPrecondition }
 func (*ErrAccountNotMatchingType) Reason() string        { return ErrReasonAccountNotMatchingType }
 
 // ErrAccountTypeNotFound — referenced account type does not exist.
@@ -1163,7 +1150,7 @@ type ErrAccountTypeNotFound struct {
 }
 
 func (e *ErrAccountTypeNotFound) Error() string       { return "account type not found: " + e.Name }
-func (*ErrAccountTypeNotFound) Kind() proto.ErrorKind { return KindNotFound }
+func (*ErrAccountTypeNotFound) Kind() proto.ErrorKind { return proto.KindNotFound }
 func (*ErrAccountTypeNotFound) Reason() string        { return ErrReasonAccountTypeNotFound }
 
 // ErrAccountTypeAlreadyExists — creating an account type with a name that already exists.
@@ -1172,7 +1159,7 @@ type ErrAccountTypeAlreadyExists struct {
 }
 
 func (e *ErrAccountTypeAlreadyExists) Error() string       { return "account type already exists: " + e.Name }
-func (*ErrAccountTypeAlreadyExists) Kind() proto.ErrorKind { return KindAlreadyExists }
+func (*ErrAccountTypeAlreadyExists) Kind() proto.ErrorKind { return proto.KindAlreadyExists }
 func (*ErrAccountTypeAlreadyExists) Reason() string        { return ErrReasonAccountTypeAlreadyExists }
 
 // ErrAccountTypeConflict — new account type pattern conflicts with an
@@ -1187,7 +1174,7 @@ func (e *ErrAccountTypeConflict) Error() string {
 	return fmt.Sprintf("pattern %q conflicts with existing account type %q (pattern %q): ambiguous match possible",
 		e.NewPattern, e.ExistingName, e.ExistingPattern)
 }
-func (*ErrAccountTypeConflict) Kind() proto.ErrorKind { return KindConflict }
+func (*ErrAccountTypeConflict) Kind() proto.ErrorKind { return proto.KindConflict }
 func (*ErrAccountTypeConflict) Reason() string        { return ErrReasonAccountTypeConflict }
 
 // ErrInvalidPattern — account type pattern is syntactically invalid.
@@ -1199,7 +1186,7 @@ type ErrInvalidPattern struct {
 func (e *ErrInvalidPattern) Error() string {
 	return fmt.Sprintf("invalid pattern %q: %s", e.Pattern, e.Details)
 }
-func (*ErrInvalidPattern) Kind() proto.ErrorKind { return KindValidation }
+func (*ErrInvalidPattern) Kind() proto.ErrorKind { return proto.KindValidation }
 func (*ErrInvalidPattern) Reason() string        { return ErrReasonInvalidPattern }
 
 // ErrAccountTypeHasAccounts — removing an account type that still has matching accounts.
@@ -1210,7 +1197,7 @@ type ErrAccountTypeHasAccounts struct {
 func (e *ErrAccountTypeHasAccounts) Error() string {
 	return fmt.Sprintf("account type %q still has matching accounts", e.Name)
 }
-func (*ErrAccountTypeHasAccounts) Kind() proto.ErrorKind { return KindConflict }
+func (*ErrAccountTypeHasAccounts) Kind() proto.ErrorKind { return proto.KindConflict }
 func (*ErrAccountTypeHasAccounts) Reason() string        { return ErrReasonAccountTypeHasAccounts }
 
 // ErrNumscriptParse — Numscript program has syntax errors.
@@ -1219,7 +1206,7 @@ type ErrNumscriptParse struct {
 }
 
 func (e *ErrNumscriptParse) Error() string       { return "numscript parse error: " + e.Details }
-func (*ErrNumscriptParse) Kind() proto.ErrorKind { return KindValidation }
+func (*ErrNumscriptParse) Kind() proto.ErrorKind { return proto.KindValidation }
 func (*ErrNumscriptParse) Reason() string        { return ErrReasonNumscriptParseError }
 
 // ErrNumscriptCompile — a script that parsed and resolved cannot run on the
@@ -1238,7 +1225,7 @@ type ErrNumscriptCompile struct {
 }
 
 func (e *ErrNumscriptCompile) Error() string       { return "numscript compile error: " + e.Detail }
-func (*ErrNumscriptCompile) Kind() proto.ErrorKind { return KindValidation }
+func (*ErrNumscriptCompile) Kind() proto.ErrorKind { return proto.KindValidation }
 func (*ErrNumscriptCompile) Reason() string        { return ErrReasonNumscriptCompileError }
 
 // An unrecognised compiler error may be a library defect. It keeps the public
@@ -1252,7 +1239,7 @@ func NewUnclassifiedNumscriptCompile(detail string) Describable {
 func (e *unclassifiedNumscriptCompile) Error() string {
 	return "numscript compile error: " + e.detail
 }
-func (*unclassifiedNumscriptCompile) Kind() proto.ErrorKind { return KindValidation }
+func (*unclassifiedNumscriptCompile) Kind() proto.ErrorKind { return proto.KindValidation }
 func (*unclassifiedNumscriptCompile) Reason() string        { return ErrReasonNumscriptCompileError }
 func (*unclassifiedNumscriptCompile) UncommittedFailure()   {}
 
@@ -1279,7 +1266,7 @@ func (e *numscriptCompileCapacityExceeded) PublicDetails() (string, map[string]s
 // resolution or on the VM: an invalid account name, a missing or mistyped var,
 // a negative amount, an allotment that does not sum to 1, a division by zero, a
 // missing metadata value, a posting amount wider than 256 bits, and the like.
-// KindPrecondition because values can come from balance() or meta(), so the
+// proto.KindPrecondition because values can come from balance() or meta(), so the
 // same script and vars may succeed against other state — the same class as
 // ErrInsufficientFunds.
 type ErrNumscriptExecution struct {
@@ -1296,7 +1283,7 @@ func NewNumscriptExecution(detail string, details *commonpb.FailureDetails) *Err
 }
 
 func (e *ErrNumscriptExecution) Error() string       { return "numscript execution error: " + e.Detail }
-func (*ErrNumscriptExecution) Kind() proto.ErrorKind { return KindPrecondition }
+func (*ErrNumscriptExecution) Kind() proto.ErrorKind { return proto.KindPrecondition }
 func (*ErrNumscriptExecution) Reason() string        { return ErrReasonNumscriptExecutionError }
 
 // ErrDependencyDiscoveryFailed is returned when admission cannot discover all
@@ -1325,7 +1312,7 @@ func (e *ErrDependencyDiscoveryFailed) Kind() proto.ErrorKind {
 		return classifiable.Kind()
 	}
 
-	return KindValidation
+	return proto.KindValidation
 }
 
 func (e *ErrDependencyDiscoveryFailed) Reason() string {
@@ -1340,7 +1327,7 @@ func (e *ErrDependencyDiscoveryFailed) Reason() string {
 // was not preloaded into the cache by admission. A transient server-side gap
 // (e.g. the boot-time bloom-populate window, #318), not a caller-satisfiable
 // precondition: a retry re-runs preload and can succeed — hence
-// KindUnavailable, and never frozen as an idempotency outcome.
+// proto.KindUnavailable, and never frozen as an idempotency outcome.
 type ErrBalanceNotPreloaded struct {
 	Account string
 	Asset   string
@@ -1354,7 +1341,7 @@ func (e *ErrBalanceNotPreloaded) Error() string {
 
 	return fmt.Sprintf("balance not preloaded for account %q asset %q color %q", e.Account, e.Asset, e.Color)
 }
-func (*ErrBalanceNotPreloaded) Kind() proto.ErrorKind { return KindUnavailable }
+func (*ErrBalanceNotPreloaded) Kind() proto.ErrorKind { return proto.KindUnavailable }
 func (*ErrBalanceNotPreloaded) Reason() string        { return ErrReasonBalanceNotPreloaded }
 
 // ErrTransientAccountNonZero — one or more transient accounts held a non-zero
@@ -1370,7 +1357,7 @@ type ErrTransientAccountNonZero struct {
 func (e *ErrTransientAccountNonZero) Error() string {
 	return "transient accounts with non-zero balance at end of batch (input != output): " + e.joinedAccounts()
 }
-func (*ErrTransientAccountNonZero) Kind() proto.ErrorKind { return KindPrecondition }
+func (*ErrTransientAccountNonZero) Kind() proto.ErrorKind { return proto.KindPrecondition }
 func (*ErrTransientAccountNonZero) Reason() string        { return ErrReasonTransientAccountNonZero }
 
 // joinedAccounts renders the offenders as a deterministic, comma-separated
@@ -1400,7 +1387,7 @@ type ErrFilterCompilation struct {
 }
 
 func (e *ErrFilterCompilation) Error() string       { return "compiling filter: " + e.Detail }
-func (*ErrFilterCompilation) Kind() proto.ErrorKind { return KindValidation }
+func (*ErrFilterCompilation) Kind() proto.ErrorKind { return proto.KindValidation }
 func (*ErrFilterCompilation) Reason() string        { return ErrReasonFilterCompilation }
 
 // ErrInvalidOrderType — the FSM received an Order with an unknown proto type.
@@ -1416,7 +1403,7 @@ type ErrInvalidOrderType struct {
 func (e *ErrInvalidOrderType) Error() string {
 	return "invalid order type: " + e.TypeName
 }
-func (*ErrInvalidOrderType) Kind() proto.ErrorKind { return KindInternal }
+func (*ErrInvalidOrderType) Kind() proto.ErrorKind { return proto.KindInternal }
 func (*ErrInvalidOrderType) Reason() string        { return ErrReasonInvalidOrderType }
 
 // ErrStaleClusterPolicy — a cluster-policy update carried a revision lower than
@@ -1430,12 +1417,12 @@ type ErrStaleClusterPolicy struct {
 func (e *ErrStaleClusterPolicy) Error() string {
 	return fmt.Sprintf("stale cluster policy: proposed revision %d below applied revision %d", e.ProposedRevision, e.AppliedRevision)
 }
-func (*ErrStaleClusterPolicy) Kind() proto.ErrorKind { return KindConflict }
+func (*ErrStaleClusterPolicy) Kind() proto.ErrorKind { return proto.KindConflict }
 func (*ErrStaleClusterPolicy) Reason() string        { return ErrReasonStaleClusterPolicy }
 
 // ErrClusterPolicyRevisionConflict — two cluster-policy updates carried the same
 // revision with different payloads. The control plane must assign a fresh
-// revision per distinct policy, so this is a contract violation (KindInternal).
+// revision per distinct policy, so this is a contract violation (proto.KindInternal).
 type ErrClusterPolicyRevisionConflict struct {
 	Revision uint64
 }
@@ -1443,7 +1430,7 @@ type ErrClusterPolicyRevisionConflict struct {
 func (e *ErrClusterPolicyRevisionConflict) Error() string {
 	return fmt.Sprintf("cluster policy revision conflict: revision %d carries a payload different from the applied policy", e.Revision)
 }
-func (*ErrClusterPolicyRevisionConflict) Kind() proto.ErrorKind { return KindInternal }
+func (*ErrClusterPolicyRevisionConflict) Kind() proto.ErrorKind { return proto.KindInternal }
 func (*ErrClusterPolicyRevisionConflict) UncommittedFailure()   {}
 func (*ErrClusterPolicyRevisionConflict) Reason() string {
 	return ErrReasonClusterPolicyRevisionConflict
@@ -1458,13 +1445,13 @@ type ErrClusterPolicyInvalid struct {
 func (e *ErrClusterPolicyInvalid) Error() string {
 	return "invalid cluster policy: " + e.Detail
 }
-func (*ErrClusterPolicyInvalid) Kind() proto.ErrorKind { return KindValidation }
+func (*ErrClusterPolicyInvalid) Kind() proto.ErrorKind { return proto.KindValidation }
 func (*ErrClusterPolicyInvalid) UncommittedFailure()   {}
 func (*ErrClusterPolicyInvalid) Reason() string        { return ErrReasonClusterPolicyInvalid }
 
 // ErrIdempotencyCheckFailed — Pebble lookup for an idempotency key returned
 // an unexpected I/O error (the key not being present is not an error;
-// only storage-level failures land here). KindInternal: the caller cannot
+// only storage-level failures land here). proto.KindInternal: the caller cannot
 // fix it. Error() returns a sanitised message — the underlying Cause is
 // still available via Unwrap for server-side logging and correlation, but
 // never reaches the wire (it could carry Pebble paths or invariant
@@ -1475,7 +1462,7 @@ type ErrIdempotencyCheckFailed struct {
 
 func (*ErrIdempotencyCheckFailed) Error() string         { return "checking idempotency key" }
 func (e *ErrIdempotencyCheckFailed) Unwrap() error       { return e.Cause }
-func (*ErrIdempotencyCheckFailed) Kind() proto.ErrorKind { return KindInternal }
+func (*ErrIdempotencyCheckFailed) Kind() proto.ErrorKind { return proto.KindInternal }
 func (*ErrIdempotencyCheckFailed) Reason() string        { return ErrReasonIdempotencyCheckFailed }
 
 // Metadata is nil: the sanitised Error() is the whole public context and the
@@ -1490,7 +1477,7 @@ type ErrInvalidApplyType struct {
 }
 
 func (e *ErrInvalidApplyType) Error() string       { return "invalid apply type: " + e.TypeName }
-func (*ErrInvalidApplyType) Kind() proto.ErrorKind { return KindInternal }
+func (*ErrInvalidApplyType) Kind() proto.ErrorKind { return proto.KindInternal }
 func (*ErrInvalidApplyType) Reason() string        { return ErrReasonInvalidApplyType }
 
 // ErrStorageOperation wraps a Pebble (or other store) IO failure that
@@ -1507,12 +1494,12 @@ type ErrStorageOperation struct {
 
 func (e *ErrStorageOperation) Error() string       { return "storage operation failed: " + e.Operation }
 func (e *ErrStorageOperation) Unwrap() error       { return e.Cause }
-func (*ErrStorageOperation) Kind() proto.ErrorKind { return KindInternal }
+func (*ErrStorageOperation) Kind() proto.ErrorKind { return proto.KindInternal }
 func (*ErrStorageOperation) Reason() string        { return ErrReasonStorageOperation }
 
 // ErrTransactionStateInconsistent — an invariant of the transaction
 // state-tracker is violated (e.g. a transaction is in the index but its
-// state is absent or malformed). KindInternal: a server bug or data
+// state is absent or malformed). proto.KindInternal: a server bug or data
 // corruption, not a client mistake.
 type ErrTransactionStateInconsistent struct {
 	TransactionID uint64
@@ -1522,15 +1509,15 @@ type ErrTransactionStateInconsistent struct {
 func (e *ErrTransactionStateInconsistent) Error() string {
 	return fmt.Sprintf("transaction %d state inconsistent (%s)", e.TransactionID, e.Operation)
 }
-func (*ErrTransactionStateInconsistent) Kind() proto.ErrorKind { return KindInternal }
+func (*ErrTransactionStateInconsistent) Kind() proto.ErrorKind { return proto.KindInternal }
 func (*ErrTransactionStateInconsistent) Reason() string        { return ErrReasonTransactionStateInconsistent }
 
 // ErrCheckpointIDRequired — the caller asked for a query checkpoint
-// operation but did not pass an ID. KindValidation.
+// operation but did not pass an ID. proto.KindValidation.
 type errCheckpointIDRequired struct{}
 
 func (errCheckpointIDRequired) Error() string         { return "checkpoint_id must be non-zero" }
-func (errCheckpointIDRequired) Kind() proto.ErrorKind { return KindValidation }
+func (errCheckpointIDRequired) Kind() proto.ErrorKind { return proto.KindValidation }
 func (errCheckpointIDRequired) Reason() string        { return ErrReasonCheckpointIDRequired }
 
 var ErrCheckpointIDRequired SerializableError = errCheckpointIDRequired{}
@@ -1538,7 +1525,7 @@ var ErrCheckpointIDRequired SerializableError = errCheckpointIDRequired{}
 // ErrCheckpointLimitReached — a CreateQueryCheckpoint was rejected because the
 // live query-checkpoint count is at the replicated policy limit. Creation never
 // evicts; an existing checkpoint must be deleted before another can be created.
-// KindPrecondition (a definitive, freezable outcome): enforced in the FSM after
+// proto.KindPrecondition (a definitive, freezable outcome): enforced in the FSM after
 // the idempotency gate, so a keyed retry replays this rejection rather than
 // re-executing once a slot frees — the idempotency contract fixes one outcome
 // per key.
@@ -1549,14 +1536,14 @@ type ErrCheckpointLimitReached struct {
 func (e *ErrCheckpointLimitReached) Error() string {
 	return fmt.Sprintf("query checkpoint limit reached (max %d); delete an existing checkpoint before creating another", e.Limit)
 }
-func (*ErrCheckpointLimitReached) Kind() proto.ErrorKind { return KindPrecondition }
+func (*ErrCheckpointLimitReached) Kind() proto.ErrorKind { return proto.KindPrecondition }
 func (*ErrCheckpointLimitReached) Reason() string        { return ErrReasonCheckpointLimitReached }
 
 // ErrMetadataLimitExceeded — metadata carried by a command, or produced by a
 // Numscript program, exceeded a ceiling of the canonical metadata size contract
 // (see MetadataLimits). Dimension names which ceiling was hit so a client can
 // tell "too many entries" from "one value too large" without parsing the
-// message. KindValidation: the caller must send less metadata, so retrying the
+// message. proto.KindValidation: the caller must send less metadata, so retrying the
 // same payload cannot succeed.
 //
 // Raised at admission for every public entry path and inside the FSM for the
@@ -1578,7 +1565,7 @@ func (e *ErrMetadataLimitExceeded) Error() string {
 
 	return fmt.Sprintf("metadata %s size is %d bytes, limit is %d", e.Dimension, e.Actual, e.Limit)
 }
-func (*ErrMetadataLimitExceeded) Kind() proto.ErrorKind { return KindValidation }
+func (*ErrMetadataLimitExceeded) Kind() proto.ErrorKind { return proto.KindValidation }
 func (*ErrMetadataLimitExceeded) Reason() string        { return ErrReasonMetadataLimitExceeded }
 
 // ErrMetadataLimitsUnconfigured — a metadata size check ran against a committed
@@ -1597,13 +1584,13 @@ type errMetadataLimitsUnconfigured struct{}
 func (errMetadataLimitsUnconfigured) Error() string {
 	return "the committed cluster policy carries no metadata size limits; bump --cluster-policy-revision to commit one"
 }
-func (errMetadataLimitsUnconfigured) Kind() proto.ErrorKind { return KindValidation }
+func (errMetadataLimitsUnconfigured) Kind() proto.ErrorKind { return proto.KindValidation }
 func (errMetadataLimitsUnconfigured) Reason() string        { return ErrReasonClusterPolicyInvalid }
 
 var ErrMetadataLimitsUnconfigured Describable = errMetadataLimitsUnconfigured{}
 
 // ErrCheckpointNotFound — a DeleteQueryCheckpoint targeted a checkpoint ID that
-// is not live (never created, or already deleted). KindNotFound.
+// is not live (never created, or already deleted). proto.KindNotFound.
 type ErrCheckpointNotFound struct {
 	CheckpointID uint64
 }
@@ -1611,24 +1598,24 @@ type ErrCheckpointNotFound struct {
 func (e *ErrCheckpointNotFound) Error() string {
 	return fmt.Sprintf("query checkpoint %d not found", e.CheckpointID)
 }
-func (*ErrCheckpointNotFound) Kind() proto.ErrorKind { return KindNotFound }
+func (*ErrCheckpointNotFound) Kind() proto.ErrorKind { return proto.KindNotFound }
 func (*ErrCheckpointNotFound) Reason() string        { return ErrReasonCheckpointNotFound }
 
 // ErrNumscriptRuntime — a Numscript failure the client cannot fix: a
 // recovered library panic, a corrupt or unreadable compiled artifact, a VM
 // internal error, or a library error no typed mapping covers.
-// KindInternal; the message carries the diagnostic detail.
+// proto.KindInternal; the message carries the diagnostic detail.
 type ErrNumscriptRuntime struct {
 	Detail string
 }
 
 func (e *ErrNumscriptRuntime) Error() string       { return "numscript runtime error: " + e.Detail }
-func (*ErrNumscriptRuntime) Kind() proto.ErrorKind { return KindInternal }
+func (*ErrNumscriptRuntime) Kind() proto.ErrorKind { return proto.KindInternal }
 func (*ErrNumscriptRuntime) Reason() string        { return ErrReasonNumscriptRuntime }
 
 // ErrVolumeNotMaterialized — a posting references an (Account, Asset, Color)
 // tuple whose Input/Output volumes have not been fully fetched into the FSM's
-// working set. KindInternal: indicates a preloading miss the admission
+// working set. proto.KindInternal: indicates a preloading miss the admission
 // layer should have caught; reaching this branch is a server bug.
 type ErrVolumeNotMaterialized struct {
 	Account string
@@ -1640,7 +1627,7 @@ type ErrVolumeNotMaterialized struct {
 func (e *ErrVolumeNotMaterialized) Error() string {
 	return fmt.Sprintf("%s volume %s/%s color=%q not fully materialized", e.Side, e.Account, e.Asset, e.Color)
 }
-func (*ErrVolumeNotMaterialized) Kind() proto.ErrorKind { return KindInternal }
+func (*ErrVolumeNotMaterialized) Kind() proto.ErrorKind { return proto.KindInternal }
 func (*ErrVolumeNotMaterialized) Reason() string        { return ErrReasonVolumeNotMaterialized }
 
 // ErrMetadataKeyValidation attaches the offending key to a metadata limit
@@ -1684,14 +1671,14 @@ func (e *ErrAccountValidation) Reason() string        { return e.Cause.Reason() 
 // Detected at scope construction in the FSM, BEFORE any cache mutation
 // lands: returning an error lets the proposal be rejected as a business
 // error without dirtying the in-memory cache. Categorized as
-// KindInternal — the client can't fix it; the admission side that built
+// proto.KindInternal — the client can't fix it; the admission side that built
 // the plan has the bug.
 type ErrInvalidExecutionPlan struct {
 	Reason_ string
 }
 
 func (e *ErrInvalidExecutionPlan) Error() string       { return "invalid execution plan: " + e.Reason_ }
-func (*ErrInvalidExecutionPlan) Kind() proto.ErrorKind { return KindInternal }
+func (*ErrInvalidExecutionPlan) Kind() proto.ErrorKind { return proto.KindInternal }
 func (*ErrInvalidExecutionPlan) Reason() string        { return ErrReasonInvalidExecutionPlan }
 
 // ErrInvalidCallerAttribution means a write reached admission or the FSM
@@ -1707,7 +1694,7 @@ type ErrInvalidCallerAttribution struct {
 func (e *ErrInvalidCallerAttribution) Error() string {
 	return "invalid caller attribution: " + e.Detail
 }
-func (*ErrInvalidCallerAttribution) Kind() proto.ErrorKind { return KindInternal }
+func (*ErrInvalidCallerAttribution) Kind() proto.ErrorKind { return proto.KindInternal }
 
 // ErrExecutionPlanTooLarge is raised by plan.Builder.Build when the
 // aggregated ExecutionPlan exceeds the configured cap. The cap is a
@@ -1715,7 +1702,7 @@ func (*ErrInvalidCallerAttribution) Kind() proto.ErrorKind { return KindInternal
 // scripts, or a malicious payload) that would otherwise force NewScope
 // to allocate proportionally-large coverage slices on the apply path.
 //
-// Categorized as KindValidation — the client can shrink the request
+// Categorized as proto.KindValidation — the client can shrink the request
 // (split the script, reduce the touched accounts) and retry.
 type ErrExecutionPlanTooLarge struct {
 	Size  int
@@ -1725,5 +1712,5 @@ type ErrExecutionPlanTooLarge struct {
 func (e *ErrExecutionPlanTooLarge) Error() string {
 	return fmt.Sprintf("execution plan too large: %d attributes (limit %d)", e.Size, e.Limit)
 }
-func (*ErrExecutionPlanTooLarge) Kind() proto.ErrorKind { return KindValidation }
+func (*ErrExecutionPlanTooLarge) Kind() proto.ErrorKind { return proto.KindValidation }
 func (*ErrExecutionPlanTooLarge) Reason() string        { return ErrReasonExecutionPlanTooLarge }
