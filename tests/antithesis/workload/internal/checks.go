@@ -26,25 +26,25 @@ func CheckAccountVolumes(volumes []*commonpb.AccountVolume, details Details) {
 		vol := entry.GetVolumes()
 		d := details.With(Details{"asset": entry.GetAsset(), "color": entry.GetColor()})
 		if vol == nil || vol.GetInput() == nil || vol.GetOutput() == nil || vol.GetBalance() == nil {
-			assert.Always(false, "account volume entry has missing required fields", d)
+			assert.Unreachable("account volume entry has missing required fields", d)
 
 			continue
 		}
 		input, err := vol.GetInput().ToBigInt()
 		if err != nil {
-			assert.Always(false, "account volume input is invalid", d.With(Details{"error": err.Error()}))
+			assert.Unreachable("account volume input is invalid", d.With(Details{"error": err.Error()}))
 
 			continue
 		}
 		output, err := vol.GetOutput().ToBigInt()
 		if err != nil {
-			assert.Always(false, "account volume output is invalid", d.With(Details{"error": err.Error()}))
+			assert.Unreachable("account volume output is invalid", d.With(Details{"error": err.Error()}))
 
 			continue
 		}
 		balance, err := vol.GetBalance().ToBigInt()
 		if err != nil {
-			assert.Always(false, "account volume balance is invalid", d.With(Details{"error": err.Error()}))
+			assert.Unreachable("account volume balance is invalid", d.With(Details{"error": err.Error()}))
 
 			continue
 		}
@@ -63,19 +63,19 @@ func CheckPostCommitVolumes(pcv *commonpb.PostCommitVolumes, details Details) {
 			vol := entry.GetVolumes()
 			d := details.With(Details{"account": account, "asset": entry.GetAsset(), "color": entry.GetColor()})
 			if vol == nil || vol.GetInput() == nil || vol.GetOutput() == nil {
-				assert.Always(false, "post-commit volume entry has missing required fields", d)
+				assert.Unreachable("post-commit volume entry has missing required fields", d)
 
 				continue
 			}
 			input, err := vol.GetInput().ToBigInt()
 			if err != nil {
-				assert.Always(false, "post-commit volume input is invalid", d.With(Details{"error": err.Error()}))
+				assert.Unreachable("post-commit volume input is invalid", d.With(Details{"error": err.Error()}))
 
 				continue
 			}
 			output, err := vol.GetOutput().ToBigInt()
 			if err != nil {
-				assert.Always(false, "post-commit volume output is invalid", d.With(Details{"error": err.Error()}))
+				assert.Unreachable("post-commit volume output is invalid", d.With(Details{"error": err.Error()}))
 
 				continue
 			}
