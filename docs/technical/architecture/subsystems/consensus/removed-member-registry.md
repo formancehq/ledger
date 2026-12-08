@@ -231,8 +231,7 @@ they can represent a later committed add awaiting WAL snapshot catch-up.
 |---|---|---|
 | in-memory `ApplyConfChange` and atomic snapshot-file replacement | ConfState unchanged; peer still voter. A returned persistence error fail-stops the running node and fails queued work. | Restart reconstructs the old membership; the reduced live quorum is never used by a continuing node. |
 | snapshot-file replacement and WAL snapshot-record write | The replacement file contains the reduced ConfState at the snapshot's existing term/index. A record-write error still fail-stops the node and skips peer cleanup. | Restart may reconstruct the new membership from the durable replacement file; no contradictory process continues serving. |
-| WAL write and Pebble batch | ConfState says "removed"; peer row still present; `RemovedMembers` empty; force-removal intent identifies the removed instance. | A batch failure stops the serving node. Restart writes the marked tombstone before admitting joins; failed repair prevents startup. |
-| Pebble batch and Pebble WAL sync | The batch may be lost after power failure, leaving the intent. | Restart repeats the repair before admission. A returned sync error fail-stops the node. |
+| durable ConfState and synchronized Pebble batch | ConfState says "removed"; the peer row may still be present, `RemovedMembers` may be empty, and the durable intent identifies the removed instance. | A batch write or sync failure stops the serving node. After an interrupted or failed commit, restart uses the intent to repair any missing peer deletion and tombstone before admission; failed repair prevents startup. |
 
 The intent is a dedicated Pebble key, separate from the replaceable peer row.
 Its write and WAL sync precede the live Raft mutation. Tombstone, peer deletion,

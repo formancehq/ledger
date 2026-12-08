@@ -103,9 +103,9 @@ WaitLeaderReady. It shares the membership coordinator with activation and
 serializes peer removal with final proposal admission. Previously admitted
 proposals may commit after the removal.
 Trace its synced Pebble force-removal intent before the live tracker mutation,
-then the snapshot-file replacement, WAL snapshot record, atomic Pebble peer
-deletion/tombstone/intent-deletion batch, and final Pebble WAL sync. A failed
-batch or sync must stop the process; restart repairs the named identity if
+then the snapshot-file replacement, WAL snapshot record, and synchronized
+Pebble peer-deletion/tombstone/intent-deletion batch. A failed batch write or
+sync must stop the process; restart repairs the named identity if
 durable ConfState excludes it, or clears an aborted intent if it includes it. A snapshot ConfState that
 lags a later committed add must not cause an unmarked peer to be tombstoned.
 Compare the old and fresh identities at the reused ordinal after restart.
@@ -220,8 +220,8 @@ documented preconditions and the exact sequence:
 2. leader-local live `ApplyConfChange`;
 3. durable snapshot-file replacement and WAL snapshot-record update for the
    reduced `ConfState`;
-4. atomic peer deletion, tombstone write, and intent deletion in Pebble,
-   followed by Pebble WAL sync;
+4. atomic peer deletion, tombstone write, and intent deletion in one
+   synchronized Pebble batch;
 5. follower convergence through a later Raft snapshot.
 
 At each injectable failure, compare live state, snapshot-file authority, WAL
