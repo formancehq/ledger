@@ -120,12 +120,14 @@ reads — not that the gate catches it afterwards. Reaching the gate for this ca
 is itself the finding, because the gate's documented meaning is an admission bug.
 
 The ordering half of that chain holds for a revert's always-declared target
-and for Numscript's individually bound resolution inputs. Numscript checks each
-declared balance or metadata value before re-resolution can follow changed
+and for Numscript's cumulative distinct-input digests. Admission stores a new
+digest only when a query batch discovers a key; apply compares new digests and
+checks repeated values before re-resolution can follow changed
 metadata to an undeclared key. A shifted value must be retryable; a matching
-observation followed by an undeclared read must remain fatal. Older committed
-orders without individual observations retain their historical aggregate-hash
-behavior on replay. Exercise both paths and a successful second admission; see
+checkpoint prefix followed by an undeclared read must remain fatal. Older
+committed orders retain their individual-observation or aggregate-hash
+behavior on replay. Exercise all paths, repeated and batched reads, and a
+successful second admission; see
 [preload.md](../architecture/subsystems/fsm/preload.md#coverage-derived-from-a-read-must-bind-that-read).
 
 The comparison also sits behind, not in front of, the handler's existing checks

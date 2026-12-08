@@ -98,15 +98,15 @@ An observation can be wrong by the time apply runs. Admission reads the local st
 
 Re-deriving from an already-declared key is what keeps this from widening the read horizon: a revert's `TransactionState` is declared unconditionally by `addTransactionTargetNeeds`, so the comparison needs no new coverage and always runs before the volume reads.
 
-Numscript binds its resolved inputs in `OrderTechnical.inputs_resolution_hash`
-and, for new orders, as individual `input_observations`. Apply checks the
-observed values through the per-order gated Scope before re-resolution. All
-their keys were read and declared by admission, so a changed metadata value
-returns retryable stale before resolution can follow it to an undeclared
-account. With matching observations, a later coverage miss is a genuine
-under-declaration and remains fatal. Orders committed before the individual
-observations existed keep the aggregate-hash path on replay. A fixed,
-always-declared key such as a revert target uses its own digest check.
+New Numscript orders bind resolved inputs as cumulative `input_checkpoints`
+when a query batch adds a distinct input. Apply compares each new digest and
+checks repeated values through the per-order gated Scope before the next
+dependent query. A changed metadata value returns retryable stale
+before resolution can follow it to an undeclared account. With matching
+checkpoints, a later coverage miss is a genuine under-declaration and remains
+fatal. Older orders retain their individual `input_observations` or
+aggregate-hash path on replay. A fixed, always-declared key such as a revert
+target uses its own digest check.
 
 Rejecting on mismatch is not the same as tolerating an under-declaration. A coverage miss must stay what [coverage-gate.md](coverage-gate.md) says it is — an admission bug — so the observation check runs *before* the gate can fire for this cause, and never in place of it.
 

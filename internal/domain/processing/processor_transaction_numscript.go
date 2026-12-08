@@ -28,26 +28,25 @@ type numscriptPostingProducer struct {
 	// stale-inputs check re-resolves against. Empty means nothing to check.
 	inputsResolutionHash []byte
 	inputObservations    []*raftcmdpb.InputObservation
+	inputCheckpoints     [][]byte
 }
 
 func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, force bool, script *commonpb.Script) (*produceResult, domain.Describable) {
 	if script == nil || script.GetPlain() == "" {
 		return nil, domain.ErrScriptRequired
 	}
-	if err := p.checkInputObservations(s, ledgerName, force); err != nil {
-		return nil, err
+	if len(p.inputCheckpoints) == 0 {
+		if err := p.checkInputObservations(s, ledgerName, force); err != nil {
+			return nil, err
+		}
 	}
 
-	// Stale-inputs check: admission bound the balance/metadata values its
-	// dependency resolution read into OrderTechnical.inputs_resolution_hash
-	// (staged on p.inputsResolutionHash by the dispatcher). Re-resolve
-	// here against the coverage-gated Scope (preloaded cache values only — no
-	// Pebble reads, invariant #3) and compare. A mismatch means an input value
-	// changed between admission and apply, so the preloaded key set may be
-	// wrong; reject with the retryable ErrStaleInputsResolution so the client
-	// re-admits against the new values. An empty stored hash means admission's
-	// resolution read nothing to bind (fully static script) — nothing to check.
-	if expected := p.inputsResolutionHash; len(expected) > 0 {
+	// Re-resolve against the coverage-gated Scope (preloaded cache values only).
+	// New orders compare their cumulative distinct-input digest after each query
+	// batch and before the next dependent
+	// query; older orders compare their aggregate hash after resolution. A
+	// mismatch is retryable so admission can rebuild the dependency coverage.
+	if expected := p.inputsResolutionHash; len(expected) > 0 || len(p.inputCheckpoints) > 0 {
 		// Parse the script (uses cache to avoid re-parsing): dependency
 		// re-resolution walks the AST; execution below runs the VM.
 		parsed, err := p.cache.GetOrParse(script.GetPlain())
@@ -59,14 +58,26 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		maps.Copy(vars, script.GetVars())
 
 		valueSource := &scopeValueSource{store: s, ledgerName: ledgerName}
-		recording := numscript.NewRecordingStore(numscript.NewStore(valueSource, force), force)
+		var recording *numscript.RecordingStore
 
 		// SafeResolveDependencies recovers panics from the numscript library so a
 		// crafted input can never escape onto the deterministic Raft apply loop
 		// (which has no recover of its own) — an escaped panic would crash and
 		// could diverge nodes. Not every resolve error is a stale input, so the
 		// three failure classes are triaged below.
-		if _, resolveErr := numscript.SafeResolveDependencies(parsed, context.Background(), vars, recording); resolveErr != nil {
+		var resolver numscriptlib.Store
+		var checkpointing *numscript.CheckpointStore
+		if len(p.inputCheckpoints) > 0 {
+			checkpointing = numscript.NewCheckpointStore(numscript.NewStore(valueSource, force), p.inputCheckpoints, force)
+			resolver = checkpointing
+		} else {
+			recording = numscript.NewRecordingStore(numscript.NewStore(valueSource, force), force)
+			resolver = recording
+		}
+		if _, resolveErr := numscript.SafeResolveDependencies(parsed, context.Background(), vars, resolver); resolveErr != nil {
+			if errors.Is(resolveErr, domain.ErrStaleInputsResolution) {
+				return nil, domain.ErrStaleInputsResolution
+			}
 			// (1) A recovered panic is a "should not happen" (invariant #7) and
 			// must surface loudly, NOT be softened to stale.
 			if numscript.IsPanic(resolveErr) {
@@ -87,10 +98,10 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			// so this file need not import internal/infra/state (which imports
 			// processing — import cycle).
 			//
-			// New orders check each declared observation before re-resolution, so a
-			// changed value has already returned retryable stale. A coverage miss
-			// here is an under-declaration. Older entries without observations keep
-			// their historical classification during replay.
+			// New orders check each completed query batch before another dependent
+			// query, so a changed value has already returned retryable stale. A
+			// coverage miss here is an under-declaration. Older entries retain their
+			// historical classification during replay.
 			// Return the extracted violation rather than resolveErr: today
 			// convertNumscriptError has already flattened the chain to the bare
 			// Describable, so the two are the same value — but that flattening
@@ -107,7 +118,11 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			return nil, domain.ErrStaleInputsResolution
 		}
 
-		if !bytes.Equal(expected, recording.Hash()) {
+		if checkpointing != nil {
+			if err := checkpointing.Complete(); err != nil {
+				return nil, domain.ErrStaleInputsResolution
+			}
+		} else if !bytes.Equal(expected, recording.Hash()) {
 			return nil, domain.ErrStaleInputsResolution
 		}
 	}

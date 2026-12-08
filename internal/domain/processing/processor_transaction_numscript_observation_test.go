@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"context"
 	"math/big"
 	"testing"
 
@@ -35,14 +36,32 @@ func (s redirectedSource) Metadata(account, key string) (string, bool, error) {
 	return "", false, nil
 }
 
-func discoverRedirected(t *testing.T, account string) *numscript.DiscoveryResult {
+type redirectedDiscoveryResult struct {
+	*numscript.DiscoveryResult
+
+	InputsHash   []byte
+	Observations []*raftcmdpb.InputObservation
+}
+
+func discoverRedirected(t *testing.T, account string) *redirectedDiscoveryResult {
 	t.Helper()
 	discovered, err := numscript.DiscoverNumscriptDependencies(
 		numscript.NewNumscriptCache(16), redirectedScript, nil, "test", redirectedSource{account}, false,
 	)
 	require.NoError(t, err)
 
-	return discovered
+	cache := numscript.NewNumscriptCache(16)
+	parsed, parseErr := cache.GetOrParse(redirectedScript)
+	require.NoError(t, parseErr)
+	recording := numscript.NewRecordingStore(numscript.NewStore(redirectedSource{account}, false), false)
+	_, resolveErr := numscript.SafeResolveDependencies(parsed, context.Background(), nil, recording)
+	require.NoError(t, resolveErr)
+
+	return &redirectedDiscoveryResult{
+		DiscoveryResult: discovered,
+		InputsHash:      recording.Hash(),
+		Observations:    recording.Observations(),
+	}
 }
 
 func TestNumscriptObservation_MetadataRedirectRetriesAndReadmits(t *testing.T) {
@@ -115,6 +134,50 @@ func TestNumscriptObservation_UnchangedInputKeepsCoverageMissFatal(t *testing.T)
 	producer.inputObservations = first.Observations
 	_, err := producer.produceExecution(store, "test", false, &commonpb.Script{Plain: redirectedScript})
 	require.Equal(t, 2, reads, "the observation must succeed before re-resolution reaches the coverage miss")
+	require.NotErrorIs(t, err, domain.ErrStaleInputsResolution)
+	var describable domain.UncommittedFailure
+	require.ErrorAs(t, err, &describable)
+	require.Equal(t, domain.ErrReasonCoverageMiss, describable.Reason())
+}
+
+func TestNumscriptCheckpoint_MetadataRedirectStopsBeforeUndeclaredBalance(t *testing.T) {
+	t.Parallel()
+	first := discoverRedirected(t, "treasury")
+	require.NotEmpty(t, first.Checkpoints)
+	ctrl := gomock.NewController(t)
+	store := NewMockScope(ctrl)
+	metadata, _ := stubsFor(store).accountMetadataStubFor(store)
+	metadata.onGet(func(domain.MetadataKey) (commonpb.MetadataValueReader, error) {
+		return commonpb.NewStringValue("reserve").AsReader(), nil
+	})
+	volumes := setupVolumesStub(store)
+	volumes.onGet(func(domain.VolumeKey) (raftcmdpb.VolumePairReader, error) {
+		t.Fatal("changed metadata must stop resolution before a balance read")
+
+		return nil, nil
+	})
+	producer := newNumscriptProducer()
+	producer.inputCheckpoints = first.Checkpoints
+	_, err := producer.produceExecution(store, "test", false, &commonpb.Script{Plain: redirectedScript})
+	require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
+}
+
+func TestNumscriptCheckpoint_MatchingPrefixKeepsCoverageMissFatal(t *testing.T) {
+	t.Parallel()
+	first := discoverRedirected(t, "treasury")
+	ctrl := gomock.NewController(t)
+	store := NewMockScope(ctrl)
+	metadata, _ := stubsFor(store).accountMetadataStubFor(store)
+	metadata.onGet(func(domain.MetadataKey) (commonpb.MetadataValueReader, error) {
+		return commonpb.NewStringValue("treasury").AsReader(), nil
+	})
+	volumes := setupVolumesStub(store)
+	volumes.onGet(func(domain.VolumeKey) (raftcmdpb.VolumePairReader, error) {
+		return nil, coverageMissDescribable{}
+	})
+	producer := newNumscriptProducer()
+	producer.inputCheckpoints = first.Checkpoints
+	_, err := producer.produceExecution(store, "test", false, &commonpb.Script{Plain: redirectedScript})
 	require.NotErrorIs(t, err, domain.ErrStaleInputsResolution)
 	var describable domain.UncommittedFailure
 	require.ErrorAs(t, err, &describable)

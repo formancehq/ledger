@@ -297,8 +297,12 @@ type OrderTechnical struct {
 	// an undeclared key. Absent on orders committed before this format existed;
 	// those retain the inputs_resolution_hash comparison.
 	InputObservations []*InputObservation `protobuf:"bytes,5,rep,name=input_observations,json=inputObservations,proto3" json:"input_observations,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Cumulative digests of distinct inputs when a Numscript query batch adds a
+	// new key. New orders use these to detect changed inputs before following an
+	// undeclared key; older orders retain their existing observation format.
+	InputCheckpoints [][]byte `protobuf:"bytes,6,rep,name=input_checkpoints,json=inputCheckpoints,proto3" json:"input_checkpoints,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *OrderTechnical) Reset() {
@@ -362,6 +366,13 @@ func (x *OrderTechnical) GetRevertTargetDigest() []byte {
 func (x *OrderTechnical) GetInputObservations() []*InputObservation {
 	if x != nil {
 		return x.InputObservations
+	}
+	return nil
+}
+
+func (x *OrderTechnical) GetInputCheckpoints() [][]byte {
+	if x != nil {
+		return x.InputCheckpoints
 	}
 	return nil
 }
@@ -6022,13 +6033,14 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderH\x00R\fledgerScoped\x12>\n" +
 	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderH\x00R\fsystemScoped\x122\n" +
 	"\ttechnical\x18\x03 \x01(\v2\x14.raft.OrderTechnicalR\ttechnicalB\x06\n" +
-	"\x04type\"\x95\x02\n" +
+	"\x04type\"\xc2\x02\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x124\n" +
 	"\x16inputs_resolution_hash\x18\x02 \x01(\fR\x14inputsResolutionHash\x12/\n" +
 	"\x13preload_unavailable\x18\x03 \x01(\bR\x12preloadUnavailable\x120\n" +
 	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\x12E\n" +
-	"\x12input_observations\x18\x05 \x03(\v2\x16.raft.InputObservationR\x11inputObservations\"\xa5\x01\n" +
+	"\x12input_observations\x18\x05 \x03(\v2\x16.raft.InputObservationR\x11inputObservations\x12+\n" +
+	"\x11input_checkpoints\x18\x06 \x03(\fR\x10inputCheckpoints\"\xa5\x01\n" +
 	"\x10InputObservation\x12\x1a\n" +
 	"\bmetadata\x18\x01 \x01(\bR\bmetadata\x12\x18\n" +
 	"\aaccount\x18\x02 \x01(\tR\aaccount\x12\x14\n" +

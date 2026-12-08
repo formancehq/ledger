@@ -126,6 +126,7 @@ type OrderTechnicalReader interface {
 	GetPreloadUnavailable() bool
 	GetRevertTargetDigest() []byte
 	GetInputObservations() InputObservationListReader
+	GetInputCheckpoints() [][]byte
 	Mutate() *OrderTechnical
 }
 
@@ -149,6 +150,18 @@ func (r *orderTechnicalReadonly) GetRevertTargetDigest() []byte {
 
 func (r *orderTechnicalReadonly) GetInputObservations() InputObservationListReader {
 	return NewInputObservationListReader((*OrderTechnical)(r).GetInputObservations())
+}
+
+func (r *orderTechnicalReadonly) GetInputCheckpoints() [][]byte {
+	src := (*OrderTechnical)(r).GetInputCheckpoints()
+	if src == nil {
+		return nil
+	}
+	out := make([][]byte, len(src))
+	for i, b := range src {
+		out[i] = bytes.Clone(b)
+	}
+	return out
 }
 
 func (r *orderTechnicalReadonly) Mutate() *OrderTechnical {

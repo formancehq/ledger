@@ -11,6 +11,14 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 )
 
+func finalCheckpoint(result *DiscoveryResult) []byte {
+	if len(result.Checkpoints) == 0 {
+		return nil
+	}
+
+	return result.Checkpoints[len(result.Checkpoints)-1]
+}
+
 // sourceSpec is a value-driven builder for the ValueSource seam. Numscript
 // resolution calls Balance / Metadata an interpreter-decided number of times in
 // an interpreter-decided order, so behaviour-verifying expectations are the
@@ -210,7 +218,7 @@ func TestDiscover_UnboundedWorldSourceIsWriteNotRead(t *testing.T) {
 		"world is unbounded — its balance is never read")
 	require.Contains(t, result.WriteVolumes, volKey("world", "USD/2"))
 	require.Contains(t, result.WriteVolumes, volKey("alice", "USD/2"))
-	require.Nil(t, result.InputsHash, "a fully-static, unbounded-source script reads nothing")
+	require.Nil(t, finalCheckpoint(result), "a fully-static, unbounded-source script reads nothing")
 }
 
 // TestDiscover_BoundedSourceIsRead pins CM-206: a bounded source's balance is
@@ -228,9 +236,9 @@ func TestDiscover_BoundedSourceIsRead(t *testing.T) {
 	require.Contains(t, result.WriteVolumes, volKey("out", "USD/2"))
 	// A plain bounded source is a read *dependency* (preload) but its value does
 	// not influence which keys are discovered, so it is not a hashed input:
-	// InputsHash covers only values that determined the resolution (meta(),
+	// The checkpoints cover only values that determined the resolution (meta(),
 	// balance() in vars/caps), not every preloaded balance.
-	require.Nil(t, result.InputsHash,
+	require.Nil(t, finalCheckpoint(result),
 		"a plain bounded source's balance value does not affect resolution")
 }
 
@@ -301,7 +309,7 @@ send [USD/2 100] (
 		"meta() read must be discovered")
 	require.Contains(t, result.WriteVolumes, volKey("orders:done", "USD/2"),
 		"the meta-resolved destination must be discovered as a write")
-	require.NotNil(t, result.InputsHash)
+	require.NotNil(t, finalCheckpoint(result))
 }
 
 // TestDiscover_MultiSend: multiple send blocks are all discovered (no
@@ -351,9 +359,9 @@ send $amt (source = @world destination = @out)
 	r2 := discover(t, script, nil, newFakeSource().withBalance("wallet", "USD/2", 500), false)
 	r3 := discover(t, script, nil, newFakeSource().withBalance("wallet", "USD/2", 999), false)
 
-	require.NotNil(t, r1.InputsHash)
-	require.Equal(t, r1.InputsHash, r2.InputsHash, "same inputs must hash equal")
-	require.NotEqual(t, r1.InputsHash, r3.InputsHash, "a changed read balance must change the hash")
+	require.NotNil(t, finalCheckpoint(r1))
+	require.Equal(t, finalCheckpoint(r1), finalCheckpoint(r2), "same inputs must hash equal")
+	require.NotEqual(t, finalCheckpoint(r1), finalCheckpoint(r3), "a changed read balance must change the hash")
 }
 
 // TestDiscover_HashChangesWithMetadataPresence: a metadata key gaining a value
@@ -373,7 +381,7 @@ send [USD/2 100] (source = @world destination = $dest)
 	rA := discover(t, script, nil, newFakeSource().withMetadata("routing", "destination", "acct:a"), false)
 	rB := discover(t, script, nil, newFakeSource().withMetadata("routing", "destination", "acct:b"), false)
 
-	require.NotEqual(t, rA.InputsHash, rB.InputsHash,
+	require.NotEqual(t, finalCheckpoint(rA), finalCheckpoint(rB),
 		"a changed metadata value must change the hash")
 }
 
@@ -417,10 +425,10 @@ send [USD/2 1] (source = @world destination = @sink)
 
 	require.Contains(t, empty1.ReadMetadata, metaKey("profile", "note"),
 		"the meta() key must be discovered as a read")
-	require.NotNil(t, empty1.InputsHash)
-	require.Equal(t, empty1.InputsHash, empty2.InputsHash,
+	require.NotNil(t, finalCheckpoint(empty1))
+	require.Equal(t, finalCheckpoint(empty1), finalCheckpoint(empty2),
 		"identical present empty-string reads must hash equal")
-	require.NotEqual(t, empty1.InputsHash, nonEmpty.InputsHash,
+	require.NotEqual(t, finalCheckpoint(empty1), finalCheckpoint(nonEmpty),
 		"a present empty string must hash differently from a non-empty value (proving it recorded the real value, not the absent sentinel)")
 }
 
@@ -444,11 +452,11 @@ send $o (source = @world destination = @bob)
 	require.Contains(t, result.ReadVolumes, volKey("carol", "EUR/2"),
 		"overdraft() reads the account balance")
 	require.Contains(t, result.WriteVolumes, volKey("bob", "EUR/2"))
-	require.NotNil(t, result.InputsHash, "the overdraft() balance is a bound input")
+	require.NotNil(t, finalCheckpoint(result), "the overdraft() balance is a bound input")
 
 	// A changed overdraft balance must change the hash (stale detection).
 	other := discover(t, script, nil, newFakeSource().withBalance("carol", "EUR/2", -999), false)
-	require.NotEqual(t, result.InputsHash, other.InputsHash)
+	require.NotEqual(t, finalCheckpoint(result), finalCheckpoint(other))
 }
 
 // TestDiscover_GetAssetDecidesWriteAsset pins that get_asset() — which derives
@@ -473,7 +481,7 @@ send [$a 10] (source = @treasury destination = @out)
 	// The send asset resolved to USD/2 via get_asset — the destination volume is
 	// keyed by that asset, proving get_asset drove the write volume.
 	require.Contains(t, result.WriteVolumes, volKey("out", "USD/2"))
-	require.NotNil(t, result.InputsHash)
+	require.NotNil(t, finalCheckpoint(result))
 }
 
 // TestDiscover_GetAmountReadsBalance pins that get_amount() — deriving a number
@@ -495,10 +503,10 @@ send [USD/2 $n] (source = @world destination = @out)
 	require.Contains(t, result.ReadVolumes, volKey("treasury", "USD/2"),
 		"get_amount()'s backing balance() read must be discovered")
 	require.Contains(t, result.WriteVolumes, volKey("out", "USD/2"))
-	require.NotNil(t, result.InputsHash)
+	require.NotNil(t, finalCheckpoint(result))
 
 	other := discover(t, script, nil, newFakeSource().withBalance("treasury", "USD/2", 1), false)
-	require.NotEqual(t, result.InputsHash, other.InputsHash,
+	require.NotEqual(t, finalCheckpoint(result), finalCheckpoint(other),
 		"a changed source amount balance must change the hash")
 }
 
@@ -520,10 +528,10 @@ set_tx_meta("bal", balance(@treasury, USD/2))
 	require.Contains(t, result.ReadVolumes, volKey("treasury", "USD/2"),
 		"a mid-script balance() read must be discovered")
 	require.Contains(t, result.WriteVolumes, volKey("out", "USD/2"))
-	require.NotNil(t, result.InputsHash)
+	require.NotNil(t, finalCheckpoint(result))
 
 	other := discover(t, script, nil, newFakeSource().withBalance("treasury", "USD/2", 5), false)
-	require.NotEqual(t, result.InputsHash, other.InputsHash,
+	require.NotEqual(t, finalCheckpoint(result), finalCheckpoint(other),
 		"a changed mid-script-read balance must change the hash")
 }
 

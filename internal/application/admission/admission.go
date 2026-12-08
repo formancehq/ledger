@@ -2256,13 +2256,13 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			}
 
 			// Bind the resolved inputs to the order's technical sub-message. The
-			// FSM re-resolves against preloaded values and rejects with
-			// ErrStaleInputsResolution if the hash differs (inputs changed between
-			// admission and apply). Nil for fully-static scripts (nothing read) —
-			// the FSM then skips the check. Technical is created nil-safely and
-			// shared with the coverage-bits pass (order-independent).
-			orderTechnical(order).InputsResolutionHash = discovered.InputsHash
-			orderTechnical(order).InputObservations = discovered.Observations
+			// FSM re-resolves against preloaded values and checks each query-batch
+			// checkpoint before the next dependent query. New orders do not need
+			// the historical aggregate hash; static scripts carry no checkpoints.
+			// Technical is shared with the coverage-bits pass.
+			orderTechnical(order).InputsResolutionHash = nil
+			orderTechnical(order).InputObservations = nil
+			orderTechnical(order).InputCheckpoints = discovered.Checkpoints
 
 			// Fold this script's effects into the batch accumulator so a later
 			// order in the same atomic batch resolves against them (EN-1406 P1-1).

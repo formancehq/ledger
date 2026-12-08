@@ -60,6 +60,8 @@ type Context struct {
 	// InputObservations permit a value-shift check before re-resolution follows
 	// changed metadata to a key absent from this order's coverage.
 	InputObservations []*raftcmdpb.InputObservation
+	// InputCheckpoints are cumulative digests of admission's distinct inputs.
+	InputCheckpoints [][]byte
 
 	// RevertTargetDigest is the admission-derived digest of what the revert
 	// target looked like when admission declared THIS order's volume coverage
@@ -527,6 +529,8 @@ func HashOrders(orders []*raftcmdpb.Order) []byte {
 //     preload/staleness hint, not logical identity.
 //   - input_observations: individual admission-time values used to detect a
 //     changed dependency before re-resolution follows it to an undeclared key.
+//   - input_checkpoints: cumulative admission-time distinct-input digests used
+//     by new orders to detect a change before the next dependent query.
 //   - preload_unavailable: an admission-forwarding marker, never logical identity.
 //   - revert_target_digest: what admission observed of the revert target when it
 //     derived that order's volume coverage. The same revert re-admitted against a
@@ -595,6 +599,7 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 	// CreateTransactionOrder.
 	ctx.InputsResolutionHash = order.GetTechnical().GetInputsResolutionHash()
 	ctx.InputObservations = order.GetTechnical().GetInputObservations()
+	ctx.InputCheckpoints = order.GetTechnical().GetInputCheckpoints()
 	ctx.RevertTargetDigest = order.GetTechnical().GetRevertTargetDigest()
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.
 	ctx.Boundaries = nil

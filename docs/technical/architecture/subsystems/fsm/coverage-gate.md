@@ -80,12 +80,15 @@ Both are catastrophic for an FSM that is supposed to be a pure function of its d
 A stale admission observation is not one, and must never reach the gate. When a producer derives coverage from a read rather than from request data — a revert's volume keys come from the stored target, not from the request — the declaration is only as good as what the producer saw. Admission reads the local store with no read barrier, so a target that is committed but not yet applied there reads as absent and the order declares no volume keys, while apply reads the real postings.
 
 Numscript dependency resolution has the same boundary: a metadata value may
-select an account whose balance was not declared when admission ran. The order
-carries individual value observations, and apply compares each declared input
-through this gated Scope before re-running resolution. A shift returns retryable
-`STALE_INPUTS_RESOLUTION`; an undeclared read after matching observations is a
-real contract violation. Orders committed before this format retain their
-historical aggregate-hash behavior during replay.
+select an account whose balance was not declared when admission ran. New orders
+carry cumulative digests of distinct typed inputs. Admission adds a digest only
+after a query batch discovers a new key. Apply compares each new digest and
+checks repeated values before allowing the resolver to make its next dependent
+query. A shift returns retryable `STALE_INPUTS_RESOLUTION`; an undeclared read
+after matching checkpoints is a real contract violation. Older orders retain
+their per-input observations or aggregate-hash behavior during replay. The
+sequence of newly discovered distinct input sets must remain deterministic
+for an order's lifetime.
 
 Left alone that trips the gate, which would report a legitimate revert as a server defect. The producer therefore binds its observation (`OrderTechnical.revert_target_digest`) and the handler re-derives it, from state it is already authorized to read, *before* performing the dependent reads: `processRevertTransaction` compares digests before building the reversed postings. See [preload.md](preload.md#coverage-derived-from-a-read-must-bind-that-read) and the [revert-target observation](../admission/README.md#revert-target-observation).
 

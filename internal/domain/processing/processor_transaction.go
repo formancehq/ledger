@@ -169,6 +169,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			assetCache:           ctx.AssetCache,
 			inputsResolutionHash: ctx.InputsResolutionHash,
 			inputObservations:    ctx.InputObservations,
+			inputCheckpoints:     ctx.InputCheckpoints,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)
 	} else {
