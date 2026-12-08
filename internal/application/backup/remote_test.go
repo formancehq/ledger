@@ -672,6 +672,35 @@ func TestCoordinatorOwnsLeaseDuringSlowPreparedManifestRead(t *testing.T) {
 	})
 }
 
+func TestCoordinatorPublishesAfterTransientPreparedManifestRead(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		dst := testDestination()
+		base := newRemoteStorage()
+		hash := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		key := backupinfra.CheckpointFileKey(dst.GetBucketId(), "000010.sst", hash)
+		require.NoError(t, base.PutFile(t.Context(), key, bytes.NewReader(nil), 0))
+		manifest := &backupinfra.Manifest{Checkpoint: &backupinfra.CheckpointManifest{LastAppliedIndex: 7, Files: map[string]backupinfra.CheckpointFile{"000010.sst": {Key: key, Size: 0}}}}
+		result := &backupinfra.Result{LastAppliedIndex: 7, TotalFiles: 1}
+		state := &remoteJobState{}
+		registry := NewExecutorRegistry()
+		storage := &flakyPreparedReads{remoteStorage: base, failGet: true}
+		proposer := &remoteProposer{state: state, storage: base, bucketID: dst.GetBucketId(), manifest: manifest, result: result, storeIncarnation: "incarnation"}
+		o := NewOrchestrator(proposer, nil, logging.Testing(), 1, registry, state, nil)
+		o.OnLeadershipChange(true)
+		got, err := o.runFullOnce(t.Context(), dst, storage, storage, &backupinfra.Manifest{}, "", 2, nil)
+		require.NoError(t, err)
+		require.Equal(t, result, got)
+		require.Equal(t, 2, storage.reads, "the coordinator retries the failed prepared-manifest GET after lease takeover")
+		require.Len(t, proposer.orders, 3)
+		require.NotNil(t, proposer.orders[1].GetPublishIntent())
+		require.NotNil(t, proposer.orders[2].GetComplete())
+		published, err := backupinfra.ReadManifest(t.Context(), base, backupinfra.ManifestKey(dst.GetBucketId()))
+		require.NoError(t, err)
+		require.Equal(t, result.LastAppliedIndex, published.Checkpoint.LastAppliedIndex)
+	})
+}
+
 func TestAzureRemoteStartCarriesTypedCredentials(t *testing.T) {
 	t.Parallel()
 	dst := &raftcmdpb.BackupDestination{BucketId: "bucket-test", Target: &raftcmdpb.BackupDestination_Azure{
