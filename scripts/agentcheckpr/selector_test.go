@@ -46,7 +46,6 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		name           string
 		basePaths      []string
 		paths          []string
-		deletedPaths   []string
 		renames        [][2]string
 		leaveUntracked bool
 		expected       []string
@@ -55,18 +54,6 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			name:     "documentation only",
 			paths:    []string{"docs/example.md"},
 			expected: []string{"agent-check"},
-		},
-		{
-			name:         "delete TODO",
-			basePaths:    []string{"TODO"},
-			deletedPaths: []string{"TODO"},
-			expected:     []string{"agent-check"},
-		},
-		{
-			name:         "delete Codecov config",
-			basePaths:    []string{"codecov.yml"},
-			deletedPaths: []string{"codecov.yml"},
-			expected:     []string{"agent-check"},
 		},
 		{
 			name:     "dashboard source only",
@@ -211,9 +198,6 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 
 			for _, path := range testCase.paths {
 				writeTestFile(t, repository, path)
-			}
-			for _, path := range testCase.deletedPaths {
-				runGit(t, repository, "rm", "--", path)
 			}
 			for _, rename := range testCase.renames {
 				destination := filepath.Join(repository, filepath.FromSlash(rename[1]))

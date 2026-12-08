@@ -235,10 +235,9 @@ from other packages. HTTP paths still select Schemathesis. The focused Go path
 adds dashboard checks only when the diff also includes dashboard inputs or
 outputs. Schema, operator, toolchain, shared interfaces, and other paths that
 already require broader validation keep those checks.
-`TODO` and `codecov.yml` changes require the baseline only. Dashboard Jsonnet
-inputs and rendered dashboards select `test-dashboards` plus the baseline when
-no other change requires full normalization. A mixed diff that requires
-`just pre-commit` gets the dashboard checks through that recipe.
+Dashboard Jsonnet inputs and rendered dashboards select `test-dashboards` plus
+the baseline when no other change requires full normalization. A mixed diff
+that requires `just pre-commit` gets the dashboard checks through that recipe.
 Changes under `tools/` select pre-commit. That recipe runs tests for the
 `protoc-gen-reader`, `protoc-gen-rpcauth`, and `buf-plugin-ledger` nested Go
 modules in the pinned Nix environment. The baseline inventory gate checks that

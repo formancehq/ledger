@@ -133,7 +133,7 @@ classify_path() {
     esac
 
     case "$path" in
-        docs/*|README.md|CONTRIBUTING.md|LICENSE|LICENSE.md|TODO|codecov.yml)
+        docs/*|README.md|CONTRIBUTING.md|LICENSE|LICENSE.md)
             return
             ;;
         misc/devenv/monitoring-dashboards/jsonnet/*|misc/devenv/monitoring-dashboards/config/dashboards/*)
