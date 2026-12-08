@@ -23,7 +23,7 @@ func TestSinkConfigGeneratedOneofPresence(t *testing.T) {
 	require.Equal(t, "type", fieldErr.Path)
 	require.Equal(t, "required_oneof", fieldErr.Rule)
 	require.Equal(t, "SINK_CONFIG_INCOMPLETE", fieldErr.Code)
-	require.True(t, errors.Is(err, ErrSinkConfigIncomplete))
+	require.True(t, errors.Is(err, validationCode("SINK_CONFIG_INCOMPLETE")))
 
 	config.Type = &commonpb.SinkConfig_Http{Http: &commonpb.HttpSinkConfig{}}
 	require.NoError(t, config.ValidateInput())
