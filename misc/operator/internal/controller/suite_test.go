@@ -210,9 +210,10 @@ func newCredentialsWithAdditional(name string, scopes []string, matchLabels map[
 // Right after Create, the Cluster controller writes the finalizer, the
 // generated cluster ID and status in quick succession; on a loaded runner that
 // burst outlasts retry.DefaultRetry (~50ms) and the test sees a Conflict
-// instead of the admission result it asserts. This budget spans several
-// seconds.
-var clusterUpdateBackoff = wait.Backoff{Steps: 20, Duration: 10 * time.Millisecond, Factor: 1.5, Jitter: 0.1, Cap: 500 * time.Millisecond}
+// instead of the admission result it asserts. The interval is fixed: a Cap on
+// wait.Backoff zeroes the remaining steps once it is reached, which would end
+// the retries long before the intended budget of about five seconds.
+var clusterUpdateBackoff = wait.Backoff{Steps: 100, Duration: 50 * time.Millisecond, Factor: 1, Jitter: 0.1}
 
 // updateCluster re-reads the Cluster and applies mutate until the update is
 // not rejected by an optimistic-concurrency conflict. It returns the final
