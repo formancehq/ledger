@@ -85,6 +85,13 @@ gate. Replay the committed registration and revocation orders and compare the
 resulting key state and audit evidence with uninterrupted execution. Test that
 unsupported algorithms remain unavailable for new admission.
 
+Committed-history replay must retain the released signature sub-payload
+preimage for proposals without `SignedAuditAlgorithm`, including an opaque
+algorithm selector copied by an old leader. A marked proposal binds a nonzero
+selector in that sub-payload; Ed25519 adds no selector. The marker is included
+in the full audit hash preimage through the capability declaration. Compare
+audit evidence for marked and unmarked proposals separately after restore.
+
 For decodable rows, recovery and listing reject a key ID present under both
 prefixes. A malformed legacy row is reported and skipped before duplicate
 detection; a same-ID versioned row can be returned. Treat this as altered
