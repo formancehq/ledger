@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
@@ -83,16 +84,13 @@ var _ = Describe("Query Checkpoints (frozen read index completeness)", Ordered, 
 		Expect(err).To(Succeed())
 		wantTxIDs = transactionIDs(txs)
 		Expect(wantTxIDs).To(HaveLen(txCount / 8))
+
+		cpID, _, err = actions.CreateQueryCheckpoint(ctx, leader)
+		Expect(err).To(Succeed())
 	})
 
 	AfterAll(func() {
 		testutil.StopServers(ctx, servers)
-	})
-
-	It("creates the checkpoint", func() {
-		id, _, err := actions.CreateQueryCheckpoint(ctx, servers[*leaderID-1].Client)
-		Expect(err).To(Succeed())
-		cpID = id
 	})
 
 	It("serves every pre-checkpoint log through the checkpoint on every replica", func() {
@@ -116,12 +114,23 @@ var _ = Describe("Query Checkpoints (frozen read index completeness)", Ordered, 
 	})
 
 	// A follower that loses its main-store half while still at the checkpoint's
-	// applied index rebuilds it during startup recovery. The cluster is idle
-	// here, so the restarted follower's live store is exactly that state.
+	// applied index rebuilds it during startup recovery. Select its current
+	// Raft role: leadership may have changed since SetupMultiNodeCluster.
 	It("rebuilds a follower's missing main store on restart", func() {
-		follower := servers[*leaderID%uint64(countInstances)]
+		var follower *testutil.ServiceWithClient
+		Eventually(func(g Gomega) {
+			for i, node := range servers {
+				state, err := node.ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{NodeId: uint64(i + 1)})
+				g.Expect(err).To(Succeed())
+				if state.GetState() == "Follower" {
+					follower = node
+					return
+				}
+			}
+			g.Expect(follower).NotTo(BeNil())
+		}).Within(15 * time.Second).ProbeEvery(100 * time.Millisecond).Should(Succeed())
 		mainDir := filepath.Join(follower.DataDir, "query-checkpoints", strconv.FormatUint(cpID, 10), "main")
-		Expect(mainDir).To(BeADirectory())
+		Eventually(mainDir, 15*time.Second).Should(BeADirectory())
 
 		testutil.StopNode(ctx, follower)
 		Expect(os.RemoveAll(mainDir)).To(Succeed())
