@@ -23,4 +23,10 @@ bash "$SCRIPT_DIR/agent-check"
 echo "==> agent-check-full: root-module unit tests"
 bash "$SCRIPT_DIR/agent-just" test
 
+echo "==> agent-check-full: scripts module tests"
+bash "$SCRIPT_DIR/agent-just" test-scripts
+
+echo "==> agent-check-full: antithesis unit tests"
+bash "$SCRIPT_DIR/agent-just" test-antithesis-unit
+
 echo "==> agent-check-full: PASS"

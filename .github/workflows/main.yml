@@ -200,6 +200,25 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/upload-test-results
 
+  Tests-Antithesis-Unit:
+    runs-on: namespace-profile-linux-amd64-4vcpu
+    env:
+      GOPATH: /tmp/go
+    steps:
+      - uses: namespacelabs/nscloud-checkout-action@c79409f8642d7fca9c1169a97f84d7ada5de1f9e # v9
+        with:
+          fetch-depth: 0
+          dissociate: true
+      - name: Setup Env
+        uses: ./.github/actions/default
+      - name: Run Antithesis oracle, numscriptgen, and harness tests
+        run: >
+          nix develop .#ci --command just test-antithesis-unit
+      - name: Upload Go test outcomes
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/upload-test-results
+
   Tests-Scripts:
     runs-on: namespace-profile-linux-amd64-4vcpu
     env:
@@ -222,7 +241,7 @@ jobs:
   # Preserve the existing Tests status check while the suites run independently.
   Tests:
     if: always()
-    needs: [Tests-Unit, Tests-Internal, Tests-Store, Tests-Postgres-Mirror, Tests-Antithesis-Assertions, Tests-Scripts]
+    needs: [Tests-Unit, Tests-Internal, Tests-Store, Tests-Postgres-Mirror, Tests-Antithesis-Assertions, Tests-Antithesis-Unit, Tests-Scripts]
     runs-on: namespace-profile-linux-amd64-4vcpu
     env:
       UNIT: ${{ needs.tests-unit.result }}
@@ -230,12 +249,13 @@ jobs:
       STORE: ${{ needs.tests-store.result }}
       POSTGRES_MIRROR: ${{ needs.tests-postgres-mirror.result }}
       ANTITHESIS: ${{ needs.tests-antithesis-assertions.result }}
+      ANTITHESIS_UNIT: ${{ needs.tests-antithesis-unit.result }}
       SCRIPTS: ${{ needs.tests-scripts.result }}
     steps:
       - name: Check all test suites
         shell: bash
         run: |
-          for result in "$UNIT" "$INTERNAL" "$STORE" "$POSTGRES_MIRROR" "$ANTITHESIS" "$SCRIPTS"; do
+          for result in "$UNIT" "$INTERNAL" "$STORE" "$POSTGRES_MIRROR" "$ANTITHESIS" "$ANTITHESIS_UNIT" "$SCRIPTS"; do
             if [ "$result" != success ]; then
               echo "A required test suite finished with status: $result"
               exit 1
@@ -363,9 +383,6 @@ jobs:
           dissociate: true
       - name: Setup Env
         uses: ./.github/actions/default
-      - name: Run Antithesis oracle, numscriptgen, and harness tests
-        run: >
-          nix develop .#ci --command just test-antithesis-unit
       - name: Run deterministic model workload tests with race detection
         run: >
           nix develop .#ci --command just test-antithesis-workload
@@ -403,6 +420,7 @@ jobs:
       - Tests-Store
       - Tests-Postgres-Mirror
       - Tests-Antithesis-Assertions
+      - Tests-Antithesis-Unit
       - Tests-Scripts
       - Tests-Operator
       - Tests-E2E-Business

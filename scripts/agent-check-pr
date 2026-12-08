@@ -320,7 +320,7 @@ fi
 if [[ "$needs_operator" == true ]]; then
     gates+=(test-operator)
 fi
-if [[ "$needs_antithesis_unit" == true ]]; then
+if [[ "$needs_antithesis_unit" == true && "$needs_full" != true ]]; then
     gates+=(test-antithesis-unit)
 fi
 if [[ "$needs_protocol" == true ]]; then
@@ -440,7 +440,7 @@ fi
 if [[ "$needs_operator" == true ]]; then
     go -C misc/operator test ./... -timeout 20m
 fi
-if [[ "$needs_antithesis_unit" == true ]]; then
+if [[ "$needs_antithesis_unit" == true && "$needs_full" != true ]]; then
     go test -race -tags antithesis ./tests/oracle/... ./tests/numscriptgen/... ./tests/antithesis -timeout 10m
 fi
 
