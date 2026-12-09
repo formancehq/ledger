@@ -84,6 +84,13 @@ message OrderTechnical {
   // checks, so a target that is unknown or already reverted keeps returning
   // those reasons. Empty for every non-revert order.
   bytes revert_target_digest = 4;
+  // Chained eight-byte checkpoints for Numscript query batches that add a new
+  // input key. Hash the v2 domain tag, the previous checkpoint if present,
+  // the count of new keys, then each new typed key and value in sorted order
+  // using length-delimited fields. Repeated reads add no checkpoint. Apply
+  // compares each checkpoint before following a dependent read; older orders
+  // retain their aggregate hash comparison.
+  repeated bytes input_checkpoints = 5;
 }
 
 // LedgerScopedOrder is the wrapper for every Order variant that targets a
