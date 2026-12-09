@@ -202,13 +202,22 @@ those that ignore it. The marker is the persisted declaration: an entry without
 it keeps its historical semantics on replay, and the stopped upgrade guarantees
 that no voter that ignores the marker applies an entry that carries it.
 
-`OrderTechnical.numscript_planning_failed` (EN-3331) is such a marker. An RC.5
+`OrderTechnical.numscript_planning_failed` (EN-3331) is such a marker. An RC.7
 FSM re-plans the script of a flagged order and returns the planning failure; an
-RC.4 FSM ignores the flag and executes the script. Only RC.5 leaders produce
+RC.6 FSM ignores the flag and executes the script. Only RC.7 leaders produce
 flagged orders, after the
-[stopped RC.4 to RC.5 upgrade](../../../../ops/upgrades.md#operator-required-stopped-restart).
-A cluster not managed by the operator must stop every RC.4 member before
-starting an RC.5 member.
+[stopped RC.6 to RC.7 upgrade](../../../../ops/upgrades.md#operator-required-stopped-restart).
+A cluster not managed by the operator must stop every RC.6 member before
+starting an RC.7 member.
+
+The same stopped upgrade carries a change to an existing marker. An RC.7 FSM
+checks the transaction reference of an order marked
+`OrderTechnical.preload_unavailable` that whitelists
+`TRANSACTION_REFERENCE_CONFLICT`, and skips it when the reference exists; an
+RC.6 FSM fails the batch with `PRELOAD_UNAVAILABLE` before that check. The
+drain applies every RC.6 entry under RC.6 before RC.7 starts. RC.6 committed no
+batch holding such an order, so audit replay meets only RC.7 outcomes, and it
+reaches the same skip from the audited order alone.
 
 ## Adding a protocol-breaking capability
 

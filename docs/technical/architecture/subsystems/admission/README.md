@@ -12,6 +12,8 @@ Admission (`internal/application/admission`) prepares Raft proposals. Client `Ap
 | [idempotency.md](idempotency.md) | Idempotency key mechanism, hash-based conflict detection, TTL eviction, and FSM replay and audited refusals after metadata policy tightening, Numscript library removal or a skipped scripted transaction. |
 | [metadata-limits.md](metadata-limits.md) | Metadata size contract — the ceilings, how they are measured, where they are enforced (admission and FSM), and the replicated configuration. |
 | [admission-cache-horizon.md](admission-cache-horizon.md) | Rejecting proposals when the predicted apply-time generation is ≥ 2 ahead of the FSM's current generation. |
+| [admission-terminal-verdicts.md](admission-terminal-verdicts.md) | When admission may refuse a request before the FSM's idempotency dedup gate, and when it must forward it: the criterion, the FSM order of checks, worked examples and the cost of forwarding. |
+| [admission-terminal-verdicts-audit.md](admission-terminal-verdicts-audit.md) | Classification of every pre-proposal rejection against that criterion, with fix directions for the rows that do not qualify. |
 
 ## Related
 

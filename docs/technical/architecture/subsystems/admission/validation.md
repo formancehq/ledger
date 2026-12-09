@@ -31,6 +31,11 @@ business refusal governed by replicated policy. Node-local settings must never
 change the result of applying a committed entry. Internal producers need their
 own retry and failure analysis before moving a gate into the FSM.
 
+The [terminal-verdict criterion](admission-terminal-verdicts.md) generalizes
+this rule to every refusal that admission returns before the idempotency dedup
+gate: committed state, node-local configuration and checks a state-dependent
+FSM branch can bypass.
+
 This is the placement rule for new validators and for changes to existing
 validators. The inventory below records current behavior, including existing
 checks that need a separate migration to satisfy the rule; this document does
@@ -57,7 +62,7 @@ not move any validator or change client behavior.
 | Transaction reference ≤ 4096 bytes | ✅ | ✅ | The conflict fact contains the exact reference; both layers reject an oversized reference before a conflict can be audited. |
 | Idempotency key (UTF-8, ≤ 256 bytes) | ✅ | — | The *uniqueness* of the key is checked at FSM time against `SubIdempKeys`; the *shape* is checked at admission. |
 | Numscript library reference exists | — | ✅ | `processCreateTransaction` resolves the selector after idempotency lookup. Admission forwards an unresolved reference with its resolution coverage, so a fresh `NUMSCRIPT_NOT_FOUND` is audited and a retained outcome replays after the library changes. |
-| Numscript parses + dependency analysis | ✅ | ✅ when the FSM can skip the order | `DiscoverNumscriptDependencies` in admission. Syntax errors caught here. For a create or Numscript execution that carries a reference and whitelists `TRANSACTION_REFERENCE_CONFLICT`, admission forwards a planning failure with `numscript_planning_failed` when the skip is predicted, or when the request is keyed and the failure is one it would refuse; `processCreateTransaction` then re-runs the same planning after the reference check, so the skip wins and a retained outcome replays. A keyed state-dependent failure not predicted to skip keeps `preload_unavailable`, and an unkeyed one not predicted to skip is refused here. |
+| Numscript parses + dependency analysis | ✅ | ✅ when the FSM can skip the order | `DiscoverNumscriptDependencies` in admission. Syntax errors caught here. For a create or Numscript execution that carries a reference and whitelists `TRANSACTION_REFERENCE_CONFLICT`, admission forwards a planning failure with `numscript_planning_failed` when the skip is predicted, or when the request is keyed and the failure is one it would refuse; `processCreateTransaction` then re-runs the same planning after the reference check, so the skip wins and a retained outcome replays. A keyed state-dependent failure not predicted to skip keeps `preload_unavailable`, and an unkeyed one not predicted to skip is refused here. A keyed library reference is forwarded the same way when its planning fails without a state read having caused it; only an inline script's failure is refused here under a key. |
 | Numscript runtime execution | — | ✅ | `processCreateTransaction` runs the program with preloaded state. Runtime errors → `AuditFailure`. |
 | Account balance sufficient for posting | — | ✅ | Requires committed state — admission can't know. `processPosting`. |
 | Account-type constraints (SOURCE_ONLY, DEST_ONLY) | — | ✅ | Per-ledger account-type schema. |
