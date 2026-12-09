@@ -20,6 +20,8 @@ type rcVersion struct {
 	ordinal uint64
 }
 
+const accountIncarnationStorageBoundary = "v3.0.0-rc.7"
+
 // parseRCVersion keeps the version syntax with semver and only extracts the
 // numeric RC ordinal needed to check adjacency.
 func parseRCVersion(value string) (rcVersion, error) {
@@ -161,12 +163,14 @@ func validateRCUpgrade(target string, sts *appsv1.StatefulSet) error {
 		return nil // The accepted target may still be rolling out.
 	}
 	if !rcCandidate(target) {
-		// A moving tag can resolve to RC.7, bypassing the explicit RC check.
-		sourceRC, err := parseRCVersion(source)
-		if err == nil && sourceRC.version.Major() == 3 && sourceRC.version.Minor() == 0 &&
-			sourceRC.version.Patch() == 0 && sourceRC.ordinal == 6 &&
-			requiresPinnedUpgradeTarget(source, target, []string{"v3.0.0-rc.7"}) {
-			return fmt.Errorf("cannot verify the RC.7 storage boundary from %s to image tag %q; pin a canonical version tag", source, target)
+		if developmentImageSuffix.ReplaceAllString(source, "") == "v3.0.0-rc.6" {
+			version := canonicalVersion(target)
+			if version == nil {
+				return fmt.Errorf("cannot verify the RC.7 storage boundary from %s to image tag %q; pin a canonical version tag", source, target)
+			}
+			if !version.LessThan(canonicalVersion(accountIncarnationStorageBoundary)) {
+				return storageBoundaryError(source, target)
+			}
 		}
 
 		return nil
@@ -186,13 +190,16 @@ func validateRCUpgrade(target string, sts *appsv1.StatefulSet) error {
 			(sourceRC.ordinal == ^uint64(0) || targetRC.ordinal != sourceRC.ordinal+1)) {
 		return fmt.Errorf("unsupported RC upgrade %s -> %s: only the immediately next RC in the same release line is allowed", source, target)
 	}
-	if sourceRC.version.Major() == 3 && sourceRC.version.Minor() == 0 && sourceRC.version.Patch() == 0 &&
-		sourceRC.ordinal == 6 && targetRC.ordinal == 7 {
-		return fmt.Errorf("unsupported RC upgrade %s -> %s: RC.7 requires storage schema 4 and cannot open RC.6 volumes; provision a new cluster with empty storage", source, target)
+	if "v"+targetRC.version.String() == accountIncarnationStorageBoundary && sourceRC.ordinal == 6 {
+		return storageBoundaryError(source, target)
 	}
 	if !rolloutConverged(sts) {
 		return fmt.Errorf("cannot upgrade %s -> %s until the current StatefulSet rollout is complete", source, target)
 	}
 
 	return nil
+}
+
+func storageBoundaryError(source, target string) error {
+	return fmt.Errorf("unsupported RC upgrade %s -> %s: RC.7 requires storage schema 4 and cannot open RC.6 volumes; provision a new cluster with empty storage", source, target)
 }
