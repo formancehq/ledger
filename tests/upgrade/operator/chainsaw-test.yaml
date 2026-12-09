@@ -9,4 +9,4 @@ spec:
         - script:
             content: |
               bash "$UPGRADE_CLUSTER_SCRIPT" "$NAMESPACE"
-            timeout: 25m
+            timeout: 35m

@@ -1050,9 +1050,9 @@ installation, backup/restore, rollback, or the dormant stopped-upgrade path.
 The pinned binary-level rc.1 test and relevant model, restore and migration
 suites remain separate gates.
 
-The same harness has `rc3-to-rc4`, `rc4-to-rc5`, and `rc5-to-rc6` transitions
-for mandatory stopped restarts, plus a separate `rc6-to-rc7` fresh-storage
-cutover:
+The same harness has separate `rc3-to-rc4`, `rc4-to-rc5`, and `rc5-to-rc6`
+transitions for mandatory operator-required stopped restarts. Its
+`rc6-to-rc7` transition exercises the fresh-storage cutover:
 
 ```bash
 UPGRADE_TRANSITION=rc3-to-rc4 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
@@ -1061,38 +1061,44 @@ UPGRADE_TRANSITION=rc5-to-rc6 RELEASE_BRANCH=release/v3.0 just test-release-oper
 UPGRADE_TRANSITION=rc6-to-rc7 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
 ```
 
-RC.6 and RC.7 voters must never coexist. For `rc6-to-rc7`, retain the harness
-evidence that an ordinary image upgrade is rejected, every source Pod stops,
-the RC.6 claims remain intact, and the new cluster writes on distinct PVCs.
-The source commits a Numscript transaction with a balance dependency, but that
-order is not replayed on the fresh RC.7 cluster. Focused FSM tests of the
-historical aggregate-hash path remain separate from this cutover test.
+RC.6 and RC.7 voters must never coexist. Retain the operator harness evidence
+for the RC.7 cutover in the release validation report. The RC.6 source commits
+business data and a Numscript transaction with a balance dependency. The RC.7
+operator must refuse an ordinary image change without replacing source Pods or
+PVCs. The harness then suspends all source voters, keeps their populated PVCs,
+and starts a separate RC.7 Cluster with a new cluster ID and fresh PVC UIDs in
+another namespace. It verifies new writes on every RC.7 voter, a completed
+backup, and restoration of that backup into another empty namespace. It does
+not replay RC.6 Raft state under RC.7 or claim that RC.6 data was migrated.
+Focused FSM tests of the historical aggregate-hash path remain separate from
+this cutover test.
 
-Each transition uses its own source and target:
+Each transition uses a published source and a locally built target:
 
 | Transition | Published source | Operator boundary | Local target tag |
 |------------|------------------|-------------------|------------------|
 | `rc3-to-rc4` | `v3.0.0-rc.3` | `v3.0.0-rc.4` | rc.4 |
 | `rc4-to-rc5` | `v3.0.0-rc.4` | `v3.0.0-rc.5` | rc.5 |
 | `rc5-to-rc6` | `v3.0.0-rc.5` | `v3.0.0-rc.6` | rc.6 |
-| `rc6-to-rc7` | `v3.0.0-rc.6` | `v3.0.0-rc.7` | rc.7 |
+| `rc6-to-rc7` | `v3.0.0-rc.6` | fresh-storage cutover | rc.7 |
 
-Run each transition after its source RC has been published. The target operator
-and Ledger are built from one exact release-branch HEAD and tagged locally as
-the target RC; the harness publishes no tag or image. For the first three
-transitions, the stopped-restart path requires the operator's drain barrier
-to advance past `Draining`. It observes the StatefulSet and all old Pods absent
-before accepting any target Pod. The replacement StatefulSet must have a new
-UID while PVC UIDs persist. The harness restarts a target voter to exercise
-replay, verifies the
-pre-upgrade account, commits another transaction, checks Raft progress and
+Run each transition after its source RC has been published. The
+target operator and Ledger are built from one exact release-branch HEAD and
+tagged locally as the target RC; the harness publishes no tag
+or image. The stopped-restart paths require the operator's drain barrier to
+advance past `Draining`. They observe the StatefulSet and all old Pods absent
+before accepting any target Pod, and check that the replacement StatefulSet
+has a new UID while PVC UIDs persist. The harness restarts a target voter to
+exercise replay, verifies the pre-upgrade account, commits another transaction,
+checks Raft progress and
 runs each voter's audit/derived-state checker after drain release. It fails
 against an operator without the target boundary or if the mandatory stop is
 skipped, so it is a release gate for the target change, not evidence that
-the source RC itself needs a stop. The `rc6-to-rc7` path follows the
-[fresh-storage procedure](#signing-schema-4-boundary-next-rc) and does not
-claim data-preserving replay. Each target release still needs format-specific
-snapshot, backup/restore and rollback validation outside this scenario.
+the source RC itself needs a stop. The RC.7 cutover instead requires every
+source Pod to stop before the new Cluster is created, and keeps the source
+ volumes separate for rollback. The RC.7 path follows the
+ [fresh-storage procedure](#signing-schema-4-boundary-next-rc). Other target releases still need format-specific
+migration, snapshot, backup/restore and rollback validation outside this scenario.
 
 ## Coordinated Restart
 

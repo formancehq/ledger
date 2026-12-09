@@ -2,6 +2,7 @@
 # Chainsaw owns the namespace. The operator owns the StatefulSet and PVCs.
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 namespace="$1"
 : "${UPGRADE_KUBECONFIG:?}" "${UPGRADE_KUBE_CONTEXT:?}" \
   "${UPGRADE_TARGET_OPERATOR_CHART:?}" "${UPGRADE_TARGET_OPERATOR_IMAGE:?}" \
@@ -222,6 +223,19 @@ upgrade_operator 1
 new_operator_uid="$(wait_operator "$UPGRADE_TARGET_OPERATOR_IMAGE" "$UPGRADE_TARGET_OPERATOR_IMAGE_ID")"
 [ "$new_operator_uid" != "$old_operator_uid" ] || { echo 'operator Pod was not replaced' >&2; exit 1; }
 echo "operator upgraded before Ledger: $old_operator_uid -> $new_operator_uid"
+if [ "$UPGRADE_ROLLOUT" = cutover ]; then
+  # The new operator may add backup-key wiring while retaining the RC.6
+  # image. Observe the new template, then wait for those RC.6 Pods before
+  # reading from them; rollout status on the old template would return early.
+  deadline=$(( $(date +%s) + 120 ))
+  until k get statefulset "$statefulset" -o json | jq -e '
+    any(.spec.template.spec.containers[]; .name == "ledger" and
+      any(.env[]?; .name == "BACKUP_CREDENTIALS_KEY"))' >/dev/null; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo 'operator did not add backup-key wiring to RC.6' >&2; exit 1; }
+    sleep 2
+  done
+  k rollout status "statefulset/$statefulset" --timeout=180s
+fi
 if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.4 ]; then
   # The RC.5 operator adds the peer gRPC port to the StatefulSet template.
   # Wait for that RC.4-image rollout before using Pod UIDs as the stopped
@@ -241,7 +255,10 @@ check_data "$before"
 after_operator_pods="$(k get pods -o json | jq -r --arg name "$statefulset" \
   '.items[] | select(.metadata.name | startswith($name + "-")) | .metadata.name + " " + .metadata.uid' | sort)"
 [ "$(wc -l <<<"$after_operator_pods" | tr -d ' ')" -eq 3 ] || { echo 'missing RC.4 Pods after operator upgrade' >&2; exit 1; }
-if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.4 ]; then
+if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.4 ] || [ "$UPGRADE_ROLLOUT" = cutover ]; then
+  # The RC.7 operator adds the backup-key environment reference to RC.6
+  # workloads. An RC.6 Pod restart is safe; only an RC.7 Pod is forbidden.
+  k rollout status "statefulset/$statefulset" --timeout=180s
   for ordinal in 0 1 2; do
     k get pod "$(pod "$ordinal")" -o json | jq -e \
       --arg image "$source_image" --arg id "$UPGRADE_SOURCE_IMAGE_ID" '
@@ -254,6 +271,12 @@ else
   [ "$after_operator_pods" = "$before_pods" ] || { echo 'Ledger Pods changed during operator upgrade' >&2; exit 1; }
 fi
 [ "$(pvc_ids)" = "$before_pvcs" ] || { echo 'PVC identity changed during operator upgrade' >&2; exit 1; }
+if [ "$UPGRADE_ROLLOUT" = cutover ]; then
+  # RC.7 cannot replay the RC.6 backup orders on retained Raft volumes.
+  # Exercise the separate fresh-volume procedure, not the stopped-upgrade path.
+  source "$script_dir/cluster_operator_rc7_cutover.sh"
+  exit 0
+fi
 
 # A non-adjacent downgrade stays below the local target operator version, so
 # this exercises RC adjacency rather than the independent version gate.
