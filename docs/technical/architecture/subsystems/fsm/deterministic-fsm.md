@@ -131,7 +131,21 @@ For example, a node-local limit on live query checkpoints may reject `CreateQuer
 
 Admission-side count checks are soft unless the admission path also serializes or reserves the constrained resource. Two concurrent requests can both observe `count = limit - 1`, both be proposed, and leave the live count above the configured limit until an item is deleted. If that overshoot is operationally acceptable, document it as a deliberate consequence of the design. If the limit must be strict, use an explicit leader-side serialization/reservation design or a replicated protocol whose rollout semantics have been reviewed; do not quietly turn a local setting into an FSM input.
 
-Replicating a setting is not, by itself, proof that a change is safe across mixed binaries: every binary participating in a rolling-upgrade window must understand the resulting command semantics identically. Since `v3.0.0-rc.1`, each RC update must preserve or migrate existing data and normally support that window. The [RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7) is a one-time exception to data preservation and source WAL replay. A change that old and new voters would apply differently requires a full stop at a boundary listed in the operator's `mandatoryStopVersions`: every source node exits before any target starts, with data and WAL volumes retained. The operator enforces the stop, and unmanaged deployments need an equivalent coordinated shutdown; [the upgrade contract](../../../../ops/upgrades.md#release-requirement-from-v300-rc1) lists each boundary and its reason. Any other change to apply semantics needs an explicit staged rollout design that keeps old and new voters deterministic together; an implicit version-dependent default is not sufficient.
+Every binary in a rolling upgrade must apply committed commands identically.
+For a data-preserving RC upgrade, a change that old and new voters would
+apply differently requires a staged rollout that keeps them deterministic or
+a full stop at a boundary listed in the operator's `mandatoryStopVersions`.
+At a listed boundary, every source node exits before any target starts, and
+the data and WAL volumes are retained. The operator enforces the stop.
+Unmanaged deployments need an equivalent coordinated shutdown. An implicit
+version-dependent default cannot establish a replicated semantic boundary.
+See the [upgrade contract](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
+
+If RC.7 uses the
+[fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7),
+stop every source node before starting the target on fresh data and WAL
+volumes. The retained-volume procedure in `mandatoryStopVersions` and the
+source replay requirements apply to data-preserving upgrades.
 
 Before allowing configuration to influence a write path, answer:
 

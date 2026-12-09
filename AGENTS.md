@@ -26,12 +26,13 @@ The operator's `mandatoryStopVersions` lists those boundaries; the
 [upgrade guide](docs/ops/upgrades.md#release-requirement-from-v300-rc1) gives
 each one's reason and procedure.
 
-RC.6 to RC.7 is an exception to the data-preserving RC upgrade contract. Do
-not treat the existing stopped-upgrade flow as a storage reset: it retains
-volumes. RC.7 requires an explicit, documented, tested destructive cutover.
-Before release, define the affected volumes and backup formats, operator
-behavior, data-loss scope, and rollback boundary. Never erase data implicitly
-on startup. Do not assume RC.6 and RC.7 voters can coexist.
+If RC.7 uses the storage exception to discard RC.6 state, use an explicit,
+documented, tested cutover on fresh volumes. The existing stopped-upgrade
+flow retains volumes. If RC.7 preserves RC.6 state through migration, document
+and test that migration separately. Before release, document the selected
+procedure, affected volumes and backup formats, any data loss, and the
+rollback boundary. Never erase data implicitly on startup. Do not assume
+RC.6 and RC.7 voters can coexist.
 
 - Classify persisted, Raft, snapshot, backup, and audit changes against the RC
   baseline. RC.7 may explicitly drop RC.1–RC.6 storage compatibility under the

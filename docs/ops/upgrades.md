@@ -76,8 +76,11 @@ The RC.6 to RC.7 transition may discard their persisted business data, audit
 history, and cluster state. RC.7 does not have to read or migrate those
 releases' Pebble records, Raft logs, snapshots, or backup artifacts. This is
 an explicit exception to the usual data-preserving RC upgrade requirement.
-RC.7 may also break the published API contract, including gRPC and HTTP. No
-client migration plan is required by this exception. The developer introducing
+The maintainer also approved an API exception to release RC.7 sooner. It
+allows the team to complete API cleanup, such as removing deprecated fields
+if needed, without spending this release cycle building compatibility shims
+or preparing a client migration plan. RC.7 may break published gRPC and HTTP
+contracts. The developer introducing
 an API change decides whether to change the gRPC protocol revision. The
 current protocol CI gate still rejects revision changes and unlisted wire
 breaks. Update the check in the PR that introduces the break if needed.
@@ -89,15 +92,16 @@ RC.8 and later releases must preserve state and the API contract established
 by RC.7, subject to the normal release policy. Never wipe storage implicitly
 at startup.
 
-An operator must not use the normal rolling or stopped upgrade flow for this
-transition: both flows retain the existing volumes. Do not start RC.7 on RC.6
-volumes unless a separately tested migration exists. Before tagging RC.7,
-define and test an explicit cutover that stops the old cluster and initializes
-fresh storage. The release notes must list the data and volumes discarded,
-the backup formats RC.7 can restore, the operator procedure, and the rollback
-boundary. Rollback to RC.6 requires retained RC.6 volumes and RC.6 binaries.
-If the cutover or its operator support is not ready, delay RC.7. Do not infer
-that the storage-break decision alone makes the release safe to publish.
+If RC.7 uses the storage exception to discard RC.6 state, use an explicit
+cutover that stops every source node before starting RC.7 on fresh volumes.
+The normal rolling and stopped upgrade flows retain existing volumes and
+cannot be used for this cutover. If RC.7 preserves RC.6 state through migration,
+document and test the migration separately before using the existing volumes.
+Before tagging RC.7, test the selected procedure and its operator support.
+The release notes must cover any discarded data and volumes, the backup
+formats RC.7 can restore, the operator procedure, and the rollback boundary.
+After a fresh-storage cutover, rollback to RC.6 requires retained RC.6 volumes
+and RC.6 binaries.
 
 ### Account-by-asset index after RC.5
 
@@ -152,7 +156,7 @@ upgrade steps for behavior or configuration changes. See the
 [protocol policy](../technical/architecture/subsystems/api/protocol-compatibility.md#maintaining-the-revision).
 RC updates are sequential: upgrade from `v3.0.0-rc.1` to `v3.0.0-rc.2`
 before proceeding to `v3.0.0-rc.3`. The same rule applies to each release
-line, including the RC.6 to RC.7 destructive cutover. Skipping an RC is not
+line, including the RC.6 to RC.7 transition. Skipping an RC is not
 supported. For operator-managed clusters, the
 operator compares the current StatefulSet template's Ledger image tag with
 the effective requested image tag: `spec.image.tag`, or `LEDGER_IMAGE_TAG`
@@ -165,9 +169,10 @@ version. RC adjacency uses the development tag's `vX.Y.Z-rc.N` baseline, while
 rollout checks retain the complete image tag. Changes between builds of one RC,
 or between its development and published tags, require the current rollout to
 finish. Moving to the next RC, including a development build of that RC, still
-requires adjacency and any mandatory stopped upgrade. RC.7 also requires the
-separate destructive cutover above; listing it in `mandatoryStopVersions`
-alone would retain the old volumes.
+requires adjacency. For data-preserving upgrades, follow any mandatory
+stopped procedure. If RC.7 discards RC.6 state, follow the separate
+fresh-storage cutover above. Listing RC.7 in `mandatoryStopVersions` alone
+would retain the old volumes.
 If the StatefulSet is temporarily absent during recreation, restore the image
 tag still used by its orphaned Pods before requesting the next RC. If only PVCs
 remain, restore the source StatefulSet before changing the image tag.
