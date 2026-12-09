@@ -86,8 +86,8 @@ Run the installed Git hooks from outside direnv when checking local validation
 reachability. Commit Go and YAML fixtures, then push to a local bare remote
 with the hook tools absent from the outer `PATH`. The hooks must load the
 pinned tools and preserve failures from the underlying commands.
-Trace hook installation through `.envrc` and the pinned tools through
-`flake.nix` and `scripts/git-hook-tool`.
+Trace hook installation through `.envrc` and `scripts/install-git-hooks`, and
+the pinned tools through `flake.nix` and `scripts/git-hook-tool`.
 Install the shared hooks in a primary checkout and verify that a linked
 worktree without `.pre-commit-config.yaml` can still commit. In the configured
 checkout, generate a new Protobuf output and verify that the commit fails

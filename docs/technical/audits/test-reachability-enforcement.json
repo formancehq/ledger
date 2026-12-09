@@ -8,6 +8,7 @@
     "flake.nix",
     "scripts/git-hook-tool",
     "scripts/git-hook-generate-proto",
+    "scripts/install-git-hooks",
     ".github/actions/**",
     ".github/workflows/**",
     "justfile",

@@ -136,7 +136,11 @@ classify_path() {
         docs/*|README.md|CONTRIBUTING.md|LICENSE|LICENSE.md)
             return
             ;;
-        misc/devenv/monitoring-dashboards/jsonnet/*|misc/devenv/monitoring-dashboards/config/dashboards/*)
+        misc/devenv/monitoring-dashboards/jsonnet/*.jsonnet|\
+        misc/devenv/monitoring-dashboards/jsonnet/*.libsonnet|\
+        misc/devenv/monitoring-dashboards/jsonnet/jsonnetfile.json|\
+        misc/devenv/monitoring-dashboards/jsonnet/jsonnetfile.lock.json|\
+        misc/devenv/monitoring-dashboards/config/dashboards/*.json)
             needs_dashboards=true
             return
             ;;

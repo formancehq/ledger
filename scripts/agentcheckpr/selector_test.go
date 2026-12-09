@@ -62,6 +62,16 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			expected: []string{"test-dashboards", "agent-check"},
 		},
 		{
+			name:     "dashboard Jsonnet dependency lock",
+			paths:    []string{"misc/devenv/monitoring-dashboards/jsonnet/jsonnetfile.lock.json"},
+			expected: []string{"test-dashboards", "agent-check"},
+		},
+		{
+			name:     "dashboard module metadata keeps general tooling validation",
+			paths:    []string{"misc/devenv/monitoring-dashboards/jsonnet/.gitignore"},
+			expected: []string{"pre-commit", "agent-check", "test-tooling"},
+		},
+		{
 			name:        "deleted dashboard source still requires dashboard validation",
 			basePaths:   []string{"misc/devenv/monitoring-dashboards/jsonnet/sections/old.libsonnet"},
 			deletedPath: "misc/devenv/monitoring-dashboards/jsonnet/sections/old.libsonnet",

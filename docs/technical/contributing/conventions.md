@@ -82,8 +82,8 @@ Avoid global variables for command flags. Use a struct to hold options and extra
 The direnv setup installs the Git hooks automatically in the primary checkout
 when Git uses its default hooks directory. Linked worktrees share these hooks
 and do not reinstall them with their disposable Python environments. If you do
-not use direnv, run `uv run --locked pre-commit install --install-hooks
---allow-missing-config` from the Nix development shell in the primary checkout.
+not use direnv, run `uv run --locked bash scripts/install-git-hooks` from the
+Nix development shell in the primary checkout.
 Shared hooks skip worktrees without `.pre-commit-config.yaml`, including older
 release branches. Worktrees with a configuration still enforce its checks.
 If you set `core.hooksPath`, keep using your custom hook setup. The commit hooks
@@ -103,10 +103,11 @@ trigger linting. Each selected hook runs its `just` recipe for the whole module.
 The generation hook blocks the commit if it updates tracked files or leaves
 untracked generated files. Review and stage the outputs before retrying.
 
-The dashboard hook runs `just test-dashboards` when you stage Jsonnet inputs
-or generated dashboards. Generation refreshes its local Jsonnet dependencies
-when the dependency manifest or lockfile changes. Review and stage any
-updated outputs before retrying the commit.
+The dashboard hook runs `just test-dashboards` when you stage `.jsonnet` or
+`.libsonnet` sources, the Jsonnet dependency manifest or lockfile, or a
+generated dashboard JSON file. Generation refreshes its local Jsonnet
+dependencies when the manifest or lockfile changes. Review and stage any updated
+outputs before retrying the commit.
 
 Git pre-commit hooks do not receive deleted files. Run
 `just generate-proto lint-proto` after deleting a schema and

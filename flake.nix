@@ -103,6 +103,7 @@
             jsonnet-bundler
             jq
             kubernetes-helm
+            pre-commit # Installed-hook regression tests use the real Git hook runner.
             python314
           ]) ++ (with pkgs-unstable; [
             # scripts/checkprotocolversion classifies service contract breaks.
