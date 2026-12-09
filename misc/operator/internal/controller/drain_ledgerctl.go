@@ -57,7 +57,10 @@ type ledgerctlLocalDrainStatus struct {
 func (c *ledgerctlDrainCluster) run(ctx context.Context, ordinal int, args ...string) (string, error) {
 	cluster := c.cluster
 	serverAddr := podSelfServerAddr(headlessServiceName(cluster.Name), cluster.Spec.GrpcPort)
-	command := ledgerctlCommand(serverAddr, c.tlsMode, args...)
+	command, err := ledgerctlCommand(serverAddr, c.tlsMode, args...)
+	if err != nil {
+		return "", err
+	}
 	result, err := c.exec(ctx, c.config, c.clientset, cluster.Namespace, podName(cluster.Name, ordinal), ledgerContainer, command)
 	if err != nil {
 		return "", fmt.Errorf("ledgerctl %s on pod %d: %w", args[0], ordinal, err)

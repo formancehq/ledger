@@ -396,6 +396,17 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 			return ctrl.Result{}, fmt.Errorf("reconciling AuthKeys during stopped upgrade: %w", err)
 		}
 	}
+	// Converge the operator Credentials before the stop gate. They are not
+	// workload: the scopes only feed the auth key allowlist that Pods load at
+	// startup, and the keypair never changes on update. Without this, a
+	// Cluster held by the gate keeps an older release's scope list until the
+	// upgrade completes. Deleting the Credentials when auth is disabled stays
+	// after the gate: old Pods may still need the key to drain.
+	if clusterAuthEnabled(ledger) {
+		if _, err := r.reconcileOperatorCredentials(ctx, ledger); err != nil {
+			return ctrl.Result{}, fmt.Errorf("reconciling operator Credentials before the stop gate: %w", err)
+		}
+	}
 	// A persisted scale-down cleanup marker lives on the source StatefulSet.
 	// Finish that cleanup before the stopped-upgrade gate may delete it.
 	if err := r.cleanupPendingScaleDownPVCs(ctx, ledger, existingStatefulSet); err != nil {

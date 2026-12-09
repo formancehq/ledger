@@ -140,7 +140,10 @@ func buildBackupJob(
 	if backup.Spec.Timeout != nil && backup.Spec.Timeout.Duration > 0 {
 		args = append(args, "--timeout", backup.Spec.Timeout.Duration.String())
 	}
-	cmd := ledgerctlCommand(backupServerAddr(ls), tlsMode, args...)
+	cmd, err := ledgerctlCommand(backupServerAddr(ls), tlsMode, args...)
+	if err != nil {
+		return nil, err
+	}
 
 	env := []corev1.EnvVar{
 		{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{

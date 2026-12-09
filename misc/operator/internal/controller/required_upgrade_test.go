@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -157,6 +158,67 @@ func TestStoppedUpgradeRepairsDependenciesBeforeWorkloadGate(t *testing.T) {
 	_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
 	require.ErrorContains(t, err, "source StatefulSet disappeared before drain preflight")
 	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: authKeysConfigMapName(cluster.Name), Namespace: cluster.Namespace}, &corev1.ConfigMap{}))
+}
+
+// rc5OperatorCredentialScopes is the operator Credentials scope list that
+// ledger-operator v3.0.0-rc.5 wrote. An rc.5 server rejects any token that
+// claims a scope outside this allowlist for the operator key, including the
+// ledger:ReadIndexes and ledger:WriteIndexes scopes added later.
+var rc5OperatorCredentialScopes = []string{
+	"ledger:ReadLedger",
+	"ledger:ReadAudit",
+	"ledger:ReadAccount",
+	"ledger:WriteLedger",
+	"ledger:WriteMetadata",
+	"ledger:ReadOps",
+	"ledger:WriteOps",
+	"ledger:ReadCluster",
+	"ledger:WriteCluster",
+}
+
+// A Cluster held by the stop gate must still converge its operator
+// Credentials. Before this ordering, the gate returned first and the
+// Credentials kept the source release's scopes for the whole upgrade.
+func TestStoppedUpgradeConvergesOperatorCredentialsBeforeWorkloadGate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cluster := newMinimalCluster()
+	cluster.UID = types.UID("cluster-uid")
+	cluster.Spec.Image.Tag = "v3.0.0-rc.6"
+	cluster.Spec.TLS = &ledgerv1alpha1.TLSConfig{Enabled: true}
+	cluster.Spec.Auth = &ledgerv1alpha1.AuthorizationConfig{Enabled: new(true)}
+	cluster.Spec.Replicas = new(int32(1))
+	applyDefaults(cluster)
+	cluster.Labels = map[string]string{labelOperatorCredential: operatorCredentialsSelectorValue(cluster)}
+	cluster.Status.Upgrade = &ledgerv1alpha1.ClusterUpgradeStatus{
+		Source: "v3.0.0-rc.5", Target: cluster.Spec.Image.Tag,
+		StatefulSetUID: "old-sts", TargetSpecHash: computePodSpecHash(&cluster.Spec, false),
+		ExpectedReplicas: 1, DrainEpoch: "upgrade-epoch", Phase: "Preflighting",
+	}
+	rc5Credentials := &ledgerv1alpha1.Credentials{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        operatorCredentialsName(cluster),
+			Labels:      map[string]string{labelManagedBy: "ledger-operator", labelOperatorCredential: operatorCredentialsSelectorValue(cluster)},
+			Annotations: map[string]string{annotationOperatorCluster: cluster.Namespace + "/" + cluster.Name},
+		},
+		Spec: ledgerv1alpha1.CredentialsSpec{
+			Scopes:   slices.Clone(rc5OperatorCredentialScopes),
+			Selector: metav1.LabelSelector{MatchLabels: map[string]string{labelOperatorCredential: operatorCredentialsSelectorValue(cluster)}},
+		},
+	}
+	scheme := runtime.NewScheme()
+	require.NoError(t, clientgoscheme.AddToScheme(scheme))
+	require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(cluster).WithObjects(cluster, rc5Credentials).Build()
+	r := &ClusterReconciler{Client: c, Scheme: scheme, OperatorVersion: "v3.0.0-rc.6"}
+
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: cluster.Name, Namespace: cluster.Namespace}})
+	require.ErrorContains(t, err, "source StatefulSet disappeared before drain preflight", "the stop gate must still hold the workload")
+
+	credentials := &ledgerv1alpha1.Credentials{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: operatorCredentialsName(cluster)}, credentials))
+	require.Equal(t, operatorCredentialScopes, credentials.Spec.Scopes)
+	require.True(t, apierrors.IsNotFound(c.Get(ctx, types.NamespacedName{Name: resourceName(cluster.Name), Namespace: cluster.Namespace}, &appsv1.StatefulSet{})))
 }
 
 func TestStoppedUpgradeRejectsUnidentifiedSource(t *testing.T) {
@@ -318,6 +380,10 @@ func TestStoppedUpgradeWaitsForOldPodsAndRetainsClaim(t *testing.T) {
 		require.Same(t, r.Clientset, clients)
 		cmd := command[len(command)-1]
 		commands = append(commands, cmd)
+		// Source Pods loaded their key allowlist at startup, possibly from
+		// the rc.5 operator Credentials. A token that claims any later scope
+		// fails the drain preflight and deadlocks the upgrade.
+		requireTokenScopesWithin(t, cmd, rc5OperatorCredentialScopes)
 		switch {
 		case strings.Contains(cmd, "'begin-drain'"):
 			drained = true

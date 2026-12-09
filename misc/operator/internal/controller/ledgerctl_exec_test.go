@@ -66,10 +66,10 @@ func TestLedgerctlExecOutputWrappers(t *testing.T) {
 					var output string
 					if caller == "ledger" {
 						reconciler := &LedgerReconciler{Client: current, Config: config, Clientset: clientset}
-						output, err = reconciler.ledgerctlExecOutput(ctx, cluster, 9999, "ledgers", "list", "--json")
+						output, err = reconciler.ledgerctlExecOutput(ctx, cluster, 9999, "ledgers", "get", "--json")
 					} else {
 						reconciler := &ClusterReconciler{Client: current, Config: config, Clientset: clientset}
-						output, err = reconciler.ledgerctlExecOutput(ctx, cluster, 9999, "ledgers", "list", "--json")
+						output, err = reconciler.ledgerctlExecOutput(ctx, cluster, 9999, "ledgers", "get", "--json")
 					}
 					if execFails {
 						require.ErrorContains(t, err, "ledgerctl ledgers: exec failed:")
@@ -90,7 +90,7 @@ func TestLedgerctlExecOutputWrappers(t *testing.T) {
 					require.Equal(t, ledgerContainer, query.Get("container"))
 					require.Equal(t, "true", query.Get("stdout"))
 					require.Equal(t, "true", query.Get("stderr"))
-					require.Equal(t, ledgerctlCommand(podSelfServerAddr(headlessServiceName(cluster.Name), 9999), tlsMode, "ledgers", "list", "--json"), query["command"])
+					require.Equal(t, mustLedgerctlCommand(t, podSelfServerAddr(headlessServiceName(cluster.Name), 9999), tlsMode, "ledgers", "get", "--json"), query["command"])
 				})
 			}
 		}
@@ -208,10 +208,10 @@ func TestLedgerctlExecOutputOwnershipWrappers(t *testing.T) {
 							return nil, nil
 						},
 					}
-					output, err = reconciler.ledgerctlExecOutput(t.Context(), cluster, 8888, "status")
+					output, err = reconciler.ledgerctlExecOutput(t.Context(), cluster, 8888, "ledgers", "get")
 				} else {
 					reconciler := &ClusterReconciler{Client: current, Clientset: clientset}
-					output, err = reconciler.ledgerctlExecOutput(t.Context(), cluster, 8888, "status")
+					output, err = reconciler.ledgerctlExecOutput(t.Context(), cluster, 8888, "ledgers", "get")
 				}
 				require.ErrorIs(t, err, wantError)
 				require.Empty(t, output)
@@ -245,7 +245,7 @@ func TestLedgerctlExecOutputInjectedExecutor(t *testing.T) {
 					require.Equal(t, cluster.Namespace, namespace)
 					require.Equal(t, podName(cluster.Name, 0), pod)
 					require.Equal(t, ledgerContainer, container)
-					require.Equal(t, ledgerctlCommand(podSelfServerAddr(headlessServiceName(cluster.Name), 9999), tlsModeRequired, "ledgers", "list"), command)
+					require.Equal(t, mustLedgerctlCommand(t, podSelfServerAddr(headlessServiceName(cluster.Name), 9999), tlsModeRequired, "ledgers", "get"), command)
 					if execFails {
 						return &execResult{Stdout: "partial output"}, injectedErr
 					}
@@ -253,7 +253,7 @@ func TestLedgerctlExecOutputInjectedExecutor(t *testing.T) {
 					return &execResult{Stdout: "injected stdout", Stderr: "injected stderr"}, nil
 				},
 			}
-			output, err := reconciler.ledgerctlExecOutput(ctx, cluster, 9999, "ledgers", "list")
+			output, err := reconciler.ledgerctlExecOutput(ctx, cluster, 9999, "ledgers", "get")
 			require.Equal(t, 1, calls)
 			if execFails {
 				require.ErrorIs(t, err, injectedErr)

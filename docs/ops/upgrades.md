@@ -201,7 +201,14 @@ save, so old and new voters would store different library entries and audit
 bytes for a described save. The stopped boundary prevents that coexistence.
 RC adjacency remains mandatory.
 The `rc.5` to `rc.6` transition requires a full stop for the published
-`ValidateRestore` RPC removal. The `rc.6` to `rc.7` transition requires another
+`ValidateRestore` RPC removal. With an authenticated Cluster, the published
+`rc.6` operator can block this transition in `Preflighting` with
+`scope "ledger:ReadIndexes" not allowed for key`. Its maintenance tokens claim
+the index scopes added in `rc.6`, but the `rc.5` Pods loaded the operator
+key's `rc.5` scope list at startup. A later operator release mints each token
+with only its command's scopes and resumes the preflight against the running
+`rc.5` Pods. It needs no Pod restart and no manual change to the
+`Credentials`. The `rc.6` to `rc.7` transition requires another
 full stop for Numscript input checkpoints. New RC.7 orders
 carry eight-byte checkpoints chained from the preceding checkpoint and the
 sorted new inputs in each query batch. Repeated reads add no checkpoint. Apply

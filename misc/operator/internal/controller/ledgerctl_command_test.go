@@ -77,7 +77,7 @@ func TestLedgerctlCommand_TLSModes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			cmd := ledgerctlCommand(serverAddr, tt.tlsMode, "store", "backup")
+			cmd := mustLedgerctlCommand(t, serverAddr, tt.tlsMode, "store", "backup")
 			require.Equal(t, []string{"/bin/sh", "-c"}, cmd[:2], "command must be wrapped in sh -c")
 			shell := cmd[2]
 
@@ -98,9 +98,123 @@ func TestLedgerctlCommand_TLSModes(t *testing.T) {
 	}
 }
 
-func TestLedgerctlCommandUsesManagedCredentialScopes(t *testing.T) {
-	cmd := ledgerctlCommand("addr:8888", tlsModeDisabled, "ledgers", "create", "example")
-	require.Contains(t, cmd[2], "--scopes "+strings.Join(operatorCredentialScopes, ",")+" --expiration")
+func mustLedgerctlCommand(t *testing.T, serverAddr, tlsMode string, args ...string) []string {
+	t.Helper()
+	command, err := ledgerctlCommand(serverAddr, tlsMode, args...)
+	require.NoError(t, err)
+
+	return command
+}
+
+// tokenScopes returns the scopes that the generated shell asks
+// "ledgerctl auth generate-token" to claim.
+func tokenScopes(t *testing.T, shell string) []string {
+	t.Helper()
+	_, rest, found := strings.Cut(shell, " --scopes ")
+	require.True(t, found, "command mints no token: %s", shell)
+	list, _, found := strings.Cut(rest, " --expiration")
+	require.True(t, found, "malformed token request: %s", shell)
+
+	return strings.Split(list, ",")
+}
+
+// requireTokenScopesWithin fails when the command's token claims a scope that
+// the signing key's allowlist does not grant. A server rejects such a token
+// for every command, not only for the commands that need the extra scope.
+func requireTokenScopesWithin(t *testing.T, shell string, allowlist []string) {
+	t.Helper()
+	for _, scope := range tokenScopes(t, shell) {
+		require.Contains(t, allowlist, scope, "token claims %q outside the key allowlist: %s", scope, shell)
+	}
+}
+
+func TestLedgerctlCommandClaimsOnlyCommandScopes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"cluster", "status", "--json"}, []string{"ledger:ReadCluster"}},
+		{[]string{"cluster", "status", "--node-id", "1", "--json"}, []string{"ledger:ReadCluster"}},
+		{[]string{"cluster", "drain-status", "--json"}, []string{"ledger:ReadCluster"}},
+		{[]string{"cluster", "disk-usage", "--json"}, []string{"ledger:ReadCluster"}},
+		{[]string{"cluster", "begin-drain", "--json", "--", "epoch"}, []string{"ledger:WriteCluster"}},
+		{[]string{"cluster", "end-drain", "--json", "--", "epoch"}, []string{"ledger:WriteCluster"}},
+		{[]string{"cluster", "transfer-leader", "1"}, []string{"ledger:WriteCluster"}},
+		{[]string{"cluster", "remove-node", "3", "--force"}, []string{"ledger:WriteCluster"}},
+		{[]string{"cluster", "maintenance", "enable"}, []string{"ledger:WriteOps"}},
+		{[]string{"store", "backup", "--driver", "s3", "--json"}, []string{"ledger:WriteCluster"}},
+		{[]string{"events", "list", "--json"}, []string{"ledger:ReadOps"}},
+		{[]string{"events", "remove-sink", "--name", "s"}, []string{"ledger:WriteOps"}},
+		{[]string{"ledgers", "get", "--json", "--", "orders"}, []string{"ledger:ReadLedger"}},
+		// A ledger named "--index" after the terminator is not the flag.
+		{[]string{"ledgers", "create", "--", "--index"}, []string{"ledger:WriteLedger"}},
+		{[]string{"ledgers", "create", "--idempotency-key", "k", "--", "orders"}, []string{"ledger:WriteLedger"}},
+		{[]string{"ledgers", "create", "--index", "reference", "--", "orders"}, []string{"ledger:WriteLedger", "ledger:WriteIndexes"}},
+		{[]string{"ledgers", "create", "--index=reference", "--index", "account", "--", "orders"}, []string{"ledger:WriteLedger", "ledger:WriteIndexes"}},
+		{[]string{"ledgers", "get-schema", "--json", "--", "orders"}, []string{"ledger:ReadAccount"}},
+		{[]string{"ledgers", "set-metadata-type", "--ledger", "orders"}, []string{"ledger:WriteMetadata"}},
+		{[]string{"indexes", "create", "--ledger", "orders"}, []string{"ledger:WriteIndexes"}},
+		{[]string{"indexes", "list", "--ledger", "orders", "--json"}, []string{"ledger:ReadIndexes"}},
+		{[]string{"indexes", "list", "--ledger", "orders", "--json", "--creation-key-prefix", "p"}, []string{"ledger:ReadIndexes", "ledger:ReadAudit"}},
+	} {
+		command := mustLedgerctlCommand(t, "addr:8888", tlsModeDisabled, tc.args...)
+		require.Equal(t, tc.want, tokenScopes(t, command[2]), "%v", tc.args)
+	}
+}
+
+func TestLedgerctlCommandRejectsUndeclaredCommand(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		{"ledgers", "list"},
+		{"cluster", "maintenance"},
+		{"--json"},
+		nil,
+	} {
+		_, err := ledgerctlCommand("addr:8888", tlsModeDisabled, args...)
+		require.ErrorContains(t, err, "no token scopes are declared", "%v", args)
+	}
+}
+
+// Every scope a command claims must be granted by the operator Credentials,
+// or the server rejects the token.
+func TestLedgerctlCommandScopesAreGrantedByOperatorCredentials(t *testing.T) {
+	t.Parallel()
+	for command, scopes := range ledgerctlCommandScopes {
+		for _, scope := range scopes {
+			require.Contains(t, operatorCredentialScopes, scope, command)
+		}
+	}
+	for command, flags := range ledgerctlFlagScopes {
+		require.Contains(t, ledgerctlCommandScopes, command)
+		for flag, scopes := range flags {
+			for _, scope := range scopes {
+				require.Contains(t, operatorCredentialScopes, scope, command+" "+flag)
+			}
+		}
+	}
+}
+
+// The commands that drive a stopped upgrade, scale-down, suspension and volume
+// measurement run against Pods of the source release. Their tokens must fit
+// the rc.5 operator key allowlist, which those Pods loaded at startup.
+func TestLedgerctlClusterCommandsFitRC5Allowlist(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		{"cluster", "status", "--json"},
+		{"cluster", "drain-status", "--json"},
+		{"cluster", "begin-drain", "--json", "--", "epoch"},
+		{"cluster", "end-drain", "--json", "--", "epoch"},
+		{"cluster", "disk-usage", "--json"},
+		{"cluster", "transfer-leader", "1"},
+		{"cluster", "remove-node", "3"},
+		{"cluster", "maintenance", "enable"},
+		{"cluster", "maintenance", "disable"},
+		{"store", "backup"},
+	} {
+		command := mustLedgerctlCommand(t, "addr:8888", tlsModeDisabled, args...)
+		requireTokenScopesWithin(t, command[2], rc5OperatorCredentialScopes)
+	}
 }
 
 func TestLedgerctlCommandUsesRC4TokenOnlyWithoutManagedCredential(t *testing.T) {
@@ -126,7 +240,7 @@ fi
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cmd := ledgerctlCommand("addr:8888", tlsModeDisabled, "cluster", "status")
+			cmd := mustLedgerctlCommand(t, "addr:8888", tlsModeDisabled, "cluster", "status")
 			// #nosec G204 -- The test executes its own command against a stub ledgerctl.
 			run := exec.Command(cmd[0], cmd[1:]...)
 			run.Dir = dir
@@ -158,7 +272,7 @@ func TestLedgerctlCommand_TerminatorKeepsConnectionFlagsParsed(t *testing.T) {
 	// #nosec G306 -- The stub ledgerctl must be executable by the test process.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ledgerctl"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700))
 
-	cmd := ledgerctlCommand("addr:8888", tlsModeDisabled, "ledgers", "create", "--index", "reference", "--", "--help")
+	cmd := mustLedgerctlCommand(t, "addr:8888", tlsModeDisabled, "ledgers", "create", "--index", "reference", "--", "--help")
 	// #nosec G204 -- The test executes its own command against a stub ledgerctl.
 	run := exec.Command(cmd[0], cmd[1:]...)
 	run.Dir = dir
