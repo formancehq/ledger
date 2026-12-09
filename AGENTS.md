@@ -14,9 +14,9 @@ data implicitly on startup. Compatibility with revisions before
 [RC.7](docs/ops/upgrades.md#one-time-compatibility-break-in-rc7) carries two
 independent one-time exceptions. Its storage exception may drop RC.1–RC.6
 state only through an explicit, tested fresh-volume cutover, or keep it
-through a tested migration. Its API exception may break gRPC and HTTP; every
-API break, and the decision to keep or change the protocol revision, goes in
-the RC.7 changelog.
+through a tested migration. Its API exception may break gRPC and HTTP; the
+author decides whether to change the protocol revision, and the RC.7 changelog
+records every API break and any revision change.
 
 These documents decide whether a change is allowed. Read the matching one
 before changing:
@@ -24,7 +24,8 @@ before changing:
 - persisted, Raft, snapshot, backup, or audit formats; RC upgrade, rolling or
   stopped-upgrade behavior (`mandatoryStopVersions`); the RC.7 cutover; a
   client- or operator-visible behavior or configuration change, such as a flag
-  default, which must document client impact and upgrade steps →
+  default, which must document client impact and upgrade steps outside the
+  RC.7 API exception →
   [upgrade policy](docs/ops/upgrades.md#release-requirement-from-v300-rc1);
 - `.proto` files or the gRPC/HTTP contract →
   [`protobuf.md`](docs/technical/contributing/protobuf.md);
