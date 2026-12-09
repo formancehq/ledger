@@ -16,17 +16,18 @@ When current code and authoritative documentation disagree, stop treating the do
 
 ## Routing by code area
 
-A directory in this table means: read its `README.md`, then only the files that
-README links for the contract you change. A file path means that file; a
-`#section` link means that section. Subsystem folders hold 25–270 KB each, so
+Read every file and section named in each matching row. A directory in a row
+means: read its `README.md`, then only the files that README links for the
+contract you change. A file path means that file; a `#section` link means that
+section. Subsystem folders hold 25–270 KB each, so
 reading a whole folder is the exception and needs a reason specific to the task.
 
 | Code / change area | Read before editing |
 |---|---|
 | `internal/application/admission/**` | `docs/technical/architecture/subsystems/admission/`, `docs/technical/architecture/subsystems/fsm/` when proposal coverage/order semantics are involved |
 | `internal/domain/processing/**` | `docs/technical/architecture/subsystems/fsm/`; this package executes business orders on the FSM path, so determinism, coverage/preload, cache, rollback/skip, and order-immutability rules apply |
-| `internal/infra/state/**` | `docs/technical/architecture/subsystems/fsm/`, especially deterministic FSM / coverage / preload docs |
-| `internal/infra/plan/**`, `internal/infra/preload/**` | `docs/technical/architecture/subsystems/fsm/` |
+| `internal/infra/state/**` | `docs/technical/architecture/subsystems/fsm/`, especially deterministic FSM / coverage / preload docs; `docs/technical/architecture/subsystems/attributes/` |
+| `internal/infra/plan/**`, `internal/infra/preload/**` | `docs/technical/architecture/subsystems/fsm/`, `docs/technical/architecture/subsystems/attributes/` (preload trusts Bloom negatives and cache readiness) |
 | `internal/infra/cache/**`, `internal/infra/attributes/**`, `internal/infra/bloom/**` | `docs/technical/architecture/subsystems/attributes/` and relevant FSM docs |
 | `internal/application/check/**`, `internal/domain/replay/**` | `docs/technical/architecture/subsystems/checker/`, `docs/technical/architecture/audit-vs-technical-state.md` |
 | `internal/domain/crypto/signing/**`, response signing and CLI verification | `docs/technical/architecture/subsystems/admission/signing.md`, `docs/ops/signing.md`; `docs/technical/audits/signed-response-integrity.md` for response authenticity |
@@ -171,14 +172,20 @@ findings. Review and merge the quality contract before its first pilot pass.
 
 ### Audit contract maintenance
 
-Run this check when the diff touches a path matched by the `paths` globs of a
-manifest under `docs/technical/audits/`. For each matching domain, read its
-manifest and companion document, then apply the trigger list in
+A manifest under `docs/technical/audits/` is a candidate when the change:
+
+- touches a path matched by its `paths` globs;
+- touches a document or directory listed in its `related_docs`; or
+- changes an invariant, evidence rule, or ownership boundary the domain owns,
+  even outside both lists.
+
+For each candidate, read its manifest and companion document, then apply the
+trigger list in
 [`ai-audit.md`](contributing/ai-audit.md#maintaining-audit-contracts). When a
 trigger fires, the same PR updates both the manifest and its companion,
-creating the companion if it is missing. A path match alone is not a trigger:
-record no edit when the domain's contract is unaffected. Diffs that match no
-manifest skip this check.
+creating the companion if it is missing. A match alone is not a trigger:
+record no edit when the domain's contract is unaffected. A change with no
+candidate skips this check.
 
 When a change reveals a new durable, reusable correctness domain, create the manifest and companion for review and merge first; run the audit only in a separate follow-up task against the resulting clean commit.
 

@@ -1,5 +1,13 @@
 # Backup and restore
 
+Contracts in this subsystem:
+
+- [Checkpoint restore parity](incremental-restore-contract.md): read before
+  changing persisted state, audited orders, or deletion cascades that a
+  cross-cluster restore must preserve.
+- [Operator backup scheduling](operator-scheduling.md): read before changing
+  the Kubernetes `Backup` and `BackupRun` controllers.
+
 ## Current contract
 
 A backup is one complete Pebble checkpoint, published to S3 or Azure Blob Storage
