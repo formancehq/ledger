@@ -174,7 +174,7 @@ upgrade_operator() {
   local replicas="$1"
   helm upgrade ledger-operator "$UPGRADE_TARGET_OPERATOR_CHART" --namespace ledger-system \
     --kubeconfig "$UPGRADE_KUBECONFIG" --kube-context "$UPGRADE_KUBE_CONTEXT" \
-    --set image.repository=ledger-operator --set "image.tag=${UPGRADE_TARGET_OPERATOR_IMAGE#*:}" \
+    --set "image.repository=${UPGRADE_TARGET_OPERATOR_IMAGE%:*}" --set "image.tag=${UPGRADE_TARGET_OPERATOR_IMAGE##*:}" \
     --set image.pullPolicy=Never --set leaderElection=false \
     --set pvcProtection.enabled=false --set "replicaCount=$replicas" --wait --timeout 5m
 }

@@ -77,7 +77,7 @@ mkdir -p "$source_tree" "$target_tree"
 git -C "$repo" archive "$source_sha" | tar -x -C "$source_tree"
 git -C "$repo" archive "$target_sha" | tar -x -C "$target_tree"
 source_operator_image="${UPGRADE_OPERATOR_IMAGE_REPOSITORY:-ghcr.io/formancehq/ledger-operator}:$source_tag"
-operator_image="ledger-operator:$target_tag"
+operator_image="$cluster-operator:$target_tag"
 docker build -q --build-arg "OPERATOR_VERSION=$target_tag" -t "$operator_image" "$target_tree/misc/operator" | tee "$workdir/operator-build.txt"
 docker pull "$source_image" | tee "$workdir/source-pull.txt"
 docker pull "$source_operator_image" | tee "$workdir/source-operator-pull.txt"
@@ -89,11 +89,11 @@ case "$(docker info --format '{{.Architecture}}')" in
 	*) echo "unsupported Docker architecture for Kind image import" >&2; exit 2 ;;
 esac
 printf 'imageArchivePlatform=%s\n' "$image_platform" | tee -a "$workdir/revisions.txt"
-build_tag="ledger-upgrade:build-${target_sha:0:12}"
+target_repository="$cluster-server"
+build_tag="$target_repository:build-${target_sha:0:12}"
 build_args=()
 if [ "$transition" = rc4-to-rc5 ]; then build_args=(--build-arg BUILD_TAGS=s3); fi
 docker build -q "${build_args[@]}" -t "$build_tag" "$target_tree" | tee "$workdir/target-build.txt"
-target_repository=ledger-upgrade
 target_image="$target_repository:$target_tag"
 docker tag "$build_tag" "$target_image"
 # Pod imageID is the digest of the image configuration. Depending on the Docker
