@@ -10,8 +10,14 @@ uses the drain barrier to stop writes and wait for durable replication,
 retains the existing PVCs, waits for the old StatefulSet and Pods to disappear,
 then recreates the StatefulSet with the requested image. See the
 [stopped restart procedure](../../docs/ops/upgrades.md#operator-required-stopped-restart)
-for preflight, recovery and rollback limits. Other adjacent RC upgrades roll;
-the same guide names the transitions that also need a maintenance barrier.
+for preflight, recovery and rollback limits. Other adjacent data-preserving RC
+upgrades roll. The same guide names the transitions that also need a maintenance
+barrier.
+
+If RC.7 uses the [fresh-storage cutover](../../docs/ops/upgrades.md#one-time-compatibility-break-in-rc7),
+stop the RC.6 cluster and start RC.7 on fresh volumes through that procedure.
+Before release, verify that an ordinary image upgrade cannot start RC.7 on
+the retained RC.6 volumes.
 
 RC.4 to RC.5 is a second mandatory stopped boundary for the schema-3 control
 state migration and new native configuration/capability proposals. Keep the PVCs

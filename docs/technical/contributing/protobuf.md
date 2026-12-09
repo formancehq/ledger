@@ -69,33 +69,49 @@ go install github.com/planetscale/vtprotobuf/cmd/protoc-gen-go-vtproto@v0.6.1-0.
 ## Modifying Protocol Definitions
 
 The service API has a compiled protocol revision independent of release versions.
-For every exposed wire or behavior change, assess its effect on published clients.
-During the v3 release-candidate phase the revision is frozen: do not bump
+Outside the RC.7 exception, assess the effect of every exposed wire or behavior
+change on published clients.
+Through RC.6, the revision is frozen: do not bump
 `pkg/grpcprotocol.Version`. Preserve published gRPC service and method names,
 request and response types, field numbers, wire types, field identity, and enum
-numbers. Behavior and configuration changes can ship when their client impact
-and upgrade steps are documented. Internal persisted/Raft-only
-changes require an impact assessment of existing data and shared service types
-rather than an automatic service revision bump. See the
+numbers outside an RC.7 API break. The author of an RC.7 API change decides
+whether to change the protocol revision. From RC.8 through the remaining
+release candidates, keep the revision shipped with RC.7 and follow the
+normal wire exception procedure. The current CI gate rejects revision
+changes and unlisted wire breaks; adapt it if the chosen change requires that.
+For other RC updates, behavior and configuration changes require documented
+client impact and upgrade steps. Internal persisted/Raft-only changes require
+an impact assessment of existing data and shared service types rather than an
+automatic service revision bump. See the
 [service protocol contract](../architecture/subsystems/api/protocol-compatibility.md)
 for the gate, client obligations, and review criteria. Starting with
 `v3.0.0-rc.1`, existing persisted data must remain readable or have a safe
-migration. Follow the [upgrade policy](../../ops/upgrades.md#release-requirement-from-v300-rc1).
+migration, except for the one-time
+[RC.7 compatibility break](../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+That exception permits discarding RC.1–RC.6 internal persisted formats and
+data and separately permits an API break.
 
-CI enforces the service wire freeze with
-`PROTOCOL_BASE_SHA=<target-sha> just check-protocol-version`. It fails if the
-revision changes or `buf breaking` finds a wire-incompatible change in a type
-reachable from a gated service. An accepted break must be a
+CI enforces the current service wire freeze with
+`PROTOCOL_BASE_SHA=<target-sha> just check-protocol-version`. Today it fails if
+the revision changes or `buf breaking` finds a wire-incompatible change in a
+type reachable from a gated service. Outside the RC.7 exception, a break at
+any frozen revision must be a
 [listed wire exception](../architecture/subsystems/api/protocol-compatibility.md#wire-exceptions)
 behind a mandatory stopped upgrade. Run it locally before pushing a `.proto`
-change; review behavior changes separately for client impact.
+change; review behavior changes separately for client impact outside the RC.7
+exception. For RC.7, record any revision change, the API breaks that ship,
+and their effects on existing clients in the changelog. Adapt the gate in the
+PR that introduces the change if needed.
 
 1. Edit the `.proto` file in `misc/proto/`.
 2. Preserve published service and method names, request and response types,
-   field numbers, wire types, field identity, and enum numbers. Internal-only
-   fields may change only when existing persisted data remains readable or has
-   a safe migration, and the release upgrade contract remains satisfied. The
-   RC.3 to RC.4 payload cutover requires a full stop and the corresponding
+   field numbers, wire types, field identity, and enum numbers outside an
+   RC.7 API break. Internal-only fields may change when supported persisted
+   data remains readable or has a safe migration. RC.7 may instead drop
+   RC.1–RC.6 internal persisted fields under the explicit destructive cutover.
+   The release upgrade contract
+   otherwise remains in force. The RC.3 to RC.4 payload cutover requires a full
+   stop with the corresponding
    [operator support](../../ops/upgrades.md#proposal-payload-cutover).
    Reserve removed numbers and names when they must not be reused; a
    reservation does not replace migration.

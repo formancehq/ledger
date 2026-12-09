@@ -146,9 +146,10 @@ not include usagestore.
 ## Reconstruction semantics
 
 Ledger v3 audit history is permanent. The usagestore may
-therefore always be reconstructed completely from audit sequence 0; there is no
-lossy cutover boundary. Storage formats from before `v3.0.0-rc.1` are outside
-the release upgrade guarantee; later versions must preserve the audit history.
+therefore be reconstructed from audit sequence 0 of the cluster's audit
+chain. The [RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7)
+may start a new chain. In that case the reconstructed counters describe the
+new cluster. Other supported upgrades must preserve audit history.
 Fresh and rebuilt ledgers converge to the same counters derived from the full
 audit chain.
 

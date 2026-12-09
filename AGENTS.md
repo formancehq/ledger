@@ -4,25 +4,40 @@ This file is the always-loaded entry point for AI agents working on Ledger v3. K
 
 ## Release status — v3 release candidate
 
-**CRITICAL:** `v3.0.0-rc.1` is the first supported v3 persisted-state baseline.
-Every later v3 release must preserve committed business data, audit history,
-and cluster state from the preceding released version. Ship and test a migration
-when a format changes; a wipe or external reconstruction is not an upgrade.
-Changes to behavior or configuration can ship when client impact and upgrade
-steps are documented. Follow [the upgrade policy](docs/ops/upgrades.md#release-requirement-from-v300-rc1).
+**CRITICAL:** `v3.0.0-rc.1` is the first supported v3 persisted-state baseline,
+with a one-time compatibility exception for `v3.0.0-rc.7`. RC.7 may break the
+persisted storage format and discard business data, audit history, and cluster
+state from RC.1 through RC.6. It need not read or migrate those formats. RC.7
+may also break the published API contract, including gRPC and HTTP. The author
+of an RC.7 API change decides whether to change the protocol revision. List
+breaking API changes and any revision change in the RC.7 changelog.
+From RC.7 onward, preserve released persisted state and the new API contract.
+Outside this exception, changes to behavior or configuration can ship when
+client impact and upgrade steps are documented. Follow
+[the upgrade policy](docs/ops/upgrades.md#release-requirement-from-v300-rc1).
 
 Each RC update is upgraded sequentially from the immediately preceding RC in
 the same release line. The operator rejects skipped RCs by comparing the
-current StatefulSet image tag with the requested Cluster image tag. RC upgrades
-are rolling unless the embedded operator lists a mandatory stopped-upgrade
+current StatefulSet image tag with the requested Cluster image tag. Data-preserving
+RC upgrades are rolling unless the embedded operator lists a mandatory stopped-upgrade
 boundary. Such a boundary must preserve committed data and prove non-empty
 replay. Old and new voters must apply entries identically whenever they coexist.
 The operator's `mandatoryStopVersions` lists those boundaries; the
 [upgrade guide](docs/ops/upgrades.md#release-requirement-from-v300-rc1) gives
 each one's reason and procedure.
 
+If RC.7 uses the storage exception to discard RC.6 state, use an explicit,
+documented, tested cutover on fresh volumes. The existing stopped-upgrade
+flow retains volumes. If RC.7 preserves RC.6 state through migration, document
+and test that migration separately. Before release, document the selected
+procedure, affected volumes and backup formats, any data loss, and the
+rollback boundary. Never erase data implicitly on startup. Do not assume
+RC.6 and RC.7 voters can coexist.
+
 - Classify persisted, Raft, snapshot, backup, and audit changes against the RC
-  baseline. Include a tested migration or prove existing data remains valid.
+  baseline. RC.7 may explicitly drop RC.1–RC.6 storage compatibility under the
+  destructive cutover. Otherwise include a tested migration or prove existing
+  data remains valid.
 - The checkpoint-only backup change in PR #2600 is a maintainer-approved,
   narrow exception for previously published RC incremental backup artifacts.
   The target restore paths reject manifests with exports or a policy sidecar.
@@ -32,21 +47,24 @@ each one's reason and procedure.
 - Compatibility with beta or development revisions before `v3.0.0-rc.1` is
   not required.
 - Preserve published gRPC services, methods, request and response types, field
-  numbers, wire types, field identity, and enum numbers during the RC.
+  numbers, wire types, field identity, and enum numbers during the RC, except
+  for an RC.7 API break.
 - Preserve field and enum numbers stored in released Raft, snapshots, backups,
-  and audit records. Internal-only format changes require a safe migration and
-  a rollout design that accounts for any mandatory stopped boundary. Reserve
-  removed numbers and names when they must not be reused; a reservation does
-  not migrate data.
+  and audit records on supported upgrade paths. RC.7 may drop internal-only
+  RC.1–RC.6 persisted formats under the destructive cutover. Other internal-only
+  format changes require a safe migration and a rollout design that accounts
+  for any mandatory stopped boundary. Reserve removed numbers and names when
+  they must not be reused; a reservation does not migrate data.
 - Read `docs/technical/contributing/protobuf.md` before changing `.proto` files.
 
-### Service protocol revision — frozen during the release-candidate phase
+### Service protocol revision — RC.7 exception
 
-Do not increment `pkg/grpcprotocol.Version`; it stays at `"40"` during the v3
-release-candidate phase. Assess and document the effect of behavior or
-configuration changes on existing clients. Escalate a wire change that cannot
-preserve client decoding instead of bumping the revision; an accepted one
-ships as a listed wire exception behind a mandatory stopped upgrade. Read the
+`pkg/grpcprotocol.Version` stays at `"40"` through RC.6. For RC.7, the author
+may keep that revision or change it, based on the actual API change. From
+RC.8 through the remaining release candidates, keep the revision shipped
+with RC.7 and follow the normal wire exception procedure. The
+current protocol CI gate rejects revision changes and unlisted wire breaks;
+update it if the chosen RC.7 change requires that. Read the
 [protocol maintenance rules](docs/technical/architecture/subsystems/api/protocol-compatibility.md#maintaining-the-revision)
 before modifying this contract.
 

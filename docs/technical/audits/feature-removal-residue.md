@@ -9,6 +9,12 @@ For protobuf removals after `v3.0.0-rc.1`, preserve published field and enum
 numbers. Reserve removed numbers and names, and assess whether persisted data
 needs a migration. Generated bindings and hand-written wire helpers must agree.
 
+For RC.7, apply the
+[one-time compatibility exception](../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+Check that shipped API breaks appear in the RC.7 changelog and that the
+implementation follows the chosen protocol revision. Use the contract shipped
+with RC.7 as the baseline from RC.8 onward.
+
 ## Evidence contract
 
 Build an inventory of the removed feature's identifiers across production
