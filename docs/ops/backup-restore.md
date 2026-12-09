@@ -314,7 +314,7 @@ The selected executor flushes memtables, then creates a **temporary Pebble check
 #### Step 2: Identify checkpoint objects
 
 The coordinator reads the last published manifest reference and ETag from Raft
-after the inventory capability activates, then loads and verifies the referenced
+after `BackupNodeAffinity` activates, then loads and verifies the referenced
 object. For an existing destination without a Raft record, it reads the current
 manifest from object storage. The executor lists every checkpoint file and
 hashes mutable files. A matching node-local SST filename and size can reuse

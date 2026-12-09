@@ -2336,10 +2336,11 @@ ledgerctl store backup [flags]
 | `--timeout` | `1000s` | Request timeout |
 
 **Behavior:**
-- Creates a fresh Pebble checkpoint on the leader node
+- Creates a fresh Pebble checkpoint on the selected backup executor
 - Flushes Pebble memtables and includes every checkpoint file, including Pebble WAL files if present
 - Reuses content-addressed objects already present and uploads missing files
-- Publishes the new manifest, then prunes objects no longer referenced
+- Publishes the new manifest. S3 and Azure keep objects that the new manifest
+  no longer references
 - Response includes `lastLogSequence`, `lastAuditSequence`, `lastAppliedIndex`
 
 **Example:**
