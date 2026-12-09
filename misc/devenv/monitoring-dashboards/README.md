@@ -55,10 +55,14 @@ panel layout, titles, queries and descriptions.
 just generate-dashboards
 ```
 
-The recipe runs `jb install` once to vendor `grafonnet`, then
-`jsonnet -m config/dashboards jsonnet/main.jsonnet`. The output is eight
-JSON files under `config/dashboards/`. All eight are committed so Pulumi
-can deploy without invoking Jsonnet.
+The recipe reuses `jsonnet/vendor/` only when both `jsonnetfile.json` and
+`jsonnetfile.lock.json` match the inputs from the last successful install. On
+the first run or when either input changes, it replaces the vendor directory
+and runs `jb install` to fetch `grafonnet` and its dependencies. This may need
+network access and discards local changes inside `jsonnet/vendor/`.
+
+Jsonnet renders eight JSON files under `config/dashboards/`. All eight are
+committed so Pulumi can deploy without invoking Jsonnet.
 
 `generate-dashboards` is part of `just pre-commit`; CI fails if the
 generated files have drifted from the source. `just test-dashboards`
