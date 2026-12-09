@@ -240,9 +240,15 @@ func decodeAuditEntries(entries []*auditpb.AuditEntry) ([]decodedAuditEntry, err
 		}
 		item := decodedAuditEntry{Entry: body}
 		for _, auditItem := range entry.GetItems() {
+			if len(auditItem.GetSerializedOrder()) == 0 {
+				return nil, fmt.Errorf("missing order %d in audit entry %d", auditItem.GetOrderIndex(), entry.GetSequence())
+			}
 			order := &raftcmdpb.Order{}
 			if err := order.UnmarshalVT(auditItem.GetSerializedOrder()); err != nil {
 				return nil, fmt.Errorf("decoding order %d in audit entry %d: %w", auditItem.GetOrderIndex(), entry.GetSequence(), err)
+			}
+			if order.GetType() == nil {
+				return nil, fmt.Errorf("missing order variant %d in audit entry %d", auditItem.GetOrderIndex(), entry.GetSequence())
 			}
 			body, err := protojson.Marshal(order)
 			if err != nil {

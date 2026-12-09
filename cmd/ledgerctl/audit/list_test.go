@@ -137,6 +137,16 @@ func TestDecodeAuditEntries(t *testing.T) {
 	require.Contains(t, string(body), `"createIndex":{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}`)
 }
 
+func TestDecodeAuditEntriesRejectsMissingOrder(t *testing.T) {
+	t.Parallel()
+	for _, serialized := range [][]byte{nil, {}} {
+		_, err := decodeAuditEntries([]*auditpb.AuditEntry{{Sequence: 5, Items: []*auditpb.AuditItem{{SerializedOrder: serialized}}}})
+		require.ErrorContains(t, err, "missing order 0 in audit entry 5")
+	}
+	_, err := decodeAuditEntries([]*auditpb.AuditEntry{{Sequence: 5, Items: []*auditpb.AuditItem{{SerializedOrder: []byte{0xf8, 0x07, 0x01}}}}})
+	require.ErrorContains(t, err, "missing order variant 0 in audit entry 5")
+}
+
 func TestCallerLabel_PrincipalKinds(t *testing.T) {
 	t.Parallel()
 

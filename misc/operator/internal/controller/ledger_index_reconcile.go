@@ -152,6 +152,17 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 			continue
 		}
 		previousDate = date
+		needsInitialProof := false
+		for canonical, createdAt := range currentDates {
+			if createdAt == date && !attributed[canonical] {
+				needsInitialProof = true
+
+				break
+			}
+		}
+		if !needsInitialProof {
+			continue
+		}
 		output, auditErr := exec("audit", "list", "--filter", "timestamp == "+date, "--all", "--max-entries", "64", "--max-bytes", "4194304", "--checkpoint-id", "0", "--cursor", "", "--consistency", "linearizable", "--expand", "--expand-idempotency-prefix", initialPrefix, "--decode-orders", "--json")
 		if auditErr != nil {
 			if strings.Contains(auditErr.Error(), "unknown flag: --") {

@@ -60,7 +60,7 @@ func TestReconcileIndexes_CreateConflictDoesNotAdopt(t *testing.T) {
 			synced, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 				commands = append(commands, args)
 				if args[0] == "audit" {
-					require.Equal(t, []string{"audit", "list", "--filter", "idempotency_key ^= \"operator-ledger-create:resource-uid:\"", "--all", "--max-entries", "64", "--max-bytes", "4194304", "--checkpoint-id", "0", "--cursor", "", "--expand", "--decode-orders", "--json"}, args)
+					require.Equal(t, []string{"audit", "list", "--filter", "timestamp == 1234", "--all", "--max-entries", "64", "--max-bytes", "4194304", "--checkpoint-id", "0", "--cursor", "", "--consistency", "linearizable", "--expand", "--expand-idempotency-prefix", "operator-ledger-create:resource-uid:", "--decode-orders", "--json"}, args)
 
 					return "[]", nil
 				}
@@ -74,11 +74,11 @@ func TestReconcileIndexes_CreateConflictDoesNotAdopt(t *testing.T) {
 					return "[]", nil
 				}
 
-				return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"}}, {"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}]`, nil
+				return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}, {"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
 			})
 			require.NoError(t, err)
 			require.True(t, synced)
-			require.Len(t, commands, 2, "indexes without creation timestamps need no initial-batch audit lookup")
+			require.Len(t, commands, 3, "external index creation time requires an audit lookup")
 			require.NotContains(t, ledger.Status.AppliedIndexes, "timestamp")
 		})
 	}
@@ -94,6 +94,52 @@ func TestReconcileIndexesRequiresUID(t *testing.T) {
 		return "", nil
 	})
 	require.EqualError(t, err, "index reconciliation requires a persisted Ledger UID")
+}
+
+func TestReconcileIndexesSkipsAuditForSingletonOwnedDates(t *testing.T) {
+	t.Parallel()
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.UID = "resource-uid"
+	ledger.Spec.Name = "L"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference", "timestamp"}}
+	const indexes = `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"},{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"},"ledger":"L","createdAt":"1970-01-01T00:00:00.002345Z"}]`
+	calls := 0
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		calls++
+		require.Equal(t, "indexes", args[0])
+		if slices.Contains(args, "--creation-key-prefix") {
+			return indexes, nil
+		}
+
+		return indexes, nil
+	})
+	require.NoError(t, err)
+	require.True(t, synced)
+	require.Equal(t, 2, calls, "singleton ownership needs no timestamp audit calls")
+}
+
+func TestReconcileIndexesMissingDecodedOrderFailsClosed(t *testing.T) {
+	t.Parallel()
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.UID = "resource-uid"
+	ledger.Spec.Name = "L"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
+	const index = `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`
+	calls := 0
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		calls++
+		if args[0] == "audit" {
+			return "", errors.New("missing order 0 in audit entry 5")
+		}
+		if slices.Contains(args, "--creation-key-prefix") {
+			return "[]", nil
+		}
+
+		return index, nil
+	})
+	require.ErrorContains(t, err, "missing order 0 in audit entry 5")
+	require.False(t, synced)
+	require.Equal(t, 3, calls, "an audit decoding error must stop before index mutation")
 }
 
 func TestReconcileIndexesOldAuditCLI(t *testing.T) {
@@ -174,7 +220,7 @@ func TestReconcileIndexesCappedAuditAllowsSingletonDropsAndAdditions(t *testing.
 			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L"}]`, nil
 		}
 		if args[1] == "list" {
-			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
+			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"},{"id":{"accountBuiltin":"ACCT_BUILTIN_INDEX_ASSET"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
 		}
 
 		return "", nil
