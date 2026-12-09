@@ -110,6 +110,11 @@ directories and backups. For recovery on RC.7, take and verify a new
 schema-4 checkpoint backup after the cutover. The cutover discards the old
 cluster's business data, audit history, and Raft state from the active cluster.
 
+The Operator blocks in-place transitions from any earlier RC to a target
+that uses schema 4, including stable releases. A moving tag cannot establish
+which schema it needs. If the StatefulSet is absent and only PVCs remain,
+restore the source workload before requesting a new image.
+
 1. Stop routing client writes to RC.6 and record its image and WAL/data PVCs.
    Keep the RC.6 Cluster and its claims for rollback.
 2. Set `spec.disabled: true` on the RC.6 Cluster. Wait for
