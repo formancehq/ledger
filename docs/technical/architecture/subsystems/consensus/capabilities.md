@@ -299,8 +299,9 @@ unchanged.
 Numscript resolution-input classification changes at the RC.5-to-RC.6 stopped
 boundary without a capability ID. A metadata value can redirect resolution to
 an undeclared balance before the historical aggregate hash can be compared;
-RC.5 rejects that coverage miss as fatal. New RC.6 orders carry cumulative
-checkpoints for distinct resolution inputs in their technical payload. Apply
+RC.5 rejects that coverage miss as fatal. New RC.6 orders carry eight-byte
+checkpoints chained from the preceding checkpoint and the sorted new inputs
+in each query batch; repeated reads add no checkpoint. Apply
 compares each checkpoint during coverage-gated resolution before following a
 changed dependency, returning retryable stale when a value moved. Historical
 orders carrying only the aggregate hash retain that replay path. The

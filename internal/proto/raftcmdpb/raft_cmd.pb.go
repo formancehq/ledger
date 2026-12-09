@@ -292,9 +292,12 @@ type OrderTechnical struct {
 	// checks, so a target that is unknown or already reverted keeps returning
 	// those reasons. Empty for every non-revert order.
 	RevertTargetDigest []byte `protobuf:"bytes,4,opt,name=revert_target_digest,json=revertTargetDigest,proto3" json:"revert_target_digest,omitempty"`
-	// Cumulative digests of distinct inputs when a Numscript query batch adds a
-	// new key. New orders use these to detect changed inputs before following an
-	// undeclared key; older orders retain their aggregate hash comparison.
+	// Chained eight-byte checkpoints for Numscript query batches that add a new
+	// input key. Hash the v2 domain tag, the previous checkpoint if present,
+	// the count of new keys, then each new typed key and value in sorted order
+	// using length-delimited fields. Repeated reads add no checkpoint. Apply
+	// compares each checkpoint before following a dependent read; older orders
+	// retain their aggregate hash comparison.
 	InputCheckpoints [][]byte `protobuf:"bytes,5,rep,name=input_checkpoints,json=inputCheckpoints,proto3" json:"input_checkpoints,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache

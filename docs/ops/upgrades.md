@@ -154,7 +154,8 @@ save, so old and new voters would store different library entries and audit
 bytes for a described save. The stopped boundary prevents that coexistence.
 RC adjacency remains mandatory.
 The `rc.5` to `rc.6` transition also requires a full stop. New RC.6 orders
-carry cumulative checkpoints of distinct Numscript resolution inputs. Apply
+carry eight-byte checkpoints chained from the preceding checkpoint and the
+sorted new inputs in each query batch. Repeated reads add no checkpoint. Apply
 compares them during coverage-gated resolution before following a changed
 dependency. A metadata shift that redirects a balance read returns retryable
 `STALE_INPUTS_RESOLUTION`; RC.5 classifies the same coverage miss as fatal.
