@@ -178,6 +178,8 @@ func validateRCUpgrade(target string, sts *appsv1.StatefulSet) error {
 			(sourceRC.ordinal == ^uint64(0) || targetRC.ordinal != sourceRC.ordinal+1)) {
 		return fmt.Errorf("unsupported RC upgrade %s -> %s: only the immediately next RC in the same release line is allowed", source, target)
 	}
+	// RC.7 changes both signing and backup storage. Retained earlier RC volumes
+	// cannot be opened, regardless of which format first rejects them.
 	if sourceRC.version.Major() == 3 && sourceRC.version.Minor() == 0 && sourceRC.version.Patch() == 0 &&
 		sourceRC.ordinal < 7 && targetRC.ordinal >= 7 {
 		return fmt.Errorf("unsupported RC upgrade %s -> %s: signing schema 4 requires a fresh cluster; existing volumes cannot be migrated", source, target)

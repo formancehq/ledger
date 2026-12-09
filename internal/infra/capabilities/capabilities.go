@@ -39,18 +39,7 @@ const BackupNodeAffinity CapabilityID = 7
 // member can decode it and use the out-of-band backup credentials key.
 const SealedBackupCredentials CapabilityID = 8
 
-// IDs 5 and 6 were advertised by unreleased backup builds. Keep them
-// unassigned so development cluster state cannot be reinterpreted later.
-
-// PreparedProposal reports the semantic dependencies stamped by PrepareProposal.
-type PreparedProposal struct {
-	required []CapabilityID
-}
-
-// RequiredCapabilities returns a defensive copy of the derived declaration.
-func (p PreparedProposal) RequiredCapabilities() []CapabilityID {
-	return slices.Clone(p.required)
-}
+// ID 6 was advertised by unreleased backup builds and remains unassigned.
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {

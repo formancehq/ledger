@@ -57,8 +57,10 @@ func TestValidateRCUpgrade(t *testing.T) {
 		{"published rc to development build", "v3.0.0-rc.5", "v3.0.0-rc.5.dev.36.g311dcf2d", true, ""},
 		{"development build to next rc", "v3.0.0-rc.5.dev.35.g0b3cb38", "v3.0.0-rc.6.dev.1.g311dcf2d", true, ""},
 		{"published rc to next development rc", "v3.0.0-rc.5", "v3.0.0-rc.6.dev.1.g311dcf2d", true, ""},
+		{"published rc.5 to published rc.6", "v3.0.0-rc.5", "v3.0.0-rc.6", true, ""},
 		{"signing schema break", "v3.0.0-rc.6", "v3.0.0-rc.7", true, "signing schema 4 requires a fresh cluster"},
 		{"signing schema break development", "v3.0.0-rc.6", "v3.0.0-rc.7.dev.1.g311dcf2d", true, "signing schema 4 requires a fresh cluster"},
+		{"development rc.6 to rc.7", "v3.0.0-rc.6.dev.35.g0b3cb38", "v3.0.0-rc.7.dev.1.g311dcf2d", true, "signing schema 4 requires a fresh cluster"},
 		{"development build skips rc", "v3.0.0-rc.3.dev.1.gabcdef0", "v3.0.0-rc.5.dev.1.gabcdef0", true, "immediately next RC"},
 		{"development build rollback", "v3.0.0-rc.5.dev.1.gabcdef0", "v3.0.0-rc.4.dev.1.gabcdef0", true, "immediately next RC"},
 		{"development build rollout unfinished", "v3.0.0-rc.5.dev.35.g0b3cb38", "v3.0.0-rc.5.dev.36.g311dcf2d", false, "rollout is complete"},
@@ -172,6 +174,50 @@ func TestReconcileRejectsSigningSchemaUpgradeBeforeChangingStatefulSet(t *testin
 	require.NoError(t, c.Get(ctx, stsKey, actual))
 	require.Equal(t, sts.Spec, actual.Spec)
 	require.Equal(t, sts.ResourceVersion, actual.ResourceVersion)
+}
+
+func TestReconcileCreatesRC7OnFreshStorageAfterRC6Stops(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	source := newMinimalCluster()
+	source.Spec.Image.Tag = "v3.0.0-rc.6"
+	source.Spec.Disabled = true
+	sourceSTS := controlledByCluster(rcStatefulSet("ghcr.io/formancehq/ledger:v3.0.0-rc.6", true), source)
+	sourceSTS.Name, sourceSTS.Namespace = resourceName(source.Name), source.Namespace
+	sourceSTS.Spec.Replicas = new(int32(0))
+	target := newMinimalCluster()
+	target.Namespace = "rc7"
+	target.Spec.ClusterID = "rc7"
+	target.Spec.Image.Tag = "v3.0.0-rc.7"
+
+	scheme := runtime.NewScheme()
+	require.NoError(t, clientgoscheme.AddToScheme(scheme))
+	require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
+	data := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
+		Name: "data-" + sourceSTS.Name + "-0", Namespace: source.Namespace,
+	}}
+	wal := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
+		Name: "wal-" + sourceSTS.Name + "-0", Namespace: source.Namespace,
+	}}
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&ledgerv1alpha1.Cluster{}).
+		WithObjects(source, sourceSTS, data, wal, target).Build()
+	r := &ClusterReconciler{Client: c, Scheme: scheme, OperatorVersion: "v3.0.0-rc.7"}
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: target.Name, Namespace: target.Namespace}})
+	require.NoError(t, err)
+
+	actual := &appsv1.StatefulSet{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: sourceSTS.Name, Namespace: target.Namespace}, actual))
+	imageTag, err := ledgerImageTag(actual)
+	require.NoError(t, err)
+	require.Equal(t, "v3.0.0-rc.7", imageTag)
+	require.Len(t, actual.Spec.VolumeClaimTemplates, 2)
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: sourceSTS.Name, Namespace: source.Namespace}, actual))
+	require.Zero(t, *actual.Spec.Replicas)
+	for _, claim := range []*corev1.PersistentVolumeClaim{data, wal} {
+		require.NoError(t, c.Get(ctx, types.NamespacedName{Name: claim.Name, Namespace: source.Namespace}, &corev1.PersistentVolumeClaim{}))
+		require.True(t, apierrors.IsNotFound(c.Get(ctx, types.NamespacedName{Name: claim.Name, Namespace: target.Namespace}, &corev1.PersistentVolumeClaim{})))
+	}
 }
 
 func TestReconcileRejectsSkippedRCWhenStatefulSetIsBeingRecreated(t *testing.T) {

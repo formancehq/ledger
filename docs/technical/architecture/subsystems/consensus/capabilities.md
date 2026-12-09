@@ -128,7 +128,7 @@ remote Start sets `remote_execution=true`, authorizing only the named follower
 to prepare the checkpoint after durable local application. The FSM rejects an
 unmarked Start before reserving a job. An unreadable policy also fails the
 backup. Previously published Raft backup orders are unsupported across the
-approved next-RC storage break.
+approved RC.7 storage break.
 
 Capability ID 8 (`SealedBackupCredentials`) gates the AES-256-GCM credential
 envelope in `BackupOrder.Start`. New leaders require ID 8 for every Start that
@@ -471,6 +471,7 @@ For `RevertReversePostingOrder`, stop every RC.5 voter before starting any RC.6 
 The leader activates it only after every current member advertises support;
 marked reverts wait for that activation. Follow the
 [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
+The backup format break requires the [RC.7 backup cutover](../../../../ops/upgrades.md#rc7-backup-cutover).
 Other incompatible features may require a stopped upgrade as listed in the
 runbook. An old leader cannot be made safe by upgrading only the other nodes
 when a stopped boundary is required. Restart, snapshot

@@ -175,6 +175,34 @@ formats RC.7 can restore, the operator procedure, and the rollback boundary.
 After a fresh-storage cutover, rollback to RC.6 requires retained RC.6 volumes
 and RC.6 binaries.
 
+#### RC.7 backup cutover
+
+See the [RC.7 changelog](rc7-changelog.md) for client effects.
+
+RC.7 backup accepts checkpoint manifests with `formatVersion: 1`. Earlier
+manifests, including unversioned checkpoint-only manifests, and Raft histories
+with the removed incremental backup orders cannot be used with this binary.
+The operator rejects an RC.6 to RC.7 image change on an existing StatefulSet,
+including development tags.
+
+1. Stop client writes and backup schedules on RC.6. For a PVC-backed Cluster
+   with retention set to `Retain`, set `spec.disabled: true` using an operator
+   that supports [suspension](../../misc/operator/README.md#reversible-suspension).
+   Wait for `Suspended` and confirm all source Pods have terminated. Leave the
+   source Cluster, PVCs and backup namespace intact.
+2. Create a separate RC.7 Cluster in a new namespace with a new cluster ID,
+   fresh data and Raft WAL PVCs, and a new backup destination prefix. Do not
+   attach RC.6 volumes or set a restore source from RC.6.
+3. Verify that every RC.7 voter is ready. Submit and read back a transaction,
+   complete a backup, and verify that the RC.7 backup can be restored.
+4. Switch client traffic after verification. To roll back, stop RC.7 before
+   resuming RC.6 on its original volumes with its original binaries. Writes
+   accepted by RC.7 are absent from RC.6.
+
+This cutover starts with empty business data, audit history and cluster state.
+It performs no migration. Test the complete procedure with populated source
+volumes and the published RC.6 binary before tagging RC.7.
+
 ### Account-by-asset index after RC.5
 
 `has asset` lists the accounts that hold a volume cell of the asset, in any
@@ -210,9 +238,15 @@ cannot interpret per-cell events. This follows the [Preflight](#preflight)
 rule that an older binary never starts on storage already opened by a newer
 one.
 
-The earlier checkpoint-only artifact exception from PR #2600 is subsumed by
-the next-RC backup storage break above. A manifest without the new format
-version is rejected even when it contains a complete checkpoint.
+**Maintainer-approved backup artifact exception (PR #2600):** the
+checkpoint-only backup release does not restore incremental export manifests
+published by earlier RCs. This exception applies only to object-store backup
+artifacts; the upgrade on retained volumes still preserves committed business
+data, audit history, and cluster state. A new checkpoint backup must complete
+and be verified after the target binary starts before that destination is a
+supported recovery point. If the source volumes are lost before then, the
+target binary cannot recover the post-checkpoint history in the old artifact.
+This is an accepted recovery gap, not a data migration.
 
 Through RC.6, keep the service gRPC revision at 40. For RC.7, the author
 decides whether to change it. From RC.8 through the remaining release

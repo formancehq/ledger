@@ -37,7 +37,7 @@ upload must leave the prior manifest restorable.
 
 Both gRPC restore and offline bootstrap require checkpoint files and
 `formatVersion: 1`. They reject all earlier backup formats. Start a new backup
-chain in a new destination namespace after the approved next-RC storage break;
+chain in a new destination namespace after the approved RC.7 storage break;
 the old artifact cannot be migrated by this binary. Old incremental Raft
 backup orders are likewise unsupported.
 

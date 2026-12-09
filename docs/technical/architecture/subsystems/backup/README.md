@@ -252,7 +252,7 @@ all members support it. Backups fail until activation. The first successful
 backup of each destination establishes its Raft publication record, and the
 first backup on each node establishes that node's SST inventory. Older backup
 manifests and persisted incremental Raft orders are unsupported. Deploy this
-storage break only with the approved next-RC upgrade procedure; rolling back
+storage break only with the approved RC.7 fresh-storage cutover; rolling back
 to an older binary after new orders commit is unsupported.
 
 Capability ID 8 (`SealedBackupCredentials`) activates only after every voter
