@@ -108,6 +108,7 @@ func initialIndexesFromAudit(stdout, ledger, prefix string, current map[string]s
 		for _, date := range current {
 			if date == e.Timestamp.Data.String() {
 				matchingDate = true
+
 				break
 			}
 		}

@@ -117,6 +117,7 @@ func TestInitialIndexRemovalRejectsShortAudit(t *testing.T) {
 			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
 		default:
 			t.Fatal("short audit must not cause index removal")
+
 			return "", nil
 		}
 	})
