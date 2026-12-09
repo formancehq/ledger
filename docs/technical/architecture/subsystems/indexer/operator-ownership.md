@@ -65,8 +65,10 @@ verified ownership from other dates. It creates missing desired indexes and
 may drop independently attributed indexes; it requeues with attribution pending.
 Additional attempts under
 the UID prefix do not change the result of an earlier timestamp lookup.
-Other audit read failures, apart from the old-CLI compatibility case, stop
-reconciliation before any mutation. Initial
+Other failures during the initial audit lookup, apart from the old-CLI
+compatibility case, stop reconciliation before any mutation. A failure during
+the final attribution lookup prevents drops, but schema changes and index
+creations already made in that reconciliation remain in place. Initial
 ownership is reconstructed even when Kubernetes status was lost and the spec
 is explicitly empty. An absent spec remains unmanaged.
 
@@ -76,8 +78,9 @@ defers initial-batch attribution until the Ledger pod is upgraded. It keeps
 `IndexesSynced=False` and requeues after the usual delay even when singleton
 indexes need no changes. The compatibility case may still drop independently
 attributed singleton indexes. An audit cap error also permits deletion of
-independently attributed singleton indexes. Other audit errors stop
-reconciliation before any mutation.
+independently attributed singleton indexes. Other initial audit errors stop
+reconciliation before mutation; final attribution errors stop drops after any
+earlier schema changes or index creations.
 
 The FSM's effective timestamp advances strictly between proposals. The dedicated
 creation batch matters because multiple orders in one proposal share a date.
