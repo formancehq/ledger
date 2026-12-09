@@ -162,6 +162,13 @@ var _ = Describe("Out-of-sync election", func() {
 			lid := *leaderID
 			followers := []uint64{lid%countInstances + 1, (lid+1)%countInstances + 1}
 
+			// An initial join can still be fetching a checkpoint after voter
+			// promotion. Finish that sync before blocking PrepareSnapshot for the
+			// deliberate out-of-sync phase below.
+			for _, srv := range servers {
+				Eventually(syncStatus(srv.NodeID)).Within(30 * time.Second).ProbeEvery(100 * time.Millisecond).Should(Equal("normal"), "node %d", srv.NodeID)
+			}
+
 			gateway.SetPrepareSnapshotInterceptor(func(*snapshotpb.PrepareSnapshotRequest) bool { return false })
 			desyncFollower(lid, followers[0], []uint64{lid, followers[0], followers[1]})
 			desyncFollower(lid, followers[1], []uint64{lid, followers[1]})
