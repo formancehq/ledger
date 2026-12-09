@@ -15,6 +15,7 @@ func mustKeyBytes(t *testing.T, ks *KeyStore, keyID string) ed25519.PublicKey {
 	key, ok := ks.GetKey(keyID)
 	require.True(t, ok)
 	require.Equal(t, signaturepb.Algorithm_ALGORITHM_ED25519, key.Algorithm)
+
 	return ed25519.PublicKey(key.Bytes)
 }
 

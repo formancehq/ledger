@@ -42,6 +42,7 @@ func mustSigningKeyBytes(t *testing.T, keys *keystore.KeyStore, keyID string) []
 	key, ok := keys.GetKey(keyID)
 	require.True(t, ok)
 	require.Equal(t, signaturepb.Algorithm_ALGORITHM_ED25519, key.Algorithm)
+
 	return key.Bytes
 }
 
