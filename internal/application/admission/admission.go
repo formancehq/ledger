@@ -1847,19 +1847,21 @@ func planningFailureIsTerminal(err error) bool {
 
 // classifyResolutionFailure decides what to do when admission cannot build the
 // preload for an order (discovery/skip-prediction failed against current state).
-// With an idempotency key present the failure is NOT authoritative — the batch
-// may be a replay of a frozen outcome, and only the FSM (log-ordered) can decide.
-// So we mark the order preload_unavailable and forward it: the FSM replays a
-// frozen outcome if one exists, else rejects with the retryable, non-frozen
-// ERROR_REASON_PRELOAD_UNAVAILABLE. Without a key there is no replay to preserve,
-// so we keep the cheap fail-fast (returns a terminal error).
+// A failure that current state caused is a preparation gap. With an idempotency
+// key the batch may be a replay of a frozen outcome, and only the FSM
+// (log-ordered) can decide: the order is marked preload_unavailable and
+// forwarded. The FSM replays a frozen outcome if one exists, else rejects with
+// the retryable, non-frozen ERROR_REASON_PRELOAD_UNAVAILABLE. Without a key
+// there is no replay to preserve, so the cheap fail-fast is kept.
 //
-// refIsLatest is true only for a `latest` numscript reference selector, whose
-// resolution could differ from a previously-saved version that already produced
-// the frozen outcome; an inline script or an exact immutable version is
-// deterministic. It is a standalone method (not a closure) so the classification
-// is directly unit-testable with synthetic causes (panic, cancellation, …) that
-// are impractical to trigger through the real-store resolution path.
+// A failure no state read caused is returned as an error. It is admission's
+// answer only for a script the request carries inline; the caller forwards it
+// for a library reference under a key (see resolveScriptsAndEnrichNeeds).
+//
+// refIsLatest only selects the error an unkeyed `latest` reference reports. It
+// is a standalone method (not a closure) so the classification is directly
+// unit-testable with synthetic causes (panic, cancellation, …) that are
+// impractical to trigger through the real-store resolution path.
 func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause error, refIsLatest, hasIdempotencyKey bool) (forwarded bool, err error) {
 	// A recovered numscript-library panic is a "should not happen" (invariant
 	// #7): it must surface loudly, never be masked as a retryable
@@ -1899,18 +1901,6 @@ func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause erro
 	// freezable check runs before the provenance branch (EN-1557).
 	var d domain.Describable
 	if errors.As(cause, &d) && domain.IsFreezableFailure(d.Kind()) {
-		// Terminating on a freezable failure is sound only when the script content
-		// is immutable (inline or exact version): re-running is guaranteed to fail
-		// identically, so there is no frozen outcome to preserve. A `latest`
-		// reference under an idempotency key can resolve to a DIFFERENT version
-		// than the one that produced a frozen outcome on the original keyed
-		// attempt (the idempotency hash binds the reference `name`+`latest`, not
-		// the resolved content), so terminating here would deny the FSM its replay
-		// of that frozen outcome — an idempotency violation (EN-1557). Let that one
-		// case fall through to the refIsLatest forward branch below. Without a key
-		// there is no frozen outcome to preserve, so keep the precise terminal
-		// error even for `latest`.
-		//
 		// A precondition failure after a mutable balance/metadata read depends on
 		// state that may have changed since the key's original attempt (a
 		// meta()-referenced key deleted after an earlier success), so under a key
@@ -1918,7 +1908,7 @@ func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause erro
 		dre, hasProvenance := errors.AsType[*numscript.DependencyResolutionError](cause)
 		stateDependent := d.Kind() == domain.KindPrecondition && hasProvenance && dre.MutableReadAttempted
 
-		if !hasIdempotencyKey || (!refIsLatest && !stateDependent) {
+		if !hasIdempotencyKey || !stateDependent {
 			return false, &domain.BusinessError{Err: d}
 		}
 	}
@@ -1940,18 +1930,11 @@ func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause erro
 			return a.markPreloadUnavailable(order), nil
 		}
 
-		// No mutable read was attempted. A `latest` selector may resolve to a
-		// different, previously-saved version that produced the frozen outcome,
-		// so it stays forwardable under a key. An inline script or an exact
-		// immutable version is deterministic: it can never succeed on retry, so
-		// terminate now (surface the cause) — the EN-1557 fix that stops the
-		// PRELOAD_UNAVAILABLE retry loop.
-		if refIsLatest {
-			if !hasIdempotencyKey {
-				return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
-			}
-
-			return a.markPreloadUnavailable(order), nil
+		// No mutable read was attempted: the failure is a function of the script
+		// and vars alone, and marking it preload_unavailable would loop on
+		// PRELOAD_UNAVAILABLE (EN-1557). Surface the cause.
+		if refIsLatest && !hasIdempotencyKey {
+			return false, &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: cause}}
 		}
 
 		if surfaced, ok := describableCause(cause); ok {
@@ -2243,10 +2226,15 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// ERROR_REASON_PRELOAD_UNAVAILABLE. Without a key there is no replay to
 			// preserve, so it fails fast (DEPENDENCY_DISCOVERY_FAILED). See EN-1406.
 			//
-			// An order the FSM can skip before it reaches the script is never
-			// refused here. Whether the reference exists is the FSM's call, so
-			// the failure is forwarded with the inputs planning read: apply
-			// skips the order, or re-plans it and reaches this same failure.
+			// Admission answers a failure itself only when the FSM would reach
+			// the same failure in every state where the key is not frozen. Two
+			// orders fall outside that under a key, and are forwarded with the
+			// inputs planning read so apply re-plans them:
+			//   - an order the FSM can skip before it reaches the script;
+			//   - a library reference, whose content is stored state. A version
+			//     missing on one attempt (a frozen NUMSCRIPT_NOT_FOUND) can exist
+			//     on the next.
+			// A predicted skip is forwarded with or without a key.
 			terminal := planningFailureIsTerminal(err)
 			fsmDecides := skip && !terminal
 			if !fsmDecides {
@@ -2255,7 +2243,8 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 					continue
 				}
 
-				if !hasIdempotencyKey || !skipsOnReferenceConflict(applyPayload.Apply) || terminal {
+				fsmReplans := isReference || skipsOnReferenceConflict(applyPayload.Apply)
+				if !hasIdempotencyKey || !fsmReplans || terminal {
 					return ferr
 				}
 			}

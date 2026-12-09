@@ -27,9 +27,12 @@ func numscriptReplayReference(name, version string) *servicepb.Request {
 }
 
 func numscriptReplaySave(name, version string) *servicepb.Request {
+	return numscriptReplaySaveContent(name, version, `send [USD/2 100] (source = @world destination = @alice)`)
+}
+
+func numscriptReplaySaveContent(name, version, content string) *servicepb.Request {
 	return &servicepb.Request{Type: &servicepb.Request_SaveNumscript{SaveNumscript: &servicepb.SaveNumscriptRequest{
-		Ledger: numscriptReplayLedger, Name: name, Version: version,
-		Content: `send [USD/2 100] (source = @world destination = @alice)`,
+		Ledger: numscriptReplayLedger, Name: name, Version: version, Content: content,
 	}}}
 }
 
@@ -103,6 +106,56 @@ func TestAdmitMissingNumscriptReferenceIsAuditedAtApply(t *testing.T) {
 				require.Equal(t, sequence, h.machine.State.NextSequenceID)
 			})
 		}
+	}
+}
+
+// TestAdmitKeyedReferencePlanningFailureIsDecidedAtApply covers a version that
+// is missing on a keyed attempt and saved afterwards with content the request
+// cannot plan (it passes no value for $dest). The retry replays the frozen
+// NUMSCRIPT_NOT_FOUND. A fresh key gets the planning failure from the FSM,
+// audited and frozen in turn.
+func TestAdmitKeyedReferencePlanningFailureIsDecidedAtApply(t *testing.T) {
+	t.Parallel()
+	for _, version := range []string{"1.0.0", "latest"} {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			h := newMetadataReplayHarness(t)
+			ctx := attributedTestContext(context.Background())
+			request := numscriptReplayBatch("original", numscriptReplayReference("ns", version))
+
+			_, err := h.admission.Admit(ctx, request)
+			var notFound *domain.ErrNumscriptNotFound
+			require.ErrorAs(t, err, &notFound)
+
+			_, err = h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplaySaveContent("ns", "1.0.0",
+				"vars { account $dest }\nsend [USD/2 100] (source = @world destination = $dest)")))
+			require.NoError(t, err)
+
+			audit, sequence := h.machine.State.NextAuditSequenceID, h.machine.State.NextSequenceID
+			_, err = h.admission.Admit(ctx, request)
+			var replay *domain.ReplayedFailure
+			require.ErrorAs(t, err, &replay)
+			require.Equal(t, domain.ErrReasonNumscriptNotFound, replay.Reason())
+			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+
+			proposals := len(h.proposals)
+			request.GetUnsigned().IdempotencyKey = "fresh"
+			_, err = h.admission.Admit(ctx, request)
+			var failure domain.SerializableError
+			require.ErrorAs(t, err, &failure)
+			require.NotErrorAs(t, err, &replay)
+			require.NotEqual(t, domain.ErrReasonNumscriptNotFound, failure.Reason())
+			require.True(t, domain.IsFreezableFailure(failure.Kind()))
+			require.Len(t, h.proposals, proposals+1, "the planning failure must be decided at apply")
+			require.True(t, h.proposals[proposals].GetBatch().GetOrders()[0].GetTechnical().GetNumscriptPlanningFailed())
+			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+			require.Equal(t, sequence, h.machine.State.NextSequenceID)
+
+			_, err = h.admission.Admit(ctx, request)
+			require.ErrorAs(t, err, &replay)
+			require.Equal(t, failure.Reason(), replay.Reason())
+			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+		})
 	}
 }
 
