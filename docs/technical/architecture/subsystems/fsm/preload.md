@@ -98,7 +98,7 @@ An observation can be wrong by the time apply runs. Admission reads the local st
 
 Re-deriving from an already-declared key is what keeps this from widening the read horizon: a revert's `TransactionState` is declared unconditionally by `addTransactionTargetNeeds`, so the comparison needs no new coverage and always runs before the volume reads.
 
-New Numscript orders bind resolved inputs as cumulative `input_checkpoints`
+New Numscript orders bind resolved inputs as chained `input_checkpoints`
 when a query batch adds a distinct input. Apply compares each new digest and
 checks repeated values through the per-order gated Scope before the next
 dependent query. A changed metadata value returns retryable stale

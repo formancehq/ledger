@@ -320,7 +320,7 @@ The dependency discovery uses the upstream **`ResolveDependencies`** API via `Di
 - `Balance(account, asset)` returns the `(input − output)` balance from the snapshot (a fresh account resolves to zero). Under `force`, the store short-circuits to `MaxForceBalance` (`2^256`) so bounded sources still resolve without reading real balances.
 - `Metadata(account, key)` returns the verbatim stored value and a presence flag; `meta()` reads are recorded, not rejected.
 - Color/scope-qualified balance/metadata queries are **rejected** (`domain.ErrColoredBalanceUnsupported`) — Ledger volumes have no color/scope dimension, so serving a per-color view would double-count one underlying volume.
-- Every distinct value read is recorded in a cumulative eight-byte XXH3 checkpoint when its key first appears; the FSM compares checkpoints during re-resolution and rejects with `domain.ErrStaleInputsResolution` if a bound input changed before a dependent read.
+- Every distinct value read joins a sorted new-key batch chained to the preceding eight-byte XXH3 checkpoint; the FSM compares checkpoints during re-resolution and rejects with `domain.ErrStaleInputsResolution` if a bound input changed before a dependent read.
 
 ```go
 func DiscoverNumscriptDependencies(
@@ -338,7 +338,7 @@ The `DiscoveryResult` contains:
 - `WriteVolumes`: `(account, asset)` pairs the script credits or debits (sources — including unbounded ones — and destinations); a key can be in both;
 - `ReadMetadata`: `(account, key)` entries `meta()` consulted;
 - `WriteMetadata`: `(account, key)` entries `set_account_meta` writes;
-- `Checkpoints`: cumulative distinct-input digests, empty for a fully static script that read no balance or metadata;
+- `Checkpoints`: chained distinct-input digests, empty for a fully static script that read no balance or metadata;
 - `NetBalanceDeltas` / `MetadataWrites`: the script's would-be effects, used to layer an earlier order's writes into a later same-batch order's resolution (EN-1406 P1-1, intra-batch effect accumulation — see the Numscript contributing doc).
 
 Admission preloads the union of `ReadVolumes` and `WriteVolumes` (and `ReadMetadata`/`WriteMetadata`) so the FSM apply path reads and mutates every touched key from cache.

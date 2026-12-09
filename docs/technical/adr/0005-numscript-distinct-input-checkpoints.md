@@ -26,9 +26,9 @@ An unkeyed digest can also reveal a low-entropy value by guessing candidates.
 ## Decision
 
 Admission records each distinct typed input key and value in a local map.
-After a query batch introduces at least one new key, it sorts the complete
-set by type and key, hashes a count and length-delimited key/value fields,
-and stores the first eight bytes of XXH3-128 in
+After a query batch introduces at least one new key, it sorts only those new
+keys by type and key, hashes the previous checkpoint followed by a count and
+length-delimited key/value fields, and stores the first eight bytes of XXH3-128 in
 `OrderTechnical.input_checkpoints`. A repeated read compares the value
 against the local map and stores no additional digest. Apply repeats the
 resolution through the coverage-gated cache, compares each checkpoint before
@@ -44,12 +44,10 @@ from audit and idempotency business-intent hashes.
 | Per-input observations (original PR) | One clear typed key and 32-byte BLAKE3 value hash per distinct input, plus the old aggregate hash | Direct pre-check before re-resolution; repeats add no entries | Duplicates clear account and key information and reads each key once more at apply |
 | XXH3 after every query batch | One cumulative 8-byte digest per batch, plus the old aggregate hash | No extra clear input keys; early comparison | Repeated calls add bytes; binds batch order; retains old aggregate work |
 | Distinct-input BLAKE3 | One cumulative 32-byte digest per batch that adds a new key | No extra clear input keys or repeat-call growth; cryptographic collision resistance | Larger proposal than the chosen 8-byte digest; re-sorts and re-hashes the set |
-| **Distinct-input XXH3 (chosen)** | One cumulative 8-byte digest per batch that adds a new key | No extra clear input keys or repeat-call growth; smallest measured proposal | Re-sorts and re-hashes the set; no protection against intentional collisions |
+| **Distinct-input XXH3 (chosen)** | One chained 8-byte digest per batch that adds a new key | No extra clear input keys or repeat-call growth; hashes each distinct input once | Binds batch boundaries and ordering; no protection against intentional collisions |
 
-The chosen option shares the distinct-input algorithm with the BLAKE3
-experiment. The hash function and stored digest length are the only intended
-differences. It is not a confidentiality mechanism or a cryptographic integrity
-check.
+The chosen option hashes only each batch's new inputs, chained to the previous
+digest. It is not a confidentiality mechanism or a cryptographic integrity check.
 
 ## Collision and rollout risk
 
@@ -81,8 +79,8 @@ format is admitted only after the boundary.
 Let `U` be the number of distinct input keys and `N` the number of query
 batches that add a new key. The proposal carries `N` eight-byte digests plus
 protobuf framing, with `N <= U`; repeated reads add no bytes. Each new-key
-batch sorts and hashes the set seen so far, so one new key per batch gives
-`O(U^2 log U)` cumulative work in the worst case. Static scripts add no
+batch sorts only its new keys and hashes them once, giving at most
+`O(U log U)` cumulative sorting and `O(U)` input hashing. Static scripts add no
 checkpoint. This cost follows the number of values resolution reads, not all
 preloaded balances. A script with many distinct dynamic inputs needs a
 separate end-to-end admission and WAL measurement before a production limit
@@ -98,17 +96,17 @@ binding path in the same branch. These are local admission binding and encoded
 fixture measurements, not end-to-end transaction throughput or actual WAL
 growth. Cross-branch timing has host variability.
 
-A cardinality benchmark now runs dependency resolution with 1, 8, and 32
-distinct or repeated balance reads. On an Apple M5 Pro, a 100-iteration local
-run for 32 distinct reads measured 109,488 ns/op and 624 allocations for
-checkpoints versus 21,379 ns/op and 495 allocations for the legacy aggregate
-hash. The minimal encoded technical order was 323 versus 36 bytes. With 32
-repeated reads of one key, checkpoints measured 11,923 ns/op, 450 allocations,
-and 12 bytes versus 14,879 ns/op, 480 allocations, and 36 bytes. These figures
-describe a microbenchmark, not transaction throughput or measured WAL growth;
-the encoded order size is only the proposal's technical portion. They confirm
-the distinct-input cost shape above and leave the production limit decision
-dependent on representative end-to-end workloads.
+A cardinality benchmark runs dependency resolution with 1, 8, and 32 distinct
+or repeated balance reads and measures the encoded technical order size. On an
+Apple M5 Pro, a 100-iteration local run for 32 distinct reads measured 36,978
+ns/op and 562 allocations for chained checkpoints versus 28,460 ns/op and 495
+allocations for the legacy aggregate hash. The encoded technical order was 323
+versus 36 bytes. At 32 repeated reads of one key, chained checkpoints measured
+16,903 ns/op, 450 allocations, and 12 technical bytes versus 18,276 ns/op,
+480 allocations, and 36 bytes for the aggregate hash. These figures describe a microbenchmark, not transaction
+throughput or measured WAL growth; the encoded order is only the proposal's
+technical portion. Representative end-to-end workloads remain necessary before
+selecting a production limit.
 
 Regression coverage must show metadata redirect returning stale before an
 undeclared balance read, matching checkpoints followed by genuine

@@ -20,6 +20,7 @@ import (
 type CheckpointStore struct {
 	inner         numscriptlib.Store
 	records       map[checkpointKey]string
+	pending       []checkpointKey
 	expected      [][]byte
 	checkpoints   [][]byte
 	force         bool
@@ -35,8 +36,8 @@ type checkpointKey struct {
 	key      string
 }
 
-// distinctHasher preserves the length-delimited encoding used by the BLAKE3
-// experiment while testing an eight-byte truncation of XXH3-128.
+// distinctHasher length-delimits each field before truncating XXH3-128 to
+// eight bytes for the stored checkpoint.
 type distinctHasher struct{ h *xxh3.Hasher128 }
 
 func (h distinctHasher) WriteStringField(value string) {
@@ -140,17 +141,14 @@ func (s *CheckpointStore) record(key checkpointKey, value string) (bool, error) 
 		return false, nil
 	}
 	s.records[key] = value
+	s.pending = append(s.pending, key)
 
 	return true, nil
 }
 
 func (s *CheckpointStore) digest() []byte {
-	keys := make([]checkpointKey, 0, len(s.records))
-	for key := range s.records {
-		keys = append(keys, key)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		a, b := keys[i], keys[j]
+	sort.Slice(s.pending, func(i, j int) bool {
+		a, b := s.pending[i], s.pending[j]
 		if a.metadata != b.metadata {
 			return !a.metadata
 		}
@@ -170,9 +168,12 @@ func (s *CheckpointStore) digest() []byte {
 		return a.key < b.key
 	})
 	h := distinctHasher{h: xxh3.New128()}
-	h.WriteStringField("numscript-distinct-inputs-xxh3-128-truncated-64-v1")
-	h.WriteCount(len(keys))
-	for _, key := range keys {
+	h.WriteStringField("numscript-distinct-inputs-xxh3-128-truncated-64-v2")
+	if len(s.checkpoints) != 0 {
+		_, _ = h.h.Write(s.checkpoints[len(s.checkpoints)-1])
+	}
+	h.WriteCount(len(s.pending))
+	for _, key := range s.pending {
 		if key.metadata {
 			h.WriteStringField("metadata")
 		} else {
@@ -203,6 +204,7 @@ func (s *CheckpointStore) checkpoint(newKey bool) error {
 		}
 	}
 	s.checkpoints = append(s.checkpoints, digest)
+	s.pending = nil
 
 	return nil
 }

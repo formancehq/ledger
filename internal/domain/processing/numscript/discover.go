@@ -45,7 +45,7 @@ type DiscoveryResult struct {
 	WriteVolumes  map[domain.VolumeKey]struct{}
 	ReadMetadata  map[domain.MetadataKey]struct{}
 	WriteMetadata map[domain.MetadataKey]struct{}
-	// Checkpoints bind cumulative sets of distinct resolution inputs.
+	// Checkpoints chain sorted batches of new resolution inputs.
 	Checkpoints [][]byte
 
 	NetBalanceDeltas map[domain.VolumeKey]*big.Int

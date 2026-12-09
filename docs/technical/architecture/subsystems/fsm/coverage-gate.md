@@ -81,7 +81,7 @@ A stale admission observation is not one, and must never reach the gate. When a 
 
 Numscript dependency resolution has the same boundary: a metadata value may
 select an account whose balance was not declared when admission ran. New orders
-carry cumulative digests of distinct typed inputs. Admission adds a digest only
+carry chained digests of distinct typed inputs. Admission adds a digest only
 after a query batch discovers a new key. Apply compares each new digest and
 checks repeated values before allowing the resolver to make its next dependent
 query. A shift returns retryable `STALE_INPUTS_RESOLUTION`; an undeclared read

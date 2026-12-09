@@ -2,6 +2,7 @@ package numscript
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
@@ -93,6 +94,27 @@ func TestCheckpointStore_BatchOrderDoesNotChangeDigest(t *testing.T) {
 	_, err = second.GetBalances(context.Background(), numscriptlib.BalanceQuery{{Account: "b", Asset: "USD/2"}, {Account: "a", Asset: "USD/2"}})
 	require.NoError(t, err)
 	require.Equal(t, first.Checkpoints(), second.Checkpoints())
+}
+
+func TestCheckpointStore_ChainedBatchesDetectChangedLaterInput(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	firstQuery := numscriptlib.BalanceQuery{{Account: "a", Asset: "USD/2"}}
+	secondQuery := numscriptlib.BalanceQuery{{Account: "b", Asset: "USD/2"}}
+	admission := NewCheckpointStore(NewStore(newFakeSource().withBalance("a", "USD/2", 100).withBalance("b", "USD/2", 200).build(t), false), nil, false)
+	_, err := admission.GetBalances(ctx, firstQuery)
+	require.NoError(t, err)
+	_, err = admission.GetBalances(ctx, secondQuery)
+	require.NoError(t, err)
+	require.Len(t, admission.Checkpoints(), 2)
+	require.Equal(t, "6a2af3755a0b2ab7", hex.EncodeToString(admission.Checkpoints()[1]), "checkpoint wire format changed")
+
+	apply := NewCheckpointStore(NewStore(newFakeSource().withBalance("a", "USD/2", 100).withBalance("b", "USD/2", 201).build(t), false), admission.Checkpoints(), false)
+	_, err = apply.GetBalances(ctx, firstQuery)
+	require.NoError(t, err)
+	_, err = apply.GetBalances(ctx, secondQuery)
+	require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
+	require.Len(t, apply.Checkpoints(), 1)
 }
 
 func TestCheckpointStore_MetadataBatchBindsAbsence(t *testing.T) {

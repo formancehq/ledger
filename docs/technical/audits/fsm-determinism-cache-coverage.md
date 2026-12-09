@@ -120,7 +120,7 @@ reads — not that the gate catches it afterwards. Reaching the gate for this ca
 is itself the finding, because the gate's documented meaning is an admission bug.
 
 The ordering half of that chain holds for a revert's always-declared target
-and for Numscript's cumulative eight-byte XXH3-128 checkpoints of distinct
+and for Numscript's chained eight-byte XXH3-128 checkpoints of distinct
 typed inputs. ADR 0005 records the accepted collision tradeoff. Admission
 stores a new checkpoint only when a query batch discovers a key; apply compares
 new checkpoints and checks repeated values before re-resolution can follow

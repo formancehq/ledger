@@ -2,7 +2,7 @@
 
 The deterministic state machine (`internal/infra/state`, `internal/infra/plan`, `internal/infra/preload`) that every node runs in lock-step with Raft commit. The apply path is CPU-bound and read-only against Pebble — its only inputs are the in-memory attribute cache, the preloaded `plan.Coverage` state, and the command itself.
 
-New Numscript orders carry cumulative distinct-input digests in their technical
+New Numscript orders carry chained distinct-input digests in their technical
 payload. Apply compares a digest after each new-key batch and checks repeated
 values before the resolver's next dependent query. A changed
 value is retryable while a matching prefix followed by an undeclared read stays

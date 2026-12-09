@@ -57,7 +57,7 @@ type Context struct {
 	// CreateTransactionOrder handlers see, so the dispatcher stages it here for
 	// the stale-inputs check. Empty when the order carries no resolution hash.
 	InputsResolutionHash []byte
-	// InputCheckpoints are cumulative digests of admission's distinct inputs.
+	// InputCheckpoints chain sorted batches of admission's new inputs.
 	InputCheckpoints [][]byte
 
 	// RevertTargetDigest is the admission-derived digest of what the revert
