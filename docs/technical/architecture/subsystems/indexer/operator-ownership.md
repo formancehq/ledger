@@ -40,7 +40,9 @@ cannot establish attribution.
 Indexes included in the original ledger-create proposal use a different key:
 `operator-ledger-create:<Ledger CR UID>:<generation>`. The operator also queries
 `audit list --filter 'timestamp == <createdAt-microseconds>' --all --max-entries 64 --max-bytes 4194304 --checkpoint-id 0 --cursor '' --consistency linearizable --expand --expand-idempotency-prefix 'operator-ledger-create:<UID>:' --decode-orders --json`
-once per distinct current index creation timestamp. The explicit checkpoint,
+once per distinct current index creation timestamp that includes an index
+without singleton attribution. Timestamps whose current indexes all have
+singleton attribution need no initial-batch lookup. The explicit checkpoint,
 cursor, and consistency flags select a live linearizable read regardless of
 inherited CLI settings. The audit command returns generic decoded orders; the
 operator checks the UID key prefix and applies the ownership rule. Effective
