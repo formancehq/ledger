@@ -325,11 +325,11 @@ func TestScript_ReferenceSeesRefusedSameBulkSave(t *testing.T) {
 		saveReq("L", "ns", "1.0", sendTen),
 		referenceReq("L", "ns", "1.0.0", nil),
 	)
-	require.Equal(t, Admission{}, NewGlobalState().Admit(exact))
+	require.Equal(t, Admission{absent: map[int]bool{1: true}}, NewGlobalState().Admit(exact))
 	require.Equal(t, domain.ErrReasonNumscriptInvalidVersion, NewGlobalState().Apply(exact).Reason)
 
 	missing := bulkOf(referenceReq("L", "ns", "1.0.0", nil))
-	require.Equal(t, Admission{}, NewGlobalState().Admit(missing))
+	require.Equal(t, Admission{absent: map[int]bool{0: true}}, NewGlobalState().Admit(missing))
 	require.Equal(t, domain.ErrReasonNumscriptNotFound, NewGlobalState().Apply(missing).Reason)
 }
 
@@ -641,7 +641,7 @@ func TestScript_ReferencePlanningFailureIsLeftToFSM(t *testing.T) {
 	for _, selector := range []string{"1.0.0", "latest"} {
 		bulk := bulkOf(referenceReq("L", "bad", selector, vars))
 
-		require.Equal(t, Admission{}, live.Admit(bulk), selector)
+		require.Equal(t, Admission{absent: map[int]bool{0: true}}, live.Admit(bulk), selector)
 		require.Equal(t, domain.ErrReasonNumscriptNotFound, live.Apply(bulk).Reason, selector)
 
 		verdict := saved.State.Admit(bulk)
@@ -649,6 +649,32 @@ func TestScript_ReferencePlanningFailureIsLeftToFSM(t *testing.T) {
 		require.Empty(t, verdict.forwarded, selector)
 		require.Contains(t, verdict.replanned, 0, selector)
 		require.Equal(t, inline.reason, saved.State.ApplyAdmitted(bulk, verdict).Reason, selector)
+	}
+}
+
+// A reference admission found missing is bound to its absence. When the script
+// is saved before the bulk applies, the FSM rejects the order as stale and
+// never runs a script admission did not plan. A re-admitted retry runs it.
+func TestScript_MissingReferenceSavedBeforeApplyIsStale(t *testing.T) {
+	t.Parallel()
+
+	live, _ := scriptFixtures(t)
+	saved := live.Apply(bulkOf(saveReq("L", "late", "1.0.0", "send [USD 1] (source = @world destination = @a)")))
+	require.True(t, saved.OK, saved.Reason)
+
+	for _, selector := range []string{"1.0.0", "latest"} {
+		bulk := bulkOf(referenceReq("L", "late", selector, nil))
+
+		verdict := live.Admit(bulk)
+		require.True(t, verdict.absent[0], selector)
+		require.NotEqual(t, verdict.Key(), saved.State.Admit(bulk).Key(), selector)
+		require.Equal(t, domain.ErrReasonNumscriptNotFound, live.ApplyAdmitted(bulk, verdict).Reason, selector)
+
+		stale := saved.State.ApplyAdmitted(bulk, verdict)
+		require.Equal(t, domain.ErrStaleInputsResolution.Reason(), stale.Reason, selector)
+		require.Equal(t, hashState(saved.State), hashState(stale.State), selector)
+
+		require.True(t, saved.State.Apply(bulk).OK, selector)
 	}
 }
 

@@ -1012,6 +1012,12 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			oc = OrderResult{Reason: ls.replan(ct, plan)}
 		} else if forwardedCreate && referenceFree {
 			return ApplyResult{Reason: domain.ErrReasonPreloadUnavailable, State: g, Orders: append(orders, OrderResult{Reason: domain.ErrReasonPreloadUnavailable})}
+		} else if _, _, _, missing, _ := ls.scriptOf(ct, nil); admission.absent[i] && referenceFree && missing == "" {
+			// The reference admission found missing was saved since: the FSM
+			// rejects the order as stale and never runs the unplanned script.
+			stale := domain.ErrStaleInputsResolution.Reason()
+
+			return ApplyResult{Reason: stale, State: g, Orders: append(orders, OrderResult{Reason: stale})}
 		} else {
 			// A forwarded create whose reference is taken fails on it here,
 			// before its script, and is skipped below.

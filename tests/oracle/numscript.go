@@ -714,7 +714,10 @@ func createContentReason(ct *servicepb.CreateTransactionPayload) string {
 type Admission struct {
 	forwarded map[int]bool
 	replanned map[int]scriptPlan
-	reason    string
+	// absent holds the orders whose library reference admission found
+	// missing: nothing of their script was planned.
+	absent map[int]bool
+	reason string
 }
 
 // Key identifies the verdict, so equal verdicts reached on different bases
@@ -722,6 +725,7 @@ type Admission struct {
 func (a Admission) Key() string {
 	var key strings.Builder
 	key.WriteString(a.reason + "|" + fmt.Sprint(slices.Sorted(maps.Keys(a.forwarded))))
+	key.WriteString("|" + fmt.Sprint(slices.Sorted(maps.Keys(a.absent))))
 	for _, i := range slices.Sorted(maps.Keys(a.replanned)) {
 		fmt.Fprintf(&key, "|%d:%s:%q", i, a.replanned[i].reason, a.replanned[i].inputs)
 	}
@@ -783,8 +787,14 @@ func (g GlobalState) admitScripts(bulk Bulk) (admission Admission) {
 
 			if IsScripted(ct) {
 				// A missing reference is the FSM's to refuse; admission plans
-				// nothing else for the order.
+				// nothing else for the order and binds the absence to it.
 				if _, _, _, missing, _ := ls.scriptOf(ct, overlays[name]); missing != "" {
+					if admission.absent == nil {
+						admission.absent = map[int]bool{}
+					}
+
+					admission.absent[i] = true
+
 					continue
 				}
 
