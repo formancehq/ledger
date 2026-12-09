@@ -318,7 +318,7 @@ The backup is a complete Pebble database that contains:
 
 This pre-RC change altered the physical Pebble layout. An older development store is rejected
 at startup through its old boot anchor; take a new backup with the matching
-binary before recovery. See the [key-by-key restore classification](../technical/architecture/subsystems/backup/README.md#global-key-lifetimes-en-1415).
+binary before recovery. See the [key-by-key restore classification](../technical/architecture/subsystems/backup/README.md#global-key-lifetimes).
 
 
 ### Sequence Diagram

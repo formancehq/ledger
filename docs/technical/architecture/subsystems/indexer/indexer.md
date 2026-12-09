@@ -206,7 +206,7 @@ This is what allows the atomic switch (see below) to flip the served version wit
 
 The absence guarantee also holds during index creation backfill. The backfill owns a single-use pending version, and a retype received mid-backfill bumps `PendingVersion` before resetting the log cursor, abandoning the partially built version and replaying into a fresh keyspace. A READY-index schema rewrite cannot pre-populate a pending row for an as-yet-unfolded transaction: it enumerates candidates from the current-version reverse map, which is itself created by folding the transaction log. Later same-batch metadata mutations remain correct because the insert writes the reverse-map overlay consumed by the replacement path.
 
-#### Operational motivation and scope (EN-1931)
+#### Operational motivation and scope
 
 During sustained ingestion on the `sylvain` development cluster on 2026-09-01,
 filtered reads failed while waiting for local read-index alignment. After an

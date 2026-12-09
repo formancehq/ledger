@@ -1,4 +1,4 @@
-# LedgerInfo read contract (EN-2780 / EN-1635)
+# LedgerInfo read contract
 
 Clients need to explore ledgers through generated SDKs before the v3 RC without
 losing configuration, metadata or synchronization progress. Read-scoped callers

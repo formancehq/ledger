@@ -19,7 +19,7 @@ Admission (`internal/application/admission`) prepares Raft proposals. Client `Ap
 - [FSM](../fsm/) — the apply-side that admission proposes into.
 - [Checker & audit](../checker/) — the audit chain admission's commands are bound by.
 
-## Decision record — no transaction receipts (EN-1952)
+## Decision record — no transaction receipts
 
 An earlier design issued an HS256 JWT **receipt** for every created
 transaction (signed in the gRPC adapter with a cluster-local symmetric key,

@@ -78,7 +78,7 @@ FSM counters from Pebble and create a new Raft WAL snapshot at that boundary.
 Joiners therefore receive checkpoint sync instead of replaying source-domain
 entries onto an empty store. The per-replica read store is rebuilt locally.
 
-### Global key lifetimes (EN-1415)
+### Global key lifetimes
 
 Cross-cluster preparation classifies the checkpoint's Pebble zones as follows:
 

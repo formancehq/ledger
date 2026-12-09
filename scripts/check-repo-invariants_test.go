@@ -6,6 +6,71 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDocIssueKeys(t *testing.T) {
+	t.Parallel()
+
+	const arch = "docs/technical/architecture/overview.md"
+
+	tests := []struct {
+		name       string
+		path       string
+		source     string
+		exceptions string
+		want       [][2]int
+	}{
+		{
+			name:   "prose links and multiple keys",
+			path:   "docs/guide.md",
+			source: "SHA-256, UTF-8, RFC-0013, XEN-1.\nUse EN-123 and SEC-45.\nhttps://tracker.example/browse/STRIX-67\n",
+			want:   [][2]int{{2, 5}, {2, 16}, {3, 32}},
+		},
+		{
+			name:       "legacy budget is per key and counts repetitions",
+			path:       "docs/technical/audits/example.json",
+			source:     `["EN-1","EN-1","EN-2"]`,
+			exceptions: "EN-1",
+			want:       [][2]int{{1, 10}, {1, 17}},
+		},
+		{
+			name:       "headings cannot use a legacy allowance",
+			path:       arch,
+			source:     "# Retry (EN-1)\n\nDrain (EN-1)\n-----------\n\nHistorical reference EN-1.\n",
+			exceptions: "EN-1",
+			want:       [][2]int{{1, 10}, {3, 8}},
+		},
+		{
+			name:   "descriptive headings and PR numbers",
+			path:   arch,
+			source: "# Retry behavior\n\nSee PR #123 and RFC-0013.\n",
+		},
+		{
+			name:   "changelog preserves release traceability",
+			path:   "docs/releases/changelog.md",
+			source: "Fixed EN-123.\n",
+		},
+		{
+			name:   "out of scope",
+			path:   "README.md",
+			source: "See JIRA-123.\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var positions [][2]int
+			if isIssueKeyDoc(tt.path) {
+				for _, item := range findDocIssueKeys(tt.path, []byte(tt.source), tt.exceptions) {
+					require.Equal(t, tt.path, item.path)
+					positions = append(positions, [2]int{item.line, item.column})
+				}
+			}
+			require.Equal(t, tt.want, positions)
+		})
+	}
+}
+
 func TestCheckGoSourceDetectsImportedCallsWithoutTextFalsePositives(t *testing.T) {
 	t.Parallel()
 

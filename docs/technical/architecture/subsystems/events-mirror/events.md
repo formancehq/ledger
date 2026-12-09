@@ -313,7 +313,7 @@ buffered notification coalesces both transitions. `Stop` closes the leadership
 gate before draining the loop so a late transition cannot recreate emitters
 during Fx teardown.
 
-### Sink initialization and cancellation (EN-2921)
+### Sink initialization and cancellation
 
 Sink construction belongs to the captured leadership generation. Before calling
 a factory, the Manager obtains that generation's context and passes it through
@@ -429,7 +429,7 @@ in [the CLI guide](../../../../ops/cli.md#databricks-sequence-column-upgrade).
 The sink continues to deliver at least once and advances its cursor only after
 a successful insert, so an incompatible table retains the cursor and retries.
 
-### NATS ledger-name routing (EN-2023)
+### NATS ledger-name routing
 
 Every admitted ledger name must route without blocking later selected events.
 NATS subjects use `{topic}.{ledgerToken}.{lowercaseEventType}`. The ledger token

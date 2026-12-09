@@ -1779,7 +1779,7 @@ ledgerctl transactions revert 42 --ledger my-ledger -y
 # Add metadata to the revert transaction
 ledgerctl transactions revert 42 --ledger my-ledger \
   --metadata reason="customer refund" \
-  --metadata ticket="JIRA-123"
+  --metadata ticket="refund-review"
 
 # Interactive mode (will prompt for transaction ID)
 ledgerctl transactions revert --ledger my-ledger
@@ -1812,7 +1812,7 @@ ledgerctl transactions set-metadata [transaction-id] [flags]
 ledgerctl transactions set-metadata 42 --ledger my-ledger --metadata status=processed
 
 # Set multiple metadata
-ledgerctl tx sm 42 -m reason="refund" -m ticket=JIRA-123 --ledger my-ledger
+ledgerctl tx sm 42 -m reason="refund" -m ticket=refund-review --ledger my-ledger
 
 # Interactive mode (will prompt for metadata)
 ledgerctl transactions set-metadata 42 --ledger my-ledger
@@ -5241,7 +5241,7 @@ are reserved and rejected at admission.
 Ordinary names such as `orders` are unchanged. Update exact consumer filters,
 stream subjects and NATS permissions for encoded names; a dotted name is now
 one token, not a subject hierarchy. Payloads retain the original ledger name.
-See the [NATS routing contract](../technical/architecture/subsystems/events-mirror/events.md#nats-ledger-name-routing-en-2023)
+See the [NATS routing contract](../technical/architecture/subsystems/events-mirror/events.md#nats-ledger-name-routing)
 for examples and wildcard behavior.
 
 ```bash

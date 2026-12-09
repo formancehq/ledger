@@ -1,7 +1,10 @@
 set dotenv-load
 
-pre-commit: test-go-test-results fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
+pre-commit: doc-issue-keys-check test-go-test-results fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
 pc: pre-commit
+
+doc-issue-keys-check:
+    bash scripts/check-repo-invariants --doc-issue-keys
 
 # Compare the service contract with the current PR or merge-queue target.
 check-protocol-version:
