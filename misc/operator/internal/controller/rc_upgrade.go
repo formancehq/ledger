@@ -49,6 +49,11 @@ func rcCandidate(value string) bool {
 	return strings.Contains(value, "-rc")
 }
 
+func breaksBackupStorage(v rcVersion) bool {
+	return v.version.Major() == 3 && v.version.Minor() == 0 &&
+		v.version.Patch() == 0 && v.ordinal == 7
+}
+
 func ledgerImageTag(sts *appsv1.StatefulSet) (string, error) {
 	return ledgerContainerTag(sts.Spec.Template.Spec.Containers)
 }
@@ -103,6 +108,12 @@ func (r *ClusterReconciler) validateRCUpgradeWithoutStatefulSet(ctx context.Cont
 		// A matching orphan Pod is enough to prove this is a recreation of
 		// the same image, not a new version transition.
 		return nil
+	}
+
+	// Host directories can outlive every Kubernetes workload object. RC.7
+	// cannot establish fresh storage from a missing StatefulSet and Pods.
+	if target, err := parseRCVersion(ledger.Spec.Image.Tag); err == nil && breaksBackupStorage(target) && hasHostPathVolume(ledger) {
+		return errors.New("cannot establish fresh hostPath storage for RC.7 without a StatefulSet or matching Pod; use a fresh PVC-backed Cluster")
 	}
 
 	// PVCs are read uncached: the operator has no watch RBAC on them, so a

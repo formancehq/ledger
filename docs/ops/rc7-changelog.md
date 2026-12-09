@@ -9,6 +9,8 @@
   histories containing it. The [RC.7 backup cutover](upgrades.md#rc7-backup-cutover)
   starts on fresh data and Raft WAL volumes. RC.6 business data, audit history,
   and cluster state stay on the retained source volumes.
+- The operator requires a fresh PVC-backed Cluster when no StatefulSet or
+  matching Pod can establish the image of a hostPath workload.
 - Existing clients can still call `IncrementalBackup` and decode its response.
   It creates a complete checkpoint and can reuse immutable SSTs already present
   at the destination. Backups fail until the cluster activates

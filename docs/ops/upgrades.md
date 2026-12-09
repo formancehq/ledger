@@ -184,6 +184,9 @@ manifests, including unversioned checkpoint-only manifests, and Raft histories
 with the removed incremental backup orders cannot be used with this binary.
 The operator rejects an RC.6 to RC.7 image change on an existing StatefulSet,
 including development tags.
+The operator also rejects RC.7 hostPath creation when neither the StatefulSet
+nor a Pod already running the requested image exists. Kubernetes cannot show
+whether the host directories still hold RC.6 data or WAL.
 
 1. Stop client writes and backup schedules on RC.6. For a PVC-backed Cluster
    with retention set to `Retain`, set `spec.disabled: true` using an operator

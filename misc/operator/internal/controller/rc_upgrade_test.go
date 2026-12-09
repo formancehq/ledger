@@ -287,6 +287,36 @@ func TestMissingStatefulSetWithPVCKeepsRCSourceUnknown(t *testing.T) {
 	require.ErrorContains(t, r.validateRCUpgradeWithoutStatefulSet(context.Background(), cluster), "cannot verify RC source")
 }
 
+func TestReconcileRejectsUnknownHostPathSourceForRC7(t *testing.T) {
+	t.Parallel()
+	for _, target := range []string{"v3.0.0-rc.7", "v3.0.0-rc.7.dev.1.g311dcf2d"} {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			cluster := newMinimalCluster()
+			cluster.Spec.Image.Tag = target
+			cluster.Spec.Persistence.WAL.HostPath = &ledgerv1alpha1.HostPathVolumeSpec{Path: "/var/lib/ledger/wal"}
+			scheme := runtime.NewScheme()
+			require.NoError(t, clientgoscheme.AddToScheme(scheme))
+			require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
+			c := fake.NewClientBuilder().WithScheme(scheme).
+				WithStatusSubresource(&ledgerv1alpha1.Cluster{}).
+				WithObjects(cluster).Build()
+			r := &ClusterReconciler{Client: c, Scheme: scheme, OperatorVersion: "v3.0.0-rc.7"}
+			key := types.NamespacedName{Name: cluster.Name, Namespace: cluster.Namespace}
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			require.NoError(t, err)
+			require.NoError(t, c.Get(ctx, key, cluster))
+			condition := meta.FindStatusCondition(cluster.Status.Conditions, "ConfigValid")
+			require.NotNil(t, condition)
+			require.Equal(t, metav1.ConditionFalse, condition.Status)
+			require.Contains(t, condition.Message, "cannot establish fresh hostPath storage")
+			stsKey := types.NamespacedName{Name: resourceName(cluster.Name), Namespace: cluster.Namespace}
+			require.True(t, apierrors.IsNotFound(c.Get(ctx, stsKey, &appsv1.StatefulSet{})))
+		})
+	}
+}
+
 func TestRCVolumeClaimRecreationWaitsForRollout(t *testing.T) {
 	t.Parallel()
 
