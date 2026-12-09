@@ -79,16 +79,57 @@ Avoid global variables for command flags. Use a struct to hold options and extra
 
 ## Pre-commit Checks
 
+The direnv setup installs the Git hooks automatically in the primary checkout
+when Git uses its default hooks directory. Linked worktrees share these hooks
+and do not reinstall them with their disposable Python environments. If you do
+not use direnv, run `uv run --locked bash scripts/install-git-hooks` from the
+Nix development shell in the primary checkout.
+Shared hooks skip worktrees without `.pre-commit-config.yaml`, including older
+release branches. Worktrees with a configuration still enforce its checks.
+If you set `core.hooksPath`, keep using your custom hook setup. The commit hooks
+use staged paths to select subsystem checks.
+
+Once installed, local hooks can run from a shell without direnv. They load
+the pinned Nix development tools when needed, and YAML lint uses the locked
+Python dependencies. Keep `nix` on `PATH` when running Git outside the shell.
+The Protobuf lint and generation hooks and the dashboard test hook use the
+[shared validation caches](local-validation.md#shared-external-caches) for Go
+commands.
+
+The Go formatter receives the staged Go paths. It does not run the full Go
+normalization or package tests at commit time.
+
+Both Protobuf hooks run when you stage changes to a `.proto` file under `misc/proto/`.
+Changes to generator sources or the vtprotobuf postprocessor also trigger
+generation. Changes to Buf configuration, the Buf plugin, or its lint runner
+trigger linting. Each selected hook runs its `just` recipe for the whole module.
+The Protobuf and dashboard hooks refuse to run generation if an untracked
+output is already present. Stage or move that file before retrying. If
+generation then updates tracked outputs or creates new files, review and
+stage those changes before committing.
+
+The dashboard hook runs `just test-dashboards` when you stage `.jsonnet` or
+`.libsonnet` sources, the Jsonnet dependency manifest or lockfile, or a
+generated dashboard JSON file. Generation refreshes its local Jsonnet
+dependencies when the manifest or lockfile changes. Review and stage any updated
+outputs before retrying the commit.
+
+Git pre-commit hooks do not receive deleted files. Run
+`just generate-proto lint-proto` after deleting a schema and
+`just test-dashboards` after deleting a dashboard input or output.
+`just pre-commit` still runs all checks in CI regardless of which paths changed.
+
 Before completing a PR candidate, run the base-sensitive local selector:
 
 ```bash
 AI_REVIEW_BASE_SHA=<base-sha> bash scripts/agent-check-pr
 ```
 
-For relevant inputs this runs the repository's straightforward pre-commit
-recipe once, followed by focused validation. Documentation-only changes skip
-Go normalization. The pinned Nix entry point clears inherited `GOROOT` and does
-not use a login shell. See [Local validation](local-validation.md).
+Unlike commit hooks, this selects checks from the complete diff against the PR
+base, including deletions. Ordinary Go changes run Go normalization and
+focused race tests; documentation-only changes skip Go normalization. The
+pinned Nix entry point clears inherited `GOROOT` and does not use a login
+shell. See [Local validation](local-validation.md).
 
 ## Mock Generation
 

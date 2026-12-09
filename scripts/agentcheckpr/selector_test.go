@@ -48,6 +48,7 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		name           string
 		basePaths      []string
 		paths          []string
+		deletedPath    string
 		renames        [][2]string
 		leaveUntracked bool
 		expected       []string
@@ -56,6 +57,42 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			name:     "documentation only",
 			paths:    []string{"docs/example.md"},
 			expected: []string{"agent-check"},
+		},
+		{
+			name:     "dashboard source only",
+			paths:    []string{"misc/devenv/monitoring-dashboards/jsonnet/main.jsonnet"},
+			expected: []string{"test-dashboards", "agent-check"},
+		},
+		{
+			name:     "dashboard Jsonnet dependency lock",
+			paths:    []string{"misc/devenv/monitoring-dashboards/jsonnet/jsonnetfile.lock.json"},
+			expected: []string{"test-dashboards", "agent-check"},
+		},
+		{
+			name:     "dashboard module metadata keeps general tooling validation",
+			paths:    []string{"misc/devenv/monitoring-dashboards/jsonnet/.gitignore"},
+			expected: []string{"pre-commit", "agent-check", "test-tooling"},
+		},
+		{
+			name:        "deleted dashboard source still requires dashboard validation",
+			basePaths:   []string{"misc/devenv/monitoring-dashboards/jsonnet/sections/old.libsonnet"},
+			deletedPath: "misc/devenv/monitoring-dashboards/jsonnet/sections/old.libsonnet",
+			expected:    []string{"test-dashboards", "agent-check"},
+		},
+		{
+			name:     "dashboard asset only",
+			paths:    []string{"misc/devenv/monitoring-dashboards/config/dashboards/ledger-metrics-otel.json"},
+			expected: []string{"test-dashboards", "agent-check"},
+		},
+		{
+			name:     "dashboards and Go normalization compose without full pre-commit",
+			paths:    []string{"misc/devenv/monitoring-dashboards/jsonnet/main.jsonnet", "internal/infra/cache/cache_test.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "test-dashboards", "tidy", "lint", "agent-check", "test-race:./internal/infra/cache"},
+		},
+		{
+			name:     "unknown path still requires full validation",
+			paths:    []string{"misc/unclassified.yml"},
+			expected: []string{"agent-check-full"},
 		},
 		{
 			name:           "untracked path with a newline",
@@ -70,6 +107,11 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			expected:       []string{"pre-commit", "agent-check", "test-race:./internal/adapter/http", "test-schemathesis"},
 		},
 		{
+			name:     "HTTP Go code still requires Schemathesis",
+			paths:    []string{"internal/adapter/http/example.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy", "lint", "agent-check", "test-race:./internal/adapter/http", "test-schemathesis"},
+		},
+		{
 			name:     "production and scenario behavior",
 			paths:    []string{"internal/domain/example.go", "tests/scenarios/example_test.go"},
 			expected: []string{"agent-check-full", "test-scenarios"},
@@ -77,7 +119,7 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "FSM and cluster persistence",
 			paths:    []string{"internal/infra/state/example.go", "internal/storage/dal/example.go"},
-			expected: []string{"pre-commit", "agent-check", "test-race:./internal/infra/state", "test-race:./internal/storage/dal"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy", "lint", "agent-check", "test-race:./internal/infra/state", "test-race:./internal/storage/dal"},
 		},
 		{
 			name:     "restore protocol",
@@ -100,6 +142,11 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			name:     "FSM behavior change requires capability contract",
 			paths:    []string{"internal/domain/processing/processor.go"},
 			expected: []string{"agent-check-full", "capability-contract"},
+		},
+		{
+			name:     "admission behavior retains full normalization and capability contract",
+			paths:    []string{"internal/application/admission/example.go"},
+			expected: []string{"pre-commit", "agent-check", "test-race:./internal/application/admission", "capability-contract"},
 		},
 		{
 			name:     "protocol revision only",
@@ -146,12 +193,12 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "focused test only",
 			paths:    []string{"internal/infra/cache/cache_test.go"},
-			expected: []string{"pre-commit", "agent-check", "test-race:./internal/infra/cache"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy", "lint", "agent-check", "test-race:./internal/infra/cache"},
 		},
 		{
 			name:     "two files in one package",
 			paths:    []string{"internal/infra/cache/a.go", "internal/infra/cache/b.go"},
-			expected: []string{"pre-commit", "agent-check", "test-race:./internal/infra/cache"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy", "lint", "agent-check", "test-race:./internal/infra/cache"},
 		},
 		{
 			name:     "AI tooling",
@@ -181,6 +228,9 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 
 			for _, path := range testCase.paths {
 				writeTestFile(t, repository, path)
+			}
+			if testCase.deletedPath != "" {
+				runGit(t, repository, "rm", "--", testCase.deletedPath)
 			}
 			for _, rename := range testCase.renames {
 				destination := filepath.Join(repository, filepath.FromSlash(rename[1]))

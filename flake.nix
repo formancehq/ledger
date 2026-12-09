@@ -124,6 +124,7 @@
             jsonnet-bundler
             jq
             kubernetes-helm
+            pre-commit # Installed-hook regression tests use the real Git hook runner.
             python314
           ]) ++ (with pkgs-unstable; [
             # scripts/checkprotocolversion classifies service contract breaks.
@@ -194,6 +195,7 @@
           default = pkgs.mkShell {
             packages = ciPackages ++ localPackages;
             GOTOOLCHAIN = "local";
+            LEDGER_GIT_HOOKS_IN_NIX = "1";
 
             shellHook = ''
               # Auto-configure envtest assets for operator integration tests.
