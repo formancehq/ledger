@@ -106,6 +106,7 @@ func TestInitialIndexRemovalRejectsShortAudit(t *testing.T) {
 	ledger.UID = types.UID("creation-uid")
 	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
 	shortAudit := strings.Replace(initialAuditFixture, `,{"orderIndex":2,"logSequence":"10"}`, "", 1)
+	shortAudit = strings.Replace(shortAudit, `,{"ledgerScoped":{"ledger":"L","apply":{"createIndex":{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"}}}}}`, "", 1)
 	_, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 		switch {
 		case args[0] == "audit":
@@ -120,6 +121,14 @@ func TestInitialIndexRemovalRejectsShortAudit(t *testing.T) {
 		}
 	})
 	require.ErrorContains(t, err, "incomplete initial creation audit")
+}
+
+func TestInitialIndexesFromAuditIgnoresCompleteSingleton(t *testing.T) {
+	t.Parallel()
+	const singleton = `[{"entry":{"timestamp":{"data":"1234"},"idempotency":{"key":"operator-ledger-create:creation-uid:manual"},"success":{"minLogSequence":"8","maxLogSequence":"8"},"orderCount":1,"items":[{"logSequence":"8"}]},"orders":[{"ledgerScoped":{"ledger":"L","apply":{"createIndex":{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}}}}]}]`
+	owned, err := initialIndexesFromAudit(singleton, "L", "operator-ledger-create:creation-uid:", map[string]string{"reference": "1234"})
+	require.NoError(t, err)
+	require.Empty(t, owned)
 }
 
 func TestInitialIndexRemovalUsesExactCreationTimestamp(t *testing.T) {
