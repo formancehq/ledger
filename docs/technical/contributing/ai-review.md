@@ -42,6 +42,42 @@ For significant technical decisions, also consume `docs/technical/contributing/p
 
 Do not use review bandwidth for personal style preferences, speculative refactors, or restating what the diff already says.
 
+## Review context
+
+The diff is the scope. Load, in this order, and stop when the changed behavior
+is covered:
+
+1. the diff, the PR description, and the changed files;
+2. the [invariants](../../../AGENTS.md#invariants) the diff can affect;
+3. every file and section named in the matching rows of the
+   [routing table](../agent-context.md#routing-by-code-area); for a directory
+   entry, its `README.md`, then only the files it links for the contracts the
+   diff changes;
+4. callers, callees, or tests needed to confirm a concrete execution path.
+
+Read [`product-technical-traceability.md`](product-technical-traceability.md)
+only when the PR makes a significant technical decision as that document
+defines it. Run the
+[audit contract maintenance](../agent-context.md#audit-contract-maintenance)
+check only when the diff makes a manifest a candidate as that section
+defines. Mechanical checks already run
+by `agent-check-pr` and CI (formatting, generated files, lint, the protocol
+gate) are evidence to read, not work to repeat.
+
+### Follow-up rounds
+
+Each round is a fresh invocation against the exact candidate. Record the
+reviewed base and head. By default, review the commits since the last reviewed
+head and the unresolved findings. Re-review the whole diff when the new commits
+change its scope or touch a contract outside the earlier review, when history
+was rewritten so the earlier head is no longer an ancestor, or when the
+current base SHA differs from the recorded one, whether through a retarget, a
+rebase, or the target branch advancing.
+
+Report any newly substantiated defect the PR diff introduces, including one in
+a commit an earlier round reviewed. Do not re-raise a resolved finding, or a
+point an earlier round already weighed, without new evidence.
+
 ## Severity and blocking status
 
 Severity describes impact. Blocking status describes whether the PR should merge before the finding is addressed. Keep them separate.
@@ -128,8 +164,9 @@ When a test is intentionally probabilistic or stress-based, state that clearly a
 ## Review current evidence
 
 Review the current PR diff and unresolved GitHub findings. Verify each claim
-against the current code before treating it as a finding. After a change, review
-the new candidate and its validation results again.
+against the current code before treating it as a finding. After a change,
+review the new candidate as [follow-up rounds](#follow-up-rounds) describes,
+with its validation results.
 
 ## Final decision
 
