@@ -57,11 +57,12 @@ only a successful, fresh batch whose first order creates the named ledger and
 whose remaining orders create supported indexes for that same ledger. The
 orders and log sequences must cover the whole successful batch in order. Each
 current index must retain the batch timestamp as its creation date. A UID-prefixed
-successful entry at a current index's creation timestamp is treated
-as an error when its expanded item list is incomplete; reconciliation retries
-instead of reporting the index as synchronized. Audit iterator errors are
-propagated to the lookup. The UID prevents a recreated CR from claiming a
-previous CR's indexes; date matching
+successful initial multi-order batch at a current index's creation timestamp
+is treated as an error when its expanded item list is incomplete;
+reconciliation retries instead of reporting the index as synchronized.
+Singleton entries are excluded from this initial-batch rule. Audit iterator
+errors are propagated to the lookup. The UID prevents a recreated CR from
+claiming a previous CR's indexes; date matching
 excludes known replacements. Before a drop, the operator rereads the registry
 and attribution to detect replacements made during the audit lookup. Both
 registry reads used to authorize a drop explicitly request linearizable
