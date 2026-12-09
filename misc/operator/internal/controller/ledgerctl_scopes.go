@@ -86,17 +86,43 @@ func ledgerctlScopes(args []string) ([]string, error) {
 	}
 
 	flagScopes := ledgerctlFlagScopes[command]
-	for _, arg := range args {
+	for i := len(strings.Fields(command)); i < len(args); i++ {
+		arg := args[i]
 		if arg == "--" {
 			break
 		}
-		name, _, _ := strings.Cut(arg, "=")
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		name, _, inline := strings.Cut(arg, "=")
 		for _, scope := range flagScopes[name] {
 			if !slices.Contains(scopes, scope) {
 				scopes = append(scopes, scope)
 			}
 		}
+		// A value flag written "--name value" consumes the next argument,
+		// even when that value looks like a flag: a ledger named "--index"
+		// passed to --mirror-ledger-name must not add the index scope.
+		if !inline && !ledgerctlBoolFlags[name] {
+			i++
+		}
 	}
 
 	return scopes, nil
+}
+
+// ledgerctlBoolFlags lists the boolean ledgerctl flags the operator may pass
+// without a value. Every other flag written without "=" takes the next
+// argument as its value. A boolean flag missing here can only hide a
+// following flag, which leaves the token without a scope the server then
+// requires; it can never add a scope.
+var ledgerctlBoolFlags = map[string]bool{
+	"--json":     true,
+	"--yaml":     true,
+	"--yes":      true,
+	"--force":    true,
+	"--insecure": true,
+	"--all":      true,
+	"--reverse":  true,
+	"--analyze":  true,
 }
