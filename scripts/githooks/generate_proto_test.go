@@ -15,7 +15,7 @@ import (
 func TestProtoGenerationHookRejectsUntrackedOutput(t *testing.T) {
 	t.Parallel()
 
-	hook, err := filepath.Abs(filepath.Join("..", "git-hook-generate-proto"))
+	hook, err := filepath.Abs(filepath.Join("..", "git-hook-generate"))
 	require.NoError(t, err)
 	repository := t.TempDir()
 	bin := t.TempDir()
@@ -44,7 +44,7 @@ func TestProtoGenerationHookRejectsUntrackedOutput(t *testing.T) {
 	mustGit("config", "user.email", "git-hook@example.invalid")
 	mustGit("commit", "--allow-empty", "-qm", "base")
 	head := mustGit("rev-parse", "HEAD")
-	require.NoError(t, os.WriteFile(filepath.Join(repository, ".git", "hooks", "pre-commit"), []byte("#!/bin/sh\nexec bash \"$PROTO_HOOK\"\n"), 0o755)) // #nosec G703 -- This hook exists only in the temporary fixture.
+	require.NoError(t, os.WriteFile(filepath.Join(repository, ".git", "hooks", "pre-commit"), []byte("#!/bin/sh\nexec bash \"$PROTO_HOOK\" generate-proto\n"), 0o755)) // #nosec G703 -- This hook exists only in the temporary fixture.
 	const generated = "internal/proto/fixture/new.pb.go"
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "just"), []byte(`#!/bin/sh
 set -eu

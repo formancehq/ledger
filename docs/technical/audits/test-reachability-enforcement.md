@@ -93,6 +93,10 @@ worktree without `.pre-commit-config.yaml` can still commit. In the configured
 checkout, generate a new Protobuf output and verify that the commit fails
 until the output is staged. The skip for a missing configuration must not
 hide a failure from a configured hook.
+For both generation hooks, start with a preexisting untracked output and
+verify that the hook fails before generation and preserves the file's bytes.
+A separate run that creates a new output must fail after generation until
+the output is staged.
 
 Staged Jsonnet inputs and rendered dashboards select `test-dashboards` in the
 Git commit hook. Git hooks do not receive deleted paths; test the PR selector

@@ -13,14 +13,14 @@ repos:
   - id: generate-proto
     stages: [pre-commit]
     name: generate-proto
-    entry: bash scripts/git-hook-tool bash scripts/git-hook-generate-proto
+    entry: bash scripts/git-hook-tool bash scripts/git-hook-generate generate-proto
     language: system
     files: ^(misc/proto/.*\.proto$|tools/protoc-gen-|scripts/fix-vtproto-capability-length\.go$)
     pass_filenames: false
   - id: test-dashboards
     stages: [pre-commit]
     name: test-dashboards
-    entry: bash scripts/git-hook-tool just test-dashboards
+    entry: bash scripts/git-hook-tool bash scripts/git-hook-generate test-dashboards
     language: system
     files: ^misc/devenv/monitoring-dashboards/(jsonnet/(.*\.(jsonnet|libsonnet)|jsonnetfile(\.lock)?\.json)|config/dashboards/.*\.json)$
     pass_filenames: false

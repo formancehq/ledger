@@ -54,13 +54,19 @@ func TestInstalledGitHooks(t *testing.T) {
 		require.NoError(t, fixture.MkdirAll(filepath.Dir(path), 0o755))
 		require.NoError(t, fixture.WriteFile(path, data, 0o644))
 	}
+	assertFixture := func(path string, want []byte) {
+		t.Helper()
+		data, err := fixture.ReadFile(path)
+		require.NoError(t, err)
+		require.Equal(t, want, data)
+	}
 	mustRun("git", "init", "-q")
 	mustRun("git", "config", "user.name", "Git Hook Test")
 	mustRun("git", "config", "user.email", "git-hook@example.invalid")
 	mustRun("git", "commit", "--allow-empty", "-qm", "base without config")
 	mustRun("git", "worktree", "add", "--detach", release)
 	writeFixture(".pre-commit-config.yaml", localHookConfig(t))
-	for _, name := range []string{"install-git-hooks", "git-hook-tool", "git-hook-generate-proto"} {
+	for _, name := range []string{"install-git-hooks", "git-hook-tool", "git-hook-generate"} {
 		contents, err := os.ReadFile(filepath.Join("..", name))
 		require.NoError(t, err)
 		writeFixture(filepath.Join("scripts", name), contents)
@@ -69,10 +75,18 @@ func TestInstalledGitHooks(t *testing.T) {
 set -eu
 case "$1" in
     generate-proto)
+        rm -f internal/proto/fixture/*.pb.go
         mkdir -p internal/proto/fixture
         printf 'package fixture\n' > internal/proto/fixture/new.pb.go
         ;;
-    test-dashboards) ;;
+    test-dashboards)
+        module=misc/devenv/monitoring-dashboards
+        rm -f "$module"/config/dashboards/ledger-metrics*.json
+        if [ -f "$module/jsonnet/main.jsonnet" ]; then
+            mkdir -p "$module/config/dashboards"
+            printf '{}\n' > "$module/config/dashboards/ledger-metrics-new.json"
+        fi
+        ;;
     *) exit 2 ;;
 esac
 `), 0o755)) // #nosec G703 -- This executable exists only in the temporary fixture.
@@ -82,9 +96,21 @@ esac
 
 	const proto = "misc/proto/fixture.proto"
 	const generated = "internal/proto/fixture/new.pb.go"
+	const protoWork = "internal/proto/fixture/unfinished.pb.go"
+	protoWorkContents := []byte("package fixture\n// Unstaged work.\n")
+	writeFixture(protoWork, protoWorkContents)
 	writeFixture(proto, []byte("syntax = \"proto3\";\n"))
 	mustRun("git", "add", proto)
 	output, err := run("git", "commit", "-m", "generate proto")
+	assertFixture(protoWork, protoWorkContents)
+	require.Error(t, err, "%s", output)
+	require.Contains(t, output, "Refusing to overwrite untracked generated files before generate-proto")
+	require.Contains(t, output, protoWork)
+	_, err = fixture.Stat(generated)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NoError(t, fixture.Remove(protoWork))
+
+	output, err = run("git", "commit", "-m", "generate proto")
 	require.Error(t, err, "%s", output)
 	require.Contains(t, output, "Protobuf generation left untracked files")
 	require.Contains(t, output, generated)
@@ -100,6 +126,28 @@ esac
 	writeFixture(jsonnet+"jsonnetfile.lock.json", []byte("{}\n"))
 	require.Contains(t, mustRun("pre-commit", "run", "test-dashboards", "--files", jsonnet+".gitignore"), "Skipped")
 	require.Contains(t, mustRun("pre-commit", "run", "test-dashboards", "--files", jsonnet+"jsonnetfile.lock.json"), "Passed")
+
+	const dashboardWork = "misc/devenv/monitoring-dashboards/config/dashboards/ledger-metrics-unfinished.json"
+	dashboardWorkContents := []byte("{\"title\":\"Unstaged work\"}\n")
+	writeFixture(dashboardWork, dashboardWorkContents)
+	mustRun("git", "add", jsonnet+"jsonnetfile.lock.json")
+	output, err = run("git", "commit", "-m", "generate dashboards")
+	assertFixture(dashboardWork, dashboardWorkContents)
+	require.Error(t, err, "%s", output)
+	require.Contains(t, output, "Refusing to overwrite untracked generated files before test-dashboards")
+	require.Contains(t, output, dashboardWork)
+	require.NoError(t, fixture.Remove(dashboardWork))
+
+	const newDashboard = "misc/devenv/monitoring-dashboards/config/dashboards/ledger-metrics-new.json"
+	writeFixture(jsonnet+"main.jsonnet", []byte("{}\n"))
+	mustRun("git", "add", jsonnet+"main.jsonnet")
+	output, err = run("git", "commit", "-m", "generate dashboards")
+	require.Error(t, err, "%s", output)
+	require.Contains(t, output, "Dashboard generation left untracked files")
+	require.Contains(t, output, newDashboard)
+	mustRun("git", "add", newDashboard)
+	mustRun("git", "commit", "-m", "generate dashboards")
+	require.Equal(t, "{}\n", mustRun("git", "show", "HEAD:"+newDashboard))
 }
 
 // Keep the real entries and path filters for the two local hooks without

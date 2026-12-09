@@ -100,8 +100,10 @@ Both Protobuf hooks run when you stage changes to a `.proto` file under `misc/pr
 Changes to generator sources or the vtprotobuf postprocessor also trigger
 generation. Changes to Buf configuration, the Buf plugin, or its lint runner
 trigger linting. Each selected hook runs its `just` recipe for the whole module.
-The generation hook blocks the commit if it updates tracked files or leaves
-untracked generated files. Review and stage the outputs before retrying.
+The Protobuf and dashboard hooks refuse to run generation if an untracked
+output is already present. Stage or move that file before retrying. If
+generation then updates tracked outputs or creates new files, review and
+stage those changes before committing.
 
 The dashboard hook runs `just test-dashboards` when you stage `.jsonnet` or
 `.libsonnet` sources, the Jsonnet dependency manifest or lockfile, or a
