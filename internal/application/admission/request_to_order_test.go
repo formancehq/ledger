@@ -8,29 +8,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
-
-func TestRegisterSigningKeyRejectsChangingAnActiveKeyAlgorithm(t *testing.T) {
-	t.Parallel()
-	store := createTestStore(t)
-	admission, _ := createTestAdmission(t, store)
-	admission.keyStore.AddKey("same-id", keystore.PublicKey{
-		Algorithm: signaturepb.Algorithm(1), Bytes: bytes.Repeat([]byte{0x22}, 2048),
-	}, "")
-	_, err := admission.requestToOrder(t.Context(), &servicepb.Request{
-		Type: &servicepb.Request_RegisterSigningKey{
-			RegisterSigningKey: &servicepb.RegisterSigningKeyRequest{
-				KeyId: "same-id", PublicKey: bytes.Repeat([]byte{0x11}, 32),
-			},
-		},
-	}, nil, newBulkOverlay())
-	require.ErrorIs(t, err, ErrSigningKeyAlgorithmConflict)
-}
 
 // TestRequestToOrder_WrapsEveryRequestVariant pins the contract that every
 // servicepb.Request variant gets converted to an Order with the matching

@@ -68,7 +68,6 @@ var (
 
 	// An unknown algorithm must not be stored as if it were an Ed25519 key.
 	ErrSigningAlgorithmUnsupported = domain.NewValidationSentinel("SIGNING_ALGORITHM_UNSUPPORTED", "signing algorithm is not supported")
-	ErrSigningKeyAlgorithmConflict = domain.NewValidationSentinel("SIGNING_KEY_ALGORITHM_CONFLICT", "a key ID cannot be registered under another signing algorithm")
 )
 
 // mirrorAssetMappingError is ErrMirrorAssetMappingInvalid with the offending

@@ -41,10 +41,10 @@ algorithm rather than relying on the header as proof of negotiation.
 A future client registering a nonzero-algorithm key should check the returned
 `RegisteredSigningKeyLog.algorithm` before trusting the registration. The same
 rule applies to requested response algorithms. Current admission rejects every
-nonzero registration algorithm and prevents an active key ID from changing
-algorithm. Before enabling a second algorithm, admission must also reject
-conflicting registrations within one batch. A durable historical key-ID reuse
-fence is required if key IDs must remain unique after revocation.
+nonzero registration algorithm. Once `StrictSigningKeyCreate` is active, Raft
+apply rejects registration of any active key ID, regardless of algorithm,
+including a duplicate staged earlier in the same batch. A durable historical
+key-ID reuse fence is required if key IDs must remain unique after revocation.
 
 This change does **not** enable another algorithm. Every key, including Ed25519,
 uses `SubGlobSigningKey` with a versioned, length-framed algorithm, complete

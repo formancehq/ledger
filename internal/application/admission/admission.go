@@ -2342,11 +2342,6 @@ func (a *Admission) requestToOrder(ctx context.Context, req *servicepb.Request, 
 	if err := validateOrder(order); err != nil {
 		return nil, err
 	}
-	if registration := order.GetSystemScoped().GetRegisterSigningKey(); registration != nil && a.keyStore != nil {
-		if existing, found := a.keyStore.GetKey(registration.GetKeyId()); found && existing.Algorithm != registration.GetAlgorithm() {
-			return nil, ErrSigningKeyAlgorithmConflict
-		}
-	}
 
 	return order, nil
 }
