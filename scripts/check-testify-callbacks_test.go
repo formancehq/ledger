@@ -3,6 +3,8 @@ package main
 import (
 	"go/parser"
 	"go/token"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -102,4 +104,34 @@ func TestExample(t *testing.T) { poll(inlineCleanup{t}) }
 	findings := checkTestifyCallbacks(fileSet, path, file)
 	require.Len(t, findings, 1)
 	require.Equal(t, 10, findings[0].line, "a wrapper implementing testing.TB can dispatch cleanup inline")
+}
+
+func TestCheckFileTestifyCallbacksSkipsDirectoryLinks(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	directoryLink := filepath.Join(dir, "directory_test.go")
+	require.NoError(t, os.Symlink(dir, directoryLink))
+	findings, err := checkFile(directoryLink, true)
+	require.NoError(t, err)
+	require.Empty(t, findings)
+
+	const source = `package sample
+import "github.com/stretchr/testify/require"
+func TestExample(t *testing.T) {
+	require.Eventually(t, func() bool {
+		require.NoError(t, err)
+		return true
+	}, wait, tick)
+}
+`
+	file := filepath.Join(dir, "source.go")
+	fileLink := filepath.Join(dir, "source_test.go")
+	require.NoError(t, os.WriteFile(file, []byte(source), 0o600))
+	require.NoError(t, os.Symlink(file, fileLink))
+	findings, err = checkFile(fileLink, true)
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	require.Equal(t, fileLink, findings[0].path)
+	require.Equal(t, 5, findings[0].line)
 }
