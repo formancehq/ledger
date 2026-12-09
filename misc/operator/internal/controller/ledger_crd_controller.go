@@ -147,7 +147,7 @@ func (r *LedgerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res
 	}
 
 	// Create ledger via ledgerctl exec.
-	args, err := r.buildCreateArgs(ctx, &ledger)
+	invocation, err := r.buildCreateInvocation(ctx, &ledger)
 	if err != nil {
 		meta.SetStatusCondition(&ledger.Status.Conditions, metav1.Condition{
 			Type:               conditionLedgerSynced,
@@ -166,15 +166,18 @@ func (r *LedgerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res
 	defer cancel()
 
 	log.Info("creating ledger", "name", ledger.Spec.Name, "mode", ledger.Spec.Mode)
-	if err := createLedgerWithExec(&ledger, args, func(args ...string) error {
-		return r.ledgerctlExec(execCtx, cluster, grpcPort, args...)
+	if err := createLedgerWithExec(&ledger, invocation, func(invocation ledgerctlInvocation) error {
+		return r.ledgerctlExec(execCtx, cluster, grpcPort, invocation)
 	}); err != nil {
 		switch {
 		case isAlreadyExists(err):
 			// A prior creation may have committed under another generation.
 			// Observe its live mode before certifying this spec or promoting it.
 			output, readErr := r.ledgerctlExecOutput(execCtx, cluster, grpcPort,
-				"ledgers", "get", "--json", "--consistency", "linearizable", "--checkpoint-id", "0", "--", ledger.Spec.Name)
+				ledgerctlInvocation{
+					Args:   []string{"ledgers", "get", "--json", "--consistency", "linearizable", "--checkpoint-id", "0", "--", ledger.Spec.Name},
+					Scopes: []string{"ledger:ReadLedger"},
+				})
 			var observed struct {
 				Name string `json:"name"`
 				Mode string `json:"mode"`
@@ -363,7 +366,10 @@ func (r *LedgerReconciler) reconcilePromotion(ctx context.Context, ledger *ledge
 	// Pin live, linearizable reads so pod environment overrides cannot select
 	// a stale replica or historical checkpoint.
 	output, err := r.ledgerctlExecOutput(execCtx, cluster, grpcPort,
-		"ledgers", "get", "--json", "--consistency", "linearizable", "--checkpoint-id", "0", "--", ledger.Spec.Name)
+		ledgerctlInvocation{
+			Args:   []string{"ledgers", "get", "--json", "--consistency", "linearizable", "--checkpoint-id", "0", "--", ledger.Spec.Name},
+			Scopes: []string{"ledger:ReadLedger"},
+		})
 	if err == nil {
 		var observed struct {
 			Name string `json:"name"`
@@ -380,7 +386,10 @@ func (r *LedgerReconciler) reconcilePromotion(ctx context.Context, ledger *ledge
 			case "MIRROR":
 				log.Info("promoting mirror ledger to normal", "name", ledger.Spec.Name)
 				err = r.ledgerctlExec(execCtx, cluster, grpcPort,
-					"ledgers", "promote", "--yes", "--", ledger.Spec.Name)
+					ledgerctlInvocation{
+						Args:   []string{"ledgers", "promote", "--yes", "--", ledger.Spec.Name},
+						Scopes: []string{"ledger:WriteLedger"},
+					})
 			default:
 				err = fmt.Errorf("unexpected ledger mode %q before promotion", observed.Mode)
 			}
@@ -434,7 +443,10 @@ func (r *LedgerReconciler) reconcileDelete(ctx context.Context, ledger *ledgerv1
 
 		log.Info("deleting ledger", "name", ledger.Spec.Name)
 		err := r.ledgerctlExec(execCtx, cluster, grpcPort,
-			"ledgers", "delete", "--yes", "--", ledger.Spec.Name)
+			ledgerctlInvocation{
+				Args:   []string{"ledgers", "delete", "--yes", "--", ledger.Spec.Name},
+				Scopes: []string{"ledger:WriteLedger"},
+			})
 		switch {
 		case errors.Is(err, errClusterRuntimeAbsent), errors.Is(err, errResourceNameConflict), errors.Is(err, errPodNotOwned):
 			// No pod of this Cluster's own StatefulSet to exec into: nothing
@@ -520,12 +532,20 @@ func clusterFromUnstructured(u *unstructured.Unstructured) (*ledgerv1alpha1.Clus
 	return cluster, nil
 }
 
-// buildCreateArgs constructs the ledgerctl ledgers create arguments.
-func (r *LedgerReconciler) buildCreateArgs(ctx context.Context, ledger *ledgerv1alpha1.Ledger) ([]string, error) {
-	args := []string{"ledgers", "create"}
+// buildCreateInvocation constructs the ledger creation and its token scopes together.
+func (r *LedgerReconciler) buildCreateInvocation(ctx context.Context, ledger *ledgerv1alpha1.Ledger) (ledgerctlInvocation, error) {
+	invocation := ledgerctlInvocation{
+		Args:   []string{"ledgers", "create"},
+		Scopes: []string{"ledger:WriteLedger"},
+	}
+	args := invocation.Args
 	// A mirror starts consuming as soon as CreateLedger commits. Include the
 	// schema and every initial index in that same ApplyBatch (EN-2070).
-	for _, index := range desiredIndexes(ledger.Spec.Indexes) {
+	indexes := desiredIndexes(ledger.Spec.Indexes)
+	if len(indexes) > 0 {
+		invocation.Scopes = append(invocation.Scopes, "ledger:WriteIndexes")
+	}
+	for _, index := range indexes {
 		if index.typeFlag == metadataTypeFlag {
 			args = append(args, "--schema", index.target+":"+index.key+":"+index.mdType)
 		}
@@ -548,7 +568,7 @@ func (r *LedgerReconciler) buildCreateArgs(ctx context.Context, ledger *ledgerv1
 
 		src := ledger.Spec.MirrorSource
 		if src == nil {
-			return nil, errors.New("mirrorSource is required when mode is mirror")
+			return ledgerctlInvocation{}, errors.New("mirrorSource is required when mode is mirror")
 		}
 
 		if src.LedgerName != "" {
@@ -567,7 +587,7 @@ func (r *LedgerReconciler) buildCreateArgs(ctx context.Context, ledger *ledgerv1
 		for _, rule := range src.RewriteRules {
 			encoded, err := json.Marshal(rule)
 			if err != nil {
-				return nil, fmt.Errorf("encoding rewrite rule: %w", err)
+				return ledgerctlInvocation{}, fmt.Errorf("encoding rewrite rule: %w", err)
 			}
 
 			args = append(args, "--mirror-rewrite-rule", string(encoded))
@@ -595,7 +615,7 @@ func (r *LedgerReconciler) buildCreateArgs(ctx context.Context, ledger *ledgerv1
 				secret, err := r.readSecretKey(ctx, ledger.Namespace,
 					oauth2.ClientSecretFrom.Name, oauth2.ClientSecretFrom.Key)
 				if err != nil {
-					return nil, fmt.Errorf("reading OAuth2 client secret: %w", err)
+					return ledgerctlInvocation{}, fmt.Errorf("reading OAuth2 client secret: %w", err)
 				}
 
 				args = append(args, "--mirror-oauth2-client-secret", secret)
@@ -608,19 +628,22 @@ func (r *LedgerReconciler) buildCreateArgs(ctx context.Context, ledger *ledgerv1
 		case src.Postgres != nil:
 			pgArgs, err := r.buildPostgresMirrorArgs(ctx, ledger.Namespace, src.Postgres)
 			if err != nil {
-				return nil, err
+				return ledgerctlInvocation{}, err
 			}
 
 			args = append(args, pgArgs...)
 
 		default:
-			return nil, errors.New("mirrorSource must specify either http or postgres")
+			return ledgerctlInvocation{}, errors.New("mirrorSource must specify either http or postgres")
 		}
 	}
 
 	// The name goes last, after "--", so a valid ledger name starting with "-"
 	// (e.g. "--help") is never parsed as a flag.
-	return append(args, "--", ledger.Spec.Name), nil
+	args = append(args, "--", ledger.Spec.Name)
+	invocation.Args = args
+
+	return invocation, nil
 }
 
 // buildPostgresMirrorArgs assembles ledgerctl flags for a Postgres mirror
@@ -704,8 +727,8 @@ func (r *LedgerReconciler) readSecretKey(ctx context.Context, namespace, name, k
 // gRPC server expects — a mismatch surfaces as "error reading server preface".
 // The server address dialed is the pod's own headless DNS so the SNI matches
 // the server certificate's SANs.
-func (r *LedgerReconciler) ledgerctlExec(ctx context.Context, cluster *ledgerv1alpha1.Cluster, grpcPort int32, args ...string) error {
-	_, err := r.ledgerctlExecOutput(ctx, cluster, grpcPort, args...)
+func (r *LedgerReconciler) ledgerctlExec(ctx context.Context, cluster *ledgerv1alpha1.Cluster, grpcPort int32, invocation ledgerctlInvocation) error {
+	_, err := r.ledgerctlExecOutput(ctx, cluster, grpcPort, invocation)
 
 	return err
 }
@@ -719,13 +742,13 @@ func (r *LedgerReconciler) ledgerctlExec(ctx context.Context, cluster *ledgerv1a
 // (fetchClusterStatefulSet, then ownedPodExec); otherwise it fails with
 // errClusterRuntimeAbsent, errResourceNameConflict or errPodNotOwned and runs
 // nothing.
-func (r *LedgerReconciler) ledgerctlExecOutput(ctx context.Context, cluster *ledgerv1alpha1.Cluster, grpcPort int32, args ...string) (string, error) {
+func (r *LedgerReconciler) ledgerctlExecOutput(ctx context.Context, cluster *ledgerv1alpha1.Cluster, grpcPort int32, invocation ledgerctlInvocation) (string, error) {
 	exec := r.exec
 	if exec == nil {
 		exec = podExec
 	}
 
-	return execLedgerctlOutput(ctx, r.Client, r.Config, r.Clientset, exec, cluster, grpcPort, args...)
+	return execLedgerctlOutput(ctx, r.Client, r.Config, r.Clientset, exec, cluster, grpcPort, invocation)
 }
 
 // resolveCluster reads the referenced Cluster and its gRPC port from the
@@ -810,8 +833,8 @@ func nestedFieldNoCopy(obj map[string]any, fields ...string) (any, bool, error) 
 // require querying the ledger's actual index set before every creation, or a
 // cross-generation status migration with its own races; document here and keep
 // the operator README acknowledgement in sync.
-func createLedgerWithExec(ledger *ledgerv1alpha1.Ledger, args []string, exec func(...string) error) error {
-	if err := exec(args...); err != nil {
+func createLedgerWithExec(ledger *ledgerv1alpha1.Ledger, invocation ledgerctlInvocation, exec func(ledgerctlInvocation) error) error {
+	if err := exec(invocation); err != nil {
 		return err
 	}
 	ledger.Status.AppliedIndexes = nextAppliedIndexes(ledger.Status.AppliedIndexes, indexDiff{

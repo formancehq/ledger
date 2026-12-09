@@ -687,7 +687,10 @@ func volumeDiskUsageCommand(ledgerName, tlsMode string) ([]string, error) {
 	// differs from the pod that is still serving.
 	serverAddr := fmt.Sprintf("$POD_NAME.%s.$POD_NAMESPACE.svc.cluster.local:$GRPC_PORT", headlessServiceName(ledgerName))
 
-	return ledgerctlCommand(serverAddr, tlsMode, "cluster", "disk-usage", "--json")
+	return ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+		Args:   []string{"cluster", "disk-usage", "--json"},
+		Scopes: []string{"ledger:ReadCluster"},
+	})
 }
 
 func (r *VolumeExpansionReconciler) patchPVCGroup(

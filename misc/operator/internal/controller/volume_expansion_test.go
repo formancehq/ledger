@@ -207,6 +207,8 @@ func TestVolumeExpansionReconcilerExpandsAllLiveReplicas(t *testing.T) {
 	require.Len(t, command, 3)
 	require.Contains(t, command[2], `--server "$POD_NAME.ledger-test-headless.$POD_NAMESPACE.svc.cluster.local:$GRPC_PORT"`)
 	require.NotContains(t, command[2], ":9999")
+	require.Equal(t, []string{"ledger:ReadCluster"}, tokenScopes(t, command[2]))
+	requireTokenScopesWithin(t, command[2], rc5OperatorCredentialScopes)
 	objects := []runtime.Object{
 		ledger,
 		controlledByCluster(&appsv1.StatefulSet{
