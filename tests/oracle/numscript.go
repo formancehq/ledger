@@ -720,12 +720,13 @@ type Admission struct {
 // Key identifies the verdict, so equal verdicts reached on different bases
 // collapse.
 func (a Admission) Key() string {
-	key := a.reason + "|" + fmt.Sprint(slices.Sorted(maps.Keys(a.forwarded)))
+	var key strings.Builder
+	key.WriteString(a.reason + "|" + fmt.Sprint(slices.Sorted(maps.Keys(a.forwarded))))
 	for _, i := range slices.Sorted(maps.Keys(a.replanned)) {
-		key += fmt.Sprintf("|%d:%s:%q", i, a.replanned[i].reason, a.replanned[i].inputs)
+		fmt.Fprintf(&key, "|%d:%s:%q", i, a.replanned[i].reason, a.replanned[i].inputs)
 	}
 
-	return key
+	return key.String()
 }
 
 // Admit runs the admission pass on g.
@@ -816,9 +817,11 @@ func (g GlobalState) admitScripts(bulk Bulk) (admission Admission) {
 				}
 
 				ls.foldScriptEffects(ct, overlays[name], deltas[name])
-			} else if skipPredicted {
-				continue
 			} else {
+				if skipPredicted {
+					continue
+				}
+
 				deltas[name].fold(ct.GetPostings())
 			}
 
