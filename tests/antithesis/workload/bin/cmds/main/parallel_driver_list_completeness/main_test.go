@@ -4,11 +4,15 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -39,11 +43,18 @@ func TestListCompletenessPageBoundaries(t *testing.T) {
 				require.NoError(t, internal.CreateLedger(ctx, client, ledger))
 				acked := map[uint64]uint64{}
 				var wantIDs []uint64
-				for range 3 {
-					resp, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateForceTransactionAction(ledger, []*commonpb.Posting{{
+				for i := range 3 {
+					request := servicepb.UnsignedApplyRequest(fmt.Sprintf("listcomp-page-%d", i), actions.CreateForceTransactionAction(ledger, []*commonpb.Posting{{
 						Source: "world", Destination: "listcomp-dst", Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(1),
-					}}, nil)))
-					require.NoError(t, err)
+					}}, nil))
+					var resp *servicepb.ApplyResponse
+					var applyErr error
+					require.Eventually(t, func() bool {
+						resp, applyErr = client.Apply(ctx, request)
+
+						return status.Code(applyErr) != codes.Unavailable
+					}, 5*time.Second, 10*time.Millisecond)
+					require.NoError(t, applyErr)
 					id, ok := actions.GetCreatedTransactionID(resp)
 					require.True(t, ok)
 					require.NotEmpty(t, resp.GetLogs())

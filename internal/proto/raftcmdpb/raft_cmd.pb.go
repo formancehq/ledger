@@ -292,8 +292,15 @@ type OrderTechnical struct {
 	// checks, so a target that is unknown or already reverted keeps returning
 	// those reasons. Empty for every non-revert order.
 	RevertTargetDigest []byte `protobuf:"bytes,4,opt,name=revert_target_digest,json=revertTargetDigest,proto3" json:"revert_target_digest,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Chained eight-byte checkpoints for Numscript query batches that add a new
+	// input key. Hash the v2 domain tag, the previous checkpoint if present,
+	// the count of new keys, then each new typed key and value in sorted order
+	// using length-delimited fields. Repeated reads add no checkpoint. Apply
+	// compares each checkpoint before following a dependent read; older orders
+	// retain their aggregate hash comparison.
+	InputCheckpoints [][]byte `protobuf:"bytes,5,rep,name=input_checkpoints,json=inputCheckpoints,proto3" json:"input_checkpoints,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *OrderTechnical) Reset() {
@@ -350,6 +357,13 @@ func (x *OrderTechnical) GetPreloadUnavailable() bool {
 func (x *OrderTechnical) GetRevertTargetDigest() []byte {
 	if x != nil {
 		return x.RevertTargetDigest
+	}
+	return nil
+}
+
+func (x *OrderTechnical) GetInputCheckpoints() [][]byte {
+	if x != nil {
+		return x.InputCheckpoints
 	}
 	return nil
 }
@@ -5923,12 +5937,13 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderH\x00R\fledgerScoped\x12>\n" +
 	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderH\x00R\fsystemScoped\x122\n" +
 	"\ttechnical\x18\x03 \x01(\v2\x14.raft.OrderTechnicalR\ttechnicalB\x06\n" +
-	"\x04type\"\xce\x01\n" +
+	"\x04type\"\xfb\x01\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x124\n" +
 	"\x16inputs_resolution_hash\x18\x02 \x01(\fR\x14inputsResolutionHash\x12/\n" +
 	"\x13preload_unavailable\x18\x03 \x01(\bR\x12preloadUnavailable\x120\n" +
-	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\"\xda\x06\n" +
+	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\x12+\n" +
+	"\x11input_checkpoints\x18\x05 \x03(\fR\x10inputCheckpoints\"\xda\x06\n" +
 	"\x11LedgerScopedOrder\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12.\n" +
 	"\x05apply\x18\x02 \x01(\v2\x16.raft.LedgerApplyOrderH\x00R\x05apply\x12>\n" +

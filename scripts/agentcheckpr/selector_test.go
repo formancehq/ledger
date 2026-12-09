@@ -2,12 +2,14 @@ package agentcheckpr
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -91,6 +93,12 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			name:     "unknown path still requires full validation",
 			paths:    []string{"misc/unclassified.yml"},
 			expected: []string{"agent-check-full"},
+		},
+		{
+			name:           "untracked path with a newline",
+			paths:          []string{"docs/example\nnotes.md"},
+			leaveUntracked: true,
+			expected:       []string{"agent-check"},
 		},
 		{
 			name:           "uncommitted HTTP contract",
@@ -197,6 +205,11 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			paths:    []string{"scripts/agent-validation-env"},
 			expected: []string{"pre-commit", "agent-check", "test-tooling"},
 		},
+		{
+			name:     "AI tooling and product Go",
+			paths:    []string{"scripts/agent-validation-env", "internal/infra/cache/cache.go"},
+			expected: []string{"pre-commit", "agent-check", "test-tooling", "test-race:./internal/infra/cache"},
+		},
 	}
 
 	for _, testCase := range testCases {
@@ -285,6 +298,126 @@ func TestSelectorListKeepsDiagnosticsOutOfStructuredStdout(t *testing.T) {
 	stdout, stderr := runSelectorList(t, repository, testenv.Environment("AI_REVIEW_BASE_SHA="+baseSHA))
 	require.Equal(t, "pre-commit\nagent-check\ntest-operator\n", stdout, "stdout must contain structured gates only")
 	require.Empty(t, stderr)
+}
+
+func TestSelectorRejectsGitPathListingFailures(t *testing.T) {
+	t.Parallel()
+
+	repository := t.TempDir()
+	runGit(t, repository, "init")
+	writeTestFile(t, repository, "internal/infra/cache/cache.go")
+	runGit(t, repository, "add", ".")
+	runGit(t, repository, "-c", "user.name=Agent Check PR Test", "-c", "user.email=agent-check-pr@example.com", "commit", "-m", "base")
+	baseSHA := runGitOutput(t, repository, "rev-parse", "HEAD")
+	require.NoError(t, os.WriteFile(filepath.Join(repository, "internal/infra/cache/cache.go"), []byte("modified\n"), 0o644))
+	writeTestFile(t, repository, "scripts/untracked-test.sh")
+
+	realGit, err := exec.LookPath("git")
+	require.NoError(t, err)
+	originalPath := os.Getenv("PATH")
+	shimDirectory := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(shimDirectory, "git"), []byte(`#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${SELECTOR_GIT_SHIM_ACTIVE:-}" == 1 ]]; then
+    echo 'Git launcher re-entered the selector test shim' >&2
+    exit 97
+fi
+# Apple's Git launcher resolves git again through PATH.
+PATH="$SELECTOR_ORIGINAL_PATH" SELECTOR_GIT_SHIM_ACTIVE=1 "$SELECTOR_REAL_GIT" "$@"
+if [[ "$1" == "$SELECTOR_FAIL_GIT_COMMAND" ]]; then
+    printf 'injected git %s failure after output\n' "$1" >&2
+    exit "$SELECTOR_GIT_EXIT_STATUS"
+fi
+`), 0o755))
+
+	for _, testCase := range []struct {
+		gitCommand string
+		exitStatus int
+	}{
+		{gitCommand: "diff", exitStatus: 9},
+		{gitCommand: "ls-files", exitStatus: 11},
+	} {
+		t.Run(testCase.gitCommand, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+
+			command := exec.CommandContext(ctx, "bash", selectorPath(t), "--list")
+			command.WaitDelay = time.Second
+			command.Dir = repository
+			command.Env = testenv.Environment(
+				"AI_REVIEW_BASE_SHA="+baseSHA,
+				"PATH="+shimDirectory+string(os.PathListSeparator)+originalPath,
+				"SELECTOR_ORIGINAL_PATH="+originalPath,
+				"SELECTOR_REAL_GIT="+realGit,
+				"SELECTOR_GIT_SHIM_ACTIVE=",
+				"SELECTOR_FAIL_GIT_COMMAND="+testCase.gitCommand,
+				fmt.Sprintf("SELECTOR_GIT_EXIT_STATUS=%d", testCase.exitStatus),
+			)
+			var stderr bytes.Buffer
+			command.Stderr = &stderr
+
+			output, err := command.Output()
+			require.NoError(t, ctx.Err(), "selector output: %s\n%s", output, stderr.String())
+			require.Contains(t, stderr.String(), "injected git "+testCase.gitCommand+" failure after output")
+			var exitError *exec.ExitError
+			require.ErrorAs(t, err, &exitError, "selector stdout: %s", output)
+			require.Equal(t, testCase.exitStatus, exitError.ExitCode())
+			require.Empty(t, output, "a partial gate plan must not reach stdout")
+			require.Contains(t, stderr.String(), fmt.Sprintf("agent-check-pr: git %s failed (exit %d)", testCase.gitCommand, testCase.exitStatus))
+		})
+	}
+}
+
+func TestPRValidationRejectsCommittedWhitespaceInCleanWorktree(t *testing.T) {
+	t.Parallel()
+
+	repository := t.TempDir()
+	runGit(t, repository, "init")
+	document := "docs/example.md"
+	writeTestFile(t, repository, document)
+	documentPath := filepath.Join(repository, document)
+	require.NoError(t, os.WriteFile(documentPath, []byte("existing whitespace \nanchor\n"), 0o644))
+	runGit(t, repository, "add", ".")
+	runGit(t, repository, "-c", "user.name=Agent Check PR Test", "-c", "user.email=agent-check-pr@example.com", "commit", "-m", "base")
+	baseSHA := runGitOutput(t, repository, "rev-parse", "HEAD")
+
+	script, err := os.ReadFile(selectorPath(t))
+	require.NoError(t, err)
+	fixtureScripts := t.TempDir()
+	selector := filepath.Join(fixtureScripts, "agent-check-pr")
+	require.NoError(t, os.WriteFile(selector, script, 0o755)) // #nosec G703 -- The test copies the selector to its temporary directory.
+	// Stop at the environment gate to keep the fixture independent of later Go checks.
+	require.NoError(t, os.WriteFile(filepath.Join(fixtureScripts, "ai-bugfix-gate"), []byte("echo 'reached environment gate' >&2\nexit 23\n"), 0o644))
+	runDirectory := t.TempDir()
+	runValidation := func() (string, int) {
+		t.Helper()
+		command := exec.Command("bash", selector)
+		command.Dir = repository
+		command.Env = testenv.Environment("AI_REVIEW_BASE_SHA="+baseSHA, "VALIDATION_RUN_DIR="+runDirectory, "LEDGER_AGENT_CHECK_IN_NIX=1")
+		output, err := command.CombinedOutput()
+		var exitError *exec.ExitError
+		require.ErrorAs(t, err, &exitError, "%s", output)
+
+		return string(output), exitError.ExitCode()
+	}
+
+	require.NoError(t, os.WriteFile(documentPath, []byte("existing whitespace \nanchor\nnew whitespace \n"), 0o644))
+	runGit(t, repository, "-c", "user.name=Agent Check PR Test", "-c", "user.email=agent-check-pr@example.com", "commit", "-am", "introduce whitespace")
+	require.Empty(t, runGitOutput(t, repository, "status", "--porcelain"))
+
+	output, exitStatus := runValidation()
+	require.Contains(t, output, "docs/example.md:3: trailing whitespace.")
+	require.NotContains(t, output, "reached environment gate")
+	require.NotEqual(t, 0, exitStatus)
+
+	require.NoError(t, os.WriteFile(documentPath, []byte("existing whitespace \nanchor\nfixed\n"), 0o644))
+	runGit(t, repository, "-c", "user.name=Agent Check PR Test", "-c", "user.email=agent-check-pr@example.com", "commit", "-am", "fix whitespace")
+	output, exitStatus = runValidation()
+	require.Contains(t, output, "reached environment gate")
+	require.NotContains(t, output, "trailing whitespace")
+	require.Equal(t, 23, exitStatus)
 }
 
 func runSelectorList(t *testing.T, repository string, environment []string) (string, string) {

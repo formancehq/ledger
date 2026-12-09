@@ -27,6 +27,24 @@ Candidates remain hypotheses until independently challenged under the native
 source-to-enforcement path and preserve the concrete missed protection and
 integration event in severity decisions.
 
+## Local validation gate selection
+
+For a diff that selects both tooling and a root-module Go package, confirm
+that `agent-check-pr --list` lists both race checks and that the targeted run
+executes both. A tooling change must not suppress the selected package tests.
+When the diff selects the full fallback, verify that the root-module race
+suite covers both instead.
+
+Fail `git diff` and `git ls-files` independently after each emits paths.
+The selector must propagate the Git exit status and stop before it lists or
+runs any gates. A partial path listing does not establish test reachability.
+
+Run `agent-check-pr` on a clean worktree with a whitespace error introduced
+by a candidate commit. The committed diff check must report that line and
+stop validation. After a later commit fixes it, whitespace unchanged since
+the merge base must not block validation. The baseline still checks tracked
+changes relative to `HEAD` and untracked files.
+
 ## Schemathesis execution errors
 
 The Schemathesis wrapper runs the pinned public CLI and reads its NDJSON

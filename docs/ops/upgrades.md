@@ -47,8 +47,8 @@ Live CreateLedger apply keeps the initial account-type validation shipped in
 RC.5, including for unmarked proposals from an RC.5 leader. Historical audit
 replay retains the earlier creation rule only for unmarked entries; marked
 entries use the strengthened validation. The RC.5 to RC.6 boundary requires
-the published-RC rolling validation below before RC.6 can be released. Do not
-activate the capability on a partially upgraded cluster.
+the stopped-upgrade validation below before RC.6 can be released. Activate
+the capability only after the stopped upgrade completes.
 
 `TransactionUpdatedAt` makes a transaction's `updatedAt` follow later metadata saves,
 metadata deletes and reverts. It activates under the same rule. Changes
@@ -200,6 +200,24 @@ RC.4 also drops the Numscript library version `description` when it applies a
 save, so old and new voters would store different library entries and audit
 bytes for a described save. The stopped boundary prevents that coexistence.
 RC adjacency remains mandatory.
+The `rc.5` to `rc.6` transition requires a full stop for the published
+`ValidateRestore` RPC removal. The `rc.6` to `rc.7` transition requires another
+full stop for Numscript input checkpoints. New RC.7 orders
+carry eight-byte checkpoints chained from the preceding checkpoint and the
+sorted new inputs in each query batch. Repeated reads add no checkpoint. Apply
+compares them during coverage-gated resolution before following a changed
+dependency. A metadata shift that redirects a balance read returns retryable
+`STALE_INPUTS_RESOLUTION`; RC.6 classifies the same coverage miss as fatal.
+The operator drains and stops every RC.6 voter before RC.7 starts. Retain the
+data and WAL volumes. Orders committed by RC.6 carry only the historical
+aggregate hash and retain that behavior on replay.
+Once RC.7 commits a checkpoint-only Numscript order, RC.6 cannot safely resume
+from those volumes: it skips the checkpoint comparison and could apply the
+order differently. If the upgrade fails after that point, recover with RC.7
+from the retained data and WAL volumes, or restore a backup supported by RC.7;
+do not restart RC.6 on the advanced cluster state.
+Clients can retry a stale response against the upgraded cluster; no request
+shape or service protocol revision changes.
 The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
 barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service
@@ -209,14 +227,13 @@ Reverse-order reverts use `RevertReversePostingOrder`, distinct from
 `StrictAccountTypes` for STRICT account-metadata validation and
 `StrictSigningKeyCreate` for strict signing-key creation.
 After every member runs a binary that advertises `RevertReversePostingOrder`,
-its replicated activation must commit before revert proposals marked with it
-can be submitted to Raft.
-During coexistence, an RC.5 leader can still admit unmarked reverts with the
-historical posting order. An upgraded leader prepares reverts with `RevertReversePostingOrder` and
-rejects them before Raft submission while an RC.5 member lacks support.
-While an older member lacks `RevertReversePostingOrder`, reverts prepared by an upgraded leader are
-rejected before Raft admission with gRPC `Unavailable` and
-`CAPABILITY_UNAVAILABLE` (HTTP 503).
+its replicated activation must commit before new revert proposals can declare
+it.
+The stopped upgrade prevents RC.5 and RC.6 voters from coexisting. If an
+unsupported older member is present, an upgraded leader rejects reverts
+prepared with `RevertReversePostingOrder` before Raft submission with gRPC `Unavailable` and
+`CAPABILITY_UNAVAILABLE` (HTTP 503); this guard does not make a mixed-version
+rollout safe.
 Once every member advertises `RevertReversePostingOrder`, admission waits and re-prepares until
 activation commits. A request deadline can expire during that wait; retry with
 the original idempotency key after activation. Historical unmarked reverts
@@ -362,15 +379,17 @@ state, except for the explicit PR #2600 backup artifact exception above and the
 
 The upgrade classes below describe existing procedures. RC changes use the
 rolling class when the two binaries can safely coexist. The `rc.3` → `rc.4`
-proposal-payload cutover and `rc.4` → `rc.5` peer-service migration and
-aggregate-totals wire change are explicit operator-required stopped restarts.
+proposal-payload cutover, `rc.4` → `rc.5` peer-service migration and
+aggregate-totals wire change, `rc.5` → `rc.6` restore RPC removal, and
+`rc.6` → `rc.7` Numscript resolution change
+are explicit operator-required stopped restarts.
 Each requires a durable drain, a full stop, and a complete restart without a
 mixed-version window. The RC.7 fresh-storage cutover is a separate procedure.
 
 | Class | When it applies | Procedure |
 |-------|-----------------|-----------|
 | Rolling | Default between adjacent RCs on the same release line. | Restart followers one at a time, wait for each to catch up, transfer leadership to an upgraded voter, then restart the old leader. |
-| Operator-required stopped restart | An adjacent RC crossing a listed operator boundary; `rc.3` to `rc.4` and `rc.4` to `rc.5` cross one. | Establish an operator-owned drain and verify its durable barrier on every member; retain the existing PVCs, delete the StatefulSet, wait until it and every old Pod are gone, then recreate it with the target image and the same claims. The cluster is unavailable throughout the stop. |
+| Operator-required stopped restart | An adjacent RC crossing a listed operator boundary; `rc.3` to `rc.4`, `rc.4` to `rc.5`, `rc.5` to `rc.6`, and `rc.6` to `rc.7` cross one. | Establish an operator-owned drain and verify its durable barrier on every member; retain the existing PVCs, delete the StatefulSet, wait until it and every old Pod are gone, then recreate it with the target image and the same claims. The cluster is unavailable throughout the stop. |
 | Coordinated restart | A separate compatibility line that cannot safely mix binaries. | Enable maintenance mode, wait for every voter to apply the maintenance barrier durably, stop every node, replace all binaries, then restart without a mixed-version window. Preserve or migrate the released data. |
 | Migrate or restore | A separate line with a changed persisted or backup format, or development state before the first RC. | Follow a tested migration or restore a backup supported by the target release. A wipe or external rebuild is permitted only for unsupported pre-RC development state. Verify the complete state before serving writes. |
 | Fresh-storage cutover | RC.6 to RC.7 when the storage exception is used. | Stop the source cluster, initialize the target on fresh volumes, and verify startup and writes. Follow the documented operator procedure and rollback boundary. |
@@ -852,29 +871,6 @@ rehearses a specific local commit without fetching the release branch. The
 release-branch example refuses to run while `release/v3.0` lacks the integrated
 harness.
 
-For the RC.5 to RC.6 capability boundary, run the separate live rolling mode
-against the published RC.5 tag and the exact candidate commit:
-
-```bash
-UPGRADE_ROLLING_CAPABILITY=1 just test-rolling-upgrade v3.0.0-rc.5 <candidate-sha>
-```
-
-This mode replaces voters one at a time without maintenance. It commits
-transactions and a transaction metadata change while an RC.5 leader and a
-candidate voter coexist, transfers leadership to the candidate voter, commits
-another transaction through the RC.5 node, then upgrades the remaining voters
-and waits for `StrictAccountTypes`, `StrictSigningKeyCreate`,
-`RevertReversePostingOrder` and `TransactionUpdatedAt` to activate. It verifies
-a keyed historical revert under RC.5 semantics, a frozen retry after activation
-without another audit entry, a fresh chained revert with audit declaration
-`[3,5]`, a post-activation transaction and metadata change, unmarked
-mixed-version audit entries, a mixed-version `updatedAt` left at the insertion
-date and a post-activation one moved past it, equal account and transaction state and the
-audit/store checker on all three nodes. The source
-must be a published release and the candidate must contain this harness. Record
-the command and retained evidence in the RC.6 release validation report before
-claiming rolling compatibility; adding the test alone is not that evidence.
-
 The test creates a dedicated kind cluster and Chainsaw namespace. Three Pods
 mount separate persistent WAL and data claims and boot from an image containing
 the compiled source binary. It creates a ledger and transaction through gRPC,
@@ -891,7 +887,6 @@ window, disables maintenance, and verifies the original
 account, commits another transaction, checks its readback on every voter, and
 runs the audit and derived-state checker on each voter. Missing observations or
 an unexpected write success fail the run.
-
 This local test does not cover backup restore, snapshot installation, operator
 rollout, or every business operation and persisted record type. It requires
 Docker and Nix; the `.#upgrade` shell supplies kind, kubectl, Chainsaw, and jq.
@@ -953,13 +948,25 @@ installation, backup/restore, rollback, or the dormant stopped-upgrade path.
 The pinned binary-level rc.1 test and relevant model, restore and migration
 suites remain separate gates.
 
-The same harness has separate `rc3-to-rc4` and `rc4-to-rc5` transitions for
+The same harness has separate `rc3-to-rc4`, `rc4-to-rc5`, `rc5-to-rc6`, and
+`rc6-to-rc7` transitions for
 the mandatory operator-required stopped restarts:
 
 ```bash
 UPGRADE_TRANSITION=rc3-to-rc4 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
 UPGRADE_TRANSITION=rc4-to-rc5 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
+UPGRADE_TRANSITION=rc5-to-rc6 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
+UPGRADE_TRANSITION=rc6-to-rc7 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
 ```
+
+RC.6 and RC.7 voters must never coexist. Retain the operator harness evidence
+for this stopped boundary in the RC.7 release validation report before claiming
+upgrade support. For RC.6 to RC.7, the source also commits a Numscript
+transaction with a balance dependency and only the historical aggregate hash.
+The stopped upgrade restarts a target voter and compares the retained
+transaction result across all voters. The focused FSM regression also executes
+an encoded aggregate-hash order against pre-transaction state under the target
+binary; the restart check alone does not reapply an already durable entry.
 
 Each transition runs the same stopped-restart checks with its own source and
 target:
@@ -968,6 +975,8 @@ target:
 |------------|------------------|-------------------|------------------|
 | `rc3-to-rc4` | `v3.0.0-rc.3` | `v3.0.0-rc.4` | rc.4 |
 | `rc4-to-rc5` | `v3.0.0-rc.4` | `v3.0.0-rc.5` | rc.5 |
+| `rc5-to-rc6` | `v3.0.0-rc.5` | `v3.0.0-rc.6` | rc.6 |
+| `rc6-to-rc7` | `v3.0.0-rc.6` | `v3.0.0-rc.7` | rc.7 |
 
 Run each transition after its source RC has been published, against a release
 branch whose operator lists the target RC as a mandatory stop boundary. The

@@ -493,15 +493,44 @@ When several orders arrive in one atomic batch, the FSM applies them **sequentia
 
 The next order's `admissionValueSource` then reads a balance as `snapshot value + accumulated delta`, and a metadata key as the batch's last write if any — a set returns its value as present, a tombstone returns absent (last-writer-wins) — so it resolves against exactly the state the FSM will present it.
 
-Without this, a batch where order N spends funds order N−1 credits (or reads metadata order N−1 wrote or deleted) would resolve N against a stale (pre-batch) state and mis-predict its outcome — a permanent `STALE_INPUTS_RESOLUTION` on every retry. Layering the effects keeps admission's resolution — and therefore the preload key set and the `inputs_resolution_hash` — consistent with sequential FSM apply.
+Without this, a batch where order N spends funds order N−1 credits (or reads metadata order N−1 wrote or deleted) would resolve N against a stale (pre-batch) state and mis-predict its outcome — a permanent `STALE_INPUTS_RESOLUTION` on every retry. Layering the effects keeps admission's resolution — and therefore the preload key set and `input_checkpoints` — consistent with sequential FSM apply.
 
 ### Stale-inputs Detection
 
 When resolution's outcome depends on a current value (a `meta()`-resolved account, a `balance()`-derived amount), the preloaded key set is correct only for the *admission-time* state. If that value changes before the FSM applies the transaction, the preload set may be wrong.
 
-To catch this, the `RecordingStore` records every balance/metadata value the resolution actually read and produces a deterministic BLAKE3 `Hash()` over the sorted records. Admission stores the hash on the order's technical sub-message (`OrderTechnical.inputs_resolution_hash`) — it is an admission-derived hint excluded from the idempotency identity, not part of the business `CreateTransactionOrder`. At apply time the FSM re-runs `ResolveDependencies` against a `Store` backed **only** by preloaded cache values (via the coverage-gated `Scope` — no Pebble reads, respecting the hot-path invariant), recomputes the hash, and compares. A mismatch (or a resolution error on a script admission already resolved) returns `ErrStaleInputsResolution` (`Kind=Unavailable`, `codes.Unavailable`, retryable): the client retries, the second admission re-resolves against the new values and re-preloads.
+For new orders, admission records the values resolution reads in a `CheckpointStore` and writes chained eight-byte XXH3 digests into the order's technical sub-message. At apply time the FSM re-runs `ResolveDependencies` against a `Store` backed **only** by preloaded cache values (via the coverage-gated `Scope` — no Pebble reads, respecting the hot-path invariant), comparing digests as resolution proceeds. A mismatch returns `ErrStaleInputsResolution` (`Kind=Unavailable`, `codes.Unavailable`, retryable): the client retries, and admission re-resolves against the new values. Historical orders retain the `RecordingStore` aggregate-hash path.
 
-The hash covers only values that *determined* the resolution — not every preloaded balance. A plain bounded source is a read *dependency* (it must be preloaded so the apply-path balance check can run) but its value does not change which keys are discovered, so it is not part of the hash. Fully-static scripts read nothing at resolution time and carry no hash; the FSM then skips the check.
+New orders carry `OrderTechnical.input_checkpoints`: chained eight-byte XXH3 digests
+of the distinct typed keys and values observed so far, including absent
+metadata. Each digest binds the previous checkpoint and the sorted new keys in
+its query batch. Admission appends a digest only when a query batch introduces a new
+key. Apply compares each new-key digest before the next dependent query and
+checks repeated keys against their previously seen values. Changed metadata returns
+retryable stale before resolution reaches an undeclared balance. If a repeated
+read changes during admission, discovery fails before proposal. For an unkeyed
+request, admission wraps the failure in `ErrDependencyDiscoveryFailed`, but the
+public response retains its `ErrStaleInputsResolution` cause: retryable
+`STALE_INPUTS_RESOLUTION` / `Unavailable`. For a keyed request, admission
+forwards an order marked `preload_unavailable` so the FSM can replay a frozen
+result or return `PRELOAD_UNAVAILABLE`. Apply-time drift also returns
+`STALE_INPUTS_RESOLUTION`, so that public reason alone does not identify which
+phase detected the change. A matching prefix
+followed by an undeclared read remains a fatal admission under-declaration.
+Checkpoint bytes grow with the number of batches that add a
+new key, while repeated reads of the same key add no bytes. Static scripts
+carry none. Older committed entries retain their aggregate-hash behavior
+during replay. Checkpoints are excluded from audit and idempotency
+business-intent hashes.
+
+This design uses the first eight bytes of XXH3-128 for each checkpoint.
+XXH3 is non-cryptographic, so the shorter payload increases the chance that
+different input sets compare equal, especially when an input can be chosen
+adversarially. A missed comparison can leave a changed dependency classified
+as a coverage failure. The tradeoff and its release review are recorded in
+[ADR 0005](../adr/0005-numscript-distinct-input-checkpoints.md).
+
+The digest covers only values that *determined* the resolution — not every preloaded balance. A plain bounded source is a read *dependency* (it must be preloaded so the apply-path balance check can run) but its value does not change which keys are discovered, so it is not part of the digest. Fully-static scripts read nothing at resolution time and carry no checkpoint; the FSM then skips the check.
 
 ### Preload-unavailable forwarding (idempotent-replay safety)
 
@@ -509,7 +538,7 @@ Stale-inputs detection handles the case where discovery *succeeds* but the value
 
 So discovery failure is treated as a **preparation gap, not a verdict**:
 
-- **Admission** — if the batch carries an idempotency key, admission does *not* fail fast. It marks the order `OrderTechnical.preload_unavailable = true` and forwards it (empty coverage, no `inputs_resolution_hash`). Without a key there is no replay to preserve, so it keeps the cheap fail-fast (`DEPENDENCY_DISCOVERY_FAILED`).
+- **Admission** — if the batch carries an idempotency key, admission does *not* fail fast. It marks the order `OrderTechnical.preload_unavailable = true` and forwards it (empty coverage, no input checkpoints). Without a key there is no replay to preserve, so it keeps the cheap fail-fast (`DEPENDENCY_DISCOVERY_FAILED`).
 - **FSM** — the per-proposal idempotency dedup runs *before* `ProcessOrders`, so a **replay short-circuits to the frozen outcome**. Without a replay, `ProcessOrders` executes the batch in sequence and fails the forwarded order **at its own position** with `ErrPreloadUnavailable` (`ERROR_REASON_PRELOAD_UNAVAILABLE`, `Kind=Unavailable`). An earlier order that fails definitively (`INSUFFICIENT_FUNDS`, `VOLUME_OVERFLOW`, …) therefore produces that audited, frozen verdict: admission's overlay folds earlier orders' effects without checking funds, so a script reading a balance the earlier order would overdraw is forwarded, and the FSM must not let that preparation gap mask the real rejection. `PRELOAD_UNAVAILABLE` surfaces only when every order before the forwarded one would have applied; the batch is atomic, so those effects are discarded with it. A `skippable_reasons` whitelist never turns a forwarded order into a skip.
 
 That reason is **retryable and deliberately neither auditable nor freezable**: a preparation gap is not an executed business outcome. A non-replay preload-unavailable writes no audit entry or idempotency result; the client retries and eventually re-admits successfully or replays an outcome frozen by another proposal. `preload_unavailable` rides in `OrderTechnical`, so it is excluded from the idempotency hash — a forwarded retry hashes identically to the original, which lets the FSM dedup match and replay.

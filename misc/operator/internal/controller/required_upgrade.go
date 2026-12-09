@@ -31,10 +31,13 @@ import (
 // and fails a forwarded preload_unavailable order at its position in the batch,
 // where rc.4 rejects the whole batch before executing any order. Stop every
 // rc.4 node before starting rc.5. validateRCUpgrade checks adjacency, and
-// scripts/checkprotocolversion parses this literal. RC.6 removes the published
-// ValidateRestore RPC at the unchanged service protocol revision, so old and
-// new restore-mode servers must not overlap during the upgrade.
-var mandatoryStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5", "v3.0.0-rc.6"}
+// rc.6 removes the published ValidateRestore RPC at the unchanged service
+// protocol revision, so old and new restore-mode servers must not overlap.
+// RC.7 introduces Numscript input checkpoints after the published RC.6, whose
+// aggregate-hash apply path would classify the same order differently. Stop
+// RC.6 voters before checkpoint orders can be proposed. scripts/checkprotocolversion
+// parses this literal.
+var mandatoryStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5", "v3.0.0-rc.6", "v3.0.0-rc.7"}
 
 const requiredUpgradePoll = 5 * time.Second
 

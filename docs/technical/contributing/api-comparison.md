@@ -36,12 +36,12 @@ at 40. A committed marker adds internal Raft and cluster-transient state but
 does not change audit or business data formats. See
 [controlled shutdown](../architecture/subsystems/consensus/controlled-shutdown.md).
 
-During the RC.5 to RC.6 rolling upgrade, a newly prepared revert requiring
-`RevertReversePostingOrder` receives gRPC `Unavailable` with `CAPABILITY_UNAVAILABLE` or
-HTTP 503 with the same code while an older member lacks it. Once all members
-advertise it, admission waits and re-prepares until activation commits; a
-request may reach its deadline during that wait. Callers can retry with the same
-idempotency key after activation.
+After the RC.5 to RC.6 stopped upgrade, a newly prepared revert requiring
+`RevertReversePostingOrder` waits for activation to commit. A request may reach
+its deadline during that wait; callers can retry with the same idempotency key
+after activation. Admission returns gRPC `Unavailable` with
+`CAPABILITY_UNAVAILABLE` or HTTP 503 with the same code if an older member
+lacks the capability; the required stopped upgrade prevents that mixed-version state.
 This v3 cluster capability boundary has no v2 revert endpoint equivalent.
 
 HTTP typed metadata preserves exact integer values, including signed 64-bit
