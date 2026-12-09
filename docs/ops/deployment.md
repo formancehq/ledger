@@ -11,11 +11,15 @@ service clients to declare the protocol they implement. Servers implementing
 EN-1851 reject business RPCs with a missing or different protocol revision.
 Servers predating EN-1851 do not enforce this gate: the new CLI sends a protocol
 declaration without a preflight, so it cannot protect calls to an older, ungated
-server. Updates within the RC line keep the service wire contract at revision
-40 and normally support mixed-binary rolling upgrades. An upgrade that crosses
-a boundary listed by the operator follows the stopped procedure in
+server. Through RC.6, the service protocol revision is 40. For RC.7, check the
+release changelog for any revision change and API breaks. From RC.8 onward,
+the remaining RCs keep the revision shipped with RC.7. Data-preserving RC
+upgrades normally roll. A data-preserving upgrade that crosses a boundary
+listed by the operator follows the stopped procedure in
 [server upgrades](upgrades.md#operator-required-stopped-restart), which lists
-each boundary. The protocol match alone
+each boundary. If RC.7 discards RC.6 state, follow the
+[fresh-storage cutover](upgrades.md#one-time-compatibility-break-in-rc7).
+The protocol match alone
 does not prove that Raft apply and persisted data remain compatible. See the
 [service protocol contract](../technical/architecture/subsystems/api/protocol-compatibility.md)
 and [server upgrades](upgrades.md) for the required validation.
@@ -1369,10 +1373,12 @@ For a library change that can alter script outcomes, design a staged rollout
 that keeps old and new voters deterministic while they coexist and preserves
 replay of existing audited entries. Before `v3.0.0-rc.1`, state was wiped on
 pushes to `release/v3.0`; a clean cluster restart with reset state was the
-supported boundary for such a change. During the RC line, that reset is no
-longer an upgrade path. A replicated semantic version boundary must cover
-in-flight Raft entries and audit replay. Merely stopping all nodes does not
-establish a safe boundary when unapplied entries or replayable history remain.
+supported boundary for such a change. For data-preserving RC upgrades, a
+replicated semantic version boundary must cover in-flight Raft entries and
+audit replay. A full stop alone leaves those replay requirements in place.
+If RC.7 uses the [fresh-storage cutover](upgrades.md#one-time-compatibility-break-in-rc7),
+stop every source node before starting RC.7 on fresh volumes. That path
+discards the source state and has no source WAL or audit replay requirement.
 
 ### Audit hash keying — threat model
 

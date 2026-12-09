@@ -55,13 +55,53 @@ metadata deletes and reverts. It activates under the same rule. Changes
 committed before activation stay unmarked and leave `updatedAt` at the
 transaction's insertion date; existing transactions are not rewritten.
 
-`v3.0.0-rc.1` is the first supported v3 persisted-state baseline. Every later
-v3 release, including another RC and the stable release, must provide a tested
-forward upgrade from the preceding released version. Preserve committed
-business data, audit history, and the state needed to resume the cluster. Ship
-and test a safe migration when a format changes. A full data wipe or external
-reconstruction is not an acceptable release upgrade. Beta and development
+`v3.0.0-rc.1` is the first supported v3 persisted-state baseline, except for
+the one-time RC.6 to RC.7 compatibility break below. Other v3 releases,
+including another RC and the stable release, must provide a tested forward
+upgrade from the preceding released version. Preserve committed business data,
+audit history, and the state needed to resume the cluster. Ship and test a safe
+migration when a format changes. A full data wipe or external reconstruction
+is not an acceptable upgrade outside the RC.7 exception. Beta and development
 revisions before `v3.0.0-rc.1` remain outside this guarantee.
+
+### One-time compatibility break in RC.7
+
+The Ledger maintainer approved this one-time storage exception to release RC.7
+sooner. A migration that preserves data is likely possible with downtime.
+Allowing a fresh-storage cutover removes the need to develop and validate
+that migration before releasing RC.7.
+
+The RC.7 release may use a storage format incompatible with RC.1 through RC.6.
+The RC.6 to RC.7 transition may discard their persisted business data, audit
+history, and cluster state. RC.7 does not have to read or migrate those
+releases' Pebble records, Raft logs, snapshots, or backup artifacts. This is
+an explicit exception to the usual data-preserving RC upgrade requirement.
+The maintainer also approved an API exception to release RC.7 sooner. It
+allows the team to complete API cleanup, such as removing deprecated fields
+if needed, without spending this release cycle building compatibility shims
+or preparing a client migration plan. RC.7 may break published gRPC and HTTP
+contracts. The developer introducing
+an API change decides whether to change the gRPC protocol revision. The
+current protocol CI gate still rejects revision changes and unlisted wire
+breaks. Update the check in the PR that introduces the break if needed.
+Revision 40 is expected. Record any revision change and any API breaks that
+ship in the RC.7 changelog. For each break, describe what existing clients
+will observe, including whether they can still call the affected RPC or
+decode its response where applicable.
+RC.8 and later releases must preserve state and the API contract established
+by RC.7, subject to the normal release policy. Never wipe storage implicitly
+at startup.
+
+If RC.7 uses the storage exception to discard RC.6 state, use an explicit
+cutover that stops every source node before starting RC.7 on fresh volumes.
+The normal rolling and stopped upgrade flows retain existing volumes and
+cannot be used for this cutover. If RC.7 preserves RC.6 state through migration,
+document and test the migration separately before using the existing volumes.
+Before tagging RC.7, test the selected procedure and its operator support.
+The release notes must cover any discarded data and volumes, the backup
+formats RC.7 can restore, the operator procedure, and the rollback boundary.
+After a fresh-storage cutover, rollback to RC.6 requires retained RC.6 volumes
+and RC.6 binaries.
 
 ### Account-by-asset index after RC.5
 
@@ -108,12 +148,16 @@ supported recovery point. If the source volumes are lost before then, the
 target binary cannot recover the post-checkpoint history in the old artifact.
 This is an accepted recovery gap, not a data migration.
 
-During the RC line, keep the service gRPC revision at 40 and document the client
-impact and upgrade steps of behavior or configuration changes. See the
+Through RC.6, keep the service gRPC revision at 40. For RC.7, the author
+decides whether to change it. From RC.8 through the remaining release
+candidates, keep the revision that shipped with RC.7 and follow the normal
+wire exception procedure. For other RC updates, document client impact and
+upgrade steps for behavior or configuration changes. See the
 [protocol policy](../technical/architecture/subsystems/api/protocol-compatibility.md#maintaining-the-revision).
 RC updates are sequential: upgrade from `v3.0.0-rc.1` to `v3.0.0-rc.2`
 before proceeding to `v3.0.0-rc.3`. The same rule applies to each release
-line. Skipping an RC is not supported. For operator-managed clusters, the
+line, including the RC.6 to RC.7 transition. Skipping an RC is not
+supported. For operator-managed clusters, the
 operator compares the current StatefulSet template's Ledger image tag with
 the effective requested image tag: `spec.image.tag`, or `LEDGER_IMAGE_TAG`
 from the operator deployment when that field is omitted (`latest` if neither
@@ -125,7 +169,10 @@ version. RC adjacency uses the development tag's `vX.Y.Z-rc.N` baseline, while
 rollout checks retain the complete image tag. Changes between builds of one RC,
 or between its development and published tags, require the current rollout to
 finish. Moving to the next RC, including a development build of that RC, still
-requires adjacency and any mandatory stopped upgrade.
+requires adjacency. For data-preserving upgrades, follow any mandatory
+stopped procedure. If RC.7 discards RC.6 state, follow the separate
+fresh-storage cutover above. Listing RC.7 in `mandatoryStopVersions` alone
+would retain the old volumes.
 If the StatefulSet is temporarily absent during recreation, restore the image
 tag still used by its orphaned Pods before requesting the next RC. If only PVCs
 remain, restore the source StatefulSet before changing the image tag.
@@ -310,14 +357,15 @@ supported source releases. Cover affected Pebble records, Raft log and snapshot
 state, backup and restore formats, audit verification, and rebuildable
 projections. Document the upgrade procedure and rollback boundary in the
 release notes. Delay the release if the target cannot read or migrate the source
-state, except for the explicit PR #2600 backup artifact exception above.
+state, except for the explicit PR #2600 backup artifact exception above and the
+[RC.7 fresh-storage cutover](#one-time-compatibility-break-in-rc7).
 
 The upgrade classes below describe existing procedures. RC changes use the
 rolling class when the two binaries can safely coexist. The `rc.3` → `rc.4`
 proposal-payload cutover and `rc.4` → `rc.5` peer-service migration and
 aggregate-totals wire change are explicit operator-required stopped restarts.
 Each requires a durable drain, a full stop, and a complete restart without a
-mixed-version window. Rebuild or restore applies only to the cases listed below.
+mixed-version window. The RC.7 fresh-storage cutover is a separate procedure.
 
 | Class | When it applies | Procedure |
 |-------|-----------------|-----------|
@@ -325,12 +373,18 @@ mixed-version window. Rebuild or restore applies only to the cases listed below.
 | Operator-required stopped restart | An adjacent RC crossing a listed operator boundary; `rc.3` to `rc.4` and `rc.4` to `rc.5` cross one. | Establish an operator-owned drain and verify its durable barrier on every member; retain the existing PVCs, delete the StatefulSet, wait until it and every old Pod are gone, then recreate it with the target image and the same claims. The cluster is unavailable throughout the stop. |
 | Coordinated restart | A separate compatibility line that cannot safely mix binaries. | Enable maintenance mode, wait for every voter to apply the maintenance barrier durably, stop every node, replace all binaries, then restart without a mixed-version window. Preserve or migrate the released data. |
 | Migrate or restore | A separate line with a changed persisted or backup format, or development state before the first RC. | Follow a tested migration or restore a backup supported by the target release. A wipe or external rebuild is permitted only for unsupported pre-RC development state. Verify the complete state before serving writes. |
+| Fresh-storage cutover | RC.6 to RC.7 when the storage exception is used. | Stop the source cluster, initialize the target on fresh volumes, and verify startup and writes. Follow the documented operator procedure and rollback boundary. |
 
-Before publishing an RC update, demonstrate its selected upgrade class from the
+For data-preserving RC upgrades, demonstrate the selected upgrade class from the
 immediately preceding RC binary to the target binary in one cluster, including
 writes, replay, restart, audit verification and non-empty WAL. For a rolling
 release, include leadership transfer. Record source and target builds and the
-results in release validation. If the path fails, fix it before release.
+results in release validation. For the RC.7 fresh-storage cutover, test the
+operator procedure and verify that the target starts on fresh volumes and
+accepts writes. With the published RC.6 binary and populated source volumes,
+also attempt the ordinary image upgrade and verify that it cannot start RC.7
+on those volumes. Replay of source WAL or audit history is not required on
+the fresh-storage path. If the selected path fails, fix it before release.
 
 An accepted received snapshot may replace a node's Raft WAL directory while
 retaining the historical `raft/etcd/` path and WAL record format. If a process
