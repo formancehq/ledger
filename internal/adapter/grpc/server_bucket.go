@@ -79,25 +79,10 @@ type BucketServiceServerImpl struct {
 	checkpointStores      checkpointStoreCache
 }
 
-func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *sensitive.Service, additionalResponseSigners ...signing.ResponseSigningKey) servicepb.BucketServiceServer {
-	if responseSigner == nil && len(additionalResponseSigners) != 0 {
-		panic("Ed25519 response signer required while another algorithm is configured")
-	}
+func NewBucketServiceServer(logger logging.Logger, c ctrl.Controller, localCtrl *ctrl.DefaultController, s *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, sharedState *state.SharedState, responseSigner *signing.ResponseSigner, queryProfileThreshold time.Duration, clusterID string, meterProvider metric.MeterProvider, n *node.Node, servicePool *transport.ConnectionPool, info version.Info, redactor *sensitive.Service) servicepb.BucketServiceServer {
 	responseSigners := make(map[signaturepb.Algorithm]signing.ResponseSigningKey)
 	if responseSigner != nil {
 		responseSigners[responseSigner.Algorithm()] = responseSigner
-	}
-	for _, signer := range additionalResponseSigners {
-		if signer == nil {
-			panic("nil response signer")
-		}
-		if !signing.ValidPublicKey(signer.Algorithm(), signer.PublicKeyBytes()) {
-			panic("unsupported response signing algorithm or public key")
-		}
-		if _, duplicate := responseSigners[signer.Algorithm()]; duplicate {
-			panic("duplicate response signing algorithm")
-		}
-		responseSigners[signer.Algorithm()] = signer
 	}
 	meter := meterProvider.Meter("grpc")
 	applyDuration, _ := meter.Float64Histogram("grpc.apply.duration",

@@ -46,9 +46,9 @@ func TestRecoverState_SurvivesMalformedSigningKeyRow(t *testing.T) {
 
 	require.NoError(t, recoverErr, "a malformed signing key row must not fail boot")
 
-	require.Equal(t, ed25519.PublicKey(good), machine.keyStore.GetPublicKey("good-key"),
+	require.Equal(t, ed25519.PublicKey(good), ed25519.PublicKey(mustSigningKeyBytes(t, machine.keyStore, "good-key")),
 		"the decodable keys must still load after a malformed row is skipped")
-	require.Nil(t, machine.keyStore.GetPublicKey("truncated-key"),
+	require.False(t, machine.keyStore.HasKey("truncated-key"),
 		"a malformed row must be dropped whole, never half-loaded")
 
 	// The skip must be recorded on the key store, not only logged. With EVERY row

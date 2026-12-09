@@ -533,7 +533,7 @@ func validateOrderMirrorSource(order *raftcmdpb.Order) domain.Describable {
 
 // validateOrderSigningKey rejects algorithms without a compiled verifier and
 // keys whose encoding does not match that algorithm. Only Ed25519 is currently
-// supported; its 32-byte key is stored in the legacy row format.
+// supported; its 32-byte key is stored in the versioned signing-key row.
 func validateOrderSigningKey(order *raftcmdpb.Order) domain.Describable {
 	reg, ok := order.GetSystemScoped().GetPayload().(*raftcmdpb.SystemScopedOrder_RegisterSigningKey)
 	if !ok {

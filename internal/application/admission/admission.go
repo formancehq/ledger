@@ -2879,7 +2879,6 @@ func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName s
 func (a *Admission) requestsToOrders(ctx context.Context, reqs []*servicepb.Request, batchSig *signaturepb.SignedApplyBatch) ([]*raftcmdpb.Order, *bulkOverlay, error) {
 	overlay := newBulkOverlay()
 	orders := make([]*raftcmdpb.Order, len(reqs))
-	batchKeyAlgorithms := make(map[string]signaturepb.Algorithm)
 
 	for i, req := range reqs {
 		order, err := a.requestToOrder(ctx, req, batchSig, overlay)
@@ -2888,12 +2887,6 @@ func (a *Admission) requestsToOrders(ctx context.Context, reqs []*servicepb.Requ
 		}
 
 		orders[i] = order
-		if registration := order.GetSystemScoped().GetRegisterSigningKey(); registration != nil {
-			if previous, exists := batchKeyAlgorithms[registration.GetKeyId()]; exists && previous != registration.GetAlgorithm() {
-				return nil, nil, fmt.Errorf("converting request %d: %w", i, ErrSigningKeyAlgorithmConflict)
-			}
-			batchKeyAlgorithms[registration.GetKeyId()] = registration.GetAlgorithm()
-		}
 	}
 
 	if state.ClassifyCheckpointOrderPosition(orders) == state.CheckpointOrderInvalid {

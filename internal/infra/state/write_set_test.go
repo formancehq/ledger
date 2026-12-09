@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -232,8 +233,8 @@ func TestWriteSetSigningKeyOperations(t *testing.T) {
 
 	// GetSigningKeyChildren uses committed state + pending updates
 	// Add a key to the committed state first
-	machine.keyStore.AddPublicKey("parent", []byte("pub-parent"), "")
-	machine.keyStore.AddPublicKey("child", []byte("pub-child"), "parent")
+	machine.keyStore.AddKey("parent", keystore.PublicKey{Bytes: []byte("pub-parent")}, "")
+	machine.keyStore.AddKey("child", keystore.PublicKey{Bytes: []byte("pub-child")}, "parent")
 
 	// In a fresh buffer, children should come from committed state
 	buf2 := NewWriteSet(machine)
@@ -257,8 +258,8 @@ func TestWriteSetSigningKeyOperations(t *testing.T) {
 func TestWriteSetHasSigningKeyOrdered(t *testing.T) {
 	t.Parallel()
 	buf, machine, _ := newTestBuffer(t)
-	machine.keyStore.AddPublicKey("committed", []byte("old"), "parent")
-	machine.keyStore.AddPublicKey("empty-bytes", nil, "")
+	machine.keyStore.AddKey("committed", keystore.PublicKey{Bytes: []byte("old")}, "parent")
+	machine.keyStore.AddKey("empty-bytes", keystore.PublicKey{Bytes: nil}, "")
 	require.True(t, buf.HasSigningKey("committed"))
 	require.True(t, buf.HasSigningKey("empty-bytes"), "identity presence is independent of key bytes")
 	require.False(t, buf.HasSigningKey("fresh"))
@@ -281,9 +282,9 @@ func TestWriteSetSigningKeyChildrenFoldsUpdatesInOrder(t *testing.T) {
 
 	_, machine, _ := newTestBuffer(t)
 
-	machine.keyStore.AddPublicKey("parent", []byte("pub-parent"), "")
-	machine.keyStore.AddPublicKey("other", []byte("pub-other"), "")
-	machine.keyStore.AddPublicKey("child", []byte("pub-child"), "parent")
+	machine.keyStore.AddKey("parent", keystore.PublicKey{Bytes: []byte("pub-parent")}, "")
+	machine.keyStore.AddKey("other", keystore.PublicKey{Bytes: []byte("pub-other")}, "")
+	machine.keyStore.AddKey("child", keystore.PublicKey{Bytes: []byte("pub-child")}, "parent")
 
 	t.Run("a re-registration supersedes an earlier removal", func(t *testing.T) {
 		t.Parallel()
@@ -372,11 +373,11 @@ func TestWriteSetSigningKeyChildrenAfterReregistrationAsRoot(t *testing.T) {
 
 	_, machine, _ := newTestBuffer(t)
 
-	machine.keyStore.AddPublicKey("parent", []byte("pub-parent"), "")
-	machine.keyStore.AddPublicKey("child", []byte("pub-child"), "parent")
+	machine.keyStore.AddKey("parent", keystore.PublicKey{Bytes: []byte("pub-parent")}, "")
+	machine.keyStore.AddKey("child", keystore.PublicKey{Bytes: []byte("pub-child")}, "parent")
 
 	// The re-registration as a root, committed as an earlier proposal would.
-	machine.keyStore.AddPublicKey("child", []byte("pub-child-v2"), "")
+	machine.keyStore.AddKey("child", keystore.PublicKey{Bytes: []byte("pub-child-v2")}, "")
 
 	buf := NewWriteSet(machine)
 	buf.Reset(&commonpb.Timestamp{Data: 1700000000})

@@ -10,7 +10,6 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
 // ExtractGRPCErrorInfo extracts the ErrorInfo detail from a gRPC error.
@@ -333,18 +332,11 @@ func NewColoredPosting(source, destination string, amount *big.Int, asset, color
 
 // RegisterSigningKeyAction creates a RegisterSigningKey request.
 func RegisterSigningKeyAction(keyID string, pubKey ed25519.PublicKey) *servicepb.Request {
-	return RegisterSigningKeyActionWithAlgorithm(keyID, signaturepb.Algorithm_ALGORITHM_ED25519, pubKey)
-}
-
-// RegisterSigningKeyActionWithAlgorithm records the algorithm with the public
-// key. The server currently accepts Ed25519 only.
-func RegisterSigningKeyActionWithAlgorithm(keyID string, algorithm signaturepb.Algorithm, pubKey []byte) *servicepb.Request {
 	return &servicepb.Request{
 		Type: &servicepb.Request_RegisterSigningKey{
 			RegisterSigningKey: &servicepb.RegisterSigningKeyRequest{
 				KeyId:     keyID,
 				PublicKey: pubKey,
-				Algorithm: algorithm,
 			},
 		},
 	}

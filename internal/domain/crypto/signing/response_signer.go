@@ -20,9 +20,8 @@ type ResponseSigner struct {
 	publicKey  ed25519.PublicKey
 }
 
-// ResponseSigningKey is the server-side signing contract. A server may retain
-// its Ed25519 signer for old clients while adding another implementation for
-// clients that explicitly request it.
+// ResponseSigningKey is the server-side signing contract used by algorithm
+// selection and Discovery. Only the Ed25519 implementation is configured today.
 type ResponseSigningKey interface {
 	Algorithm() signaturepb.Algorithm
 	PublicKeyBytes() []byte
@@ -134,17 +133,6 @@ func VerifyResponseLog(log *commonpb.Log, publicKey []byte) error {
 	}
 
 	return nil
-}
-
-// VerifyResponseLogForAlgorithm additionally enforces the algorithm requested
-// by a client. This check is required when talking to an older server that may
-// ignore the additive ApplyRequest selector and return Ed25519 or no signature.
-func VerifyResponseLogForAlgorithm(log *commonpb.Log, publicKey []byte, expected signaturepb.Algorithm) error {
-	if log.GetResponseSignature() == nil || log.GetResponseSignature().GetAlgorithm() != expected {
-		return ErrResponseAlgorithmMismatch
-	}
-
-	return VerifyResponseLog(log, publicKey)
 }
 
 // LoadSeedFromFile reads an Ed25519 seed from a file.

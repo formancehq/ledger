@@ -10,12 +10,11 @@ import (
 )
 
 var (
-	ErrInvalidSignature          = errors.New("invalid signature")
-	ErrMissingSignature          = errors.New("missing signature")
-	ErrUnknownKeyID              = errors.New("unknown key ID")
-	ErrUnsupportedAlgorithm      = errors.New("unsupported signing algorithm")
-	ErrKeyAlgorithmMismatch      = errors.New("signing key algorithm does not match envelope")
-	ErrResponseAlgorithmMismatch = errors.New("response algorithm does not match request")
+	ErrInvalidSignature     = errors.New("invalid signature")
+	ErrMissingSignature     = errors.New("missing signature")
+	ErrUnknownKeyID         = errors.New("unknown key ID")
+	ErrUnsupportedAlgorithm = errors.New("unsupported signing algorithm")
+	ErrKeyAlgorithmMismatch = errors.New("signing key algorithm does not match envelope")
 )
 
 // verifier is the complete validation contract for one public-key algorithm.

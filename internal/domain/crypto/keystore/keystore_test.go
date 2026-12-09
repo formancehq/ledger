@@ -6,28 +6,38 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
+
+func mustKeyBytes(t *testing.T, ks *KeyStore, keyID string) ed25519.PublicKey {
+	t.Helper()
+	key, ok := ks.GetKey(keyID)
+	require.True(t, ok)
+	require.Equal(t, signaturepb.Algorithm_ALGORITHM_ED25519, key.Algorithm)
+	return ed25519.PublicKey(key.Bytes)
+}
 
 func TestNewKeyStoreEmpty(t *testing.T) {
 	t.Parallel()
 
 	ks := NewKeyStore()
 	require.False(t, ks.HasKeys())
-	require.Nil(t, ks.GetPublicKey("nonexistent"))
+	require.False(t, ks.HasKey("nonexistent"))
 }
 
-func TestAddAndGetPublicKey(t *testing.T) {
+func TestAddAndGetKey(t *testing.T) {
 	t.Parallel()
 
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 
 	ks := NewKeyStore()
-	ks.AddPublicKey("admin-key", pub, "")
+	ks.AddKey("admin-key", PublicKey{Bytes: pub}, "")
 
 	require.True(t, ks.HasKeys())
-	require.Equal(t, pub, ks.GetPublicKey("admin-key"))
-	require.Nil(t, ks.GetPublicKey("nonexistent"))
+	require.Equal(t, pub, mustKeyBytes(t, ks, "admin-key"))
+	require.False(t, ks.HasKey("nonexistent"))
 }
 
 func TestRemovePublicKey(t *testing.T) {
@@ -37,12 +47,12 @@ func TestRemovePublicKey(t *testing.T) {
 	require.NoError(t, err)
 
 	ks := NewKeyStore()
-	ks.AddPublicKey("key-1", pub, "")
+	ks.AddKey("key-1", PublicKey{Bytes: pub}, "")
 	require.True(t, ks.HasKeys())
 
 	ks.RemovePublicKey("key-1")
 	require.False(t, ks.HasKeys())
-	require.Nil(t, ks.GetPublicKey("key-1"))
+	require.False(t, ks.HasKey("key-1"))
 }
 
 func TestReset(t *testing.T) {
@@ -52,14 +62,14 @@ func TestReset(t *testing.T) {
 	require.NoError(t, err)
 
 	ks := NewKeyStore()
-	ks.AddPublicKey("key-1", pub, "")
+	ks.AddKey("key-1", PublicKey{Bytes: pub}, "")
 
 	require.True(t, ks.HasKeys())
 
 	ks.Reset()
 
 	require.False(t, ks.HasKeys())
-	require.Nil(t, ks.GetPublicKey("key-1"))
+	require.False(t, ks.HasKey("key-1"))
 }
 
 func TestGetChildren_WithParent(t *testing.T) {
@@ -73,9 +83,9 @@ func TestGetChildren_WithParent(t *testing.T) {
 	require.NoError(t, err)
 
 	ks := NewKeyStore()
-	ks.AddPublicKey("root", pub1, "")
-	ks.AddPublicKey("child-1", pub2, "root")
-	ks.AddPublicKey("child-2", pub3, "root")
+	ks.AddKey("root", PublicKey{Bytes: pub1}, "")
+	ks.AddKey("child-1", PublicKey{Bytes: pub2}, "root")
+	ks.AddKey("child-2", PublicKey{Bytes: pub3}, "root")
 
 	children := ks.GetChildren("root")
 	require.Len(t, children, 2)
@@ -105,9 +115,9 @@ func TestGetChildren_SortedDeterministic(t *testing.T) {
 	}
 
 	ks := NewKeyStore()
-	ks.AddPublicKey("root", pub(), "")
+	ks.AddKey("root", PublicKey{Bytes: pub()}, "")
 	for _, child := range []string{"child-m", "child-a", "child-z", "child-b"} {
-		ks.AddPublicKey(child, pub(), "root")
+		ks.AddKey(child, PublicKey{Bytes: pub()}, "root")
 	}
 
 	want := []string{"child-a", "child-b", "child-m", "child-z"}
@@ -128,8 +138,8 @@ func TestRemovePublicKey_ClearsParent(t *testing.T) {
 	require.NoError(t, err)
 
 	ks := NewKeyStore()
-	ks.AddPublicKey("root", pub1, "")
-	ks.AddPublicKey("child", pub2, "root")
+	ks.AddKey("root", PublicKey{Bytes: pub1}, "")
+	ks.AddKey("child", PublicKey{Bytes: pub2}, "root")
 
 	require.Len(t, ks.GetChildren("root"), 1)
 
@@ -137,23 +147,23 @@ func TestRemovePublicKey_ClearsParent(t *testing.T) {
 	require.Empty(t, ks.GetChildren("root"))
 }
 
-func TestAddPublicKey_WithParent(t *testing.T) {
+func TestAddKey_WithParent(t *testing.T) {
 	t.Parallel()
 
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 
 	ks := NewKeyStore()
-	ks.AddPublicKey("child-key", pub, "parent-key")
+	ks.AddKey("child-key", PublicKey{Bytes: pub}, "parent-key")
 
 	require.True(t, ks.HasKeys())
-	require.Equal(t, pub, ks.GetPublicKey("child-key"))
+	require.Equal(t, pub, mustKeyBytes(t, ks, "child-key"))
 	children := ks.GetChildren("parent-key")
 	require.Len(t, children, 1)
 	require.Equal(t, "child-key", children[0])
 }
 
-// TestAddPublicKey_ReregistrationAsRootClearsParent pins the empty-parent branch
+// TestAddKey_ReregistrationAsRootClearsParent pins the empty-parent branch
 // of the upsert: re-registering an existing key ID with no parent must drop the
 // previous edge, not keep it.
 //
@@ -162,7 +172,7 @@ func TestAddPublicKey_WithParent(t *testing.T) {
 // the next restart — recovery rebuilds the store from the persisted rows, which
 // carry no parent — so the cascade would depend on whether a replica had restarted
 // since the re-registration.
-func TestAddPublicKey_ReregistrationAsRootClearsParent(t *testing.T) {
+func TestAddKey_ReregistrationAsRootClearsParent(t *testing.T) {
 	t.Parallel()
 
 	parent, _, err := ed25519.GenerateKey(rand.Reader)
@@ -173,32 +183,32 @@ func TestAddPublicKey_ReregistrationAsRootClearsParent(t *testing.T) {
 	require.NoError(t, err)
 
 	ks := NewKeyStore()
-	ks.AddPublicKey("parent-key", parent, "")
-	ks.AddPublicKey("child-key", child, "parent-key")
+	ks.AddKey("parent-key", PublicKey{Bytes: parent}, "")
+	ks.AddKey("child-key", PublicKey{Bytes: child}, "parent-key")
 
 	require.Equal(t, []string{"child-key"}, ks.GetChildren("parent-key"))
 
-	ks.AddPublicKey("child-key", replacement, "")
+	ks.AddKey("child-key", PublicKey{Bytes: replacement}, "")
 
 	require.Empty(t, ks.GetChildren("parent-key"),
 		"re-registering a key as a root must clear its previous parent edge")
-	require.Equal(t, replacement, ks.GetPublicKey("child-key"),
+	require.Equal(t, replacement, mustKeyBytes(t, ks, "child-key"),
 		"the re-registration must still replace the key material")
 }
 
-// TestAddPublicKey_ReregistrationMovesParent covers the non-empty counterpart: the
+// TestAddKey_ReregistrationMovesParent covers the non-empty counterpart: the
 // edge follows the new parent instead of accumulating on both.
-func TestAddPublicKey_ReregistrationMovesParent(t *testing.T) {
+func TestAddKey_ReregistrationMovesParent(t *testing.T) {
 	t.Parallel()
 
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 
 	ks := NewKeyStore()
-	ks.AddPublicKey("first-parent", pub, "")
-	ks.AddPublicKey("second-parent", pub, "")
-	ks.AddPublicKey("child-key", pub, "first-parent")
-	ks.AddPublicKey("child-key", pub, "second-parent")
+	ks.AddKey("first-parent", PublicKey{Bytes: pub}, "")
+	ks.AddKey("second-parent", PublicKey{Bytes: pub}, "")
+	ks.AddKey("child-key", PublicKey{Bytes: pub}, "first-parent")
+	ks.AddKey("child-key", PublicKey{Bytes: pub}, "second-parent")
 
 	require.Empty(t, ks.GetChildren("first-parent"))
 	require.Equal(t, []string{"child-key"}, ks.GetChildren("second-parent"))
@@ -213,16 +223,16 @@ func TestMultipleKeys(t *testing.T) {
 	require.NoError(t, err)
 
 	ks := NewKeyStore()
-	ks.AddPublicKey("key-1", pub1, "")
-	ks.AddPublicKey("key-2", pub2, "")
+	ks.AddKey("key-1", PublicKey{Bytes: pub1}, "")
+	ks.AddKey("key-2", PublicKey{Bytes: pub2}, "")
 
 	require.True(t, ks.HasKeys())
-	require.Equal(t, pub1, ks.GetPublicKey("key-1"))
-	require.Equal(t, pub2, ks.GetPublicKey("key-2"))
+	require.Equal(t, pub1, mustKeyBytes(t, ks, "key-1"))
+	require.Equal(t, pub2, mustKeyBytes(t, ks, "key-2"))
 
 	// Remove one key, the other should still be there
 	ks.RemovePublicKey("key-1")
 	require.True(t, ks.HasKeys())
-	require.Nil(t, ks.GetPublicKey("key-1"))
-	require.Equal(t, pub2, ks.GetPublicKey("key-2"))
+	require.False(t, ks.HasKey("key-1"))
+	require.Equal(t, pub2, mustKeyBytes(t, ks, "key-2"))
 }

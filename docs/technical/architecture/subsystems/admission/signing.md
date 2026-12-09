@@ -14,17 +14,14 @@ Signing is **optional by default** and can be made mandatory cluster-wide via `s
 
 `signature.Algorithm` currently has one implemented value: `ALGORITHM_ED25519 = 0`. `SignedApplyBatch`, `SignedLog`, and `RegisterSigningKeyRequest` carry algorithm fields. The corresponding internal order and registration log carry the same field. The in-memory key store binds each key ID to its algorithm and bytes; admission rejects an envelope whose algorithm differs from its registered key. `signing.verifierFor` centralizes algorithm-specific key length, signature length, and verification. Clients may request a response-signature algorithm through `ApplyRequest.response_signature_algorithm`; zero selects Ed25519. Discovery lists available signing keys only in `response_signing_keys`.
 
-Code inside the Ledger module can use `actions.SignBatchWithSigner` with a
-`BatchSigner` that declares its algorithm and signs the exact protobuf payload
-bytes. These Go helpers use `internal/proto` types and are not importable by
-external Go clients. External clients use published protobuf bindings and sign
-the exact serialized `ApplyBatch` bytes. `SignBatchWithSigner` checks the
-client library's compiled verifier registry before invoking the signer, so a
-server-only upgrade cannot enable a new algorithm for this helper. It also
-rejects signatures of the wrong length. `actions.SignBatch`
-remains the module-local Ed25519 convenience API. The CLI still loads
-Ed25519 seeds; adding another algorithm will require its key provisioning and
-CLI representation.
+Code inside the Ledger module can use `actions.SignBatch` for Ed25519. This Go
+helper uses `internal/proto` types and is not importable by external Go clients.
+External clients use published protobuf bindings and sign the exact serialized
+`ApplyBatch` bytes. The module-local `signing.SignWith` checks its compiled
+verifier registry and the signature length; it is currently reached through the
+Ed25519 `signing.Sign` helper. External clients must bind the algorithm they
+request to the returned envelope. The CLI still loads Ed25519 seeds; adding
+another algorithm will require its key provisioning and CLI representation.
 
 Admission rejects an unsupported key-registration algorithm before Raft. Request verification rejects an unsupported envelope algorithm before checking the signature. The public Apply handler rejects an unsupported response algorithm before execution. A client asking for a future algorithm must also require a signed response and verify the returned envelope's algorithm. There is no fallback from an unsupported algorithm to Ed25519.
 
@@ -43,10 +40,11 @@ algorithm rather than relying on the header as proof of negotiation.
 
 A future client registering a nonzero-algorithm key should check the returned
 `RegisteredSigningKeyLog.algorithm` before trusting the registration. The same
-rule applies to requested response algorithms. Admission
-prevents an active key ID or two registrations in one batch from changing
-algorithm; a durable historical key-ID reuse fence must be implemented before
-enabling a second algorithm if key IDs must remain unique after revocation.
+rule applies to requested response algorithms. Current admission rejects every
+nonzero registration algorithm and prevents an active key ID from changing
+algorithm. Before enabling a second algorithm, admission must also reject
+conflicting registrations within one batch. A durable historical key-ID reuse
+fence is required if key IDs must remain unique after revocation.
 
 This change does **not** enable another algorithm. Every key, including Ed25519,
 uses `SubGlobSigningKey` with a versioned, length-framed algorithm, complete

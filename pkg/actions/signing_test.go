@@ -6,31 +6,26 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
-type testBatchSigner struct{ key ed25519.PrivateKey }
-
-func (s testBatchSigner) Algorithm() signaturepb.Algorithm {
-	return signaturepb.Algorithm_ALGORITHM_ED25519
-}
-
-func (s testBatchSigner) Sign(payload []byte) ([]byte, error) {
-	return ed25519.Sign(s.key, payload), nil
-}
-
-func TestAlgorithmBoundSigningActions(t *testing.T) {
+func TestEd25519SigningActions(t *testing.T) {
 	t.Parallel()
-	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	publicKey := key.Public().(ed25519.PublicKey)
-	registration := RegisterSigningKeyActionWithAlgorithm("key", 1, []byte("future-key"))
-	require.Equal(t, signaturepb.Algorithm(1), registration.GetRegisterSigningKey().GetAlgorithm())
-	require.Equal(t, []byte("future-key"), registration.GetRegisterSigningKey().GetPublicKey())
-	require.Equal(t, signaturepb.Algorithm_ALGORITHM_ED25519, RegisterSigningKeyAction("key", publicKey).GetRegisterSigningKey().GetAlgorithm())
+	privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	publicKey := privateKey.Public().(ed25519.PublicKey)
 
-	request, err := SignBatchWithSigner(&servicepb.ApplyBatch{IdempotencyKey: "batch"}, "key", testBatchSigner{key})
+	registration := RegisterSigningKeyAction("key", publicKey).GetRegisterSigningKey()
+	require.Equal(t, signaturepb.Algorithm_ALGORITHM_ED25519, registration.GetAlgorithm())
+	require.Equal(t, []byte(publicKey), registration.GetPublicKey())
+
+	request, err := SignBatch(&servicepb.ApplyBatch{IdempotencyKey: "batch"}, "key", privateKey)
 	require.NoError(t, err)
 	require.Equal(t, signaturepb.Algorithm_ALGORITHM_ED25519, request.GetSigned().GetAlgorithm())
 	require.Equal(t, "key", request.GetSigned().GetKeyId())
+	require.NoError(t, signing.Verify(request.GetSigned(), publicKey))
+	decoded, err := signing.ExtractBatch(request.GetSigned())
+	require.NoError(t, err)
+	require.Equal(t, "batch", decoded.GetIdempotencyKey())
 }

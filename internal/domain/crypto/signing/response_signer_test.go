@@ -174,17 +174,6 @@ func TestVerifyResponseSignature_RejectsUnknownAlgorithm(t *testing.T) {
 	require.ErrorIs(t, VerifyResponseSignature(sig, signer.PublicKey()), ErrUnsupportedAlgorithm)
 }
 
-func TestVerifyResponseLogForAlgorithmRejectsOldServerFallback(t *testing.T) {
-	t.Parallel()
-	signer := NewResponseSigner(make([]byte, ed25519.SeedSize))
-	log := &commonpb.Log{Sequence: 1}
-	log.ResponseSignature = signer.SignLog(log)
-	require.NoError(t, VerifyResponseLogForAlgorithm(log, signer.PublicKey(), signaturepb.Algorithm_ALGORITHM_ED25519))
-	require.ErrorIs(t, VerifyResponseLogForAlgorithm(log, signer.PublicKey(), signaturepb.Algorithm(1)), ErrResponseAlgorithmMismatch)
-	log.ResponseSignature = nil
-	require.ErrorIs(t, VerifyResponseLogForAlgorithm(log, signer.PublicKey(), signaturepb.Algorithm(1)), ErrResponseAlgorithmMismatch)
-}
-
 func TestLoadPublicKeyFromFile_WrongSize(t *testing.T) {
 	t.Parallel()
 

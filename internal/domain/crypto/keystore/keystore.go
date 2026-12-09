@@ -1,7 +1,6 @@
 package keystore
 
 import (
-	"crypto/ed25519"
 	"slices"
 	"sync"
 
@@ -38,20 +37,6 @@ func NewKeyStore() *KeyStore {
 	}
 }
 
-// GetPublicKey is the legacy Ed25519 accessor. It returns nil for a missing
-// key or a key registered under another algorithm; new admission uses GetKey.
-func (ks *KeyStore) GetPublicKey(keyID string) ed25519.PublicKey {
-	ks.mu.RLock()
-	defer ks.mu.RUnlock()
-
-	key, ok := ks.publicKeys[keyID]
-	if !ok || key.Algorithm != signaturepb.Algorithm_ALGORITHM_ED25519 {
-		return nil
-	}
-
-	return ed25519.PublicKey(key.Bytes)
-}
-
 // GetKey returns a registered key and its algorithm. A missing key is distinct
 // from a present key whose bytes are malformed or empty.
 func (ks *KeyStore) GetKey(keyID string) (PublicKey, bool) {
@@ -71,7 +56,8 @@ func (ks *KeyStore) HasKey(keyID string) bool {
 	return ok
 }
 
-// AddPublicKey registers a public key with the given key ID and optional parent.
+// AddKey records an algorithm-bound public key. Callers must validate the key
+// before applying it; this store does not decide which algorithms are enabled.
 //
 // An empty parentKeyID means root, and it CLEARS any previous parent rather than
 // leaving the old edge in place. Historical unmarked orders can re-register
@@ -84,12 +70,6 @@ func (ks *KeyStore) HasKey(keyID string) bool {
 // one would not, and the two would emit different
 // RevokedSigningKeyLog.cascadedKeyIds for the same order. That breaks invariants
 // #1 and #2 (identical cache state per applied index, deterministic FSM).
-func (ks *KeyStore) AddPublicKey(keyID string, pubKey ed25519.PublicKey, parentKeyID string) {
-	ks.AddKey(keyID, PublicKey{Algorithm: signaturepb.Algorithm_ALGORITHM_ED25519, Bytes: pubKey}, parentKeyID)
-}
-
-// AddKey records an algorithm-bound public key. Callers must validate the key
-// before applying it; this store does not decide which algorithms are enabled.
 func (ks *KeyStore) AddKey(keyID string, key PublicKey, parentKeyID string) {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()

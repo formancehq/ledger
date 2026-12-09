@@ -1515,7 +1515,7 @@ func TestResolveBatch(t *testing.T) {
 		adm, _ := createTestAdmission(t, store)
 
 		existingPubKey, _ := generateTestKeyPair(t)
-		adm.keyStore.AddPublicKey("existing", existingPubKey, "")
+		adm.keyStore.AddKey("existing", keystore.PublicKey{Bytes: existingPubKey}, "")
 
 		newPubKey, _ := generateTestKeyPair(t)
 
@@ -1538,7 +1538,7 @@ func TestResolveBatch(t *testing.T) {
 		adm, _ := createTestAdmission(t, store)
 
 		pubKey, _ := generateTestKeyPair(t)
-		adm.keyStore.AddPublicKey("my-key", pubKey, "")
+		adm.keyStore.AddKey("my-key", keystore.PublicKey{Bytes: pubKey}, "")
 
 		req := servicepb.UnsignedApplyRequest("", &servicepb.Request{
 			Type: &servicepb.Request_RevokeSigningKey{
@@ -1558,7 +1558,7 @@ func TestResolveBatch(t *testing.T) {
 		adm, _ := createTestAdmission(t, store)
 
 		pubKey, _ := generateTestKeyPair(t)
-		adm.keyStore.AddPublicKey("my-key", pubKey, "")
+		adm.keyStore.AddKey("my-key", keystore.PublicKey{Bytes: pubKey}, "")
 
 		req := servicepb.UnsignedApplyRequest("", &servicepb.Request{
 			Type: &servicepb.Request_SetSigningConfig{
@@ -1578,7 +1578,7 @@ func TestResolveBatch(t *testing.T) {
 		adm, _ := createTestAdmission(t, store)
 
 		existingPubKey, existingPrivKey := generateTestKeyPair(t)
-		adm.keyStore.AddPublicKey("existing", existingPubKey, "")
+		adm.keyStore.AddKey("existing", keystore.PublicKey{Bytes: existingPubKey}, "")
 
 		newPubKey, _ := generateTestKeyPair(t)
 
@@ -1640,7 +1640,7 @@ func TestResolveBatch(t *testing.T) {
 		adm, _ := createTestAdmission(t, store)
 
 		pubKey, privKey := generateTestKeyPair(t)
-		adm.keyStore.AddPublicKey("my-key", pubKey, "")
+		adm.keyStore.AddKey("my-key", keystore.PublicKey{Bytes: pubKey}, "")
 		adm.sharedState.SetRequireSignatures(true)
 
 		req := &servicepb.Request{
@@ -1699,7 +1699,7 @@ func TestResolveBatch(t *testing.T) {
 		pubKey, _ := generateTestKeyPair(t)
 		_, otherPrivKey := generateTestKeyPair(t)
 
-		adm.keyStore.AddPublicKey("my-key", pubKey, "")
+		adm.keyStore.AddKey("my-key", keystore.PublicKey{Bytes: pubKey}, "")
 
 		req := &servicepb.Request{
 			Type: &servicepb.Request_CreateLedger{
@@ -1731,7 +1731,7 @@ func TestResolveBatch(t *testing.T) {
 		parentPubKey, parentPrivKey := generateTestKeyPair(t)
 		_, replacementPrivKey := generateTestKeyPair(t)
 
-		adm.keyStore.AddPublicKey("P", parentPubKey, "")
+		adm.keyStore.AddKey("P", keystore.PublicKey{Bytes: parentPubKey}, "")
 
 		req := &servicepb.Request{
 			Type: &servicepb.Request_RevokeSigningKey{

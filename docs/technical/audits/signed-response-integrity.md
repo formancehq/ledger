@@ -29,9 +29,11 @@ an explicit trust choice.
 
 For algorithm selection, verify that an unavailable nonzero signer is refused
 before execution. A client must require an envelope with its requested
-algorithm. When several signers are configured, compare each advertised
-`response_signing_keys` entry's algorithm, key ID, and public key with an
-actual response signature from that signer.
+algorithm. No current in-repository client requests a nonzero response
+algorithm; treat that client check as a requirement for a future client rather
+than an existing helper to test. When several signers are configured, compare
+each advertised `response_signing_keys` entry's algorithm, key ID, and public
+key with an actual response signature from that signer.
 
 The command-level regression oracle includes transaction set-metadata and
 delete-metadata acknowledgements and numscript save's returned name/version.
