@@ -24,14 +24,17 @@ type infoResponse struct {
 func infoHandler(info version.Info) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		// best-effort: status 200 + Content-Type are already written, so there
-		// is nothing actionable to do on an encode failure of this static payload.
-		_ = json.NewEncoder(w).Encode(infoResponse{
+		if err := json.NewEncoder(w).Encode(infoResponse{
 			Version:         info.Version,
 			Commit:          info.Commit,
 			BuildDate:       info.BuildDate,
 			GoVersion:       info.GoVersion,
 			ProtocolVersion: grpcprotocol.Version,
-		})
+		}); err != nil {
+			// Best effort: status 200 and Content-Type are already sent, and
+			// this static payload only fails to encode on a broken connection,
+			// so there is nothing actionable left to do.
+			return
+		}
 	}
 }

@@ -149,7 +149,7 @@ func (m *mockV2Server) handler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(v2.V2LogPage{
+	writeJSONBody(w, v2.V2LogPage{
 		Cursor: v2.V2LogCursor{
 			PageSize: pageSize,
 			HasMore:  hasMore,
@@ -1091,7 +1091,7 @@ func (m *mockOAuth2TokenServer) handleToken(w http.ResponseWriter, r *http.Reque
 	m.tokenReqs.Add(1)
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSONBody(w, map[string]any{
 		"access_token": m.accessToken,
 		"token_type":   "Bearer",
 		"expires_in":   3600,
@@ -1177,7 +1177,7 @@ func (m *authMockV2Server) handler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(v2.V2LogPage{
+	writeJSONBody(w, v2.V2LogPage{
 		Cursor: v2.V2LogCursor{
 			PageSize: pageSize,
 			HasMore:  hasMore,
