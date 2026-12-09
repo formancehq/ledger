@@ -14,6 +14,10 @@ retain IDs 1 and 2. Reverse-order reverts use ID 3, and unified cluster
 configuration uses ID 4. Account incarnations are part of the storage schema
 and do not use a capability activation.
 
+Admission uses the existing coverage encoding to declare the account
+incarnation for metadata supplied by an `ExecuteNumscript` caller. Apply and
+replay keep their existing rules, so this correction needs no capability.
+
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
 It is synced before the live Raft mutation. On startup, it selects repair for

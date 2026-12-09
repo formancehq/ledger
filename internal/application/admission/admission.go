@@ -1499,9 +1499,7 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 			}
 			for account, mm := range applyData.ExecuteNumscript.GetAccountMetadata() {
 				for key := range mm.GetValues() {
-					p.Add(dal.SubAttrMetadata, domain.MetadataKey{
-						AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: account}, Key: key,
-					}.Bytes())
+					addAccountMetadataNeed(p, ledgerName, account, key)
 				}
 			}
 		case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
