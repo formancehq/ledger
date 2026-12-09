@@ -321,6 +321,10 @@ voter starts, so mixed-version apply of new marked orders is not supported.
 The field is additive, existing persisted orders remain decodable, and no
 service gRPC field or revision changes. No capability activation is needed
 because the stopped boundary prevents old voters from seeing marked orders.
+For the RC.7 release that also changes signing storage to schema 4, the
+selected procedure is a full stop followed by a fresh cluster on empty
+volumes. The RC.6 orders and their aggregate-hash replay path are not migrated
+into that cluster; the original RC.6 volumes remain available only for rollback.
 
 A change confined to read paths needs no capability either, even when it
 touches a file the capability-contract gate watches. `common.proto` also

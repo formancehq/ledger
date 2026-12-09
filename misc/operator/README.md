@@ -28,11 +28,11 @@ and existing server flags. Activation is automatic after all members advertise
 support; there is no activation setting in the Cluster CRD. Binary rollback
 closes when a volume's schema migration commits, not when a capability activates.
 
-RC.6 to RC.7 is a mandatory stopped boundary for checkpoint-based Numscript
-input validation. Drain and stop every RC.6 voter before any RC.7 voter starts
-applying orders. New orders carry cumulative input checkpoints; RC.6 orders
-retain their aggregate-hash replay path. Existing data and WAL volumes remain
-in place.
+RC.6 to RC.7 also crosses a mandatory stop boundary for checkpoint-based
+Numscript input validation: no RC.6 voter may coexist with an RC.7 voter.
+The signing schema-4 change makes the selected RC.7 procedure a fresh-storage
+cutover, not a stopped restart on the existing data and WAL volumes. Retain
+those RC.6 volumes only for rollback.
 
 ## Overview
 
