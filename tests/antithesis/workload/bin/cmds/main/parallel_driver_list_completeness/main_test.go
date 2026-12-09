@@ -48,16 +48,12 @@ func TestListCompletenessPageBoundaries(t *testing.T) {
 						Source: "world", Destination: "listcomp-dst", Asset: "USD/2", Amount: commonpb.NewUint256FromUint64(1),
 					}}, nil))
 					var resp *servicepb.ApplyResponse
+					var applyErr error
 					require.Eventually(t, func() bool {
-						var err error
-						resp, err = client.Apply(ctx, request)
-						if status.Code(err) == codes.Unavailable {
-							return false
-						}
-						require.NoError(t, err)
-
-						return true
+						resp, applyErr = client.Apply(ctx, request)
+						return status.Code(applyErr) != codes.Unavailable
 					}, 5*time.Second, 10*time.Millisecond)
+					require.NoError(t, applyErr)
 					id, ok := actions.GetCreatedTransactionID(resp)
 					require.True(t, ok)
 					require.NotEmpty(t, resp.GetLogs())

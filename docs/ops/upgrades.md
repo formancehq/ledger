@@ -164,6 +164,11 @@ dependency. A metadata shift that redirects a balance read returns retryable
 The operator drains and stops every RC.6 voter before RC.7 starts. Retain the
 data and WAL volumes. Orders committed by RC.6 carry only the historical
 aggregate hash and retain that behavior on replay.
+Once RC.7 commits a checkpoint-only Numscript order, RC.6 cannot safely resume
+from those volumes: it skips the checkpoint comparison and could apply the
+order differently. If the upgrade fails after that point, recover with RC.7
+from the retained data and WAL volumes, or restore a backup supported by RC.7;
+do not restart RC.6 on the advanced cluster state.
 Clients can retry a stale response against the upgraded cluster; no request
 shape or service protocol revision changes.
 The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
@@ -812,11 +817,6 @@ rehearses a specific local commit without fetching the release branch. The
 release-branch example refuses to run while `release/v3.0` lacks the integrated
 harness.
 
-RC.6 to RC.7 uses the operator-managed stopped-upgrade validation below. The
-live rolling capability mode does not validate this boundary: RC.6 and RC.7
-voters must never coexist. Retain the operator harness evidence in the RC.7
-release validation report before claiming upgrade support.
-
 The test creates a dedicated kind cluster and Chainsaw namespace. Three Pods
 mount separate persistent WAL and data claims and boot from an image containing
 the compiled source binary. It creates a ledger and transaction through gRPC,
@@ -833,13 +833,6 @@ window, disables maintenance, and verifies the original
 account, commits another transaction, checks its readback on every voter, and
 runs the audit and derived-state checker on each voter. Missing observations or
 an unexpected write success fail the run.
-For RC.6 to RC.7, the source also commits a Numscript transaction with a
-balance dependency and only the historical aggregate hash. The stopped
-upgrade restarts a target voter and compares the retained transaction result
-across all voters. The focused FSM regression also executes an encoded
-aggregate-hash order against pre-transaction state under the target binary;
-the restart check alone does not reapply an already durable entry.
-
 This local test does not cover backup restore, snapshot installation, operator
 rollout, or every business operation and persisted record type. It requires
 Docker and Nix; the `.#upgrade` shell supplies kind, kubectl, Chainsaw, and jq.
@@ -911,6 +904,15 @@ UPGRADE_TRANSITION=rc4-to-rc5 RELEASE_BRANCH=release/v3.0 just test-release-oper
 UPGRADE_TRANSITION=rc5-to-rc6 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
 UPGRADE_TRANSITION=rc6-to-rc7 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
 ```
+
+RC.6 and RC.7 voters must never coexist. Retain the operator harness evidence
+for this stopped boundary in the RC.7 release validation report before claiming
+upgrade support. For RC.6 to RC.7, the source also commits a Numscript
+transaction with a balance dependency and only the historical aggregate hash.
+The stopped upgrade restarts a target voter and compares the retained
+transaction result across all voters. The focused FSM regression also executes
+an encoded aggregate-hash order against pre-transaction state under the target
+binary; the restart check alone does not reapply an already durable entry.
 
 Each transition runs the same stopped-restart checks with its own source and
 target:
