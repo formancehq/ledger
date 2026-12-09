@@ -296,17 +296,17 @@ RC.5 outcomes. The same stopped-upgrade drain applies every RC.4 entry under
 RC.4 before RC.5 starts. The proposal payload and capability registry remain
 unchanged.
 
-Numscript resolution-input classification changes at the RC.5-to-RC.6 stopped
+Numscript resolution-input classification changes at the RC.6-to-RC.7 stopped
 boundary without a capability ID. A metadata value can redirect resolution to
 an undeclared balance before the historical aggregate hash can be compared;
-RC.5 rejects that coverage miss as fatal. New RC.6 orders carry eight-byte
+RC.6 rejects that coverage miss as fatal. New RC.7 orders carry eight-byte
 checkpoints chained from the preceding checkpoint and the sorted new inputs
 in each query batch; repeated reads add no checkpoint. Apply
 compares each checkpoint during coverage-gated resolution before following a
 changed dependency, returning retryable stale when a value moved. Historical
 orders carrying only the aggregate hash retain that replay path. The
 checkpoint payload is the new persisted semantic marker, independent of
-node-local state. The operator drains and stops all RC.5 voters before any RC.6
+node-local state. The operator drains and stops all RC.6 voters before any RC.7
 voter starts, so mixed-version apply of new marked orders is not supported.
 The field is additive, existing persisted orders remain decodable, and no
 service gRPC field or revision changes. No capability activation is needed

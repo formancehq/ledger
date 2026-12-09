@@ -150,9 +150,9 @@ before_pvcs="$(pvc_ids)"
 ledger="upgrade-proof-$(date +%s)"
 cli 0 ledgers create "$ledger" --idempotency-key "$ledger-create"
 cli 0 transactions create --ledger "$ledger" --posting world,bank,100,USD --reference before-upgrade
-if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ]; then
+if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ] || [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.6 ]; then
   # The source release records only the aggregate Numscript input hash. Keep a
-  # committed input-reading order in the WAL for the stopped RC.6 replay.
+  # committed input-reading order in the WAL for both stopped transitions.
   printf '%s\n' 'vars { monetary $amount = balance(@bank, USD) }' \
     'send $amount (source = @world destination = @bank:legacy-proof)' |
     k exec -i "$(pod 0)" -c ledger -- /bin/sh -c \
@@ -162,7 +162,7 @@ wait_consistent
 before="$(account 0)"
 jq -e '.address == "bank" and any(.volumes[]; .asset == "USD" and .volumes.balance == "100")' <<<"$before" >/dev/null
 check_data "$before"
-if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ]; then
+if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ] || [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.6 ]; then
   legacy_before="$(cli 0 accounts get bank:legacy-proof --ledger "$ledger" --json | jq -cS '{address,volumes,metadata}')"
   jq -e 'any(.volumes[]; .asset == "USD" and .volumes.balance == "100")' <<<"$legacy_before" >/dev/null
 fi
@@ -399,7 +399,7 @@ if [ "$UPGRADE_ROLLOUT" = stopped ]; then
   }
   wait_consistent
   check_data "$before"
-  if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ]; then
+  if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ] || [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.6 ]; then
     for ordinal in 0 1 2; do
       legacy_after="$(cli "$ordinal" accounts get bank:legacy-proof --ledger "$ledger" --json | jq -cS '{address,volumes,metadata}')"
       [ "$legacy_after" = "$legacy_before" ] || { echo 'legacy Numscript result changed after replay' >&2; exit 1; }

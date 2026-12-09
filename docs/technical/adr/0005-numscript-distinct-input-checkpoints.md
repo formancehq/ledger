@@ -1,6 +1,6 @@
 # 0005 — Bind Numscript dependencies with distinct-input XXH3 checkpoints
 
-**Status:** Accepted for the v3.0 RC line (2026-12-09), with the mandatory RC.5-to-RC.6 stopped-upgrade boundary and the collision risk below.
+**Status:** Accepted for the v3.0 RC line (2026-12-09), with the mandatory RC.6-to-RC.7 stopped-upgrade boundary and the collision risk below.
 
 ## Context and requirement
 
@@ -113,5 +113,5 @@ undeclared balance read, matching checkpoints followed by genuine
 under-declaration remaining fatal, absent metadata being bound, repeated
 reads adding no checkpoint, and historical orders retaining their path. The
 affected Numscript, processing, and admission tests and focused race tests
-passed in the experimental branch. The RC.5-to-RC.6 stopped-upgrade scenario
-and non-empty replay of an RC.5 aggregate-hash order remain release gates.
+passed in the experimental branch. The RC.6-to-RC.7 stopped-upgrade scenario
+and non-empty replay of an RC.6 aggregate-hash order remain release gates.
