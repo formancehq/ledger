@@ -7,24 +7,36 @@ This file is the always-loaded entry point for AI agents working on Ledger v3. K
 **CRITICAL:** `v3.0.0-rc.1` is the supported persisted-state baseline. On the
 sequential RC upgrade path, keep released persisted state (Pebble, Raft,
 snapshots, backups, audit) readable and keep the published gRPC and HTTP
-contract: services, methods, field and enum numbers, wire types. RC.7 is a
-one-time exception: it may break RC.1–RC.6 storage and the API, through an
-explicit, documented, tested cutover or migration. Never erase data implicitly
-on startup. Compatibility with revisions before `v3.0.0-rc.1` is not required.
+contract: services, methods, field and enum numbers, wire types. Never erase
+data implicitly on startup. Compatibility with revisions before
+`v3.0.0-rc.1` is not required.
+
+[RC.7](docs/ops/upgrades.md#one-time-compatibility-break-in-rc7) carries two
+independent one-time exceptions. Its storage exception may drop RC.1–RC.6
+state only through an explicit, tested fresh-volume cutover, or keep it
+through a tested migration. Its API exception may break gRPC and HTTP; every
+API break, and the decision to keep or change the protocol revision, goes in
+the RC.7 changelog.
 
 These documents decide whether a change is allowed. Read the matching one
 before changing:
 
 - persisted, Raft, snapshot, backup, or audit formats; RC upgrade, rolling or
-  stopped-upgrade behavior (`mandatoryStopVersions`); the RC.7 cutover →
+  stopped-upgrade behavior (`mandatoryStopVersions`); the RC.7 cutover; a
+  client- or operator-visible behavior or configuration change, such as a flag
+  default, which must document client impact and upgrade steps →
   [upgrade policy](docs/ops/upgrades.md#release-requirement-from-v300-rc1);
 - `.proto` files or the gRPC/HTTP contract →
   [`protobuf.md`](docs/technical/contributing/protobuf.md);
 - `pkg/grpcprotocol.Version` (`"40"` through RC.6) or the protocol CI gate →
   [protocol maintenance rules](docs/technical/architecture/subsystems/api/protocol-compatibility.md#maintaining-the-revision);
-- backup artifact formats → [`backup-restore.md`](docs/ops/backup-restore.md),
-  which records the narrow PR #2600 checkpoint-only exception;
-- a `release/vX.Y` branch or a version-line marker tag →
+- backup artifact formats or restore acceptance →
+  [`backup-restore.md`](docs/ops/backup-restore.md) and the
+  [backup restore contract](docs/technical/architecture/subsystems/backup/README.md#restore).
+  The PR #2600 checkpoint-only exception covers previously published RC
+  incremental artifacts only, never live Ledger, Raft, or audit state;
+- a `release/vX.Y` branch, a version-line marker tag, or `main` starting the
+  next version line →
   [release versioning](docs/technical/contributing/release-versioning.md#cutting-a-release-branch).
   Create marker tags only through the mark-version-line CI workflow: a
   hand-pushed marker is published as a release.
@@ -69,7 +81,8 @@ These are guardrails, not complete explanations. Before changing the affected su
 
 Required reading follows the
 [routing table](docs/technical/agent-context.md#routing-by-code-area); for
-FSM, cache, preload, persisted projections, and checker work it is mandatory.
+FSM, cache, and preload work it covers both the FSM and attributes subsystems,
+and for persisted projections and checker work it is mandatory.
 
 ## Engineering conventions
 
@@ -107,8 +120,12 @@ No documentation edit is required for an internal refactor, test-only change,
 transparent optimization, or fix that restores already documented behavior,
 provided none of the contracts above changes. A new internal helper or mechanism
 alone does not require a new page. Check audit-contract maintenance separately:
-when a trigger in `docs/technical/contributing/ai-audit.md` fires, keep the
-manifest and companion synchronized in the same PR.
+when the change touches a manifest's `paths` or `related_docs` under
+`docs/technical/audits/`, or changes an invariant, evidence rule, or ownership
+boundary an audit domain owns, apply the
+[audit contract maintenance](docs/technical/agent-context.md#audit-contract-maintenance)
+check; when one of its triggers fires, keep the manifest and companion
+synchronized in the same PR.
 
 Use the [documentation maintenance guide](docs/technical/contributing/documentation.md)
 to choose the owning source, correct existing copies, and repair drift already
@@ -116,7 +133,6 @@ present on the target branch independently of unrelated code work.
 
 - Changed interface/behavior contract: update code comments that describe it.
 - Preserve the RC compatibility, migration and changelog obligations in the release-status section above.
-- Changed paths matching a manifest's `paths` in `docs/technical/audits/`: apply the [audit contract maintenance](docs/technical/agent-context.md#audit-contract-maintenance) check.
 - Durability and recovery documentation must state the actual in-memory mutation order, durable-write order, and residual state after failure; do not describe the intended end state as if it were the execution sequence.
 - Documentation is written in English.
 

@@ -49,26 +49,33 @@ is covered:
 
 1. the diff, the PR description, and the changed files;
 2. the [invariants](../../../AGENTS.md#invariants) the diff can affect;
-3. the `README.md` of each owning subsystem, from the
-   [routing table](../agent-context.md#routing-by-code-area), then only the
-   files or sections it links for the contracts the diff changes;
+3. every file and section named in the matching rows of the
+   [routing table](../agent-context.md#routing-by-code-area); for a directory
+   entry, its `README.md`, then only the files it links for the contracts the
+   diff changes;
 4. callers, callees, or tests needed to confirm a concrete execution path.
 
 Read [`product-technical-traceability.md`](product-technical-traceability.md)
 only when the PR makes a significant technical decision as that document
 defines it. Run the
 [audit contract maintenance](../agent-context.md#audit-contract-maintenance)
-check only when changed paths match a manifest. Mechanical checks already run
+check only when the diff makes a manifest a candidate as that section
+defines. Mechanical checks already run
 by `agent-check-pr` and CI (formatting, generated files, lint, the protocol
 gate) are evidence to read, not work to repeat.
 
 ### Follow-up rounds
 
-After fixes, review the commits since the last reviewed head and the
-unresolved findings. Re-review the whole diff only when the new commits change
-its scope, touch a contract outside the earlier review, or rewrite history so
-the earlier head is no longer an ancestor. Report a finding on unchanged code
-from an earlier round only when the new commits make it reachable or worse.
+Each round is a fresh invocation against the exact candidate. Record the
+reviewed base and head. By default, review the commits since the last reviewed
+head and the unresolved findings. Re-review the whole diff when the new commits
+change its scope or touch a contract outside the earlier review, when history
+was rewritten so the earlier head is no longer an ancestor, or when the
+comparison base changed through a retarget or rebase.
+
+Report any newly substantiated defect the PR diff introduces, including one in
+a commit an earlier round reviewed. Do not re-raise a resolved finding, or a
+point an earlier round already weighed, without new evidence.
 
 ## Severity and blocking status
 
