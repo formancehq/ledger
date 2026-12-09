@@ -60,10 +60,10 @@ intent remains explicit: administrative `AddLearner` and fresh-WAL
 `JoinAsLearner` are separate paths even though both carry the same identity
 payload. See [Removed-Member Registry](removed-member-registry.md).
 
-Fresh bootstrap and join persist the discovered peer directory in Pebble with
-a synchronous commit before writing the initial WAL ConfState snapshot. An
-early startup failure, including failed OIDC discovery, can terminate the
-process without closing Pebble: a NoSync peer batch would then disappear while
+Fresh bootstrap and join stage the discovered peer directory in one Pebble
+batch and commit it synchronously before writing the initial WAL ConfState
+snapshot. An early startup failure, including failed OIDC discovery, can
+terminate the process without closing Pebble: a NoSync peer batch would then disappear while
 the WAL snapshot survives, leaving the restarted node with voter IDs but no
 outbound peer addresses. Other membership lifecycle writes that bypass Raft
 apply (self refresh, explicit deletion, force-remove and its tombstone) also

@@ -4106,22 +4106,24 @@ func initialJoinVoters(peers []Peer, selfID uint64) []uint64 {
 // (self's address lands later via the AddLearner ConfChange applied
 // through WriteConfChange).
 func registerInitialPeers(m *membership.Membership, cfg NodeConfig, includeSelf bool) error {
+	peers := make([]membership.InitialPeer, 0, len(cfg.Peers)+1)
 	if includeSelf {
-		if err := m.Register(cfg.NodeID, cfg.AdvertiseAddr, cfg.ServiceAdvertiseAddr, cfg.InstanceID, capabilities.IDsAsUint32(capabilities.SupportedIDs())); err != nil {
-			return fmt.Errorf("persisting self in peer store: %w", err)
-		}
+		peers = append(peers, membership.InitialPeer{
+			NodeID: cfg.NodeID, RaftAddress: cfg.AdvertiseAddr,
+			ServiceAddress: cfg.ServiceAdvertiseAddr, InstanceID: cfg.InstanceID,
+			Capabilities: capabilities.IDsAsUint32(capabilities.SupportedIDs()),
+		})
 	}
 
 	// Peer discovery carries the durable identity of every configured member;
 	// never create an address-only membership row.
 	for _, p := range cfg.Peers {
-		if err := m.Register(p.ID, p.Address, p.ServiceAddress, p.InstanceID, p.Capabilities); err != nil {
-			return fmt.Errorf("persisting initial peer %d: %w", p.ID, err)
-		}
-	}
-	if err := m.SyncInitialPeers(); err != nil {
-		return fmt.Errorf("synchronizing initial peer identities: %w", err)
+		peers = append(peers, membership.InitialPeer{
+			NodeID: p.ID, RaftAddress: p.Address,
+			ServiceAddress: p.ServiceAddress, InstanceID: p.InstanceID,
+			Capabilities: p.Capabilities,
+		})
 	}
 
-	return nil
+	return m.RegisterInitialPeers(peers)
 }

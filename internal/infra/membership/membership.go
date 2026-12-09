@@ -95,10 +95,52 @@ type Membership struct {
 	started bool
 }
 
-// SyncInitialPeers makes lifecycle peer rows durable before the initial Raft
-// snapshot can record voters that have no corresponding peer identity.
-func (m *Membership) SyncInitialPeers() error {
-	return m.store.store.SyncWAL()
+// InitialPeer is one identity and address to persist before the first Raft
+// ConfState snapshot. Self is identified by Membership.selfNodeID.
+type InitialPeer struct {
+	NodeID         uint64
+	RaftAddress    string
+	ServiceAddress string
+	InstanceID     []byte
+	Capabilities   []uint32
+}
+
+// RegisterInitialPeers persists the complete initial directory in one synced
+// Pebble batch before the WAL can record its ConfState. Cache and transport
+// updates follow the durable commit, as with Register.
+func (m *Membership) RegisterInitialPeers(peers []InitialPeer) error {
+	session := m.store.OpenWriteSession()
+	for i := range peers {
+		peer := &peers[i]
+		if peer.NodeID == m.selfNodeID {
+			retained, err := m.store.localCapabilities(peer.NodeID, peer.InstanceID, peer.Capabilities)
+			if err != nil {
+				_ = session.Cancel()
+
+				return fmt.Errorf("persisting initial self: %w", err)
+			}
+			peer.Capabilities = retained
+		} else if len(peer.Capabilities) == 0 {
+			if existing, ok := m.PeerAddresses()[peer.NodeID]; ok && bytes.Equal(existing.InstanceID, peer.InstanceID) {
+				peer.Capabilities = existing.Capabilities
+			}
+		}
+		if err := m.store.PutInSession(session, peer.NodeID, peer.RaftAddress, peer.ServiceAddress, peer.InstanceID, peer.Capabilities); err != nil {
+			_ = session.Cancel()
+
+			return fmt.Errorf("persisting initial peer %d: %w", peer.NodeID, err)
+		}
+	}
+	if err := session.CommitSync(); err != nil {
+		return fmt.Errorf("committing initial peers: %w", err)
+	}
+	for _, peer := range peers {
+		if err := m.Set(peer.NodeID, peer.RaftAddress, peer.ServiceAddress, peer.InstanceID, peer.Capabilities); err != nil {
+			return fmt.Errorf("setting initial peer %d: %w", peer.NodeID, err)
+		}
+	}
+
+	return nil
 }
 
 // NewMembership loads the in-memory cache from Pebble. The transport +

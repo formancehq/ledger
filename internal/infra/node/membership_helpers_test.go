@@ -99,10 +99,19 @@ func TestRegisterInitialPeersPersistsInstanceIDs(t *testing.T) {
 func TestRegisterInitialPeersRejectsMissingInstanceID(t *testing.T) {
 	t.Parallel()
 
-	err := registerInitialPeers(newTestMembership(t), NodeConfig{Peers: []Peer{{
-		ID:             1,
-		Address:        "peer:7777",
-		ServiceAddress: "peer:8888",
-	}}}, false)
+	m := newTestMembership(t)
+	err := registerInitialPeers(m, NodeConfig{
+		NodeID: 42, AdvertiseAddr: "self:7777", ServiceAdvertiseAddr: "self:8888",
+		InstanceID: []byte("self-instance-id"), Peers: []Peer{{
+			ID:             1,
+			Address:        "peer:7777",
+			ServiceAddress: "peer:8888",
+		}}}, true)
 	require.ErrorContains(t, err, "instance_id must be 16 bytes")
+	// An invalid later peer must cancel the entire initial batch, including
+	// the otherwise valid self row, before any ConfState is written to the WAL.
+	stored, err := m.PeerStore().LoadAll()
+	require.NoError(t, err)
+	require.Empty(t, stored)
+	require.Empty(t, m.PeerAddresses())
 }
