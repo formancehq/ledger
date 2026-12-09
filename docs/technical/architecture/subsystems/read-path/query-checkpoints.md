@@ -232,12 +232,9 @@ replica and record an audited `INVALID_CRON_EXPRESSION` failure on the other.
 Admission therefore accepts only `TZ=UTC ` and `CRON_TZ=UTC `, which Go
 resolves without tzdata. It rejects every other prefix, including `Local`, an
 empty zone, and a prefix without a following space, which makes the parser
-panic. Apply also rejects that last form before parsing, so a node replaying
-such an entry from an older leader records an `INVALID_CRON_EXPRESSION` failure
-instead of stopping. Apply otherwise parses committed entries unchanged, so
-schedules committed
-before this check, or by an older leader during a rolling upgrade, keep the
-node-local dependency; see the [upgrade note](../../../../ops/upgrades.md#query-checkpoint-schedule-time-zones).
+panic. Apply parses committed entries unchanged. The check ships with the RC.7
+fresh-storage cutover, so every committed schedule passed it and apply never
+resolves a node-local zone; see the [upgrade note](../../../../ops/upgrades.md#query-checkpoint-schedule-time-zones).
 
 Without a prefix the parser uses `time.Local`. That only affects when the
 leader's scheduler fires, not FSM apply.

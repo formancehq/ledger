@@ -356,14 +356,10 @@ without an amount is accepted.
 
 The query checkpoint schedule time zone check (EN-3428) needs no capability
 ID or stopped-upgrade boundary. A new server rejects a cron whose `TZ=` or
-`CRON_TZ=` prefix names any zone other than `UTC` before proposing it. Apply
-also rejects a prefix with no following space, on which an older voter's
-parser panics. An older voter never completes such an entry, so no replica
-stores a different result for it. Apply parses every other committed schedule
-exactly as an older voter does, and the proposal format and capability
-registry are unchanged. Entries an older leader admits keep their node-local tzdata
-dependency; the [upgrade guide](../../../../ops/upgrades.md#query-checkpoint-schedule-time-zones)
-documents that accepted residual.
+`CRON_TZ=` prefix names any zone other than `UTC` before proposing it, and
+apply is unchanged. The check ships with the
+[RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7),
+so no RC.6 voter or committed RC.6 entry coexists with it.
 
 The Numscript library version description (EN-3381) adds an optional
 `SaveNumscriptOrder.description` that the FSM stores in `NumscriptInfo` and

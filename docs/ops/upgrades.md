@@ -1139,38 +1139,18 @@ stopped upgrade is needed. See [Distributed tracing](./cli.md#distributed-tracin
 
 ### Query checkpoint schedule time zones
 
-No persisted-state migration or stopped upgrade is needed. Admission rejects a
-`SetQueryCheckpointSchedule` cron that starts with a `TZ=` or `CRON_TZ=` prefix
-other than `UTC` followed by a space. The client receives
+Admission rejects a `SetQueryCheckpointSchedule` cron that starts with a `TZ=`
+or `CRON_TZ=` prefix other than `UTC` followed by a space. The client receives
 `INVALID_CRON_EXPRESSION` before proposal, and no audit entry is written.
-Unprefixed expressions and the `UTC` prefix are unaffected. Apply also rejects
-a prefix with no following space, such as `TZ=UTC`, before parsing it.
-Committed schedules stay stored and readable.
+Unprefixed expressions and the `UTC` prefix are unaffected, and apply is
+unchanged.
 
-Apply still resolves the zone of a committed entry from each node's tzdata and
-`ZONEINFO`. These residual cases are accepted because the prefix was never
-documented:
-
-1. During the rolling upgrade, a leader still running the previous release
-   admits any prefix.
-2. A node that replays a committed entry with another zone after restarting on
-   an image with different tzdata can reach a different outcome than its peers.
-3. A prefix with no following space, such as `TZ=UTC`, makes the previous
-   release's cron parser panic during apply. Each node still running that
-   release stops when it applies or replays the entry. The new release records
-   an `INVALID_CRON_EXPRESSION` failure for the entry, so a node stopped by it
-   recovers once it runs the new release. The stopped node persists nothing for
-   the entry, so after the upgrade it records the same failure as its peers.
-
-Before upgrading, run `ledgerctl query-checkpoint get-schedule`. If the schedule
-has a time zone prefix other than `UTC`, replace it with an unprefixed or `UTC`
-expression. Do not submit prefixed schedules until every node runs the new
-release. See [query checkpoints](../technical/architecture/subsystems/read-path/query-checkpoints.md#time-zone-prefix).
-
-Replacing the schedule does not change entries already in the Raft log, nor
-entries a leader still running the previous release commits during the upgrade.
-The new release applies them exactly as the previous release does, except for
-case 3, so cases 1 and 2 remain for them.
+Apply resolves a prefixed zone from each node's tzdata and `ZONEINFO`. This
+check ships with the [RC.7 fresh-storage cutover](#one-time-compatibility-break-in-rc7):
+RC.7 replays no RC.6 entry and never runs alongside an RC.6 leader, so every
+committed schedule passed the check. When setting the schedule again after the
+cutover, use an unprefixed or `UTC` expression. See
+[query checkpoints](../technical/architecture/subsystems/read-path/query-checkpoints.md#time-zone-prefix).
 
 ## Repairing historical transaction address indexes
 

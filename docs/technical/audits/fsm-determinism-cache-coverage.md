@@ -520,10 +520,9 @@ changes must not be admitted while old and new processors can coexist.
 
 `SetQueryCheckpointSchedule` apply parses the committed cron. A `TZ=` or
 `CRON_TZ=` zone resolves through node-local tzdata and `ZONEINFO`, so admission
-accepts only `UTC` followed by a space. Apply rejects a prefix with no
-following space before parsing, because the parser panics on it. Treat a schedule admitted with any other
-zone, by an older leader or before the check, as the documented accepted
-residual in `docs/ops/upgrades.md`, not a new finding. Report any other apply
+accepts only `UTC` followed by a space. The check ships with the RC.7
+fresh-storage cutover, so every committed schedule passed it. Report any path
+that commits a schedule with another zone, and any other apply
 path whose validity depends on a library's implicit node-local lookup.
 
 ## Transaction account metadata address failures
