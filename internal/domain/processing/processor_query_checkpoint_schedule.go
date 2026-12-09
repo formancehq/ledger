@@ -4,7 +4,6 @@ import (
 	"strings"
 	"time"
 
-
 	"github.com/robfig/cron/v3"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
