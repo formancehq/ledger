@@ -37,8 +37,6 @@ func TestReceivedSnapshotReplacementSurvivesSegmentRollover(t *testing.T) {
 }
 
 func TestReceivedSnapshotWALReplacementCrashStates(t *testing.T) {
-	t.Parallel()
-
 	for _, stage := range []string{
 		"snapshot file only",
 		"replacement prepared",

@@ -58,7 +58,6 @@ func TestZeroRotationThresholdServerRestart(t *testing.T) {
 
 		return
 	}
-	t.Parallel()
 
 	dataDir := t.TempDir()
 	raftAddress := "127.0.0.1:0"

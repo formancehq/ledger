@@ -25,7 +25,6 @@ func TestRaftTickIntervalStartup(t *testing.T) {
 
 		return
 	}
-	t.Parallel()
 
 	const intervalError = "Error: validating config: --raft-tick-interval must be at least 10ns when --raft-processing-tick-interval is zero"
 	// A later health validation failure proves the selected Raft intervals

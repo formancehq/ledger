@@ -27,8 +27,6 @@ func TestMalformedEnvironmentFailsBeforeStartup(t *testing.T) {
 		return
 	}
 
-	t.Parallel()
-
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 

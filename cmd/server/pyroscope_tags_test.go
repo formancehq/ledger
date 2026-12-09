@@ -98,7 +98,6 @@ func TestAddPyroscopeResourceTagsFromEnvironment(t *testing.T) {
 
 		return
 	}
-	t.Parallel()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
