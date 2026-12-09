@@ -40,7 +40,7 @@
     "Which registered response paths invoke responseSigner.SignLog, and can a path return a log after signing has been skipped or the log changed?",
     "Does verification decode the authenticated payload and compare it with the visible log after clearing only the envelope, or only verify the detached bytes in SignedLog? Which consumer relies on the result?",
     "Can a valid signature from one log or node be attached to a different visible log and accepted under the configured verification key?",
-    "How does the client obtain and trust the response public key, and what happens when Discovery and a response come from different nodes or key epochs? Does the repeated algorithm list agree with the signer selected for Apply while the singular field remains Ed25519?",
+    "How does the client obtain and trust the response public key, and what happens when Discovery and a response come from different nodes or key epochs? Does each response_signing_keys entry's algorithm, key ID, and public key agree with an actual signature from its advertised signer?",
     "Can a response with Ed25519 or no signature satisfy a client request for a nonzero response algorithm without the client checking the returned envelope algorithm?",
     "Are missing keys, malformed envelopes, nil signatures, and serialization errors distinguishable from an intentional unsigned configuration?",
     "Is a suspected failure already owned by request signing, audit-chain integrity, transport translation, or a concurrent PR?",
@@ -49,7 +49,7 @@
   "dynamic_checks_to_consider": [
     "Use a committed non-empty log with known fields; sign it, mutate transaction identity, posting amount, sequence, and the envelope independently, and compare the actual client acceptance with the required binding.",
     "Exercise multiple returned logs and supported command paths with verification enabled and disabled, including a missing signature in the middle of a response.",
-    "Compare the node's Discovery public key, key ID and algorithm with an actual returned signature, then repeat across supported key configuration changes. Require the singular field to stay Ed25519 when the repeated list grows.",
+    "Compare each response_signing_keys entry's public key, key ID, and algorithm with an actual returned signature from that signer, then repeat across supported key configuration changes.",
     "Request a nonzero algorithm against an unavailable signer and with skip_response; assert rejection before Apply. Test the client-side expected-algorithm check against a valid Ed25519 fallback and a missing signature.",
     "Use the existing response signing e2e and ledgerctl tests as leads, recording the exact assertions and any untested path rather than treating green tests as proof.",
     "Exercise transactions set-metadata/delete-metadata and numscripts save through Apply with missing, corrupt, wrong-key and modified visible logs. Verify rejection before success output or returned script identity is displayed; retain valid-signature and verification-disabled controls.",

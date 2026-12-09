@@ -409,10 +409,6 @@ No capability ID, migration, wire revision, or stopped upgrade is needed.
 
 ### Allocating an ID
 
-The signing-format replacement allocates no capability ID. Schema 4 rejects
-earlier stores, and deployment uses a stopped boundary instead of a
-mixed-version apply interval. This release adds no nonzero verifier.
-
 Append the constant at the end of the `iota` block in
 `internal/infra/capabilities/capabilities.go`, add it to `SupportedIDs()`, and
 pin its value in `TestCapabilityIDsAreStable`. Never reorder or remove a
