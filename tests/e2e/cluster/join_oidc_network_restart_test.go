@@ -210,20 +210,32 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 		oidcAvailable.Store(true)
 		secondOutput := &synchronizedOutput{}
 		second := startJoiner(ctx, secondOutput)
-		secondDone := make(chan error, 1)
-		go func() { secondDone <- second.Wait() }()
+		secondDone := make(chan struct{})
+		var secondErr error
+		go func() {
+			secondErr = second.Wait()
+			close(secondDone)
+		}()
 		DeferCleanup(func() {
 			_ = second.Process.Kill()
 			<-secondDone
 		})
-		Eventually(func() bool {
-			conn, err := net.DialTimeout("tcp", httpAddr, 100*time.Millisecond)
-			if err == nil {
-				_ = conn.Close()
-				return true
+		requireRunning := func() {
+			select {
+			case <-secondDone:
+				StopTrying(fmt.Sprintf("restarted joiner exited (%v):\n%s", secondErr, secondOutput.String())).Now()
+			default:
 			}
-			return false
-		}).Within(15*time.Second).Should(BeTrue(), secondOutput.String())
+		}
+		httpClient := &http.Client{Timeout: time.Second}
+		DeferCleanup(httpClient.CloseIdleConnections)
+		Eventually(func(g Gomega) {
+			requireRunning()
+			response, err := httpClient.Get("http://" + httpAddr + "/livez")
+			g.Expect(err).To(Succeed())
+			g.Expect(response.Body.Close()).To(Succeed())
+			g.Expect(response.StatusCode).To(Equal(http.StatusOK))
+		}).Within(15 * time.Second).ProbeEvery(100 * time.Millisecond).Should(Succeed())
 		Eventually(secondOutput.String).Within(15 * time.Second).
 			Should(ContainSubstring("Restart detected: WAL already has ConfState"))
 		Eventually(func() string { return leaderOutput.String()[leaderOutputBeforeRestart:] }).Within(5 * time.Second).
@@ -232,7 +244,9 @@ var _ = Describe("Joiner OIDC network failure before restart", func() {
 		// A missing outbound peer route emits this on every Raft tick. A healthy
 		// restarted learner must neither drop messages nor rely on its peers'
 		// inbound streams to discover the missing address.
-		Consistently(secondOutput.String).Within(3 * time.Second).ProbeEvery(100 * time.Millisecond).
-			ShouldNot(ContainSubstring("No send channel for peer, dropping messages"))
+		Consistently(func(g Gomega) {
+			requireRunning()
+			g.Expect(secondOutput.String()).NotTo(ContainSubstring("No send channel for peer, dropping messages"))
+		}).Within(3 * time.Second).ProbeEvery(100 * time.Millisecond).Should(Succeed())
 	})
 })

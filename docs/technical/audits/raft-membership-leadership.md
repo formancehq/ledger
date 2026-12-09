@@ -120,6 +120,12 @@ replica. A restarted member must refresh its committed evidence using peers
 recovered from membership even when no `--join` flag is present. Distinguish a
 transient old-peer `Unimplemented` refresh response from permanent identity or
 policy rejection, and prove eventual convergence through a compatible peer.
+In `tests/e2e/cluster/join_oidc_network_restart_test.go`, fail OIDC discovery
+after the initial WAL ConfState snapshot, then restart the same member using
+its existing WAL and Pebble directories. Require an HTTP liveness response
+and a fresh high-priority Raft stream accepted by the leader from the
+restarted member. Verify that the process stays alive without missing peer
+routes during observation.
 Before activating a capability, require support by the local binary and
 committed evidence from every member; after activation, reject announcements
 and proposals that lack the required evidence. A restored leader's missing self evidence
