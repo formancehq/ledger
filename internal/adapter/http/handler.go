@@ -32,7 +32,7 @@ const APIVersionPrefix = "/v3"
 type HandlerOption func(*handlerOptions)
 
 type handlerOptions struct {
-	redactor *sensitive.Service
+	redactor       *sensitive.Service
 	responseSigner *signing.ResponseSigner
 }
 
@@ -138,7 +138,7 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 	// Business API routes: mounted under APIVersionPrefix.
 	registerAPIRoutes := func(r chi.Router) {
 		r.With(contentTypeMiddleware, utf8PathParamValidator, readConsistency).Group(func(r chi.Router) {
-			r.Post("/_/apply", signedRequest(knownQuery(server.handleAtomicApply(applyService))))
+			r.Post("/_/apply", server.publicReceipt(signedRequest(knownQuery(server.handleAtomicApply(applyService)))))
 
 			// Profiled reads (EN-1859). Declared here, outside the scope groups
 			// below, because chi applies group middleware BEFORE route
