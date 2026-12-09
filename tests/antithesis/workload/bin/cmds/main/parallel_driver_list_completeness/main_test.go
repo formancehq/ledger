@@ -51,6 +51,7 @@ func TestListCompletenessPageBoundaries(t *testing.T) {
 					var applyErr error
 					require.Eventually(t, func() bool {
 						resp, applyErr = client.Apply(ctx, request)
+
 						return status.Code(applyErr) != codes.Unavailable
 					}, 5*time.Second, 10*time.Millisecond)
 					require.NoError(t, applyErr)
