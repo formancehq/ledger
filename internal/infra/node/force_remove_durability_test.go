@@ -240,6 +240,7 @@ type forceRemoveHarness struct {
 	durableWAL      wal.WAL
 	injectedWAL     *forceRemoveWAL
 	membership      *membership.Membership
+	membershipStore *dal.Store
 	membershipPath  string
 	walDir          string
 	baselineCommit  uint64
@@ -333,7 +334,7 @@ func newForceRemoveHarness(
 			"two acknowledgements are not a quorum of four")
 	}
 
-	m, _, membershipPath := newTestMembershipWithStore(t, peerTransports...)
+	m, membershipStore, membershipPath := newTestMembershipWithStore(t, peerTransports...)
 	for _, id := range voters {
 		require.NoError(t, m.Register(
 			id,
@@ -380,6 +381,7 @@ func newForceRemoveHarness(
 		durableWAL:      setup.wal,
 		injectedWAL:     injectedWAL,
 		membership:      m,
+		membershipStore: membershipStore,
 		membershipPath:  membershipPath,
 		walDir:          setup.walDir,
 		baselineCommit:  baselineCommit,
@@ -560,40 +562,79 @@ func TestForceRemoveNodePebbleFailureRepairsOnRestart(t *testing.T) {
 			require.NoError(t, err)
 			parts := strings.SplitN(string(paths), "\n", 2)
 			require.Len(t, parts, 2)
-			walDir, membershipPath := parts[0], parts[1]
-			reopenedWAL, err := wal.New(walDir, logging.Testing(),
-				noop.NewMeterProvider().Meter("force-remove-restart"))
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, reopenedWAL.Close()) })
-			_, recoveredConfState, err := reopenedWAL.InitialState()
-			require.NoError(t, err)
-			require.Equal(t, []uint64{1, 2}, recoveredConfState.GetVoters())
-			store, err := dal.NewStore(membershipPath, logging.Testing(),
-				noop.NewMeterProvider().Meter("force-remove-restart"), dal.DefaultConfig())
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, store.Close()) })
-			restarted, err := membership.NewMembership(membership.NewPeerStore(store),
-				noopMemTransport{}, noopMemPool{}, 42, "self:7777", "self:8888",
-				[]byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
-			require.NoError(t, err)
-			setup := newTestApplierSetup(t)
-			_, err = NewNode(NodeConfig{
-				NodeID: 1, WalDir: walDir, AdvertiseAddr: "self:7777",
-				ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id"),
-			}, newForceRemoveTransport(t), setup.applier, logging.Testing(),
-				noop.NewMeterProvider().Meter("force-remove-restart"), reopenedWAL,
-				setup.fsm, setup.applier.recovery, setup.applier.synchronizer,
-				restarted, make(LocalResponses, 16))
-			require.NoError(t, err)
-			require.NotContains(t, restarted.PeerAddresses(), uint64(3))
-			removed, err := restarted.IsRemoved(3, []byte("0000000000000003"))
-			require.NoError(t, err)
-			require.True(t, removed)
-			intent, err := restarted.PeerStore().ReadForceRemoveIntent()
-			require.NoError(t, err)
-			require.Nil(t, intent)
+			requireForceRemoveRepairOnRestart(t, parts[0], parts[1])
 		})
 	}
+}
+
+func requireForceRemoveRepairOnRestart(t *testing.T, walDir, membershipPath string) {
+	t.Helper()
+
+	reopenedWAL, err := wal.New(walDir, logging.Testing(),
+		noop.NewMeterProvider().Meter("force-remove-restart"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopenedWAL.Close()) })
+	_, recoveredConfState, err := reopenedWAL.InitialState()
+	require.NoError(t, err)
+	require.Equal(t, []uint64{1, 2}, recoveredConfState.GetVoters())
+	store, err := dal.NewStore(membershipPath, logging.Testing(),
+		noop.NewMeterProvider().Meter("force-remove-restart"), dal.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	restarted, err := membership.NewMembership(membership.NewPeerStore(store),
+		noopMemTransport{}, noopMemPool{}, 42, "self:7777", "self:8888",
+		[]byte("self-instance-id"), logging.Testing(), membership.NoopClusterPolicyProvider)
+	require.NoError(t, err)
+	setup := newTestApplierSetup(t)
+	_, err = NewNode(NodeConfig{
+		NodeID: 1, WalDir: walDir, AdvertiseAddr: "self:7777",
+		ServiceAdvertiseAddr: "self:8888", InstanceID: []byte("self-instance-id"),
+	}, newForceRemoveTransport(t), setup.applier, logging.Testing(),
+		noop.NewMeterProvider().Meter("force-remove-restart"), reopenedWAL,
+		setup.fsm, setup.applier.recovery, setup.applier.synchronizer,
+		restarted, make(LocalResponses, 16))
+	require.NoError(t, err)
+	require.NotContains(t, restarted.PeerAddresses(), uint64(3))
+	removed, err := restarted.IsRemoved(3, []byte("0000000000000003"))
+	require.NoError(t, err)
+	require.True(t, removed)
+	intent, err := restarted.PeerStore().ReadForceRemoveIntent()
+	require.NoError(t, err)
+	require.Nil(t, intent)
+	persisted, err := restarted.PeerStore().LoadAll()
+	require.NoError(t, err)
+	require.NotContains(t, persisted, uint64(3), "repair must delete the durable peer row")
+}
+
+func TestForceRemoveNodeReturnedCleanupErrorRepairsOnRestart(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		h := newForceRemoveHarness(t, []uint64{1, 2, 3}, forceRemoveNoFailure, nil, false)
+		var closeErr error
+		h.injectedWAL.afterUpdate = func() {
+			// Close only the membership store. The durable intent remains, but
+			// the cleanup's point read returns an error to ForceRemoveNode.
+			closeErr = h.membershipStore.Close()
+		}
+
+		ctx := context.Background()
+		err := h.n.ForceRemoveNode(ctx, 3)
+		require.NoError(t, closeErr)
+		require.ErrorIs(t, err, dal.ErrStoreClosed)
+		require.ErrorContains(t, err, "force-remove atomic batch: reading force-remove intent")
+		require.Equal(t, []uint64{1, 2}, h.n.confState.Load().GetVoters())
+		require.Contains(t, h.membership.PeerAddresses(), uint64(3), "cleanup failed before removing the peer")
+
+		require.ErrorIs(t, h.waitForTerminal(t), dal.ErrStoreClosed)
+		_, err = h.n.GetClusterState(ctx)
+		require.ErrorIs(t, err, dal.ErrStoreClosed)
+		_, err = h.n.Propose(ctx, newProposal(100, []byte("must not be admitted"), nil))
+		require.ErrorIs(t, err, dal.ErrStoreClosed)
+
+		require.NoError(t, h.durableWAL.Close())
+		requireForceRemoveRepairOnRestart(t, h.walDir, h.membershipPath)
+	})
 }
 
 func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {

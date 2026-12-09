@@ -109,6 +109,12 @@ sync must stop the process; restart repairs the named identity if
 durable ConfState excludes it, or clears an aborted intent if it includes it. A snapshot ConfState that
 lags a later committed add must not cause an unmarked peer to be tombstoned.
 Compare the old and fresh identities at the reused ordinal after restart.
+Separately, close the membership store after the reduced ConfState is durable
+so cleanup returns an error to Ledger. Verify that the node stops accepting
+commands and proposals, then reopen the same stores and verify peer deletion,
+tombstone creation, and consumption of the intent. Keep the fatal Pebble WAL
+write and sync cases as separate evidence in
+`internal/infra/node/force_remove_durability_test.go`.
 Self routing refreshes on restart or snapshot install must not add positive
 support evidence. Require the leader's own ConfChange refresh before automatic
 activation, including single-member recovery and transient refresh failures.
