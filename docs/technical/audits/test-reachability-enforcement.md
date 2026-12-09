@@ -45,6 +45,14 @@ stop validation. After a later commit fixes it, whitespace unchanged since
 the merge base must not block validation. The baseline still checks tracked
 changes relative to `HEAD` and untracked files.
 
+## Testify polling callbacks
+
+`just lint` scans Git-visible `_test.go` files for the callback invariant
+before golangci-lint. The Dirty job reaches it through `just pre-commit`.
+Verify failure propagation with an inline polling callback that calls
+`require.NoError` on the enclosing test, then verify the same check passes
+when the callback uses its own collector.
+
 ## Schemathesis execution errors
 
 The Schemathesis wrapper runs the pinned public CLI and reads its NDJSON

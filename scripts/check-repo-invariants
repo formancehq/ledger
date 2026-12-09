@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 
-if [[ "${1:-}" == "--fuzz-inventory" || "${1:-}" == "--doc-issue-keys" ]]; then
+if [[ "${1:-}" == "--fuzz-inventory" || "${1:-}" == "--doc-issue-keys" || "${1:-}" == "--testify-callbacks" ]]; then
     exec env LEDGER_REPO_ROOT="$REPO_ROOT" go -C "$SCRIPT_DIR" run . "$@"
 fi
 

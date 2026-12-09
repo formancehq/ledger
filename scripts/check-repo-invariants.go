@@ -23,8 +23,9 @@ type finding struct {
 func main() {
 	fuzzInventoryOnly := len(os.Args) == 2 && os.Args[1] == "--fuzz-inventory"
 	docIssueKeysOnly := len(os.Args) == 2 && os.Args[1] == "--doc-issue-keys"
-	if len(os.Args) > 1 && !fuzzInventoryOnly && !docIssueKeysOnly {
-		fmt.Fprintln(os.Stderr, "usage: check-repo-invariants [--fuzz-inventory | --doc-issue-keys]")
+	testifyCallbacksOnly := len(os.Args) == 2 && os.Args[1] == "--testify-callbacks"
+	if len(os.Args) > 1 && !fuzzInventoryOnly && !docIssueKeysOnly && !testifyCallbacksOnly {
+		fmt.Fprintln(os.Stderr, "usage: check-repo-invariants [--fuzz-inventory | --doc-issue-keys | --testify-callbacks]")
 		os.Exit(2)
 	}
 
@@ -44,6 +45,32 @@ func main() {
 	}
 
 	failed := false
+
+	if testifyCallbacksOnly {
+		for _, path := range files {
+			if !strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			fileSet := token.NewFileSet()
+			file, err := parser.ParseFile(fileSet, path, nil, 0)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "check-repo-invariants: checking %s: %v\n", path, err)
+				failed = true
+
+				continue
+			}
+			for _, item := range checkTestifyCallbacks(fileSet, path, file) {
+				printFinding(item)
+				failed = true
+			}
+		}
+		if failed {
+			os.Exit(1)
+		}
+		fmt.Println("Testify callbacks: PASS")
+
+		return
+	}
 
 	if !fuzzInventoryOnly {
 		failed = checkDocIssueKeys(files)
