@@ -779,9 +779,6 @@ type peerConnection struct {
 	bufferSize             int
 	requestMaxBytes        int
 	probeTicks             <-chan time.Time // injected probe schedule for transport tests
-	livenessTimeout        time.Duration    // test override; defaults to transportLivenessTimeout
-	watchdogInterval       time.Duration    // test override; defaults to 100ms
-	reconnectDelay         time.Duration    // test override; defaults to 1s
 	pendingResponseCounter metric.Int64UpDownCounter
 	pingLatency            metric.Float64Histogram
 	reconnected            chan struct{}
@@ -935,11 +932,7 @@ func (conn *peerConnection) loop() {
 
 			// Wait before retrying
 			//todo: make configurable
-			reconnectDelay := conn.reconnectDelay
-			if reconnectDelay <= 0 {
-				reconnectDelay = time.Second
-			}
-			waitingDelayBeforeReconnect := time.Now().Add(reconnectDelay)
+			waitingDelayBeforeReconnect := time.Now().Add(time.Second)
 
 		drainLoop:
 			for {
@@ -1001,7 +994,6 @@ const (
 // from a successful gRPC Send: that only means the message was buffered.
 type connectionLiveness struct {
 	mu          sync.Mutex
-	timeout     time.Duration
 	lastProbe   time.Time
 	probeAt     time.Time
 	probeID     uint64
@@ -1010,15 +1002,7 @@ type connectionLiveness struct {
 }
 
 func newConnectionLiveness() *connectionLiveness {
-	return newConnectionLivenessWithTimeout(transportLivenessTimeout)
-}
-
-func newConnectionLivenessWithTimeout(timeout time.Duration) *connectionLiveness {
-	if timeout <= 0 {
-		timeout = transportLivenessTimeout
-	}
-
-	return &connectionLiveness{timeout: timeout, lastProbe: time.Now()}
+	return &connectionLiveness{lastProbe: time.Now()}
 }
 
 func (l *connectionLiveness) beginSend() {
@@ -1066,16 +1050,16 @@ func (l *connectionLiveness) expired(now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if !l.probeAt.IsZero() && now.Sub(l.probeAt) >= l.timeout {
+	if !l.probeAt.IsZero() && now.Sub(l.probeAt) >= transportLivenessTimeout {
 		return true
 	}
 	if !l.sendAt.IsZero() {
 		// A healthy flush may overlap the next probe deadline. The send has
 		// its own deadline; the peer loop probes again after the flush.
-		return now.Sub(l.sendAt) >= l.timeout
+		return now.Sub(l.sendAt) >= transportLivenessTimeout
 	}
 
-	return now.Sub(l.lastProbe) >= l.timeout
+	return now.Sub(l.lastProbe) >= transportLivenessTimeout
 }
 
 func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn) (bool, error) {
@@ -1124,7 +1108,7 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 	conn.logger.Infof("Created 3 priority streams to peer")
 
 	pending := make(map[uint64]uint64)
-	liveness := newConnectionLivenessWithTimeout(conn.livenessTimeout)
+	liveness := newConnectionLiveness()
 	mu := sync.Mutex{}
 
 	// drainPendingUnreachable marks all pending peers as unreachable under the lock.
@@ -1157,12 +1141,8 @@ func (conn *peerConnection) handleConnection(grpcPeerConnection *grpc.ClientConn
 	// Create a channel to signal when all receive goroutines have stopped
 	var receiveWg sync.WaitGroup
 	var watchdogWg sync.WaitGroup
-	watchdogInterval := conn.watchdogInterval
-	if watchdogInterval <= 0 {
-		watchdogInterval = 100 * time.Millisecond
-	}
 	watchdogWg.Go(func() {
-		ticker := time.NewTicker(watchdogInterval)
+		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {

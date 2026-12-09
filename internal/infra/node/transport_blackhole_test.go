@@ -138,12 +138,6 @@ func TestPeerConnectionDetectsSilentTCPBlackhole(t *testing.T) {
 	tr := NewTransport(logging.Testing(), pool, noop.NewMeterProvider(), 1,
 		TransportConfig{Reception: []int{4, 4, 4}, Send: []int{4, 4, 4}}, "test", 1, "", "")
 	conn := newTestPeerConn(t, 2, func(uint64) bool { return true })
-	probeTicker := time.NewTicker(50 * time.Millisecond)
-	t.Cleanup(probeTicker.Stop)
-	conn.probeTicks = probeTicker.C
-	conn.livenessTimeout = 300 * time.Millisecond
-	conn.watchdogInterval = 20 * time.Millisecond
-	conn.reconnectDelay = 50 * time.Millisecond
 	conn.connectionPool = pool
 	conn.stopCtx, conn.stopCancel = context.WithCancel(context.Background())
 	conn.nodeID = 1
