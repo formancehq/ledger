@@ -134,7 +134,11 @@ func (r *ClusterReconciler) reconcileSuspension(ctx context.Context, ledger *led
 			return retry, nil
 		}
 		if !observed.MaintenanceMode {
-			if _, err := exec(ctx, r.Config, r.Clientset, ledger.Namespace, pod0, "ledger", ledgerctlCommand(serverAddr, tlsMode, "cluster", "maintenance", "enable")); err != nil {
+			command, err := ledgerctlCommand(serverAddr, tlsMode, "cluster", "maintenance", "enable")
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			if _, err := exec(ctx, r.Config, r.Clientset, ledger.Namespace, pod0, "ledger", command); err != nil {
 				r.suspensionBlocked(ledger, fmt.Sprintf("enabling replicated maintenance: %v", err))
 
 				return retry, nil
@@ -340,7 +344,11 @@ func (r *ClusterReconciler) reconcileSuspension(ctx context.Context, ledger *led
 			break
 		}
 		if !status.MaintenancePreviouslyEnabled && maintenanceEnabled {
-			if _, err := exec(ctx, r.Config, r.Clientset, ledger.Namespace, pod0, "ledger", ledgerctlCommand(serverAddr, tlsMode, "cluster", "maintenance", "disable")); err != nil {
+			command, err := ledgerctlCommand(serverAddr, tlsMode, "cluster", "maintenance", "disable")
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			if _, err := exec(ctx, r.Config, r.Clientset, ledger.Namespace, pod0, "ledger", command); err != nil {
 				r.suspensionBlocked(ledger, fmt.Sprintf("opening write admission: %v", err))
 
 				return retry, nil
@@ -596,7 +604,11 @@ func (r *ClusterReconciler) readSuspensionStatus(ctx context.Context, ledger *le
 		args = append(args, "--node-id", strconv.Itoa(int(nodeID)))
 	}
 	args = append(args, "--json")
-	result, err := exec(ctx, r.Config, r.Clientset, ledger.Namespace, pod, "ledger", ledgerctlCommand(podSelfServerAddr(headlessServiceName(ledger.Name), ledger.Spec.GrpcPort), tlsMode, args...))
+	command, err := ledgerctlCommand(podSelfServerAddr(headlessServiceName(ledger.Name), ledger.Spec.GrpcPort), tlsMode, args...)
+	if err != nil {
+		return suspensionStatusJSON{}, err
+	}
+	result, err := exec(ctx, r.Config, r.Clientset, ledger.Namespace, pod, "ledger", command)
 	if err != nil || result == nil {
 		return suspensionStatusJSON{}, fmt.Errorf("reading member %d status: %w", nodeID, err)
 	}

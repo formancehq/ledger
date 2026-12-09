@@ -18,7 +18,10 @@ func execLedgerctlOutput(ctx context.Context, current client.Client, config *res
 	}
 
 	serverAddr := podSelfServerAddr(headlessServiceName(cluster.Name), grpcPort)
-	cmd := ledgerctlCommand(serverAddr, currentTLSModeFromStatefulSet(sts), args...)
+	cmd, err := ledgerctlCommand(serverAddr, currentTLSModeFromStatefulSet(sts), args...)
+	if err != nil {
+		return "", err
+	}
 
 	res, err := ownedPodExec(sts, exec)(ctx, config, clientset, cluster.Namespace, podName(cluster.Name, 0), ledgerContainer, cmd)
 	if err != nil {
