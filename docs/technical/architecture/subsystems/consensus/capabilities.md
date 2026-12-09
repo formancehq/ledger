@@ -304,6 +304,22 @@ RC.5 outcomes. The same stopped-upgrade drain applies every RC.4 entry under
 RC.4 before RC.5 starts. The proposal payload and capability registry remain
 unchanged.
 
+Numscript resolution-input classification changes at the RC.6-to-RC.7 stopped
+boundary without a capability ID. A metadata value can redirect resolution to
+an undeclared balance before the historical aggregate hash can be compared;
+RC.6 rejects that coverage miss as fatal. New RC.7 orders carry eight-byte
+checkpoints chained from the preceding checkpoint and the sorted new inputs
+in each query batch; repeated reads add no checkpoint. Apply
+compares each checkpoint during coverage-gated resolution before following a
+changed dependency, returning retryable stale when a value moved. Historical
+orders carrying only the aggregate hash retain that replay path. The
+checkpoint payload is the new persisted semantic marker, independent of
+node-local state. The fresh-storage cutover stops all RC.6 voters before any RC.7
+voter starts, so mixed-version apply of new marked orders is not supported.
+The field is additive, existing persisted orders remain decodable, and no
+service gRPC field or revision changes. No capability activation is needed
+because the stopped boundary prevents old voters from seeing marked orders.
+
 A change confined to read paths needs no capability either, even when it
 touches a file the capability-contract gate watches. `common.proto` also
 defines service response types that no order carries, and `internal/infra/plan`
@@ -392,8 +408,9 @@ number changes.
 
 ## Rollout and recovery
 
-For `RevertReversePostingOrder`, the leader activates it only after every
-current member advertises support; marked reverts wait for that activation.
+For `RevertReversePostingOrder`, stop every RC.5 voter before starting any RC.6 voter.
+The leader activates it only after every current member advertises support;
+marked reverts wait for that activation.
 RC.6 to RC.7 requires fresh storage. Follow the [RC upgrade runbook](../../../../ops/upgrades.md#rc6-to-rc7-account-incarnation-storage-break).
 Other incompatible features may require a stopped upgrade as listed in the
 runbook. An old

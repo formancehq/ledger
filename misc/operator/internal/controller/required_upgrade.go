@@ -33,10 +33,11 @@ import (
 // rc.4 node before starting rc.5. validateRCUpgrade checks adjacency, and
 // scripts/checkprotocolversion parses this literal. RC.6 removes the published
 // ValidateRestore RPC at the unchanged service protocol revision, so old and
-// new restore-mode servers must not overlap during the upgrade. RC.6 storage
-// cannot be upgraded in place to RC.7; validateRCUpgrade rejects that
-// transition before reconciliation.
-var mandatoryStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5", "v3.0.0-rc.6"}
+// new restore-mode servers must not overlap during the upgrade. RC.7 adds
+// Numscript input checkpoints that RC.6 cannot apply. The schema 4 cutover
+// stops all RC.6 voters and starts RC.7 on fresh storage; validateRCUpgrade
+// rejects an in-place transition before reconciliation.
+var mandatoryStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5", "v3.0.0-rc.6", "v3.0.0-rc.7"}
 
 const requiredUpgradePoll = 5 * time.Second
 

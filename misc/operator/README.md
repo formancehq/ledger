@@ -28,7 +28,8 @@ closes when a volume's schema migration commits, not when a capability activates
 RC.6 to RC.7 has an approved storage break for account incarnations. The
 operator rejects an in-place RC.6 to RC.7 image change before modifying the
 StatefulSet. RC.7 requires a new cluster with empty storage; schema-3 volumes
-and backups cannot be opened by the RC.7 binary.
+and backups cannot be opened by the RC.7 binary. The full stop also keeps RC.6
+voters from applying RC.7 orders with Numscript input checkpoints.
 
 ## Overview
 

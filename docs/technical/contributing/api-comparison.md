@@ -1218,8 +1218,8 @@ but it is still not a flag flip: accounts are addressed only as `VolumeKey` or
 an account-level date needs a distinct attribute key. The incarnation attribute
 provides that key for response dates. The audit-based store checker verifies
 the incarnation projection; an index would still be needed for date filtering
-or ordering. RC.6 requires a fresh schema-4 cluster rather than migrating an
-RC.5 store; see [the upgrade procedure](../../ops/upgrades.md).
+or ordering. RC.7 requires a fresh schema-4 cluster. See the
+[storage break procedure](../../ops/upgrades.md#rc6-to-rc7-account-incarnation-storage-break).
 Typed `datetime` account metadata covers the *filtering* use cases on machinery
 that already exists. Date *ordering* is not replaced — see the read side below.
 
