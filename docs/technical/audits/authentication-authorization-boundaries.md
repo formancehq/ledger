@@ -267,7 +267,7 @@ including absent/foreign/wrong-status controls. Public HTTP codes are the signin
 reasons, distinct from JWT UNAUTHENTICATED/PERMISSION_DENIED; bare/foreign auth
 errors retain 500. Key lifecycle
 and cryptographic primitive analysis remain excluded. See
-[HTTP signing](../architecture/subsystems/api/http-api.md#signed-transaction-requests).
+[HTTP signing](../architecture/subsystems/api/http-api.md#signed-mutation-requests).
 
 ## Atomic HTTP Apply
 
