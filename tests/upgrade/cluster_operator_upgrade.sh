@@ -287,6 +287,67 @@ patch="$(jq -n --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE
 k patch cluster "$cluster" --type=merge -p "$patch"
 echo "requested operator rollout $source_image -> $target_image"
 
+if [ "$UPGRADE_ROLLOUT" = fresh ]; then
+  source_cluster="$cluster"
+  source_statefulset="$statefulset"
+  deadline=$(( $(date +%s) + 60 ))
+  until k get cluster "$source_cluster" -o json | jq -e '
+    .metadata.generation as $generation |
+    any(.status.conditions[]?; .type == "ConfigValid" and .status == "False" and
+      .observedGeneration == $generation and
+      (.message | contains("signing schema 4 requires a fresh cluster")))' >/dev/null; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo 'RC.7 image update was not rejected' >&2; exit 1; }
+    sleep 2
+  done
+  [ "$(k get sts "$source_statefulset" -o jsonpath='{.metadata.uid}')" = "$before_sts_uid" ]
+  [ "$(k get sts "$source_statefulset" -o json | jq -r '.spec.template.spec.containers[] | select(.name == "ledger") | .image')" = "$source_image" ]
+  [ "$(pvc_ids)" = "$before_pvcs" ]
+  check_data "$before"
+
+  k patch cluster "$source_cluster" --type=merge -p "$(jq -n \
+    --arg repository "$UPGRADE_SOURCE_REPOSITORY" --arg tag "$UPGRADE_SOURCE_TAG" \
+    '{spec:{disabled:true,image:{repository:$repository,tag:$tag}}}')"
+  k wait "cluster/$source_cluster" --for=jsonpath='{.status.suspension.phase}'=Suspended --timeout=5m
+  k get pods -o json | jq -e --arg prefix "$source_statefulset-" \
+    'all(.items[]; .metadata.name | startswith($prefix) | not)' >/dev/null
+  [ "$(pvc_ids)" = "$before_pvcs" ]
+  echo "RC.6 stopped with source claims retained" > "$UPGRADE_EVIDENCE_DIR/fresh-cutover.txt"
+
+  cluster=upgrade-fresh
+  statefulset=ledger-upgrade-fresh
+  jq -n --arg name "$cluster" --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE_TARGET_TAG" '
+    {apiVersion:"ledger.formance.com/v1alpha1",kind:"Cluster",metadata:{name:$name},
+     spec:{replicas:3,image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}' | k apply -f -
+  wait_statefulset
+  k rollout status "statefulset/$statefulset" --timeout=10m
+  wait_consistent
+  fresh_pvcs="$(pvc_ids)"
+  [ "$(wc -l <<<"$fresh_pvcs" | tr -d ' ')" -ge 3 ]
+  [ -z "$(comm -12 <(awk '{print $2}' <<<"$before_pvcs" | sort) <(awk '{print $2}' <<<"$fresh_pvcs" | sort))" ]
+  printf '%s\n' "$fresh_pvcs" >> "$UPGRADE_EVIDENCE_DIR/fresh-cutover.txt"
+  for ordinal in 0 1 2; do
+    k get pod "$(pod "$ordinal")" -o json | jq -e --arg image "$target_image" --arg id "$UPGRADE_TARGET_IMAGE_ID" '
+      any(.spec.containers[]; .name == "ledger" and .image == $image) and
+      any(.status.containerStatuses[]; .name == "ledger" and (.imageID | contains($id)))' >/dev/null
+    cli "$ordinal" ledgers list --json | jq -e --arg ledger "$ledger" 'has($ledger) | not' >/dev/null
+  done
+  cli 0 ledgers create "$ledger" --idempotency-key "$ledger-create"
+  cli 0 transactions create --ledger "$ledger" --posting world,bank,50,USD --reference after-cutover
+  wait_consistent
+  after="$(account 0)"
+  jq -e '.address == "bank" and any(.volumes[]; .asset == "USD" and .volumes.balance == "50")' <<<"$after" >/dev/null
+  check_data "$after"
+  for ordinal in 0 1 2; do
+    cli "$ordinal" store check
+  done
+  record_raft after
+  statefulset="$source_statefulset"
+  [ "$(pvc_ids)" = "$before_pvcs" ]
+  k get pods -o json | jq -e --arg prefix "$statefulset-" \
+    'all(.items[]; .metadata.name | startswith($prefix) | not)' >/dev/null
+  exit 0
+fi
+
 deadline=$(( $(date +%s) + 600 ))
 if [ "$UPGRADE_ROLLOUT" = rolling ]; then
   mixed_seen=0

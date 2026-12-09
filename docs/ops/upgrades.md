@@ -21,20 +21,38 @@ including gRPC protocol revision 40.
 
 ## Signing schema-4 boundary (next RC)
 
-The next RC deliberately replaces the signing-key row and signed audit hash
-formats. It requires a fresh schema-4 store. Startup rejects schemas 0–3
-before changing their persisted configuration; it does not migrate committed
-business data, audit history, cluster state or checkpoints from those schemas.
-The Operator rejects RC.6-to-RC.7 image upgrades on an existing StatefulSet
-before changing cluster resources. Provision a new cluster with empty volumes;
-do not mix it with older voters or restore an older checkpoint into it.
-Rollback on schema-4 volumes is
-unsupported. Retain the old volumes and their matching binary separately if
-the previous RC must remain available. This is a maintainer-approved exception
-to the forward-upgrade and historical-proof requirements below for this RC.
-Clients must also switch Discovery response-signing reads from the removed
-singular `response_signing` field to `response_signing_keys`. The protocol
-revision remains 40, so coordinate the client rollout with the fresh cluster.
+Ledger RC.7 uses the [one-time compatibility exception](#one-time-compatibility-break-in-rc7)
+for the signing-key row and signed audit hash formats. RC.7 requires schema 4.
+Starting it on an older store or restoring an RC.1–RC.6 checkpoint fails.
+The new cluster starts without the old business records, audit history, Raft
+log, snapshots or cluster configuration. Its restore paths accept schema-4
+checkpoints.
+
+For an Operator-managed cutover:
+
+1. Keep the RC.6 binaries and WAL/data PVCs. Install the target Operator and
+   leave the source Cluster's image pinned to RC.6. An ordinary image change
+   to RC.7 on that Cluster is rejected.
+2. Quiesce clients. Set `spec.disabled: true` on the source Cluster and wait
+   for `status.suspension.phase: Suspended` and for every source Pod to be gone.
+   Keep the source Cluster suspended with its PVCs attached to it.
+3. Create a separate Cluster with the RC.7 image, a new cluster identity and
+   fresh WAL/data PVCs. Wait for the voters to converge and verify a write
+   before switching clients. Take a new schema-4 checkpoint for recovery.
+4. To roll back, first stop the RC.7 cluster and then resume the retained RC.6
+   Cluster with its original image and volumes. Writes made on RC.7 are absent
+   from the resumed RC.6 cluster.
+
+Outside Kubernetes, stop every RC.6 process before starting RC.7 with separate
+empty data and WAL directories. Retain the RC.6 directories and configuration
+together for rollback.
+
+Release validation exercises the Operator procedure from published RC.6 with
+populated PVCs, checks refusal of the ordinary image upgrade, and verifies
+writes on fresh PVCs. Run the exact target build from a clean checkout with
+`UPGRADE_TRANSITION=rc6-to-rc7 RELEASE_BRANCH=release/v3.0 TARGET_REF=HEAD nix develop .#upgrade --command just test-release-operator-upgrade`.
+
+See the [RC.7 changelog](../releases/v3.0.0-rc.7.md) for client impact.
 
 ## Granular index scopes
 

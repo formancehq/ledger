@@ -49,10 +49,8 @@ has no persisted, Raft, snapshot, backup, or audit format effect.
 
 The signature algorithm fields retain revision 40. Zero selects Ed25519;
 current servers reject nonzero algorithms before executing Apply or registering
-a key. No second algorithm is enabled. Discovery's `response_signing_keys` list
-advertises available signers; the singular `response_signing` field is removed
-in RC.7. A
-client requiring another response algorithm must check the returned envelope
+a key. No second algorithm is enabled. A client requiring another response
+algorithm must check the returned envelope
 and reject a mismatch. This release's schema-4 signing format requires a
 stopped boundary and a fresh store; it cannot replay earlier signed audit
 history. Future algorithm activation needs its own consensus and client-impact
@@ -60,11 +58,8 @@ assessment before a nonzero key or signature is committed.
 
 RC.7 removes `DiscoveryResponse.response_signing` while retaining its field
 number and name as reserved. Clients must read `response_signing_keys`; a
-client compiled against an earlier RC sees no singular key. This is a
-maintainer-approved client break at the schema-4 boundary. The service
-protocol revision remains 40, so client deployments must be coordinated with
-the fresh RC.7 cluster rather than relying on revision negotiation to detect
-this response change.
+client compiled against an earlier RC sees no singular key. The service
+protocol revision remains 40. See the [RC.7 changelog](../../../../releases/v3.0.0-rc.7.md).
 
 ## Wire contract and failure behavior
 
