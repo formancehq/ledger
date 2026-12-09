@@ -12,8 +12,8 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-// A marked mirror ingest stamps a transaction it changes with the source v2 log
-// date; an unmarked one, or one that changes nothing, leaves the stamp absent.
+// Mirror ingest stamps a changed transaction with the source v2 log date,
+// regardless of capability markers. No-op metadata changes leave it unstamped.
 func TestMirrorIngestTransactionUpdatedAt(t *testing.T) {
 	t.Parallel()
 
@@ -137,8 +137,8 @@ func TestMirrorIngestTransactionUpdatedAt(t *testing.T) {
 	}
 }
 
-// A marked mirror revert stamps the original transaction with the source v2
-// log date; an unmarked one leaves its stamp absent.
+// Mirror revert stamps the original transaction with the source v2 log date,
+// regardless of capability markers.
 func TestMirrorRevertTransactionUpdatedAt(t *testing.T) {
 	t.Parallel()
 
