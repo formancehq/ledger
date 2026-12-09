@@ -22,9 +22,6 @@ func recoverForceRemoveIntent(cs *raftpb.ConfState, peers *membership.Membership
 		if err := peers.CompleteForceRemove(intent.NodeID, intent.InstanceID, intent.RemovedAt); err != nil {
 			return fmt.Errorf("repairing force-remove tombstone: %w", err)
 		}
-		if err := peers.PeerStore().SyncWAL(); err != nil {
-			return fmt.Errorf("syncing repaired force-remove tombstone: %w", err)
-		}
 
 		return nil
 	}

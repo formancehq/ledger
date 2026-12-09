@@ -1,5 +1,24 @@
 # Server Binary Upgrades
 
+## RC.7 breaking change: Pebble WAL configuration removal
+
+Before upgrading to a build containing the membership durability fix, remove
+every explicit `--pebble-disable-wal` server argument, including
+`--pebble-disable-wal=false`. The new binary no longer accepts the flag and
+will fail to start if it remains in a command or deployment template.
+
+For operator-managed clusters, remove both `spec.pebble.disableWAL` and
+`spec.readIndex.pebble.disableWAL` from Cluster manifests before applying the
+new CRD. Both paths use the same `PebbleConfig` schema, so strict field
+validation rejects either removed property. Keep the main Pebble WAL enabled:
+initial peer-directory writes must be durable before the Raft ConfState snapshot
+advances. The disposable audit replay store remains ephemeral.
+
+This change can use existing volumes. It requires no storage migration or
+fresh-volume cutover of its own. Persisted, Raft, snapshot, backup, and audit
+formats stay the same. Published Ledger HTTP and gRPC contracts are unchanged,
+including gRPC protocol revision 40.
+
 ## Granular index scopes
 
 New `ledger:ReadIndexes` grants ledger-targeted and bucket-wide index

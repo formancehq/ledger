@@ -39,6 +39,16 @@ same declaration to the admission gate.
 
 ## Admission and membership
 
+During initial join, Pebble syncs peer addresses before the initial WAL
+ConfState snapshot makes their node IDs durable. Restart reconciliation also
+syncs local address refreshes and stale peer deletions against the recovered
+ConfState. Force removal has a different order. It syncs the intent, persists
+the reduced ConfState, then syncs the Pebble cleanup batch.
+
+These changes preserve the membership payload and Raft/FSM semantics, so they
+require no new capability ID or coordinated activation. Writes in FSM apply
+remain replayable from the committed WAL and continue to use NoSync.
+
 The pure decision contract in `internal/infra/capabilities` evaluates every
 current voter and learner. A member is represented by `(node_id, instance_id)`;
 an identity refresh is a new incarnation and cannot silently inherit evidence
