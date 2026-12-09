@@ -104,6 +104,7 @@ migration when a format changes. A full data wipe or external reconstruction
 is not an acceptable upgrade outside the RC.7 exception. Beta and development
 revisions before `v3.0.0-rc.1` remain outside this guarantee.
 
+<a id="one-time-compatibility-break-in-rc7"></a>
 ### RC.7 incompatible epoch exception
 
 `v3.0.0-rc.7` is a maintainer-authorized exception to the RC compatibility
