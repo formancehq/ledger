@@ -48,6 +48,15 @@ func TestVolumeExpansionReconcilerPatchesPVCInEnvtest(t *testing.T) {
 		},
 	}
 	require.NoError(t, k8sClient.Create(ctx, cluster))
+	// Let the primary reconciler create the StatefulSet before simulating
+	// the claim and Pod that Kubernetes would create for it.
+	requireEventually(t, func() bool {
+		var statefulSet appsv1.StatefulSet
+
+		return k8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "ledger-auto-expand"}, &statefulSet) == nil
+	}, "StatefulSet should exist before triggering volume expansion")
+	var statefulSet appsv1.StatefulSet
+	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "ledger-auto-expand"}, &statefulSet))
 	request := resource.MustParse("100Gi")
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: "data-ledger-auto-expand-0", Namespace: namespace},
@@ -65,16 +74,6 @@ func TestVolumeExpansionReconcilerPatchesPVCInEnvtest(t *testing.T) {
 	pvc.Status.Capacity = corev1.ResourceList{corev1.ResourceStorage: request}
 	require.NoError(t, k8sClient.Status().Update(ctx, pvc))
 
-	// The volume reconciler watches Cluster objects, not PVCs. Wait until the
-	// primary reconciler has created the live StatefulSet, then supply the
-	// retained claim's live Pod evidence before enqueueing a Cluster update.
-	requireEventually(t, func() bool {
-		var statefulSet appsv1.StatefulSet
-
-		return k8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "ledger-auto-expand"}, &statefulSet) == nil
-	}, "StatefulSet should exist before triggering volume expansion")
-	var statefulSet appsv1.StatefulSet
-	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "ledger-auto-expand"}, &statefulSet))
 	require.NoError(t, k8sClient.Create(ctx, &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "ledger-auto-expand-0", Namespace: namespace, OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(&statefulSet, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}},
 		Spec: corev1.PodSpec{
