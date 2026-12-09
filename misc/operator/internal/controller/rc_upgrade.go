@@ -20,6 +20,8 @@ type rcVersion struct {
 	ordinal uint64
 }
 
+const accountIncarnationStorageBoundary = "v3.0.0-rc.7"
+
 // parseRCVersion keeps the version syntax with semver and only extracts the
 // numeric RC ordinal needed to check adjacency.
 func parseRCVersion(value string) (rcVersion, error) {
@@ -211,4 +213,8 @@ func validateRCUpgrade(target string, sts *appsv1.StatefulSet) error {
 	}
 
 	return nil
+}
+
+func storageBoundaryError(source, target string) error {
+	return fmt.Errorf("unsupported RC upgrade %s -> %s: RC.7 requires storage schema 4 and cannot open RC.6 volumes; provision a new cluster with empty storage", source, target)
 }
