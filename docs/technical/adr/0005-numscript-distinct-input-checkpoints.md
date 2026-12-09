@@ -1,6 +1,6 @@
 # 0005 — Bind Numscript dependencies with distinct-input XXH3 checkpoints
 
-**Status:** Proposed for the v3.0 RC line (2026-12-08). The rollout boundary and collision risk must be accepted before release.
+**Status:** Accepted for the v3.0 RC line (2026-12-09), with the mandatory RC.5-to-RC.6 stopped-upgrade boundary and the collision risk below.
 
 ## Context and requirement
 
@@ -60,9 +60,9 @@ estimate proves that XXH3 resists a crafted collision. The
 [xxHash project](https://github.com/Cyan4973/xxHash) explicitly
 classifies XXH3 as non-cryptographic and unsuitable where resistance to attacks
 is required. Truncating its 128-bit result to eight bytes further reduces the
-stored comparison space. We accept the smaller accidental-collision budget for
-this proposal only if the product does not require resistance to deliberately
-chosen Numscript or metadata inputs. A collision could cause apply to miss a
+stored comparison space. The maintainer accepts the 64-bit XXH3 checkpoint for
+this release, including the lack of resistance to deliberately chosen
+Numscript or metadata inputs. A collision could cause apply to miss a
 changed dependency and classify a later undeclared read as a fatal coverage
 failure. The claim that a crafted collision is practically impossible is not
 established by these tests.
@@ -113,5 +113,5 @@ undeclared balance read, matching checkpoints followed by genuine
 under-declaration remaining fatal, absent metadata being bound, repeated
 reads adding no checkpoint, and historical orders retaining their path. The
 affected Numscript, processing, and admission tests and focused race tests
-passed in the experimental branch. Rolling-upgrade and non-empty replay
-validation remain release gates.
+passed in the experimental branch. The RC.5-to-RC.6 stopped-upgrade scenario
+and non-empty replay of an RC.5 aggregate-hash order remain release gates.
