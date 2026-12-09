@@ -117,6 +117,10 @@ func printFinding(item finding) {
 }
 
 func chdirToRepositoryRoot() error {
+	if root := strings.TrimSpace(os.Getenv("LEDGER_REPO_ROOT")); root != "" {
+		return os.Chdir(root)
+	}
+
 	output, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
 		return err

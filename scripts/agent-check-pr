@@ -151,6 +151,12 @@ classify_path() {
             [[ "$path" == misc/proto/* || "$path" == internal/proto/* ]] && needs_e2e=true
             return 0
             ;;
+        .github/workflows/antithesis.yml)
+            needs_precommit=true
+            needs_tooling=true
+            needs_antithesis_unit=true
+            return
+            ;;
         AGENTS.md|justfile|.github/*|scripts/*)
             needs_precommit=true
             needs_tooling=true
@@ -185,6 +191,11 @@ classify_path() {
         misc/operator/*)
             needs_precommit=true
             needs_operator=true
+            return
+            ;;
+        tests/antithesis/workload/restore-orchestrator.sh)
+            needs_precommit=true
+            needs_antithesis_unit=true
             return
             ;;
         tests/antithesis/workload/*)

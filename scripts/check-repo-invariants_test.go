@@ -488,3 +488,72 @@ func TestCheckGoSourceRestrictsDotImportedAttributionSites(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckRepoInvariantsTargetsCandidateCheckout verifies that invoking the
+// wrapper script from a separate candidate checkout validates that candidate
+// checkout (both Go invariant checks and checkoperatorci), not the checkout
+// hosting scripts/.
+func TestCheckRepoInvariantsTargetsCandidateCheckout(t *testing.T) {
+	t.Parallel()
+
+	wrapper, err := filepath.Abs("check-repo-invariants")
+	require.NoError(t, err)
+
+	candidate := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := testenv.Command(t, "git", args...)
+		cmd.Dir = candidate
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v: %s", args, out)
+	}
+	writeFile := func(rel, content string) {
+		t.Helper()
+		dst := filepath.Join(candidate, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
+		require.NoError(t, os.WriteFile(dst, []byte(content), 0o644))
+	}
+
+	runGit("init")
+	// Minimal files so the dashboard/tools shell checks pass and the Go checks
+	// run against the candidate checkout rather than the scripts checkout.
+	writeFile("misc/devenv/monitoring-dashboards/go.mod", "module example.com/dash\n\ngo 1.27.0\n")
+	writeFile("misc/devenv/monitoring-dashboards/dash_test.go", "package dash\n")
+	writeFile("justfile", "pre-commit: test-dashboards\ntest-dashboards: generate-dashboards\n    cd misc/devenv/monitoring-dashboards && go test ./...\ngenerate-dashboards:\n    true\n")
+	writeFile(".github/workflows/main.yml", "jobs:\n  Dirty:\n    steps:\n      - run: >\n          nix develop .#ci --command just pre-commit\n")
+	writeFile("scripts/fuzz-targets.txt", "")
+	// Deliberate violation in the candidate checkout: time.Sleep in a test file.
+	writeFile("candidate_sleep_test.go", "package candidate\n\nimport \"time\"\n\nfunc TestBad() { time.Sleep(1) }\n")
+	runGit("add", ".")
+
+	cmd := testenv.Command(t, "bash", wrapper)
+	cmd.Dir = candidate
+	out, err := cmd.CombinedOutput()
+	require.Error(t, err, "expected candidate violation to fail check-repo-invariants: %s", out)
+	output := string(out)
+	require.Contains(t, output, "candidate_sleep_test.go:5:18: ERROR:")
+	require.Contains(t, output, "check-repo-invariants: FAIL")
+
+	// Also verify checkoperatorci inspects the candidate checkout when invoked
+	// through the wrapper (here .github/workflows/main.yml lacks Tests-Operator).
+	require.NoError(t, os.Remove(filepath.Join(candidate, "candidate_sleep_test.go")))
+	runGit("rm", "-f", "candidate_sleep_test.go")
+	writeFile("tests/antithesis/run_model_test.sh", "STRICT_SOMETIMES='[]'\n")
+	writeFile("scripts/fuzz-targets.txt", "./internal/pkg/sample/ FuzzSample\n")
+	writeFile("internal/pkg/sample/fuzz_test.go", "package sample\n\nimport \"testing\"\n\nfunc FuzzSample(f *testing.F) {}\n")
+	writeFile("go.mod", "module example.com/candidate\n\nrequire (\n\tgithub.com/antithesishq/antithesis-sdk-go v0.8.0-default-no-op\n)\n\nreplace github.com/antithesishq/antithesis-sdk-go => github.com/formancehq/antithesis-sdk-go v0.0.0-20260915065804-1c9afdaf8204\n")
+	writeFile("tests/antithesis/workload/go.mod", "module example.com/workload\n\nrequire (\n\tgithub.com/antithesishq/antithesis-sdk-go v0.8.0-default-no-op\n)\n\nreplace github.com/antithesishq/antithesis-sdk-go => github.com/formancehq/antithesis-sdk-go v0.0.0-20260915065804-1c9afdaf8204\n")
+	writeFile("Dockerfile.antithesis", "git clone --quiet https://github.com/formancehq/antithesis-sdk-go /sdk\ngit -C /sdk checkout --quiet 1c9afdaf82040000000000000000000000000000\nantithesis-go-instrumentor -instrumentor_version v0.8.0-default-no-op\n")
+	writeFile("tests/antithesis/workload/Dockerfile", "git clone --quiet https://github.com/formancehq/antithesis-sdk-go /sdk\ngit -C /sdk checkout --quiet 1c9afdaf82040000000000000000000000000000\nantithesis-go-instrumentor -instrumentor_version v0.8.0-default-no-op\n")
+	writeFile("justfile", "pre-commit: test-dashboards\ntest-dashboards: generate-dashboards\n    cd misc/devenv/monitoring-dashboards && go test ./...\ngenerate-dashboards:\n    true\ntest-antithesis-assertions:\n    go test ./internal/...\ntest-antithesis-workload:\n    python3 scripts/go-test-results.py capture workload go -C tests/antithesis/workload test -race -tags enable_antithesis_sdk ./...\n")
+	writeFile(".github/workflows/main.yml", "jobs:\n  Dirty:\n    steps:\n      - run: >\n          nix develop .#ci --command just pre-commit\n  Tests-Antithesis-Workload:\n    steps:\n      - run: nix develop .#ci --command just test-antithesis-workload\n  Tests-Model:\n    steps:\n      - run: nix develop .#ci --command just test-model-cluster 180\n")
+	runGit("add", ".")
+
+	cmd2 := testenv.Command(t, "bash", wrapper)
+	cmd2.Dir = candidate
+	out2, err2 := cmd2.CombinedOutput()
+	require.Error(t, err2, "expected candidate checkoperatorci failure: %s", out2)
+	output2 := string(out2)
+	require.Contains(t, output2, "check-repo-invariants: PASS")
+	require.Contains(t, output2, "check-operator-tests-reachability: FAIL")
+}

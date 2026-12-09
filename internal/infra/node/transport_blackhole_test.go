@@ -263,12 +263,9 @@ func TestPeerConnectionProbesDuringSustainedTraffic(t *testing.T) {
 	original := pool.GetConnection(2)
 	tr := NewTransport(logging.Testing(), pool, noop.NewMeterProvider(), 1,
 		TransportConfig{Reception: []int{4, 4, 4}, Send: []int{64, 4, 4}}, "test", 1, "", "")
+	// Keep the production probe ticker and liveness watchdog so this test
+	// exercises the real schedule end to end under sustained backlog.
 	conn := newTestPeerConn(t, 2, func(uint64) bool { return true })
-	probeTicker := time.NewTicker(40 * time.Millisecond)
-	t.Cleanup(probeTicker.Stop)
-	conn.probeTicks = probeTicker.C
-	conn.livenessTimeout = 400 * time.Millisecond
-	conn.watchdogInterval = 20 * time.Millisecond
 	const backlogSize = 5_000_000
 	conn.highPriorityCh = make(chan []*raftpb.Message, backlogSize)
 	conn.connectionPool = pool
@@ -295,8 +292,29 @@ func TestPeerConnectionProbesDuringSustainedTraffic(t *testing.T) {
 		conn.highPriorityCh <- message
 	}
 	conn.sendQueueInflight[0].Store(backlogSize)
-	require.Eventually(t, func() bool { return len(pinged) >= 6 }, 11*time.Second, 10*time.Millisecond,
-		"sustained traffic must not starve application probes")
+
+	// Drain any probes received while filling the backlog so only fresh probes
+	// delivered under sustained traffic count toward the liveness window.
+	for {
+		select {
+		case <-pinged:
+		default:
+			goto drained
+		}
+	}
+drained:
+	windowStart := time.Now()
+	freshProbes := 0
+	timeout := time.NewTimer(transportLivenessTimeout + 6*time.Second)
+	defer timeout.Stop()
+	for freshProbes < 6 || time.Since(windowStart) < transportLivenessTimeout {
+		select {
+		case <-pinged:
+			freshProbes++
+		case <-timeout.C:
+			t.Fatalf("sustained traffic starved application probes: only %d fresh probes after %v", freshProbes, time.Since(windowStart))
+		}
+	}
 	require.NotEmpty(t, conn.highPriorityCh, "the send queue must remain backlogged throughout the probe window")
 	require.Same(t, original, pool.GetConnection(2), "healthy traffic must not restart the connection")
 }
