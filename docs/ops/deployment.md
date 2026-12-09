@@ -225,8 +225,13 @@ spec:
 The operator creates and manages all sub-resources: StatefulSet, Services, Ingresses, ServiceAccount, PDB, etc.
 
 The WAL and data storage backends are fixed when a `Cluster` is created. Each
-volume may initially use either a PVC or `hostPath`, but changing between them
-or changing an existing `hostPath.path` is rejected by the Cluster CRD,
+volume can normally start with a PVC or `hostPath`. **RC.7 requires PVCs
+for a fresh operator-managed Cluster.** Without a StatefulSet or a Pod already
+running the requested image, the operator cannot determine whether the
+`hostPath` directories contain earlier state. Follow the
+[RC.7 backup cutover procedure](upgrades.md#rc7-backup-cutover).
+
+The Cluster CRD rejects switching backends or changing an existing `hostPath.path`,
 including while a drain is active or alongside an image update. The operator
 also refuses to rewire an existing StatefulSet if an older CRD admitted such an
 update during rollout.
