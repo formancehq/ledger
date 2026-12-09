@@ -43,7 +43,6 @@ AI agents should not preload this entire tree. Start from [`AGENTS.md`](../../AG
 ```text
 technical/
   agent-context.md             -- context routing for AI agents
-  agent-reference-legacy.md    -- temporary migration snapshot; non-canonical
   architecture-overview.md     -- compatibility redirect only
   architecture/
     README.md                   -- architecture navigation and subsystem map
@@ -56,5 +55,3 @@ technical/
   contributing/                 -- getting started, conventions, testing, protobuf
   adr/                          -- architecture decision records
 ```
-
-The temporary `agent-reference-legacy.md` snapshot preserves the former monolithic agent instructions during migration. It is not part of the normal reading order and is not authoritative over current subsystem documentation.

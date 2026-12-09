@@ -42,6 +42,34 @@ For significant technical decisions, also consume `docs/technical/contributing/p
 
 Do not use review bandwidth for personal style preferences, speculative refactors, or restating what the diff already says.
 
+## Review context
+
+The diff is the scope. Load, in this order, and stop when the changed behavior
+is covered:
+
+1. the diff, the PR description, and the changed files;
+2. the [invariants](../../../AGENTS.md#invariants) the diff can affect;
+3. the `README.md` of each owning subsystem, from the
+   [routing table](../agent-context.md#routing-by-code-area), then only the
+   files or sections it links for the contracts the diff changes;
+4. callers, callees, or tests needed to confirm a concrete execution path.
+
+Read [`product-technical-traceability.md`](product-technical-traceability.md)
+only when the PR makes a significant technical decision as that document
+defines it. Run the
+[audit contract maintenance](../agent-context.md#audit-contract-maintenance)
+check only when changed paths match a manifest. Mechanical checks already run
+by `agent-check-pr` and CI (formatting, generated files, lint, the protocol
+gate) are evidence to read, not work to repeat.
+
+### Follow-up rounds
+
+After fixes, review the commits since the last reviewed head and the
+unresolved findings. Re-review the whole diff only when the new commits change
+its scope, touch a contract outside the earlier review, or rewrite history so
+the earlier head is no longer an ancestor. Report a finding on unchanged code
+from an earlier round only when the new commits make it reachable or worse.
+
 ## Severity and blocking status
 
 Severity describes impact. Blocking status describes whether the PR should merge before the finding is addressed. Keep them separate.
@@ -128,8 +156,9 @@ When a test is intentionally probabilistic or stress-based, state that clearly a
 ## Review current evidence
 
 Review the current PR diff and unresolved GitHub findings. Verify each claim
-against the current code before treating it as a finding. After a change, review
-the new candidate and its validation results again.
+against the current code before treating it as a finding. After a change,
+review the new candidate as [follow-up rounds](#follow-up-rounds) describes,
+with its validation results.
 
 ## Final decision
 

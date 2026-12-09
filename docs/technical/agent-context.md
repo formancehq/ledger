@@ -14,9 +14,12 @@ Use documentation according to this order:
 
 When current code and authoritative documentation disagree, stop treating the documentation as proof of behavior. Inspect the implementation and flag the documentation drift as part of the task.
 
-`docs/technical/agent-reference-legacy.md` is a temporary snapshot of the former monolithic `AGENTS.md`. It exists to preserve details during the context refactor. It is not required reading and must not override current subsystem documentation.
-
 ## Routing by code area
+
+A directory in this table means: read its `README.md`, then only the files that
+README links for the contract you change. A file path means that file; a
+`#section` link means that section. Subsystem folders hold 25–270 KB each, so
+reading a whole folder is the exception and needs a reason specific to the task.
 
 | Code / change area | Read before editing |
 |---|---|
@@ -168,17 +171,20 @@ findings. Review and merge the quality contract before its first pilot pass.
 
 ### Audit contract maintenance
 
-When authoring or reviewing a change, use the code-area and task-type routing in this document to identify the affected subsystem contracts, then inspect the matching manifests and companion documents under `docs/technical/audits/`. Read the canonical trigger list and decision rules in `docs/technical/contributing/ai-audit.md` before editing an audit contract.
+Run this check when the diff touches a path matched by the `paths` globs of a
+manifest under `docs/technical/audits/`. For each matching domain, read its
+manifest and companion document, then apply the trigger list in
+[`ai-audit.md`](contributing/ai-audit.md#maintaining-audit-contracts). When a
+trigger fires, the same PR updates both the manifest and its companion,
+creating the companion if it is missing. A path match alone is not a trigger:
+record no edit when the domain's contract is unaffected. Diffs that match no
+manifest skip this check.
 
-When a canonical maintenance trigger in `docs/technical/contributing/ai-audit.md` fires, the same PR must update both the manifest and its companion document, creating the companion if it is missing. Record no artificial manifest edit when the routed review establishes that the audit contract is unaffected. When a change reveals a new durable, reusable correctness domain, create the manifest and companion for review and merge first; run the audit only in a separate follow-up task against the resulting clean commit.
+When a change reveals a new durable, reusable correctness domain, create the manifest and companion for review and merge first; run the audit only in a separate follow-up task against the resulting clean commit.
 
 ### AI final review
 
-Read `docs/technical/contributing/ai-review.md` before reviewing a pull request or fixes to previous findings.
-
-For a significant technical decision, also read `docs/technical/contributing/product-technical-traceability.md` and use the documented need/requirement as review intent. If that chain is missing or conflicting, do not infer it from implementation details; surface a human-decision question.
-
-Load the subsystem documentation for the behavior changed by the PR, but do not preload unrelated documentation. Findings must follow the review contract: concrete evidence, explicit severity and blocking status, no style-only noise, and a compressed final decision. After fixes, start a fresh invocation against the new exact candidate.
+Read `docs/technical/contributing/ai-review.md` before reviewing a pull request or fixes to previous findings. Its [review context](contributing/ai-review.md#review-context) section bounds what a review loads and how follow-up rounds are scoped.
 
 ### API changes
 
