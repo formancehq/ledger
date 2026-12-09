@@ -118,3 +118,36 @@ func TestHostPathBackupCredentialsKeySurvivesWorkloadLoss(t *testing.T) {
 	require.NoError(t, c.Update(ctx, replacement))
 	require.NoError(t, r.reconcileBackupCredentialsKey(ctx, reloaded))
 }
+
+func TestPVCBackupCredentialsKeyAdoptsAndRejectsReplacement(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	scheme := authKeysScheme(t)
+	require.NoError(t, appsv1.AddToScheme(scheme))
+	cluster := newMinimalCluster()
+	cluster.UID = types.UID("pvc-cluster")
+	original := fixtureBackupKeySecret(cluster)
+	claim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "data-" + resourceName(cluster.Name) + "-0", Namespace: cluster.Namespace}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, original, claim).Build()
+	r := &ClusterReconciler{Client: c, Scheme: scheme}
+
+	// An existing PVC-backed Cluster may have a Secret but no recorded
+	// fingerprint yet. Adopt that Secret before reconciling its workload.
+	require.NoError(t, r.reconcileBackupCredentialsKey(ctx, cluster))
+	reloaded := &ledgerv1alpha1.Cluster{}
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), reloaded))
+	require.Equal(t, backupCredentialsKeyFingerprint(original), reloaded.Annotations[backupCredentialsKeyFingerprintAnnotation])
+
+	secretName := types.NamespacedName{Name: backupCredentialsKeySecretName(cluster.Name), Namespace: cluster.Namespace}
+	replacement := &corev1.Secret{}
+	require.NoError(t, c.Get(ctx, secretName, replacement))
+	replacement.Data[backupCredentialsKeySecretDataKey] = []byte(strings.Repeat("b", 64))
+	require.NoError(t, c.Update(ctx, replacement))
+	require.ErrorContains(t, r.reconcileBackupCredentialsKey(ctx, reloaded), "differs from the recorded key")
+	require.NoError(t, c.Get(ctx, secretName, replacement))
+	require.Equal(t, strings.Repeat("b", 64), string(replacement.Data[backupCredentialsKeySecretDataKey]))
+
+	replacement.Data[backupCredentialsKeySecretDataKey] = original.Data[backupCredentialsKeySecretDataKey]
+	require.NoError(t, c.Update(ctx, replacement))
+	require.NoError(t, r.reconcileBackupCredentialsKey(ctx, reloaded))
+}

@@ -105,20 +105,21 @@ func (r *ClusterReconciler) reconcileBackupCredentialsKey(ctx context.Context, l
 		return setOwnedControllerReference(ledger, secret, r.Scheme, "Secret")
 	})
 
-	if err != nil || fingerprint != "" || !hasHostPathVolume(ledger) {
+	if err != nil || fingerprint != "" {
 		return err
 	}
 
-	// Record the key before any workload can open hostPath directories. The
+	// Record the key before any workload can open retained storage. For an
+	// existing Cluster without an annotation, adopt its current Secret. The
 	// Cluster survives loss of its StatefulSet, Pods and Secret, while the
-	// operator cannot inspect the retained directories through Kubernetes.
+	// operator cannot inspect retained Raft state through Kubernetes.
 	record := ledger.DeepCopy()
 	if record.Annotations == nil {
 		record.Annotations = make(map[string]string)
 	}
 	record.Annotations[backupCredentialsKeyFingerprintAnnotation] = backupCredentialsKeyFingerprint(secret)
 	if err := r.Patch(ctx, record, client.MergeFromWithOptions(ledger, client.MergeFromWithOptimisticLock{})); err != nil {
-		return fmt.Errorf("recording hostPath backup credentials key fingerprint: %w", err)
+		return fmt.Errorf("recording backup credentials key fingerprint: %w", err)
 	}
 	ledger.Annotations = record.Annotations
 	ledger.ResourceVersion = record.ResourceVersion
