@@ -448,6 +448,42 @@ If the Numscript syntax is invalid:
 }
 ```
 
+### VM Capacity Limits
+
+The Numscript VM's bytecode encoding bounds how large a compiled script can
+be. A script over a limit is rejected at admission with
+`NUMSCRIPT_COMPILE_ERROR` and the `NUMSCRIPT_COMPILE_CAPACITY_EXCEEDED`
+failure code; its `resource` and `limit` facts name the bound:
+
+```json
+{
+  "errorCode": "NUMSCRIPT_COMPILE_ERROR",
+  "errorMessage": "numscript compile capacity exceeded: limit=\"255\", resource=\"string_registers\""
+}
+```
+
+gRPC clients read the same facts from the `ErrorInfo` metadata.
+
+| `resource` | `limit` | What counts |
+|---|---|---|
+| `string_registers` | 255 live values | Account, asset and string values held at the same time, including every `account`, `asset` and `string` variable and the asset of every `monetary` variable |
+| `int_registers` | 255 live values | Numbers and amounts held at the same time, including every `number` variable and the amount of every `monetary` variable |
+| `portion_registers` | 255 live values | Portions held at the same time, including every `portion` variable |
+| `bool_registers` | 255 live values | Booleans the compiled program holds at the same time |
+| `instructions` | 65,535 | Highest instruction index a jump can target; about 3,100 simple `send` statements |
+| `string_constants` | 65,536 | Distinct string literals: account names, assets, metadata keys and string values |
+| `int_constants` | 65,536 | Distinct number literals |
+
+A value is live from the instruction that loads it until its last use.
+Every `vars {}` variable is loaded when the program starts, so it occupies a
+register until the statement that uses it last. A script with about 250
+account variables can therefore exhaust the string bank even when each
+variable is used once. A literal address is loaded where it is used, so it
+does not hold a register across the script.
+
+The limits depend only on the script text, never on its variable values or
+on ledger state.
+
 ## Volume Preloading (Dependency Resolution)
 
 When a Numscript transaction is submitted, the accounts and metadata it touches must be preloaded into the FSM cache at admission time. However, which accounts a script touches can depend on the script's inputs (a `meta()`-resolved account, a `balance()`-derived amount), creating a chicken-and-egg problem: we need to preload before apply, but the touched set can depend on current state.

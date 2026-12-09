@@ -355,6 +355,20 @@ writes no audit entry or idempotency record, and an audited failure persists the
 same details. No capability, persisted migration, wire revision, or
 stopped-upgrade boundary is needed.
 
+The Numscript capacity failure detail adds the
+`numscript_compile_capacity_exceeded` arm to `FailureDetails` and maps the
+Numscript library's typed capacity errors to it. An older binary reports the
+same compile failure as an unclassified, uncommitted `NUMSCRIPT_COMPILE_ERROR`.
+Both are validation failures that terminate at admission or forward the order
+as `preload_unavailable`, so neither proposes the failing script. The FSM
+compiles only scripts that admission compiled under the same capacity limits;
+a skip-predicted or preload-unavailable order is rejected before its script is
+compiled. No committed entry therefore reaches the new classification, and no
+idempotency record or audit entry carries the arm. A Numscript release that
+changes which scripts fit the limits changes script semantics and follows the
+library-upgrade rules in the deployment guide. No capability, persisted
+migration, wire revision, or stopped-upgrade boundary is needed.
+
 The per-cell has-asset index (EN-3436) changes `common.proto` comments, the
 query compiler, and the node-local read index: the account-by-asset key format,
 its index builder, event resolvers and event GC. A replica that opens a read

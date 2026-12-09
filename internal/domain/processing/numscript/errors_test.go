@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -60,6 +61,68 @@ func TestUnclassifiedCompilerFailureIsUncommitted(t *testing.T) {
 	require.True(t, uncommitted)
 	_, auditable := err.(domain.SerializableError)
 	require.False(t, auditable)
+}
+
+func capacityScript(header func(n int) string, line string, n int) string {
+	var b strings.Builder
+	if header != nil {
+		b.WriteString(header(n))
+	}
+	for i := range n {
+		fmt.Fprintf(&b, line, i)
+	}
+
+	return b.String()
+}
+
+func capacityVars(typ, prefix string) func(n int) string {
+	return func(n int) string {
+		var b strings.Builder
+		b.WriteString("vars {\n")
+		for i := range n {
+			fmt.Fprintf(&b, "  %s $%s%d\n", typ, prefix, i)
+		}
+		b.WriteString("}\n")
+
+		return b.String()
+	}
+}
+
+// A script over a VM capacity limit is a deterministic, audited compile
+// rejection that names the exhausted resource and its limit.
+func TestCompilerCapacityFailureNamesResourceAndLimit(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		resource string
+		limit    string
+		script   string
+	}{
+		{"string_registers", "255", capacityScript(capacityVars("account", "a"), "send [USD 1] ( source = $a%d destination = @out )\n", 254)},
+		{"int_registers", "255", capacityScript(capacityVars("number", "n"), "send [USD $n%d] ( source = @world destination = @out )\n", 253)},
+		{"instructions", "65535", capacityScript(nil, "send [USD 1] ( source = @world destination = @out%d )\n", 3200)},
+		{"string_constants", "65536", capacityScript(nil, "set_tx_meta(\"k%d\", \"v\")\n", 65535)},
+		{"int_constants", "65536", capacityScript(nil, "set_tx_meta(\"k\", %d)\n", 65537)},
+	} {
+		t.Run(tc.resource, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := compileFromText(NewNumscriptCache(1), tc.script, nil)
+			require.NotNil(t, err)
+			require.IsType(t, &domain.ErrNumscriptCompile{}, err)
+			require.Equal(t, domain.ErrReasonNumscriptCompileError, err.Reason())
+			require.True(t, domain.IsFreezableFailure(err.Kind()))
+
+			facts := auditedFacts(t, err)
+			require.Equal(t, "NUMSCRIPT_COMPILE_CAPACITY_EXCEEDED", facts.Code)
+			require.Equal(t, map[string]string{"resource": tc.resource, "limit": tc.limit}, facts.Facts)
+			require.NoError(t, domain.ValidateFailureFacts(facts))
+
+			message, metadata, _ := domain.PublicErrorDetails(err)
+			require.Equal(t, fmt.Sprintf("numscript compile capacity exceeded: limit=%q, resource=%q", tc.limit, tc.resource), message)
+			require.Equal(t, facts.Facts, metadata)
+		})
+	}
 }
 
 // TestSafeResolveDependencies_DescribableSurvivesLibrary verifies that a typed

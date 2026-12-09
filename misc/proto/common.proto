@@ -1047,6 +1047,7 @@ message FailureDetails {
     SigningKeyAlreadyExistsDetails signing_key_already_exists = 154 [(failure_reason) = ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS];
     NumscriptDescriptionTooLongDetails numscript_description_too_long = 152 [(failure_reason) = ERROR_REASON_VALIDATION];
     NumscriptDescriptionInvalidCharDetails numscript_description_invalid_char = 153 [(failure_reason) = ERROR_REASON_VALIDATION];
+    NumscriptCompileCapacityExceededDetails numscript_compile_capacity_exceeded = 155 [(failure_reason) = ERROR_REASON_NUMSCRIPT_COMPILE_ERROR];
   }
 }
 
@@ -1340,6 +1341,15 @@ message NumscriptCompileCannotCastToStringDetails {
 }
 
 message NumscriptCompileCannotStoreScopedAccountDetails {
+}
+
+// A script that needs more of a Numscript VM resource than the bytecode can
+// address. resource is the Numscript library's name for it (string_registers,
+// int_registers, portion_registers, bool_registers, instructions,
+// string_constants, int_constants); limit is the most the resource can hold.
+message NumscriptCompileCapacityExceededDetails {
+  optional string resource = 1;
+  optional uint64 limit = 2;
 }
 
 message NumscriptCompileDuplicateRemainingDetails {
