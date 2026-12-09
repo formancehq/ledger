@@ -66,6 +66,11 @@ revisions before `v3.0.0-rc.1` remain outside this guarantee.
 
 ### One-time compatibility break in RC.7
 
+The Ledger maintainer approved this one-time storage exception to release RC.7
+sooner. A migration that preserves data is likely possible with downtime.
+Allowing a fresh-storage cutover removes the need to develop and validate
+that migration before releasing RC.7.
+
 The RC.7 release may use a storage format incompatible with RC.1 through RC.6.
 The RC.6 to RC.7 transition may discard their persisted business data, audit
 history, and cluster state. RC.7 does not have to read or migrate those
