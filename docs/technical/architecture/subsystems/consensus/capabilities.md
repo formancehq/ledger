@@ -9,6 +9,11 @@ RC.4 to RC.5 still requires a coordinated stopped restart to install the
 capability-aware baseline. Later capabilities require validated mixed-version
 behavior before a follower-first rolling deployment.
 
+Account incarnations are part of the storage schema and do not use a
+capability activation. Admission uses the existing coverage encoding to
+declare the account incarnation for metadata supplied by an
+`ExecuteNumscript` caller.
+
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
 It is synced before the live Raft mutation. On startup, it selects repair for
