@@ -100,6 +100,28 @@ func TestCreateLedgerOwnershipAfterLostResponse(t *testing.T) {
 
 const initialAuditFixture = `[{"entry":{"timestamp":{"data":"1234"},"idempotency":{"key":"operator-ledger-create:creation-uid:1"},"success":{"minLogSequence":"8","maxLogSequence":"10"},"orderCount":3,"items":[{"logSequence":"8"},{"orderIndex":1,"logSequence":"9"},{"orderIndex":2,"logSequence":"10"}]},"orders":[{"ledgerScoped":{"ledger":"L","createLedger":{}}},{"ledgerScoped":{"ledger":"L","apply":{"createIndex":{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}}}},{"ledgerScoped":{"ledger":"L","apply":{"createIndex":{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"}}}}}]}]`
 
+func TestInitialIndexRemovalRejectsShortAudit(t *testing.T) {
+	t.Parallel()
+	ledger := newLedger("test", "default", "cluster", "L")
+	ledger.UID = types.UID("creation-uid")
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
+	shortAudit := strings.Replace(initialAuditFixture, `,{"orderIndex":2,"logSequence":"10"}`, "", 1)
+	_, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		switch {
+		case args[0] == "audit":
+			return shortAudit, nil
+		case slices.Contains(args, "--creation-key-prefix"):
+			return "[]", nil
+		case args[1] == "list":
+			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
+		default:
+			t.Fatal("short audit must not cause index removal")
+			return "", nil
+		}
+	})
+	require.ErrorContains(t, err, "incomplete initial creation audit")
+}
+
 func TestInitialIndexRemovalUsesExactCreationTimestamp(t *testing.T) {
 	t.Parallel()
 	ledger := newLedger("test", "default", "cluster", "L")

@@ -56,8 +56,12 @@ before the next date is fetched. It accepts
 only a successful, fresh batch whose first order creates the named ledger and
 whose remaining orders create supported indexes for that same ledger. The
 orders and log sequences must cover the whole successful batch in order. Each
-current index must retain the batch timestamp as its creation date. The UID
-prevents a recreated CR from claiming a previous CR's indexes; date matching
+current index must retain the batch timestamp as its creation date. A UID-prefixed
+successful entry at a current index's creation timestamp is treated
+as an error when its expanded item list is incomplete; reconciliation retries
+instead of reporting the index as synchronized. Audit iterator errors are
+propagated to the lookup. The UID prevents a recreated CR from claiming a
+previous CR's indexes; date matching
 excludes known replacements. Before a drop, the operator rereads the registry
 and attribution to detect replacements made during the audit lookup. Both
 registry reads used to authorize a drop explicitly request linearizable
@@ -65,6 +69,8 @@ consistency. When one timestamp lookup exceeds either cap, the
 operator keeps attribution for that date pending while retaining independently
 verified ownership from other dates. It creates missing desired indexes and
 may drop independently attributed indexes; it requeues with attribution pending.
+An ambiguous timestamp lookup that matches multiple audit entries fails the
+reconciliation; it is distinct from an expansion byte-limit result.
 Additional attempts under
 the UID prefix do not change the result of an earlier timestamp lookup.
 Other failures during the initial audit lookup, apart from the old-CLI

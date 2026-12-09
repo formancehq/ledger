@@ -97,7 +97,20 @@ func initialIndexesFromAudit(stdout, ledger, prefix string, current map[string]s
 	owned := make(map[string]bool)
 	for _, entry := range entries {
 		e := entry.Entry
-		if !strings.HasPrefix(e.Idempotency.Key, prefix) || e.Success == nil || e.Timestamp == nil || len(e.Items) < 2 || len(e.Items) != len(entry.Orders) {
+		if !strings.HasPrefix(e.Idempotency.Key, prefix) || e.Success == nil || e.Timestamp == nil {
+			continue
+		}
+		matchingDate := false
+		for _, date := range current {
+			if date == e.Timestamp.Data.String() {
+				matchingDate = true
+				break
+			}
+		}
+		if matchingDate && (len(e.Items) < 2 || len(e.Items) != len(entry.Orders)) {
+			return nil, fmt.Errorf("incomplete initial creation audit for timestamp %s", e.Timestamp.Data.String())
+		}
+		if len(e.Items) < 2 || len(e.Items) != len(entry.Orders) {
 			continue
 		}
 		count, err := strconv.Atoi(e.OrderCount.String())

@@ -105,7 +105,9 @@ func TestAuditListAllDecodedOrders(t *testing.T) {
 	require.NoError(t, cmd.Flags().Set("expand", "false"))
 	require.NoError(t, cmd.Flags().Set("decode-orders", "false"))
 	require.NoError(t, cmd.Flags().Set("max-bytes", "1"))
+	backend.cursors = nil
 	require.ErrorContains(t, runList(cmd, nil), "--max-bytes")
+	require.Equal(t, []string{""}, backend.cursors)
 	require.NoError(t, cmd.Flags().Set("expand", "true"))
 	require.NoError(t, cmd.Flags().Set("decode-orders", "true"))
 	require.NoError(t, cmd.Flags().Set("max-bytes", "16777216"))

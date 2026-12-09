@@ -308,6 +308,9 @@ func ReadAuditItems(ctx context.Context, reader dal.PebbleReader, auditSequence 
 
 		items = append(items, item)
 	}
+	if err := iter.Error(); err != nil {
+		return nil, fmt.Errorf("iterating audit items: %w", err)
+	}
 
 	return items, nil
 }
