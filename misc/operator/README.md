@@ -25,10 +25,10 @@ and existing server flags. Activation is automatic after all members advertise
 support; there is no activation setting in the Cluster CRD. Binary rollback
 closes when a volume's schema migration commits, not when a capability activates.
 
-RC.5 to RC.6 has an approved storage break for account incarnations. The
-operator rejects an in-place RC.5 to RC.6 image change before modifying the
-StatefulSet. RC.6 requires a new cluster with empty storage; schema-3 volumes
-and backups cannot be opened by the RC.6 binary.
+RC.6 to RC.7 has an approved storage break for account incarnations. The
+operator rejects an in-place RC.6 to RC.7 image change before modifying the
+StatefulSet. RC.7 requires a new cluster with empty storage; schema-3 volumes
+and backups cannot be opened by the RC.7 binary.
 
 ## Overview
 

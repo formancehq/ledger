@@ -394,8 +394,7 @@ number changes.
 
 For `RevertReversePostingOrder`, the leader activates it only after every
 current member advertises support; marked reverts wait for that activation.
-RC.5 to RC.6 has an approved storage break and cannot roll one member at a
-time. Follow the [RC upgrade runbook](../../../../ops/upgrades.md#rc5-to-rc6-account-incarnation-storage-break).
+RC.6 to RC.7 requires fresh storage. Follow the [RC upgrade runbook](../../../../ops/upgrades.md#rc6-to-rc7-account-incarnation-storage-break).
 Other incompatible features may require a stopped upgrade as listed in the
 runbook. An old
 leader cannot be made safe by upgrading only the other nodes when a stopped

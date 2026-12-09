@@ -119,8 +119,8 @@ A submitted proposal's outcome is never retried by this path.
 ## Durability and migration
 
 This section describes the RC.4 to RC.5 conversion performed by the RC.5
-binary. The RC.6 binary no longer carries that converter and requires storage
-schema 4 on boot. See the [RC.5 to RC.6 storage break](../../../../ops/upgrades.md#rc5-to-rc6-account-incarnation-storage-break).
+binary. The RC.7 binary no longer carries that converter and requires storage
+schema 4 on boot. See the [RC.6 to RC.7 storage break](../../../../ops/upgrades.md#rc6-to-rc7-account-incarnation-storage-break).
 
 Storage schema 3 is a mandatory stopped upgrade from schema 2. Before recovery,
 workers or listeners start, ValidateOrPersistConfig checks schema and identity,

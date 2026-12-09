@@ -161,7 +161,15 @@ func validateRCUpgrade(target string, sts *appsv1.StatefulSet) error {
 		return nil // The accepted target may still be rolling out.
 	}
 	if !rcCandidate(target) {
-		return nil // Non-RC targets are outside this rule.
+		// A moving tag can resolve to RC.7, bypassing the explicit RC check.
+		sourceRC, err := parseRCVersion(source)
+		if err == nil && sourceRC.version.Major() == 3 && sourceRC.version.Minor() == 0 &&
+			sourceRC.version.Patch() == 0 && sourceRC.ordinal == 6 &&
+			requiresPinnedUpgradeTarget(source, target, []string{"v3.0.0-rc.7"}) {
+			return fmt.Errorf("cannot verify the RC.7 storage boundary from %s to image tag %q; pin a canonical version tag", source, target)
+		}
+
+		return nil
 	}
 	targetRC, err := parseRCVersion(target)
 	if err != nil {
@@ -179,8 +187,8 @@ func validateRCUpgrade(target string, sts *appsv1.StatefulSet) error {
 		return fmt.Errorf("unsupported RC upgrade %s -> %s: only the immediately next RC in the same release line is allowed", source, target)
 	}
 	if sourceRC.version.Major() == 3 && sourceRC.version.Minor() == 0 && sourceRC.version.Patch() == 0 &&
-		sourceRC.ordinal == 5 && targetRC.ordinal == 6 {
-		return fmt.Errorf("unsupported RC upgrade %s -> %s: RC.6 requires storage schema 4 and cannot open RC.5 volumes; provision a new cluster with empty storage", source, target)
+		sourceRC.ordinal == 6 && targetRC.ordinal == 7 {
+		return fmt.Errorf("unsupported RC upgrade %s -> %s: RC.7 requires storage schema 4 and cannot open RC.6 volumes; provision a new cluster with empty storage", source, target)
 	}
 	if !rolloutConverged(sts) {
 		return fmt.Errorf("cannot upgrade %s -> %s until the current StatefulSet rollout is complete", source, target)
