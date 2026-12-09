@@ -46,6 +46,7 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		name           string
 		basePaths      []string
 		paths          []string
+		deletedPath    string
 		renames        [][2]string
 		leaveUntracked bool
 		expected       []string
@@ -59,6 +60,12 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			name:     "dashboard source only",
 			paths:    []string{"misc/devenv/monitoring-dashboards/jsonnet/main.jsonnet"},
 			expected: []string{"test-dashboards", "agent-check"},
+		},
+		{
+			name:        "deleted dashboard source still requires dashboard validation",
+			basePaths:   []string{"misc/devenv/monitoring-dashboards/jsonnet/sections/old.libsonnet"},
+			deletedPath: "misc/devenv/monitoring-dashboards/jsonnet/sections/old.libsonnet",
+			expected:    []string{"test-dashboards", "agent-check"},
 		},
 		{
 			name:     "dashboard asset only",
@@ -198,6 +205,9 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 
 			for _, path := range testCase.paths {
 				writeTestFile(t, repository, path)
+			}
+			if testCase.deletedPath != "" {
+				runGit(t, repository, "rm", "--", testCase.deletedPath)
 			}
 			for _, rename := range testCase.renames {
 				destination := filepath.Join(repository, filepath.FromSlash(rename[1]))

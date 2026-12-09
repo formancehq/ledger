@@ -86,6 +86,8 @@ Run the installed Git hooks from outside direnv when checking local validation
 reachability. Commit Go and YAML fixtures, then push to a local bare remote
 with the hook tools absent from the outer `PATH`. The hooks must load the
 pinned tools and preserve failures from the underlying commands.
+Trace hook installation through `.envrc` and the pinned tools through
+`flake.nix` and `scripts/git-hook-tool`.
 
 Staged Jsonnet inputs and rendered dashboards select `test-dashboards` in the
 Git commit hook. Git hooks do not receive deleted paths; test the PR selector
@@ -94,6 +96,9 @@ limited to dashboard sources or outputs, the selector runs `test-dashboards`
 directly. If another path requires `just pre-commit` or the full fallback, the
 same recipe runs through full normalization. The `Dirty` job continues to
 run `just pre-commit` on every applicable CI run.
+Exercise `generate-dashboards` with a warm vendor directory and changes to
+each dependency input. The output must use the newly installed dependency,
+and a second run with unchanged inputs must reuse the vendor directory.
 
 ## Focused Go validation
 

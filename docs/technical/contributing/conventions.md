@@ -102,8 +102,9 @@ If the generation hook updates files, review and stage them before retrying
 the commit.
 
 The dashboard hook runs `just test-dashboards` when you stage Jsonnet inputs
-or generated dashboards. Review and stage any updated outputs before retrying
-the commit.
+or generated dashboards. Generation refreshes its local Jsonnet dependencies
+when the dependency manifest or lockfile changes. Review and stage any
+updated outputs before retrying the commit.
 
 Git pre-commit hooks do not receive deleted files. Run
 `just generate-proto lint-proto` after deleting a schema and

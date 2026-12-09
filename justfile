@@ -19,10 +19,18 @@ generate-dashboards:
     #!/usr/bin/env bash
     set -euo pipefail
     cd misc/devenv/monitoring-dashboards
-    if [ ! -d jsonnet/vendor ]; then
-        echo "==> jb install (fetching grafonnet)"
-        (cd jsonnet && jb install)
-    fi
+    (
+        cd jsonnet
+        installed=vendor/.ledger-inputs
+        if ! cmp -s jsonnetfile.json "$installed/jsonnetfile.json" ||
+            ! cmp -s jsonnetfile.lock.json "$installed/jsonnetfile.lock.json"; then
+            echo "==> jb install (fetching grafonnet)"
+            rm -rf vendor
+            jb install
+            mkdir -p "$installed"
+            cp jsonnetfile.json jsonnetfile.lock.json "$installed/"
+        fi
+    )
     echo "==> jsonnet -m config/dashboards jsonnet/main.jsonnet"
     rm -f config/dashboards/ledger-metrics*.json
     jsonnet -m config/dashboards -J jsonnet/vendor jsonnet/main.jsonnet
