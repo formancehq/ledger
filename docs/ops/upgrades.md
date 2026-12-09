@@ -103,6 +103,25 @@ formats RC.7 can restore, the operator procedure, and the rollback boundary.
 After a fresh-storage cutover, rollback to RC.6 requires retained RC.6 volumes
 and RC.6 binaries.
 
+### Ledger KV rollout
+
+Ledger KV is introduced after RC.6. It adds a Pebble keyspace and new Raft and
+audit variants without rewriting existing records. No KV backfill is needed.
+The HTTP and gRPC operations are additive and the gRPC revision remains 40.
+
+Follow the [RC.7 cutover policy](#one-time-compatibility-break-in-rc7) for the
+release as a whole. Stop all RC.6 voters before enabling KV: they cannot apply
+PutKV or DeleteKV orders. If the release uses fresh volumes, keep the RC.6
+volumes for rollback and do not restore RC.6 data through an unvalidated path.
+Any release procedure that keeps RC.6 state must separately validate replay
+and CheckStore with non-empty source state before enabling KV. Once a KV order
+commits, use forward recovery for volumes containing that order.
+
+For an existing cluster whose committed policy predates KV, the default limit
+is 4 KiB per value. To publish configured limits, set the desired KV limits
+and advance the cluster policy revision. Check the effective policy through
+Discovery before admitting KV writes.
+
 ### Account-by-asset index after RC.5
 
 `has asset` lists the accounts that hold a volume cell of the asset, in any

@@ -339,6 +339,8 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		BloomLedgerMetadata         any    `json:"bloomLedgerMetadata,omitempty,omitzero"`
 		BloomPreparedQueries        any    `json:"bloomPreparedQueries,omitempty,omitzero"`
 		BloomIndexes                any    `json:"bloomIndexes,omitempty,omitzero"`
+		KvMaxKeyBytes               uint64 `json:"kvMaxKeyBytes"`
+		KvMaxValueBytes             uint64 `json:"kvMaxValueBytes"`
 	}{
 		Revision:                    x.Revision,
 		IdempotencyTtlMicros:        x.IdempotencyTtlMicros,
@@ -378,6 +380,8 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		BloomLedgerMetadata:  x.BloomLedgerMetadata,
 		BloomPreparedQueries: x.BloomPreparedQueries,
 		BloomIndexes:         x.BloomIndexes,
+		KvMaxKeyBytes:        x.KvMaxKeyBytes,
+		KvMaxValueBytes:      x.KvMaxValueBytes,
 	})
 }
 
