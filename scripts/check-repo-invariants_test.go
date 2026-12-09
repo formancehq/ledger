@@ -1,10 +1,188 @@
 package main
 
 import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/ledger/v3/scripts/internal/testenv"
 )
+
+func TestDocIssueKeys(t *testing.T) {
+	t.Parallel()
+
+	const arch = "docs/technical/architecture/overview.md"
+
+	tests := []struct {
+		name       string
+		path       string
+		source     string
+		exceptions string
+		want       [][2]int
+	}{
+		{
+			name:   "prose links and multiple keys",
+			path:   "docs/guide.md",
+			source: "SHA-256, UTF-8, RFC-0013, XEN-1.\nUse EN-123 and SEC-45.\nhttps://tracker.example/browse/STRIX-67\n",
+			want:   [][2]int{{2, 5}, {2, 16}, {3, 32}},
+		},
+		{
+			name:       "legacy budget is per key and counts repetitions",
+			path:       "docs/technical/audits/example.json",
+			source:     `["EN-1","EN-1","EN-2"]`,
+			exceptions: "EN-1",
+			want:       [][2]int{{1, 10}, {1, 17}},
+		},
+		{
+			name:       "headings cannot use a legacy allowance",
+			path:       arch,
+			source:     "# Retry (EN-1)\n\nDrain (EN-1)\n-----------\n\nHistorical reference EN-1.\n",
+			exceptions: "EN-1",
+			want:       [][2]int{{1, 10}, {3, 8}},
+		},
+		{
+			name:       "multiline and quoted headings cannot use a legacy allowance",
+			path:       arch,
+			source:     "Trace EN-1\nfor every ledger\n================\n\n> ## Retry EN-1\n",
+			exceptions: "EN-1",
+			want:       [][2]int{{1, 7}, {5, 12}},
+		},
+		{
+			name:       "headings in nested lists and quotes",
+			path:       arch,
+			source:     "- > ## Retry EN-1\n\n- - ## Drain EN-2\n\n> - Snapshot EN-3\n>   after a restart\n>   ===============\n",
+			exceptions: "EN-1 EN-2 EN-3",
+			want:       [][2]int{{1, 14}, {3, 14}, {5, 14}},
+		},
+		{
+			name:       "quoted multiline heading with omitted quote marker",
+			path:       arch,
+			source:     "> Tracing\nretry EN-1\n> -----\n",
+			exceptions: "EN-1",
+			want:       [][2]int{{2, 7}},
+		},
+		{
+			name:       "historical code samples keep their allowance",
+			path:       arch,
+			source:     "````bash\n```\n> # EN-1\n# EN-2\n````\n\n> ~~~sh\n> # EN-3\n> ~~~\n\n# EN-1\n",
+			exceptions: "EN-1 EN-2 EN-3",
+			want:       [][2]int{{11, 3}},
+		},
+		{
+			name:       "closing fence needs a contiguous run of delimiters",
+			path:       arch,
+			source:     "~~~sh\n~~~ ~~~\n# Historical reference EN-1\n~~~\n",
+			exceptions: "EN-1",
+		},
+		{
+			name:       "a fence inside an HTML comment cannot hide the next heading",
+			path:       arch,
+			source:     "<!--\n```\n-->\n# Retry EN-1\n",
+			exceptions: "EN-1",
+			want:       [][2]int{{4, 9}},
+		},
+		{
+			name:       "fences inside HTML blocks cannot hide subsequent headings",
+			path:       arch,
+			source:     "<Pre>\n```\n</pRE>\n# Retry EN-1\n\n<div>\n~~~\n</div>\n\n# Drain EN-2\n",
+			exceptions: "EN-1 EN-2",
+			want:       [][2]int{{4, 9}, {10, 9}},
+		},
+		{
+			name:       "any raw HTML end marker closes the Markdown block",
+			path:       arch,
+			source:     "<script>\nconst template = \"</pre>\";\n# Retry EN-1\n",
+			exceptions: "EN-1",
+			want:       [][2]int{{3, 9}},
+		},
+		{
+			name:   "descriptive headings and PR numbers",
+			path:   arch,
+			source: "# Retry behavior\n\nSee PR #123 and RFC-0013.\n",
+		},
+		{
+			name:   "changelog preserves release traceability",
+			path:   "docs/releases/changelog.md",
+			source: "Fixed EN-123.\n",
+		},
+		{
+			name:   "out of scope",
+			path:   "README.md",
+			source: "See JIRA-123.\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var positions [][2]int
+			if isIssueKeyDoc(tt.path) {
+				for _, item := range findDocIssueKeys(tt.path, []byte(tt.source), tt.exceptions) {
+					require.Equal(t, tt.path, item.path)
+					positions = append(positions, [2]int{item.line, item.column})
+				}
+			}
+			require.Equal(t, tt.want, positions)
+		})
+	}
+}
+
+func TestDocIssueKeysCommand(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	binary := filepath.Join(root, "check-repo-invariants")
+	output, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".").CombinedOutput()
+	require.NoError(t, err, "%s", output)
+
+	run := func(name string, args ...string) ([]byte, error) {
+		cmd := testenv.Command(t, name, args...)
+		cmd.Dir = root
+
+		return cmd.CombinedOutput()
+	}
+	output, err = run("git", "init", "--quiet")
+	require.NoError(t, err, "%s", output)
+
+	fixture, err := os.OpenRoot(root)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, fixture.Close()) })
+	write := func(path string, contents []byte) {
+		require.NoError(t, fixture.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, fixture.WriteFile(path, contents, 0o644))
+	}
+	// The full mode must pass its unrelated inventory checks on this fixture.
+	for _, path := range []string{rootGoMod, workloadGoMod, rootDockerfile, workloadDocker} {
+		source, err := os.ReadFile(filepath.Join("..", path))
+		require.NoError(t, err)
+		write(path, source)
+	}
+	write(strictSometimesScript, []byte("STRICT_SOMETIMES='[]'\n"))
+	write(justfilePath, []byte(armedCoverageRecipe+":\n    go test ./internal/...\n\n"+
+		modelWorkloadRecipe+":\n    "+modelWorkloadRecipeBody+"\n"))
+	write(fuzzRunnerInventoryPath, []byte("./ FuzzFixture\n"))
+	write("fixture_test.go", []byte("package fixture\nimport \"testing\"\nfunc FuzzFixture(f *testing.F) {}\n"))
+
+	const doc = "docs/technical/architecture/subsystems/api/ledger-info.md"
+	for _, mode := range [][]string{nil, {"--doc-issue-keys"}} {
+		write(doc, []byte("> ## Retry EN-1635\n"))
+		output, err = run(binary, mode...)
+		exitErr, ok := errors.AsType[*exec.ExitError](err)
+		require.True(t, ok, "mode %v: got %v: %s", mode, err, output)
+		require.Equal(t, 1, exitErr.ExitCode(), "%s", output)
+		require.Contains(t, string(output), doc+":1:12: ERROR: remove issue key EN-1635")
+
+		write(doc, []byte("> ## Retry behavior\n\n```sh\n# Historical reference EN-1635\n```\n"))
+		output, err = run(binary, mode...)
+		require.NoError(t, err, "mode %v: %s", mode, output)
+		require.Contains(t, string(output), "check-repo-invariants: PASS")
+	}
+}
 
 func TestCheckGoSourceDetectsImportedCallsWithoutTextFalsePositives(t *testing.T) {
 	t.Parallel()

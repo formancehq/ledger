@@ -22,12 +22,17 @@ type finding struct {
 
 func main() {
 	fuzzInventoryOnly := len(os.Args) == 2 && os.Args[1] == "--fuzz-inventory"
-	if len(os.Args) > 1 && !fuzzInventoryOnly {
-		fmt.Fprintln(os.Stderr, "usage: check-repo-invariants [--fuzz-inventory]")
+	docIssueKeysOnly := len(os.Args) == 2 && os.Args[1] == "--doc-issue-keys"
+	if len(os.Args) > 1 && !fuzzInventoryOnly && !docIssueKeysOnly {
+		fmt.Fprintln(os.Stderr, "usage: check-repo-invariants [--fuzz-inventory | --doc-issue-keys]")
 		os.Exit(2)
 	}
 
-	files, err := repositoryFiles()
+	var pathspec []string
+	if docIssueKeysOnly {
+		pathspec = []string{"docs/"}
+	}
+	files, err := repositoryFiles(pathspec...)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "check-repo-invariants: listing repository files: %v\n", err)
 		os.Exit(1)
@@ -36,6 +41,10 @@ func main() {
 	failed := false
 
 	if !fuzzInventoryOnly {
+		failed = checkDocIssueKeys(files)
+	}
+
+	if !fuzzInventoryOnly && !docIssueKeysOnly {
 		for _, path := range files {
 			findings, err := checkFile(path)
 			if err != nil {
@@ -54,7 +63,7 @@ func main() {
 
 	// One guard for every whole-repository check: a second block invites the
 	// next check to be added to only one of them and skip its gate here.
-	if !fuzzInventoryOnly {
+	if !fuzzInventoryOnly && !docIssueKeysOnly {
 		for _, check := range []struct {
 			subject string
 			run     func() ([]finding, error)
@@ -77,14 +86,16 @@ func main() {
 		}
 	}
 
-	fuzzFindings, err := checkFuzzInventory(files)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "check-repo-invariants: checking fuzz inventory: %v\n", err)
-		failed = true
-	} else {
-		for _, item := range fuzzFindings {
-			printFinding(item)
+	if !docIssueKeysOnly {
+		fuzzFindings, err := checkFuzzInventory(files)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "check-repo-invariants: checking fuzz inventory: %v\n", err)
 			failed = true
+		} else {
+			for _, item := range fuzzFindings {
+				printFinding(item)
+				failed = true
+			}
 		}
 	}
 
@@ -100,8 +111,9 @@ func printFinding(item finding) {
 	fmt.Printf("%s:%d:%d: ERROR: %s\n", item.path, item.line, item.column, item.message)
 }
 
-func repositoryFiles() ([]string, error) {
-	cmd := exec.Command("git", "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+func repositoryFiles(pathspec ...string) ([]string, error) {
+	args := append([]string{"ls-files", "--cached", "--others", "--exclude-standard", "-z", "--"}, pathspec...)
+	cmd := exec.Command("git", args...) // #nosec G204 -- Pathspecs are fixed by the checker and follow the option terminator.
 
 	output, err := cmd.Output()
 	if err != nil {

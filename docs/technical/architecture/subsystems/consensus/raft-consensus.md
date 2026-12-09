@@ -964,7 +964,7 @@ The system can pipeline requests:
 - Send multiple `AppendEntries` before receiving confirmations
 - Limited by `MaxInflightMsgs`
 
-### Why v3 has no `leader` read selector (EN-1946)
+### Why v3 has no `leader` read selector
 
 The product requirement is one predictable default for every non-stale live
 read: the serving node must confirm a quorum-backed horizon before it opens the

@@ -122,7 +122,7 @@ results cannot estimate the gain from an end-to-end v2 conversion. A decision
 to migrate requires isolated repeated measurements on representative production
 request/response shapes, including amd64, and the complete compatibility gates.
 
-## Fixture after EN-2779
+## Fixture with option-aware projections
 
 The measurements and opaque-boundary observation above describe the recorded
 historical revision. EN-2779 adds option-aware `MarshalJSONTo` projections, so

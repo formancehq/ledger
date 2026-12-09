@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if [[ "${1:-}" == "--fuzz-inventory" ]]; then
+if [[ "${1:-}" == "--fuzz-inventory" || "${1:-}" == "--doc-issue-keys" ]]; then
     exec go run ./scripts "$@"
 fi
 

@@ -63,7 +63,7 @@ log replay. The historical authenticity of operational policy is outside
 business-audit verification. Backup access control and artifact integrity
 remain required.
 
-### Audit-key root of trust (EN-2479)
+### Audit-key root of trust
 
 `ZoneGlobal/SubGlobAuditKey` is a 32-byte governance secret, not a derived
 business projection. It selects the authentication key for the audit chain, so
@@ -147,7 +147,7 @@ and numeric ledger ID are not yet covered by this policy pass. Read-time metadat
 and mirror progress are not persisted policy fields. Verification changes no
 stored format, restore classification or committed-entry semantics.
 
-### Technical execution metadata is excluded from the audit business-intent hash (EN-1558)
+### Technical execution metadata is excluded from the audit business-intent hash
 
 `AuditItem.serialized_order` stores the audit-bound bytes of the order — the
 order with its `OrderTechnical` sub-message (`coverage_bits`,

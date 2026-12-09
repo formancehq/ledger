@@ -404,7 +404,7 @@ All Pebble keys start with a zone byte that groups data by access pattern:
 
 See [Storage Drivers](storage-drivers.md) for the complete key schema.
 
-### Decision record — permanent history (EN-1945)
+### Decision record — permanent history
 
 History is permanent: every log, audit entry/item, and applied proposal stays
 in the main store for the life of the bucket. An earlier design segmented

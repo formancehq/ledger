@@ -1,6 +1,6 @@
 # Service gRPC protocol compatibility
 
-## Requirement and decision (EN-1851)
+## Requirement and decision
 
 [EN-1851](https://formance-team.atlassian.net/browse/EN-1851) requires detecting
 an incompatible `ledgerctl` before it executes a business operation. Before

@@ -139,6 +139,18 @@ The PR command selects applicable normalization and focused tests from the
 exact diff. Use `bash scripts/agent-check-full` only as an explicit broad
 fallback. See [Local validation](local-validation.md).
 
+Use a descriptive name for a change in repository documentation; keep ticket
+references in the PR or tracker. The repository invariant checker scans text
+files under `docs/` for the configured tracker prefixes. It reports the file,
+line, and column. The scan includes examples and links. Changelogs named
+`CHANGELOG.md` can retain ticket references for release history.
+
+The [historical exceptions](../../../scripts/doc-issue-key-exceptions.txt)
+allow only the recorded count of each key in each file. Remove the matching
+exception when cleaning up a historical reference. Architecture and decision
+record headings cannot reuse those exceptions. Run the focused check with
+`just doc-issue-keys-check`; `just pre-commit` runs it automatically.
+
 ## Dependency Injection with fx
 
 The application uses Uber's `fx` for dependency injection, following the same patterns as `github.com/formancehq/ledger`.
