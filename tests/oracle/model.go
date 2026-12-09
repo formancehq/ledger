@@ -942,8 +942,11 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 
 	for i, req := range bulk.Requests {
 		// A forwarded order was never prepared: reaching it fails the batch,
-		// after any earlier order's rejection and before its own skip matching.
-		if admission.forwarded[i] {
+		// after any earlier order's rejection. One that can skip on its
+		// transaction reference first goes through the ledger checks and the
+		// reference check below.
+		forwardedCreate := admission.forwarded[i] && skipsOnReference(req)
+		if admission.forwarded[i] && !forwardedCreate {
 			return ApplyResult{Reason: domain.ErrReasonPreloadUnavailable, State: g, Orders: append(orders, OrderResult{Reason: domain.ErrReasonPreloadUnavailable})}
 		}
 
@@ -999,7 +1002,21 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		orderCells := map[VolumeKey]bool{}
 
 		beforeOrder := ls
-		oc := ls.applyOne(req, orderCells, batchInitialTxCount[name])
+
+		var oc OrderResult
+		ct := req.GetApply().GetAction().GetCreateTransaction()
+		referenceFree := !ls.txByRef.Has(ct.GetReference())
+		if plan, replanned := admission.replanned[i]; replanned && referenceFree {
+			// Admission forwarded this order's planning failure. Its reference
+			// is free, so the FSM re-plans the script in place of running it.
+			oc = OrderResult{Reason: ls.replan(ct, plan)}
+		} else if forwardedCreate && referenceFree {
+			return ApplyResult{Reason: domain.ErrReasonPreloadUnavailable, State: g, Orders: append(orders, OrderResult{Reason: domain.ErrReasonPreloadUnavailable})}
+		} else {
+			// A forwarded create whose reference is taken fails on it here,
+			// before its script, and is skipped below.
+			oc = ls.applyOne(req, orderCells, batchInitialTxCount[name])
+		}
 		if !oc.OK && slices.Contains(req.GetApply().GetSkippableReasons(), domain.ReasonCode(oc.Reason)) {
 			ls = beforeOrder
 			orderCells = map[VolumeKey]bool{}
