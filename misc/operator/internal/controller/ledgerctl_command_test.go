@@ -149,6 +149,13 @@ func TestLedgerctlCommandClaimsOnlyCommandScopes(t *testing.T) {
 		{[]string{"ledgers", "get", "--json", "--", "orders"}, []string{"ledger:ReadLedger"}},
 		// A ledger named "--index" after the terminator is not the flag.
 		{[]string{"ledgers", "create", "--", "--index"}, []string{"ledger:WriteLedger"}},
+		// Flag-shaped values of value flags are not flags.
+		{[]string{"ledgers", "create", "--mode", "mirror", "--mirror-ledger-name", "--index", "--", "orders"}, []string{"ledger:WriteLedger"}},
+		{[]string{"ledgers", "create", "--mirror-ledger-name=--index", "--", "orders"}, []string{"ledger:WriteLedger"}},
+		{[]string{"ledgers", "create", "--mirror-ledger-name", "--index", "--index", "reference", "--", "orders"}, []string{"ledger:WriteLedger", "ledger:WriteIndexes"}},
+		{[]string{"indexes", "list", "--ledger", "--creation-key-prefix", "--json"}, []string{"ledger:ReadIndexes"}},
+		// A boolean flag does not consume the next argument.
+		{[]string{"indexes", "list", "--json", "--creation-key-prefix", "p", "--ledger", "orders"}, []string{"ledger:ReadIndexes", "ledger:ReadAudit"}},
 		{[]string{"ledgers", "create", "--idempotency-key", "k", "--", "orders"}, []string{"ledger:WriteLedger"}},
 		{[]string{"ledgers", "create", "--index", "reference", "--", "orders"}, []string{"ledger:WriteLedger", "ledger:WriteIndexes"}},
 		{[]string{"ledgers", "create", "--index=reference", "--index", "account", "--", "orders"}, []string{"ledger:WriteLedger", "ledger:WriteIndexes"}},
@@ -160,6 +167,39 @@ func TestLedgerctlCommandClaimsOnlyCommandScopes(t *testing.T) {
 	} {
 		command := mustLedgerctlCommand(t, "addr:8888", tlsModeDisabled, tc.args...)
 		require.Equal(t, tc.want, tokenScopes(t, command[2]), "%v", tc.args)
+	}
+}
+
+// Mirror source ledger names come from the Ledger spec and may look like a
+// flag. Scopes follow the arguments the operator actually builds.
+func TestLedgerctlCreateScopesFollowBuiltArguments(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		indexes *ledgerv1alpha1.LedgerIndexesSpec
+		want    []string
+	}{
+		{name: "no indexes", want: []string{"ledger:WriteLedger"}},
+		{
+			name:    "with indexes",
+			indexes: &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}},
+			want:    []string{"ledger:WriteLedger", "ledger:WriteIndexes"},
+		},
+	} {
+		ledger := newLedger("test", "default", "cluster", "orders")
+		ledger.Spec.Mode = "mirror"
+		ledger.Spec.Indexes = tc.indexes
+		ledger.Spec.MirrorSource = &ledgerv1alpha1.MirrorSourceSpec{
+			LedgerName: "--index",
+			HTTP:       &ledgerv1alpha1.HTTPMirrorSource{BaseURL: "https://source.example.com"},
+		}
+		args, err := newTestLedgerReconciler().buildCreateArgs(context.Background(), ledger)
+		require.NoError(t, err, tc.name)
+		require.Contains(t, args, "--index", tc.name)
+
+		scopes, err := ledgerctlScopes(args)
+		require.NoError(t, err, tc.name)
+		require.Equal(t, tc.want, scopes, tc.name)
 	}
 }
 
