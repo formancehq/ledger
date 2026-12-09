@@ -114,7 +114,7 @@ wait_statefulset() {
 }
 pvc_ids() {
   k get pvc -o json | jq -r --arg name "$statefulset" \
-    '.items[] | select(.metadata.name | contains($name)) | .metadata.name + " " + .metadata.uid' | sort
+    '.items[] | select(.metadata.name | test("^(wal|data)-" + $name + "-[0-9]+$")) | .metadata.name + " " + .metadata.uid' | sort
 }
 record_raft() {
   local phase="$1" ordinal
@@ -286,6 +286,73 @@ patch="$(jq -n --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE
   '{spec:{image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}')"
 k patch cluster "$cluster" --type=merge -p "$patch"
 echo "requested operator rollout $source_image -> $target_image"
+
+if [ "$UPGRADE_ROLLOUT" = fresh ]; then
+  trap 'echo "fresh cutover assertion failed at line $LINENO" >&2' ERR
+  # Verify the rejection on the populated source before suspending it.
+  deadline=$(( $(date +%s) + 60 ))
+  until k get cluster "$cluster" -o json | jq -e '
+    .metadata.generation as $generation |
+    any(.status.conditions[]?;
+      .type == "ConfigValid" and .status == "False" and
+      .observedGeneration == $generation and
+      (.message | contains("requires storage schema 4")))' >/dev/null; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo 'in-place RC.7 was not rejected' >&2; exit 1; }
+    sleep 2
+  done
+  [ "$(k get statefulset "$statefulset" -o json | jq -r '.spec.template.spec.containers[] | select(.name == "ledger") | .image')" = "$source_image" ]
+  [ "$(pvc_ids)" = "$before_pvcs" ]
+  check_data "$before"
+
+  source_cluster="$cluster"
+  source_sts="$statefulset"
+  source_cluster_id="$(k get cluster "$source_cluster" -o jsonpath='{.spec.clusterID}')"
+  [ -n "$source_cluster_id" ]
+  k patch cluster "$source_cluster" --type=merge -p "$(jq -n \
+    --arg repository "$UPGRADE_SOURCE_REPOSITORY" --arg tag "$UPGRADE_SOURCE_TAG" \
+    '{spec:{disabled:true,image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}')"
+  k wait "cluster/$source_cluster" --for=jsonpath='{.status.phase}'=Suspended --timeout=5m
+  [ "$(k get pods -l "app.kubernetes.io/instance=$source_cluster" -o name)" = "" ]
+  [ "$(pvc_ids)" = "$before_pvcs" ]
+  printf '%s\n' "$before_pvcs" > "$UPGRADE_EVIDENCE_DIR/source-pvcs.txt"
+  echo 'RC.6 is suspended on its original claims'
+
+  cluster=upgrade-cluster-rc7
+  statefulset="ledger-$cluster"
+  [ -z "$(pvc_ids)" ]
+  jq -n --arg name "$cluster" --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE_TARGET_TAG" '
+    {apiVersion:"ledger.formance.com/v1alpha1",kind:"Cluster",metadata:{name:$name},
+     spec:{replicas:3,image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}' | k apply -f -
+  wait_statefulset
+  k rollout status "statefulset/$statefulset" --timeout=10m
+  wait_consistent
+  [ "$(k get cluster "$cluster" -o jsonpath='{.spec.clusterID}')" != "$source_cluster_id" ]
+  # Match all six exact PVC names. The source name is a prefix of the target.
+  for ordinal in 0 1 2; do
+    k get pod "$(pod "$ordinal")" -o json | jq -e --arg image "$target_image" --arg id "$UPGRADE_TARGET_IMAGE_ID" '
+      any(.spec.containers[]; .name == "ledger" and .image == $image) and
+      any(.status.containerStatuses[]; .name == "ledger" and (.imageID | contains($id)) and .ready)' >/dev/null
+    for volume in data wal; do
+      source_uid="$(k get pvc "$volume-$source_sts-$ordinal" -o jsonpath='{.metadata.uid}')"
+      target_uid="$(k get pvc "$volume-$statefulset-$ordinal" -o jsonpath='{.metadata.uid}')"
+      [ -n "$target_uid" ]
+      [ "$source_uid" != "$target_uid" ]
+      grep -Fxq -- "$volume-$source_sts-$ordinal $source_uid" <<<"$before_pvcs"
+    done
+  done
+  pvc_ids > "$UPGRADE_EVIDENCE_DIR/target-pvcs.txt"
+  [ "$(k get pods -l "app.kubernetes.io/instance=$source_cluster" -o name)" = "" ]
+  cli 0 ledgers list --json | jq -e --arg name "$ledger" '[.. | strings | select(. == $name)] | length == 0' >/dev/null
+  cli 0 ledgers create "$ledger" --idempotency-key "$ledger-rc7"
+  cli 0 transactions create --ledger "$ledger" --posting world,bank,200,USD --reference after-cutover
+  wait_consistent
+  after="$(account 0)"
+  jq -e '.address == "bank" and any(.volumes[]; .asset == "USD" and .volumes.balance == "200")' <<<"$after" >/dev/null
+  check_data "$after"
+  record_raft after
+  echo 'RC.7 fresh-storage cutover passed'
+  exit 0
+fi
 
 deadline=$(( $(date +%s) + 600 ))
 if [ "$UPGRADE_ROLLOUT" = rolling ]; then

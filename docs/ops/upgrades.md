@@ -103,6 +103,35 @@ formats RC.7 can restore, the operator procedure, and the rollback boundary.
 After a fresh-storage cutover, rollback to RC.6 requires retained RC.6 volumes
 and RC.6 binaries.
 
+### RC.6 to RC.7 account-incarnation storage break
+
+Account incarnations require storage schema 4. RC.7 rejects RC.6 schema-3 data
+directories and backups. For recovery on RC.7, take and verify a new
+schema-4 checkpoint backup after the cutover. The cutover discards the old
+cluster's business data, audit history, and Raft state from the active cluster.
+
+1. Stop routing client writes to RC.6 and record its image and WAL/data PVCs.
+   Keep the RC.6 Cluster and its claims for rollback.
+2. Set `spec.disabled: true` on the RC.6 Cluster. Wait for
+   `status.phase: Suspended` and confirm that all source Ledger Pods are gone
+   and their claims remain bound. See [reversible suspension](../../misc/operator/README.md#reversible-suspension).
+3. Create a separate Cluster with a new name, a new cluster identity, a pinned
+   RC.7 image, and newly provisioned WAL/data PVCs. Route traffic to it after
+   its voters are ready and a test write can be read back. The Operator rejects
+   an RC.7 image update on the existing RC.6 StatefulSet.
+4. To roll back, stop the RC.7 cluster before resuming the original RC.6
+   Cluster on its retained volumes and image. Writes committed on RC.7 remain
+   in RC.7 storage.
+
+Rehearse the operator procedure with the published RC.6 images and candidate
+commit in a disposable Kind cluster:
+
+```bash
+UPGRADE_TRANSITION=rc6-to-rc7 TARGET_REF=HEAD RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
+```
+
+See the [RC.7 changelog](rc7-changelog.md) for client and protocol effects.
+
 ### Account-by-asset index after RC.5
 
 `has asset` lists the accounts that hold a volume cell of the asset, in any
