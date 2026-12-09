@@ -136,8 +136,8 @@ the relevant bound or source of the data. The root module exempts selected
 rules for fixture permissions, paths, subprocesses, conversions, and random
 data. Checks for embedded credentials, array bounds, and tainted inputs still run on tests.
 
-The development shell provides golangci-lint `v2.15.0+sylr.3` through
-`flake.lock`. Identical packages
+The development shell provides golangci-lint `v2.16.0`, pinned in
+`flake.nix` to the upstream release archive checksums. Identical packages
 share cache entries across worktrees; current-module issue positions are stored
 relative to the module and rebased to the consuming checkout on load. A
 payload-format salt excludes the unsafe v2.12.2 entries, which stored absolute

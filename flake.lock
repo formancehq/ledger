@@ -74,24 +74,7 @@
       "inputs": {
         "nixpkgs": "nixpkgs",
         "nixpkgs-unstable": "nixpkgs-unstable",
-        "nur": "nur",
-        "sylr-nur": "sylr-nur"
-      }
-    },
-    "sylr-nur": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1796315547,
-        "narHash": "sha256-HNSJsvLYe7pfcWjVy7Aa0zT0VwzbSO9e4hXFpqW20Tg=",
-        "owner": "sylr",
-        "repo": "nur-packages",
-        "rev": "ea464d4ff17b716eb1f0f5a1da576cfbd75cf2ef",
-        "type": "github"
-      },
-      "original": {
-        "owner": "sylr",
-        "repo": "nur-packages",
-        "type": "github"
+        "nur": "nur"
       }
     }
   },
