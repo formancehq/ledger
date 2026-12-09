@@ -787,13 +787,14 @@ on failure, which must run in the test goroutine. Return a boolean from
 `assert.NoError(collect, err)` in `EventuallyWithT` to record the failed
 attempt and preserve its diagnostic.
 
-`just lint` and `just pre-commit` check inline Testify callbacks in Git-visible
+`just lint` and `just pre-commit` check inline Testify polling callbacks in Git-visible
 `_test.go` files, including in nested modules and behind build tags. The check
 flags package-qualified `require` calls that pass a test variable captured
-from outside the callback. It accepts the callback's own `CollectT` and does
-not follow named callbacks, helper calls, assertion methods, or aliases
-assigned within the callback. The pinned `testifylint` does not check these
-polling callbacks.
+from outside the callback. It accepts the callback's own `CollectT` and
+assertions on the same test inside an inline cleanup registered on a
+parameter declared as `*testing.T`, `*testing.B`, or `*testing.F`. It does not follow
+named callbacks, helper calls, assertion methods, or aliases assigned within
+the callback. The pinned `testifylint` does not check these polling callbacks.
 
 ### Use `testing/synctest` for time-dependent unit tests
 

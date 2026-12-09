@@ -51,7 +51,9 @@ changes relative to `HEAD` and untracked files.
 before golangci-lint. The Dirty job reaches it through `just pre-commit`.
 Verify failure propagation with an inline polling callback that calls
 `require.NoError` on the enclosing test, then verify the same check passes
-when the callback uses its own collector.
+when the callback uses its own collector or registers the assertion in a
+cleanup on the enclosing test. An assertion in a new polling callback started
+by that cleanup must still fail validation.
 
 ## Schemathesis execution errors
 
