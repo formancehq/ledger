@@ -2,7 +2,7 @@
 
 **Status**: in force since EN-1242.
 **Owning code**: `internal/infra/plan/`, `internal/infra/state/machine.go` (Preload path), `internal/infra/state/cache_snapshotter.go`, `internal/infra/cache/cache.go` (`AttributeCache.Get`), `internal/infra/attributes/key_store.go` (`KeyStore.Tombstone`).
-**Related invariants**: [#1 (cache is authority)](../../../../AGENTS.md#invariants), [#3 (no Pebble reads on hot path)](../../../../AGENTS.md#invariants), [#6 (every FSM read has a preload)](../../../../AGENTS.md#invariants), [#7 (never silently skip)](../../../../AGENTS.md#invariants), [#9 (never bypass the coverage gate)](../../../../AGENTS.md#invariants).
+**Related invariants**: [Ledger architecture invariants](../../../../AGENTS.md#invariants) 1, 3, 6, 7, and 9.
 
 ## TL;DR
 
