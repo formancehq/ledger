@@ -80,7 +80,9 @@ RC.7 may also break the published API contract, including gRPC and HTTP. No
 client migration plan is required by this exception. The developer introducing
 an API change decides whether to change the gRPC protocol revision. The
 current protocol CI gate still rejects revision changes and unlisted wire
-breaks, so adapt it if the chosen change requires that.
+breaks. Update the check in the PR that introduces the break if needed.
+Revision 40 is expected. Record any revision change and any API breaks that
+ship in the RC.7 changelog.
 RC.8 and later releases must preserve state and the API contract established
 by RC.7, subject to the normal release policy. Never wipe storage implicitly
 at startup.
@@ -348,14 +350,15 @@ supported source releases. Cover affected Pebble records, Raft log and snapshot
 state, backup and restore formats, audit verification, and rebuildable
 projections. Document the upgrade procedure and rollback boundary in the
 release notes. Delay the release if the target cannot read or migrate the source
-state, except for the explicit PR #2600 backup artifact exception above.
+state, except for the explicit PR #2600 backup artifact exception above and the
+[RC.7 fresh-storage cutover](#one-time-compatibility-break-in-rc7).
 
 The upgrade classes below describe existing procedures. RC changes use the
 rolling class when the two binaries can safely coexist. The `rc.3` → `rc.4`
 proposal-payload cutover and `rc.4` → `rc.5` peer-service migration and
 aggregate-totals wire change are explicit operator-required stopped restarts.
 Each requires a durable drain, a full stop, and a complete restart without a
-mixed-version window. Rebuild or restore applies only to the cases listed below.
+mixed-version window. The RC.7 fresh-storage cutover is a separate procedure.
 
 | Class | When it applies | Procedure |
 |-------|-----------------|-----------|
@@ -363,12 +366,16 @@ mixed-version window. Rebuild or restore applies only to the cases listed below.
 | Operator-required stopped restart | An adjacent RC crossing a listed operator boundary; `rc.3` to `rc.4` and `rc.4` to `rc.5` cross one. | Establish an operator-owned drain and verify its durable barrier on every member; retain the existing PVCs, delete the StatefulSet, wait until it and every old Pod are gone, then recreate it with the target image and the same claims. The cluster is unavailable throughout the stop. |
 | Coordinated restart | A separate compatibility line that cannot safely mix binaries. | Enable maintenance mode, wait for every voter to apply the maintenance barrier durably, stop every node, replace all binaries, then restart without a mixed-version window. Preserve or migrate the released data. |
 | Migrate or restore | A separate line with a changed persisted or backup format, or development state before the first RC. | Follow a tested migration or restore a backup supported by the target release. A wipe or external rebuild is permitted only for unsupported pre-RC development state. Verify the complete state before serving writes. |
+| Fresh-storage cutover | RC.6 to RC.7 when the storage exception is used. | Stop the source cluster, initialize the target on fresh volumes, and verify startup and writes. Follow the documented operator procedure and rollback boundary. |
 
-Before publishing an RC update, demonstrate its selected upgrade class from the
+For data-preserving RC upgrades, demonstrate the selected upgrade class from the
 immediately preceding RC binary to the target binary in one cluster, including
 writes, replay, restart, audit verification and non-empty WAL. For a rolling
 release, include leadership transfer. Record source and target builds and the
-results in release validation. If the path fails, fix it before release.
+results in release validation. For the RC.7 fresh-storage cutover, test the
+operator procedure and verify that the target starts on fresh volumes and
+accepts writes. Replay of source WAL or audit history is not required on that
+path. If the selected path fails, fix it before release.
 
 An accepted received snapshot may replace a node's Raft WAL directory while
 retaining the historical `raft/etcd/` path and WAL record format. If a process

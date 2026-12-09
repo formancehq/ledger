@@ -94,12 +94,13 @@ data and separately permits an API break.
 CI enforces the current service wire freeze with
 `PROTOCOL_BASE_SHA=<target-sha> just check-protocol-version`. Today it fails if
 the revision changes or `buf breaking` finds a wire-incompatible change in a
-type reachable from a gated service. A break shipped at revision 40 must be a
+type reachable from a gated service. Outside the RC.7 exception, a break at
+any frozen revision must be a
 [listed wire exception](../architecture/subsystems/api/protocol-compatibility.md#wire-exceptions)
 behind a mandatory stopped upgrade. Run it locally before pushing a `.proto`
 change; review behavior changes separately for client impact outside the RC.7
-exception. If an RC.7 change cannot pass this gate, its implementation must
-adapt the gate.
+exception. Record any revision change and the API breaks shipped in the RC.7
+changelog. Adapt the gate in the PR that introduces the change if needed.
 
 1. Edit the `.proto` file in `misc/proto/`.
 2. Preserve published service and method names, request and response types,

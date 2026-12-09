@@ -9,7 +9,8 @@ with a one-time compatibility exception for `v3.0.0-rc.7`. RC.7 may break the
 persisted storage format and discard business data, audit history, and cluster
 state from RC.1 through RC.6. It need not read or migrate those formats. RC.7
 may also break the published API contract, including gRPC and HTTP. The author
-of an RC.7 API change decides whether to change the protocol revision.
+of an RC.7 API change decides whether to change the protocol revision. List
+breaking API changes and any revision change in the RC.7 changelog.
 From RC.7 onward, preserve released persisted state and the new API contract.
 Outside this exception, changes to behavior or configuration can ship when
 client impact and upgrade steps are documented. Follow

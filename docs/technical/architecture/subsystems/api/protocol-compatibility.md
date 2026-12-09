@@ -460,11 +460,8 @@ and enum numbers so existing clients can call and decode the service. RC.7 may
 break this contract. The author of the RC.7 change decides whether to change
 the protocol revision. From RC.8 through the remaining release candidates,
 keep the revision shipped with RC.7 and preserve its wire contract outside
-the normal wire exception procedure. The current CI gate rejects revision
-changes and unlisted wire breaks. Adapt it if the chosen RC.7 change requires
-that. The
-revision identifies the wire contract; it does not freeze every behavior or
-configuration setting.
+the normal wire exception procedure. Revision 40 is expected for RC.7.
+Record any revision change and the API breaks that ship in the RC.7 changelog.
 
 Outside the RC.7 exception, the author of a service change must identify its
 effect on published clients.
@@ -480,16 +477,14 @@ Documentation-only changes need no client assessment.
 
 ### Wire exceptions
 
-A wire-incompatible change to a gated type can ship at the unchanged revision
+While the revision is frozen, a wire-incompatible change to a gated type can ship at that revision
 only as a listed exception, when breaking decoding for existing clients of
 that type is accepted. The revision gate cannot protect such a change:
 clients built before it pass the gate and misdecode the type, and so does a
 node that receives it from a peer on the other side of the change. During the
 freeze, a revision bump would reject existing clients on every RPC. For RC.7,
-the author chooses whether to keep or change
-the revision. The current gate requires a listed exception for an unchanged
-revision with a wire break; it must be adapted if the chosen RC.7 change does
-not use that mechanism.
+the author chooses whether to keep or change the revision under the one-time
+RC.7 exception.
 
 Through RC.6 and from RC.8 through the remaining release candidates, a listed
 wire exception needs all of the following in the same PR:
@@ -539,8 +534,8 @@ except for the one-time RC.7 reset. See
 ### Automated enforcement
 
 `PROTOCOL_BASE_SHA=<commit> just check-protocol-version` currently enforces the
-wire part of the freeze. An RC.7 PR may adapt this gate and its tests to match
-its chosen API change; this policy change alone does not bypass CI.
+wire part of the freeze. If an RC.7 change requires different enforcement,
+adapt the check and its tests in the PR that introduces the change.
 The required `Dirty` check and the `invariants` check run it on pull requests
 and merge-queue entries against the target tip, including after a PR changes
 base. `agent-check-pr` runs it when `misc/proto/**`, `pkg/grpcprotocol/**` or
