@@ -116,7 +116,7 @@ decision and truthful status.
 
 ## RC upgrade boundary
 
-The stopped boundaries are exactly the versions in the operator's
+For data-preserving upgrades, the stopped boundaries are the versions in the operator's
 `mandatoryStopVersions`; an adjacent pair that crosses none of them stays
 rolling, and no stopped boundary may be selected for it. Prove that the target
 Operator rejects a skipped RC and a target newer than itself before changing
@@ -126,6 +126,12 @@ writes. A release-grade test for each boundary uses data and audit history
 created by the published source binary, then verifies non-empty replay and
 post-upgrade writes on the target. A locally built source candidate is useful
 preflight evidence but does not replace the published-source upgrade test.
+
+If RC.7 uses the [fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7),
+use the separate cutover criteria. With populated volumes from the published
+RC.6 binary, verify that an ordinary image upgrade cannot start RC.7 on those
+volumes. Verify the explicit cutover stops the source, starts the target on
+fresh volumes, and allows writes.
 
 ## Derived object ownership boundary
 

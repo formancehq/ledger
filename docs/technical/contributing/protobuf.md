@@ -99,8 +99,9 @@ any frozen revision must be a
 [listed wire exception](../architecture/subsystems/api/protocol-compatibility.md#wire-exceptions)
 behind a mandatory stopped upgrade. Run it locally before pushing a `.proto`
 change; review behavior changes separately for client impact outside the RC.7
-exception. Record any revision change and the API breaks shipped in the RC.7
-changelog. Adapt the gate in the PR that introduces the change if needed.
+exception. For RC.7, record any revision change, the API breaks that ship,
+and their effects on existing clients in the changelog. Adapt the gate in the
+PR that introduces the change if needed.
 
 1. Edit the `.proto` file in `misc/proto/`.
 2. Preserve published service and method names, request and response types,

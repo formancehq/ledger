@@ -462,6 +462,10 @@ the protocol revision. From RC.8 through the remaining release candidates,
 keep the revision shipped with RC.7 and preserve its wire contract outside
 the normal wire exception procedure. Revision 40 is expected for RC.7.
 Record any revision change and the API breaks that ship in the RC.7 changelog.
+For each break, describe what existing clients will observe, including whether
+they can still call the affected RPC or decode its response where applicable.
+The changelog is the client impact assessment for RC.7. A client migration
+plan is optional.
 
 Outside the RC.7 exception, the author of a service change must identify its
 effect on published clients.

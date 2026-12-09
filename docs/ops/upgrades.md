@@ -82,7 +82,9 @@ an API change decides whether to change the gRPC protocol revision. The
 current protocol CI gate still rejects revision changes and unlisted wire
 breaks. Update the check in the PR that introduces the break if needed.
 Revision 40 is expected. Record any revision change and any API breaks that
-ship in the RC.7 changelog.
+ship in the RC.7 changelog. For each break, describe what existing clients
+will observe, including whether they can still call the affected RPC or
+decode its response where applicable.
 RC.8 and later releases must preserve state and the API contract established
 by RC.7, subject to the normal release policy. Never wipe storage implicitly
 at startup.
@@ -374,8 +376,10 @@ writes, replay, restart, audit verification and non-empty WAL. For a rolling
 release, include leadership transfer. Record source and target builds and the
 results in release validation. For the RC.7 fresh-storage cutover, test the
 operator procedure and verify that the target starts on fresh volumes and
-accepts writes. Replay of source WAL or audit history is not required on that
-path. If the selected path fails, fix it before release.
+accepts writes. With the published RC.6 binary and populated source volumes,
+also attempt the ordinary image upgrade and verify that it cannot start RC.7
+on those volumes. Replay of source WAL or audit history is not required on
+the fresh-storage path. If the selected path fails, fix it before release.
 
 An accepted received snapshot may replace a node's Raft WAL directory while
 retaining the historical `raft/etcd/` path and WAL record format. If a process

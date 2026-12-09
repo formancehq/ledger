@@ -18,8 +18,8 @@ client impact and upgrade steps are documented. Follow
 
 Each RC update is upgraded sequentially from the immediately preceding RC in
 the same release line. The operator rejects skipped RCs by comparing the
-current StatefulSet image tag with the requested Cluster image tag. RC upgrades
-are rolling unless the embedded operator lists a mandatory stopped-upgrade
+current StatefulSet image tag with the requested Cluster image tag. Data-preserving
+RC upgrades are rolling unless the embedded operator lists a mandatory stopped-upgrade
 boundary. Such a boundary must preserve committed data and prove non-empty
 replay. Old and new voters must apply entries identically whenever they coexist.
 The operator's `mandatoryStopVersions` lists those boundaries; the
