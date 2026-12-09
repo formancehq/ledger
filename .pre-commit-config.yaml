@@ -13,7 +13,7 @@ repos:
   - id: generate-proto
     stages: [pre-commit]
     name: generate-proto
-    entry: bash scripts/git-hook-tool just generate-proto
+    entry: bash scripts/git-hook-tool bash scripts/git-hook-generate-proto
     language: system
     files: ^(misc/proto/.*\.proto$|tools/protoc-gen-|scripts/fix-vtproto-capability-length\.go$)
     pass_filenames: false

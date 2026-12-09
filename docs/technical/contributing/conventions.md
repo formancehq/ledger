@@ -82,10 +82,12 @@ Avoid global variables for command flags. Use a struct to hold options and extra
 The direnv setup installs the Git hooks automatically in the primary checkout
 when Git uses its default hooks directory. Linked worktrees share these hooks
 and do not reinstall them with their disposable Python environments. If you do
-not use direnv, run `uv run --locked pre-commit install --install-hooks` from
-the Nix development shell in the primary checkout. If you set `core.hooksPath`,
-keep using your custom hook setup. The commit hooks use staged paths to select
-subsystem checks.
+not use direnv, run `uv run --locked pre-commit install --install-hooks
+--allow-missing-config` from the Nix development shell in the primary checkout.
+Shared hooks skip worktrees without `.pre-commit-config.yaml`, including older
+release branches. Worktrees with a configuration still enforce its checks.
+If you set `core.hooksPath`, keep using your custom hook setup. The commit hooks
+use staged paths to select subsystem checks.
 
 Once installed, local hooks can run from a shell without direnv. They load
 the pinned Nix development tools when needed, and YAML lint uses the locked
@@ -98,8 +100,8 @@ Both Protobuf hooks run when you stage changes to a `.proto` file under `misc/pr
 Changes to generator sources or the vtprotobuf postprocessor also trigger
 generation. Changes to Buf configuration, the Buf plugin, or its lint runner
 trigger linting. Each selected hook runs its `just` recipe for the whole module.
-If the generation hook updates files, review and stage them before retrying
-the commit.
+The generation hook blocks the commit if it updates tracked files or leaves
+untracked generated files. Review and stage the outputs before retrying.
 
 The dashboard hook runs `just test-dashboards` when you stage Jsonnet inputs
 or generated dashboards. Generation refreshes its local Jsonnet dependencies

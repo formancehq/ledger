@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+just generate-proto
+
+# pre-commit detects changes to tracked files itself. Check for new generated
+# files too, including files matched by local Git ignore rules.
+untracked=$(git ls-files --others -- \
+    ':(glob)internal/proto/**/*.pb.go' \
+    ':(glob)internal/proto/**/*.pb.json.go' \
+    ':(glob)internal/proto/**/*_ledger_log_category_gen.go')
+if [[ -n "$untracked" ]]; then
+    printf 'Protobuf generation left untracked files. Review and stage them before committing:\n%s\n' "$untracked" >&2
+    exit 1
+fi
