@@ -71,7 +71,8 @@ reviewed base and head. By default, review the commits since the last reviewed
 head and the unresolved findings. Re-review the whole diff when the new commits
 change its scope or touch a contract outside the earlier review, when history
 was rewritten so the earlier head is no longer an ancestor, or when the
-comparison base changed through a retarget or rebase.
+current base SHA differs from the recorded one, whether through a retarget, a
+rebase, or the target branch advancing.
 
 Report any newly substantiated defect the PR diff introduces, including one in
 a commit an earlier round reviewed. Do not re-raise a resolved finding, or a
