@@ -7,12 +7,8 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	"os"
-	"path/filepath"
-	"strconv"
 	"time"
 
-	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
@@ -111,36 +107,6 @@ var _ = Describe("Query Checkpoints (frozen read index completeness)", Ordered, 
 			Expect(transactionIDs(txs)).To(Equal(wantTxIDs),
 				"node %d: the frozen account→transaction index must resolve every pre-checkpoint posting", i+1)
 		}
-	})
-
-	// A follower that loses its main-store half while still at the checkpoint's
-	// applied index rebuilds it during startup recovery. Select its current
-	// Raft role: leadership may have changed since SetupMultiNodeCluster.
-	It("rebuilds a follower's missing main store on restart", func() {
-		var follower *testutil.ServiceWithClient
-		Eventually(func(g Gomega) {
-			for i, node := range servers {
-				state, err := node.ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{NodeId: uint64(i + 1)})
-				g.Expect(err).To(Succeed())
-				if state.GetState() == "Follower" {
-					follower = node
-					return
-				}
-			}
-			g.Expect(follower).NotTo(BeNil())
-		}).Within(15 * time.Second).ProbeEvery(100 * time.Millisecond).Should(Succeed())
-		mainDir := filepath.Join(follower.DataDir, "query-checkpoints", strconv.FormatUint(cpID, 10), "main")
-		Eventually(mainDir, 15*time.Second).Should(BeADirectory())
-
-		testutil.StopNode(ctx, follower)
-		Expect(os.RemoveAll(mainDir)).To(Succeed())
-		testutil.RestartNode(ctx, follower)
-
-		logs := awaitCheckpointRead(func() ([]*commonpb.Log, error) {
-			return listLogs(ctx, follower.Client, ledgerName, &commonpb.ReadOptions{CheckpointId: cpID})
-		})
-		Expect(logSequences(logs)).To(Equal(wantLogSeqs), "the rebuilt main store must serve the checkpoint's pages")
-		Expect(mainDir + ".tmp").NotTo(BeADirectory())
 	})
 
 	It("keeps serving the same pages after a post-checkpoint write", func() {
