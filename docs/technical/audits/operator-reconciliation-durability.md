@@ -76,22 +76,15 @@ explicitly empty spec drops attributed indexes; unrelated, failed, replayed or
 replaced indexes remain untouched. During an Operator-first upgrade, an older
 Ledger CLI may defer this attribution until the CLI is upgraded. Test with a
 filter-faithful fake and real Ledger/CLI evidence where available.
-Use indexed exact creation-timestamp lookups so an arbitrarily large
-idempotency-key prefix history cannot block recovery. Registry and audit reads
-that authorize removal must explicitly request linearizable consistency.
-Inspect `cmd/ledgerctl/audit/list.go` and its tests for the receive and
-expansion limits used by the operator's timestamp lookup.
-The audit walk still stops at its entry or protobuf-byte limit while receiving,
-before retaining an unexpectedly oversized timestamp match. Expand only headers
-with the current CR UID's creation-key prefix, counting the header bytes retained
-alongside expanded entries. Reduce each date's response to verified index
-identities before fetching another date. Exceeding either limit fails attribution
-closed for that date and keeps index reconciliation retrying. It must still
-declare required metadata fields and create missing desired indexes. Independently
-attributed indexes, including initial indexes from other dates and singleton
-indexes, may be dropped.
-Additional matching keys under the same UID prefix must not make an earlier
-creation timestamp lookup exceed the cap or block removal of owned indexes.
+Use indexed exact creation-timestamp lookups so a large idempotency-key
+prefix history cannot block recovery. Inspect `cmd/ledgerctl/indexes/creation_audit.go`
+and `initial_creation_audit.go`: the CLI must validate the complete batch and
+current registry timestamp before returning attributable indexes. A missing
+item, read error or ambiguous timestamp fails closed. The operator consumes one
+attributed index set and rechecks it before a drop; both reads must be
+linearizable. During an Operator-first upgrade, an older CLI may support only
+the singleton prefix. In that case initial ownership remains pending and the
+operator retries without claiming unrelated indexes.
 
 ## Mirror promotion recovery boundary
 

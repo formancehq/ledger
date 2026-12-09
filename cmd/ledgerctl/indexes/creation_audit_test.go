@@ -141,7 +141,7 @@ func TestCreationAuditTimestampLookup(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, conn.Close()) })
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			result, err := filterIndexesByCreationKey(ctx, servicepb.NewBucketServiceClient(conn), "main", "operator/uid/", []*commonpb.Index{idx})
+			result, err := filterIndexesByCreationKey(ctx, servicepb.NewBucketServiceClient(conn), "main", "operator/uid/", "", []*commonpb.Index{idx})
 			if mode != "success" {
 				require.Error(t, err)
 				require.Nil(t, result)
@@ -155,4 +155,87 @@ func TestCreationAuditTimestampLookup(t *testing.T) {
 			require.Equal(t, []*commonpb.Index{idx}, result)
 		})
 	}
+}
+
+func initialCreationAuditFixture(t *testing.T) (*auditpb.AuditEntry, []*commonpb.Index) {
+	t.Helper()
+	ids := []*commonpb.Index{
+		{Id: indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_REFERENCE), CreatedAt: &commonpb.Timestamp{Data: 1234}},
+		{Id: indexes.TxBuiltinID(commonpb.TransactionBuiltinIndex_TX_BUILTIN_INDEX_TIMESTAMP), CreatedAt: &commonpb.Timestamp{Data: 1234}},
+	}
+	orders := []*raftcmdpb.Order{
+		{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "main", Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{}}}}},
+	}
+	for _, idx := range ids {
+		orders = append(orders, &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "main", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_CreateIndex{CreateIndex: &raftcmdpb.CreateIndexOrder{Id: idx.GetId()}}}}}}})
+	}
+	entry := &auditpb.AuditEntry{Sequence: 4, Timestamp: &commonpb.Timestamp{Data: 1234}, Idempotency: &commonpb.Idempotency{Key: "operator-ledger-create:uid:1"}, OrderCount: 3, Outcome: &auditpb.AuditEntry_Success{Success: &auditpb.AuditSuccess{MinLogSequence: 8, MaxLogSequence: 10}}}
+	for i, order := range orders {
+		data, err := order.MarshalVT()
+		require.NoError(t, err)
+		entry.Items = append(entry.Items, &auditpb.AuditItem{OrderIndex: uint32(i), LogSequence: uint64(8 + i), SerializedOrder: data})
+	}
+
+	return entry, ids
+}
+
+func TestAttributedInitialIndexes(t *testing.T) {
+	t.Parallel()
+	entry, ids := initialCreationAuditFixture(t)
+	current := map[string]*commonpb.Index{}
+	for _, idx := range ids {
+		current[indexes.Canonical(idx.GetId())] = idx
+	}
+	got, err := attributedInitialIndexes(entry, "main", "operator-ledger-create:uid:", current)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{indexes.Canonical(ids[0].GetId()): true, indexes.Canonical(ids[1].GetId()): true}, got)
+	cases := map[string]func(*auditpb.AuditEntry){
+		"other UID":      func(e *auditpb.AuditEntry) { e.Idempotency.Key = "operator-ledger-create:other:1" },
+		"failure":        func(e *auditpb.AuditEntry) { e.Outcome = &auditpb.AuditEntry_Failure{Failure: &auditpb.AuditFailure{}} },
+		"replay":         func(e *auditpb.AuditEntry) { e.Items[1].LogSequence = 0 },
+		"missing create": func(e *auditpb.AuditEntry) { e.Items[0].SerializedOrder = nil },
+		"wrong ledger": func(e *auditpb.AuditEntry) {
+			order := &raftcmdpb.Order{}
+			require.NoError(t, order.UnmarshalVT(e.GetItems()[1].GetSerializedOrder()))
+			order.GetLedgerScoped().Ledger = "other"
+			var err error
+			e.Items[1].SerializedOrder, err = order.MarshalVT()
+			require.NoError(t, err)
+		},
+		"other order": func(e *auditpb.AuditEntry) { e.Items[1].SerializedOrder = e.GetItems()[0].GetSerializedOrder() },
+		"duplicate":   func(e *auditpb.AuditEntry) { e.Items[2].SerializedOrder = e.GetItems()[1].GetSerializedOrder() },
+		"replacement": func(e *auditpb.AuditEntry) { e.Timestamp.Data = 1235 },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := initialCreationAuditFixture(t)
+			mutate(e)
+			got, err := attributedInitialIndexes(e, "main", "operator-ledger-create:uid:", current)
+
+			require.NoError(t, err)
+			require.Empty(t, got)
+		})
+	}
+	short, _ := initialCreationAuditFixture(t)
+	short.Items = short.GetItems()[:2]
+	_, err = attributedInitialIndexes(short, "main", "operator-ledger-create:uid:", current)
+	require.ErrorContains(t, err, "incomplete initial creation audit")
+}
+
+func TestInitialCreationAuditTimestampLookup(t *testing.T) {
+	t.Parallel()
+	entry, current := initialCreationAuditFixture(t)
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := grpc.NewServer()
+	servicepb.RegisterBucketServiceServer(server, &creationAuditServer{entry: entry})
+	go func() { _ = server.Serve(listener) }() // Stop closes the listener.
+	t.Cleanup(server.Stop)
+	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	result, err := filterIndexesByCreationKey(t.Context(), servicepb.NewBucketServiceClient(conn), "main", "operator/index/uid/", "operator-ledger-create:uid:", current)
+	require.NoError(t, err)
+	require.Equal(t, current, result)
 }

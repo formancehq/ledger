@@ -15,10 +15,10 @@ import (
 )
 
 // filterIndexesByCreationKey uses the audit timestamp index to find the
-// proposal that created each current registry row. attributedIndex then checks
-// the key prefix and the complete singleton creation evidence. This avoids
+// proposal that created each current registry row. The key prefix and complete
+// creation batch must then prove ownership. This avoids
 // materializing an arbitrarily large set of later attempts under the prefix.
-func filterIndexesByCreationKey(ctx context.Context, client servicepb.BucketServiceClient, ledger, prefix string, entries []*commonpb.Index) ([]*commonpb.Index, error) {
+func filterIndexesByCreationKey(ctx context.Context, client servicepb.BucketServiceClient, ledger, prefix, initialPrefix string, entries []*commonpb.Index) ([]*commonpb.Index, error) {
 	if len(entries) == 0 {
 		return []*commonpb.Index{}, nil
 	}
@@ -63,9 +63,8 @@ func filterIndexesByCreationKey(ctx context.Context, client servicepb.BucketServ
 			return nil, errors.New("creation timestamp matched multiple audit entries")
 		}
 		for _, header := range page {
-			// The index pre-filters by prefix; still verify the key matches and
-			// the entry is a successful singleton, before fetching the full body.
-			if !strings.HasPrefix(header.GetIdempotency().GetKey(), prefix) || header.GetSuccess() == nil || header.GetOrderCount() != 1 {
+			// Fetch a full body only for a successful operator creation key.
+			if header.GetSuccess() == nil || (prefix == "" || !strings.HasPrefix(header.GetIdempotency().GetKey(), prefix)) && (initialPrefix == "" || !strings.HasPrefix(header.GetIdempotency().GetKey(), initialPrefix)) {
 				continue
 			}
 			full, err := client.GetAuditEntry(ctx, &servicepb.GetAuditEntryRequest{Sequence: header.GetSequence()})
@@ -75,11 +74,16 @@ func filterIndexesByCreationKey(ctx context.Context, client servicepb.BucketServ
 			if full.GetSequence() != header.GetSequence() {
 				return nil, fmt.Errorf("creation audit sequence mismatch: requested %d, received %d", header.GetSequence(), full.GetSequence())
 			}
-			canonical, err := attributedIndex(full, ledger, prefix, current)
+			if canonical, err := attributedIndex(full, ledger, prefix, current); err != nil {
+				return nil, err
+			} else if canonical != "" {
+				matched[canonical] = true
+			}
+			initial, err := attributedInitialIndexes(full, ledger, initialPrefix, current)
 			if err != nil {
 				return nil, err
 			}
-			if canonical != "" {
+			for canonical := range initial {
 				matched[canonical] = true
 			}
 		}

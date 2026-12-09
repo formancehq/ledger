@@ -120,83 +120,19 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	if err != nil {
 		return false, err
 	}
-	currentDates, err := currentIndexCreationDates(listOut, ledgerName)
-	if err != nil {
-		return false, err
+	initialPrefix := "operator-ledger-create:" + string(ledger.UID) + ":"
+	attributedOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--initial-creation-key-prefix", initialPrefix, "--consistency", "linearizable")
+	oldIndexCLI := false
+	if err != nil && strings.Contains(err.Error(), "unknown flag: --initial-creation-key-prefix") {
+		oldIndexCLI = true
+		attributedOut, err = exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--consistency", "linearizable")
 	}
-
-	attributedOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--consistency", "linearizable")
 	if err != nil {
 		return false, err
 	}
 	attributed, err := parseActualIndexes(attributedOut)
 	if err != nil {
 		return false, err
-	}
-	initialPrefix := "operator-ledger-create:" + string(ledger.UID) + ":"
-	// Each current index supplies the timestamp of the only proposal that
-	// could have created it. Query that indexed value directly, then verify the
-	// UID and complete creation batch in initialIndexesFromAudit. A broad key
-	// prefix query would materialize every attempt before pagination.
-	initialOwned := make(map[string]bool)
-	auditCapped := false
-	oldAuditCLI := false
-	dates := make([]string, 0, len(currentDates))
-	for _, date := range currentDates {
-		dates = append(dates, date)
-	}
-	sort.Strings(dates)
-	previousDate := ""
-	for _, date := range dates {
-		if date == previousDate {
-			continue
-		}
-		previousDate = date
-		needsInitialProof := false
-		for canonical, createdAt := range currentDates {
-			if createdAt == date && !attributed[canonical] {
-				needsInitialProof = true
-
-				break
-			}
-		}
-		if !needsInitialProof {
-			continue
-		}
-		output, auditErr := exec("audit", "list", "--filter", "timestamp == "+date, "--all", "--max-entries", "64", "--max-bytes", "4194304", "--checkpoint-id", "0", "--cursor", "", "--consistency", "linearizable", "--expand", "--expand-idempotency-prefix", initialPrefix, "--decode-orders", "--json")
-		if auditErr != nil {
-			if strings.Contains(auditErr.Error(), "unknown flag: --") {
-				oldAuditCLI = true
-
-				break
-			}
-			if strings.Contains(auditErr.Error(), "--all exceeded --max-") {
-				auditCapped = true
-
-				continue
-			}
-
-			return false, auditErr
-		}
-		initial, parseErr := initialIndexesFromAudit(output, ledgerName, initialPrefix, currentDates)
-		if parseErr != nil {
-			return false, parseErr
-		}
-		for canonical := range initial {
-			if currentDates[canonical] == date {
-				initialOwned[canonical] = true
-			}
-		}
-	}
-	// During an Operator-first upgrade, the old pod's ledgerctl lacks these
-	// audit flags. Keep singleton attribution working until the Ledger rolls.
-	// An oversized timestamp match cannot establish initial ownership, but it
-	// must not prevent independently attributed singleton indexes from being
-	// reconciled or unrelated missing indexes from being created.
-	if !oldAuditCLI {
-		for canonical := range initialOwned {
-			attributed[canonical] = true
-		}
 	}
 	for canonical := range attributed {
 		applied = append(applied, canonical)
@@ -251,35 +187,24 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 
 	var freshActual, freshAttributed map[string]bool
 	if len(diff.toDrop) != 0 {
-		// Recheck once after audit retrieval. An index replaced while the audit
-		// was read must not inherit the earlier ownership decision.
 		freshOut, listErr := exec("indexes", "list", "--ledger", ledgerName, "--json", "--consistency", "linearizable")
 		if listErr != nil {
 			return false, listErr
 		}
-		var parseErr error
-		freshActual, parseErr = parseActualIndexes(freshOut)
-		if parseErr != nil {
-			return false, parseErr
+		freshActual, err = parseActualIndexes(freshOut)
+		if err != nil {
+			return false, err
 		}
-		freshAttributedOut, listErr := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--consistency", "linearizable")
+		freshAttributedOut, listErr := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--initial-creation-key-prefix", initialPrefix, "--consistency", "linearizable")
+		if listErr != nil && oldIndexCLI && strings.Contains(listErr.Error(), "unknown flag: --initial-creation-key-prefix") {
+			freshAttributedOut, listErr = exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--consistency", "linearizable")
+		}
 		if listErr != nil {
 			return false, listErr
 		}
-		freshAttributed, parseErr = parseActualIndexes(freshAttributedOut)
-		if parseErr != nil {
-			return false, parseErr
-		}
-		if !oldAuditCLI {
-			freshDates, dateErr := currentIndexCreationDates(freshOut, ledgerName)
-			if dateErr != nil {
-				return false, dateErr
-			}
-			for canonical := range initialOwned {
-				if freshDates[canonical] != "" && freshDates[canonical] == currentDates[canonical] {
-					freshAttributed[canonical] = true
-				}
-			}
+		freshAttributed, err = parseActualIndexes(freshAttributedOut)
+		if err != nil {
+			return false, err
 		}
 	}
 
@@ -313,5 +238,5 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	// evidence is not adopted. The next pass reconstructs attribution again.
 	// An older CLI cannot establish initial-batch ownership. Even if singleton
 	// reconciliation made no changes, retry until the upgraded pod can answer.
-	return !changed && !oldAuditCLI && !auditCapped, nil
+	return !changed && !oldIndexCLI, nil
 }

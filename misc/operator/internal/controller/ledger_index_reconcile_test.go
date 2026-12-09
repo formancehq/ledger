@@ -59,11 +59,6 @@ func TestReconcileIndexes_CreateConflictDoesNotAdopt(t *testing.T) {
 			commands = nil
 			synced, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 				commands = append(commands, args)
-				if args[0] == "audit" {
-					require.Equal(t, []string{"audit", "list", "--filter", "timestamp == 1234", "--all", "--max-entries", "64", "--max-bytes", "4194304", "--checkpoint-id", "0", "--cursor", "", "--consistency", "linearizable", "--expand", "--expand-idempotency-prefix", "operator-ledger-create:resource-uid:", "--decode-orders", "--json"}, args)
-
-					return "[]", nil
-				}
 				require.Equal(t, []string{"indexes", "list", "--ledger", "L", "--json"}, args[:5])
 				if slices.Contains(args, "--creation-key-prefix") {
 					require.Equal(t, "ledger-operator/index/resource-uid/", args[6])
@@ -78,7 +73,7 @@ func TestReconcileIndexes_CreateConflictDoesNotAdopt(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.True(t, synced)
-			require.Len(t, commands, 3, "external index creation time requires an audit lookup")
+			require.Len(t, commands, 2, "the CLI performs audit attribution")
 			require.NotContains(t, ledger.Status.AppliedIndexes, "timestamp")
 		})
 	}
@@ -118,18 +113,18 @@ func TestReconcileIndexesSkipsAuditForSingletonOwnedDates(t *testing.T) {
 	require.Equal(t, 2, calls, "singleton ownership needs no timestamp audit calls")
 }
 
-func TestReconcileIndexesMissingDecodedOrderFailsClosed(t *testing.T) {
+func TestReconcileIndexesOldCLIKeepsInitialOwnershipPending(t *testing.T) {
 	t.Parallel()
 	ledger := &ledgerv1alpha1.Ledger{}
 	ledger.UID = "resource-uid"
 	ledger.Spec.Name = "L"
 	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
-	const index = `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`
-	calls := 0
+	const index = `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L"}]`
+	commands := 0
 	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
-		calls++
-		if args[0] == "audit" {
-			return "", errors.New("missing order 0 in audit entry 5")
+		commands++
+		if slices.Contains(args, "--initial-creation-key-prefix") {
+			return "", errors.New("unknown flag: --initial-creation-key-prefix")
 		}
 		if slices.Contains(args, "--creation-key-prefix") {
 			return "[]", nil
@@ -137,101 +132,10 @@ func TestReconcileIndexesMissingDecodedOrderFailsClosed(t *testing.T) {
 
 		return index, nil
 	})
-	require.ErrorContains(t, err, "missing order 0 in audit entry 5")
+	require.NoError(t, err)
 	require.False(t, synced)
-	require.Equal(t, 3, calls, "an audit decoding error must stop before index mutation")
-}
-
-func TestReconcileIndexesOldAuditCLI(t *testing.T) {
-	t.Parallel()
-	for _, auditErr := range []string{"unknown flag: --all", "unknown flag: --decode-orders", "audit unavailable"} {
-		t.Run(auditErr, func(t *testing.T) {
-			t.Parallel()
-			ledger := &ledgerv1alpha1.Ledger{}
-			ledger.UID = "resource-uid"
-			ledger.Spec.Name = "L"
-			ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
-			var commands [][]string
-			synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
-				commands = append(commands, args)
-				if args[0] == "audit" {
-					return "", errors.New("ledgerctl audit: exec failed (stderr: Error: " + auditErr + ")")
-				}
-				if slices.Contains(args, "--creation-key-prefix") {
-					return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L"}]`, nil
-				}
-				if args[1] == "list" {
-					return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"},{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
-				}
-
-				return "", nil
-			})
-			if auditErr == "audit unavailable" {
-				require.ErrorContains(t, err, auditErr)
-				require.Len(t, commands, 3, "a genuine audit error must stop before a drop")
-
-				return
-			}
-			require.NoError(t, err)
-			require.False(t, synced)
-			require.Len(t, commands, 6, "only the singleton-owned index may be dropped")
-			require.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "reference"}, commands[5])
-			require.Empty(t, ledger.Status.AppliedIndexes)
-		})
-	}
-}
-
-func TestReconcileIndexesOldAuditCLIKeepsAttributionPending(t *testing.T) {
-	t.Parallel()
-	ledger := &ledgerv1alpha1.Ledger{}
-	ledger.UID = "resource-uid"
-	ledger.Spec.Name = "L"
-	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
-	var commands [][]string
-	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
-		commands = append(commands, args)
-		if args[0] == "audit" {
-			return "", errors.New("unknown flag: --all")
-		}
-		if slices.Contains(args, "--creation-key-prefix") {
-			return `[]`, nil
-		}
-
-		return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
-	})
-	require.NoError(t, err)
-	require.False(t, synced, "initial-batch attribution must be retried after the CLI upgrade")
-	require.Len(t, commands, 3, "no singleton index needs mutation")
-}
-
-func TestReconcileIndexesCappedAuditAllowsSingletonDropsAndAdditions(t *testing.T) {
-	t.Parallel()
-	ledger := &ledgerv1alpha1.Ledger{}
-	ledger.UID = "resource-uid"
-	ledger.Spec.Name = "L"
-	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"timestamp"}}
-	var commands [][]string
-	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
-		commands = append(commands, args)
-		if args[0] == "audit" {
-			return "", errors.New("ledgerctl audit: exec failed (stderr: Error: --all exceeded --max-entries (64) or --max-bytes (4194304))")
-		}
-		if slices.Contains(args, "--creation-key-prefix") {
-			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L"}]`, nil
-		}
-		if args[1] == "list" {
-			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"},{"id":{"accountBuiltin":"ACCT_BUILTIN_INDEX_ASSET"},"ledger":"L","createdAt":"1970-01-01T00:00:00.001234Z"}]`, nil
-		}
-
-		return "", nil
-	})
-	require.NoError(t, err)
-	require.False(t, synced, "incomplete attribution must be retried")
-	require.Len(t, commands, 7)
-	require.Equal(t, "create", commands[3][1], "a missing desired index must still be created")
-	require.Contains(t, commands[3], "timestamp")
-	require.Equal(t, []string{"indexes", "drop", "--ledger", "L", "--type", "reference"}, commands[6], "only the independently attributed singleton may be dropped")
-	require.Equal(t, []string{"timestamp"}, ledger.Status.AppliedIndexes)
+	require.Equal(t, 3, commands)
+	require.Empty(t, ledger.Status.AppliedIndexes)
 }
 
 func TestReconcileIndexesAuditFailureDoesNotUseStaleStatus(t *testing.T) {

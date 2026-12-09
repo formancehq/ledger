@@ -38,74 +38,33 @@ outcomes without a fresh creation, unrelated orders and multi-order batches
 cannot establish attribution.
 
 Indexes included in the original ledger-create proposal use a different key:
-`operator-ledger-create:<Ledger CR UID>:<generation>`. The operator also queries
-`audit list --filter 'timestamp == <createdAt-microseconds>' --all --max-entries 64 --max-bytes 4194304 --checkpoint-id 0 --cursor '' --consistency linearizable --expand --expand-idempotency-prefix 'operator-ledger-create:<UID>:' --decode-orders --json`
-once per distinct current index creation timestamp that includes an index
-without singleton attribution. Timestamps whose current indexes all have
-singleton attribution need no initial-batch lookup. The explicit checkpoint,
-cursor, and consistency flags select a live linearizable read regardless of
-inherited CLI settings. The audit command returns generic decoded orders; the
-operator checks the UID key prefix and applies the ownership rule. Effective
-timestamps advance between proposals, so an exact timestamp lookup is bounded
-by the matching proposal rather than the number of later creation attempts.
-Only headers with the matching UID prefix are expanded; unrelated batches at
-the same timestamp cannot consume the expanded-entry budget. The count and
-byte limits still fail closed if the timestamp lookup returns an unexpectedly
-large result. Each date is decoded and reduced to verified index identities
-before the next date is fetched. It accepts
-only a successful, fresh batch whose first order creates the named ledger and
-whose remaining orders create supported indexes for that same ledger. The
-orders and log sequences must cover the whole successful batch in order. Each
-current index must retain the batch timestamp as its creation date. A UID-prefixed
-successful initial multi-order batch at a current index's creation timestamp
-is treated as an error when its expanded item list is incomplete;
-reconciliation retries instead of reporting the index as synchronized.
-Singleton entries are excluded from this initial-batch rule. Audit iterator
-errors are propagated to the lookup. The UID prevents a recreated CR from
-claiming a previous CR's indexes; date matching
-excludes known replacements. Before a drop, the operator rereads the registry
-and attribution to detect replacements made during the audit lookup. Both
-registry reads used to authorize a drop explicitly request linearizable
-consistency. When one timestamp lookup exceeds either cap, the
-operator keeps attribution for that date pending while retaining independently
-verified ownership from other dates. It creates missing desired indexes and
-may drop independently attributed indexes; it requeues with attribution pending.
-An ambiguous timestamp lookup that matches multiple audit entries fails the
-reconciliation; it is distinct from an expansion byte-limit result.
-Additional attempts under
-the UID prefix do not change the result of an earlier timestamp lookup.
-Other failures during the initial audit lookup, apart from the old-CLI
-compatibility case, stop reconciliation before any mutation. A failure during
-the final attribution lookup prevents drops, but schema changes and index
-creations already made in that reconciliation remain in place. Initial
-ownership is reconstructed even when Kubernetes status was lost and the spec
-is explicitly empty. An absent spec remains unmanaged.
+`operator-ledger-create:<Ledger CR UID>:<generation>`. The operator passes
+both key prefixes to `ledgerctl indexes list`. For each current index, the CLI
+uses its creation timestamp to query the audit timestamp index. It accepts a
+successful initial batch only when its first order creates the named ledger,
+all remaining orders create distinct supported indexes for that ledger, and
+its items and log sequences cover the complete successful batch in order.
+Each attributed current index must retain the batch timestamp as its creation
+date. Failed or replayed batches, unrelated indexes, and known replacements
+cannot establish ownership. An incomplete matching batch fails the lookup;
+the operator retries without authorizing a drop.
 
-During an Operator-first upgrade, an older Ledger pod may reject `--all` or
-`--decode-orders`. The operator then continues singleton index attribution and
-defers initial-batch attribution until the Ledger pod is upgraded. It keeps
-`IndexesSynced=False` and requeues after the usual delay even when singleton
-indexes need no changes. The compatibility case may still drop independently
-attributed singleton indexes. An audit cap error also permits deletion of
-independently attributed singleton indexes. Other initial audit errors stop
-reconciliation before mutation; final attribution errors stop drops after any
-earlier schema changes or index creations.
+The CLI returns one attributable index set for both singleton and initial
+batches. The operator reconstructs status from this set, including after a
+lost status write or restart. Before dropping an index, it repeats the current
+index and attribution reads to detect a replacement visible during the first
+lookup. These reads request linearizable consistency. The final verification
+and drop are separate operations; an external replacement in that interval
+can still be dropped under the documented operator-managed-index contract.
 
-The FSM's effective timestamp advances strictly between proposals. The dedicated
-creation batch matters because multiple orders in one proposal share a date.
-A later deletion and recreation changes the observed date; schema retyping
-preserves it. Date equality is used with verified singleton creation evidence,
-not as a universal identity for arbitrary orders inside a batch.
-
-The CLI filters audit entries by each current index's exact creation timestamp
-using the secondary audit index, then checks the key prefix and fetches item
-details for matching candidates. A failed
-read does not authorize a deletion or return partial attribution as success.
-Recovery requires accessible audit history. Audit history is permanent primary
-state under the checkpoint restore contract; this command does not invent
-evidence if history cannot be read. Lookup cost is proportional to the
-current index set and matching creation proposals, not the total audit history
-or the number of later attempts under the same prefix.
+An older Ledger pod may reject `--initial-creation-key-prefix` during an
+Operator-first upgrade. The operator retries the existing singleton lookup,
+keeps initial attribution pending, and requeues until the CLI is upgraded.
+Other attribution errors stop reconciliation before mutation. Audit history
+is permanent primary state under the checkpoint restore contract and must be
+accessible to recover ownership. The lookup cost is proportional to current
+indexes and their creation proposals, rather than total audit history or
+later attempts under the same prefix.
 
 ## Mutation order and interruption
 
