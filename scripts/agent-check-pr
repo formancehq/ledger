@@ -219,12 +219,45 @@ classify_path() {
     esac
 }
 
-while IFS= read -r -d '' status && IFS= read -r -d '' path; do
-    classify_path "$status" "$path"
-done < <(git diff --no-renames --name-status --diff-filter=ACDMRTUXB -z "$base_sha" --)
-while IFS= read -r -d '' path; do
-    classify_path A "$path"
-done < <(git ls-files --others --exclude-standard -z)
+classify_git_paths() {
+    local entry path status git_status
+
+    while IFS= read -r -d '' entry; do
+        if [[ -z "$entry" ]]; then
+            if IFS= read -r -d '' git_status && [[ "$git_status" =~ ^[0-9]+$ ]]; then
+                if [[ "$git_status" != 0 ]]; then
+                    echo "agent-check-pr: git $1 failed (exit $git_status)" >&2
+                fi
+                return "$git_status"
+            fi
+            break
+        fi
+
+        if [[ "$1" == diff ]]; then
+            status=$entry
+            if ! IFS= read -r -d '' path || [[ -z "$path" ]]; then
+                break
+            fi
+        else
+            status=A
+            path=$entry
+        fi
+        classify_path "$status" "$path"
+    done < <(
+        # Bash does not propagate process substitution failures. Append the
+        # exit status after an empty NUL field, which Git never emits for a
+        # path or a diff status. This keeps arbitrary filenames intact.
+        git_status=0
+        git "$@" || git_status=$?
+        printf '\0%d\0' "$git_status"
+    )
+
+    echo "agent-check-pr: incomplete path listing from git $1" >&2
+    return 1
+}
+
+classify_git_paths diff --no-renames --name-status --diff-filter=ACDMRTUXB -z "$base_sha" --
+classify_git_paths ls-files --others --exclude-standard -z
 
 gates=()
 if [[ "$needs_full" == true ]]; then
@@ -236,11 +269,10 @@ else
     gates+=(agent-check)
     if [[ "$needs_tooling" == true ]]; then
         gates+=(test-tooling)
-    else
-        for package in ${changed_packages[@]+"${changed_packages[@]}"}; do
-            gates+=("test-race:$package")
-        done
     fi
+    for package in ${changed_packages[@]+"${changed_packages[@]}"}; do
+        gates+=("test-race:$package")
+    done
 fi
 if [[ "$needs_e2e" == true ]]; then
     gates+=(test-e2e)
@@ -279,6 +311,11 @@ fi
 if [[ "${LEDGER_AGENT_CHECK_IN_NIX:-}" != "1" ]]; then
     exec env -u GOROOT nix develop --command \
         env LEDGER_AGENT_CHECK_IN_NIX=1 AI_REVIEW_BASE_SHA="$base_sha" TMPDIR="$TMPDIR" bash "$0" "$@"
+fi
+
+if [[ "$mode" == run ]]; then
+    echo "==> agent-check-pr: verify committed diff whitespace"
+    git --no-pager diff --check "${base_sha}...HEAD" --
 fi
 
 unset GOROOT || true
@@ -349,7 +386,8 @@ else
         # Tooling fixtures use scripts/internal/testenv to exclude an outer
         # review binding without changing the validator's own exact identity.
         go test -race ./scripts/... -timeout 10m
-    elif [[ ${#changed_packages[@]} -gt 0 ]]; then
+    fi
+    if [[ ${#changed_packages[@]} -gt 0 ]]; then
         go test -race "${changed_packages[@]}" -timeout 10m
     fi
 fi

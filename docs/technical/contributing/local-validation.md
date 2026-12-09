@@ -219,8 +219,9 @@ seeding and per-run copying are not part of this threat model; ordinary shared
 ## Command hierarchy
 
 `bash scripts/agent-check` is the fast baseline. It checks repository
-invariants, compiles the root module, and checks tracked and untracked diff
-whitespace. Compilation uses `go list -export ./...`, which compiles and
+invariants, compiles the root module, and checks whitespace in tracked changes
+relative to `HEAD` and in untracked files. Compilation uses
+`go list -export ./...`, which compiles and
 type-checks every package through `GOCACHE` without linking. `go build ./...`
 re-linked the eight main packages on every run (about 10s warm versus 1.1s);
 the CI `Build` job still links the binaries. It does not run the full pre-commit recipe or unit suite.
@@ -229,6 +230,13 @@ the CI `Build` job still links the binaries. It does not run the full pre-commit
 It classifies the exact base-to-worktree diff, runs the straightforward
 pre-commit recipe only when Go/generated/tooling inputs are involved, runs the
 baseline, and adds focused race or affected subsystem tests.
+In run mode it also checks committed whitespace from the merge base of the
+review base and `HEAD` to `HEAD`, including when the worktree is clean.
+If Git fails to list tracked changes or untracked paths, the selector exits
+with Git's exit status before it lists or runs any gates.
+When a diff selects both tooling tests and focused Go package tests, the
+targeted path runs both with the race detector. The full fallback runs the
+root-module race suite instead.
 Changes under `tools/` select pre-commit. That recipe runs tests for the
 `protoc-gen-reader`, `protoc-gen-rpcauth`, and `buf-plugin-ledger` nested Go
 modules in the pinned Nix environment. The baseline inventory gate checks that
