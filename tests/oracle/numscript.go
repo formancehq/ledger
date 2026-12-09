@@ -194,8 +194,8 @@ func (p *parsedScript) compiles(vars map[string]string) bool {
 // interpreter the way the server's numscript.Store serves its ValueSource:
 // balance = input - output per (account, asset, color), every balance
 // 2^256 under force, scope-qualified reads refused. readAttempted mirrors
-// RecordingStore.MutableReadAttempted, and inputs the values RecordingStore
-// hashes: every balance returned and every metadata key asked for.
+// CheckpointStore.MutableReadAttempted, and inputs the values CheckpointStore
+// binds: every balance returned and every metadata key asked for.
 type scriptStore struct {
 	s             *LedgerState
 	deltas        admissionDeltas
@@ -212,7 +212,8 @@ func (st *scriptStore) record(key, value string) {
 	st.inputs[key] = value
 }
 
-// digest identifies the values read so far, as the server's inputs hash does.
+// digest identifies the values read so far, as the server's input checkpoints
+// do.
 func (st *scriptStore) digest() string {
 	var b strings.Builder
 	for _, key := range slices.Sorted(maps.Keys(st.inputs)) {

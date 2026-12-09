@@ -275,8 +275,10 @@ type OrderTechnical struct {
 	// order instead of failing fast, so the FSM decides — replay a frozen outcome
 	// if one exists, otherwise reject with ERROR_REASON_PRELOAD_UNAVAILABLE
 	// (retryable, NOT frozen). The FSM MUST NOT execute such an order (its
-	// coverage is empty). See EN-1406. Generic on purpose: any future
-	// "preload could not be built" cause reuses this flag.
+	// script coverage is empty). It first checks the transaction reference of
+	// an order that whitelists TRANSACTION_REFERENCE_CONFLICT, and skips the
+	// order when the reference exists. See EN-1406. Generic on purpose: any
+	// future "preload could not be built" cause reuses this flag.
 	PreloadUnavailable bool `protobuf:"varint,3,opt,name=preload_unavailable,json=preloadUnavailable,proto3" json:"preload_unavailable,omitempty"`
 	// revert_target_digest binds what admission observed of a revert's target
 	// transaction when it derived that order's volume coverage. Admission reads
@@ -299,15 +301,17 @@ type OrderTechnical struct {
 	// compares each checkpoint before following a dependent read; older orders
 	// retain their aggregate hash comparison.
 	InputCheckpoints [][]byte `protobuf:"bytes,5,rep,name=input_checkpoints,json=inputCheckpoints,proto3" json:"input_checkpoints,omitempty"`
-	// numscript_planning_failed marks a CreateTransaction whose Numscript
-	// planning failed at admission, on an order the FSM can skip before it
-	// reaches the script (a reference with TRANSACTION_REFERENCE_CONFLICT
-	// skippable). The order's coverage holds the keys planning read before it
-	// failed and inputs_resolution_hash binds their values. The FSM runs its
-	// usual prologue, so a reference conflict still skips the order. Past the
-	// prologue it re-runs the same planning in place of execution: the same
-	// failure over the same inputs is the order's outcome, anything else is
-	// ERROR_REASON_STALE_INPUTS_RESOLUTION (retryable).
+	// numscript_planning_failed marks a CreateTransaction or ExecuteNumscript
+	// whose Numscript planning failed at admission and whose failure the FSM
+	// decides: an order the FSM can skip before it reaches the script (a
+	// reference with TRANSACTION_REFERENCE_CONFLICT skippable), or a Numscript
+	// library reference under an idempotency key. The order's coverage holds
+	// the keys planning read before it failed and input_checkpoints binds
+	// their values. The FSM runs its usual prologue, so a reference conflict
+	// still skips the order. Past the prologue it re-runs the same planning in
+	// place of execution: the same failure over the same inputs is the order's
+	// outcome, anything else is ERROR_REASON_STALE_INPUTS_RESOLUTION
+	// (retryable).
 	NumscriptPlanningFailed bool `protobuf:"varint,6,opt,name=numscript_planning_failed,json=numscriptPlanningFailed,proto3" json:"numscript_planning_failed,omitempty"`
 	unknownFields           protoimpl.UnknownFields
 	sizeCache               protoimpl.SizeCache
