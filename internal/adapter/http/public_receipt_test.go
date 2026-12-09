@@ -32,7 +32,7 @@ func TestAtomicApplyPublicProofAuthenticatesRedactedOutcome(t *testing.T) {
 
 		return &servicepb.ApplyResponse{Logs: []*commonpb.Log{log}}, nil
 	}}
-	handler := NewHandler(logging.Testing(), NewMockBackend(gomock.NewController(t)), internalauth.AuthConfig{}, version.Info{}, service, WithResponseSigner(signer))
+	handler := NewHandler(logging.Testing(), NewMockBackend(gomock.NewController(t)), internalauth.AuthConfig{}, version.Info{}, service, WithResponseSigner(signer), WithRedactor(publicConfigTestRedactor))
 	request := httptest.NewRequest(http.MethodPost, "/v3/_/apply", strings.NewReader(`{"requests":[{"createLedger":{"name":"one"}}]}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set(httpreceipt.Header, httpreceipt.Version)

@@ -588,10 +588,10 @@ The `payload` contains the serialized `Log` message with the `response_signature
 ## Public HTTP receipts
 
 Configure the existing `--response-signing-key` on every HTTP-serving node, then
-send exactly one `Formance-Public-Receipt: v1` on a supported mutation. The same
-response header carries a compact proof for the exact status and public body;
-204 responses remain empty. See the [wire and failure contract](../technical/architecture/subsystems/api/http-api.md#public-http-receipts)
-for supported operations, claims, limits and partial-bulk semantics.
+send exactly one `Formance-Public-Receipt: v1` on `POST /v3/_/apply`. The response
+header carries a compact proof for the exact public status and body. See the
+[atomic Apply contract](../technical/architecture/subsystems/api/http-api.md#atomic-http-apply)
+for the supported operation, claims, limits and failure behavior.
 
 Go clients use `github.com/formancehq/ledger/v3/pkg/httpreceipt.Verify` with the
 header, trusted Ed25519 public key, original method and the origin-form request
@@ -601,7 +601,7 @@ verify before treating any visible fields as authentic. Decode payload/signature
 as standard padded base64; the outer header is unpadded base64url JSON. The
 signature covers the domain `formance.http-public-receipt.v1`, NUL, then exact
 payload bytes. A receipt authenticates errors as well as successes; still check
-the status and each bulk result after verification.
+the status and each returned Apply result after verification.
 
 Provision the public key through a trusted file, operator-managed configuration
 or authenticated gRPC Discovery. A plaintext/unauthenticated Discovery response
@@ -632,13 +632,16 @@ signing returns 503 before Apply. The response buffer is limited to 16 MiB.
 Encoding/invalid JSON/overflow or delivery failure after Apply can leave a
 committed write without proof. Treat that outcome as unauthenticated and
 ambiguous; recover using the existing route's idempotency contract when available,
-never assume an unkeyed retry is safe. Counts describe successful returned Apply
-results, not all possible effects; zero does not establish non-commit.
+never assume an unkeyed retry is safe. An error or missing receipt does not
+establish that Apply had no committed effects.
 
-Receipt-mode ledger creation masks known mirror credentials on a detached public
-projection; event sink creation still acknowledges only its name. Receipts do
-not expose raw signed protobuf logs, authenticate a submitted body, establish
-freshness/actor/cluster identity, or prove audit inclusion. Replaying a historical
-valid response for the same method and target remains possible. Request signing
-is independent and can be combined with receipts on its supported routes;
-request-signed bulk remains atomic-only. There is no HTTP `skipResponse` option.
+The Apply response projects mirror-ledger and event-sink logs onto detached,
+credential-redacted public copies. An `AddedEventsSink` log retains its redacted
+configuration; it is not the name-only acknowledgement of the legacy sink route.
+The receipt claims contain version, method, target hash, body hash and status.
+Receipts do not expose raw signed protobuf logs, authenticate a submitted body,
+establish freshness/actor/cluster identity, or prove audit inclusion. Replaying a
+historical valid response for the same method and target remains possible.
+Request signing is independent and can be combined with receipts where supported.
+`/v3/_/apply` does not accept `skipResponse`; other HTTP ingestion routes may
+support it but do not offer receipts.
