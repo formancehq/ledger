@@ -4102,6 +4102,8 @@ type ClusterPolicyReader interface {
 	GetBloomLedgerMetadata() BloomTypeConfigReader
 	GetBloomPreparedQueries() BloomTypeConfigReader
 	GetBloomIndexes() BloomTypeConfigReader
+	GetKvMaxKeyBytes() uint64
+	GetKvMaxValueBytes() uint64
 	Mutate() *ClusterPolicy
 }
 
@@ -4249,6 +4251,14 @@ func (r *clusterPolicyReadonly) GetBloomIndexes() BloomTypeConfigReader {
 		return nil
 	}
 	return v.AsReader()
+}
+
+func (r *clusterPolicyReadonly) GetKvMaxKeyBytes() uint64 {
+	return (*ClusterPolicy)(r).GetKvMaxKeyBytes()
+}
+
+func (r *clusterPolicyReadonly) GetKvMaxValueBytes() uint64 {
+	return (*ClusterPolicy)(r).GetKvMaxValueBytes()
 }
 
 func (r *clusterPolicyReadonly) Mutate() *ClusterPolicy {

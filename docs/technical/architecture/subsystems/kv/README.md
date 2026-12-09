@@ -19,6 +19,6 @@ Primary keys are `[ZonePerLedger][SubPLKV = 0x06][ledger name padded to 64 bytes
 
 ## Upgrade and cost
 
-The new order variants are not understood by earlier RC binaries. The embedded operator enforces a stopped upgrade at `v3.0.0-rc.4`; deployments without that operator must stop admission, confirm every voter stopped, replace all binaries, then restart before accepting KV writes. Do not roll old and new voters together. Before restarting with authentication enabled, add the new KV scopes to custom mappings and restricted Ed25519 key allowlists used by KV clients. Existing snapshots and Pebble rows remain readable; the new keyspace starts empty and needs no backfill. Once a KV order commits, rollback to an older binary is unsupported because it cannot replay the order. The release procedure must record this boundary and forward recovery path.
+The new order variants require every RC.6 voter to stop before KV writes are enabled. Follow the [RC.7 rollout](../../../../ops/upgrades.md#ledger-kv-rollout) for the cutover and recovery boundaries. Add the new KV scopes to custom mappings and restricted Ed25519 key allowlists used by KV clients before enabling access.
 
 One Put carries up to 1 MiB in the Raft proposal, audited order, emitted log and Pebble value, so the value limit bounds per-order memory, WAL and backup amplification. Delete carries only the key. Get is one point lookup after the consistency barrier. The checker scans the KV keyspace once per full integrity check. There is no KV preload or cache footprint.

@@ -384,6 +384,15 @@ number changes.
 
 ## Rollout and recovery
 
+Ledger KV adds `PutKV` and `DeleteKV` order variants, audit payloads, and
+two cluster policy fields. Historical orders keep their existing apply and
+replay rules. A policy without the KV fields uses the default limits.
+The KV rollout requires every RC.6 voter to stop before KV writes begin,
+so these new order variants do not use rolling capability activation.
+Follow the [KV rollout instructions](../../../../ops/upgrades.md#ledger-kv-rollout)
+for the cutover and recovery boundaries.
+
+
 For `RevertReversePostingOrder`, upgrade RC.5 to RC.6 one member at a time. The
 leader activates it only after every current member advertises support; marked
 reverts wait for that activation. Follow the [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).

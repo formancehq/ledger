@@ -105,22 +105,22 @@ and RC.6 binaries.
 
 ### Ledger KV rollout
 
-The first release containing ledger KV is `v3.0.0-rc.4` and requires a
-full-cluster stop. For operator-managed PVC-backed clusters, deploy the rc.4
-operator first, then request the adjacent rc.4 Ledger image. The operator's
-mandatory `v3.0.0-rc.4` boundary drains writes, waits for a durable cutoff on
-every voter, removes the source StatefulSet and all old Pods, then creates the
-target StatefulSet against the retained PVCs. Do not allow KV writes until
-every target voter is ready and the drain has been released. For deployments
-without this operator, stop writes, wait for the committed index to persist on
-every voter, stop all voters, replace every binary, then restart the cluster
-before permitting KV requests. Do not perform a rolling rollout: an earlier
-binary cannot apply the new PutKV/DeleteKV Raft orders. Once the first KV order
-is committed, do not restart an earlier binary against that WAL or snapshot;
-use the new binary and forward recovery. Existing primary-store data needs no
-backfill, and the new KV keyspace starts empty. Record the source/target build,
-the stopped-voter evidence, and a replay plus CheckStore result in release
-validation.
+Ledger KV is introduced after RC.6. It adds a Pebble keyspace and new Raft and
+audit variants without rewriting existing records. No KV backfill is needed.
+The HTTP and gRPC operations are additive and the gRPC revision remains 40.
+
+Follow the [RC.7 cutover policy](#one-time-compatibility-break-in-rc7) for the
+release as a whole. Stop all RC.6 voters before enabling KV: they cannot apply
+PutKV or DeleteKV orders. If the release uses fresh volumes, keep the RC.6
+volumes for rollback and do not restore RC.6 data through an unvalidated path.
+Any release procedure that keeps RC.6 state must separately validate replay
+and CheckStore with non-empty source state before enabling KV. Once a KV order
+commits, use forward recovery for volumes containing that order.
+
+For an existing cluster whose committed policy predates KV, the default limit
+is 4 KiB per value. To publish configured limits, set the desired KV limits
+and advance the cluster policy revision. Check the effective policy through
+Discovery before admitting KV writes.
 
 ### Account-by-asset index after RC.5
 
@@ -201,7 +201,7 @@ StatefulSet for the volume change.
 Old and new voters must communicate and apply each committed entry identically
 while they coexist. The embedded operator requires a complete stop at the
 `v3.0.0-rc.4` boundary because RC.3 cannot execute native proposal payloads
-or Ledger KV orders and encodes [mirror asset mappings](#mirror-asset-mappings) differently.
+and encodes [mirror asset mappings](#mirror-asset-mappings) differently.
 `rc.3` includes the drain barrier used for this upgrade. The `v3.0.0-rc.5`
 boundary is also a complete stop: RC.4 cannot read storage schema 3 or apply
 the independent configuration and capability controls
@@ -990,10 +990,9 @@ target:
 
 Run each transition after its source RC has been published, against a release
 branch whose operator lists the target RC as a mandatory stop boundary. The
-`rc3-to-rc4` target must include Ledger KV. The target operator and Ledger are
-built from one exact release-branch HEAD and tagged locally as the target RC;
-the harness publishes no tag or image. This path requires the operator's drain
-barrier to advance past
+target operator and Ledger are built from one exact release-branch HEAD and
+tagged locally as the target RC; the harness publishes no tag
+or image. This path requires the operator's drain barrier to advance past
 `Draining`, observes the StatefulSet and all old Pods absent before accepting
 any target Pod, and checks that the replacement StatefulSet has a new UID while
 PVC UIDs persist. It restarts a target voter to exercise replay, verifies the
