@@ -595,6 +595,10 @@ number changes.
 
 ## Rollout and recovery
 
+Ledger KV uses the [RC.7 fresh-storage cutover](../../../../ops/upgrades.md#ledger-kv-rollout).
+All RC.6 voters stop before RC.7 starts, so PutKV and DeleteKV need no rolling
+capability activation.
+
 For `RevertReversePostingOrder`, stop every RC.5 voter before starting any RC.6 voter.
 The leader activates it only after every current member advertises support;
 marked reverts wait for that activation. Follow the

@@ -290,17 +290,18 @@ outcome covers unresolved library selectors and revert targets. See the
 
 ### Ledger KV rollout
 
-The first release containing ledger KV uses a coordinated full-cluster stop.
-Stop writes, wait for the committed index to persist on every voter, stop all
-voters, replace every binary, then restart the cluster before permitting KV
-requests. Do not perform a rolling rollout for this release: an earlier binary
-cannot apply the new PutKV/DeleteKV Raft orders. Once the first KV order is
-committed, do not restart an earlier binary against that WAL or snapshot; use
-the new binary and forward recovery. Existing primary-store data needs no
-backfill, and the new KV keyspace starts empty. Record the source/target build,
-the stopped-voter evidence, and a replay plus CheckStore result in release
-validation. Operator-managed deployment must provide a stopped upgrade boundary
-before releasing this feature.
+Ledger KV adds HTTP and gRPC operations, a per-ledger Pebble keyspace, and
+new Raft and audit variants. The gRPC revision remains 40.
+
+Follow the [RC.7 fresh-storage cutover](#one-time-compatibility-break-in-rc7).
+RC.6 voters cannot apply PutKV or DeleteKV orders. Stop every RC.6 voter
+before starting RC.7, and retain the RC.6 binaries and volumes for rollback
+to the source cluster. Once a KV order commits, recover volumes containing
+that order with an RC.7-compatible binary.
+
+For an existing RC.7 development cluster with a policy committed before KV
+was added, Put uses default limits of 256 key bytes and 4 KiB per value until a
+higher policy revision with configured KV limits is committed.
 
 ### Account-by-asset index in RC.7
 
