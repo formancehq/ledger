@@ -155,7 +155,17 @@ var _ = Describe("REST error parity across cluster nodes (EN-1636)", Ordered, fu
 		Expect(onLeader.ErrorMessage).NotTo(BeEmpty())
 
 		for _, follower := range followers {
-			onFollower := post(follower, path, body)
+			var onFollower restOutcome
+			// Propose allows 10 ms to enter the Raft queue. A busy CI runner
+			// can exhaust that window before the rejected write reaches the FSM.
+			// The write never commits, so retry only this transient response.
+			Eventually(func() int {
+				onFollower = post(follower, path, body)
+				if onFollower.StatusCode != http.StatusServiceUnavailable && onFollower.StatusCode != wantStatus {
+					StopTrying("unexpected follower status").Now()
+				}
+				return onFollower.StatusCode
+			}).WithTimeout(2 * time.Second).WithPolling(20 * time.Millisecond).Should(Equal(wantStatus))
 
 			Expect(onFollower.StatusCode).To(Equal(wantStatus),
 				"node %d answered %d where the leader answered %d; body: %s",
