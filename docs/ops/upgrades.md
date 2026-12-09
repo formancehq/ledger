@@ -136,7 +136,9 @@ target binary cannot recover the post-checkpoint history in the old artifact.
 This is an accepted recovery gap, not a data migration.
 
 Through RC.6, keep the service gRPC revision at 40. For RC.7, the author
-decides whether to change it. For other RC updates, document client impact and
+decides whether to change it. From RC.8 through the remaining release
+candidates, keep the revision that shipped with RC.7 and follow the normal
+wire exception procedure. For other RC updates, document client impact and
 upgrade steps for behavior or configuration changes. See the
 [protocol policy](../technical/architecture/subsystems/api/protocol-compatibility.md#maintaining-the-revision).
 RC updates are sequential: upgrade from `v3.0.0-rc.1` to `v3.0.0-rc.2`

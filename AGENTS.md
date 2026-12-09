@@ -58,7 +58,9 @@ on startup. Do not assume RC.6 and RC.7 voters can coexist.
 ### Service protocol revision — RC.7 exception
 
 `pkg/grpcprotocol.Version` stays at `"40"` through RC.6. For RC.7, the author
-may keep that revision or change it, based on the actual API change. The
+may keep that revision or change it, based on the actual API change. From
+RC.8 through the remaining release candidates, keep the revision shipped
+with RC.7 and follow the normal wire exception procedure. The
 current protocol CI gate rejects revision changes and unlisted wire breaks;
 update it if the chosen RC.7 change requires that. Read the
 [protocol maintenance rules](docs/technical/architecture/subsystems/api/protocol-compatibility.md#maintaining-the-revision)

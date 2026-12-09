@@ -75,7 +75,9 @@ Through RC.6, the revision is frozen: do not bump
 `pkg/grpcprotocol.Version`. Preserve published gRPC service and method names,
 request and response types, field numbers, wire types, field identity, and enum
 numbers outside an RC.7 API break. The author of an RC.7 API change decides
-whether to change the protocol revision. The current CI gate rejects revision
+whether to change the protocol revision. From RC.8 through the remaining
+release candidates, keep the revision shipped with RC.7 and follow the
+normal wire exception procedure. The current CI gate rejects revision
 changes and unlisted wire breaks; adapt it if the chosen change requires that.
 For other RC updates, behavior and configuration changes require documented
 client impact and upgrade steps. Internal persisted/Raft-only changes require

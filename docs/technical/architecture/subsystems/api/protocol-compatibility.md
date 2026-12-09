@@ -19,6 +19,8 @@ compatibility of development revisions. Through RC.6, revision 40 is frozen
 and the published gRPC wire contract must remain compatible except for listed
 wire exceptions. RC.7 has a one-time
 [compatibility exception](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+From RC.8 through the remaining release candidates, the revision shipped with
+RC.7 is frozen and the normal wire exception procedure applies again.
 
 `UpdatePreparedQueryRequest` adds a presence-tracked `target` field without
 changing existing field numbers or revision 40. Admission requires it and
@@ -456,8 +458,11 @@ Through RC.6, the revision is frozen at `"40"`: do not increment
 request and response types, protobuf field numbers, wire types, field identity,
 and enum numbers so existing clients can call and decode the service. RC.7 may
 break this contract. The author of the RC.7 change decides whether to change
-the protocol revision. The current CI gate rejects revision changes and
-unlisted wire breaks; adapt it if the chosen change requires that. The
+the protocol revision. From RC.8 through the remaining release candidates,
+keep the revision shipped with RC.7 and preserve its wire contract outside
+the normal wire exception procedure. The current CI gate rejects revision
+changes and unlisted wire breaks. Adapt it if the chosen RC.7 change requires
+that. The
 revision identifies the wire contract; it does not freeze every behavior or
 configuration setting.
 
@@ -465,7 +470,8 @@ Outside the RC.7 exception, the author of a service change must identify its
 effect on published clients.
 Removing or renaming a published RPC, changing its request or response type,
 or removing, renumbering, or repurposing a published field or enum value is not
-allowed through RC.6 outside a [wire exception](#wire-exceptions). RC.7 may
+allowed outside a [wire exception](#wire-exceptions) through RC.6 and from
+RC.8 through the remaining release candidates. RC.7 may
 make such a change under its one-time compatibility exception. Outside that
 exception, behavior and configuration changes need documented client impact
 and upgrade steps. Reviewers of those changes must check whether a client can
@@ -478,15 +484,15 @@ A wire-incompatible change to a gated type can ship at the unchanged revision
 only as a listed exception, when breaking decoding for existing clients of
 that type is accepted. The revision gate cannot protect such a change:
 clients built before it pass the gate and misdecode the type, and so does a
-node that receives it from a peer on the other side of the change. Bumping the
-revision is not the remedy through RC.6, because it would reject existing
-clients on every RPC. For RC.7, the author chooses whether to keep or change
+node that receives it from a peer on the other side of the change. During the
+freeze, a revision bump would reject existing clients on every RPC. For RC.7,
+the author chooses whether to keep or change
 the revision. The current gate requires a listed exception for an unchanged
 revision with a wire break; it must be adapted if the chosen RC.7 change does
 not use that mechanism.
 
-Through RC.6, a listed wire exception needs all of the following in the same
-PR:
+Through RC.6 and from RC.8 through the remaining release candidates, a listed
+wire exception needs all of the following in the same PR:
 
 1. An entry in `misc/proto/wire-exceptions.json` naming the declaration, the
    `buf` rule, the finding text up to its documentation link, and a stop.
