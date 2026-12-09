@@ -62,7 +62,8 @@ func TestValidateRCUpgrade(t *testing.T) {
 		{"signing schema break development", "v3.0.0-rc.6", "v3.0.0-rc.7.dev.1.g311dcf2d", true, "signing schema 4 requires a fresh cluster"},
 		{"development rc.6 to rc.7", "v3.0.0-rc.6.dev.35.g0b3cb38", "v3.0.0-rc.7.dev.1.g311dcf2d", true, "signing schema 4 requires a fresh cluster"},
 		{"RC.6 to mutable alias", "v3.0.0-rc.6", "latest", true, "fresh-storage cutover"},
-		{"RC.6 development build to stable tag", "v3.0.0-rc.6.dev.35.g0b3cb38", "v3.0.0", true, "fresh-storage cutover"},
+		{"RC.6 development build to stable tag", "v3.0.0-rc.6.dev.35.g0b3cb38", "v3.0.0", true, "requires storage schema 4"},
+		{"later release crosses storage break", "v3.0.0-rc.6.dev.35.g0b3cb38", "v3.1.0", true, "requires storage schema 4"},
 		{"RC.7 to stable tag", "v3.0.0-rc.7", "v3.0.0", true, ""},
 		{"development build skips rc", "v3.0.0-rc.3.dev.1.gabcdef0", "v3.0.0-rc.5.dev.1.gabcdef0", true, "immediately next RC"},
 		{"development build rollback", "v3.0.0-rc.5.dev.1.gabcdef0", "v3.0.0-rc.4.dev.1.gabcdef0", true, "immediately next RC"},
@@ -76,8 +77,10 @@ func TestValidateRCUpgrade(t *testing.T) {
 		{"malformed RC suffix", "v3.0.0-rc.1", "v3.0.0-rc2", true, "invalid target RC"},
 		{"unfinished rollout", "v3.0.0-rc.1", "v3.0.0-rc.2", false, "rollout is complete"},
 		{"accepted target", "v3.0.0-rc.2", "v3.0.0-rc.2", false, ""},
-		{"older RC to unverified stable tag", "v3.0.0-rc.2", "v3.0.0", true, "fresh-storage cutover"},
-		{"non-RC change", "latest", "latest-new", true, ""},
+		{"early RC to stable", "v3.0.0-rc.2", "v3.0.0", true, "requires storage schema 4"},
+		{"RC.5 to stable", "v3.0.0-rc.5", "v3.0.0", true, "requires storage schema 4"},
+		{"moving source to stable", "latest", "v3.0.0", true, "cannot verify source RC"},
+		{"moving source to moving target", "latest", "latest-new", true, "cannot verify source RC"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -102,8 +105,9 @@ func TestValidateRCUpgradeUnknownImage(t *testing.T) {
 		validateRCUpgrade("v3.0.0-rc.2", rcStatefulSet("ghcr.io/formancehq/ledger@sha256:abc", true)),
 		"cannot determine the running RC",
 	)
-	require.NoError(t,
+	require.ErrorContains(t,
 		validateRCUpgrade("latest", rcStatefulSet("ghcr.io/formancehq/ledger@sha256:abc", true)),
+		"cannot determine the running RC",
 	)
 }
 
@@ -277,7 +281,6 @@ func TestMissingStatefulSetWithPVCKeepsRCSourceUnknown(t *testing.T) {
 	t.Parallel()
 
 	cluster := newMinimalCluster()
-	cluster.Spec.Image.Tag = "v3.0.0-rc.3"
 	claim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
 		Name: "wal-" + resourceName(cluster.Name) + "-0", Namespace: cluster.Namespace,
 	}}
@@ -287,7 +290,13 @@ func TestMissingStatefulSetWithPVCKeepsRCSourceUnknown(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(claim).Build()
 	r := &ClusterReconciler{Client: c, Scheme: scheme}
 
-	require.ErrorContains(t, r.validateRCUpgradeWithoutStatefulSet(context.Background(), cluster), "cannot verify RC source")
+	for _, tag := range []string{"v3.0.0-rc.3", "v3.0.0", "latest"} {
+		t.Run(tag, func(t *testing.T) {
+			cluster := cluster.DeepCopy()
+			cluster.Spec.Image.Tag = tag
+			require.ErrorContains(t, r.validateRCUpgradeWithoutStatefulSet(t.Context(), cluster), "cannot verify RC source")
+		})
+	}
 }
 
 func TestMissingStatefulSetWithPVCRejectsUnverifiableAlias(t *testing.T) {
