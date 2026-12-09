@@ -12,9 +12,7 @@ import (
 )
 
 var (
-	docIssueKey   = regexp.MustCompile(`\b(?:EN|SEC|STRIX|JIRA)-[0-9]+\b`)
-	atxHeading    = regexp.MustCompile(`^ {0,3}#{1,6}(?:[ \t]|$)`)
-	setextHeading = regexp.MustCompile(`^ {0,3}(?:=+|-+)[ \t\r]*$`)
+	docIssueKey = regexp.MustCompile(`\b(?:EN|SEC|STRIX|JIRA)-[0-9]+\b`)
 
 	// Each row allows only the listed occurrences of historical keys in one file.
 	//go:embed doc-issue-key-exceptions.txt
@@ -85,6 +83,10 @@ func findDocIssueKeys(path string, source []byte, exceptions string) []finding {
 		(strings.HasPrefix(path, "docs/technical/architecture/") ||
 			strings.HasPrefix(path, "docs/technical/adr/") ||
 			path == "docs/technical/architecture-overview.md")
+	var headings map[int]bool
+	if architecture && len(budget) > 0 {
+		headings = markdownHeadingLines(source)
+	}
 
 	var findings []finding
 	for lineNumber := 1; len(source) > 0; lineNumber++ {
@@ -95,11 +97,9 @@ func findDocIssueKeys(path string, source []byte, exceptions string) []finding {
 			continue
 		}
 
-		next, _, _ := bytes.Cut(rest, []byte("\n"))
-		title := architecture && (atxHeading.Match(line) || setextHeading.Match(next))
 		for _, match := range matches {
 			key := string(line[match[0]:match[1]])
-			if !title && budget[key] > 0 {
+			if !headings[lineNumber] && budget[key] > 0 {
 				budget[key]--
 
 				continue
