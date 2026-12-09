@@ -148,7 +148,3 @@ func TestAccountAssetBackfillRestoresEvictionsReclaimedByGC(t *testing.T) {
 	require.Zero(t, pending)
 	require.Equal(t, map[string]struct{}{"multi": {}, "world": {}}, scanAccountByAsset(t, b.readStore, ledger, "USD", 2))
 }
-
-// A read store from before per-cell events is upgraded when it is reopened;
-// boot then schedules the initial build and the backfill restores membership
-// from history.

@@ -222,8 +222,8 @@ func TestPruneOrphans_DeletesUnexpectedKeysAndKeepsExpected(t *testing.T) {
 	require.Equal(t, []string{"p/orphan"}, deleted)
 }
 
-// TestPruneOrphans_EmptyExpectedDeletesAll verifies that a chain-owned
-// checkpoint object is removed when none are expected.
+// TestPruneOrphans_EmptyExpectedDeletesAll verifies that an empty expected set
+// deletes every object listed under the selected prefix.
 func TestPruneOrphans_EmptyExpectedDeletesAll(t *testing.T) {
 	t.Parallel()
 
@@ -271,11 +271,9 @@ func TestPruneOrphans_ContinuesOnIndividualDeleteError(t *testing.T) {
 	require.Equal(t, []string{"p/a", "p/c"}, deleted)
 }
 
-// TestRunBackup_InvokesPruneForBothPrefixes verifies the wiring: a full
-// backup must run the prune step against both data/ and exports/ — the
-// authority for "what is the right prefix" lives in RunBackup, not in the
-// pruneOrphans unit.
-func TestRunBackup_InvokesPruneForBothPrefixes(t *testing.T) {
+// TestRunBackup_InvokesCheckpointPrune verifies that a full backup lists the
+// checkpoint prefix for its post-manifest prune. RunBackup selects this prefix.
+func TestRunBackup_InvokesCheckpointPrune(t *testing.T) {
 	t.Parallel()
 
 	const bucketID = "bucket"
@@ -284,7 +282,7 @@ func TestRunBackup_InvokesPruneForBothPrefixes(t *testing.T) {
 	storage := NewMockStorage(gomock.NewController(t))
 
 	// Manifest reads return not-found (first run); puts and deletes are
-	// absorbed; ListFiles returns nothing under both expected prefixes.
+	// absorbed; ListFiles returns nothing under the checkpoint prefix.
 	storage.EXPECT().GetFile(gomock.Any(), gomock.Any()).Return(nil, ErrFileNotFound).AnyTimes()
 	storage.EXPECT().PutFile(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 		DoAndReturn(func(_ context.Context, _ string, data io.Reader, _ int64) error {

@@ -150,9 +150,9 @@ func runUpdatedAtChecker(t *testing.T, store *dal.Store, attrs *attributes.Attri
 	return findings
 }
 
-// Orders marked with TransactionUpdatedAt stamp the transaction they change
-// with their log date; unmarked orders leave the stamp absent. Either way the
-// checker re-derives the same TransactionState from the audit chain.
+// Effective mutations stamp the transaction with their log date regardless of
+// capability markers. No-op metadata changes preserve the previous timestamp.
+// The checker re-derives the same TransactionState from the audit chain.
 func TestCheckerFSMTransactionUpdatedAt(t *testing.T) {
 	t.Parallel()
 
