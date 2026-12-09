@@ -92,6 +92,10 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		}
 	}
 
+	if ctx.PreloadUnavailable {
+		return nil, domain.ErrPreloadUnavailable
+	}
+
 	// Resolve script reference: load content from the preloaded cache. The
 	// audited order keeps its selector ("latest" or an exact semver); "latest"
 	// is resolved here, at apply time, to the greatest stored semver.
