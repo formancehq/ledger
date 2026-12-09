@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 
 const clusterSecretKey = "cluster-secret"
 const backupCredentialsKeySecretDataKey = "backup-credentials-key" // #nosec G101 -- Kubernetes Secret data field name, not credential material.
+const backupCredentialsKeyFingerprintAnnotation = "ledger.formance.com/backup-credentials-key-sha256"
 
 // reconcileBackupCredentialsKey preserves one encryption key for the lifetime
 // of the Cluster, including TLS transitions and ordinary pod restarts.
@@ -28,8 +30,12 @@ func (r *ClusterReconciler) reconcileBackupCredentialsKey(ctx context.Context, l
 	// in-flight ciphertext in Raft could no longer be decrypted.
 	existing := &corev1.Secret{}
 	lookup := types.NamespacedName{Name: backupCredentialsKeySecretName(ledger.Name), Namespace: ledger.Namespace}
+	fingerprint := ledger.Annotations[backupCredentialsKeyFingerprintAnnotation]
 	secretExists := false
 	if err := r.Get(ctx, lookup, existing); apierrors.IsNotFound(err) {
+		if fingerprint != "" {
+			return errors.New("backup credentials key Secret is missing for a cluster with a recorded key; restore the original Secret")
+		}
 		sts := &appsv1.StatefulSet{}
 		if err := r.Get(ctx, types.NamespacedName{Name: resourceName(ledger.Name), Namespace: ledger.Namespace}, sts); err == nil {
 			for _, container := range sts.Spec.Template.Spec.Containers {
@@ -92,11 +98,36 @@ func (r *ClusterReconciler) reconcileBackupCredentialsKey(ctx context.Context, l
 			}
 			secret.Data[backupCredentialsKeySecretDataKey] = []byte(key)
 		}
+		if fingerprint != "" && backupCredentialsKeyFingerprint(secret) != fingerprint {
+			return errors.New("backup credentials key Secret differs from the recorded key; restore the original Secret")
+		}
 
 		return setOwnedControllerReference(ledger, secret, r.Scheme, "Secret")
 	})
 
-	return err
+	if err != nil || fingerprint != "" || !hasHostPathVolume(ledger) {
+		return err
+	}
+
+	// Record the key before any workload can open hostPath directories. The
+	// Cluster survives loss of its StatefulSet, Pods and Secret, while the
+	// operator cannot inspect the retained directories through Kubernetes.
+	record := ledger.DeepCopy()
+	if record.Annotations == nil {
+		record.Annotations = make(map[string]string)
+	}
+	record.Annotations[backupCredentialsKeyFingerprintAnnotation] = backupCredentialsKeyFingerprint(secret)
+	if err := r.Patch(ctx, record, client.MergeFromWithOptions(ledger, client.MergeFromWithOptimisticLock{})); err != nil {
+		return fmt.Errorf("recording hostPath backup credentials key fingerprint: %w", err)
+	}
+	ledger.Annotations = record.Annotations
+	ledger.ResourceVersion = record.ResourceVersion
+
+	return nil
+}
+
+func backupCredentialsKeyFingerprint(secret *corev1.Secret) string {
+	return fmt.Sprintf("%x", sha256.Sum256(secret.Data[backupCredentialsKeySecretDataKey]))
 }
 
 // reconcileClusterSecret ensures a Secret exists with a random cluster

@@ -1489,6 +1489,10 @@ Preserve the operator Secret across upgrades and recovery. If the Secret is
 lost while the StatefulSet, its Pods, or its PVCs remain,
 restore the original Secret before reconciling; the operator refuses to
 generate a replacement key for retained cluster state.
+For hostPath storage, the operator records the key fingerprint on the Cluster
+before creating or updating the workload. Keep that annotation when recovering
+the Cluster. If the workload and Secret disappear, restore the original Secret
+before starting nodes on the retained directories.
 Credential-bearing Starts require `SealedBackupCredentials` capability ID 8. Older plaintext
 credential envelopes are unsupported. Azure backups can run on a
 follower. Without an explicit Azure account key, configure working ambient

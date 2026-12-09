@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -84,4 +85,36 @@ func TestBackupCredentialsKeyMissingWithRetainedStatefulSetResources(t *testing.
 			require.ErrorContains(t, err, "restore the original Secret")
 		})
 	}
+}
+
+func TestHostPathBackupCredentialsKeySurvivesWorkloadLoss(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	scheme := authKeysScheme(t)
+	require.NoError(t, appsv1.AddToScheme(scheme))
+	cluster := newMinimalCluster()
+	cluster.UID = types.UID("hostpath-cluster")
+	cluster.Spec.Persistence.WAL.HostPath = &ledgerv1alpha1.HostPathVolumeSpec{Path: "/var/lib/ledger/wal"}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).Build()
+	r := &ClusterReconciler{Client: c, Scheme: scheme}
+
+	require.NoError(t, r.reconcileBackupCredentialsKey(ctx, cluster))
+	secretName := types.NamespacedName{Name: backupCredentialsKeySecretName(cluster.Name), Namespace: cluster.Namespace}
+	original := &corev1.Secret{}
+	require.NoError(t, c.Get(ctx, secretName, original))
+	reloaded := &ledgerv1alpha1.Cluster{}
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cluster), reloaded))
+	require.Equal(t, backupCredentialsKeyFingerprint(original), reloaded.Annotations[backupCredentialsKeyFingerprintAnnotation])
+
+	require.NoError(t, c.Delete(ctx, original))
+	require.ErrorContains(t, r.reconcileBackupCredentialsKey(ctx, reloaded), "restore the original Secret")
+	require.True(t, apierrors.IsNotFound(c.Get(ctx, secretName, &corev1.Secret{})))
+
+	replacement := fixtureBackupKeySecret(reloaded)
+	require.NoError(t, c.Create(ctx, replacement))
+	require.ErrorContains(t, r.reconcileBackupCredentialsKey(ctx, reloaded), "differs from the recorded key")
+	require.NoError(t, c.Get(ctx, secretName, replacement))
+	replacement.Data = original.DeepCopy().Data
+	require.NoError(t, c.Update(ctx, replacement))
+	require.NoError(t, r.reconcileBackupCredentialsKey(ctx, reloaded))
 }

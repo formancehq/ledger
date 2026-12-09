@@ -49,6 +49,9 @@ and injects its stable key as `BACKUP_CREDENTIALS_KEY` into Ledger pods. Preserv
 this Secret across cluster recovery; encrypted in-flight backup jobs require
 the original key. The key is independent of TLS and is not included in the
 backup artifact.
+For hostPath storage, the Cluster records the key fingerprint before the
+workload can start. Recover the Cluster metadata and original Secret together
+when reusing retained hostPath directories.
 - **Event sinks** reconciled into Ledger's Raft-replicated runtime configuration
 - **Credentials** for application-level access control
 
