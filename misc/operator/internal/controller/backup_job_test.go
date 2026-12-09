@@ -92,6 +92,8 @@ func TestBuildBackupJob_CheckpointWithTLS(t *testing.T) {
 	require.Equal(t, "/bin/sh", c.Command[0])
 	require.Equal(t, "-c", c.Command[1])
 	shell := c.Command[2]
+	require.Equal(t, []string{"ledger:WriteCluster"}, tokenScopes(t, shell))
+	requireTokenScopesWithin(t, shell, rc5OperatorCredentialScopes)
 	// Caller-supplied args are single-quoted by ledgerctlCommand to neutralize
 	// shell metacharacters from CRD fields or Secret values.
 	require.Contains(t, shell, "./ledgerctl 'store' 'backup'")

@@ -217,6 +217,15 @@ memory, so reading the stored Cluster tag can produce an invalid backup image.
 Check both an omitted tag and a desired tag awaiting rollout; the Job must use
 the existing workload image in either case. A missing Ledger container or
 empty workload image must prevent Job creation and remain retryable.
+Operator ledgerctl invocations must carry explicit scopes declared by the
+operation builder, independently of CLI argument values. Verify that a mirror
+source ledger named `--index` does not add `WriteIndexes`, while actual initial
+index operations do. Index attribution reads need `ReadAudit` in addition to
+`ReadIndexes`, even when the ledger name resembles an option. Missing or
+ungranted scopes must fail before execution. Exercise the actual drain,
+suspension, backup and disk measurement paths against the RC.5 operator key
+allowlist; updating Credentials cannot change the allowlist loaded by old Pods.
+
 In-pod ledgerctl calls from Ledger and EventSink reconciliation must also
 return a retryable lookup error before exec while the StatefulSet is absent,
 then read the recreated workload mode on retry. Cover both callers separately

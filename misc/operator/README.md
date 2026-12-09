@@ -302,6 +302,22 @@ without exec when the StatefulSet is absent, then read its mode after recreation
 See [TLS migration](../../docs/ops/tls-migration.md) for phases, interruption
 boundaries and recovery guidance.
 
+## Maintenance command authorization
+
+Operator call sites build a `ledgerctlInvocation` containing both CLI arguments
+and the granular scopes required by the operation. Execution uses those explicit
+scopes to mint a short-lived token; it does not parse argument values to select
+privileges. When adding an operation, declare its scopes at construction and
+cover the emitted token in a regression test. Missing arguments or scopes and
+scopes outside the operator credential allowlist fail before execution.
+
+Ledger creation adds `WriteIndexes` only for initial index operations. Index
+attribution reads require both `ReadIndexes` and `ReadAudit`. Drain, suspension,
+backup and disk measurement use grants already available to RC.5 operator keys,
+so RC.5 Pods can accept their tokens during the RC.5 to RC.6 stopped upgrade.
+Pods load their key allowlists at startup; updating Credentials alone does not
+change authorization in running Pods. See [authentication](../../docs/ops/authentication.md).
+
 ## Pyroscope credentials
 
 `spec.monitoring.pyroscope.authTokenFrom` and `basicAuthPasswordFrom` accept

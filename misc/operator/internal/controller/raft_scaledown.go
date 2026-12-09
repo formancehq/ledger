@@ -115,7 +115,10 @@ func raftScaleDown(ctx context.Context, cfg *rest.Config, clientset kubernetes.I
 
 	// Transfer leadership to node 1 (pod-0) so the leader is never among the removed nodes.
 	logger.Info("transferring Raft leadership to node 1 before scale-down")
-	transferCommand, err := ledgerctlCommand(serverAddr, tlsMode, "cluster", "transfer-leader", strconv.Itoa(int(scaleDownLeaderNodeID)))
+	transferCommand, err := ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+		Args:   []string{"cluster", "transfer-leader", strconv.Itoa(int(scaleDownLeaderNodeID))},
+		Scopes: []string{"ledger:WriteCluster"},
+	})
 	if err != nil {
 		return err
 	}
@@ -208,7 +211,10 @@ func removeNodeWithExec(ctx context.Context, cfg *rest.Config, clientset kuberne
 	if force {
 		subArgs = append(subArgs, "--force")
 	}
-	args, err := ledgerctlCommand(serverAddr, tlsMode, subArgs...)
+	args, err := ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+		Args:   subArgs,
+		Scopes: []string{"ledger:WriteCluster"},
+	})
 	if err != nil {
 		return err
 	}
@@ -272,7 +278,10 @@ func raftNodePresent(ctx context.Context, cfg *rest.Config, clientset kubernetes
 		statusArgs = append(statusArgs, "--node-id", strconv.Itoa(int(scaleDownLeaderNodeID)))
 	}
 	statusArgs = append(statusArgs, "--json")
-	args, err := ledgerctlCommand(serverAddr, tlsMode, statusArgs...)
+	args, err := ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+		Args:   statusArgs,
+		Scopes: []string{"ledger:ReadCluster"},
+	})
 	if err != nil {
 		return false, err
 	}
@@ -321,15 +330,20 @@ func raftNodePresent(ctx context.Context, cfg *rest.Config, clientset kubernetes
 // CA cert mounted in the pod is used for server verification, otherwise the
 // connection is plaintext.
 //
-// The token claims only the scopes ledgerctlScopes declares for the command,
+// The token claims only the scopes the caller declares for the operation,
 // so it stays valid against Pods whose signing-key allowlist predates scopes
-// that this operator adds to its Credentials. It fails for an undeclared
-// command.
-func ledgerctlCommand(serverAddr, tlsMode string, args ...string) ([]string, error) {
-	scopes, err := ledgerctlScopes(args)
-	if err != nil {
-		return nil, err
+// that this operator adds to its Credentials. Missing scopes and scopes not
+// granted by the operator Credentials are rejected before execution.
+func ledgerctlCommand(serverAddr, tlsMode string, invocation ledgerctlInvocation) ([]string, error) {
+	if len(invocation.Args) == 0 || len(invocation.Scopes) == 0 {
+		return nil, errors.New("ledgerctl invocation requires arguments and explicit token scopes")
 	}
+	for _, scope := range invocation.Scopes {
+		if !slices.Contains(operatorCredentialScopes, scope) {
+			return nil, fmt.Errorf("token scope %q is not granted by operator Credentials", scope)
+		}
+	}
+	args, scopes := invocation.Args, invocation.Scopes
 
 	// Wrap each caller-supplied arg in single quotes so shell metacharacters
 	// surfaced from CRD fields (e.g. mirror-aws-iam-region, mirror-dsn) or

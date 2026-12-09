@@ -470,7 +470,14 @@ its private signing key to mint short-lived tokens for maintenance commands.
 The credential includes `ledger:ReadAudit` to verify index ownership from
 audit entries and `ledger:ReadAccount` to read the metadata schema when
 reconciling metadata indexes.
-Each token claims only the scopes its command needs, such as
+The operator builds each invocation with explicit arguments and scopes. It does
+not infer authorization by parsing CLI arguments or user-supplied values.
+Ledger creation adds `ledger:WriteIndexes` only when it includes initial index
+operations; index attribution reads add `ledger:ReadAudit`. An invocation
+without arguments or scopes, or with a scope outside the operator credential
+allowlist, fails before execution.
+
+Each token claims only the scopes its operation needs, such as
 `ledger:ReadCluster` for `cluster status` or `ledger:WriteCluster` for
 `cluster begin-drain`, not the whole credential scope list. A server loads
 each key's allowed scopes at startup and rejects a token that claims any scope

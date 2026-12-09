@@ -386,10 +386,12 @@ func TestStoppedUpgradeWaitsForOldPodsAndRetainsClaim(t *testing.T) {
 		requireTokenScopesWithin(t, cmd, rc5OperatorCredentialScopes)
 		switch {
 		case strings.Contains(cmd, "'begin-drain'"):
+			require.Equal(t, []string{"ledger:WriteCluster"}, tokenScopes(t, cmd))
 			drained = true
 
 			return &execResult{Stdout: `{"cutoffIndex":"12","members":["1"]}`}, nil
 		case strings.Contains(cmd, "'end-drain'"):
+			require.Equal(t, []string{"ledger:WriteCluster"}, tokenScopes(t, cmd))
 			if !drained && !released {
 				return nil, errors.New("drain was not active")
 			}
@@ -397,6 +399,7 @@ func TestStoppedUpgradeWaitsForOldPodsAndRetainsClaim(t *testing.T) {
 
 			return &execResult{Stdout: `{"releaseIndex":"13","members":["1"]}`}, nil
 		case strings.Contains(cmd, "'drain-status'"):
+			require.Equal(t, []string{"ledger:ReadCluster"}, tokenScopes(t, cmd))
 			epoch, index, releaseIndex, persisted := "", "0", "0", "11"
 			if drained {
 				epoch, index = cluster.Status.Upgrade.DrainEpoch, "12"
@@ -410,6 +413,7 @@ func TestStoppedUpgradeWaitsForOldPodsAndRetainsClaim(t *testing.T) {
 
 			return &execResult{Stdout: fmt.Sprintf(`{"localNode":"1","supportsDrain":true,"supportsRelease":true,"drainEpoch":%q,"drainIndex":%q,"releaseIndex":%q,"lastPersistedIndex":%q,"syncStatus":"normal"}`, epoch, index, releaseIndex, persisted)}, nil
 		case strings.Contains(cmd, "'cluster' 'status'"):
+			require.Equal(t, []string{"ledger:ReadCluster"}, tokenScopes(t, cmd))
 			epoch, index := "", "0"
 			if drained {
 				epoch, index = cluster.Status.Upgrade.DrainEpoch, "12"
@@ -729,7 +733,10 @@ func TestStoppedUpgradeUsesLiveGRPCPort(t *testing.T) {
 	live, err := drainClusterFromWorkload(cluster, sts)
 	require.NoError(t, err)
 	actor.exec = exec
-	_, err = actor.upgradeDrainCluster(live, sts).run(t.Context(), 0, "cluster", "status", "--json")
+	_, err = actor.upgradeDrainCluster(live, sts).run(t.Context(), 0, ledgerctlInvocation{
+		Args:   []string{"cluster", "status", "--json"},
+		Scopes: []string{"ledger:ReadCluster"},
+	})
 	require.NoError(t, err)
 }
 

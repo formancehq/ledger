@@ -134,7 +134,10 @@ func (r *ClusterReconciler) reconcileSuspension(ctx context.Context, ledger *led
 			return retry, nil
 		}
 		if !observed.MaintenanceMode {
-			command, err := ledgerctlCommand(serverAddr, tlsMode, "cluster", "maintenance", "enable")
+			command, err := ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+				Args:   []string{"cluster", "maintenance", "enable"},
+				Scopes: []string{"ledger:WriteOps"},
+			})
 			if err != nil {
 				return ctrl.Result{}, err
 			}
@@ -344,7 +347,10 @@ func (r *ClusterReconciler) reconcileSuspension(ctx context.Context, ledger *led
 			break
 		}
 		if !status.MaintenancePreviouslyEnabled && maintenanceEnabled {
-			command, err := ledgerctlCommand(serverAddr, tlsMode, "cluster", "maintenance", "disable")
+			command, err := ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+				Args:   []string{"cluster", "maintenance", "disable"},
+				Scopes: []string{"ledger:WriteOps"},
+			})
 			if err != nil {
 				return ctrl.Result{}, err
 			}
@@ -604,7 +610,10 @@ func (r *ClusterReconciler) readSuspensionStatus(ctx context.Context, ledger *le
 		args = append(args, "--node-id", strconv.Itoa(int(nodeID)))
 	}
 	args = append(args, "--json")
-	command, err := ledgerctlCommand(podSelfServerAddr(headlessServiceName(ledger.Name), ledger.Spec.GrpcPort), tlsMode, args...)
+	command, err := ledgerctlCommand(podSelfServerAddr(headlessServiceName(ledger.Name), ledger.Spec.GrpcPort), tlsMode, ledgerctlInvocation{
+		Args:   args,
+		Scopes: []string{"ledger:ReadCluster"},
+	})
 	if err != nil {
 		return suspensionStatusJSON{}, err
 	}
