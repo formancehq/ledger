@@ -2,12 +2,14 @@ package agentcheckpr
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -262,10 +264,16 @@ func TestSelectorRejectsGitPathListingFailures(t *testing.T) {
 
 	realGit, err := exec.LookPath("git")
 	require.NoError(t, err)
+	originalPath := os.Getenv("PATH")
 	shimDirectory := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(shimDirectory, "git"), []byte(`#!/usr/bin/env bash
 set -euo pipefail
-"$SELECTOR_REAL_GIT" "$@"
+if [[ "${SELECTOR_GIT_SHIM_ACTIVE:-}" == 1 ]]; then
+    echo 'Git launcher re-entered the selector test shim' >&2
+    exit 97
+fi
+# Apple's Git launcher resolves git again through PATH.
+PATH="$SELECTOR_ORIGINAL_PATH" SELECTOR_GIT_SHIM_ACTIVE=1 "$SELECTOR_REAL_GIT" "$@"
 if [[ "$1" == "$SELECTOR_FAIL_GIT_COMMAND" ]]; then
     printf 'injected git %s failure after output\n' "$1" >&2
     exit "$SELECTOR_GIT_EXIT_STATUS"
@@ -282,12 +290,18 @@ fi
 		t.Run(testCase.gitCommand, func(t *testing.T) {
 			t.Parallel()
 
-			command := exec.Command("bash", selectorPath(t), "--list")
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+
+			command := exec.CommandContext(ctx, "bash", selectorPath(t), "--list")
+			command.WaitDelay = time.Second
 			command.Dir = repository
 			command.Env = testenv.Environment(
 				"AI_REVIEW_BASE_SHA="+baseSHA,
-				"PATH="+shimDirectory+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"PATH="+shimDirectory+string(os.PathListSeparator)+originalPath,
+				"SELECTOR_ORIGINAL_PATH="+originalPath,
 				"SELECTOR_REAL_GIT="+realGit,
+				"SELECTOR_GIT_SHIM_ACTIVE=",
 				"SELECTOR_FAIL_GIT_COMMAND="+testCase.gitCommand,
 				fmt.Sprintf("SELECTOR_GIT_EXIT_STATUS=%d", testCase.exitStatus),
 			)
@@ -295,6 +309,7 @@ fi
 			command.Stderr = &stderr
 
 			output, err := command.Output()
+			require.NoError(t, ctx.Err(), "selector output: %s\n%s", output, stderr.String())
 			require.Contains(t, stderr.String(), "injected git "+testCase.gitCommand+" failure after output")
 			var exitError *exec.ExitError
 			require.ErrorAs(t, err, &exitError, "selector stdout: %s", output)
