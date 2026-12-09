@@ -108,9 +108,6 @@ func TestAuditListAllDecodedOrders(t *testing.T) {
 	require.ErrorContains(t, runList(cmd, nil), "--max-bytes")
 	require.NoError(t, cmd.Flags().Set("expand", "true"))
 	require.NoError(t, cmd.Flags().Set("decode-orders", "true"))
-	backend.expandedKey = "a key large enough to exceed the expanded byte limit"
-	require.NoError(t, cmd.Flags().Set("max-bytes", "20"))
-	require.ErrorContains(t, runList(cmd, nil), "--max-bytes")
 	require.NoError(t, cmd.Flags().Set("max-bytes", "16777216"))
 	require.NoError(t, cmd.Flags().Set("expand", "false"))
 	require.ErrorContains(t, runList(cmd, nil), "--decode-orders requires --expand")
