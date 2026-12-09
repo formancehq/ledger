@@ -79,6 +79,8 @@ filter-faithful fake and real Ledger/CLI evidence where available.
 Use indexed exact creation-timestamp lookups so an arbitrarily large
 idempotency-key prefix history cannot block recovery. Registry and audit reads
 that authorize removal must explicitly request linearizable consistency.
+Inspect `cmd/ledgerctl/audit/list.go` and its tests for the receive and
+expansion limits used by the operator's timestamp lookup.
 The audit walk still stops at its entry or protobuf-byte limit while receiving,
 before retaining an unexpectedly oversized timestamp match. Expand only headers
 with the current CR UID's creation-key prefix, counting the header bytes retained

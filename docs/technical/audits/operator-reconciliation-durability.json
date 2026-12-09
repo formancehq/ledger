@@ -19,6 +19,8 @@
     "cmd/ledgerctl/restore/**",
     "cmd/ledgerctl/ledgers/**",
     "cmd/ledgerctl/indexes/**",
+    "cmd/ledgerctl/audit/list.go",
+    "cmd/ledgerctl/audit/list_test.go",
     "cmd/ledgerctl/auth/**"
   ],
   "related_docs": [

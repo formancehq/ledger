@@ -59,6 +59,9 @@ func filterIndexesByCreationKey(ctx context.Context, client servicepb.BucketServ
 		if err != nil {
 			return nil, fmt.Errorf("receiving creation audit: %w", err)
 		}
+		if len(page) > 1 || cmdutil.NextCursorFromTrailer(stream.Trailer()) != "" {
+			return nil, errors.New("creation timestamp matched multiple audit entries")
+		}
 		for _, header := range page {
 			// The index pre-filters by prefix; still verify the key matches and
 			// the entry is a successful singleton, before fetching the full body.
@@ -79,9 +82,6 @@ func filterIndexesByCreationKey(ctx context.Context, client servicepb.BucketServ
 			if canonical != "" {
 				matched[canonical] = true
 			}
-		}
-		if next := cmdutil.NextCursorFromTrailer(stream.Trailer()); next != "" {
-			return nil, errors.New("creation timestamp matched multiple audit entries")
 		}
 	}
 

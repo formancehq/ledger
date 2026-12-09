@@ -106,6 +106,11 @@ func (s *creationAuditServer) ListAuditEntries(req *servicepb.ListAuditEntriesRe
 	if s.mode == "multiple matches" {
 		stream.SetTrailer(metadata.Pairs(cmdutil.NextCursorTrailerKey, "page2"))
 	}
+	if s.mode == "multiple terminal matches" {
+		if err := stream.Send(header); err != nil {
+			return err
+		}
+	}
 
 	return stream.Send(header)
 }
@@ -121,7 +126,7 @@ func (s *creationAuditServer) GetAuditEntry(_ context.Context, req *servicepb.Ge
 }
 func TestCreationAuditTimestampLookup(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"success", "stream error", "get error", "multiple matches"} {
+	for _, mode := range []string{"success", "stream error", "get error", "multiple matches", "multiple terminal matches"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			entry, idx := creationAuditFixture(t)
@@ -140,6 +145,9 @@ func TestCreationAuditTimestampLookup(t *testing.T) {
 			if mode != "success" {
 				require.Error(t, err)
 				require.Nil(t, result)
+				if mode == "multiple terminal matches" {
+					require.ErrorContains(t, err, "creation timestamp matched multiple audit entries")
+				}
 
 				return
 			}
