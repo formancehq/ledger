@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
@@ -173,7 +174,7 @@ func TestApplyEntries_BackupPhysicalExclusionCapability(t *testing.T) {
 			}}},
 		}}}
 		if marked {
-			p.RequiredCapabilities = []uint32{3}
+			p.RequiredCapabilities = []uint32{uint32(capabilities.BackupDestinationAlias)}
 		}
 
 		return p

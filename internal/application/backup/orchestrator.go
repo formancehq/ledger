@@ -310,9 +310,18 @@ func (o *Orchestrator) reserveDestination(dst *raftcmdpb.BackupDestination) (str
 	if _, exists := o.destinations[key]; exists {
 		return "", state.ErrBackupInProgress
 	}
-	if o.jobs != nil && activeDestinationMatches(o.jobs.ActiveDestinations(), key, admissionDestinationKey) {
-		return "", state.ErrBackupInProgress
-	}
+	if o.jobs != nil {
+		var activeDestinations []*raftcmdpb.BackupDestination
+		if provider, ok := o.jobs.(interface{ ActiveDestinations() []*raftcmdpb.BackupDestination }); ok {
+			activeDestinations = provider.ActiveDestinations()
+		} else {
+			o.jobs.ForEachActive(func(job *raftcmdpb.BackupJob) {
+				activeDestinations = append(activeDestinations, job.GetDestination())
+			})
+		}
+		if activeDestinationMatches(activeDestinations, key, admissionDestinationKey) {
+			return "", state.ErrBackupInProgress
+		}
 	}
 	o.destinations[key] = struct{}{}
 
@@ -578,7 +587,7 @@ func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, dst *raftcmdpb.
 		cancelRun()
 		runCtx, cancelRun, generation = o.runContext(context.Background())
 	}
-	if err := o.proposeAndWait(runCtx, start); err != nil {
+	if err := o.proposeAndWait(generation, start); err != nil {
 		return nil, &backupStartFailure{cause: err}
 	}
 	if onStarted != nil {

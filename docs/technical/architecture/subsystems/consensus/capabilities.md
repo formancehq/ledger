@@ -39,8 +39,9 @@ declared even when they do not add bytes to a proposal.
 
 The producer reads committed activation state during preparation and derives
 candidate capabilities from its final orders or technical updates. Business
-admission collects capability 1 alongside preload needs; the backup producer
-selects capability 2 for a Start before calling the shared runner. Each writes
+admission collects capabilities alongside preload needs. The full backup Start
+producer declares `BackupDestinationAlias`, and the backup proposer keeps that
+declaration only when the capability is active. Each producer writes
 the selected declaration into the command before serialization.
 The shared runner preserves this marker when it rebuilds preloads; the proposal
 factory serializes the command once before the proposal guard and carries the
@@ -216,16 +217,14 @@ re-derives the stamp from the chain-bound order of each marked audit entry.
 own committed activation: a proposal carrying both a transaction create and a
 transaction update declares each one only when that one is active.
 
-Capability ID 3 (`BackupDestinationAlias`) currently marks full backup Starts
+`BackupDestinationAlias` marks full backup Starts
 when preparation observes committed activation. The full-Start producer
 declares the dependency, and the backup proposer reads the policy once before
 the shared runner; terminal orders need neither a marker nor that read. A
 future incremental-Start producer must declare the same dependency explicitly.
 A marked full Start excludes every active job at the same physical destination,
 including restored legacy incremental jobs and unmarked full jobs. An unmarked
-Start keeps the released destination-key rule during apply and replay. Neither
-capability ID can be removed from the supported registry while its activation may be
-persisted.
+Start keeps the released destination-key rule during apply and replay.
 
 1. The replicated `ClusterPolicy` controls whether the cluster may accept the
    behavior.
@@ -267,9 +266,7 @@ when replayed after activation. The ordered write set tests committed key
 presence and prior additions/removals in the batch before staging a new key.
 Duplicate failure preserves the public key, parent, signing authority and
 success projection; the audit and idempotency failure record the typed reason.
-The signing-key row format and successful log format are unchanged. Backup
-destination exclusion is a separate capability (ID 3); a batch containing
-both contracts carries IDs 2 and 3.
+The signing-key row format and successful log format are unchanged.
 
 ### Workflow
 

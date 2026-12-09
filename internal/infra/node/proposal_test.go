@@ -25,14 +25,13 @@ func TestNewProposalBindsCapabilitiesToSerializedCommand(t *testing.T) {
 	require.NotEqual(t, data, proposal.Data())
 }
 
-func TestBackupStartMarkerFollowsPreparationPolicy(t *testing.T) {
+func TestNewProposalPreservesBackupStartMarker(t *testing.T) {
 	t.Parallel()
 	command := &raftcmdpb.Proposal{Id: 1, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
 		Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{
 			Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: 1}},
 		}},
 	}}}
-	require.NoError(t, capabilities.SelectForPolicy(command, &commonpb.ClusterPolicy{}))
 	unmarked, err := NewProposal(1, command)
 	require.NoError(t, err)
 	require.Empty(t, unmarked.RequiredCapabilities())
@@ -40,9 +39,7 @@ func TestBackupStartMarkerFollowsPreparationPolicy(t *testing.T) {
 	require.NoError(t, decoded.UnmarshalVT(unmarked.Data()))
 	require.Empty(t, decoded.GetRequiredCapabilities())
 
-	require.NoError(t, capabilities.SelectForPolicy(command, &commonpb.ClusterPolicy{
-		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.BackupDestinationAlias), Active: true}},
-	}))
+	command.RequiredCapabilities = []uint32{uint32(capabilities.BackupDestinationAlias)}
 	marked, err := NewProposal(1, command)
 	require.NoError(t, err)
 	require.Equal(t, []capabilities.CapabilityID{capabilities.BackupDestinationAlias}, marked.RequiredCapabilities())

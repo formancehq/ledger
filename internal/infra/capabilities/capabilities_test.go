@@ -26,6 +26,7 @@ func TestCapabilityIDsAreStable(t *testing.T) {
 		{"RevertReversePostingOrder", RevertReversePostingOrder, 3},
 		{"UnifiedClusterConfig", UnifiedClusterConfig, 4},
 		{"TransactionUpdatedAt", TransactionUpdatedAt, 5},
+		{"BackupDestinationAlias", BackupDestinationAlias, 6},
 	}
 	ids := make([]CapabilityID, 0, len(pinned))
 	for _, p := range pinned {
@@ -71,7 +72,7 @@ func TestMembershipRequiredIDsIncludesOnlyActive(t *testing.T) {
 
 func TestSigningAndUnifiedConfigCapabilitiesCoexistDuringRollout(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupDestinationAlias}, SupportedIDs())
 	members := []Member{
 		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()},
 		{NodeID: 2, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}},
@@ -111,7 +112,7 @@ func TestActiveCapabilitiesRemainSupportedTogether(t *testing.T) {
 		{Id: uint32(BackupDestinationAlias), Active: true},
 	}}
 	require.NoError(t, ValidateSupportedActive(policy, SupportedIDs()))
-	require.ErrorContains(t, ValidateSupportedActive(policy, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}), "active capability 3")
+	require.ErrorContains(t, ValidateSupportedActive(policy, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}), "active capability 6")
 	require.ErrorContains(t, ValidateSupportedActive(policy, []CapabilityID{BackupDestinationAlias}), "active capability 1")
 }
 
@@ -192,7 +193,7 @@ func TestStrictAccountTypesActivation(t *testing.T) {
 func TestRevertCapabilityUsesDistinctID(t *testing.T) {
 	t.Parallel()
 	require.NotEqual(t, RevertReversePostingOrder, TransactionUpdatedAt)
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}, SupportedIDs())
+	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupDestinationAlias}, SupportedIDs())
 }
 
 func TestFromPolicyRoundTrip(t *testing.T) {

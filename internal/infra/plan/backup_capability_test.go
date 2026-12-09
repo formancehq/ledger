@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
@@ -21,15 +20,11 @@ func TestBuilderPreservesPreparedBackupStartCapability(t *testing.T) {
 		}}}
 	}
 	command := start()
-	require.NoError(t, capabilities.SelectForPolicy(command, &commonpb.ClusterPolicy{}))
 	before, err := builder.prepareProposal(command)
 	require.NoError(t, err)
 	require.Empty(t, before.RequiredCapabilities())
 
-	policy := &commonpb.ClusterPolicy{
-		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: uint32(capabilities.BackupDestinationAlias), Active: true}},
-	}
-	require.NoError(t, capabilities.SelectForPolicy(command, policy))
+	command.RequiredCapabilities = []uint32{uint32(capabilities.BackupDestinationAlias)}
 
 	after, err := builder.prepareProposal(command)
 	require.NoError(t, err)

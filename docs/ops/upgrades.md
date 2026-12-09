@@ -440,14 +440,6 @@ keep those flags unchanged during the binary rollout.
 metadata deletes and reverts; unmarked historical changes keep the insertion
 date.
 
-The same binary also registers capability ID 3 for physical backup destination
-exclusion. New leaders emit unmarked backup Starts until every member has
-committed support evidence and activation has applied. Starts prepared after
-activation carry ID 3; older unmarked Starts retain their released replay
-behavior. Pause backups while an older leader can accept them. A rollback
-binary must support every active capability ID, including IDs 1, 2, and 3
-when activated.
-
 Once every current member advertises a registered ID, the leader automatically
 commits a single activation control. Legacy technical configuration proceeds
 independently until `UnifiedClusterConfig` activates. Subsequent technical
@@ -871,9 +863,12 @@ prepared registration proposals carry it and reject duplicate IDs. A
 proposal prepared before activation stays unmarked even if it commits later.
 Historical unmarked registrations continue to replay as upserts. No
 signing-key row migration is required. A downgraded binary cannot join after
-activation. Backup destination exclusion uses capability ID 3; pause backups
-while an older leader can accept them because its destination admission still
-has the released aliasing defect.
+activation.
+
+`BackupDestinationAlias` controls physical backup destination exclusion. Pause
+backups while an older leader can accept them. Full Starts prepared after
+activation carry the capability. Unmarked Starts retain their released replay
+behavior. A rollback binary must support every active capability.
 
 Use this for RC updates after the mixed-version validation above passes:
 
