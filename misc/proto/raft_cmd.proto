@@ -444,11 +444,11 @@ message SetClusterPolicyProposal {
 }
 
 // Proposal separates execution batches from operational cluster-policy controls.
-// Producers write payloads directly after a full-stop upgrade. Legacy fields
-// remain readable for historical WAL replay; old binaries cannot read new writes.
+// RC.7 producers and replay use the payload envelope on fresh WAL and data
+// volumes. Pre-RC.7 top-level orders and technical updates are unsupported.
 message Proposal {
   fixed64 id = 1;                    // Random proposal ID
-  repeated Order orders = 2 [deprecated = true]; // Legacy persisted encoding.
+  repeated Order orders = 2 [deprecated = true]; // Unsupported pre-RC.7 encoding.
   common.Timestamp date = 3;        // Creation date in UTC
   ExecutionPlan execution_plan = 4;
   // predicted_index is the Raft log index predicted by the IndexTracker at
@@ -467,19 +467,16 @@ message Proposal {
   // + ordering). The FSM propagates it onto every Log this proposal commits, so
   // each log records the batch-level authenticity/non-repudiation proof.
   signature.SignedApplyBatch signature = 8;
-  // technical_updates carries every FSM-level update that bypasses the
-  // Order/Log channel. Each entry wraps a single payload (sink update,
-  // mirror sync, cluster configuration, backup lifecycle, …) with its own
-  // coverage_bits so the FSM applies per-update isolation, exactly like
-  // Order.coverage_bits.
+  // Unsupported pre-RC.7 encoding. Current technical updates are carried by
+  // payload.batch.technical_updates.
   repeated TechnicalUpdate technical_updates = 9 [deprecated = true];
 
   // Stable capability IDs required by the final serialized proposal. This is
   // checked after any plan rebuild and before the bytes enter Raft.
   repeated fixed32 required_capabilities = 10;
 
-  // Exclusive with legacy fields 2 and 9. Reading this envelope is supported;
-  // emitting it on Raft requires a separately validated cluster-wide cutover.
+  // Current RC.7 payload. Producers and same-version replay use this envelope;
+  // pre-RC.7 top-level fields 2 and 9 are not replayed.
   oneof payload {
     ExecutionBatch batch = 11;
     SetClusterPolicyProposal set_cluster_policy = 12;
@@ -554,10 +551,9 @@ message DrainState {
 // different destinations run in parallel; two to the same destination are
 // rejected at apply time.
 
-// BackupKind distinguishes the two flavours of backup we support. They
-// share the lifecycle (Start → Progress* → Complete|Fail) but the
-// The upload ships every checkpoint file once and re-uses unchanged ones
-// across runs.
+// BackupKind identifies the supported full checkpoint backup lifecycle
+// (Start → Progress* → Complete|Fail). Uploads reuse unchanged checkpoint
+// files across runs.
 enum BackupKind {
   BACKUP_KIND_UNSPECIFIED = 0;
   BACKUP_KIND_FULL = 1;

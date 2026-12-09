@@ -155,12 +155,13 @@ RC.8 and later releases must preserve state and the API contract established
 by RC.7, subject to the normal release policy. Never wipe storage implicitly
 at startup.
 
-If RC.7 uses the storage exception to discard RC.6 state, use an explicit
-cutover that stops every source node before starting RC.7 on fresh volumes.
-The normal rolling and stopped upgrade flows retain existing volumes and
-cannot be used for this cutover. If RC.7 preserves RC.6 state through migration,
-document and test the migration separately before using the existing volumes.
-Before tagging RC.7, test the selected procedure and its operator support.
+For the RC.7 release described here, use an explicit cutover that stops every
+source node before starting RC.7 on fresh volumes. No in-place migration from
+RC.6 is provided. The normal rolling and stopped upgrade flows retain existing
+volumes and cannot be used for this cutover. A data-preserving migration would
+require a separately implemented, documented, and tested procedure before it
+could be used. Before tagging RC.7, test the fresh-volume procedure and its
+operator support.
 The release notes must cover any discarded data and volumes, the backup
 formats RC.7 can restore, the operator procedure, and the rollback boundary.
 After a fresh-storage cutover, rollback to RC.6 requires retained RC.6 volumes
@@ -239,21 +240,20 @@ save, so old and new voters would store different library entries and audit
 bytes for a described save. The stopped boundary prevents that coexistence.
 RC adjacency remains mandatory.
 The `rc.5` to `rc.6` transition requires a full stop for the published
-`ValidateRestore` RPC removal. The `rc.6` to `rc.7` transition also requires
-that no RC.6 voter coexist with an RC.7 voter because of Numscript input
-checkpoints. New RC.7 orders carry eight-byte checkpoints chained from the
-preceding checkpoint and the sorted new inputs in each query batch. Repeated
-reads add no checkpoint. Apply
+`ValidateRestore` RPC removal. RC.7 introduces Numscript input checkpoints and the schema-4
+signing format
+on the fresh-storage cutover described above. New RC.7 orders
+carry eight-byte checkpoints chained from the preceding checkpoint and the
+sorted new inputs in each query batch. Repeated reads add no checkpoint. Apply
 compares them during coverage-gated resolution before following a changed
 dependency. A metadata shift that redirects a balance read returns retryable
 `STALE_INPUTS_RESOLUTION`; RC.6 classifies the same coverage miss as fatal.
-Schema 4 requires the fresh-storage cutover for RC.7. Stop
-every RC.6 voter, retain its data and WAL volumes only for rollback, and start
-RC.7 on separate empty volumes. RC.7 neither replays the RC.6 aggregate-hash
-orders nor resumes from the RC.6 volumes. A rollback resumes the untouched
-RC.6 cluster after stopping RC.7 and loses any writes made on RC.7.
-Clients can retry a stale response against the upgraded cluster; no request
-shape or service protocol revision changes.
+The operator blocks an RC.6 image upgrade on retained volumes. Stop RC.6 and
+start a new RC.7 cluster on fresh WAL and data volumes. RC.7 does not replay
+RC.6 orders or use RC.6 volumes for recovery. After RC.7 accepts writes,
+recover with RC.7 from its own volumes or a backup supported by RC.7. Clients
+can retry a stale response against the new cluster; this checkpoint change
+does not change the request shape or service protocol revision.
 The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
 barrier that pauses writes; it does not stop the whole cluster.
 The `rc.2` to `rc.3` transition remains rolling. The dedicated peer-service
