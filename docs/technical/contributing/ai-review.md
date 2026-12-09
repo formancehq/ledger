@@ -57,6 +57,22 @@ A finding is **blocking** when merging with it would knowingly accept incorrect 
 
 P0/P1 findings are normally blocking. P2 findings may be blocking or non-blocking depending on the demonstrated impact. P3 findings are normally non-blocking.
 
+## Documentation review
+
+Use [the documentation maintenance rules](../../../AGENTS.md#documentation-maintenance)
+to decide whether the diff changes a contract and which canonical source needs
+an update. Do not require a documentation edit merely because code changed, or
+duplicate a contract in a README or neighboring page. Check
+[audit-contract maintenance](ai-audit.md#maintaining-audit-contracts) separately;
+its triggers still require synchronized manifest and companion updates.
+
+Missing operationally relevant information, materially false guidance, or
+contradictory guarantees are blocking documentation findings. Identify the
+affected contract and the concrete impact on a client, operator, or maintainer.
+A missing README edit is not a finding when its navigation and content remain
+accurate. Wording preferences without a correctness impact are optional,
+non-blocking suggestions.
+
 ## Evidence requirement
 
 Every finding must identify a concrete failure mechanism. A valid finding should include:

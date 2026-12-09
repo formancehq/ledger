@@ -149,12 +149,26 @@ Before changing Protocol Buffers, tests, Numscript, or contributor workflow, rea
 
 ## Documentation maintenance
 
-Documentation is part of the change when behavior, architecture, interfaces, CLI, or APIs change.
+Update documentation in the same PR when the change adds or changes a contract:
+API, CLI, configuration, observable behavior, an operator procedure, migration,
+durability or restore guarantees, or a durable architectural invariant.
+Maintain each contract in its canonical source under `docs/technical/` or
+`docs/ops/`. README files and neighboring pages should link to that source
+instead of repeating it. Update a README only when its navigation or its own
+content becomes inaccurate.
 
-- New technical mechanism/subsystem/non-obvious invariant: update the matching `docs/technical/architecture/` subsystem documentation and its README.
+No documentation edit is required for an internal refactor, test-only change,
+transparent optimization, or fix that restores already documented behavior,
+provided none of the contracts above changes. A new internal helper or mechanism
+alone does not require a new page. Check audit-contract maintenance separately:
+when a trigger in `docs/technical/contributing/ai-audit.md` fires, keep the
+manifest and companion synchronized in the same PR.
+
+- New or changed durable architectural invariant: update the owning subsystem contract under `docs/technical/architecture/`.
 - API endpoint change: update `docs/technical/contributing/api-comparison.md`; update `openapi.yml` for HTTP changes; update `docs/technical/contributing/v2-to-v3-endpoint-map.json` when a route it names changes.
 - CLI behavior/flag/command change: update `docs/ops/cli.md`.
-- Interface/behavior change: update relevant code comments.
+- Changed interface/behavior contract: update code comments that describe it.
+- Preserve the RC compatibility, migration and changelog obligations in the release-status section above.
 - Durability and recovery documentation must state the actual in-memory mutation order, durable-write order, and residual state after failure; do not describe the intended end state as if it were the execution sequence.
 - Documentation is written in English.
 
