@@ -6,21 +6,21 @@ repos:
   - id: lint-proto
     stages: [pre-commit]
     name: lint-proto
-    entry: bash scripts/git-hook-tool just lint-proto
+    entry: bash scripts/git-hook-tool --managed-cache just lint-proto
     language: system
     files: ^(misc/proto/|tools/buf-plugin-ledger/|scripts/(lintproto|internal/bufplugin)/)
     pass_filenames: false
   - id: generate-proto
     stages: [pre-commit]
     name: generate-proto
-    entry: bash scripts/git-hook-tool bash scripts/git-hook-generate generate-proto
+    entry: bash scripts/git-hook-tool --managed-cache bash scripts/git-hook-generate generate-proto
     language: system
     files: ^(misc/proto/.*\.proto$|tools/protoc-gen-|scripts/fix-vtproto-capability-length\.go$)
     pass_filenames: false
   - id: test-dashboards
     stages: [pre-commit]
     name: test-dashboards
-    entry: bash scripts/git-hook-tool bash scripts/git-hook-generate test-dashboards
+    entry: bash scripts/git-hook-tool --managed-cache bash scripts/git-hook-generate test-dashboards
     language: system
     files: ^misc/devenv/monitoring-dashboards/(jsonnet/(.*\.(jsonnet|libsonnet)|jsonnetfile(\.lock)?\.json)|config/dashboards/.*\.json)$
     pass_filenames: false

@@ -88,6 +88,9 @@ with the hook tools absent from the outer `PATH`. The hooks must load the
 pinned tools and preserve failures from the underlying commands.
 Trace hook installation through `.envrc` and `scripts/install-git-hooks`, and
 the pinned tools through `flake.nix` and `scripts/git-hook-tool`.
+Verify that the Protobuf and dashboard hooks route Go commands through
+`scripts/agent-validation-env`, even when the caller initially has unmanaged
+Go cache paths.
 Install the shared hooks in a primary checkout and verify that a linked
 worktree without `.pre-commit-config.yaml` can still commit. In the configured
 checkout, generate a new Protobuf output and verify that the commit fails

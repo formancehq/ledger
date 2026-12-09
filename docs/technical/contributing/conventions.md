@@ -92,6 +92,9 @@ use staged paths to select subsystem checks.
 Once installed, local hooks can run from a shell without direnv. They load
 the pinned Nix development tools when needed, and YAML lint uses the locked
 Python dependencies. Keep `nix` on `PATH` when running Git outside the shell.
+The Protobuf lint and generation hooks and the dashboard test hook use the
+[shared validation caches](local-validation.md#shared-external-caches) for Go
+commands.
 
 The Go formatter receives the staged Go paths. It does not run the full Go
 normalization or package tests at commit time.

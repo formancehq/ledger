@@ -3,6 +3,11 @@ set -euo pipefail
 
 # pre-commit runs local hooks from the repository root, even when Git was
 # launched outside direnv. Reuse the pinned shell when it is already loaded.
+if [[ "${1:-}" == --managed-cache ]]; then
+    shift
+    set -- bash scripts/agent-validation-env --ephemeral "$@"
+fi
+
 if [[ "${LEDGER_GIT_HOOKS_IN_NIX:-}" != 1 ]]; then
     exec env -u GOROOT nix develop --command "$@"
 fi

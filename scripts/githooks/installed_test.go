@@ -29,6 +29,9 @@ func TestInstalledGitHooks(t *testing.T) {
 	environment := testenv.Environment(
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"LEDGER_GIT_HOOKS_IN_NIX=1",
+		"LEDGER_AI_CACHE_ROOT="+filepath.Join(root, "managed-cache"),
+		"GOCACHE="+filepath.Join(root, "unmanaged-build-cache"),
+		"GOMODCACHE="+filepath.Join(root, "unmanaged-module-cache"),
 		"PRE_COMMIT_HOME="+filepath.Join(root, "pre-commit-cache"),
 		"PRE_COMMIT_ALLOW_NO_CONFIG=",
 		"SKIP=",
@@ -66,14 +69,21 @@ func TestInstalledGitHooks(t *testing.T) {
 	mustRun("git", "commit", "--allow-empty", "-qm", "base without config")
 	mustRun("git", "worktree", "add", "--detach", release)
 	writeFixture(".pre-commit-config.yaml", localHookConfig(t))
-	for _, name := range []string{"install-git-hooks", "git-hook-tool", "git-hook-generate"} {
+	for _, name := range []string{"install-git-hooks", "git-hook-tool", "git-hook-generate", "agent-validation-env", "agent-cache-contract"} {
 		contents, err := os.ReadFile(filepath.Join("..", name))
 		require.NoError(t, err)
 		writeFixture(filepath.Join("scripts", name), contents)
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "just"), []byte(`#!/bin/sh
 set -eu
+build_cache=$(go env GOCACHE)
+case "$build_cache" in
+    "$LEDGER_AI_CACHE_ROOT"/go-build-generations/generations/gen-*/cache) ;;
+    *) printf 'Expected managed GOCACHE, got %s\n' "$build_cache" >&2; exit 1 ;;
+esac
+test "$(go env GOMODCACHE)" = "$LEDGER_AI_CACHE_ROOT/go-mod"
 case "$1" in
+    lint-proto) ;;
     generate-proto)
         rm -f internal/proto/fixture/*.pb.go
         mkdir -p internal/proto/fixture
@@ -150,7 +160,7 @@ esac
 	require.Equal(t, "{}\n", mustRun("git", "show", "HEAD:"+newDashboard))
 }
 
-// Keep the real entries and path filters for the two local hooks without
+// Keep the real entries and path filters for the Go-backed local hooks without
 // installing remote repositories or running unrelated checks in this fixture.
 func localHookConfig(t *testing.T) []byte {
 	t.Helper()
@@ -168,9 +178,9 @@ func localHookConfig(t *testing.T) []byte {
 	config.Repos = slices.DeleteFunc(config.Repos, func(r hookRepo) bool { return r.Repo != "local" })
 	require.Len(t, config.Repos, 1)
 	config.Repos[0].Hooks = slices.DeleteFunc(config.Repos[0].Hooks, func(hook map[string]any) bool {
-		return hook["id"] != "generate-proto" && hook["id"] != "test-dashboards"
+		return hook["id"] != "lint-proto" && hook["id"] != "generate-proto" && hook["id"] != "test-dashboards"
 	})
-	require.Len(t, config.Repos[0].Hooks, 2)
+	require.Len(t, config.Repos[0].Hooks, 3)
 	data, err := yaml.Marshal(config)
 	require.NoError(t, err)
 
