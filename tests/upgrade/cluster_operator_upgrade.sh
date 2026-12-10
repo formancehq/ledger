@@ -310,6 +310,91 @@ patch="$(jq -n --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE
 k patch cluster "$cluster" --type=merge -p "$patch"
 echo "requested operator rollout $source_image -> $target_image"
 
+if [ "$UPGRADE_ROLLOUT" = fresh ]; then
+  # The ordinary image change must be refused while the RC.6 StatefulSet and
+  # claims remain. A stopped restart would reuse these incompatible volumes.
+  deadline=$(( $(date +%s) + 60 ))
+  rejected=0
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if k get cluster "$cluster" -o json | jq -e '
+      .metadata.generation as $generation |
+      any(.status.conditions[]?;
+        .type == "Upgrade" and .status == "False" and
+        .observedGeneration == $generation and
+        (.message | contains("requires new WAL and data volumes")))' >/dev/null; then
+      rejected=1
+      break
+    fi
+    sleep 2
+  done
+  [ "$rejected" -eq 1 ] || { echo 'retained-volume RC.7 image upgrade was not rejected' >&2; exit 1; }
+  [ "$(k get statefulset "$statefulset" -o json | jq -r '.spec.template.spec.containers[] | select(.name == "ledger") | .image')" = "$source_image" ] || {
+    echo 'rejected RC.7 upgrade changed the source StatefulSet' >&2; exit 1;
+  }
+  [ "$(pvc_ids)" = "$before_pvcs" ] || { echo 'rejected RC.7 upgrade changed source PVCs' >&2; exit 1; }
+  [ "$(k get pods -o json | jq -r --arg name "$statefulset" '.items[] | select(.metadata.name | startswith($name + "-")) | .metadata.name + " " + .metadata.uid' | sort)" = "$before_pods" ] || {
+    echo 'rejected RC.7 upgrade replaced a source Pod' >&2; exit 1;
+  }
+
+  # Restore the RC.6 intent, then use the operator's suspension barrier to
+  # stop every source voter without deleting its volumes. The target uses a
+  # different Cluster name so Kubernetes allocates new WAL and data claims.
+  k patch cluster "$cluster" --type=merge -p "$(jq -n --arg repository "$UPGRADE_SOURCE_REPOSITORY" --arg tag "$UPGRADE_SOURCE_TAG" \
+    '{spec:{image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}')"
+  k patch cluster "$cluster" --type=merge -p '{"spec":{"disabled":true}}'
+  deadline=$(( $(date +%s) + 300 ))
+  suspended=0
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if k get cluster "$cluster" -o json | jq -e '.status.phase == "Suspended"' >/dev/null &&
+      [ "$(k get statefulset "$statefulset" -o json | jq -r '.spec.replicas')" = 0 ] &&
+      k get pods -o json | jq -e --arg prefix "$statefulset-" '[.items[] | select(.metadata.name | startswith($prefix))] | length == 0' >/dev/null; then
+      suspended=1
+      break
+    fi
+    sleep 2
+  done
+  [ "$suspended" -eq 1 ] || { echo 'RC.6 source voters did not stop before cutover' >&2; exit 1; }
+  [ "$(pvc_ids)" = "$before_pvcs" ] || { echo 'source PVCs changed during suspension' >&2; exit 1; }
+  source_sts="$statefulset"
+
+  cluster=upgrade-fresh
+  statefulset=ledger-upgrade-fresh
+  [ -z "$(pvc_ids)" ] || { echo 'target PVCs existed before fresh cutover' >&2; exit 1; }
+  jq -n --arg name "$cluster" --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE_TARGET_TAG" '
+    {apiVersion:"ledger.formance.com/v1alpha1",kind:"Cluster",metadata:{name:$name},
+     spec:{replicas:3,image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}' | k apply -f -
+  wait_statefulset
+  k rollout status "statefulset/$statefulset" --timeout=10m
+  wait_consistent
+  fresh_pvcs="$(pvc_ids)"
+  [ "$(wc -l <<<"$fresh_pvcs" | tr -d ' ')" -ge 3 ] || { echo 'target WAL/data PVCs were not created' >&2; exit 1; }
+  [ -z "$(comm -12 <(awk '{print $2}' <<<"$before_pvcs" | sort) <(awk '{print $2}' <<<"$fresh_pvcs" | sort))" ] || {
+    echo 'target reused a source PVC identity' >&2; exit 1;
+  }
+  for ordinal in 0 1 2; do
+    k get pod "$(pod "$ordinal")" -o json | jq -e --arg image "$target_image" --arg id "$UPGRADE_TARGET_IMAGE_ID" '
+      ([.spec.containers[] | select(.name == "ledger") | .image][0] == $image) and
+      ([.status.containerStatuses[] | select(.name == "ledger") | .imageID][0] | contains($id))' >/dev/null
+    cli "$ordinal" ledgers list --json | jq -e --arg ledger "$ledger" 'has($ledger) | not' >/dev/null
+  done
+  ledger="fresh-proof-$(date +%s)"
+  cli 0 ledgers create "$ledger" --idempotency-key "$ledger-create"
+  cli 0 transactions create --ledger "$ledger" --posting world,bank,100,USD --reference after-cutover
+  wait_consistent
+  fresh_account="$(account 0)"
+  jq -e '.address == "bank" and any(.volumes[]; .asset == "USD" and .volumes.balance == "100")' <<<"$fresh_account" >/dev/null
+  check_data "$fresh_account"
+  for ordinal in 0 1 2; do
+    cli "$ordinal" store check
+  done
+  record_raft fresh
+  [ "$(k get pvc -o json | jq -r --arg name "$source_sts" '.items[] | select(.metadata.name | contains($name)) | .metadata.name + " " + .metadata.uid' | sort)" = "$before_pvcs" ] || {
+    echo 'source PVCs changed after fresh cutover' >&2; exit 1;
+  }
+  echo 'PASS: RC.6 stopped, retained-volume upgrade rejected, fresh RC.7 cluster started on new PVCs and accepted writes'
+  exit 0
+fi
+
 deadline=$(( $(date +%s) + 600 ))
 if [ "$UPGRADE_ROLLOUT" = rolling ]; then
   mixed_seen=0

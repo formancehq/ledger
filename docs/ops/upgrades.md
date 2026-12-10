@@ -417,7 +417,7 @@ The upgrade classes below describe existing procedures. RC changes use the
 rolling class when the two binaries can safely coexist. The `rc.3` → `rc.4`
 proposal-payload cutover, `rc.4` → `rc.5` peer-service migration and
 aggregate-totals wire change, and `rc.5` → `rc.6` restore RPC removal
-are operator-required stopped restarts.
+are explicit operator-required stopped restarts.
 Each requires a durable drain, a full stop, and a complete restart without a
 mixed-version window. RC.7 also forbids mixed voters because of the Numscript
 resolution change. Its schema-4 upgrade uses the fresh-storage cutover.
@@ -425,10 +425,10 @@ resolution change. Its schema-4 upgrade uses the fresh-storage cutover.
 | Class | When it applies | Procedure |
 |-------|-----------------|-----------|
 | Rolling | Default between adjacent RCs on the same release line. | Restart followers one at a time, wait for each to catch up, transfer leadership to an upgraded voter, then restart the old leader. |
-| Operator-required stopped restart | An adjacent data-preserving RC crossing a listed operator boundary; `rc.3` to `rc.4`, `rc.4` to `rc.5`, and `rc.5` to `rc.6` use this path. RC.7 is also listed as a safety boundary, but its existing-cluster image upgrade is rejected. | Establish an operator-owned drain and verify its durable barrier on every member; retain the existing PVCs, delete the StatefulSet, wait until it and every old Pod are gone, then recreate it with the target image and the same claims. The cluster is unavailable throughout the stop. |
+| Operator-required stopped restart | An adjacent data-preserving RC crossing a listed operator boundary; `rc.3` to `rc.4`, `rc.4` to `rc.5`, and `rc.5` to `rc.6` cross one. | Establish an operator-owned drain and verify its durable barrier on every member; retain the existing PVCs, delete the StatefulSet, wait until it and every old Pod are gone, then recreate it with the target image and the same claims. The cluster is unavailable throughout the stop. |
 | Coordinated restart | A separate compatibility line that cannot safely mix binaries. | Enable maintenance mode, wait for every voter to apply the maintenance barrier durably, stop every node, replace all binaries, then restart without a mixed-version window. Preserve or migrate the released data. |
 | Migrate or restore | A separate line with a changed persisted or backup format, or development state before the first RC. | Follow a tested migration or restore a backup supported by the target release. A wipe or external rebuild is permitted only for unsupported pre-RC development state. Verify the complete state before serving writes. |
-| Fresh-storage cutover | RC.6 to RC.7 when the storage exception is used. | Stop the source cluster, initialize the target on fresh volumes, and verify startup and writes. Follow the documented operator procedure and rollback boundary. |
+| Fresh-storage cutover | RC.6 to RC.7. | Suspend the source Cluster and confirm all source Pods have stopped. Create a separate RC.7 Cluster with fresh WAL and data PVCs, then verify startup and writes. Retain the RC.6 binary and PVCs for access to its historical data; never start RC.6 on RC.7 volumes. |
 
 For data-preserving RC upgrades, demonstrate the selected upgrade class from the
 immediately preceding RC binary to the target binary in one cluster, including
@@ -1002,18 +1002,13 @@ UPGRADE_TRANSITION=rc6-to-rc7 RELEASE_BRANCH=release/v3.0 just test-release-oper
 ```
 
 RC.6 and RC.7 voters must never coexist. Retain the operator harness evidence
-for the RC.7 cutover in the release validation report. The RC.6 source commits
-business data and a Numscript transaction with a balance dependency. The RC.7
-operator must refuse an ordinary image change without replacing source Pods or
-PVCs. The harness then suspends all source voters, keeps their populated PVCs,
-and starts a separate RC.7 Cluster with a new cluster ID and fresh PVC UIDs in
-another namespace. It verifies new writes on every RC.7 voter, a completed
-backup, and restoration of that backup into another empty namespace. It does
-not replay RC.6 Raft state under RC.7 or claim that RC.6 data was migrated.
-Focused FSM tests of the historical aggregate-hash path remain separate from
-this cutover test.
+for the fresh-storage cutover in the RC.7 release validation report. The
+`rc6-to-rc7` scenario first verifies that an ordinary image change is blocked
+without replacing RC.6 Pods or PVCs. It then suspends RC.6, waits for all its
+Pods to stop, and starts a separate RC.7 Cluster on new PVCs. It verifies
+startup and commits a new transaction; it does not replay RC.6 data.
 
-Each transition uses a published source and a locally built target:
+Each transition uses its own published source and local target:
 
 | Transition | Published source | Operator boundary | Local target tag |
 |------------|------------------|-------------------|------------------|
@@ -1022,15 +1017,16 @@ Each transition uses a published source and a locally built target:
 | `rc5-to-rc6` | `v3.0.0-rc.5` | `v3.0.0-rc.6` | rc.6 |
 | `rc6-to-rc7` | `v3.0.0-rc.6` | fresh-storage cutover | rc.7 |
 
-Run each transition after its source RC has been published. The
+Run each transition after its source RC has been published, against a release
+branch whose operator recognizes the target RC boundary. The
 target operator and Ledger are built from one exact release-branch HEAD and
 tagged locally as the target RC; the harness publishes no tag
-or image. The stopped-restart paths require the operator's drain barrier to
-advance past `Draining`. They observe the StatefulSet and all old Pods absent
-before accepting any target Pod, and check that the replacement StatefulSet
-has a new UID while PVC UIDs persist. The harness restarts a target voter to
-exercise replay, verifies the pre-upgrade account, commits another transaction,
-checks Raft progress and
+or image. The data-preserving stopped-restart path requires the operator's
+drain barrier to advance past
+`Draining`, observes the StatefulSet and all old Pods absent before accepting
+any target Pod, and checks that the replacement StatefulSet has a new UID while
+PVC UIDs persist. It restarts a target voter to exercise replay, verifies the
+pre-upgrade account, commits another transaction, checks Raft progress and
 runs each voter's audit/derived-state checker after drain release. It fails
 against an operator without the target boundary or if the mandatory stop is
 skipped, so it is a release gate for the target change, not evidence that
