@@ -335,19 +335,6 @@ func TestMissingStatefulSetWithMatchingAliasPodStillRejectsAlias(t *testing.T) {
 	require.ErrorContains(t, r.validateRCUpgradeWithoutStatefulSet(t.Context(), cluster), "cannot verify image identity")
 }
 
-func TestMissingStatefulSetWithHostPathRejectsUnverifiableAlias(t *testing.T) {
-	t.Parallel()
-	cluster := newMinimalCluster()
-	cluster.Spec.Image.Tag = "latest"
-	cluster.Spec.Persistence.WAL.HostPath = &ledgerv1alpha1.HostPathVolumeSpec{Path: "/var/lib/ledger/wal"}
-	scheme := runtime.NewScheme()
-	require.NoError(t, clientgoscheme.AddToScheme(scheme))
-	require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
-	c := fake.NewClientBuilder().WithScheme(scheme).Build()
-	r := &ClusterReconciler{Client: c, Scheme: scheme}
-	require.ErrorContains(t, r.validateRCUpgradeWithoutStatefulSet(t.Context(), cluster), "unverifiable image")
-}
-
 func TestReconcileRejectsUnknownHostPathSourceForRC7(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{"v3.0.0-rc.7", "v3.0.0-rc.7.dev.1.g311dcf2d"} {

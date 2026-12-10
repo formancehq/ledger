@@ -189,9 +189,10 @@ alias could otherwise point to an RC.7 binary. If the StatefulSet has
 disappeared, retained Pods or PVCs still prevent this image change. A Pod with
 the same mutable alias is not proof of image identity.
 The operator also rejects RC.7 hostPath creation when neither the StatefulSet
-nor a Pod already running the requested image exists. The same restriction
-applies to unverifiable image tags with hostPath storage. Kubernetes cannot
-show whether the host directories still hold RC.6 data or WAL.
+nor a Pod already running the requested image exists. Kubernetes cannot show
+whether the host directories still hold RC.6 data or WAL. For an alias such as
+`latest`, the operator cannot establish the binary identity from the tag
+alone; operators must use fresh hostPath directories for a new RC.7 cluster.
 
 1. Stop client writes and backup schedules on RC.6. For a PVC-backed Cluster
    with retention set to `Retain`, set `spec.disabled: true` using an operator

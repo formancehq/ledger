@@ -12,8 +12,8 @@
 - The operator requires a fresh PVC-backed Cluster when no StatefulSet or
   matching Pod can establish the image of a hostPath workload.
 - The operator rejects unverifiable image tags such as `latest` when an
-  RC.1–RC.6 StatefulSet or orphaned storage could otherwise be opened by an
-  RC.7 binary.
+  RC.1–RC.6 StatefulSet or orphaned PVC could otherwise be opened by an RC.7
+  binary. For hostPath storage without workload objects, use fresh directories.
 - Existing clients can still call `IncrementalBackup` and decode its response.
   It creates a complete checkpoint and can reuse immutable SSTs already present
   at the destination. Backup affinity and sealed credentials are available

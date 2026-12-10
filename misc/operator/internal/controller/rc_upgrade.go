@@ -114,16 +114,10 @@ func (r *ClusterReconciler) validateRCUpgradeWithoutStatefulSet(ctx context.Cont
 		return nil
 	}
 
-	// Host directories can outlive every Kubernetes workload object. Neither
-	// RC.7 nor an unverifiable alias may claim this is fresh storage when the
-	// StatefulSet and Pods have disappeared.
-	if hasHostPathVolume(ledger) {
-		if !rcCandidate(ledger.Spec.Image.Tag) {
-			return errors.New("cannot establish fresh hostPath storage for an unverifiable image without a StatefulSet or matching Pod; use a fresh PVC-backed Cluster")
-		}
-		if target, err := parseRCVersion(ledger.Spec.Image.Tag); err == nil && breaksBackupStorage(target) {
-			return errors.New("cannot establish fresh hostPath storage for RC.7 without a StatefulSet or matching Pod; use a fresh PVC-backed Cluster")
-		}
+	// Host directories can outlive every Kubernetes workload object. RC.7
+	// cannot establish fresh storage from a missing StatefulSet and Pods.
+	if target, err := parseRCVersion(ledger.Spec.Image.Tag); err == nil && breaksBackupStorage(target) && hasHostPathVolume(ledger) {
+		return errors.New("cannot establish fresh hostPath storage for RC.7 without a StatefulSet or matching Pod; use a fresh PVC-backed Cluster")
 	}
 
 	// PVCs are read uncached: the operator has no watch RBAC on them, so a
