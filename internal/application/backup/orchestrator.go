@@ -295,6 +295,19 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 // uses it to tell orphan jobs from live ones.
 func (o *Orchestrator) Registry() *ExecutorRegistry { return o.registry }
 
+// ActiveJob returns a detached, credential-bearing internal job for the exact
+// Raft generation. Callers must expose only an explicitly redacted projection.
+func (o *Orchestrator) ActiveJob(startIndex uint64) *raftcmdpb.BackupJob {
+	var found *raftcmdpb.BackupJob
+	o.jobs.ForEachActive(func(job *raftcmdpb.BackupJob) {
+		if job.GetStartedAtAppliedIndex() == startIndex {
+			found = job.CloneVT()
+		}
+	})
+
+	return found
+}
+
 // OnLeadershipChange is wired by bootstrap onto every node leadership
 // transition. On gain: install a fresh leaderCtx so subsequent
 // RunFull calls run under a context that survives
@@ -350,6 +363,38 @@ func (o *Orchestrator) runContext(ctx context.Context) (context.Context, context
 // credentials carries the provider authentication for the selected executor
 // without making it part of the destination identity.
 func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials) (*backup.Result, error) {
+	return o.runFull(ctx, dst, storage, credentials, nil)
+}
+
+type startOutcome struct {
+	job *raftcmdpb.BackupJob
+	err error
+}
+
+// StartFull waits for the durable Start, then leaves execution attached to
+// leadership rather than to the caller's RPC context.
+func (o *Orchestrator) StartFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials) (*raftcmdpb.BackupJob, error) {
+	started := make(chan startOutcome, 1)
+	var notify sync.Once
+	send := func(outcome startOutcome) { notify.Do(func() { started <- outcome }) }
+	go func() {
+		_, err := o.runFull(ctx, dst.CloneVT(), storage, credentials.CloneVT(), func(job *raftcmdpb.BackupJob) {
+			send(startOutcome{job: job})
+		})
+		if err != nil {
+			send(startOutcome{err: err})
+			o.logger.WithField("error", err).Errorf("asynchronous backup failed")
+		}
+	}()
+	select {
+	case outcome := <-started:
+		return outcome.job, outcome.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (o *Orchestrator) runFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials, onStarted func(*raftcmdpb.BackupJob)) (*backup.Result, error) {
 	var previous *backup.Manifest
 	var version string
 	var conditional backup.ConditionalManifestStorage
@@ -398,10 +443,14 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	}
 	o.logger.WithFields(map[string]any{"executorNodeID": executor, "coordinatorNodeID": o.nodeID, "remote": executor != o.nodeID, "bucketID": dst.GetBucketId()}).Infof("backup executor selected")
 
-	return o.runFullOnce(ctx, dst, storage, conditional, previous, version, executor, credentials)
+	return o.runFullOnceWithStart(ctx, dst, storage, conditional, previous, version, executor, credentials, onStarted)
 }
 
 func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, credentials *raftcmdpb.BackupCredentials) (*backup.Result, error) {
+	return o.runFullOnceWithStart(ctx, dst, storage, conditional, previous, version, executor, credentials, nil)
+}
+
+func (o *Orchestrator) runFullOnceWithStart(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, conditional backup.ConditionalManifestStorage, previous *backup.Manifest, version string, executor uint64, credentials *raftcmdpb.BackupCredentials, onStarted func(*raftcmdpb.BackupJob)) (*backup.Result, error) {
 	jobID := commands.GenerateRandomID()
 
 	// Wrap the caller's ctx so leadership loss cancels the upload
@@ -409,7 +458,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 	// requests, so the second-writer race after a leadership transfer
 	// closes deterministically.
 	runCtx, cancelRun := o.runContext(ctx)
-	defer cancelRun()
+	defer func() { cancelRun() }()
 
 	// Register BEFORE proposing Start so the cleanup tick — which can
 	// fire between Start-apply and the registration — never sees a
@@ -453,8 +502,24 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 			p.GetBatch().GetTechnicalUpdates()[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetStart().RemoteExecution = true
 		}
 	}
+	if onStarted != nil {
+		// Once admission has selected a destination and registered liveness,
+		// the durable Start must not depend on the caller still holding its RPC.
+		// A disconnected client may lose its response, but the committed job
+		// still runs and remains subject to leadership cancellation.
+		cancelRun()
+		runCtx, cancelRun = o.runContext(context.Background())
+	}
 	if err := o.proposeAndWait(runCtx, start); err != nil {
 		return nil, &backupStartFailure{cause: err}
+	}
+	if onStarted != nil {
+		job := o.jobs.ActiveByDestination(dst)
+		if job == nil || job.GetJobId() != jobID {
+			return nil, errors.New("committed backup Start is missing from applied state")
+		}
+		// Report the durable handle before the long checkpoint/upload phase.
+		onStarted(job)
 	}
 
 	// Per-job checkpoint name so two parallel backups to different
@@ -727,6 +792,7 @@ func fullComplete(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal)
 			BytesUploaded:     result.BytesUploaded,
 			SstBytes:          result.SSTBytes,
 			SstBytesUploaded:  result.SSTBytesUploaded,
+			DurationMs:        result.Duration.Milliseconds(),
 		}},
 	})
 }

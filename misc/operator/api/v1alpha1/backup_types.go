@@ -95,8 +95,8 @@ type BackupSpec struct {
 	// +optional
 	FailedRunsHistoryLimit *int32 `json:"failedRunsHistoryLimit,omitempty"`
 
-	// Timeout caps how long the `ledgerctl store backup` RPC may run before the client
-	// aborts. The operator forwards it as `--timeout` to the Job's
+	// Timeout caps how long the Job's `ledgerctl store backup --sync` waits
+	// for completion. The operator forwards it as `--timeout` to the Job's
 	// ledgerctl invocation; tune it for the size of the ledger and the
 	// throughput of the destination bucket. Defaults to 1h, which is
 	// enough for tens of GB on S3 while still bounding stuck runs.

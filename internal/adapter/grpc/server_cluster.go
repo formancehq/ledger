@@ -774,6 +774,29 @@ func (impl *ClusterServiceServerImpl) Backup(ctx context.Context, req *clusterpb
 	}, nil
 }
 
+// StartBackup acknowledges only the committed Start. The executor continues
+// under the leader lifecycle after this RPC returns.
+func (impl *ClusterServiceServerImpl) StartBackup(ctx context.Context, req *clusterpb.BackupRequest) (*clusterpb.StartBackupResponse, error) {
+	if !impl.node.IsLeader() {
+		client, err := impl.leaderClient()
+		if err != nil {
+			return nil, err
+		}
+
+		return client.StartBackup(ctx, req)
+	}
+	storage, dst, err := impl.extractBackupDestination(req.GetStorage(), req.GetBasePath(), req.GetBucketId())
+	if err != nil {
+		return nil, err
+	}
+	job, err := impl.backupOrchestra.StartFull(ctx, dst, storage, backupCredentials(req.GetStorage()))
+	if err != nil {
+		return nil, fmt.Errorf("start backup: %w", err)
+	}
+
+	return &clusterpb.StartBackupResponse{JobId: job.GetJobId(), StartedAtAppliedIndex: job.GetStartedAtAppliedIndex()}, nil
+}
+
 // backupCredentials maps the public provider oneof into the Raft job envelope.
 func backupCredentials(storage *commonpb.BackupStorage) *raftcmdpb.BackupCredentials {
 	if s3 := storage.GetS3(); s3 != nil {

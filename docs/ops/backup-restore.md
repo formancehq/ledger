@@ -28,8 +28,9 @@ this binary. See [the upgrade policy](./upgrades.md#release-requirement-from-v30
 The published `IncrementalBackup` RPC and the hidden
 `ledgerctl store incremental-backup` command remain API aliases: they
 create a full checkpoint. The RPC reports zero exported segments; the
-CLI prints the normal checkpoint result. New clients should call `Backup` /
-`ledgerctl store backup`.
+CLI prints the normal checkpoint result. New clients should call `StartBackup`
+and poll `GetBackupStatus`; `ledgerctl store backup` does this automatically
+when given `--sync`.
 
 For topology and region-loss behavior, see
 [Availability and Disaster Recovery](./availability-and-recovery.md).
@@ -235,6 +236,11 @@ for the complete recorded entries. `--limit N` restricts the result.
 Request `limit=0` for all retained entries; a larger limit is capped at the
 committed retention limit. Byte totals cover checkpoint files, not object-store
 metadata or older unreferenced objects.
+`ClusterService.GetBackupStatus` also returns active jobs by their Raft Start
+index. Active jobs report `running` or `publishing`; terminal jobs report
+`complete` or `failed`, with their final counters and error. The RPC does not
+report a percentage or intermediate byte count. Terminal status remains
+available only while the job is retained in history.
 The deprecated incremental RPC creates a full checkpoint, so its checkpoint
 and SST counters have the same meaning as a `Backup` run.
 `--backup-history-limit` defaults to 100 entries across all destinations. The
@@ -285,6 +291,12 @@ ledgerctl store backup --driver s3 --s3-bucket my-bucket --s3-endpoint http://mi
 
 # Backup to Azure Blob Storage
 ledgerctl store backup --driver azure --azure-account-name myaccount --azure-account-key <key> --azure-container backups
+
+# Inspect the ID returned by a previous backup command
+ledgerctl backup status <backup-id>
+
+# Wait for completion from the CLI
+ledgerctl store backup --driver s3 --s3-bucket my-bucket --sync
 ```
 
 | Flag | Default | Description |
@@ -299,6 +311,8 @@ ledgerctl store backup --driver azure --azure-account-name myaccount --azure-acc
 | `--azure-account-name` | | Azure storage account name (required when `driver=azure`) |
 | `--azure-account-key` | | Azure storage account key (omit to use `DefaultAzureCredential`) |
 | `--azure-container` | | Azure Blob Storage container name (required when `driver=azure`) |
+| `--sync` | `false` | Poll the job status until completion |
+| `--timeout` | `100s` | Time allowed for Start or synchronous polling; the server job continues after a client timeout |
 | `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
 | `--timeout` | `1000s` | Request timeout |
 
@@ -394,11 +408,12 @@ sequenceDiagram
     participant Pebble
     participant Storage as Object Storage
 
-    Client->>Follower: Backup RPC
+    Client->>Follower: StartBackup RPC
     Follower->>Leader: Forward to leader
 
     Leader->>Raft: Read destination record and choose executor
     Leader->>Raft: Start backup job
+    Leader-->>Client: Backup ID (Start applied index)
     Raft-->>Executor: Applied Start order
     Executor->>Pebble: Flush and create temporary checkpoint
     Executor->>Raft: Read own SST inventory
@@ -411,7 +426,8 @@ sequenceDiagram
     Leader->>Raft: Complete job and update inventory
     Executor->>Pebble: Remove temporary checkpoint
 
-    Leader->>Client: Response (files uploaded, deleted, total, duration)
+    Client->>Leader: GetBackupStatus RPC (optional polling)
+    Leader-->>Client: Active phase or terminal result
 ```
 
 ---

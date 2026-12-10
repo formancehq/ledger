@@ -2333,7 +2333,8 @@ ledgerctl store backup [flags]
 | `--azure-account-key` | | Azure storage account key (omit to use `DefaultAzureCredential`) |
 | `--azure-container` | | Azure Blob Storage container name (required when `driver=azure`) |
 | `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
-| `--timeout` | `1000s` | Request timeout |
+| `--timeout` | `100s` | CLI wait timeout for Start or `--sync` polling |
+| `--sync` | `false` | Poll backup status until completion |
 
 **Behavior:**
 - Creates a fresh Pebble checkpoint on the selected backup executor
@@ -2341,7 +2342,11 @@ ledgerctl store backup [flags]
 - Reuses content-addressed objects already present and uploads missing files
 - Publishes the new manifest. S3 and Azure keep objects that the new manifest
   no longer references
-- Response includes `lastLogSequence`, `lastAuditSequence`, `lastAppliedIndex`
+- By default, returns the backup ID (the Raft Start applied index) as soon as
+  Start is committed. The backup continues if the CLI disconnects.
+- `--sync` polls status and returns the completed backup result, including
+  `lastLogSequence`, `lastAuditSequence`, and `lastAppliedIndex`. The timeout
+  bounds CLI waiting, not the server-side backup lifetime.
 
 **Example:**
 
@@ -2370,7 +2375,8 @@ for new automation.
 ledgerctl store incremental-backup --driver s3 --s3-bucket my-bucket
 ```
 
-For periodic backups, schedule `ledgerctl store backup` at the desired
+For periodic backups that must observe completion, schedule
+`ledgerctl store backup --sync` at the desired
 frequency. Each run publishes a complete checkpoint and reuses unchanged
 content-addressed objects.
 
@@ -5480,6 +5486,19 @@ include all recorded counters, applied indexes, and failure messages.
 Incremental exports have no SST counters. History is cluster-local and does
 not enumerate restorable object-store backups; see
 [backup retention](backup-restore.md#long-term-retention).
+
+### backup status
+
+Read an active or retained backup by the ID returned by `store backup`:
+
+```bash
+ledgerctl backup status <backup-id>
+ledgerctl backup status <backup-id> --json
+```
+
+The status is `running`, `publishing`, `complete`, or `failed`. Counts and
+bytes are final on completion; intermediate upload progress is not reported.
+Terminal jobs disappear after the configured history limit prunes them.
 
 ### query-checkpoint
 

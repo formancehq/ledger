@@ -59,6 +59,7 @@ func TestBuildBackupJobAzureCredentials(t *testing.T) {
 	require.NoError(t, err)
 	container := job.Spec.Template.Spec.Containers[0]
 	require.Contains(t, container.Command[2], "'--driver' 'azure'")
+	require.Contains(t, container.Command[2], "'--sync'")
 	require.Contains(t, container.Command[2], "'--azure-account-name' 'account'")
 	require.Contains(t, container.Command[2], "'--azure-container' 'container'")
 	require.Contains(t, container.Command[2], "'--azure-endpoint' 'http://azurite/account'")
@@ -121,6 +122,7 @@ func TestBuildBackupJob_CheckpointWithTLS(t *testing.T) {
 	// Caller-supplied args are single-quoted by ledgerctlCommand to neutralize
 	// shell metacharacters from CRD fields or Secret values.
 	require.Contains(t, shell, "./ledgerctl 'store' 'backup'")
+	require.Contains(t, shell, "'--sync'")
 	require.Contains(t, shell, `--server "ledger-ledger.ledger-v3.svc.cluster.local:8888"`)
 	require.Contains(t, shell, `--tls-ca-cert "$TLS_CA_CERT_FILE"`)
 	require.Contains(t, shell, `auth generate-token --signing-key "$OPERATOR_SIGNING_KEY"`)

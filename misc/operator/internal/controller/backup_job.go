@@ -134,7 +134,9 @@ func buildBackupJob(
 	tlsMode string,
 	ledgerImage string,
 ) (*batchv1.Job, error) {
-	args := []string{"store", "backup"}
+	// BackupRun completion is tied to the Job's terminal result. Keep the
+	// operator in polling mode while the interactive CLI defaults to async.
+	args := []string{"store", "backup", "--sync"}
 	args = append(args, backupFlags(&backup.Spec.Destination)...)
 	args = append(args, "--json")
 	// Mirror the JSON result to /dev/termination-log so the kubelet surfaces

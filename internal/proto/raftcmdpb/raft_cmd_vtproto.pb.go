@@ -1785,6 +1785,7 @@ func (m *BackupJob) CloneVT() *BackupJob {
 	r.SstBytesUploaded = m.SstBytesUploaded
 	r.SstBytes = m.SstBytes
 	r.RemoteExecution = m.RemoteExecution
+	r.DurationMs = m.DurationMs
 	if rhs := m.DestinationKey; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -1983,6 +1984,7 @@ func (m *BackupOrderComplete) CloneVT() *BackupOrderComplete {
 	r.BytesUploaded = m.BytesUploaded
 	r.SstBytesUploaded = m.SstBytesUploaded
 	r.SstBytes = m.SstBytes
+	r.DurationMs = m.DurationMs
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -5598,6 +5600,9 @@ func (this *BackupJob) EqualVT(that *BackupJob) bool {
 	if this.RemoteExecution != that.RemoteExecution {
 		return false
 	}
+	if this.DurationMs != that.DurationMs {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -5947,6 +5952,9 @@ func (this *BackupOrderComplete) EqualVT(that *BackupOrderComplete) bool {
 		return false
 	}
 	if this.SstBytes != that.SstBytes {
+		return false
+	}
+	if this.DurationMs != that.DurationMs {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -10784,6 +10792,13 @@ func (m *BackupJob) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.DurationMs != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.DurationMs))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xd8
+	}
 	if m.RemoteExecution {
 		i--
 		if m.RemoteExecution {
@@ -11354,6 +11369,11 @@ func (m *BackupOrderComplete) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.DurationMs != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.DurationMs))
+		i--
+		dAtA[i] = 0x78
 	}
 	if m.SstBytes != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.SstBytes))
@@ -14658,6 +14678,9 @@ func (m *BackupJob) SizeVT() (n int) {
 	if m.RemoteExecution {
 		n += 3
 	}
+	if m.DurationMs != 0 {
+		n += 2 + protohelpers.SizeOfVarint(uint64(m.DurationMs))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -14877,6 +14900,9 @@ func (m *BackupOrderComplete) SizeVT() (n int) {
 	}
 	if m.SstBytes != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.SstBytes))
+	}
+	if m.DurationMs != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.DurationMs))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -26253,6 +26279,25 @@ func (m *BackupJob) UnmarshalVT(dAtA []byte) error {
 				}
 			}
 			m.RemoteExecution = bool(v != 0)
+		case 27:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DurationMs", wireType)
+			}
+			m.DurationMs = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.DurationMs |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -27321,6 +27366,25 @@ func (m *BackupOrderComplete) UnmarshalVT(dAtA []byte) error {
 				b := dAtA[iNdEx]
 				iNdEx++
 				m.SstBytes |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 15:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DurationMs", wireType)
+			}
+			m.DurationMs = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.DurationMs |= int64(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}

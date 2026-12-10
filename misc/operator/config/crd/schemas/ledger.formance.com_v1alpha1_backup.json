@@ -171,7 +171,7 @@
         },
         "timeout": {
           "default": "1h",
-          "description": "Timeout caps how long the `ledgerctl store backup` RPC may run before the client\naborts. The operator forwards it as `--timeout` to the Job's\nledgerctl invocation; tune it for the size of the ledger and the\nthroughput of the destination bucket. Defaults to 1h, which is\nenough for tens of GB on S3 while still bounding stuck runs.",
+          "description": "Timeout caps how long the Job's `ledgerctl store backup --sync` waits\nfor completion. The operator forwards it as `--timeout` to the Job's\nledgerctl invocation; tune it for the size of the ledger and the\nthroughput of the destination bucket. Defaults to 1h, which is\nenough for tens of GB on S3 while still bounding stuck runs.",
           "type": "string"
         }
       },

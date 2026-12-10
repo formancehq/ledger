@@ -72,6 +72,23 @@ Key rotation is not supported in this version; replacing the key while a
 sealed job is active makes that job unreadable.
 The published RC has no credential field in its Raft Start.
 
+`ClusterService.StartBackup` performs admission and waits only until the Start
+order is applied. Its response uses that applied index as a stable backup ID.
+The coordinator then runs under the leader lifecycle context, independent of
+the initiating RPC. A leadership loss cancels that execution; the successor
+reconciles the active job by the existing lease and publication protocol.
+If the connection drops while Start is being committed, the client can lose
+the response even though the backup proceeds. The Start index is not known to
+that client in this case; the terminal job later appears in retained history.
+`ClusterService.GetBackupStatus` routes to the leader and reads the active job
+or retained terminal history by Start index. It exposes `running`,
+`publishing`, `complete`, or `failed`, with counters on completion. It does not
+expose partial upload counters or a percentage. A pruned terminal record is no
+longer addressable by this API. `ledgerctl store backup` is asynchronous by
+default; `--sync` polls this status API, and a CLI timeout or disconnect does
+not cancel an already started job. The operator uses `--sync` so its Kubernetes
+Job completes only when the backup reaches a terminal state.
+
 `BackupOrder.Start` and its active
 `BackupJob` carry a `BackupCredentials` oneof. Starts use its sealed arm.
 Before affinity activation, new backups fail without creating a job.

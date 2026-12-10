@@ -371,6 +371,7 @@ func (s *BackupJobsState) Complete(
 	job.BytesUploaded = complete.GetBytesUploaded()
 	job.SstBytes = complete.GetSstBytes()
 	job.SstBytesUploaded = complete.GetSstBytesUploaded()
+	job.DurationMs = complete.GetDurationMs()
 
 	if err := s.terminate(batch, job, historyLimit); err != nil {
 		return nil, err

@@ -513,6 +513,50 @@ func TestRemoteFailureRecordsFailureWithoutRetry(t *testing.T) {
 	require.Equal(t, uint64(2), manifest.ExecutorNodeID)
 }
 
+func TestStartFullSurvivesCallerCancellationUntilLeadershipLoss(t *testing.T) {
+	t.Parallel()
+	dst := testDestination()
+	storage := newRemoteStorage()
+	previous := &backupinfra.Manifest{ExecutorNodeID: 2}
+	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()), previous))
+	state := &remoteJobState{}
+	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), onStart: func(*raftcmdpb.BackupOrderStart) {}}
+	registry := NewExecutorRegistry()
+	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, registry, state, func() []uint64 { return []uint64{1, 2} })
+	o.OnLeadershipChange(true)
+	t.Cleanup(func() { o.OnLeadershipChange(false) })
+	ctx, cancel := context.WithCancel(t.Context())
+	job, err := o.StartFull(ctx, dst, storage, nil)
+	require.NoError(t, err)
+	require.Equal(t, uint64(7), job.GetStartedAtAppliedIndex())
+	cancel()
+	require.Eventually(t, func() bool { return registry.IsAliveJob(job) }, time.Second, time.Millisecond,
+		"cancelling the initiating RPC must leave the committed backup running")
+	o.OnLeadershipChange(false)
+	require.Eventually(t, func() bool { return !registry.IsAliveJob(job) }, time.Second, time.Millisecond,
+		"leadership loss must cancel the detached backup")
+}
+
+func TestStartFullContinuesWhenCallerDisconnectsDuringStart(t *testing.T) {
+	t.Parallel()
+	dst := testDestination()
+	storage := newRemoteStorage()
+	require.NoError(t, backupinfra.WriteManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()), &backupinfra.Manifest{ExecutorNodeID: 2}))
+	state := &remoteJobState{}
+	ctx, cancel := context.WithCancel(t.Context())
+	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), onStart: func(*raftcmdpb.BackupOrderStart) { cancel() }}
+	registry := NewExecutorRegistry()
+	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, registry, state, func() []uint64 { return []uint64{1, 2} })
+	o.OnLeadershipChange(true)
+	t.Cleanup(func() { o.OnLeadershipChange(false) })
+	_, _ = o.StartFull(ctx, dst, storage, nil) // The response can race with the caller's cancellation.
+	job := state.ActiveByDestination(dst)
+	require.NotNil(t, job, "Start must commit even when the caller disconnects during proposal")
+	require.Eventually(t, func() bool { return registry.IsAliveJob(job) }, time.Second, time.Millisecond)
+	o.OnLeadershipChange(false)
+	require.Eventually(t, func() bool { return !registry.IsAliveJob(job) }, time.Second, time.Millisecond)
+}
+
 func TestRemoteBackupWithoutCredentialKeyFailsBeforeRaft(t *testing.T) {
 	t.Parallel()
 	proposer := &remoteProposer{}

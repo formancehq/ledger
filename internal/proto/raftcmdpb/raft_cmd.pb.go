@@ -4402,7 +4402,8 @@ type BackupJob struct {
 	SstBytes         int64              `protobuf:"varint,25,opt,name=sst_bytes,json=sstBytes,proto3" json:"sst_bytes,omitempty"`
 	// Only a follower-assigned Start may launch the follower worker. An absent
 	// field preserves the released leader-local behavior across upgrades.
-	RemoteExecution bool `protobuf:"varint,26,opt,name=remote_execution,json=remoteExecution,proto3" json:"remote_execution,omitempty"`
+	RemoteExecution bool  `protobuf:"varint,26,opt,name=remote_execution,json=remoteExecution,proto3" json:"remote_execution,omitempty"`
+	DurationMs      int64 `protobuf:"varint,27,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -4603,6 +4604,13 @@ func (x *BackupJob) GetRemoteExecution() bool {
 		return x.RemoteExecution
 	}
 	return false
+}
+
+func (x *BackupJob) GetDurationMs() int64 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
 }
 
 // BackupOrder is the carrier for one apply-time mutation of a full
@@ -5026,6 +5034,7 @@ type BackupOrderComplete struct {
 	BytesUploaded    int64  `protobuf:"varint,12,opt,name=bytes_uploaded,json=bytesUploaded,proto3" json:"bytes_uploaded,omitempty"`
 	SstBytesUploaded int64  `protobuf:"varint,13,opt,name=sst_bytes_uploaded,json=sstBytesUploaded,proto3" json:"sst_bytes_uploaded,omitempty"`
 	SstBytes         int64  `protobuf:"varint,14,opt,name=sst_bytes,json=sstBytes,proto3" json:"sst_bytes,omitempty"`
+	DurationMs       int64  `protobuf:"varint,15,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -5154,6 +5163,13 @@ func (x *BackupOrderComplete) GetSstBytesUploaded() int64 {
 func (x *BackupOrderComplete) GetSstBytes() int64 {
 	if x != nil {
 		return x.SstBytes
+	}
+	return 0
+}
+
+func (x *BackupOrderComplete) GetDurationMs() int64 {
+	if x != nil {
+		return x.DurationMs
 	}
 	return 0
 }
@@ -6742,7 +6758,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x11AzureBackupTarget\x12!\n" +
 	"\faccount_name\x18\x01 \x01(\tR\vaccountName\x12\x1c\n" +
 	"\tcontainer\x18\x02 \x01(\tR\tcontainer\x12\x1a\n" +
-	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\xb5\b\n" +
+	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\xd6\b\n" +
 	"\tBackupJob\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x12$\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x10.raft.BackupKindR\x04kind\x12-\n" +
@@ -6770,7 +6786,9 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x0ebytes_uploaded\x18\x17 \x01(\x03R\rbytesUploaded\x12,\n" +
 	"\x12sst_bytes_uploaded\x18\x18 \x01(\x03R\x10sstBytesUploaded\x12\x1b\n" +
 	"\tsst_bytes\x18\x19 \x01(\x03R\bsstBytes\x12)\n" +
-	"\x10remote_execution\x18\x1a \x01(\bR\x0fremoteExecution\"\xf1\x01\n" +
+	"\x10remote_execution\x18\x1a \x01(\bR\x0fremoteExecution\x12\x1f\n" +
+	"\vduration_ms\x18\x1b \x01(\x03R\n" +
+	"durationMs\"\xf1\x01\n" +
 	"\vBackupOrder\x12.\n" +
 	"\x05start\x18\x01 \x01(\v2\x16.raft.BackupOrderStartH\x00R\x05start\x127\n" +
 	"\bcomplete\x18\x02 \x01(\v2\x19.raft.BackupOrderCompleteH\x00R\bcomplete\x12+\n" +
@@ -6794,7 +6812,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x11secret_access_key\x18\x02 \x01(\tR\x0fsecretAccessKey\"9\n" +
 	"\x16AzureBackupCredentials\x12\x1f\n" +
 	"\vaccount_key\x18\x01 \x01(\tR\n" +
-	"accountKey\"\xb4\x04\n" +
+	"accountKey\"\xd5\x04\n" +
 	"\x13BackupOrderComplete\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x12*\n" +
 	"\x11last_log_sequence\x18\x02 \x01(\x04R\x0flastLogSequence\x12.\n" +
@@ -6812,7 +6830,9 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"totalBytes\x12%\n" +
 	"\x0ebytes_uploaded\x18\f \x01(\x03R\rbytesUploaded\x12,\n" +
 	"\x12sst_bytes_uploaded\x18\r \x01(\x03R\x10sstBytesUploaded\x12\x1b\n" +
-	"\tsst_bytes\x18\x0e \x01(\x03R\bsstBytes\"\xe3\x04\n" +
+	"\tsst_bytes\x18\x0e \x01(\x03R\bsstBytes\x12\x1f\n" +
+	"\vduration_ms\x18\x0f \x01(\x03R\n" +
+	"durationMs\"\xe3\x04\n" +
 	"\x17BackupPublicationIntent\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x12:\n" +
 	"\x19expected_manifest_version\x18\x02 \x01(\tR\x17expectedManifestVersion\x12+\n" +

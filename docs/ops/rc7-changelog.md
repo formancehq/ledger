@@ -15,4 +15,9 @@
   It creates a complete checkpoint and can reuse immutable SSTs already present
   at the destination. Backup affinity and sealed credentials are available
   immediately on fresh RC.7 cluster state; no backup capability activates.
+- `ledgerctl store backup` now acknowledges a committed Start and exits with
+  the backup ID. Use `ledgerctl backup status <id>` to inspect the job or
+  `ledgerctl store backup --sync` to wait for completion. Automation that
+  previously treated command success as a completed backup must add `--sync`
+  or poll status. The operator's BackupRun Jobs use `--sync`.
 - The gRPC protocol revision stays at 40.

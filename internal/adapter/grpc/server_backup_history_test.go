@@ -62,3 +62,29 @@ func TestListBackupHistoryNewestFirstAndBounded(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, response.GetEntries(), 2, "positive limit remains capped by the committed policy")
 }
+
+func TestBackupJobEntryExposesActiveAndTerminalPhasesWithoutCredentials(t *testing.T) {
+	t.Parallel()
+	job := &raftcmdpb.BackupJob{
+		JobId: 9, Kind: raftcmdpb.BackupKind_BACKUP_KIND_FULL,
+		Destination:           &raftcmdpb.BackupDestination{BucketId: "bucket"},
+		Status:                raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING,
+		StartedAtAppliedIndex: 42,
+		Credentials:           &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "secret"}}},
+	}
+	entry, err := backupJobEntry(job)
+	require.NoError(t, err)
+	require.Equal(t, "running", entry.GetStatus())
+	require.Equal(t, uint64(42), entry.GetStartedAtAppliedIndex())
+	require.NotContains(t, entry.String(), "secret")
+	job.PublicationIntent = &raftcmdpb.BackupPublicationIntent{}
+	entry, err = backupJobEntry(job)
+	require.NoError(t, err)
+	require.Equal(t, "publishing", entry.GetStatus())
+	job.Status = raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_COMPLETE
+	job.DurationMs = 123
+	entry, err = backupJobEntry(job)
+	require.NoError(t, err)
+	require.Equal(t, "complete", entry.GetStatus())
+	require.Equal(t, int64(123), entry.GetDurationMs())
+}

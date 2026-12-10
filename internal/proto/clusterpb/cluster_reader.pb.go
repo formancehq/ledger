@@ -2391,6 +2391,216 @@ func NewBackupRequestListReader(s []*BackupRequest) BackupRequestListReader {
 	return backupRequestListReadonly(s)
 }
 
+// StartBackupResponseReader provides read-only access to StartBackupResponse.
+// Call Mutate() to obtain a mutable clone.
+type StartBackupResponseReader interface {
+	GetJobId() uint64
+	GetStartedAtAppliedIndex() uint64
+	Mutate() *StartBackupResponse
+}
+
+type startBackupResponseReadonly StartBackupResponse
+
+func (r *startBackupResponseReadonly) GetJobId() uint64 {
+	return (*StartBackupResponse)(r).GetJobId()
+}
+
+func (r *startBackupResponseReadonly) GetStartedAtAppliedIndex() uint64 {
+	return (*StartBackupResponse)(r).GetStartedAtAppliedIndex()
+}
+
+func (r *startBackupResponseReadonly) Mutate() *StartBackupResponse {
+	return (*StartBackupResponse)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this StartBackupResponse.
+func (m *StartBackupResponse) AsReader() StartBackupResponseReader {
+	if m == nil {
+		return nil
+	}
+	return (*startBackupResponseReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this StartBackupResponse.
+func (m *StartBackupResponse) Mutate() *StartBackupResponse {
+	return m.CloneVT()
+}
+
+// StartBackupResponseListReader provides read-only iteration over []*StartBackupResponse.
+type StartBackupResponseListReader interface {
+	Len() int
+	Get(i int) StartBackupResponseReader
+	Range(yield func(int, StartBackupResponseReader) bool)
+}
+
+type startBackupResponseListReadonly []*StartBackupResponse
+
+func (l startBackupResponseListReadonly) Len() int { return len(l) }
+
+func (l startBackupResponseListReadonly) Get(i int) StartBackupResponseReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l startBackupResponseListReadonly) Range(yield func(int, StartBackupResponseReader) bool) {
+	for i, v := range l {
+		var r StartBackupResponseReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewStartBackupResponseListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewStartBackupResponseListReader(s []*StartBackupResponse) StartBackupResponseListReader {
+	return startBackupResponseListReadonly(s)
+}
+
+// GetBackupStatusRequestReader provides read-only access to GetBackupStatusRequest.
+// Call Mutate() to obtain a mutable clone.
+type GetBackupStatusRequestReader interface {
+	GetStartedAtAppliedIndex() uint64
+	Mutate() *GetBackupStatusRequest
+}
+
+type getBackupStatusRequestReadonly GetBackupStatusRequest
+
+func (r *getBackupStatusRequestReadonly) GetStartedAtAppliedIndex() uint64 {
+	return (*GetBackupStatusRequest)(r).GetStartedAtAppliedIndex()
+}
+
+func (r *getBackupStatusRequestReadonly) Mutate() *GetBackupStatusRequest {
+	return (*GetBackupStatusRequest)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this GetBackupStatusRequest.
+func (m *GetBackupStatusRequest) AsReader() GetBackupStatusRequestReader {
+	if m == nil {
+		return nil
+	}
+	return (*getBackupStatusRequestReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this GetBackupStatusRequest.
+func (m *GetBackupStatusRequest) Mutate() *GetBackupStatusRequest {
+	return m.CloneVT()
+}
+
+// GetBackupStatusRequestListReader provides read-only iteration over []*GetBackupStatusRequest.
+type GetBackupStatusRequestListReader interface {
+	Len() int
+	Get(i int) GetBackupStatusRequestReader
+	Range(yield func(int, GetBackupStatusRequestReader) bool)
+}
+
+type getBackupStatusRequestListReadonly []*GetBackupStatusRequest
+
+func (l getBackupStatusRequestListReadonly) Len() int { return len(l) }
+
+func (l getBackupStatusRequestListReadonly) Get(i int) GetBackupStatusRequestReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l getBackupStatusRequestListReadonly) Range(yield func(int, GetBackupStatusRequestReader) bool) {
+	for i, v := range l {
+		var r GetBackupStatusRequestReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewGetBackupStatusRequestListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewGetBackupStatusRequestListReader(s []*GetBackupStatusRequest) GetBackupStatusRequestListReader {
+	return getBackupStatusRequestListReadonly(s)
+}
+
+// GetBackupStatusResponseReader provides read-only access to GetBackupStatusResponse.
+// Call Mutate() to obtain a mutable clone.
+type GetBackupStatusResponseReader interface {
+	GetEntry() BackupHistoryEntryReader
+	Mutate() *GetBackupStatusResponse
+}
+
+type getBackupStatusResponseReadonly GetBackupStatusResponse
+
+func (r *getBackupStatusResponseReadonly) GetEntry() BackupHistoryEntryReader {
+	v := (*GetBackupStatusResponse)(r).GetEntry()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *getBackupStatusResponseReadonly) Mutate() *GetBackupStatusResponse {
+	return (*GetBackupStatusResponse)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this GetBackupStatusResponse.
+func (m *GetBackupStatusResponse) AsReader() GetBackupStatusResponseReader {
+	if m == nil {
+		return nil
+	}
+	return (*getBackupStatusResponseReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this GetBackupStatusResponse.
+func (m *GetBackupStatusResponse) Mutate() *GetBackupStatusResponse {
+	return m.CloneVT()
+}
+
+// GetBackupStatusResponseListReader provides read-only iteration over []*GetBackupStatusResponse.
+type GetBackupStatusResponseListReader interface {
+	Len() int
+	Get(i int) GetBackupStatusResponseReader
+	Range(yield func(int, GetBackupStatusResponseReader) bool)
+}
+
+type getBackupStatusResponseListReadonly []*GetBackupStatusResponse
+
+func (l getBackupStatusResponseListReadonly) Len() int { return len(l) }
+
+func (l getBackupStatusResponseListReadonly) Get(i int) GetBackupStatusResponseReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l getBackupStatusResponseListReadonly) Range(yield func(int, GetBackupStatusResponseReader) bool) {
+	for i, v := range l {
+		var r GetBackupStatusResponseReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewGetBackupStatusResponseListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewGetBackupStatusResponseListReader(s []*GetBackupStatusResponse) GetBackupStatusResponseListReader {
+	return getBackupStatusResponseListReadonly(s)
+}
+
 // ListBackupHistoryRequestReader provides read-only access to ListBackupHistoryRequest.
 // Call Mutate() to obtain a mutable clone.
 type ListBackupHistoryRequestReader interface {
@@ -2548,6 +2758,7 @@ type BackupHistoryEntryReader interface {
 	GetLastAppliedIndex() uint64
 	GetSegmentsUploaded() uint64
 	GetKind() string
+	GetDurationMs() int64
 	Mutate() *BackupHistoryEntry
 }
 
@@ -2631,6 +2842,10 @@ func (r *backupHistoryEntryReadonly) GetSegmentsUploaded() uint64 {
 
 func (r *backupHistoryEntryReadonly) GetKind() string {
 	return (*BackupHistoryEntry)(r).GetKind()
+}
+
+func (r *backupHistoryEntryReadonly) GetDurationMs() int64 {
+	return (*BackupHistoryEntry)(r).GetDurationMs()
 }
 
 func (r *backupHistoryEntryReadonly) Mutate() *BackupHistoryEntry {

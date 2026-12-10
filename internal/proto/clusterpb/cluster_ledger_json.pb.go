@@ -395,6 +395,32 @@ func (x *BackupRequest) MarshalJSON() ([]byte, error) {
 	})
 }
 
+func (x *StartBackupResponse) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		JobId                 uint64 `json:"jobId"`
+		StartedAtAppliedIndex uint64 `json:"startedAtAppliedIndex"`
+	}{
+		JobId:                 x.JobId,
+		StartedAtAppliedIndex: x.StartedAtAppliedIndex,
+	})
+}
+
+func (x *GetBackupStatusRequest) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		StartedAtAppliedIndex uint64 `json:"startedAtAppliedIndex"`
+	}{
+		StartedAtAppliedIndex: x.StartedAtAppliedIndex,
+	})
+}
+
+func (x *GetBackupStatusResponse) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		Entry any `json:"entry,omitempty,omitzero"`
+	}{
+		Entry: x.Entry,
+	})
+}
+
 func (x *ListBackupHistoryRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		Limit uint32 `json:"limit"`
@@ -438,6 +464,7 @@ func (x *BackupHistoryEntry) MarshalJSON() ([]byte, error) {
 		LastAppliedIndex        uint64 `json:"lastAppliedIndex"`
 		SegmentsUploaded        uint64 `json:"segmentsUploaded"`
 		Kind                    string `json:"kind"`
+		DurationMs              int64  `json:"durationMs"`
 	}{
 		JobId:                   x.JobId,
 		BucketId:                x.BucketId,
@@ -459,6 +486,7 @@ func (x *BackupHistoryEntry) MarshalJSON() ([]byte, error) {
 		LastAppliedIndex:        x.LastAppliedIndex,
 		SegmentsUploaded:        x.SegmentsUploaded,
 		Kind:                    x.Kind,
+		DurationMs:              x.DurationMs,
 	})
 }
 

@@ -9,6 +9,7 @@ func NewCommand() *cobra.Command {
 		Short: "Inspect backup history",
 	}
 	cmd.AddCommand(newListCommand())
+	cmd.AddCommand(newStatusCommand())
 
 	return cmd
 }
