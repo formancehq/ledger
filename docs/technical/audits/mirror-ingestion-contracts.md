@@ -201,7 +201,10 @@ continue from retained boundaries. The manager reconciles the committed change.
 No source-freeze, zero-lag admission check or atomic v2/v3 handoff is established
 by `processPromoteLedger`. Manual cutover coordination is not an automatic
 product guarantee. Likewise, "mirror read-only" does not exclude the explicit
-schema/index/account-type maintenance operations allowed by `isMirrorSafeApply`.
+schema/index/account-type maintenance operations allowed by `isMirrorSafeApply`,
+or ledger metadata, Numscript saves and prepared queries, which never reach it.
+The guard refuses a TRANSIENT account type on a mirror, because ingestion cannot
+satisfy its zero-balance rule.
 
 ## Ownership and deduplication
 

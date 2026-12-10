@@ -849,6 +849,7 @@ The v2 schemaVersion/parallel options are not added to v3 by this correction.
 - ✅ `world` account always passes validation
 - ✅ Account types can be set at ledger creation time or added later
 - ✅ Persistence modes: `NORMAL` (default), `EPHEMERAL` (purged when zero balance), `TRANSIENT` (never persisted, must be zero at end of batch)
+- ✅ A mirror ledger refuses `TRANSIENT` types (see [Mirror Ledgers](#8-mirror-ledgers))
 
 ### 6. Transaction Read
 
@@ -899,7 +900,7 @@ ledgerctl transactions get --ledger <ledger-name> --id <transaction-id>
 
 ### 8. Mirror Ledgers
 
-Mirror mode enables one-way synchronization from an existing v2 ledger into a v3 ledger. The mirror ledger is read-only until promoted to normal mode.
+Mirror mode enables one-way synchronization from an existing v2 ledger into a v3 ledger. Clients cannot write business data to a mirror ledger until it is promoted to normal mode.
 
 **Create a mirror ledger:** `POST /v3/{ledgerName}`
 
@@ -933,7 +934,7 @@ list is fixed at creation and is returned in `mirrorSource.assetMappings` by
 `GET /v3/{ledgerName}`. See
 [asset mappings](../architecture/subsystems/events-mirror/mirror.md#asset-mappings).
 
-**Write guard:** All direct write operations (create transaction, save metadata, delete metadata, revert transaction) are rejected on mirror-mode ledgers with HTTP 409 (`LEDGER_IN_MIRROR_MODE`) or gRPC `FailedPrecondition`.
+**Write guard:** Business writes (create transaction, execute Numscript, save metadata, delete metadata, revert transaction) are rejected on mirror-mode ledgers with HTTP 409 (`LEDGER_IN_MIRROR_MODE`) or gRPC `FailedPrecondition`. So is adding a TRANSIENT account type, because that type would stall mirror ingestion. Local configuration is accepted: NORMAL and EPHEMERAL account types, account-type removal, the default enforcement mode, metadata field types, indexes, ledger metadata, Numscript library saves and prepared queries. Creating a mirror ledger with a TRANSIENT initial account type returns HTTP 400 / gRPC `InvalidArgument` (`VALIDATION`). See [client writes on a mirror ledger](../architecture/subsystems/events-mirror/mirror.md#client-writes-on-a-mirror-ledger).
 
 **Sync progress:** `GET /v3/{ledgerName}` returns a `mirrorSyncProgress` object for mirror ledgers with:
 - `state`: `SYNCING` (catching up with history) or `FOLLOWING` (up to date)

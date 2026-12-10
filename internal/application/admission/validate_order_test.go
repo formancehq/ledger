@@ -1626,3 +1626,45 @@ func TestValidateOrder_PreparedQueryAcceptsKeywordParamName(t *testing.T) {
 	}}}
 	require.NoError(t, validateOrder(update))
 }
+
+func TestValidateOrder_MirrorRejectsTransientAccountType(t *testing.T) {
+	t.Parallel()
+
+	source := &commonpb.MirrorSourceConfig{Type: &commonpb.MirrorSourceConfig_Http{
+		Http: &commonpb.HttpMirrorSourceConfig{BaseUrl: "http://v2:3068"},
+	}}
+	for _, tt := range []struct {
+		name        string
+		mode        commonpb.LedgerMode
+		persistence commonpb.AccountTypePersistence
+		wantErr     error
+	}{
+		{"mirror with transient type", commonpb.LedgerMode_LEDGER_MODE_MIRROR, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, ErrMirrorTransientAccountType},
+		{"mirror with ephemeral type", commonpb.LedgerMode_LEDGER_MODE_MIRROR, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, nil},
+		{"mirror with normal type", commonpb.LedgerMode_LEDGER_MODE_MIRROR, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, nil},
+		{"normal ledger with transient type", commonpb.LedgerMode_LEDGER_MODE_NORMAL, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			create := &raftcmdpb.CreateLedgerOrder{
+				Mode: tt.mode,
+				AccountTypes: map[string]*commonpb.AccountType{
+					"users":    {Pattern: "users:{id}"},
+					"clearing": {Pattern: "clearing:{id}", Persistence: tt.persistence},
+				},
+			}
+			if tt.mode == commonpb.LedgerMode_LEDGER_MODE_MIRROR {
+				create.MirrorSource = source
+			}
+			err := validateOrder(&raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Ledger:  "default",
+				Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: create},
+			}}})
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
