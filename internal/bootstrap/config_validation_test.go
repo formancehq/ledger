@@ -59,10 +59,12 @@ func TestValidateRestoredStorageSchema(t *testing.T) {
 			case tt.markerJSON != "":
 				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "RESTORED"), []byte(tt.markerJSON), 0o600))
 			case !tt.noMarker:
-				require.NoError(t, node.WriteRestoredMarker(dataDir, node.RestoredMarker{
+				published, err := node.WriteRestoredMarker(dataDir, node.RestoredMarker{
 					LastAppliedIndex:     12,
 					StorageSchemaVersion: tt.schema,
-				}))
+				})
+				require.NoError(t, err)
+				require.True(t, published)
 			}
 
 			err := validateRestoredStorageSchema(dataDir)

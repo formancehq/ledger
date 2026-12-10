@@ -80,11 +80,15 @@ new genesis boundary (or 1 for a genesis checkpoint). Query-checkpoint rows
 are marked as restored because their physical read-index directories are not
 part of this backup. The `RESTORED` marker instructs the new node to recover
 FSM counters from Pebble and create a new Raft WAL snapshot at that boundary.
-Both finalization paths record the validated checkpoint schema in the marker
-after placing the checkpoint. Normal startup checks the marker before opening
-the store or persisting the new cluster configuration. A missing or incompatible
-schema in an existing marker blocks startup and leaves the checkpoint and marker
-in place.
+Both finalization paths place the checkpoint, sync the marker contents, rename
+the marker into place, and sync the data directory before reporting success.
+After a failure before the rename they try to remove the unpublished
+checkpoint. After a directory sync failure they return an error and retain the
+marker and its checkpoint. On restart, normal startup refuses an unmarked seed
+checkpoint before opening it. It also checks the schema in existing markers
+and refuses to persist a new configuration if a previous boot copied the
+seed checkpoint to the live directory but left neither a marker nor a
+persisted configuration.
 Joiners therefore receive checkpoint sync instead of replaying source-domain
 entries onto an empty store. The per-replica read store is rebuilt locally.
 

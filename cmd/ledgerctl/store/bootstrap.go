@@ -242,15 +242,17 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 
 	// The marker is the restore's commit point — written only after the
 	// checkpoint is in place, atomically.
-	if err := node.WriteRestoredMarker(dataDir, node.RestoredMarker{
+	if published, err := node.WriteRestoredMarker(dataDir, node.RestoredMarker{
 		LastAppliedIndex:     lastAppliedIndex,
 		LastAppliedTimestamp: lastAppliedTimestamp,
 		StorageSchemaVersion: dal.CurrentStorageSchemaVersion,
 	}); err != nil {
-		// Roll the placement back: a checkpoint without its marker would
-		// make the freshness guard refuse a re-run of this command.
-		if rmErr := os.RemoveAll(checkpointPath); rmErr != nil {
-			pterm.Warning.Printfln("Failed to remove checkpoint after marker write failure; delete %s manually before retrying: %v", checkpointPath, rmErr)
+		// Roll back only before the marker rename. A published marker
+		// must always keep the checkpoint it describes.
+		if !published {
+			if rmErr := os.RemoveAll(checkpointPath); rmErr != nil {
+				pterm.Warning.Printfln("Failed to remove checkpoint after marker write failure; delete %s manually before retrying: %v", checkpointPath, rmErr)
+			}
 		}
 
 		return err

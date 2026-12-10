@@ -454,19 +454,18 @@ func (s *RestoreServiceServerImpl) FinalizeRestore(ctx context.Context, _ *resto
 	// The marker is the restore's commit point, so it goes in only after the
 	// checkpoint is in place: bootstrap plants the raft genesis snapshot at
 	// the marker's boundary, which only describes THIS checkpoint's store.
-	if err := node.WriteRestoredMarker(s.dataDir, node.RestoredMarker{
+	if published, err := node.WriteRestoredMarker(s.dataDir, node.RestoredMarker{
 		LastAppliedIndex:     lastAppliedIndex,
 		LastAppliedTimestamp: lastAppliedTimestamp,
 		StorageSchemaVersion: dal.CurrentStorageSchemaVersion,
 	}); err != nil {
-		// Roll the placement back: a checkpoint without its marker is a
-		// half-state the freshness guards would refuse to retry against
-		// (and the staging handle is already closed, so an in-process
-		// retry cannot re-finalize either). Undone, a restore-mode
-		// restart can run the download + finalize again.
-		if rmErr := os.RemoveAll(checkpointPath); rmErr != nil {
-			s.logger.WithFields(map[string]any{"error": rmErr}).
-				Errorf("Failed to remove checkpoint after marker write failure; delete %s manually before retrying", checkpointPath)
+		// A failure before rename leaves an unpublished checkpoint. If the
+		// marker was renamed, retain the checkpoint the marker describes.
+		if !published {
+			if rmErr := os.RemoveAll(checkpointPath); rmErr != nil {
+				s.logger.WithFields(map[string]any{"error": rmErr}).
+					Errorf("Failed to remove checkpoint after marker write failure; delete %s manually before retrying", checkpointPath)
+			}
 		}
 
 		return nil, err

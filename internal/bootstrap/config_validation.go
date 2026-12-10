@@ -24,6 +24,8 @@ import (
 // The old ZoneGlobal boot anchor is rejected before the current layout is read.
 const CurrentStorageSchemaVersion = dal.CurrentStorageSchemaVersion
 
+var errRestoreMarkerMissing = errors.New("restore checkpoint has no RESTORED marker; finalize a compatible backup before starting the server")
+
 // validateRestoredStorageSchema checks the marker before opening the store.
 // Restore preparation has already removed the source configuration.
 func validateRestoredStorageSchema(dataDir string) error {
@@ -31,7 +33,18 @@ func validateRestoredStorageSchema(dataDir string) error {
 	if err != nil {
 		return fmt.Errorf("reading restored marker: %w", err)
 	}
-	if marker == nil || marker.StorageSchemaVersion == CurrentStorageSchemaVersion {
+	if marker == nil {
+		pending, err := dal.PendingRestoreCheckpoint(dataDir)
+		if err != nil {
+			return fmt.Errorf("checking for pending restore checkpoint: %w", err)
+		}
+		if pending {
+			return errRestoreMarkerMissing
+		}
+
+		return nil
+	}
+	if marker.StorageSchemaVersion == CurrentStorageSchemaVersion {
 		return nil
 	}
 	if marker.StorageSchemaVersion == 0 {
@@ -88,6 +101,22 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 	}
 
 	if persisted == nil {
+		// A prior boot may have copied checkpoint 0 to live/ before a crash.
+		// Without a marker or a persisted config, that copy has no schema.
+		id, found, err := dal.ScanLatestCheckpointID(store.DataDir())
+		if err != nil {
+			return fmt.Errorf("checking first-boot checkpoint: %w", err)
+		}
+		if found && id == 0 {
+			marker, err := node.ReadRestoredMarker(store.DataDir())
+			if err != nil {
+				return fmt.Errorf("reading restored marker: %w", err)
+			}
+			if marker == nil {
+				return errRestoreMarkerMissing
+			}
+		}
+
 		// First boot: persist current config
 		logger.Infof("First boot detected, persisting configuration for future safety checks (schema version %d)", CurrentStorageSchemaVersion)
 

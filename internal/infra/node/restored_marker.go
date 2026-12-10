@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 const restoredMarkerFile = "RESTORED"
@@ -47,29 +49,46 @@ func ReadRestoredMarker(dataDir string) (*RestoredMarker, error) {
 	return &marker, nil
 }
 
-// WriteRestoredMarker atomically writes the RESTORED marker (temp file +
-// rename) to the data directory. Callers must place the restored checkpoint
-// BEFORE writing the marker: the marker is the commit point of the restore —
+// WriteRestoredMarker durably publishes the RESTORED marker. Callers must place
+// the restored checkpoint before writing the marker, the restore's commit point:
 // a marker observed without its checkpoint would make bootstrap plant the
 // restore WAL snapshot over whatever store the next boot opens.
-func WriteRestoredMarker(dataDir string, marker RestoredMarker) error {
+// A true result means the rename happened and callers must retain the
+// checkpoint even if syncing the directory fails.
+func WriteRestoredMarker(dataDir string, marker RestoredMarker) (bool, error) {
 	data, err := json.Marshal(marker)
 	if err != nil {
-		return fmt.Errorf("marshaling restored marker: %w", err)
+		return false, fmt.Errorf("marshaling restored marker: %w", err)
 	}
 
-	tmpPath := filepath.Join(dataDir, restoredMarkerFile+".tmp")
-	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
-		return fmt.Errorf("writing restored marker temp file: %w", err)
+	tmp, err := os.CreateTemp(dataDir, restoredMarkerFile+".tmp-*")
+	if err != nil {
+		return false, fmt.Errorf("creating restored marker temp file: %w", err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // Best effort after an error; the file no longer exists after rename.
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+
+		return false, fmt.Errorf("writing restored marker temp file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+
+		return false, fmt.Errorf("syncing restored marker temp file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return false, fmt.Errorf("closing restored marker temp file: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(dataDir, restoredMarkerFile)); err != nil {
+		return false, fmt.Errorf("renaming restored marker into place: %w", err)
 	}
 
-	if err := os.Rename(tmpPath, filepath.Join(dataDir, restoredMarkerFile)); err != nil {
-		_ = os.Remove(tmpPath)
-
-		return fmt.Errorf("renaming restored marker into place: %w", err)
+	if err := dal.FsyncDir(dataDir); err != nil {
+		return true, fmt.Errorf("syncing published restored marker directory; checkpoint retained: %w", err)
 	}
 
-	return nil
+	return true, nil
 }
 
 // RemoveRestoredMarker removes the RESTORED marker file from the data directory.
