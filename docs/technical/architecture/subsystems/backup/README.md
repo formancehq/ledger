@@ -88,6 +88,11 @@ longer addressable by this API. `ledgerctl store backup` is asynchronous by
 default; `--sync` polls this status API, and a CLI timeout or disconnect does
 not cancel an already started job. The operator uses `--sync` so its Kubernetes
 Job completes only when the backup reaches a terminal state.
+During terminal Raft apply, the active job leaves the FSM map before its
+history write commits. A redacted, in-memory running projection remains
+visible to status readers until the Pebble commit succeeds; the committed
+history then supplies the terminal result. This avoids a transient `NotFound`
+without reporting an uncommitted success or failure.
 
 `BackupOrder.Start` and its active
 `BackupJob` carry a `BackupCredentials` oneof. Starts use its sealed arm.

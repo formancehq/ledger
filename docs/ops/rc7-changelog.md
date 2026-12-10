@@ -9,6 +9,8 @@
   histories containing it. The [RC.7 backup cutover](upgrades.md#rc7-backup-cutover)
   starts on fresh data and Raft WAL volumes. RC.6 business data, audit history,
   and cluster state stay on the retained source volumes.
+- Fresh RC.7 volumes use storage schema 4. Startup refuses schema 2 and 3
+  volumes, including an RC.6 Pod restarted with an unchanged mutable image tag.
 - The operator requires a fresh PVC-backed Cluster when no StatefulSet or
   matching Pod can establish the image of a hostPath workload.
 - The operator rejects unverifiable image tags such as `latest` when an

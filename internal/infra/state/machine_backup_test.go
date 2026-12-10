@@ -3,11 +3,41 @@ package state
 import (
 	"testing"
 
+	"github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
+
+func TestBackupStatusRemainsAddressableAcrossTerminalBatchCommit(t *testing.T) {
+	t.Parallel()
+	fsm, store, _ := newTestMachine(t)
+	dst := &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "objects"}}}
+	proposal := func(id uint64, order *raftcmdpb.BackupOrder) *raftcmdpb.Proposal {
+		return &raftcmdpb.Proposal{Id: id, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: order}}}}
+	}
+	start := proposal(1, &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: 42, Destination: dst, ExecutorNodeId: 7}}})
+	_, err := fsm.ApplyEntries(t.Context(), store, makeEntry(t, 1, start))
+	require.NoError(t, err)
+	require.Equal(t, raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING, fsm.Registry.BackupJobs.StatusByStartIndex(1).GetStatus())
+	complete := proposal(2, &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{JobId: 42}}})
+	pending, err := fsm.PrepareEntries(t.Context(), store, makeEntry(t, 2, complete))
+	require.NoError(t, err)
+	defer pending.Close()
+	require.Nil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst), "terminal prepare must free the FSM destination slot")
+	visible := fsm.Registry.BackupJobs.StatusByStartIndex(1)
+	require.NotNil(t, visible, "status must remain addressable while history is uncommitted")
+	require.Equal(t, raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING, visible.GetStatus())
+	key := backupJobHistoryKey(2, CanonicalDestinationKey(dst))
+	_, _, err = store.Get(key)
+	require.ErrorIs(t, err, pebble.ErrNotFound)
+	require.NoError(t, fsm.CommitPreparedBatch(t.Context(), pending))
+	require.Nil(t, fsm.Registry.BackupJobs.StatusByStartIndex(1), "durable history replaces the temporary projection")
+	_, closer, err := store.Get(key)
+	require.NoError(t, err)
+	require.NoError(t, closer.Close())
+}
 
 func TestBackupHistoryLimitUsesCommittedPolicy(t *testing.T) {
 	t.Parallel()

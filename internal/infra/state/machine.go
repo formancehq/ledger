@@ -857,6 +857,9 @@ func (fsm *Machine) CommitPreparedBatch(ctx context.Context, pb *PreparedBatch) 
 	if err != nil {
 		return fmt.Errorf("committing batch: %w", err)
 	}
+	// Terminal backup history is durable now. Until this point status readers
+	// use the in-memory precommit projection left by BackupJobsState.terminate.
+	fsm.Registry.BackupJobs.ClearCommittedTerminalJobs(pb.lastAppliedIndex)
 
 	pb.batch = nil // committed, prevent double-close
 	if pb.bloomReplacement {

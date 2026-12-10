@@ -295,17 +295,11 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 // uses it to tell orphan jobs from live ones.
 func (o *Orchestrator) Registry() *ExecutorRegistry { return o.registry }
 
-// ActiveJob returns a detached, credential-bearing internal job for the exact
-// Raft generation. Callers must expose only an explicitly redacted projection.
+// ActiveJob returns a detached job for the exact Raft generation. During a
+// terminal commit it returns a redacted running projection until history is
+// durable. Callers must expose only an explicitly redacted projection.
 func (o *Orchestrator) ActiveJob(startIndex uint64) *raftcmdpb.BackupJob {
-	var found *raftcmdpb.BackupJob
-	o.jobs.ForEachActive(func(job *raftcmdpb.BackupJob) {
-		if job.GetStartedAtAppliedIndex() == startIndex {
-			found = job.CloneVT()
-		}
-	})
-
-	return found
+	return o.jobs.StatusByStartIndex(startIndex)
 }
 
 // OnLeadershipChange is wired by bootstrap onto every node leadership

@@ -182,6 +182,10 @@ See the [RC.7 changelog](rc7-changelog.md) for client effects.
 RC.7 backup accepts checkpoint manifests with `formatVersion: 1`. Earlier
 manifests, including unversioned checkpoint-only manifests, and Raft histories
 with the removed incremental backup orders cannot be used with this binary.
+RC.7 persists storage schema 4 and refuses earlier schema 2 or 3 volumes on
+boot, including a Pod restart under an unchanged mutable image tag. The
+operator guard is an earlier admission check; the server check is the final
+boundary when Kubernetes cannot establish the binary identity.
 The operator rejects an RC.1–RC.6 to RC.7 image change on an existing
 StatefulSet, including development tags. It also rejects an unverifiable
 target such as `latest` or `v3.0.0` while those older RC volumes remain; an

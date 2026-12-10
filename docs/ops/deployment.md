@@ -1257,6 +1257,11 @@ Before opening the WAL, startup validates the persisted `INSTANCE_ID`. If any du
 
 The server persists critical configuration parameters in Pebble under `ZoneClusterPersistent` at key `{0x08, 0x0C}` (`ZoneClusterPersistent`, `SubGlobPersistedConfig`; see the [storage key definitions](../../internal/storage/dal/store.go)) on first boot and validates them on every subsequent boot. This prevents silent data corruption from accidentally changing critical parameters between restarts.
 
+RC.7 writes `storage-schema-version: 4` on fresh volumes. It refuses the
+schema 2 and 3 volumes used by earlier RCs, even when a mutable image tag
+such as `latest` hides the binary change or the operator is bypassed. The
+check cannot be overridden with `--unsafe-skip-config-validation`.
+
 The old Global-zone anchor at `{0x06, 0x0C}` belongs to a prior storage layout. Startup checks for it before reading the current anchor and rejects that layout before persisting first-boot configuration, even with `--unsafe-skip-config-validation`. It is not treated as a missing current configuration.
 
 #### Persisted Parameters

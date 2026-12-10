@@ -23,7 +23,8 @@ type inventoryTestJobs struct {
 func (*inventoryTestJobs) ActiveByDestination(*raftcmdpb.BackupDestination) *raftcmdpb.BackupJob {
 	return nil
 }
-func (*inventoryTestJobs) ForEachActive(func(*raftcmdpb.BackupJob)) {}
+func (*inventoryTestJobs) ForEachActive(func(*raftcmdpb.BackupJob))       {}
+func (*inventoryTestJobs) StatusByStartIndex(uint64) *raftcmdpb.BackupJob { return nil }
 func (j *inventoryTestJobs) PublishedByDestination(dst *raftcmdpb.BackupDestination) *raftcmdpb.BackupPublishedCheckpoint {
 	if j.destination != nil && !proto.Equal(dst, j.destination) {
 		return nil

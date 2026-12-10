@@ -27,6 +27,7 @@ var errInvalidRemoteResult = errors.New("remote backup result is invalid")
 type BackupJobState interface {
 	ActiveByDestination(*raftcmdpb.BackupDestination) *raftcmdpb.BackupJob
 	ForEachActive(func(*raftcmdpb.BackupJob))
+	StatusByStartIndex(uint64) *raftcmdpb.BackupJob
 }
 
 type remoteResult struct {

@@ -65,12 +65,21 @@ var ErrBackupPublicationMustBeFenced = errors.New("backup: publication intent mu
 // staleness; it is observed in-memory on the leader. See
 // internal/application/backup/cleanup.go for the rationale.
 type BackupJobsState struct {
-	mu        sync.RWMutex
-	active    map[string]*raftcmdpb.BackupJob
-	published map[string]*raftcmdpb.BackupPublishedCheckpoint
-	byNode    map[uint64]*raftcmdpb.BackupPublishedCheckpoint
+	mu     sync.RWMutex
+	active map[string]*raftcmdpb.BackupJob
+	// A terminal order removes active state during prepare, before its Pebble
+	// batch commits. Keep a redacted running projection until commit publishes
+	// history so status reads never observe neither side of the transition.
+	pendingStatus map[uint64]pendingBackupStatus
+	published     map[string]*raftcmdpb.BackupPublishedCheckpoint
+	byNode        map[uint64]*raftcmdpb.BackupPublishedCheckpoint
 	// Sorted Pebble keys; rebuilt during recovery so apply never scans storage.
 	historyKeys [][]byte
+}
+
+type pendingBackupStatus struct {
+	job           *raftcmdpb.BackupJob
+	terminalIndex uint64
 }
 
 const DefaultBackupHistoryLimit uint64 = 100
@@ -86,9 +95,10 @@ func effectiveBackupHistoryLimit(limit uint64) uint64 {
 // NewBackupJobsState returns an empty BackupJobsState.
 func NewBackupJobsState() *BackupJobsState {
 	return &BackupJobsState{
-		active:    make(map[string]*raftcmdpb.BackupJob),
-		published: make(map[string]*raftcmdpb.BackupPublishedCheckpoint),
-		byNode:    make(map[uint64]*raftcmdpb.BackupPublishedCheckpoint),
+		active:        make(map[string]*raftcmdpb.BackupJob),
+		pendingStatus: make(map[uint64]pendingBackupStatus),
+		published:     make(map[string]*raftcmdpb.BackupPublishedCheckpoint),
+		byNode:        make(map[uint64]*raftcmdpb.BackupPublishedCheckpoint),
 	}
 }
 
@@ -449,9 +459,49 @@ func (s *BackupJobsState) terminate(batch *dal.WriteSession, job *raftcmdpb.Back
 	}
 	job.Credentials = nil
 
+	// The history write is still staged in an uncommitted Pebble batch. The
+	// active map must already be empty for the next pipelined Raft entry, but
+	// external status reads keep seeing a running job until that batch commits.
+	if batch != nil {
+		pending := &raftcmdpb.BackupJob{
+			JobId: job.GetJobId(), Kind: job.GetKind(), Status: raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING,
+			Destination: job.GetDestination().CloneVT(), ExecutorNodeId: job.GetExecutorNodeId(),
+			StartedAtAppliedIndex: job.GetStartedAtAppliedIndex(), PublicationIntent: job.GetPublicationIntent().CloneVT(),
+		}
+		s.pendingStatus[job.GetStartedAtAppliedIndex()] = pendingBackupStatus{job: pending, terminalIndex: job.GetCompletedAtAppliedIndex()}
+	}
 	delete(s.active, string(job.GetDestinationKey()))
 
 	return nil
+}
+
+// StatusByStartIndex returns the active job or a precommit terminal projection.
+// The latter remains running until CommitPreparedBatch makes history durable.
+func (s *BackupJobsState) StatusByStartIndex(startIndex uint64) *raftcmdpb.BackupJob {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, job := range s.active {
+		if job.GetStartedAtAppliedIndex() == startIndex {
+			return job.CloneVT()
+		}
+	}
+	if pending, ok := s.pendingStatus[startIndex]; ok {
+		return pending.job.CloneVT()
+	}
+
+	return nil
+}
+
+// ClearCommittedTerminalJobs retires temporary status projections only after
+// their history has become visible in Pebble.
+func (s *BackupJobsState) ClearCommittedTerminalJobs(appliedIndex uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for startIndex, pending := range s.pendingStatus {
+		if pending.terminalIndex <= appliedIndex {
+			delete(s.pendingStatus, startIndex)
+		}
+	}
 }
 
 // findActiveByJobID linear-scans the active map. The map has at most a
@@ -519,6 +569,7 @@ func (s *BackupJobsState) Reset() {
 	defer s.mu.Unlock()
 
 	s.active = make(map[string]*raftcmdpb.BackupJob)
+	s.pendingStatus = make(map[uint64]pendingBackupStatus)
 	s.published = make(map[string]*raftcmdpb.BackupPublishedCheckpoint)
 	s.byNode = make(map[uint64]*raftcmdpb.BackupPublishedCheckpoint)
 	s.historyKeys = nil
@@ -546,6 +597,7 @@ func (s *BackupJobsState) RestoreFromStore(reader dal.PebbleReader) error {
 	defer s.mu.Unlock()
 
 	s.active = make(map[string]*raftcmdpb.BackupJob)
+	s.pendingStatus = make(map[uint64]pendingBackupStatus)
 	s.published = make(map[string]*raftcmdpb.BackupPublishedCheckpoint)
 	s.byNode = make(map[uint64]*raftcmdpb.BackupPublishedCheckpoint)
 	s.historyKeys = nil

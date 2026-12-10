@@ -436,6 +436,15 @@ func (s *remoteJobState) ForEachActive(fn func(*raftcmdpb.BackupJob)) {
 		fn(s.job)
 	}
 }
+func (s *remoteJobState) StatusByStartIndex(startIndex uint64) *raftcmdpb.BackupJob {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.job == nil || s.job.GetStartedAtAppliedIndex() != startIndex {
+		return nil
+	}
+
+	return s.job.CloneVT()
+}
 func (*remoteJobState) PublishedByDestination(*raftcmdpb.BackupDestination) *raftcmdpb.BackupPublishedCheckpoint {
 	return nil
 }
