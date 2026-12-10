@@ -314,11 +314,16 @@ ledgerctl store backup --driver s3 --s3-bucket my-bucket --sync
 | `--sync` | `false` | Poll the job status until completion |
 | `--timeout` | `100s` | Time allowed for Start or synchronous polling; the server job continues after a client timeout |
 | `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
-| `--timeout` | `1000s` | Request timeout |
 
 ### How It Works
 
-The `store backup` command calls the `ClusterService.Backup` gRPC RPC (unary). If connected to a follower, the request is transparently forwarded to the leader.
+By default, `store backup` calls `ClusterService.StartBackup` and returns the
+backup ID after the Start order commits. A successful command exit means the
+job started; use `ledgerctl backup status <backup-id>` to check its outcome.
+With `--sync`, the CLI polls `ClusterService.GetBackupStatus` until the job
+completes or fails. The `--timeout` flag limits the CLI call and polling; a
+timeout does not cancel the server job. A follower forwards these RPCs to the
+leader.
 
 #### Step 1: Direct Pebble Checkpoint
 
