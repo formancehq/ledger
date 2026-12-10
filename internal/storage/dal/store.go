@@ -297,7 +297,8 @@ const (
 
 // Global and cluster-persistent sub-prefixes. Existing sub-prefix numbers are
 // retained; the zone byte determines their restore lifetime.
-// CurrentStorageSchemaVersion fences the signing-key row and audit hash format.
+// CurrentStorageSchemaVersion fences the signing-key row, audit hash, and
+// removed incremental backup Raft order from earlier RC volumes.
 const CurrentStorageSchemaVersion uint32 = 4
 
 const (

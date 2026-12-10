@@ -1106,9 +1106,10 @@ against an operator without the target boundary or if the mandatory stop is
 skipped, so it is a release gate for the target change, not evidence that
 the source RC itself needs a stop. The RC.7 cutover instead requires every
 source Pod to stop before the new Cluster is created, and keeps the source
- volumes separate for rollback. The RC.7 path follows the
- [fresh-storage procedure](#signing-schema-4-boundary-next-rc). Other target releases still need format-specific
-migration, snapshot, backup/restore and rollback validation outside this scenario.
+volumes separate for rollback. The RC.7 path follows the
+[fresh-storage procedure](#signing-schema-4-boundary-next-rc). Other target
+releases still need format-specific migration, snapshot, backup/restore and
+rollback validation outside this scenario.
 
 ## Coordinated Restart
 
