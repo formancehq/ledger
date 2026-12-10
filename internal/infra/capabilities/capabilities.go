@@ -30,20 +30,9 @@ const (
 	TransactionUpdatedAt
 )
 
-// BackupNodeAffinity gates remote backup execution, provider credentials,
-// publication intents, and the per-node SST inventory until every cluster
-// member can decode and apply the new Raft fields.
-const BackupNodeAffinity CapabilityID = 7
-
-// SealedBackupCredentials gates the encrypted Start envelope until every
-// member can decode it and use the out-of-band backup credentials key.
-const SealedBackupCredentials CapabilityID = 8
-
-// ID 6 was advertised by unreleased backup builds and remains unassigned.
-
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, BackupNodeAffinity, SealedBackupCredentials}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}
 }
 
 func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {

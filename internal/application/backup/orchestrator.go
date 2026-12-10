@@ -34,10 +34,8 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -248,7 +246,6 @@ type Orchestrator struct {
 	nodeID           uint64
 	registry         *ExecutorRegistry
 	jobs             BackupJobState
-	affinityActive   func() (bool, error)
 	memberIDs        func() []uint64
 	credentialCipher *CredentialCipher
 
@@ -289,17 +286,6 @@ func NewOrchestrator(proposer Proposer, store *dal.Store, logger logging.Logger,
 	}
 	if len(credentialCipher) != 0 {
 		o.credentialCipher = credentialCipher[0]
-	}
-	o.affinityActive = func() (bool, error) {
-		if store == nil {
-			return false, nil
-		}
-		policy, err := query.ReadClusterPolicy(store)
-		if err != nil {
-			return false, fmt.Errorf("read backup affinity capability: %w", err)
-		}
-
-		return capabilities.FromPolicy(policy).Activations[capabilities.BackupNodeAffinity], nil
 	}
 
 	return o
@@ -364,18 +350,10 @@ func (o *Orchestrator) runContext(ctx context.Context) (context.Context, context
 // credentials carries the provider authentication for the selected executor
 // without making it part of the destination identity.
 func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestination, storage backup.Storage, credentials *raftcmdpb.BackupCredentials) (*backup.Result, error) {
-	affinityActive, err := o.affinityActive()
-	if err != nil {
-		return nil, err
-	}
-	if !affinityActive {
-		return nil, errors.New("backup requires BackupNodeAffinity activation")
-	}
-	// The single capability also gates durable publication intents, so Azure
-	// can select a follower as soon as affinity is active.
 	var previous *backup.Manifest
 	var version string
 	var conditional backup.ConditionalManifestStorage
+	var err error
 	if dst.GetS3() != nil || dst.GetAzure() != nil {
 		conditional, _ = storage.(backup.ConditionalManifestStorage)
 	}
@@ -385,7 +363,7 @@ func (o *Orchestrator) RunFull(ctx context.Context, dst *raftcmdpb.BackupDestina
 	if conditional != nil {
 		state, ok := o.jobs.(publishedState)
 		if !ok {
-			return nil, errors.New("backup affinity capability active without Raft publication state")
+			return nil, errors.New("backup requires Raft publication state")
 		}
 		if published := state.PublishedByDestination(dst); published != nil && published.GetPreparedManifestKey() != "" {
 			manifestData, readErr := readPreparedManifest(ctx, storage, dst.GetBucketId(), published.GetPreparedManifestKey(), published.GetPreparedManifestSha256(), published.GetPreparedManifestSize())
@@ -457,11 +435,6 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 	// proposeTechnical's apply-error wrapping (%w), so errors.Is at
 	// the caller still recognises them.
 	start := fullStart(jobID, dst, executor)
-	unmarked := start
-	start = func(p *raftcmdpb.Proposal) {
-		unmarked(p)
-		p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.BackupNodeAffinity))
-	}
 	if credentials != nil {
 		sealed, err := o.credentialCipher.seal(jobID, credentials)
 		if err != nil {
@@ -471,7 +444,6 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 		start = func(p *raftcmdpb.Proposal) {
 			unmarked(p)
 			p.GetBatch().GetTechnicalUpdates()[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetStart().Credentials = sealed.CloneVT()
-			p.RequiredCapabilities = append(p.RequiredCapabilities, uint32(capabilities.SealedBackupCredentials))
 		}
 	}
 	if executor != o.nodeID {
@@ -587,7 +559,7 @@ func (o *Orchestrator) runFullOnce(ctx context.Context, dst *raftcmdpb.BackupDes
 	case conditional != nil:
 		complete = fullCompleteWithVersion(jobID, result, publishedVersion)
 	default:
-		complete = fullCompleteWithCapability(jobID, result)
+		complete = fullComplete(jobID, result)
 	}
 	if err := o.proposeAndWait(termCtx, complete); err != nil {
 		o.logger.WithFields(map[string]any{
@@ -759,29 +731,18 @@ func fullComplete(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal)
 	})
 }
 
-func fullCompleteWithCapability(jobID uint64, result *backup.Result) func(*raftcmdpb.Proposal) {
-	base := fullComplete(jobID, result)
-
-	return func(p *raftcmdpb.Proposal) {
-		base(p)
-		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
-	}
-}
-
 func fullCompleteWithVersion(jobID uint64, result *backup.Result, version string) func(*raftcmdpb.Proposal) {
 	base := fullComplete(jobID, result)
 
 	return func(p *raftcmdpb.Proposal) {
 		base(p)
 		p.GetBatch().TechnicalUpdates[len(p.GetBatch().GetTechnicalUpdates())-1].GetBackupOrder().GetComplete().ManifestVersion = version
-		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
 	}
 }
 
 func fullPublishIntent(intent *raftcmdpb.BackupPublicationIntent) func(*raftcmdpb.Proposal) {
 	return func(p *raftcmdpb.Proposal) {
 		wrapFullBackupOrder(&raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: intent}})(p)
-		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
 	}
 }
 

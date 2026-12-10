@@ -56,7 +56,7 @@ func TestListBackupHistoryNewestFirstAndBounded(t *testing.T) {
 	require.NoError(t, batch.Commit())
 	response, err = server.ListBackupHistory(t.Context(), &clusterpb.ListBackupHistoryRequest{})
 	require.NoError(t, err)
-	require.Len(t, response.GetEntries(), 3, "zero limit includes entries retained before capability activation")
+	require.Len(t, response.GetEntries(), 3, "zero limit includes all retained entries")
 	require.Equal(t, uint64(3), response.GetEntries()[0].GetJobId())
 	response, err = server.ListBackupHistory(t.Context(), &clusterpb.ListBackupHistoryRequest{Limit: 10})
 	require.NoError(t, err)

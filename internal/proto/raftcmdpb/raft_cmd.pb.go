@@ -4733,7 +4733,7 @@ type BackupOrderStart struct {
 	JobId          uint64                 `protobuf:"fixed64,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
 	Destination    *BackupDestination     `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
 	ExecutorNodeId uint64                 `protobuf:"varint,3,opt,name=executor_node_id,json=executorNodeId,proto3" json:"executor_node_id,omitempty"`
-	// Emitted only after every voter supports typed backup credentials.
+	// Explicit credentials are sealed by the coordinator before Start is proposed.
 	Credentials *BackupCredentials `protobuf:"bytes,4,opt,name=credentials,proto3" json:"credentials,omitempty"`
 	// True only when the named executor is a follower. The Start order itself
 	// authorizes that node to prepare the checkpoint after durable local apply.
@@ -6702,7 +6702,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x05batch\x18\v \x01(\v2\x14.raft.ExecutionBatchH\x00R\x05batch\x12N\n" +
 	"\x12set_cluster_policy\x18\f \x01(\v2\x1e.raft.SetClusterPolicyProposalH\x00R\x10setClusterPolicy\x12S\n" +
 	"\x15capability_activation\x18\r \x01(\v2\x1c.common.CapabilityActivationH\x00R\x14capabilityActivationB\t\n" +
-	"\apayload\"\xae\x04\n" +
+	"\apayload\"\x8e\x04\n" +
 	"\x0fTechnicalUpdate\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x129\n" +
 	"\vmirror_sync\x18\x02 \x01(\v2\x16.raft.MirrorSyncUpdateH\x00R\n" +
@@ -6716,7 +6716,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\fdrain_marker\x18\t \x01(\v2\x11.raft.DrainMarkerH\x00R\vdrainMarker\x129\n" +
 	"\rdrain_release\x18\n" +
 	" \x01(\v2\x12.raft.DrainReleaseH\x00R\fdrainReleaseB\x06\n" +
-	"\x04kindJ\x04\b\a\x10\bR\x18incremental_backup_order\"=\n" +
+	"\x04kind\"=\n" +
 	"\vDrainMarker\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\tR\x05epoch\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\x04R\amembers\"$\n" +

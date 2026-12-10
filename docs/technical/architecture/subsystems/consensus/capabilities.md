@@ -116,39 +116,19 @@ absent, then current membership is reevaluated. Lost responses and restart never
 cause a committed activation to be undone. No intermediate `requested` state is
 needed; the unreleased draft field is removed without reassigning its number.
 
-Capability ID 7 (`BackupNodeAffinity`) activates the S3 and Azure backup
-coordinator, follower flow, provider-specific credential envelope, Raft-held
-destination publication metadata, and per-node SST inventories after
-every voter and learner advertises support.
-It also gates pruning of terminal backup history under the committed
-`ClusterPolicy.backup_history_limit`; a policy without that field uses the
-deterministic default of 100. Backups fail until ID 7 activates. Every
-`BackupOrder.Start` declares ID 7, even when the leader executes locally. A
-remote Start sets `remote_execution=true`, authorizing only the named follower
-to prepare the checkpoint after durable local application. The FSM rejects an
-unmarked Start before reserving a job. An unreadable policy also fails the
-backup. Previously published Raft backup orders are unsupported across the
-approved RC.7 storage break.
-
-Capability ID 8 (`SealedBackupCredentials`) gates the AES-256-GCM credential
-envelope in `BackupOrder.Start`. New leaders require ID 8 for every Start that
-carries explicit provider credentials. Until every member supports ID 8,
-those Starts fail admission. The key is node-local configuration,
-not an FSM input. Apply stores opaque ciphertext identically on every node;
-the assigned executor decrypts outside apply. Once ID 8 activates, a binary
-without ID 8 cannot rejoin; roll forward with a corrected binary.
-
-`PublishIntent`, versioned `Complete`, and fenced `Fail` proposals declare ID 7.
-The intent is an explicit persisted order variant: replay dispatches from
-that variant and the optional completion/failure fields, never from the current
-policy or node-local state. The new state lives in `ZoneClusterTransient` and
-is removed by cross-cluster restore. Once activated, rollback to a binary
-without ID 7 is unsupported.
-
-`BackupOrderStart.credentials` uses the next available field number, 4;
-`BackupJob` field numbers 15 and 16 remain available. Azure follower execution
-requires ID 7, so publication recovery has a durable Raft intent. Terminal history
-clears the typed envelope.
+Backup affinity, SST inventory, and sealed credentials are part of the RC.7
+backup protocol from the first Start on fresh cluster storage. They do not use
+capability activation because RC.6 and RC.7 voters cannot coexist across the
+approved storage break. A remote Start sets `remote_execution=true`, authorizing
+only the named follower to prepare the checkpoint after durable local apply.
+The credential key is node-local configuration, not an FSM input: apply stores
+opaque ciphertext identically on every node, and the assigned executor decrypts
+outside apply. `PublishIntent`, versioned `Complete`, and fenced `Fail` are
+explicit persisted order variants; replay dispatches from those variants and
+their fields, never from the current policy or node-local state. The new state
+lives in `ZoneClusterTransient` and is removed by cross-cluster restore.
+Terminal history clears the credential envelope. Rollback to a binary without
+this protocol is unsupported after new orders commit.
 
 `StrictAccountTypes` marks CreateTransaction and
 ExecuteNumscript proposals when preparation observes committed activation. For

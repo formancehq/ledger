@@ -77,6 +77,12 @@ object. Reserve methods that change fields for genuine runtime state changes
 (for example, reacting to a leadership transition). Keep test construction
 aligned with production construction.
 
+When a function or constructor has optional arguments, prefer typed functional
+options (`With...`) over a variadic list of values. Keep required dependencies
+as explicit parameters. Each option should state what it configures, and callers
+should not need to pass placeholder values for omitted arguments. Use a variadic
+list of values only when the values themselves form the input collection.
+
 ## No Type Aliases
 
 Never use type aliases (`type X = Y`). Always use the original type directly.

@@ -5,33 +5,25 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-func TestBackupHistoryLimitUsesCommittedCapabilityAndPolicy(t *testing.T) {
+func TestBackupHistoryLimitUsesCommittedPolicy(t *testing.T) {
 	t.Parallel()
 	fsm, _, _ := newTestMachine(t)
 	fsm.State.ClusterPolicy = &commonpb.ClusterPolicy{BackupHistoryLimit: 2}
-	require.Zero(t, fsm.backupHistoryLimit(), "old voters must not prune during rollout")
-	fsm.State.ClusterPolicy.CapabilityActivations = []*commonpb.CapabilityActivation{{Id: uint32(capabilities.BackupNodeAffinity), Active: true}}
 	require.Equal(t, uint64(2), fsm.backupHistoryLimit())
 	fsm.State.ClusterPolicy.BackupHistoryLimit = 0
 	require.Equal(t, DefaultBackupHistoryLimit, fsm.backupHistoryLimit())
 }
 
-func TestBackupStartPreparedBeforeActivationIsFencedAtApply(t *testing.T) {
+func TestBackupStartNeedsNoCapability(t *testing.T) {
 	t.Parallel()
 	fsm, store, _ := newTestMachine(t)
 	dst := &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "objects"}}}
-	start := func(id uint64, marked bool) *raftcmdpb.Proposal {
-		p := &raftcmdpb.Proposal{Id: id, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: id, Destination: dst, ExecutorNodeId: 7}}}}}}}
-		if marked {
-			p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
-		}
-
-		return p
+	start := func(id uint64) *raftcmdpb.Proposal {
+		return &raftcmdpb.Proposal{Id: id, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: id, Destination: dst, ExecutorNodeId: 7}}}}}}}
 	}
 	apply := func(index uint64, p *raftcmdpb.Proposal) error {
 		t.Helper()
@@ -41,20 +33,14 @@ func TestBackupStartPreparedBeforeActivationIsFencedAtApply(t *testing.T) {
 		return applied.Results[0].Error
 	}
 
-	// This proposal is built while the capability is still inactive, then
-	// held until after a new-mode backup has started and completed.
-	stale := start(10, false)
-	require.NoError(t, apply(1, &raftcmdpb.Proposal{Id: 1, Payload: &raftcmdpb.Proposal_CapabilityActivation{CapabilityActivation: &commonpb.CapabilityActivation{Id: uint32(capabilities.BackupNodeAffinity), Active: true}}}))
-	require.NoError(t, apply(2, start(11, true)))
-	require.NoError(t, apply(3, &raftcmdpb.Proposal{Id: 12, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: &raftcmdpb.BackupPublicationIntent{JobId: 11, PreparedManifestKey: "bucket/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 123, StoreIncarnation: "node-7"}}}}}}}))
-	require.NoError(t, apply(4, &raftcmdpb.Proposal{Id: 13, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{JobId: 11, ManifestVersion: "etag-new"}}}}}}}))
+	require.NoError(t, apply(1, start(11)))
+	require.NoError(t, apply(2, &raftcmdpb.Proposal{Id: 12, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_PublishIntent{PublishIntent: &raftcmdpb.BackupPublicationIntent{JobId: 11, PreparedManifestKey: "bucket/remote-jobs/manifest-hash.json", PreparedManifestSha256: make([]byte, 32), PreparedManifestSize: 123, StoreIncarnation: "node-7"}}}}}}}))
+	require.NoError(t, apply(3, &raftcmdpb.Proposal{Id: 13, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Complete{Complete: &raftcmdpb.BackupOrderComplete{JobId: 11, ManifestVersion: "etag-new"}}}}}}}))
 	require.Nil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst))
 	require.Equal(t, "etag-new", fsm.Registry.BackupJobs.PublishedByDestination(dst).GetManifestVersion())
-	require.ErrorIs(t, apply(5, stale), ErrBackupStartRequiresAffinity)
-	require.Nil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst), "rejected Start must not reserve a job or trigger storage work")
-	require.Equal(t, "etag-new", fsm.Registry.BackupJobs.PublishedByDestination(dst).GetManifestVersion(), "rejected Start must not replace the committed manifest")
-	// A rejection is per-proposal, so subsequent new-mode Starts still work.
-	require.NoError(t, apply(6, start(14, true)))
+	require.NoError(t, apply(4, start(14)))
+	require.NotNil(t, fsm.Registry.BackupJobs.ActiveByDestination(dst))
+	require.Equal(t, "etag-new", fsm.Registry.BackupJobs.PublishedByDestination(dst).GetManifestVersion())
 }
 
 func TestBackupOrphanFailAndPublicationIntentApplyInEitherOrder(t *testing.T) {
@@ -65,12 +51,7 @@ func TestBackupOrphanFailAndPublicationIntentApplyInEitherOrder(t *testing.T) {
 			fsm, store, _ := newTestMachine(t)
 			dst := &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "objects"}}}
 			proposal := func(id uint64, order *raftcmdpb.BackupOrder) *raftcmdpb.Proposal {
-				p := &raftcmdpb.Proposal{Id: id, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: order}}}}
-				if order.GetStart() != nil {
-					p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
-				}
-
-				return p
+				return &raftcmdpb.Proposal{Id: id, TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{Kind: &raftcmdpb.TechnicalUpdate_BackupOrder{BackupOrder: order}}}}
 			}
 			start := proposal(1, &raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Start{Start: &raftcmdpb.BackupOrderStart{JobId: 42, Destination: dst, ExecutorNodeId: 7}}})
 			applied, err := fsm.ApplyEntries(t.Context(), store, makeEntry(t, 1, start))

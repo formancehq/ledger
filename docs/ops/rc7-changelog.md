@@ -13,6 +13,6 @@
   matching Pod can establish the image of a hostPath workload.
 - Existing clients can still call `IncrementalBackup` and decode its response.
   It creates a complete checkpoint and can reuse immutable SSTs already present
-  at the destination. Backups fail until the cluster activates
-  `BackupNodeAffinity`.
+  at the destination. Backup affinity and sealed credentials are available
+  immediately on fresh RC.7 cluster state; no backup capability activates.
 - The gRPC protocol revision stays at 40.

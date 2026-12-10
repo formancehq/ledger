@@ -1479,10 +1479,8 @@ curl http://localhost:9000/cluster/state
 
 #### Backup node affinity
 
-The server automatically activates the `BackupNodeAffinity` Raft capability
-after every cluster member advertises support. There is no deployment flag.
-Until `BackupNodeAffinity` activates, new backups fail. After it activates,
-use the same ambient AWS credential chain on all nodes
+Backup affinity is available from the first Start on a fresh RC.7 cluster.
+Use the same ambient AWS credential chain on all nodes
 (for example, a pod identity) for follower execution without request credentials.
 Explicit S3 or Azure credentials are encrypted before the Raft Start order and active
 job are written. The operator creates a dedicated per-cluster Secret holding a
@@ -1503,8 +1501,7 @@ the Cluster. If the workload and Secret disappear, restore the original Secret
 before starting nodes on retained storage. Replacing the Secret with another
 valid key is rejected until the original key is restored; key rotation is not
 supported.
-Credential-bearing Starts require `SealedBackupCredentials` capability ID 8. Older plaintext
-credential envelopes are unsupported. Azure backups can run on a
+Older plaintext credential envelopes are unsupported. Azure backups can run on a
 follower. Without an explicit Azure account key, configure working ambient
 Azure authentication on every eligible executor node. The first backup for an
 existing destination runs on the leader and records its node ID; later backups
@@ -1519,10 +1516,8 @@ Monitor `backup executor selected`, `Backup diff computed`,
 `executorNodeID`, `filesUploaded`, and `totalFiles` to measure reuse.
 `--backup-history-limit` defaults to 100 terminal jobs. With the Kubernetes
 Operator, set `Cluster.spec.backupHistoryLimit` (minimum 1) and increase
-`Cluster.spec.clusterPolicyRevision` in the same update after
-`BackupNodeAffinity` has activated. When running the server
-directly, change the flag with a higher `--cluster-policy-revision` after the
-same activation point; the
+`Cluster.spec.clusterPolicyRevision` in the same update. When running the server
+directly, change the flag with a higher `--cluster-policy-revision`; the
 committed policy controls deterministic
 pruning on all nodes. Read the bounded summaries through
 `ClusterService.ListBackupHistory` with cluster read access.
@@ -1530,12 +1525,11 @@ For a cluster that already committed a limit of 1000, increase the policy
 revision when switching to 100. To retain 1000, set that value explicitly in
 the CRD or server flag; keep its desired policy consistent across nodes.
 
-S3 backup objects are not pruned after capability activation; the same applies
-to Azure after its required capability activates. Budget object
-storage for superseded checkpoints and orphaned uploads. Once ID 7 or ID 8
-activates, rollback to a binary that lacks that active ID is unsupported:
-cluster capability deactivation is rejected. A forward fix is required if the
-new backup path fails. Manifests without `formatVersion: 1` are rejected by
+S3 and Azure backup objects are not pruned. Budget object storage for
+superseded checkpoints and orphaned uploads. After the RC.7 fresh-storage
+cutover, rollback to a binary without this backup protocol is unsupported;
+a forward fix is required if the new path fails. Manifests without
+`formatVersion: 1` are rejected by
 the new reader; use a new destination namespace after the storage break.
 
 #### Raft Data Backup

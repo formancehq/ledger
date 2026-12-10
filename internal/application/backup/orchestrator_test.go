@@ -17,7 +17,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/infra/backup"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -107,7 +106,6 @@ func extractFullOrder(p *raftcmdpb.Proposal) *raftcmdpb.BackupOrder {
 
 func newOrchestrator(prop Proposer, store *dal.Store) *Orchestrator {
 	o := NewOrchestrator(prop, store, logging.Testing(), 1, NewExecutorRegistry(), nil, nil)
-	o.affinityActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
 
 	return o
@@ -141,11 +139,7 @@ func TestProposalBuilders_Full(t *testing.T) {
 	require.Equal(t, uint64(500), complete.GetLastAuditSequence())
 	require.Equal(t, uint64(7_500), complete.GetLastAppliedIndex())
 	require.Equal(t, uint64(12), complete.GetFilesUploaded())
-
-	p = commands.NewTechnicalCommand()
-	fullCompleteWithCapability(7, &backup.Result{FilesUploaded: 12})(p)
-	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, p.GetRequiredCapabilities())
-	require.Equal(t, uint64(12), extractFullOrder(p).GetComplete().GetFilesUploaded())
+	require.Empty(t, p.GetRequiredCapabilities())
 
 	p = commands.NewTechnicalCommand()
 	fullFail(7, "boom")(p)
@@ -155,14 +149,14 @@ func TestProposalBuilders_Full(t *testing.T) {
 	require.Equal(t, "boom", fail.GetMessage())
 }
 
-func TestLocalFullBackupStartDeclaresAffinity(t *testing.T) {
+func TestLocalFullBackupStartNeedsNoCapability(t *testing.T) {
 	t.Parallel()
 	capture := &proposalCapture{}
 	o := newOrchestrator(recordingProposer(t, capture, state.ErrBackupInProgress), nil)
 	_, err := o.runFullOnce(t.Context(), testDestination(), nil, nil, nil, "", o.nodeID, nil)
 	require.ErrorIs(t, err, state.ErrBackupInProgress)
 	require.Len(t, capture.all(), 1)
-	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, capture.all()[0].GetRequiredCapabilities())
+	require.Empty(t, capture.all()[0].GetRequiredCapabilities())
 }
 
 func TestProposeAndWait(t *testing.T) {
@@ -382,7 +376,7 @@ func TestRunFull_HappyPath(t *testing.T) {
 	require.Positive(t, res.FilesUploaded)
 	require.Equal(t, uint64(res.FilesUploaded), extractFullOrder(all[1]).GetComplete().GetFilesUploaded())
 	require.Equal(t, res.TotalBytes, extractFullOrder(all[1]).GetComplete().GetTotalBytes())
-	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity)}, all[1].GetRequiredCapabilities())
+	require.Empty(t, all[1].GetRequiredCapabilities())
 
 	// Manifest landed.
 	storage.mu.Lock()

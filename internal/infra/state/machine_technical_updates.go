@@ -125,10 +125,6 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 				return fmt.Errorf("applying technical_updates[%d] idempotency eviction: %w", i, err)
 			}
 		case *raftcmdpb.TechnicalUpdate_BackupOrder:
-			if kind.BackupOrder.GetStart() != nil &&
-				!slices.Contains(proposal.GetRequiredCapabilities(), uint32(capabilities.BackupNodeAffinity)) {
-				return ErrBackupStartRequiresAffinity
-			}
 			if err := fsm.applyBackupOrder(batch, raftIndex, kind.BackupOrder); err != nil {
 				return fmt.Errorf("applying technical_updates[%d] backup order: %w", i, err)
 			}

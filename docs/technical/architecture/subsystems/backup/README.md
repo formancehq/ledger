@@ -19,8 +19,7 @@ leadership loss. A successor reconciles any publication intent before releasing
 the destination slot; jobs without an intent can be failed immediately.
 The FSM records lifecycle orders without blocking on object upload.
 
-Backups require `BackupNodeAffinity` activation. Once active, a
-manifest records the executor node as an optional hint. The next leader prefers
+A manifest records the executor node as an optional hint. The next leader prefers
 that node if it is a follower and the request uses explicit credentials or the
 nodes' ambient provider credential chain. The follower observes the applied
 `BackupOrder.Start` with `remote_execution=true`, waits for durable local
@@ -134,11 +133,7 @@ index before apply resumes; the hot path never scans Pebble. The
 replica, newest first. It exposes counters and failure messages, but no
 credentials or publication manifests. Cross-cluster restore clears the history.
 `limit=0` returns every entry actually retained, including entries written
-before capability activation when pruning was not yet active.
-
-Every full-backup Start declares `BackupNodeAffinity`, including a Start
-executed locally on the leader. The FSM rejects an unmarked Start before
-reserving a job.
+before the current retention policy was applied.
 
 The leader's remote lease is identified by the existing
 `(job_id, started_at_applied_index, executor_node_id)` tuple. The heartbeat
@@ -247,19 +242,15 @@ are rejected. Restore ignores the optional publication fence.
 
 ### Rollout and rollback
 
-`BackupNodeAffinity` is advertised by the new binary and activated only when
-all members support it. Backups fail until activation. The first successful
-backup of each destination establishes its Raft publication record, and the
+The first successful backup of each destination establishes its Raft
+publication record, and the
 first backup on each node establishes that node's SST inventory. Older backup
 manifests and persisted incremental Raft orders are unsupported. Deploy this
 storage break only with the approved RC.7 fresh-storage cutover; rolling back
 to an older binary after new orders commit is unsupported.
-
-Capability ID 8 (`SealedBackupCredentials`) activates only after every voter
-and learner advertises support for the ciphertext envelope. New leaders require
-ID 8 on Starts carrying explicit credentials, so those backups fail admission
-while old members remain. Once ID 8 is active, an old
-binary cannot rejoin. Rollback then requires a corrected forward binary.
+Backup affinity, inventories, and sealed credentials are available from the
+first RC.7 Start; no backup-specific capability activation is required. The
+fresh-storage cutover prevents old voters from applying these orders.
 
 A checkpoint file is verified on download against its manifest size and the
 SHA-256 embedded in its content-addressed key. This detects corrupted objects;

@@ -11,7 +11,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -78,10 +77,20 @@ type Cleanup struct {
 	Interval time.Duration
 }
 
+// CleanupOption configures an optional Cleanup dependency.
+type CleanupOption func(*Cleanup)
+
+// WithCredentialCipher lets cleanup open credentials from an active backup job.
+func WithCredentialCipher(cipher *CredentialCipher) CleanupOption {
+	return func(c *Cleanup) {
+		c.credentialCipher = cipher
+	}
+}
+
 // NewCleanup wires the dependencies. Defaults for Interval are filled
 // in if the caller leaves them at zero so the service is usable with
 // NewCleanup(...).Run(ctx) in fx.
-func NewCleanup(s StaleProvider, proposer Proposer, probe LeaderProbe, live LiveJobsProbe, logger logging.Logger, credentialCipher ...*CredentialCipher) *Cleanup {
+func NewCleanup(s StaleProvider, proposer Proposer, probe LeaderProbe, live LiveJobsProbe, logger logging.Logger, opts ...CleanupOption) *Cleanup {
 	c := &Cleanup{
 		state:    s,
 		proposer: proposer,
@@ -90,8 +99,8 @@ func NewCleanup(s StaleProvider, proposer Proposer, probe LeaderProbe, live Live
 		logger:   logger.WithField("cmp", "backup-cleanup"),
 		Interval: DefaultCleanupInterval,
 	}
-	if len(credentialCipher) != 0 {
-		c.credentialCipher = credentialCipher[0]
+	for _, option := range opts {
+		option(c)
 	}
 
 	return c
@@ -269,7 +278,6 @@ func fullFailFenced(jobID uint64, version string) func(*raftcmdpb.Proposal) {
 		wrapFullBackupOrder(&raftcmdpb.BackupOrder{Op: &raftcmdpb.BackupOrder_Fail{Fail: &raftcmdpb.BackupOrderFail{
 			JobId: jobID, Message: "orphan: publication fenced after leader change", FencedManifestVersion: version,
 		}}})(p)
-		p.RequiredCapabilities = []uint32{uint32(capabilities.BackupNodeAffinity)}
 	}
 }
 

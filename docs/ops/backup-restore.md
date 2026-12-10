@@ -5,8 +5,7 @@
 Each backup publishes a complete, content-deduplicated Pebble checkpoint to S3
 or Azure Blob Storage. The selected executor flushes Pebble memtables, creates
 a checkpoint with `WithFlushedWAL`, uploads missing content-addressed objects,
-and publishes one manifest. Backups require `BackupNodeAffinity` (ID 7)
-activation. S3 and Azure prefer the node that produced the previous checkpoint.
+and publishes one manifest. S3 and Azure prefer the node that produced the previous checkpoint.
 The cluster-wide Raft inventory then
 reuses SHA-256 digests for unchanged SSTs from that
 node's current storage incarnation. After its first backup, that node also
@@ -237,19 +236,17 @@ metadata or older unreferenced objects.
 The deprecated incremental RPC creates a full checkpoint, so its checkpoint
 and SST counters have the same meaning as a `Backup` run.
 `--backup-history-limit` defaults to 100 entries across all destinations. The
-leader copies this desired value into `ClusterPolicy`; after the rollout and
-capability activation, raise `--cluster-policy-revision` when changing the
-limit. With the Kubernetes
+leader copies this desired value into `ClusterPolicy`; raise
+`--cluster-policy-revision` when changing the limit. With the Kubernetes
 Operator, set `Cluster.spec.backupHistoryLimit` and increase
-`Cluster.spec.clusterPolicyRevision` in the same update after all Ledger voters
-activated `BackupNodeAffinity`.
+`Cluster.spec.clusterPolicyRevision` in the same update.
 Every node prunes the
 oldest entries at the same Raft apply position. A policy from an earlier
 release with no limit uses 100. This history is cluster-local technical state
 and is cleared by cross-cluster restore. It is separate from Kubernetes
 `BackupRun` history and from object-store restore points.
 
-After `BackupNodeAffinity` activates, credential-bearing S3 and Azure backups require the same
+Credential-bearing S3 and Azure backups require the same
 `--backup-credentials-key` (or `BACKUP_CREDENTIALS_KEY`) on all nodes. The
 operator creates and injects a stable per-cluster Secret. Keep a secure copy of
 that Secret before replacing the cluster: restoring a Raft checkpoint with an
@@ -261,7 +258,7 @@ One destination namespace (backend plus `bucket-id`) has one current restorable
 checkpoint. Each successful run replaces its manifest. S3 may retain
 unreferenced objects from prior or failed backups; monitor storage growth and
 apply an explicit retention policy only after accounting for active manifests.
-Azure also retains unreferenced objects after ID 7 activates.
+Azure also retains unreferenced objects.
 Kubernetes `BackupRun` history limits retain only
 execution records, not object-store restore points. For historical points, use
 separate `bucket-id` namespaces or an archive/versioning procedure that retains
@@ -313,8 +310,8 @@ The selected executor flushes memtables, then creates a **temporary Pebble check
 
 #### Step 2: Identify checkpoint objects
 
-The coordinator reads the last published manifest reference and ETag from Raft
-after `BackupNodeAffinity` activates, then loads and verifies the referenced
+The coordinator reads the last published manifest reference and ETag from Raft,
+then loads and verifies the referenced
 object. For an existing destination without a Raft record, it reads the current
 manifest from object storage. The executor lists every checkpoint file and
 hashes mutable files. A matching node-local SST filename and size can reuse
@@ -325,15 +322,15 @@ SSTs are immutable, but files such as Pebble MANIFEST can grow under the same na
 
 #### Step 3: Upload and Manifest
 
-New files are uploaded to the storage backend. With ID 7 active,
-S3 and Azure executors, whether local or on a follower, write a
+New files are uploaded to the storage backend. S3 and Azure executors,
+whether local or on a follower, write a
 content-addressed prepared manifest and a small job-specific result with its
 key, size, and SHA-256 to object storage. The leader commits a Raft publication
 intent, conditionally replaces the manifest, reads back its ETag, and commits
 completion. On failover, the new leader completes a matching publication or
 fences the previous writer before releasing the job. A temporary object-store
 error during this reconciliation leaves the destination busy and is retried by
-cleanup. New backups fail before ID 7 activates.
+cleanup.
 
 **File**: `internal/infra/backup/manager.go` — `RunBackup()`
 

@@ -8,12 +8,8 @@ import (
 )
 
 // storageForJob constructs the provider selected by the active backup job.
-func storageForJob(job *raftcmdpb.BackupJob, credentialCipher ...*CredentialCipher) (backupinfra.Storage, error) {
-	var key *CredentialCipher
-	if len(credentialCipher) != 0 {
-		key = credentialCipher[0]
-	}
-	credentials, err := key.open(job.GetJobId(), job.GetCredentials())
+func storageForJob(job *raftcmdpb.BackupJob, credentialCipher *CredentialCipher) (backupinfra.Storage, error) {
+	credentials, err := credentialCipher.open(job.GetJobId(), job.GetCredentials())
 	if err != nil {
 		return nil, err
 	}

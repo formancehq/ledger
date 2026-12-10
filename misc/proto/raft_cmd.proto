@@ -495,8 +495,6 @@ message Proposal {
 // IdempotencyEviction, ClusterConfig, BackupOrder)
 // ship with empty bits.
 message TechnicalUpdate {
-  reserved 7;
-  reserved "incremental_backup_order";
   bytes coverage_bits = 1;
   oneof kind {
     MirrorSyncUpdate mirror_sync = 2;
@@ -693,7 +691,7 @@ message BackupOrderStart {
   fixed64 job_id = 1;
   BackupDestination destination = 2;
   uint64 executor_node_id = 3;
-  // Emitted only after every voter supports typed backup credentials.
+  // Explicit credentials are sealed by the coordinator before Start is proposed.
   BackupCredentials credentials = 4;
   // True only when the named executor is a follower. The Start order itself
   // authorizes that node to prepare the checkpoint after durable local apply.

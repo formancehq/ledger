@@ -4,14 +4,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
-
-// ErrBackupStartRequiresAffinity rejects a Start that cannot use the
-// publication-intent protocol.
-var ErrBackupStartRequiresAffinity = errors.New("backup: start requires backup affinity capability")
 
 // applyBackupOrder dispatches one full-backup lifecycle order against the
 // FSM-managed BackupJobsState. Per-job rejections — destination already
@@ -27,8 +22,7 @@ var ErrBackupStartRequiresAffinity = errors.New("backup: start requires backup a
 // The lifecycle is reduced to Start / Complete / Fail. Progress
 // proposals were removed: liveness is observed in-memory on the leader
 // (see internal/application/backup/cleanup.go), not from progress
-// staleness on the FSM side. The proto reserves field 2 for backward
-// audit.
+// staleness on the FSM side.
 func (fsm *Machine) applyBackupOrder(
 	batch *dal.WriteSession,
 	raftIndex uint64,
@@ -97,10 +91,5 @@ func (fsm *Machine) dispatchBackupFail(batch *dal.WriteSession, raftIndex uint64
 }
 
 func (fsm *Machine) backupHistoryLimit() uint64 {
-	policy := fsm.State.ClusterPolicy
-	if !capabilities.FromPolicy(policy).Activations[capabilities.BackupNodeAffinity] {
-		return 0
-	}
-
-	return effectiveBackupHistoryLimit(policy.GetBackupHistoryLimit())
+	return effectiveBackupHistoryLimit(fsm.State.ClusterPolicy.GetBackupHistoryLimit())
 }

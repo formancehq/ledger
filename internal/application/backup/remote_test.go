@@ -17,7 +17,6 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	backupinfra "github.com/formancehq/ledger/v3/internal/infra/backup"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
@@ -496,7 +495,6 @@ func TestRemoteFailureRecordsFailureWithoutRetry(t *testing.T) {
 	state := &remoteJobState{}
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), remoteError: "executor failed"}
 	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry(), state, func() []uint64 { return []uint64{1, 2} }, testCredentialCipher(t))
-	o.affinityActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "key", SecretAccessKey: "secret"}}}
 	result, err := o.RunFull(context.Background(), dst, storage, credentials)
@@ -504,7 +502,7 @@ func TestRemoteFailureRecordsFailureWithoutRetry(t *testing.T) {
 	require.Nil(t, result)
 	require.Len(t, proposer.orders, 2)
 	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
-	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity), uint32(capabilities.SealedBackupCredentials)}, proposer.requirements[0])
+	require.Empty(t, proposer.requirements[0])
 	opened, err := o.credentialCipher.open(proposer.orders[0].GetStart().GetJobId(), proposer.orders[0].GetStart().GetCredentials())
 	require.NoError(t, err)
 	require.Equal(t, "key", opened.GetS3().GetAccessKeyId())
@@ -534,7 +532,6 @@ func TestRemovedBackupExecutorSelectsLeader(t *testing.T) {
 	state := &remoteJobState{}
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), remoteError: "removed executor must not start"}
 	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry(), state, func() []uint64 { return []uint64{1} })
-	o.affinityActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
 	result, err := o.RunFull(t.Context(), dst, storage, nil)
 	require.NoError(t, err)
@@ -544,22 +541,6 @@ func TestRemovedBackupExecutorSelectsLeader(t *testing.T) {
 	manifest, err := backupinfra.ReadManifest(t.Context(), storage, backupinfra.ManifestKey(dst.GetBucketId()))
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), manifest.ExecutorNodeID)
-}
-
-func TestBackupBeforeAffinityFailsWithoutStarting(t *testing.T) {
-	t.Parallel()
-	dst := testDestination()
-	storage := newRemoteStorage()
-	state := &remoteJobState{}
-	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId()}
-	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry(), state, nil)
-	o.affinityActive = func() (bool, error) { return false, nil }
-	o.OnLeadershipChange(true)
-	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_S3{S3: &raftcmdpb.S3BackupCredentials{AccessKeyId: "key", SecretAccessKey: "secret"}}}
-	result, err := o.RunFull(t.Context(), dst, storage, credentials)
-	require.Nil(t, result)
-	require.ErrorContains(t, err, "BackupNodeAffinity activation")
-	require.Empty(t, proposer.orders)
 }
 
 func TestStalledRemoteStartRecordsFailureWithoutClientDeadline(t *testing.T) {
@@ -582,7 +563,6 @@ func TestStalledRemoteStartRecordsFailureWithoutClientDeadline(t *testing.T) {
 		}()
 	}
 	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry(), state, nil)
-	o.affinityActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
 	result, err := o.RunFull(t.Context(), dst, storage, nil)
 	require.Error(t, err)
@@ -591,16 +571,6 @@ func TestStalledRemoteStartRecordsFailureWithoutClientDeadline(t *testing.T) {
 	require.Len(t, proposer.orders, 2)
 	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
 	require.NotNil(t, proposer.orders[1].GetFail())
-}
-
-func TestBackupStopsWhenCapabilityStateCannotBeRead(t *testing.T) {
-	t.Parallel()
-	o := NewOrchestrator(nil, nil, logging.Testing(), 1, NewExecutorRegistry(), nil, nil)
-	o.OnLeadershipChange(true)
-	want := errors.New("policy unavailable")
-	o.affinityActive = func() (bool, error) { return false, want }
-	_, err := o.RunFull(context.Background(), testDestination(), newRemoteStorage(), nil)
-	require.ErrorIs(t, err, want)
 }
 
 func TestRemoteBackupPublishesAfterFollowerResult(t *testing.T) {
@@ -623,7 +593,7 @@ func TestRemoteBackupPublishesAfterFollowerResult(t *testing.T) {
 	require.Len(t, proposer.orders, 3)
 	require.Equal(t, uint64(2), proposer.orders[0].GetStart().GetExecutorNodeId())
 	require.True(t, proposer.orders[0].GetStart().GetRemoteExecution())
-	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity), uint32(capabilities.SealedBackupCredentials)}, proposer.requirements[0])
+	require.Empty(t, proposer.requirements[0])
 	opened, err := o.credentialCipher.open(proposer.orders[0].GetStart().GetJobId(), proposer.orders[0].GetStart().GetCredentials())
 	require.NoError(t, err)
 	require.Equal(t, "key", opened.GetS3().GetAccessKeyId())
@@ -717,7 +687,6 @@ func TestAzureRemoteStartCarriesTypedCredentials(t *testing.T) {
 	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId(), manifest: manifest,
 		result: &backupinfra.Result{LastAppliedIndex: 7, TotalFiles: 1}, storeIncarnation: "incarnation"}
 	o := NewOrchestrator(proposer, nil, logging.Testing(), 1, NewExecutorRegistry(), state, nil, testCredentialCipher(t))
-	o.affinityActive = func() (bool, error) { return true, nil }
 	o.OnLeadershipChange(true)
 	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{
 		Azure: &raftcmdpb.AzureBackupCredentials{AccountKey: "azure-key"},
@@ -727,27 +696,7 @@ func TestAzureRemoteStartCarriesTypedCredentials(t *testing.T) {
 	opened, err := o.credentialCipher.open(proposer.orders[0].GetStart().GetJobId(), proposer.orders[0].GetStart().GetCredentials())
 	require.NoError(t, err)
 	require.Equal(t, "azure-key", opened.GetAzure().GetAccountKey())
-	require.Equal(t, []uint32{uint32(capabilities.BackupNodeAffinity), uint32(capabilities.SealedBackupCredentials)}, proposer.requirements[0])
-}
-
-func TestAzureBackupRequiresBackupAffinity(t *testing.T) {
-	t.Parallel()
-	dst := &raftcmdpb.BackupDestination{BucketId: "bucket-test", Target: &raftcmdpb.BackupDestination_Azure{
-		Azure: &raftcmdpb.AzureBackupTarget{AccountName: "account", Container: "container"},
-	}}
-	storage := newRemoteStorage()
-	state := &remoteJobState{}
-	proposer := &remoteProposer{state: state, storage: storage, bucketID: dst.GetBucketId()}
-	o := NewOrchestrator(proposer, newTempStore(t), logging.Testing(), 1, NewExecutorRegistry(), state, nil)
-	o.affinityActive = func() (bool, error) { return false, nil }
-	o.OnLeadershipChange(true)
-	credentials := &raftcmdpb.BackupCredentials{Provider: &raftcmdpb.BackupCredentials_Azure{
-		Azure: &raftcmdpb.AzureBackupCredentials{AccountKey: "azure-key"},
-	}}
-	result, err := o.RunFull(t.Context(), dst, storage, credentials)
-	require.Nil(t, result)
-	require.ErrorContains(t, err, "BackupNodeAffinity activation")
-	require.Empty(t, proposer.orders)
+	require.Empty(t, proposer.requirements[0])
 }
 
 func TestRemoteBackupRejectsCheckpointBeforeStart(t *testing.T) {
