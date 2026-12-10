@@ -70,14 +70,35 @@ if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
     exit 1
 fi
 
+# Capture the starting candidate HEAD and worktree cleanliness before gate
+# selection so a receipt can only be written if the exact same clean commit
+# stayed untouched throughout validation.
+if [[ -z "${LEDGER_AGENT_CHECK_START_CAPTURED:-}" ]]; then
+    LEDGER_AGENT_CHECK_START_CAPTURED=1
+    LEDGER_AGENT_CHECK_START_HEAD=$(git rev-parse HEAD 2>/dev/null || true)
+    if [[ -z "$(git status --porcelain)" ]]; then
+        LEDGER_AGENT_CHECK_STARTED_CLEAN=1
+    else
+        LEDGER_AGENT_CHECK_STARTED_CLEAN=0
+    fi
+    export LEDGER_AGENT_CHECK_START_CAPTURED LEDGER_AGENT_CHECK_START_HEAD LEDGER_AGENT_CHECK_STARTED_CLEAN
+fi
+
 needs_precommit=false
-needs_go_normalization=false
+needs_root_norm=false
+needs_scripts_norm=false
+needs_operator_norm=false
+needs_workload_norm=false
+needs_perf_norm=false
 needs_full=false
 needs_tooling=false
 needs_e2e=false
+needs_e2e_business=false
+needs_e2e_cluster=false
 needs_scenarios=false
 needs_schemathesis=false
 needs_operator=false
+needs_perf=false
 needs_antithesis_unit=false
 needs_protocol=false
 needs_proto_lint=false
@@ -86,8 +107,10 @@ needs_dashboards=false
 has_change=false
 # Gate selection runs under the host bash, before the Nix re-exec below; macOS
 # ships bash 3.2, where "${arr[@]}" on an empty array is an unbound-variable
-# error under set -u. Expand changed_packages with the ${arr[@]+...} guard.
+# error under set -u. Expand arrays with the ${arr[@]+...} guard.
 changed_packages=()
+shared_packages=()
+changed_script_packages=()
 
 append_package() {
     local package=$1
@@ -96,6 +119,33 @@ append_package() {
         [[ "$existing" == "$package" ]] && return
     done
     changed_packages+=("$package")
+}
+
+append_script_package() {
+    local package=$1
+    local existing
+    for existing in ${changed_script_packages[@]+"${changed_script_packages[@]}"}; do
+        [[ "$existing" == "$package" ]] && return
+    done
+    changed_script_packages+=("$package")
+}
+
+append_shared_package() {
+    local package=$1
+    local existing
+    for existing in ${shared_packages[@]+"${shared_packages[@]}"}; do
+        [[ "$existing" == "$package" ]] && return
+    done
+    shared_packages+=("$package")
+}
+
+is_shared_package() {
+    local package=$1
+    local existing
+    for existing in ${shared_packages[@]+"${shared_packages[@]}"}; do
+        [[ "$existing" == "$package" ]] && return 0
+    done
+    return 1
 }
 
 classify_path() {
@@ -123,7 +173,6 @@ classify_path() {
         internal/domain/processing/*.go|internal/application/admission/*.go|internal/infra/plan/*.go|internal/infra/membership/*.go|internal/infra/node/*.go)
             if [[ "$path" != *_test.go ]]; then
                 needs_capability_contract=true
-                needs_precommit=true
             fi
             ;;
     esac
@@ -134,7 +183,23 @@ classify_path() {
     esac
 
     case "$path" in
-        docs/*|README.md|CONTRIBUTING.md|LICENSE|LICENSE.md)
+        docs/*|README.md|CONTRIBUTING.md|LICENSE|LICENSE.md|AGENTS.md|\
+        Dockerfile|build.Dockerfile|.dockerignore|.goreleaser.yml|.goreleaser.yaml|\
+        codecov.yml|TODO|.opencodereview/*|.trufflehog-exclude-paths.txt|\
+        .gitignore|.editorconfig|tests/upgrade/*)
+            return
+            ;;
+        .pre-commit-config.yaml)
+            append_script_package "./githooks"
+            return
+            ;;
+        .envrc|uv.lock|pyproject.toml)
+            needs_tooling=true
+            return
+            ;;
+        tests/perf/*)
+            needs_perf_norm=true
+            needs_perf=true
             return
             ;;
         misc/devenv/monitoring-dashboards/jsonnet/*.jsonnet|\
@@ -148,67 +213,154 @@ classify_path() {
         go.mod|go.sum|flake.nix|flake.lock|.golangci.yml|.golangci.yaml|misc/proto/*|internal/proto/*)
             needs_precommit=true
             needs_full=true
-            [[ "$path" == misc/proto/* || "$path" == internal/proto/* ]] && needs_e2e=true
             return 0
             ;;
         .github/workflows/antithesis.yml)
-            needs_precommit=true
             needs_tooling=true
             needs_antithesis_unit=true
             return
             ;;
-        AGENTS.md|justfile|.github/*|scripts/*)
+        .github/*)
+            needs_tooling=true
+            return
+            ;;
+        justfile)
             needs_precommit=true
             needs_tooling=true
             return
             ;;
+        scripts/agent-push|scripts/agentpush/*)
+            needs_scripts_norm=true
+            append_script_package "./agentpush"
+            return
+            ;;
+        scripts/agent-check-pr)
+            needs_scripts_norm=true
+            append_script_package "./agentcheckpr"
+            append_script_package "./agentvalidationenv"
+            return
+            ;;
+        scripts/agentcheckpr/*)
+            needs_scripts_norm=true
+            append_script_package "./agentcheckpr"
+            return
+            ;;
+        scripts/agent-just|scripts/agentjust/*)
+            needs_scripts_norm=true
+            append_script_package "./agentjust"
+            return
+            ;;
+        scripts/ai-audit|scripts/aiaudit/*)
+            needs_scripts_norm=true
+            append_script_package "./aiaudit"
+            return
+            ;;
+        scripts/ai-audit-challenge|scripts/aiauditchallenge/*)
+            needs_scripts_norm=true
+            append_script_package "./aiauditchallenge"
+            return
+            ;;
+        scripts/ai-audit-jira|scripts/aiauditjira/*)
+            needs_scripts_norm=true
+            append_script_package "./aiauditjira"
+            return
+            ;;
+        scripts/git-hook-*|scripts/install-git-hooks|scripts/githooks/*)
+            needs_scripts_norm=true
+            append_script_package "./githooks"
+            return
+            ;;
+        scripts/genmocks/*)
+            needs_scripts_norm=true
+            append_script_package "./genmocks"
+            return
+            ;;
+        scripts/dashboardgen/*)
+            needs_scripts_norm=true
+            append_script_package "./dashboardgen"
+            return
+            ;;
+        scripts/checkprotocolversion/*)
+            needs_scripts_norm=true
+            append_script_package "./checkprotocolversion"
+            return
+            ;;
+        scripts/lintproto/*)
+            needs_scripts_norm=true
+            append_script_package "./lintproto"
+            return
+            ;;
+        scripts/checkoperatorci/*)
+            needs_scripts_norm=true
+            append_script_package "./checkoperatorci"
+            return
+            ;;
+        scripts/clickhouse-account-metadata/*)
+            needs_scripts_norm=true
+            append_script_package "./clickhouse-account-metadata"
+            return
+            ;;
+        scripts/*)
+            needs_scripts_norm=true
+            needs_tooling=true
+            return
+            ;;
         openapi.yml)
-            needs_precommit=true
             needs_schemathesis=true
             return
             ;;
         internal/adapter/http/*|internal/adapter/json/*|internal/adapter/v2/*)
             if [[ "$path" != *.go ]]; then
-                needs_precommit=true
+                needs_root_norm=true
             fi
-            needs_schemathesis=true
+            if [[ "$path" != *_test.go ]]; then
+                needs_schemathesis=true
+            fi
             ;;
         tests/schemathesis/*)
-            needs_precommit=true
             needs_schemathesis=true
             return
             ;;
+        tests/e2e/business/*)
+            needs_root_norm=true
+            needs_e2e_business=true
+            return
+            ;;
+        tests/e2e/cluster/*)
+            needs_root_norm=true
+            needs_e2e_cluster=true
+            return
+            ;;
         tests/e2e/*|pkg/testserver/*)
-            needs_precommit=true
+            needs_root_norm=true
             needs_e2e=true
             return
             ;;
         tests/scenarios/*|pkg/scenario/*|misc/numscript/*)
-            needs_precommit=true
+            needs_root_norm=true
             needs_scenarios=true
             return
             ;;
         misc/operator/*)
-            needs_precommit=true
+            needs_operator_norm=true
             needs_operator=true
             return
             ;;
         tests/antithesis/workload/restore-orchestrator.sh)
-            needs_precommit=true
+            needs_workload_norm=true
             needs_antithesis_unit=true
             return
             ;;
         tests/antithesis/workload/*)
-            needs_precommit=true
+            needs_workload_norm=true
             return
             ;;
         tests/antithesis/*.go|tests/antithesis/*.sh|tests/oracle/*|tests/numscriptgen/*)
-            needs_precommit=true
+            needs_root_norm=true
             needs_antithesis_unit=true
             return
             ;;
         tests/antithesis/*)
-            needs_precommit=true
             return
             ;;
         tools/*)
@@ -224,16 +376,26 @@ classify_path() {
     case "$path" in
         *.go)
             case "$path" in
-                cmd/*.go|internal/*.go) needs_go_normalization=true ;;
+                cmd/*.go|internal/*.go|pkg/*.go) needs_root_norm=true ;;
                 *) needs_precommit=true ;;
             esac
-            append_package "./$(dirname "$path")"
+            local pkg_dir="./$(dirname "$path")"
+            if [[ "$path" == *_test.go ]]; then
+                if [[ "$status" != D || -d "$pkg_dir" ]]; then
+                    append_package "$pkg_dir"
+                fi
+                return
+            fi
+            append_package "$pkg_dir"
             if [[ "$status" == D ]]; then
                 needs_full=true
             fi
             case "$path" in
-                main.go|internal/domain/*.go|internal/query/*.go|pkg/*.go|pkg/*/*.go)
+                main.go)
                     needs_full=true
+                    ;;
+                internal/domain/*.go|internal/query/*.go|pkg/*.go|pkg/*/*.go)
+                    append_shared_package "$pkg_dir"
                     ;;
             esac
             ;;
@@ -291,16 +453,34 @@ normalization_recipes=()
 if [[ "$needs_full" == true || "$needs_precommit" == true ]]; then
     normalization_recipes+=(pre-commit)
 else
-    if [[ "$needs_go_normalization" == true ]]; then
+    if [[ "$needs_scripts_norm" == true ]]; then
+        normalization_recipes+=(test-go-test-results test-e2e-cluster-runner)
+    fi
+    if [[ "$needs_root_norm" == true ]]; then
         # go:generate can read interfaces in other packages. Keep Go
         # normalization module-wide even though race tests are package-scoped.
         normalization_recipes+=(fuzz-inventory-check generate)
     fi
+    if [[ "$needs_operator_norm" == true ]]; then
+        normalization_recipes+=(operator-generate)
+    fi
     if [[ "$needs_dashboards" == true ]]; then
         normalization_recipes+=(test-dashboards)
     fi
-    if [[ "$needs_go_normalization" == true ]]; then
-        normalization_recipes+=(tidy lint)
+    if [[ "$needs_root_norm" == true ]]; then
+        normalization_recipes+=(tidy-root lint-root)
+    fi
+    if [[ "$needs_scripts_norm" == true ]]; then
+        normalization_recipes+=(tidy-scripts lint-scripts)
+    fi
+    if [[ "$needs_operator_norm" == true ]]; then
+        normalization_recipes+=(tidy-operator lint-operator)
+    fi
+    if [[ "$needs_workload_norm" == true ]]; then
+        normalization_recipes+=(tidy-workload lint-workload)
+    fi
+    if [[ "$needs_perf_norm" == true ]]; then
+        normalization_recipes+=(tidy-perf)
     fi
 fi
 
@@ -314,13 +494,25 @@ else
     gates+=(agent-check)
     if [[ "$needs_tooling" == true ]]; then
         gates+=(test-tooling)
+    else
+        for script_pkg in ${changed_script_packages[@]+"${changed_script_packages[@]}"}; do
+            gates+=("test-tooling:$script_pkg")
+        done
     fi
     for package in ${changed_packages[@]+"${changed_packages[@]}"}; do
-        gates+=("test-race:$package")
+        if is_shared_package "$package"; then
+            gates+=("test-race-rdeps:$package")
+        else
+            gates+=("test-race:$package")
+        fi
     done
 fi
-if [[ "$needs_e2e" == true ]]; then
+if [[ "$needs_e2e" == true || ( "$needs_e2e_business" == true && "$needs_e2e_cluster" == true ) ]]; then
     gates+=(test-e2e-local)
+elif [[ "$needs_e2e_business" == true ]]; then
+    gates+=("test-e2e:./tests/e2e/business/...")
+elif [[ "$needs_e2e_cluster" == true ]]; then
+    gates+=(test-e2e-cluster-local)
 fi
 if [[ "$needs_scenarios" == true ]]; then
     gates+=(test-scenarios)
@@ -330,6 +522,9 @@ if [[ "$needs_schemathesis" == true ]]; then
 fi
 if [[ "$needs_operator" == true ]]; then
     gates+=(test-operator)
+fi
+if [[ "$needs_perf" == true ]]; then
+    gates+=(test-perf)
 fi
 if [[ "$needs_antithesis_unit" == true && "$needs_full" != true ]]; then
     gates+=(test-antithesis-unit)
@@ -350,15 +545,28 @@ if [[ "$mode" == list ]]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$SCRIPT_DIR/agent-cache-contract" ]]; then
+    source "$SCRIPT_DIR/agent-cache-contract"
+fi
 if [[ -z "${VALIDATION_RUN_DIR:-}" ]]; then
     exec bash "$SCRIPT_DIR/agent-validation-env" --ephemeral bash "$0" "$@"
 fi
 
 # Run selected commands in the repository-pinned toolchain. PR launchers set
-# the marker only after entering the immutable base toolchain.
+# the marker only after entering the immutable base toolchain. Reuse the
+# caller's already-loaded devShell when its flake.lock SHA matches this tree.
 if [[ "${LEDGER_AGENT_CHECK_IN_NIX:-}" != "1" ]]; then
-    exec env -u GOROOT nix develop --command \
-        env LEDGER_AGENT_CHECK_IN_NIX=1 AI_REVIEW_BASE_SHA="$base_sha" TMPDIR="$TMPDIR" bash "$0" "$@"
+    repo_root=$(git rev-parse --show-toplevel)
+    if declare -F current_nix_shell_matches_lock >/dev/null 2>&1 && current_nix_shell_matches_lock "$repo_root"; then
+        export LEDGER_AGENT_CHECK_IN_NIX=1
+    else
+        exec env -u GOROOT nix develop --command \
+            env LEDGER_AGENT_CHECK_IN_NIX=1 \
+            LEDGER_AGENT_CHECK_START_CAPTURED="${LEDGER_AGENT_CHECK_START_CAPTURED:-}" \
+            LEDGER_AGENT_CHECK_START_HEAD="${LEDGER_AGENT_CHECK_START_HEAD:-}" \
+            LEDGER_AGENT_CHECK_STARTED_CLEAN="${LEDGER_AGENT_CHECK_STARTED_CLEAN:-}" \
+            AI_REVIEW_BASE_SHA="$base_sha" TMPDIR="$TMPDIR" bash "$0" "$@"
+    fi
 fi
 
 if [[ "$mode" == run ]]; then
@@ -436,13 +644,69 @@ else
         # Bound subprocess-heavy fixtures across packages and parallel tests:
         # CPU-count defaults multiply shell, compiler and linter workloads.
         go -C scripts test -race -p 2 -parallel 4 ./... -timeout 10m
+    elif [[ ${#changed_script_packages[@]} -gt 0 ]]; then
+        go -C scripts test -race -p 2 -parallel 4 "${changed_script_packages[@]}" -timeout 10m
     fi
     if [[ ${#changed_packages[@]} -gt 0 ]]; then
-        go test -race "${changed_packages[@]}" -timeout 10m
+        test_packages=()
+        append_test_package() {
+            local candidate=$1 existing
+            for existing in ${test_packages[@]+"${test_packages[@]}"}; do
+                [[ "$existing" == "$candidate" ]] && return
+            done
+            test_packages+=("$candidate")
+        }
+        for package in "${changed_packages[@]}"; do
+            if compgen -G "$package/*.go" >/dev/null; then
+                append_test_package "$package"
+            fi
+        done
+        if [[ ${#shared_packages[@]} -gt 0 ]]; then
+            module_path=$(go list -m)
+            go_list_output=$(go list -f '{{.ImportPath}}	{{join .Imports " "}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./...)
+            rdeps_output=$(
+                printf '%s\n' "$go_list_output" |
+                    awk -F '\t' -v mod="$module_path" -v targets="$(printf '%s ' "${shared_packages[@]}")" '
+                        BEGIN {
+                            n = split(targets, arr, " ")
+                            for (i = 1; i <= n; i++) {
+                                if (arr[i] == "") continue
+                                t = arr[i]
+                                sub(/^\.\//, "", t)
+                                target[mod "/" t] = 1
+                            }
+                        }
+                        {
+                            pkg = $1
+                            m = split($2, deps, " ")
+                            for (i = 1; i <= m; i++) {
+                                if (deps[i] in target) {
+                                    rel = pkg
+                                    sub("^" mod "/", "./", rel)
+                                    if (rel == mod) rel = "."
+                                    print rel
+                                    break
+                                }
+                            }
+                        }
+                    '
+            )
+            while IFS= read -r rdep; do
+                [[ -n "$rdep" ]] && append_test_package "$rdep"
+            done <<< "$rdeps_output"
+        fi
+        if [[ ${#test_packages[@]} -gt 0 ]]; then
+            echo "==> agent-check-pr: race testing ${#test_packages[@]} package(s)"
+            go test -race "${test_packages[@]}" -timeout 10m
+        fi
     fi
 fi
-if [[ "$needs_e2e" == true ]]; then
+if [[ "$needs_e2e" == true || ( "$needs_e2e_business" == true && "$needs_e2e_cluster" == true ) ]]; then
     bash "$SCRIPT_DIR/agent-just" test-e2e-local "${LEDGER_E2E_PROCESSES:-2}" "${LEDGER_E2E_SEED:-}"
+elif [[ "$needs_e2e_business" == true ]]; then
+    go test -race -tags e2e ./tests/e2e/business/... -timeout 20m
+elif [[ "$needs_e2e_cluster" == true ]]; then
+    bash "$SCRIPT_DIR/agent-just" test-e2e-cluster-local "${LEDGER_E2E_PROCESSES:-2}" "${LEDGER_E2E_SEED:-}"
 fi
 if [[ "$needs_scenarios" == true ]]; then
     bash "$SCRIPT_DIR/agent-just" test-scenarios
@@ -453,11 +717,27 @@ fi
 if [[ "$needs_operator" == true ]]; then
     go -C misc/operator test ./... -timeout 20m
 fi
+if [[ "$needs_perf" == true ]]; then
+    node_bin=$(command -v node 2>/dev/null || true)
+    k6_bin=$(command -v k6 2>/dev/null || true)
+    if [[ "$node_bin" == /nix/store/* && "$k6_bin" == /nix/store/* ]]; then
+        bash "$SCRIPT_DIR/agent-just" test-perf
+    else
+        env -u GOROOT nix develop .#perf --command bash "$SCRIPT_DIR/agent-just" test-perf
+    fi
+fi
 if [[ "$needs_antithesis_unit" == true && "$needs_full" != true ]]; then
     go test -race -tags antithesis ./tests/oracle/... ./tests/numscriptgen/... ./tests/antithesis -timeout 10m
 fi
 
 if [[ "$has_change" == false ]]; then
     echo "==> agent-check-pr: no candidate changes"
+fi
+if [[ -n "${LEDGER_AI_CACHE_ROOT:-}" && "${LEDGER_AGENT_CHECK_STARTED_CLEAN:-0}" == "1" && -n "${LEDGER_AGENT_CHECK_START_HEAD:-}" && -z "$(git status --porcelain)" ]] && declare -F write_validation_receipt >/dev/null 2>&1; then
+    verified_head=$(git rev-parse HEAD 2>/dev/null || true)
+    verified_root=$(git rev-parse --show-toplevel)
+    if [[ -n "$verified_head" && "$verified_head" == "$LEDGER_AGENT_CHECK_START_HEAD" ]]; then
+        write_validation_receipt "$LEDGER_AI_CACHE_ROOT" "$verified_root" "$SCRIPT_DIR" "$verified_head" "$base_sha"
+    fi
 fi
 echo "==> agent-check-pr: PASS"

@@ -87,7 +87,7 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "dashboards and Go normalization compose without full pre-commit",
 			paths:    []string{"misc/devenv/monitoring-dashboards/jsonnet/main.jsonnet", "internal/infra/cache/cache_test.go"},
-			expected: []string{"fuzz-inventory-check", "generate", "test-dashboards", "tidy", "lint", "agent-check", "test-race:./internal/infra/cache"},
+			expected: []string{"fuzz-inventory-check", "generate", "test-dashboards", "tidy-root", "lint-root", "agent-check", "test-race:./internal/infra/cache"},
 		},
 		{
 			name:     "unknown path still requires full validation",
@@ -104,32 +104,63 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			name:           "uncommitted HTTP contract",
 			paths:          []string{"openapi.yml", "internal/adapter/http/example.go"},
 			leaveUntracked: true,
-			expected:       []string{"pre-commit", "agent-check", "test-race:./internal/adapter/http", "test-schemathesis"},
+			expected:       []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race:./internal/adapter/http", "test-schemathesis"},
 		},
 		{
 			name:     "HTTP Go code still requires Schemathesis",
 			paths:    []string{"internal/adapter/http/example.go"},
-			expected: []string{"fuzz-inventory-check", "generate", "tidy", "lint", "agent-check", "test-race:./internal/adapter/http", "test-schemathesis"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race:./internal/adapter/http", "test-schemathesis"},
 		},
 		{
-			name:     "production and scenario behavior",
-			paths:    []string{"internal/domain/example.go", "tests/scenarios/example_test.go"},
-			expected: []string{"agent-check-full", "test-scenarios"},
+			name:     "HTTP unit test skips Schemathesis",
+			paths:    []string{"internal/adapter/http/example_test.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race:./internal/adapter/http"},
 		},
 		{
-			name:     "FSM and cluster persistence",
-			paths:    []string{"internal/infra/state/example.go", "internal/storage/dal/example.go"},
-			expected: []string{"fuzz-inventory-check", "generate", "tidy", "lint", "agent-check", "test-race:./internal/infra/state", "test-race:./internal/storage/dal"},
+			name:     "business E2E test runs business suite only",
+			paths:    []string{"tests/e2e/business/accounts_test.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-e2e:./tests/e2e/business/..."},
 		},
 		{
-			name:     "restore protocol",
-			paths:    []string{"misc/proto/restore.proto"},
-			expected: []string{"agent-check-full", "test-e2e-local", "protocol-revision", "proto-lint"},
+			name:     "cluster E2E test runs cluster suite only",
+			paths:    []string{"tests/e2e/cluster/raft_test.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-e2e-cluster-local"},
+		},
+		{
+			name:     "testserver change runs full E2E suite",
+			paths:    []string{"pkg/testserver/server.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-e2e-local"},
 		},
 		{
 			name:     "E2E helper keeps both light suites through the local runner",
 			paths:    []string{"tests/e2e/testutil/server.go"},
-			expected: []string{"pre-commit", "agent-check", "test-e2e-local"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-e2e-local"},
+		},
+		{
+			name:     "production and scenario behavior",
+			paths:    []string{"internal/domain/example.go", "tests/scenarios/example_test.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race-rdeps:./internal/domain", "test-scenarios"},
+		},
+		{
+			name:     "shared domain test edit stays package-scoped",
+			paths:    []string{"internal/domain/example_test.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race:./internal/domain"},
+		},
+		{
+			name:        "deleted test file stays package-scoped",
+			basePaths:   []string{"internal/infra/cache/keep.go", "internal/infra/cache/old_test.go"},
+			deletedPath: "internal/infra/cache/old_test.go",
+			expected:    []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race:./internal/infra/cache"},
+		},
+		{
+			name:     "FSM and cluster persistence",
+			paths:    []string{"internal/infra/state/example.go", "internal/storage/dal/example.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race:./internal/infra/state", "test-race:./internal/storage/dal"},
+		},
+		{
+			name:     "restore protocol",
+			paths:    []string{"misc/proto/restore.proto"},
+			expected: []string{"agent-check-full", "protocol-revision", "proto-lint"},
 		},
 		{
 			name: "buf plugin",
@@ -141,22 +172,47 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "Raft protocol change requires capability contract",
 			paths:    []string{"misc/proto/common.proto"},
-			expected: []string{"agent-check-full", "test-e2e-local", "protocol-revision", "proto-lint", "capability-contract"},
+			expected: []string{"agent-check-full", "protocol-revision", "proto-lint", "capability-contract"},
 		},
 		{
-			name:     "FSM behavior change requires capability contract",
+			name:     "FSM behavior change uses reverse deps and capability contract",
 			paths:    []string{"internal/domain/processing/processor.go"},
-			expected: []string{"agent-check-full", "capability-contract"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race-rdeps:./internal/domain/processing", "capability-contract"},
 		},
 		{
-			name:     "admission behavior retains full normalization and capability contract",
+			name:     "admission behavior keeps root normalization and capability contract",
 			paths:    []string{"internal/application/admission/example.go"},
-			expected: []string{"pre-commit", "agent-check", "test-race:./internal/application/admission", "capability-contract"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race:./internal/application/admission", "capability-contract"},
 		},
 		{
 			name:     "protocol revision only",
 			paths:    []string{"pkg/grpcprotocol/protocol.go"},
-			expected: []string{"agent-check-full", "protocol-revision"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race-rdeps:./pkg/grpcprotocol", "protocol-revision"},
+		},
+		{
+			name:     "Dockerfile and upgrade scripts stay on baseline",
+			paths:    []string{"Dockerfile", "tests/upgrade/run.sh"},
+			expected: []string{"agent-check"},
+		},
+		{
+			name:     "pre-commit config tests githooks without full root suite",
+			paths:    []string{".pre-commit-config.yaml"},
+			expected: []string{"agent-check", "test-tooling:./githooks"},
+		},
+		{
+			name:     "single script change scopes scripts tests",
+			paths:    []string{"scripts/agent-push"},
+			expected: []string{"test-go-test-results", "test-e2e-cluster-runner", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling:./agentpush"},
+		},
+		{
+			name:     "agent-check-pr change also runs agentvalidationenv tests",
+			paths:    []string{"scripts/agent-check-pr"},
+			expected: []string{"test-go-test-results", "test-e2e-cluster-runner", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling:./agentcheckpr", "test-tooling:./agentvalidationenv"},
+		},
+		{
+			name:     "perf module uses dedicated tidy and test gate",
+			paths:    []string{"tests/perf/bench_test.go"},
+			expected: []string{"tidy-perf", "agent-check", "test-perf"},
 		},
 		{
 			// Regression for a classify_path branch that ended with a bare
@@ -172,12 +228,12 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "operator module",
 			paths:    []string{"misc/operator/internal/example.go"},
-			expected: []string{"pre-commit", "agent-check", "test-operator"},
+			expected: []string{"operator-generate", "tidy-operator", "lint-operator", "agent-check", "test-operator"},
 		},
 		{
 			name:     "operator mandatory stop list",
 			paths:    []string{"misc/operator/internal/controller/required_upgrade.go"},
-			expected: []string{"pre-commit", "agent-check", "test-operator", "protocol-revision"},
+			expected: []string{"operator-generate", "tidy-operator", "lint-operator", "agent-check", "test-operator", "protocol-revision"},
 		},
 		{
 			// Top-level Antithesis files are harness configuration, not a Go
@@ -185,22 +241,22 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			// files" before the actual workload validation can run.
 			name:     "antithesis harness documentation",
 			paths:    []string{"tests/antithesis/README.md"},
-			expected: []string{"pre-commit", "agent-check"},
+			expected: []string{"agent-check"},
 		},
 		{
 			name:     "antithesis oracle test",
 			paths:    []string{"tests/oracle/model_test.go"},
-			expected: []string{"pre-commit", "agent-check", "test-antithesis-unit"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-antithesis-unit"},
 		},
 		{
 			name:     "antithesis launch workflow fixture",
 			paths:    []string{".github/workflows/antithesis.yml"},
-			expected: []string{"pre-commit", "agent-check", "test-tooling", "test-antithesis-unit"},
+			expected: []string{"agent-check", "test-tooling", "test-antithesis-unit"},
 		},
 		{
 			name:     "antithesis restore orchestrator fixture",
 			paths:    []string{"tests/antithesis/workload/restore-orchestrator.sh"},
-			expected: []string{"pre-commit", "agent-check", "test-antithesis-unit"},
+			expected: []string{"tidy-workload", "lint-workload", "agent-check", "test-antithesis-unit"},
 		},
 		{
 			name:      "production file renamed outside gated paths",
@@ -213,22 +269,27 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "focused test only",
 			paths:    []string{"internal/infra/cache/cache_test.go"},
-			expected: []string{"fuzz-inventory-check", "generate", "tidy", "lint", "agent-check", "test-race:./internal/infra/cache"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race:./internal/infra/cache"},
 		},
 		{
 			name:     "two files in one package",
 			paths:    []string{"internal/infra/cache/a.go", "internal/infra/cache/b.go"},
-			expected: []string{"fuzz-inventory-check", "generate", "tidy", "lint", "agent-check", "test-race:./internal/infra/cache"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race:./internal/infra/cache"},
+		},
+		{
+			name:     "AGENTS.md stays on baseline",
+			paths:    []string{"AGENTS.md"},
+			expected: []string{"agent-check"},
 		},
 		{
 			name:     "AI tooling",
 			paths:    []string{"scripts/agent-validation-env"},
-			expected: []string{"pre-commit", "agent-check", "test-tooling"},
+			expected: []string{"test-go-test-results", "test-e2e-cluster-runner", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling"},
 		},
 		{
 			name:     "AI tooling and product Go",
 			paths:    []string{"scripts/agent-validation-env", "internal/infra/cache/cache.go"},
-			expected: []string{"pre-commit", "agent-check", "test-tooling", "test-race:./internal/infra/cache"},
+			expected: []string{"test-go-test-results", "test-e2e-cluster-runner", "fuzz-inventory-check", "generate", "tidy-root", "lint-root", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling", "test-race:./internal/infra/cache"},
 		},
 	}
 
@@ -316,7 +377,7 @@ func TestSelectorListKeepsDiagnosticsOutOfStructuredStdout(t *testing.T) {
 	runGit(t, repository, "-c", "user.name=Agent Check PR Test", "-c", "user.email=agent-check-pr@example.com", "commit", "-m", "changes")
 
 	stdout, stderr := runSelectorList(t, repository, testenv.Environment("AI_REVIEW_BASE_SHA="+baseSHA))
-	require.Equal(t, "pre-commit\nagent-check\ntest-operator\n", stdout, "stdout must contain structured gates only")
+	require.Equal(t, "operator-generate\ntidy-operator\nlint-operator\nagent-check\ntest-operator\n", stdout, "stdout must contain structured gates only")
 	require.Empty(t, stderr)
 }
 

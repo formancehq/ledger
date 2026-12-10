@@ -146,12 +146,16 @@ and a second run with unchanged inputs must reuse the vendor directory.
 ## Focused Go validation
 
 For ordinary Go edits, the PR selector keeps the fuzz inventory check, Go
-generation, tidy, lint, and race tests for the affected packages. Trace the
-selector through `--normalize` and the normal run to confirm they use the same
-normalization recipes. Check the HTTP and protocol paths separately: the
-focused Go profile must not suppress their subsystem gates. The complete
-normalization recipe remains reachable through the `Dirty` job and the broader
-local validation paths.
+generation, root tidy/lint, and race tests for the affected packages (plus
+direct reverse dependents for shared production packages under
+`internal/domain/`, `internal/query/`, and `pkg/`). Domain-specific edits
+(operator, scripts, dashboards, workload, perf) select their own normalization
+and test gates. Trace the selector through `--normalize` and the normal run to
+confirm they use the same normalization recipes. Check the HTTP and protocol
+paths separately: the focused Go profile must not suppress production HTTP
+Schemathesis or protocol/capability gates. The complete normalization recipe
+remains reachable through the `Dirty` job and the broader local validation
+paths.
 
 ## Ownership and deduplication
 

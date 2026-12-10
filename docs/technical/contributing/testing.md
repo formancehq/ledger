@@ -1125,13 +1125,15 @@ export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock
 
 ### Operator Integration Tests
 
-The default Nix shell provides `setup-envtest`, and its shell hook exports
-`KUBEBUILDER_ASSETS`. The lean `ci` shell does not include envtest. The
-`Tests-Operator` CI job uses the dedicated `operator-tests` shell for both the
-fast admission subset and the complete integration suite. Both recipes select
-Kubernetes 1.32.x assets explicitly, downloading the etcd and kube-apiserver
-binaries on first use. See the [suite description](#operator-api-server-regressions)
-above:
+The default Nix shell provides `setup-envtest`, while `KUBEBUILDER_ASSETS` is
+resolved on demand rather than in the default shell hook so shell startup stays
+fast. For direct `go test -tags integration` runs outside the Just recipes,
+export `KUBEBUILDER_ASSETS=$(setup-envtest use 1.32.x -p path)` first. The lean
+`ci` shell does not include envtest. The `Tests-Operator` CI job uses the
+dedicated `operator-tests` shell for both the fast admission subset and the
+complete integration suite. Both recipes select Kubernetes 1.32.x assets
+explicitly, downloading the etcd and kube-apiserver binaries on first use. See
+the [suite description](#operator-api-server-regressions) above:
 
 ```bash
 nix develop .#operator-tests --command just operator-test-admission

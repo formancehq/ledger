@@ -28,7 +28,7 @@ Repository scripts and contributor workflows must not rely on host-installed CLI
 
 | Shell | Command | Contents |
 |---|---|---|
-| `default` | `nix develop` (loaded by direnv) | `ci` plus everyday local tools: `trufflehog` and `uv` (pre-commit hooks set up by `.envrc`), the `ginkgo` CLI, `grpcurl`, `acli` (Jira publication) and `setup-envtest`. The shell hook exports `KUBEBUILDER_ASSETS`. |
+| `default` | `nix develop` (loaded by direnv) | `ci` plus everyday local tools: `trufflehog` and `uv` (pre-commit hooks set up by `.envrc`), the `ginkgo` CLI, `grpcurl`, `acli` (Jira publication) and `setup-envtest`. Operator integration recipes resolve `KUBEBUILDER_ASSETS` on demand so shell startup stays fast. |
 | `ci` | `nix develop .#ci` | Only the tools CI jobs run: Go, Just, golangci-lint, protoc and its plugins, mockgen, jsonnet, `jq`, Python, Helm, GoReleaser Pro. |
 | `release` | `nix develop .#release --command just release` | `ci` plus Syft for tagged release archive SBOMs. |
 | `sdk` | `nix develop .#sdk --command just test-sdk-bigint` | `ci` plus Speakeasy and Node.js. |
