@@ -122,6 +122,75 @@ func TestAggregateVolumes_OpensAccountAndVolumeIterators(t *testing.T) {
 		"the per-account strategy also opens two account-enumeration iterators")
 }
 
+type cancelAfterChecks struct {
+	context.Context
+
+	checks   int
+	cancelAt int
+}
+
+func (c *cancelAfterChecks) Err() error {
+	c.checks++
+	if c.checks >= c.cancelAt {
+		return context.Canceled
+	}
+
+	return nil
+}
+
+func TestAggregateScanCancellationDuringItem(t *testing.T) {
+	t.Parallel()
+
+	seed := make([]seededVolume, 0, 300)
+	for i := range 300 {
+		seed = append(seed, seededVolume{account: "a", asset: fmt.Sprintf("ASSET%d/2", i), input: 1})
+	}
+	store := newTestStore(t)
+	registerLedger(t, store, "l")
+	attrs := attributes.New()
+	seedVolumes(t, store, attrs, "l", seed...)
+	// This malformed key sorts after every ASSET row. Reaching it proves the
+	// scan exhausted its valid fixture instead of stopping at cancellation.
+	badKey := domain.NewVolumeKey("l", "a", "ZZZZ/2", "").Bytes()
+	badKey = append(badKey[:dal.LedgerNameFixedSize+len("a")+1], "ZZZZ"...) // missing color/asset separator
+	batch := store.OpenWriteSession()
+	_, err := attrs.Volume.Set(batch, badKey, &raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(1)})
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
+
+	handle, err := store.NewReadHandle()
+	require.NoError(t, err)
+	defer func() { _ = handle.Close() }()
+	_, err = query.AggregateAllVolumes(handle, attrs.Volume, "l", query.AggregateOptions{})
+	require.ErrorContains(t, err, "missing color/asset separator", "the malformed tail must be reached without cancellation")
+
+	t.Run("unfiltered", func(t *testing.T) {
+		ctx := &cancelAfterChecks{Context: t.Context(), cancelAt: 2}
+		result, err := query.AggregateAllVolumesWithContext(ctx, handle, attrs.Volume, "l", query.AggregateOptions{})
+		require.ErrorIs(t, err, context.Canceled)
+		require.Nil(t, result)
+		require.GreaterOrEqual(t, ctx.checks, 2)
+	})
+	t.Run("filtered", func(t *testing.T) {
+		iter, err := readstore.NewPebbleAccountIterator(handle, "l")
+		require.NoError(t, err)
+		defer iter.Close()
+		uncancelled, err := readstore.NewPebbleAccountIterator(handle, "l")
+		require.NoError(t, err)
+		_, err = query.AggregateVolumes(handle, attrs.Volume, "l", uncancelled, query.AggregateOptions{})
+		uncancelled.Close()
+		require.ErrorContains(t, err, "missing color/asset separator", "the malformed tail must be reached without cancellation")
+
+		// The account-boundary and first-volume checks pass. The third check
+		// fires after 256 volumes have been accumulated, before the bad tail.
+		ctx := &cancelAfterChecks{Context: t.Context(), cancelAt: 3}
+		result, err := query.AggregateVolumesWithContext(ctx, handle, attrs.Volume, "l", iter, query.AggregateOptions{})
+		require.ErrorIs(t, err, context.Canceled)
+		require.Nil(t, result)
+		require.Equal(t, 3, ctx.checks)
+	})
+}
+
 type aggBenchFixture struct {
 	store  *dal.Store
 	rs     *readstore.Store

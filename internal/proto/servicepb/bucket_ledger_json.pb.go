@@ -2137,6 +2137,57 @@ func (x *AggregateVolumesRequest) MarshalJSON() ([]byte, error) {
 	})
 }
 
+func (x *AggregateVolumesItem) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		Ledger          string `json:"ledger"`
+		Filter          any    `json:"filter,omitempty,omitzero"`
+		UseMaxPrecision bool   `json:"useMaxPrecision"`
+		GroupByPrefixes any    `json:"groupByPrefixes"`
+		CollapseColors  bool   `json:"collapseColors"`
+	}{
+		Ledger:          x.Ledger,
+		Filter:          x.Filter,
+		UseMaxPrecision: x.UseMaxPrecision,
+		GroupByPrefixes: func() any {
+			if x.GroupByPrefixes == nil {
+				return []any{}
+			}
+			return x.GroupByPrefixes
+		}(),
+		CollapseColors: x.CollapseColors,
+	})
+}
+
+func (x *BatchAggregateVolumesRequest) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		Items        any    `json:"items"`
+		CheckpointId uint64 `json:"checkpointId"`
+	}{
+		Items: func() any {
+			if x.Items == nil {
+				return []any{}
+			}
+			return x.Items
+		}(),
+		CheckpointId: x.CheckpointId,
+	})
+}
+
+func (x *BatchAggregateVolumesResponse) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		Results     any    `json:"results"`
+		LogSequence uint64 `json:"logSequence"`
+	}{
+		Results: func() any {
+			if x.Results == nil {
+				return []any{}
+			}
+			return x.Results
+		}(),
+		LogSequence: x.LogSequence,
+	})
+}
+
 func (x *QueryProfile) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		IndexDurationUs      int64 `json:"indexDurationUs"`

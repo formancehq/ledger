@@ -155,6 +155,12 @@ service BucketService {
   rpc AggregateVolumes(AggregateVolumesRequest) returns (common.AggregateResult) {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_ACCOUNT_READ };
   }
+  // BatchAggregateVolumes evaluates several AggregateVolumes items, possibly
+  // on distinct ledgers of the bucket, against one read snapshot. Every result
+  // reflects the same log sequence, returned with the response (EN-1480).
+  rpc BatchAggregateVolumes(BatchAggregateVolumesRequest) returns (BatchAggregateVolumesResponse) {
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_ACCOUNT_READ };
+  }
   // GetNumscript returns a numscript by name and optional version
   rpc GetNumscript(GetNumscriptRequest) returns (common.NumscriptInfo) {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_QUERY_READ };
@@ -1420,6 +1426,33 @@ message AggregateVolumesRequest {
   // ("" color). Result entries are produced with color = "". By default each
   // (asset, color) bucket yields its own AggregatedVolume entry.
   bool collapse_colors = 6;
+}
+
+// AggregateVolumesItem is one aggregate of a BatchAggregateVolumesRequest. Its
+// fields mean what the same fields of AggregateVolumesRequest mean.
+message AggregateVolumesItem {
+  string ledger = 1;
+  common.QueryFilter filter = 2;
+  bool use_max_precision = 3;
+  repeated string group_by_prefixes = 4;
+  bool collapse_colors = 5;
+}
+
+message BatchAggregateVolumesRequest {
+  // items are evaluated in order against one read snapshot. At least one item
+  // and at most 64 items are accepted.
+  repeated AggregateVolumesItem items = 1;
+  // checkpoint_id, when non-zero, runs the batch against a query checkpoint
+  // instead of the live store.
+  fixed64 checkpoint_id = 2;
+}
+
+message BatchAggregateVolumesResponse {
+  // results holds one result per item, in request order.
+  repeated common.AggregateResult results = 1;
+  // log_sequence is the last log sequence the shared snapshot reflects. It is
+  // a consistency anchor, not a replay token and not a signed proof.
+  fixed64 log_sequence = 2;
 }
 
 // ============================================================================
