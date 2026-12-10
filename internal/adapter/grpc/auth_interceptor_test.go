@@ -849,7 +849,7 @@ func newSignatureAdmission(t *testing.T, keyID string, publicKey ed25519.PublicK
 	require.NoError(t, err)
 	attrs := attributes.New()
 	keys := keystore.NewKeyStore()
-	keys.AddPublicKey(keyID, publicKey, "")
+	keys.AddKey(keyID, keystore.PublicKey{Bytes: publicKey}, "")
 
 	return admissionapp.NewAdmission(
 		store,

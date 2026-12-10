@@ -4,21 +4,22 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// SigningKeyEntry holds a signing key's public key and optional parent key ID.
+// SigningKeyEntry holds a signing key's algorithm, public key and optional parent.
 type SigningKeyEntry struct {
+	Algorithm   signaturepb.Algorithm
 	PublicKey   []byte
 	ParentKeyID string
 }
 
-// MalformedSigningKeyRow describes a SubGlobSigningKey row whose value is too
-// short to hold an Ed25519 public key. Only SaveSigningKey writes these rows and
-// it always writes at least the full public key, so a short value means
-// corruption, tampering, or a partial write.
+// MalformedSigningKeyRow describes an undecodable signing-key row. The normal
+// writer never produces one; it indicates corruption, tampering or a partial write.
 //
 // The rows are skipped rather than fatal: this decode runs on the boot path
 // (state.Recovery), and panicking there crash-loops every replica because the
@@ -32,14 +33,10 @@ type MalformedSigningKeyRow struct {
 	Reason      string
 }
 
-// ed25519PublicKeySize is the size of an Ed25519 public key in bytes.
-const ed25519PublicKeySize = 32
-
 // ReadSigningKeys loads all signing keys from the given reader.
 // Returns a map of keyID → SigningKeyEntry.
-// Backward-compatible: values of exactly 32 bytes have no parent (root keys).
-// Rows whose value is too short to hold a public key are skipped and reported
-// in the malformed slice rather than decoded.
+// Rows identify their algorithm and lengths explicitly. Undecodable rows are
+// skipped and reported in malformed.
 func ReadSigningKeys(reader dal.PebbleReader) (map[string]SigningKeyEntry, []MalformedSigningKeyRow, error) {
 	lowerBound := []byte{dal.ZoneGlobal, dal.SubGlobSigningKey}
 	upperBound := []byte{dal.ZoneGlobal, dal.SubGlobSigningKey + 1}
@@ -65,30 +62,26 @@ func ReadSigningKeys(reader dal.PebbleReader) (map[string]SigningKeyEntry, []Mal
 			return nil, nil, fmt.Errorf("reading signing key value: %w", err)
 		}
 
-		// Guard before slicing: value[:32] is bounds-checked before copy runs, so
-		// a short row would panic here rather than truncate.
-		if len(value) < ed25519PublicKeySize {
+		publicKey, parentKeyID, err := keystore.DecodeSigningKeyRow(value)
+		if err != nil {
 			malformed = append(malformed, MalformedSigningKeyRow{
 				KeyID:       keyID,
 				Key:         append([]byte(nil), key...),
 				ValueLength: len(value),
-				Reason:      "value shorter than an Ed25519 public key",
+				Reason:      err.Error(),
 			})
 
 			continue
 		}
 
-		entry := SigningKeyEntry{
-			PublicKey: make([]byte, ed25519PublicKeySize),
+		keys[keyID] = SigningKeyEntry{
+			Algorithm:   publicKey.Algorithm,
+			PublicKey:   publicKey.Bytes,
+			ParentKeyID: parentKeyID,
 		}
-		copy(entry.PublicKey, value[:ed25519PublicKeySize])
-
-		// Backward-compatible: bytes after 32 = parentKeyID
-		if len(value) > ed25519PublicKeySize {
-			entry.ParentKeyID = string(value[ed25519PublicKeySize:])
-		}
-
-		keys[keyID] = entry
+	}
+	if err := iter.Error(); err != nil {
+		return nil, nil, fmt.Errorf("iterating signing keys: %w", err)
 	}
 
 	return keys, malformed, nil
@@ -111,6 +104,7 @@ func ReadSigningKeysCursor(ctx context.Context, reader dal.PebbleReader) (cursor
 	items := make([]*commonpb.SigningKey, 0, len(keys))
 	for keyID, entry := range keys {
 		items = append(items, &commonpb.SigningKey{
+			Algorithm:   entry.Algorithm,
 			KeyId:       keyID,
 			PublicKey:   entry.PublicKey,
 			ParentKeyId: entry.ParentKeyID,

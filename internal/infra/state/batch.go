@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/pkg/bitset"
 	"github.com/formancehq/ledger/v3/internal/proto/auditpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -136,23 +137,15 @@ func appendAuditItems(b *dal.WriteSession, auditSequence uint64, items ...*audit
 	return nil
 }
 
-// SaveSigningKey stores an Ed25519 public key in the batch.
-// The value format is [publicKey (32 bytes)][parentKeyID (UTF-8 variable)].
-// Backward-compatible: existing 32-byte values are treated as root keys (no parent).
-func SaveSigningKey(b *dal.WriteSession, keyID string, publicKey []byte, parentKeyID string) error {
-	b.KeyBuilder.
-		PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSigningKey).
-		PutString(keyID)
-
-	value := publicKey
-	if parentKeyID != "" {
-		value = make([]byte, len(publicKey)+len(parentKeyID))
-		copy(value, publicKey)
-		copy(value[len(publicKey):], parentKeyID)
-	}
-
-	err := b.SetBytes(b.KeyBuilder.Consume(), value)
+// SaveSigningKey stores a length-framed algorithm, public key and parent under
+// the single signing-key prefix.
+func SaveSigningKey(b *dal.WriteSession, keyID string, key keystore.PublicKey, parentKeyID string) error {
+	value, err := keystore.EncodeSigningKeyRow(key, parentKeyID)
 	if err != nil {
+		return fmt.Errorf("encoding signing key: %w", err)
+	}
+	b.KeyBuilder.PutZonePrefix(dal.ZoneGlobal, dal.SubGlobSigningKey).PutString(keyID)
+	if err := b.SetBytes(b.KeyBuilder.Consume(), value); err != nil {
 		return fmt.Errorf("saving signing key: %w", err)
 	}
 

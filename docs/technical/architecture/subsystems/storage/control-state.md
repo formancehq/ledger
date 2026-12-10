@@ -118,7 +118,17 @@ A submitted proposal's outcome is never retried by this path.
 
 ## Durability and migration
 
-Storage schema 3 is a mandatory stopped upgrade from schema 2. Before recovery,
+The current binary requires storage schema 4 for its algorithm-bound signing
+rows and signed audit hash preimage. On an existing store, boot checks the
+persisted schema before changing configuration or recovering state. Versions
+0–3 fail closed without a migration. A fresh store writes the schema-4 anchor
+and initial control state in one batch, then synchronizes the WAL before
+recovery. Signed history and key rows from earlier schemas are not readable or
+replayed by this binary. See the [stopped signing boundary](../../../../ops/upgrades.md#signing-schema-4-boundary-next-rc).
+
+### Historical schema-2-to-3 transition
+
+Storage schema 3 was a mandatory stopped upgrade from schema 2. In that release, before recovery,
 workers or listeners start, ValidateOrPersistConfig checks schema and identity,
 then reads the committed legacy policy. One synchronous Pebble batch writes the
 ClusterPolicy at its original key `0x13` without capabilities, writes the extracted

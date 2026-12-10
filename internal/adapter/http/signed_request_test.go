@@ -54,9 +54,81 @@ func TestSignedHTTPRoutes_ForwardOriginalEnvelope(t *testing.T) {
 	r.Header.Set("Idempotency-Key", "signed-key")
 	r.Header.Set("Formance-Signing-Key-Id", signed.GetKeyId())
 	r.Header.Set("Formance-Signature", base64.StdEncoding.EncodeToString(signed.GetSignature()))
+	r.Header.Set("Formance-Signature-Algorithm", "0")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, r)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+}
+
+func TestSignedHTTPRoutes_RejectUnsupportedAlgorithmHeader(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		values []string
+	}{
+		{"unknown algorithm", []string{"1"}},
+		{"negative algorithm", []string{"-1"}},
+		{"negative zero", []string{"-0"}},
+		{"positive zero", []string{"+0"}},
+		{"leading zero", []string{"00"}},
+		{"non-numeric algorithm", []string{"ED25519"}},
+		{"duplicate algorithm", []string{"0", "0"}},
+		{"empty algorithm", []string{""}},
+		{"padded algorithm", []string{" 0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			backend := NewMockBackend(gomock.NewController(t))
+			router := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
+			r := httptest.NewRequest(http.MethodPost, "/v3/ledger/transactions", strings.NewReader(`{"request":{},"payload":"AQ=="}`))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Formance-Signing-Key-Id", "key")
+			r.Header.Set("Formance-Signature", base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)))
+			for _, value := range tc.values {
+				r.Header.Add("Formance-Signature-Algorithm", value)
+			}
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, r)
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		})
+	}
+}
+
+func TestSignedHTTPRoutes_AlgorithmHeaderAloneRequiresSignature(t *testing.T) {
+	t.Parallel()
+	backend := NewMockBackend(gomock.NewController(t))
+	router := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
+	r := httptest.NewRequest(http.MethodPost, "/v3/ledger/transactions", strings.NewReader(`{"postings":[]}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Formance-Signature-Algorithm", "0")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, r)
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+}
+
+func TestSignedHTTPRoutes_AlgorithmHeaderAloneRejectsUnsupportedBoundary(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, path, contentType string
+	}{
+		{"unsupported route", "/v3/ledger", "application/json"},
+		{"unsupported media type", "/v3/ledger/transactions", "text/plain"},
+		{"missing media type", "/v3/ledger/transactions", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			backend := NewMockBackend(gomock.NewController(t))
+			router := NewHandler(logging.Testing(), backend, internalauth.AuthConfig{}, version.Info{}, nil)
+			r := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{"postings":[]}`))
+			if tc.contentType != "" {
+				r.Header.Set("Content-Type", tc.contentType)
+			}
+			r.Header.Set("Formance-Signature-Algorithm", "0")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, r)
+			require.Equal(t, http.StatusUnsupportedMediaType, w.Code, w.Body.String())
+		})
+	}
 }
 
 // These cases exercise the public router and fail before the mocked controller

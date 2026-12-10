@@ -17,6 +17,10 @@ loads the key from the primary store and checks it against the genesis hash
 before swapping FSM state; an audit history without a matching key is an
 invariant failure.
 
+Every signed audit entry binds its algorithm number into one hash preimage,
+including zero for Ed25519. Schema 4 rejects earlier stores; there is no
+signing-specific capability declaration or mixed-version apply path.
+
 Revert posting order is selected by the persisted proposal capability declaration.
 New `RevertReversePostingOrder` proposals apply compensating postings from last to first, so
 funds from a chain's destination reach an intermediate account before it is

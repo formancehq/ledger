@@ -3,7 +3,6 @@ package http
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,8 +10,10 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
@@ -20,13 +21,15 @@ const (
 	signedRequestMediaType       = "application/json"
 	signedRequestKeyIDHeader     = "Formance-Signing-Key-Id"
 	signedRequestSignatureHeader = "Formance-Signature"
+	signedRequestAlgorithmHeader = "Formance-Signature-Algorithm"
 )
 
 type signedRequestContextKey struct{}
 
 func isSignedRequest(r *http.Request) bool {
 	return len(r.Header.Values(signedRequestKeyIDHeader)) > 0 ||
-		len(r.Header.Values(signedRequestSignatureHeader)) > 0
+		len(r.Header.Values(signedRequestSignatureHeader)) > 0 ||
+		len(r.Header.Values(signedRequestAlgorithmHeader)) > 0
 }
 
 // signedRequest unwraps the opt-in representation on supported routes only.
@@ -59,9 +62,25 @@ func signedRequest(next http.HandlerFunc) http.HandlerFunc {
 
 			return
 		}
+		algorithm := signaturepb.Algorithm_ALGORITHM_ED25519
+		if len(r.Header.Values(signedRequestAlgorithmHeader)) > 0 {
+			value, err := signingHeader(r, signedRequestAlgorithmHeader)
+			if err != nil {
+				writeBadRequest(w, "INVALID_REQUEST", err)
+
+				return
+			}
+			number, err := strconv.ParseInt(value, 10, 32)
+			if err != nil || number < 0 || value != strconv.FormatInt(number, 10) || !signing.Supported(signaturepb.Algorithm(number)) {
+				writeBadRequest(w, "INVALID_REQUEST", errors.New("unsupported "+signedRequestAlgorithmHeader))
+
+				return
+			}
+			algorithm = signaturepb.Algorithm(number)
+		}
 		signature, err := base64.StdEncoding.Strict().DecodeString(encodedSignature)
-		if err != nil || len(signature) != ed25519.SignatureSize {
-			writeBadRequest(w, "INVALID_REQUEST", errors.New(signedRequestSignatureHeader+" must be a standard-base64 Ed25519 signature (64 bytes)"))
+		if err != nil || !signing.ValidSignature(algorithm, signature) {
+			writeBadRequest(w, "INVALID_REQUEST", errors.New(signedRequestSignatureHeader+" must be a standard-base64 signature valid for the selected algorithm"))
 
 			return
 		}
@@ -86,7 +105,7 @@ func signedRequest(next http.HandlerFunc) http.HandlerFunc {
 
 		// Only the transport representation changes: admission receives the same
 		// envelope and original payload bytes as a signed gRPC Apply request.
-		envelope := &signaturepb.SignedApplyBatch{KeyId: keyID, Signature: signature, Payload: payload}
+		envelope := &signaturepb.SignedApplyBatch{KeyId: keyID, Signature: signature, Payload: payload, Algorithm: algorithm}
 		r = r.WithContext(context.WithValue(r.Context(), signedRequestContextKey{}, envelope))
 		r.Body = io.NopCloser(bytes.NewReader(request))
 		next(w, r)

@@ -1048,6 +1048,7 @@ func (m *RegisteredSigningKeyLog) CloneVT() *RegisteredSigningKeyLog {
 	r := new(RegisteredSigningKeyLog)
 	r.KeyId = m.KeyId
 	r.ParentKeyId = m.ParentKeyId
+	r.Algorithm = m.Algorithm
 	if rhs := m.PublicKey; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -1093,6 +1094,7 @@ func (m *SigningKey) CloneVT() *SigningKey {
 	r := new(SigningKey)
 	r.KeyId = m.KeyId
 	r.ParentKeyId = m.ParentKeyId
+	r.Algorithm = m.Algorithm
 	if rhs := m.PublicKey; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -11054,6 +11056,9 @@ func (this *RegisteredSigningKeyLog) EqualVT(that *RegisteredSigningKeyLog) bool
 	if this.ParentKeyId != that.ParentKeyId {
 		return false
 	}
+	if this.Algorithm != that.Algorithm {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -11105,6 +11110,9 @@ func (this *SigningKey) EqualVT(that *SigningKey) bool {
 		return false
 	}
 	if this.ParentKeyId != that.ParentKeyId {
+		return false
+	}
+	if this.Algorithm != that.Algorithm {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -26453,6 +26461,11 @@ func (m *RegisteredSigningKeyLog) MarshalToSizedBufferVT(dAtA []byte) (int, erro
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.Algorithm != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Algorithm))
+		i--
+		dAtA[i] = 0x20
+	}
 	if len(m.ParentKeyId) > 0 {
 		i -= len(m.ParentKeyId)
 		copy(dAtA[i:], m.ParentKeyId)
@@ -26555,6 +26568,11 @@ func (m *SigningKey) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.Algorithm != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Algorithm))
+		i--
+		dAtA[i] = 0x20
 	}
 	if len(m.ParentKeyId) > 0 {
 		i -= len(m.ParentKeyId)
@@ -46113,6 +46131,9 @@ func (m *RegisteredSigningKeyLog) SizeVT() (n int) {
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
+	if m.Algorithm != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.Algorithm))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -46154,6 +46175,9 @@ func (m *SigningKey) SizeVT() (n int) {
 	l = len(m.ParentKeyId)
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.Algorithm != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.Algorithm))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -59801,6 +59825,25 @@ func (m *RegisteredSigningKeyLog) UnmarshalVT(dAtA []byte) error {
 			}
 			m.ParentKeyId = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Algorithm", wireType)
+			}
+			m.Algorithm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Algorithm |= signaturepb.Algorithm(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -60065,6 +60108,25 @@ func (m *SigningKey) UnmarshalVT(dAtA []byte) error {
 			}
 			m.ParentKeyId = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Algorithm", wireType)
+			}
+			m.Algorithm = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Algorithm |= signaturepb.Algorithm(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

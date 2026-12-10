@@ -66,6 +66,39 @@ them. Compare source and restored values after non-empty post-first-checkpoint
 work, including later update/delete/recreate paths as relevant. Check future
 admission or query behavior when a wrong restored value could remain latent.
 
+### Signing-key format and recovery
+
+Every signing key uses the `SubGlobSigningKey` row, which frames the algorithm,
+complete public key and parent key ID. The audit must compare all three fields,
+including the full key bytes. Current admission accepts only Ed25519; a test
+may apply a synthetic nonzero-algorithm order through the FSM to exercise the
+future persisted format without making that algorithm available to clients.
+
+For restore evidence, register a framed key and take a first checkpoint.
+Commit a revocation and replacement with distinct key bytes, then publish a
+second checkpoint to the same destination. Restore the second checkpoint through
+a production entry point. Compare the source and restored key IDs, algorithms,
+complete public-key bytes, and parent IDs. Run `CheckStore` separately on the
+restored store to corroborate the audit history; it is not a restore activation
+gate. Replay the committed registration and revocation orders and compare the
+resulting key state and audit evidence with uninterrupted execution. Test that
+unsupported algorithms remain unavailable for new admission.
+
+Committed-history replay binds the algorithm number in every signed audit
+entry's sub-payload, including zero for Ed25519. Compare source and restored
+audit evidence under that single schema-4 preimage. An older persisted store
+must be rejected at boot without rewriting its key rows or audit history, and
+restore finalization must reject its checkpoint before preparation or publication.
+Normal startup must also reject a finalized restore with a missing
+`RESTORED` marker or a marker without a matching storage schema. The source
+configuration was already removed from the checkpoint. Startup must check the
+marker before adopting the seed checkpoint and must refuse to stamp a live copy
+of that checkpoint unless it has the marker or an existing valid configuration.
+
+Recovery and listing read one signing-key prefix. A malformed row is reported
+and skipped; the checker reports it as an integrity error. This behavior does
+not make altered storage a supported recovery input.
+
 ## Dynamic checks and ownership
 
 The manifest lists required adversarial questions and dynamic checks. Prefer

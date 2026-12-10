@@ -166,6 +166,14 @@ func TestVerifyResponseSignature_InvalidSignatureLength(t *testing.T) {
 	require.Contains(t, err.Error(), "invalid response signature length")
 }
 
+func TestVerifyResponseSignature_RejectsUnknownAlgorithm(t *testing.T) {
+	t.Parallel()
+	signer := NewResponseSigner(make([]byte, ed25519.SeedSize))
+	sig := signer.SignLog(&commonpb.Log{Sequence: 1})
+	sig.Algorithm = signaturepb.Algorithm(1)
+	require.ErrorIs(t, VerifyResponseSignature(sig, signer.PublicKey()), ErrUnsupportedAlgorithm)
+}
+
 func TestLoadPublicKeyFromFile_WrongSize(t *testing.T) {
 	t.Parallel()
 

@@ -23,6 +23,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -701,12 +702,12 @@ func (s *scopeImpl) PutReverted(key domain.TransactionKey, reverted bool) {
 	s.reverted[string(key.Bytes())] = reverted
 }
 
-func (s *scopeImpl) AddSigningKey(_ string, _ []byte, _ string) {}
-func (s *scopeImpl) HasSigningKey(_ string) bool                { return false }
-func (s *scopeImpl) RemoveSigningKey(_ string)                  {}
-func (s *scopeImpl) GetSigningKeyChildren(_ string) []string    { return nil }
-func (s *scopeImpl) SetRequireSignatures(_ bool)                {}
-func (s *scopeImpl) SetMaintenanceMode(_ bool)                  {}
+func (s *scopeImpl) AddSigningKey(_ string, _ signaturepb.Algorithm, _ []byte, _ string) {}
+func (s *scopeImpl) HasSigningKey(_ string) bool                                         { return false }
+func (s *scopeImpl) RemoveSigningKey(_ string)                                           {}
+func (s *scopeImpl) GetSigningKeyChildren(_ string) []string                             { return nil }
+func (s *scopeImpl) SetRequireSignatures(_ bool)                                         {}
+func (s *scopeImpl) SetMaintenanceMode(_ bool)                                           {}
 
 // Replay applies the same orders the FSM applied, so it needs the same
 // committed policy: apply reads the metadata ceilings from it.

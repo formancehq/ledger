@@ -2,6 +2,8 @@ package bootstrap
 
 import (
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -28,6 +30,53 @@ func newTestStore(t *testing.T) *dal.Store {
 	})
 
 	return store
+}
+
+func TestValidateRestoredStorageSchema(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name        string
+		schema      uint32
+		markerJSON  string
+		noMarker    bool
+		errContains string
+	}{
+		{name: "fresh directory", noMarker: true},
+		{name: "current restore", schema: CurrentStorageSchemaVersion},
+		{
+			name:        "legacy finalized restore",
+			markerJSON:  `{"lastAppliedIndex":12,"lastAppliedTimestamp":34}`,
+			errContains: "RESTORED marker has no storage schema version",
+		},
+		{name: "older restore", schema: CurrentStorageSchemaVersion - 1, errContains: "is too old"},
+		{name: "newer restore", schema: CurrentStorageSchemaVersion + 1, errContains: "downgrade not supported"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dataDir := t.TempDir()
+			switch {
+			case tt.markerJSON != "":
+				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "RESTORED"), []byte(tt.markerJSON), 0o600))
+			case !tt.noMarker:
+				published, err := node.WriteRestoredMarker(dataDir, node.RestoredMarker{
+					LastAppliedIndex:     12,
+					StorageSchemaVersion: tt.schema,
+				})
+				require.NoError(t, err)
+				require.True(t, published)
+			}
+
+			err := validateRestoredStorageSchema(dataDir)
+			if tt.errContains != "" {
+				require.ErrorContains(t, err, tt.errContains)
+
+				return
+			}
+
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestValidateOrPersistConfig_FirstBoot(t *testing.T) {
@@ -150,7 +199,7 @@ func TestValidateOrPersistConfig_ForceOverride(t *testing.T) {
 	require.Equal(t, "cluster-b", persisted.GetClusterId())
 }
 
-func TestValidateOrPersistConfig_SchemaVersionBackfill(t *testing.T) {
+func TestValidateOrPersistConfig_RejectsUnversionedStorageWithoutMutation(t *testing.T) {
 	t.Parallel()
 	store := newTestStore(t)
 	logger := logging.Testing()
@@ -169,32 +218,44 @@ func TestValidateOrPersistConfig_SchemaVersionBackfill(t *testing.T) {
 	}
 	err := ValidateOrPersistConfig(store, cfg, logger, false)
 
-	if CurrentStorageSchemaVersion > 1 {
-		// A pre-versioning store is a v1 store. Once the binary requires a
-		// newer schema, that store must be rejected as too-old (never
-		// silently upgraded) — but the version-0 → version-1 backfill must
-		// still have been persisted first.
-		require.Error(t, err)
-
-		var schemaErr *SchemaVersionError
-		require.ErrorAs(t, err, &schemaErr)
-		require.False(t, schemaErr.Downgrade)
-		require.Equal(t, uint32(1), schemaErr.Persisted)
-		require.Equal(t, CurrentStorageSchemaVersion, schemaErr.Current)
-
-		persisted, err := LoadPersistedConfig(store)
-		require.NoError(t, err)
-		require.Equal(t, uint32(1), persisted.GetStorageSchemaVersion())
-
-		return
-	}
-
-	// Version 1 == current: backfill to version 1 and succeed.
-	require.NoError(t, err)
+	var schemaErr *SchemaVersionError
+	require.ErrorAs(t, err, &schemaErr)
+	require.False(t, schemaErr.Downgrade)
+	require.Zero(t, schemaErr.Persisted)
+	require.Equal(t, CurrentStorageSchemaVersion, schemaErr.Current)
 
 	persisted, err := LoadPersistedConfig(store)
 	require.NoError(t, err)
-	require.Equal(t, uint32(1), persisted.GetStorageSchemaVersion())
+	require.Zero(t, persisted.GetStorageSchemaVersion())
+}
+
+func TestValidateOrPersistConfig_RejectsSchemaThreeSigningHistory(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	cfg := Config{RaftConfig: node.NodeConfig{NodeID: 1}, ClusterID: "test"}
+	key := []byte{dal.ZoneGlobal, dal.SubGlobSigningKey, 'k'}
+	oldRow := []byte{0x42, 0x43, 0x44}
+	batch := store.OpenWriteSession()
+	require.NoError(t, SavePersistedConfig(batch, &commonpb.PersistedConfig{
+		NodeId: 1, ClusterId: "test", StorageSchemaVersion: 3,
+	}))
+	require.NoError(t, batch.SetBytes(key, oldRow))
+	require.NoError(t, batch.Commit())
+
+	for _, force := range []bool{false, true} {
+		err := ValidateOrPersistConfig(store, cfg, logging.Testing(), force)
+		var schemaErr *SchemaVersionError
+		require.ErrorAs(t, err, &schemaErr)
+		require.Equal(t, uint32(3), schemaErr.Persisted)
+		require.Equal(t, CurrentStorageSchemaVersion, schemaErr.Current)
+		persisted, err := LoadPersistedConfig(store)
+		require.NoError(t, err)
+		require.Equal(t, uint32(3), persisted.GetStorageSchemaVersion())
+		value, closer, err := store.Get(key)
+		require.NoError(t, err)
+		require.Equal(t, oldRow, value)
+		require.NoError(t, closer.Close())
+	}
 }
 
 func TestValidateOrPersistConfig_SchemaVersionTooNew(t *testing.T) {

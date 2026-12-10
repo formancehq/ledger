@@ -95,6 +95,23 @@ func ScanLatestCheckpointID(dataDir string) (latestID uint64, found bool, err er
 	return latestID, found, nil
 }
 
+// PendingRestoreCheckpoint reports whether normal startup would seed the live
+// store from checkpoint 0. An existing live store or its rollback copy wins
+// over a checkpoint, just as in NewStore.
+func PendingRestoreCheckpoint(dataDir string) (bool, error) {
+	for _, name := range []string{liveDir, liveDiscardDir} {
+		if _, err := os.Stat(filepath.Join(dataDir, name)); err == nil {
+			return false, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, fmt.Errorf("checking %s directory: %w", name, err)
+		}
+	}
+
+	id, found, err := ScanLatestCheckpointID(dataDir)
+
+	return found && id == 0, err
+}
+
 // ValidateFreshRestoreTarget reports whether dataDir is safe to restore into,
 // reclaiming the one tolerable leftover. A restore stages a checkpoint and a
 // RESTORED marker; the next boot aligns the new raft log's WAL snapshot with
@@ -278,10 +295,14 @@ const (
 
 // Global and cluster-persistent sub-prefixes. Existing sub-prefix numbers are
 // retained; the zone byte determines their restore lifetime.
+// CurrentStorageSchemaVersion fences the signing-key row and audit hash format.
+const CurrentStorageSchemaVersion uint32 = 4
+
 const (
-	SubGlobLastAppliedIndex      byte = 0x01
-	SubGlobLastAppliedTimestamp  byte = 0x02
-	SubGlobLedgerInfo            byte = 0x03
+	SubGlobLastAppliedIndex     byte = 0x01
+	SubGlobLastAppliedTimestamp byte = 0x02
+	SubGlobLedgerInfo           byte = 0x03
+	// SubGlobSigningKey stores one length-framed algorithm, public key and parent.
 	SubGlobSigningKey            byte = 0x04
 	SubGlobSigningConfig         byte = 0x05
 	SubGlobSinkCursor            byte = 0x06

@@ -10,11 +10,74 @@ Signing is **optional by default** and can be made mandatory cluster-wide via `s
 
 **Ed25519** throughout. Public keys are 32 B, private seeds are 32 B, signatures are 64 B. The `internal/domain/crypto/signing` package wraps Go's stdlib `crypto/ed25519` — no custom curve work.
 
+### Algorithm selection and compatibility
+
+`signature.Algorithm` currently has one implemented value: `ALGORITHM_ED25519 = 0`. `SignedApplyBatch`, `SignedLog`, and `RegisterSigningKeyRequest` carry algorithm fields. The corresponding internal order and registration log carry the same field. The in-memory key store binds each key ID to its algorithm and bytes; admission rejects an envelope whose algorithm differs from its registered key. `signing.verifierFor` centralizes algorithm-specific key length, signature length, and verification. Clients may request a response-signature algorithm through `ApplyRequest.response_signature_algorithm`; zero selects Ed25519. Discovery lists available signing keys only in `response_signing_keys`.
+
+Code inside the Ledger module can use `actions.SignBatch` for Ed25519. This Go
+helper uses `internal/proto` types and is not importable by external Go clients.
+External clients use published protobuf bindings and sign the exact serialized
+`ApplyBatch` bytes. The module-local `signing.SignWith` checks its compiled
+verifier registry and the signature length; it is currently reached through the
+Ed25519 `signing.Sign` helper. External clients must bind the algorithm they
+request to the returned envelope. The CLI still loads Ed25519 seeds; adding
+another algorithm will require its key provisioning and CLI representation.
+
+Admission rejects an unsupported key-registration algorithm before Raft. Request verification rejects an unsupported envelope algorithm before checking the signature. The public Apply handler rejects an unsupported response algorithm before execution. A client asking for a future algorithm must also require a signed response and verify the returned envelope's algorithm. There is no fallback from an unsupported algorithm to Ed25519.
+
+This signing format requires a stopped upgrade to a fresh schema-4 store. An
+older server cannot be used to negotiate algorithm support, and no nonzero
+algorithm is enabled by this change. Future algorithms require their own
+verifier and deterministic apply behavior across every voter before admission.
+
+HTTP signed requests accept an optional `Formance-Signature-Algorithm` decimal
+enum header. Absence or `0` preserves Ed25519; an unsupported value is rejected
+before admission, and the signature length follows the selected verifier. The
+header alone selects the signed representation, so it cannot be ignored as an
+ordinary unsigned request. A future nonzero algorithm needs a server upgrade
+before HTTP clients send its header. Clients must verify the server's selected
+algorithm rather than relying on the header as proof of negotiation.
+
+A future client registering a nonzero-algorithm key should check the returned
+`RegisteredSigningKeyLog.algorithm` before trusting the registration. The same
+rule applies to requested response algorithms. Current admission rejects every
+nonzero registration algorithm. Once `StrictSigningKeyCreate` is active, Raft
+apply rejects registration of any active key ID, regardless of algorithm,
+including a duplicate staged earlier in the same batch. A durable historical
+key-ID reuse fence is required if key IDs must remain unique after revocation.
+
+This change does **not** enable another algorithm. Every key, including Ed25519,
+uses `SubGlobSigningKey` with a versioned, length-framed algorithm, complete
+public key and parent ID. Recovery and listing read only this format, retain
+unknown algorithm bytes without authorizing their use, and report malformed
+rows to the checker. The checker compares algorithm and bytes against audited
+registration orders. Checkpoint backups preserve these rows and their audit
+history together; incremental export replay is no longer supported.
+
+The audit signature payload is the length-prefixed key ID, signature and payload,
+followed by the algorithm's four-byte number, including zero for Ed25519. Every
+signed proposal uses this one preimage; there is no signing-specific capability
+marker. Registrations retain their public key and algorithm in the audit log
+after revocation. Verifiers must retain each algorithm's verification
+implementation for the full audit retention period of this schema.
+
+Schema 4 rejects older stores at boot without migrating or rewriting them. An
+older binary also rejects schema 4, so rollback on the same volumes is not
+supported. A future nonzero algorithm still needs its verifier and signer,
+client/SDK/CLI support, key provisioning, a consensus-safe rollout boundary,
+and size, latency and retention benchmarks.
+
+Server response signatures are node-local response artifacts. Ledger does not
+persist their signing keys or those envelopes in the audit history. A client
+retaining a response as evidence must retain the trusted server public key and
+the original signed envelope. Request-batch audit proofs follow the retained
+registration history described above.
+
 ## What is signed
 
 ### Request signature: the whole batch, opaque
 
-The client builds an `ApplyBatch` (the ordered requests, their skippable reasons, and the batch idempotency key), serializes it once, and signs those exact bytes. Go clients can use `actions.SignBatch`. The resulting `SignedApplyBatch{key_id, signature, payload}` retains the original serialized payload; admission verifies those bytes before trusting their decoded contents. HTTP first decodes the payload for an untrusted semantic comparison, as described below; that comparison never authenticates it.
+The client builds an `ApplyBatch` (the ordered requests, their skippable reasons, and the batch idempotency key), serializes it once, and signs those exact bytes. Code inside the Ledger module can use `actions.SignBatch`; external clients use published protobuf bindings. The resulting `SignedApplyBatch{key_id, signature, payload}` retains the original serialized payload; admission verifies those bytes before trusting their decoded contents. HTTP first decodes the payload for an untrusted semantic comparison, as described below; that comparison never authenticates it.
 
 Two consequences:
 
@@ -33,15 +96,16 @@ headers cannot authenticate those bytes. Ordinary unsigned REST bodies remain
 available when signing is optional.
 
 HTTP transaction mutations use `Content-Type: application/json`, including MIME
-parameters. Either signing header activates the signed representation, even
-with an empty value; without either header the ordinary unsigned REST body is
+parameters. Any of the key ID, signature or algorithm headers activates the
+signed representation, even with an empty value; when none is present the ordinary unsigned REST body is
 used. The signed wrapper contains
 `request` (the legacy JSON body, or null for transaction metadata DELETE) and
 `payload` (standard-base64 exact protobuf batch bytes). The
 `Formance-Signing-Key-Id` and `Formance-Signature` headers carry the key ID and
-standard-base64 Ed25519 signature. Both headers are required exactly once and
-must be nonempty; the signature decodes to 64 bytes. The adapter assembles the
-existing `SignedApplyBatch{key_id, signature, payload}` from those inputs. The
+standard-base64 Ed25519 signature. Those two headers are required exactly once
+and must be nonempty; the optional algorithm header is absent or `0` for Ed25519.
+The signature length follows the selected algorithm (64 bytes for Ed25519).
+The adapter assembles the existing `SignedApplyBatch` from those inputs. The
 supported routes and client recipe are documented in
 [HTTP request signing](../../../../ops/signing.md#http-request-signing).
 
@@ -55,8 +119,9 @@ admission's key lookup and Ed25519 verification authenticate it. No HTTP signing
 key cache or alternative verifier is introduced. JWT scopes and caller attribution
 remain separate requirements.
 
-Malformed, missing, empty or repeated signing headers, invalid base64 and invalid
-signature length reject with 400 before admission. Either signing header with
+Malformed, missing, empty or repeated required headers, malformed, repeated or
+unsupported algorithm values, invalid base64 and invalid signature length reject
+with 400 before admission. Any signing header with
 a non-JSON or missing content type, or on an unsupported route, rejects with
 415; a signing attempt cannot silently become unsigned.
 
@@ -105,9 +170,9 @@ The signature is propagated all the way into the audit chain:
 
 - `Proposal.Signature` carries the client's signature.
 - The header payload that gets hashed by `BuildHashedHeaderPayload` includes the signature (see [audit-chain.md](../checker/audit-chain.md)).
-- The signature ends up on each `Log` produced by the proposal as well, so an auditor reading a single log row can re-verify it independently against the client's public key.
+- `AuditEntry.signature` retains the original signed batch; `AuditItem` relates its orders to log sequences. An auditor needs the audit entry and historical registration to verify a log's client provenance.
 
-This means tampering with a stored `Log.Signature` is detectable by the checker — it would break the audit-chain hash, not just the signature.
+The client batch signature is not copied into each `Log` row. A `Log.response_signature`, when present, is a separate node-local response proof and is excluded from the persisted audit hash.
 
 ## Key management
 
@@ -117,10 +182,10 @@ Public keys and signing config live under Pebble zone `Global`:
 
 | Sub | Content |
 |-----|---------|
-| `SubSigningKey` | Public key entries (per key ID, parent, status). |
-| `SubSigningConfig` | Cluster-wide signing config (`require_signatures`, etc.). |
+| `SubGlobSigningKey` | Versioned algorithm, complete public key and parent per active key ID. |
+| `SubGlobSigningConfig` | Cluster-wide `require_signatures` flag. |
 
-An in-memory `KeyStore` mirrors the on-disk rows for hot lookups during admission. The mirror is rebuilt on boot by replaying the relevant log range.
+An in-memory `KeyStore` mirrors the on-disk rows for hot lookups during admission. Recovery reads the single key prefix; checkpoint-only cross-cluster restore carries its rows and audit history.
 
 ### Lifecycle
 
