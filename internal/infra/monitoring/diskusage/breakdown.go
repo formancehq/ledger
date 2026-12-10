@@ -36,7 +36,10 @@ func (b Breakdown) SumCategories() uint64 {
 	return sum
 }
 
-type inodeKey struct{ device, number uint64 }
+type inodeKey struct {
+	device any
+	number uint64
+}
 type inodeValue struct {
 	category string
 	bytes    uint64
@@ -121,8 +124,8 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 			return nil
 		}
 		category := breakdownCategory(rel, readRel)
-		key := inodeKey{uint64(stat.Dev), stat.Ino} // #nosec G115 -- Device ID is an opaque identity; signed bit patterns remain distinct.
-		bytes := uint64(stat.Blocks) * 512          // #nosec G115 -- negative values are rejected above.
+		key := inodeKey{stat.Dev, stat.Ino}
+		bytes := uint64(stat.Blocks) * 512 // #nosec G115 -- negative values are rejected above.
 		if previous, exists := seen[key]; exists {
 			if _, counted := shared[key]; !counted {
 				b.SharedInodes++
