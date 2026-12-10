@@ -49,7 +49,9 @@ func TestBuildCreateArgs_NormalMode(t *testing.T) {
 	r := newTestLedgerReconciler()
 	ledger := newLedger("test-ledger", "default", "my-service", "orders")
 
-	args, err := r.buildCreateArgs(context.Background(), ledger)
+	argsInvocation, err := r.buildCreateInvocation(context.Background(), ledger)
+
+	args := argsInvocation.Args
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ledgers", "create", "--", "orders"}, args)
 }
@@ -61,7 +63,9 @@ func TestBuildCreateArgs_NormalModeExplicit(t *testing.T) {
 	ledger := newLedger("test-ledger", "default", "my-service", "orders")
 	ledger.Spec.Mode = "normal"
 
-	args, err := r.buildCreateArgs(context.Background(), ledger)
+	argsInvocation, err := r.buildCreateInvocation(context.Background(), ledger)
+
+	args := argsInvocation.Args
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ledgers", "create", "--", "orders"}, args)
 }
@@ -77,7 +81,7 @@ func TestBuildCreateArgs_MirrorMissingSource(t *testing.T) {
 	ledger := newLedger("test", "default", "cluster", "ledger1")
 	ledger.Spec.Mode = "mirror"
 
-	_, err := r.buildCreateArgs(context.Background(), ledger)
+	_, err := r.buildCreateInvocation(context.Background(), ledger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "mirrorSource is required")
 }
@@ -90,7 +94,7 @@ func TestBuildCreateArgs_MirrorNoHTTPOrPostgres(t *testing.T) {
 	ledger.Spec.Mode = "mirror"
 	ledger.Spec.MirrorSource = &ledgerv1alpha1.MirrorSourceSpec{}
 
-	_, err := r.buildCreateArgs(context.Background(), ledger)
+	_, err := r.buildCreateInvocation(context.Background(), ledger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must specify either http or postgres")
 }
@@ -111,7 +115,9 @@ func TestBuildCreateArgs_MirrorHTTPBasic(t *testing.T) {
 		},
 	}
 
-	args, err := r.buildCreateArgs(context.Background(), ledger)
+	argsInvocation, err := r.buildCreateInvocation(context.Background(), ledger)
+
+	args := argsInvocation.Args
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"ledgers", "create",
@@ -137,7 +143,9 @@ func TestBuildCreateArgs_MirrorHTTPWithOptions(t *testing.T) {
 		},
 	}
 
-	args, err := r.buildCreateArgs(context.Background(), ledger)
+	argsInvocation, err := r.buildCreateInvocation(context.Background(), ledger)
+
+	args := argsInvocation.Args
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"ledgers", "create",
@@ -175,7 +183,9 @@ func TestBuildCreateArgs_MirrorHTTPWithRewriteRules(t *testing.T) {
 		},
 	}
 
-	args, err := r.buildCreateArgs(context.Background(), ledger)
+	argsInvocation, err := r.buildCreateInvocation(context.Background(), ledger)
+
+	args := argsInvocation.Args
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"ledgers", "create",
@@ -204,7 +214,9 @@ func TestBuildCreateArgs_MirrorHTTPWithAssetMappings(t *testing.T) {
 		},
 	}
 
-	args, err := r.buildCreateArgs(context.Background(), ledger)
+	argsInvocation, err := r.buildCreateInvocation(context.Background(), ledger)
+
+	args := argsInvocation.Args
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"ledgers", "create",
@@ -254,7 +266,9 @@ func TestBuildCreateArgs_MirrorPostgresWithRewriteRules(t *testing.T) {
 		},
 	}
 
-	args, err := r.buildCreateArgs(context.Background(), ledger)
+	argsInvocation, err := r.buildCreateInvocation(context.Background(), ledger)
+
+	args := argsInvocation.Args
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"ledgers", "create",
@@ -298,7 +312,9 @@ func TestBuildCreateArgs_MirrorHTTPWithOAuth2(t *testing.T) {
 		},
 	}
 
-	args, err := r.buildCreateArgs(context.Background(), ledger)
+	argsInvocation, err := r.buildCreateInvocation(context.Background(), ledger)
+
+	args := argsInvocation.Args
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"ledgers", "create",
@@ -335,7 +351,7 @@ func TestBuildCreateArgs_MirrorHTTPOAuth2SecretMissing(t *testing.T) {
 		},
 	}
 
-	_, err := r.buildCreateArgs(context.Background(), ledger)
+	_, err := r.buildCreateInvocation(context.Background(), ledger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reading OAuth2 client secret")
 }
@@ -374,7 +390,9 @@ func TestBuildCreateArgs_MirrorPostgresPassword(t *testing.T) {
 		},
 	}
 
-	args, err := r.buildCreateArgs(context.Background(), ledger)
+	argsInvocation, err := r.buildCreateInvocation(context.Background(), ledger)
+
+	args := argsInvocation.Args
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"ledgers", "create",
@@ -415,7 +433,9 @@ func TestBuildCreateArgs_MirrorPostgresPasswordSpecialChars(t *testing.T) {
 		},
 	}
 
-	args, err := r.buildCreateArgs(context.Background(), ledger)
+	argsInvocation, err := r.buildCreateInvocation(context.Background(), ledger)
+
+	args := argsInvocation.Args
 	require.NoError(t, err)
 	// Port and SSLMode fall back to their defaults (5432, require).
 	assert.Contains(t, args, "--mirror-dsn")
@@ -439,7 +459,9 @@ func TestBuildCreateArgs_MirrorPostgresAWSIAMAuth(t *testing.T) {
 		},
 	}
 
-	args, err := r.buildCreateArgs(context.Background(), ledger)
+	argsInvocation, err := r.buildCreateInvocation(context.Background(), ledger)
+
+	args := argsInvocation.Args
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"ledgers", "create",
@@ -469,7 +491,9 @@ func TestBuildCreateArgs_MirrorPostgresAWSIAMAuthWithAssumeRole(t *testing.T) {
 		},
 	}
 
-	args, err := r.buildCreateArgs(context.Background(), ledger)
+	argsInvocation, err := r.buildCreateInvocation(context.Background(), ledger)
+
+	args := argsInvocation.Args
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"ledgers", "create",
@@ -496,7 +520,7 @@ func TestBuildCreateArgs_MirrorPostgresMissingAuth(t *testing.T) {
 		},
 	}
 
-	_, err := r.buildCreateArgs(context.Background(), ledger)
+	_, err := r.buildCreateInvocation(context.Background(), ledger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "passwordFrom or awsIamAuth must be set")
 }
@@ -522,7 +546,7 @@ func TestBuildCreateArgs_MirrorPostgresBothAuthRejected(t *testing.T) {
 		},
 	}
 
-	_, err := r.buildCreateArgs(context.Background(), ledger)
+	_, err := r.buildCreateInvocation(context.Background(), ledger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "mutually exclusive")
 }
@@ -545,7 +569,7 @@ func TestBuildCreateArgs_MirrorPostgresPasswordSecretMissing(t *testing.T) {
 		},
 	}
 
-	_, err := r.buildCreateArgs(context.Background(), ledger)
+	_, err := r.buildCreateInvocation(context.Background(), ledger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reading Postgres password secret")
 }

@@ -77,7 +77,10 @@ func TestLedgerctlCommand_TLSModes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			cmd := ledgerctlCommand(serverAddr, tt.tlsMode, "store", "backup")
+			cmd := mustLedgerctlCommand(t, serverAddr, tt.tlsMode, ledgerctlInvocation{
+				Args:   []string{"store", "backup"},
+				Scopes: []string{"ledger:WriteCluster"},
+			})
 			require.Equal(t, []string{"/bin/sh", "-c"}, cmd[:2], "command must be wrapped in sh -c")
 			shell := cmd[2]
 
@@ -98,9 +101,102 @@ func TestLedgerctlCommand_TLSModes(t *testing.T) {
 	}
 }
 
-func TestLedgerctlCommandUsesManagedCredentialScopes(t *testing.T) {
-	cmd := ledgerctlCommand("addr:8888", tlsModeDisabled, "ledgers", "create", "example")
-	require.Contains(t, cmd[2], "--scopes "+strings.Join(operatorCredentialScopes, ",")+" --expiration")
+func mustLedgerctlCommand(t *testing.T, serverAddr, tlsMode string, invocation ledgerctlInvocation) []string {
+	t.Helper()
+	command, err := ledgerctlCommand(serverAddr, tlsMode, invocation)
+	require.NoError(t, err)
+
+	return command
+}
+
+// tokenScopes returns the scopes that the generated shell asks
+// "ledgerctl auth generate-token" to claim.
+func tokenScopes(t *testing.T, shell string) []string {
+	t.Helper()
+	_, rest, found := strings.Cut(shell, " --scopes ")
+	require.True(t, found, "command mints no token: %s", shell)
+	list, _, found := strings.Cut(rest, " --expiration")
+	require.True(t, found, "malformed token request: %s", shell)
+
+	return strings.Split(list, ",")
+}
+
+// requireTokenScopesWithin fails when the command's token claims a scope that
+// the signing key's allowlist does not grant. A server rejects such a token
+// for every command, not only for the commands that need the extra scope.
+func requireTokenScopesWithin(t *testing.T, shell string, allowlist []string) {
+	t.Helper()
+	for _, scope := range tokenScopes(t, shell) {
+		require.Contains(t, allowlist, scope, "token claims %q outside the key allowlist: %s", scope, shell)
+	}
+}
+
+func TestLedgerctlCommandUsesExplicitScopes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"ledgers", "create", "--mirror-ledger-name", "--index", "--", "orders"}, []string{"ledger:WriteLedger"}},
+		{[]string{"ledgers", "create", "--mirror-ledger-name=--index", "--", "orders"}, []string{"ledger:WriteLedger"}},
+		{[]string{"ledgers", "create", "--mirror-ledger-name", "--index", "--index", "reference", "--", "orders"}, []string{"ledger:WriteLedger", "ledger:WriteIndexes"}},
+		{[]string{"ledgers", "create", "--", "--index"}, []string{"ledger:WriteLedger"}},
+		{[]string{"indexes", "list", "--ledger", "--creation-key-prefix", "--json"}, []string{"ledger:ReadIndexes"}},
+		{[]string{"indexes", "list", "--ledger", "orders", "--json", "--creation-key-prefix", "p"}, []string{"ledger:ReadIndexes", "ledger:ReadAudit"}},
+	} {
+		command := mustLedgerctlCommand(t, "addr:8888", tlsModeDisabled, ledgerctlInvocation{Args: tc.args, Scopes: tc.want})
+		require.Equal(t, tc.want, tokenScopes(t, command[2]), "%v", tc.args)
+	}
+}
+
+// Mirror source ledger names come from the Ledger spec and may look like a
+// flag. Scopes follow the arguments the operator actually builds.
+func TestLedgerctlCreateScopesFollowBuiltArguments(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		indexes *ledgerv1alpha1.LedgerIndexesSpec
+		want    []string
+	}{
+		{name: "no indexes", want: []string{"ledger:WriteLedger"}},
+		{
+			name:    "with indexes",
+			indexes: &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}},
+			want:    []string{"ledger:WriteLedger", "ledger:WriteIndexes"},
+		},
+	} {
+		ledger := newLedger("test", "default", "cluster", "orders")
+		ledger.Spec.Mode = "mirror"
+		ledger.Spec.Indexes = tc.indexes
+		ledger.Spec.MirrorSource = &ledgerv1alpha1.MirrorSourceSpec{
+			LedgerName: "--index",
+			HTTP:       &ledgerv1alpha1.HTTPMirrorSource{BaseURL: "https://source.example.com"},
+		}
+		argsInvocation, err := newTestLedgerReconciler().buildCreateInvocation(context.Background(), ledger)
+		args := argsInvocation.Args
+		require.NoError(t, err, tc.name)
+		require.Contains(t, args, "--index", tc.name)
+
+		require.Equal(t, tc.want, argsInvocation.Scopes, tc.name)
+		command := mustLedgerctlCommand(t, "addr:8888", tlsModeDisabled, argsInvocation)
+		require.Equal(t, tc.want, tokenScopes(t, command[2]), tc.name)
+	}
+}
+
+// A new caller must explicitly declare scopes; missing and unknown grants fail
+// before any command can be executed, including when authentication is disabled.
+func TestLedgerctlCommandRejectsMissingOrUnknownScopes(t *testing.T) {
+	t.Parallel()
+	for _, invocation := range []ledgerctlInvocation{
+		{},
+		{Args: []string{"cluster", "status"}},
+		{Scopes: []string{"ledger:ReadCluster"}},
+		{Args: []string{"cluster", "status"}, Scopes: []string{"ledger:Unknown"}},
+	} {
+		command, err := ledgerctlCommand("addr:8888", tlsModeDisabled, invocation)
+		require.Error(t, err)
+		require.Nil(t, command)
+	}
 }
 
 func TestLedgerctlCommandUsesRC4TokenOnlyWithoutManagedCredential(t *testing.T) {
@@ -126,7 +222,10 @@ fi
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cmd := ledgerctlCommand("addr:8888", tlsModeDisabled, "cluster", "status")
+			cmd := mustLedgerctlCommand(t, "addr:8888", tlsModeDisabled, ledgerctlInvocation{
+				Args:   []string{"cluster", "status"},
+				Scopes: []string{"ledger:ReadCluster"},
+			})
 			// #nosec G204 -- The test executes its own command against a stub ledgerctl.
 			run := exec.Command(cmd[0], cmd[1:]...)
 			run.Dir = dir
@@ -158,7 +257,10 @@ func TestLedgerctlCommand_TerminatorKeepsConnectionFlagsParsed(t *testing.T) {
 	// #nosec G306 -- The stub ledgerctl must be executable by the test process.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ledgerctl"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700))
 
-	cmd := ledgerctlCommand("addr:8888", tlsModeDisabled, "ledgers", "create", "--index", "reference", "--", "--help")
+	cmd := mustLedgerctlCommand(t, "addr:8888", tlsModeDisabled, ledgerctlInvocation{
+		Args:   []string{"ledgers", "create", "--index", "reference", "--", "--help"},
+		Scopes: []string{"ledger:WriteLedger", "ledger:WriteIndexes"},
+	})
 	// #nosec G204 -- The test executes its own command against a stub ledgerctl.
 	run := exec.Command(cmd[0], cmd[1:]...)
 	run.Dir = dir
@@ -383,10 +485,16 @@ func TestLedgerctlExecOutputMissingTLSWorkload(t *testing.T) {
 			// No exec configuration is provided: lookup must fail before reaching exec.
 			if caller == "ledger" {
 				r := &LedgerReconciler{Client: c}
-				output, err = r.ledgerctlExecOutput(context.Background(), tlsModeTestCluster(), 8888, "status")
+				output, err = r.ledgerctlExecOutput(context.Background(), tlsModeTestCluster(), 8888, ledgerctlInvocation{
+					Args:   []string{"cluster", "status"},
+					Scopes: []string{"ledger:ReadCluster"},
+				})
 			} else {
 				r := &ClusterReconciler{Client: c}
-				output, err = r.ledgerctlExecOutput(context.Background(), tlsModeTestCluster(), 8888, "status")
+				output, err = r.ledgerctlExecOutput(context.Background(), tlsModeTestCluster(), 8888, ledgerctlInvocation{
+					Args:   []string{"cluster", "status"},
+					Scopes: []string{"ledger:ReadCluster"},
+				})
 			}
 			require.ErrorContains(t, err, "resolving the StatefulSet of Cluster")
 			require.ErrorIs(t, err, errClusterRuntimeAbsent)

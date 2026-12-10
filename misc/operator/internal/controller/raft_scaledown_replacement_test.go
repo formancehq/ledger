@@ -71,6 +71,7 @@ func TestRaftScaleDownReplacementMembership(t *testing.T) {
 					calls = append(calls, cmd)
 					switch {
 					case strings.Contains(cmd, "'transfer-leader' '1'"):
+						require.Equal(t, []string{"ledger:WriteCluster"}, tokenScopes(t, cmd))
 						require.Len(t, calls, 1)
 						if outcome == "transfer-fails" {
 							return nil, injectedErr
@@ -78,6 +79,7 @@ func TestRaftScaleDownReplacementMembership(t *testing.T) {
 
 						return &execResult{}, nil
 					case strings.Contains(cmd, "'status'"):
+						require.Equal(t, []string{"ledger:ReadCluster"}, tokenScopes(t, cmd))
 						if outcome == "status-fails" {
 							return nil, injectedErr
 						}
@@ -90,6 +92,7 @@ func TestRaftScaleDownReplacementMembership(t *testing.T) {
 
 						return &execResult{Stdout: `{"state":"Leader","nodes":[` + strings.Join(nodes, ",") + `]}`}, nil
 					case strings.Contains(cmd, "'remove-node'"):
+						require.Equal(t, []string{"ledger:WriteCluster"}, tokenScopes(t, cmd))
 						id := 2
 						if strings.Contains(cmd, "'remove-node' '3'") {
 							id = 3

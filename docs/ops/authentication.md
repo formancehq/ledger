@@ -470,6 +470,20 @@ its private signing key to mint short-lived tokens for maintenance commands.
 The credential includes `ledger:ReadAudit` to verify index ownership from
 audit entries and `ledger:ReadAccount` to read the metadata schema when
 reconciling metadata indexes.
+The operator builds each invocation with explicit arguments and scopes. It does
+not infer authorization by parsing CLI arguments or user-supplied values.
+Ledger creation adds `ledger:WriteIndexes` only when it includes initial index
+operations; index attribution reads add `ledger:ReadAudit`. An invocation
+without arguments or scopes, or with a scope outside the operator credential
+allowlist, fails before execution.
+
+Each token claims only the scopes its operation needs, such as
+`ledger:ReadCluster` for `cluster status` or `ledger:WriteCluster` for
+`cluster begin-drain`, not the whole credential scope list. A server loads
+each key's allowed scopes at startup and rejects a token that claims any scope
+outside them. Narrow tokens keep the cluster commands working against Pods
+that loaded an older release's scope list. The operator updates the
+`Credentials` scopes before a stopped upgrade holds the workload.
 The cluster secret is never used as a `ledgerctl` user token. When
 `tls.caSecretKey` is configured, the operator also injects
 `LEDGERCTL_TLS_CA_CERT`; for a plaintext cluster it injects

@@ -638,7 +638,10 @@ func TestDiskUsageSinkAndDrainExecsRefusePodOfAnotherStatefulSet(t *testing.T) {
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sts.DeepCopy()).Build()
 		r := &ClusterReconciler{Client: c, Scheme: scheme, Clientset: clientset}
 
-		_, err := r.ledgerctlExecOutput(ctx, cluster, cluster.Spec.GrpcPort, "events", "list", "--json")
+		_, err := r.ledgerctlExecOutput(ctx, cluster, cluster.Spec.GrpcPort, ledgerctlInvocation{
+			Args:   []string{"events", "list", "--json"},
+			Scopes: []string{"ledger:ReadOps"},
+		})
 
 		require.ErrorIs(t, err, errPodNotOwned)
 		require.ErrorContains(t, err, "uid old-sts-uid")

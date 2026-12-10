@@ -115,9 +115,14 @@ func raftScaleDown(ctx context.Context, cfg *rest.Config, clientset kubernetes.I
 
 	// Transfer leadership to node 1 (pod-0) so the leader is never among the removed nodes.
 	logger.Info("transferring Raft leadership to node 1 before scale-down")
-	result, err := exec(ctx, cfg, clientset, ledger.Namespace, pod0, container,
-		ledgerctlCommand(serverAddr, tlsMode, "cluster", "transfer-leader", strconv.Itoa(int(scaleDownLeaderNodeID))),
-	)
+	transferCommand, err := ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+		Args:   []string{"cluster", "transfer-leader", strconv.Itoa(int(scaleDownLeaderNodeID))},
+		Scopes: []string{"ledger:WriteCluster"},
+	})
+	if err != nil {
+		return err
+	}
+	result, err := exec(ctx, cfg, clientset, ledger.Namespace, pod0, container, transferCommand)
 	if err != nil {
 		// If already leader on node 1, that's fine — check for known benign messages.
 		if result != nil && isAlreadyLeader(result.Stderr) {
@@ -206,7 +211,13 @@ func removeNodeWithExec(ctx context.Context, cfg *rest.Config, clientset kuberne
 	if force {
 		subArgs = append(subArgs, "--force")
 	}
-	args := ledgerctlCommand(serverAddr, tlsMode, subArgs...)
+	args, err := ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+		Args:   subArgs,
+		Scopes: []string{"ledger:WriteCluster"},
+	})
+	if err != nil {
+		return err
+	}
 
 	logger.Info("removing Raft node before scale-down",
 		"nodeID", nodeID,
@@ -267,7 +278,13 @@ func raftNodePresent(ctx context.Context, cfg *rest.Config, clientset kubernetes
 		statusArgs = append(statusArgs, "--node-id", strconv.Itoa(int(scaleDownLeaderNodeID)))
 	}
 	statusArgs = append(statusArgs, "--json")
-	args := ledgerctlCommand(serverAddr, tlsMode, statusArgs...)
+	args, err := ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+		Args:   statusArgs,
+		Scopes: []string{"ledger:ReadCluster"},
+	})
+	if err != nil {
+		return false, err
+	}
 	result, err := exec(ctx, cfg, clientset, namespace, pod0, container, args)
 	if err != nil {
 		return false, fmt.Errorf("executing ledgerctl cluster status: %w", err)
@@ -312,7 +329,22 @@ func raftNodePresent(ctx context.Context, cfg *rest.Config, clientset kubernetes
 // (TLS_MODE env on the running container); when "required" or "optional" the
 // CA cert mounted in the pod is used for server verification, otherwise the
 // connection is plaintext.
-func ledgerctlCommand(serverAddr, tlsMode string, args ...string) []string {
+//
+// The token claims only the scopes the caller declares for the operation,
+// so it stays valid against Pods whose signing-key allowlist predates scopes
+// that this operator adds to its Credentials. Missing scopes and scopes not
+// granted by the operator Credentials are rejected before execution.
+func ledgerctlCommand(serverAddr, tlsMode string, invocation ledgerctlInvocation) ([]string, error) {
+	if len(invocation.Args) == 0 || len(invocation.Scopes) == 0 {
+		return nil, errors.New("ledgerctl invocation requires arguments and explicit token scopes")
+	}
+	for _, scope := range invocation.Scopes {
+		if !slices.Contains(operatorCredentialScopes, scope) {
+			return nil, fmt.Errorf("token scope %q is not granted by operator Credentials", scope)
+		}
+	}
+	args, scopes := invocation.Args, invocation.Scopes
+
 	// Wrap each caller-supplied arg in single quotes so shell metacharacters
 	// surfaced from CRD fields (e.g. mirror-aws-iam-region, mirror-dsn) or
 	// Kubernetes Secrets (e.g. operator-built DSN carrying a passwordFrom
@@ -334,13 +366,13 @@ func ledgerctlCommand(serverAddr, tlsMode string, args ...string) []string {
 
 	// TODO(rc.6): remove the LEDGERCTL_AUTH_TOKEN fallback after every supported
 	// cluster has crossed the rc.4 to rc.5 stopped boundary.
-	cmd := otelExecPrologue + fmt.Sprintf(`if [ -n "${OPERATOR_SIGNING_KEY:-}" ]; then OPERATOR_AUTH_TOKEN="$(./ledgerctl auth generate-token --signing-key "$OPERATOR_SIGNING_KEY" --key-id "$OPERATOR_SIGNING_KEY_ID" --subject ledger-operator --scopes %s --expiration 5m)"; fi; `, strings.Join(operatorCredentialScopes, ",")) + fmt.Sprintf(`./ledgerctl %s --server "%s" %s --auth-token "${OPERATOR_AUTH_TOKEN:-${LEDGERCTL_AUTH_TOKEN:-}}"`,
+	cmd := otelExecPrologue + fmt.Sprintf(`if [ -n "${OPERATOR_SIGNING_KEY:-}" ]; then OPERATOR_AUTH_TOKEN="$(./ledgerctl auth generate-token --signing-key "$OPERATOR_SIGNING_KEY" --key-id "$OPERATOR_SIGNING_KEY_ID" --subject ledger-operator --scopes %s --expiration 5m)"; fi; `, strings.Join(scopes, ",")) + fmt.Sprintf(`./ledgerctl %s --server "%s" %s --auth-token "${OPERATOR_AUTH_TOKEN:-${LEDGERCTL_AUTH_TOKEN:-}}"`,
 		shellQuoteJoin(head), serverAddr, ledgerctlTLSFlag(tlsMode))
 	if len(tail) > 0 {
 		cmd += " " + shellQuoteJoin(tail)
 	}
 
-	return []string{"/bin/sh", "-c", cmd}
+	return []string{"/bin/sh", "-c", cmd}, nil
 }
 
 // shellQuoteJoin single-quotes each arg and joins them with spaces.

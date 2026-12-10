@@ -664,9 +664,11 @@ func (r *VolumeExpansionReconciler) readPodDiskUsage(
 	statefulSet *appsv1.StatefulSet,
 	pod, tlsMode string,
 ) (podDiskUsage, error) {
-	result, err := ownedPodExec(statefulSet, podExecWithTimeout)(ctx, r.Config, r.Clientset, ledger.Namespace, pod, ledgerContainer,
-		volumeDiskUsageCommand(ledger.Name, tlsMode),
-	)
+	command, err := volumeDiskUsageCommand(ledger.Name, tlsMode)
+	if err != nil {
+		return podDiskUsage{}, err
+	}
+	result, err := ownedPodExec(statefulSet, podExecWithTimeout)(ctx, r.Config, r.Clientset, ledger.Namespace, pod, ledgerContainer, command)
 	if err != nil {
 		return podDiskUsage{}, fmt.Errorf("reading disk usage from %s: %w", pod, err)
 	}
@@ -679,13 +681,16 @@ func (r *VolumeExpansionReconciler) readPodDiskUsage(
 	return usage, nil
 }
 
-func volumeDiskUsageCommand(ledgerName, tlsMode string) []string {
+func volumeDiskUsageCommand(ledgerName, tlsMode string) ([]string, error) {
 	// The command runs inside the target pod. Its GRPC_PORT is the actual
 	// listener port, even when a rejected Cluster spec or a partial rollout
 	// differs from the pod that is still serving.
 	serverAddr := fmt.Sprintf("$POD_NAME.%s.$POD_NAMESPACE.svc.cluster.local:$GRPC_PORT", headlessServiceName(ledgerName))
 
-	return ledgerctlCommand(serverAddr, tlsMode, "cluster", "disk-usage", "--json")
+	return ledgerctlCommand(serverAddr, tlsMode, ledgerctlInvocation{
+		Args:   []string{"cluster", "disk-usage", "--json"},
+		Scopes: []string{"ledger:ReadCluster"},
+	})
 }
 
 func (r *VolumeExpansionReconciler) patchPVCGroup(
