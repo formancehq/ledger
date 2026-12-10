@@ -16,6 +16,7 @@ const (
 )
 
 // BackupDestination defines where backup data is stored.
+// +kubebuilder:validation:XValidation:rule="self.driver != 'azure' || has(self.azure)",message="azure configuration is required when driver is azure"
 type BackupDestination struct {
 	// Driver is the backup storage driver: "s3" or "azure".
 	// +kubebuilder:validation:Enum=s3;azure

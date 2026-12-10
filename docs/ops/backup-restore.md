@@ -149,8 +149,10 @@ replaces the former literal `s3AccessKeyId` and `s3SecretAccessKey` fields; upda
 Backup manifests to use the references when upgrading the operator and CRDs.
 
 For Azure, set `driver: azure`, `azure.accountName`, and `azure.container` in
-the Backup destination. An optional `azure.endpoint` selects a non-default Blob
-service URL. `azureAccountKeyFrom` names a Secret key; the Job receives it as
+the Backup destination. The Backup CRD rejects `driver: azure` without the
+`azure` block before a BackupRun or Job can be scheduled. An optional
+`azure.endpoint` selects a non-default Blob service URL. `azureAccountKeyFrom`
+names a Secret key; the Job receives it as
 `LEDGERCTL_AZURE_ACCOUNT_KEY` without placing its value in the resource or
 command arguments. Without that reference, the Ledger server and selected
 follower must have working `DefaultAzureCredential` configuration.

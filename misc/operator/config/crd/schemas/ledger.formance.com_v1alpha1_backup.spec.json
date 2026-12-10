@@ -124,7 +124,13 @@
           "type": "object"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-kubernetes-validations": [
+        {
+          "message": "azure configuration is required when driver is azure",
+          "rule": "self.driver != 'azure' || has(self.azure)"
+        }
+      ]
     },
     "failedRunsHistoryLimit": {
       "default": 1,
