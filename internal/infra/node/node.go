@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -880,7 +881,7 @@ func NewNode(
 
 	node.forceRemoveScanDurationHistogram, err = meter.Float64Histogram(
 		"raft.force_remove.conflict_scan.duration",
-		metric.WithDescription("Time ForceRemoveNode spends scanning the unapplied Raft log tail in one orchestrate pass"),
+		metric.WithDescription("Time a node removal spends checking the unapplied Raft log tail in one orchestrate pass"),
 		metric.WithUnit("s"),
 	)
 	if err != nil {
@@ -916,9 +917,10 @@ func NewNode(
 		//
 		// Replay can also rewrite the row of a node that ConfState no
 		// longer contains: a refresh committed after ForceRemoveNode removed
-		// its target. Drop such tombstoned rows before Rehydrate loads
-		// Pebble into the cache and transport.
-		if err := membership.DropRemovedPeersAbsentFrom(initialConfState); err != nil {
+		// its target, possibly with a new instance ID. Drop such rows of
+		// removed nodes before Rehydrate loads Pebble into the cache and
+		// transport.
+		if err := membership.DropRemovedPeersAbsentFrom(initialConfState, applier.replayedAdditions); err != nil {
 			return nil, fmt.Errorf("dropping replayed rows of removed peers: %w", err)
 		}
 		if err := membership.Rehydrate(); err != nil {
@@ -1847,7 +1849,8 @@ func (node *Node) finishReady(result readyResult, stop chan struct{}) error {
 					// A refresh that committed after ForceRemoveNode removed
 					// the node. Raft ignores it; keep the dead peer out of the
 					// cache and transport. FSM apply still writes its row,
-					// which startup drops through ReconcileAgainstConfState.
+					// which startup drops through ReconcileAgainstConfState,
+					// or DropRemovedPeersAbsentFrom when WAL replay rewrites it.
 					return nil
 				}
 				if err := node.membership.Set(nodeID, ctx.RaftAddress, ctx.ServiceAddress, ctx.InstanceID, ctx.Capabilities); err != nil {
@@ -3380,15 +3383,19 @@ func (node *Node) AddLearner(ctx context.Context, nodeID uint64, raftAddr, servi
 //
 // The barrier below and the callback's preflight can wait as long as a quorum
 // loss, so ForceRemoveNode may preempt them: fn runs under a context it
-// cancels. fn must call submit right before proposing its marker; from then
-// on the drain keeps the lock. When submit fails, fn must return its error
-// without proposing.
-func (node *Node) WithStableDrainMembership(ctx context.Context, fn func(ctx context.Context, submit func() error) error) error {
-	holderCtx, submit, unlock, err := node.confChangeMu.LockPreemptibleUntilSubmit(ctx)
+// cancels. fn passes lock to BeginDrain or EndDrain, which call Submit right
+// before proposing the marker and Release once it is queued. From then on
+// the queued marker fences consensus-based membership changes
+// (drainActiveOrPending), so the marker's consensus wait does not block
+// ForceRemoveNode when the quorum is lost. When Submit fails, the marker is
+// not proposed.
+func (node *Node) WithStableDrainMembership(ctx context.Context, fn func(ctx context.Context, lock *membership.SubmitLock) error) error {
+	lock, err := node.confChangeMu.LockPreemptibleUntilSubmit(ctx)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer lock.Close()
+	holderCtx := lock.Context()
 	if err := holderCtx.Err(); err != nil {
 		return membership.PreemptionError(ctx, holderCtx, err)
 	}
@@ -3399,7 +3406,7 @@ func (node *Node) WithStableDrainMembership(ctx context.Context, fn func(ctx con
 		return membership.PreemptionError(ctx, holderCtx, err)
 	}
 
-	if err := fn(holderCtx, submit); err != nil {
+	if err := fn(holderCtx, lock); err != nil {
 		return membership.PreemptionError(ctx, holderCtx, err)
 	}
 
@@ -4089,12 +4096,19 @@ func (node *Node) confirmRemovedLocked(ctx context.Context, nodeID uint64) error
 // ConfChange has not reached a Ready yet.
 const forceRemoveSettlePollInterval = 10 * time.Millisecond
 
-// forceRemoveScanBatchBytes bounds each WAL read of forceRemoveConflict.
+// forceRemoveScanBatchBytes bounds each batch of forceRemoveConflict: one WAL
+// read, or one slice of the in-flight Ready by payload bytes.
 const forceRemoveScanBatchBytes = 4 << 20
 
-// forceRemoveScanBatchesPerPass bounds the WAL reads of one forceRemoveConflict
-// call, and so the time it holds the orchestrate goroutine, to about 16 MiB of
-// entries.
+// forceRemoveScanBatchEntries bounds a slice of the in-flight Ready by entry
+// count. Checking an in-flight entry costs a type check, plus a decode for a
+// ConfChange, so a Ready of many small entries is bounded by count.
+const forceRemoveScanBatchEntries = 1 << 14
+
+// forceRemoveScanBatchesPerPass bounds the batches of one forceRemoveConflict
+// call, WAL reads and in-flight Ready slices together, and so the time it
+// holds the orchestrate goroutine: at most about 16 MiB of WAL entries, or
+// 64Ki in-flight entries.
 const forceRemoveScanBatchesPerPass = 4
 
 // errForceRemoveScanIncomplete means the pass reached its read budget before
@@ -4108,10 +4122,12 @@ var errForceRemoveScanIncomplete = errors.New("raft log tail scan incomplete")
 type forceRemoveScan struct {
 	term uint64
 	next uint64
-	// batches and batchBytes override forceRemoveScanBatchesPerPass and
-	// forceRemoveScanBatchBytes in tests.
-	batches    int
-	batchBytes uint64
+	// batches, batchBytes and batchEntries override
+	// forceRemoveScanBatchesPerPass, forceRemoveScanBatchBytes and
+	// forceRemoveScanBatchEntries in tests.
+	batches      int
+	batchBytes   uint64
+	batchEntries int
 }
 
 // errForceRemoveLogUnsettled means part of the leader's log tail is not
@@ -4228,9 +4244,12 @@ func (node *Node) forceRemoveLocked(ctx context.Context, nodeID uint64, scan *fo
 // It scans the whole unapplied log tail: the WAL from the Raft applied index,
 // which follows FSM application, plus the entries of the Ready being
 // persisted. It returns errForceRemoveLogUnsettled while RawNode may hold a
-// ConfChange no Ready has carried. One call reads at most
-// forceRemoveScanBatchesPerPass WAL batches; when the budget runs out it
-// records its progress in scan and returns errForceRemoveScanIncomplete. Only
+// ConfChange no Ready has carried. One call checks at most
+// forceRemoveScanBatchesPerPass batches, WAL reads and slices of the
+// in-flight Ready together; when the budget runs out it records the next
+// index to check in scan and returns errForceRemoveScanIncomplete. A leader
+// only appends to its log within a term, so the index cursor covers both
+// sources. Only
 // the call that reaches the end of the log returns nil, so the caller writes
 // its intent in that same orchestrate pass. Must be called from the
 // orchestrate goroutine.
@@ -4244,12 +4263,6 @@ func (node *Node) forceRemoveConflict(nodeID, term uint64, scan *forceRemoveScan
 			node.forceRemoveScanDurationHistogram.Record(context.Background(), time.Since(start).Seconds())
 		}()
 	}
-	// The in-flight Ready is already in memory and is checked in full on
-	// every pass; checkForceRemoveConflict decodes only ConfChange entries
-	// and skips the others by type.
-	if err := checkForceRemoveConflict(node.readyEntriesInFlight, nodeID); err != nil {
-		return err
-	}
 	if scan.term != term {
 		scan.term = term
 		scan.next = 0
@@ -4261,6 +4274,10 @@ func (node *Node) forceRemoveConflict(nodeID, term uint64, scan *forceRemoveScan
 	batchBytes := scan.batchBytes
 	if batchBytes == 0 {
 		batchBytes = forceRemoveScanBatchBytes
+	}
+	batchEntries := scan.batchEntries
+	if batchEntries <= 0 {
+		batchEntries = forceRemoveScanBatchEntries
 	}
 
 	first, err := node.wal.FirstIndex()
@@ -4289,7 +4306,33 @@ func (node *Node) forceRemoveConflict(nodeID, term uint64, scan *forceRemoveScan
 		}
 		lo = entries[len(entries)-1].GetIndex() + 1
 	}
-	scan.next = last + 1
+	scan.next = max(scan.next, last+1)
+
+	// The Ready being persisted may hold entries the WAL does not return yet.
+	inFlight := node.readyEntriesInFlight
+	i, _ := slices.BinarySearchFunc(inFlight, max(scan.next, node.lastRaftApplied.Load()+1), func(entry *raftpb.Entry, index uint64) int {
+		return cmp.Compare(entry.GetIndex(), index)
+	})
+	for i < len(inFlight) {
+		if batches == 0 {
+			scan.next = inFlight[i].GetIndex()
+
+			return errForceRemoveScanIncomplete
+		}
+		end, size := i, uint64(0)
+		for end < len(inFlight) && end-i < batchEntries && (end == i || size+uint64(len(inFlight[end].GetData())) <= batchBytes) {
+			size += uint64(len(inFlight[end].GetData()))
+			end++
+		}
+		if err := checkForceRemoveConflict(inFlight[i:end], nodeID); err != nil {
+			return err
+		}
+		i = end
+		batches--
+	}
+	if len(inFlight) > 0 {
+		scan.next = max(scan.next, inFlight[len(inFlight)-1].GetIndex()+1)
+	}
 
 	return nil
 }

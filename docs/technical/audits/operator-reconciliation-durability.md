@@ -919,6 +919,31 @@ Also cover a source resourceVersion-only update. The final source read cannot
 fence an independent update after that read; no cross-object transaction or
 native-GC guarantee may be claimed.
 
+### Scale-down removal evidence
+
+The operator selects its membership postcondition from pod-0's ledger image.
+From `v3.0.0-rc.7`, a mandatory stopped upgrade, `raftScaleDown` runs
+`remove-node` for every removed ordinal and trusts only its exit status: the
+server verifies absence under its membership lock, succeeds without change for
+an absent node, and refuses with `FailedPrecondition` while an unapplied
+addition of the node is pending. An older, unparseable or digest-only image
+keeps the status-based check. The mode is read after the leadership transfer
+exec, so a pod-0 read error fails the reconcile before any `remove-node` exec,
+not before every Raft exec. Verify that a status read never overrides a refusal or an exec error
+in verified mode, and that a tag the gate misparses cannot select verified mode
+against an older server.
+
+A partial removal resumes from the persisted preparation, not from new
+evidence: replicas stay unchanged until every removed ordinal succeeds, a crashed
+node refused while another crashed voter's removal is pending is retried once
+after that removal, and a fresh reconciler runs `remove-node` again for every
+removed ordinal, the already-absent ones succeeding without change. In legacy
+mode, a fresh reconciler may skip `remove-node` for an ordinal once its status
+check shows the node absent. Neither
+mode fences a Pending Pod that first joins after its removal is verified and
+before replicas are reduced; record that window as residual risk owned with
+`raft-membership-leadership`.
+
 For a requested hostPath/PVC backend transition, require CRD admission to reject
 both directions for WAL and data, including edits coupled to drain or an RC
 image update. With an existing owned StatefulSet, require the runtime guard to
@@ -1014,7 +1039,7 @@ actually inspected, and do not publish to Jira as part of this audit.
 | Adjacent domain | Boundary |
 | --- | --- |
 | `configuration-startup-contracts` | Owns static admitted/defaulted Cluster-spec-to-server args/environment value translation, parameter validation and consumer wiring. This domain retains workload selection, repeated reconciliation and durable rollout/rotation transitions. Deduplicate shared symptoms by root cause and required correction. |
-| `raft-membership-leadership` | Owns Raft safety and internal membership algorithms. This domain owns the controller's membership postcondition checks and ordering with replicas/PVCs. |
+| `raft-membership-leadership` | Owns Raft safety and internal membership algorithms, including the server's verification of absence behind `remove-node`. This domain owns the controller's membership postcondition checks, its choice of removal evidence by pod-0 version, and ordering with replicas/PVCs. |
 | `persistence-restore-replay` | Owns checkpoint, replay and restore data correctness. This domain owns restore-mode/CLI/volume handoffs and backup Job/result/CR orchestration. |
 | `idempotency-retries-partial-failures` | Owns service/API retry semantics. This domain owns reconciliation identity and interpretation of ambiguous Kubernetes/exec/Job outcomes. |
 | `concurrency-lifecycle-shutdown` | Owns internal goroutine, cancellation and shutdown ownership. This domain owns persisted control-plane progress across controller replacement. |

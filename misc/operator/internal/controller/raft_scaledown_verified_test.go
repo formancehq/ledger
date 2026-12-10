@@ -68,12 +68,14 @@ func TestPodVerifiesRemoval(t *testing.T) {
 		image string
 		want  bool
 	}{
-		{"ghcr.io/formancehq/ledger:v3.0.0-rc.6", true},
 		{"ghcr.io/formancehq/ledger:v3.0.0-rc.7", true},
+		{"ghcr.io/formancehq/ledger:v3.0.0-rc.8", true},
 		{"ghcr.io/formancehq/ledger:v3.0.0", true},
-		{"ghcr.io/formancehq/ledger:v3.0.0-rc.6.dev.4.gabc123", true},
+		{"ghcr.io/formancehq/ledger:v3.0.0-rc.7.dev.4.gabc123", true},
+		// The released rc.6 returns NotFound for an absent node.
+		{"ghcr.io/formancehq/ledger:v3.0.0-rc.6", false},
+		{"ghcr.io/formancehq/ledger:v3.0.0-rc.6.dev.12.gabc123", false},
 		{"ghcr.io/formancehq/ledger:v3.0.0-rc.5", false},
-		{"ghcr.io/formancehq/ledger:v3.0.0-rc.5.dev.12.gabc123", false},
 		{"ghcr.io/formancehq/ledger:latest", false},
 		{"ghcr.io/formancehq/ledger@sha256:0123", false},
 	} {

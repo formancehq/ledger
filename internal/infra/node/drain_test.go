@@ -12,8 +12,56 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/membership"
+	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
+
+// EndDrain releases the membership lock once its release marker is queued, so
+// another caller can begin a new epoch right after the release applies. The
+// first caller must still report its applied release instead of
+// ErrNoActiveDrain.
+func TestEndDrainReportsItsReleaseAfterANewEpochBegins(t *testing.T) {
+	t.Parallel()
+
+	n, setup := newTestMaintenanceNode(t)
+	n.proposeCh = make(chan *Proposal, 1)
+	n.indexTracker = NewIndexTracker(1)
+	n.fsm.State.DrainState = &raftcmdpb.DrainState{Epoch: "a", Members: []uint64{1, 2}}
+	setup.sharedState.SetDrain("a", 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	type outcome struct {
+		decision *raftcmdpb.DrainState
+		err      error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		decision, err := n.EndDrain(ctx, "a", 0, nil)
+		done <- outcome{decision, err}
+	}()
+
+	var release *Proposal
+	select {
+	case release = <-n.proposeCh:
+	case <-ctx.Done():
+		t.Fatal("EndDrain did not queue its release")
+	}
+	// The release applies at index 3, then epoch b begins at index 5 before
+	// the first caller reads the decision.
+	n.fsm.State.DrainState = &raftcmdpb.DrainState{Epoch: "b", Index: 5, Members: []uint64{1}, PriorEpochs: []string{"a"}}
+	release.Resolve(uint64(3), nil)
+	pending, ok := n.applier.futures.LoadAndDelete(release.commandID)
+	require.True(t, ok)
+	pending.future.Resolve(state.ApplyResult{AppliedIndex: 3}, nil)
+
+	got := <-done
+	require.NoError(t, got.err)
+	require.Equal(t, "a", got.decision.GetEpoch())
+	require.EqualValues(t, 3, got.decision.GetReleasedIndex())
+	require.Equal(t, []uint64{1, 2}, got.decision.GetMembers())
+}
 
 func TestDrainProducersEmitNativeTechnicalPayloads(t *testing.T) {
 	for _, tc := range []struct {
@@ -191,13 +239,99 @@ func TestStableDrainMembershipWaitsForConfChangeAndHonorsCancellation(t *testing
 	n.confChangeMu.Lock()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := n.WithStableDrainMembership(ctx, func(context.Context, func() error) error {
+	err := n.WithStableDrainMembership(ctx, func(context.Context, *membership.SubmitLock) error {
 		t.Fatal("callback ran before membership change completed")
 
 		return nil
 	})
 	require.ErrorIs(t, err, context.Canceled)
 	n.confChangeMu.Unlock()
+}
+
+// A drain marker queued before the quorum is lost cannot commit until a force
+// removal restores the quorum, so its consensus wait must not hold the
+// membership lock. The queued marker keeps fencing consensus-based membership
+// changes by itself, and the drain caller keeps waiting for its marker.
+func TestDrainReleasesMembershipLockOnceMarkerIsQueued(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		prepare func(*Node, *testApplierSetup)
+		propose func(context.Context, *Node, *membership.SubmitLock) error
+	}{
+		{
+			name: "marker",
+			propose: func(ctx context.Context, n *Node, lock *membership.SubmitLock) error {
+				_, err := n.BeginDrain(ctx, "epoch", []uint64{1, 2}, 0, lock)
+
+				return err
+			},
+		},
+		{
+			name: "release",
+			// The applied marker, visible to admission, fences membership
+			// until the release applies.
+			prepare: func(n *Node, setup *testApplierSetup) {
+				n.fsm.State.DrainState = &raftcmdpb.DrainState{Epoch: "epoch"}
+				setup.sharedState.SetDrain("epoch", 1)
+			},
+			propose: func(ctx context.Context, n *Node, lock *membership.SubmitLock) error {
+				_, err := n.EndDrain(ctx, "epoch", 0, lock)
+
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			n, setup := newTestMaintenanceNode(t)
+			n.proposeCh = make(chan *Proposal, 1)
+			n.indexTracker = NewIndexTracker(1)
+			if tc.prepare != nil {
+				tc.prepare(n, setup)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+
+			lock, err := n.confChangeMu.LockPreemptibleUntilSubmit(ctx)
+			require.NoError(t, err)
+			drainCtx, cancelDrain := context.WithCancel(lock.Context())
+			defer cancelDrain()
+			done := make(chan error, 1)
+			go func() { done <- tc.propose(drainCtx, n, lock) }()
+
+			// Nobody resolves the queued marker, as without a quorum.
+			select {
+			case <-n.proposeCh:
+			case err := <-done:
+				t.Fatalf("drain returned before queuing its marker: %v", err)
+			case <-ctx.Done():
+				t.Fatal("drain did not queue its marker")
+			}
+
+			// ForceRemoveNode acquires the lock this way.
+			forceCtx, forceCancel := context.WithTimeout(ctx, 5*time.Second)
+			defer forceCancel()
+			require.NoError(t, n.confChangeMu.LockPreempting(forceCtx),
+				"a queued drain marker must not hold the membership lock against force removal")
+			require.NoError(t, lock.Context().Err(), "the submitted drain must not be preempted")
+			require.True(t, n.drainActiveOrPending(), "the queued marker must keep fencing membership changes")
+			select {
+			case err := <-done:
+				t.Fatalf("drain stopped waiting for its marker: %v", err)
+			default:
+			}
+			n.confChangeMu.Unlock()
+
+			cancelDrain()
+			require.ErrorIs(t, <-done, context.Canceled)
+			lock.Close()
+			require.True(t, n.confChangeMu.TryLock(), "Close after Release must not unlock twice")
+			n.confChangeMu.Unlock()
+		})
+	}
 }
 
 func TestReleaseMarkerCanCrossClosedAdmission(t *testing.T) {

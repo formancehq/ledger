@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/formancehq/ledger/v3/internal/infra/membership"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -78,10 +79,13 @@ func (node *Node) waitForPriorMembership(ctx context.Context) error {
 // cross Propose before this marker are ahead of it in the local queue. The
 // FSM enforces the cutoff by Raft index even after a leadership change.
 //
-// A non-nil submit is called right before the marker is proposed; the call
-// returns its error without proposing. WithStableDrainMembership passes its
-// submit so every earlier wait stays preemptible by ForceRemoveNode.
-func (node *Node) BeginDrain(ctx context.Context, epoch string, members []uint64, expectedTerm uint64, submit func() error) (*raftcmdpb.DrainState, error) {
+// A non-nil lock is the membership lock of WithStableDrainMembership. Its
+// Submit is called right before the marker is proposed, so every earlier wait
+// stays preemptible by ForceRemoveNode; on failure the call returns without
+// proposing. Its Release is called once the marker is queued: the queued
+// marker then fences consensus-based membership changes by itself, and the
+// consensus wait below must not hold the lock against a force removal.
+func (node *Node) BeginDrain(ctx context.Context, epoch string, members []uint64, expectedTerm uint64, lock *membership.SubmitLock) (*raftcmdpb.DrainState, error) {
 	if epoch == "" || len(epoch) > 128 {
 		return nil, errors.New("drain epoch must contain 1 to 128 bytes")
 	}
@@ -123,8 +127,8 @@ func (node *Node) BeginDrain(ctx context.Context, epoch string, members []uint64
 	}
 	proposal.drainMarker = true
 	proposal.expectedTerm = expectedTerm
-	if submit != nil {
-		if err := submit(); err != nil {
+	if lock != nil {
+		if err := lock.Submit(); err != nil {
 			return nil, err
 		}
 	}
@@ -137,6 +141,12 @@ func (node *Node) BeginDrain(ctx context.Context, epoch string, members []uint64
 	node.indexTracker.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("proposing drain marker: %w", err)
+	}
+	// Propose counted the marker in drainOutstanding, which now rejects
+	// every consensus-based membership change until the marker applies or
+	// Raft drops it.
+	if lock != nil {
+		lock.Release()
 	}
 	if _, err := proposal.Wait(ctx); err != nil {
 		return nil, fmt.Errorf("waiting for drain consensus: %w", err)
@@ -158,9 +168,10 @@ func (node *Node) BeginDrain(ctx context.Context, epoch string, members []uint64
 
 // EndDrain commits an epoch-matched release marker. Admission stays closed
 // until this marker is applied locally, and every follower reopens at the
-// same Raft position before applying subsequent writes. A non-nil submit is
-// called right before the release marker is proposed, as in BeginDrain.
-func (node *Node) EndDrain(ctx context.Context, epoch string, expectedTerm uint64, submit func() error) (*raftcmdpb.DrainState, error) {
+// same Raft position before applying subsequent writes. A non-nil lock is
+// submitted right before the release marker is proposed and released once it
+// is queued, as in BeginDrain.
+func (node *Node) EndDrain(ctx context.Context, epoch string, expectedTerm uint64, lock *membership.SubmitLock) (*raftcmdpb.DrainState, error) {
 	if epoch == "" || len(epoch) > 128 {
 		return nil, errors.New("drain epoch must contain 1 to 128 bytes")
 	}
@@ -192,8 +203,8 @@ func (node *Node) EndDrain(ctx context.Context, epoch string, expectedTerm uint6
 	}
 	proposal.releaseMarker = true
 	proposal.expectedTerm = expectedTerm
-	if submit != nil {
-		if err := submit(); err != nil {
+	if lock != nil {
+		if err := lock.Submit(); err != nil {
 			return nil, err
 		}
 	}
@@ -202,6 +213,11 @@ func (node *Node) EndDrain(ctx context.Context, epoch string, expectedTerm uint6
 	node.indexTracker.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("proposing drain release: %w", err)
+	}
+	// The applied drain marker still fences consensus-based membership
+	// changes until this release applies.
+	if lock != nil {
+		lock.Release()
 	}
 	if _, err := proposal.Wait(ctx); err != nil {
 		return nil, fmt.Errorf("waiting for release consensus: %w", err)
@@ -214,11 +230,21 @@ func (node *Node) EndDrain(ctx context.Context, epoch string, expectedTerm uint6
 		return nil, fmt.Errorf("applying drain release: %w", result.Error)
 	}
 	decision := node.fsm.DrainDecision()
-	if decision == nil || decision.GetEpoch() != epoch || decision.GetReleasedIndex() == 0 {
-		return nil, ErrNoActiveDrain
+	if decision != nil && decision.GetEpoch() == epoch && decision.GetReleasedIndex() != 0 {
+		return decision, nil
+	}
+	// The coordinator lock was released at enqueue, so another caller may
+	// have begun a new epoch after this release applied. Report this
+	// release from its own apply: a later released index than the first
+	// release of the epoch only makes the operator wait longer.
+	if decision != nil && slices.Contains(decision.GetPriorEpochs(), epoch) {
+		released := current.CloneVT()
+		released.ReleasedIndex = result.AppliedIndex
+
+		return released, nil
 	}
 
-	return decision, nil
+	return nil, ErrNoActiveDrain
 }
 
 // SyncDrainWAL makes an already applied drain marker durable in Pebble's WAL.

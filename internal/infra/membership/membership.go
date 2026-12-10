@@ -657,17 +657,26 @@ func (m *Membership) ReconcileAgainstConfState(cs *raftpb.ConfState) error {
 	return nil
 }
 
-// DropRemovedPeersAbsentFrom deletes every Pebble peer row whose node is
-// absent from cs and whose exact (nodeID, instanceID) identity has a removal
-// tombstone. NewNode calls it after WAL replay and before Rehydrate: replay
-// can rewrite the row of a force-removed node through FSM apply, for example a
-// refresh that committed after the removal, and Rehydrate would otherwise load
-// it into the cache and transport.
+// DropRemovedPeersAbsentFrom deletes the Pebble peer rows of removed nodes
+// that cs does not contain. NewNode calls it after WAL replay and before
+// Rehydrate: replay can rewrite the row of a force-removed node through FSM
+// apply, for example a refresh that committed after the removal, and
+// Rehydrate would otherwise load it into the cache and transport.
+// replayedAdditions holds the nodes an AddNode or AddLearnerNode of the
+// replayed entries registered.
 //
-// Rows without a tombstone are kept. A crash after the WAL commit was durable
-// but before the new ConfState was persisted lets replay write a committed
-// addition that cs does not contain yet; that row is not stale.
-func (m *Membership) DropRemovedPeersAbsentFrom(cs *raftpb.ConfState) error {
+// A row absent from cs is dropped when its exact (nodeID, instanceID)
+// identity has a removal tombstone, or when its node has a tombstone for
+// another identity and no replayed entry added it. The second case is a late
+// refresh that changed the instance ID: the tombstone names the identity at
+// removal time, the refresh rewrote the row with its new one.
+//
+// Other rows are kept. A crash after the WAL commit was durable but before the
+// new ConfState was persisted lets replay write a committed addition that cs
+// does not contain yet, even for a node removed earlier under another
+// identity; that row is not stale. Replay does not apply that addition to
+// Raft, so recovering its ConfState is outside this cleanup.
+func (m *Membership) DropRemovedPeersAbsentFrom(cs *raftpb.ConfState, replayedAdditions map[uint64]struct{}) error {
 	stored, err := m.store.LoadAll()
 	if err != nil {
 		return fmt.Errorf("loading peers from pebble: %w", err)
@@ -681,6 +690,14 @@ func (m *Membership) DropRemovedPeersAbsentFrom(cs *raftpb.ConfState) error {
 		removed, err := m.store.IsRemoved(nodeID, row.InstanceID)
 		if err != nil {
 			return fmt.Errorf("checking removal of peer %d: %w", nodeID, err)
+		}
+		if !removed {
+			if _, added := replayedAdditions[nodeID]; !added {
+				removed, err = m.store.AnyRemovedForNodeID(nodeID)
+				if err != nil {
+					return fmt.Errorf("checking removal of node %d: %w", nodeID, err)
+				}
+			}
 		}
 		if removed {
 			stale = append(stale, nodeID)

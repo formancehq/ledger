@@ -64,7 +64,7 @@ only the removal mode: crashed or missing Pods use the existing force-removal
 path first. Other Pods, including Pending or running Pods without a crash
 indicator, use normal consensus removal in descending ordinal order.
 
-When pod-0 runs `v3.0.0-rc.6` or later, the operator calls `remove-node` for
+When pod-0 runs `v3.0.0-rc.7` or later, the operator calls `remove-node` for
 every removed ordinal and relies only on its result. The server succeeds when
 the node is absent and no unapplied configuration change would add it, and
 fails with `FailedPrecondition` while one would, for example a learner addition

@@ -130,6 +130,61 @@ func TestForceRemoveConflictScansUnappliedLogTail(t *testing.T) {
 		require.ErrorIs(t, n.forceRemoveConflict(3, 1, scan), ErrForceRemovePendingConfChange)
 	})
 
+	// The in-flight Ready shares the per-pass budget with the WAL reads: a
+	// large Ready spreads over several passes, each checking at most the
+	// budgeted entries, and the cursor skips Ready entries the WAL already
+	// returned.
+	t.Run("bounded passes cover the in-flight Ready", func(t *testing.T) {
+		t.Parallel()
+
+		n := newNode(t, normalEntry(1), normalEntry(2))
+		inFlight := []*raftpb.Entry{normalEntry(2)}
+		for index := uint64(3); index <= 10; index++ {
+			inFlight = append(inFlight, normalEntry(index))
+		}
+		inFlight = append(inFlight, confChangeEntry(t, 11, raftpb.ConfChangeAddLearnerNode, 3))
+		n.readyEntriesInFlight = inFlight
+		scan := &forceRemoveScan{batches: 2, batchEntries: 2}
+
+		// Pass 1: one WAL batch (1-2), then Ready entries 3-4.
+		require.ErrorIs(t, n.forceRemoveConflict(3, 1, scan), errForceRemoveScanIncomplete)
+		require.EqualValues(t, 5, scan.next)
+		// Pass 2 checks Ready entries 5-6 and 7-8; pass 3 checks 9-10, then
+		// finds the conflict at 11.
+		require.ErrorIs(t, n.forceRemoveConflict(3, 1, scan), errForceRemoveScanIncomplete)
+		require.EqualValues(t, 9, scan.next)
+		require.ErrorIs(t, n.forceRemoveConflict(3, 1, scan), ErrForceRemovePendingConfChange)
+
+		// Without the conflict, the pass that reaches the end succeeds and
+		// moves the cursor past the Ready.
+		n.readyEntriesInFlight = inFlight[:len(inFlight)-1]
+		scan = &forceRemoveScan{batches: 8, batchEntries: 2}
+		require.NoError(t, n.forceRemoveConflict(3, 1, scan))
+		require.EqualValues(t, 11, scan.next)
+	})
+
+	t.Run("in-flight Ready batches are bounded by bytes", func(t *testing.T) {
+		t.Parallel()
+
+		n := newNode(t)
+		large := func(index uint64) *raftpb.Entry {
+			entry := normalEntry(index)
+			entry.Data = make([]byte, 8)
+
+			return entry
+		}
+		n.readyEntriesInFlight = []*raftpb.Entry{large(1), large(2), large(3), confChangeEntry(t, 4, raftpb.ConfChangeAddNode, 3)}
+		scan := &forceRemoveScan{batches: 1, batchBytes: 10}
+
+		// Each batch holds one 8-byte entry; an entry larger than the budget
+		// still forms a batch of its own.
+		for want := uint64(2); want <= 4; want++ {
+			require.ErrorIs(t, n.forceRemoveConflict(3, 1, scan), errForceRemoveScanIncomplete)
+			require.Equal(t, want, scan.next)
+		}
+		require.ErrorIs(t, n.forceRemoveConflict(3, 1, scan), ErrForceRemovePendingConfChange)
+	})
+
 	// A term change can replace entries the earlier passes checked, so the
 	// scan restarts from the applied index.
 	t.Run("term change restarts the scan", func(t *testing.T) {

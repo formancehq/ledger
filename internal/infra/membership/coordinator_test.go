@@ -141,16 +141,17 @@ func TestLockPreemptibleUntilSubmit(t *testing.T) {
 
 		synctest.Test(t, func(t *testing.T) {
 			var c Coordinator
-			holderCtx, submit, unlock, err := c.LockPreemptibleUntilSubmit(context.Background())
+			lock, err := c.LockPreemptibleUntilSubmit(context.Background())
 			require.NoError(t, err)
-			require.NoError(t, submit())
+			require.NoError(t, lock.Submit())
 
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			require.ErrorIs(t, c.LockPreempting(ctx), context.DeadlineExceeded)
-			require.NoError(t, holderCtx.Err())
+			require.NoError(t, lock.Context().Err())
 
-			unlock()
+			lock.Close()
+			require.Error(t, lock.Context().Err(), "Close cancels the holder context")
 			require.NoError(t, c.LockPreempting(context.Background()))
 			c.Unlock()
 		})
@@ -161,15 +162,38 @@ func TestLockPreemptibleUntilSubmit(t *testing.T) {
 
 		synctest.Test(t, func(t *testing.T) {
 			var c Coordinator
-			holderCtx, submit, unlock, err := c.LockPreemptibleUntilSubmit(context.Background())
+			lock, err := c.LockPreemptibleUntilSubmit(context.Background())
 			require.NoError(t, err)
 
 			acquired := make(chan error, 1)
 			go func() { acquired <- c.LockPreempting(context.Background()) }()
-			<-holderCtx.Done()
-			require.ErrorIs(t, submit(), ErrConfChangePreempted)
-			unlock()
+			<-lock.Context().Done()
+			require.ErrorIs(t, lock.Submit(), ErrConfChangePreempted)
+			lock.Close()
 			require.NoError(t, <-acquired)
+			c.Unlock()
+		})
+	})
+
+	t.Run("release frees the lock and keeps the holder context", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			var c Coordinator
+			lock, err := c.LockPreemptibleUntilSubmit(context.Background())
+			require.NoError(t, err)
+			require.NoError(t, lock.Submit())
+
+			lock.Release()
+			lock.Release()
+			require.NoError(t, lock.Context().Err(), "a released holder keeps waiting under its context")
+			require.NoError(t, c.LockPreempting(context.Background()))
+			require.NoError(t, lock.Context().Err(), "a released holder is not preempted")
+			c.Unlock()
+
+			lock.Close()
+			require.Error(t, lock.Context().Err())
+			require.True(t, c.TryLock(), "Close after Release must not unlock twice")
 			c.Unlock()
 		})
 	})

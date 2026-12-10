@@ -73,15 +73,13 @@ func TestForceRemoveNodeRefusesTargetOfUnappliedPromotion(t *testing.T) {
 
 	// Node 3 is now an unreachable voter with nothing pending, so the
 	// operator's retry succeeds once the promotion has applied.
+	var retryErr error
 	require.Eventually(t, func() bool {
-		err := n.ForceRemoveNode(ctx, 3)
-		if errors.Is(err, ErrForceRemovePendingConfChange) {
-			return false
-		}
-		require.NoError(t, err)
+		retryErr = n.ForceRemoveNode(ctx, 3)
 
-		return true
+		return !errors.Is(retryErr, ErrForceRemovePendingConfChange)
 	}, 10*time.Second, 10*time.Millisecond)
+	require.NoError(t, retryErr)
 
 	require.ElementsMatch(t, []uint64{1}, n.confState.Load().GetVoters())
 	snapshot, err := setup.wal.Snapshot()
@@ -275,34 +273,49 @@ func TestRemoveNodeVerifiesAbsence(t *testing.T) {
 func waitForConfChangeInWAL(t *testing.T, n *Node, changeType raftpb.ConfChangeType, nodeID uint64) uint64 {
 	t.Helper()
 
-	var index uint64
-	require.Eventually(t, func() bool {
+	var (
+		index   uint64
+		scanErr error
+	)
+	find := func() (uint64, error) {
 		first, err := n.wal.FirstIndex()
-		require.NoError(t, err)
+		if err != nil {
+			return 0, err
+		}
 		last, err := n.wal.LastIndex()
-		require.NoError(t, err)
+		if err != nil {
+			return 0, err
+		}
 		if last < first {
-			return false
+			return 0, nil
 		}
 		entries, err := n.wal.Entries(first, last+1, ^uint64(0))
-		require.NoError(t, err)
+		if err != nil {
+			return 0, err
+		}
 		for _, entry := range entries {
 			cc, ok, err := membership.UnmarshalConfChangeV2(entry)
-			require.NoError(t, err)
+			if err != nil {
+				return 0, err
+			}
 			if !ok {
 				continue
 			}
 			for _, change := range cc.GetChanges() {
 				if change.GetType() == changeType && change.GetNodeId() == nodeID {
-					index = entry.GetIndex()
-
-					return true
+					return entry.GetIndex(), nil
 				}
 			}
 		}
 
-		return false
+		return 0, nil
+	}
+	require.Eventually(t, func() bool {
+		index, scanErr = find()
+
+		return scanErr != nil || index != 0
 	}, 10*time.Second, time.Millisecond, "%s of node %d never reached the WAL", changeType, nodeID)
+	require.NoError(t, scanErr)
 
 	return index
 }

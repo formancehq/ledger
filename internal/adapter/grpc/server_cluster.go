@@ -225,12 +225,12 @@ func (impl *ClusterServiceServerImpl) BeginDrain(ctx context.Context, req *clust
 		return &clusterpb.BeginDrainResponse{CutoffIndex: decision.GetIndex(), Members: decision.GetMembers()}, nil
 	}
 	var decision *raftcmdpb.DrainState
-	err := impl.node.WithStableDrainMembership(ctx, func(ctx context.Context, submit func() error) error {
+	err := impl.node.WithStableDrainMembership(ctx, func(ctx context.Context, lock *raftmembership.SubmitLock) error {
 		members, term, err := impl.preflightDrainMembers(ctx, false)
 		if err != nil {
 			return err
 		}
-		decision, err = impl.node.BeginDrain(ctx, req.GetEpoch(), members, term, submit)
+		decision, err = impl.node.BeginDrain(ctx, req.GetEpoch(), members, term, lock)
 
 		return err
 	})
@@ -260,12 +260,12 @@ func (impl *ClusterServiceServerImpl) EndDrain(ctx context.Context, req *cluster
 		return leader.EndDrain(ctx, req)
 	}
 	var decision *raftcmdpb.DrainState
-	err := impl.node.WithStableDrainMembership(ctx, func(ctx context.Context, submit func() error) error {
+	err := impl.node.WithStableDrainMembership(ctx, func(ctx context.Context, lock *raftmembership.SubmitLock) error {
 		_, term, err := impl.preflightDrainMembers(ctx, true)
 		if err != nil {
 			return err
 		}
-		decision, err = impl.node.EndDrain(ctx, req.GetEpoch(), term, submit)
+		decision, err = impl.node.EndDrain(ctx, req.GetEpoch(), term, lock)
 
 		return err
 	})

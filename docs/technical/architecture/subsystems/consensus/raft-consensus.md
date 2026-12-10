@@ -706,7 +706,14 @@ submit:
 - `BeginDrain` and `EndDrain` are preemptible during the membership barrier,
   the preflight that queries every member, and their leader-readiness and
   applied-index waits. They call `submit` right before proposing the drain
-  marker or release marker, and keep the lock afterwards. A preempted drain
+  marker or release marker, and release the lock once that marker is queued.
+  The queued marker, then the active drain, already rejects consensus-based
+  membership changes with the maintenance-mode error, so the lock is not
+  needed while the marker waits for consensus. Without that release, a drain
+  that submitted just before a quorum loss would block the force removal that
+  restores the quorum. A force removal during that wait changes the member
+  set captured by the marker, so the operator's all-member drain certificate
+  no longer matches and fails closed. A preempted drain
   returns `Unavailable`.
 
 A preempted activation or drain returns `ErrConfChangePreempted` wrapping
@@ -747,12 +754,22 @@ A ConfChange that RawNode holds but no Ready has carried yet is not readable.
 `confChangeAwaitingReady`, and handing out the next Ready clears it. While it is
 set, `ForceRemoveNode` keeps the lock and retries every 10 ms.
 
-The unapplied tail can be large when the leader's FSM lags. One orchestrate
-pass reads at most four WAL batches of 4 MiB, records where it stopped, and
-returns; `ForceRemoveNode` resubmits the command and the next pass resumes
-there, so the Raft loop keeps running between passes. The entries below that
-position stay valid while the term is unchanged, because a leader only appends
-to its log; a term change restarts the scan. Only the pass that reaches the end
+The unapplied tail can be large when the leader's FSM lags, and the Ready
+being persisted can be large under write load. One orchestrate pass checks at
+most four batches, taken first from the WAL and then from that Ready. A WAL
+batch is one read with a 4 MiB target: the WAL returns the entry that crosses
+it. A Ready batch holds at most 16Ki entries and targets 4 MiB of payload; its
+first entry is always included, so one larger entry forms a batch of its own.
+Outside a ConfChange, checking an entry costs only a type check. The batch
+count per pass is a hard limit; the byte targets are not. The pass records the next index to check and returns;
+`ForceRemoveNode` resubmits the command and the next pass resumes there, so
+the Raft loop keeps running between passes. The entries below that index stay
+valid while the term is unchanged, because a leader only appends to its log;
+the same index cursor therefore skips Ready entries the WAL already returned.
+A term change restarts the scan. `BenchmarkForceRemoveConflictPass` spends
+the whole budget on 1 KiB WAL entries or on small Ready entries; on an Intel
+i7-6700 one pass took about 1 ms for either source. Larger entries or slower
+storage take longer. Only the pass that reaches the end
 of the log writes the intent, in the same orchestrate pass as its last check.
 The `raft.force_remove.conflict_scan.duration` histogram records each pass.
 
@@ -771,11 +788,26 @@ Two other change types targeting the node do not block the call:
   through `ReconcileAgainstConfState`. WAL replay can rewrite that row through
   FSM apply after this reconcile, and `Rehydrate` would then load it into the
   cache and transport. After replay, `DropRemovedPeersAbsentFrom` therefore
-  deletes every Pebble row that is absent from the durable ConfState and whose
-  exact identity has a removal tombstone. It keeps rows without a tombstone:
-  after a crash between the durable commit and the ConfState update, replay
-  writes a committed addition that the durable ConfState does not list yet. A
-  checkpoint
+  deletes every Pebble row that is absent from the durable ConfState when its
+  exact identity has a removal tombstone, or when its node has a tombstone for
+  another identity and no replayed `AddNode` or `AddLearnerNode` registered
+  it. The second case covers a refresh that changed the instance ID: an
+  `AddLearner` retry with a new identity queues an `UpdateNode`, and the
+  tombstone names the identity at removal time. Replay records the nodes its
+  entries added. The cleanup keeps every other row: after a crash between the
+  durable commit and the ConfState update, replay writes a committed addition
+  that the durable ConfState does not list yet, even for a node removed
+  earlier under another identity. That case comes from a crash after the WAL
+  made the commit index durable and before `finishReady` applied the entry.
+  Replay applies the entry to the FSM but not to Raft, and RawNode restarts
+  with `Applied` past it, so the durable ConfState never gains the node and a
+  later restart drops its row through `ReconcileAgainstConfState`. That replay
+  gap predates the force-removal guard and is not closed by this cleanup.
+  This cleanup runs only when startup replays
+  the WAL. A node that synchronizes from a leader checkpoint instead replays
+  its spool afterwards, and a late refresh in that spool can still rewrite the
+  row before the post-install rehydration. Raft never counts that peer; the
+  node may dial its dead address until it restarts. A checkpoint
   taken before that restart carries the row to followers, which may dial the
   dead address until they restart; Raft never counts it. Refusing instead could block recovery forever:
   a voter refreshes its own row after a restart, and if it dies before the
@@ -810,7 +842,7 @@ committed at the first check are applied locally, and checks again. The wait
 also makes a removal of its own that committed just before the check write its
 tombstone first. The force path stays leader-local: it is the emergency path
 for a lost quorum and already trusts raw Raft leadership. Neither path returns
-`ErrNodeNotInCluster` any more; servers before `v3.0.0-rc.6` returned it as
+`ErrNodeNotInCluster` any more; servers before `v3.0.0-rc.7` returned it as
 `NotFound`.
 
 The check covers additions already in the leader's log. It does not fence a
@@ -820,7 +852,7 @@ operator reduces the StatefulSet replicas. The status-based check of earlier
 releases has the same window.
 
 The operator trusts the `remove-node` result alone only when pod-0 runs
-`v3.0.0-rc.6` or later, a mandatory stopped upgrade, so no older server leads a
+`v3.0.0-rc.7` or later, a mandatory stopped upgrade, so no older server leads a
 cluster it manages that way. With an older image it keeps the status-based
 check.
 

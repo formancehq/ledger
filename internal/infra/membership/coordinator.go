@@ -36,7 +36,9 @@ const preemptPollInterval = 10 * time.Millisecond
 // apply, and drain also queries every member. Those waits can last as long as
 // the quorum loss, so the holder stays preemptible until it submits its own
 // entry (LockPreemptibleUntilSubmit). After submission it is not preemptible:
-// membership stays locked until a submitted capability activation applies.
+// membership stays locked until a submitted capability activation applies. A
+// drain releases the lock once its marker is queued, because the queued
+// marker then fences consensus-based membership changes on its own.
 type Coordinator struct {
 	sync.Mutex
 
@@ -70,25 +72,60 @@ func (c *Coordinator) LockPreemptible(ctx context.Context) (context.Context, fun
 	}
 }
 
+// SubmitLock is the membership lock of an operation that waits on
+// preconditions before submitting its own entry. It is preemptible until
+// Submit returns nil.
+type SubmitLock struct {
+	c        *Coordinator
+	ctx      context.Context
+	submit   func() error
+	cancel   context.CancelCauseFunc
+	released bool
+}
+
 // LockPreemptibleUntilSubmit acquires the lock for an operation that waits on
-// preconditions before submitting its own entry. Until submit returns nil, the
-// returned context is cancelled with ErrConfChangePreempted when
-// LockPreempting needs the lock. submit makes the holder non-preemptible, or
-// returns the preemption or cancellation that already happened; the caller
-// then releases the lock without submitting. The caller must run its
-// pre-submission waits under the returned context and call unlock exactly
-// once.
-func (c *Coordinator) LockPreemptibleUntilSubmit(ctx context.Context) (context.Context, func() error, func(), error) {
+// preconditions before submitting its own entry. Until Submit returns nil, the
+// lock's context is cancelled with ErrConfChangePreempted when LockPreempting
+// needs the lock. The caller must run its pre-submission waits under
+// Context() and call Close exactly once. A SubmitLock is used by one
+// goroutine.
+func (c *Coordinator) LockPreemptibleUntilSubmit(ctx context.Context) (*SubmitLock, error) {
 	holderCtx, submit, cancel, err := c.lockUntilSubmit(ctx)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 
-	return holderCtx, submit, func() {
-		c.clearPreempt()
-		cancel(nil)
-		c.Unlock()
-	}, nil
+	return &SubmitLock{c: c, ctx: holderCtx, submit: submit, cancel: cancel}, nil
+}
+
+// Context returns the holder context. Preemption cancels it before Submit;
+// Close cancels it. Release leaves it running.
+func (l *SubmitLock) Context() context.Context {
+	return l.ctx
+}
+
+// Submit makes the holder non-preemptible, or returns the preemption or
+// cancellation that already happened; the caller then closes the lock
+// without submitting.
+func (l *SubmitLock) Submit() error {
+	return l.submit()
+}
+
+// Release unlocks the coordinator once the submitted entry no longer needs
+// it, while the caller keeps waiting under Context(). It is idempotent.
+func (l *SubmitLock) Release() {
+	if l.released {
+		return
+	}
+	l.released = true
+	l.c.clearPreempt()
+	l.c.Unlock()
+}
+
+// Close releases the lock if Release has not, then cancels Context().
+func (l *SubmitLock) Close() {
+	l.Release()
+	l.cancel(nil)
 }
 
 func (c *Coordinator) lockUntilSubmit(ctx context.Context) (context.Context, func() error, context.CancelCauseFunc, error) {

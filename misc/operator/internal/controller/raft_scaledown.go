@@ -195,8 +195,9 @@ func raftScaleDown(ctx context.Context, cfg *rest.Config, clientset kubernetes.I
 // change applies only once the other crashed voters are gone. Failed removals
 // are therefore deferred and retried once after another crashed node has been
 // removed; with no such removal a retry cannot succeed, so the first error is
-// returned. A node that still fails is left to the next reconcile, which skips
-// nodes already absent.
+// returned. A node that still fails is left to the next reconcile, which
+// removes every ordinal again: a verifying server succeeds without change for
+// a node already absent, and the legacy check skips it through the status.
 func forceRemoveCrashedNodes(ctx context.Context, crashedNodes []nodeToRemove, remove func(nodeID int32) error) error {
 	logger := log.FromContext(ctx)
 
@@ -237,7 +238,7 @@ func forceRemoveCrashedNodes(ctx context.Context, crashedNodes []nodeToRemove, r
 // an absent target. It succeeds only when no unapplied ConfChange would add
 // the node, and fails with FailedPrecondition otherwise. It is also a
 // mandatory stopped upgrade, so no older server leads a cluster that runs it.
-var verifiedRemovalVersion = semver.MustParse("3.0.0-rc.6")
+var verifiedRemovalVersion = semver.MustParse("3.0.0-rc.7")
 
 // podVerifiesRemoval reports whether the pod runs a Ledger release whose
 // RemoveNode verifies absence. Tags that are not a release, and development

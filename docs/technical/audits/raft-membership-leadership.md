@@ -106,7 +106,11 @@ that waits for a lost quorum must not block it: the force path cancels such a
 holder with `ErrConfChangePreempted` and the caller receives a retryable
 error. A capability activation or drain is preemptible only until it submits
 its entry: its barrier and drain preflight waits must not block the force path,
-and a submitted activation must keep the lock until it applies. A force path
+and a submitted activation must keep the lock until it applies. A drain
+releases the lock once its marker is queued; check that the queued or applied
+marker still rejects every consensus-based membership change, and that a
+force removal during the marker's consensus wait fails the old all-member
+certificate instead of satisfying it. A force path
 whose own request has ended must not preempt anything. A preempted, cancelled,
 automatic, or inherited ConfChange stays in the log and can commit as soon as
 the removal shrinks the voter set. Check that the force path refuses a target
