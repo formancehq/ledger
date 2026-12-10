@@ -59,7 +59,6 @@ func validateRestoredStorageSchema(dataDir string) error {
 	})
 }
 
-
 // SchemaVersionError is returned when the persisted storage schema version is
 // incompatible with the running binary. This is NOT bypassable with
 // --unsafe-skip-config-validation because data corruption is certain.
