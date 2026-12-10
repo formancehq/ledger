@@ -500,17 +500,19 @@ snapshot guarantee.
 
 ## HTTP signed transaction boundary
 
-Trace the five signed operations through their actual route registrations,
+Trace the supported signed operations through their actual route registrations,
 wrapper middleware, ordinary HTTP conversion and backend Apply. The media type
-is `application/json`, including MIME parameters; either signing header's
-presence (even empty) activates the wrapper with required fields `request` and
-standard-base64 `payload`. Without either header, retain ordinary unsigned REST
+is `application/json`, including MIME parameters; presence of any key ID,
+signature or algorithm header (even empty) activates the wrapper with required fields `request` and
+standard-base64 `payload`. Without any signing header, retain ordinary unsigned REST
 decoding. OpenAPI uses anyOf for overlapping ordinary and signed schemas; runtime
 headers choose the representation. DELETE transaction metadata uses request:null.
 The adapter assembles the existing `SignedApplyBatch` from that payload and the
 `Formance-Signing-Key-Id` / `Formance-Signature` headers. Require both headers
-exactly once, nonempty, with a standard-base64 signature of 64 decoded bytes.
-Unsupported business routes reject either signing header with 415; either header
+exactly once, nonempty. The optional `Formance-Signature-Algorithm` header is
+absent or `0` for Ed25519; its malformed, repeated or unsupported values reject
+400. Validate signature length for the selected algorithm (64 bytes for Ed25519).
+Unsupported business routes reject any signing header with 415; any signing header
 with a non-JSON or missing content type also rejects with 415. No signing
 attempt may silently become unsigned. Compare the complete decoded protobuf batch with the
 URL/body/header-derived batch, including order/count, oneofs, typed values,
@@ -522,7 +524,8 @@ no alternate HTTP proof type, admission verifier or persisted field.
 Signed bulk is nonempty and atomic-only; its header key wins over ignored `ik`.
 
 Require distinct routed controls for malformed envelopes, missing/empty/repeated
-signing headers, invalid base64 or signature length 400, mismatch 403,
+required signing headers, malformed/repeated/unsupported algorithm headers,
+invalid base64 or signature length 400, mismatch 403,
 missing mandatory signatures 401, invalid/unknown/revoked keys 403 and preserved
 legacy optional unsigned JSON. Check the 4 MiB limit over the entire wrapper,
 including base64 and duplicate command data. Processing 401/403 must survive

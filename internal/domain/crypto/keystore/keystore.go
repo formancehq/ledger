@@ -1,18 +1,26 @@
 package keystore
 
 import (
-	"crypto/ed25519"
 	"slices"
 	"sync"
+
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
 
-// KeyStore holds Ed25519 public keys for signature verification.
+// PublicKey identifies the algorithm along with the key bytes. The algorithm
+// belongs to the key ID, not to the request envelope supplied by a caller.
+type PublicKey struct {
+	Algorithm signaturepb.Algorithm
+	Bytes     []byte
+}
+
+// KeyStore holds public keys for signature verification.
 // It is thread-safe and updated dynamically by the Raft FSM when signing key
 // management orders are applied.
 // It also tracks parent-child relationships between keys for cascade revocation.
 type KeyStore struct {
 	mu         sync.RWMutex
-	publicKeys map[string]ed25519.PublicKey
+	publicKeys map[string]PublicKey
 	parents    map[string]string // keyID -> parentKeyID
 	// undecodableRows counts persisted signing-key rows recovery had to skip
 	// because they did not decode. They hold no usable key, but their existence
@@ -24,17 +32,19 @@ type KeyStore struct {
 // NewKeyStore creates a new empty KeyStore.
 func NewKeyStore() *KeyStore {
 	return &KeyStore{
-		publicKeys: make(map[string]ed25519.PublicKey),
+		publicKeys: make(map[string]PublicKey),
 		parents:    make(map[string]string),
 	}
 }
 
-// GetPublicKey returns the public key for the given key ID, or nil if not found.
-func (ks *KeyStore) GetPublicKey(keyID string) ed25519.PublicKey {
+// GetKey returns a registered key and its algorithm. A missing key is distinct
+// from a present key whose bytes are malformed or empty.
+func (ks *KeyStore) GetKey(keyID string) (PublicKey, bool) {
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
+	key, ok := ks.publicKeys[keyID]
 
-	return ks.publicKeys[keyID]
+	return key, ok
 }
 
 // HasKey checks identity presence independently of the stored key bytes.
@@ -46,24 +56,25 @@ func (ks *KeyStore) HasKey(keyID string) bool {
 	return ok
 }
 
-// AddPublicKey registers a public key with the given key ID and optional parent.
+// AddKey records an algorithm-bound public key. Callers must validate the key
+// before applying it; this store does not decide which algorithms are enabled.
 //
 // An empty parentKeyID means root, and it CLEARS any previous parent rather than
 // leaving the old edge in place. Historical unmarked orders can re-register
 // an existing key ID, and this map is what the revocation cascade walks
 // (state.WriteSet.GetSigningKeyChildren). Keeping the stale edge would make that
 // cascade restart-dependent: every other representation of the parent drops it —
-// the persisted row (state.SaveSigningKey writes a bare public key when the
-// parent is empty), the store recovery rebuilds from those rows, the checker's replay (check.signingVerifier)
+// the persisted row (state.SaveSigningKey writes an empty parent in its framed
+// value), the store recovery rebuilds from those rows, the checker's replay (check.signingVerifier)
 // — so an un-restarted replica would cascade the reassigned key while a restarted
 // one would not, and the two would emit different
 // RevokedSigningKeyLog.cascadedKeyIds for the same order. That breaks invariants
 // #1 and #2 (identical cache state per applied index, deterministic FSM).
-func (ks *KeyStore) AddPublicKey(keyID string, pubKey ed25519.PublicKey, parentKeyID string) {
+func (ks *KeyStore) AddKey(keyID string, key PublicKey, parentKeyID string) {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
-	ks.publicKeys[keyID] = pubKey
+	ks.publicKeys[keyID] = key
 
 	if parentKeyID == "" {
 		delete(ks.parents, keyID)
@@ -141,7 +152,7 @@ func (ks *KeyStore) Reset() {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
-	ks.publicKeys = make(map[string]ed25519.PublicKey)
+	ks.publicKeys = make(map[string]PublicKey)
 	ks.parents = make(map[string]string)
 	// Cleared with the keys: the count describes the rows the NEXT load observes,
 	// so carrying a stale one over would keep the bootstrap gate shut on a store

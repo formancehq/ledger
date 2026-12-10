@@ -19,6 +19,59 @@ fresh-volume cutover of its own. Persisted, Raft, snapshot, backup, and audit
 formats stay the same. Published Ledger HTTP and gRPC contracts are unchanged,
 including gRPC protocol revision 40.
 
+## Signing schema-4 boundary (next RC)
+
+Ledger RC.7 uses the [one-time compatibility exception](#one-time-compatibility-break-in-rc7)
+for the signing-key row and signed audit hash formats. RC.7 requires schema 4.
+Starting it on an older store or restoring an RC.1–RC.6 checkpoint fails.
+The new cluster starts without the old business records, audit history, Raft
+log, snapshots or cluster configuration. Its restore paths accept schema-4
+checkpoints.
+
+RC.7 also rejects a data directory with a restore finalized by an older binary
+if it has not yet completed its first normal boot. An older `RESTORED` marker
+does not identify the checkpoint schema, and an unmarked seed checkpoint cannot
+be adopted. Use the original release to boot the older restore, or finalize a
+schema-4 backup into a fresh directory for RC.7.
+
+The Operator-managed procedure below requires PVC-backed WAL and data storage.
+Check that `spec.persistence.retentionPolicy.whenScaled` and `whenDeleted` are
+`Retain` or omitted (the `Retain` default), and that the StatefulSet has
+converged with those policies before stopping the source. Reversible
+suspension rejects `hostPath` and either explicit `Delete` policy. Do not use
+this procedure for a `hostPath` source; it needs a separately tested stop and
+fresh-storage cutover before RC.7 can be deployed.
+
+For a source that passes this preflight:
+
+1. Keep the RC.6 binaries and WAL/data PVCs. Install the target Operator and
+   leave the source Cluster's image pinned to RC.6. An ordinary image change
+   to RC.7 on that Cluster is rejected.
+2. Quiesce clients. Set `spec.disabled: true` on the source Cluster and wait
+   for `status.suspension.phase: Suspended` and for every source Pod to be gone.
+   Keep the source Cluster suspended with its PVCs attached to it.
+3. Create a separate Cluster with the RC.7 image, a new cluster identity and
+   fresh WAL/data PVCs. Wait for the voters to converge and verify a write
+   before switching clients. Take a new schema-4 checkpoint for recovery.
+4. To roll back, first stop the RC.7 cluster and then resume the retained RC.6
+   Cluster with its original image and volumes. Writes made on RC.7 are absent
+   from the resumed RC.6 cluster.
+
+Outside Kubernetes, stop every RC.6 process before starting RC.7 with separate
+empty data and WAL directories. Retain the RC.6 directories and configuration
+together for rollback.
+
+Update clients to the RC.7 protobuf schema before calling Discovery on the new
+cluster. Its fields are renumbered, while the service protocol revision remains
+40; an earlier client can misinterpret the response or fail to decode it.
+
+Release validation exercises the Operator procedure from published RC.6 with
+populated PVCs, checks refusal of the ordinary image upgrade, and verifies
+writes on fresh PVCs. Run the exact target build from a clean checkout with
+`UPGRADE_TRANSITION=rc6-to-rc7 RELEASE_BRANCH=release/v3.0 TARGET_REF=HEAD nix develop .#upgrade --command just test-release-operator-upgrade`.
+
+See the [RC.7 changelog](../releases/v3.0.0-rc.7.md) for client impact.
+
 ## Granular index scopes
 
 New `ledger:ReadIndexes` grants ledger-targeted and bucket-wide index
@@ -220,21 +273,19 @@ save, so old and new voters would store different library entries and audit
 bytes for a described save. The stopped boundary prevents that coexistence.
 RC adjacency remains mandatory.
 The `rc.5` to `rc.6` transition requires a full stop for the published
-`ValidateRestore` RPC removal. The `rc.6` to `rc.7` transition requires another
-full stop for Numscript input checkpoints. New RC.7 orders
-carry eight-byte checkpoints chained from the preceding checkpoint and the
-sorted new inputs in each query batch. Repeated reads add no checkpoint. Apply
+`ValidateRestore` RPC removal. The `rc.6` to `rc.7` transition also requires
+that no RC.6 voter coexist with an RC.7 voter because of Numscript input
+checkpoints. New RC.7 orders carry eight-byte checkpoints chained from the
+preceding checkpoint and the sorted new inputs in each query batch. Repeated
+reads add no checkpoint. Apply
 compares them during coverage-gated resolution before following a changed
 dependency. A metadata shift that redirects a balance read returns retryable
 `STALE_INPUTS_RESOLUTION`; RC.6 classifies the same coverage miss as fatal.
-The operator drains and stops every RC.6 voter before RC.7 starts. Retain the
-data and WAL volumes. Orders committed by RC.6 carry only the historical
-aggregate hash and retain that behavior on replay.
-Once RC.7 commits a checkpoint-only Numscript order, RC.6 cannot safely resume
-from those volumes: it skips the checkpoint comparison and could apply the
-order differently. If the upgrade fails after that point, recover with RC.7
-from the retained data and WAL volumes, or restore a backup supported by RC.7;
-do not restart RC.6 on the advanced cluster state.
+The schema-4 signing change selects the fresh-storage cutover for RC.7. Stop
+every RC.6 voter, retain its data and WAL volumes only for rollback, and start
+RC.7 on separate empty volumes. RC.7 neither replays the RC.6 aggregate-hash
+orders nor resumes from the RC.6 volumes. A rollback resumes the untouched
+RC.6 cluster after stopping RC.7 and loses any writes made on RC.7.
 Clients can retry a stale response against the upgraded cluster; no request
 shape or service protocol revision changes.
 The `rc.1` to `rc.2` transition rolls one voter at a time with a maintenance
@@ -399,16 +450,17 @@ state, except for the explicit PR #2600 backup artifact exception above and the
 The upgrade classes below describe existing procedures. RC changes use the
 rolling class when the two binaries can safely coexist. The `rc.3` → `rc.4`
 proposal-payload cutover, `rc.4` → `rc.5` peer-service migration and
-aggregate-totals wire change, `rc.5` → `rc.6` restore RPC removal, and
-`rc.6` → `rc.7` Numscript resolution change
-are explicit operator-required stopped restarts.
+aggregate-totals wire change, and `rc.5` → `rc.6` restore RPC removal
+are operator-required stopped restarts.
 Each requires a durable drain, a full stop, and a complete restart without a
-mixed-version window. The RC.7 fresh-storage cutover is a separate procedure.
+mixed-version window. RC.7 also forbids mixed voters because of the Numscript
+resolution change, but its signing schema requires the separate fresh-storage
+cutover instead of a restart on the existing PVCs.
 
 | Class | When it applies | Procedure |
 |-------|-----------------|-----------|
 | Rolling | Default between adjacent RCs on the same release line. | Restart followers one at a time, wait for each to catch up, transfer leadership to an upgraded voter, then restart the old leader. |
-| Operator-required stopped restart | An adjacent RC crossing a listed operator boundary; `rc.3` to `rc.4`, `rc.4` to `rc.5`, `rc.5` to `rc.6`, and `rc.6` to `rc.7` cross one. | Establish an operator-owned drain and verify its durable barrier on every member; retain the existing PVCs, delete the StatefulSet, wait until it and every old Pod are gone, then recreate it with the target image and the same claims. The cluster is unavailable throughout the stop. |
+| Operator-required stopped restart | An adjacent data-preserving RC crossing a listed operator boundary; `rc.3` to `rc.4`, `rc.4` to `rc.5`, and `rc.5` to `rc.6` use this path. RC.7 is also listed as a safety boundary, but its existing-cluster image upgrade is rejected. | Establish an operator-owned drain and verify its durable barrier on every member; retain the existing PVCs, delete the StatefulSet, wait until it and every old Pod are gone, then recreate it with the target image and the same claims. The cluster is unavailable throughout the stop. |
 | Coordinated restart | A separate compatibility line that cannot safely mix binaries. | Enable maintenance mode, wait for every voter to apply the maintenance barrier durably, stop every node, replace all binaries, then restart without a mixed-version window. Preserve or migrate the released data. |
 | Migrate or restore | A separate line with a changed persisted or backup format, or development state before the first RC. | Follow a tested migration or restore a backup supported by the target release. A wipe or external rebuild is permitted only for unsupported pre-RC development state. Verify the complete state before serving writes. |
 | Fresh-storage cutover | RC.6 to RC.7 when the storage exception is used. | Stop the source cluster, initialize the target on fresh volumes, and verify startup and writes. Follow the documented operator procedure and rollback boundary. |
@@ -967,9 +1019,9 @@ installation, backup/restore, rollback, or the dormant stopped-upgrade path.
 The pinned binary-level rc.1 test and relevant model, restore and migration
 suites remain separate gates.
 
-The same harness has separate `rc3-to-rc4`, `rc4-to-rc5`, `rc5-to-rc6`, and
-`rc6-to-rc7` transitions for
-the mandatory operator-required stopped restarts:
+The same harness has `rc3-to-rc4`, `rc4-to-rc5`, and `rc5-to-rc6` transitions
+for mandatory stopped restarts, plus a separate `rc6-to-rc7` fresh-storage
+cutover:
 
 ```bash
 UPGRADE_TRANSITION=rc3-to-rc4 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
@@ -978,17 +1030,14 @@ UPGRADE_TRANSITION=rc5-to-rc6 RELEASE_BRANCH=release/v3.0 just test-release-oper
 UPGRADE_TRANSITION=rc6-to-rc7 RELEASE_BRANCH=release/v3.0 just test-release-operator-upgrade
 ```
 
-RC.6 and RC.7 voters must never coexist. Retain the operator harness evidence
-for this stopped boundary in the RC.7 release validation report before claiming
-upgrade support. For RC.6 to RC.7, the source also commits a Numscript
-transaction with a balance dependency and only the historical aggregate hash.
-The stopped upgrade restarts a target voter and compares the retained
-transaction result across all voters. The focused FSM regression also executes
-an encoded aggregate-hash order against pre-transaction state under the target
-binary; the restart check alone does not reapply an already durable entry.
+RC.6 and RC.7 voters must never coexist. For `rc6-to-rc7`, retain the harness
+evidence that an ordinary image upgrade is rejected, every source Pod stops,
+the RC.6 claims remain intact, and the new cluster writes on distinct PVCs.
+The source commits a Numscript transaction with a balance dependency, but that
+order is not replayed on the fresh RC.7 cluster. Focused FSM tests of the
+historical aggregate-hash path remain separate from this cutover test.
 
-Each transition runs the same stopped-restart checks with its own source and
-target:
+Each transition uses its own source and target:
 
 | Transition | Published source | Operator boundary | Local target tag |
 |------------|------------------|-------------------|------------------|
@@ -997,21 +1046,22 @@ target:
 | `rc5-to-rc6` | `v3.0.0-rc.5` | `v3.0.0-rc.6` | rc.6 |
 | `rc6-to-rc7` | `v3.0.0-rc.6` | `v3.0.0-rc.7` | rc.7 |
 
-Run each transition after its source RC has been published, against a release
-branch whose operator lists the target RC as a mandatory stop boundary. The
-target operator and Ledger are built from one exact release-branch HEAD and
-tagged locally as the target RC; the harness publishes no tag
-or image. This path requires the operator's drain barrier to advance past
-`Draining`, observes the StatefulSet and all old Pods absent before accepting
-any target Pod, and checks that the replacement StatefulSet has a new UID while
-PVC UIDs persist. It restarts a target voter to exercise replay, verifies the
+Run each transition after its source RC has been published. The target operator
+and Ledger are built from one exact release-branch HEAD and tagged locally as
+the target RC; the harness publishes no tag or image. For the first three
+transitions, the stopped-restart path requires the operator's drain barrier
+to advance past `Draining`. It observes the StatefulSet and all old Pods absent
+before accepting any target Pod. The replacement StatefulSet must have a new
+UID while PVC UIDs persist. The harness restarts a target voter to exercise
+replay, verifies the
 pre-upgrade account, commits another transaction, checks Raft progress and
 runs each voter's audit/derived-state checker after drain release. It fails
 against an operator without the target boundary or if the mandatory stop is
 skipped, so it is a release gate for the target change, not evidence that
-the source RC itself needs a stop. Each target release still needs
-format-specific migration, snapshot, backup/restore and rollback validation
-outside this scenario.
+the source RC itself needs a stop. The `rc6-to-rc7` path follows the
+[fresh-storage procedure](#signing-schema-4-boundary-next-rc) and does not
+claim data-preserving replay. Each target release still needs format-specific
+snapshot, backup/restore and rollback validation outside this scenario.
 
 ## Coordinated Restart
 

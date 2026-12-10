@@ -256,16 +256,18 @@ middleware on every `/v3` route and forbids it on ops routes.
 The transaction create, Numscript execute, revert, metadata-save,
 metadata-delete, atomic bulk and atomic Apply routes use `application/json`
 for signed and ordinary unsigned bodies;
-MIME parameters are accepted. The presence of either `Formance-Signing-Key-Id`
-or `Formance-Signature`, even if empty, selects the signed wrapper. When
-neither header is present, the ordinary unsigned REST body is used.
+MIME parameters are accepted. The presence of `Formance-Signing-Key-Id`,
+`Formance-Signature` or `Formance-Signature-Algorithm`, even if empty, selects
+the signed wrapper. When none is present, the ordinary unsigned REST body is used.
 The JSON envelope has required `request` (the ordinary
 body, or explicit null for transaction metadata DELETE) and `payload`
 (standard-base64 exact serialized protobuf batch). The `Formance-Signing-Key-Id`
 and `Formance-Signature` headers supply the key ID and standard-base64 Ed25519
-signature; the adapter assembles the existing `SignedApplyBatch`. Both headers
-are required exactly once with nonempty values, and the decoded signature must
-be 64 bytes. Other business routes reject either signing header with 415;
+signature; the optional algorithm header is a decimal enum number (absent or
+`0` means Ed25519). The adapter assembles the existing `SignedApplyBatch`.
+The key ID and signature headers are required exactly once with nonempty values;
+unknown, malformed or repeated algorithm values and invalid signature lengths
+return 400. Other business routes reject any signing header with 415;
 signing headers with a non-JSON or missing content type also return 415,
 preventing unsigned fallback. The supporting route registrations install
 wrapper decoding before their ordinary query-name validation; unsupported routes
@@ -274,7 +276,7 @@ signing support to other operations. OpenAPI uses `anyOf` for the ordinary body
 and signed wrapper under `application/json`: generic object schemas can overlap,
 while runtime header presence determines which decoder applies. Unsigned metadata
 DELETE remains bodyless; the optional JSON body describes the wrapper required
-when either signing header is supplied.
+when any signing header is supplied.
 
 The adapter constructs the ordinary `ApplyBatch` from the URL, decoded request
 and `Idempotency-Key`, decodes the supplied payload as untrusted protobuf, and

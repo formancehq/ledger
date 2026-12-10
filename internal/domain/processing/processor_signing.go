@@ -23,7 +23,7 @@ func processRegisterSigningKey(order *raftcmdpb.RegisterSigningKeyOrder, ctx *Co
 		return nil, &domain.ErrSigningKeyAlreadyExists{KeyID: order.GetKeyId()}
 	}
 
-	ctx.Scope.AddSigningKey(order.GetKeyId(), order.GetPublicKey(), order.GetParentKeyId())
+	ctx.Scope.AddSigningKey(order.GetKeyId(), order.GetAlgorithm(), order.GetPublicKey(), order.GetParentKeyId())
 
 	return &commonpb.LogPayload{
 		Type: &commonpb.LogPayload_RegisterSigningKey{
@@ -31,6 +31,7 @@ func processRegisterSigningKey(order *raftcmdpb.RegisterSigningKeyOrder, ctx *Co
 				KeyId:       order.GetKeyId(),
 				PublicKey:   order.GetPublicKey(),
 				ParentKeyId: order.GetParentKeyId(),
+				Algorithm:   order.GetAlgorithm(),
 			},
 		},
 	}, nil

@@ -17,6 +17,30 @@
       "rule": "RPC_NO_DELETE",
       "message": "Previously present RPC \"ValidateRestore\" on service \"RestoreService\" was deleted.",
       "stop": "v3.0.0-rc.6"
+    },
+    {
+      "declaration": "ledger.DiscoveryResponse",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"1\" with name \"server_info\" on message \"DiscoveryResponse\" changed type from \"ledger.ResponseSigningInfo\" to \"ledger.ServerInfo\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "ledger.DiscoveryResponse",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"2\" with name \"cluster_policy\" on message \"DiscoveryResponse\" changed type from \"ledger.ServerInfo\" to \"common.ClusterPolicy\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "ledger.DiscoveryResponse",
+      "rule": "FIELD_WIRE_COMPATIBLE_CARDINALITY",
+      "message": "Field \"3\" with name \"response_signing_keys\" on message \"DiscoveryResponse\" changed cardinality from \"optional with explicit presence\" to \"repeated\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "ledger.DiscoveryResponse",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"3\" with name \"response_signing_keys\" on message \"DiscoveryResponse\" changed type from \"common.ClusterPolicy\" to \"ledger.ResponseSigningInfo\".",
+      "stop": "v3.0.0-rc.7"
     }
   ]
 }

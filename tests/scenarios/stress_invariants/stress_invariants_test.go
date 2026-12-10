@@ -154,8 +154,8 @@ func TestStressInvariants(t *testing.T) {
 		resp, err := actions.Discovery(ctx, client)
 		require.NoError(t, err, "Discovery failed")
 		require.NotNil(t, resp, "Discovery response should not be nil")
-		// ResponseSigning may be nil if not configured — that's OK
-		t.Logf("Discovery: responseSigning=%v", resp.GetResponseSigning() != nil)
+		// The list is empty when response signing is not configured.
+		t.Logf("Discovery: responseSigningKeys=%d", len(resp.GetResponseSigningKeys()))
 	})
 
 	// --- Phase 5: Audit Trail ---

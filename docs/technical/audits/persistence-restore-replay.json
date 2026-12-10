@@ -4,6 +4,8 @@
   "purpose": "Find reachable correctness failures that lose, duplicate, reorder, retain, or restore Ledger state incorrectly across durable persistence, content-addressed checkpoint backup publication, cross-cluster checkpoint restore, and committed-history replay. Apply the companion evidence and ownership contract.",
   "paths": [
     "internal/storage/**",
+    "internal/domain/crypto/keystore/**",
+    "internal/query/signing.go",
     "internal/infra/backup/**",
     "internal/application/backup/**",
     "internal/infra/attributes/**",
@@ -23,6 +25,7 @@
     "misc/proto/restore.proto",
     "misc/proto/raft_cmd.proto",
     "misc/proto/common.proto",
+    "misc/proto/signature.proto",
     "tests/antithesis/**",
     "tests/oracle/**",
     "tests/e2e/cluster/restore*_test.go",
@@ -72,12 +75,14 @@
     "Is a candidate actually a restore/replay root cause, or only generic process re-exec, Raft snapshot transport/install ordering, checker blindness, read-index lag/rebuild, retry identity, configuration admission, or filesystem confinement already owned by a neighboring manifest?",
     "Can a follower-sync session retry, donor fallback, or abandoned attempt leave files the next manifest does not list (MANIFEST, WAL, marker, OPTIONS, SST) in the staging directory that is activated and opened? Which checkpoint does Pebble open when two sessions' marker files tie, and does the restored applied index then cover entries whose effects are absent?",
     "Can a confirmed transaction or policy update before the capture point be omitted by the memtable flush or checkpoint file enumeration? After unified configuration activation, does a second checkpoint restore the revisioned technical settings and their derived cluster-state row together, or can recovery silently select a divergent copy?",
+    "Can a second checkpoint restore or committed-history replay lose a signing key's algorithm, complete public-key bytes, parent ID, replacement, or revocation? Does replay bind the algorithm number for every signed audit entry, including zero for Ed25519? Do schema-4 boot and restore finalization reject an older persisted store before interpreting its key rows or audit history or publishing its checkpoint? Can normal startup mislabel an older finalized restore whose RESTORED marker is missing or has no matching schema?",
     "Can object reuse, upload failure, manifest failure, or prune failure make the published manifest point to missing or corrupt content?",
     "Can either restore entry point accept a legacy export manifest or activate a partial second checkpoint?"
   ],
   "dynamic_checks_to_consider": [
     "Exercise DeleteLedger after the checkpoint against a ledger with balances, metadata, transactions/references, indexes and registry rows, numscripts, reversions, mirror/boundary state and other current ledger-scoped projections. Compare complete logical keysets with uninterrupted execution and verify no checkpoint-era child survives; include a matched live ledger to detect over-broad range deletion.",
     "Exercise post-checkpoint signing registration and cascaded revocation, policy and maintenance transitions, prepared-query target/filter updates followed by deletion or recreation, query-checkpoint create/delete/counter progress and schedule set/delete/recreate ordering, index create/drop/retype, ledger promote, account-type changes, idempotent success/failure reuse and reversion. Assert values and future gate decisions rather than row counts alone.",
+    "Apply a synthetic nonzero-algorithm signing-key registration through the FSM, take a checkpoint, then commit revocation and replacement with distinct key bytes and take a second checkpoint at the same destination. Restore the second through a production entry point; compare source and restored key IDs, algorithms, complete public-key bytes, parent IDs, and audit evidence, run CheckStore separately, and compare committed-history replay. Verify that unsupported algorithms remain unavailable for new admission and that schema-4 boot and restore finalization refuse older stores before mutation or publication. Verify both finalizers record the validated schema and normal startup rejects a seed checkpoint without a compatible RESTORED marker before adopting it, including an unconfigured live copy left by an interrupted boot.",
     "Run applicable existing focused suites, such as go test ./internal/infra/backup/... and the repository-managed restore E2E/model targets only when their documented infrastructure is available. Race or Antithesis runs provide evidence only for reached assertions; use deterministic barriers and never time.Sleep. If a new reproducer would require tracked edits, leave a precise plan for a separately authorized engineering task.",
     "Fail a first follower-sync session after it staged a Pebble file set, retry against the same donor with a different manifest (as after a donor restart that flushed its WAL), and assert the staging directory holds exactly the second manifest's files and progress counters match it.",
     "Create a checkpoint, commit a distinct transaction and policy mutation, create a second checkpoint, restore it through gRPC and offline bootstrap, and compare exact values plus CheckStore results. No third checkpoint may mask the second.",

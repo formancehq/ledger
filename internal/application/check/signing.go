@@ -8,6 +8,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -24,6 +25,7 @@ const (
 	signingClassMissing
 	signingClassUnaudited
 	signingClassPublicKey
+	signingClassAlgorithm
 	signingClassParent
 	signingClassConfig
 	signingClassIncomplete
@@ -33,6 +35,7 @@ const (
 // SubGlobSigningKey row. Public-key bytes are kept verbatim and never
 // normalized: the comparison must catch a single flipped byte.
 type signingKeyExpectation struct {
+	algorithm   signaturepb.Algorithm
 	publicKey   []byte
 	parentKeyID string
 }
@@ -110,6 +113,7 @@ func (v *signingVerifier) applyOrder(order *raftcmdpb.Order) {
 		// mutated after this returns — an aliased expectation would follow that
 		// mutation and end up comparing a row against itself.
 		v.keys[register.GetKeyId()] = signingKeyExpectation{
+			algorithm:   register.GetAlgorithm(),
 			publicKey:   append([]byte(nil), register.GetPublicKey()...),
 			parentKeyID: register.GetParentKeyId(),
 		}
@@ -273,6 +277,14 @@ func (v *signingVerifier) compare(reader dal.PebbleReader, callback func(*servic
 				message: fmt.Sprintf(
 					"signing key %q has stored public-key bytes that differ from the audited registration",
 					keyID),
+			})
+		}
+		if expected.algorithm != actual.Algorithm {
+			findings = append(findings, signingFinding{
+				class: signingClassAlgorithm, keyID: keyID,
+				errorType: servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_SIGNING_KEY_MISMATCH,
+				message: fmt.Sprintf("signing key %q has stored algorithm %d, but the audited registration declares %d",
+					keyID, actual.Algorithm, expected.algorithm),
 			})
 		}
 

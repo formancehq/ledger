@@ -880,6 +880,12 @@ func TestConvertToGRPCError_UnknownKeyID(t *testing.T) {
 	require.Equal(t, codes.PermissionDenied, st.Code())
 }
 
+func TestConvertToGRPCError_SigningAlgorithm(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, codes.PermissionDenied, status.Code(convertToGRPCError(signing.ErrKeyAlgorithmMismatch, testLogger())))
+	require.Equal(t, codes.FailedPrecondition, status.Code(convertToGRPCError(signing.ErrUnsupportedAlgorithm, testLogger())))
+}
+
 func TestConvertToGRPCError_MaintenanceMode(t *testing.T) {
 	t.Parallel()
 

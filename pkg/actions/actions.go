@@ -336,7 +336,7 @@ func RegisterSigningKeyAction(keyID string, pubKey ed25519.PublicKey) *servicepb
 		Type: &servicepb.Request_RegisterSigningKey{
 			RegisterSigningKey: &servicepb.RegisterSigningKeyRequest{
 				KeyId:     keyID,
-				PublicKey: []byte(pubKey),
+				PublicKey: pubKey,
 			},
 		},
 	}

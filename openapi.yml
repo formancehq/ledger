@@ -4,10 +4,10 @@ info:
   description: |
     API for Ledger v3, a distributed accounting ledger with Raft consensus.
     Signed and ordinary transaction mutations use application/json, including
-    MIME parameters. Either Formance-Signing-Key-Id or Formance-Signature header,
+    MIME parameters. Any Formance-Signing-Key-Id, Formance-Signature or Formance-Signature-Algorithm header,
     even if empty, selects the signed wrapper containing request and payload on
     the supporting operations. Both headers are then required exactly once
-    and nonempty. With neither header present, the ordinary unsigned REST body applies.
+    and nonempty. With no signing header present, the ordinary unsigned REST body applies.
     Signing headers with a non-JSON or missing content type, or on other /v3
     operations, reject with HTTP 415 and an ErrorResponse JSON body.
     Metadata fields accept explicit protobuf JSON oneof objects alongside legacy scalar
@@ -88,6 +88,7 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
         - $ref: '#/components/parameters/BigIntAsString'
       requestBody:
         required: true
@@ -918,6 +919,7 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: true
         content:
@@ -965,8 +967,8 @@ paths:
       description: |
         Creates a new transaction in the specified ledger. A Numscript supplied here must produce postings. Requires `ledger:write` scope.
         Signed requests use `application/json` (including MIME parameters) with
-        `request` and standard-base64 `payload`. Either signing header, even if
-        empty, selects this wrapper; with neither header present, the ordinary REST body applies.
+        `request` and standard-base64 `payload`. Any signing header, even if
+        empty, selects this wrapper; with no signing header present, the ordinary REST body applies.
         Runtime headers choose the representation from the documented anyOf.
         The signed protobuf batch must
         equal the route/body/Idempotency-Key-derived batch in full. Supply exactly
@@ -993,6 +995,7 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: true
         content:
@@ -1590,8 +1593,8 @@ paths:
       description: |
         Saves metadata for a specific transaction in the ledger. Requires `ledger:WriteMetadata` scope (included in the default `ledger:write` mapping).
         Signed requests use `application/json` (including MIME parameters) with
-        `request` and standard-base64 `payload`. Either signing header, even if
-        empty, selects this wrapper; with neither header present, the ordinary REST body applies.
+        `request` and standard-base64 `payload`. Any signing header, even if
+        empty, selects this wrapper; with no signing header present, the ordinary REST body applies.
         Runtime headers choose the representation from the documented anyOf.
         The signed protobuf batch must
         equal the route/body/Idempotency-Key-derived batch in full. Supply exactly
@@ -1617,6 +1620,7 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: true
         content:
@@ -1702,8 +1706,8 @@ paths:
       description: |
         Deletes a metadata key for a specific transaction in the ledger. Requires `ledger:WriteMetadata` scope (included in the default `ledger:write` mapping).
         Signed requests use `application/json` (including MIME parameters) with
-        `request` and standard-base64 `payload`. Either signing header, even if
-        empty, selects this wrapper; with neither header present, the ordinary REST body applies.
+        `request` and standard-base64 `payload`. Any signing header, even if
+        empty, selects this wrapper; with no signing header present, the ordinary REST body applies.
         Runtime headers choose the representation from the documented anyOf.
         The signed protobuf batch must
         equal the route/body/Idempotency-Key-derived batch in full. Supply exactly
@@ -1730,9 +1734,10 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: false
-        description: Required when either signing header is present; request must be null. Unsigned DELETE remains bodyless.
+        description: Required when any signing header is present; request must be null. Unsigned DELETE remains bodyless.
         content:
           application/json:
             schema:
@@ -1774,8 +1779,8 @@ paths:
         `null` option uses its default. The complete body, including trailing
         whitespace, counts towards the 4 MiB limit; exceeding it returns 413.
         Signed requests use `application/json` (including MIME parameters) with
-        `request` and standard-base64 `payload`. Either signing header, even if
-        empty, selects this wrapper; with neither header present, the ordinary REST body applies.
+        `request` and standard-base64 `payload`. Any signing header, even if
+        empty, selects this wrapper; with no signing header present, the ordinary REST body applies.
         Runtime headers choose the representation from the documented anyOf.
         The signed protobuf batch must
         equal the route/body/Idempotency-Key-derived batch in full. Supply exactly
@@ -1810,6 +1815,7 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
       requestBody:
         required: false
         content:
@@ -2607,8 +2613,8 @@ paths:
              runner after a prior failure): contribute nothing — the
              originating error drives the rollup.
         Signed requests use `application/json` (including MIME parameters) with
-        `request` and standard-base64 `payload`. Either signing header, even if
-        empty, selects this wrapper; with neither header present, the ordinary REST body applies.
+        `request` and standard-base64 `payload`. Any signing header, even if
+        empty, selects this wrapper; with no signing header present, the ordinary REST body applies.
         Runtime headers choose the representation from the documented anyOf.
         The signed protobuf batch must
         equal the route/body/Idempotency-Key-derived batch in full. Supply exactly
@@ -2639,6 +2645,7 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/SigningKeyId'
         - $ref: '#/components/parameters/RequestSignature'
+        - $ref: '#/components/parameters/RequestSignatureAlgorithm'
         - name: continueOnFailure
           in: query
           schema:
@@ -4240,11 +4247,11 @@ components:
       in: header
       required: false
       description: |
-        Signing key ID. Either signing header, even if empty, selects the signed
+        Signing key ID. Any signing header, even if empty, selects the signed
         wrapper under application/json (including MIME parameters). Both headers
-        are then required exactly once and nonempty. With neither header present,
+        are then required exactly once and nonempty. With no signing header present,
         ordinary unsigned decoding applies. Missing, empty or repeated signing headers
-        return 400. A non-JSON or missing content type with either header returns
+        return 400. A non-JSON or missing content type with any signing header returns
         415. JWT authentication and scopes remain independent.
       schema:
         type: string
@@ -4256,15 +4263,29 @@ components:
       required: false
       description: |
         Standard-base64 Ed25519 signature over the exact decoded body payload
-        (serialized protobuf ApplyBatch bytes). Either signing header, even if
+        (serialized protobuf ApplyBatch bytes). Any signing header, even if
         empty, selects the signed wrapper under application/json (including MIME
         parameters). Both headers are then required exactly once and nonempty.
-        With neither header present, ordinary unsigned decoding applies. The signature must
-        decode to 64 bytes. Missing, empty, repeated, invalid-base64 or wrong-length
-        signatures return 400. A non-JSON or missing content type returns 415.
+        With no signing header present, ordinary unsigned decoding applies.
+        The signature must have the selected algorithm length (64 bytes for Ed25519).
+        Missing, empty, repeated, invalid-base64 or wrong-length signatures return 400.
+        A non-JSON or missing content type returns 415.
       schema:
         type: string
         format: byte
+
+    RequestSignatureAlgorithm:
+      name: Formance-Signature-Algorithm
+      in: header
+      required: false
+      description: |
+        Decimal signature.Algorithm enum number. Omit or send 0 for Ed25519.
+        Any signing header selects the signed wrapper. Unknown, malformed or
+        repeated values return 400; no algorithm fallback is performed.
+        Signature length is validated for the selected algorithm.
+      schema:
+        type: string
+        pattern: '^(0|[1-9][0-9]*)$'
 
     PageSize:
       name: pageSize
@@ -5822,6 +5843,13 @@ components:
     AtomicApplyRegisterSigningKeyRequest:
       additionalProperties: false
       properties:
+        algorithm:
+          anyOf:
+            - enum: [ALGORITHM_ED25519]
+              type: string
+            - format: int32
+              type: integer
+          description: Protobuf enum name or numeric enum value. Only Ed25519 (0) is currently accepted.
         keyId:
           type: string
         publicKey:

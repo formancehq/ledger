@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -221,7 +222,7 @@ func TestWriteSetSigningKeyOperations(t *testing.T) {
 	buf, machine, _ := newTestBuffer(t)
 
 	// AddSigningKey queues an addition
-	buf.AddSigningKey("key-1", []byte("pub1"), "")
+	buf.AddSigningKey("key-1", 0, []byte("pub1"), "")
 	require.Len(t, buf.pendingSigningKeyUpdates, 1)
 	require.False(t, buf.pendingSigningKeyUpdates[0].remove)
 
@@ -232,8 +233,8 @@ func TestWriteSetSigningKeyOperations(t *testing.T) {
 
 	// GetSigningKeyChildren uses committed state + pending updates
 	// Add a key to the committed state first
-	machine.keyStore.AddPublicKey("parent", []byte("pub-parent"), "")
-	machine.keyStore.AddPublicKey("child", []byte("pub-child"), "parent")
+	machine.keyStore.AddKey("parent", keystore.PublicKey{Bytes: []byte("pub-parent")}, "")
+	machine.keyStore.AddKey("child", keystore.PublicKey{Bytes: []byte("pub-child")}, "parent")
 
 	// In a fresh buffer, children should come from committed state
 	buf2 := NewWriteSet(machine)
@@ -242,7 +243,7 @@ func TestWriteSetSigningKeyOperations(t *testing.T) {
 	require.Contains(t, children, "child")
 
 	// Add a pending child
-	buf2.AddSigningKey("child-2", []byte("pub-child-2"), "parent")
+	buf2.AddSigningKey("child-2", 0, []byte("pub-child-2"), "parent")
 	children = buf2.GetSigningKeyChildren("parent")
 	require.Contains(t, children, "child")
 	require.Contains(t, children, "child-2")
@@ -257,16 +258,16 @@ func TestWriteSetSigningKeyOperations(t *testing.T) {
 func TestWriteSetHasSigningKeyOrdered(t *testing.T) {
 	t.Parallel()
 	buf, machine, _ := newTestBuffer(t)
-	machine.keyStore.AddPublicKey("committed", []byte("old"), "parent")
-	machine.keyStore.AddPublicKey("empty-bytes", nil, "")
+	machine.keyStore.AddKey("committed", keystore.PublicKey{Bytes: []byte("old")}, "parent")
+	machine.keyStore.AddKey("empty-bytes", keystore.PublicKey{Bytes: nil}, "")
 	require.True(t, buf.HasSigningKey("committed"))
 	require.True(t, buf.HasSigningKey("empty-bytes"), "identity presence is independent of key bytes")
 	require.False(t, buf.HasSigningKey("fresh"))
-	buf.AddSigningKey("fresh", []byte("first"), "parent")
+	buf.AddSigningKey("fresh", 0, []byte("first"), "parent")
 	require.True(t, buf.HasSigningKey("fresh"), "second registration in a batch observes the first")
 	buf.RemoveSigningKey("committed")
 	require.False(t, buf.HasSigningKey("committed"), "revocation permits a new registration")
-	buf.AddSigningKey("committed", []byte("replacement"), "other")
+	buf.AddSigningKey("committed", 0, []byte("replacement"), "other")
 	require.True(t, buf.HasSigningKey("committed"))
 	buf.RemoveSigningKey("fresh")
 	require.False(t, buf.HasSigningKey("fresh"))
@@ -281,9 +282,9 @@ func TestWriteSetSigningKeyChildrenFoldsUpdatesInOrder(t *testing.T) {
 
 	_, machine, _ := newTestBuffer(t)
 
-	machine.keyStore.AddPublicKey("parent", []byte("pub-parent"), "")
-	machine.keyStore.AddPublicKey("other", []byte("pub-other"), "")
-	machine.keyStore.AddPublicKey("child", []byte("pub-child"), "parent")
+	machine.keyStore.AddKey("parent", keystore.PublicKey{Bytes: []byte("pub-parent")}, "")
+	machine.keyStore.AddKey("other", keystore.PublicKey{Bytes: []byte("pub-other")}, "")
+	machine.keyStore.AddKey("child", keystore.PublicKey{Bytes: []byte("pub-child")}, "parent")
 
 	t.Run("a re-registration supersedes an earlier removal", func(t *testing.T) {
 		t.Parallel()
@@ -292,7 +293,7 @@ func TestWriteSetSigningKeyChildrenFoldsUpdatesInOrder(t *testing.T) {
 		buf.Reset(&commonpb.Timestamp{Data: 1700000000})
 
 		buf.RemoveSigningKey("child")
-		buf.AddSigningKey("child", []byte("pub-child-v2"), "parent")
+		buf.AddSigningKey("child", 0, []byte("pub-child-v2"), "parent")
 
 		require.Equal(t, []string{"child"}, buf.GetSigningKeyChildren("parent"),
 			"the removal is not the last word on the key, so the cascade must still see it")
@@ -304,7 +305,7 @@ func TestWriteSetSigningKeyChildrenFoldsUpdatesInOrder(t *testing.T) {
 		buf := NewWriteSet(machine)
 		buf.Reset(&commonpb.Timestamp{Data: 1700000000})
 
-		buf.AddSigningKey("child", []byte("pub-child-v2"), "parent")
+		buf.AddSigningKey("child", 0, []byte("pub-child-v2"), "parent")
 		buf.RemoveSigningKey("child")
 
 		require.Empty(t, buf.GetSigningKeyChildren("parent"))
@@ -316,7 +317,7 @@ func TestWriteSetSigningKeyChildrenFoldsUpdatesInOrder(t *testing.T) {
 		buf := NewWriteSet(machine)
 		buf.Reset(&commonpb.Timestamp{Data: 1700000000})
 
-		buf.AddSigningKey("child", []byte("pub-child-v2"), "other")
+		buf.AddSigningKey("child", 0, []byte("pub-child-v2"), "other")
 
 		require.Empty(t, buf.GetSigningKeyChildren("parent"),
 			"the reassignment moved the key out of the old parent's subtree")
@@ -329,9 +330,9 @@ func TestWriteSetSigningKeyChildrenFoldsUpdatesInOrder(t *testing.T) {
 		buf := NewWriteSet(machine)
 		buf.Reset(&commonpb.Timestamp{Data: 1700000000})
 
-		buf.AddSigningKey("fresh", []byte("pub-fresh"), "parent")
-		buf.AddSigningKey("fresh", []byte("pub-fresh"), "parent")
-		buf.AddSigningKey("fresh", []byte("pub-fresh"), "parent")
+		buf.AddSigningKey("fresh", 0, []byte("pub-fresh"), "parent")
+		buf.AddSigningKey("fresh", 0, []byte("pub-fresh"), "parent")
+		buf.AddSigningKey("fresh", 0, []byte("pub-fresh"), "parent")
 
 		require.Equal(t, []string{"child", "fresh"}, buf.GetSigningKeyChildren("parent"),
 			"cascaded_key_ids is chain-hashed, so duplicates would diverge the audit payload")
@@ -343,8 +344,8 @@ func TestWriteSetSigningKeyChildrenFoldsUpdatesInOrder(t *testing.T) {
 		buf := NewWriteSet(machine)
 		buf.Reset(&commonpb.Timestamp{Data: 1700000000})
 
-		buf.AddSigningKey("zeta", []byte("pub-zeta"), "parent")
-		buf.AddSigningKey("alpha", []byte("pub-alpha"), "parent")
+		buf.AddSigningKey("zeta", 0, []byte("pub-zeta"), "parent")
+		buf.AddSigningKey("alpha", 0, []byte("pub-alpha"), "parent")
 
 		// Committed children come back sorted and the pending ones follow in slice
 		// order, so the sequence is fixed by the applied proposal rather than by map
@@ -372,11 +373,11 @@ func TestWriteSetSigningKeyChildrenAfterReregistrationAsRoot(t *testing.T) {
 
 	_, machine, _ := newTestBuffer(t)
 
-	machine.keyStore.AddPublicKey("parent", []byte("pub-parent"), "")
-	machine.keyStore.AddPublicKey("child", []byte("pub-child"), "parent")
+	machine.keyStore.AddKey("parent", keystore.PublicKey{Bytes: []byte("pub-parent")}, "")
+	machine.keyStore.AddKey("child", keystore.PublicKey{Bytes: []byte("pub-child")}, "parent")
 
 	// The re-registration as a root, committed as an earlier proposal would.
-	machine.keyStore.AddPublicKey("child", []byte("pub-child-v2"), "")
+	machine.keyStore.AddKey("child", keystore.PublicKey{Bytes: []byte("pub-child-v2")}, "")
 
 	buf := NewWriteSet(machine)
 	buf.Reset(&commonpb.Timestamp{Data: 1700000000})
@@ -493,7 +494,7 @@ func TestWriteSetResetIsolation(t *testing.T) {
 	)
 
 	// Pending slices
-	buf.AddSigningKey("key-leak", []byte("pub"), "")
+	buf.AddSigningKey("key-leak", 0, []byte("pub"), "")
 	buf.SetMaintenanceMode(true)
 	buf.SetRequireSignatures(true)
 	buf.Absorb(&raftcmdpb.Order{}, &commonpb.Log{Payload: &commonpb.LogPayload{

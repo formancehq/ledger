@@ -12,17 +12,20 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/accounttype"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // signingKeyUpdate represents a pending signing key change to be applied during Merge.
 type signingKeyUpdate struct {
 	keyID       string
+	algorithm   signaturepb.Algorithm
 	publicKey   []byte // nil for removals
 	parentKeyID string
 	remove      bool
@@ -717,7 +720,8 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 		}
 	}
 
-	// SubGlobSigningKey (0x04) — Pebble write paired with in-memory keyStore
+	// SubGlobSigningKey (0x04) — Pebble write
+	// paired with in-memory keyStore
 	// mutation; a batch.Commit failure leaves the keyStore mutated and
 	// unsynced with Pebble, matching the prior behaviour.
 	for _, update := range b.pendingSigningKeyUpdates {
@@ -731,13 +735,16 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 				b.fsm.keyStore.RemovePublicKey(update.keyID)
 			}
 		} else {
-			err := SaveSigningKey(batch, update.keyID, update.publicKey, update.parentKeyID)
-			if err != nil {
+			if err := SaveSigningKey(batch, update.keyID, keystore.PublicKey{
+				Algorithm: update.algorithm, Bytes: update.publicKey,
+			}, update.parentKeyID); err != nil {
 				return fmt.Errorf("saving signing key: %w", err)
 			}
 
 			if b.fsm.keyStore != nil {
-				b.fsm.keyStore.AddPublicKey(update.keyID, update.publicKey, update.parentKeyID)
+				b.fsm.keyStore.AddKey(update.keyID, keystore.PublicKey{
+					Algorithm: update.algorithm, Bytes: update.publicKey,
+				}, update.parentKeyID)
 			}
 		}
 	}
@@ -1333,9 +1340,10 @@ func (b *WriteSet) PutIdempotencyKey(key domain.IdempotencyKey, value *commonpb.
 	b.Derived.Idempotency.Put(key.Key, value)
 }
 
-func (b *WriteSet) AddSigningKey(keyID string, publicKey []byte, parentKeyID string) {
+func (b *WriteSet) AddSigningKey(keyID string, algorithm signaturepb.Algorithm, publicKey []byte, parentKeyID string) {
 	b.pendingSigningKeyUpdates = append(b.pendingSigningKeyUpdates, signingKeyUpdate{
 		keyID:       keyID,
+		algorithm:   algorithm,
 		publicKey:   publicKey,
 		parentKeyID: parentKeyID,
 	})
