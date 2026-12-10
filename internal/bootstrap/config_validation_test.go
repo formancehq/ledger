@@ -2,6 +2,8 @@ package bootstrap
 
 import (
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -28,6 +30,51 @@ func newTestStore(t *testing.T) *dal.Store {
 	})
 
 	return store
+}
+
+func TestValidateRestoredStorageSchema(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name        string
+		schema      uint32
+		markerJSON  string
+		noMarker    bool
+		errContains string
+	}{
+		{name: "fresh directory", noMarker: true},
+		{name: "current restore", schema: CurrentStorageSchemaVersion},
+		{
+			name:        "legacy finalized restore",
+			markerJSON:  `{"lastAppliedIndex":12,"lastAppliedTimestamp":34}`,
+			errContains: "RESTORED marker has no storage schema version",
+		},
+		{name: "older restore", schema: CurrentStorageSchemaVersion - 1, errContains: "is too old"},
+		{name: "newer restore", schema: CurrentStorageSchemaVersion + 1, errContains: "downgrade not supported"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dataDir := t.TempDir()
+			switch {
+			case tt.markerJSON != "":
+				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "RESTORED"), []byte(tt.markerJSON), 0o600))
+			case !tt.noMarker:
+				require.NoError(t, node.WriteRestoredMarker(dataDir, node.RestoredMarker{
+					LastAppliedIndex:     12,
+					StorageSchemaVersion: tt.schema,
+				}))
+			}
+
+			err := validateRestoredStorageSchema(dataDir)
+			if tt.errContains != "" {
+				require.ErrorContains(t, err, tt.errContains)
+
+				return
+			}
+
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestValidateOrPersistConfig_FirstBoot(t *testing.T) {

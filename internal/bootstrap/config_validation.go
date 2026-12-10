@@ -10,6 +10,7 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
+	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
@@ -22,6 +23,27 @@ import (
 // their signing history cannot be replayed under this contract.
 // The old ZoneGlobal boot anchor is rejected before the current layout is read.
 const CurrentStorageSchemaVersion = dal.CurrentStorageSchemaVersion
+
+// validateRestoredStorageSchema checks the marker before opening the store.
+// Restore preparation has already removed the source configuration.
+func validateRestoredStorageSchema(dataDir string) error {
+	marker, err := node.ReadRestoredMarker(dataDir)
+	if err != nil {
+		return fmt.Errorf("reading restored marker: %w", err)
+	}
+	if marker == nil || marker.StorageSchemaVersion == CurrentStorageSchemaVersion {
+		return nil
+	}
+	if marker.StorageSchemaVersion == 0 {
+		return errors.New("RESTORED marker has no storage schema version; finalize a compatible backup into a fresh data directory")
+	}
+
+	return fmt.Errorf("RESTORED marker: %w", &SchemaVersionError{
+		Persisted: marker.StorageSchemaVersion,
+		Current:   CurrentStorageSchemaVersion,
+		Downgrade: marker.StorageSchemaVersion > CurrentStorageSchemaVersion,
+	})
+}
 
 // SchemaVersionError is returned when the persisted storage schema version is
 // incompatible with the running binary. This is NOT bypassable with

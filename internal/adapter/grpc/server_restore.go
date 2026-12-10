@@ -457,6 +457,7 @@ func (s *RestoreServiceServerImpl) FinalizeRestore(ctx context.Context, _ *resto
 	if err := node.WriteRestoredMarker(s.dataDir, node.RestoredMarker{
 		LastAppliedIndex:     lastAppliedIndex,
 		LastAppliedTimestamp: lastAppliedTimestamp,
+		StorageSchemaVersion: dal.CurrentStorageSchemaVersion,
 	}); err != nil {
 		// Roll the placement back: a checkpoint without its marker is a
 		// half-state the freshness guards would refuse to retry against

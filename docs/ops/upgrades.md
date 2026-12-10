@@ -28,6 +28,11 @@ The new cluster starts without the old business records, audit history, Raft
 log, snapshots or cluster configuration. Its restore paths accept schema-4
 checkpoints.
 
+RC.7 also rejects a data directory with a restore finalized by an older binary
+if it has not yet completed its first normal boot. Its `RESTORED` marker does
+not identify the checkpoint schema. Use the original release to boot that
+directory, or finalize a schema-4 backup into a fresh directory for RC.7.
+
 The Operator-managed procedure below requires PVC-backed WAL and data storage.
 Check that `spec.persistence.retentionPolicy.whenScaled` and `whenDeleted` are
 `Retain` or omitted (the `Retain` default), and that the StatefulSet has

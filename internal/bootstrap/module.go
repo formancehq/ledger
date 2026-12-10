@@ -176,6 +176,11 @@ func Module() fx.Option {
 				)
 			}, fx.ParamTags(``, ``, `name:"raft"`, ``)),
 			func(cfg Config, meterProvider metric.MeterProvider, logger logging.Logger) (*dal.Store, error) {
+				if !cfg.Restore {
+					if err := validateRestoredStorageSchema(cfg.DataDir); err != nil {
+						return nil, fmt.Errorf("configuration safety check failed: %w", err)
+					}
+				}
 				store, err := dal.NewStore(
 					cfg.DataDir,
 					logger,

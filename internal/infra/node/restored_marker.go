@@ -10,7 +10,7 @@ import (
 
 const restoredMarkerFile = "RESTORED"
 
-// RestoredMarker contains the metadata written by FinalizeRestore.
+// RestoredMarker contains the metadata published when a restore is finalized.
 type RestoredMarker struct {
 	// LastAppliedIndex is the raft index the restored genesis occupies in the
 	// new log — the checkpoint's applied index, or 1 for a genesis checkpoint
@@ -20,6 +20,9 @@ type RestoredMarker struct {
 	// this applied index; later backups capture a new checkpoint and index.
 	LastAppliedIndex     uint64 `json:"lastAppliedIndex"`
 	LastAppliedTimestamp uint64 `json:"lastAppliedTimestamp"`
+	// StorageSchemaVersion is the checkpoint schema validated before preparation
+	// removed the source cluster's configuration.
+	StorageSchemaVersion uint32 `json:"storageSchemaVersion"`
 }
 
 // ReadRestoredMarker reads the RESTORED marker file from the data directory.

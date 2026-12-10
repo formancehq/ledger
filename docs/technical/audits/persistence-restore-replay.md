@@ -89,6 +89,10 @@ entry's sub-payload, including zero for Ed25519. Compare source and restored
 audit evidence under that single schema-4 preimage. An older persisted store
 must be rejected at boot without rewriting its key rows or audit history, and
 restore finalization must reject its checkpoint before preparation or publication.
+Normal startup must also reject a finalized restore whose `RESTORED` marker
+lacks a matching storage schema. The source configuration was already removed
+from the checkpoint, so startup must check the marker before opening the store
+and writing the destination configuration.
 
 Recovery and listing read one signing-key prefix. A malformed row is reported
 and skipped; the checker reports it as an integrity error. This behavior does

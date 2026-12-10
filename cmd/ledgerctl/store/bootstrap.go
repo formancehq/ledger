@@ -245,6 +245,7 @@ func runBootstrap(cmd *cobra.Command, _ []string) error {
 	if err := node.WriteRestoredMarker(dataDir, node.RestoredMarker{
 		LastAppliedIndex:     lastAppliedIndex,
 		LastAppliedTimestamp: lastAppliedTimestamp,
+		StorageSchemaVersion: dal.CurrentStorageSchemaVersion,
 	}); err != nil {
 		// Roll the placement back: a checkpoint without its marker would
 		// make the freshness guard refuse a re-run of this command.
