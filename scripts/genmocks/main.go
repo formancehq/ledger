@@ -106,9 +106,14 @@ func run(repoRoot string) error {
 func listPackageDirs(repoRoot string) ([]string, error) {
 	cmd := exec.Command("go", "list", "-f", "{{.Dir}}", "./...")
 	cmd.Dir = repoRoot
-	out, err := cmd.CombinedOutput()
+	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("go list ./...: %w\n%s", err, out)
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+			return nil, fmt.Errorf("go list ./...: %w\n%s", err, exitErr.Stderr)
+		}
+
+		return nil, fmt.Errorf("go list ./...: %w", err)
 	}
 	var dirs []string
 	scanner := bufio.NewScanner(bytes.NewReader(out))

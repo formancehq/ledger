@@ -205,6 +205,11 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			expected: []string{"test-go-test-results", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling:./agentpush"},
 		},
 		{
+			name:     "agent-check-pr change also runs agentvalidationenv tests",
+			paths:    []string{"scripts/agent-check-pr"},
+			expected: []string{"test-go-test-results", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling:./agentcheckpr", "test-tooling:./agentvalidationenv"},
+		},
+		{
 			name:     "perf module uses dedicated tidy and test gate",
 			paths:    []string{"tests/perf/bench_test.go"},
 			expected: []string{"tidy-perf", "agent-check", "test-perf"},

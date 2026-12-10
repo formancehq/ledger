@@ -253,13 +253,16 @@ domain-scoped normalization and focused tests based on the paths that changed:
   (`internal/domain/`, `internal/query/`, `pkg/`) also expand direct reverse
   dependents via `go list` instead of falling back to the full root test suite;
   test-only edits and test deletions stay package-scoped.
-- Operator, scripts, Antithesis workload, performance, and dashboard paths each
-  select only their own normalization and test recipes rather than the
-  monolithic `just pre-commit` recipe. Tooling tests scope to the affected
-  `scripts/` sub-package when isolated.
+- Operator, scripts, performance, and dashboard paths each select only their own
+  normalization and test recipes rather than the monolithic `just pre-commit`
+  recipe (with `tests/perf/*` running in `nix develop .#perf` for `node` and
+  `k6`); Antithesis workload edits run workload tidy/lint locally (workload
+  tests run in CI). Tooling tests scope to the affected `scripts/` sub-package
+  when isolated (including `./agentvalidationenv` when `scripts/agent-check-pr`
+  changes).
 - Production HTTP/JSON/v2 and OpenAPI changes select Schemathesis (defaulting to
-  10 examples locally and 50 in CI); unit-test-only edits under HTTP adapters
-  skip Schemathesis.
+  10 examples, matching CI's `Tests-Schemathesis` job); unit-test-only edits
+  under HTTP adapters skip Schemathesis.
 - E2E changes under `tests/e2e/business/` or `tests/e2e/cluster/` run only the
   affected E2E package; shared E2E helpers (`pkg/testserver/`,
   `tests/e2e/testutil/`) run both suites, while protocol edits rely on CI's
@@ -296,11 +299,13 @@ deadlines and explicit concurrent subprocess scenarios intact.
 Agents use `AI_REVIEW_BASE_SHA=<sha> bash scripts/agent-push origin <branch>`
 for an ordinary PR push. This runs `agent-check-pr` with the pinned Nix tools
 and checks that normalization left the committed worktree clean before it
-pushes. When `agent-check-pr` already passed on the exact same clean `HEAD`,
-review base SHA, and validation-contract fingerprint within the receipt TTL
-(default 30 minutes), `agent-push` reuses that verified receipt instead of
-repeating the full validation pass; set `LEDGER_AGENT_PUSH_FORCE_VALIDATE=1`
-to bypass receipt reuse. The fast `agent-check` baseline and
+pushes. When `agent-check-pr` already passed on the exact same clean `HEAD`
+(unchanged from start to finish), review base SHA, validation-contract
+fingerprint, and effective settings (`GOFLAGS`, Schemathesis overrides) within
+the receipt TTL (default 30 minutes), `agent-push` reuses that verified receipt
+instead of repeating the full validation pass; set
+`LEDGER_AGENT_PUSH_FORCE_VALIDATE=1` to bypass receipt reuse. The fast
+`agent-check` baseline and
 `golangci-lint fmt` do not replace this gate: the `Dirty` job also runs
 `golangci-lint run --fix`, which can apply lint fixes that formatters do not.
 
@@ -317,9 +322,10 @@ module race suite (`just test-scripts`), and the tagged Antithesis unit suite
 (`just test-antithesis-unit`). It is not the default validation path.
 
 The selector intentionally stays small. Unknown inputs, dependency/toolchain
-changes, protobuf/generated surfaces, shared public types, and production Go
-deletions fall back to `agent-check-full`. It does not maintain a second build
-graph or generated-output dependency engine.
+changes, protobuf/generated surfaces, and production Go deletions fall back to
+`agent-check-full`; shared production packages (`internal/domain/`,
+`internal/query/`, `pkg/`) expand direct reverse dependents via `go list` rather
+than maintaining a custom dependency graph.
 
 ## Check placement
 

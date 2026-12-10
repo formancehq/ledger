@@ -27,16 +27,19 @@ generate-dashboards:
         installed=vendor/.ledger-inputs
         if ! cmp -s jsonnetfile.json "$installed/jsonnetfile.json" ||
             ! cmp -s jsonnetfile.lock.json "$installed/jsonnetfile.lock.json"; then
+            hash_inputs() {
+                if command -v sha256sum >/dev/null 2>&1; then
+                    cat jsonnetfile.json jsonnetfile.lock.json | sha256sum | awk '{print $1}'
+                else
+                    cat jsonnetfile.json jsonnetfile.lock.json | shasum -a 256 | awk '{print $1}'
+                fi
+            }
             cache_hit=false
             cache_entry=""
+            deps_key_before=$(hash_inputs)
             if [[ -n "${LEDGER_AI_CACHE_ROOT:-}" && -d "${LEDGER_AI_CACHE_ROOT}" && ! -L "${LEDGER_AI_CACHE_ROOT}" ]]; then
-                if command -v sha256sum >/dev/null 2>&1; then
-                    deps_key=$(cat jsonnetfile.json jsonnetfile.lock.json | sha256sum | awk '{print $1}')
-                else
-                    deps_key=$(cat jsonnetfile.json jsonnetfile.lock.json | shasum -a 256 | awk '{print $1}')
-                fi
                 cache_dir="${LEDGER_AI_CACHE_ROOT}/jsonnet-vendor"
-                cache_entry="${cache_dir}/${deps_key}"
+                cache_entry="${cache_dir}/${deps_key_before}"
                 if [[ ! -L "$cache_dir" && -f "$cache_entry/.ledger-ready" && ! -L "$cache_entry" ]]; then
                     echo "==> restoring grafonnet vendor from shared cache"
                     rm -rf vendor
@@ -50,13 +53,25 @@ generate-dashboards:
                 jb install
                 mkdir -p "$installed"
                 cp jsonnetfile.json jsonnetfile.lock.json "$installed/"
-                if [[ -n "$cache_entry" && ! -L "${LEDGER_AI_CACHE_ROOT}/jsonnet-vendor" ]]; then
+                deps_key_after=$(hash_inputs)
+                # Only publish to the shared cache when jb install did not rewrite
+                # jsonnetfile.lock.json; otherwise another checkout with the same
+                # stale lockfile would restore vendor without surfacing lockfile drift.
+                if [[ -n "$cache_entry" && "$deps_key_after" == "$deps_key_before" && ! -L "${LEDGER_AI_CACHE_ROOT}/jsonnet-vendor" ]]; then
                     mkdir -p "${LEDGER_AI_CACHE_ROOT}/jsonnet-vendor"
                     tmp_cache="${cache_entry}.tmp.$$.${RANDOM}"
                     mkdir -p "$tmp_cache"
                     cp -a vendor "$tmp_cache/vendor"
                     touch "$tmp_cache/.ledger-ready"
-                    if ! mv -n "$tmp_cache" "$cache_entry" 2>/dev/null || [[ ! -f "$cache_entry/.ledger-ready" ]]; then
+                    if mkdir "${cache_entry}.lock" 2>/dev/null; then
+                        if [[ ! -f "$cache_entry/.ledger-ready" ]]; then
+                            rm -rf "$cache_entry"
+                            mv "$tmp_cache" "$cache_entry"
+                        else
+                            rm -rf "$tmp_cache"
+                        fi
+                        rmdir "${cache_entry}.lock" 2>/dev/null || true
+                    else
                         rm -rf "$tmp_cache"
                     fi
                 fi

@@ -21,13 +21,7 @@ SCHEMATHESIS_OPENAPI_PATH="${SCHEMATHESIS_OPENAPI_PATH:-$REPO_ROOT/openapi.yml}"
 HTTP_PORT=${HTTP_PORT:-9099}
 GRPC_PORT=${GRPC_PORT:-8899}
 RAFT_PORT=${RAFT_PORT:-7779}
-if [[ -n "${MAX_EXAMPLES:-}" ]]; then
-    :
-elif [[ -n "${CI:-}" ]]; then
-    MAX_EXAMPLES=50
-else
-    MAX_EXAMPLES=10
-fi
+MAX_EXAMPLES=${MAX_EXAMPLES:-10}
 SCHEMATHESIS_WORKERS=${SCHEMATHESIS_WORKERS:-1}
 
 TMPDIR=$(mktemp -d)
@@ -120,40 +114,72 @@ seed "transaction 2" -X POST "$API/test-ledger/transactions" \
 seed "revert transaction 1" -X POST "$API/test-ledger/transactions/1/revert"
 
 # Capture the caller's Python interpreter identity BEFORE creating or activating
-# the venv so a toolchain Python upgrade invalidates and recreates the cached venv.
+# any venv so a toolchain Python upgrade selects a fresh venv key.
 host_python_bin=$(command -v python3)
 host_python_id=$(printf '%s %s' "$host_python_bin" "$("$host_python_bin" --version)")
-
-# Set up Python venv and install deps only when the interpreter or pinned
-# requirements changed. Share the venv under LEDGER_AI_CACHE_ROOT when
-# configured so fresh worktrees reuse it without reinstalling wheels.
-if [[ -n "${LEDGER_AI_CACHE_ROOT:-}" && -d "${LEDGER_AI_CACHE_ROOT}" && ! -L "${LEDGER_AI_CACHE_ROOT}" ]]; then
-    VENV_DIR="${LEDGER_AI_CACHE_ROOT}/schemathesis-venv"
+if command -v sha256sum >/dev/null 2>&1; then
+    venv_key=$({ printf '%s\n' "$host_python_id"; cat "$SCRIPT_DIR/requirements.txt"; } | sha256sum | awk '{print $1}')
 else
-    VENV_DIR="$SCRIPT_DIR/.venv"
+    venv_key=$({ printf '%s\n' "$host_python_id"; cat "$SCRIPT_DIR/requirements.txt"; } | shasum -a 256 | awk '{print $1}')
 fi
-python_stamp="$VENV_DIR/.ledger-python-id"
-if [[ -L "$VENV_DIR" ]] || [ ! -d "$VENV_DIR" ] || [ ! -x "$VENV_DIR/bin/python3" ] || [ ! -f "$python_stamp" ] || [[ "$(<"$python_stamp")" != "$host_python_id" ]]; then
-    echo "==> Creating Python venv..."
-    rm -rf "$VENV_DIR"
-    "$host_python_bin" -m venv "$VENV_DIR"
-    printf '%s\n' "$host_python_id" >"$python_stamp.$$"
-    mv -f -- "$python_stamp.$$" "$python_stamp"
+
+# Key the venv directory by the interpreter+requirements hash so concurrent
+# worktrees never mutate a live venv in place. Protect first-time creation for
+# a given key with a portable mkdir lock.
+if [[ -n "${LEDGER_AI_CACHE_ROOT:-}" && -d "${LEDGER_AI_CACHE_ROOT}" && ! -L "${LEDGER_AI_CACHE_ROOT}" ]]; then
+    VENV_ROOT="${LEDGER_AI_CACHE_ROOT}/schemathesis-venv"
+else
+    VENV_ROOT="$SCRIPT_DIR/.venv"
+fi
+mkdir -p "$VENV_ROOT"
+VENV_DIR="${VENV_ROOT}/${venv_key}"
+ready_stamp="$VENV_DIR/.ledger-ready"
+if [[ ! -f "$ready_stamp" || ! -x "$VENV_DIR/bin/python3" ]]; then
+    venv_lock="${VENV_ROOT}/.${venv_key}.lock"
+    lock_acquired=false
+    for ((attempt = 0; attempt < 600; attempt++)); do
+        if mkdir "$venv_lock" 2>/dev/null; then
+            printf '%s\n' "$$" >"$venv_lock/pid"
+            lock_acquired=true
+            break
+        fi
+        if [[ -f "$venv_lock/pid" ]]; then
+            owner_pid=$(<"$venv_lock/pid" 2>/dev/null || true)
+            if [[ "$owner_pid" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
+                rm -f "$venv_lock/pid"
+                rmdir "$venv_lock" 2>/dev/null || true
+                continue
+            fi
+        fi
+        sleep 0.5
+    done
+    if [[ "$lock_acquired" != true ]]; then
+        echo "ERROR: timed out waiting for Schemathesis venv lock $venv_lock" >&2
+        exit 1
+    fi
+    build_status=0
+    (
+        set -euo pipefail
+        if [[ ! -f "$ready_stamp" || ! -x "$VENV_DIR/bin/python3" ]]; then
+            echo "==> Creating Python venv ($venv_key)..."
+            rm -rf "$VENV_DIR"
+            "$host_python_bin" -m venv "$VENV_DIR"
+            # shellcheck disable=SC1091
+            source "$VENV_DIR/bin/activate"
+            echo "==> Installing pinned Schemathesis dependencies..."
+            pip3 install -q -r "$SCRIPT_DIR/requirements.txt"
+            printf '%s\n' "$venv_key" >"$ready_stamp.$$"
+            mv -f -- "$ready_stamp.$$" "$ready_stamp"
+        fi
+    ) || build_status=$?
+    rm -f "$venv_lock/pid"
+    rmdir "$venv_lock" 2>/dev/null || true
+    if (( build_status != 0 )); then
+        exit "$build_status"
+    fi
 fi
 # shellcheck disable=SC1091
 source "$VENV_DIR/bin/activate"
-req_stamp="$VENV_DIR/.ledger-requirements-sha"
-if command -v sha256sum >/dev/null 2>&1; then
-    want_req_sha=$({ printf '%s\n' "$host_python_id"; cat "$SCRIPT_DIR/requirements.txt"; } | sha256sum | awk '{print $1}')
-else
-    want_req_sha=$({ printf '%s\n' "$host_python_id"; cat "$SCRIPT_DIR/requirements.txt"; } | shasum -a 256 | awk '{print $1}')
-fi
-if [[ ! -f "$req_stamp" || "$(<"$req_stamp")" != "$want_req_sha" ]]; then
-    echo "==> Installing/verifying pinned Schemathesis dependencies..."
-    pip3 install -q -r "$SCRIPT_DIR/requirements.txt"
-    printf '%s\n' "$want_req_sha" >"$req_stamp.$$"
-    mv -f -- "$req_stamp.$$" "$req_stamp"
-fi
 
 echo "==> Verifying Schemathesis reporting and CLI integration..."
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \

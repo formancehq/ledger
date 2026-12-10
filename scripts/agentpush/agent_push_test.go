@@ -326,6 +326,21 @@ fi
 	runs, err = os.ReadFile(validatorRuns)
 	require.NoError(t, err)
 	require.Equal(t, 3, strings.Count(string(runs), "run\n"))
+
+	// A receipt produced with reduced-scope settings (e.g. MAX_EXAMPLES=1) must
+	// not be reused by a subsequent default push.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("v3\n"), 0o644))
+	run(t, repo, nil, "git", "add", "tracked.txt")
+	run(t, repo, nil, "git", "commit", "-m", "v3")
+	run(t, repo, append(env, "MAX_EXAMPLES=1"), "bash", "scripts/agent-check-pr")
+	runs, err = os.ReadFile(validatorRuns)
+	require.NoError(t, err)
+	require.Equal(t, 4, strings.Count(string(runs), "run\n"))
+
+	run(t, repo, env, "bash", "scripts/agent-push", "origin", "feat/receipt-test")
+	runs, err = os.ReadFile(validatorRuns)
+	require.NoError(t, err)
+	require.Equal(t, 5, strings.Count(string(runs), "run\n"))
 }
 
 func TestCurrentNixShellMatchesRejectsFlakeNixDrift(t *testing.T) {

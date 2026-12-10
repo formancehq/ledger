@@ -181,49 +181,71 @@ validation_receipt_fingerprint() {
     sha256_files "${files[@]}" | sha256_stream
 }
 
+validation_receipt_settings() {
+    # Normalize GOFLAGS by stripping -trimpath (which agent-validation-env adds
+    # inside agent-check-pr) so a default agent-push matches a default
+    # agent-check-pr while custom GOFLAGS or Schemathesis overrides do not.
+    local norm_goflags="" token
+    for token in ${GOFLAGS:-}; do
+        case "$token" in
+            -trimpath|-trimpath=true) continue ;;
+        esac
+        norm_goflags="${norm_goflags:+$norm_goflags }$token"
+    done
+    printf 'goflags=%s\nmax_examples=%s\nschemathesis_workers=%s\nschemathesis_shrink=%s\nci=%s\n' \
+        "$norm_goflags" \
+        "${MAX_EXAMPLES:-}" \
+        "${SCHEMATHESIS_WORKERS:-}" \
+        "${SCHEMATHESIS_SHRINK:-}" \
+        "${CI:-}" | sha256_stream
+}
+
 validation_receipt_path() {
-    local cache_root=$1 head_sha=$2 base_sha=$3 fingerprint=$4 key
-    key=$(printf '%s\n%s\n%s\n' "$head_sha" "$base_sha" "$fingerprint" | sha256_stream)
+    local cache_root=$1 head_sha=$2 base_sha=$3 fingerprint=$4 settings=$5 key
+    key=$(printf '%s\n%s\n%s\n%s\n' "$head_sha" "$base_sha" "$fingerprint" "$settings" | sha256_stream)
     printf '%s/verified-heads/%s.ok\n' "$cache_root" "$key"
 }
 
 write_validation_receipt() {
     local cache_root=$1 repo_root=$2 script_dir=$3 head_sha=$4 base_sha=$5
-    local fingerprint receipt_dir receipt_path tmp_path now
+    local fingerprint settings receipt_dir receipt_path tmp_path now
     [[ -n "$cache_root" && -d "$cache_root" && ! -L "$cache_root" ]] || return 0
     fingerprint=$(validation_receipt_fingerprint "$repo_root" "$script_dir") || return 0
+    settings=$(validation_receipt_settings)
     receipt_dir="$cache_root/verified-heads"
     [[ ! -L "$receipt_dir" ]] || return 0
     mkdir -p "$receipt_dir"
-    receipt_path=$(validation_receipt_path "$cache_root" "$head_sha" "$base_sha" "$fingerprint")
+    receipt_path=$(validation_receipt_path "$cache_root" "$head_sha" "$base_sha" "$fingerprint" "$settings")
     now=$(date +%s)
     tmp_path="$receipt_dir/.tmp.$$.${RANDOM}"
-    printf 'version=1\nhead=%s\nbase=%s\nfingerprint=%s\ntimestamp=%s\n' \
-        "$head_sha" "$base_sha" "$fingerprint" "$now" >"$tmp_path"
+    printf 'version=2\nhead=%s\nbase=%s\nfingerprint=%s\nsettings=%s\ntimestamp=%s\n' \
+        "$head_sha" "$base_sha" "$fingerprint" "$settings" "$now" >"$tmp_path"
     mv -f -- "$tmp_path" "$receipt_path"
 }
 
 check_validation_receipt() {
     local cache_root=$1 repo_root=$2 script_dir=$3 head_sha=$4 base_sha=$5
     local ttl=${LEDGER_AGENT_PUSH_RECEIPT_TTL_SECONDS:-1800}
-    local fingerprint receipt_path now
-    local r_version= r_head= r_base= r_fingerprint= r_timestamp=
+    local fingerprint settings receipt_path now
+    local r_version= r_head= r_base= r_fingerprint= r_settings= r_timestamp=
     [[ "$ttl" =~ ^[1-9][0-9]*$ ]] || return 1
     [[ -n "$cache_root" && -d "$cache_root" && ! -L "$cache_root" ]] || return 1
     fingerprint=$(validation_receipt_fingerprint "$repo_root" "$script_dir") || return 1
-    receipt_path=$(validation_receipt_path "$cache_root" "$head_sha" "$base_sha" "$fingerprint")
+    settings=$(validation_receipt_settings)
+    receipt_path=$(validation_receipt_path "$cache_root" "$head_sha" "$base_sha" "$fingerprint" "$settings")
     [[ -f "$receipt_path" && ! -L "$receipt_path" ]] || return 1
-    local line key value
+    local key value
     while IFS='=' read -r key value; do
         case "$key" in
             version) r_version=$value ;;
             head) r_head=$value ;;
             base) r_base=$value ;;
             fingerprint) r_fingerprint=$value ;;
+            settings) r_settings=$value ;;
             timestamp) r_timestamp=$value ;;
         esac
     done <"$receipt_path"
-    [[ "$r_version" == "1" && "$r_head" == "$head_sha" && "$r_base" == "$base_sha" && "$r_fingerprint" == "$fingerprint" ]] || return 1
+    [[ "$r_version" == "2" && "$r_head" == "$head_sha" && "$r_base" == "$base_sha" && "$r_fingerprint" == "$fingerprint" && "$r_settings" == "$settings" ]] || return 1
     [[ "$r_timestamp" =~ ^[0-9]+$ ]] || return 1
     now=$(date +%s)
     (( r_timestamp <= now && now - r_timestamp <= ttl ))

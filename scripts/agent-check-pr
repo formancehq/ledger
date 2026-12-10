@@ -70,6 +70,20 @@ if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
     exit 1
 fi
 
+# Capture the starting candidate HEAD and worktree cleanliness before gate
+# selection so a receipt can only be written if the exact same clean commit
+# stayed untouched throughout validation.
+if [[ -z "${LEDGER_AGENT_CHECK_START_CAPTURED:-}" ]]; then
+    LEDGER_AGENT_CHECK_START_CAPTURED=1
+    LEDGER_AGENT_CHECK_START_HEAD=$(git rev-parse HEAD 2>/dev/null || true)
+    if [[ -z "$(git status --porcelain)" ]]; then
+        LEDGER_AGENT_CHECK_STARTED_CLEAN=1
+    else
+        LEDGER_AGENT_CHECK_STARTED_CLEAN=0
+    fi
+    export LEDGER_AGENT_CHECK_START_CAPTURED LEDGER_AGENT_CHECK_START_HEAD LEDGER_AGENT_CHECK_STARTED_CLEAN
+fi
+
 needs_precommit=false
 needs_root_norm=false
 needs_scripts_norm=false
@@ -220,7 +234,13 @@ classify_path() {
             append_script_package "./agentpush"
             return
             ;;
-        scripts/agent-check-pr|scripts/agentcheckpr/*)
+        scripts/agent-check-pr)
+            needs_scripts_norm=true
+            append_script_package "./agentcheckpr"
+            append_script_package "./agentvalidationenv"
+            return
+            ;;
+        scripts/agentcheckpr/*)
             needs_scripts_norm=true
             append_script_package "./agentcheckpr"
             return
@@ -541,7 +561,11 @@ if [[ "${LEDGER_AGENT_CHECK_IN_NIX:-}" != "1" ]]; then
         export LEDGER_AGENT_CHECK_IN_NIX=1
     else
         exec env -u GOROOT nix develop --command \
-            env LEDGER_AGENT_CHECK_IN_NIX=1 AI_REVIEW_BASE_SHA="$base_sha" TMPDIR="$TMPDIR" bash "$0" "$@"
+            env LEDGER_AGENT_CHECK_IN_NIX=1 \
+            LEDGER_AGENT_CHECK_START_CAPTURED="${LEDGER_AGENT_CHECK_START_CAPTURED:-}" \
+            LEDGER_AGENT_CHECK_START_HEAD="${LEDGER_AGENT_CHECK_START_HEAD:-}" \
+            LEDGER_AGENT_CHECK_STARTED_CLEAN="${LEDGER_AGENT_CHECK_STARTED_CLEAN:-}" \
+            AI_REVIEW_BASE_SHA="$base_sha" TMPDIR="$TMPDIR" bash "$0" "$@"
     fi
 fi
 
@@ -608,10 +632,10 @@ if [[ "$needs_proto_lint" == true ]]; then
     just test-buf-plugin
 fi
 if [[ "$needs_full" == true ]]; then
-    LEDGER_SKIP_TESTIFY_CALLBACKS=1 bash "$SCRIPT_DIR/agent-check-full"
+    bash "$SCRIPT_DIR/agent-check-full"
 else
     if [[ -n "${normalization_recipes[0]:-}" ]]; then
-        LEDGER_SKIP_TESTIFY_CALLBACKS=1 bash "$SCRIPT_DIR/agent-just" "${normalization_recipes[@]}"
+        bash "$SCRIPT_DIR/agent-just" "${normalization_recipes[@]}"
     fi
     bash "$SCRIPT_DIR/agent-check"
     if [[ "$needs_tooling" == true ]]; then
@@ -639,10 +663,9 @@ else
         done
         if [[ ${#shared_packages[@]} -gt 0 ]]; then
             module_path=$(go list -m)
-            while IFS= read -r rdep; do
-                [[ -n "$rdep" ]] && append_test_package "$rdep"
-            done < <(
-                go list -f '{{.ImportPath}}	{{join .Imports " "}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./... |
+            go_list_output=$(go list -f '{{.ImportPath}}	{{join .Imports " "}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./...)
+            rdeps_output=$(
+                printf '%s\n' "$go_list_output" |
                     awk -F '\t' -v mod="$module_path" -v targets="$(printf '%s ' "${shared_packages[@]}")" '
                         BEGIN {
                             n = split(targets, arr, " ")
@@ -668,6 +691,9 @@ else
                         }
                     '
             )
+            while IFS= read -r rdep; do
+                [[ -n "$rdep" ]] && append_test_package "$rdep"
+            done <<< "$rdeps_output"
         fi
         if [[ ${#test_packages[@]} -gt 0 ]]; then
             echo "==> agent-check-pr: race testing ${#test_packages[@]} package(s)"
@@ -692,7 +718,13 @@ if [[ "$needs_operator" == true ]]; then
     go -C misc/operator test ./... -timeout 20m
 fi
 if [[ "$needs_perf" == true ]]; then
-    bash "$SCRIPT_DIR/agent-just" test-perf
+    node_bin=$(command -v node 2>/dev/null || true)
+    k6_bin=$(command -v k6 2>/dev/null || true)
+    if [[ "$node_bin" == /nix/store/* && "$k6_bin" == /nix/store/* ]]; then
+        bash "$SCRIPT_DIR/agent-just" test-perf
+    else
+        env -u GOROOT nix develop .#perf --command bash "$SCRIPT_DIR/agent-just" test-perf
+    fi
 fi
 if [[ "$needs_antithesis_unit" == true && "$needs_full" != true ]]; then
     go test -race -tags antithesis ./tests/oracle/... ./tests/numscriptgen/... ./tests/antithesis -timeout 10m
@@ -701,10 +733,10 @@ fi
 if [[ "$has_change" == false ]]; then
     echo "==> agent-check-pr: no candidate changes"
 fi
-if [[ -n "${LEDGER_AI_CACHE_ROOT:-}" && -z "$(git status --porcelain)" ]] && declare -F write_validation_receipt >/dev/null 2>&1; then
+if [[ -n "${LEDGER_AI_CACHE_ROOT:-}" && "${LEDGER_AGENT_CHECK_STARTED_CLEAN:-0}" == "1" && -n "${LEDGER_AGENT_CHECK_START_HEAD:-}" && -z "$(git status --porcelain)" ]] && declare -F write_validation_receipt >/dev/null 2>&1; then
     verified_head=$(git rev-parse HEAD 2>/dev/null || true)
     verified_root=$(git rev-parse --show-toplevel)
-    if [[ -n "$verified_head" ]]; then
+    if [[ -n "$verified_head" && "$verified_head" == "$LEDGER_AGENT_CHECK_START_HEAD" ]]; then
         write_validation_receipt "$LEDGER_AI_CACHE_ROOT" "$verified_root" "$SCRIPT_DIR" "$verified_head" "$base_sha"
     fi
 fi
