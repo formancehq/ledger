@@ -11119,7 +11119,7 @@ func (m *DiscoveryResponse) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 			i -= size
 			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 			i--
-			dAtA[i] = 0x22
+			dAtA[i] = 0x1a
 		}
 	}
 	if m.ClusterPolicy != nil {
@@ -11130,7 +11130,7 @@ func (m *DiscoveryResponse) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x1a
+		dAtA[i] = 0x12
 	}
 	if m.ServerInfo != nil {
 		size, err := m.ServerInfo.MarshalToSizedBufferVT(dAtA[:i])
@@ -11140,7 +11140,7 @@ func (m *DiscoveryResponse) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x12
+		dAtA[i] = 0xa
 	}
 	return len(dAtA) - i, nil
 }
@@ -26446,7 +26446,7 @@ func (m *DiscoveryResponse) UnmarshalVT(dAtA []byte) error {
 			return fmt.Errorf("proto: DiscoveryResponse: illegal tag %d (wire type %d)", fieldNum, wire)
 		}
 		switch fieldNum {
-		case 2:
+		case 1:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ServerInfo", wireType)
 			}
@@ -26482,7 +26482,7 @@ func (m *DiscoveryResponse) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 3:
+		case 2:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ClusterPolicy", wireType)
 			}
@@ -26518,7 +26518,7 @@ func (m *DiscoveryResponse) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 4:
+		case 3:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ResponseSigningKeys", wireType)
 			}

@@ -3632,9 +3632,9 @@ func (x *ServerInfo) GetProtocolVersion() string {
 
 type DiscoveryResponse struct {
 	state               protoimpl.MessageState  `protogen:"open.v1"`
-	ServerInfo          *ServerInfo             `protobuf:"bytes,2,opt,name=server_info,json=serverInfo,proto3" json:"server_info,omitempty"`                              // Server build metadata
-	ClusterPolicy       *commonpb.ClusterPolicy `protobuf:"bytes,3,opt,name=cluster_policy,json=clusterPolicy,proto3" json:"cluster_policy,omitempty"`                     // Committed policy (nil before initialization)
-	ResponseSigningKeys []*ResponseSigningInfo  `protobuf:"bytes,4,rep,name=response_signing_keys,json=responseSigningKeys,proto3" json:"response_signing_keys,omitempty"` // Available response algorithms
+	ServerInfo          *ServerInfo             `protobuf:"bytes,1,opt,name=server_info,json=serverInfo,proto3" json:"server_info,omitempty"`                              // Server build metadata
+	ClusterPolicy       *commonpb.ClusterPolicy `protobuf:"bytes,2,opt,name=cluster_policy,json=clusterPolicy,proto3" json:"cluster_policy,omitempty"`                     // Committed policy (nil before initialization)
+	ResponseSigningKeys []*ResponseSigningInfo  `protobuf:"bytes,3,rep,name=response_signing_keys,json=responseSigningKeys,proto3" json:"response_signing_keys,omitempty"` // Available response algorithms
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -9514,10 +9514,10 @@ const file_bucket_proto_rawDesc = "" +
 	"go_version\x18\x04 \x01(\tR\tgoVersion\x12)\n" +
 	"\x10protocol_version\x18\x05 \x01(\tR\x0fprotocolVersion\"\xd7\x01\n" +
 	"\x11DiscoveryResponse\x123\n" +
-	"\vserver_info\x18\x02 \x01(\v2\x12.ledger.ServerInfoR\n" +
+	"\vserver_info\x18\x01 \x01(\v2\x12.ledger.ServerInfoR\n" +
 	"serverInfo\x12<\n" +
-	"\x0ecluster_policy\x18\x03 \x01(\v2\x15.common.ClusterPolicyR\rclusterPolicy\x12O\n" +
-	"\x15response_signing_keys\x18\x04 \x03(\v2\x1b.ledger.ResponseSigningInfoR\x13responseSigningKeys\"\x7f\n" +
+	"\x0ecluster_policy\x18\x02 \x01(\v2\x15.common.ClusterPolicyR\rclusterPolicy\x12O\n" +
+	"\x15response_signing_keys\x18\x03 \x03(\v2\x1b.ledger.ResponseSigningInfoR\x13responseSigningKeys\"\x7f\n" +
 	"\x13ResponseSigningInfo\x12\x1d\n" +
 	"\n" +
 	"public_key\x18\x01 \x01(\fR\tpublicKey\x12\x15\n" +
