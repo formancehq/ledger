@@ -30,9 +30,7 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 
 	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"google.golang.org/grpc/codes"
@@ -210,18 +208,13 @@ func main() {
 		// create fails AlreadyExists and cannot add a second), and Failure
 		// entries must be unique per ProposalId (a failed proposal writes
 		// exactly one Failure entry by design, machine.go:1163-1204).
-		auditStream, err := client.ListAuditEntries(ctx, &servicepb.ListAuditEntriesRequest{
-			Options: &commonpb.ListOptions{
-				// Audit has no dedicated ledger field — scope via the generic filter.
-				Filter: &commonpb.QueryFilter{
-					Filter: &commonpb.QueryFilter_Audit{
-						Audit: &commonpb.AuditCondition{
-							Field: commonpb.AuditField_AUDIT_FIELD_LEDGER,
-							Condition: &commonpb.AuditCondition_StringCond{
-								StringCond: &commonpb.StringCondition{
-									Value: &commonpb.StringCondition_Hardcoded{Hardcoded: ledger},
-								},
-							},
+		entries, err := internal.ReadOracleAuditEntries(ctx, client, &commonpb.QueryFilter{
+			Filter: &commonpb.QueryFilter_Audit{
+				Audit: &commonpb.AuditCondition{
+					Field: commonpb.AuditField_AUDIT_FIELD_LEDGER,
+					Condition: &commonpb.AuditCondition_StringCond{
+						StringCond: &commonpb.StringCondition{
+							Value: &commonpb.StringCondition_Hardcoded{Hardcoded: ledger},
 						},
 					},
 				},
@@ -237,21 +230,9 @@ func main() {
 			proposalSeen  = map[uint64]uint64{} // failure ProposalId → first audit sequence
 			duplicateProp uint64
 			hasDuplicate  bool
-			readOK        = true
 		)
 
-		for {
-			entry, err := auditStream.Recv()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-
-			if err != nil {
-				readOK = false
-
-				break
-			}
-
+		for _, entry := range entries {
 			switch {
 			case entry.GetSuccess() != nil:
 				successCount++
@@ -265,11 +246,6 @@ func main() {
 
 				proposalSeen[entry.GetProposalId()] = entry.GetSequence()
 			}
-		}
-
-		if !readOK {
-			// Aborted stream: inconclusive, never a violation.
-			return
 		}
 
 		auditDetails := details.With(internal.Details{
