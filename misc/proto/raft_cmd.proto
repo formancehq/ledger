@@ -506,8 +506,6 @@ message TechnicalUpdate {
     DrainMarker drain_marker = 9; // Operator-initiated write-admission cutoff.
     DrainRelease drain_release = 10; // Operator-initiated, Raft-ordered return to admission.
   }
-  reserved 7;
-  reserved "incremental_backup_order";
 }
 
 // DrainMarker is an idempotent, Raft-ordered shutdown barrier. The first
@@ -563,8 +561,6 @@ message DrainState {
 enum BackupKind {
   BACKUP_KIND_UNSPECIFIED = 0;
   BACKUP_KIND_FULL = 1;
-  reserved 2;
-  reserved "BACKUP_KIND_INCREMENTAL";
 }
 
 // BackupJobStatus tracks where a job is in its lifecycle. Only Running is
