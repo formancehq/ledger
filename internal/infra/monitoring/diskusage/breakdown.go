@@ -132,7 +132,6 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 				b.Categories[category] += previous.bytes
 				seen[key] = inodeValue{category, previous.bytes}
 			}
-
 		} else {
 			seen[key] = inodeValue{category, bytes}
 			b.Categories[category] += bytes
@@ -141,9 +140,11 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 		if !info.IsDir() {
 			return nil
 		}
+		// #nosec G304 -- path is the configured data directory or a child returned by ReadDir; this scan only reads metadata.
 		dir, err := os.Open(path)
 		if err != nil {
 			addError(fmt.Sprintf("%s: %v", path, err))
+
 			return nil
 		}
 		defer func() {
@@ -167,6 +168,7 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 			}
 			if readErr != nil {
 				addError(fmt.Sprintf("%s: %v", path, readErr))
+
 				return nil
 			}
 		}
