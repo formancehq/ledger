@@ -20,6 +20,8 @@ import (
 // hashing; this index is never required for correctness or restore.
 type sstPrehasher struct {
 	mu      sync.Mutex
+	worker  sync.WaitGroup
+	hash    func(string) (sstDigest, error)
 	liveDir string
 	logger  logging.Logger
 	enabled bool
@@ -50,6 +52,7 @@ const maxQueuedSSTHashes = 64
 func newSSTPrehasher(liveDir string, logger logging.Logger) *sstPrehasher {
 	return &sstPrehasher{
 		liveDir: filepath.Clean(liveDir),
+		hash:    hashCompletedSST,
 		logger:  logger,
 		jobs:    make(map[int][]sstHashTask),
 		current: make(map[string]uint64),
@@ -97,6 +100,9 @@ func (p *sstPrehasher) close() {
 	p.digests = nil
 	p.queue = nil
 	p.mu.Unlock()
+
+	// finished registers workers under mu and cannot start another after closed.
+	p.worker.Wait()
 }
 
 // lookup requires physical identity with the checkpoint SST. Pebble normally
@@ -175,7 +181,7 @@ func (p *sstPrehasher) finished(jobID int, err error) {
 	}
 	if len(p.queue) > 0 && !p.running {
 		p.running = true
-		go p.run()
+		p.worker.Go(p.run)
 	}
 }
 
@@ -197,19 +203,20 @@ func (p *sstPrehasher) run() {
 			continue
 		}
 		started := time.Now()
-		digest, err := hashCompletedSST(task.path)
-		if err != nil {
-			p.logger.WithField("sst", task.name).Debugf("SST prehash skipped: %v", err)
-
-			continue
-		}
-		p.logger.WithFields(map[string]any{
-			"sst": task.name, "bytesHashed": digest.info.Size(),
-			"durationMs": time.Since(started).Milliseconds(),
-		}).Infof("SST prehash completed")
+		digest, err := p.hash(task.path)
 		p.mu.Lock()
-		if !p.closed && p.current[task.name] == task.token {
-			p.digests[task.name] = digest
+		if !p.closed {
+			if err != nil {
+				p.logger.WithField("sst", task.name).Debugf("SST prehash skipped: %v", err)
+			} else {
+				p.logger.WithFields(map[string]any{
+					"sst": task.name, "bytesHashed": digest.info.Size(),
+					"durationMs": time.Since(started).Milliseconds(),
+				}).Infof("SST prehash completed")
+				if p.current[task.name] == task.token {
+					p.digests[task.name] = digest
+				}
+			}
 		}
 		p.mu.Unlock()
 	}

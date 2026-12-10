@@ -132,9 +132,8 @@ configuration to protect the RPC transport.
 
 The leader seals explicit S3 or Azure credentials before proposing the Raft
 Start order so an assigned follower, or a successor reconciling a publication,
-can use them. New Raft logs and active backup state contain ciphertext;
-terminal job history clears the envelope. Older plaintext entries may remain
-under normal Raft retention. Protect those volumes and snapshots accordingly.
+can use them. Raft log entries and active backup state contain ciphertext.
+Terminal job history omits the envelope.
 
 If a referenced Secret or key is missing, Kubernetes cannot start the container;
 credential delivery does not silently fall back to ambient authentication. The
@@ -393,7 +392,7 @@ The backup is a complete Pebble database that contains:
 | History | `0x04` | Transaction logs (`{0x04, 0x01}`), audit entries (`{0x04, 0x02}`) |
 | Idempotency | `0x05` | Idempotency keys |
 | Global | `0x06` | Retained business and governance state: last applied timestamp, signing keys/config, sink config/cursors/status, replicated cluster config and policy, query checkpoints |
-| Cluster transient | `0x07` | Backup jobs, last published destinations and per-node SST inventories; removed on cross-cluster restore |
+| Cluster transient | `0x07` | Backup jobs and publication references scoped to each destination; removed on cross-cluster restore |
 | Cluster persistent | `0x08` | Source applied index, node/cluster identity, Raft members and removal tombstones, Bloom blocks; removed on cross-cluster restore except for the rewritten genesis boundary |
 
 This pre-RC change altered the physical Pebble layout. An older development store is rejected

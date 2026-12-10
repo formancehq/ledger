@@ -387,7 +387,7 @@ const (
 	// Published checkpoint metadata is technical cluster state. It is removed
 	// by cross-cluster restore, unlike the checkpoint's business data.
 	SubTransientBackupPublishedDestination byte = 0x04
-	SubTransientBackupPublishedNode        byte = 0x05
+	// 0x05 was used for the duplicate per-node backup publication record.
 )
 
 // ---------------------------------------------------------------------------

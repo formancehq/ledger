@@ -25,7 +25,7 @@ func TestStoreIncarnationChangesOnCheckpointRestore(t *testing.T) {
 
 func TestClusterTransientBackupKeysDoNotOverlapDrainState(t *testing.T) {
 	t.Parallel()
-	keys := []byte{SubTransientBackupJob, SubTransientBackupJobHistory, SubTransientDrainState, SubTransientBackupPublishedDestination, SubTransientBackupPublishedNode}
+	keys := []byte{SubTransientBackupJob, SubTransientBackupJobHistory, SubTransientDrainState, SubTransientBackupPublishedDestination}
 	seen := map[byte]struct{}{}
 	for _, key := range keys {
 		_, exists := seen[key]

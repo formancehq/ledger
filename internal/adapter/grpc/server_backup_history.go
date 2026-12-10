@@ -2,11 +2,13 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -19,8 +21,7 @@ func (impl *ClusterServiceServerImpl) ListBackupHistory(_ context.Context, req *
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read cluster policy: %v", err)
 	}
-	// Zero means all entries actually retained, including history written
-	// before the retention capability activated on every voter.
+	// Zero means all entries actually retained.
 	limit := uint64(0)
 	if requested := uint64(req.GetLimit()); requested != 0 {
 		limit = state.DefaultBackupHistoryLimit
@@ -87,7 +88,7 @@ func backupJobEntry(job *raftcmdpb.BackupJob) (*clusterpb.BackupHistoryEntry, er
 }
 
 // GetBackupStatus returns the Raft-applied active state or retained history.
-// Leader routing avoids showing a stale replica as NotFound during a handoff.
+// The leader confirms its read with Raft before returning a status.
 func (impl *ClusterServiceServerImpl) GetBackupStatus(ctx context.Context, req *clusterpb.GetBackupStatusRequest) (*clusterpb.GetBackupStatusResponse, error) {
 	if req.GetStartedAtAppliedIndex() == 0 {
 		return nil, status.Error(codes.InvalidArgument, "backup start index is required")
@@ -100,7 +101,20 @@ func (impl *ClusterServiceServerImpl) GetBackupStatus(ctx context.Context, req *
 
 		return client.GetBackupStatus(ctx, req)
 	}
-	if job := impl.backupOrchestra.ActiveJob(req.GetStartedAtAppliedIndex()); job != nil {
+
+	return impl.getLeaderBackupStatus(ctx, req.GetStartedAtAppliedIndex(), impl.node.ReadIndexAndWait)
+}
+
+func (impl *ClusterServiceServerImpl) getLeaderBackupStatus(ctx context.Context, startIndex uint64, readBarrier func(context.Context) (*node.ReadBarrierInfo, error)) (*clusterpb.GetBackupStatusResponse, error) {
+	if _, err := readBarrier(ctx); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, status.FromContextError(err).Err()
+		}
+
+		return nil, status.Errorf(codes.Unavailable, "confirm backup status with Raft: %v", err)
+	}
+
+	if job := impl.backupOrchestra.ActiveJob(startIndex); job != nil {
 		entry, err := backupJobEntry(job)
 		if err != nil {
 			return nil, status.Error(codes.Internal, err.Error())
@@ -121,7 +135,7 @@ func (impl *ClusterServiceServerImpl) GetBackupStatus(ctx context.Context, req *
 		return nil, status.Errorf(codes.Internal, "close backup history: %v", closeErr)
 	}
 	for _, job := range jobs {
-		if job.GetStartedAtAppliedIndex() == req.GetStartedAtAppliedIndex() {
+		if job.GetStartedAtAppliedIndex() == startIndex {
 			entry, err := backupJobEntry(job)
 			if err != nil {
 				return nil, status.Error(codes.Internal, err.Error())

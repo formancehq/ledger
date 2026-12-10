@@ -4742,8 +4742,7 @@ the value configured on the existing cluster nodes
 
 `--backup-credentials-key` is separate from the Raft cluster secret. It accepts
 a 32-byte AES-256-GCM key encoded as 64 hex characters. Configure the same
-value on every node for credential-bearing backups after backup affinity
-activates. The operator generates a dedicated Kubernetes Secret and supplies
+value on every node for backups that use explicit credentials. The operator generates a dedicated Kubernetes Secret and supplies
 the flag through `BACKUP_CREDENTIALS_KEY`. Key rotation is not supported in
 this version; preserve the key across node restarts and operator upgrades.
 
@@ -5481,9 +5480,9 @@ ledgerctl backup list --limit 20 --json
 `--limit 0` (the default) returns all retained entries; a larger limit is
 capped by the committed backup history limit. The table shows the job ID,
 backup kind, status, destination bucket, executor node, reused/total SST
-count for full backups, and bytes uploaded by that job. `--json` and `--yaml`
+count, and bytes uploaded by that job. `--json` and `--yaml`
 include all recorded counters, applied indexes, and failure messages.
-Incremental exports have no SST counters. History is cluster-local and does
+History is cluster-local and does
 not enumerate restorable object-store backups; see
 [backup retention](backup-restore.md#long-term-retention).
 

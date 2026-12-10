@@ -80,8 +80,10 @@ reconciles the active job by the existing lease and publication protocol.
 If the connection drops while Start is being committed, the client can lose
 the response even though the backup proceeds. The Start index is not known to
 that client in this case; the terminal job later appears in retained history.
-`ClusterService.GetBackupStatus` routes to the leader and reads the active job
-or retained terminal history by Start index. It exposes `running`,
+`ClusterService.GetBackupStatus` routes to the leader. A Raft read
+barrier confirms quorum and waits for local apply before reading the active job
+or retained terminal history by Start index. A leadership or sync transition
+that prevents the barrier returns `Unavailable` so clients can retry. It exposes `running`,
 `publishing`, `complete`, or `failed`, with counters on completion. It does not
 expose partial upload counters or a percentage. A pruned terminal record is no
 longer addressable by this API. `ledgerctl store backup` is asynchronous by
@@ -96,7 +98,6 @@ without reporting an uncommitted success or failure.
 
 `BackupOrder.Start` and its active
 `BackupJob` carry a `BackupCredentials` oneof. Starts use its sealed arm.
-Before affinity activation, new backups fail without creating a job.
 The FSM clones the sealed envelope when it stores the
 active job and clears it from terminal history. This adds fields to internal
 Raft messages without changing existing field numbers or the public gRPC
@@ -109,7 +110,7 @@ under a content-addressed key in the destination before its reference is
 committed. Each read checks the key, exact size, and SHA-256; a missing or
 corrupt object fails the backup rather than trusting an unverified inventory.
 Ordinary backups fetch this object to select the previous checkpoint and to
-reuse the executor's SST hashes. A referenced per-node inventory is used only
+reuse the executor's SST hashes. The destination retains one publication reference. Its SST inventory is used only
 for the same destination; another destination may need different credentials,
 so its executor falls back to local prehashes or hashing the checkpoint.
 A node's inventory is usable only when its local
@@ -174,12 +175,11 @@ committed writes in SSTs before capture. Concurrent writes may still be carried
 by Pebble WAL files in the checkpoint. The backup walks **every** file in the
 completed checkpoint directory; neither SST-only selection nor filename-only
 comparison is valid. Pebble's `MANIFEST-NNNNNN` can grow without changing its
-name. Every file is stored under a content-addressed key. With the Raft
-inventory active, the executor reuses a SHA-256 only for a same-named,
+name. Every file is stored under a content-addressed key. The executor reuses a SHA-256 only for a same-named,
 same-size `.sst` from its own current store incarnation. If that object is
 missing on S3, the executor rehashes the local file before uploading. Mutable
 files, including Pebble MANIFEST and WAL files, are hashed on every backup.
-Before activation every file is hashed. Unchanged bytes are reused and
+Unchanged bytes are reused and
 published objects are never overwritten.
 
 After a node prepares its first backup, it also prehashes newly completed SSTs
@@ -206,7 +206,8 @@ hashes were already reused from Raft. Prehash shifts the read of newly produced
 SSTs out of the backup's critical path; it does not eliminate that disk read.
 Its extra work is limited to one SHA-256 pass per newly completed SST on an
 executor after its first backup, by one worker with at most 64 pending or queued files.
-Nodes that never execute a backup do no prehash IO. The `sstPrehashHits`,
+Closing the store discards queued hashes and waits for any in-flight hash to
+finish before closing Pebble. Nodes that never execute a backup do no prehash IO. The `sstPrehashHits`,
 `sstPrehashBytes`, `bytesHashed`, and `hashMs` logs make the actual benefit and
 disk cost observable on a deployed cluster. No post-change Acme timing is yet
 claimed by this design contract.

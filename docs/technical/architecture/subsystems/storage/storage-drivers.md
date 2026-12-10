@@ -329,7 +329,8 @@ The listener only queues work; it does not read files while Pebble invokes a
 callback. Scheduling pauses while a backup hashes its checkpoint. Pending and
 queued tasks are bounded together so compaction cannot accumulate unlimited
 hash work. Deletion or checkpoint restore invalidates pending and completed
-entries.
+entries. Store shutdown discards queued tasks and waits for the current hash
+to finish before closing Pebble.
 
 The backup may reuse a digest only when its checkpoint SST has the same physical
 file identity as the worker's source SST. A copy, missed event, restarted

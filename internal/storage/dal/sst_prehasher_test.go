@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -201,4 +202,49 @@ func TestSSTPrehasherPendingJobsAreBounded(t *testing.T) {
 	require.Equal(t, maxQueuedSSTHashes, pending)
 	require.Equal(t, maxQueuedSSTHashes, jobs)
 	tracker.close()
+}
+
+func TestStoreCloseWaitsForActiveSSTPrehash(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	tracker := store.sstPrehasher
+	started := make(chan struct{})
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	tracker.hash = func(path string) (sstDigest, error) {
+		close(started)
+		<-release
+
+		return hashCompletedSST(path)
+	}
+	store.PauseSSTPrehash()
+	store.ResumeSSTPrehash()
+	path := filepath.Join(tracker.liveDir, "900001.sst")
+	require.NoError(t, os.WriteFile(path, []byte("completed SST"), 0o600))
+	tracker.created(pebble.TableCreateInfo{JobID: 1, Path: path})
+	tracker.finished(1, nil)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("prehash did not start")
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- store.Close() }()
+	require.Eventually(t, func() bool {
+		tracker.mu.Lock()
+		defer tracker.mu.Unlock()
+
+		return tracker.closed
+	}, 5*time.Second, time.Millisecond)
+	require.Never(t, func() bool { return len(closed) != 0 }, 25*time.Millisecond, time.Millisecond,
+		"Store.Close must wait for the in-flight prehash")
+	unblock()
+	select {
+	case err := <-closed:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Store.Close did not return after prehash exited")
+	}
 }

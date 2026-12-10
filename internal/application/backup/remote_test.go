@@ -448,9 +448,6 @@ func (s *remoteJobState) StatusByStartIndex(startIndex uint64) *raftcmdpb.Backup
 func (*remoteJobState) PublishedByDestination(*raftcmdpb.BackupDestination) *raftcmdpb.BackupPublishedCheckpoint {
 	return nil
 }
-func (*remoteJobState) PublishedByNode(uint64) *raftcmdpb.BackupPublishedCheckpoint {
-	return nil
-}
 
 type remoteProposer struct {
 	state            *remoteJobState

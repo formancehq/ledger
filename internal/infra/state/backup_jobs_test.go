@@ -472,8 +472,7 @@ func TestBackupJobsState_PublicationIntentPersistsAndFencesFailure(t *testing.T)
 	require.NoError(t, reader.Close())
 	require.Equal(t, uint64(7), s.PublishedByDestination(destA()).GetExecutorNodeId())
 	require.Equal(t, "etag-1", s.PublishedByDestination(destA()).GetManifestVersion())
-	require.Equal(t, "incarnation", s.PublishedByNode(7).GetStoreIncarnation())
-	require.Nil(t, s.PublishedByNode(8), "another node's SST numbers are unrelated")
+	require.Equal(t, "incarnation", s.PublishedByDestination(destA()).GetStoreIncarnation())
 }
 
 func TestBackupJobsState_PublishedReferenceStaysBounded(t *testing.T) {
@@ -502,8 +501,8 @@ func TestBackupJobsState_FencedFailureUpdatesDestinationWithoutNodeHashInventory
 	require.NoError(t, err)
 	require.Nil(t, s.ActiveByDestination(destA()))
 	require.Zero(t, s.PublishedByDestination(destA()).GetExecutorNodeId())
+	require.Empty(t, s.PublishedByDestination(destA()).GetStoreIncarnation(), "a fenced checkpoint cannot seed hash reuse")
 	require.Equal(t, "etag-fence", s.PublishedByDestination(destA()).GetManifestVersion())
-	require.Nil(t, s.PublishedByNode(7), "aborted checkpoint must not become node inventory")
 }
 
 func TestBackupJobsState_FencedFailureWithoutManifestRequiresBootstrap(t *testing.T) {
@@ -517,7 +516,6 @@ func TestBackupJobsState_FencedFailureWithoutManifestRequiresBootstrap(t *testin
 	require.Nil(t, s.ActiveByDestination(destA()))
 	require.Equal(t, "etag-fence", s.PublishedByDestination(destA()).GetManifestVersion())
 	require.Empty(t, s.PublishedByDestination(destA()).GetPreparedManifestKey(), "next backup reloads the fenced manifest from object storage")
-	require.Nil(t, s.PublishedByNode(7))
 }
 
 func TestBackupJobsState_FailFreesDestinationSlot(t *testing.T) {

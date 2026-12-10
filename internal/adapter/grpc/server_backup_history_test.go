@@ -1,13 +1,18 @@
 package grpc
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	backupapp "github.com/formancehq/ledger/v3/internal/application/backup"
+	"github.com/formancehq/ledger/v3/internal/infra/node"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -87,4 +92,51 @@ func TestBackupJobEntryExposesActiveAndTerminalPhasesWithoutCredentials(t *testi
 	require.NoError(t, err)
 	require.Equal(t, "complete", entry.GetStatus())
 	require.Equal(t, int64(123), entry.GetDurationMs())
+}
+
+func TestGetLeaderBackupStatusWaitsForRaft(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, err := dal.NewStore(t.TempDir(), logging.Testing(), noop.NewMeterProvider().Meter("test"), dal.DefaultConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	jobs := state.NewBackupJobsState()
+	const startIndex = 42
+	server := &ClusterServiceServerImpl{
+		store:           store,
+		backupOrchestra: backupapp.NewOrchestrator(nil, store, logging.Testing(), 7, nil, jobs, nil),
+	}
+	destination := &raftcmdpb.BackupDestination{BucketId: "bucket", Target: &raftcmdpb.BackupDestination_S3{S3: &raftcmdpb.S3BackupTarget{Bucket: "objects"}}}
+
+	// Simulate a newly elected leader that has not applied the Start yet.
+	response, err := server.getLeaderBackupStatus(ctx, startIndex, func(context.Context) (*node.ReadBarrierInfo, error) {
+		return nil, node.ErrNodeSyncing
+	})
+	require.Nil(t, response)
+	require.Equal(t, codes.Unavailable, status.Code(err))
+
+	response, err = server.getLeaderBackupStatus(ctx, startIndex, func(context.Context) (*node.ReadBarrierInfo, error) {
+		batch := store.OpenWriteSession()
+		_, _, err := jobs.Start(batch, startIndex, raftcmdpb.BackupKind_BACKUP_KIND_FULL, &raftcmdpb.BackupOrderStart{
+			JobId: 9, Destination: destination, ExecutorNodeId: 7,
+		})
+		require.NoError(t, err)
+		require.NoError(t, batch.Commit())
+
+		return &node.ReadBarrierInfo{CommitIndex: startIndex, PersistedAfter: startIndex}, nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, "running", response.GetEntry().GetStatus())
+
+	response, err = server.getLeaderBackupStatus(ctx, startIndex, func(context.Context) (*node.ReadBarrierInfo, error) {
+		batch := store.OpenWriteSession()
+		_, err := jobs.Complete(batch, startIndex+1, &raftcmdpb.BackupOrderComplete{JobId: 9}, 1)
+		require.NoError(t, err)
+		require.NoError(t, batch.Commit())
+		jobs.ClearCommittedTerminalJobs(startIndex + 1)
+
+		return &node.ReadBarrierInfo{CommitIndex: startIndex + 1, PersistedAfter: startIndex + 1}, nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, "complete", response.GetEntry().GetStatus())
 }
