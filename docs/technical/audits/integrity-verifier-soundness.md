@@ -381,6 +381,10 @@ stripped of its `Id` must produce exactly one `Id`-drift `INDEX_MISMATCH`.
 Peer reverse-map contents remain outside the checker verdict; this regression
 tests only the primary-store index registry comparison.
 
+Controller ownership is also a registry projection: `compareIndexes` must
+derive `controller_id` from the chain-bound `CreatedIndexLog` and flag a
+changed owner, including a change from or to the empty legacy value.
+
 ## Operational policy exemption
 
 Native policy controls have no business audit representation. Historical policy

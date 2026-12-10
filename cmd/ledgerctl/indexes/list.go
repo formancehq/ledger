@@ -36,6 +36,7 @@ Examples:
 	cmdutil.AddLedgerFlag(cmd)
 	cmd.Flags().String("creation-key-prefix", "", "Filter by audited singleton creation key prefix")
 	cmd.Flags().String("initial-creation-key-prefix", "", "Also attribute indexes in a complete audited ledger-create batch")
+	cmd.Flags().String("controller-id", "", "Filter indexes by their stored controller identity")
 	cmdutil.AddOutputFlags(cmd)
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 
@@ -96,13 +97,26 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 
 		return errors.New("initial-creation-key-prefix must not be empty")
 	}
-	if prefix != "" || initialPrefix != "" {
-		entries, err = filterIndexesByCreationKey(ctx, client, ledgerName, prefix, initialPrefix, entries)
-		if err != nil {
-			_ = spinner.Stop()
+	controllerID, _ := cmd.Flags().GetString("controller-id")
+	if cmd.Flags().Changed("controller-id") && controllerID == "" {
+		_ = spinner.Stop()
 
-			return err
+		return errors.New("controller-id must not be empty")
+	}
+	if controllerID != "" || prefix != "" || initialPrefix != "" {
+		owned, legacy := partitionIndexesByOwner(entries, controllerID)
+		if prefix != "" || initialPrefix != "" {
+			legacy, err = filterIndexesByCreationKey(ctx, client, ledgerName, prefix, initialPrefix, legacy)
+			if err != nil {
+				_ = spinner.Stop()
+
+				return err
+			}
+		} else {
+			legacy = nil
 		}
+		owned = append(owned, legacy...)
+		entries = owned
 	}
 
 	// The per-replica readiness signal lives in IndexEntry.current_version
@@ -186,6 +200,21 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 	_ = pterm.DefaultTable.WithHasHeader().WithData(table).Render()
 
 	return nil
+}
+
+// partitionIndexesByOwner selects explicit matches and limits legacy audit
+// attribution to ownerless rows. Without an owner filter, all rows retain the
+// historical audit-filter behavior.
+func partitionIndexesByOwner(entries []*commonpb.Index, controllerID string) (owned, legacy []*commonpb.Index) {
+	for _, idx := range entries {
+		if controllerID != "" && idx.GetControllerId() == controllerID {
+			owned = append(owned, idx)
+		} else if controllerID == "" || idx.GetControllerId() == "" {
+			legacy = append(legacy, idx)
+		}
+	}
+
+	return owned, legacy
 }
 
 // describeIndex returns the CLI-facing tuple (type, target, key) for an IndexID.

@@ -1139,6 +1139,22 @@ drain and stop every RC.4 member before starting any RC.5 member.
 
 ## Change-specific notes
 
+### Index controller ownership in RC.7
+
+The RC.6-to-RC.7 upgrade must stop every RC.6 voter before starting RC.7.
+New `CreateIndex` orders carry a controller identity into the persisted Index
+registry and the audited creation log. An RC.6 voter would ignore that field
+and apply the same order differently. The stopped boundary prevents mixed
+application. Existing volumes, audit history, snapshots and backups remain
+valid; no index registry migration or data discard is required. Existing
+ownerless indexes retain audit-based attribution. After the new servers and
+CLI are available, the operator stamps the Ledger CR UID on newly created
+indexes. Initial ledger-create batches with indexes use a new idempotency-key
+suffix so a retry of an RC.6 creation cannot conflict solely because the
+request now carries an owner. Rollback across this boundary is unsupported
+after a controller-owned index has been created because RC.6 cannot preserve
+its owner.
+
 ### Restore validation RPC removal
 
 The RC.5-to-RC.6 transition requires a stopped upgrade because the published

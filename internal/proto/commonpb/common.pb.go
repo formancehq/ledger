@@ -3190,8 +3190,10 @@ type Index struct {
 	// NOT certify completion of a local build/rewrite; current/pending version
 	// remains the explicit readiness contract. See api-comparison.md.
 	ForwardEncodingVersion uint32 `protobuf:"varint,4,opt,name=forward_encoding_version,json=forwardEncodingVersion,proto3" json:"forward_encoding_version,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Opaque controller identity. Empty for indexes created outside a controller.
+	ControllerId  string `protobuf:"bytes,5,opt,name=controller_id,json=controllerId,proto3" json:"controller_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Index) Reset() {
@@ -3250,6 +3252,13 @@ func (x *Index) GetForwardEncodingVersion() uint32 {
 		return x.ForwardEncodingVersion
 	}
 	return 0
+}
+
+func (x *Index) GetControllerId() string {
+	if x != nil {
+		return x.ControllerId
+	}
+	return ""
 }
 
 type Idempotency struct {
@@ -16224,7 +16233,8 @@ type CreatedIndexLog struct {
 	// field and therefore no binding: their values keep the natural encoding.
 	// Metadata indexes always carry a binding — CreateIndex validates that the
 	// field is declared in the schema.
-	BoundTypeDeclared bool `protobuf:"varint,3,opt,name=bound_type_declared,json=boundTypeDeclared,proto3" json:"bound_type_declared,omitempty"`
+	BoundTypeDeclared bool   `protobuf:"varint,3,opt,name=bound_type_declared,json=boundTypeDeclared,proto3" json:"bound_type_declared,omitempty"`
+	ControllerId      string `protobuf:"bytes,4,opt,name=controller_id,json=controllerId,proto3" json:"controller_id,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -16278,6 +16288,13 @@ func (x *CreatedIndexLog) GetBoundTypeDeclared() bool {
 		return x.BoundTypeDeclared
 	}
 	return false
+}
+
+func (x *CreatedIndexLog) GetControllerId() string {
+	if x != nil {
+		return x.ControllerId
+	}
+	return ""
 }
 
 // DroppedIndexLog records the removal of an index.
@@ -23085,13 +23102,14 @@ const file_common_proto_rawDesc = "" +
 	"logBuiltin\x12F\n" +
 	"\x0faccount_builtin\x18\x03 \x01(\x0e2\x1b.common.AccountBuiltinIndexH\x00R\x0eaccountBuiltin\x125\n" +
 	"\bmetadata\x18\x04 \x01(\v2\x17.common.MetadataIndexIDH\x00R\bmetadata:\x04\xd8\xd5\"\x01B\x06\n" +
-	"\x04kind\"\xb2\x01\n" +
+	"\x04kind\"\xd7\x01\n" +
 	"\x05Index\x12\x1f\n" +
 	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDR\x02id\x120\n" +
 	"\n" +
 	"created_at\x18\x02 \x01(\v2\x11.common.TimestampR\tcreatedAt\x12\x16\n" +
 	"\x06ledger\x18\x03 \x01(\tR\x06ledger\x128\n" +
-	"\x18forward_encoding_version\x18\x04 \x01(\rR\x16forwardEncodingVersion:\x04\xd8\xd5\"\x01\"D\n" +
+	"\x18forward_encoding_version\x18\x04 \x01(\rR\x16forwardEncodingVersion\x12#\n" +
+	"\rcontroller_id\x18\x05 \x01(\tR\fcontrollerId:\x04\xd8\xd5\"\x01\"D\n" +
 	"\vIdempotency\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1d\n" +
 	"\n" +
@@ -24037,12 +24055,13 @@ const file_common_proto_rawDesc = "" +
 	"\n" +
 	"\b_current\"C\n" +
 	"\x0fOrderSkippedLog\x120\n" +
-	"\adetails\x18\x01 \x01(\v2\x16.common.FailureDetailsR\adetails\"\x9d\x01\n" +
+	"\adetails\x18\x01 \x01(\v2\x16.common.FailureDetailsR\adetails\"\xc2\x01\n" +
 	"\x0fCreatedIndexLog\x12\x1f\n" +
 	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDR\x02id\x123\n" +
 	"\n" +
 	"bound_type\x18\x02 \x01(\x0e2\x14.common.MetadataTypeR\tboundType\x12.\n" +
-	"\x13bound_type_declared\x18\x03 \x01(\bR\x11boundTypeDeclared:\x04\xd8\xd5\"\x01\"8\n" +
+	"\x13bound_type_declared\x18\x03 \x01(\bR\x11boundTypeDeclared\x12#\n" +
+	"\rcontroller_id\x18\x04 \x01(\tR\fcontrollerId:\x04\xd8\xd5\"\x01\"8\n" +
 	"\x0fDroppedIndexLog\x12\x1f\n" +
 	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDR\x02id:\x04\xd8\xd5\"\x01\"5\n" +
 	"\fFilledGapLog\x12\x1f\n" +

@@ -380,6 +380,8 @@ message Index {
   // NOT certify completion of a local build/rewrite; current/pending version
   // remains the explicit readiness contract. See api-comparison.md.
   uint32 forward_encoding_version = 4;
+  // Opaque controller identity. Empty for indexes created outside a controller.
+  string controller_id = 5;
 }
 
 // ============================================================================
@@ -1723,6 +1725,7 @@ message CreatedIndexLog {
   // Metadata indexes always carry a binding — CreateIndex validates that the
   // field is declared in the schema.
   bool bound_type_declared = 3;
+  string controller_id = 4;
 }
 
 // DroppedIndexLog records the removal of an index.

@@ -48,7 +48,7 @@ func (r *LedgerReconciler) handleIndexReconcile(ctx context.Context, ledger *led
 			Type:               conditionIndexesSynced,
 			Status:             metav1.ConditionFalse,
 			Reason:             "InProgress",
-			Message:            "index set changed or initial index attribution pending; awaiting convergence",
+			Message:            "index set changed or ownership attribution pending; awaiting convergence",
 			ObservedGeneration: ledger.Generation,
 		})
 
@@ -121,8 +121,14 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		return false, err
 	}
 	initialPrefix := "operator-ledger-create:" + string(ledger.UID) + ":"
-	attributedOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--initial-creation-key-prefix", initialPrefix, "--consistency", "linearizable")
+	attributedOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--controller-id", string(ledger.UID), "--creation-key-prefix", creationPrefix, "--initial-creation-key-prefix", initialPrefix, "--consistency", "linearizable")
 	oldIndexCLI := false
+	oldControllerCLI := false
+	if err != nil && strings.Contains(err.Error(), "unknown flag: --controller-id") {
+		oldIndexCLI = true
+		oldControllerCLI = true
+		attributedOut, err = exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--initial-creation-key-prefix", initialPrefix, "--consistency", "linearizable")
+	}
 	if err != nil && strings.Contains(err.Error(), "unknown flag: --initial-creation-key-prefix") {
 		oldIndexCLI = true
 		attributedOut, err = exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--consistency", "linearizable")
@@ -138,6 +144,11 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		applied = append(applied, canonical)
 	}
 	sort.Strings(applied)
+	if oldControllerCLI {
+		// An operator-first upgrade must wait for a Ledger CLI that can stamp
+		// ownership before issuing any new create or drop.
+		return false, nil
+	}
 
 	changed := false
 
@@ -176,7 +187,7 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 	diff := diffIndexes(desired, actual, applied)
 
 	for _, mi := range diff.toCreate {
-		if _, createErr := exec(append(mi.createArgs(ledgerName), "--idempotency-key", creationPrefix+uuid.NewString())...); createErr != nil {
+		if _, createErr := exec(append(mi.createArgs(ledgerName), "--controller-id", string(ledger.UID), "--idempotency-key", creationPrefix+uuid.NewString())...); createErr != nil {
 			return false, createErr
 		}
 
@@ -195,7 +206,10 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		if err != nil {
 			return false, err
 		}
-		freshAttributedOut, listErr := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--initial-creation-key-prefix", initialPrefix, "--consistency", "linearizable")
+		freshAttributedOut, listErr := exec("indexes", "list", "--ledger", ledgerName, "--json", "--controller-id", string(ledger.UID), "--creation-key-prefix", creationPrefix, "--initial-creation-key-prefix", initialPrefix, "--consistency", "linearizable")
+		if listErr != nil && oldIndexCLI && strings.Contains(listErr.Error(), "unknown flag: --controller-id") {
+			freshAttributedOut, listErr = exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--initial-creation-key-prefix", initialPrefix, "--consistency", "linearizable")
+		}
 		if listErr != nil && oldIndexCLI && strings.Contains(listErr.Error(), "unknown flag: --initial-creation-key-prefix") {
 			freshAttributedOut, listErr = exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--consistency", "linearizable")
 		}

@@ -468,6 +468,7 @@ The ledger name is a positional argument for `ledgers create`, `ledgers delete`,
 | `--metadata` | | Metadata key=value pairs |
 | `--schema` | | Metadata schema in `target:key:type` format (repeatable; keys may contain colons) |
 | `--index` | | Initial index, builtin name or `metadata:target:key` with target `account` or `transaction` (repeatable) |
+| `--index-controller-id` | | Controller identity stored on each initial index; empty for manually created indexes |
 | `--idempotency-key` | | Idempotency key for the whole creation batch, including its indexes |
 | `--mode` | `normal` | Ledger mode: `normal` or `mirror` |
 | `--mirror-source-type` | `http` | Mirror source type: `http` or `postgres` |
@@ -869,6 +870,7 @@ ledgerctl indexes create [flags]
 | `--target` | | Target type for metadata index: `account` or `transaction` |
 | `--key` | | Metadata key name (for metadata index) |
 | `--idempotency-key` | | Optional batch idempotency key, also included in signed batches and audit evidence |
+| `--controller-id` | | Controller identity stored on the new index; empty for manually created indexes |
 | `--timeout` | `10s` | Request timeout |
 
 **Index types:**
@@ -976,6 +978,7 @@ ledgerctl indexes list [flags]
 | `--ledger` | *(required)* | Name of the ledger |
 | `--creation-key-prefix` | | Select current indexes supported by a successful singleton audit creation with this key prefix and matching creation date |
 | `--initial-creation-key-prefix` | | Also select current indexes created in a complete successful ledger-create batch with this key prefix and matching creation date |
+| `--controller-id` | | Select indexes with this stored controller identity; with creation-key flags, also include matching legacy ownerless indexes |
 | `--timeout` | `10s` | Request timeout |
 
 **Behavior:**

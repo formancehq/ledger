@@ -2584,6 +2584,7 @@ func (*LedgerApplyOrder_ExecuteNumscript) isLedgerApplyOrder_Data() {}
 type CreateIndexOrder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            *commonpb.IndexID      `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ControllerId  string                 `protobuf:"bytes,2,opt,name=controller_id,json=controllerId,proto3" json:"controller_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2623,6 +2624,13 @@ func (x *CreateIndexOrder) GetId() *commonpb.IndexID {
 		return x.Id
 	}
 	return nil
+}
+
+func (x *CreateIndexOrder) GetControllerId() string {
+	if x != nil {
+		return x.ControllerId
+	}
+	return ""
 }
 
 // DropIndexOrder requests the removal of an index.
@@ -6103,9 +6111,10 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x1fupdate_default_enforcement_mode\x18\v \x01(\v2'.raft.UpdateDefaultEnforcementModeOrderH\x00R\x1cupdateDefaultEnforcementMode\x12J\n" +
 	"\x11execute_numscript\x18\r \x01(\v2\x1b.raft.ExecuteNumscriptOrderH\x00R\x10executeNumscript\x12@\n" +
 	"\x11skippable_reasons\x18\f \x03(\x0e2\x13.common.ErrorReasonR\x10skippableReasonsB\x06\n" +
-	"\x04data\"3\n" +
+	"\x04data\"X\n" +
 	"\x10CreateIndexOrder\x12\x1f\n" +
-	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDR\x02id\"1\n" +
+	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDR\x02id\x12#\n" +
+	"\rcontroller_id\x18\x02 \x01(\tR\fcontrollerId\"1\n" +
 	"\x0eDropIndexOrder\x12\x1f\n" +
 	"\x02id\x18\x01 \x01(\v2\x0f.common.IndexIDR\x02id\"M\n" +
 	"\x13AddAccountTypeOrder\x126\n" +

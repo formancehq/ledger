@@ -66,6 +66,14 @@ boundary. See the [RC.7 changelog](../../../../releases/v3.0.0-rc.7.md).
 
 ## Wire contract and failure behavior
 
+The additive `CreateIndexRequest.controller_id` and `Index.controller_id`
+fields retain revision 40. An omitted controller ID preserves the previous
+ownerless behavior. New clients must wait for the stopped RC.6-to-RC.7 upgrade
+before setting it: an older voter would discard the identity in the committed
+order and produce a different registry and creation log. The operator sets the
+Ledger CR UID for new indexes and uses audited attribution only for ownerless
+legacy rows. The field is an attribution marker, not a credential.
+
 `pkg/grpcprotocol.Version` is the compiled service protocol revision, currently
 `"40"`. `pkg/grpcprotocol.MetadataKey` is `ledger-protocol-version`. Clients send
 exactly one value for this metadata key on every RPC. The Go

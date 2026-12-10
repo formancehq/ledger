@@ -69,6 +69,13 @@ risk rather than claiming exhaustive coverage.
 
 ## Initial index ownership boundary
 
+New controller-created indexes persist the Ledger CR UID in `Index.controller_id`.
+The operator must prefer that explicit owner and must never adopt an index with
+another nonempty owner. Ownerless indexes from earlier releases retain the
+audit-based recovery contract below. The checker verifies the persisted owner
+against the audited `CreatedIndexLog`. An older CLI without `--controller-id`
+must defer mutations until upgraded.
+
 The ledger-create batch uses a different audit key from singleton index creates.
 Recover its indexes after restart or lost status only from a successful same-ledger
 creation batch for the current CR UID and matching current creation dates. An

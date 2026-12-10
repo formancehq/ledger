@@ -768,6 +768,7 @@ func (m *Index) CloneVT() *Index {
 	r.CreatedAt = m.CreatedAt.CloneVT()
 	r.Ledger = m.Ledger
 	r.ForwardEncodingVersion = m.ForwardEncodingVersion
+	r.ControllerId = m.ControllerId
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -6611,6 +6612,7 @@ func (m *CreatedIndexLog) CloneVT() *CreatedIndexLog {
 	r.Id = m.Id.CloneVT()
 	r.BoundType = m.BoundType
 	r.BoundTypeDeclared = m.BoundTypeDeclared
+	r.ControllerId = m.ControllerId
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -10379,6 +10381,9 @@ func (this *Index) EqualVT(that *Index) bool {
 		return false
 	}
 	if this.ForwardEncodingVersion != that.ForwardEncodingVersion {
+		return false
+	}
+	if this.ControllerId != that.ControllerId {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -19594,6 +19599,9 @@ func (this *CreatedIndexLog) EqualVT(that *CreatedIndexLog) bool {
 	if this.BoundTypeDeclared != that.BoundTypeDeclared {
 		return false
 	}
+	if this.ControllerId != that.ControllerId {
+		return false
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -25717,6 +25725,13 @@ func (m *Index) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if len(m.ControllerId) > 0 {
+		i -= len(m.ControllerId)
+		copy(dAtA[i:], m.ControllerId)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ControllerId)))
+		i--
+		dAtA[i] = 0x2a
 	}
 	if m.ForwardEncodingVersion != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.ForwardEncodingVersion))
@@ -38745,6 +38760,13 @@ func (m *CreatedIndexLog) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if len(m.ControllerId) > 0 {
+		i -= len(m.ControllerId)
+		copy(dAtA[i:], m.ControllerId)
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.ControllerId)))
+		i--
+		dAtA[i] = 0x22
+	}
 	if m.BoundTypeDeclared {
 		i--
 		if m.BoundTypeDeclared {
@@ -45646,6 +45668,10 @@ func (m *Index) SizeVT() (n int) {
 	if m.ForwardEncodingVersion != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.ForwardEncodingVersion))
 	}
+	l = len(m.ControllerId)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -51234,6 +51260,10 @@ func (m *CreatedIndexLog) SizeVT() (n int) {
 	}
 	if m.BoundTypeDeclared {
 		n += 2
+	}
+	l = len(m.ControllerId)
+	if l > 0 {
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -58280,6 +58310,38 @@ func (m *Index) UnmarshalVT(dAtA []byte) error {
 					break
 				}
 			}
+		case 5:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ControllerId", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ControllerId = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -86159,6 +86221,38 @@ func (m *CreatedIndexLog) UnmarshalVT(dAtA []byte) error {
 				}
 			}
 			m.BoundTypeDeclared = bool(v != 0)
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ControllerId", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ControllerId = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

@@ -61,7 +61,8 @@ func TestReconcileIndexes_CreateConflictDoesNotAdopt(t *testing.T) {
 				commands = append(commands, args)
 				require.Equal(t, []string{"indexes", "list", "--ledger", "L", "--json"}, args[:5])
 				if slices.Contains(args, "--creation-key-prefix") {
-					require.Equal(t, "ledger-operator/index/resource-uid/", args[6])
+					prefixAt := slices.Index(args, "--creation-key-prefix")
+					require.Equal(t, "ledger-operator/index/resource-uid/", args[prefixAt+1])
 					if firstCreated {
 						return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}}]`, nil
 					}
@@ -89,6 +90,48 @@ func TestReconcileIndexesRequiresUID(t *testing.T) {
 		return "", nil
 	})
 	require.EqualError(t, err, "index reconciliation requires a persisted Ledger UID")
+}
+
+func TestReconcileIndexesUsesStoredControllerIdentity(t *testing.T) {
+	t.Parallel()
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.UID = "resource-uid"
+	ledger.Spec.Name = "L"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}}
+	const index = `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"},"ledger":"L","controllerId":"resource-uid"}]`
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		if slices.Contains(args, "--creation-key-prefix") {
+			ownerAt := slices.Index(args, "--controller-id")
+			require.GreaterOrEqual(t, ownerAt, 0)
+			require.Equal(t, "resource-uid", args[ownerAt+1])
+		}
+
+		return index, nil
+	})
+	require.NoError(t, err)
+	require.True(t, synced)
+	require.Equal(t, []string{"reference"}, ledger.Status.AppliedIndexes)
+}
+
+func TestReconcileIndexesDefersMutationForOldControllerCLI(t *testing.T) {
+	t.Parallel()
+	ledger := &ledgerv1alpha1.Ledger{}
+	ledger.UID = "resource-uid"
+	ledger.Spec.Name = "L"
+	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}}
+	calls := 0
+	synced, err := reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
+		calls++
+		require.Equal(t, "list", args[1])
+		if slices.Contains(args, "--controller-id") {
+			return "", errors.New("unknown flag: --controller-id")
+		}
+
+		return "[]", nil
+	})
+	require.NoError(t, err)
+	require.False(t, synced)
+	require.Equal(t, 3, calls)
 }
 
 func TestReconcileIndexesSkipsAuditForSingletonOwnedDates(t *testing.T) {

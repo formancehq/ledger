@@ -327,6 +327,7 @@ message LedgerApplyOrder {
 // CreateIndexOrder requests the creation of a new index.
 message CreateIndexOrder {
   common.IndexID id = 1;
+  string controller_id = 2;
 }
 
 // DropIndexOrder requests the removal of an index.

@@ -3052,6 +3052,7 @@ func NewLedgerApplyOrderListReader(s []*LedgerApplyOrder) LedgerApplyOrderListRe
 // Call Mutate() to obtain a mutable clone.
 type CreateIndexOrderReader interface {
 	GetId() commonpb.IndexIDReader
+	GetControllerId() string
 	Mutate() *CreateIndexOrder
 }
 
@@ -3063,6 +3064,10 @@ func (r *createIndexOrderReadonly) GetId() commonpb.IndexIDReader {
 		return nil
 	}
 	return v.AsReader()
+}
+
+func (r *createIndexOrderReadonly) GetControllerId() string {
+	return (*CreateIndexOrder)(r).GetControllerId()
 }
 
 func (r *createIndexOrderReadonly) Mutate() *CreateIndexOrder {

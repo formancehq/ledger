@@ -35,15 +35,16 @@ func processCreateIndex(ledger string, order *raftcmdpb.CreateIndexOrder, ctx *C
 	boundType, boundTypeDeclared := indexBoundType(info, id)
 
 	indexes.Put(ctx.Scope.Indexes(), ledger, &commonpb.Index{
-		Id:        id,
-		CreatedAt: ctx.Scope.GetDate().Mutate(),
-		Ledger:    ledger,
+		Id:           id,
+		CreatedAt:    ctx.Scope.GetDate().Mutate(),
+		Ledger:       ledger,
+		ControllerId: order.GetControllerId(),
 		// First version each replica will build into when the initial
 		// backfill runs (cf. EN-1323 per-replica versioning).
 		ForwardEncodingVersion: 1,
 	})
 
-	return buildCreatedIndexLogPayload(id, boundType, boundTypeDeclared), nil
+	return buildCreatedIndexLogPayload(id, boundType, boundTypeDeclared, order.GetControllerId()), nil
 }
 
 func processDropIndex(ledger string, order *raftcmdpb.DropIndexOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
@@ -142,13 +143,14 @@ func indexBoundType(info commonpb.LedgerInfoReader, id *commonpb.IndexID) (commo
 	return field.GetType(), true
 }
 
-func buildCreatedIndexLogPayload(id *commonpb.IndexID, boundType commonpb.MetadataType, boundTypeDeclared bool) *commonpb.LedgerLogPayload {
+func buildCreatedIndexLogPayload(id *commonpb.IndexID, boundType commonpb.MetadataType, boundTypeDeclared bool, controllerID string) *commonpb.LedgerLogPayload {
 	return &commonpb.LedgerLogPayload{
 		Payload: &commonpb.LedgerLogPayload_CreateIndex{
 			CreateIndex: &commonpb.CreatedIndexLog{
 				Id:                id,
 				BoundType:         boundType,
 				BoundTypeDeclared: boundTypeDeclared,
+				ControllerId:      controllerID,
 			},
 		},
 	}

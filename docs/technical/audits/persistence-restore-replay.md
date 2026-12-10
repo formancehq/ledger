@@ -22,6 +22,10 @@ restore invalidates this evidence. A no-op repeated backup need not upload zero
 files because backup admission itself changes persisted job state; object reuse
 should be assessed through stable content hashes and manifest references.
 
+For controller-owned indexes, compare `Index.controller_id` before and after
+restore on rows created on both sides of the first checkpoint. The restored
+checker must derive that identity from the audited `CreatedIndexLog`.
+
 `AccountMetadataUpdated` is a committed business effect even when its Numscript
 execution creates no transaction. After a first checkpoint, apply a metadata-only
 script and take a second checkpoint. Restore that checkpoint and compare account

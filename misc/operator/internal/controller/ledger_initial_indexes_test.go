@@ -28,7 +28,8 @@ func TestBuildCreateArgsIncludesInitialIndexes(t *testing.T) {
 	require.Equal(t, []string{
 		"ledgers", "create", "--index", "reference", "--index", "inserted-at", "--index", "account-asset",
 		"--schema", "transaction:external:id:string", "--index", "metadata:transaction:external:id",
-		"--idempotency-key", "operator-ledger-create:creation-uid:3",
+		"--index-controller-id", "creation-uid",
+		"--idempotency-key", "operator-ledger-create:creation-uid:3:owner-v1",
 		"--", "L",
 	}, args)
 	replay, err := r.buildCreateArgs(t.Context(), ledger)
