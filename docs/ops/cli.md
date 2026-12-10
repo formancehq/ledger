@@ -2985,8 +2985,6 @@ ledgerctl cluster du --json
 - **Volumes**: WAL and data filesystem capacity plus collection validity and
   freshness. Bytes shown on an invalid row are only the last successful values.
 
-#### cluster maintenance
-
 #### cluster data-volume-breakdown
 
 Scan the connected member's data directory for allocated blocks by component.
@@ -3018,12 +3016,14 @@ directory is outside this report and sets `readIndexOutsideDataDir`.
 comes from the existing filesystem sample and can differ because of filesystem
 metadata, open deleted files, snapshots, and shared copy-on-write extents.
 The scan is not an atomic snapshot. If a file disappears, cannot be inspected, or
-collection is canceled, `complete` is false and `errors` explains the gap;
+the entry budget is exhausted, `complete` is false and `errors` explains the gap;
 partial category values are diagnostic only. Check `dataVolume.valid` and
 `sampleAgeMs` before using its filesystem values.
+A request deadline can instead end the RPC with `DeadlineExceeded`, in which
+case the CLI receives no partial report.
 Only one breakdown scan runs at a time per member. A scan stops after 100,000
-directory entries and returns `complete: false`. Each known top-level component
-gets an initial share of the scan budget before remaining capacity is spent
+metadata inspection attempts, including failed lookups and repeated visits,
+and returns `complete: false`. Each known top-level component gets an initial share of the scan budget before remaining capacity is spent
 across the data directory. A component larger than the budget can still be
 partial; at most 20 scan errors plus an
 omission marker are returned. Requests waiting for the scanner honor their

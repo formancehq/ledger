@@ -137,3 +137,14 @@ func TestCollectBreakdownReservesBudgetForOtherComponents(t *testing.T) {
 	require.Positive(t, got.CategoryBytes("temporary"))
 	require.Equal(t, got.ScannedAllocatedBytes, got.SumCategories())
 }
+
+func TestCollectBreakdownBoundsMetadataAttemptsAcrossPasses(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "live"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "live", "one.sst"), []byte("data"), 0o600))
+	got := collectBreakdown(context.Background(), root, "", 1, 5)
+	require.False(t, got.Complete)
+	require.Contains(t, strings.Join(got.Errors, " "), "scan exceeded 5 entries")
+	require.LessOrEqual(t, len(got.Errors), maxBreakdownErrors+1)
+}

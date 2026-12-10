@@ -93,7 +93,7 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 			}
 		}
 	}
-	entryCount := 0
+	statAttempts := 0
 	passEntries := 0
 	passLimit := maxEntries
 	errPassLimit := errors.New("component scan quota reached")
@@ -103,12 +103,13 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 			return err
 		}
 		_, alreadyVisited := visited[path]
-		if !alreadyVisited && entryCount >= maxEntries {
+		if statAttempts >= maxEntries {
 			return fmt.Errorf("scan exceeded %d entries", maxEntries)
 		}
 		if !alreadyVisited && passEntries >= passLimit {
 			return errPassLimit
 		}
+		statAttempts++
 		info, err := os.Lstat(path) // Do not follow links outside the data directory.
 		if err != nil {
 			addError(fmt.Sprintf("%s: %v", path, err))
@@ -117,7 +118,6 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 		}
 		if !alreadyVisited {
 			visited[path] = struct{}{}
-			entryCount++
 			passEntries++
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
@@ -172,7 +172,7 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			batchSize := min(256, maxEntries-entryCount+1)
+			batchSize := min(256, maxEntries-statAttempts+1)
 			entries, readErr := dir.ReadDir(batchSize)
 			for _, entry := range entries {
 				if err := walk(filepath.Join(path, entry.Name())); err != nil {
@@ -199,6 +199,11 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 	passLimit = max(1, maxEntries/len(componentRoots))
 	for _, component := range componentRoots {
 		path := filepath.Join(resolvedRoot, component)
+		if statAttempts >= maxEntries {
+			addError(fmt.Sprintf("scan exceeded %d entries", maxEntries))
+			break
+		}
+		statAttempts++
 		if _, statErr := os.Lstat(path); os.IsNotExist(statErr) {
 			continue
 		} else if statErr != nil {
