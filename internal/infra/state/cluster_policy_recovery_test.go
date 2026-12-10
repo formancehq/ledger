@@ -63,11 +63,12 @@ func TestRecoverStatePublishesRecoveredState(t *testing.T) {
 
 	machine, store, _ := newTestMachineWithThreshold(t, 1000)
 	policy := &commonpb.ClusterPolicy{
-		Revision:              4,
-		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 17, Active: true}},
+		Revision: 4,
 	}
+	capabilityState := &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{{Id: 17, Active: true}}}
 	batch := store.OpenWriteSession()
 	require.NoError(t, SaveClusterPolicy(batch, policy))
+	require.NoError(t, SaveCapabilityState(batch, capabilityState))
 	require.NoError(t, batch.Commit())
 
 	var recovered *FSMState
@@ -79,6 +80,7 @@ func TestRecoverStatePublishesRecoveredState(t *testing.T) {
 	require.NoError(t, recovery.RecoverState())
 	require.NotNil(t, recovered)
 	require.True(t, policy.EqualVT(recovered.ClusterPolicy))
+	require.True(t, capabilityState.EqualVT(recovered.CapabilityState))
 }
 
 // NewFSMState seeds a non-nil revision-0 default so the apply path and the

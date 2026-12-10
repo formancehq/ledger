@@ -63,6 +63,8 @@ misinterpret these fields or fail to decode Discovery; it must use the RC.7
 schema and read `response_signing_keys`. The service protocol revision remains
 40. The renumbering is listed as a wire exception behind the RC.7 stopped
 boundary. See the [RC.7 changelog](../../../../releases/v3.0.0-rc.7.md).
+The nested `cluster_policy` message no longer exposes
+`capability_activations`; clients that used it must stop reading that field.
 
 ## Wire contract and failure behavior
 

@@ -3483,13 +3483,10 @@ func (x *ExecutionBatch) GetTechnicalUpdates() []*TechnicalUpdate {
 // SetClusterPolicyProposal updates operational state without business audit or logs.
 // Historical SetClusterPolicyOrder remains readable.
 type SetClusterPolicyProposal struct {
-	state  protoimpl.MessageState  `protogen:"open.v1"`
-	Policy *commonpb.ClusterPolicy `protobuf:"bytes,1,opt,name=policy,proto3" json:"policy,omitempty"`
-	// Current producers change flag-derived policy only. Omitted by released
-	// entries, whose embedded capabilities retain their historical replay meaning.
-	ConfigurationOnly bool `protobuf:"varint,2,opt,name=configuration_only,json=configurationOnly,proto3" json:"configuration_only,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Policy        *commonpb.ClusterPolicy `protobuf:"bytes,1,opt,name=policy,proto3" json:"policy,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetClusterPolicyProposal) Reset() {
@@ -3527,13 +3524,6 @@ func (x *SetClusterPolicyProposal) GetPolicy() *commonpb.ClusterPolicy {
 		return x.Policy
 	}
 	return nil
-}
-
-func (x *SetClusterPolicyProposal) GetConfigurationOnly() bool {
-	if x != nil {
-		return x.ConfigurationOnly
-	}
-	return false
 }
 
 // Proposal separates execution batches from operational cluster-policy controls.
@@ -6698,10 +6688,9 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\"y\n" +
 	"\x0eExecutionBatch\x12#\n" +
 	"\x06orders\x18\x01 \x03(\v2\v.raft.OrderR\x06orders\x12B\n" +
-	"\x11technical_updates\x18\x02 \x03(\v2\x15.raft.TechnicalUpdateR\x10technicalUpdates\"x\n" +
+	"\x11technical_updates\x18\x02 \x03(\v2\x15.raft.TechnicalUpdateR\x10technicalUpdates\"I\n" +
 	"\x18SetClusterPolicyProposal\x12-\n" +
-	"\x06policy\x18\x01 \x01(\v2\x15.common.ClusterPolicyR\x06policy\x12-\n" +
-	"\x12configuration_only\x18\x02 \x01(\bR\x11configurationOnly\"\xdd\x05\n" +
+	"\x06policy\x18\x01 \x01(\v2\x15.common.ClusterPolicyR\x06policy\"\xdd\x05\n" +
 	"\bProposal\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x06R\x02id\x12'\n" +
 	"\x06orders\x18\x02 \x03(\v2\v.raft.OrderB\x02\x18\x01R\x06orders\x12%\n" +

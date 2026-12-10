@@ -106,7 +106,7 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 			// A proposal admitted just before activation may be ordered after it.
 			// Once the unified policy owns configuration, this legacy update is
 			// inert so it cannot undo a later revision.
-			if capabilities.UnifiedClusterConfigActive(fsm.State.ClusterPolicy) {
+			if capabilities.UnifiedClusterConfigActive(fsm.State.CapabilityState) {
 				continue
 			}
 			if err := fsm.applyClusterConfig(batch, raftIndex, kind.ClusterConfig); err != nil {

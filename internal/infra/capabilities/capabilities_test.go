@@ -62,7 +62,7 @@ func TestStrictSigningKeyCreateWaitsForEveryMember(t *testing.T) {
 
 func TestMembershipRequiredIDsIncludesOnlyActive(t *testing.T) {
 	t.Parallel()
-	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
+	policy := &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{
 		{Id: 9, Active: true}, {Id: 4, Active: true}, {Id: 7},
 	}}
 	require.Equal(t, []uint32{4, 9}, MembershipRequiredIDs(policy))
@@ -86,17 +86,17 @@ func TestSigningAndUnifiedConfigCapabilitiesCoexistDuringRollout(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, SupportedIDs(), ready)
 
-	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
+	policy := &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{
 		{Id: uint32(StrictSigningKeyCreate), Active: true},
 		{Id: uint32(UnifiedClusterConfig), Active: true},
 	}}
 	require.NoError(t, ValidateSupportedActive(policy, SupportedIDs()))
 	require.Equal(t, []uint32{uint32(StrictSigningKeyCreate), uint32(UnifiedClusterConfig)}, MembershipRequiredIDs(policy))
-	require.True(t, Evaluate(FromPolicy(policy), []CapabilityID{StrictSigningKeyCreate, UnifiedClusterConfig}, true, members).Allowed)
+	require.True(t, Evaluate(FromState(policy), []CapabilityID{StrictSigningKeyCreate, UnifiedClusterConfig}, true, members).Allowed)
 }
 
 func TestValidateSupportedActiveRefusesDowngrade(t *testing.T) {
-	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
+	policy := &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{
 		{Id: 7, Active: true},
 		{Id: 8, Active: false},
 	}}
@@ -106,7 +106,7 @@ func TestValidateSupportedActiveRefusesDowngrade(t *testing.T) {
 
 func TestValidateSupportedActiveAllowsUnsupportedInactiveCapability(t *testing.T) {
 	t.Parallel()
-	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 7}}}
+	policy := &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{{Id: 7}}}
 	require.NoError(t, ValidateSupportedActive(policy, nil))
 	require.NoError(t, ValidateSupportedActive(policy, []CapabilityID{7}))
 }
@@ -184,9 +184,9 @@ func TestRevertCapabilityUsesDistinctID(t *testing.T) {
 	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}, SupportedIDs())
 }
 
-func TestFromPolicyRoundTrip(t *testing.T) {
-	state := FromPolicy(&commonpb.ClusterPolicy{
-		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 99, Active: true}},
+func TestFromStateRoundTrip(t *testing.T) {
+	state := FromState(&commonpb.CapabilityState{
+		Activations: []*commonpb.CapabilityActivation{{Id: 99, Active: true}},
 	})
 	require.True(t, state.Activations[99])
 	require.NoError(t, state.Validate())
@@ -195,8 +195,8 @@ func TestFromPolicyRoundTrip(t *testing.T) {
 func TestActiveIDsReturnsSortedActiveIDs(t *testing.T) {
 	t.Parallel()
 
-	policy := &commonpb.ClusterPolicy{
-		CapabilityActivations: []*commonpb.CapabilityActivation{
+	policy := &commonpb.CapabilityState{
+		Activations: []*commonpb.CapabilityActivation{
 			{Id: 9, Active: true},
 			nil,
 			{Id: 3, Active: false},

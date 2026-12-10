@@ -511,8 +511,8 @@ func TestMembershipLocalRefreshCannotAddCapabilityEvidence(t *testing.T) {
 
 func TestMembershipOnSnapshotInstalledRejectsUnsupportedActiveCapability(t *testing.T) {
 	ps := newTestPeerStore(t)
-	provider := func() (*commonpb.ClusterPolicy, error) {
-		return &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 99, Active: true}}}, nil
+	provider := func() (*commonpb.CapabilityState, error) {
+		return &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}}}, nil
 	}
 	m, err := NewMembership(ps, noopTransport{}, noopPool{}, testSelfNodeID, testSelfRaftAddr, testSelfServiceAddr, fixedInstanceID(0x42), logging.Testing(), provider)
 	require.NoError(t, err)

@@ -373,20 +373,19 @@ func TestPolicyThresholdResetDoesNotPrepareAfterFailedCommit(t *testing.T) {
 		MetadataMaxValueBytes:       domain.DefaultMetadataMaxValueBytes,
 		MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
 		MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
-		CapabilityActivations:       []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}},
 	}
 	oldPolicy.SetTechnicalConfig(oldConfig)
 	setup.fsm.State.UpdateClusterPolicy(oldPolicy)
+	setup.fsm.State.CapabilityState = &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}}}
 	setup.fsm.State.UpdateClusterConfig(oldConfig)
 	newPolicy := oldPolicy.CloneVT()
 	newPolicy.Revision = 2
 	newPolicy.RotationThreshold = 2
-	newPolicy.CapabilityActivations = nil
 	proposal := commands.NewCommand()
 	proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterPolicy)
 	proposal.RequiredCapabilities = []uint32{commonpb.UnifiedClusterConfigCapabilityID}
 	proposal.Payload = &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
-		Policy: newPolicy, ConfigurationOnly: true,
+		Policy: newPolicy,
 	}}
 	data, err := proposal.MarshalVT()
 	require.NoError(t, err)
@@ -483,7 +482,7 @@ func TestPolicyThresholdResetWaitsForPreviousCommit(t *testing.T) {
 		proposal := commands.NewCommand()
 		proposal.CallerSnapshot = commands.SystemCallerSnapshot(commands.ComponentClusterPolicy)
 		proposal.Payload = &raftcmdpb.Proposal_SetClusterPolicy{SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
-			Policy: newPolicy, ConfigurationOnly: true,
+			Policy: newPolicy,
 		}}
 		data, err := proposal.MarshalVT()
 		require.NoError(t, err)

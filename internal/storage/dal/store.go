@@ -339,7 +339,7 @@ const (
 	// docs/technical/architecture/subsystems/consensus/removed-member-registry.md.
 	SubGlobRemovedMembers byte = 0x12
 	// SubGlobClusterPolicy keeps flag-derived configuration at its original key.
-	// Schema-3 startup extracts embedded capabilities to SubGlobCapabilityState.
+	// RC.7 stores independent replicated activations in SubGlobCapabilityState.
 	SubGlobClusterPolicy byte = 0x13
 	// SubGlobLastIdempotencyEvictionCutoff stores the monotonic high-water scan
 	// horizon of every applied IdempotencyEviction: [ZoneGlobal][…] → uint64 BE

@@ -267,8 +267,8 @@ func Module() fx.Option {
 				appCfg Config,
 				logger logging.Logger,
 			) (*raftmembership.Membership, error) {
-				policyProvider := func() (*commonpb.ClusterPolicy, error) {
-					return query.ReadClusterPolicy(durableStore)
+				policyProvider := func() (*commonpb.CapabilityState, error) {
+					return query.ReadCapabilityState(durableStore)
 				}
 
 				return raftmembership.NewMembership(peerStore, defaultTransport, servicePool, cfg.NodeID, cfg.AdvertiseAddr, appCfg.PeerServiceAdvertiseAddr(), cfg.InstanceID, logger, policyProvider)
@@ -334,9 +334,9 @@ func Module() fx.Option {
 					"", // Audit key is loaded from replicated state during recovery.
 					cfg.NumscriptCacheSize,
 					func(entry *raftpb.Entry, session *dal.WriteSession) error {
-						var policy *commonpb.ClusterPolicy
+						var policy *commonpb.CapabilityState
 						if machine != nil {
-							policy = machine.ClusterPolicy()
+							policy = machine.CapabilityState()
 						}
 
 						return membership.WriteConfChange(entry, session, policy)
@@ -1933,16 +1933,6 @@ func sameClusterPolicyConfiguration(a, b *commonpb.ClusterPolicy) bool {
 	right := b.CloneVT()
 	left.Revision = 0
 	right.Revision = 0
-	left.CapabilityActivations = nil
-	right.CapabilityActivations = nil
-	// Older committed policies lack this additive field. Zero has the same
-	// semantics as the default until a higher policy revision sets a limit.
-	if left.GetBackupHistoryLimit() == 0 {
-		left.BackupHistoryLimit = state.DefaultBackupHistoryLimit
-	}
-	if right.GetBackupHistoryLimit() == 0 {
-		right.BackupHistoryLimit = state.DefaultBackupHistoryLimit
-	}
 
 	return left.EqualVT(right)
 }

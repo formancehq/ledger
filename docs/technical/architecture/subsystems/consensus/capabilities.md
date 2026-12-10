@@ -45,7 +45,8 @@ before restarting it after a failed force-removal batch.
 
 ## Wire contract
 
-`common.ClusterPolicy` carries the replicated activation state.
+`common.CapabilityState` carries the replicated activation state separately
+from revisioned `common.ClusterPolicy` configuration.
 `raft.Proposal.required_capabilities` carries stable producer-owned capability
 IDs. The fields are optional and therefore backward-readable by binaries that
 predate this foundation. IDs are never reused; semantic dependencies must be
@@ -107,9 +108,9 @@ trust model of this barrier.
 
 Active state lives in a separate bounded aggregate. Activation commits directly
 in one Raft entry and never consumes a configuration revision.
-SetClusterPolicy retains its original identity and uses a configuration-only
-marker to merge with the latest applied capability state inside the
-FSM, so concurrent configuration cannot overwrite activation. Repeated activation
+SetClusterPolicy carries only configuration. The FSM stores activation in its
+independent CapabilityState row, so concurrent configuration cannot overwrite
+activation. Repeated activation
 is idempotent; deactivation is rejected. A historical inactive entry is eligible
 for automatic activation once membership is ready. There is no durable intent
 before activation commits.
@@ -176,7 +177,7 @@ The marker is proposal-wide: each marked transaction or Numscript order uses
 the account-metadata validation rule. A batch with either order declares `StrictAccountTypes`
 once. Proposals prepared after activation is observed carry it even without
 account metadata, because Numscript can produce metadata during
-apply. The admission producer chooses the declaration from committed policy
+apply. The admission producer chooses the declaration from committed capability state
 observed during order preparation. The shared plan runner serializes the command once before acquiring
 the proposal guard. The proposal gate checks the selected declaration and
 member evidence before reserving the Raft index. A proposal prepared before
@@ -185,9 +186,9 @@ its own marker still determines apply and audit replay semantics. If stale
 preloads require a rebuilt execution plan, `Runner.Run` serializes the rebuilt
 command with the same capability marker.
 
-Preparation reads committed policy once per audited batch and selects the
+Preparation reads committed capability state once per audited batch and selects the
 marker before one marshal. The read is outside the shared proposal lock; the
-admission gate still reads current policy for its final membership and
+admission gate still reads current capability state for its final membership and
 activation check. There is no second decode of the serialized proposal.
 
 `RevertReversePostingOrder` is declared by every new proposal
@@ -228,7 +229,7 @@ re-derives the stamp from the chain-bound order of each marked audit entry.
 own committed activation: a proposal carrying both a transaction create and a
 transaction update declares each one only when that one is active.
 
-1. The replicated `ClusterPolicy` controls whether the cluster may accept the
+1. The replicated `CapabilityState` controls whether the cluster may accept the
    behavior.
 2. The proposal declares the capability that selects the behavior during FSM
    apply and audit replay.
@@ -280,7 +281,7 @@ binary versions.
 2. Allocate a new capability ID as described in
    [Allocating an ID](#allocating-an-id).
 3. Add the capability to the binary registry. During producer-side preparation,
-   read committed policy once and select the capability while collecting preload
+   read committed capability state once and select the capability while collecting preload
    needs for orders that require it. Stamp the selected declaration on the
    proposal before serialization.
 4. Ensure every order that needs the new behavior is covered by the persisted
@@ -293,10 +294,11 @@ binary versions.
    member that does not advertise it.
 7. Deploy the compatible binary to all current members. Let each restarted
    member refresh its membership evidence before activating the capability.
-8. Activate the capability through the replicated `ClusterPolicy`. The FSM
+8. Activate the capability through replicated `CapabilityState`. The FSM
    rejects a new member or membership refresh that omits an active capability.
-9. Keep the capability active after activation. The policy processor rejects
-   removal of an active capability.
+9. Keep the capability active after activation. Configuration proposals do
+   not carry or write capability state; activation transitions only turn an
+   inactive ID on.
 10. Update this document in the same change. Record the capability's constant
     name, the semantic contract, the replay rule, and the rollout order; its
     value is pinned in `TestCapabilityIDsAreStable`.
@@ -478,7 +480,7 @@ No capability ID, migration, wire revision, or stopped upgrade is needed.
 Append the constant at the end of the `iota` block in
 `internal/infra/capabilities/capabilities.go`, add it to `SupportedIDs()`, and
 pin its value in `TestCapabilityIDsAreStable`. Never reorder or remove a
-constant: the values are persisted in Raft entries, cluster policy, and audit
+constant: the values are persisted in Raft entries, capability state, and audit
 records.
 
 The ID is final only once the pull request merges. If another capability
@@ -497,9 +499,9 @@ The schema 4 changes to account incarnations, signing, and backup require the [R
 Other incompatible features may require a stopped upgrade as listed in the
 runbook. An old leader cannot be made safe by upgrading only the other nodes
 when a stopped boundary is required. Restart, snapshot
-install, restore, and downgrade code must preserve the policy. Membership
+install, restore, and downgrade code must preserve capability state. Membership
 changes are not used as a rolling activation mechanism. `Node.Propose` evaluates the authoritative
-policy while holding the proposal and index-tracker guards, before reserving a
+capability state while holding the proposal and index-tracker guards, before reserving a
 predicted index or queueing work; this prevents a rejected proposal from
 leaving a hole for queued successors. Removing a member remains allowed;
 adding, promoting, or refreshing one without all active capabilities is
@@ -553,7 +555,7 @@ semantics. This transport-only size bound requires no capability ID.
 The rc.4-to-rc.5 peer service port migration changes the endpoint stored in
 membership, not the capability evidence carried by a member or the Raft
 `ConfChange` schema. The membership format revision limits address normalization
-to legacy rows; committed member capabilities and the active `ClusterPolicy`
+to legacy rows; committed member capabilities and active `CapabilityState`
 remain unchanged. This transport change therefore requires no new capability ID.
 
 A normal restart does not run `JoinAsLearner`: the node restores its existing
@@ -577,7 +579,7 @@ Raft and applied to every member's peer store; a local restart-time upsert is
 not sufficient to activate a capability for admission. A fresh WAL instead
 uses `JoinAsLearner` and `ConfChangeAddLearnerNode`.
 
-The cluster-policy reconciler preserves committed capability activations while
+The cluster-policy reconciler cannot write capability activations while
 reconciling ordinary policy configuration; it does not arm capabilities from
 membership advertisements. The separate activation worker automatically
 commits activation once every member has committed support evidence after

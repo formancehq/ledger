@@ -30,13 +30,22 @@ proposes the complete desired policy. The FSM applies a higher revision,
 accepts an identical revision as a no-op, and rejects a conflicting or older
 revision. The apply path reads no node-local flags.
 
-The policy row stays at `ZoneGlobal/SubGlobClusterPolicy`. The separately
-persisted capability row remains part of the current schema, but RC.7 starts
-with no activations and does not run the old automatic activation worker or
-business-proposal readiness barrier. Current policy proposals carry no
-activation entries. `ReadClusterPolicy` assembles both rows from one read
-snapshot; `SaveClusterPolicy` writes both in one batch. The remaining generic
-capability fields are not an RC.5 rolling-upgrade mechanism.
+The policy row stays at `ZoneGlobal/SubGlobClusterPolicy`. Capability
+activations live only in `ZoneGlobal/SubGlobCapabilityState`, outside the
+policy revision. RC.7 starts with an empty capability row and does not run the
+old automatic activation worker or business-proposal readiness barrier.
+Configuration proposals cannot change activations: the FSM stages only the
+policy row; a capability transition stages only the capability row. The next
+configuration revision therefore preserves an activation committed after its
+proposal was prepared. Recovery reads both rows and rejects a missing or
+invalid capability row in an initialized schema-4 store. Both rows ride in
+checkpoints and backups. The remaining generic capability fields are not an
+RC.5 rolling-upgrade mechanism.
+
+Each configuration apply writes one policy row; each activation apply writes
+one capability row. Admission and membership read the capability row when
+selecting or enforcing active IDs, so their work remains linear in the number
+of activations and no policy row is decoded for that decision.
 
 The `PersistedClusterState` row carries cache epochs and a derived copy of
 technical settings. Applying a policy stages the policy and derived state in

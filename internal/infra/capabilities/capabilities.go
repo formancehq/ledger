@@ -35,27 +35,9 @@ func SupportedIDs() []CapabilityID {
 	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}
 }
 
-func IsActive(policy *commonpb.ClusterPolicy, id CapabilityID) bool {
-	return IsActiveReader(policy.AsReader(), id)
-}
-
-// IsActiveReader checks a published read-only policy without cloning it.
-func IsActiveReader(policy commonpb.ClusterPolicyReader, id CapabilityID) bool {
-	if policy == nil {
-		return false
-	}
-	for _, activation := range policy.GetCapabilityActivations().Range {
-		if activation != nil && activation.GetId() == uint32(id) {
-			return activation.GetActive()
-		}
-	}
-
-	return false
-}
-
-func MembershipRequiredIDs(policy *commonpb.ClusterPolicy) []uint32 {
+func MembershipRequiredIDs(state *commonpb.CapabilityState) []uint32 {
 	var required []uint32
-	for _, activation := range policy.GetCapabilityActivations() {
+	for _, activation := range state.GetActivations() {
 		if activation.GetActive() {
 			required = append(required, activation.GetId())
 		}
@@ -140,8 +122,8 @@ func RequiresRevertReversePostingOrder(order *raftcmdpb.Order) bool {
 	return order.GetLedgerScoped().GetApply().GetRevertTransaction() != nil
 }
 
-func UnifiedClusterConfigActive(policy *commonpb.ClusterPolicy) bool {
-	return FromPolicy(policy).Activations[UnifiedClusterConfig]
+func UnifiedClusterConfigActive(state *commonpb.CapabilityState) bool {
+	return FromState(state).Activations[UnifiedClusterConfig]
 }
 
 // UpdatesExistingTransaction identifies orders that rewrite the state of a
@@ -187,12 +169,12 @@ func (s State) Validate() error {
 	return nil
 }
 
-func FromPolicy(policy *commonpb.ClusterPolicy) State {
+func FromState(state *commonpb.CapabilityState) State {
 	s := State{Activations: make(map[CapabilityID]bool)}
-	if policy == nil {
+	if state == nil {
 		return s
 	}
-	for _, activation := range policy.GetCapabilityActivations() {
+	for _, activation := range state.GetActivations() {
 		if activation != nil {
 			s.Activations[CapabilityID(activation.GetId())] = activation.GetActive()
 		}
@@ -201,22 +183,16 @@ func FromPolicy(policy *commonpb.ClusterPolicy) State {
 	return s
 }
 
-// ActiveIDs returns the active capability IDs from a committed policy in
+// ActiveIDs returns the active capability IDs from committed capability state in
 // deterministic order. Nil activations and inactive entries are ignored so
 // callers can pass the result directly to membership admission gates.
-func ActiveIDs(policy *commonpb.ClusterPolicy) []uint32 {
-	return ActiveIDsReader(policy.AsReader())
-}
-
-// ActiveIDsReader derives a canonical capability list from a read-only policy.
-func ActiveIDsReader(policy commonpb.ClusterPolicyReader) []uint32 {
-	if policy == nil {
+func ActiveIDs(state *commonpb.CapabilityState) []uint32 {
+	if state == nil {
 		return nil
 	}
 
-	activations := policy.GetCapabilityActivations()
-	active := make([]uint32, 0, activations.Len())
-	for _, activation := range activations.Range {
+	active := make([]uint32, 0, len(state.GetActivations()))
+	for _, activation := range state.GetActivations() {
 		if activation != nil && activation.GetActive() {
 			active = append(active, activation.GetId())
 		}
@@ -226,15 +202,10 @@ func ActiveIDsReader(policy commonpb.ClusterPolicyReader) []uint32 {
 	return active
 }
 
-// Active returns the typed active capability IDs from a committed policy in
+// Active returns the typed active capability IDs from committed capability state in
 // ascending order.
-func Active(policy *commonpb.ClusterPolicy) []CapabilityID {
-	return ActiveReader(policy.AsReader())
-}
-
-// ActiveReader returns typed active IDs from a read-only committed policy.
-func ActiveReader(policy commonpb.ClusterPolicyReader) []CapabilityID {
-	ids := ActiveIDsReader(policy)
+func Active(state *commonpb.CapabilityState) []CapabilityID {
+	ids := ActiveIDs(state)
 	active := make([]CapabilityID, len(ids))
 	for i, id := range ids {
 		active[i] = CapabilityID(id)
@@ -245,8 +216,8 @@ func ActiveReader(policy commonpb.ClusterPolicyReader) []CapabilityID {
 
 // ValidateSupportedActive refuses active capabilities this binary
 // cannot enforce. It is used at boot and after installing a leader checkpoint.
-func ValidateSupportedActive(policy *commonpb.ClusterPolicy, supported []CapabilityID) error {
-	for _, id := range ActiveIDs(policy) {
+func ValidateSupportedActive(state *commonpb.CapabilityState, supported []CapabilityID) error {
+	for _, id := range ActiveIDs(state) {
 		if !slices.Contains(supported, CapabilityID(id)) {
 			return fmt.Errorf("active capability %d is not supported by this binary", id)
 		}

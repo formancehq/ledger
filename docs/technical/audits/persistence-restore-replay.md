@@ -51,6 +51,9 @@ revisioned flat technical fields in `ClusterPolicy` and the derived `PersistedCl
 together. Recovery checks equality before swapping FSM state. Restore a second
 checkpoint taken after a policy revision that changes technical settings, then
 compare the policy, derived row, cache threshold and Bloom shape on the target.
+Also commit a capability activation before a later policy revision, take a
+second checkpoint, and compare the restored independent CapabilityState row
+with the source. A policy update must neither erase nor recreate activations.
 
 ## State classification
 

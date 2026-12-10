@@ -201,19 +201,14 @@ func saveClusterState(b *dal.WriteSession, state *commonpb.PersistedClusterState
 	return b.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterConfig}, state)
 }
 
-// SaveClusterPolicy atomically saves the existing policy and detached capabilities.
-// The assembled message is a compatibility view, not another stored authority.
+// SaveClusterPolicy saves only revisioned configuration. Capability state has
+// its own replicated lifecycle and is written by SaveCapabilityState.
 func SaveClusterPolicy(b *dal.WriteSession, policy *commonpb.ClusterPolicy) error {
-	configuration := policy.CloneVT()
-	configuration.CapabilityActivations = nil
-	if err := b.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, configuration); err != nil {
-		return err
-	}
-	if err := b.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobCapabilityState}, &commonpb.CapabilityState{Activations: policy.GetCapabilityActivations()}); err != nil {
-		return err
-	}
+	return b.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, policy)
+}
 
-	return nil
+func SaveCapabilityState(b *dal.WriteSession, state *commonpb.CapabilityState) error {
+	return b.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobCapabilityState}, state)
 }
 
 // SaveQueryCheckpointSchedule stores the query checkpoint schedule cron expression in the batch.

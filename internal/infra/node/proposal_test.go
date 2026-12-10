@@ -111,17 +111,10 @@ func TestNewProposalReservesPredictedIndexCapacity(t *testing.T) {
 	}
 }
 
-func TestNewProposalDerivesActivePolicyCapabilitiesFromNativePolicy(t *testing.T) {
+func TestNewProposalDerivesActiveCapabilitiesFromTransition(t *testing.T) {
 	command := &raftcmdpb.Proposal{
-		Id: 1,
-		Payload: &raftcmdpb.Proposal_SetClusterPolicy{
-			SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{
-				Policy: &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
-					{Id: 7, Active: true},
-					{Id: 8, Active: false},
-				}},
-			},
-		},
+		Id:      1,
+		Payload: &raftcmdpb.Proposal_CapabilityActivation{CapabilityActivation: &commonpb.CapabilityActivation{Id: 7, Active: true}},
 	}
 
 	proposal, err := NewProposal(1, command)
