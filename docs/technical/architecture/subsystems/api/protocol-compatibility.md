@@ -56,7 +56,7 @@ upgrade; clients either wait for the server rollout or fall back to one
 has no persisted, Raft, snapshot, backup, or audit format effect. See
 [batch-aggregate-volumes.md](../read-path/batch-aggregate-volumes.md).
 
-EN-1873 adds optional audit-head fields and a detached signed read attestation
+Read attestations add optional audit-head fields and a detached signed read attestation
 to that response without changing revision 40. An older batch-capable server
 can return a decodable unsigned response; a client requiring a signed read
 must reject it. The serving node signs with its local response key, so clients
