@@ -106,21 +106,15 @@ type InitialPeer struct {
 }
 
 // RegisterInitialPeers persists the complete initial directory in one synced
-// Pebble batch before the WAL can record its ConfState. Cache and transport
-// updates follow the durable commit, as with Register.
+// Pebble batch before the WAL can record its ConfState. A bootstrap or
+// restored bootstrap may supply the local member's validated initial
+// capabilities. Ordinary restarts refresh self through Register instead.
+// Cache and transport updates follow the durable commit.
 func (m *Membership) RegisterInitialPeers(peers []InitialPeer) error {
 	session := m.store.OpenWriteSession()
 	for i := range peers {
 		peer := &peers[i]
-		if peer.NodeID == m.selfNodeID {
-			retained, err := m.store.localCapabilities(peer.NodeID, peer.InstanceID, peer.Capabilities)
-			if err != nil {
-				_ = session.Cancel()
-
-				return fmt.Errorf("persisting initial self: %w", err)
-			}
-			peer.Capabilities = retained
-		} else if len(peer.Capabilities) == 0 {
+		if peer.NodeID != m.selfNodeID && len(peer.Capabilities) == 0 {
 			if existing, ok := m.PeerAddresses()[peer.NodeID]; ok && bytes.Equal(existing.InstanceID, peer.InstanceID) {
 				peer.Capabilities = existing.Capabilities
 			}

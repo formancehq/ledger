@@ -46,8 +46,10 @@ same declaration to the admission gate.
 
 ## Admission and membership
 
-During initial join, Pebble syncs peer addresses before the initial WAL
-ConfState snapshot makes their node IDs durable. Restart reconciliation also
+During bootstrap, restored bootstrap, and initial join, Pebble syncs the
+peer directory before the initial WAL ConfState snapshot makes its node IDs
+durable. A new genesis includes the local member's validated capability
+evidence in that batch. Restart reconciliation also
 syncs local address refreshes and stale peer deletions against the recovered
 ConfState. Force removal has a different order. It syncs the intent, persists
 the reduced ConfState, then syncs the Pebble cleanup batch.
