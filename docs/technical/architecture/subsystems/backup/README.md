@@ -333,8 +333,10 @@ not apply previously committed incremental job orders.
 server routes it to the full-checkpoint executor and returns zero export
 counts. `ledgerctl store incremental-backup` is a hidden alias for
 `store backup`. The operator CRDs expose only checkpoint runs and one
-`spec.schedule` cron expression. The old incremental Raft order is removed;
-its published field number remains reserved.
+`spec.schedule` cron expression. The old incremental Raft order is removed.
+Its former field number is intentionally not reserved: RC.7 rejects retained
+RC.6 state and starts on fresh volumes. The supported RC.7 cutover therefore
+does not present old Raft entries to this schema.
 
 ## Tests and limits
 
