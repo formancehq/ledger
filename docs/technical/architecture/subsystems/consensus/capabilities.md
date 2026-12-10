@@ -212,7 +212,7 @@ those that ignore it. The marker is the persisted declaration: an entry without
 it keeps its historical semantics on replay, and the stopped upgrade guarantees
 that no voter that ignores the marker applies an entry that carries it.
 
-`OrderTechnical.numscript_planning_failed` (EN-3331) is such a marker. An RC.7
+`OrderTechnical.numscript_planning_failed` is such a marker. An RC.7
 FSM re-plans the script of a flagged order and returns the planning failure; an
 RC.6 FSM ignores the flag and executes the script. Only RC.7 leaders produce
 flagged orders, after the

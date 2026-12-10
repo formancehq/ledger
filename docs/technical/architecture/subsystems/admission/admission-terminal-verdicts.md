@@ -74,14 +74,14 @@ order. Three forms exist:
   preparation did not complete. A frozen key replays; otherwise the FSM returns
   the retryable, unaudited `PRELOAD_UNAVAILABLE`. This form is correct only when
   a later attempt can complete preparation. Otherwise a fresh request loops on
-  `PRELOAD_UNAVAILABLE` (EN-1557).
+  `PRELOAD_UNAVAILABLE`.
 - Re-plan forwarding: `OrderTechnical.numscript_planning_failed` tells the FSM
   that admission's Numscript planning failed. The order carries the keys
   planning read and the input checkpoints over their values. Past its own state-dependent
   branch the FSM re-runs the same planning in place of execution. The same
   failure over the same values is the verdict, audited and frozen. Anything
   else is the retryable `STALE_INPUTS_RESOLUTION`, so a fresh request does not
-  loop (EN-3331).
+  loop.
 
 ## FSM order of checks
 
@@ -213,7 +213,7 @@ re-planned by the FSM and refused with the failure admission observed, audited
 and frozen ([details](idempotency.md#replay-after-a-referenced-script-is-removed)).
 The same script sent inline qualifies: its text is in the request.
 
-### Skip-predicted uncompilable script: does not qualify (forwarded, EN-3331)
+### Skip-predicted uncompilable script: does not qualify (forwarded)
 
 Found by the Antithesis model test (run
 `52668c672a0fe775af42c3603a851ab3-64-11`). A keyed `CreateTransaction` carries
