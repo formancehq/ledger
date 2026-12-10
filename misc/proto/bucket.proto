@@ -563,8 +563,6 @@ message ServerInfo {
 }
 
 message DiscoveryResponse {
-  reserved 1;
-  reserved "response_signing";
   ServerInfo server_info = 2;                // Server build metadata
   common.ClusterPolicy cluster_policy = 3;  // Committed policy (nil before initialization)
   repeated ResponseSigningInfo response_signing_keys = 4; // Available response algorithms

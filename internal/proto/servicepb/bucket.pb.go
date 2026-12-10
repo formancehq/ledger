@@ -9512,12 +9512,12 @@ const file_bucket_proto_rawDesc = "" +
 	"build_date\x18\x03 \x01(\tR\tbuildDate\x12\x1d\n" +
 	"\n" +
 	"go_version\x18\x04 \x01(\tR\tgoVersion\x12)\n" +
-	"\x10protocol_version\x18\x05 \x01(\tR\x0fprotocolVersion\"\xef\x01\n" +
+	"\x10protocol_version\x18\x05 \x01(\tR\x0fprotocolVersion\"\xd7\x01\n" +
 	"\x11DiscoveryResponse\x123\n" +
 	"\vserver_info\x18\x02 \x01(\v2\x12.ledger.ServerInfoR\n" +
 	"serverInfo\x12<\n" +
 	"\x0ecluster_policy\x18\x03 \x01(\v2\x15.common.ClusterPolicyR\rclusterPolicy\x12O\n" +
-	"\x15response_signing_keys\x18\x04 \x03(\v2\x1b.ledger.ResponseSigningInfoR\x13responseSigningKeysJ\x04\b\x01\x10\x02R\x10response_signing\"\x7f\n" +
+	"\x15response_signing_keys\x18\x04 \x03(\v2\x1b.ledger.ResponseSigningInfoR\x13responseSigningKeys\"\x7f\n" +
 	"\x13ResponseSigningInfo\x12\x1d\n" +
 	"\n" +
 	"public_key\x18\x01 \x01(\fR\tpublicKey\x12\x15\n" +

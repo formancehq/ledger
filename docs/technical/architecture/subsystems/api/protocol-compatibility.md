@@ -56,10 +56,12 @@ stopped boundary and a fresh store; it cannot replay earlier signed audit
 history. Future algorithm activation needs its own consensus and client-impact
 assessment before a nonzero key or signature is committed.
 
-RC.7 removes `DiscoveryResponse.response_signing` while retaining its field
-number and name as reserved. Clients must read `response_signing_keys`; a
+RC.7 removes `DiscoveryResponse.response_signing`. Its former field number and
+name are not reserved and remain unused in RC.7. Clients must read
+`response_signing_keys`; a
 client compiled against an earlier RC sees no singular key. The service
-protocol revision remains 40. See the [RC.7 changelog](../../../../releases/v3.0.0-rc.7.md).
+protocol revision remains 40. The field removal is listed as a wire exception
+behind the RC.7 stopped boundary. See the [RC.7 changelog](../../../../releases/v3.0.0-rc.7.md).
 
 ## Wire contract and failure behavior
 

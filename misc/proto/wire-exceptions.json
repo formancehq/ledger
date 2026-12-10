@@ -17,6 +17,12 @@
       "rule": "RPC_NO_DELETE",
       "message": "Previously present RPC \"ValidateRestore\" on service \"RestoreService\" was deleted.",
       "stop": "v3.0.0-rc.6"
+    },
+    {
+      "declaration": "ledger.DiscoveryResponse",
+      "rule": "FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED",
+      "message": "Previously present field \"1\" with name \"response_signing\" on message \"DiscoveryResponse\" was deleted without reserving the number \"1\".",
+      "stop": "v3.0.0-rc.7"
     }
   ]
 }
