@@ -1709,13 +1709,17 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 }
 
 // extractSystemScopedNeeds populates the preload Coverage for a system-scoped
-// order. Only sink-config orders contribute preload keys today; every other
+// order. Sink and bucket index orders contribute preload keys; every other
 // variant is enumerated as an explicit no-op so adding a new payload
 // without a matching case here trips the loud default — matching the
 // invariant-7 contract that an unmapped wrapper variant must fail loudly
 // rather than degrade to a silent cache miss at apply time.
 func extractSystemScopedNeeds(p *plan.Coverage, ss *raftcmdpb.SystemScopedOrder) {
 	switch payload := ss.GetPayload().(type) {
+	case *raftcmdpb.SystemScopedOrder_CreateBucketIndex:
+		p.Add(dal.SubAttrIndex, indexes.KeyFor("", payload.CreateBucketIndex.GetId()).Bytes())
+	case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
+		p.Add(dal.SubAttrIndex, indexes.KeyFor("", payload.DropBucketIndex.GetId()).Bytes())
 	case *raftcmdpb.SystemScopedOrder_AddEventsSink:
 		p.Add(dal.SubAttrSinkConfig, domain.SinkConfigKey{Name: payload.AddEventsSink.GetConfig().GetName()}.Bytes())
 	case *raftcmdpb.SystemScopedOrder_RemoveEventsSink:
@@ -2473,6 +2477,15 @@ func (a *Admission) ledgerRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 			},
 		})
 	case *servicepb.Request_CreateIndex:
+		if reqType.CreateIndex.GetLedger() == "" {
+			wrapSystemScoped(order, &raftcmdpb.SystemScopedOrder{
+				Payload: &raftcmdpb.SystemScopedOrder_CreateBucketIndex{
+					CreateBucketIndex: &raftcmdpb.CreateIndexOrder{Id: reqType.CreateIndex.GetId()},
+				},
+			})
+
+			break
+		}
 		wrapLedgerScoped(order, &raftcmdpb.LedgerScopedOrder{
 			Ledger: reqType.CreateIndex.GetLedger(),
 			Payload: &raftcmdpb.LedgerScopedOrder_Apply{
@@ -2484,6 +2497,15 @@ func (a *Admission) ledgerRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 			},
 		})
 	case *servicepb.Request_DropIndex:
+		if reqType.DropIndex.GetLedger() == "" {
+			wrapSystemScoped(order, &raftcmdpb.SystemScopedOrder{
+				Payload: &raftcmdpb.SystemScopedOrder_DropBucketIndex{
+					DropBucketIndex: &raftcmdpb.DropIndexOrder{Id: reqType.DropIndex.GetId()},
+				},
+			})
+
+			break
+		}
 		wrapLedgerScoped(order, &raftcmdpb.LedgerScopedOrder{
 			Ledger: reqType.DropIndex.GetLedger(),
 			Payload: &raftcmdpb.LedgerScopedOrder_Apply{

@@ -1086,23 +1086,3 @@ replaces a claim at that boundary and requires rejection before another Raft
 command, with replicas, original inventory and replacement intact. A changed
 pending replica range requires completing the recorded operation or cancelling
 remaining Operator cleanup through `Retain`.
-
-## Optional audit fields and index ownership
-
-Trace singleton and initial-ledger creation evidence independently of Kubernetes
-status. Both ownership paths query `idempotency_key`; disabling `timestamp`
-must leave recovery working. With the required field disabled/rebuilding or
-unreadable, require `OwnershipUnavailable`, the underlying reason, a retry and
-no dependent drop. Restore evidence and check convergence after lost status.
-Require an error for missing items, empty serialized orders or missing order
-types. Check the sequence, matching key and explicit outcome in listed audit
-headers. Check header/detail agreement, then check item count, position,
-readable orders and agreement with the declared ledger targets before using
-batch shape or target to exclude a creation. Require a complete range, item log
-references and creation dates on recognized fresh creations. A no-log success
-with item log references is inconsistent evidence. Restore complete
-evidence and prove fail-then-success convergence.
-Use complete batch/range/order identity and creation dates as the oracle, never
-prefix matching or canonical names alone. The real Ledger/CLI harness in
-`TestOperatorAuditIndexFields` supplements filter-faithful fake and malformed
-batch tests; it does not prove API-server persistence or real pod exec.

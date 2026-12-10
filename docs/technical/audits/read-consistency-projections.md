@@ -132,17 +132,14 @@ or dynamic fault campaign is launched by this maintenance change.
 
 ### Audit and usage projections
 
-The audit indexer supports a per-replica omitted-field selection. Record live configuration
-and the marker in the actual projection snapshot as distinct evidence.
-Disabled-field filters must fail explicitly even in an empty numeric range
-or AND/OR branch, independently of compiler shortcuts;
-readiness and a high certificate do not make an omitted field complete.
-Exercise disabling and reenabling timestamp/idempotency_key over existing
-history, interruption after the atomic reset and during replay, and query
-checkpoints frozen before/after selection changes. Rows, selection and both
-cursors must share the reset batch; unfiltered/sequence reads stay primary-only.
-See [audit field selection](../architecture/subsystems/indexer/audit-indexes.md)
-and `field_selection_test.go` / `controller_default_audit_alignment_test.go`.
+Audit indexes are bucket declarations. Compare the registry at the pinned
+primary view with the field incarnation and certificate in the peer snapshot.
+Require explicit errors for absent and building fields before compiling empty
+ranges or AND/OR branches. Build two fields over existing history, interrupt
+one backfill, and check that the other keeps serving. Exercise drop and
+recreation across query checkpoint publication and second-backup restore.
+Unfiltered and sequence-only reads stay on the primary audit. See
+[audit indexes](../architecture/subsystems/indexer/audit-indexes.md).
 
 Audit-index and usagebuilder paths enter scope when their values are served.
 Establish their documented freshness promise before judging lag. Usage is

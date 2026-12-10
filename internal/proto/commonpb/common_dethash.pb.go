@@ -992,6 +992,26 @@ func (m *LogPayload) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, erro
 			i--
 			dAtA[i] = 0xaa
 		}
+	case *LogPayload_CreateBucketIndex:
+		if v.CreateBucketIndex != nil {
+			size, _ := v.CreateBucketIndex.MarshalToSizedBufferVT(dAtA[:i])
+			i -= size
+			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+			i--
+			dAtA[i] = 0x1
+			i--
+			dAtA[i] = 0xb2
+		}
+	case *LogPayload_DropBucketIndex:
+		if v.DropBucketIndex != nil {
+			size, _ := v.DropBucketIndex.MarshalToSizedBufferVT(dAtA[:i])
+			i -= size
+			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+			i--
+			dAtA[i] = 0x1
+			i--
+			dAtA[i] = 0xba
+		}
 	}
 	return len(dAtA) - i, nil
 }

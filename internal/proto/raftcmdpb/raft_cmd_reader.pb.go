@@ -441,6 +441,8 @@ type SystemScopedOrderReader interface {
 	GetSetQueryCheckpointSchedule() SetQueryCheckpointScheduleOrderReader
 	GetDeleteQueryCheckpointSchedule() DeleteQueryCheckpointScheduleOrderReader
 	GetSetClusterPolicy() SetClusterPolicyOrderReader
+	GetCreateBucketIndex() CreateIndexOrderReader
+	GetDropBucketIndex() DropIndexOrderReader
 	WhichPayload() SystemScopedOrder_PayloadReaderCase
 	Mutate() *SystemScopedOrder
 }
@@ -535,6 +537,22 @@ func (r *systemScopedOrderReadonly) GetSetClusterPolicy() SetClusterPolicyOrderR
 	return v.SetClusterPolicy.AsReader()
 }
 
+func (r *systemScopedOrderReadonly) GetCreateBucketIndex() CreateIndexOrderReader {
+	v, ok := (*SystemScopedOrder)(r).GetPayload().(*SystemScopedOrder_CreateBucketIndex)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.CreateBucketIndex.AsReader()
+}
+
+func (r *systemScopedOrderReadonly) GetDropBucketIndex() DropIndexOrderReader {
+	v, ok := (*SystemScopedOrder)(r).GetPayload().(*SystemScopedOrder_DropBucketIndex)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.DropBucketIndex.AsReader()
+}
+
 // SystemScopedOrder_PayloadReaderCase identifies a selected oneof arm by its protobuf field number.
 type SystemScopedOrder_PayloadReaderCase int32
 
@@ -551,6 +569,8 @@ const (
 	SystemScopedOrder_PayloadReaderCase_SetQueryCheckpointSchedule    SystemScopedOrder_PayloadReaderCase = 9
 	SystemScopedOrder_PayloadReaderCase_DeleteQueryCheckpointSchedule SystemScopedOrder_PayloadReaderCase = 10
 	SystemScopedOrder_PayloadReaderCase_SetClusterPolicy              SystemScopedOrder_PayloadReaderCase = 11
+	SystemScopedOrder_PayloadReaderCase_CreateBucketIndex             SystemScopedOrder_PayloadReaderCase = 12
+	SystemScopedOrder_PayloadReaderCase_DropBucketIndex               SystemScopedOrder_PayloadReaderCase = 13
 )
 
 func (r *systemScopedOrderReadonly) WhichPayload() SystemScopedOrder_PayloadReaderCase {
@@ -577,6 +597,10 @@ func (r *systemScopedOrderReadonly) WhichPayload() SystemScopedOrder_PayloadRead
 		return SystemScopedOrder_PayloadReaderCase_DeleteQueryCheckpointSchedule
 	case *SystemScopedOrder_SetClusterPolicy:
 		return SystemScopedOrder_PayloadReaderCase_SetClusterPolicy
+	case *SystemScopedOrder_CreateBucketIndex:
+		return SystemScopedOrder_PayloadReaderCase_CreateBucketIndex
+	case *SystemScopedOrder_DropBucketIndex:
+		return SystemScopedOrder_PayloadReaderCase_DropBucketIndex
 	default:
 		return SystemScopedOrder_PayloadReaderCase_Unset
 	}

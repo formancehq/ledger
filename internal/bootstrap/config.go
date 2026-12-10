@@ -122,9 +122,8 @@ type ReadIndexConfig struct {
 
 // AuditIndexConfig holds configuration for the audit secondary index worker.
 type AuditIndexConfig struct {
-	BatchSize      int  // audit entries per Pebble batch (0 = default 1000)
-	Disabled       bool // ops kill switch
-	DisabledFields byte // omitted audit secondary fields
+	BatchSize int  // audit entries per Pebble batch (0 = default 1000)
+	Disabled  bool // ops kill switch
 }
 
 // SnapshotSyncConfig holds configuration for the session-based snapshot sync protocol.

@@ -57,14 +57,14 @@ type Store struct {
 	// progressMu and progressCond allow callers to wait until the indexed
 	// sequence reaches a target value. The index builder calls
 	// NotifyProgress after each WriteProgress to wake up waiters.
-	progressMu          sync.Mutex
-	progressCond        *sync.Cond
-	readFailed          bool
-	auditDisabledFields byte
-	auditDisabled       bool
-	auditRebuilding     bool
-	auditFailed         bool
-	auditGeneration     uint64
+	progressMu             sync.Mutex
+	progressCond           *sync.Cond
+	readFailed             bool
+	registeredAuditIndexes bool
+	auditDisabled          bool
+	auditRebuilding        bool
+	auditFailed            bool
+	auditGeneration        uint64
 
 	// readOnly marks a store opened via OpenReadOnly — a frozen view (query
 	// checkpoint) whose fold cursor will never advance, so freshness waits
@@ -137,11 +137,19 @@ func WithPromotionFlushForTest(wrap func(flush func() error) error) Option {
 
 // New opens or creates a Pebble database at the given directory for the read index.
 func New(dir string, logger logging.Logger, cfg Config, options ...Option) (*Store, error) {
+	return openReadIndex(dir, filepath.Join(dir, "readindex"), logger, cfg, options...)
+}
+
+// OpenCheckpointCopy opens an unpublished read-index checkpoint copy for
+// updating projections before its readiness marker is written.
+func OpenCheckpointCopy(dir string, logger logging.Logger) (*Store, error) {
+	return openReadIndex(dir, dir, logger, DefaultConfig())
+}
+
+func openReadIndex(dir, dbPath string, logger logging.Logger, cfg Config, options ...Option) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("creating read store directory: %w", err)
 	}
-
-	dbPath := filepath.Join(dir, "readindex")
 
 	logger.WithFields(map[string]any{
 		"path": dbPath,

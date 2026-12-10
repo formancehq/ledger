@@ -343,6 +343,24 @@ func (m *SystemScopedOrder_SetClusterPolicy) CloneVT() isSystemScopedOrder_Paylo
 	return r
 }
 
+func (m *SystemScopedOrder_CreateBucketIndex) CloneVT() isSystemScopedOrder_Payload {
+	if m == nil {
+		return (*SystemScopedOrder_CreateBucketIndex)(nil)
+	}
+	r := new(SystemScopedOrder_CreateBucketIndex)
+	r.CreateBucketIndex = m.CreateBucketIndex.CloneVT()
+	return r
+}
+
+func (m *SystemScopedOrder_DropBucketIndex) CloneVT() isSystemScopedOrder_Payload {
+	if m == nil {
+		return (*SystemScopedOrder_DropBucketIndex)(nil)
+	}
+	r := new(SystemScopedOrder_DropBucketIndex)
+	r.DropBucketIndex = m.DropBucketIndex.CloneVT()
+	return r
+}
+
 func (m *CreatePreparedQueryOrder) CloneVT() *CreatePreparedQueryOrder {
 	if m == nil {
 		return (*CreatePreparedQueryOrder)(nil)
@@ -3015,6 +3033,56 @@ func (this *SystemScopedOrder_SetClusterPolicy) EqualVT(thatIface isSystemScoped
 		}
 		if q == nil {
 			q = &SetClusterPolicyOrder{}
+		}
+		if !p.EqualVT(q) {
+			return false
+		}
+	}
+	return true
+}
+
+func (this *SystemScopedOrder_CreateBucketIndex) EqualVT(thatIface isSystemScopedOrder_Payload) bool {
+	that, ok := thatIface.(*SystemScopedOrder_CreateBucketIndex)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if p, q := this.CreateBucketIndex, that.CreateBucketIndex; p != q {
+		if p == nil {
+			p = &CreateIndexOrder{}
+		}
+		if q == nil {
+			q = &CreateIndexOrder{}
+		}
+		if !p.EqualVT(q) {
+			return false
+		}
+	}
+	return true
+}
+
+func (this *SystemScopedOrder_DropBucketIndex) EqualVT(thatIface isSystemScopedOrder_Payload) bool {
+	that, ok := thatIface.(*SystemScopedOrder_DropBucketIndex)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if p, q := this.DropBucketIndex, that.DropBucketIndex; p != q {
+		if p == nil {
+			p = &DropIndexOrder{}
+		}
+		if q == nil {
+			q = &DropIndexOrder{}
 		}
 		if !p.EqualVT(q) {
 			return false
@@ -6884,6 +6952,44 @@ func (m *SystemScopedOrder_SetClusterPolicy) MarshalToSizedBufferVT(dAtA []byte)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
 		dAtA[i] = 0x5a
+	}
+	return len(dAtA) - i, nil
+}
+func (m *SystemScopedOrder_CreateBucketIndex) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *SystemScopedOrder_CreateBucketIndex) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.CreateBucketIndex != nil {
+		size, err := m.CreateBucketIndex.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x62
+	}
+	return len(dAtA) - i, nil
+}
+func (m *SystemScopedOrder_DropBucketIndex) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *SystemScopedOrder_DropBucketIndex) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.DropBucketIndex != nil {
+		size, err := m.DropBucketIndex.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x6a
 	}
 	return len(dAtA) - i, nil
 }
@@ -12341,6 +12447,30 @@ func (m *SystemScopedOrder_SetClusterPolicy) SizeVT() (n int) {
 	}
 	return n
 }
+func (m *SystemScopedOrder_CreateBucketIndex) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.CreateBucketIndex != nil {
+		l = m.CreateBucketIndex.SizeVT()
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	return n
+}
+func (m *SystemScopedOrder_DropBucketIndex) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.DropBucketIndex != nil {
+		l = m.DropBucketIndex.SizeVT()
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	return n
+}
 func (m *CreatePreparedQueryOrder) SizeVT() (n int) {
 	if m == nil {
 		return 0
@@ -15770,6 +15900,88 @@ func (m *SystemScopedOrder) UnmarshalVT(dAtA []byte) error {
 					return err
 				}
 				m.Payload = &SystemScopedOrder_SetClusterPolicy{SetClusterPolicy: v}
+			}
+			iNdEx = postIndex
+		case 12:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field CreateBucketIndex", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if oneof, ok := m.Payload.(*SystemScopedOrder_CreateBucketIndex); ok {
+				if err := oneof.CreateBucketIndex.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+			} else {
+				v := &CreateIndexOrder{}
+				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+				m.Payload = &SystemScopedOrder_CreateBucketIndex{CreateBucketIndex: v}
+			}
+			iNdEx = postIndex
+		case 13:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DropBucketIndex", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if oneof, ok := m.Payload.(*SystemScopedOrder_DropBucketIndex); ok {
+				if err := oneof.DropBucketIndex.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+			} else {
+				v := &DropIndexOrder{}
+				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+				m.Payload = &SystemScopedOrder_DropBucketIndex{DropBucketIndex: v}
 			}
 			iNdEx = postIndex
 		default:

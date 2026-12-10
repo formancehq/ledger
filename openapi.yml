@@ -657,9 +657,9 @@ paths:
         through the `filter` query parameter.
 
         This endpoint always performs a live read and does not expose pinned
-        checkpoint reads. A filter referencing any disabled secondary audit
-        field returns HTTP 400 with `AUDIT_DISABLED`, including references
-        inside AND or OR. If the required audit projection is rebuilding, the
+        checkpoint reads. A filter on an undeclared secondary audit field returns
+        HTTP 400 with `INDEX_NOT_FOUND`, including references in AND or OR.
+        If the required audit index is building, the
         endpoint returns HTTP 503 with `INDEX_BUILDING`. Other indexed reads
         wait for the audit projection to certify the fixed main-store horizon
         and load matching entries from that same main snapshot. Unfiltered reads
@@ -3726,6 +3726,62 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+    post:
+      summary: Create a bucket audit index
+      description: Requires ledger:WriteIndexes. The field is backfilled on each replica after creation.
+      operationId: v3CreateBucketIndex
+      x-speakeasy-name-override: CreateBucketIndex
+      tags: [Indexes]
+      security:
+        - BearerAuth: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/SkipResponse'
+        - name: Idempotency-Key
+          in: header
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id:
+                  type: string
+                  enum: [audit:outcome, audit:ledger, audit:caller_subject, audit:order_type, audit:timestamp, audit:proposal_id, audit:log_seq, audit:idempotency_key]
+      responses:
+        '201':
+          description: The audit index is registered.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CompactWriteResponse'
+                  - $ref: '#/components/schemas/CreateIndexResponse'
+            application/vnd.formance.typed-metadata+json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CompactWriteResponse'
+                  - $ref: '#/components/schemas/CreateIndexResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/ResourceExhausted'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v3/_/indexes/{canonicalId}:
     get:
@@ -3788,6 +3844,45 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+    delete:
+      summary: Drop a bucket audit index
+      description: Requires ledger:WriteIndexes. Dropping an absent audit index succeeds.
+      operationId: v3DropBucketIndex
+      x-speakeasy-name-override: DropBucketIndex
+      tags: [Indexes]
+      security:
+        - BearerAuth: []
+        - {}
+      parameters:
+        - name: canonicalId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Canonical ID in the form audit:<field>.
+        - name: Idempotency-Key
+          in: header
+          schema:
+            type: string
+      responses:
+        '204':
+          description: The audit index is absent.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/ResourceExhausted'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v3/_/indexes/{canonicalId}/status:
     get:
@@ -4940,6 +5035,7 @@ components:
       type: object
     AtomicApplyCreateIndexRequest:
       additionalProperties: false
+      description: Omit ledger for a bucket audit index and supply it for a ledger index.
       properties:
         id:
           $ref: '#/components/schemas/AtomicApplyIndexID'
@@ -5239,6 +5335,7 @@ components:
       type: object
     AtomicApplyDropIndexRequest:
       additionalProperties: false
+      description: Omit ledger for a bucket audit index and supply it for a ledger index.
       properties:
         id:
           $ref: '#/components/schemas/AtomicApplyIndexID'
@@ -5318,10 +5415,26 @@ components:
                 - accountBuiltin
             - required:
                 - metadata
+            - required:
+                - audit
             - additionalProperties: false
               properties: {}
               type: object
       properties:
+        audit:
+          anyOf:
+            - enum:
+                - AUDIT_FIELD_PROPOSAL_ID
+                - AUDIT_FIELD_TIMESTAMP
+                - AUDIT_FIELD_LOG_SEQUENCE
+                - AUDIT_FIELD_OUTCOME
+                - AUDIT_FIELD_CALLER_SUBJECT
+                - AUDIT_FIELD_LEDGER
+                - AUDIT_FIELD_ORDER_TYPE
+                - AUDIT_FIELD_IDEMPOTENCY_KEY
+              type: string
+            - format: int32
+              type: integer
         accountBuiltin:
           anyOf:
             - enum:

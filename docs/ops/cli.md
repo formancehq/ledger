@@ -2468,13 +2468,12 @@ ledgerctl store rebuild-audit-index --data-dir /path/to/data [flags]
 | `--data-dir` | | Pebble data directory (required) |
 | `--read-index-dir` | | Read index output directory (default: `<data-dir>/read-indexes/`) |
 | `--audit-index-batch-size` | `1000` | Audit entries per Pebble batch commit (0 = default 1000) |
-| `--disable-audit-index-fields` | empty | Comma-separated audit secondary fields to omit; use the same selection as the server |
 
 **Behavior:**
 
 1. Opens the Pebble data directory in read-only mode
 2. Opens or creates the Pebble read index database
-3. Drops the existing audit secondary index, then replays all entries from the Audit zone, rebuilding the index from scratch
+3. Drops the existing audit secondary rows and rebuilds the fields declared in the primary registry
 4. Flushes the rebuilt peer store before reporting success; a flush failure is returned as an error
 
 **Example:**
@@ -2497,12 +2496,13 @@ View the replicated audit log. It captures committed business outcomes (successe
 
 #### audit list
 
-Secondary fields can be disabled individually with the server flag
-`--disable-audit-index-fields`. All fields are enabled by default. A filter
-referencing any disabled field fails with `AUDIT_DISABLED`; rebuilding returns
-`INDEX_BUILDING`. Unfiltered and sequence-only reads remain available. See the
-[audit field contract](../technical/architecture/subsystems/indexer/audit-indexes.md)
-for field names, upgrade and frozen-checkpoint behavior.
+A new bucket has no secondary audit indexes. Use `ledgerctl indexes create
+--type audit:timestamp` to enable a field, `ledgerctl indexes list --bucket`
+to see its local build status, and `ledgerctl indexes drop --type
+audit:timestamp` to remove it. Filters on missing fields return `INDEX_NOT_FOUND`.
+Index creation returns before backfill completes. Until the field is ready,
+its filters return `INDEX_BUILDING`. Unfiltered and sequence-only reads use
+the primary audit. See the [audit index contract](../technical/architecture/subsystems/indexer/audit-indexes.md).
 
 List audit log entries via gRPC streaming.
 
@@ -4292,7 +4292,6 @@ The Pebble-based read index store is always active. An index builder tails the s
 | `--read-index-compression` | string | `fastest,...,fast,fast,balanced` | Read index per-level compression L0-L6, comma-separated (`none\|snappy\|zstd\|fastest\|fast\|balanced\|good\|default`) |
 | `--audit-index-batch-size` | int | `1000` | Audit entries per Pebble batch commit when building the audit secondary index (0 = default 1000). |
 | `--disable-audit-index` | bool | `false` | Disable the audit secondary index worker. When set, no audit index is built or maintained. |
-| `--disable-audit-index-fields` | strings | empty | Comma-separated secondary fields to omit across the audit log; defaults to all fields enabled. Selection changes rebuild the local audit projection. |
 
 ```bash
 # Use default directory (<data-dir>/read-indexes/)

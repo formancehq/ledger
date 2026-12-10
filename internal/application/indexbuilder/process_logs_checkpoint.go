@@ -7,6 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
+	"go.opentelemetry.io/otel/metric/noop"
+
+	"github.com/formancehq/ledger/v3/internal/application/auditindexer"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -57,7 +60,7 @@ func (b *Builder) materializePendingCheckpoint(ctx context.Context) error {
 		}
 
 		_, _, auditGeneration := b.readStore.AuditProjectionStateWithGeneration()
-		if err := b.createReadIndexCheckpoint(pending.id, auditGeneration); errors.Is(err, readstore.ErrAuditProjectionUnavailable) {
+		if err := b.createReadIndexCheckpoint(ctx, pending.id, auditGeneration); errors.Is(err, readstore.ErrAuditProjectionUnavailable) {
 			b.logger.WithFields(map[string]any{
 				"checkpointID": pending.id,
 				"horizon":      pending.horizon,
@@ -108,7 +111,7 @@ const checkpointLinkRetries = 5
 // MaxSequence). The indexed cursor passes that log only once the marker exists,
 // so a restarted builder crosses it again and lands here: an unmarked residue is
 // discarded and rebuilt, a marked directory is left as is.
-func (b *Builder) createReadIndexCheckpoint(checkpointID, auditGeneration uint64) (err error) {
+func (b *Builder) createReadIndexCheckpoint(ctx context.Context, checkpointID, auditGeneration uint64) (err error) {
 	finalDir := b.pebbleStore.QueryCheckpointReadIndexDir(checkpointID)
 
 	// Already materialized on this replica (redundant call). Nothing to do.
@@ -172,6 +175,13 @@ func (b *Builder) createReadIndexCheckpoint(checkpointID, auditGeneration uint64
 		return fmt.Errorf("creating read index checkpoint %d after %d attempts: %w", checkpointID, checkpointLinkRetries, err)
 	}
 
+	mainPath := b.pebbleStore.QueryCheckpointMainDir(checkpointID)
+	if b.readStore.RegisteredAuditIndexes() && dal.CheckpointDirReady(mainPath) {
+		if err = b.alignCheckpointAuditIndexes(ctx, mainPath, tmpDir); err != nil {
+			return fmt.Errorf("aligning audit indexes for checkpoint %d: %w", checkpointID, err)
+		}
+	}
+
 	// fsync the fully-built temp directory before the rename so its content is
 	// durable independent of the rename.
 	if err = dal.FsyncDir(tmpDir); err != nil {
@@ -206,6 +216,29 @@ func (b *Builder) createReadIndexCheckpoint(checkpointID, auditGeneration uint64
 	}).Infof("Created read index query checkpoint")
 
 	return nil
+}
+
+// The live worker may already have folded a drop or recreation past the main
+// checkpoint. Reconcile the unpublished copy against its own primary registry
+// and flush it before the directory and its readiness marker become visible.
+func (b *Builder) alignCheckpointAuditIndexes(ctx context.Context, mainPath, readPath string) (err error) {
+	main, err := dal.OpenReadOnly(mainPath, b.logger)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, main.Close()) }()
+	projection, err := readstore.OpenCheckpointCopy(readPath, b.logger)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, projection.Close()) }()
+
+	worker := auditindexer.New(auditindexer.Config{IndexRegistry: b.attrs.Index}, main, projection, b.logger, noop.Meter{})
+	if err := worker.CatchUpRegisteredFields(ctx); err != nil {
+		return err
+	}
+
+	return projection.DB().Flush()
 }
 
 // deleteReadIndexCheckpoint drives the same whole-checkpoint cleanup as the

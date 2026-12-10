@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 	"go.opentelemetry.io/otel"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.uber.org/fx"
@@ -244,7 +243,6 @@ func NewRunCommandWithBindings(bindings network.Bindings) *cobra.Command {
 	// Audit index configuration
 	runCmd.Flags().Int("audit-index-batch-size", 0, "Audit entries per Pebble batch commit (0 = default 1000)")
 	runCmd.Flags().Bool("disable-audit-index", false, "Disable the audit secondary index worker")
-	runCmd.Flags().StringArray("disable-audit-index-fields", nil, "Audit secondary fields to disable (outcome,ledger,caller_subject,order_type,timestamp,proposal_id,log_seq,idempotency_key)")
 
 	// Query profiling
 	runCmd.Flags().Duration("query-profile-threshold", 10*time.Millisecond, "Log and emit OTel attributes for reads whose total server-side handling (excluding the caller-requested read barrier) exceeds this duration; 0 disables")
@@ -716,20 +714,9 @@ func LoadConfig(ctx context.Context, cmd *cobra.Command) (*bootstrap.Config, err
 	// Audit index configuration
 	auditBatchSize, _ := cmd.Flags().GetInt("audit-index-batch-size")
 	auditDisabled, _ := cmd.Flags().GetBool("disable-audit-index")
-	var auditFields []string
-	if flag := cmd.Flags().Lookup("disable-audit-index-fields"); flag != nil {
-		// Read occurrences directly. GetStringArray re-parses the CSV display
-		// form, where a single empty occurrence looks like the default.
-		auditFields = flag.Value.(pflag.SliceValue).GetSlice()
-	}
-	auditDisabledFields, err := readstore.ParseAuditDisabledFields(auditFields)
-	if err != nil {
-		return nil, err
-	}
 	cfg.AuditIndexConfig = bootstrap.AuditIndexConfig{
-		BatchSize:      auditBatchSize,
-		Disabled:       auditDisabled,
-		DisabledFields: auditDisabledFields,
+		BatchSize: auditBatchSize,
+		Disabled:  auditDisabled,
 	}
 
 	// Query profiling

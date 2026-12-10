@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -456,12 +457,9 @@ func TestExtractLedgerScopedNeeds_CoversEveryPayloadVariant(t *testing.T) {
 	}
 }
 
-// TestExtractSystemScopedNeeds_OnlySinkConfigsContribute pins the contract
-// that, of all system-scoped payloads, only sink-config writes contribute
-// preload keys. Every other variant is intentionally a no-op (no cache
-// preload required), so the test sweeps each variant and asserts the Coverage
-// stays empty.
-func TestExtractSystemScopedNeeds_OnlySinkConfigsContribute(t *testing.T) {
+// TestExtractSystemScopedNeeds pins exact preload keys for the system-scoped
+// variants that consult or change cached attributes.
+func TestExtractSystemScopedNeeds(t *testing.T) {
 	t.Parallel()
 
 	t.Run("add_events_sink", func(t *testing.T) {
@@ -485,6 +483,25 @@ func TestExtractSystemScopedNeeds_OnlySinkConfigsContribute(t *testing.T) {
 		})
 		require.True(t, needs.Has(dal.SubAttrSinkConfig, domain.SinkConfigKey{Name: "kafka-main"}.Bytes()))
 	})
+
+	auditID := indexes.AuditID(commonpb.AuditField_AUDIT_FIELD_TIMESTAMP)
+	for name, order := range map[string]*raftcmdpb.SystemScopedOrder{
+		"create_bucket_index": {Payload: &raftcmdpb.SystemScopedOrder_CreateBucketIndex{
+			CreateBucketIndex: &raftcmdpb.CreateIndexOrder{Id: auditID},
+		}},
+		"drop_bucket_index": {Payload: &raftcmdpb.SystemScopedOrder_DropBucketIndex{
+			DropBucketIndex: &raftcmdpb.DropIndexOrder{Id: auditID},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			needs := plan.NewCoverage()
+			extractSystemScopedNeeds(needs, order)
+			require.True(t, needs.Has(dal.SubAttrIndex, indexes.KeyFor("", auditID).Bytes()))
+			require.Equal(t, 1, needs.Count(dal.SubAttrIndex))
+			require.Zero(t, needs.Count(dal.SubAttrLedger))
+		})
+	}
 
 	noOpVariants := []struct {
 		name    string

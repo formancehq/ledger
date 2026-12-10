@@ -29,14 +29,10 @@ func (r *LedgerReconciler) handleIndexReconcile(ctx context.Context, ledger *led
 
 	synced, err := r.reconcileIndexes(ctx, ledger, cluster, grpcPort)
 	if err != nil {
-		reason := "Error"
-		if _, ok := errors.AsType[*indexOwnershipError](err); ok {
-			reason = "OwnershipUnavailable"
-		}
 		meta.SetStatusCondition(&ledger.Status.Conditions, metav1.Condition{
 			Type:               conditionIndexesSynced,
 			Status:             metav1.ConditionFalse,
-			Reason:             reason,
+			Reason:             "Error",
 			Message:            err.Error(),
 			ObservedGeneration: ledger.Generation,
 		})
@@ -113,7 +109,7 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 
 	desired := desiredIndexes(ledger.Spec.Indexes)
 
-	listOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--consistency", "linearizable")
+	listOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json")
 	if err != nil {
 		return false, err
 	}
@@ -123,13 +119,13 @@ func reconcileIndexesWithExec(ctx context.Context, ledger *ledgerv1alpha1.Ledger
 		return false, err
 	}
 
-	attributedOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix, "--initial-creation-key-prefix", "operator-ledger-create:"+string(ledger.UID)+":", "--consistency", "linearizable")
+	attributedOut, err := exec("indexes", "list", "--ledger", ledgerName, "--json", "--creation-key-prefix", creationPrefix)
 	if err != nil {
-		return false, &indexOwnershipError{err: err}
+		return false, err
 	}
 	attributed, err := parseActualIndexes(attributedOut)
 	if err != nil {
-		return false, &indexOwnershipError{err: err}
+		return false, err
 	}
 	for canonical := range attributed {
 		applied = append(applied, canonical)

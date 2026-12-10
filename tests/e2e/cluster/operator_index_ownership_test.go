@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
+	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -33,25 +34,6 @@ import (
 // bridges the independent Go modules without introducing a module dependency.
 func TestOperatorIndexOwnership(t *testing.T) {
 	t.Parallel()
-	runOperatorOwnership(t, "", "^TestLedger(IndexOwnershipReal(StatusInterruption|External|Lost|Recreated|InitialBatch)|PromotionReal)")
-}
-
-func TestOperatorAuditIndexFields(t *testing.T) {
-	t.Parallel()
-	for _, field := range []string{"timestamp", "idempotency_key"} {
-		t.Run(field, func(t *testing.T) {
-			t.Parallel()
-			pattern := "^TestLedgerIndexOwnershipReal(InitialBatch|StatusInterruption)$"
-			if field == "idempotency_key" {
-				pattern = "^TestLedgerIndexOwnershipRealUnavailableAudit$"
-			}
-			runOperatorOwnership(t, field, pattern)
-		})
-	}
-}
-
-func runOperatorOwnership(t *testing.T, disabledField, pattern string) {
-	t.Helper()
 	root, err := filepath.Abs("../../..")
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "build"), 0o755))
@@ -75,12 +57,6 @@ func runOperatorOwnership(t *testing.T, disabledField, pattern string) {
 		WalDir: t.TempDir(), DataDir: t.TempDir(), Output: io.Discard,
 	})
 	instruments = append(instruments, testserver.WithBootstrap())
-	if disabledField != "" {
-		instruments = append(instruments, testservice.InstrumentationFunc(func(_ context.Context, cfg *testservice.RunConfiguration) error {
-			cfg.AppendArgs("--disable-audit-index-fields", disabledField)
-			return nil
-		}))
-	}
 	server := lease.NewService(cmdserver.NewRunCommandWithBindings, testservice.WithInstruments(instruments...))
 	require.NoError(t, server.Start(ctx))
 	t.Cleanup(func() {
@@ -98,25 +74,59 @@ func runOperatorOwnership(t *testing.T, disabledField, pattern string) {
 		return err == nil && state.GetLeader() != 0
 	}, 10*time.Second, 10*time.Millisecond)
 
-	if disabledField == "timestamp" {
-		stream, err := servicepb.NewBucketServiceClient(conn).ListAuditEntries(ctx, &servicepb.ListAuditEntriesRequest{
-			Options: &commonpb.ListOptions{Filter: &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Audit{Audit: &commonpb.AuditCondition{
-				Field:     commonpb.AuditField_AUDIT_FIELD_TIMESTAMP,
-				Condition: &commonpb.AuditCondition_UintCond{UintCond: &commonpb.UintCondition{}},
-			}}}},
-		})
-		require.NoError(t, err)
-		_, err = stream.Recv()
-		require.Equal(t, codes.FailedPrecondition, status.Code(err))
-		info := actions.ExtractGRPCErrorInfo(err)
-		require.NotNil(t, info)
-		require.Equal(t, "AUDIT_DISABLED", info.GetReason())
-	}
+	// Ownership relies on a supported audit query. This test provisions the
+	// optional index explicitly, like a deployment that uses managed indexes.
+	bucket := servicepb.NewBucketServiceClient(conn)
+	stream, err := bucket.ListIndexes(ctx, &servicepb.ListIndexesRequest{Scope: servicepb.ListIndexesRequest_SCOPE_BUCKET})
+	require.NoError(t, err)
+	_, err = stream.Recv()
+	require.ErrorIs(t, err, io.EOF, "a fresh bucket has no audit index registrations")
 
-	tests := exec.CommandContext(ctx, goTool, "test", "-race", "./internal/controller", "-run", pattern, "-count=1", "-v")
+	filter := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Audit{Audit: &commonpb.AuditCondition{
+		Field:     commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY,
+		Condition: &commonpb.AuditCondition_StringPrefix{StringPrefix: "bucket-index-e2e"},
+	}}}
+	request := &servicepb.ListAuditEntriesRequest{Options: &commonpb.ListOptions{Filter: filter}}
+	audit, err := bucket.ListAuditEntries(ctx, request)
+	require.NoError(t, err)
+	_, err = audit.Recv()
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Equal(t, "INDEX_NOT_FOUND", actions.ExtractGRPCErrorInfo(err).GetReason())
+
+	create := exec.CommandContext(ctx, cli, "indexes", "create", "--type", "audit:idempotency_key", "--idempotency-key", "bucket-index-e2e", "--server", endpoint, "--insecure")
+	output, err = create.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	require.Eventually(t, func() bool {
+		entry, err := bucket.GetIndexEntryStatus(ctx, &servicepb.GetIndexEntryStatusRequest{
+			Id: indexes.AuditID(commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY),
+		})
+
+		return err == nil && entry.GetCurrentVersion() != 0
+	}, 10*time.Second, 20*time.Millisecond)
+	audit, err = bucket.ListAuditEntries(ctx, request)
+	require.NoError(t, err)
+	entry, err := audit.Recv()
+	require.NoError(t, err)
+	require.Equal(t, "bucket-index-e2e", entry.GetIdempotency().GetKey())
+
+	tests := exec.CommandContext(ctx, goTool, "test", "-race", "./internal/controller", "-run", "^TestLedger(IndexOwnershipReal|PromotionReal)", "-count=1", "-v")
 	tests.Dir = filepath.Join(root, "misc/operator")
 	tests.Env = append(os.Environ(), "LEDGER_INDEX_TEST_SERVER="+endpoint, "LEDGERCTL_BINARY="+cli)
 	output, err = tests.CombinedOutput()
 	t.Logf("%s", output)
 	require.NoError(t, err)
+
+	drop := exec.CommandContext(ctx, cli, "indexes", "drop", "--type", "audit:idempotency_key", "--server", endpoint, "--insecure")
+	output, err = drop.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	audit, err = bucket.ListAuditEntries(ctx, request)
+	require.NoError(t, err)
+	_, err = audit.Recv()
+	require.Equal(t, "INDEX_NOT_FOUND", actions.ExtractGRPCErrorInfo(err).GetReason())
+	primary, err := bucket.GetAuditEntry(ctx, &servicepb.GetAuditEntryRequest{Sequence: entry.GetSequence()})
+	require.NoError(t, err)
+	require.Equal(t, "bucket-index-e2e", primary.GetIdempotency().GetKey())
+	check, err := actions.CollectCheckStoreEvents(ctx, bucket)
+	require.NoError(t, err)
+	require.Empty(t, check.Errors)
 }

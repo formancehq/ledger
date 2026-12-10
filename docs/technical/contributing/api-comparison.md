@@ -2079,11 +2079,12 @@ nodes reject the new query name. The service protocol stays unchanged. See the
 [HTTP contract](../architecture/subsystems/api/http-api.md#compact-write-acknowledgements)
 for retained internal work and rollout limits.
 
-### Optional audit secondary fields
+### Optional audit secondary indexes
 
-Audit filter grammar and wire messages are unchanged. Any referenced disabled
-secondary field returns the existing `AUDIT_DISABLED` precondition response;
-rebuilding returns `INDEX_BUILDING`. Validation precedes availability checks.
-Unfiltered and sequence-only conjunctions use primary audit reads. Frozen query
-checkpoints keep their captured selection. See the
-[audit index contract](../architecture/subsystems/indexer/audit-indexes.md).
+An audit predicate beyond sequence requires a matching bucket index. When
+that index is missing, the server returns `INDEX_NOT_FOUND`. When the index
+is building locally, the server returns `INDEX_BUILDING`. A fresh bucket has
+no secondary audit indexes. Create and drop them with the standard
+`ledger:WriteIndexes` permission using `POST /v3/_/indexes` and
+`DELETE /v3/_/indexes/{canonicalId}` or the corresponding `Apply` variants
+with an empty ledger. See the [audit index contract](../architecture/subsystems/indexer/audit-indexes.md).

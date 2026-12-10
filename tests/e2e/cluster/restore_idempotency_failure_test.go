@@ -235,7 +235,8 @@ send [USD 10] (
 			}).Within(10 * time.Second).ProbeEvery(100 * time.Millisecond).Should(BeTrue())
 
 			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
-				actions.CreateLedgerAction(ledgerName, nil)))
+				actions.CreateLedgerAction(ledgerName, nil),
+				actions.CreateAuditIndexAction(commonpb.AuditField_AUDIT_FIELD_OUTCOME)))
 			Expect(err).To(Succeed())
 
 			// Every keyed failure after this checkpoint must appear in the later

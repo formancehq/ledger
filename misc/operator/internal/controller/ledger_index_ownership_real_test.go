@@ -225,24 +225,7 @@ type realIndexHarness struct {
 	afterExec     func(string)
 }
 
-func newRealIndexHarness(t *testing.T, initialIndexes ...string) *realIndexHarness {
-	t.Helper()
-	h := newUncreatedRealIndexHarness(t)
-	args := []string{"ledgers", "create", h.ledger.Spec.Name}
-	for _, index := range initialIndexes {
-		args = append(args, "--index", index)
-	}
-	if len(initialIndexes) != 0 {
-		args = append(args, "--idempotency-key", "operator-ledger-create:"+string(h.ledger.UID)+":1")
-	}
-	_, err := h.run(args...)
-	require.NoError(t, err)
-	h.ledger.Status.Phase = ledgerv1alpha1.LedgerPhaseReady
-
-	return h
-}
-
-func newUncreatedRealIndexHarness(t *testing.T) *realIndexHarness {
+func newRealIndexHarness(t *testing.T) *realIndexHarness {
 	t.Helper()
 	endpoint, cli := os.Getenv("LEDGER_INDEX_TEST_SERVER"), os.Getenv("LEDGERCTL_BINARY")
 	if endpoint == "" || cli == "" {
@@ -252,11 +235,15 @@ func newUncreatedRealIndexHarness(t *testing.T) *realIndexHarness {
 	require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
 	require.NoError(t, appsv1.AddToScheme(scheme))
 	name := "ownership-" + uuid.NewString()
-
-	return &realIndexHarness{t: t, endpoint: endpoint, cli: cli, scheme: scheme, ledger: &ledgerv1alpha1.Ledger{
+	h := &realIndexHarness{t: t, endpoint: endpoint, cli: cli, scheme: scheme, ledger: &ledgerv1alpha1.Ledger{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "test", UID: types.UID(uuid.NewString()), Finalizers: []string{ledgerFinalizer}},
 		Spec:       ledgerv1alpha1.LedgerCRDSpec{ClusterRef: "test-cluster", Name: name, Indexes: &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}}},
+		Status:     ledgerv1alpha1.LedgerCRDStatus{Phase: ledgerv1alpha1.LedgerPhaseReady},
 	}}
+	_, err := h.run("ledgers", "create", name)
+	require.NoError(t, err)
+
+	return h
 }
 
 const realIndexClusterUID = "index-test-cluster"
@@ -351,135 +338,4 @@ func (h *realIndexHarness) podExec(ctx context.Context, _ *rest.Config, _ kubern
 	}
 
 	return result, nil
-}
-
-// Initial-batch ownership is recovered using the same evidence path even when
-// status was lost before the first managed-index reconciliation.
-func TestLedgerIndexOwnershipRealInitialBatch(t *testing.T) {
-	t.Parallel()
-	h := newRealIndexHarness(t, "reference")
-	c := h.client(interceptor.Funcs{})
-	require.Empty(t, h.read(c).Status.AppliedIndexes)
-	_, err := h.controller(c).Reconcile(t.Context(), h.request())
-	require.NoError(t, err)
-	stored := h.read(c)
-	require.Equal(t, []string{"reference"}, stored.Status.AppliedIndexes)
-	stored.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
-	require.NoError(t, c.Update(t.Context(), stored))
-	_, err = h.controller(c).Reconcile(t.Context(), h.request())
-	require.NoError(t, err)
-	require.False(t, h.indexExists())
-}
-
-func TestLedgerIndexOwnershipRealLostInitialBatchResponse(t *testing.T) {
-	t.Parallel()
-	h := newUncreatedRealIndexHarness(t)
-	h.ledger.Generation = 1
-	c := h.client(interceptor.Funcs{})
-	r := h.controller(c)
-	lost := errors.New("injected lost initial creation response after commit")
-	creationKey := "operator-ledger-create:" + string(h.ledger.UID) + ":"
-	committed := 0
-	r.exec = func(ctx context.Context, cfg *rest.Config, clientset kubernetes.Interface, ns, pod, container string, command []string) (*execResult, error) {
-		result, err := h.podExec(ctx, cfg, clientset, ns, pod, container, command)
-		if err == nil && strings.Contains(command[2], "'ledgers' 'create'") {
-			committed++
-			require.Contains(t, command[2], creationKey+"1")
-			require.Contains(t, command[2], "'--index' 'reference'")
-
-			return result, lost
-		}
-
-		return result, err
-	}
-	result, err := r.Reconcile(t.Context(), h.request())
-	require.NoError(t, err)
-	require.Positive(t, result.RequeueAfter)
-	require.Equal(t, 1, committed)
-	require.True(t, h.indexExists())
-	stored := h.read(c)
-	require.Equal(t, ledgerv1alpha1.LedgerPhasePending, stored.Status.Phase)
-	require.Empty(t, stored.Status.AppliedIndexes)
-	condition := meta.FindStatusCondition(stored.Status.Conditions, conditionLedgerSynced)
-	require.NotNil(t, condition)
-	require.Equal(t, "CreateFailed", condition.Reason)
-	require.Contains(t, condition.Message, lost.Error())
-
-	stored.Generation = 2 // The fake client does not increment generation.
-	stored.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
-	require.NoError(t, c.Update(t.Context(), stored))
-	r = h.controller(c)
-	var operations []string
-	r.exec = func(ctx context.Context, cfg *rest.Config, clientset kubernetes.Interface, ns, pod, container string, command []string) (*execResult, error) {
-		result, err := h.podExec(ctx, cfg, clientset, ns, pod, container, command)
-		switch script := command[2]; {
-		case strings.Contains(script, "'ledgers' 'create'"):
-			require.Contains(t, script, creationKey+"2")
-			require.NotContains(t, script, "'--index'")
-			require.Error(t, err)
-			require.True(t, isAlreadyExists(err), "%v", err)
-			operations = append(operations, "already exists")
-		case strings.Contains(script, "'ledgers' 'get'"):
-			require.NoError(t, err)
-			require.Contains(t, script, "'--consistency' 'linearizable'")
-			operations = append(operations, "observe")
-		case strings.Contains(script, "'--initial-creation-key-prefix'"):
-			require.NoError(t, err)
-			require.Contains(t, script, creationKey)
-			operations = append(operations, "attribute")
-		case strings.Contains(script, "'indexes' 'drop'"):
-			require.NoError(t, err)
-			operations = append(operations, "drop")
-		}
-
-		return result, err
-	}
-	result, err = r.Reconcile(t.Context(), h.request())
-	require.NoError(t, err)
-	require.Positive(t, result.RequeueAfter)
-	require.Equal(t, []string{"already exists", "observe", "attribute", "drop"}, operations)
-	require.False(t, h.indexExists())
-
-	result, err = h.controller(c).Reconcile(t.Context(), h.request())
-	require.NoError(t, err)
-	require.Zero(t, result.RequeueAfter)
-	require.False(t, h.indexExists())
-	stored = h.read(c)
-	require.Equal(t, ledgerv1alpha1.LedgerPhaseReady, stored.Status.Phase)
-	require.Empty(t, stored.Status.AppliedIndexes)
-	condition = meta.FindStatusCondition(stored.Status.Conditions, conditionIndexesSynced)
-	require.NotNil(t, condition)
-	require.Equal(t, metav1.ConditionTrue, condition.Status)
-	require.Equal(t, int64(2), condition.ObservedGeneration)
-}
-
-func TestLedgerIndexOwnershipRealUnavailableAudit(t *testing.T) {
-	t.Parallel()
-	for _, initial := range []bool{false, true} {
-		t.Run(fmt.Sprintf("initial=%t", initial), func(t *testing.T) {
-			t.Parallel()
-			var initialIndexes []string
-			if initial {
-				initialIndexes = []string{"reference"}
-			}
-			h := newRealIndexHarness(t, initialIndexes...)
-			if !initial {
-				_, err := h.run("indexes", "create", "--ledger", h.ledger.Spec.Name, "--type", "reference", "--idempotency-key", "ledger-operator/index/"+string(h.ledger.UID)+"/attempt")
-				require.NoError(t, err)
-			}
-			h.ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
-			h.ledger.Status.AppliedIndexes = []string{"reference"}
-			c := h.client(interceptor.Funcs{})
-			_, err := h.controller(c).Reconcile(t.Context(), h.request())
-			require.NoError(t, err)
-			observed := h.read(c)
-			condition := meta.FindStatusCondition(observed.Status.Conditions, conditionIndexesSynced)
-			require.NotNil(t, condition)
-			require.Equal(t, "OwnershipUnavailable", condition.Reason)
-			require.Contains(t, condition.Message, "dependent drops deferred")
-			require.Contains(t, condition.Message, "code = FailedPrecondition desc = audit disabled")
-			require.Equal(t, metav1.ConditionFalse, condition.Status)
-			require.True(t, h.indexExists(), "no deletion without audit evidence")
-		})
-	}
 }

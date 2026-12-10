@@ -33,9 +33,8 @@ whose creation is supported by a matching audit entry. Evidence must describe
 one successful creation order for the same ledger and canonical index ID,
 with a fresh nonzero log sequence inside the successful log range. The audit
 timestamp must equal the index's existing `createdAt`. Failed requests, replay
-outcomes without a fresh creation, unrelated orders and arbitrary multi-order batches
-cannot establish attribution. The initial ledger-create batch has the explicit
-verification rule below.
+outcomes without a fresh creation, unrelated orders and multi-order batches
+cannot establish attribution.
 
 The FSM's effective timestamp advances strictly between proposals. The dedicated
 creation batch matters because multiple orders in one proposal share a date.
@@ -47,10 +46,8 @@ The CLI filters audit entries by idempotency-key prefix using the secondary audi
 read does not authorize a deletion or return partial attribution as success.
 Recovery requires accessible audit history. Audit history is permanent primary
 state under the checkpoint restore contract; this command does not invent
-evidence if history cannot be read. The candidate set is limited to creation attempts for the given prefixes, but
-each page rescans and sorts that entire set. A traversal can therefore cost
-more than linear work. The CLI timeout bounds client waiting, not an already
-running server-side scan; see [lookup cost](audit-indexes.md#ownership-lookup-cost).
+evidence if history cannot be read. Lookup cost is proportional to the number of creation attempts for the given prefix, not to the total
+audit history, and remains bounded by the command timeout.
 
 ## Mutation order and interruption
 
@@ -88,38 +85,3 @@ status failure, fresh-controller recovery and spec withdrawal; lost responses;
 external existing/concurrent creations; known replacements; new CR UIDs; audit
 pagination and invalid evidence. Restore coverage captures changes in a later
 complete checkpoint and verifies that audit identity and creation dates still match.
-
-## Initial creation and optional audit fields
-
-`indexes list --initial-creation-key-prefix` includes initial indexes from the
-atomic `ledgers create --index ...` proposal. The operator supplies this flag
-alongside its singleton prefix, using `operator-ledger-create:<Ledger CR UID>:`.
-The complete successful batch must begin with same-ledger `CreateLedger`, then
-contain only supported same-ledger `CreateIndex` orders without duplicates.
-Every item position and fresh contiguous log sequence must agree with the
-successful range. Each returned registry row must retain the same nonzero
-effective timestamp as the audit entry.
-Each listed entry must have a sequence, a key matching the filter and an
-outcome. Explicit failed attempts can be skipped. Successful entries require
-a timestamp and an order count. Their detail must agree on sequence, key, order
-count, timestamp, success range and ledger targets. The detail must contain the
-announced number of readable items in order. The distinct ledger targets of
-these orders must match the header before the batch can be excluded by shape or
-target. A metadata index identity requires both a supported target and a
-nonempty key. Missing or contradictory creation log evidence or order data
-causes a lookup error.
-An empty success range cannot establish ownership. If its ordered items
-still reference logs, the evidence is inconsistent and the lookup fails.
-Unrelated, replayed and replaced creations never establish ownership. Lost status is recovered from this evidence.
-
-The operator forces linearizable registry and audit reads; index listing is
-live-only and does not accept a checkpoint selector. Inherited CLI settings
-cannot substitute an older ownership view. Both prefixes use the `idempotency_key` secondary field. The `timestamp` index
-can be disabled without losing recovery because date equality is verified from
-the returned primary evidence. If the required field is disabled/rebuilding,
-or any evidence read fails, `IndexesSynced=False` with reason
-`OwnershipUnavailable` reports the underlying cause and defers dependent drops.
-No primary scan or stale `AppliedIndexes` fallback invents ownership. The next
-successful pass recovers ownership again. Older CLIs that do not accept the
-initial-batch flag also defer, rather than silently reverting to singleton-only
-recovery. See [field selection](audit-indexes.md) for configuration and the fresh-cluster release boundary.

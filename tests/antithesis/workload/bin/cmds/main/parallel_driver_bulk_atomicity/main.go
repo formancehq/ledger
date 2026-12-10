@@ -82,6 +82,10 @@ func listIsEmpty(
 
 func main() {
 	internal.RunGeneratedDriver("parallel_driver_bulk_atomicity", func(ctx context.Context, client servicepb.BucketServiceClient, _ string, src *generation.Source) {
+		if err := internal.EnsureAuditIndexes(ctx, client, commonpb.AuditField_AUDIT_FIELD_LEDGER); err != nil {
+			return
+		}
+
 		// This identity isolates the oracle ledger and its retry/reference keys.
 		r := internal.Rand()
 

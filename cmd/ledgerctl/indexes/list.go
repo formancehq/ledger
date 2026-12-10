@@ -20,22 +20,25 @@ func NewListCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "list [flags]",
 		Aliases: cmdutil.ListAliases,
-		Short:   "List indexes on a ledger",
-		Long: `List all configured indexes on a ledger, including their build status.
+		Short:   "List ledger or bucket indexes",
+		Long: `List configured indexes and their build status.
 
 Indexes are embedded in the ledger configuration and naturally bounded in size;
 this endpoint is intentionally not paginated.
 
 Examples:
-  ledgerctl indexes list --ledger my-ledger`,
+  ledgerctl indexes list --ledger my-ledger
+  ledgerctl indexes list --bucket`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE:              runListIndexes,
 	}
 
-	cmdutil.AddLedgerFlag(cmd)
+	cmd.Flags().String(cmdutil.LedgerFlagName, "", "Name of the ledger")
+	cmd.Flags().Bool("bucket", false, "List bucket-scoped indexes")
+	cmd.MarkFlagsOneRequired(cmdutil.LedgerFlagName, "bucket")
+	cmd.MarkFlagsMutuallyExclusive(cmdutil.LedgerFlagName, "bucket")
 	cmd.Flags().String("creation-key-prefix", "", "Filter by audited singleton creation key prefix (attribution only, not authorization; uses the idempotency-key audit index)")
-	cmd.Flags().String("initial-creation-key-prefix", "", "Include indexes from verified ledger-create batches under this key prefix (requires the idempotency-key audit index)")
 	cmdutil.AddOutputFlags(cmd)
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 
@@ -51,14 +54,24 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 	defer func() { _ = conn.Close() }()
 
 	ledgerName, _ := cmd.Flags().GetString(cmdutil.LedgerFlagName)
+	bucket, _ := cmd.Flags().GetBool("bucket")
+	scope := servicepb.ListIndexesRequest_SCOPE_LEDGER
+	label := ledgerName
+	if bucket {
+		if cmd.Flags().Changed("creation-key-prefix") {
+			return errors.New("creation-key-prefix is only available with --ledger")
+		}
+		scope = servicepb.ListIndexesRequest_SCOPE_BUCKET
+		label = "bucket"
+	}
 
 	ctx, cancel := cmdutil.GetContext(cmd)
 	defer cancel()
 
-	spinner := cmdutil.StartSpinner(fmt.Sprintf("Fetching indexes for %s...", ledgerName))
+	spinner := cmdutil.StartSpinner(fmt.Sprintf("Fetching indexes for %s...", label))
 
 	stream, err := client.ListIndexes(ctx, &servicepb.ListIndexesRequest{
-		Scope:  servicepb.ListIndexesRequest_SCOPE_LEDGER,
+		Scope:  scope,
 		Ledger: ledgerName,
 	})
 	if err != nil {
@@ -90,14 +103,8 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 
 		return errors.New("creation-key-prefix must not be empty")
 	}
-	initialPrefix, _ := cmd.Flags().GetString("initial-creation-key-prefix")
-	if cmd.Flags().Changed("initial-creation-key-prefix") && initialPrefix == "" {
-		_ = spinner.Stop()
-
-		return errors.New("initial-creation-key-prefix must not be empty")
-	}
-	if prefix != "" || initialPrefix != "" {
-		entries, err = filterIndexesByCreationKey(ctx, client, ledgerName, prefix, initialPrefix, entries)
+	if prefix != "" {
+		entries, err = filterIndexesByCreationKey(ctx, client, ledgerName, prefix, entries)
 		if err != nil {
 			_ = spinner.Stop()
 
@@ -151,7 +158,7 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 	}
 
 	pterm.Println()
-	pterm.Printf("Indexes for ledger: %s\n", pterm.Cyan(ledgerName))
+	pterm.Printf("Indexes for %s\n", pterm.Cyan(label))
 	pterm.Println(pterm.Gray("─────────────────────────────────"))
 
 	table := pterm.TableData{
@@ -167,18 +174,26 @@ func runListIndexes(cmd *cobra.Command, _ []string) error {
 	for _, idx := range sorted {
 		typeName, target, key := describeIndex(idx.GetId())
 		canonical := indexes.Canonical(idx.GetId())
+		progressTarget := lastLogSeq
+		if bucket {
+			progressTarget = 0 // Bucket audit cursors count audit entries.
+		}
 		table = append(table, []string{
 			typeName,
 			target,
 			key,
-			indexStatusWithProgress(statusOK, currentVersionByID[canonical], pendingVersionByID[canonical], cursorByID, lastLogSeq, canonical),
+			indexStatusWithProgress(statusOK, currentVersionByID[canonical], pendingVersionByID[canonical], cursorByID, progressTarget, canonical),
 		})
 	}
 
 	if len(table) == 1 {
 		pterm.Println("No indexes configured.")
 		pterm.Println(pterm.Gray("Hint: Create an index using:"))
-		pterm.FgCyan.Println("  ledgerctl indexes create --ledger " + ledgerName + " --type address")
+		if bucket {
+			pterm.FgCyan.Println("  ledgerctl indexes create --type audit:timestamp")
+		} else {
+			pterm.FgCyan.Println("  ledgerctl indexes create --ledger " + ledgerName + " --type address")
+		}
 
 		return nil
 	}
@@ -216,6 +231,10 @@ func describeIndex(id *commonpb.IndexID) (typeName, target, key string) {
 		return "account-builtin", "-", k.AccountBuiltin.String()
 	case *commonpb.IndexID_Metadata:
 		return "metadata", targetName(k.Metadata.GetTarget()), k.Metadata.GetKey()
+	case *commonpb.IndexID_Audit:
+		spelling, _ := commonpb.AuditFieldName(k.Audit)
+
+		return "audit", "bucket", spelling
 	}
 
 	return "unknown", "-", "-"

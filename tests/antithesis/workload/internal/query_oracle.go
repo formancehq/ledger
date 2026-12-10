@@ -16,6 +16,21 @@ import (
 	"github.com/formancehq/ledger/v3/pkg/actions"
 )
 
+// EnsureAuditIndexes declares the bucket indexes needed by an audit oracle.
+func EnsureAuditIndexes(ctx context.Context, client servicepb.BucketServiceClient, fields ...commonpb.AuditField) error {
+	for _, field := range fields {
+		key := fmt.Sprintf("create-audit-oracle-%016x%016x", Rand().Uint64(), Rand().Uint64())
+		_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest(key, actions.CreateAuditIndexAction(field)))
+		if err != nil && !(IsAlreadyExists(err) && HasErrorReason(err, domain.ErrReasonIndexAlreadyExists)) {
+			reportQueryOracleError(ctx, err, Details{"field": field.String(), "operation": "create audit index"})
+
+			return err
+		}
+	}
+
+	return nil
+}
+
 // CreateQueryOracleLedger declares the filtered-read prerequisites in the same
 // idempotent proposal as the ledger. In particular, index setup must not add
 // success proposals to the failed-bulk audit oracle. Each subsequent oracle

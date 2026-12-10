@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/cockroachdb/pebble/v2"
 	"google.golang.org/protobuf/proto"
@@ -613,6 +614,11 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 				queryCheckpointSchedule = payload.SetQueryCheckpointSchedule.GetCron()
 			case *commonpb.LogPayload_DeleteQueryCheckpointSchedule:
 				queryCheckpointSchedule = ""
+			case *commonpb.LogPayload_CreateBucketIndex:
+				id := payload.CreateBucketIndex.GetId()
+				expectedIndexes[indexes.KeyFor("", id)] = &commonpb.Index{Id: id}
+			case *commonpb.LogPayload_DropBucketIndex:
+				delete(expectedIndexes, indexes.KeyFor("", payload.DropBucketIndex.GetId()))
 			case *commonpb.LogPayload_Apply:
 				if payload.Apply != nil {
 					ledgerName := payload.Apply.GetLedgerName()
@@ -1084,10 +1090,9 @@ func (c *Checker) compareIndexes(
 			continue
 		}
 
-		// Bucket-scoped entries are produced by future audit-chain
-		// producers (#436); skip them here so this pass never emits a
-		// false positive on the reserved slot.
-		if key.LedgerName == "" {
+		// Legacy reservations for other bucket index families have no audited
+		// producer. Audit index declarations do.
+		if key.LedgerName == "" && !strings.HasPrefix(key.Canonical, "audit:") {
 			continue
 		}
 

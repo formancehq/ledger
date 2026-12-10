@@ -59,8 +59,8 @@ const (
 	// SubInternalAccountAssetFormat records the account-by-asset key format
 	// the 0x0C zone holds. Layout: [0xFE][0x0A] -> format byte.
 	SubInternalAccountAssetFormat byte = 0x0A
-	// SubInternalAuditDisabledFields records the omitted audit fields (bit field-1).
-	SubInternalAuditDisabledFields byte = 0x0B
+	// SubInternalAuditFieldState records local progress for one declared audit index.
+	SubInternalAuditFieldState byte = 0x0C
 )
 
 // AccountAssetFormatCells is the account-by-asset format keyed by volume cell:

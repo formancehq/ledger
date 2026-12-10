@@ -1,127 +1,68 @@
-# Audit secondary field selection
+# Audit secondary indexes
 
-## Requirement and scope
+Audit secondary indexes are optional bucket resources in the shared index
+registry. A fresh bucket has no audit secondary indexes. Create or drop one
+field through the same index commands and `ledger:WriteIndexes` permission
+used for ledger indexes. Each operation commits through Raft and is recorded
+in the primary audit. Sequence is part of the primary audit ordering.
 
-Operators need to omit individual audit secondary indexes while retaining the
-primary audit and its sequence reads. Previously the worker maintained a fixed
-set, with only a global kill switch. Selection is a server setting for the
-whole audit log, following the existing node-local worker configuration. It is
-not a per-ledger index definition or a new audited order. Configure the same
-selection on serving replicas for consistent availability across routing.
+```bash
+ledgerctl indexes create --type audit:timestamp
+ledgerctl indexes list --bucket
+ledgerctl indexes drop --type audit:timestamp
+```
 
-All eight secondary fields remain enabled by default: `outcome`, `ledger`,
-`caller_subject`, `order_type`, `timestamp`, `proposal_id`, `log_seq`, and
-`idempotency_key`. `ledger run --disable-audit-index-fields=timestamp,idempotency_key`
-omits just those fields. Repeated flag values accumulate; duplicates are harmless.
-Use comma-separated names on a single line per flag occurrence. Unknown names,
-empty names, embedded newlines, and `seq` are rejected before startup. Sequence is
-an authoritative primary-store ordering, not a configurable secondary index.
-The existing `--disable-audit-index` still stops the entire worker and takes
-precedence over the field selection.
+The canonical IDs are `audit:outcome`, `audit:ledger`, `audit:caller_subject`,
+`audit:order_type`, `audit:timestamp`, `audit:proposal_id`, `audit:log_seq`, and
+`audit:idempotency_key`. HTTP uses `POST /v3/_/indexes` and
+`DELETE /v3/_/indexes/{canonicalId}`. gRPC uses the existing `Apply`
+`CreateIndex` and `DropIndex` requests with an empty ledger. Read definitions
+and local progress with the existing bucket list and status endpoints.
 
-## Query contract
+## Query availability
 
-The complete filter is validated before availability checks. Any referenced
-disabled field causes `AUDIT_DISABLED` (gRPC `FailedPrecondition`, HTTP 400),
-including inside AND/OR branches that could otherwise return an empty set.
-No predicate scan fallback or partial results establish absence. Rebuilding
-returns the existing `INDEX_BUILDING` availability error (gRPC `Unavailable`,
-HTTP 503). Enabled-field queries still align to the fixed main-store Raft
-horizon, then read candidates and the selection from the same peer snapshot.
-An omitted field does not prevent queries using only other enabled fields once
-the worker has completed catch-up.
+List audit entries without a filter or with sequence bounds to read the
+primary audit. Fields beyond sequence require their own registered index.
+The server validates the filter grammar before it checks index availability.
+References in any AND or OR branch require the corresponding index, even if
+that branch simplifies to an empty range.
 
-Unfiltered and sequence-only conjunctions keep reading the primary audit without
-waiting for this worker. Primary audit entries/items, hash verification,
-idempotency admission, Raft apply and supported backup data are unaffected.
-A frozen query checkpoint retains the field selection it captured; changing
-live flags cannot make an omitted checkpoint field readable.
+| State | gRPC | HTTP |
+| --- | --- | --- |
+| Required index is absent from the pinned registry | `FailedPrecondition`, `INDEX_NOT_FOUND` | 400 |
+| Required index is building on this replica | `Unavailable`, `INDEX_BUILDING` | 503 |
+| Audit worker is disabled by the operations flag | `FailedPrecondition`, `AUDIT_DISABLED` | 400 |
 
-## Restart, upgrade, and recovery
+A filtered query resolves the registry at its pinned main-store horizon and
+checks each required field's creation identity and certificate in the same peer
+snapshot that supplies its candidates. The query trims candidates to the
+pinned audit head before reading primary entries. Already-serving fields have
+independent progress and can catch up while a different field backfills.
 
-Selection is rebuildable peer state under `[0xFE][0x0B]` (one disabled-field
-bitmask, bit `field-1`). A missing marker means all fields enabled, including a fresh peer store before
-its first fold. This is not a promise of compatibility with an earlier RC.
-The marker is outside the primary-store checker, Raft and main-store backups.
+## Backfill and recovery
 
-The worker starts with conservative readiness. If the stored selection differs
-from configuration, it marks rebuilding, then atomically deletes secondary
-rows and writes the new selection, native cursor zero and Raft certificate zero.
-It replays primary audit history in existing bounded batches and publishes
-readiness only after reaching its captured main horizon. A failed reset leaves
-the old committed batch; a failure after reset leaves the new selection and a
-resumable cursor. A restart resumes replay rather than serving an old high
-certificate over missing rows. Reenabling a field therefore includes history
-written while it was disabled. This first implementation rebuilds all selected
-fields on a selection change; they share a cursor and certificate. All dependent
-filtered reads are temporarily unavailable during that rebuild. Work is linear
-in retained audit entries/items, with the existing batch size and cancellation
-checks between batches; there is no proposal, WAL or primary-store amplification.
+The primary registry records the desired index and its creation timestamp.
+The peer store tracks the timestamp, audit cursor and certified Raft horizon
+for each field. Changing the incarnation clears that field's rows and resets
+its progress in the same batch. The worker then commits batches of historical
+rows and their cursor together. The terminal batch certifies the captured
+horizon. After an interrupted rebuild, the same worker can resume from the
+last persisted cursor. A restarted worker also checks that the current registry
+still declares the same incarnation before reusing local rows.
 
-### Release boundary and recovery
+A query checkpoint keeps the registry from its primary checkpoint. Before
+publishing the read-index directory, the builder aligns its audit fields to
+that frozen primary copy. This covers a live drop or recreation that the audit
+worker has already seen by the time the checkpoint is built. The builder
+flushes the copy before publishing the directory's readiness marker.
 
-The next RC is a binary compatibility break. Deploy it by recreating clusters
-on fresh volumes; do not migrate or reopen an earlier RC's volumes, restore an
-earlier RC backup, or roll back an upgraded volume to an older binary under
-this procedure. No automatic startup deletion implements this cutover. Use the
-release's explicit fresh-storage procedure in the [upgrade guide](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+Backups capture the primary registry and audit history. After restore, the
+destination rebuilds its declared fields and issues fresh local certificates.
+The offline `ledgerctl store rebuild-audit-index` command derives the same
+set from the primary registry and flushes before it reports success.
 
-Within the new release, primary checkpoints retain the audit and creation
-evidence. Fresh peer stores rebuild the destination selection from that history.
-Main backups exclude peer indexes; physical query checkpoints capture their own
-selection marker. Restart/configuration changes still require complete replay
-before readiness. Losing an unflushed peer rebuild repeats work after restart;
-the persisted selection is rechecked before an old cursor can be reused.
-
-Offline `store rebuild-audit-index --disable-audit-index-fields=...` accepts the
-same names; match the server selection to avoid another rebuild on startup.
-Its default rebuilds all fields. The command flushes the rebuilt peer store
-before announcing success, so reconstructed rows, selection and cursors survive
-close/reopen. A flush failure is an error, never a successful offline repair.
-
-## Operator ownership recovery
-
-Both singleton index creations and initial ledger-create batches are recovered
-using the existing `idempotency_key` secondary index. The CLI combines the
-singleton `ledger-operator/index/<CR UID>/` prefix with the initial creation
-`operator-ledger-create:<CR UID>:` prefix. The latter requires a complete,
-successful batch beginning with `CreateLedger` and containing only supported
-same-ledger `CreateIndex` orders afterward. Fresh contiguous log sequences and
-the timestamp of each current registry row must match the creation evidence.
-The initial schema is embedded in the `CreateLedger` order; it adds no separate
-schema orders to this batch.
-
-Disabling `timestamp` does not prevent ownership recovery. Disabling
-`idempotency_key`, global disablement, rebuilding, malformed evidence or a failed
-read produces `IndexesSynced=False`, reason `OwnershipUnavailable`, with the
-lookup failure and deferred-drop explanation in the condition message. The
-operator retries without trusting old Kubernetes status or executing dependent
-drops. There is no unfiltered audit fallback and no compatibility fallback to a
-CLI lacking the initial-batch flag: an older CLI also leaves evidence unavailable.
-
-### Ownership lookup cost
-
-Each audit page rematerializes and sorts all candidates under both ownership
-prefixes before applying the sequence cursor. For N matching entries and page
-size P (the CLI uses 1000), a full traversal visits approximately
-`N * ceil(N/P)` candidate rows, with additional sorting per page. Candidate
-memory is O(N) per RPC. Unrelated prefixes are not scanned, but pagination does
-not bound the work to P. The command timeout limits client waiting; the current
-server-side prefix scan does not receive cancellation and may finish after the
-client has timed out. Body fetches add work for successful candidates under the two prefixes.
-
-`BenchmarkAuditOwnershipPages` measures the real compiler, peer scans and
-primary page materialization at 1000 and 10000 candidates split across the two
-prefixes. It excludes RPC overhead and individual `GetAuditEntry` body fetches;
-its runtime is a lower bound for an operator reconciliation, not a capacity or
-latency guarantee. At large retry/generation counts, lookup can exceed the
-command timeout and defer drops. A cursor-bounded or creation-date lookup is a
-separate read-path change. See [operator ownership](operator-ownership.md).
-
-A local warm-cache sample on Apple M5 Pro, darwin/arm64, with the pinned Nix
-Go 1.27.4 toolchain (`go test ./internal/query -run '^$' -bench
-'^BenchmarkAuditOwnershipPages$' -benchtime=3x -count=1`) measured about 0.89 ms
-and 1.15 MB allocated for a complete 1000-candidate traversal, versus 14.12 ms
-and 23.11 MB at 10000 candidates. These three-iteration samples demonstrate the
-fixture's cost, not a production timeout budget. Larger histories, RPC/body
-fetches, disk misses and concurrent load require separate capacity measurements.
+For RC.7, recreate clusters on fresh volumes. Provision the audit indexes
+needed by existing filtered queries before running them. The current Operator
+ownership lookup uses `audit:idempotency_key`. Create this index and wait for
+it to build before enabling managed ledger indexes. See the
+[upgrade guide](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).

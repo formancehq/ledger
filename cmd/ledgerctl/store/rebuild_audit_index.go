@@ -5,13 +5,13 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 	"go.opentelemetry.io/otel/metric/noop"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
 	"github.com/formancehq/ledger/v3/internal/application/auditindexer"
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
 )
@@ -34,7 +34,6 @@ becomes corrupted or out of date.`,
 	cmd.Flags().String("data-dir", "", "Pebble data directory (required)")
 	cmd.Flags().String("read-index-dir", "", "Read index directory (default: <data-dir>/read-indexes/)")
 	cmd.Flags().Int("audit-index-batch-size", 0, "Audit entries per Pebble batch commit (0 = default 1000)")
-	cmd.Flags().StringArray("disable-audit-index-fields", nil, "Audit secondary fields to omit (same selection as server)")
 
 	_ = cmd.MarkFlagRequired("data-dir")
 
@@ -47,13 +46,6 @@ func runRebuildAuditIndex(cmd *cobra.Command, _ []string) error {
 		readIndexDir, _ = cmd.Flags().GetString("read-index-dir")
 		batchSize, _    = cmd.Flags().GetInt("audit-index-batch-size")
 	)
-
-	// Read raw occurrences without re-parsing the flag's CSV display form.
-	fields := cmd.Flags().Lookup("disable-audit-index-fields").Value.(pflag.SliceValue).GetSlice()
-	disabled, err := readstore.ParseAuditDisabledFields(fields)
-	if err != nil {
-		return err
-	}
 
 	if readIndexDir == "" {
 		readIndexDir = filepath.Join(dataDir, "read-indexes")
@@ -92,7 +84,7 @@ func runRebuildAuditIndex(cmd *cobra.Command, _ []string) error {
 
 	spinner = cmdutil.StartSpinner("Rebuilding audit index...")
 
-	idx := auditindexer.New(auditindexer.Config{BatchSize: batchSize, DisabledFields: disabled}, pebbleStore, rs, logger, noop.Meter{})
+	idx := auditindexer.New(auditindexer.Config{BatchSize: batchSize, IndexRegistry: attributes.New().Index}, pebbleStore, rs, logger, noop.Meter{})
 	if err := idx.Rebuild(cmd.Context()); err != nil {
 		spinner.Fail("Rebuild failed")
 

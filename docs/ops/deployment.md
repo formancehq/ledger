@@ -1753,14 +1753,10 @@ To deepen your understanding:
 3. [Storage and Persistence](../technical/architecture/subsystems/storage/storage.md) - Configure storage
 4. [Metrics](./monitoring.md) - Available application metrics
 
-## Audit secondary field selection
+## Audit secondary indexes
 
-`ledger run --disable-audit-index-fields=timestamp,idempotency_key` disables selected
-audit secondary fields across the audit log on that replica. The default empty
-list retains all existing indexes. Configure the same selection on all serving
-replicas. `--disable-audit-index` continues to disable the whole worker. Changing
-the selection triggers a local rebuild and temporary filtered-read unavailability;
-primary audit writes and unfiltered/sequence reads continue. Consult the
-[audit index contract](../technical/architecture/subsystems/indexer/audit-indexes.md)
-for supported field names, readiness, same-release restore and the fresh-cluster
-release boundary.
+A new bucket starts without audit secondary indexes. Create each field that
+clients need with `ledgerctl indexes create --type audit:<field>`. A single
+creation applies to the whole bucket. Replicas backfill locally. Deployments
+using the current managed ledger index reconciliation need
+a ready `audit:idempotency_key` index. See the [audit index contract](../technical/architecture/subsystems/indexer/audit-indexes.md).

@@ -328,7 +328,7 @@ Native fold cursors and causal certificates live under the internal prefix:
 | AppliedProposal progress | `[0xFE][0x02]` | `uint64` big-endian — paired cursor used for transient-account filtering. |
 | Audit native progress | `[0xFE][0x06]` | `uint64` big-endian — highest audit sequence folded. |
 | Read projection Raft progress | `[0xFE][0x07]` | `uint64` big-endian — fixed main-store applied index fully covered by the normal read projection. |
-| Audit omitted-field selection | `[0xFE][0x0B]` | One byte, bit `field-1`; missing means all fields enabled. |
+| Audit field state | `[0xFE][0x0C][field]` | Creation HLC, audit cursor, and Raft certificate as three big-endian uint64 values. |
 | Audit projection Raft progress | `[0xFE][0x08]` | `uint64` big-endian — fixed main-store applied index fully covered by the audit projection. |
 
 Native cursors resume folds and preserve the event-history/trimming contract.
@@ -342,8 +342,8 @@ wakes readers waiting for either certificate.
 
 ### Audit secondary index
 
-See [audit field selection](audit-indexes.md) for per-field flags, defaults,
-query availability, atomic replay resets and rollback requirements.
+See [audit indexes](audit-indexes.md) for bucket declarations, query
+availability, and per-field replay.
 
 The audit index is a rebuildable, per-replica read-store projection. String
 keys use `[0xFE][0x05][field][value\x00][audit sequence BE8]`; exact lookup

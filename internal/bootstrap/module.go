@@ -632,12 +632,12 @@ func Module() fx.Option {
 				return indexbuilder.NewBuilder(store, rs, attrs, logger, meterProvider.Meter("index.builder"), cfg.ReadIndexConfig.BatchSize)
 			},
 			// Audit indexer — tails the Audit zone to populate the readstore audit index.
-			func(store *dal.Store, rs *readstore.Store, logger logging.Logger, meterProvider metric.MeterProvider, cfg Config) *auditindexer.Indexer {
+			func(store *dal.Store, rs *readstore.Store, attrs *attributes.Attributes, logger logging.Logger, meterProvider metric.MeterProvider, cfg Config) *auditindexer.Indexer {
 				return auditindexer.New(
 					auditindexer.Config{
-						BatchSize:      cfg.AuditIndexConfig.BatchSize,
-						Disabled:       cfg.AuditIndexConfig.Disabled,
-						DisabledFields: cfg.AuditIndexConfig.DisabledFields,
+						BatchSize:     cfg.AuditIndexConfig.BatchSize,
+						Disabled:      cfg.AuditIndexConfig.Disabled,
+						IndexRegistry: attrs.Index,
 					},
 					store, rs, logger, meterProvider.Meter("audit.index"),
 				)

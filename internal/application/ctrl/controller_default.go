@@ -1340,6 +1340,14 @@ func (ctrl *DefaultController) GetIndexStatus(ctx context.Context, req *servicep
 			Index:  idx,
 			Cursor: cursors[cursorKey{ledger: name, canonical: canonical}],
 		}
+		if audit, err := fillAuditIndexStatus(readSnap, entry); audit {
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, entry)
+
+			continue
+		}
 
 		state, ok, stateErr := readstore.ReadIndexVersionStateFrom(readSnap, name, canonical)
 		if stateErr != nil {
@@ -1452,6 +1460,10 @@ func (ctrl *DefaultController) GetIndexEntryStatus(ctx context.Context, req *ser
 
 	readSnap := ctrl.readStore.NewSnapshot()
 	defer func() { _ = readSnap.Close() }()
+
+	if audit, err := fillAuditIndexStatus(readSnap, entry); audit {
+		return entry, err
+	}
 
 	backfillEntries, err := ctrl.readStore.ListBackfillProgressFrom(readSnap)
 	if err != nil {
@@ -1842,14 +1854,14 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 
 	var auditSnap *pebble.Snapshot
 	indexReader := query.AuditIndexReader(rs)
-	if query.AuditFilterNeedsIndex(filter) {
-		fields, err := rs.AuditDisabledFields()
+	switch {
+	case query.AuditFilterNeedsIndex(filter) && ctrl.readStore.RegisteredAuditIndexes():
+		auditSnap, err = ctrl.openRegisteredAuditProjection(ctx, handle, rs, filter, mainAppliedIndex)
 		if err != nil {
 			return nil, err
 		}
-		if err := query.ValidateAuditIndexSelection(filter, fields); err != nil {
-			return nil, err
-		}
+		indexReader = readstore.NewAuditIndexSnapshot(auditSnap)
+	case query.AuditFilterNeedsIndex(filter):
 		for {
 			disabled, rebuilding, auditGeneration := rs.AuditProjectionStateWithGeneration()
 			if disabled {
@@ -1882,15 +1894,6 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 					_ = auditSnap.Close()
 
 					continue
-				}
-				fields, err := readstore.ReadAuditDisabledFieldsFrom(auditSnap)
-				if err == nil {
-					err = query.ValidateAuditIndexSelection(filter, fields)
-				}
-				if err != nil {
-					_ = auditSnap.Close()
-
-					return nil, err
 				}
 				indexReader = readstore.NewAuditIndexSnapshot(auditSnap)
 
