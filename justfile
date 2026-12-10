@@ -45,6 +45,7 @@ test-dashboards: generate-dashboards
 lint:
     #!/usr/bin/env bash
     set -euo pipefail
+    bash scripts/check-repo-invariants --testify-callbacks
     # golangci-lint otherwise takes a lock in $TMPDIR and fails after 5s when
     # another run holds it. Validation shares one TMPDIR across concurrent
     # worktrees, and the shared lint cache is safe for parallel runners.

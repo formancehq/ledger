@@ -778,6 +778,25 @@ Eventually(func(g Gomega) bool {
 }).Within(10 * time.Second).WithPolling(500 * time.Millisecond).Should(BeTrue())
 ```
 
+### Keep fatal assertions off the enclosing test during polling
+
+Testify runs `Eventually` and `EventuallyWithT` callbacks in a separate
+goroutine. An assertion such as `require.NoError(t, err)` calls `t.FailNow`
+on failure, which must run in the test goroutine. Return a boolean from
+`Eventually` and make fatal assertions after polling, or use
+`assert.NoError(collect, err)` in `EventuallyWithT` to record the failed
+attempt and preserve its diagnostic.
+
+`just lint` and `just pre-commit` check inline Testify polling callbacks in
+Git-visible `_test.go` paths that resolve to regular files, including in nested
+modules and behind build tags. The check flags package-qualified `require`
+calls that pass a test variable captured from outside the callback. It
+accepts the callback's own `CollectT` and
+assertions on the same test inside an inline cleanup registered on a
+parameter declared as `*testing.T`, `*testing.B`, or `*testing.F`. It does not follow
+named callbacks, helper calls, assertion methods, or aliases assigned within
+the callback. The pinned `testifylint` does not check these polling callbacks.
+
 ### Use `testing/synctest` for time-dependent unit tests
 
 In-process unit tests should not depend on the wall clock. A test that waits

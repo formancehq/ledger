@@ -22,6 +22,7 @@
     "scripts/agent-check-pr",
     "scripts/agent-just",
     "scripts/check-repo-invariants*",
+    "scripts/check-testify-callbacks*",
     "tests/**",
     "misc/operator/**",
     "misc/devenv/monitoring-dashboards/**"
@@ -93,6 +94,8 @@
     "query GitHub workflow/check histories together with current rulesets, branch protection, and merge-queue configuration to build a job -> trigger -> status context -> enforced integration-event map",
     "map each relied-upon test family to source -> collector -> executed assertion -> result propagation -> validation layer -> enforcement, recording evidence both for and against suspected gaps",
     "evaluate the discovery logic for a convention-following new module, tagged test, fuzz target, framework spec, driver, scenario, or verifier to determine whether claimed exhaustive protection is automatic or fail-closed",
+    "trace the Testify callback check through just lint and the Dirty job's pre-commit recipe; verify that a fatal assertion on the enclosing test fails validation while using the callback's collector or running in its cleanup passes, and that polling started within a cleanup still checks its own callback",
+    "for Testify file discovery, verify that a link to a directory is skipped and a link to a regular test file with a fatal callback assertion fails validation at the linked path",
     "For typed trace sampling, follow Tests-Operator's operator-test-admission recipe into the nested Operator module with integration tags and the ^(TestLedgerAdmission|TestTraceSampling) selector. Confirm that both TestTraceSamplingAdmission and TestTraceSamplingReconcileConflictThenFix are collected alongside the existing Ledger target cases, using envtest assets; ordinary untagged Operator tests alone cannot execute these admission assertions."
   ]
 }
