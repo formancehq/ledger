@@ -280,6 +280,55 @@ func (x *DiskUsage) MarshalJSON() ([]byte, error) {
 	})
 }
 
+func (x *GetDataVolumeBreakdownRequest) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+	}{})
+}
+
+func (x *DataVolumeCategory) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		Name           string `json:"name"`
+		AllocatedBytes uint64 `json:"allocatedBytes"`
+	}{
+		Name:           x.Name,
+		AllocatedBytes: x.AllocatedBytes,
+	})
+}
+
+func (x *DataVolumeBreakdown) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		NodeId                  uint64 `json:"nodeId"`
+		DataDir                 string `json:"dataDir"`
+		DataVolume              any    `json:"dataVolume,omitempty,omitzero"`
+		Categories              any    `json:"categories"`
+		ScannedAllocatedBytes   uint64 `json:"scannedAllocatedBytes"`
+		SharedInodes            uint64 `json:"sharedInodes"`
+		Complete                bool   `json:"complete"`
+		Errors                  any    `json:"errors"`
+		ReadIndexOutsideDataDir bool   `json:"readIndexOutsideDataDir"`
+	}{
+		NodeId:     x.NodeId,
+		DataDir:    x.DataDir,
+		DataVolume: x.DataVolume,
+		Categories: func() any {
+			if x.Categories == nil {
+				return []any{}
+			}
+			return x.Categories
+		}(),
+		ScannedAllocatedBytes: x.ScannedAllocatedBytes,
+		SharedInodes:          x.SharedInodes,
+		Complete:              x.Complete,
+		Errors: func() any {
+			if x.Errors == nil {
+				return []any{}
+			}
+			return x.Errors
+		}(),
+		ReadIndexOutsideDataDir: x.ReadIndexOutsideDataDir,
+	})
+}
+
 func (x *AddLearnerRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		NodeId         uint64 `json:"nodeId"`

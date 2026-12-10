@@ -52,6 +52,7 @@ type ClusterServiceServerImpl struct {
 	info             version.Info
 	backupOrchestra  *backupapp.Orchestrator
 	forwarder        nodeForwarder
+	breakdownScan    chan struct{}
 }
 
 func NewClusterServiceServer(
@@ -90,6 +91,7 @@ func NewClusterServiceServer(
 		clusterID:        clusterID,
 		info:             info,
 		forwarder:        nodeForwarder{node: node, servicePool: servicePool},
+		breakdownScan:    make(chan struct{}, 1),
 	}
 }
 
@@ -441,6 +443,28 @@ func (impl *ClusterServiceServerImpl) GetDiskUsage(ctx context.Context, _ *clust
 	return &clusterpb.DiskUsage{
 		WalVolume:  volumeUsageResponse(impl.collector.WALVolume.Load(), now),
 		DataVolume: volumeUsageResponse(impl.collector.DataVolume.Load(), now),
+	}, nil
+}
+
+func (impl *ClusterServiceServerImpl) GetDataVolumeBreakdown(ctx context.Context, _ *clusterpb.GetDataVolumeBreakdownRequest) (*clusterpb.DataVolumeBreakdown, error) {
+	select {
+	case impl.breakdownScan <- struct{}{}:
+		defer func() { <-impl.breakdownScan }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	result := diskusage.CollectBreakdown(ctx, impl.store.DataDir(), impl.readStore.Path(), impl.node.GetNodeID())
+	categories := make([]*clusterpb.DataVolumeCategory, 0, len(result.Categories))
+	for _, name := range []string{"primarySst", "primaryWal", "primaryOther", "secondaryReadIndex", "secondaryUsage", "primaryCheckpoints", "queryCheckpoints", "temporary", "other"} {
+		categories = append(categories, &clusterpb.DataVolumeCategory{Name: name, AllocatedBytes: result.CategoryBytes(name)})
+	}
+
+	return &clusterpb.DataVolumeBreakdown{
+		NodeId: result.NodeID, DataDir: result.DataDir,
+		DataVolume: volumeUsageResponse(impl.collector.DataVolume.Load(), time.Now()),
+		Categories: categories, ScannedAllocatedBytes: result.ScannedAllocatedBytes,
+		SharedInodes: result.SharedInodes, Complete: result.Complete, Errors: result.Errors,
+		ReadIndexOutsideDataDir: result.ReadIndexOutsideDataDir,
 	}, nil
 }
 

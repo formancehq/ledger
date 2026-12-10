@@ -24,6 +24,7 @@ const (
 	ClusterService_EndDrain_FullMethodName                   = "/cluster.ClusterService/EndDrain"
 	ClusterService_GetDrainStatus_FullMethodName             = "/cluster.ClusterService/GetDrainStatus"
 	ClusterService_GetDiskUsage_FullMethodName               = "/cluster.ClusterService/GetDiskUsage"
+	ClusterService_GetDataVolumeBreakdown_FullMethodName     = "/cluster.ClusterService/GetDataVolumeBreakdown"
 	ClusterService_GetNodeTime_FullMethodName                = "/cluster.ClusterService/GetNodeTime"
 	ClusterService_TransferLeadership_FullMethodName         = "/cluster.ClusterService/TransferLeadership"
 	ClusterService_AddLearner_FullMethodName                 = "/cluster.ClusterService/AddLearner"
@@ -58,6 +59,8 @@ type ClusterServiceClient interface {
 	GetDrainStatus(ctx context.Context, in *GetDrainStatusRequest, opts ...grpc.CallOption) (*DrainStatus, error)
 	// GetDiskUsage returns the disk usage of the local node
 	GetDiskUsage(ctx context.Context, in *GetDiskUsageRequest, opts ...grpc.CallOption) (*DiskUsage, error)
+	// GetDataVolumeBreakdown scans the responding node's local data directory.
+	GetDataVolumeBreakdown(ctx context.Context, in *GetDataVolumeBreakdownRequest, opts ...grpc.CallOption) (*DataVolumeBreakdown, error)
 	// GetNodeTime returns the current physical clock time of the local node
 	GetNodeTime(ctx context.Context, in *GetNodeTimeRequest, opts ...grpc.CallOption) (*NodeTime, error)
 	// TransferLeadership transfers Raft leadership to a specific node
@@ -150,6 +153,16 @@ func (c *clusterServiceClient) GetDiskUsage(ctx context.Context, in *GetDiskUsag
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DiskUsage)
 	err := c.cc.Invoke(ctx, ClusterService_GetDiskUsage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clusterServiceClient) GetDataVolumeBreakdown(ctx context.Context, in *GetDataVolumeBreakdownRequest, opts ...grpc.CallOption) (*DataVolumeBreakdown, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DataVolumeBreakdown)
+	err := c.cc.Invoke(ctx, ClusterService_GetDataVolumeBreakdown_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -305,6 +318,8 @@ type ClusterServiceServer interface {
 	GetDrainStatus(context.Context, *GetDrainStatusRequest) (*DrainStatus, error)
 	// GetDiskUsage returns the disk usage of the local node
 	GetDiskUsage(context.Context, *GetDiskUsageRequest) (*DiskUsage, error)
+	// GetDataVolumeBreakdown scans the responding node's local data directory.
+	GetDataVolumeBreakdown(context.Context, *GetDataVolumeBreakdownRequest) (*DataVolumeBreakdown, error)
 	// GetNodeTime returns the current physical clock time of the local node
 	GetNodeTime(context.Context, *GetNodeTimeRequest) (*NodeTime, error)
 	// TransferLeadership transfers Raft leadership to a specific node
@@ -367,6 +382,9 @@ func (UnimplementedClusterServiceServer) GetDrainStatus(context.Context, *GetDra
 }
 func (UnimplementedClusterServiceServer) GetDiskUsage(context.Context, *GetDiskUsageRequest) (*DiskUsage, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetDiskUsage not implemented")
+}
+func (UnimplementedClusterServiceServer) GetDataVolumeBreakdown(context.Context, *GetDataVolumeBreakdownRequest) (*DataVolumeBreakdown, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetDataVolumeBreakdown not implemented")
 }
 func (UnimplementedClusterServiceServer) GetNodeTime(context.Context, *GetNodeTimeRequest) (*NodeTime, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetNodeTime not implemented")
@@ -514,6 +532,24 @@ func _ClusterService_GetDiskUsage_Handler(srv interface{}, ctx context.Context, 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ClusterServiceServer).GetDiskUsage(ctx, req.(*GetDiskUsageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClusterService_GetDataVolumeBreakdown_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDataVolumeBreakdownRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClusterServiceServer).GetDataVolumeBreakdown(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClusterService_GetDataVolumeBreakdown_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClusterServiceServer).GetDataVolumeBreakdown(ctx, req.(*GetDataVolumeBreakdownRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -778,6 +814,10 @@ var ClusterService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetDiskUsage",
 			Handler:    _ClusterService_GetDiskUsage_Handler,
+		},
+		{
+			MethodName: "GetDataVolumeBreakdown",
+			Handler:    _ClusterService_GetDataVolumeBreakdown_Handler,
 		},
 		{
 			MethodName: "GetNodeTime",
