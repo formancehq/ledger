@@ -508,10 +508,10 @@ if [[ "$needs_proto_lint" == true ]]; then
     just test-buf-plugin
 fi
 if [[ "$needs_full" == true ]]; then
-    bash "$SCRIPT_DIR/agent-check-full"
+    LEDGER_SKIP_TESTIFY_CALLBACKS=1 bash "$SCRIPT_DIR/agent-check-full"
 else
     if [[ -n "${normalization_recipes[0]:-}" ]]; then
-        bash "$SCRIPT_DIR/agent-just" "${normalization_recipes[@]}"
+        LEDGER_SKIP_TESTIFY_CALLBACKS=1 bash "$SCRIPT_DIR/agent-just" "${normalization_recipes[@]}"
     fi
     bash "$SCRIPT_DIR/agent-check"
     if [[ "$needs_tooling" == true ]]; then

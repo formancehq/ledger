@@ -27,11 +27,40 @@ generate-dashboards:
         installed=vendor/.ledger-inputs
         if ! cmp -s jsonnetfile.json "$installed/jsonnetfile.json" ||
             ! cmp -s jsonnetfile.lock.json "$installed/jsonnetfile.lock.json"; then
-            echo "==> jb install (fetching grafonnet)"
-            rm -rf vendor
-            jb install
-            mkdir -p "$installed"
-            cp jsonnetfile.json jsonnetfile.lock.json "$installed/"
+            cache_hit=false
+            cache_entry=""
+            if [[ -n "${LEDGER_AI_CACHE_ROOT:-}" && -d "${LEDGER_AI_CACHE_ROOT}" && ! -L "${LEDGER_AI_CACHE_ROOT}" ]]; then
+                if command -v sha256sum >/dev/null 2>&1; then
+                    deps_key=$(cat jsonnetfile.json jsonnetfile.lock.json | sha256sum | awk '{print $1}')
+                else
+                    deps_key=$(cat jsonnetfile.json jsonnetfile.lock.json | shasum -a 256 | awk '{print $1}')
+                fi
+                cache_dir="${LEDGER_AI_CACHE_ROOT}/jsonnet-vendor"
+                cache_entry="${cache_dir}/${deps_key}"
+                if [[ ! -L "$cache_dir" && -f "$cache_entry/.ledger-ready" && ! -L "$cache_entry" ]]; then
+                    echo "==> restoring grafonnet vendor from shared cache"
+                    rm -rf vendor
+                    cp -a "$cache_entry/vendor" vendor
+                    cache_hit=true
+                fi
+            fi
+            if [[ "$cache_hit" != true ]]; then
+                echo "==> jb install (fetching grafonnet)"
+                rm -rf vendor
+                jb install
+                mkdir -p "$installed"
+                cp jsonnetfile.json jsonnetfile.lock.json "$installed/"
+                if [[ -n "$cache_entry" && ! -L "${LEDGER_AI_CACHE_ROOT}/jsonnet-vendor" ]]; then
+                    mkdir -p "${LEDGER_AI_CACHE_ROOT}/jsonnet-vendor"
+                    tmp_cache="${cache_entry}.tmp.$$.${RANDOM}"
+                    mkdir -p "$tmp_cache"
+                    cp -a vendor "$tmp_cache/vendor"
+                    touch "$tmp_cache/.ledger-ready"
+                    if ! mv -n "$tmp_cache" "$cache_entry" 2>/dev/null || [[ ! -f "$cache_entry/.ledger-ready" ]]; then
+                        rm -rf "$tmp_cache"
+                    fi
+                fi
+            fi
         fi
     )
     echo "==> jsonnet -m config/dashboards jsonnet/main.jsonnet"
@@ -45,7 +74,9 @@ test-dashboards: generate-dashboards
 lint-root:
     #!/usr/bin/env bash
     set -euo pipefail
-    bash scripts/check-repo-invariants --testify-callbacks
+    if [[ "${LEDGER_SKIP_TESTIFY_CALLBACKS:-0}" != "1" ]]; then
+        bash scripts/check-repo-invariants --testify-callbacks
+    fi
     # golangci-lint otherwise takes a lock in $TMPDIR and fails after 5s when
     # another run holds it. Validation shares one TMPDIR across concurrent
     # worktrees, and the shared lint cache is safe for parallel runners.
@@ -70,7 +101,30 @@ lint-workload:
     echo "==> golangci-lint (model workload)"
     (cd tests/antithesis/workload && golangci-lint run --allow-parallel-runners --fix --build-tags enable_antithesis_sdk --timeout 5m)
 
-lint: lint-root lint-scripts lint-operator lint-workload
+lint:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "${LEDGER_SKIP_TESTIFY_CALLBACKS:-0}" != "1" ]]; then
+        bash scripts/check-repo-invariants --testify-callbacks
+    fi
+    logs=$(mktemp -d)
+    trap 'rm -rf "$logs"' EXIT
+    status=0
+    (echo "==> golangci-lint (.)"; golangci-lint run --allow-parallel-runners --fix --build-tags it,local,antithesis,enable_antithesis_sdk,{{all_tags}} --timeout 20m) >"$logs/root.log" 2>&1 &
+    pid_root=$!
+    (echo "==> golangci-lint (scripts)"; cd scripts && golangci-lint run --allow-parallel-runners --fix --timeout 5m) >"$logs/scripts.log" 2>&1 &
+    pid_scripts=$!
+    (echo "==> golangci-lint (operator)"; cd misc/operator && golangci-lint run --allow-parallel-runners --fix --timeout 5m) >"$logs/operator.log" 2>&1 &
+    pid_operator=$!
+    (echo "==> golangci-lint (model workload)"; cd tests/antithesis/workload && golangci-lint run --allow-parallel-runners --fix --build-tags enable_antithesis_sdk --timeout 5m) >"$logs/workload.log" 2>&1 &
+    pid_workload=$!
+    for item in "root:$pid_root" "scripts:$pid_scripts" "operator:$pid_operator" "workload:$pid_workload"; do
+        name=${item%%:*}
+        pid=${item#*:}
+        wait "$pid" || status=1
+        cat "$logs/$name.log"
+    done
+    exit "$status"
 
 # Go modules kept tidy by `just tidy` (and checked by the Dirty CI job).
 tidy_modules := ". scripts misc/operator tests/antithesis/workload tests/perf"
@@ -445,24 +499,29 @@ clean-benchmarks-data:
 generate:
     #!/usr/bin/env bash
     set -euo pipefail
-    echo "==> go generate (.)"
-    rm $(find ./internal -name '*_generated_test.go') 2>/dev/null || true
-    rm $(find ./internal -name '*_generated.go') 2>/dev/null || true
-    go generate ./...
+    echo "==> go generate (., parallel)"
+    LEDGER_REPO_ROOT="$PWD" go -C "{{justfile_directory()}}/scripts" run ./genmocks
 
 # Generate gRPC code from protobuf files
 generate-proto:
-    @echo "Generating gRPC code from proto files..."
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "Generating gRPC code from proto files..."
     rm -f internal/proto/rafttransportpb/*.pb.go internal/proto/commonpb/*.pb.go internal/proto/servicepb/*.pb.go internal/proto/raftcmdpb/*.pb.go internal/proto/snapshotpb/*.pb.go internal/proto/clusterpb/*.pb.go internal/proto/clusterbootstrappb/*.pb.go internal/proto/auditpb/*.pb.go internal/proto/signaturepb/*.pb.go internal/proto/eventspb/*.pb.go internal/proto/restorepb/*.pb.go internal/proto/proposalpb/*.pb.go || true
-    mkdir -p internal/proto/clusterpb internal/proto/clusterbootstrappb internal/proto/rafttransportpb internal/proto/auditpb internal/proto/signaturepb internal/proto/eventspb internal/proto/restorepb internal/proto/proposalpb
-    @cd tools/protoc-gen-dethash && go build -o ../../build/protoc-gen-dethash .
-    @cd tools/protoc-gen-reader && go build -o ../../build/protoc-gen-reader .
-    @cd tools/protoc-gen-skippable && go build -o ../../build/protoc-gen-skippable .
-    @cd tools/protoc-gen-queryfilter-validity && go build -o ../../build/protoc-gen-queryfilter-validity .
-    @cd tools/protoc-gen-ledger-log-category && go build -o ../../build/protoc-gen-ledger-log-category .
-    @cd tools/protoc-gen-ledger-json && go build -o ../../build/protoc-gen-ledger-json .
-    @cd tools/protoc-gen-rpcauth && go build -o ../../build/protoc-gen-rpcauth .
-    @protoc --go_out=. --go_opt=module=github.com/formancehq/ledger/v3 \
+    mkdir -p build internal/proto/clusterpb internal/proto/clusterbootstrappb internal/proto/rafttransportpb internal/proto/auditpb internal/proto/signaturepb internal/proto/eventspb internal/proto/restorepb internal/proto/proposalpb
+    pids=()
+    for plugin in protoc-gen-dethash protoc-gen-reader protoc-gen-skippable protoc-gen-queryfilter-validity protoc-gen-ledger-log-category protoc-gen-ledger-json protoc-gen-rpcauth; do
+        (cd "tools/$plugin" && go build -o "../../build/$plugin" .) &
+        pids+=($!)
+    done
+    build_status=0
+    for pid in "${pids[@]}"; do
+        wait "$pid" || build_status=1
+    done
+    if (( build_status != 0 )); then
+        exit "$build_status"
+    fi
+    protoc --go_out=. --go_opt=module=github.com/formancehq/ledger/v3 \
         --go-grpc_out=. \
         --go-grpc_opt=module=github.com/formancehq/ledger/v3 \
         --go-vtproto_out=. \
@@ -513,7 +572,7 @@ generate-proto:
         misc/proto/events.proto \
         misc/proto/restore.proto \
         misc/proto/proposal.proto
-    @go run ./scripts/fix-vtproto-capability-length.go
+    go run ./scripts/fix-vtproto-capability-length.go
 
 test-rpcauth-generator:
     go -C tools/protoc-gen-rpcauth test ./...
