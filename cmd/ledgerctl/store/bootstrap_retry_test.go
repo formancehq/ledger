@@ -247,6 +247,7 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 			require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{
 				NodeId: 1, ClusterId: "source-cluster", StorageSchemaVersion: bootstrap.CurrentStorageSchemaVersion,
 			}))
+			require.NoError(t, state.SaveCapabilityState(batch, &commonpb.CapabilityState{}))
 			require.NoError(t, batch.Commit())
 			require.NoError(t, source.Flush())
 			_, err = backup.RunBackup(ctx, logger, source, storage, "retry", "full")
