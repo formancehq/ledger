@@ -15,6 +15,7 @@ import (
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
 	internalauth "github.com/formancehq/ledger/v3/internal/adapter/auth"
+	"github.com/formancehq/ledger/v3/internal/domain/crypto/signing"
 	"github.com/formancehq/ledger/v3/internal/pkg/sensitive"
 	"github.com/formancehq/ledger/v3/internal/pkg/version"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -31,7 +32,12 @@ const APIVersionPrefix = "/v3"
 type HandlerOption func(*handlerOptions)
 
 type handlerOptions struct {
-	redactor *sensitive.Service
+	redactor       *sensitive.Service
+	responseSigner *signing.ResponseSigner
+}
+
+func WithResponseSigner(signer *signing.ResponseSigner) HandlerOption {
+	return func(options *handlerOptions) { options.responseSigner = signer }
 }
 
 // WithRedactor enables public response redaction for this handler.
@@ -100,6 +106,7 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 
 	// Create server instance for handlers
 	server := NewServer(logger, backend, authCfg, defaultBulkMaxSize, options.redactor)
+	server.responseSigner = options.responseSigner
 
 	// Ops routes: not versioned (K8s probes, monitoring, profiling).
 	// /health, /livez, /readyz, /_info are also exempted from auth in
@@ -131,7 +138,7 @@ func NewHandler(logger logging.Logger, backend Backend, authCfg internalauth.Aut
 	// Business API routes: mounted under APIVersionPrefix.
 	registerAPIRoutes := func(r chi.Router) {
 		r.With(contentTypeMiddleware, utf8PathParamValidator, readConsistency).Group(func(r chi.Router) {
-			r.Post("/_/apply", signedRequest(knownQuery(server.handleAtomicApply(applyService))))
+			r.Post("/_/apply", server.publicReceipt(signedRequest(knownQuery(server.handleAtomicApply(applyService)))))
 
 			// Profiled reads (EN-1859). Declared here, outside the scope groups
 			// below, because chi applies group middleware BEFORE route

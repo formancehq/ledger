@@ -18,11 +18,12 @@ import (
 )
 
 type Server struct {
-	logger      logging.Logger
-	backend     Backend
-	authCfg     internalauth.AuthConfig
-	bulkMaxSize int
-	redactor    *sensitive.Service
+	logger         logging.Logger
+	backend        Backend
+	authCfg        internalauth.AuthConfig
+	bulkMaxSize    int
+	redactor       *sensitive.Service
+	responseSigner *signing.ResponseSigner
 }
 
 // NewServer creates a new server instance (used by handlers).
