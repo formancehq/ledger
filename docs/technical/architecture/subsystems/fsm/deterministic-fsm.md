@@ -141,11 +141,11 @@ Unmanaged deployments need an equivalent coordinated shutdown. An implicit
 version-dependent default cannot establish a replicated semantic boundary.
 See the [upgrade contract](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
 
-If RC.7 uses the
-[fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7),
-stop every source node before starting the target on fresh data and WAL
-volumes. The retained-volume procedure in `mandatoryStopVersions` and the
-source replay requirements apply to data-preserving upgrades.
+RC.7 starts on fresh data and WAL volumes through the
+[fresh-storage cutover](../../../../ops/upgrades.md#rc6-to-rc7-fresh-storage-cutover),
+so no RC.6 node or committed entry coexists with it. The retained-volume
+procedure in `mandatoryStopVersions` and the source replay requirements apply
+to data-preserving upgrades.
 
 Before allowing configuration to influence a write path, answer:
 

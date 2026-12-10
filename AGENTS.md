@@ -5,10 +5,10 @@ This file is the always-loaded entry point for AI agents working on Ledger v3. K
 ## Release status — v3 release candidate
 
 **CRITICAL:** `v3.0.0-rc.1` is the first supported v3 persisted-state baseline,
-with a one-time compatibility exception for `v3.0.0-rc.7`. RC.7 may break the
-persisted storage format and discard business data, audit history, and cluster
-state from RC.1 through RC.6. It need not read or migrate those formats. RC.7
-may also break the published API contract, including gRPC and HTTP. The author
+with a one-time compatibility exception for `v3.0.0-rc.7`. RC.7 breaks the
+persisted storage format (storage schema 4) and discards business data, audit
+history, and cluster state from RC.1 through RC.6. It does not read or migrate
+those formats. RC.7 may also break the published API contract, including gRPC and HTTP. The author
 of an RC.7 API change decides whether to change the protocol revision. List
 breaking API changes and any revision change in the RC.7 changelog.
 From RC.7 onward, preserve released persisted state and the new API contract.
@@ -26,18 +26,18 @@ The operator's `mandatoryStopVersions` lists those boundaries; the
 [upgrade guide](docs/ops/upgrades.md#release-requirement-from-v300-rc1) gives
 each one's reason and procedure.
 
-If RC.7 uses the storage exception to discard RC.6 state, use an explicit,
-documented, tested cutover on fresh volumes. The existing stopped-upgrade
-flow retains volumes. If RC.7 preserves RC.6 state through migration, document
-and test that migration separately. Before release, document the selected
-procedure, affected volumes and backup formats, any data loss, and the
-rollback boundary. Never erase data implicitly on startup. Do not assume
-RC.6 and RC.7 voters can coexist.
+RC.6 to RC.7 is a mandatory
+[fresh-storage cutover](docs/ops/upgrades.md#rc6-to-rc7-fresh-storage-cutover):
+RC.7 starts as a new cluster on new volumes. The RC.7 server refuses RC.6
+storage at startup, and the operator refuses an in-place RC.6 to RC.7 image
+change (`freshStorageVersions`). Neither erases data. Never erase data
+implicitly on startup. RC.6 and RC.7 voters never coexist, and RC.7 never
+replays RC.6 history.
 
 - Classify persisted, Raft, snapshot, backup, and audit changes against the RC
-  baseline. RC.7 may explicitly drop RC.1–RC.6 storage compatibility under the
-  destructive cutover. Otherwise include a tested migration or prove existing
-  data remains valid.
+  baseline. RC.7 drops RC.1–RC.6 storage compatibility under the fresh-storage
+  cutover. Otherwise include a tested migration or prove existing data remains
+  valid.
 - The checkpoint-only backup change in PR #2600 is a maintainer-approved,
   narrow exception for previously published RC incremental backup artifacts.
   The target restore paths reject manifests with exports or a policy sidecar.
@@ -51,7 +51,7 @@ RC.6 and RC.7 voters can coexist.
   for an RC.7 API break.
 - Preserve field and enum numbers stored in released Raft, snapshots, backups,
   and audit records on supported upgrade paths. RC.7 may drop internal-only
-  RC.1–RC.6 persisted formats under the destructive cutover. Other internal-only
+  RC.1–RC.6 persisted formats under the fresh-storage cutover. Other internal-only
   format changes require a safe migration and a rollout design that accounts
   for any mandatory stopped boundary. Reserve removed numbers and names when
   they must not be reused; a reservation does not migrate data.

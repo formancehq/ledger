@@ -127,11 +127,12 @@ created by the published source binary, then verifies non-empty replay and
 post-upgrade writes on the target. A locally built source candidate is useful
 preflight evidence but does not replace the published-source upgrade test.
 
-If RC.7 uses the [fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7),
+For the RC.7 [fresh-storage cutover](../../ops/upgrades.md#rc6-to-rc7-fresh-storage-cutover),
 use the separate cutover criteria. With populated volumes from the published
-RC.6 binary, verify that an ordinary image upgrade cannot start RC.7 on those
-volumes. Verify the explicit cutover stops the source, starts the target on
-fresh volumes, and allows writes.
+RC.6 binary, verify that the operator refuses an in-place image change to RC.7
+without changing the StatefulSet, Pods or PVCs, and refuses a same-name Cluster
+over retained PVCs. Verify that a new Cluster starts RC.7 on fresh volumes and
+allows writes, and that the source PVCs remain.
 
 ## Derived object ownership boundary
 
@@ -1046,10 +1047,10 @@ corrections; explain their dependency.
   modes must be assessed against their actual contracts.
 - Rollback means compensating an interrupted operation or reverting a supported
   desired-state edit. Upgrades from `v3.0.0-rc.1` onward preserve data except
-  under the [RC.7 fresh-storage cutover](../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
-  For that cutover, verify the explicit operator action, complete source
-  shutdown, fresh target volumes, post-cutover writes, and the documented
-  rollback boundary. Arbitrary binary downgrade is outside scope.
+  under the [RC.7 fresh-storage cutover](../../ops/upgrades.md#rc6-to-rc7-fresh-storage-cutover).
+  For that cutover, verify the operator refusal of in-place and same-name
+  transitions, fresh target volumes, retained source PVCs, post-cutover writes,
+  and the documented rollback boundary. Arbitrary binary downgrade is outside scope.
 - Dynamic scenarios in the manifest are optional evidence strategies, not
   authorization to mutate an external cluster or add a reproducer during an
   audit. The native audit and challenge remain read-only. Report diagnostics

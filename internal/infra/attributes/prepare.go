@@ -8,6 +8,7 @@ import (
 
 	"github.com/cockroachdb/pebble/v2"
 
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
@@ -31,6 +32,10 @@ import (
 // The backup executor flushes Pebble memtables before taking the checkpoint.
 // A checkpoint copied for follower synchronization may instead carry a WAL.
 func PrepareForBackup(s *dal.Store) error {
+	if err := CheckCheckpointSchema(s); err != nil {
+		return err
+	}
+
 	// The checkpoint's applied index becomes the restored genesis boundary:
 	// the RESTORED bootstrap plants its WAL snapshot at this index, so the
 	// new log starts at boundary+1 and raft must route any fresh peer
@@ -178,4 +183,37 @@ func PrepareForBackup(s *dal.Store) error {
 	}
 
 	return nil
+}
+
+// CheckCheckpointSchema refuses a checkpoint whose boot anchor names another
+// storage schema. Restore preparation deletes that anchor, so the destination's
+// startup schema check cannot see it afterwards. A checkpoint without an anchor
+// has never been booted and carries no schema.
+func CheckCheckpointSchema(s dal.PebbleGetter) error {
+	legacy, err := dal.ReadProto[*commonpb.PersistedConfig](s, []byte{dal.ZoneGlobal, dal.SubGlobPersistedConfig})
+	if err != nil {
+		return fmt.Errorf("reading checkpoint prior-schema anchor: %w", err)
+	}
+	if legacy != nil {
+		return checkpointSchemaError(legacy.GetStorageSchemaVersion())
+	}
+	anchor, err := dal.ReadProto[*commonpb.PersistedConfig](s, []byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig})
+	if err != nil {
+		return fmt.Errorf("reading checkpoint storage schema: %w", err)
+	}
+	if anchor != nil && anchor.GetStorageSchemaVersion() != dal.StorageSchemaVersion {
+		return checkpointSchemaError(anchor.GetStorageSchemaVersion())
+	}
+
+	return nil
+}
+
+func checkpointSchemaError(schema uint32) error {
+	if schema > dal.StorageSchemaVersion {
+		return fmt.Errorf("checkpoint storage schema %d is newer than this binary's schema %d: restore it with the binary that took it",
+			schema, dal.StorageSchemaVersion)
+	}
+
+	return fmt.Errorf("checkpoint storage schema %d was written by v3.0.0-rc.6 or earlier and cannot be restored by this binary (schema %d); "+
+		"see the RC.7 fresh-storage cutover (docs/ops/upgrades.md)", schema, dal.StorageSchemaVersion)
 }

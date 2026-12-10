@@ -249,6 +249,9 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (re
 		rcUpgradeError = r.validateRCUpgradeWithoutStatefulSet(ctx, ledger)
 	default:
 		rcUpgradeError = validateRCUpgrade(ledger.Spec.Image.Tag, existingStatefulSet)
+		if rcUpgradeError == nil {
+			rcUpgradeError = validateFreshStorageCutover(ledger.Spec.Image.Tag, existingStatefulSet)
+		}
 	}
 	if rcUpgradeError != nil {
 		meta.SetStatusCondition(&ledger.Status.Conditions, metav1.Condition{

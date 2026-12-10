@@ -394,6 +394,9 @@ func (s *RestoreServiceServerImpl) FinalizeRestore(ctx context.Context, _ *resto
 		if persisted == nil {
 			return nil, status.Error(codes.FailedPrecondition, "staged backup has no persisted config")
 		}
+		if err := attributes.CheckCheckpointSchema(store); err != nil {
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		}
 		s.mu.Lock()
 		s.sourceConfigChecked = true
 		s.mu.Unlock()

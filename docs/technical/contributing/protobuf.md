@@ -88,8 +88,9 @@ for the gate, client obligations, and review criteria. Starting with
 `v3.0.0-rc.1`, existing persisted data must remain readable or have a safe
 migration, except for the one-time
 [RC.7 compatibility break](../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
-That exception permits discarding RC.1–RC.6 internal persisted formats and
-data and separately permits an API break.
+RC.7 discards RC.1–RC.6 internal persisted formats and data through the
+[fresh-storage cutover](../../ops/upgrades.md#rc6-to-rc7-fresh-storage-cutover),
+and the exception separately permits an API break.
 
 CI enforces the current service wire freeze with
 `PROTOCOL_BASE_SHA=<target-sha> just check-protocol-version`. Today it fails if
@@ -108,7 +109,7 @@ PR that introduces the change if needed.
    field numbers, wire types, field identity, and enum numbers outside an
    RC.7 API break. Internal-only fields may change when supported persisted
    data remains readable or has a safe migration. RC.7 may instead drop
-   RC.1–RC.6 internal persisted fields under the explicit destructive cutover.
+   RC.1–RC.6 internal persisted fields, because it starts from fresh storage.
    The release upgrade contract
    otherwise remains in force. The RC.3 to RC.4 payload cutover requires a full
    stop with the corresponding

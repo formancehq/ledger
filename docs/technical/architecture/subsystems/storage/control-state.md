@@ -118,24 +118,27 @@ A submitted proposal's outcome is never retried by this path.
 
 ## Durability and migration
 
-Storage schema 3 is a mandatory stopped upgrade from schema 2. Before recovery,
-workers or listeners start, ValidateOrPersistConfig checks schema and identity,
-then reads the committed legacy policy. One synchronous Pebble batch writes the
-ClusterPolicy at its original key `0x13` without capabilities, writes the extracted
-CapabilityState at `0x18`, and updates the schema anchor to 3.
-WriteSession.Commit uses NoSync: after that atomic visibility change, startup
-calls Store.SyncWAL and waits for its fsync before allowing recovery or serving.
-No business history is scanned, rewritten or reconstructed. Values, revision,
-inactive entries and active entries retain the same logical state at the same
-applied index. An absent legacy policy becomes an explicitly empty pair.
+Storage schema 4 is the `v3.0.0-rc.7` fresh-storage baseline. Startup rejects
+schema 2 and schema 3 stores, written by RC.6 and earlier, without migrating or
+changing them, even with `--unsafe-skip-config-validation`. Restore
+preparation refuses checkpoints of those schemas before it deletes their
+anchor. See the
+[RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
 
-Before batch commit the old rows and anchor remain authoritative; cancellation
-leaves them unchanged. After commit only the split rows and schema-3 anchor
-are visible, but durability is confirmed only after SyncWAL succeeds. A commit
-or fsync failure aborts startup without rolling back visible state; reopen
-resolves whether the complete old or complete new batch survived. Do not
-attempt binary rollback after an uncertain migration outcome.
-Restart is idempotent. A schema-3 store with a missing aggregate, invalid IDs,
+On first boot, before recovery, workers or listeners start,
+ValidateOrPersistConfig reads any ClusterPolicy already present, such as one
+restored from a checkpoint. One Pebble batch writes the ClusterPolicy at its
+original key `0x13` without capabilities, writes the CapabilityState at `0x18`,
+and writes the schema-4 anchor. An absent policy becomes an explicitly empty
+pair. WriteSession.Commit uses NoSync: after that atomic visibility change,
+startup calls Store.SyncWAL and waits for its fsync before allowing recovery or
+serving. No business history is scanned, rewritten or reconstructed.
+
+Before batch commit no anchor exists; cancellation leaves the store unchanged.
+After commit the split rows and schema-4 anchor are visible, but durability is
+confirmed only after SyncWAL succeeds. A commit or fsync failure aborts startup
+without rolling back visible state; reopen resolves whether the batch survived.
+Restart is idempotent. A schema-4 store with a missing aggregate, invalid IDs,
 or capabilities embedded in both records fails closed rather than deriving defaults from
 flags. Identity overrides cannot bypass schema or committed policy checks.
 
@@ -153,7 +156,7 @@ business/audit bytes. New production writers emit SetClusterPolicy with
 `configuration_only=true` and CapabilityActivation. The marker is a persisted
 command discriminator, not an operator flag. No old writer may coexist with
 them: an old decoder ignores the marker and cannot preserve detached capabilities.
-Snapshot recovery assembles the same view as startup migration.
+Snapshot recovery assembles the same view as first-boot initialization.
 
 ## Backups and rollback
 
@@ -176,12 +179,11 @@ Publication uploads immutable objects before replacing the manifest; failure
 retains the previously published backup, which may itself be unsupported by
 the target restore path.
 
-The schema upgrade closes binary rollback before capability activation: RC.4
-cannot open schema 3. New Raft payloads independently close WAL rollback.
-Restarting cannot roll back migration or committed capability activation.
-Recover using the target binary and preserved volumes, or restore a separately
-retained pre-upgrade backup with its matching binary, accepting loss of writes
-after that backup. Never point an old binary at migrated volumes or new backups.
+RC.6 and earlier cannot open schema 4, and RC.7 cannot open schema 3. Rolling
+back the RC.7 cutover means stopping RC.7 and restarting RC.6 on the RC.6
+volumes retained by the cutover, which drops every write made on RC.7.
+Restarting cannot roll back committed capability activation. Never point an
+old binary at RC.7 volumes or backups.
 
 ## Cost and integrity
 
@@ -201,7 +203,8 @@ the historical activation instant. Protect store and backup access
 and manifest integrity. This explicit exception is not an exemption for ledger
 schemas, permissions, enforcement modes or business values.
 
-Proofs: TestControlStateSchemaTwoMigration,
+Proofs: TestPreCutoverSchemasAreRejected,
+TestCurrentSchemaRequiresCapabilityState,
 TestControlStateIndependentRevisionsAndRecovery,
 TestCapabilityActivationDirectCommitAndIndependentConfiguration,
 TestCapabilityActivationDirectThroughRaftAfterDrain,

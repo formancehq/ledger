@@ -171,7 +171,9 @@ func TestPrepareForBackupResetsClusterPersistentZone(t *testing.T) {
 
 	batch := s.OpenWriteSession()
 	require.NoError(t, setAppliedIndex(batch, 200))
-	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, []byte("node+cluster")))
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{
+		NodeId: 1, ClusterId: "source", StorageSchemaVersion: dal.StorageSchemaVersion,
+	}))
 	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, dal.SubGlobBloom, 0x00}, []byte("stale-block")))
 	require.NoError(t, batch.SetBytes([]byte{dal.ZoneClusterPersistent, 0xFE}, []byte("future-local")))
 	require.NoError(t, batch.SetBytes([]byte{dal.ZoneGlobal, 0xFE}, []byte("future-business")))
@@ -237,6 +239,44 @@ func TestPrepareForBackupResetsClusterPersistentZone(t *testing.T) {
 	require.Equal(t, uint64(190), checkpoint.GetAppliedIndex())
 	require.True(t, checkpoint.GetRestoredFromBackup(),
 		"pre-checkpoint rows must be marked because physical query-checkpoint directories are not restored")
+}
+
+// TestPrepareForBackupRejectsOtherStorageSchemas asserts a checkpoint taken by
+// another storage schema, including any RC.6 or earlier backup, is refused
+// before restore preparation deletes the anchor that names its schema.
+func TestPrepareForBackupRejectsOtherStorageSchemas(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		key       []byte
+		schema    uint32
+		wantError string
+	}{
+		{"rc.5 and rc.6 schema", []byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, 3, "v3.0.0-rc.6 or earlier"},
+		{"rc.1 to rc.4 schema", []byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, 2, "v3.0.0-rc.6 or earlier"},
+		{"unversioned anchor", []byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, 0, "v3.0.0-rc.6 or earlier"},
+		{"prior-layout anchor", []byte{dal.ZoneGlobal, dal.SubGlobPersistedConfig}, 1, "v3.0.0-rc.6 or earlier"},
+		{"newer schema", []byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, dal.StorageSchemaVersion + 1, "is newer than"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			s, err := dal.OpenDirect(t.TempDir(), logging.FromContext(logging.TestingContext()))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			batch := s.OpenWriteSession()
+			require.NoError(t, setAppliedIndex(batch, 200))
+			require.NoError(t, batch.SetProto(tc.key, &commonpb.PersistedConfig{NodeId: 1, ClusterId: "source", StorageSchemaVersion: tc.schema}))
+			require.NoError(t, batch.Commit())
+
+			require.ErrorContains(t, PrepareForBackup(s), tc.wantError)
+
+			anchor, err := dal.ReadProto[*commonpb.PersistedConfig](s, tc.key)
+			require.NoError(t, err)
+			require.Equal(t, tc.schema, anchor.GetStorageSchemaVersion(), "a refused checkpoint is left unchanged")
+		})
+	}
 }
 
 // TestPrepareForBackupGenesisCheckpointFallback asserts a checkpoint taken at

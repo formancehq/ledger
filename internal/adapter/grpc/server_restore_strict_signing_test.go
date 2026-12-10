@@ -60,7 +60,7 @@ func TestFinalizeRestore_StrictSigningSecondCheckpointParity(t *testing.T) {
 	seed := source.OpenWriteSession()
 	require.NoError(t, seed.SetBytes([]byte{dal.ZoneGlobal, dal.SubGlobAuditKey}, []byte(auditKey)))
 	require.NoError(t, seed.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig},
-		&commonpb.PersistedConfig{ClusterId: "source-cluster"}))
+		&commonpb.PersistedConfig{ClusterId: "source-cluster", StorageSchemaVersion: dal.StorageSchemaVersion}))
 	require.NoError(t, seed.Commit())
 	machine := strictSigningRestoreMachine(t, source, auditKey)
 	machine.State.UpdateClusterPolicy(&commonpb.ClusterPolicy{

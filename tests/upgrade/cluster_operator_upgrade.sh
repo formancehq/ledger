@@ -150,9 +150,9 @@ before_pvcs="$(pvc_ids)"
 ledger="upgrade-proof-$(date +%s)"
 cli 0 ledgers create "$ledger" --idempotency-key "$ledger-create"
 cli 0 transactions create --ledger "$ledger" --posting world,bank,100,USD --reference before-upgrade
-if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ] || [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.6 ]; then
+if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ]; then
   # The source release records only the aggregate Numscript input hash. Keep a
-  # committed input-reading order in the WAL for both stopped transitions.
+  # committed input-reading order in the WAL for the stopped transition.
   printf '%s\n' 'vars { monetary $amount = balance(@bank, USD) }' \
     'send $amount (source = @world destination = @bank:legacy-proof)' |
     k exec -i "$(pod 0)" -c ledger -- /bin/sh -c \
@@ -162,7 +162,7 @@ wait_consistent
 before="$(account 0)"
 jq -e '.address == "bank" and any(.volumes[]; .asset == "USD" and .volumes.balance == "100")' <<<"$before" >/dev/null
 check_data "$before"
-if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ] || [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.6 ]; then
+if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ]; then
   legacy_before="$(cli 0 accounts get bank:legacy-proof --ledger "$ledger" --json | jq -cS '{address,volumes,metadata}')"
   jq -e 'any(.volumes[]; .asset == "USD" and .volumes.balance == "100")' <<<"$legacy_before" >/dev/null
 fi
@@ -282,6 +282,108 @@ done
   echo 'rejected RC replaced a Ledger Pod' >&2; exit 1;
 }
 
+source_pods() {
+  k get pods -o json | jq -r --arg name "$statefulset" \
+    '.items[] | select(.metadata.name | startswith($name + "-")) | .metadata.name + " " + .metadata.uid' | sort
+}
+# Wait until the Cluster reports ConfigValid=False for its current generation
+# with a message containing $1.
+wait_refused() {
+  local message="$1" deadline
+  deadline=$(( $(date +%s) + 60 ))
+  until k get cluster "$cluster" -o json | jq -e --arg message "$message" '
+    .metadata.generation as $generation |
+    any(.status.conditions[]?;
+      .type == "ConfigValid" and .status == "False" and
+      .observedGeneration == $generation and (.message | contains($message)))' >/dev/null; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "Cluster was not refused with: $message" >&2; return 1; }
+    sleep 2
+  done
+}
+
+if [ "$UPGRADE_ROLLOUT" = fresh ]; then
+  # The target cannot open the source volumes: the operator must refuse the
+  # in-place image change and leave the source cluster serving.
+  patch="$(jq -n --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE_TARGET_TAG" \
+    '{spec:{image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}')"
+  k patch cluster "$cluster" --type=merge -p "$patch"
+  echo "requested in-place $source_image -> $target_image; expecting refusal"
+  wait_refused "crosses a fresh-storage cutover"
+  sleep 10
+  k get cluster "$cluster" -o json | jq -e '.status.upgrade == null' >/dev/null || {
+    echo 'refused cutover entered stopped-upgrade state' >&2; exit 1;
+  }
+  [ "$(k get statefulset "$statefulset" -o json | jq -r '.metadata.uid')" = "$before_sts_uid" ] || {
+    echo 'refused cutover replaced the StatefulSet' >&2; exit 1;
+  }
+  [ "$(k get statefulset "$statefulset" -o json | jq -r '.spec.template.spec.containers[] | select(.name == "ledger") | .image')" = "$source_image" ] || {
+    echo 'refused cutover changed StatefulSet image' >&2; exit 1;
+  }
+  [ "$(source_pods)" = "$before_pods" ] || { echo 'refused cutover replaced a Ledger Pod' >&2; exit 1; }
+  [ "$(pvc_ids)" = "$before_pvcs" ] || { echo 'refused cutover changed PVC identity' >&2; exit 1; }
+  wait_consistent
+  check_data "$before"
+  record_raft refused
+
+  # Documented cutover: delete the source Cluster and keep its PVCs as the
+  # rollback point.
+  k delete cluster "$cluster" --wait=true
+  deadline=$(( $(date +%s) + 300 ))
+  until [ -z "$(source_pods)" ] && ! k get statefulset "$statefulset" >/dev/null 2>&1; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo 'source cluster did not stop' >&2; exit 1; }
+    sleep 2
+  done
+  [ "$(pvc_ids)" = "$before_pvcs" ] || { echo 'deleting the source Cluster changed its PVCs' >&2; exit 1; }
+
+  # Recreating the same name would mount the retained source volumes.
+  jq -n --arg name "$cluster" --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE_TARGET_TAG" '
+    {apiVersion:"ledger.formance.com/v1alpha1",kind:"Cluster",metadata:{name:$name},
+     spec:{replicas:3,image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}' | k apply -f -
+  wait_refused "cannot verify RC source"
+  sleep 10
+  ! k get statefulset "$statefulset" >/dev/null 2>&1 || { echo 'target started on retained source volumes' >&2; exit 1; }
+  [ "$(pvc_ids)" = "$before_pvcs" ] || { echo 'refused recreation changed PVC identity' >&2; exit 1; }
+  k delete cluster "$cluster" --wait=true
+
+  cluster=upgrade-cluster-fresh
+  statefulset=ledger-upgrade-cluster-fresh
+  jq -n --arg name "$cluster" --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE_TARGET_TAG" '
+    {apiVersion:"ledger.formance.com/v1alpha1",kind:"Cluster",metadata:{name:$name},
+     spec:{replicas:3,image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}' | k apply -f -
+  wait_statefulset
+  k rollout status "statefulset/$statefulset" --timeout=10m
+  wait_consistent
+  for ordinal in 0 1 2; do
+    k get pod "$(pod "$ordinal")" -o json | jq -e --arg image "$target_image" --arg id "$UPGRADE_TARGET_IMAGE_ID" '
+      ([.spec.containers[] | select(.name == "ledger") | .image][0] == $image) and
+      ([.status.containerStatuses[] | select(.name == "ledger") | .imageID][0] | contains($id))' >/dev/null
+  done
+  fresh_pvcs="$(pvc_ids)"
+  [ "$(wc -l <<<"$fresh_pvcs" | tr -d ' ')" -ge 3 ] || { echo 'missing target PVCs' >&2; exit 1; }
+  [ -z "$(comm -12 <(awk '{print $2}' <<<"$before_pvcs" | sort) <(awk '{print $2}' <<<"$fresh_pvcs" | sort))" ] || {
+    echo 'target reused a source PVC' >&2; exit 1;
+  }
+  ! cli 0 ledgers get "$ledger" >/dev/null 2>&1 || { echo 'source ledger is visible on fresh storage' >&2; exit 1; }
+  cli 0 ledgers create "$ledger" --idempotency-key "$ledger-fresh-create"
+  cli 0 transactions create --ledger "$ledger" --posting world,bank,50,USD --reference after-cutover
+  wait_consistent
+  after="$(account 0)"
+  jq -e '.address == "bank" and any(.volumes[]; .asset == "USD" and .volumes.balance == "50")' <<<"$after" >/dev/null
+  check_data "$after"
+  record_raft after
+  for ordinal in 0 1 2; do
+    echo "checking audit and derived store on node $((ordinal+1))"
+    cli "$ordinal" store check
+  done
+  # The source PVCs remain as the rollback point.
+  all_pvcs="$(k get pvc -o json | jq -r '.items[] | .metadata.name + " " + .metadata.uid' | sort)"
+  [ "$(comm -23 <(printf '%s\n' "$before_pvcs") <(printf '%s\n' "$all_pvcs"))" = "" ] || {
+    echo 'cutover lost a retained source PVC' >&2; exit 1;
+  }
+  echo "PASS: operator refused the in-place cutover, kept the source PVCs, and started $target_image on fresh volumes"
+  exit 0
+fi
+
 patch="$(jq -n --arg repository "$UPGRADE_TARGET_REPOSITORY" --arg tag "$UPGRADE_TARGET_TAG" \
   '{spec:{image:{repository:$repository,tag:$tag,pullPolicy:"Never"}}}')"
 k patch cluster "$cluster" --type=merge -p "$patch"
@@ -399,7 +501,7 @@ if [ "$UPGRADE_ROLLOUT" = stopped ]; then
   }
   wait_consistent
   check_data "$before"
-  if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ] || [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.6 ]; then
+  if [ "$UPGRADE_SOURCE_TAG" = v3.0.0-rc.5 ]; then
     for ordinal in 0 1 2; do
       legacy_after="$(cli "$ordinal" accounts get bank:legacy-proof --ledger "$ledger" --json | jq -cS '{address,volumes,metadata}')"
       [ "$legacy_after" = "$legacy_before" ] || { echo 'legacy Numscript result changed after replay' >&2; exit 1; }

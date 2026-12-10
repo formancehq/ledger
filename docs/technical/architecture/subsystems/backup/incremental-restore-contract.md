@@ -42,8 +42,9 @@ upgrade requirements. This is the narrow maintainer-approved PR #2600 artifact
 exception: loss of the source before a new checkpoint is published leaves the
 old artifact's post-checkpoint delta unrecoverable by the target binary.
 
-`PrepareForBackup` discards source cluster-local state after the download and
-before activation. The audit secret remains with the chain. Source Raft applied
+`PrepareForBackup` first refuses a checkpoint whose boot anchor names another
+storage schema, so no backup taken by RC.6 or earlier is restored. It then
+discards source cluster-local state after the download and before activation. The audit secret remains with the chain. Source Raft applied
 indexes in business records remain provenance, not destination Raft certificates.
 The destination genesis and index builders must use the restored checkpoint
 boundary as specified in their own subsystem contracts.

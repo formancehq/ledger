@@ -17,8 +17,8 @@ the remaining RCs keep the revision shipped with RC.7. Data-preserving RC
 upgrades normally roll. A data-preserving upgrade that crosses a boundary
 listed by the operator follows the stopped procedure in
 [server upgrades](upgrades.md#operator-required-stopped-restart), which lists
-each boundary. If RC.7 discards RC.6 state, follow the
-[fresh-storage cutover](upgrades.md#one-time-compatibility-break-in-rc7).
+each boundary. RC.7 cannot open RC.6 storage: follow the
+[fresh-storage cutover](upgrades.md#rc6-to-rc7-fresh-storage-cutover).
 The protocol match alone
 does not prove that Raft apply and persisted data remain compatible. See the
 [service protocol contract](../technical/architecture/subsystems/api/protocol-compatibility.md)
@@ -1276,7 +1276,7 @@ the audit key. Its rotation is not an implicit configuration change.
 #### Edge Cases
 
 - **First boot**: No persisted config exists -- current config is saved (no error)
-- **Restore flow**: Validation is skipped in restore mode (`--restore`)
+- **Restore flow**: Validation is skipped in restore mode (`--restore`). Restore preparation refuses a checkpoint whose anchor names another storage schema, so a backup taken by `v3.0.0-rc.6` or earlier cannot be restored
 - **Prior-layout persisted config**: The old `{0x06, 0x0C}` anchor is always rejected; upgrading such a store is not treated as first boot
 - **Schema version mismatch**: Always fatal regardless of `--unsafe-skip-config-validation`, because data corruption is certain
 - **Cluster policy without metadata limits**: The committed policy carries the metadata size ceilings the server enforces on every write path. A leader's reconciler proposes a new policy only when `--cluster-policy-revision` exceeds the applied revision, so a policy committed without the ceilings cannot be repaired at the same revision. The node refuses to start and names the remedy — raise `--cluster-policy-revision`. Zero is never treated as "unlimited". See the [metadata size limits contract](../technical/architecture/subsystems/admission/metadata-limits.md)
@@ -1376,9 +1376,10 @@ pushes to `release/v3.0`; a clean cluster restart with reset state was the
 supported boundary for such a change. For data-preserving RC upgrades, a
 replicated semantic version boundary must cover in-flight Raft entries and
 audit replay. A full stop alone leaves those replay requirements in place.
-If RC.7 uses the [fresh-storage cutover](upgrades.md#one-time-compatibility-break-in-rc7),
-stop every source node before starting RC.7 on fresh volumes. That path
-discards the source state and has no source WAL or audit replay requirement.
+RC.7 starts on fresh volumes through the
+[fresh-storage cutover](upgrades.md#rc6-to-rc7-fresh-storage-cutover). That
+path discards the source state and has no source WAL or audit replay
+requirement.
 
 ### Audit hash keying — threat model
 

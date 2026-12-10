@@ -283,6 +283,12 @@ The temporary checkpoint is removed from the leader's filesystem after the backu
 
 Backup preparation is performed on the **restore side** (during `FinalizeRestore` or `store bootstrap`), not during backup. It resets cluster-local and checkpoint-era zones and leaves the attribute zone **byte-for-byte intact** — there is no attribute compaction, because each canonical key holds exactly one Pebble entry (no per-index history to fold):
 
+Before any of these steps, preparation reads the checkpoint's boot anchor and
+refuses a checkpoint written by another storage schema, leaving it unchanged.
+This rejects every backup taken by `v3.0.0-rc.6` or earlier (schema 3 or
+lower); see the [RC.7 fresh-storage cutover](upgrades.md#rc6-to-rc7-fresh-storage-cutover).
+`FinalizeRestore` returns `FailedPrecondition` for such a checkpoint.
+
 1. **Preserve lastAppliedIndex as the genesis boundary**: The checkpoint's applied index is kept (a genesis checkpoint at index 0 gets the fallback boundary 1; MaxUint64 is refused). The restored bootstrap plants its WAL snapshot at this index, so the new log starts just above it and any fresh peer is routed through the snapshot → checkpoint-sync path (plain log replay from index 1 would land on an empty store and miss the restored state). The boundary labels the new log's start, not the source cluster's identity.
 2. **Mark query-checkpoint metadata as restored**: Physical query-checkpoint directories are not part of the restored Pebble store. Surviving rows are marked `restored_from_backup`. The read-index builder uses it to keep source-cluster Raft indexes out of destination-cluster progress certificates.
 3. **Wipe the cluster-transient zone**: In-flight-only tracking (e.g. running backup jobs) has no meaning on the restored cluster.

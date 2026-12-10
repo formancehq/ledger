@@ -1,6 +1,6 @@
 # 0005 — Bind Numscript dependencies with distinct-input XXH3 checkpoints
 
-**Status:** Accepted for the v3.0 RC line (2026-12-09), with the mandatory RC.6-to-RC.7 stopped-upgrade boundary and the collision risk below.
+**Status:** Accepted for the v3.0 RC line (2026-12-09), with the collision risk below. RC.7 ships the change behind the mandatory RC.6-to-RC.7 fresh-storage cutover (2026-12-10), not the stopped-upgrade boundary originally accepted.
 
 ## Context and requirement
 
@@ -33,8 +33,8 @@ length-delimited key/value fields, and stores the first eight bytes of XXH3-128 
 against the local map and stores no additional digest. Apply repeats the
 resolution through the coverage-gated cache, compares each checkpoint before
 the next dependent query, and rejects a mismatch as
-`STALE_INPUTS_RESOLUTION`. Historical orders keep their existing aggregate-hash path. New orders do not
-carry the old aggregate hash. The checkpoint field is technical state, excluded
+`STALE_INPUTS_RESOLUTION`. Orders without checkpoints keep the aggregate-hash
+path. New orders do not carry the old aggregate hash. The checkpoint field is technical state, excluded
 from audit and idempotency business-intent hashes.
 
 ## Alternatives considered
@@ -69,10 +69,11 @@ established by these tests.
 
 The new Raft technical field does not change the published gRPC service wire
 contract. It does change apply behavior: old and new voters can classify the
-same shifted order differently. The existing mandatory stopped-upgrade
-boundary for this change must therefore remain in place. Old persisted orders
-continue to decode and use their historical apply path; the new checkpoint
-format is admitted only after the boundary.
+same shifted order differently, so old and new voters must never coexist. RC.7
+starts from fresh storage through the
+[RC.7 fresh-storage cutover](../../ops/upgrades.md#rc6-to-rc7-fresh-storage-cutover):
+no RC.6 voter joins an RC.7 cluster, and no RC.6 order is replayed by RC.7.
+Orders without checkpoints still decode and use the aggregate-hash apply path.
 
 ## Cost and validation
 
@@ -113,5 +114,6 @@ undeclared balance read, matching checkpoints followed by genuine
 under-declaration remaining fatal, absent metadata being bound, repeated
 reads adding no checkpoint, and historical orders retaining their path. The
 affected Numscript, processing, and admission tests and focused race tests
-passed in the experimental branch. The RC.6-to-RC.7 stopped-upgrade scenario
-and non-empty replay of an RC.6 aggregate-hash order remain release gates.
+passed in the experimental branch. The `rc6-to-rc7` fresh-storage cutover
+harness remains a release gate. Replay of an RC.6 aggregate-hash order is not
+one, because RC.7 never opens RC.6 history.

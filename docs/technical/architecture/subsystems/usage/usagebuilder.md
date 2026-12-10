@@ -147,9 +147,9 @@ not include usagestore.
 
 Ledger v3 audit history is permanent. The usagestore may
 therefore be reconstructed from audit sequence 0 of the cluster's audit
-chain. The [RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7)
-may start a new chain. In that case the reconstructed counters describe the
-new cluster. Other supported upgrades must preserve audit history.
+chain. The [RC.7 fresh-storage cutover](../../../../ops/upgrades.md#rc6-to-rc7-fresh-storage-cutover)
+starts a new chain, so the reconstructed counters describe the new cluster.
+Other supported upgrades must preserve audit history.
 Fresh and rebuilt ledgers converge to the same counters derived from the full
 audit chain.
 

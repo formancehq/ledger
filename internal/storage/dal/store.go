@@ -2057,3 +2057,9 @@ func (s *Store) Checkpoint(destDir string) error {
 
 	return db.Checkpoint(destDir, pebble.WithFlushedWAL())
 }
+
+// StorageSchemaVersion is the storage schema this binary writes into the
+// SubGlobPersistedConfig anchor. Schema 4 is the v3.0.0-rc.7 fresh-storage
+// baseline: stores and checkpoints written by v3.0.0-rc.6 or earlier carry
+// schema 3 or lower and are never opened or restored.
+const StorageSchemaVersion uint32 = 4

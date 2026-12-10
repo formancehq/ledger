@@ -306,8 +306,8 @@ RC.5 outcomes. The same stopped-upgrade drain applies every RC.4 entry under
 RC.4 before RC.5 starts. The proposal payload and capability registry remain
 unchanged.
 
-Numscript resolution-input classification changes at the RC.6-to-RC.7 stopped
-boundary without a capability ID. A metadata value can redirect resolution to
+Numscript resolution-input classification changes in RC.7 without a
+capability ID. A metadata value can redirect resolution to
 an undeclared balance before the historical aggregate hash can be compared;
 RC.6 rejects that coverage miss as fatal. New RC.7 orders carry eight-byte
 checkpoints chained from the preceding checkpoint and the sorted new inputs
@@ -316,11 +316,12 @@ compares each checkpoint during coverage-gated resolution before following a
 changed dependency, returning retryable stale when a value moved. Historical
 orders carrying only the aggregate hash retain that replay path. The
 checkpoint payload is the new persisted semantic marker, independent of
-node-local state. The operator drains and stops all RC.6 voters before any RC.7
-voter starts, so mixed-version apply of new marked orders is not supported.
-The field is additive, existing persisted orders remain decodable, and no
-service gRPC field or revision changes. No capability activation is needed
-because the stopped boundary prevents old voters from seeing marked orders.
+node-local state. RC.7 starts from fresh storage through the
+[RC.7 fresh-storage cutover](../../../../ops/upgrades.md#rc6-to-rc7-fresh-storage-cutover),
+so no RC.6 voter applies a marked order and no RC.6 order is replayed by RC.7.
+The field is additive and no service gRPC field or revision changes. No
+capability activation is needed because old voters never join an RC.7
+cluster.
 
 A change confined to read paths needs no capability either, even when it
 touches a file the capability-contract gate watches. `common.proto` also
