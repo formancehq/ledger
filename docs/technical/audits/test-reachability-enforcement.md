@@ -32,8 +32,8 @@ integration event in severity decisions.
 For a diff that selects both tooling and a root-module Go package, confirm
 that `agent-check-pr --list` lists both race checks and that the targeted run
 executes both. A tooling change must not suppress the selected package tests.
-When the diff selects the full fallback, verify that the root-module race
-suite covers both instead.
+When the diff selects the full fallback, verify that it runs both the root-module and
+`scripts` module race suites.
 
 Fail `git diff` and `git ls-files` independently after each emits paths.
 The selector must propagate the Git exit status and stop before it lists or
