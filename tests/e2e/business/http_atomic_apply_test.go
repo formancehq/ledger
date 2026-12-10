@@ -405,16 +405,16 @@ var _ = Describe("HTTP atomic apply scopes", func() {
 
 			return state.GetLeader()
 		}).Within(10 * time.Second).ShouldNot(BeZero())
-		// Leadership is visible before its first write-gate verdict. Probe with
-		// invalid input so readiness cannot create business state.
+		// Leadership can be visible before the first write is ready. Commit a
+		// separate idempotent operation before checking the batch's audit effects.
 		bucket := servicepb.NewBucketServiceClient(conn)
-		probe := servicepb.UnsignedApplyRequest("write-gate-probe", actions.CreateLedgerAction("", nil))
+		probe := servicepb.UnsignedApplyRequest("write-gate-probe", actions.CreateLedgerAction("readiness-ledger", nil))
 		probeCtx := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token("ledger:WriteLedger"))
 		Eventually(func() codes.Code {
 			_, err := bucket.Apply(probeCtx, probe)
 
 			return status.Code(err)
-		}).Within(5 * time.Second).ProbeEvery(10 * time.Millisecond).Should(Equal(codes.InvalidArgument))
+		}).Within(10 * time.Second).ProbeEvery(100 * time.Millisecond).Should(Equal(codes.OK))
 		transport := &http.Transport{TLSClientConfig: tlsConfig}
 		DeferCleanup(transport.CloseIdleConnections)
 		client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
