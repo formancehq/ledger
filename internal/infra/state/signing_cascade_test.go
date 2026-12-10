@@ -369,6 +369,46 @@ func TestSigningCascadeSurvivesRestart(t *testing.T) {
 		"an unrelated root key is untouched by the cascade")
 }
 
+// New keys can be registered under one another within a single batch. A
+// cascade in that batch must follow the staged edges and emit each descendant
+// in the order used by the audit chain.
+func TestSigningCascadeFindsNewDescendantsInBatch(t *testing.T) {
+	t.Parallel()
+
+	runner := newSigningBatchRunner(t)
+	parentPub, _ := signingKeypair(t)
+	childPub, _ := signingKeypair(t)
+	grandchildPub, _ := signingKeypair(t)
+	runner.commit(registerOrder("P", parentPub, ""))
+
+	payloads := runner.commit(
+		registerOrder("C", childPub, "P"),
+		registerOrder("G", grandchildPub, "C"),
+		revokeOrder("P", true),
+	)
+
+	require.Equal(t, []string{"C", "G"}, payloads[len(payloads)-1].GetRevokeSigningKey().GetCascadedKeyIds())
+	require.Empty(t, runner.persistedKeyIDs())
+}
+
+// Parent IDs are shape-checked but need not exist yet, so distinct keys can
+// form a cycle without re-registering an existing key. The cascade must visit
+// each key once and terminate in the current strict-create format.
+func TestSigningCascadeTerminatesOnForwardReferenceCycle(t *testing.T) {
+	t.Parallel()
+
+	runner := newSigningBatchRunner(t)
+	aPub, _ := signingKeypair(t)
+	bPub, _ := signingKeypair(t)
+	runner.commit(registerOrder("a", aPub, "b"))
+	runner.commit(registerOrder("b", bPub, "a"))
+
+	payloads := runner.commit(revokeOrder("a", true))
+
+	require.Equal(t, []string{"b"}, payloads[0].GetRevokeSigningKey().GetCascadedKeyIds())
+	require.Empty(t, runner.persistedKeyIDs())
+}
+
 func TestSigningCascadeRollbackLeavesCommittedStateIntact(t *testing.T) {
 	t.Parallel()
 
