@@ -1,6 +1,6 @@
 # Batch aggregate volumes
 
-`BucketService.BatchAggregateVolumes` (EN-1480) evaluates up to 64
+`BucketService.BatchAggregateVolumes` evaluates up to 64
 `AggregateVolumes` items, on any ledgers of the bucket, at one read cut. A
 caller that compares balances across ledgers, such as a reconciliation rule
 that reads a PSP ledger and a product ledger, gets results that one committed

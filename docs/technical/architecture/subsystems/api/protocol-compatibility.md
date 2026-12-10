@@ -47,7 +47,7 @@ servers return `Unimplemented` (HTTP `404`) to a new client during a rolling
 upgrade; clients must wait for the server rollout before calling it. The read
 has no persisted, Raft, snapshot, backup, or audit format effect.
 
-The additive `BucketService.BatchAggregateVolumes` RPC (EN-1480) reads several
+The additive `BucketService.BatchAggregateVolumes` RPC reads several
 `AggregateVolumes` items at one cut through new messages and field numbers.
 Revision 40 remains unchanged, so the revision does not tell a client whether
 a node serves it. Older servers return `Unimplemented` during a rolling
