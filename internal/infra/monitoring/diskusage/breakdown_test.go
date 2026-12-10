@@ -2,6 +2,7 @@ package diskusage
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,4 +103,16 @@ func TestCollectBreakdownEntryLimitMarksPartialResult(t *testing.T) {
 	got := collectBreakdown(context.Background(), root, "", 1, 2)
 	require.False(t, got.Complete)
 	require.Contains(t, strings.Join(got.Errors, " "), "scan exceeded 2 entries")
+}
+
+func TestCollectBreakdownLargeSingleDirectoryStopsAtEntryLimit(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for i := range 300 {
+		require.NoError(t, os.WriteFile(filepath.Join(root, fmt.Sprintf("file-%03d", i)), nil, 0o600))
+	}
+	got := collectBreakdown(context.Background(), root, "", 1, 257)
+	require.False(t, got.Complete)
+	require.Contains(t, strings.Join(got.Errors, " "), "scan exceeded 257 entries")
+	require.Len(t, got.Errors, 1)
 }

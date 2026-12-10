@@ -3,7 +3,7 @@ package diskusage
 import (
 	"context"
 	"fmt"
-	"io/fs"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,7 +92,8 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 		}
 	}
 	entryCount := 0
-	err = filepath.WalkDir(resolvedRoot, func(path string, entry fs.DirEntry, walkErr error) error {
+	var walk func(string) error
+	walk = func(path string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -100,12 +101,7 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 		if entryCount > maxEntries {
 			return fmt.Errorf("scan exceeded %d entries", maxEntries)
 		}
-		if walkErr != nil {
-			addError(fmt.Sprintf("%s: %v", path, walkErr))
-
-			return nil
-		}
-		info, err := entry.Info() // Lstat: do not follow links outside the data directory.
+		info, err := os.Lstat(path) // Do not follow links outside the data directory.
 		if err != nil {
 			addError(fmt.Sprintf("%s: %v", path, err))
 
@@ -137,14 +133,45 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 				seen[key] = inodeValue{category, previous.bytes}
 			}
 
+		} else {
+			seen[key] = inodeValue{category, bytes}
+			b.Categories[category] += bytes
+			b.ScannedAllocatedBytes += bytes
+		}
+		if !info.IsDir() {
 			return nil
 		}
-		seen[key] = inodeValue{category, bytes}
-		b.Categories[category] += bytes
-		b.ScannedAllocatedBytes += bytes
-
-		return nil
-	})
+		dir, err := os.Open(path)
+		if err != nil {
+			addError(fmt.Sprintf("%s: %v", path, err))
+			return nil
+		}
+		defer func() {
+			if err := dir.Close(); err != nil {
+				addError(fmt.Sprintf("%s: %v", path, err))
+			}
+		}()
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			batchSize := min(256, maxEntries-entryCount+1)
+			entries, readErr := dir.ReadDir(batchSize)
+			for _, entry := range entries {
+				if err := walk(filepath.Join(path, entry.Name())); err != nil {
+					return err
+				}
+			}
+			if readErr == io.EOF {
+				return nil
+			}
+			if readErr != nil {
+				addError(fmt.Sprintf("%s: %v", path, readErr))
+				return nil
+			}
+		}
+	}
+	err = walk(resolvedRoot)
 	if err != nil {
 		addError(err.Error())
 	}
