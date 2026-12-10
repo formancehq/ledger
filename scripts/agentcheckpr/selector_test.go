@@ -114,7 +114,18 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "production and scenario behavior",
 			paths:    []string{"internal/domain/example.go", "tests/scenarios/example_test.go"},
-			expected: []string{"agent-check-full", "test-scenarios"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race-rdeps:./internal/domain", "test-scenarios"},
+		},
+		{
+			name:     "shared domain test edit stays package-scoped",
+			paths:    []string{"internal/domain/example_test.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race:./internal/domain"},
+		},
+		{
+			name:        "deleted test file stays package-scoped",
+			basePaths:   []string{"internal/infra/cache/keep.go", "internal/infra/cache/old_test.go"},
+			deletedPath: "internal/infra/cache/old_test.go",
+			expected:    []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race:./internal/infra/cache"},
 		},
 		{
 			name:     "FSM and cluster persistence",
@@ -144,9 +155,9 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			expected: []string{"agent-check-full", "test-e2e-local", "protocol-revision", "proto-lint", "capability-contract"},
 		},
 		{
-			name:     "FSM behavior change requires capability contract",
+			name:     "FSM behavior change uses reverse deps and capability contract",
 			paths:    []string{"internal/domain/processing/processor.go"},
-			expected: []string{"agent-check-full", "capability-contract"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race-rdeps:./internal/domain/processing", "capability-contract"},
 		},
 		{
 			name:     "admission behavior keeps root normalization and capability contract",
@@ -156,7 +167,22 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "protocol revision only",
 			paths:    []string{"pkg/grpcprotocol/protocol.go"},
-			expected: []string{"agent-check-full", "protocol-revision"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race-rdeps:./pkg/grpcprotocol", "protocol-revision"},
+		},
+		{
+			name:     "Dockerfile and upgrade scripts stay on baseline",
+			paths:    []string{"Dockerfile", "tests/upgrade/run.sh"},
+			expected: []string{"agent-check"},
+		},
+		{
+			name:     "pre-commit config tests tooling without full root suite",
+			paths:    []string{".pre-commit-config.yaml"},
+			expected: []string{"agent-check", "test-tooling"},
+		},
+		{
+			name:     "perf module uses dedicated tidy and test gate",
+			paths:    []string{"tests/perf/bench_test.go"},
+			expected: []string{"tidy-perf", "agent-check", "test-perf"},
 		},
 		{
 			// Regression for a classify_path branch that ended with a bare
