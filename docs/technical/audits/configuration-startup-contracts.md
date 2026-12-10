@@ -72,7 +72,8 @@ restart regression as distinct evidence. The latter must observe a full
 persisted RC.7 policy and derived cluster-state row before stopping and
 restarting against the same storage. This proves current-epoch recovery; it
 does not establish recovery from an earlier RC volume. Keep the fresh-storage
-boundary explicit in the cluster operations guidance.
+boundary explicit in the cluster operations guidance; do not require old
+leaders to keep a positive threshold during an unsupported mixed-RC cutover.
 
 ## Raft processing interval evidence
 
