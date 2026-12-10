@@ -35,6 +35,7 @@ var testStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5", "v3.0.0-rc.6", "v3
 func TestCrossesFreshStorageBoundary(t *testing.T) {
 	t.Parallel()
 	require.True(t, crossesFreshStorageBoundary("v3.0.0-rc.6", "v3.0.0-rc.7"))
+	require.True(t, crossesFreshStorageBoundary("v3.0.0-rc.6", "v3.0.0-rc.7.dev.1.gabcdef0"))
 	require.True(t, crossesFreshStorageBoundary("v3.0.0-rc.4", "v3.0.0-rc.7"))
 	require.False(t, crossesFreshStorageBoundary("v3.0.0-rc.7", "v3.0.0-rc.8"))
 	require.False(t, crossesFreshStorageBoundary("v3.0.0-rc.5", "v3.0.0-rc.6"))
@@ -43,14 +44,30 @@ func TestCrossesFreshStorageBoundary(t *testing.T) {
 
 func TestPersistedUpgradeCannotResumeAcrossFreshStorageBoundary(t *testing.T) {
 	t.Parallel()
-	cluster := newMinimalCluster()
-	cluster.Spec.Image.Tag = "v3.0.0-rc.7"
-	cluster.Status.Upgrade = &ledgerv1alpha1.ClusterUpgradeStatus{
-		Source: "v3.0.0-rc.6", Target: "v3.0.0-rc.7", Phase: "Adopting",
+	for _, target := range []string{"v3.0.0-rc.7", "v3.0.0-rc.7.dev.1.gabcdef0"} {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			cluster := newMinimalCluster()
+			cluster.Spec.Image.Tag = target
+			cluster.Status.Upgrade = &ledgerv1alpha1.ClusterUpgradeStatus{
+				Source: "v3.0.0-rc.6", Target: target, Phase: "Adopting",
+			}
+			proceed, _, err := (&stoppedUpgradeReconciler{}).reconcile(t.Context(), cluster, nil, stoppedUpgradeClaimLifecycle{})
+			require.False(t, proceed)
+			require.ErrorContains(t, err, "requires new WAL and data volumes")
+		})
 	}
-	proceed, _, err := (&stoppedUpgradeReconciler{}).reconcile(t.Context(), cluster, nil, stoppedUpgradeClaimLifecycle{})
+}
+
+func TestFirstReconciliationRejectsRC7DevelopmentImageOnExistingVolumes(t *testing.T) {
+	t.Parallel()
+	cluster := newMinimalCluster()
+	cluster.Spec.Image.Tag = "v3.0.0-rc.7.dev.1.gabcdef0"
+	sts := rcStatefulSet("ledger:v3.0.0-rc.6", true)
+	proceed, _, err := (&ClusterReconciler{stopVersions: testStopVersions}).reconcileRequiredUpgrade(t.Context(), cluster, sts)
 	require.False(t, proceed)
 	require.ErrorContains(t, err, "requires new WAL and data volumes")
+	require.Nil(t, cluster.Status.Upgrade)
 }
 
 func TestMandatoryStopVersionBoundary(t *testing.T) {
