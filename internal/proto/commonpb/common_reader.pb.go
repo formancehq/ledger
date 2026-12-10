@@ -7059,7 +7059,6 @@ type FailureDetailsReader interface {
 	GetSigningKeyAlreadyExists() SigningKeyAlreadyExistsDetailsReader
 	GetNumscriptDescriptionTooLong() NumscriptDescriptionTooLongDetailsReader
 	GetNumscriptDescriptionInvalidChar() NumscriptDescriptionInvalidCharDetailsReader
-	GetNumscriptCompileCapacityExceeded() NumscriptCompileCapacityExceededDetailsReader
 	WhichKind() FailureDetails_KindReaderCase
 	Mutate() *FailureDetails
 }
@@ -8298,14 +8297,6 @@ func (r *failureDetailsReadonly) GetNumscriptDescriptionInvalidChar() NumscriptD
 	return v.NumscriptDescriptionInvalidChar.AsReader()
 }
 
-func (r *failureDetailsReadonly) GetNumscriptCompileCapacityExceeded() NumscriptCompileCapacityExceededDetailsReader {
-	v, ok := (*FailureDetails)(r).GetKind().(*FailureDetails_NumscriptCompileCapacityExceeded)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.NumscriptCompileCapacityExceeded.AsReader()
-}
-
 // FailureDetails_KindReaderCase identifies a selected oneof arm by its protobuf field number.
 type FailureDetails_KindReaderCase int32
 
@@ -8465,7 +8456,6 @@ const (
 	FailureDetails_KindReaderCase_SigningKeyAlreadyExists                  FailureDetails_KindReaderCase = 154
 	FailureDetails_KindReaderCase_NumscriptDescriptionTooLong              FailureDetails_KindReaderCase = 152
 	FailureDetails_KindReaderCase_NumscriptDescriptionInvalidChar          FailureDetails_KindReaderCase = 153
-	FailureDetails_KindReaderCase_NumscriptCompileCapacityExceeded         FailureDetails_KindReaderCase = 155
 )
 
 func (r *failureDetailsReadonly) WhichKind() FailureDetails_KindReaderCase {
@@ -8778,8 +8768,6 @@ func (r *failureDetailsReadonly) WhichKind() FailureDetails_KindReaderCase {
 		return FailureDetails_KindReaderCase_NumscriptDescriptionTooLong
 	case *FailureDetails_NumscriptDescriptionInvalidChar:
 		return FailureDetails_KindReaderCase_NumscriptDescriptionInvalidChar
-	case *FailureDetails_NumscriptCompileCapacityExceeded:
-		return FailureDetails_KindReaderCase_NumscriptCompileCapacityExceeded
 	default:
 		return FailureDetails_KindReaderCase_Unset
 	}
@@ -13475,78 +13463,6 @@ func (l numscriptCompileCannotStoreScopedAccountDetailsListReadonly) Range(yield
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewNumscriptCompileCannotStoreScopedAccountDetailsListReader(s []*NumscriptCompileCannotStoreScopedAccountDetails) NumscriptCompileCannotStoreScopedAccountDetailsListReader {
 	return numscriptCompileCannotStoreScopedAccountDetailsListReadonly(s)
-}
-
-// NumscriptCompileCapacityExceededDetailsReader provides read-only access to NumscriptCompileCapacityExceededDetails.
-// Call Mutate() to obtain a mutable clone.
-type NumscriptCompileCapacityExceededDetailsReader interface {
-	GetResource() string
-	GetLimit() uint64
-	Mutate() *NumscriptCompileCapacityExceededDetails
-}
-
-type numscriptCompileCapacityExceededDetailsReadonly NumscriptCompileCapacityExceededDetails
-
-func (r *numscriptCompileCapacityExceededDetailsReadonly) GetResource() string {
-	return (*NumscriptCompileCapacityExceededDetails)(r).GetResource()
-}
-
-func (r *numscriptCompileCapacityExceededDetailsReadonly) GetLimit() uint64 {
-	return (*NumscriptCompileCapacityExceededDetails)(r).GetLimit()
-}
-
-func (r *numscriptCompileCapacityExceededDetailsReadonly) Mutate() *NumscriptCompileCapacityExceededDetails {
-	return (*NumscriptCompileCapacityExceededDetails)(r).CloneVT()
-}
-
-// AsReader returns a read-only view of this NumscriptCompileCapacityExceededDetails.
-func (m *NumscriptCompileCapacityExceededDetails) AsReader() NumscriptCompileCapacityExceededDetailsReader {
-	if m == nil {
-		return nil
-	}
-	return (*numscriptCompileCapacityExceededDetailsReadonly)(m)
-}
-
-// Mutate returns a mutable deep clone of this NumscriptCompileCapacityExceededDetails.
-func (m *NumscriptCompileCapacityExceededDetails) Mutate() *NumscriptCompileCapacityExceededDetails {
-	return m.CloneVT()
-}
-
-// NumscriptCompileCapacityExceededDetailsListReader provides read-only iteration over []*NumscriptCompileCapacityExceededDetails.
-type NumscriptCompileCapacityExceededDetailsListReader interface {
-	Len() int
-	Get(i int) NumscriptCompileCapacityExceededDetailsReader
-	Range(yield func(int, NumscriptCompileCapacityExceededDetailsReader) bool)
-}
-
-type numscriptCompileCapacityExceededDetailsListReadonly []*NumscriptCompileCapacityExceededDetails
-
-func (l numscriptCompileCapacityExceededDetailsListReadonly) Len() int { return len(l) }
-
-func (l numscriptCompileCapacityExceededDetailsListReadonly) Get(i int) NumscriptCompileCapacityExceededDetailsReader {
-	v := l[i]
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (l numscriptCompileCapacityExceededDetailsListReadonly) Range(yield func(int, NumscriptCompileCapacityExceededDetailsReader) bool) {
-	for i, v := range l {
-		var r NumscriptCompileCapacityExceededDetailsReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(i, r) {
-			return
-		}
-	}
-}
-
-// NewNumscriptCompileCapacityExceededDetailsListReader wraps s for read-only iteration. The returned
-// view aliases the underlying slice; do not mutate s afterwards.
-func NewNumscriptCompileCapacityExceededDetailsListReader(s []*NumscriptCompileCapacityExceededDetails) NumscriptCompileCapacityExceededDetailsListReader {
-	return numscriptCompileCapacityExceededDetailsListReadonly(s)
 }
 
 // NumscriptCompileDuplicateRemainingDetailsReader provides read-only access to NumscriptCompileDuplicateRemainingDetails.

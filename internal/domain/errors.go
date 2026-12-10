@@ -1319,6 +1319,25 @@ func (*unclassifiedNumscriptCompile) Kind() ErrorKind     { return KindValidatio
 func (*unclassifiedNumscriptCompile) Reason() string      { return ErrReasonNumscriptCompileError }
 func (*unclassifiedNumscriptCompile) UncommittedFailure() {}
 
+// A script over a Numscript VM capacity limit. The library's message names the
+// exceeded bound and is the public message. It has no typed details, so it is
+// never committed.
+type numscriptCompileCapacityExceeded struct{ detail string }
+
+func NewNumscriptCompileCapacityExceeded(detail string) Describable {
+	return &numscriptCompileCapacityExceeded{detail: detail}
+}
+
+func (e *numscriptCompileCapacityExceeded) Error() string {
+	return "numscript compile error: " + e.detail
+}
+func (*numscriptCompileCapacityExceeded) Kind() ErrorKind     { return KindValidation }
+func (*numscriptCompileCapacityExceeded) Reason() string      { return ErrReasonNumscriptCompileError }
+func (*numscriptCompileCapacityExceeded) UncommittedFailure() {}
+func (e *numscriptCompileCapacityExceeded) PublicDetails() (string, map[string]string, bool) {
+	return e.Error(), nil, true
+}
+
 // ErrNumscriptExecution — the script failed on its own terms, during dependency
 // resolution or on the VM: an invalid account name, a missing or mistyped var,
 // a negative amount, an allotment that does not sum to 1, a division by zero, a

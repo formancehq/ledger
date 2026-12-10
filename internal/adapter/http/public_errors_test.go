@@ -14,7 +14,6 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 func TestHTTPPublicInternalDetails(t *testing.T) {
@@ -86,31 +85,14 @@ func TestHTTPPublicDetailsPreserveNumscriptDiagnostics(t *testing.T) {
 	require.Equal(t, "numscript runtime", response.ErrorMessage)
 }
 
-func TestHTTPNumscriptCompileCapacityDetails(t *testing.T) {
+func TestHTTPNumscriptCompileCapacityShowsTheExceededBound(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
-		resource string
-		limit    uint64
-		message  string
-	}{
-		{"string_registers", 255, `numscript compile capacity exceeded: limit="255", resource="string_registers"`},
-		{"jump_offset", 65535, `numscript compile capacity exceeded: limit="65535", resource="jump_offset"`},
-	} {
-		t.Run(tc.resource, func(t *testing.T) {
-			t.Parallel()
-			err := &domain.BusinessError{Err: &domain.ErrNumscriptCompile{
-				Detail: "register bank overflow: private diagnostic",
-				Details: &commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptCompileCapacityExceeded{
-					NumscriptCompileCapacityExceeded: &commonpb.NumscriptCompileCapacityExceededDetails{Resource: &tc.resource, Limit: &tc.limit},
-				}},
-			}}
-			w := httptest.NewRecorder()
-			handleError(w, httptest.NewRequest(http.MethodPost, "/", nil), err)
-			require.Equal(t, http.StatusBadRequest, w.Code)
-			response := decodeResponse[ErrorResponse](t, w)
-			require.Equal(t, domain.ErrReasonNumscriptCompileError, response.ErrorCode)
-			require.Equal(t, tc.message, response.ErrorMessage)
-		})
-	}
+	err := &domain.BusinessError{Err: domain.NewNumscriptCompileCapacityExceeded("jump overflow: a jump spans more than 65535 instructions")}
+	w := httptest.NewRecorder()
+	handleError(w, httptest.NewRequest(http.MethodPost, "/", nil), err)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	response := decodeResponse[ErrorResponse](t, w)
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, response.ErrorCode)
+	require.Equal(t, "numscript compile error: jump overflow: a jump spans more than 65535 instructions", response.ErrorMessage)
 }

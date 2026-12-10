@@ -452,27 +452,25 @@ If the Numscript syntax is invalid:
 
 The Numscript VM's bytecode encoding bounds how large a compiled script can
 be. A script over a limit is rejected at admission with
-`NUMSCRIPT_COMPILE_ERROR` and the `NUMSCRIPT_COMPILE_CAPACITY_EXCEEDED`
-failure code; its `resource` and `limit` facts name the bound:
+`NUMSCRIPT_COMPILE_ERROR`. The message is the Numscript library's description
+of the exceeded bound; the error has no structured facts:
 
 ```json
 {
   "errorCode": "NUMSCRIPT_COMPILE_ERROR",
-  "errorMessage": "numscript compile capacity exceeded: limit=\"255\", resource=\"string_registers\""
+  "errorMessage": "numscript compile error: register bank overflow: more than 255 registers live at once in the string bank"
 }
 ```
 
-gRPC clients read the same facts from the `ErrorInfo` metadata.
-
-| `resource` | `limit` | What counts |
+| Bound | Limit | What counts |
 |---|---|---|
-| `string_registers` | 255 live values | Account, asset and string values held at the same time, including every `account`, `asset` and `string` variable and the asset of every `monetary` variable |
-| `int_registers` | 255 live values | Numbers and amounts held at the same time, including every `number` variable and the amount of every `monetary` variable |
-| `portion_registers` | 255 live values | Portions held at the same time, including every `portion` variable |
-| `bool_registers` | 255 live values | Booleans the compiled program holds at the same time |
-| `jump_offset` | 65,535 | Instructions one forward jump can skip. A jump stays within one statement, so only a very large statement reaches it, such as about 3,450 `max` clauses in one in-order destination |
-| `string_constants` | 65,536 | Distinct string literals: account names, assets, metadata keys and string values |
-| `int_constants` | 65,536 | Distinct number literals |
+| String register bank | 255 live values | Account, asset and string values held at the same time, including every `account`, `asset` and `string` variable and the asset of every `monetary` variable |
+| Int register bank | 255 live values | Numbers and amounts held at the same time, including every `number` variable and the amount of every `monetary` variable |
+| Portion register bank | 255 live values | Portions held at the same time, including every `portion` variable |
+| Bool register bank | 255 live values | Booleans the compiled program holds at the same time |
+| Jump offset | 65,535 instructions | Instructions one forward jump can skip. A jump stays within one statement, so only a very large statement reaches it, such as about 3,450 `max` clauses in one in-order destination |
+| String constant pool | 65,536 constants | Distinct string literals: account names, assets, metadata keys and string values |
+| Int constant pool | 65,536 constants | Distinct number literals |
 
 A value is live from the instruction that loads it until its last use.
 Every `vars {}` variable is loaded when the program starts, so it occupies a
@@ -482,7 +480,8 @@ variable is used once. A literal address is loaded where it is used, so it
 does not hold a register across the script.
 
 The limits depend only on the script text, never on its variable values or
-on ledger state.
+on ledger state. The message wording belongs to the Numscript library and can
+change between releases; match on `NUMSCRIPT_COMPILE_ERROR`, not on the text.
 
 ## Volume Preloading (Dependency Resolution)
 

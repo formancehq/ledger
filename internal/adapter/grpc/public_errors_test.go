@@ -3,7 +3,6 @@ package grpc
 import (
 	"bytes"
 	"fmt"
-	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
 func TestGRPCPublicInternalDetails(t *testing.T) {
@@ -61,35 +59,14 @@ func TestGRPCPublicDetailsExcludeNumscriptDiagnostics(t *testing.T) {
 	require.Empty(t, info.GetMetadata())
 }
 
-func TestGRPCNumscriptCompileCapacityDetails(t *testing.T) {
+func TestGRPCNumscriptCompileCapacityShowsTheExceededBound(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
-		resource string
-		limit    uint64
-		message  string
-	}{
-		{"string_registers", 255, `numscript compile capacity exceeded: limit="255", resource="string_registers"`},
-		{"jump_offset", 65535, `numscript compile capacity exceeded: limit="65535", resource="jump_offset"`},
-	} {
-		t.Run(tc.resource, func(t *testing.T) {
-			t.Parallel()
-			err := &domain.ErrNumscriptCompile{
-				Detail:  "register bank overflow: private diagnostic",
-				Details: numscriptCapacityDetails(tc.resource, tc.limit),
-			}
-			st := status.Convert(convertToGRPCError(&domain.BusinessError{Err: err}, logging.Testing()))
-			require.Equal(t, codes.InvalidArgument, st.Code())
-			require.Equal(t, tc.message, st.Message())
-			info := extractErrorInfo(t, st)
-			require.Equal(t, domain.ErrReasonNumscriptCompileError, info.GetReason())
-			require.Equal(t, map[string]string{"resource": tc.resource, "limit": strconv.FormatUint(tc.limit, 10)}, info.GetMetadata())
-		})
-	}
-}
-
-func numscriptCapacityDetails(resource string, limit uint64) *commonpb.FailureDetails {
-	return &commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptCompileCapacityExceeded{
-		NumscriptCompileCapacityExceeded: &commonpb.NumscriptCompileCapacityExceededDetails{Resource: &resource, Limit: &limit},
-	}}
+	err := domain.NewNumscriptCompileCapacityExceeded("jump overflow: a jump spans more than 65535 instructions")
+	st := status.Convert(convertToGRPCError(&domain.BusinessError{Err: err}, logging.Testing()))
+	require.Equal(t, codes.InvalidArgument, st.Code())
+	require.Equal(t, "numscript compile error: jump overflow: a jump spans more than 65535 instructions", st.Message())
+	info := extractErrorInfo(t, st)
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, info.GetReason())
+	require.Empty(t, info.GetMetadata())
 }

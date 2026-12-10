@@ -206,8 +206,8 @@ func mapCompilerError(err error) domain.Describable {
 	if e, ok := errors.AsType[numscriptlib.CompilerInvalidFeature](err); ok {
 		return set(&commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptCompileInvalidFeature{NumscriptCompileInvalidFeature: &commonpb.NumscriptCompileInvalidFeatureDetails{Feature: new(e.Feature)}}})
 	}
-	if e, ok := errors.AsType[numscriptlib.CompilerCapacityExceeded](err); ok {
-		return set(&commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptCompileCapacityExceeded{NumscriptCompileCapacityExceeded: &commonpb.NumscriptCompileCapacityExceededDetails{Resource: new(string(e.Resource)), Limit: new(uint64(e.Limit))}}}) // #nosec G115 -- Numscript reports positive encoding limits.
+	if _, ok := errors.AsType[numscriptlib.CompilerCapacityExceeded](err); ok {
+		return domain.NewNumscriptCompileCapacityExceeded(err.Error())
 	}
 	if e, ok := errors.AsType[numscriptlib.CompilerMissingVariable](err); ok {
 		return set(&commonpb.FailureDetails{Kind: &commonpb.FailureDetails_NumscriptCompileMissingVariable{NumscriptCompileMissingVariable: &commonpb.NumscriptCompileMissingVariableDetails{Name: new(e.Name)}}})
