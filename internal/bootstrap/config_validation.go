@@ -200,12 +200,22 @@ func initializeControlState(store *dal.Store, config *commonpb.PersistedConfig) 
 	if policy == nil {
 		policy = &commonpb.ClusterPolicy{}
 	}
-	if err := capabilities.ValidateSupportedActive(policy, capabilities.SupportedIDs()); err != nil {
+	capabilityState, err := query.ReadCapabilityState(store)
+	if err != nil {
+		return err
+	}
+	if capabilityState == nil {
+		capabilityState = &commonpb.CapabilityState{}
+	}
+	if err := capabilities.ValidateSupportedActive(capabilityState, capabilities.SupportedIDs()); err != nil {
 		return err
 	}
 	batch := store.OpenWriteSession()
 	defer func() { _ = batch.Cancel() }()
 	if err := state.SaveClusterPolicy(batch, policy); err != nil {
+		return err
+	}
+	if err := state.SaveCapabilityState(batch, capabilityState); err != nil {
 		return err
 	}
 	if err := SavePersistedConfig(batch, config); err != nil {

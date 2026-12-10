@@ -23,7 +23,6 @@ func TestControlStateSchemaTwoRejectedWithoutMutation(t *testing.T) {
 	ordinary := &fakeAdmission{}
 	reconcileClusterPolicy(t.Context(), ordinary, store, cfg, func() bool { return true }, logging.Testing())
 	legacy := ordinary.lastPolicy
-	legacy.CapabilityActivations = []*commonpb.CapabilityActivation{{Id: 1}, {Id: 2}}
 	batch := store.OpenWriteSession()
 	require.NoError(t, SavePersistedConfig(batch, &commonpb.PersistedConfig{NodeId: cfg.RaftConfig.NodeID, ClusterId: cfg.ClusterID, StorageSchemaVersion: 2}))
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneGlobal, dal.SubGlobClusterPolicy}, legacy))

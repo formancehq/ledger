@@ -1290,14 +1290,6 @@ func (m *ClusterPolicy) CloneVT() *ClusterPolicy {
 	r.BloomLedgerMetadata = m.BloomLedgerMetadata.CloneVT()
 	r.BloomPreparedQueries = m.BloomPreparedQueries.CloneVT()
 	r.BloomIndexes = m.BloomIndexes.CloneVT()
-	r.BackupHistoryLimit = m.BackupHistoryLimit
-	if rhs := m.CapabilityActivations; rhs != nil {
-		tmpContainer := make([]*CapabilityActivation, len(rhs))
-		for k, v := range rhs {
-			tmpContainer[k] = v.CloneVT()
-		}
-		r.CapabilityActivations = tmpContainer
-	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -11319,23 +11311,6 @@ func (this *ClusterPolicy) EqualVT(that *ClusterPolicy) bool {
 	}
 	if this.MetadataMaxCommandBytes != that.MetadataMaxCommandBytes {
 		return false
-	}
-	if len(this.CapabilityActivations) != len(that.CapabilityActivations) {
-		return false
-	}
-	for i, vx := range this.CapabilityActivations {
-		vy := that.CapabilityActivations[i]
-		if p, q := vx, vy; p != q {
-			if p == nil {
-				p = &CapabilityActivation{}
-			}
-			if q == nil {
-				q = &CapabilityActivation{}
-			}
-			if !p.EqualVT(q) {
-				return false
-			}
-		}
 	}
 	if this.TechnicalConfigPresent != that.TechnicalConfigPresent {
 		return false
@@ -27193,18 +27168,6 @@ func (m *ClusterPolicy) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		}
 		i--
 		dAtA[i] = 0x70
-	}
-	if len(m.CapabilityActivations) > 0 {
-		for iNdEx := len(m.CapabilityActivations) - 1; iNdEx >= 0; iNdEx-- {
-			size, err := m.CapabilityActivations[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
-			if err != nil {
-				return 0, err
-			}
-			i -= size
-			i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
-			i--
-			dAtA[i] = 0x6a
-		}
 	}
 	if m.MetadataMaxCommandBytes != 0 {
 		i -= 8
@@ -46244,12 +46207,6 @@ func (m *ClusterPolicy) SizeVT() (n int) {
 	if m.MetadataMaxCommandBytes != 0 {
 		n += 9
 	}
-	if len(m.CapabilityActivations) > 0 {
-		for _, e := range m.CapabilityActivations {
-			l = e.SizeVT()
-			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-		}
-	}
 	if m.TechnicalConfigPresent {
 		n += 2
 	}
@@ -61196,40 +61153,6 @@ func (m *ClusterPolicy) UnmarshalVT(dAtA []byte) error {
 			}
 			m.MetadataMaxCommandBytes = uint64(binary.LittleEndian.Uint64(dAtA[iNdEx:]))
 			iNdEx += 8
-		case 13:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field CapabilityActivations", wireType)
-			}
-			var msglen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				msglen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if msglen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + msglen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.CapabilityActivations = append(m.CapabilityActivations, &CapabilityActivation{})
-			if err := m.CapabilityActivations[len(m.CapabilityActivations)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
-				return err
-			}
-			iNdEx = postIndex
 		case 14:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field TechnicalConfigPresent", wireType)

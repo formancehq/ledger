@@ -345,7 +345,6 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		MetadataMaxValueBytes       uint64 `json:"metadataMaxValueBytes"`
 		MetadataMaxEntityBytes      uint64 `json:"metadataMaxEntityBytes"`
 		MetadataMaxCommandBytes     uint64 `json:"metadataMaxCommandBytes"`
-		CapabilityActivations       any    `json:"capabilityActivations"`
 		TechnicalConfigPresent      bool   `json:"technicalConfigPresent"`
 		RotationThreshold           uint64 `json:"rotationThreshold"`
 		BloomVolumes                any    `json:"bloomVolumes,omitempty,omitzero"`
@@ -371,23 +370,17 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		MetadataMaxValueBytes:       x.MetadataMaxValueBytes,
 		MetadataMaxEntityBytes:      x.MetadataMaxEntityBytes,
 		MetadataMaxCommandBytes:     x.MetadataMaxCommandBytes,
-		CapabilityActivations: func() any {
-			if x.CapabilityActivations == nil {
-				return []any{}
-			}
-			return x.CapabilityActivations
-		}(),
-		TechnicalConfigPresent: x.TechnicalConfigPresent,
-		RotationThreshold:      x.RotationThreshold,
-		BloomVolumes:           x.BloomVolumes,
-		BloomMetadata:          x.BloomMetadata,
-		BloomReferences:        x.BloomReferences,
-		BloomLedgers:           x.BloomLedgers,
-		BloomBoundaries:        x.BloomBoundaries,
-		BloomTransactions:      x.BloomTransactions,
-		BloomSinkConfigs:       x.BloomSinkConfigs,
-		BloomNumscriptVersions: x.BloomNumscriptVersions,
-		BloomNumscriptContents: x.BloomNumscriptContents,
+		TechnicalConfigPresent:      x.TechnicalConfigPresent,
+		RotationThreshold:           x.RotationThreshold,
+		BloomVolumes:                x.BloomVolumes,
+		BloomMetadata:               x.BloomMetadata,
+		BloomReferences:             x.BloomReferences,
+		BloomLedgers:                x.BloomLedgers,
+		BloomBoundaries:             x.BloomBoundaries,
+		BloomTransactions:           x.BloomTransactions,
+		BloomSinkConfigs:            x.BloomSinkConfigs,
+		BloomNumscriptVersions:      x.BloomNumscriptVersions,
+		BloomNumscriptContents:      x.BloomNumscriptContents,
 		HashAlgorithm: func() any {
 			switch x.HashAlgorithm {
 			case HashAlgorithm_HASH_ALGORITHM_BLAKE3:

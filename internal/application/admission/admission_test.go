@@ -66,6 +66,7 @@ func commitClusterPolicy(t *testing.T, store *dal.Store, revision uint64) {
 		MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
 		MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
 	}))
+	require.NoError(t, state.SaveCapabilityState(batch, &commonpb.CapabilityState{}))
 	require.NoError(t, batch.Commit())
 }
 
@@ -1799,7 +1800,7 @@ func TestPolicyAdmissionDoesNotWaitForBusinessAuditKey(t *testing.T) {
 	got, err := admission.prepareClusterPolicy(ctx, &commonpb.CallerSnapshot{}, policy)
 	require.NoError(t, err, "operational policy does not enter audit-key or policy readiness waits")
 	require.True(t, policy.EqualVT(got.command.GetSetClusterPolicy().GetPolicy()))
-	require.True(t, got.command.GetSetClusterPolicy().GetConfigurationOnly())
+	require.NotNil(t, got.command.GetSetClusterPolicy().GetPolicy())
 	require.Nil(t, got.command.GetBatch())
 	require.Empty(t, got.orders)
 	require.Empty(t, got.build.ExecutionPlan.GetAttributes(), "policy admission must not preload business state")

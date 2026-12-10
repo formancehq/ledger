@@ -4072,7 +4072,6 @@ type ClusterPolicyReader interface {
 	GetMetadataMaxValueBytes() uint64
 	GetMetadataMaxEntityBytes() uint64
 	GetMetadataMaxCommandBytes() uint64
-	GetCapabilityActivations() CapabilityActivationListReader
 	GetTechnicalConfigPresent() bool
 	GetRotationThreshold() uint64
 	GetBloomVolumes() BloomTypeConfigReader
@@ -4124,10 +4123,6 @@ func (r *clusterPolicyReadonly) GetMetadataMaxEntityBytes() uint64 {
 
 func (r *clusterPolicyReadonly) GetMetadataMaxCommandBytes() uint64 {
 	return (*ClusterPolicy)(r).GetMetadataMaxCommandBytes()
-}
-
-func (r *clusterPolicyReadonly) GetCapabilityActivations() CapabilityActivationListReader {
-	return NewCapabilityActivationListReader((*ClusterPolicy)(r).GetCapabilityActivations())
 }
 
 func (r *clusterPolicyReadonly) GetTechnicalConfigPresent() bool {

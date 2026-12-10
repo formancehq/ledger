@@ -722,7 +722,11 @@ func (s *scopeImpl) GetClusterPolicy() *commonpb.ClusterPolicy {
 		MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
 	}
 }
-func (s *scopeImpl) SetClusterPolicy(_ *commonpb.ClusterPolicy)                {}
+func (s *scopeImpl) SetClusterPolicy(_ *commonpb.ClusterPolicy) {}
+func (s *scopeImpl) GetCapabilityState() *commonpb.CapabilityState {
+	return &commonpb.CapabilityState{}
+}
+func (s *scopeImpl) SetCapabilityState(_ *commonpb.CapabilityState)            {}
 func (s *scopeImpl) GetSinkConfig(_ string) (commonpb.SinkConfigReader, error) { return nil, nil }
 
 func (s *scopeImpl) GetLastLogHash() []byte {

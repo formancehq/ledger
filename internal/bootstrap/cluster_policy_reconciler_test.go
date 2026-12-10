@@ -201,7 +201,6 @@ func TestUnifiedClusterPolicyRetriesAndFencesStaleLeader(t *testing.T) {
 		Revision: 2, IdempotencyTtlMicros: uint64(cfg.IdempotencyTTL.Microseconds()),
 		QueryCheckpointLimit:   cfg.QueryCheckpointLimit,
 		TechnicalConfigPresent: true, RotationThreshold: 1000,
-		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}},
 	}
 	batch := store.OpenWriteSession()
 	require.NoError(t, state.SaveClusterPolicy(batch, applied))
@@ -240,7 +239,6 @@ func TestUnifiedClusterPolicyConcurrentReconciliationDoesNotMutateDesiredConfig(
 	cfg.RaftConfig.RotationThreshold = 500
 	applied := &commonpb.ClusterPolicy{
 		Revision: 1, TechnicalConfigPresent: true, RotationThreshold: 1000,
-		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}},
 	}
 	batch := store.OpenWriteSession()
 	require.NoError(t, state.SaveClusterPolicy(batch, applied))

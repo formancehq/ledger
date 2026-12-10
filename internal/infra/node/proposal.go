@@ -78,13 +78,6 @@ func NewProposal(commandID uint64, command *raftcmdpb.Proposal) (*Proposal, erro
 	if transition := command.GetCapabilityActivation(); transition != nil {
 		proposal.activePolicyCapabilities = append(proposal.activePolicyCapabilities, capabilities.CapabilityID(transition.GetId()))
 	}
-	if policy := command.GetSetClusterPolicy().GetPolicy(); policy != nil {
-		for _, activation := range policy.GetCapabilityActivations() {
-			if activation != nil && activation.GetActive() {
-				proposal.activePolicyCapabilities = append(proposal.activePolicyCapabilities, capabilities.CapabilityID(activation.GetId()))
-			}
-		}
-	}
 
 	return proposal, nil
 }

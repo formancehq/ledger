@@ -567,9 +567,8 @@ func (a *Admission) prepareExecutionBatch(ctx context.Context, caller *commonpb.
 func (a *Admission) prepareClusterPolicy(ctx context.Context, caller *commonpb.CallerSnapshot, policy *commonpb.ClusterPolicy) (*preparedAdmission, error) {
 	command := commands.NewCommand()
 	configuration := policy.CloneVT()
-	configuration.CapabilityActivations = nil
 	command.Payload = &raftcmdpb.Proposal_SetClusterPolicy{
-		SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: configuration, ConfigurationOnly: true},
+		SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: configuration},
 	}
 
 	return a.prepareControl(ctx, caller, command)
@@ -721,9 +720,9 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	stopOrdersPrep := a.recordPhaseOnExit(ctx, a.ordersPreparationDurationHistogram)
 	defer stopOrdersPrep()
 
-	policy, err := a.committedPolicy()
+	capabilityState, err := query.ReadCapabilityState(a.store)
 	if err != nil {
-		return nil, fmt.Errorf("reading committed capability policy: %w", err)
+		return nil, fmt.Errorf("reading committed capability state: %w", err)
 	}
 	orders, overlay, err := a.requestsToOrders(ctx, batch.requests, batch.sig)
 	if err != nil {
@@ -732,7 +731,7 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	prepared := &preparedBatchOrders{orders: orders}
 
 	// Step 1: Extract preload needs and capability dependencies.
-	a.collectPreloadNeeds(prepared, overlay, capabilities.ActiveReader(policy))
+	a.collectPreloadNeeds(prepared, overlay, capabilities.Active(capabilityState))
 	// The batch idempotency key is preloaded once for the whole proposal. It
 	// rides on the first order's needs — idempotency keys are not coverage-gated
 	// (machine.Preload installs them unconditionally), so any order carries it

@@ -22,14 +22,14 @@ import (
 func TestProductionAdmissionDeclaresMixedBatchCapabilitiesOnce(t *testing.T) {
 	t.Parallel()
 	store := createTestStore(t)
-	policy, err := query.ReadClusterPolicy(store)
+	capabilityState, err := query.ReadCapabilityState(store)
 	require.NoError(t, err)
-	policy.CapabilityActivations = []*commonpb.CapabilityActivation{
+	capabilityState.Activations = []*commonpb.CapabilityActivation{
 		{Id: uint32(capabilities.StrictAccountTypes), Active: true},
 		{Id: uint32(capabilities.TransactionUpdatedAt), Active: true},
 	}
 	batch := store.OpenWriteSession()
-	require.NoError(t, state.SaveClusterPolicy(batch, policy))
+	require.NoError(t, state.SaveCapabilityState(batch, capabilityState))
 	require.NoError(t, batch.Commit())
 
 	proposer := NewMockProposer(gomock.NewController(t))
@@ -113,11 +113,11 @@ func TestCapabilityActivationDoesNotRetryAfterSubmission(t *testing.T) {
 func TestAdmissionMarksEachCapabilityFromItsOwnActivation(t *testing.T) {
 	t.Parallel()
 	store := createTestStore(t)
-	policy, err := query.ReadClusterPolicy(store)
+	capabilityState, err := query.ReadCapabilityState(store)
 	require.NoError(t, err)
-	policy.CapabilityActivations = []*commonpb.CapabilityActivation{{Id: uint32(capabilities.TransactionUpdatedAt), Active: true}}
+	capabilityState.Activations = []*commonpb.CapabilityActivation{{Id: uint32(capabilities.TransactionUpdatedAt), Active: true}}
 	batch := store.OpenWriteSession()
-	require.NoError(t, state.SaveClusterPolicy(batch, policy))
+	require.NoError(t, state.SaveCapabilityState(batch, capabilityState))
 	require.NoError(t, batch.Commit())
 
 	var marked [][]uint32

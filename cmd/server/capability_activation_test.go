@@ -56,6 +56,16 @@ func TestControlStateThroughRunAndRestart(t *testing.T) {
 
 		return policy
 	}
+	readCapabilities := func() *commonpb.CapabilityState {
+		t.Helper()
+		store, err := dal.NewStore(dataDir, logging.Testing(), noop.NewMeterProvider().Meter("activation-test"), dal.DefaultConfig())
+		require.NoError(t, err)
+		defer func() { require.NoError(t, store.Close()) }()
+		state, err := query.ReadCapabilityState(store)
+		require.NoError(t, err)
+
+		return state
+	}
 	start := func(extra ...string) (servicepb.BucketServiceClient, clusterpb.ClusterServiceClient, func()) {
 		t.Helper()
 		current := append([]testservice.Instrumentation{}, instruments...)
@@ -104,7 +114,7 @@ func TestControlStateThroughRunAndRestart(t *testing.T) {
 	require.True(t, ok, "expected a structured drain refusal, got %v", err)
 	require.Equal(t, domain.ErrReasonMaintenanceMode, drained.Reason)
 	stop()
-	require.Empty(t, capabilities.ActiveIDs(readPolicy()))
+	require.Empty(t, capabilities.ActiveIDs(readCapabilities()))
 
 	client, cluster, stop = start()
 	require.Eventually(t, func() bool {
@@ -126,7 +136,7 @@ func TestControlStateThroughRunAndRestart(t *testing.T) {
 		require.NoError(t, err)
 	}()
 	policy := readPolicy()
-	require.Empty(t, capabilities.ActiveIDs(policy))
+	require.Empty(t, capabilities.ActiveIDs(readCapabilities()))
 	require.Equal(t, uint64(1), policy.GetRevision())
 	require.Equal(t, uint64(10), policy.GetQueryCheckpointLimit())
 }

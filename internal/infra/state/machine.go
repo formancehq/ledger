@@ -166,13 +166,13 @@ type Machine struct {
 	// replay path naturally idempotent — every replay of the entry
 	// re-asserts the membership row. EN-1413.
 	confChangeHandler             func(entry *raftpb.Entry, session *dal.WriteSession) error
-	capabilityPolicyCommitHandler func(commonpb.ClusterPolicyReader)
+	capabilityPolicyCommitHandler func(*commonpb.CapabilityState)
 }
 
 // NoopCapabilityPolicyCommitHandler is an explicit dependency for callers
-// that do not maintain an in-memory membership gate (for example replay and
-// isolated FSM tests). Production bootstrap injects the membership publisher.
-func NoopCapabilityPolicyCommitHandler(commonpb.ClusterPolicyReader) {}
+// that do not publish an in-memory membership gate. Production bootstrap also
+// uses it: membership reads the durable CapabilityState at admission.
+func NoopCapabilityPolicyCommitHandler(*commonpb.CapabilityState) {}
 
 // NewMachine constructs the hot-path FSM. It composes pre-built sub-objects
 // (Registry, CacheSnapshotter) so the constructor reads no Pebble and keeps
@@ -184,7 +184,7 @@ func NoopCapabilityPolicyCommitHandler(commonpb.ClusterPolicyReader) {}
 // confChangeHandler is invoked from PrepareEntries for every
 // EntryConfChange* in the in-flight batch (see the field comment on
 // Machine). Must be non-nil.
-func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter *CacheSnapshotter, fileArtifacts dal.QueryCheckpoints, sentinel dal.SentinelFactory, meterProvider metric.MeterProvider, ks *keystore.KeyStore, sharedState *SharedState, notifier Notifier, bloomFilters *bloom.FilterSet, auditKey string, numscriptCacheSize int, confChangeHandler func(entry *raftpb.Entry, session *dal.WriteSession) error, capabilityPolicyCommitHandler func(commonpb.ClusterPolicyReader)) (*Machine, error) {
+func NewMachine(logger logging.Logger, registry *StateRegistry, cacheSnapshotter *CacheSnapshotter, fileArtifacts dal.QueryCheckpoints, sentinel dal.SentinelFactory, meterProvider metric.MeterProvider, ks *keystore.KeyStore, sharedState *SharedState, notifier Notifier, bloomFilters *bloom.FilterSet, auditKey string, numscriptCacheSize int, confChangeHandler func(entry *raftpb.Entry, session *dal.WriteSession) error, capabilityPolicyCommitHandler func(*commonpb.CapabilityState)) (*Machine, error) {
 	if capabilityPolicyCommitHandler == nil {
 		return nil, errors.New("capability policy commit handler is required")
 	}
@@ -346,6 +346,14 @@ func (fsm *Machine) ClusterPolicy() *commonpb.ClusterPolicy {
 // committed to the main store. The published protobuf is never mutated.
 func (fsm *Machine) CommittedClusterPolicy() commonpb.ClusterPolicyReader {
 	return fsm.committedClusterPolicy.Load().AsReader()
+}
+
+func (fsm *Machine) CapabilityState() *commonpb.CapabilityState {
+	if fsm.State.CapabilityState == nil {
+		return nil
+	}
+
+	return fsm.State.CapabilityState.CloneVT()
 }
 
 // RestoreState atomically replaces the FSM-level state. The intended callers
@@ -834,7 +842,7 @@ func (fsm *Machine) PrepareDecodedEntries(ctx context.Context, sessions dal.Writ
 		entryCount:            len(decoded),
 	}
 	if fsm.State.ClusterPolicy != nil {
-		pb.capabilityPolicy = fsm.State.ClusterPolicy.CloneVT()
+		pb.capabilityPolicy = fsm.State.CapabilityState.CloneVT()
 	}
 
 	// Capture sentinel data before releasing the lock.
@@ -2184,7 +2192,7 @@ type PreparedBatch struct {
 	sentinelLedgerNames        []string
 	sentinelDeletedLedgerNames map[string]struct{}
 	sentinelTracer             *SentinelTracer
-	capabilityPolicy           *commonpb.ClusterPolicy
+	capabilityPolicy           *commonpb.CapabilityState
 
 	entryCount int
 }

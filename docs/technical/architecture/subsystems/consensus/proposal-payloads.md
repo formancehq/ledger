@@ -17,7 +17,7 @@ Proposal
           idempotency, signature
   payload:
     batch (11): ExecutionBatch { orders (1), technical_updates (2) }
-    set_cluster_policy (12): SetClusterPolicyProposal { policy (1), configuration_only (2) }
+    set_cluster_policy (12): SetClusterPolicyProposal { policy (1) }
     capability_activation (13): retained generic control, no RC.7 producer
 ```
 
