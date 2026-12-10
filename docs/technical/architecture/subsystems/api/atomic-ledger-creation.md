@@ -1,4 +1,4 @@
-# Atomic ledger creation metadata (EN-2686)
+# Atomic ledger creation metadata
 
 ## Requirement and API contract
 

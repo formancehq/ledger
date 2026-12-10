@@ -747,7 +747,6 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 
 	// Step 1: Extract preload needs and capability dependencies.
 	a.collectPreloadNeeds(prepared, overlay, capabilities.Active(policy))
-
 	// The batch idempotency key is preloaded once for the whole proposal. It
 	// rides on the first order's needs — idempotency keys are not coverage-gated
 	// (machine.Preload installs them unconditionally), so any order carries it
@@ -1146,12 +1145,15 @@ func (a *Admission) resolveBatch(ctx context.Context, req *servicepb.ApplyReques
 	case *servicepb.ApplyRequest_Signed:
 		sb := v.Signed
 
-		pubKey := a.keyStore.GetPublicKey(sb.GetKeyId())
-		if pubKey == nil {
+		key, found := a.keyStore.GetKey(sb.GetKeyId())
+		if !found {
 			return verifiedBatch{}, fmt.Errorf("%w: %s", signing.ErrUnknownKeyID, sb.GetKeyId())
 		}
+		if key.Algorithm != sb.GetAlgorithm() {
+			return verifiedBatch{}, fmt.Errorf("%w: key %s", signing.ErrKeyAlgorithmMismatch, sb.GetKeyId())
+		}
 
-		if err := signing.Verify(sb, pubKey); err != nil {
+		if err := signing.Verify(sb, key.Bytes); err != nil {
 			return verifiedBatch{}, err
 		}
 
@@ -2639,6 +2641,7 @@ func (a *Admission) systemRequestToOrder(order *raftcmdpb.Order, req *servicepb.
 				RegisterSigningKey: &raftcmdpb.RegisterSigningKeyOrder{
 					KeyId:       reqType.RegisterSigningKey.GetKeyId(),
 					PublicKey:   reqType.RegisterSigningKey.GetPublicKey(),
+					Algorithm:   reqType.RegisterSigningKey.GetAlgorithm(),
 					ParentKeyId: parentKeyID,
 				},
 			},

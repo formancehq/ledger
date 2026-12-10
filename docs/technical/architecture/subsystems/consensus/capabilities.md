@@ -39,6 +39,16 @@ same declaration to the admission gate.
 
 ## Admission and membership
 
+During initial join, Pebble syncs peer addresses before the initial WAL
+ConfState snapshot makes their node IDs durable. Restart reconciliation also
+syncs local address refreshes and stale peer deletions against the recovered
+ConfState. Force removal has a different order. It syncs the intent, persists
+the reduced ConfState, then syncs the Pebble cleanup batch.
+
+These changes preserve the membership payload and Raft/FSM semantics, so they
+require no new capability ID or coordinated activation. Writes in FSM apply
+remain replayable from the committed WAL and continue to use NoSync.
+
 The pure decision contract in `internal/infra/capabilities` evaluates every
 current voter and learner. A member is represented by `(node_id, instance_id)`;
 an identity refresh is a new incarnation and cannot silently inherit evidence
@@ -336,6 +346,10 @@ voter starts, so mixed-version apply of new marked orders is not supported.
 The field is additive, existing persisted orders remain decodable, and no
 service gRPC field or revision changes. No capability activation is needed
 because the stopped boundary prevents old voters from seeing marked orders.
+For the RC.7 release that also changes signing storage to schema 4, the
+selected procedure is a full stop followed by a fresh cluster on empty
+volumes. The RC.6 orders and their aggregate-hash replay path are not migrated
+into that cluster; the original RC.6 volumes remain available only for rollback.
 
 A change confined to read paths needs no capability either, even when it
 touches a file the capability-contract gate watches. `common.proto` also
@@ -362,6 +376,15 @@ orders and apply identically on every voter. Authorization runs before
 proposal admission on the receiving server, so an older server may reject a
 new index-only token during a rolling upgrade, but mixed voters execute any
 accepted order identically. No capability ID or persisted migration is needed.
+
+Signature algorithm fields added to `RegisterSigningKeyOrder` and its audit log
+default to zero for Ed25519. All signing keys use one length-framed row and all
+signed audit entries bind the algorithm number, including zero. This change
+requires a stopped upgrade and a fresh schema-4 store; mixed-version voters
+cannot apply signed entries identically. No signing-specific capability ID is
+registered. Current admission rejects nonzero algorithms. A later algorithm
+requires its own consensus-safe activation or stopped boundary before its
+first key or signature commits.
 
 Removing `FailureDetails()` from uncommitted failures changes only Go types in
 order processing. Every committed entry applies identically on old and new

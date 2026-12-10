@@ -1,6 +1,6 @@
 # Service gRPC protocol compatibility
 
-## Requirement and decision (EN-1851)
+## Requirement and decision
 
 [EN-1851](https://formance-team.atlassian.net/browse/EN-1851) requires detecting
 an incompatible `ledgerctl` before it executes a business operation. Before
@@ -46,6 +46,23 @@ through new messages and field numbers. Revision 40 remains unchanged. Older
 servers return `Unimplemented` (HTTP `404`) to a new client during a rolling
 upgrade; clients must wait for the server rollout before calling it. The read
 has no persisted, Raft, snapshot, backup, or audit format effect.
+
+The signature algorithm fields retain revision 40. Zero selects Ed25519;
+current servers reject nonzero algorithms before executing Apply or registering
+a key. No second algorithm is enabled. A client requiring another response
+algorithm must check the returned envelope
+and reject a mismatch. This release's schema-4 signing format requires a
+stopped boundary and a fresh store; it cannot replay earlier signed audit
+history. Future algorithm activation needs its own consensus and client-impact
+assessment before a nonzero key or signature is committed.
+
+RC.7 removes `DiscoveryResponse.response_signing` and renumbers
+`server_info`, `cluster_policy`, and `response_signing_keys` to fields 1, 2,
+and 3. The old field number and name are not reserved. An earlier client can
+misinterpret these fields or fail to decode Discovery; it must use the RC.7
+schema and read `response_signing_keys`. The service protocol revision remains
+40. The renumbering is listed as a wire exception behind the RC.7 stopped
+boundary. See the [RC.7 changelog](../../../../releases/v3.0.0-rc.7.md).
 
 ## Wire contract and failure behavior
 

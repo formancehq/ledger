@@ -103,12 +103,18 @@ WaitLeaderReady. It shares the membership coordinator with activation and
 serializes peer removal with final proposal admission. Previously admitted
 proposals may commit after the removal.
 Trace its synced Pebble force-removal intent before the live tracker mutation,
-then the snapshot-file replacement, WAL snapshot record, atomic Pebble peer
-deletion/tombstone/intent-deletion batch, and final Pebble WAL sync. A failed
-batch or sync must stop the process; restart repairs the named identity if
+then the snapshot-file replacement, WAL snapshot record, and synchronized
+Pebble peer-deletion/tombstone/intent-deletion batch. A failed batch write or
+sync must stop the process; restart repairs the named identity if
 durable ConfState excludes it, or clears an aborted intent if it includes it. A snapshot ConfState that
 lags a later committed add must not cause an unmarked peer to be tombstoned.
 Compare the old and fresh identities at the reused ordinal after restart.
+Separately, close the membership store after the reduced ConfState is durable
+so cleanup returns an error to Ledger. Verify that the node stops accepting
+commands and proposals, then reopen the same stores and verify peer deletion,
+tombstone creation, and consumption of the intent. Keep the fatal Pebble WAL
+write and sync cases as separate evidence in
+`internal/infra/node/force_remove_durability_test.go`.
 Self routing refreshes on restart or snapshot install must not add positive
 support evidence. Require the leader's own ConfChange refresh before automatic
 activation, including single-member recovery and transient refresh failures.
@@ -120,6 +126,12 @@ replica. A restarted member must refresh its committed evidence using peers
 recovered from membership even when no `--join` flag is present. Distinguish a
 transient old-peer `Unimplemented` refresh response from permanent identity or
 policy rejection, and prove eventual convergence through a compatible peer.
+In `tests/e2e/cluster/join_oidc_network_restart_test.go`, fail OIDC discovery
+after the initial WAL ConfState snapshot, then restart the same member using
+its existing WAL and Pebble directories. Require an HTTP liveness response
+and a fresh high-priority Raft stream accepted by the leader from the
+restarted member. Verify that the process stays alive without missing peer
+routes during observation.
 Before activating a capability, require support by the local binary and
 committed evidence from every member; after activation, reject announcements
 and proposals that lack the required evidence. A restored leader's missing self evidence
@@ -220,8 +232,8 @@ documented preconditions and the exact sequence:
 2. leader-local live `ApplyConfChange`;
 3. durable snapshot-file replacement and WAL snapshot-record update for the
    reduced `ConfState`;
-4. atomic peer deletion, tombstone write, and intent deletion in Pebble,
-   followed by Pebble WAL sync;
+4. atomic peer deletion, tombstone write, and intent deletion in one
+   synchronized Pebble batch;
 5. follower convergence through a later Raft snapshot.
 
 At each injectable failure, compare live state, snapshot-file authority, WAL

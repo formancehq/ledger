@@ -27,6 +27,37 @@ Candidates remain hypotheses until independently challenged under the native
 source-to-enforcement path and preserve the concrete missed protection and
 integration event in severity decisions.
 
+## Local validation gate selection
+
+For a diff that selects both tooling and a root-module Go package, confirm
+that `agent-check-pr --list` lists both race checks and that the targeted run
+executes both. A tooling change must not suppress the selected package tests.
+When the diff selects the full fallback, verify that it runs both the root-module and
+`scripts` module race suites.
+
+Fail `git diff` and `git ls-files` independently after each emits paths.
+The selector must propagate the Git exit status and stop before it lists or
+runs any gates. A partial path listing does not establish test reachability.
+
+Run `agent-check-pr` on a clean worktree with a whitespace error introduced
+by a candidate commit. The committed diff check must report that line and
+stop validation. After a later commit fixes it, whitespace unchanged since
+the merge base must not block validation. The baseline still checks tracked
+changes relative to `HEAD` and untracked files.
+
+## Testify polling callbacks
+
+`just lint` checks the callback invariant before golangci-lint. It scans
+Git-visible `_test.go` paths that resolve to regular files. The Dirty job
+reaches it through `just pre-commit`.
+Verify failure propagation with an inline polling callback that calls
+`require.NoError` on the enclosing test, then verify the same check passes
+when the callback uses its own collector or registers the assertion in a
+cleanup on the enclosing test. An assertion in a new polling callback started
+by that cleanup must still fail validation.
+Also verify that the callback check skips a link to a directory and reports
+the failing assertion at the linked path when it points to a regular test file.
+
 ## Schemathesis execution errors
 
 The Schemathesis wrapper runs the pinned public CLI and reads its NDJSON
@@ -79,6 +110,48 @@ that recipe's explicit selection to the Ledger and BackupRun target admission te
 production cache-index registration. Confirm execution against the
 selected Kubernetes assets with the race detector; merely compiling these
 functions or running root-module tests does not establish this evidence.
+
+## Dashboard validation layers
+
+Run the installed Git hooks from outside direnv when checking local validation
+reachability. Commit Go and YAML fixtures, then push to a local bare remote
+with the hook tools absent from the outer `PATH`. The hooks must load the
+pinned tools and preserve failures from the underlying commands.
+Trace hook installation through `.envrc` and `scripts/install-git-hooks`, and
+the pinned tools through `flake.nix` and `scripts/git-hook-tool`.
+Verify that the Protobuf and dashboard hooks route Go commands through
+`scripts/agent-validation-env`, even when the caller initially has unmanaged
+Go cache paths.
+Install the shared hooks in a primary checkout and verify that a linked
+worktree without `.pre-commit-config.yaml` can still commit. In the configured
+checkout, generate a new Protobuf output and verify that the commit fails
+until the output is staged. The skip for a missing configuration must not
+hide a failure from a configured hook.
+For both generation hooks, start with a preexisting untracked output and
+verify that the hook fails before generation and preserves the file's bytes.
+A separate run that creates a new output must fail after generation until
+the output is staged.
+
+Staged Jsonnet inputs and rendered dashboards select `test-dashboards` in the
+Git commit hook. Git hooks do not receive deleted paths; test the PR selector
+with the exact base-to-worktree diff when evaluating deletions. For changes
+limited to dashboard sources or outputs, the selector runs `test-dashboards`
+directly. If another path requires `just pre-commit` or the full fallback, the
+same recipe runs through full normalization. The `Dirty` job continues to
+run `just pre-commit` on every applicable CI run.
+Exercise `generate-dashboards` with a warm vendor directory and changes to
+each dependency input. The output must use the newly installed dependency,
+and a second run with unchanged inputs must reuse the vendor directory.
+
+## Focused Go validation
+
+For ordinary Go edits, the PR selector keeps the fuzz inventory check, Go
+generation, tidy, lint, and race tests for the affected packages. Trace the
+selector through `--normalize` and the normal run to confirm they use the same
+normalization recipes. Check the HTTP and protocol paths separately: the
+focused Go profile must not suppress their subsystem gates. The complete
+normalization recipe remains reachable through the `Dirty` job and the broader
+local validation paths.
 
 ## Ownership and deduplication
 

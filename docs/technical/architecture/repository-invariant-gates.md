@@ -51,6 +51,14 @@ The current rules are:
    [testing guide](../contributing/testing.md) requires of every such binary
    in the untagged root-module suite. Only calls lexically inside the test
    function count: a helper that starts a process is not followed.
+7. Text files under `docs/` must not introduce ticket keys for the configured
+   trackers. Historical allowances are bounded by path, key, and count and
+   cannot be used in ATX or Setext Markdown headings in the architecture and
+   decision records. Raw HTML is scanned as text; its tags do not count as
+   Markdown headings. Changelogs may preserve ticket references for release
+   history.
+   The full invariant gate and `just doc-issue-keys-check` enforce this rule.
+   `just pre-commit` runs the focused recipe before generation and lint.
 
 The FSM boundary is recursive and consists of:
 

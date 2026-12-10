@@ -20,6 +20,15 @@ type ResponseSigner struct {
 	publicKey  ed25519.PublicKey
 }
 
+// ResponseSigningKey is the server-side signing contract used by algorithm
+// selection and Discovery. Only the Ed25519 implementation is configured today.
+type ResponseSigningKey interface {
+	Algorithm() signaturepb.Algorithm
+	PublicKeyBytes() []byte
+	KeyID() string
+	SignLog(*commonpb.Log) *signaturepb.SignedLog
+}
+
 // NewResponseSigner creates a new ResponseSigner from a 32-byte Ed25519 seed.
 func NewResponseSigner(seed []byte) *ResponseSigner {
 	privateKey := ed25519.NewKeyFromSeed(seed)
@@ -53,7 +62,16 @@ func (s *ResponseSigner) SignLog(log *commonpb.Log) *signaturepb.SignedLog {
 		KeyId:     s.keyID,
 		Signature: ed25519.Sign(s.privateKey, payload),
 		Payload:   payload,
+		Algorithm: s.Algorithm(),
 	}
+}
+
+func (s *ResponseSigner) Algorithm() signaturepb.Algorithm {
+	return signaturepb.Algorithm_ALGORITHM_ED25519
+}
+
+func (s *ResponseSigner) PublicKeyBytes() []byte {
+	return s.publicKey
 }
 
 // PublicKey returns the Ed25519 public key.
@@ -67,20 +85,28 @@ func (s *ResponseSigner) KeyID() string {
 }
 
 // VerifyResponseSignature verifies a SignedLog envelope against a known public key.
-func VerifyResponseSignature(sr *signaturepb.SignedLog, publicKey ed25519.PublicKey) error {
+func VerifyResponseSignature(sr *signaturepb.SignedLog, publicKey []byte) error {
 	if sr == nil {
 		return errors.New("missing response signature")
+	}
+	v, ok := verifierFor(sr.GetAlgorithm())
+	if !ok {
+		return fmt.Errorf("%w: %d", ErrUnsupportedAlgorithm, sr.GetAlgorithm())
 	}
 
 	if len(sr.GetPayload()) == 0 {
 		return errors.New("empty payload in response signature")
 	}
 
-	if len(sr.GetSignature()) != ed25519.SignatureSize {
+	if !v.validPublicKey(publicKey) {
+		return fmt.Errorf("invalid response public key length %d", len(publicKey))
+	}
+
+	if !v.validSignature(sr.GetSignature()) {
 		return fmt.Errorf("invalid response signature length %d", len(sr.GetSignature()))
 	}
 
-	if !ed25519.Verify(publicKey, sr.GetPayload(), sr.GetSignature()) {
+	if !v.verify(publicKey, sr.GetPayload(), sr.GetSignature()) {
 		return errors.New("response signature verification failed")
 	}
 
@@ -90,7 +116,7 @@ func VerifyResponseSignature(sr *signaturepb.SignedLog, publicKey ed25519.Public
 // VerifyResponseLog authenticates the log that the caller will consume, not
 // merely its detached signature envelope. Compare decoded protobuf values so
 // equivalent wire encodings from other clients do not require identical bytes.
-func VerifyResponseLog(log *commonpb.Log, publicKey ed25519.PublicKey) error {
+func VerifyResponseLog(log *commonpb.Log, publicKey []byte) error {
 	if err := VerifyResponseSignature(log.GetResponseSignature(), publicKey); err != nil {
 		return err
 	}

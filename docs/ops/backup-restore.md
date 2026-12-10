@@ -318,7 +318,7 @@ The backup is a complete Pebble database that contains:
 
 This pre-RC change altered the physical Pebble layout. An older development store is rejected
 at startup through its old boot anchor; take a new backup with the matching
-binary before recovery. See the [key-by-key restore classification](../technical/architecture/subsystems/backup/README.md#global-key-lifetimes-en-1415).
+binary before recovery. See the [key-by-key restore classification](../technical/architecture/subsystems/backup/README.md#global-key-lifetimes).
 
 
 ### Sequence Diagram
@@ -492,7 +492,9 @@ Calls `RestoreService.FinalizeRestore` (unary). This commits the staged backup a
 
 `FinalizeRestore` does not run Checker. A completed download verifies checkpoint
 format, confined paths, file sizes, and SHA-256, and finalization requires the
-source persisted config to be present. These checks do not prove audit-chain or
+source persisted config to be present at storage schema 4. A staged checkpoint
+from an earlier schema is rejected before preparation or publication; its
+staging bytes remain available for diagnosis. These checks do not prove audit-chain or
 business consistency. The `ValidateRestore` RPC, its messages, and the CLI
 command have been removed under the RC.6 wire exception. An older restore-mode
 server can still require validation; complete its restore or replace it before

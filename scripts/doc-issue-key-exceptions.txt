@@ -1,0 +1,78 @@
+# Historical traceability only. Each repeated key allows one occurrence in that file.
+docs/drafts/README.md	EN-1288 EN-1406 EN-1532 EN-1545 EN-1545 EN-1945
+docs/drafts/advanced-read-queries.md	EN-1945
+docs/drafts/apply-simulation-rfc.md	EN-1288 EN-1288 EN-1288 EN-1288 EN-1288 EN-1288 EN-1288 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1406 EN-1521 EN-1521 EN-1532 EN-1532 EN-1532 EN-1532 EN-1532 EN-1532 EN-1545 EN-1545 EN-1545
+docs/drafts/prepared-queries.md	EN-1945
+docs/ops/backup-restore.md	EN-2001 EN-2060
+docs/ops/cli.md	EN-1511 EN-1511 EN-1549 EN-1549 EN-1859
+docs/ops/cluster-operations.md	EN-1080 EN-1436 EN-2738
+docs/ops/deployment.md	EN-1080 EN-1379 EN-1536 EN-1558 EN-1588 EN-1851 EN-1851 EN-2045 EN-2061 EN-2738
+docs/ops/upgrades.md	EN-2012 EN-2012 EN-2941
+docs/technical/adr/0003-json-toolchain-v2.md	EN-1752 EN-1752 EN-1779 EN-1779 EN-1779 EN-1779 EN-1792 EN-1792 EN-1795 EN-1795
+docs/technical/adr/evidence/sonic-1.15.3.md	EN-2779
+docs/technical/agent-reference-legacy.md	EN-1323 EN-1323 EN-1334 EN-1334 EN-1420 EN-1422 EN-1458 EN-1514 EN-1515 EN-1558 EN-1945 EN-2011
+docs/technical/architecture/audit-vs-technical-state.md	EN-1323 EN-1323 EN-1323 EN-1323 EN-1334 EN-1513 EN-1513 EN-1514 EN-1514 EN-1515 EN-1550 EN-1558 EN-1854
+docs/technical/architecture/core/plan-intent-verification.md	EN-1242
+docs/technical/architecture/data-flows.md	EN-1946
+docs/technical/architecture/primitives/uint256-wire-format.md	EN-3332
+docs/technical/architecture/subsystems/admission/README.md	EN-1873 EN-1945
+docs/technical/architecture/subsystems/admission/idempotency.md	EN-1557 EN-1557 EN-1557
+docs/technical/architecture/subsystems/admission/metadata-limits.md	EN-2105
+docs/technical/architecture/subsystems/admission/signing.md	EN-2011
+docs/technical/architecture/subsystems/api/README.md	EN-1851 EN-2905
+docs/technical/architecture/subsystems/api/grpc-api.md	EN-1851 EN-2212
+docs/technical/architecture/subsystems/api/http-api.md	EN-1481 EN-1508 EN-1549 EN-1622 EN-1634 EN-1636 EN-1790 EN-1946 EN-2081 EN-2685 EN-2781 EN-2905
+docs/technical/architecture/subsystems/api/ledger-info.md	EN-1632 EN-1632 EN-1634 EN-1635
+docs/technical/architecture/subsystems/api/protocol-compatibility.md	EN-1568 EN-1623 EN-1635 EN-1771 EN-1851 EN-1851 EN-1851 EN-2009 EN-2780 EN-2946 EN-3153 EN-3332 EN-3426
+docs/technical/architecture/subsystems/attributes/bloom.md	EN-1321
+docs/technical/architecture/subsystems/checker/README.md	EN-1323 EN-1323 EN-1513 EN-1514 EN-1514 EN-1515 EN-1550 EN-1860
+docs/technical/architecture/subsystems/checker/audit-chain.md	EN-1323 EN-1424 EN-1513 EN-1514 EN-1526 EN-1550
+docs/technical/architecture/subsystems/checker/checker.md	EN-1323 EN-1323 EN-1514 EN-1514 EN-1515 EN-1526 EN-1550 EN-1854 EN-2011
+docs/technical/architecture/subsystems/consensus/capabilities.md	EN-2012 EN-2915 EN-3332 EN-3381 EN-3393 EN-3436 EN-3444
+docs/technical/architecture/subsystems/consensus/raft-consensus.md	EN-1925 EN-1946 EN-1986
+docs/technical/architecture/subsystems/consensus/removed-member-registry.md	EN-1045 EN-1045 EN-1045 EN-1045 EN-1045 EN-1045 EN-1413 EN-1413 EN-1413 EN-1413 EN-1413 EN-1436 EN-1436 EN-1436 EN-1436 EN-1436
+docs/technical/architecture/subsystems/events-mirror/mirror.md	EN-1513 EN-1773 EN-1776 EN-1963 EN-2024 EN-2070 EN-2070
+docs/technical/architecture/subsystems/fsm/deterministic-fsm.md	EN-1235 EN-1406 EN-1797 EN-1860
+docs/technical/architecture/subsystems/fsm/preload.md	EN-1558
+docs/technical/architecture/subsystems/fsm/skippable-orders.md	EN-1356
+docs/technical/architecture/subsystems/indexer/indexer.md	EN-1323 EN-1514 EN-1724 EN-1724 EN-1771 EN-1946 EN-1957
+docs/technical/architecture/subsystems/indexer/indexes.md	EN-1323 EN-1514 EN-1724 EN-1987 EN-1987 EN-2009 EN-2009
+docs/technical/architecture/subsystems/indexer/operator-ownership.md	EN-2002 EN-2009
+docs/technical/architecture/subsystems/monitoring/README.md	EN-1588
+docs/technical/architecture/subsystems/monitoring/trace-sampling.md	EN-1588 EN-1588 EN-1588
+docs/technical/architecture/subsystems/read-path/iterator-seek-contract.md	EN-1597 EN-1597 EN-1965 EN-1966
+docs/technical/architecture/subsystems/read-path/prepared-queries.md	EN-1321 EN-1321 EN-1321 EN-1465 EN-1503 EN-1503 EN-1597 EN-1954
+docs/technical/architecture/subsystems/read-path/query-checkpoints.md	EN-1460 EN-1771 EN-1954 EN-1954
+docs/technical/architecture/subsystems/read-path/query-filter.md	EN-1465 EN-1541 EN-1542 EN-1544 EN-1549
+docs/technical/architecture/subsystems/read-path/query-pipeline.md	EN-1597 EN-1946 EN-1966 EN-1966
+docs/technical/architecture/subsystems/read-path/query-profile.md	EN-1859 EN-1859 EN-1859
+docs/technical/architecture/subsystems/storage/storage.md	EN-1501 EN-1527 EN-1925 EN-1940
+docs/technical/architecture/subsystems/usage/counters.md	EN-1420 EN-1422
+docs/technical/architecture/subsystems/usage/usagebuilder.md	EN-1946 EN-1953
+docs/technical/audits/api-boundary-contracts.json	EN-1634 EN-1980 EN-2685 EN-2686 EN-2780 EN-2781 EN-2905
+docs/technical/audits/api-boundary-contracts.md	EN-1634 EN-1790 EN-1829 EN-1926 EN-1954 EN-1980 EN-2212 EN-2685 EN-2686 EN-2686 EN-2780 EN-2781 EN-2782 EN-2783 EN-2905
+docs/technical/audits/authentication-authorization-boundaries.json	EN-1632 EN-1926 EN-1926 EN-1926 EN-1950 EN-1954 EN-1955 EN-1955 EN-2918 EN-3232
+docs/technical/audits/authentication-authorization-boundaries.md	EN-1250 EN-1417 EN-1417 EN-1506 EN-1632 EN-1632 EN-1632 EN-1634 EN-1634 EN-1635 EN-1635 EN-1926 EN-1926 EN-1926 EN-1950 EN-1954 EN-1954 EN-1954 EN-1955 EN-1955 EN-2035 EN-2686
+docs/technical/audits/configuration-startup-contracts.json	EN-2918 EN-2923 EN-2923 EN-3232
+docs/technical/audits/configuration-startup-contracts.md	EN-1999 EN-2002 EN-2479 EN-2923 EN-3232
+docs/technical/audits/event-delivery-contracts.md	EN-1285 EN-1318 EN-1632 EN-1632 EN-1634 EN-1790 EN-1796 EN-636 EN-636
+docs/technical/audits/feature-removal-residue.json	EN-1945 EN-1952
+docs/technical/audits/filesystem-confinement-contracts.md	EN-1633 EN-1633 EN-1960 EN-1960 EN-1961 EN-1961
+docs/technical/audits/fsm-determinism-cache-coverage.md	EN-2479 EN-2601 EN-2686
+docs/technical/audits/idempotency-retries-partial-failures.json	EN-3286
+docs/technical/audits/idempotency-retries-partial-failures.md	EN-1627 EN-2212 EN-2601 EN-2686 EN-3286
+docs/technical/audits/integrity-verifier-soundness.md	EN-1323 EN-1458 EN-1513 EN-1514 EN-1515 EN-1526 EN-1550 EN-1827 EN-1827 EN-1854 EN-1860 EN-1903 EN-1945 EN-2479 EN-2686 EN-3236 EN-3237
+docs/technical/audits/mirror-ingestion-contracts.json	EN-1513 EN-1550 EN-1773 EN-1776 EN-1854 EN-1997
+docs/technical/audits/mirror-ingestion-contracts.md	EN-1251 EN-1251 EN-1513 EN-1513 EN-1550 EN-1550 EN-1632 EN-1634 EN-1634 EN-1635 EN-1635 EN-1773 EN-1773 EN-1776 EN-1776 EN-1829 EN-1854 EN-1854 EN-1954 EN-1997 EN-1997 EN-1997
+docs/technical/audits/operator-reconciliation-durability.json	EN-2061 EN-3230
+docs/technical/audits/operator-reconciliation-durability.md	EN-2061 EN-3230
+docs/technical/audits/read-consistency-projections.json	EN-2780
+docs/technical/audits/read-consistency-projections.md	EN-2780
+docs/technical/audits/runtime-health-admission-contracts.md	EN-2479
+docs/technical/audits/sensitive-data-exposure-boundaries.json	EN-2061
+docs/technical/audits/sensitive-data-exposure-boundaries.md	EN-1632 EN-1634 EN-1634 EN-1635 EN-2060 EN-2061 EN-2479 EN-2780
+docs/technical/contributing/api-comparison.md	EN-1323 EN-1506 EN-1511 EN-1540 EN-1544 EN-1544 EN-1549 EN-1549 EN-1634 EN-1635 EN-1790 EN-1829 EN-1851 EN-1946 EN-1954 EN-2081 EN-2685 EN-2685 EN-2780 EN-2781 EN-2783 EN-2905
+docs/technical/contributing/numscript.md	EN-1334 EN-1406
+docs/technical/contributing/product-technical-traceability.md	EN-1946
+docs/technical/contributing/protobuf.md	EN-1504 EN-1771
+docs/technical/contributing/testing.md	EN-1627 EN-1784 EN-1784

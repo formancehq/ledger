@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+recipe=${1:-}
+case "$recipe" in
+    generate-proto)
+        label=Protobuf
+        outputs=(
+            ':(glob)internal/proto/**/*.pb.go'
+            ':(glob)internal/proto/**/*.pb.json.go'
+            ':(glob)internal/proto/**/*_ledger_log_category_gen.go'
+        )
+        ;;
+    test-dashboards)
+        label=Dashboard
+        outputs=(':(glob)misc/devenv/monitoring-dashboards/config/dashboards/**/*.json')
+        ;;
+    *)
+        printf 'Unsupported Git hook generation recipe: %s\n' "$recipe" >&2
+        exit 2
+        ;;
+esac
+
+# pre-commit stashes unstaged edits to tracked files, but untracked files
+# stay in place. Check before the recipe can remove or overwrite them.
+untracked=$(git ls-files --others -- "${outputs[@]}")
+if [[ -n "$untracked" ]]; then
+    printf 'Refusing to overwrite untracked generated files before %s. Review and stage or move them:\n%s\n' "$recipe" "$untracked" >&2
+    exit 1
+fi
+
+just "$recipe"
+
+# pre-commit already detects changes to tracked files. Check new outputs too,
+# including files matched by local Git ignore rules.
+untracked=$(git ls-files --others -- "${outputs[@]}")
+if [[ -n "$untracked" ]]; then
+    printf '%s generation left untracked files. Review and stage them before committing:\n%s\n' "$label" "$untracked" >&2
+    exit 1
+fi

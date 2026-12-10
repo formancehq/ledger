@@ -7,6 +7,11 @@ under a destination namespace (`bucket-id`). Each successful backup replaces the
 current manifest. A destination has one current restore point; Kubernetes
 `BackupRun` retention does not retain object-store history.
 
+Schema-4 restore finalization requires a schema-4 persisted configuration in
+the staged checkpoint. It rejects older checkpoints before preparing or
+publishing them; older signed proofs cannot be replayed under the new audit
+hash format.
+
 The leader proposes a `BackupOrder.Start` through Raft before it starts work.
 The FSM reserves a destination slot keyed by `CanonicalDestinationKey`; another
 backup of the same destination is rejected. The leader cancels its executor on
@@ -75,10 +80,19 @@ new genesis boundary (or 1 for a genesis checkpoint). Query-checkpoint rows
 are marked as restored because their physical read-index directories are not
 part of this backup. The `RESTORED` marker instructs the new node to recover
 FSM counters from Pebble and create a new Raft WAL snapshot at that boundary.
+Both finalization paths place the checkpoint, sync the marker contents, rename
+the marker into place, and sync the data directory before reporting success.
+After a failure before the rename they try to remove the unpublished
+checkpoint. After a directory sync failure they return an error and retain the
+marker and its checkpoint. On restart, normal startup refuses an unmarked seed
+checkpoint before opening it. It also checks the schema in existing markers
+and refuses to persist a new configuration if a previous boot copied the
+seed checkpoint to the live directory but left neither a marker nor a
+persisted configuration.
 Joiners therefore receive checkpoint sync instead of replaying source-domain
 entries onto an empty store. The per-replica read store is rebuilt locally.
 
-### Global key lifetimes (EN-1415)
+### Global key lifetimes
 
 Cross-cluster preparation classifies the checkpoint's Pebble zones as follows:
 

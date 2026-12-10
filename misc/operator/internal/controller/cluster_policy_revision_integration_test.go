@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -125,14 +124,8 @@ func TestClusterPolicyRevisionAdmission(t *testing.T) {
 			require.NoError(t, k8sClient.Create(ctx, cluster))
 
 			key := client.ObjectKeyFromObject(cluster)
-			err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-				var current ledgerv1alpha1.Cluster
-				if err := k8sClient.Get(ctx, key, &current); err != nil {
-					return err
-				}
+			err := updateCluster(key, func(current *ledgerv1alpha1.Cluster) {
 				tc.mutate(&current.Spec)
-
-				return k8sClient.Update(ctx, &current)
 			})
 
 			if tc.reject == "" {

@@ -130,14 +130,14 @@ cache cleanup.
 ### golangci-lint cross-worktree safety
 
 `just lint` runs `gosec` through the shared golangci-lint configuration for the
-root module, the operator, and the Antithesis model workload.
+root module, the `scripts` module, the operator, and the Antithesis model workload.
 For a proven false positive, use a rule-specific `#nosec` annotation and explain
 the relevant bound or source of the data. The root module exempts selected
 rules for fixture permissions, paths, subprocesses, conversions, and random
 data. Checks for embedded credentials, array bounds, and tainted inputs still run on tests.
 
-The development shell provides golangci-lint `v2.15.0+sylr.3` through
-`flake.lock`. Identical packages
+The development shell provides golangci-lint `v2.16.0`, pinned in
+`flake.nix` to the upstream release archive checksums. Identical packages
 share cache entries across worktrees; current-module issue positions are stored
 relative to the module and rebased to the consuming checkout on load. A
 payload-format salt excludes the unsafe v2.12.2 entries, which stored absolute
@@ -219,16 +219,34 @@ seeding and per-run copying are not part of this threat model; ordinary shared
 ## Command hierarchy
 
 `bash scripts/agent-check` is the fast baseline. It checks repository
-invariants, compiles the root module, and checks tracked and untracked diff
-whitespace. Compilation uses `go list -export ./...`, which compiles and
+invariants, compiles the root module, and checks whitespace in tracked changes
+relative to `HEAD` and in untracked files. Compilation uses
+`go list -export ./...`, which compiles and
 type-checks every package through `GOCACHE` without linking. `go build ./...`
 re-linked the eight main packages on every run (about 10s warm versus 1.1s);
 the CI `Build` job still links the binaries. It does not run the full pre-commit recipe or unit suite.
 
 `AI_REVIEW_BASE_SHA=<sha> bash scripts/agent-check-pr` is the normal PR path.
-It classifies the exact base-to-worktree diff, runs the straightforward
-pre-commit recipe only when Go/generated/tooling inputs are involved, runs the
-baseline, and adds focused race or affected subsystem tests.
+It classifies the exact base-to-worktree diff, runs the baseline, and adds
+normalization and focused tests based on the paths that changed. For ordinary
+Go additions and edits under `cmd/` and `internal/`, it runs `just
+fuzz-inventory-check generate tidy lint` and race tests for the changed
+packages. Go generation stays module-wide because generators can read source
+from other packages. HTTP paths still select Schemathesis. The focused Go path
+adds dashboard checks only when the diff also includes dashboard inputs or
+outputs. Schema, operator, toolchain, shared interfaces, and other paths that
+already require broader validation keep those checks.
+Dashboard Jsonnet inputs and rendered dashboards select `test-dashboards` plus
+the baseline when no other change requires full normalization. A mixed diff
+that requires `just pre-commit` gets the dashboard checks through that recipe.
+
+In run mode it also checks committed whitespace from the merge base of the
+review base and `HEAD` to `HEAD`, including when the worktree is clean.
+If Git fails to list tracked changes or untracked paths, the selector exits
+with Git's exit status before it lists or runs any gates.
+When a diff selects both tooling tests and focused Go package tests, the
+targeted path runs both with the race detector. The full fallback runs the
+complete root-module and `scripts` module race suites.
 Changes under `tools/` select pre-commit. That recipe runs tests for the
 `protoc-gen-reader`, `protoc-gen-rpcauth`, and `buf-plugin-ledger` nested Go
 modules in the pinned Nix environment. The baseline inventory gate checks that
@@ -250,8 +268,9 @@ before publication, it checks the selected base again. It refuses to push if
 the remote base advanced or the PR base branch or SHA changed.
 
 `bash scripts/agent-check-full` is the explicit broad fallback. It runs full
-normalization, the baseline, and the complete root-module race suite. It is not
-the default validation path.
+normalization, the baseline, the complete root-module race suite, the `scripts`
+module race suite (`just test-scripts`), and the tagged Antithesis unit suite
+(`just test-antithesis-unit`). It is not the default validation path.
 
 The selector intentionally stays small. Unknown inputs, dependency/toolchain
 changes, protobuf/generated surfaces, shared public types, and production Go
@@ -269,6 +288,8 @@ graph or generated-output dependency engine.
 | Scenarios | `LOCAL_WHEN_AFFECTED` for scenario/Numscript paths; otherwise CI |
 | Schemathesis | `LOCAL_WHEN_AFFECTED` for HTTP/OpenAPI paths; otherwise CI |
 | Operator tests | `LOCAL_WHEN_AFFECTED` for operator paths; otherwise CI |
+| Scripts module tests (`just test-scripts`) | `LOCAL_WHEN_AFFECTED` for tooling/script paths; otherwise CI (`Tests-Scripts`) |
+| Antithesis unit tests (`just test-antithesis-unit`) | `LOCAL_WHEN_AFFECTED` for oracle/numscriptgen/harness paths; otherwise CI (`Tests-Antithesis-Unit`) |
 | Full root race suite and coverage | `CI_ONLY`, except explicit high-risk fallback |
 | Three-node model run and Antithesis workload | `CI_ONLY` or explicit diagnosis |
 | Active fuzzing and broad optional-tag suites | `CI_ONLY` or explicit diagnosis |

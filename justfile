@@ -1,11 +1,14 @@
 set dotenv-load
 
-pre-commit: test-go-test-results fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
+pre-commit: doc-issue-keys-check test-go-test-results fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
 pc: pre-commit
+
+doc-issue-keys-check:
+    bash scripts/check-repo-invariants --doc-issue-keys
 
 # Compare the service contract with the current PR or merge-queue target.
 check-protocol-version:
-    go run ./scripts/checkprotocolversion --base "$PROTOCOL_BASE_SHA" --base-ref "${PROTOCOL_BASE_REF:-}"
+    go -C scripts run ./checkprotocolversion --base "$PROTOCOL_BASE_SHA" --base-ref "${PROTOCOL_BASE_REF:-}"
 
 # Run the advisory OCR review from the checked-out, trusted base.
 review-proto base head:
@@ -19,10 +22,18 @@ generate-dashboards:
     #!/usr/bin/env bash
     set -euo pipefail
     cd misc/devenv/monitoring-dashboards
-    if [ ! -d jsonnet/vendor ]; then
-        echo "==> jb install (fetching grafonnet)"
-        (cd jsonnet && jb install)
-    fi
+    (
+        cd jsonnet
+        installed=vendor/.ledger-inputs
+        if ! cmp -s jsonnetfile.json "$installed/jsonnetfile.json" ||
+            ! cmp -s jsonnetfile.lock.json "$installed/jsonnetfile.lock.json"; then
+            echo "==> jb install (fetching grafonnet)"
+            rm -rf vendor
+            jb install
+            mkdir -p "$installed"
+            cp jsonnetfile.json jsonnetfile.lock.json "$installed/"
+        fi
+    )
     echo "==> jsonnet -m config/dashboards jsonnet/main.jsonnet"
     rm -f config/dashboards/ledger-metrics*.json
     jsonnet -m config/dashboards -J jsonnet/vendor jsonnet/main.jsonnet
@@ -34,19 +45,22 @@ test-dashboards: generate-dashboards
 lint:
     #!/usr/bin/env bash
     set -euo pipefail
+    bash scripts/check-repo-invariants --testify-callbacks
     # golangci-lint otherwise takes a lock in $TMPDIR and fails after 5s when
     # another run holds it. Validation shares one TMPDIR across concurrent
     # worktrees, and the shared lint cache is safe for parallel runners.
     # Limit root analysis workers to fit the 4-vCPU Dirty runner's memory.
     echo "==> golangci-lint (.)"
-    golangci-lint run --allow-parallel-runners --concurrency 1 --fix --build-tags it,local,enable_antithesis_sdk,{{all_tags}} --timeout 20m
+    golangci-lint run --allow-parallel-runners --concurrency 1 --fix --build-tags it,local,antithesis,enable_antithesis_sdk,{{all_tags}} --timeout 20m
+    echo "==> golangci-lint (scripts)"
+    (cd scripts && golangci-lint run --allow-parallel-runners --fix --timeout 5m)
     echo "==> golangci-lint (operator)"
     (cd misc/operator && golangci-lint run --allow-parallel-runners --fix --timeout 5m)
     echo "==> golangci-lint (model workload)"
     (cd tests/antithesis/workload && golangci-lint run --allow-parallel-runners --fix --build-tags enable_antithesis_sdk --timeout 5m)
 
 # Go modules kept tidy by `just tidy` (and checked by the Dirty CI job).
-tidy_modules := ". misc/operator tests/antithesis/workload tests/perf"
+tidy_modules := ". scripts misc/operator tests/antithesis/workload tests/perf"
 
 tidy:
     #!/usr/bin/env bash
@@ -466,7 +480,7 @@ test-reader-generator:
 # Initial-layout conventions for new protobuf types via the buf check plugin
 # in tools/buf-plugin-ledger; existing types retain their published numbers.
 lint-proto:
-    go run ./scripts/lintproto
+    go -C scripts run ./lintproto
 
 test-buf-plugin:
     go -C tools/buf-plugin-ledger test -race ./...
@@ -646,6 +660,14 @@ test-sdk-bigint:
 # Summarize test outcomes from attempt-specific GitHub Actions artifacts.
 go-test-flakes directory attempt:
     python3 scripts/go-test-results.py report "{{directory}}" "{{attempt}}"
+
+# Run the Antithesis oracle, numscriptgen, and harness unit tests.
+test-antithesis-unit:
+    python3 scripts/go-test-results.py capture antithesis-unit go test -race -tags antithesis ./tests/oracle/... ./tests/numscriptgen/... ./tests/antithesis
+
+# Run the repository scripts module tests with race detection.
+test-scripts:
+    python3 scripts/go-test-results.py capture scripts go -C scripts test -race ./... -timeout 10m
 
 # Run the instrumented workload tests with the CI test outcome recorder.
 test-antithesis-workload:

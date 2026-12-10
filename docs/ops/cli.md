@@ -1779,7 +1779,7 @@ ledgerctl transactions revert 42 --ledger my-ledger -y
 # Add metadata to the revert transaction
 ledgerctl transactions revert 42 --ledger my-ledger \
   --metadata reason="customer refund" \
-  --metadata ticket="JIRA-123"
+  --metadata ticket="refund-review"
 
 # Interactive mode (will prompt for transaction ID)
 ledgerctl transactions revert --ledger my-ledger
@@ -1812,7 +1812,7 @@ ledgerctl transactions set-metadata [transaction-id] [flags]
 ledgerctl transactions set-metadata 42 --ledger my-ledger --metadata status=processed
 
 # Set multiple metadata
-ledgerctl tx sm 42 -m reason="refund" -m ticket=JIRA-123 --ledger my-ledger
+ledgerctl tx sm 42 -m reason="refund" -m ticket=refund-review --ledger my-ledger
 
 # Interactive mode (will prompt for metadata)
 ledgerctl transactions set-metadata 42 --ledger my-ledger
@@ -2413,7 +2413,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket <bucket> --data-dir /path/to/d
 1. Rejects a `RESTORED` marker, live database or incompatible checkpoint layout; reclaims a lone unmarked `checkpoints/0` left by interrupted finalization.
 2. Creates or opens the selected data directory, rejects a symlink or non-directory at `restore-staging/`, removes any old real staging directory through the data-directory root, then creates a fresh staging directory. Downloads checkpoint files sequentially through rooted filesystem operations. Rejects non-local manifest filenames and symlink escapes. Each filename is checked before its parent directories are created or its object is read; file size and sha256 verification still apply.
 3. Rejects manifests with legacy exports or cluster-policy overrides; the checkpoint already contains the complete persisted state
-4. Opens the staging as a read-only Pebble database, requires a readable source persisted config, and displays a preview (ledger count, timestamps). This does not verify business integrity
+4. Opens the staging as a read-only Pebble database, requires a readable source persisted config with storage schema 4, and displays a preview (ledger count, timestamps). Earlier signing schemas are rejected before preparation; this does not verify business integrity
 5. Prompts for confirmation (unless `--yes`)
 6. Clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index as the destination genesis boundary (fallback 1 for a genesis checkpoint). Global business and governance state and the attribute zone remain intact
 7. Hard-links staging to `checkpoints/0`, writes `RESTORED` marker
@@ -4327,7 +4327,6 @@ Tune the Pebble (LSM-tree) storage engine. Size flags accept Kubernetes-style qu
 | `--pebble-wal-bytes-per-sync` | ByteSize | `1Mi` | WAL bytes written before sync |
 | `--pebble-max-concurrent-compactions` | int | `2` | Maximum concurrent compactions |
 | `--pebble-wal-min-sync-interval` | duration | `0` | Minimum interval between WAL syncs (0 = immediate) |
-| `--pebble-disable-wal` | bool | `false` | Disable WAL entirely (WARNING: risks data loss) |
 | `--pebble-max-checkpoints` | int | `10` | Maximum number of Pebble checkpoints to keep |
 | `--pebble-wal-failover-dir` | string | _(empty)_ | Secondary WAL directory for automatic failover on primary disk latency spikes. Set to a path on a different volume for best results. |
 | `--pebble-compression` | string | `fastest,...,fast,fast,balanced` | Per-level compression L0-L6, comma-separated (`none\|snappy\|zstd\|fastest\|fast\|balanced\|good\|default`) |
@@ -5241,7 +5240,7 @@ are reserved and rejected at admission.
 Ordinary names such as `orders` are unchanged. Update exact consumer filters,
 stream subjects and NATS permissions for encoded names; a dotted name is now
 one token, not a subject hierarchy. Payloads retain the original ledger name.
-See the [NATS routing contract](../technical/architecture/subsystems/events-mirror/events.md#nats-ledger-name-routing-en-2023)
+See the [NATS routing contract](../technical/architecture/subsystems/events-mirror/events.md#nats-ledger-name-routing)
 for examples and wildcard behavior.
 
 ```bash
@@ -5623,7 +5622,7 @@ ledgerctl query-checkpoint get-schedule
 
 The standalone `scripts/clickhouse-account-metadata` utility reads the migration's
 JSONEachRow export from stdin and writes converted rows to stdout. Run it with
-`nix develop --command go run ./scripts/clickhouse-account-metadata` from the
+`nix develop --command go -C scripts run ./clickhouse-account-metadata` from the
 repository root. It exits nonzero on invalid input or an output error; discard
 partial output after any failure. It does not connect to ClickHouse.
 Follow the complete [migration procedure](clickhouse-account-metadata.md),

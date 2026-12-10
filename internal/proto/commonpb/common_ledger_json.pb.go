@@ -3,6 +3,10 @@
 
 package commonpb
 
+import (
+	signaturepb "github.com/formancehq/ledger/v3/internal/proto/signaturepb"
+)
+
 import jsonv2 "encoding/json/v2"
 
 func (x *NullValue) MarshalJSON() ([]byte, error) {
@@ -186,10 +190,19 @@ func (x *RegisteredSigningKeyLog) MarshalJSON() ([]byte, error) {
 		KeyId       string `json:"keyId"`
 		PublicKey   []byte `json:"publicKey"`
 		ParentKeyId string `json:"parentKeyId"`
+		Algorithm   any    `json:"algorithm"`
 	}{
 		KeyId:       x.KeyId,
 		PublicKey:   x.PublicKey,
 		ParentKeyId: x.ParentKeyId,
+		Algorithm: func() any {
+			switch x.Algorithm {
+			case signaturepb.Algorithm_ALGORITHM_ED25519:
+				return "ALGORITHM_ED25519"
+			default:
+				return int32(x.Algorithm)
+			}
+		}(),
 	})
 }
 
@@ -213,10 +226,19 @@ func (x *SigningKey) MarshalJSON() ([]byte, error) {
 		KeyId       string `json:"keyId"`
 		PublicKey   []byte `json:"publicKey"`
 		ParentKeyId string `json:"parentKeyId"`
+		Algorithm   any    `json:"algorithm"`
 	}{
 		KeyId:       x.KeyId,
 		PublicKey:   x.PublicKey,
 		ParentKeyId: x.ParentKeyId,
+		Algorithm: func() any {
+			switch x.Algorithm {
+			case signaturepb.Algorithm_ALGORITHM_ED25519:
+				return "ALGORITHM_ED25519"
+			default:
+				return int32(x.Algorithm)
+			}
+		}(),
 	})
 }
 

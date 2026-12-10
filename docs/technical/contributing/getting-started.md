@@ -40,14 +40,14 @@ Add a tool to `ci` only when a workflow step, or a recipe or script that a workf
 Go uses the upstream `go_1_27` package from the locked stable `nixpkgs` input,
 so CI can reuse its binary cache instead of rebuilding an imported compiler
 recipe. Mockgen uses the same Go 1.27 builder so it can load the root module.
-The `sylr-nur` input provides golangci-lint
-`v2.15.0+sylr.3`, a fork of 2.15.0 built with Go 1.27 and a newer
-`golang.org/x/tools`. Nix fetches the fork's prebuilt release binary, so the
-linter is never compiled locally or in CI.
+Both flakes install golangci-lint `v2.16.0`, built with Go 1.27, from the
+upstream GitHub release archives. Each flake pins the version and the
+per-platform SHA-256 from the release's `checksums.txt`, so the linter is
+never compiled locally or in CI. To upgrade, change `golangciLintVersion` and
+the three hashes in both `flake.nix` and `misc/operator/flake.nix`.
 The locked stable input provides 2.12.2, whose shared-cache behavior is unsafe
 across worktrees; see [local validation](local-validation.md#golangci-lint-cross-worktree-safety).
-The fork publishes no Intel macOS binary, so neither flake supports
-`x86_64-darwin`. Mockgen retains its Go 1.27 builder and
+Neither flake supports `x86_64-darwin`. Mockgen retains its Go 1.27 builder and
 can still require compilation when its store path is absent from the cache.
 Updating stable also updates the other tools selected from that input; check
 generated outputs with `just pre-commit`. The unstable and NUR inputs remain
@@ -138,6 +138,18 @@ force-with-lease procedure.
 The PR command selects applicable normalization and focused tests from the
 exact diff. Use `bash scripts/agent-check-full` only as an explicit broad
 fallback. See [Local validation](local-validation.md).
+
+Use a descriptive name for a change in repository documentation; keep ticket
+references in the PR or tracker. The repository invariant checker scans text
+files under `docs/` for the configured tracker prefixes. It reports the file,
+line, and column. The scan includes examples and links. Changelogs named
+`CHANGELOG.md` can retain ticket references for release history.
+
+The [historical exceptions](../../../scripts/doc-issue-key-exceptions.txt)
+allow only the recorded count of each key in each file. Remove the matching
+exception when cleaning up a historical reference. Architecture and decision
+record headings cannot reuse those exceptions. Run the focused check with
+`just doc-issue-keys-check`; `just pre-commit` runs it automatically.
 
 ## Dependency Injection with fx
 

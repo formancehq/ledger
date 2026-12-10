@@ -3,6 +3,14 @@
   "title": "Test reachability, effective execution, and validation enforcement",
   "purpose": "Determine whether each test, model, scenario, verifier, or executable invariant the repository relies on for engineering confidence is actually collected and reaches its intended assertions at an appropriate PR, merge, release, scheduled, or external/manual validation layer, and whether that layer is effectively enforced.",
   "paths": [
+    ".envrc",
+    ".pre-commit-config.yaml",
+    "flake.nix",
+    "scripts/git-hook-tool",
+    "scripts/git-hook-generate",
+    "scripts/install-git-hooks",
+    "scripts/agent-validation-env",
+    "scripts/agent-cache-contract",
     ".github/actions/**",
     ".github/workflows/**",
     "justfile",
@@ -14,6 +22,7 @@
     "scripts/agent-check-pr",
     "scripts/agent-just",
     "scripts/check-repo-invariants*",
+    "scripts/check-testify-callbacks*",
     "tests/**",
     "misc/operator/**",
     "misc/devenv/monitoring-dashboards/**"
@@ -67,6 +76,16 @@
     "trace Tests-Operator through operator-test-admission in the pinned operator-tests shell; confirm its integration tag and explicit test selector execute Ledger and BackupRun target admission, labeled BackupRun lost-response recovery and minimally admitted manual BackupRun association, and API-server/real-cache parent field selection against Kubernetes envtest with the race detector",
     "use go list -test and go test -list under the exact runner tag sets and package selectors to compare intended and effective Go collection without treating -coverpkg as execution",
     "render Just recipes and trace agent-check wrappers and GitHub workflow commands to map each source family to its effective package selectors, environment, trigger, and exit-status propagation",
+    "trace staged Jsonnet and generated dashboard changes through the Git commit hook, and base-to-worktree changes including deletions through agent-check-pr; verify that the dashboard recipe runs once when full normalization is selected and always runs in CI Dirty",
+    "run dashboard generation twice with unchanged dependency inputs and then change the lock and manifest separately; verify that only the changed inputs refresh the warm vendor directory and that the rendered JSON uses the refreshed dependency",
+    "commit Go and YAML fixtures and push to a local bare remote with installed hooks from a shell without direnv or the hook tools on PATH; confirm that local hooks load their pinned dependencies and propagate failures",
+    "install shared Git hooks in a primary checkout and commit from a linked worktree without a pre-commit configuration; verify that it can commit and that a configured worktree rejects newly generated untracked Protobuf files until they are staged",
+    "exercise both installed generation hooks with a preexisting untracked output; verify that they fail before generation and preserve the original bytes, then verify that new untracked outputs are reported after generation",
+    "run the installed Protobuf and dashboard hooks with unmanaged Go cache overrides; verify that their Go commands see Ledger's managed build and module caches",
+    "exercise the base-to-worktree selector on an ordinary Go edit, an HTTP Go edit, and a risky or mixed diff; verify that focused Go normalization keeps the fuzz inventory, package race tests, and applicable subsystem suites, and that CI Dirty retains all normalization recipes",
+    "trace a mixed diff that selects tooling and a root-module Go package through agent-check-pr; verify that the targeted route lists and runs both race checks and that the full fallback runs both the root-module and scripts module race suites",
+    "fail each Git path listing in agent-check-pr after it emits paths; verify that the selector propagates the Git exit status without listing or running gates",
+    "run agent-check-pr with a clean worktree and whitespace introduced by a candidate commit; verify that Git reports the changed line and that whitespace unchanged since the merge base does not block validation",
     "perform framework-native dry discovery or result inspection for Ginkgo, Schemathesis, Chainsaw, scenarios, operator envtest/e2e, dashboard tests, and Antithesis image template/driver layouts",
     "run tests/schemathesis/test_reporting.py with the pinned dependencies to verify that CLI NDJSON errors and check failures remain fatal after later successful scenarios, that absent or malformed reports and nonzero CLI exits fail, and that success requires EngineFinished plus an actual successful check in a ScenarioFinished recorder",
     "build the Antithesis workload compiler target with instrumentation and each supported driver filter so module replacement, go mod tidy, transitive root-package imports, and driver compilation are exercised together",
@@ -75,6 +94,8 @@
     "query GitHub workflow/check histories together with current rulesets, branch protection, and merge-queue configuration to build a job -> trigger -> status context -> enforced integration-event map",
     "map each relied-upon test family to source -> collector -> executed assertion -> result propagation -> validation layer -> enforcement, recording evidence both for and against suspected gaps",
     "evaluate the discovery logic for a convention-following new module, tagged test, fuzz target, framework spec, driver, scenario, or verifier to determine whether claimed exhaustive protection is automatic or fail-closed",
+    "trace the Testify callback check through just lint and the Dirty job's pre-commit recipe; verify that a fatal assertion on the enclosing test fails validation while using the callback's collector or running in its cleanup passes, and that polling started within a cleanup still checks its own callback",
+    "for Testify file discovery, verify that a link to a directory is skipped and a link to a regular test file with a fatal callback assertion fails validation at the linked path",
     "For typed trace sampling, follow Tests-Operator's operator-test-admission recipe into the nested Operator module with integration tags and the ^(TestLedgerAdmission|TestTraceSampling) selector. Confirm that both TestTraceSamplingAdmission and TestTraceSamplingReconcileConflictThenFix are collected alongside the existing Ledger target cases, using envtest assets; ordinary untagged Operator tests alone cannot execute these admission assertions."
   ]
 }
