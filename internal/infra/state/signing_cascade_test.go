@@ -391,6 +391,69 @@ func TestSigningCascadeFindsNewDescendantsInBatch(t *testing.T) {
 	require.Empty(t, runner.persistedKeyIDs())
 }
 
+// Strict create rejects a duplicate registration, but a key revoked earlier
+// in the batch can be registered again. The last accepted registration then
+// determines which subtree the cascade reaches.
+func TestSigningCascadeUsesEffectiveParentAfterInBatchRevocation(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		orders     func(first, last []byte) []*raftcmdpb.Order
+		persisted  []string
+		cascaded   []string
+		childLives bool
+	}{
+		{
+			name: "child moves outside revoked subtree",
+			orders: func(_, last []byte) []*raftcmdpb.Order {
+				return []*raftcmdpb.Order{revokeOrder("C", false), registerOrder("C", last, "other"), revokeOrder("P", true)}
+			},
+			persisted: []string{"other", "C"}, cascaded: []string{"sibling"}, childLives: true,
+		},
+		{
+			name: "child moves under another descendant",
+			orders: func(_, last []byte) []*raftcmdpb.Order {
+				return []*raftcmdpb.Order{revokeOrder("C", false), registerOrder("C", last, "sibling"), revokeOrder("P", true)}
+			},
+			persisted: []string{"other"}, cascaded: []string{"sibling", "C"},
+		},
+		{
+			name: "last accepted registration wins",
+			orders: func(first, last []byte) []*raftcmdpb.Order {
+				return []*raftcmdpb.Order{
+					revokeOrder("C", false), registerOrder("C", first, "P"),
+					revokeOrder("C", false), registerOrder("C", last, "other"),
+					revokeOrder("P", true),
+				}
+			},
+			persisted: []string{"other", "C"}, cascaded: []string{"sibling"}, childLives: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			runner := newSigningBatchRunner(t)
+			parentPub, _ := signingKeypair(t)
+			otherPub, _ := signingKeypair(t)
+			siblingPub, _ := signingKeypair(t)
+			childPub, _ := signingKeypair(t)
+			firstPub, _ := signingKeypair(t)
+			lastPub, lastPriv := signingKeypair(t)
+			runner.commit(registerOrder("P", parentPub, ""))
+			runner.commit(registerOrder("other", otherPub, ""))
+			runner.commit(registerOrder("sibling", siblingPub, "P"))
+			runner.commit(registerOrder("C", childPub, "P"))
+
+			payloads := runner.commit(tc.orders(firstPub, lastPub)...)
+
+			require.ElementsMatch(t, tc.persisted, runner.persistedKeyIDs())
+			require.Equal(t, tc.cascaded, payloads[len(payloads)-1].GetRevokeSigningKey().GetCascadedKeyIds())
+			require.Equal(t, tc.childLives, runner.authenticates("C", lastPriv))
+		})
+	}
+}
+
 // Parent IDs are shape-checked but need not exist yet, so distinct keys can
 // form a cycle without re-registering an existing key. The cascade must visit
 // each key once and terminate in the current strict-create format.
