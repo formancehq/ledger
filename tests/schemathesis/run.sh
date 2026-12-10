@@ -21,7 +21,13 @@ SCHEMATHESIS_OPENAPI_PATH="${SCHEMATHESIS_OPENAPI_PATH:-$REPO_ROOT/openapi.yml}"
 HTTP_PORT=${HTTP_PORT:-9099}
 GRPC_PORT=${GRPC_PORT:-8899}
 RAFT_PORT=${RAFT_PORT:-7779}
-MAX_EXAMPLES=${MAX_EXAMPLES:-50}
+if [[ -n "${MAX_EXAMPLES:-}" ]]; then
+    :
+elif [[ -n "${CI:-}" ]]; then
+    MAX_EXAMPLES=50
+else
+    MAX_EXAMPLES=10
+fi
 SCHEMATHESIS_WORKERS=${SCHEMATHESIS_WORKERS:-1}
 
 TMPDIR=$(mktemp -d)
@@ -113,20 +119,32 @@ seed "transaction 2" -X POST "$API/test-ledger/transactions" \
 # to succeed, and a prior alice->bob spend leaves her short.
 seed "revert transaction 1" -X POST "$API/test-ledger/transactions/1/revert"
 
-# Set up Python venv and install deps if needed
-VENV_DIR="$SCRIPT_DIR/.venv"
-if [ ! -d "$VENV_DIR" ]; then
+# Set up Python venv and install deps only when the pinned requirements or
+# interpreter version changed. Share the venv under LEDGER_AI_CACHE_ROOT when
+# configured so fresh worktrees reuse it without reinstalling wheels.
+if [[ -n "${LEDGER_AI_CACHE_ROOT:-}" && -d "${LEDGER_AI_CACHE_ROOT}" && ! -L "${LEDGER_AI_CACHE_ROOT}" ]]; then
+    VENV_DIR="${LEDGER_AI_CACHE_ROOT}/schemathesis-venv"
+else
+    VENV_DIR="$SCRIPT_DIR/.venv"
+fi
+if [ ! -d "$VENV_DIR" ] || [ ! -x "$VENV_DIR/bin/python3" ]; then
     echo "==> Creating Python venv..."
     python3 -m venv "$VENV_DIR"
 fi
 # shellcheck disable=SC1091
 source "$VENV_DIR/bin/activate"
-# Install unconditionally: an `import schemathesis` guard would skip install when
-# a pre-existing .venv already has *some* version, silently bypassing the exact
-# pins in requirements.txt (defeating the reproducibility they exist for). pip is
-# a fast no-op when the pinned versions are already satisfied.
-echo "==> Installing/verifying pinned Schemathesis dependencies..."
-pip3 install -q -r "$SCRIPT_DIR/requirements.txt"
+req_stamp="$VENV_DIR/.ledger-requirements-sha"
+if command -v sha256sum >/dev/null 2>&1; then
+    want_req_sha=$({ python3 --version; cat "$SCRIPT_DIR/requirements.txt"; } | sha256sum | awk '{print $1}')
+else
+    want_req_sha=$({ python3 --version; cat "$SCRIPT_DIR/requirements.txt"; } | shasum -a 256 | awk '{print $1}')
+fi
+if [[ ! -f "$req_stamp" || "$(<"$req_stamp")" != "$want_req_sha" ]]; then
+    echo "==> Installing/verifying pinned Schemathesis dependencies..."
+    pip3 install -q -r "$SCRIPT_DIR/requirements.txt"
+    printf '%s\n' "$want_req_sha" >"$req_stamp.$$"
+    mv -f -- "$req_stamp.$$" "$req_stamp"
+fi
 
 echo "==> Verifying Schemathesis reporting and CLI integration..."
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \

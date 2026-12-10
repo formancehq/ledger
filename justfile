@@ -110,13 +110,16 @@ lint:
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     status=0
-    (echo "==> golangci-lint (.)"; golangci-lint run --allow-parallel-runners --fix --build-tags it,local,antithesis,enable_antithesis_sdk,{{all_tags}} --timeout 20m) >"$logs/root.log" 2>&1 &
+    run_lint() {
+        just --no-dotenv --justfile "{{justfile()}}" --working-directory "$PWD" "$1"
+    }
+    LEDGER_SKIP_TESTIFY_CALLBACKS=1 run_lint lint-root >"$logs/root.log" 2>&1 &
     pid_root=$!
-    (echo "==> golangci-lint (scripts)"; cd scripts && golangci-lint run --allow-parallel-runners --fix --timeout 5m) >"$logs/scripts.log" 2>&1 &
+    run_lint lint-scripts >"$logs/scripts.log" 2>&1 &
     pid_scripts=$!
-    (echo "==> golangci-lint (operator)"; cd misc/operator && golangci-lint run --allow-parallel-runners --fix --timeout 5m) >"$logs/operator.log" 2>&1 &
+    run_lint lint-operator >"$logs/operator.log" 2>&1 &
     pid_operator=$!
-    (echo "==> golangci-lint (model workload)"; cd tests/antithesis/workload && golangci-lint run --allow-parallel-runners --fix --build-tags enable_antithesis_sdk --timeout 5m) >"$logs/workload.log" 2>&1 &
+    run_lint lint-workload >"$logs/workload.log" 2>&1 &
     pid_workload=$!
     for item in "root:$pid_root" "scripts:$pid_scripts" "operator:$pid_operator" "workload:$pid_workload"; do
         name=${item%%:*}

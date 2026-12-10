@@ -112,6 +112,31 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race:./internal/adapter/http", "test-schemathesis"},
 		},
 		{
+			name:     "HTTP unit test skips Schemathesis",
+			paths:    []string{"internal/adapter/http/example_test.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race:./internal/adapter/http"},
+		},
+		{
+			name:     "business E2E test runs business suite only",
+			paths:    []string{"tests/e2e/business/accounts_test.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-e2e:./tests/e2e/business/..."},
+		},
+		{
+			name:     "cluster E2E test runs cluster suite only",
+			paths:    []string{"tests/e2e/cluster/raft_test.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-e2e-cluster-local"},
+		},
+		{
+			name:     "testserver change runs full E2E suite",
+			paths:    []string{"pkg/testserver/server.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-e2e-local"},
+		},
+		{
+			name:     "E2E helper keeps both light suites through the local runner",
+			paths:    []string{"tests/e2e/testutil/server.go"},
+			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-e2e-local"},
+		},
+		{
 			name:     "production and scenario behavior",
 			paths:    []string{"internal/domain/example.go", "tests/scenarios/example_test.go"},
 			expected: []string{"fuzz-inventory-check", "generate", "tidy-root", "lint-root", "agent-check", "test-race-rdeps:./internal/domain", "test-scenarios"},
@@ -135,12 +160,7 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "restore protocol",
 			paths:    []string{"misc/proto/restore.proto"},
-			expected: []string{"agent-check-full", "test-e2e-local", "protocol-revision", "proto-lint"},
-		},
-		{
-			name:     "E2E helper keeps both light suites through the local runner",
-			paths:    []string{"tests/e2e/testutil/server.go"},
-			expected: []string{"pre-commit", "agent-check", "test-e2e-local"},
+			expected: []string{"agent-check-full", "protocol-revision", "proto-lint"},
 		},
 		{
 			name: "buf plugin",
@@ -152,7 +172,7 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "Raft protocol change requires capability contract",
 			paths:    []string{"misc/proto/common.proto"},
-			expected: []string{"agent-check-full", "test-e2e-local", "protocol-revision", "proto-lint", "capability-contract"},
+			expected: []string{"agent-check-full", "protocol-revision", "proto-lint", "capability-contract"},
 		},
 		{
 			name:     "FSM behavior change uses reverse deps and capability contract",
@@ -175,9 +195,14 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			expected: []string{"agent-check"},
 		},
 		{
-			name:     "pre-commit config tests tooling without full root suite",
+			name:     "pre-commit config tests githooks without full root suite",
 			paths:    []string{".pre-commit-config.yaml"},
-			expected: []string{"agent-check", "test-tooling"},
+			expected: []string{"agent-check", "test-tooling:./githooks"},
+		},
+		{
+			name:     "single script change scopes scripts tests",
+			paths:    []string{"scripts/agent-push"},
+			expected: []string{"test-go-test-results", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling:./agentpush"},
 		},
 		{
 			name:     "perf module uses dedicated tidy and test gate",

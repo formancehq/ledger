@@ -79,6 +79,8 @@ needs_perf_norm=false
 needs_full=false
 needs_tooling=false
 needs_e2e=false
+needs_e2e_business=false
+needs_e2e_cluster=false
 needs_scenarios=false
 needs_schemathesis=false
 needs_operator=false
@@ -94,6 +96,7 @@ has_change=false
 # error under set -u. Expand arrays with the ${arr[@]+...} guard.
 changed_packages=()
 shared_packages=()
+changed_script_packages=()
 
 append_package() {
     local package=$1
@@ -102,6 +105,15 @@ append_package() {
         [[ "$existing" == "$package" ]] && return
     done
     changed_packages+=("$package")
+}
+
+append_script_package() {
+    local package=$1
+    local existing
+    for existing in ${changed_script_packages[@]+"${changed_script_packages[@]}"}; do
+        [[ "$existing" == "$package" ]] && return
+    done
+    changed_script_packages+=("$package")
 }
 
 append_shared_package() {
@@ -163,7 +175,11 @@ classify_path() {
         .gitignore|.editorconfig|tests/upgrade/*)
             return
             ;;
-        .pre-commit-config.yaml|.envrc|uv.lock|pyproject.toml)
+        .pre-commit-config.yaml)
+            append_script_package "./githooks"
+            return
+            ;;
+        .envrc|uv.lock|pyproject.toml)
             needs_tooling=true
             return
             ;;
@@ -183,7 +199,6 @@ classify_path() {
         go.mod|go.sum|flake.nix|flake.lock|.golangci.yml|.golangci.yaml|misc/proto/*|internal/proto/*)
             needs_precommit=true
             needs_full=true
-            [[ "$path" == misc/proto/* || "$path" == internal/proto/* ]] && needs_e2e=true
             return 0
             ;;
         .github/workflows/antithesis.yml)
@@ -200,6 +215,71 @@ classify_path() {
             needs_tooling=true
             return
             ;;
+        scripts/agent-push|scripts/agentpush/*)
+            needs_scripts_norm=true
+            append_script_package "./agentpush"
+            return
+            ;;
+        scripts/agent-check-pr|scripts/agentcheckpr/*)
+            needs_scripts_norm=true
+            append_script_package "./agentcheckpr"
+            return
+            ;;
+        scripts/agent-just|scripts/agentjust/*)
+            needs_scripts_norm=true
+            append_script_package "./agentjust"
+            return
+            ;;
+        scripts/ai-audit|scripts/aiaudit/*)
+            needs_scripts_norm=true
+            append_script_package "./aiaudit"
+            return
+            ;;
+        scripts/ai-audit-challenge|scripts/aiauditchallenge/*)
+            needs_scripts_norm=true
+            append_script_package "./aiauditchallenge"
+            return
+            ;;
+        scripts/ai-audit-jira|scripts/aiauditjira/*)
+            needs_scripts_norm=true
+            append_script_package "./aiauditjira"
+            return
+            ;;
+        scripts/git-hook-*|scripts/install-git-hooks|scripts/githooks/*)
+            needs_scripts_norm=true
+            append_script_package "./githooks"
+            return
+            ;;
+        scripts/genmocks/*)
+            needs_scripts_norm=true
+            append_script_package "./genmocks"
+            return
+            ;;
+        scripts/dashboardgen/*)
+            needs_scripts_norm=true
+            append_script_package "./dashboardgen"
+            return
+            ;;
+        scripts/checkprotocolversion/*)
+            needs_scripts_norm=true
+            append_script_package "./checkprotocolversion"
+            return
+            ;;
+        scripts/lintproto/*)
+            needs_scripts_norm=true
+            append_script_package "./lintproto"
+            return
+            ;;
+        scripts/checkoperatorci/*)
+            needs_scripts_norm=true
+            append_script_package "./checkoperatorci"
+            return
+            ;;
+        scripts/clickhouse-account-metadata/*)
+            needs_scripts_norm=true
+            append_script_package "./clickhouse-account-metadata"
+            return
+            ;;
         scripts/*)
             needs_scripts_norm=true
             needs_tooling=true
@@ -213,10 +293,22 @@ classify_path() {
             if [[ "$path" != *.go ]]; then
                 needs_root_norm=true
             fi
-            needs_schemathesis=true
+            if [[ "$path" != *_test.go ]]; then
+                needs_schemathesis=true
+            fi
             ;;
         tests/schemathesis/*)
             needs_schemathesis=true
+            return
+            ;;
+        tests/e2e/business/*)
+            needs_root_norm=true
+            needs_e2e_business=true
+            return
+            ;;
+        tests/e2e/cluster/*)
+            needs_root_norm=true
+            needs_e2e_cluster=true
             return
             ;;
         tests/e2e/*|pkg/testserver/*)
@@ -382,6 +474,10 @@ else
     gates+=(agent-check)
     if [[ "$needs_tooling" == true ]]; then
         gates+=(test-tooling)
+    else
+        for script_pkg in ${changed_script_packages[@]+"${changed_script_packages[@]}"}; do
+            gates+=("test-tooling:$script_pkg")
+        done
     fi
     for package in ${changed_packages[@]+"${changed_packages[@]}"}; do
         if is_shared_package "$package"; then
@@ -391,8 +487,12 @@ else
         fi
     done
 fi
-if [[ "$needs_e2e" == true ]]; then
+if [[ "$needs_e2e" == true || ( "$needs_e2e_business" == true && "$needs_e2e_cluster" == true ) ]]; then
     gates+=(test-e2e-local)
+elif [[ "$needs_e2e_business" == true ]]; then
+    gates+=("test-e2e:./tests/e2e/business/...")
+elif [[ "$needs_e2e_cluster" == true ]]; then
+    gates+=(test-e2e-cluster-local)
 fi
 if [[ "$needs_scenarios" == true ]]; then
     gates+=(test-scenarios)
@@ -520,6 +620,8 @@ else
         # Bound subprocess-heavy fixtures across packages and parallel tests:
         # CPU-count defaults multiply shell, compiler and linter workloads.
         go -C scripts test -race -p 2 -parallel 4 ./... -timeout 10m
+    elif [[ ${#changed_script_packages[@]} -gt 0 ]]; then
+        go -C scripts test -race -p 2 -parallel 4 "${changed_script_packages[@]}" -timeout 10m
     fi
     if [[ ${#changed_packages[@]} -gt 0 ]]; then
         test_packages=()
@@ -573,8 +675,12 @@ else
         fi
     fi
 fi
-if [[ "$needs_e2e" == true ]]; then
+if [[ "$needs_e2e" == true || ( "$needs_e2e_business" == true && "$needs_e2e_cluster" == true ) ]]; then
     bash "$SCRIPT_DIR/agent-just" test-e2e-local "${LEDGER_E2E_PROCESSES:-2}" "${LEDGER_E2E_SEED:-}"
+elif [[ "$needs_e2e_business" == true ]]; then
+    go test -race -tags e2e ./tests/e2e/business/... -timeout 20m
+elif [[ "$needs_e2e_cluster" == true ]]; then
+    bash "$SCRIPT_DIR/agent-just" test-e2e-cluster-local "${LEDGER_E2E_PROCESSES:-2}" "${LEDGER_E2E_SEED:-}"
 fi
 if [[ "$needs_scenarios" == true ]]; then
     bash "$SCRIPT_DIR/agent-just" test-scenarios
