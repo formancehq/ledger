@@ -1,11 +1,11 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"go.opentelemetry.io/otel/metric/noop"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
@@ -34,6 +34,7 @@ becomes corrupted or out of date.`,
 	cmd.Flags().String("data-dir", "", "Pebble data directory (required)")
 	cmd.Flags().String("read-index-dir", "", "Read index directory (default: <data-dir>/read-indexes/)")
 	cmd.Flags().Int("audit-index-batch-size", 0, "Audit entries per Pebble batch commit (0 = default 1000)")
+	cmd.Flags().StringArray("disable-audit-index-fields", nil, "Audit secondary fields to omit (same selection as server)")
 
 	_ = cmd.MarkFlagRequired("data-dir")
 
@@ -46,6 +47,13 @@ func runRebuildAuditIndex(cmd *cobra.Command, _ []string) error {
 		readIndexDir, _ = cmd.Flags().GetString("read-index-dir")
 		batchSize, _    = cmd.Flags().GetInt("audit-index-batch-size")
 	)
+
+	// Read raw occurrences without re-parsing the flag's CSV display form.
+	fields := cmd.Flags().Lookup("disable-audit-index-fields").Value.(pflag.SliceValue).GetSlice()
+	disabled, err := readstore.ParseAuditDisabledFields(fields)
+	if err != nil {
+		return err
+	}
 
 	if readIndexDir == "" {
 		readIndexDir = filepath.Join(dataDir, "read-indexes")
@@ -84,13 +92,20 @@ func runRebuildAuditIndex(cmd *cobra.Command, _ []string) error {
 
 	spinner = cmdutil.StartSpinner("Rebuilding audit index...")
 
-	idx := auditindexer.New(auditindexer.Config{BatchSize: batchSize}, pebbleStore, rs, logger, noop.Meter{})
-	if err := idx.Rebuild(context.Background()); err != nil {
+	idx := auditindexer.New(auditindexer.Config{BatchSize: batchSize, DisabledFields: disabled}, pebbleStore, rs, logger, noop.Meter{})
+	if err := idx.Rebuild(cmd.Context()); err != nil {
 		spinner.Fail("Rebuild failed")
 
 		return cmdutil.Displayed(fmt.Errorf("rebuilding audit index: %w", err))
 	}
 
+	// This offline command closes immediately. With the peer WAL disabled,
+	// successful batch commits alone do not survive Close. Flush before success.
+	if err := rs.DB().Flush(); err != nil {
+		spinner.Fail("Persisting rebuilt audit index failed")
+
+		return cmdutil.Displayed(fmt.Errorf("persisting rebuilt audit index: %w", err))
+	}
 	spinner.Success("Audit index rebuild complete")
 
 	return nil

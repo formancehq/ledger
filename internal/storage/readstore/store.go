@@ -57,13 +57,14 @@ type Store struct {
 	// progressMu and progressCond allow callers to wait until the indexed
 	// sequence reaches a target value. The index builder calls
 	// NotifyProgress after each WriteProgress to wake up waiters.
-	progressMu      sync.Mutex
-	progressCond    *sync.Cond
-	readFailed      bool
-	auditDisabled   bool
-	auditRebuilding bool
-	auditFailed     bool
-	auditGeneration uint64
+	progressMu          sync.Mutex
+	progressCond        *sync.Cond
+	readFailed          bool
+	auditDisabledFields byte
+	auditDisabled       bool
+	auditRebuilding     bool
+	auditFailed         bool
+	auditGeneration     uint64
 
 	// readOnly marks a store opened via OpenReadOnly — a frozen view (query
 	// checkpoint) whose fold cursor will never advance, so freshness waits

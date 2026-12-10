@@ -657,11 +657,14 @@ paths:
         through the `filter` query parameter.
 
         This endpoint always performs a live read and does not expose pinned
-        checkpoint reads. Filters containing indexed audit conditions wait for
-        the audit projection to certify the request's fixed main-store horizon;
-        matching entries are loaded from that same main snapshot. Unfiltered
-        reads and sequence-only bounds scan the audit zone directly without
-        waiting for the audit projection.
+        checkpoint reads. A filter referencing any disabled secondary audit
+        field returns HTTP 400 with `AUDIT_DISABLED`, including references
+        inside AND or OR. If the required audit projection is rebuilding, the
+        endpoint returns HTTP 503 with `INDEX_BUILDING`. Other indexed reads
+        wait for the audit projection to certify the fixed main-store horizon
+        and load matching entries from that same main snapshot. Unfiltered reads
+        and sequence-only bounds scan the audit zone directly without waiting
+        for the audit projection.
 
         Requires `ledger:ReadAudit` scope.
       operationId: v3ListAuditEntries

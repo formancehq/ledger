@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -29,6 +30,9 @@ type Config struct {
 
 	// Disabled prevents ProcessOnce from doing any work when true.
 	Disabled bool
+
+	// DisabledFields omits selected audit secondary fields; zero preserves all fields.
+	DisabledFields byte
 }
 
 // TickInterval is the steady-state polling interval. The audit sequence
@@ -40,6 +44,8 @@ const TickInterval = 200 * time.Millisecond
 // audit secondary index. It runs on all nodes independently; progress is
 // per-replica (no Raft coordination).
 type Indexer struct {
+	// processMu serializes catch-up with selection reset and explicit rebuild.
+	processMu sync.Mutex
 	cfg       Config
 	store     *dal.Store
 	readStore *readstore.Store
@@ -75,6 +81,7 @@ func New(cfg Config, store *dal.Store, rs *readstore.Store, logger logging.Logge
 	// classify the persisted cursor and complete its initial rebuild/catch-up;
 	// otherwise checkpoint admission could race the asynchronous boot task and
 	// commit a checkpoint whose audit projection can never be certified.
+	rs.SetAuditDisabledFields(cfg.DisabledFields)
 	rs.SetAuditProjectionState(cfg.Disabled, !cfg.Disabled)
 
 	return &Indexer{
@@ -92,6 +99,13 @@ func New(cfg Config, store *dal.Store, rs *readstore.Store, logger logging.Logge
 // It is safe to call concurrently, but callers are expected to serialise calls
 // in practice (the background loop in Task 7 does so naturally).
 func (i *Indexer) ProcessOnce(ctx context.Context) (uint64, error) {
+	i.processMu.Lock()
+	defer i.processMu.Unlock()
+
+	return i.processOnce(ctx)
+}
+
+func (i *Indexer) processOnce(ctx context.Context) (uint64, error) {
 	if i.cfg.Disabled {
 		cursor, err := i.readStore.ReadAuditProgress()
 		if err != nil {
@@ -99,6 +113,16 @@ func (i *Indexer) ProcessOnce(ctx context.Context) (uint64, error) {
 		}
 
 		return cursor, nil
+	}
+
+	fields, err := i.readStore.ReadAuditDisabledFields()
+	if err != nil {
+		return 0, err
+	}
+	if fields != i.cfg.DisabledFields {
+		if err := i.reset(); err != nil {
+			return 0, err
+		}
 	}
 
 	cursor, err := i.readStore.ReadAuditProgress()
@@ -152,6 +176,19 @@ func (i *Indexer) ProcessOnce(ctx context.Context) (uint64, error) {
 // Rebuild drops the audit index and the cursor, then replays from the earliest
 // surviving audit entry. Used by ledgerctl and by boot auto-rebuild.
 func (i *Indexer) Rebuild(ctx context.Context) error {
+	i.processMu.Lock()
+	defer i.processMu.Unlock()
+	if err := i.reset(); err != nil {
+		return err
+	}
+	_, err := i.processOnce(ctx)
+
+	return err
+}
+
+// reset atomically invalidates all audit fields and their progress certificate.
+// A changed selection replays the primary audit from zero, including after a crash.
+func (i *Indexer) reset() error {
 	i.readStore.SetAuditProjectionState(false, true)
 	// Drop the index and reset the cursor in a single batch so the operation is
 	// crash-atomic: a torn write leaves either (old index, old cursor) or (empty
@@ -169,16 +206,13 @@ func (i *Indexer) Rebuild(ctx context.Context) error {
 	if err := i.readStore.WriteAuditRaftProgress(batch, 0); err != nil {
 		return err
 	}
+	if err := readstore.WriteAuditDisabledFields(batch, i.cfg.DisabledFields); err != nil {
+		return err
+	}
 	if err := batch.Commit(); err != nil {
 		return fmt.Errorf("resetting audit index: %w", err)
 	}
 	i.lastIndexed.Store(0)
-
-	if _, err := i.ProcessOnce(ctx); err != nil {
-		return err
-	}
-
-	i.readStore.SetAuditProjectionState(false, false)
 
 	return nil
 }
@@ -221,7 +255,13 @@ func (i *Indexer) processBatch(
 	// steady-state idle tick (count == 0, every TickInterval) leaks a batch.
 	defer func() { _ = batch.Cancel() }()
 	kb := dal.NewKeyBuilder()
-	emit := func(key []byte) error { return batch.SetBytes(key, nil) }
+	emit := func(key []byte) error {
+		if i.cfg.DisabledFields&readstore.AuditFieldBit(key[2]) != 0 {
+			return nil
+		}
+
+		return batch.SetBytes(key, nil)
+	}
 
 	cursor := after
 	count := 0

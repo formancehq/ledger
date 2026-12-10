@@ -69,11 +69,19 @@ func TestCreateLedgerOwnershipAfterLostResponse(t *testing.T) {
 	require.Equal(t, 2, attempts)
 	require.Equal(t, []string{"reference", "timestamp"}, ledger.Status.AppliedIndexes)
 
-	// A later managed-empty spec must still remove those owned indexes.
+	// Losing status must not prevent later withdrawal of initial-batch indexes.
 	ledger.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
+	ledger.Status.AppliedIndexes = nil
 	var dropped []string
 	_, err = reconcileIndexesWithExec(t.Context(), ledger, func(args ...string) (string, error) {
 		if args[1] == "list" {
+			if slices.Contains(args, "--creation-key-prefix") && !slices.Contains(args, "--initial-creation-key-prefix") {
+				return "[]", nil // The real singleton filter excludes the initial batch.
+			}
+			if slices.Contains(args, "--initial-creation-key-prefix") {
+				require.Contains(t, args, "operator-ledger-create:creation-uid:")
+			}
+
 			return `[{"id":{"txBuiltin":"TX_BUILTIN_INDEX_REFERENCE"}},{"id":{"txBuiltin":"TX_BUILTIN_INDEX_TIMESTAMP"}}]`, nil
 		}
 		dropped = append(dropped, args[len(args)-1])

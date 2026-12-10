@@ -29,6 +29,7 @@
     "internal/infra/backup/historical_address_restore_test.go"
   ],
   "related_docs": [
+    "docs/technical/architecture/subsystems/indexer/audit-indexes.md",
     "AGENTS.md",
     "docs/technical/agent-context.md",
     "docs/technical/contributing/ai-audit.md",
@@ -52,6 +53,7 @@
     "docs/technical/contributing/protobuf.md"
   ],
   "invariants": [
+    "Audit secondary-field selection is per replica with all fields enabled by default. A changed selection resets rows, selection marker, native cursor and Raft certificate atomically before replay. Disabled-field filters fail AUDIT_DISABLED, rebuilding filters fail INDEX_BUILDING, and unfiltered/sequence-only reads remain primary-only. Frozen query checkpoints use their captured selection; a high certificate cannot establish completeness for an omitted field.",
     "A default live read executes ReadIndexAndWait, carries the barrier to local execution, and rejects a pinned main snapshot whose durable LastAppliedIndex is below it. A stale read may omit only the quorum barrier; it cannot be labeled default or bypass alignment for a projection it consults.",
     "The requested mode reaches RoutedController.readCtrl unchanged from either transport: gRPC x-consistency metadata and the HTTP X-Consistency header both store it via internal/query/consistency.go. An HTTP request with an unknown or repeated selector is rejected before any read and is never served as the default. A stale read is never forwarded, so it always describes the receiving replica.",
     "A request uses one fixed main-store handle and durable horizon H. It waits only for projections consulted, never chases a moving head, and reads each projection certificate from the immutable snapshot supplying the result.",
@@ -86,6 +88,7 @@
     "Can purged/ephemeral current-state exclusions suppress immutable historical address mappings, including compensating transactions, same-log net-zero cells and partial assets/colors? Can restart or duplicate CreateIndex falsely be treated as repairing an already READY index, or live repair be mistaken for repair of a frozen checkpoint?"
   ],
   "dynamic_checks_to_consider": [
+    "Check empty numeric ranges and AND/OR references against every omitted field before candidate compilation, live and frozen. Disable timestamp and idempotency_key independently on an existing audit projection, append history, then reenable and restart at reset/replay boundaries. Verify exact historical membership, unchanged primary audit, no false empty result, and frozen checkpoint selection independent of live flags.",
     "Build a default/stale write-then-read matrix on leaders and followers. Record barrier R, main H and native sequence, consulted certificates/versions, and response identities; inject lag and leadership transfer at each handoff.",
     "Pause builders between source scan, writes, cursor/progress write, commit, flush, notification, and version promotion. Readers must see a previous complete state, new complete state, or explicit error, never a mixture.",
     "Run direct/hardcoded and prepared calls on an independently seeded non-empty fixture at identical H and served version. Compare temporal-gate traces first; hand remaining fixed-state membership/order differences to query-semantic-equivalence.",

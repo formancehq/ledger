@@ -2078,3 +2078,12 @@ this addition. Upgrade every HTTP-serving node before clients opt in: older
 nodes reject the new query name. The service protocol stays unchanged. See the
 [HTTP contract](../architecture/subsystems/api/http-api.md#compact-write-acknowledgements)
 for retained internal work and rollout limits.
+
+### Optional audit secondary fields
+
+Audit filter grammar and wire messages are unchanged. Any referenced disabled
+secondary field returns the existing `AUDIT_DISABLED` precondition response;
+rebuilding returns `INDEX_BUILDING`. Validation precedes availability checks.
+Unfiltered and sequence-only conjunctions use primary audit reads. Frozen query
+checkpoints keep their captured selection. See the
+[audit index contract](../architecture/subsystems/indexer/audit-indexes.md).

@@ -1843,6 +1843,13 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 	var auditSnap *pebble.Snapshot
 	indexReader := query.AuditIndexReader(rs)
 	if query.AuditFilterNeedsIndex(filter) {
+		fields, err := rs.AuditDisabledFields()
+		if err != nil {
+			return nil, err
+		}
+		if err := query.ValidateAuditIndexSelection(filter, fields); err != nil {
+			return nil, err
+		}
 		for {
 			disabled, rebuilding, auditGeneration := rs.AuditProjectionStateWithGeneration()
 			if disabled {
@@ -1875,6 +1882,15 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 					_ = auditSnap.Close()
 
 					continue
+				}
+				fields, err := readstore.ReadAuditDisabledFieldsFrom(auditSnap)
+				if err == nil {
+					err = query.ValidateAuditIndexSelection(filter, fields)
+				}
+				if err != nil {
+					_ = auditSnap.Close()
+
+					return nil, err
 				}
 				indexReader = readstore.NewAuditIndexSnapshot(auditSnap)
 

@@ -15,6 +15,7 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/application/auditindexer"
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
@@ -287,6 +288,107 @@ func TestListAuditEntriesAcceptsCoveredOrAbsentReadBarrier(t *testing.T) {
 			cursor, err := ctrl.ListAuditEntries(ctx, 10, 0, nil, false)
 			require.NoError(t, err)
 			require.Equal(t, []uint64{1}, collectAuditSequences(t, cursor))
+		})
+	}
+}
+
+func TestAuditFieldSelectionPreservesPrimaryReadsAndFrozenSelection(t *testing.T) {
+	t.Parallel()
+	c, rs := newAuditAlignmentController(t, 12, 1)
+	logger := logging.NopZap()
+	meter := noop.NewMeterProvider().Meter("test")
+	rebuild := func(disabled byte) {
+		t.Helper()
+		indexer := auditindexer.New(auditindexer.Config{DisabledFields: disabled}, c.store, rs, logger, meter)
+		_, err := indexer.ProcessOnce(t.Context())
+		require.NoError(t, err)
+		progress, err := rs.ReadAuditRaftProgress()
+		require.NoError(t, err)
+		require.Equal(t, uint64(12), progress)
+	}
+	freeze := func() *readstore.Store {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "readindex")
+		require.NoError(t, rs.CreateCheckpoint(dir))
+		frozen, err := readstore.OpenReadOnly(dir, logger)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, frozen.Close()) })
+
+		return frozen
+	}
+	filtered := auditLedgerFilter("main")
+	rebuild(0)
+	withLedger := freeze()
+
+	disabled := readstore.AuditFieldBit(readstore.AuditFieldLedger)
+	rebuild(disabled)
+	withoutLedger := freeze()
+
+	_, err := c.ListAuditEntries(t.Context(), 10, 0, filtered, false)
+	require.ErrorIs(t, err, domain.ErrAuditDisabled)
+	cur, err := c.ListAuditEntriesFrom(t.Context(), c.store, withLedger, 10, 0, filtered, false)
+	require.NoError(t, err)
+	require.Equal(t, []uint64{1}, collectAuditSequences(t, cur))
+	for _, filter := range []*commonpb.QueryFilter{nil, {
+		Filter: &commonpb.QueryFilter_Audit{Audit: &commonpb.AuditCondition{
+			Field:     commonpb.AuditField_AUDIT_FIELD_SEQUENCE,
+			Condition: &commonpb.AuditCondition_UintCond{UintCond: &commonpb.UintCondition{}},
+		}},
+	}} {
+		cur, err := c.ListAuditEntries(t.Context(), 10, 0, filter, false)
+		require.NoError(t, err)
+		require.Equal(t, []uint64{1}, collectAuditSequences(t, cur))
+	}
+
+	// Published configuration permits the predicate. The certified snapshot
+	// still omits the rows and must reject it.
+	rs.SetAuditDisabledFields(0)
+	_, err = c.ListAuditEntries(t.Context(), 10, 0, filtered, false)
+	require.ErrorIs(t, err, domain.ErrAuditDisabled)
+
+	rebuild(0)
+	cur, err = c.ListAuditEntries(t.Context(), 10, 0, filtered, false)
+	require.NoError(t, err)
+	require.Equal(t, []uint64{1}, collectAuditSequences(t, cur))
+	_, err = c.ListAuditEntriesFrom(t.Context(), c.store, withoutLedger, 10, 0, filtered, false)
+	require.ErrorIs(t, err, domain.ErrAuditDisabled)
+}
+
+func TestAuditDisabledNumericReferencesRejectEmptyRanges(t *testing.T) {
+	t.Parallel()
+	for _, field := range []struct {
+		query   commonpb.AuditField
+		storage byte
+	}{
+		{commonpb.AuditField_AUDIT_FIELD_LOG_SEQUENCE, readstore.AuditFieldLogSeq},
+		{commonpb.AuditField_AUDIT_FIELD_PROPOSAL_ID, readstore.AuditFieldProposalID},
+		{commonpb.AuditField_AUDIT_FIELD_TIMESTAMP, readstore.AuditFieldTimestamp},
+	} {
+		t.Run(field.query.String(), func(t *testing.T) {
+			t.Parallel()
+			c, rs := newAuditAlignmentController(t, 12, 1)
+			disabled := readstore.AuditFieldBit(field.storage)
+			rs.SetAuditDisabledFields(disabled)
+			batch := rs.NewBatch()
+			require.NoError(t, readstore.WriteAuditDisabledFields(batch, disabled))
+			require.NoError(t, rs.WriteAuditRaftProgress(batch, 12))
+			require.NoError(t, batch.Commit())
+			dir := filepath.Join(t.TempDir(), "readindex")
+			require.NoError(t, rs.CreateCheckpoint(dir))
+			frozen, err := readstore.OpenReadOnly(dir, logging.NopZap())
+			require.NoError(t, err)
+			defer func() { require.NoError(t, frozen.Close()) }()
+			zero := uint64(0)
+			empty := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Audit{Audit: &commonpb.AuditCondition{
+				Field: field.query, Condition: &commonpb.AuditCondition_UintCond{UintCond: &commonpb.UintCondition{Max: &zero, MaxExclusive: true}},
+			}}}
+			union := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Or{Or: &commonpb.OrFilter{Filters: []*commonpb.QueryFilter{auditLedgerFilter("main"), empty}}}}
+			for _, store := range []*readstore.Store{rs, frozen} {
+				for _, filter := range []*commonpb.QueryFilter{empty, union} {
+					_, err := c.ListAuditEntriesFrom(t.Context(), c.store, store, 10, 0, filter, false)
+					require.ErrorIs(t, err, domain.ErrAuditDisabled)
+				}
+			}
 		})
 	}
 }

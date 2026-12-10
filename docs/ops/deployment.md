@@ -17,7 +17,7 @@ the remaining RCs keep the revision shipped with RC.7. Data-preserving RC
 upgrades normally roll. A data-preserving upgrade that crosses a boundary
 listed by the operator follows the stopped procedure in
 [server upgrades](upgrades.md#operator-required-stopped-restart), which lists
-each boundary. If RC.7 discards RC.6 state, follow the
+each boundary. RC.7 requires the
 [fresh-storage cutover](upgrades.md#one-time-compatibility-break-in-rc7).
 The protocol match alone
 does not prove that Raft apply and persisted data remain compatible. See the
@@ -1376,9 +1376,9 @@ pushes to `release/v3.0`; a clean cluster restart with reset state was the
 supported boundary for such a change. For data-preserving RC upgrades, a
 replicated semantic version boundary must cover in-flight Raft entries and
 audit replay. A full stop alone leaves those replay requirements in place.
-If RC.7 uses the [fresh-storage cutover](upgrades.md#one-time-compatibility-break-in-rc7),
-stop every source node before starting RC.7 on fresh volumes. That path
-discards the source state and has no source WAL or audit replay requirement.
+For [RC.7](upgrades.md#one-time-compatibility-break-in-rc7), stop every source
+node before starting the new cluster on fresh volumes. The new cluster starts
+without source state and has no source WAL or audit replay requirement.
 
 ### Audit hash keying — threat model
 
@@ -1752,3 +1752,15 @@ To deepen your understanding:
 2. [Consensus Raft](../technical/architecture/subsystems/consensus/raft-consensus.md) - Optimize Raft parameters
 3. [Storage and Persistence](../technical/architecture/subsystems/storage/storage.md) - Configure storage
 4. [Metrics](./monitoring.md) - Available application metrics
+
+## Audit secondary field selection
+
+`ledger run --disable-audit-index-fields=timestamp,idempotency_key` disables selected
+audit secondary fields across the audit log on that replica. The default empty
+list retains all existing indexes. Configure the same selection on all serving
+replicas. `--disable-audit-index` continues to disable the whole worker. Changing
+the selection triggers a local rebuild and temporary filtered-read unavailability;
+primary audit writes and unfiltered/sequence reads continue. Consult the
+[audit index contract](../technical/architecture/subsystems/indexer/audit-indexes.md)
+for supported field names, readiness, same-release restore and the fresh-cluster
+release boundary.

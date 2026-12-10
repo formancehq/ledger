@@ -15,10 +15,15 @@ import (
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/grpcprotocol"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 )
@@ -28,6 +33,25 @@ import (
 // bridges the independent Go modules without introducing a module dependency.
 func TestOperatorIndexOwnership(t *testing.T) {
 	t.Parallel()
+	runOperatorOwnership(t, "", "^TestLedger(IndexOwnershipReal(StatusInterruption|External|Lost|Recreated|InitialBatch)|PromotionReal)")
+}
+
+func TestOperatorAuditIndexFields(t *testing.T) {
+	t.Parallel()
+	for _, field := range []string{"timestamp", "idempotency_key"} {
+		t.Run(field, func(t *testing.T) {
+			t.Parallel()
+			pattern := "^TestLedgerIndexOwnershipReal(InitialBatch|StatusInterruption)$"
+			if field == "idempotency_key" {
+				pattern = "^TestLedgerIndexOwnershipRealUnavailableAudit$"
+			}
+			runOperatorOwnership(t, field, pattern)
+		})
+	}
+}
+
+func runOperatorOwnership(t *testing.T, disabledField, pattern string) {
+	t.Helper()
 	root, err := filepath.Abs("../../..")
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "build"), 0o755))
@@ -51,6 +75,12 @@ func TestOperatorIndexOwnership(t *testing.T) {
 		WalDir: t.TempDir(), DataDir: t.TempDir(), Output: io.Discard,
 	})
 	instruments = append(instruments, testserver.WithBootstrap())
+	if disabledField != "" {
+		instruments = append(instruments, testservice.InstrumentationFunc(func(_ context.Context, cfg *testservice.RunConfiguration) error {
+			cfg.AppendArgs("--disable-audit-index-fields", disabledField)
+			return nil
+		}))
+	}
 	server := lease.NewService(cmdserver.NewRunCommandWithBindings, testservice.WithInstruments(instruments...))
 	require.NoError(t, server.Start(ctx))
 	t.Cleanup(func() {
@@ -68,7 +98,22 @@ func TestOperatorIndexOwnership(t *testing.T) {
 		return err == nil && state.GetLeader() != 0
 	}, 10*time.Second, 10*time.Millisecond)
 
-	tests := exec.CommandContext(ctx, goTool, "test", "-race", "./internal/controller", "-run", "^TestLedger(IndexOwnershipReal|PromotionReal)", "-count=1", "-v")
+	if disabledField == "timestamp" {
+		stream, err := servicepb.NewBucketServiceClient(conn).ListAuditEntries(ctx, &servicepb.ListAuditEntriesRequest{
+			Options: &commonpb.ListOptions{Filter: &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Audit{Audit: &commonpb.AuditCondition{
+				Field:     commonpb.AuditField_AUDIT_FIELD_TIMESTAMP,
+				Condition: &commonpb.AuditCondition_UintCond{UintCond: &commonpb.UintCondition{}},
+			}}}},
+		})
+		require.NoError(t, err)
+		_, err = stream.Recv()
+		require.Equal(t, codes.FailedPrecondition, status.Code(err))
+		info := actions.ExtractGRPCErrorInfo(err)
+		require.NotNil(t, info)
+		require.Equal(t, "AUDIT_DISABLED", info.GetReason())
+	}
+
+	tests := exec.CommandContext(ctx, goTool, "test", "-race", "./internal/controller", "-run", pattern, "-count=1", "-v")
 	tests.Dir = filepath.Join(root, "misc/operator")
 	tests.Env = append(os.Environ(), "LEDGER_INDEX_TEST_SERVER="+endpoint, "LEDGERCTL_BINARY="+cli)
 	output, err = tests.CombinedOutput()
