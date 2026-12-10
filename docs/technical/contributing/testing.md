@@ -1333,7 +1333,8 @@ again and compare all recorded suites across attempts. A skipped or missing
 test outcome does not count as a pass.
 
 The **Default** workflow records the unit, internal, store, PostgreSQL mirror,
-Antithesis, Operator, E2E, and scenario Go suites. Go tests run by `Dirty` during
+Antithesis assertions, Antithesis unit (`-tags antithesis`), scripts (`scripts/`
+module), Operator, E2E, and scenario Go suites. Go tests run by `Dirty` during
 `just pre-commit` are outside this scope. Recorded suites export outcomes
 without test logs in `go-test-results-<job>-attempt-<n>` artifacts, which expire
 after seven days. The recorder disables Go's test result cache so a pass comes

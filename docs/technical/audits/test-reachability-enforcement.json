@@ -82,7 +82,7 @@
     "exercise both installed generation hooks with a preexisting untracked output; verify that they fail before generation and preserve the original bytes, then verify that new untracked outputs are reported after generation",
     "run the installed Protobuf and dashboard hooks with unmanaged Go cache overrides; verify that their Go commands see Ledger's managed build and module caches",
     "exercise the base-to-worktree selector on an ordinary Go edit, an HTTP Go edit, and a risky or mixed diff; verify that focused Go normalization keeps the fuzz inventory, package race tests, and applicable subsystem suites, and that CI Dirty retains all normalization recipes",
-    "trace a mixed diff that selects tooling and a root-module Go package through agent-check-pr; verify that the targeted route lists and runs both race checks and that the full fallback uses the root-module race suite instead",
+    "trace a mixed diff that selects tooling and a root-module Go package through agent-check-pr; verify that the targeted route lists and runs both race checks and that the full fallback runs both the root-module and scripts module race suites",
     "fail each Git path listing in agent-check-pr after it emits paths; verify that the selector propagates the Git exit status without listing or running gates",
     "run agent-check-pr with a clean worktree and whitespace introduced by a candidate commit; verify that Git reports the changed line and that whitespace unchanged since the merge base does not block validation",
     "perform framework-native dry discovery or result inspection for Ginkgo, Schemathesis, Chainsaw, scenarios, operator envtest/e2e, dashboard tests, and Antithesis image template/driver layouts",

@@ -183,6 +183,21 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 			expected: []string{"pre-commit", "agent-check"},
 		},
 		{
+			name:     "antithesis oracle test",
+			paths:    []string{"tests/oracle/model_test.go"},
+			expected: []string{"pre-commit", "agent-check", "test-antithesis-unit"},
+		},
+		{
+			name:     "antithesis launch workflow fixture",
+			paths:    []string{".github/workflows/antithesis.yml"},
+			expected: []string{"pre-commit", "agent-check", "test-tooling", "test-antithesis-unit"},
+		},
+		{
+			name:     "antithesis restore orchestrator fixture",
+			paths:    []string{"tests/antithesis/workload/restore-orchestrator.sh"},
+			expected: []string{"pre-commit", "agent-check", "test-antithesis-unit"},
+		},
+		{
 			name:      "production file renamed outside gated paths",
 			basePaths: []string{"internal/domain/example.go"},
 			renames: [][2]string{
