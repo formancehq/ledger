@@ -13,6 +13,113 @@ SCRIPT = Path(__file__).with_name("go-test-results.py")
 
 
 class GoTestResultsTest(unittest.TestCase):
+    def test_parallel_coverage_matches_serial_and_preserves_failed_spec(self):
+        root = SCRIPT.resolve().parent.parent
+        (root / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="parallel-coverage-", dir=root / "build") as directory:
+            fixture = Path(directory)
+            (fixture / "fixture.go").write_text("""package fixture
+func Value(i int) int {
+    switch i {
+    case 0: return 10
+    case 1: return 11
+    case 2: return 12
+    case 3: return 13
+    default: return 14
+    }
+}
+func RetryOnly() int { return 99 }
+""", encoding="utf-8")
+            (fixture / "fixture_test.go").write_text("""package fixture
+import (
+    "fmt"
+    "os"
+    "testing"
+    . "github.com/onsi/ginkgo/v2"
+)
+func TestCluster(t *testing.T) { RunSpecs(t, "Coverage fixture") }
+var _ = BeforeSuite(func() {
+    config, _ := GinkgoConfiguration()
+    if fmt.Sprint(config.ParallelTotal) != os.Getenv("EXPECT_PROCESSES") {
+        Fail("wrong Ginkgo process count")
+    }
+})
+var _ = Describe("worker coverage", func() {
+    for i := range 4 {
+        It(fmt.Sprintf("branch %d", i), func() {
+            if Value(i) != 10+i { Fail("wrong result") }
+            if marker := os.Getenv("FAIL_ONCE"); i == 0 && marker != "" {
+                if _, err := os.Stat(marker); os.IsNotExist(err) {
+                    if err := os.WriteFile(marker, []byte("failed"), 0600); err != nil { Fail(err.Error()) }
+                    Fail("intentional first execution failure")
+                }
+                if RetryOnly() != 99 { Fail("wrong retry result") }
+            }
+        })
+    }
+})
+func TestOrdinary(t *testing.T) {
+    if Value(4) != 14 { t.Fatal("wrong ordinary result") }
+    file, err := os.OpenFile(os.Getenv("ORDINARY_MARKER"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+    if err != nil { t.Fatal(err) }
+    if _, err := file.WriteString("once\\n"); err != nil { t.Fatal(err) }
+    if err := file.Close(); err != nil { t.Fatal(err) }
+    if marker := os.Getenv("ORDINARY_FAIL_ONCE"); marker != "" {
+        if _, err := os.Stat(marker); os.IsNotExist(err) {
+            if err := os.WriteFile(marker, []byte("failed"), 0600); err != nil { t.Fatal(err) }
+            t.Fatal("intentional ordinary failure")
+        }
+    }
+}
+""", encoding="utf-8")
+            package = "./" + str(fixture.relative_to(root))
+            profiles = []
+            for name, parallel, fail in [("serial", False, False), ("parallel", True, False), ("failure", True, True), ("ordinary-failure", True, True)]:
+                with self.subTest(name=name):
+                    ordinary_failure = name == "ordinary-failure"
+                    report_dir = fixture / name
+                    profile = fixture / f"{name}.out"
+                    ordinary = fixture / f"{name}.ordinary"
+                    env = {**os.environ, "GO_TEST_REPORT_DIR": str(report_dir),
+                           "GO_TEST_GINKGO": "TestCluster", "GO_TEST_RETRY": "1",
+                           "ORDINARY_MARKER": str(ordinary), "EXPECT_PROCESSES": "4" if parallel else "1"}
+                    env.pop("GO_TEST_GINKGO_PROCESSES", None)
+                    if parallel:
+                        env["GO_TEST_GINKGO_PROCESSES"] = "4"
+                    if fail:
+                        env["ORDINARY_FAIL_ONCE" if ordinary_failure else "FAIL_ONCE"] = str(fixture / f"{name}-once")
+                    result = subprocess.run([
+                        "bash", root / "scripts/go-test-coverage", profile,
+                        "-race", f"-coverpkg={package}/...", "-timeout", "2m", package,
+                    ], cwd=root, env=env, capture_output=True, text=True, check=False)
+                    self.assertEqual(result.returncode, int(fail), result.stdout + result.stderr)
+                    self.assertEqual(ordinary.read_text(), "once\n" * (2 if ordinary_failure else 1))
+                    rows = [json.loads(line) for line in (report_dir / f"{name}.jsonl").read_text().splitlines()]
+                    self.assertEqual(sum(test == "TestOrdinary" and state == "pass" for _, test, state in rows), int(not ordinary_failure))
+                    specs = [(test, state) for _, test, state in rows if test.startswith("TestCluster/Ginkgo:")]
+                    self.assertEqual(len(specs), 4, rows)
+                    self.assertEqual(sum(state == "fail" for _, state in specs), int(fail and not ordinary_failure))
+                    blocks = {line.rsplit(" ", 1)[0]: int(line.rsplit(" ", 1)[1]) > 0
+                              for line in profile.read_text().splitlines()[1:]}
+                    self.assertGreater(len(blocks), 5)
+                    if not fail:
+                        profiles.append(blocks)
+                    elif ordinary_failure:
+                        self.assertIn("Go test retry exited with 0; original exit status: 1", result.stdout)
+                        self.assertNotIn("Retrying 1 failed Ginkgo", result.stdout)
+                        retry_rows = [json.loads(line) for line in (report_dir / f"{name}.retry.jsonl").read_text().splitlines()]
+                        self.assertEqual([test for _, test, state in retry_rows if state == "pass"], ["TestOrdinary"])
+                    else:
+                        self.assertIn("Ginkgo retry exited with 0; original exit status: 1", result.stdout)
+                        retry_rows = [json.loads(line) for line in (report_dir / f"{name}.retry.jsonl").read_text().splitlines()]
+                        self.assertTrue(any("branch 0" in test and state == "pass" for _, test, state in retry_rows))
+                        # RetryOnly's last source line stays uncovered in the
+                        # primary profile although the retry executed it.
+                        retry_blocks = [covered for block, covered in blocks.items() if "fixture.go:11." in block]
+                        self.assertEqual(len(retry_blocks), 1)
+                        self.assertFalse(any(retry_blocks))
+            self.assertEqual(profiles[0], profiles[1])
+
     def test_capture_preserves_failure_and_diagnostics(self):
         events = [
             {"Action": "build-output", "Output": "compiler diagnostic\n"},

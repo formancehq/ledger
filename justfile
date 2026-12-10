@@ -332,6 +332,11 @@ test-e2e-coverage packages="./tests/e2e/business/... ./tests/e2e/cluster/..." pr
     echo "==> E2E tests with coverage..."
     scripts/go-test-coverage {{coverage_dir}}/{{profile}} -race -tags "e2e,{{all_tags}}" -p 1 -coverpkg={{coverage_pkgs}} -timeout 30m {{packages}}
 
+# Same tags, race instrumentation, metadata and outcome recorder as serial CI.
+# Ordinary Go tests run once; only Ginkgo containers use parallel workers.
+test-e2e-cluster-coverage processes="4":
+    GO_TEST_GINKGO=TestCluster GO_TEST_GINKGO_PROCESSES={{quote(processes)}} just test-e2e-coverage ./tests/e2e/cluster e2e-cluster.out
+
 # Run scenario tests with coverage
 test-scenarios-coverage:
     #!/usr/bin/env bash

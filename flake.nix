@@ -120,6 +120,7 @@
           # or a recipe/script a workflow step runs, executes it.
           ciPackages = (with pkgs; [
             go
+            ginkgo
             go-jsonnet
             jsonnet-bundler
             jq
@@ -141,11 +142,10 @@
           ];
 
           # Everyday local tooling on top of the CI set: pre-commit hooks
-          # (.envrc), the Ginkgo CLI, grpcurl, Jira publication and operator
+          # (.envrc), grpcurl, Jira publication and operator
           # envtest.
           localPackages = (with pkgs; [
             acli
-            ginkgo
             gh
             grpcurl
             trufflehog

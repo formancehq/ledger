@@ -88,6 +88,7 @@ def record(report_path, command, env=None, *, append=False, ginkgo=None):
     failed = defaultdict(set)
     logs = {}
     ginkgo_packages = set()
+    packages = set()
     specs = None
     if ginkgo:
         wrapper, ginkgo_path = ginkgo
@@ -106,6 +107,11 @@ def record(report_path, command, env=None, *, append=False, ginkgo=None):
                 test = event.get("Test")
                 action = event.get("Action")
                 output = event.get("Output")
+                # The parallel CLI prints an aggregate report rather than a
+                # top-level Go test event. The outer go test still identifies
+                # the package; only a single-package report can be attributed.
+                if ginkgo and package:
+                    packages.add(package)
                 if ginkgo and test == wrapper:
                     if package:
                         ginkgo_packages.add(package)
@@ -134,8 +140,9 @@ def record(report_path, command, env=None, *, append=False, ginkgo=None):
             for log in logs.values():
                 with log:
                     print_log(log)
-        if ginkgo and len(ginkgo_packages) == 1 and ginkgo_path.is_file():
-            package = next(iter(ginkgo_packages))
+        report_packages = ginkgo_packages or packages
+        if ginkgo and len(report_packages) == 1 and ginkgo_path.is_file():
+            package = next(iter(report_packages))
             names = record_ginkgo(report, ginkgo_path, package, wrapper)
             if names:
                 specs = package, names

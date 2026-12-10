@@ -1171,6 +1171,25 @@ block. A `go test -exec` wrapper also copies the meta-data that cmd/go provides
 for tested packages no test binary imports. Those packages still count as
 uncovered, exactly as they did with `-coverprofile`.
 
+The Cluster CI job uses four Ginkgo worker processes on its four-vCPU runner:
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop .#ci --command just test-e2e-cluster-coverage 4
+```
+
+This recipe retains the full E2E tag set, race instrumentation and the existing
+coverage/outcome recorder. `go test` compiles the instrumented binary and
+prepares its coverage metadata. Its execution wrapper runs Ginkgo containers
+across the workers, preserving Ordered groups, then runs the ordinary Go tests
+once. Each process writes counters to the same coverage directory; the normal
+`covdata` merge includes all workers and the ordinary tests. The merged Ginkgo
+report still supplies individual spec outcomes and diagnostic retries. A retry
+uses separate counters and never changes the original failing status.
+
+`just test-e2e-coverage ./tests/e2e/cluster e2e-cluster.out` retains the previous
+serial execution for comparisons. Business CI remains serial. Full-tag runs
+still need Docker and the optional services/credentials described above.
+
 ### Coverage Goals
 
 - **Minimum**: 70% for critical code
