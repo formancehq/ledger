@@ -22,7 +22,7 @@ func EnsureAuditIndexes(ctx context.Context, client servicepb.BucketServiceClien
 	for _, field := range fields {
 		key := fmt.Sprintf("create-audit-oracle-%016x%016x", Rand().Uint64(), Rand().Uint64())
 		_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest(key, actions.CreateAuditIndexAction(field)))
-		if err != nil && !(IsAlreadyExists(err) && HasErrorReason(err, domain.ErrReasonIndexAlreadyExists)) {
+		if err != nil && (!IsAlreadyExists(err) || !HasErrorReason(err, domain.ErrReasonIndexAlreadyExists)) {
 			reportQueryOracleError(ctx, err, Details{"field": field.String(), "operation": "create audit index"})
 
 			return err
