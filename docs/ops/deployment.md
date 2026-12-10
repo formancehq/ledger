@@ -59,13 +59,17 @@ The CLI uses a subcommand structure:
 ledger run [flags]
 ```
 
-Capability activation is automatic, not deployment configuration. For the
-stopped RC.4 to RC.5 upgrade, keep the existing flags. The independent worker
-activates capabilities after all voters and learners commit support evidence.
-Business admission waits from that readiness point until activation commits,
-including after drain release; ordinary configuration updates can still proceed.
-This mechanism does not register any business capability by itself. See
+The RC.4–RC.6 upgrade procedure used an automatic capability activation worker
+after all voters and learners committed support evidence. Business admission
+then waited for activation to commit. This is historical behavior, not an RC.7
+deployment step; see the
 [activation and rollback limits](upgrades.md#configuration-and-capability-state).
+
+Fresh RC.7 clusters apply the current business rules to new orders without
+capability activation or an activation-related admission wait. The capability
+framework remains available for future transitions. Follow the
+[RC.7 fresh-storage cutover](upgrades.md#rc7-incompatible-epoch-exception)
+when moving from an earlier release candidate.
 
 Available flags for `run`:
 - `--node-id`: Numeric node ID for this instance (must be non-zero)
