@@ -20,6 +20,7 @@ func TestQueryCheckpointSchedulerRecoveredNeverFiringSchedule(t *testing.T) {
 	t.Parallel()
 	for _, expression := range []string{"0 0 31 2 *", "@every 0s", "@every -1h", "TZ=UTC @every 0s", "CRON_TZ=UTC @every -1h"} {
 		t.Run(expression, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				machine, store, _ := newTestMachine(t)
 				order := &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{SystemScoped: &raftcmdpb.SystemScopedOrder{

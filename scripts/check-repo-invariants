@@ -2,12 +2,13 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
 
-if [[ "${1:-}" == "--fuzz-inventory" || "${1:-}" == "--doc-issue-keys" ]]; then
-    exec go run ./scripts "$@"
+if [[ "${1:-}" == "--fuzz-inventory" || "${1:-}" == "--doc-issue-keys" || "${1:-}" == "--testify-callbacks" ]]; then
+    exec env LEDGER_REPO_ROOT="$REPO_ROOT" go -C "$SCRIPT_DIR" run . "$@"
 fi
 
 bash "$SCRIPT_DIR/check-dashboard-test-reachability"
 bash "$SCRIPT_DIR/check-tools-test-reachability"
-go run ./scripts "$@"
-go run ./scripts/checkoperatorci
+LEDGER_REPO_ROOT="$REPO_ROOT" go -C "$SCRIPT_DIR" run . "$@"
+LEDGER_REPO_ROOT="$REPO_ROOT" go -C "$SCRIPT_DIR" run ./checkoperatorci

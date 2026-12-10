@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
@@ -217,11 +218,11 @@ func TestCancelDownload_Idempotent_AfterTerminal(t *testing.T) {
 	startResp, err := s.StartDownloadBackup(context.Background(), &restorepb.StartDownloadBackupRequest{})
 	require.NoError(t, err)
 
-	require.Eventually(t, func() bool {
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		resp, err := s.GetDownloadStatus(context.Background(), &restorepb.GetDownloadStatusRequest{JobId: startResp.GetJobId()})
-		require.NoError(t, err)
-
-		return resp.GetState() == restorepb.DownloadState_DOWNLOAD_STATE_FAILED
+		if assert.NoError(collect, err) {
+			assert.Equal(collect, restorepb.DownloadState_DOWNLOAD_STATE_FAILED, resp.GetState())
+		}
 	}, 5*time.Second, 10*time.Millisecond)
 
 	_, err = s.CancelDownload(context.Background(), &restorepb.CancelDownloadRequest{JobId: startResp.GetJobId()})

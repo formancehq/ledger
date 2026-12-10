@@ -5632,7 +5632,7 @@ ledgerctl query-checkpoint get-schedule
 
 The standalone `scripts/clickhouse-account-metadata` utility reads the migration's
 JSONEachRow export from stdin and writes converted rows to stdout. Run it with
-`nix develop --command go run ./scripts/clickhouse-account-metadata` from the
+`nix develop --command go -C scripts run ./clickhouse-account-metadata` from the
 repository root. It exits nonzero on invalid input or an output error; discard
 partial output after any failure. It does not connect to ClickHouse.
 Follow the complete [migration procedure](clickhouse-account-metadata.md),

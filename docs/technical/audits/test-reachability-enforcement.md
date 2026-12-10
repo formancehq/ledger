@@ -32,8 +32,8 @@ integration event in severity decisions.
 For a diff that selects both tooling and a root-module Go package, confirm
 that `agent-check-pr --list` lists both race checks and that the targeted run
 executes both. A tooling change must not suppress the selected package tests.
-When the diff selects the full fallback, verify that the root-module race
-suite covers both instead.
+When the diff selects the full fallback, verify that it runs both the root-module and
+`scripts` module race suites.
 
 Fail `git diff` and `git ls-files` independently after each emits paths.
 The selector must propagate the Git exit status and stop before it lists or
@@ -44,6 +44,19 @@ by a candidate commit. The committed diff check must report that line and
 stop validation. After a later commit fixes it, whitespace unchanged since
 the merge base must not block validation. The baseline still checks tracked
 changes relative to `HEAD` and untracked files.
+
+## Testify polling callbacks
+
+`just lint` checks the callback invariant before golangci-lint. It scans
+Git-visible `_test.go` paths that resolve to regular files. The Dirty job
+reaches it through `just pre-commit`.
+Verify failure propagation with an inline polling callback that calls
+`require.NoError` on the enclosing test, then verify the same check passes
+when the callback uses its own collector or registers the assertion in a
+cleanup on the enclosing test. An assertion in a new polling callback started
+by that cleanup must still fail validation.
+Also verify that the callback check skips a link to a directory and reports
+the failing assertion at the linked path when it points to a regular test file.
 
 ## Schemathesis execution errors
 

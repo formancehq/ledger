@@ -23,9 +23,15 @@ type finding struct {
 func main() {
 	fuzzInventoryOnly := len(os.Args) == 2 && os.Args[1] == "--fuzz-inventory"
 	docIssueKeysOnly := len(os.Args) == 2 && os.Args[1] == "--doc-issue-keys"
-	if len(os.Args) > 1 && !fuzzInventoryOnly && !docIssueKeysOnly {
-		fmt.Fprintln(os.Stderr, "usage: check-repo-invariants [--fuzz-inventory | --doc-issue-keys]")
+	testifyCallbacksOnly := len(os.Args) == 2 && os.Args[1] == "--testify-callbacks"
+	if len(os.Args) > 1 && !fuzzInventoryOnly && !docIssueKeysOnly && !testifyCallbacksOnly {
+		fmt.Fprintln(os.Stderr, "usage: check-repo-invariants [--fuzz-inventory | --doc-issue-keys | --testify-callbacks]")
 		os.Exit(2)
+	}
+
+	if err := chdirToRepositoryRoot(); err != nil {
+		fmt.Fprintf(os.Stderr, "check-repo-invariants: locating repository root: %v\n", err)
+		os.Exit(1)
 	}
 
 	var pathspec []string
@@ -40,13 +46,13 @@ func main() {
 
 	failed := false
 
-	if !fuzzInventoryOnly {
+	if !fuzzInventoryOnly && !testifyCallbacksOnly {
 		failed = checkDocIssueKeys(files)
 	}
 
 	if !fuzzInventoryOnly && !docIssueKeysOnly {
 		for _, path := range files {
-			findings, err := checkFile(path)
+			findings, err := checkFile(path, testifyCallbacksOnly)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "check-repo-invariants: checking %s: %v\n", path, err)
 				failed = true
@@ -59,6 +65,15 @@ func main() {
 				failed = true
 			}
 		}
+	}
+
+	if testifyCallbacksOnly {
+		if failed {
+			os.Exit(1)
+		}
+		fmt.Println("Testify callbacks: PASS")
+
+		return
 	}
 
 	// One guard for every whole-repository check: a second block invites the
@@ -111,6 +126,19 @@ func printFinding(item finding) {
 	fmt.Printf("%s:%d:%d: ERROR: %s\n", item.path, item.line, item.column, item.message)
 }
 
+func chdirToRepositoryRoot() error {
+	if root := strings.TrimSpace(os.Getenv("LEDGER_REPO_ROOT")); root != "" {
+		return os.Chdir(root)
+	}
+
+	output, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return err
+	}
+
+	return os.Chdir(strings.TrimSpace(string(output)))
+}
+
 func repositoryFiles(pathspec ...string) ([]string, error) {
 	args := append([]string{"ls-files", "--cached", "--others", "--exclude-standard", "-z", "--"}, pathspec...)
 	cmd := exec.Command("git", args...) // #nosec G204 -- Pathspecs are fixed by the checker and follow the option terminator.
@@ -143,7 +171,10 @@ func repositoryFiles(pathspec ...string) ([]string, error) {
 	return files, nil
 }
 
-func checkFile(path string) ([]finding, error) {
+func checkFile(path string, testifyCallbacksOnly bool) ([]finding, error) {
+	if testifyCallbacksOnly && !strings.HasSuffix(path, "_test.go") {
+		return nil, nil
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -160,6 +191,16 @@ func checkFile(path string) ([]finding, error) {
 	source, err := os.ReadFile(path) // #nosec G304 -- The contributor check reads files selected from its local checkout or CLI input.
 	if err != nil {
 		return nil, fmt.Errorf("reading file: %w", err)
+	}
+
+	if testifyCallbacksOnly {
+		fileSet := token.NewFileSet()
+		file, err := parser.ParseFile(fileSet, path, source, 0)
+		if err != nil {
+			return nil, fmt.Errorf("parsing Go source: %w", err)
+		}
+
+		return checkTestifyCallbacks(fileSet, path, file), nil
 	}
 
 	switch {
