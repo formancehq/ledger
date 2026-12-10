@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/protobuf/proto"
@@ -148,12 +149,13 @@ func TestRestoreService_VersionedSigningKeySecondCheckpointParity(t *testing.T) 
 	client := restoreClient(t, server)
 	started, err := client.StartDownloadBackup(ctx, &restorepb.StartDownloadBackupRequest{BucketId: bucketID})
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		status, statusErr := client.GetDownloadStatus(ctx, &restorepb.GetDownloadStatusRequest{JobId: started.GetJobId()})
-		require.NoError(t, statusErr)
-		require.NotEqual(t, restorepb.DownloadState_DOWNLOAD_STATE_FAILED, status.GetState(), status.GetErrorMessage())
-
-		return status.GetState() == restorepb.DownloadState_DOWNLOAD_STATE_SUCCEEDED
+		if !assert.NoError(collect, statusErr) {
+			return
+		}
+		assert.NotEqual(collect, restorepb.DownloadState_DOWNLOAD_STATE_FAILED, status.GetState(), status.GetErrorMessage())
+		assert.Equal(collect, restorepb.DownloadState_DOWNLOAD_STATE_SUCCEEDED, status.GetState())
 	}, 10*time.Second, 10*time.Millisecond)
 	_, err = client.FinalizeRestore(ctx, &restorepb.FinalizeRestoreRequest{})
 	require.NoError(t, err)
