@@ -71,7 +71,10 @@ if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
 fi
 
 needs_precommit=false
-needs_go_normalization=false
+needs_root_norm=false
+needs_scripts_norm=false
+needs_operator_norm=false
+needs_workload_norm=false
 needs_full=false
 needs_tooling=false
 needs_e2e=false
@@ -123,7 +126,6 @@ classify_path() {
         internal/domain/processing/*.go|internal/application/admission/*.go|internal/infra/plan/*.go|internal/infra/membership/*.go|internal/infra/node/*.go)
             if [[ "$path" != *_test.go ]]; then
                 needs_capability_contract=true
-                needs_precommit=true
             fi
             ;;
     esac
@@ -134,7 +136,7 @@ classify_path() {
     esac
 
     case "$path" in
-        docs/*|README.md|CONTRIBUTING.md|LICENSE|LICENSE.md)
+        docs/*|README.md|CONTRIBUTING.md|LICENSE|LICENSE.md|AGENTS.md)
             return
             ;;
         misc/devenv/monitoring-dashboards/jsonnet/*.jsonnet|\
@@ -152,63 +154,68 @@ classify_path() {
             return 0
             ;;
         .github/workflows/antithesis.yml)
-            needs_precommit=true
             needs_tooling=true
             needs_antithesis_unit=true
             return
             ;;
-        AGENTS.md|justfile|.github/*|scripts/*)
+        .github/*)
+            needs_tooling=true
+            return
+            ;;
+        justfile)
             needs_precommit=true
             needs_tooling=true
             return
             ;;
+        scripts/*)
+            needs_scripts_norm=true
+            needs_tooling=true
+            return
+            ;;
         openapi.yml)
-            needs_precommit=true
             needs_schemathesis=true
             return
             ;;
         internal/adapter/http/*|internal/adapter/json/*|internal/adapter/v2/*)
             if [[ "$path" != *.go ]]; then
-                needs_precommit=true
+                needs_root_norm=true
             fi
             needs_schemathesis=true
             ;;
         tests/schemathesis/*)
-            needs_precommit=true
             needs_schemathesis=true
             return
             ;;
         tests/e2e/*|pkg/testserver/*)
-            needs_precommit=true
+            needs_root_norm=true
             needs_e2e=true
             return
             ;;
         tests/scenarios/*|pkg/scenario/*|misc/numscript/*)
-            needs_precommit=true
+            needs_root_norm=true
             needs_scenarios=true
             return
             ;;
         misc/operator/*)
-            needs_precommit=true
+            needs_operator_norm=true
             needs_operator=true
             return
             ;;
         tests/antithesis/workload/restore-orchestrator.sh)
-            needs_precommit=true
+            needs_workload_norm=true
             needs_antithesis_unit=true
             return
             ;;
         tests/antithesis/workload/*)
-            needs_precommit=true
+            needs_workload_norm=true
             return
             ;;
         tests/antithesis/*.go|tests/antithesis/*.sh|tests/oracle/*|tests/numscriptgen/*)
-            needs_precommit=true
+            needs_root_norm=true
             needs_antithesis_unit=true
             return
             ;;
         tests/antithesis/*)
-            needs_precommit=true
             return
             ;;
         tools/*)
@@ -224,7 +231,7 @@ classify_path() {
     case "$path" in
         *.go)
             case "$path" in
-                cmd/*.go|internal/*.go) needs_go_normalization=true ;;
+                cmd/*.go|internal/*.go) needs_root_norm=true ;;
                 *) needs_precommit=true ;;
             esac
             append_package "./$(dirname "$path")"
@@ -291,16 +298,31 @@ normalization_recipes=()
 if [[ "$needs_full" == true || "$needs_precommit" == true ]]; then
     normalization_recipes+=(pre-commit)
 else
-    if [[ "$needs_go_normalization" == true ]]; then
+    if [[ "$needs_scripts_norm" == true ]]; then
+        normalization_recipes+=(test-go-test-results)
+    fi
+    if [[ "$needs_root_norm" == true ]]; then
         # go:generate can read interfaces in other packages. Keep Go
         # normalization module-wide even though race tests are package-scoped.
         normalization_recipes+=(fuzz-inventory-check generate)
     fi
+    if [[ "$needs_operator_norm" == true ]]; then
+        normalization_recipes+=(operator-generate)
+    fi
     if [[ "$needs_dashboards" == true ]]; then
         normalization_recipes+=(test-dashboards)
     fi
-    if [[ "$needs_go_normalization" == true ]]; then
-        normalization_recipes+=(tidy lint)
+    if [[ "$needs_root_norm" == true ]]; then
+        normalization_recipes+=(tidy-root lint-root)
+    fi
+    if [[ "$needs_scripts_norm" == true ]]; then
+        normalization_recipes+=(tidy-scripts lint-scripts)
+    fi
+    if [[ "$needs_operator_norm" == true ]]; then
+        normalization_recipes+=(tidy-operator lint-operator)
+    fi
+    if [[ "$needs_workload_norm" == true ]]; then
+        normalization_recipes+=(tidy-workload lint-workload)
     fi
 fi
 
@@ -350,15 +372,24 @@ if [[ "$mode" == list ]]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$SCRIPT_DIR/agent-cache-contract" ]]; then
+    source "$SCRIPT_DIR/agent-cache-contract"
+fi
 if [[ -z "${VALIDATION_RUN_DIR:-}" ]]; then
     exec bash "$SCRIPT_DIR/agent-validation-env" --ephemeral bash "$0" "$@"
 fi
 
 # Run selected commands in the repository-pinned toolchain. PR launchers set
-# the marker only after entering the immutable base toolchain.
+# the marker only after entering the immutable base toolchain. Reuse the
+# caller's already-loaded devShell when its flake.lock SHA matches this tree.
 if [[ "${LEDGER_AGENT_CHECK_IN_NIX:-}" != "1" ]]; then
-    exec env -u GOROOT nix develop --command \
-        env LEDGER_AGENT_CHECK_IN_NIX=1 AI_REVIEW_BASE_SHA="$base_sha" TMPDIR="$TMPDIR" bash "$0" "$@"
+    repo_root=$(git rev-parse --show-toplevel)
+    if declare -F current_nix_shell_matches_lock >/dev/null 2>&1 && current_nix_shell_matches_lock "$repo_root"; then
+        export LEDGER_AGENT_CHECK_IN_NIX=1
+    else
+        exec env -u GOROOT nix develop --command \
+            env LEDGER_AGENT_CHECK_IN_NIX=1 AI_REVIEW_BASE_SHA="$base_sha" TMPDIR="$TMPDIR" bash "$0" "$@"
+    fi
 fi
 
 if [[ "$mode" == run ]]; then
@@ -459,5 +490,12 @@ fi
 
 if [[ "$has_change" == false ]]; then
     echo "==> agent-check-pr: no candidate changes"
+fi
+if [[ -n "${LEDGER_AI_CACHE_ROOT:-}" && -z "$(git status --porcelain)" ]] && declare -F write_validation_receipt >/dev/null 2>&1; then
+    verified_head=$(git rev-parse HEAD 2>/dev/null || true)
+    verified_root=$(git rev-parse --show-toplevel)
+    if [[ -n "$verified_head" ]]; then
+        write_validation_receipt "$LEDGER_AI_CACHE_ROOT" "$verified_root" "$SCRIPT_DIR" "$verified_head" "$base_sha"
+    fi
 fi
 echo "==> agent-check-pr: PASS"

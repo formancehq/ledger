@@ -42,33 +42,60 @@ generate-dashboards:
 test-dashboards: generate-dashboards
     cd misc/devenv/monitoring-dashboards && go test ./...
 
-lint:
+lint-root:
     #!/usr/bin/env bash
     set -euo pipefail
     bash scripts/check-repo-invariants --testify-callbacks
     # golangci-lint otherwise takes a lock in $TMPDIR and fails after 5s when
     # another run holds it. Validation shares one TMPDIR across concurrent
     # worktrees, and the shared lint cache is safe for parallel runners.
-    # Limit root analysis workers to fit the 4-vCPU Dirty runner's memory.
     echo "==> golangci-lint (.)"
-    golangci-lint run --allow-parallel-runners --concurrency 1 --fix --build-tags it,local,antithesis,enable_antithesis_sdk,{{all_tags}} --timeout 20m
+    golangci-lint run --allow-parallel-runners --fix --build-tags it,local,antithesis,enable_antithesis_sdk,{{all_tags}} --timeout 20m
+
+lint-scripts:
+    #!/usr/bin/env bash
+    set -euo pipefail
     echo "==> golangci-lint (scripts)"
     (cd scripts && golangci-lint run --allow-parallel-runners --fix --timeout 5m)
+
+lint-operator:
+    #!/usr/bin/env bash
+    set -euo pipefail
     echo "==> golangci-lint (operator)"
     (cd misc/operator && golangci-lint run --allow-parallel-runners --fix --timeout 5m)
+
+lint-workload:
+    #!/usr/bin/env bash
+    set -euo pipefail
     echo "==> golangci-lint (model workload)"
     (cd tests/antithesis/workload && golangci-lint run --allow-parallel-runners --fix --build-tags enable_antithesis_sdk --timeout 5m)
+
+lint: lint-root lint-scripts lint-operator lint-workload
 
 # Go modules kept tidy by `just tidy` (and checked by the Dirty CI job).
 tidy_modules := ". scripts misc/operator tests/antithesis/workload tests/perf"
 
-tidy:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    for dir in {{tidy_modules}}; do
-        echo "==> go mod tidy ($dir)"
-        go -C "$dir" mod tidy
-    done
+tidy-root:
+    @echo "==> go mod tidy (.)"
+    go -C . mod tidy
+
+tidy-scripts:
+    @echo "==> go mod tidy (scripts)"
+    go -C scripts mod tidy
+
+tidy-operator:
+    @echo "==> go mod tidy (misc/operator)"
+    go -C misc/operator mod tidy
+
+tidy-workload:
+    @echo "==> go mod tidy (tests/antithesis/workload)"
+    go -C tests/antithesis/workload mod tidy
+
+tidy-perf:
+    @echo "==> go mod tidy (tests/perf)"
+    go -C tests/perf mod tidy
+
+tidy: tidy-root tidy-scripts tidy-operator tidy-workload tidy-perf
 
 # Download every Go module CI needs, plus the pinned controller-gen, into
 # GOMODCACHE without modifying any file. CI runs this in Setup Env so every job

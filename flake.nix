@@ -154,17 +154,21 @@
             setup-envtest
           ]);
 
+          flakeLockSha = builtins.hashFile "sha256" ./flake.lock;
+
           # Heavy or rarely used tools get their own shell so the default and
           # CI shells do not download them on every cold start.
           mkTaskShell = packages: pkgs.mkShell {
             packages = ciPackages ++ packages;
             GOTOOLCHAIN = "local";
+            LEDGER_NIX_DEV_SHELL_LOCK_SHA = flakeLockSha;
           };
         in
         {
           ci = pkgs.mkShell {
             packages = ciPackages;
             GOTOOLCHAIN = "local";
+            LEDGER_NIX_DEV_SHELL_LOCK_SHA = flakeLockSha;
           };
 
           # Tagged releases generate SPDX files with Syft. Nightly and PR
@@ -196,17 +200,7 @@
             packages = ciPackages ++ localPackages;
             GOTOOLCHAIN = "local";
             LEDGER_GIT_HOOKS_IN_NIX = "1";
-
-            shellHook = ''
-              # Auto-configure envtest assets for operator integration tests.
-              # setup-envtest downloads etcd + kube-apiserver on first run and caches them.
-              if [ -z "$KUBEBUILDER_ASSETS" ]; then
-                KUBEBUILDER_ASSETS="$(setup-envtest use -p path 2>/dev/null || true)"
-                if [ -n "$KUBEBUILDER_ASSETS" ]; then
-                  export KUBEBUILDER_ASSETS
-                fi
-              fi
-            '';
+            LEDGER_NIX_DEV_SHELL_LOCK_SHA = flakeLockSha;
           };
         } // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
           # The advisory workflow runs on an x86-64 GitHub-hosted Linux runner.
