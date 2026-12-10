@@ -2,6 +2,7 @@ package diskusage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -76,6 +77,7 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 		return b
 	}
 	seen := make(map[inodeKey]inodeValue)
+	visited := make(map[string]struct{})
 	shared := make(map[inodeKey]struct{})
 	readRel := "read-indexes"
 	if readIndexDir != "" {
@@ -92,20 +94,31 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 		}
 	}
 	entryCount := 0
+	passEntries := 0
+	passLimit := maxEntries
+	errPassLimit := errors.New("component scan quota reached")
 	var walk func(string) error
 	walk = func(path string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		entryCount++
-		if entryCount > maxEntries {
+		_, alreadyVisited := visited[path]
+		if !alreadyVisited && entryCount >= maxEntries {
 			return fmt.Errorf("scan exceeded %d entries", maxEntries)
+		}
+		if !alreadyVisited && passEntries >= passLimit {
+			return errPassLimit
 		}
 		info, err := os.Lstat(path) // Do not follow links outside the data directory.
 		if err != nil {
 			addError(fmt.Sprintf("%s: %v", path, err))
 
 			return nil
+		}
+		if !alreadyVisited {
+			visited[path] = struct{}{}
+			entryCount++
+			passEntries++
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
 		if !ok || stat.Blocks < 0 {
@@ -122,7 +135,10 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 		category := breakdownCategory(rel, readRel)
 		key := inodeKey{stat.Dev, stat.Ino}
 		bytes := uint64(stat.Blocks) * 512 // #nosec G115 -- negative values are rejected above.
-		if previous, exists := seen[key]; exists {
+		if alreadyVisited {
+			// The second pass still descends into directories to find entries
+			// skipped when a component exhausted its initial quota.
+		} else if previous, exists := seen[key]; exists {
 			if _, counted := shared[key]; !counted {
 				b.SharedInodes++
 				shared[key] = struct{}{}
@@ -173,6 +189,30 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 			}
 		}
 	}
+	// Give each known component an initial share before a large live tree can
+	// consume the entire scan budget. The second pass spends unused shares on
+	// entries skipped by the first pass, without counting visited paths twice.
+	componentRoots := []string{"live", "read-indexes", "usage", "checkpoints", "query-checkpoints", "tmp", "incoming-checkpoint", "restore-staging", "live.staging", "live.discard"}
+	if readRel != "" && readRel != "read-indexes" {
+		componentRoots = append(componentRoots, readRel)
+	}
+	passLimit = max(1, maxEntries/len(componentRoots))
+	for _, component := range componentRoots {
+		path := filepath.Join(resolvedRoot, component)
+		if _, statErr := os.Lstat(path); os.IsNotExist(statErr) {
+			continue
+		} else if statErr != nil {
+			addError(fmt.Sprintf("%s: %v", path, statErr))
+
+			continue
+		}
+		passEntries = 0
+		if scanErr := walk(path); scanErr != nil && !errors.Is(scanErr, errPassLimit) {
+			addError(scanErr.Error())
+		}
+	}
+	passLimit = maxEntries
+	passEntries = 0
 	err = walk(resolvedRoot)
 	if err != nil {
 		addError(err.Error())

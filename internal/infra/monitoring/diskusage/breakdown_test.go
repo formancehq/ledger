@@ -116,3 +116,24 @@ func TestCollectBreakdownLargeSingleDirectoryStopsAtEntryLimit(t *testing.T) {
 	require.Contains(t, strings.Join(got.Errors, " "), "scan exceeded 257 entries")
 	require.Len(t, got.Errors, 1)
 }
+
+func TestCollectBreakdownReservesBudgetForOtherComponents(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, dir := range []string{"live", "checkpoints", "query-checkpoints", "tmp"} {
+		require.NoError(t, os.Mkdir(filepath.Join(root, dir), 0o700))
+	}
+	for i := range 40 {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "live", fmt.Sprintf("%03d.sst", i)), make([]byte, 4096), 0o600))
+	}
+	for _, dir := range []string{"checkpoints", "query-checkpoints", "tmp"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, dir, "part"), make([]byte, 4096), 0o600))
+	}
+	got := collectBreakdown(context.Background(), root, "", 1, 25)
+	require.False(t, got.Complete)
+	require.Positive(t, got.CategoryBytes("primarySst"))
+	require.Positive(t, got.CategoryBytes("primaryCheckpoints"))
+	require.Positive(t, got.CategoryBytes("queryCheckpoints"))
+	require.Positive(t, got.CategoryBytes("temporary"))
+	require.Equal(t, got.ScannedAllocatedBytes, got.SumCategories())
+}

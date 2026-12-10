@@ -3022,7 +3022,10 @@ collection is canceled, `complete` is false and `errors` explains the gap;
 partial category values are diagnostic only. Check `dataVolume.valid` and
 `sampleAgeMs` before using its filesystem values.
 Only one breakdown scan runs at a time per member. A scan stops after 100,000
-directory entries and returns `complete: false`; at most 20 scan errors plus an
+directory entries and returns `complete: false`. Each known top-level component
+gets an initial share of the scan budget before remaining capacity is spent
+across the data directory. A component larger than the budget can still be
+partial; at most 20 scan errors plus an
 omission marker are returned. Requests waiting for the scanner honor their
 deadline.
 
