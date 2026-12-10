@@ -57,6 +57,8 @@ func TestValidateRCUpgrade(t *testing.T) {
 		{"published rc to development build", "v3.0.0-rc.5", "v3.0.0-rc.5.dev.36.g311dcf2d", true, ""},
 		{"development build to next rc", "v3.0.0-rc.5.dev.35.g0b3cb38", "v3.0.0-rc.6.dev.1.g311dcf2d", true, ""},
 		{"published rc to next development rc", "v3.0.0-rc.5", "v3.0.0-rc.6.dev.1.g311dcf2d", true, ""},
+		{"signing schema break", "v3.0.0-rc.6", "v3.0.0-rc.7", true, "signing schema 4 requires a fresh cluster"},
+		{"signing schema break development", "v3.0.0-rc.6", "v3.0.0-rc.7.dev.1.g311dcf2d", true, "signing schema 4 requires a fresh cluster"},
 		{"development build skips rc", "v3.0.0-rc.3.dev.1.gabcdef0", "v3.0.0-rc.5.dev.1.gabcdef0", true, "immediately next RC"},
 		{"development build rollback", "v3.0.0-rc.5.dev.1.gabcdef0", "v3.0.0-rc.4.dev.1.gabcdef0", true, "immediately next RC"},
 		{"development build rollout unfinished", "v3.0.0-rc.5.dev.35.g0b3cb38", "v3.0.0-rc.5.dev.36.g311dcf2d", false, "rollout is complete"},
@@ -90,6 +92,7 @@ func TestValidateRCUpgradeUnknownImage(t *testing.T) {
 	t.Parallel()
 
 	require.NoError(t, validateRCUpgrade("v3.0.0-rc.2", nil))
+	require.NoError(t, validateRCUpgrade("v3.0.0-rc.7", nil), "fresh clusters may start at schema 4")
 	require.ErrorContains(t,
 		validateRCUpgrade("v3.0.0-rc.2", rcStatefulSet("ghcr.io/formancehq/ledger@sha256:abc", true)),
 		"cannot determine the running RC",
@@ -130,6 +133,41 @@ func TestReconcileRejectsSkippedRCBeforeChangingStatefulSet(t *testing.T) {
 	require.Equal(t, metav1.ConditionFalse, condition.Status)
 	require.Contains(t, condition.Message, "immediately next RC")
 	require.Equal(t, "Error", cluster.Status.Phase)
+	actual := &appsv1.StatefulSet{}
+	require.NoError(t, c.Get(ctx, stsKey, actual))
+	require.Equal(t, sts.Spec, actual.Spec)
+	require.Equal(t, sts.ResourceVersion, actual.ResourceVersion)
+}
+
+func TestReconcileRejectsSigningSchemaUpgradeBeforeChangingStatefulSet(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	cluster := newMinimalCluster()
+	replicas := int32(3)
+	cluster.Spec.Replicas = &replicas
+	cluster.Spec.Image.Tag = "v3.0.0-rc.7"
+	sts := controlledByCluster(rcStatefulSet("ghcr.io/formancehq/ledger:v3.0.0-rc.6", true), cluster)
+	sts.Name = resourceName(cluster.Name)
+	sts.Namespace = cluster.Namespace
+	sts.CreationTimestamp = metav1.Now()
+	scheme := runtime.NewScheme()
+	require.NoError(t, clientgoscheme.AddToScheme(scheme))
+	require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&ledgerv1alpha1.Cluster{}).
+		WithObjects(cluster, sts).Build()
+	r := &ClusterReconciler{Client: c, Scheme: scheme, OperatorVersion: "v3.0.0-rc.7"}
+	key := types.NamespacedName{Name: cluster.Name, Namespace: cluster.Namespace}
+	stsKey := types.NamespacedName{Name: sts.Name, Namespace: sts.Namespace}
+
+	result, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+	require.NoError(t, err)
+	require.Zero(t, result)
+	require.NoError(t, c.Get(ctx, key, cluster))
+	condition := meta.FindStatusCondition(cluster.Status.Conditions, "ConfigValid")
+	require.NotNil(t, condition)
+	require.Equal(t, metav1.ConditionFalse, condition.Status)
+	require.Contains(t, condition.Message, "signing schema 4 requires a fresh cluster")
 	actual := &appsv1.StatefulSet{}
 	require.NoError(t, c.Get(ctx, stsKey, actual))
 	require.Equal(t, sts.Spec, actual.Spec)

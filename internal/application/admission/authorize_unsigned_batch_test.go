@@ -71,7 +71,7 @@ func TestAuthorizeUnsignedBatch_BootstrapExceptionClosesOnUndecodableRows(t *tes
 		t.Parallel()
 
 		a := newAdmission(func(ks *keystore.KeyStore) {
-			ks.AddPublicKey("root", make([]byte, ed25519.PublicKeySize), "")
+			ks.AddKey("root", keystore.PublicKey{Bytes: make([]byte, ed25519.PublicKeySize)}, "")
 		})
 
 		require.Error(t, a.authorizeUnsignedBatch(context.Background(), registerRequest),
@@ -82,7 +82,7 @@ func TestAuthorizeUnsignedBatch_BootstrapExceptionClosesOnUndecodableRows(t *tes
 		t.Parallel()
 
 		a := newAdmission(func(ks *keystore.KeyStore) {
-			ks.AddPublicKey("root", make([]byte, ed25519.PublicKeySize), "")
+			ks.AddKey("root", keystore.PublicKey{Bytes: make([]byte, ed25519.PublicKeySize)}, "")
 			ks.MarkUndecodableRows(1)
 		})
 

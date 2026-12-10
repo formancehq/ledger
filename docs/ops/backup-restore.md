@@ -492,7 +492,9 @@ Calls `RestoreService.FinalizeRestore` (unary). This commits the staged backup a
 
 `FinalizeRestore` does not run Checker. A completed download verifies checkpoint
 format, confined paths, file sizes, and SHA-256, and finalization requires the
-source persisted config to be present. These checks do not prove audit-chain or
+source persisted config to be present at storage schema 4. A staged checkpoint
+from an earlier schema is rejected before preparation or publication; its
+staging bytes remain available for diagnosis. These checks do not prove audit-chain or
 business consistency. The `ValidateRestore` RPC, its messages, and the CLI
 command have been removed under the RC.6 wire exception. An older restore-mode
 server can still require validation; complete its restore or replace it before

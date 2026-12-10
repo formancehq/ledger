@@ -3198,6 +3198,7 @@ type RegisteredSigningKeyLogReader interface {
 	GetKeyId() string
 	GetPublicKey() []byte
 	GetParentKeyId() string
+	GetAlgorithm() signaturepb.Algorithm
 	Mutate() *RegisteredSigningKeyLog
 }
 
@@ -3213,6 +3214,10 @@ func (r *registeredSigningKeyLogReadonly) GetPublicKey() []byte {
 
 func (r *registeredSigningKeyLogReadonly) GetParentKeyId() string {
 	return (*RegisteredSigningKeyLog)(r).GetParentKeyId()
+}
+
+func (r *registeredSigningKeyLogReadonly) GetAlgorithm() signaturepb.Algorithm {
+	return (*RegisteredSigningKeyLog)(r).GetAlgorithm()
 }
 
 func (r *registeredSigningKeyLogReadonly) Mutate() *RegisteredSigningKeyLog {
@@ -3347,6 +3352,7 @@ type SigningKeyReader interface {
 	GetKeyId() string
 	GetPublicKey() []byte
 	GetParentKeyId() string
+	GetAlgorithm() signaturepb.Algorithm
 	Mutate() *SigningKey
 }
 
@@ -3362,6 +3368,10 @@ func (r *signingKeyReadonly) GetPublicKey() []byte {
 
 func (r *signingKeyReadonly) GetParentKeyId() string {
 	return (*SigningKey)(r).GetParentKeyId()
+}
+
+func (r *signingKeyReadonly) GetAlgorithm() signaturepb.Algorithm {
+	return (*SigningKey)(r).GetAlgorithm()
 }
 
 func (r *signingKeyReadonly) Mutate() *SigningKey {

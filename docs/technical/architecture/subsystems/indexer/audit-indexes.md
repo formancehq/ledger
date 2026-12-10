@@ -65,4 +65,4 @@ For RC.7, recreate clusters on fresh volumes. Provision the audit indexes
 needed by existing filtered queries before running them. The current Operator
 ownership lookup uses `audit:idempotency_key`. Create this index and wait for
 it to build before enabling managed ledger indexes. See the
-[upgrade guide](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7).
+[upgrade guide](../../../../ops/upgrades.md#signing-schema-4-boundary-next-rc).

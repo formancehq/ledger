@@ -243,11 +243,13 @@ must reach the existing `resolveBatch` verifier with `ApplyRequest.signed` and
 the unchanged `SignedApplyBatch`; HTTP adds no independent signing authority.
 HTTP assembles it from body `payload` and exactly one nonempty
 `Formance-Signing-Key-Id` / `Formance-Signature` header each. Missing, duplicate,
-malformed or wrong-length signature headers reject 400. Either signing header
+malformed or wrong-length signature headers reject 400. The optional
+`Formance-Signature-Algorithm` header rejects malformed, repeated or unsupported
+values with 400. Any signing header
 with a non-JSON or missing content type or on an unsupported route rejects 415,
 preventing a signed attempt from silently executing unsigned. Signed requests use
-application/json (including MIME parameters); either header's presence, even if
-empty, selects the wrapper. With neither header present, ordinary unsigned decoding applies.
+application/json (including MIME parameters); any of the three headers' presence,
+even if empty, selects the wrapper. With none present, ordinary unsigned decoding applies.
 Trace the installed route guards and caller capture with authorized and denied controls,
 not merely a well-formed signed envelope. A mismatch between the complete signed
 batch and the HTTP-derived batch must prevent backend dispatch. Every atomic

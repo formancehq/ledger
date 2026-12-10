@@ -451,6 +451,7 @@ message RegisteredSigningKeyLog {
   string key_id = 1;
   bytes public_key = 2;
   string parent_key_id = 3;
+  signature.Algorithm algorithm = 4;
 }
 
 // RevokedSigningKeyLog records a signing key revocation.
@@ -466,6 +467,7 @@ message SigningKey {
   string key_id = 1;
   bytes public_key = 2;
   string parent_key_id = 3;
+  signature.Algorithm algorithm = 4;
 }
 
 // SetSigningConfigLog records a signing configuration change.

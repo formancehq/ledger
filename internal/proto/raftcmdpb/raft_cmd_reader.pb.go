@@ -1028,6 +1028,7 @@ type RegisterSigningKeyOrderReader interface {
 	GetKeyId() string
 	GetPublicKey() []byte
 	GetParentKeyId() string
+	GetAlgorithm() signaturepb.Algorithm
 	Mutate() *RegisterSigningKeyOrder
 }
 
@@ -1043,6 +1044,10 @@ func (r *registerSigningKeyOrderReadonly) GetPublicKey() []byte {
 
 func (r *registerSigningKeyOrderReadonly) GetParentKeyId() string {
 	return (*RegisterSigningKeyOrder)(r).GetParentKeyId()
+}
+
+func (r *registerSigningKeyOrderReadonly) GetAlgorithm() signaturepb.Algorithm {
+	return (*RegisterSigningKeyOrder)(r).GetAlgorithm()
 }
 
 func (r *registerSigningKeyOrderReadonly) Mutate() *RegisterSigningKeyOrder {

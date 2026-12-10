@@ -339,6 +339,7 @@ func TestBootstrapRetryCheckpoint(t *testing.T) {
 			marker, err = node.ReadRestoredMarker(dataDir)
 			require.NoError(t, err)
 			require.NotNil(t, marker)
+			require.EqualValues(t, dal.CurrentStorageSchemaVersion, marker.StorageSchemaVersion)
 			_, err = os.Stat(staging)
 			require.ErrorIs(t, err, os.ErrNotExist)
 			mu.Lock()
