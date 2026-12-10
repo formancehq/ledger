@@ -56,6 +56,23 @@ func (s *ResponseSigner) SignLog(log *commonpb.Log) *signaturepb.SignedLog {
 	}
 }
 
+// ReadAttestationContext prefixes the bytes signed for a read attestation
+// (EN-1873). The same key signs response Logs over their bare payload, and a
+// read attestation embeds client-supplied items, so the prefix separates the
+// two: its first byte, 'f' (0x66), is field 12 with wire type 6, which no
+// protobuf decoder accepts, so no signed Log payload can begin with it.
+const ReadAttestationContext = "formance.ledger.read-attestation.v1\x00"
+
+// SignReadAttestation signs a serialized ReadAttestation under
+// ReadAttestationContext and returns the envelope that ships it.
+func (s *ResponseSigner) SignReadAttestation(payload []byte) *signaturepb.SignedReadAttestation {
+	return &signaturepb.SignedReadAttestation{
+		KeyId:     s.keyID,
+		Signature: ed25519.Sign(s.privateKey, readAttestationMessage(payload)),
+		Payload:   payload,
+	}
+}
+
 // PublicKey returns the Ed25519 public key.
 func (s *ResponseSigner) PublicKey() ed25519.PublicKey {
 	return s.publicKey
@@ -85,6 +102,37 @@ func VerifyResponseSignature(sr *signaturepb.SignedLog, publicKey ed25519.Public
 	}
 
 	return nil
+}
+
+// VerifyReadAttestation verifies a SignedReadAttestation envelope against a
+// known public key. On success the payload is the authenticated, serialized
+// ReadAttestation; callers decode it and compare it with what they consume.
+func VerifyReadAttestation(sa *signaturepb.SignedReadAttestation, publicKey ed25519.PublicKey) error {
+	if sa == nil {
+		return errors.New("missing read attestation")
+	}
+
+	if len(sa.GetPayload()) == 0 {
+		return errors.New("empty payload in read attestation")
+	}
+
+	if len(sa.GetSignature()) != ed25519.SignatureSize {
+		return fmt.Errorf("invalid read attestation signature length %d", len(sa.GetSignature()))
+	}
+
+	if !ed25519.Verify(publicKey, readAttestationMessage(sa.GetPayload()), sa.GetSignature()) {
+		return errors.New("read attestation signature verification failed")
+	}
+
+	return nil
+}
+
+// readAttestationMessage is the exact byte string a read attestation signs.
+func readAttestationMessage(payload []byte) []byte {
+	msg := make([]byte, 0, len(ReadAttestationContext)+len(payload))
+	msg = append(msg, ReadAttestationContext...)
+
+	return append(msg, payload...)
 }
 
 // VerifyResponseLog authenticates the log that the caller will consume, not

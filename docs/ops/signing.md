@@ -416,7 +416,7 @@ This is inherent to the Raft consensus model where all state changes are eventua
 | `internal/application/admission/` | Signature verification, bootstrap logic, Request → Order conversion |
 | `internal/infra/state/write_set.go` | Signing key changes accumulated during processing, applied in `Merge()` |
 | `internal/storage/dal/` | Pebble persistence for signing keys (compound keys `{0x06, 0x04}`/`{0x06, 0x05}` within the Global zone) |
-| `misc/proto/signature.proto` | `SignedApplyBatch` and `SignedLog` protobuf messages |
+| `misc/proto/signature.proto` | `SignedApplyBatch`, `SignedLog`, and `SignedReadAttestation` protobuf messages |
 
 ## CLI Reference
 
@@ -547,6 +547,34 @@ ledgerctl --response-verify-key ./response-keys/pubkey.hex \
 If the server's response signature is missing or invalid, or if the visible log differs from the authenticated payload, the command fails before consuming the log. This includes `transactions set-metadata`, `transactions delete-metadata`, and `numscripts save`: they verify returned logs before reporting success or displaying returned script details. Verification remains optional when the flag is unset.
 
 The RPC has already completed when the response is verified. A verification failure does not roll back a mutation and leaves its outcome unauthenticated.
+
+### Verifying a batch aggregate read
+
+With `--response-signing-key` configured, the node serving
+`BucketService.BatchAggregateVolumes` signs one detached `ReadAttestation` for
+the entire batch. Obtain `response_signing.public_key` and `key_id` from that
+node's `Discovery` response. Check the envelope key ID, verify the signature
+over the exact prefix `formance.ledger.read-attestation.v1\x00` followed by
+the envelope payload, and decode the payload as `ReadAttestation`. Compare
+its ordered items and `checkpoint_id` with the request, then compare its
+results, `log_sequence`, `audit_sequence` and `audit_hash` with the visible
+response. Check `cluster_id` against a pinned cluster identity if applicable.
+`VerifyReadAttestation` performs the signature check; callers must make those
+request and response comparisons themselves. A valid envelope with different
+aggregate values is not proof of the visible values.
+
+The audit sequence and hash identify the audit-chain head at the read cut.
+The hash is keyed by the cluster's audit secret and is opaque to ordinary
+clients; `signed_at` is the node's clock, not a freshness proof. An absent
+attestation means the serving node did not sign the read. An invalid or
+mismatched attestation is an error, never a fallback to unsigned mode.
+Forwarded reads are re-signed by the node the client contacted; an unsigned
+node never returns the leader's envelope. Refresh Discovery after key
+rotation and apply the client's trust policy before accepting a new key.
+During a rolling upgrade, older servers may return `Unimplemented` for the
+batch RPC or return an unsigned batch if they predate read attestations.
+Require signed reads only after the serving nodes have been upgraded and
+configured with response-signing keys.
 
 ### Kubernetes Deployment
 

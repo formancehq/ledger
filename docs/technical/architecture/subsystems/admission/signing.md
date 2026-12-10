@@ -87,6 +87,40 @@ mirror-ledger creation logs. See
 
 For every log that ends up in the response, the server signs a `Log` derived from it (with the `response_signature` field cleared). The signature is then attached back on `log.response_signature` as a `SignedLog`. A client first verifies the signature over the envelope's exact payload bytes, decodes those authenticated bytes as a `Log`, and compares that value with the visible log after clearing its `response_signature`. A valid envelope alone does not authenticate the separately supplied visible fields. `ledgerctl` rejects the response before consuming a mismatched log. Comparing decoded values also permits equivalent protobuf wire encodings without requiring client and server serialization to be byte-identical.
 
+### Read attestation: one aggregate batch
+
+`BucketService.BatchAggregateVolumes` may return `SignedReadAttestation` in its
+`attestation` field. The serving node serializes a `ReadAttestation` containing
+its cluster ID, the ordered request items and checkpoint ID, the ordered
+aggregate results, `log_sequence`, `audit_sequence`, `audit_hash`, and an
+informative `signed_at` timestamp. It signs the exact bytes
+`"formance.ledger.read-attestation.v1\x00" || payload` with its response
+signing key. The domain prefix prevents a read payload from being accepted as
+a signed response log. The attestation is detached from the visible response:
+`VerifyReadAttestation` authenticates only its envelope, not the response a
+caller will use.
+
+A verifier obtains the public key and key ID from `Discovery` on the same
+serving node, checks that the envelope key ID matches, verifies the signature,
+decodes the authenticated payload as `ReadAttestation`, then compares its
+items and checkpoint ID with the request and its results, log sequence, audit
+sequence and audit hash with the visible response. It also checks the cluster
+ID against its expected cluster when that identity is pinned. Only after all
+comparisons may it consume the aggregates. `signed_at` does not prove a fresh
+read; the cut is identified by `log_sequence`. The audit hash is an opaque
+anchor to the audit-chain head at that cut; only a holder of the cluster's
+audit secret can recompute it. A caller with audit access can compare it with
+the corresponding `GetAuditEntry` hash.
+
+The serving node clears any attestation returned by a forwarded controller,
+then signs locally when configured. Without a local response-signing key it
+returns no attestation, even if the leader signed its own response. A missing
+envelope is an unsigned response; an envelope with a bad signature or a
+mismatched payload is invalid and must not be treated as unsigned. Key rotation
+changes the node's Discovery key and key ID; clients should refresh Discovery
+and apply their own trust policy before accepting a new key. This response
+signature is node-local and adds no Raft, snapshot, backup or audit field.
+
 ## Verification
 
 ### Server side

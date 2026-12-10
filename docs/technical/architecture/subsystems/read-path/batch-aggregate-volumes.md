@@ -104,6 +104,12 @@ rollout or falls back to one `AggregateVolumes` call per item and accepts that
 those reads may observe different cuts. See
 [protocol-compatibility.md](../api/protocol-compatibility.md).
 
+When response signing is configured on the serving node, the response also
+contains a detached read attestation over the request, results and cut. An
+older batch-capable server may return the same results without an attestation;
+clients requiring a signed read must reject that unsigned response. See the
+[verification contract](../admission/signing.md#read-attestation-one-aggregate-batch).
+
 ## Query profile
 
 The transport records one query profile per batch. Index durations add up
