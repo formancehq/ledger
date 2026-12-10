@@ -16,9 +16,9 @@ func NewDropCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "drop [flags]",
 		Aliases: []string{"d"},
-		Short:   "Drop an index from a ledger",
-		Long: `Drop an opt-in index from a ledger. This stops the index from being updated
-and frees the associated storage.
+		Short:   "Drop a ledger or bucket index",
+		Long: `Drop an opt-in index from a ledger or from the bucket. This stops the index
+from being updated and frees the associated storage.
 
 Index types:
   address              Account→transaction mapping (any role)
@@ -31,14 +31,15 @@ Index types:
 Examples:
   ledgerctl indexes drop --ledger my-ledger --type address
   ledgerctl indexes drop --ledger my-ledger --type metadata --target account --key category
-  ledgerctl indexes drop --ledger my-ledger --type account-asset`,
+  ledgerctl indexes drop --ledger my-ledger --type account-asset
+  ledgerctl indexes drop --type audit:timestamp`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE:              runDropIndex,
 	}
 
 	cmd.Flags().String(cmdutil.LedgerFlagName, "", "Ledger name (omit for bucket audit indexes)")
-	cmd.Flags().String("type", "", "Index type: address, source-address, destination-address, metadata")
+	cmd.Flags().String("type", "", "Index type (see examples for ledger and bucket indexes)")
 	cmdutil.RegisterEnumCompletion(cmd, "type", mutationIndexTypeOptions()...)
 	cmd.Flags().String("target", "", "Target type for metadata index: account, transaction, or ledger")
 	cmdutil.RegisterEnumCompletion(cmd, "target", cmdutil.TargetTypeOptions()...)

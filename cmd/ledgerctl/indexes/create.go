@@ -17,8 +17,8 @@ func NewCreateCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "create [flags]",
 		Aliases: []string{"c"},
-		Short:   "Create an index on a ledger",
-		Long: `Create an opt-in index on a ledger.
+		Short:   "Create a ledger or bucket index",
+		Long: `Create an opt-in index on a ledger or on the bucket.
 
 Index types:
   address              Account→transaction mapping (any role)
@@ -42,14 +42,15 @@ Examples:
   ledgerctl indexes create --ledger my-ledger --type inserted-at
   ledgerctl indexes create --ledger my-ledger --type reverted-at
   ledgerctl indexes create --ledger my-ledger --type log-ledger
-  ledgerctl indexes create --ledger my-ledger --type account-asset`,
+  ledgerctl indexes create --ledger my-ledger --type account-asset
+  ledgerctl indexes create --type audit:timestamp`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE:              runCreateIndex,
 	}
 
 	cmd.Flags().String(cmdutil.LedgerFlagName, "", "Ledger name (omit for bucket audit indexes)")
-	cmd.Flags().String("type", "", "Index type: address, source-address, destination-address, metadata")
+	cmd.Flags().String("type", "", "Index type (see examples for ledger and bucket indexes)")
 	cmdutil.RegisterEnumCompletion(cmd, "type", mutationIndexTypeOptions()...)
 	cmd.Flags().String("target", "", "Target type for metadata index: account, transaction, or ledger")
 	cmdutil.RegisterEnumCompletion(cmd, "target", cmdutil.TargetTypeOptions()...)
