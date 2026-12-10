@@ -368,6 +368,16 @@ writes no audit entry or idempotency record, and an audited failure persists the
 same details. No capability, persisted migration, wire revision, or
 stopped-upgrade boundary is needed.
 
+A Numscript compile capacity rejection is an uncommitted
+`NUMSCRIPT_COMPILE_ERROR` whose public message is the Numscript library's
+description of the exceeded bound. An older binary reports the same failure as
+an unclassified, uncommitted `NUMSCRIPT_COMPILE_ERROR` with a generic message.
+Neither writes an audit entry or freezes an idempotency outcome, so the two
+differ only in the live response. A Numscript release that changes which
+scripts fit the limits changes script semantics and follows the library-upgrade
+rules in the deployment guide. No capability, persisted migration, wire
+revision, or stopped-upgrade boundary is needed.
+
 The per-cell has-asset index (EN-3436) changes `common.proto` comments, the
 query compiler, and the node-local read index: the account-by-asset key format,
 its index builder, event resolvers and event GC. A replica that opens a read
