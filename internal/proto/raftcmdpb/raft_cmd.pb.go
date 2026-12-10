@@ -23,10 +23,9 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// BackupKind distinguishes the two flavours of backup we support. They
-// share the lifecycle (Start → Progress* → Complete|Fail) but the
-// The upload ships every checkpoint file once and re-uses unchanged ones
-// across runs.
+// BackupKind identifies the supported full checkpoint backup lifecycle
+// (Start → Progress* → Complete|Fail). Uploads reuse unchanged checkpoint
+// files across runs.
 type BackupKind int32
 
 const (
@@ -3538,13 +3537,13 @@ func (x *SetClusterPolicyProposal) GetConfigurationOnly() bool {
 }
 
 // Proposal separates execution batches from operational cluster-policy controls.
-// Producers write payloads directly after a full-stop upgrade. Legacy fields
-// remain readable for historical WAL replay; old binaries cannot read new writes.
+// RC.7 producers and replay use the payload envelope on fresh WAL and data
+// volumes. Pre-RC.7 top-level orders and technical updates are unsupported.
 type Proposal struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    uint64                 `protobuf:"fixed64,1,opt,name=id,proto3" json:"id,omitempty"` // Random proposal ID
 	// Deprecated: Marked as deprecated in raft_cmd.proto.
-	Orders        []*Order            `protobuf:"bytes,2,rep,name=orders,proto3" json:"orders,omitempty"` // Legacy persisted encoding.
+	Orders        []*Order            `protobuf:"bytes,2,rep,name=orders,proto3" json:"orders,omitempty"` // Unsupported pre-RC.7 encoding.
 	Date          *commonpb.Timestamp `protobuf:"bytes,3,opt,name=date,proto3" json:"date,omitempty"`     // Creation date in UTC
 	ExecutionPlan *ExecutionPlan      `protobuf:"bytes,4,opt,name=execution_plan,json=executionPlan,proto3" json:"execution_plan,omitempty"`
 	// predicted_index is the Raft log index predicted by the IndexTracker at
@@ -3563,19 +3562,16 @@ type Proposal struct {
 	// + ordering). The FSM propagates it onto every Log this proposal commits, so
 	// each log records the batch-level authenticity/non-repudiation proof.
 	Signature *signaturepb.SignedApplyBatch `protobuf:"bytes,8,opt,name=signature,proto3" json:"signature,omitempty"`
-	// technical_updates carries every FSM-level update that bypasses the
-	// Order/Log channel. Each entry wraps a single payload (sink update,
-	// mirror sync, cluster configuration, backup lifecycle, …) with its own
-	// coverage_bits so the FSM applies per-update isolation, exactly like
-	// Order.coverage_bits.
+	// Unsupported pre-RC.7 encoding. Current technical updates are carried by
+	// payload.batch.technical_updates.
 	//
 	// Deprecated: Marked as deprecated in raft_cmd.proto.
 	TechnicalUpdates []*TechnicalUpdate `protobuf:"bytes,9,rep,name=technical_updates,json=technicalUpdates,proto3" json:"technical_updates,omitempty"`
 	// Stable capability IDs required by the final serialized proposal. This is
 	// checked after any plan rebuild and before the bytes enter Raft.
 	RequiredCapabilities []uint32 `protobuf:"fixed32,10,rep,packed,name=required_capabilities,json=requiredCapabilities,proto3" json:"required_capabilities,omitempty"`
-	// Exclusive with legacy fields 2 and 9. Reading this envelope is supported;
-	// emitting it on Raft requires a separately validated cluster-wide cutover.
+	// Current RC.7 payload. Producers and same-version replay use this envelope;
+	// pre-RC.7 top-level fields 2 and 9 are not replayed.
 	//
 	// Types that are valid to be assigned to Payload:
 	//
@@ -6721,7 +6717,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x05batch\x18\v \x01(\v2\x14.raft.ExecutionBatchH\x00R\x05batch\x12N\n" +
 	"\x12set_cluster_policy\x18\f \x01(\v2\x1e.raft.SetClusterPolicyProposalH\x00R\x10setClusterPolicy\x12S\n" +
 	"\x15capability_activation\x18\r \x01(\v2\x1c.common.CapabilityActivationH\x00R\x14capabilityActivationB\t\n" +
-	"\apayload\"\xae\x04\n" +
+	"\apayload\"\x8e\x04\n" +
 	"\x0fTechnicalUpdate\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x129\n" +
 	"\vmirror_sync\x18\x02 \x01(\v2\x16.raft.MirrorSyncUpdateH\x00R\n" +
@@ -6735,7 +6731,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\fdrain_marker\x18\t \x01(\v2\x11.raft.DrainMarkerH\x00R\vdrainMarker\x129\n" +
 	"\rdrain_release\x18\n" +
 	" \x01(\v2\x12.raft.DrainReleaseH\x00R\fdrainReleaseB\x06\n" +
-	"\x04kindJ\x04\b\a\x10\bR\x18incremental_backup_order\"=\n" +
+	"\x04kind\"=\n" +
 	"\vDrainMarker\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\tR\x05epoch\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\x04R\amembers\"$\n" +
@@ -6932,11 +6928,11 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x06reason\x18\x04 \x01(\tR\x06reason\"/\n" +
 	"\vAttributeID\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\fR\x02id\x12\x10\n" +
-	"\x03tag\x18\x02 \x01(\x06R\x03tag*^\n" +
+	"\x03tag\x18\x02 \x01(\x06R\x03tag*?\n" +
 	"\n" +
 	"BackupKind\x12\x1b\n" +
 	"\x17BACKUP_KIND_UNSPECIFIED\x10\x00\x12\x14\n" +
-	"\x10BACKUP_KIND_FULL\x10\x01\"\x04\b\x02\x10\x02*\x17BACKUP_KIND_INCREMENTAL*\x91\x01\n" +
+	"\x10BACKUP_KIND_FULL\x10\x01*\x91\x01\n" +
 	"\x0fBackupJobStatus\x12!\n" +
 	"\x1dBACKUP_JOB_STATUS_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19BACKUP_JOB_STATUS_RUNNING\x10\x01\x12\x1e\n" +

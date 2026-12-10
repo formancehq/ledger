@@ -119,7 +119,7 @@ func TestRestoreService_VersionedSigningKeySecondCheckpointParity(t *testing.T) 
 	}
 	apply := func(index uint64, orders ...*raftcmdpb.Order) {
 		t.Helper()
-		proposal := &raftcmdpb.Proposal{Id: index, Orders: orders, Date: &commonpb.Timestamp{Data: 1700000000 + index},
+		proposal := &raftcmdpb.Proposal{Id: index, Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}}, Date: &commonpb.Timestamp{Data: 1700000000 + index},
 			ExecutionPlan: &raftcmdpb.ExecutionPlan{}, CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterConfig)}
 		data, marshalErr := proto.Marshal(proposal)
 		require.NoError(t, marshalErr)
