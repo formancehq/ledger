@@ -113,71 +113,7 @@ seed "transaction 2" -X POST "$API/test-ledger/transactions" \
 # to succeed, and a prior alice->bob spend leaves her short.
 seed "revert transaction 1" -X POST "$API/test-ledger/transactions/1/revert"
 
-# Capture the caller's Python interpreter identity BEFORE creating or activating
-# any venv so a toolchain Python upgrade selects a fresh venv key.
-host_python_bin=$(command -v python3)
-host_python_id=$(printf '%s %s' "$host_python_bin" "$("$host_python_bin" --version)")
-if command -v sha256sum >/dev/null 2>&1; then
-    venv_key=$({ printf '%s\n' "$host_python_id"; cat "$SCRIPT_DIR/requirements.txt"; } | sha256sum | awk '{print $1}')
-else
-    venv_key=$({ printf '%s\n' "$host_python_id"; cat "$SCRIPT_DIR/requirements.txt"; } | shasum -a 256 | awk '{print $1}')
-fi
-
-# Key the venv directory by the interpreter+requirements hash so concurrent
-# worktrees never mutate a live venv in place. Protect first-time creation for
-# a given key with a portable mkdir lock.
-if [[ -n "${LEDGER_AI_CACHE_ROOT:-}" && -d "${LEDGER_AI_CACHE_ROOT}" && ! -L "${LEDGER_AI_CACHE_ROOT}" ]]; then
-    VENV_ROOT="${LEDGER_AI_CACHE_ROOT}/schemathesis-venv"
-else
-    VENV_ROOT="$SCRIPT_DIR/.venv"
-fi
-mkdir -p "$VENV_ROOT"
-VENV_DIR="${VENV_ROOT}/${venv_key}"
-ready_stamp="$VENV_DIR/.ledger-ready"
-if [[ ! -f "$ready_stamp" || ! -x "$VENV_DIR/bin/python3" ]]; then
-    venv_lock="${VENV_ROOT}/.${venv_key}.lock"
-    lock_acquired=false
-    for ((attempt = 0; attempt < 600; attempt++)); do
-        if mkdir "$venv_lock" 2>/dev/null; then
-            printf '%s\n' "$$" >"$venv_lock/pid"
-            lock_acquired=true
-            break
-        fi
-        if [[ -f "$venv_lock/pid" ]]; then
-            owner_pid=$(<"$venv_lock/pid" 2>/dev/null || true)
-            if [[ "$owner_pid" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
-                rm -f "$venv_lock/pid"
-                rmdir "$venv_lock" 2>/dev/null || true
-                continue
-            fi
-        fi
-        sleep 0.5
-    done
-    if [[ "$lock_acquired" != true ]]; then
-        echo "ERROR: timed out waiting for Schemathesis venv lock $venv_lock" >&2
-        exit 1
-    fi
-    build_status=0
-    (
-        set -euo pipefail
-        if [[ ! -f "$ready_stamp" || ! -x "$VENV_DIR/bin/python3" ]]; then
-            echo "==> Creating Python venv ($venv_key)..."
-            rm -rf "$VENV_DIR"
-            "$host_python_bin" -m venv "$VENV_DIR"
-            # shellcheck disable=SC1091
-            source "$VENV_DIR/bin/activate"
-            echo "==> Installing pinned Schemathesis dependencies..."
-            pip3 install -q -r "$SCRIPT_DIR/requirements.txt"
-            printf '%s\n' "$venv_key" >"$ready_stamp.$$"
-            mv -f -- "$ready_stamp.$$" "$ready_stamp"
-        fi
-    ) || build_status=$?
-    rm -f "$venv_lock/pid"
-    rmdir "$venv_lock" 2>/dev/null || true
-    if (( build_status != 0 )); then
-        exit "$build_status"
-    fi
-fi
+VENV_DIR=$(bash "$SCRIPT_DIR/ensure_venv.sh" "$SCRIPT_DIR/requirements.txt" "$SCRIPT_DIR/.venv")
 # shellcheck disable=SC1091
 source "$VENV_DIR/bin/activate"
 

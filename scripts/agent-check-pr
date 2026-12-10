@@ -454,7 +454,7 @@ if [[ "$needs_full" == true || "$needs_precommit" == true ]]; then
     normalization_recipes+=(pre-commit)
 else
     if [[ "$needs_scripts_norm" == true ]]; then
-        normalization_recipes+=(test-go-test-results)
+        normalization_recipes+=(test-go-test-results test-e2e-cluster-runner)
     fi
     if [[ "$needs_root_norm" == true ]]; then
         # go:generate can read interfaces in other packages. Keep Go

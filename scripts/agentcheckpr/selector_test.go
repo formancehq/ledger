@@ -202,12 +202,12 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "single script change scopes scripts tests",
 			paths:    []string{"scripts/agent-push"},
-			expected: []string{"test-go-test-results", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling:./agentpush"},
+			expected: []string{"test-go-test-results", "test-e2e-cluster-runner", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling:./agentpush"},
 		},
 		{
 			name:     "agent-check-pr change also runs agentvalidationenv tests",
 			paths:    []string{"scripts/agent-check-pr"},
-			expected: []string{"test-go-test-results", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling:./agentcheckpr", "test-tooling:./agentvalidationenv"},
+			expected: []string{"test-go-test-results", "test-e2e-cluster-runner", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling:./agentcheckpr", "test-tooling:./agentvalidationenv"},
 		},
 		{
 			name:     "perf module uses dedicated tidy and test gate",
@@ -284,12 +284,12 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "AI tooling",
 			paths:    []string{"scripts/agent-validation-env"},
-			expected: []string{"test-go-test-results", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling"},
+			expected: []string{"test-go-test-results", "test-e2e-cluster-runner", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling"},
 		},
 		{
 			name:     "AI tooling and product Go",
 			paths:    []string{"scripts/agent-validation-env", "internal/infra/cache/cache.go"},
-			expected: []string{"test-go-test-results", "fuzz-inventory-check", "generate", "tidy-root", "lint-root", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling", "test-race:./internal/infra/cache"},
+			expected: []string{"test-go-test-results", "test-e2e-cluster-runner", "fuzz-inventory-check", "generate", "tidy-root", "lint-root", "tidy-scripts", "lint-scripts", "agent-check", "test-tooling", "test-race:./internal/infra/cache"},
 		},
 	}
 
