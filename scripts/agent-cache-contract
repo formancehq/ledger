@@ -142,15 +142,18 @@ sha256_stream() {
     fi
 }
 
-# Reuse the caller's already-loaded Nix devShell when its flake.lock SHA matches
-# the current worktree and core tools resolve from /nix/store.
+# Reuse the caller's already-loaded Nix devShell when both its flake.nix and
+# flake.lock SHAs match the current worktree and core tools resolve from /nix/store.
 current_nix_shell_matches_lock() {
-    local repo_root=$1 lock_file expected_sha go_bin just_bin lint_bin
-    [[ -n "${LEDGER_NIX_DEV_SHELL_LOCK_SHA:-}" ]] || return 1
+    local repo_root=$1 lock_file nix_file expected_lock_sha expected_nix_sha go_bin just_bin lint_bin
+    [[ -n "${LEDGER_NIX_DEV_SHELL_LOCK_SHA:-}" && -n "${LEDGER_NIX_DEV_SHELL_NIX_SHA:-}" ]] || return 1
     lock_file="$repo_root/flake.lock"
-    [[ -f "$lock_file" ]] || return 1
-    expected_sha=$(sha256_files "$lock_file" | awk '{print $1}')
-    [[ "$expected_sha" == "$LEDGER_NIX_DEV_SHELL_LOCK_SHA" ]] || return 1
+    nix_file="$repo_root/flake.nix"
+    [[ -f "$lock_file" && -f "$nix_file" ]] || return 1
+    expected_lock_sha=$(sha256_files "$lock_file" | awk '{print $1}')
+    [[ "$expected_lock_sha" == "$LEDGER_NIX_DEV_SHELL_LOCK_SHA" ]] || return 1
+    expected_nix_sha=$(sha256_files "$nix_file" | awk '{print $1}')
+    [[ "$expected_nix_sha" == "$LEDGER_NIX_DEV_SHELL_NIX_SHA" ]] || return 1
     go_bin=$(command -v go 2>/dev/null) || return 1
     just_bin=$(command -v just 2>/dev/null) || return 1
     lint_bin=$(command -v golangci-lint 2>/dev/null) || return 1
@@ -158,10 +161,11 @@ current_nix_shell_matches_lock() {
 }
 
 # Fingerprint the validation contract files so a receipt never survives a change
-# to the toolchain lock, lint rules, recipes, or selector scripts.
+# to the flake definition, toolchain lock, lint rules, recipes, or selector scripts.
 validation_receipt_fingerprint() {
     local repo_root=$1 script_dir=$2
     local files=(
+        "$repo_root/flake.nix"
         "$repo_root/flake.lock"
         "$repo_root/justfile"
         "$repo_root/.golangci.yaml"

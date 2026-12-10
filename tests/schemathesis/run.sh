@@ -119,25 +119,34 @@ seed "transaction 2" -X POST "$API/test-ledger/transactions" \
 # to succeed, and a prior alice->bob spend leaves her short.
 seed "revert transaction 1" -X POST "$API/test-ledger/transactions/1/revert"
 
-# Set up Python venv and install deps only when the pinned requirements or
-# interpreter version changed. Share the venv under LEDGER_AI_CACHE_ROOT when
+# Capture the caller's Python interpreter identity BEFORE creating or activating
+# the venv so a toolchain Python upgrade invalidates and recreates the cached venv.
+host_python_bin=$(command -v python3)
+host_python_id=$(printf '%s %s' "$host_python_bin" "$("$host_python_bin" --version)")
+
+# Set up Python venv and install deps only when the interpreter or pinned
+# requirements changed. Share the venv under LEDGER_AI_CACHE_ROOT when
 # configured so fresh worktrees reuse it without reinstalling wheels.
 if [[ -n "${LEDGER_AI_CACHE_ROOT:-}" && -d "${LEDGER_AI_CACHE_ROOT}" && ! -L "${LEDGER_AI_CACHE_ROOT}" ]]; then
     VENV_DIR="${LEDGER_AI_CACHE_ROOT}/schemathesis-venv"
 else
     VENV_DIR="$SCRIPT_DIR/.venv"
 fi
-if [ ! -d "$VENV_DIR" ] || [ ! -x "$VENV_DIR/bin/python3" ]; then
+python_stamp="$VENV_DIR/.ledger-python-id"
+if [[ -L "$VENV_DIR" ]] || [ ! -d "$VENV_DIR" ] || [ ! -x "$VENV_DIR/bin/python3" ] || [ ! -f "$python_stamp" ] || [[ "$(<"$python_stamp")" != "$host_python_id" ]]; then
     echo "==> Creating Python venv..."
-    python3 -m venv "$VENV_DIR"
+    rm -rf "$VENV_DIR"
+    "$host_python_bin" -m venv "$VENV_DIR"
+    printf '%s\n' "$host_python_id" >"$python_stamp.$$"
+    mv -f -- "$python_stamp.$$" "$python_stamp"
 fi
 # shellcheck disable=SC1091
 source "$VENV_DIR/bin/activate"
 req_stamp="$VENV_DIR/.ledger-requirements-sha"
 if command -v sha256sum >/dev/null 2>&1; then
-    want_req_sha=$({ python3 --version; cat "$SCRIPT_DIR/requirements.txt"; } | sha256sum | awk '{print $1}')
+    want_req_sha=$({ printf '%s\n' "$host_python_id"; cat "$SCRIPT_DIR/requirements.txt"; } | sha256sum | awk '{print $1}')
 else
-    want_req_sha=$({ python3 --version; cat "$SCRIPT_DIR/requirements.txt"; } | shasum -a 256 | awk '{print $1}')
+    want_req_sha=$({ printf '%s\n' "$host_python_id"; cat "$SCRIPT_DIR/requirements.txt"; } | shasum -a 256 | awk '{print $1}')
 fi
 if [[ ! -f "$req_stamp" || "$(<"$req_stamp")" != "$want_req_sha" ]]; then
     echo "==> Installing/verifying pinned Schemathesis dependencies..."

@@ -269,8 +269,9 @@ domain-scoped normalization and focused tests based on the paths that changed:
   `agent-check-full`. The `Dirty` CI job continues to run the full
   `just pre-commit` recipe on every pull request.
 
-When the caller is already inside a Nix devShell whose `LEDGER_NIX_DEV_SHELL_LOCK_SHA`
-matches `flake.lock` and whose core tools resolve from `/nix/store`, the
+When the caller is already inside a Nix devShell whose
+`LEDGER_NIX_DEV_SHELL_NIX_SHA` and `LEDGER_NIX_DEV_SHELL_LOCK_SHA` match both
+`flake.nix` and `flake.lock` and whose core tools resolve from `/nix/store`, the
 validation wrappers reuse that shell directly instead of re-entering
 `nix develop`.
 

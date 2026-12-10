@@ -155,6 +155,7 @@
           ]);
 
           flakeLockSha = builtins.hashFile "sha256" ./flake.lock;
+          flakeNixSha = builtins.hashFile "sha256" ./flake.nix;
 
           # Heavy or rarely used tools get their own shell so the default and
           # CI shells do not download them on every cold start.
@@ -162,6 +163,7 @@
             packages = ciPackages ++ packages;
             GOTOOLCHAIN = "local";
             LEDGER_NIX_DEV_SHELL_LOCK_SHA = flakeLockSha;
+            LEDGER_NIX_DEV_SHELL_NIX_SHA = flakeNixSha;
           };
         in
         {
@@ -169,6 +171,7 @@
             packages = ciPackages;
             GOTOOLCHAIN = "local";
             LEDGER_NIX_DEV_SHELL_LOCK_SHA = flakeLockSha;
+            LEDGER_NIX_DEV_SHELL_NIX_SHA = flakeNixSha;
           };
 
           # Tagged releases generate SPDX files with Syft. Nightly and PR
@@ -201,6 +204,7 @@
             GOTOOLCHAIN = "local";
             LEDGER_GIT_HOOKS_IN_NIX = "1";
             LEDGER_NIX_DEV_SHELL_LOCK_SHA = flakeLockSha;
+            LEDGER_NIX_DEV_SHELL_NIX_SHA = flakeNixSha;
           };
         } // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
           # The advisory workflow runs on an x86-64 GitHub-hosted Linux runner.

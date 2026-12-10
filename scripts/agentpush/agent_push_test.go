@@ -257,7 +257,7 @@ func TestAgentPushReusesFreshReceiptAndInvalidatesOnChange(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(repo, "scripts", name), data, 0o755)) // #nosec G703 -- Fixed fixture path inside t.TempDir().
 	}
-	for _, name := range []string{"flake.lock", "justfile", ".golangci.yaml", "scripts/agent-check", "scripts/agent-check-full"} {
+	for _, name := range []string{"flake.nix", "flake.lock", "justfile", ".golangci.yaml", "scripts/agent-check", "scripts/agent-check-full"} {
 		require.NoError(t, os.WriteFile(filepath.Join(repo, name), []byte(name+"\n"), 0o644))
 	}
 	validatorRuns := filepath.Join(dir, "validator-runs")
@@ -326,6 +326,47 @@ fi
 	runs, err = os.ReadFile(validatorRuns)
 	require.NoError(t, err)
 	require.Equal(t, 3, strings.Count(string(runs), "run\n"))
+}
+
+func TestCurrentNixShellMatchesRejectsFlakeNixDrift(t *testing.T) {
+	t.Parallel()
+
+	contract, err := filepath.Abs(filepath.Join("..", "agent-cache-contract"))
+	require.NoError(t, err)
+	repo := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "flake.lock"), []byte("lock-v1\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "flake.nix"), []byte("nix-v1\n"), 0o644))
+
+	check := func(lockEnv, nixEnv string) error {
+		t.Helper()
+		_, err := runResult(repo, []string{
+			"CONTRACT=" + contract,
+			"REPO=" + repo,
+			"LEDGER_NIX_DEV_SHELL_LOCK_SHA=" + lockEnv,
+			"LEDGER_NIX_DEV_SHELL_NIX_SHA=" + nixEnv,
+		}, "bash", "-c", `set -euo pipefail; source "$CONTRACT"; current_nix_shell_matches_lock "$REPO"`)
+
+		return err
+	}
+
+	sha := func(file string) string {
+		t.Helper()
+
+		return strings.Fields(run(t, repo, nil, "bash", "-c", `set -euo pipefail; source "$1"; sha256_files "$2"`, "_", contract, filepath.Join(repo, file)))[0]
+	}
+
+	lockSHA := sha("flake.lock")
+	nixSHA := sha("flake.nix")
+
+	// Matching flake.nix + flake.lock in a Nix shell succeeds.
+	require.NoError(t, check(lockSHA, nixSHA))
+
+	// Editing flake.nix without touching flake.lock must invalidate the loaded shell.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "flake.nix"), []byte("nix-v2\n"), 0o644))
+	require.Error(t, check(lockSHA, nixSHA))
+
+	// Matching the updated flake.nix succeeds again.
+	require.NoError(t, check(lockSHA, sha("flake.nix")))
 }
 
 func run(t *testing.T, dir string, env []string, name string, args ...string) string {
