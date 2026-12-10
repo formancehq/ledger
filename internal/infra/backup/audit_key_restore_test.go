@@ -118,7 +118,7 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 		}
 	}
 	require.NoError(t, attributes.PrepareForBackup(restored))
-	config := &commonpb.PersistedConfig{NodeId: 1, ClusterId: "cluster-b", StorageSchemaVersion: dal.AccountIncarnationSchemaVersion}
+	config := &commonpb.PersistedConfig{NodeId: 1, ClusterId: "cluster-b", StorageSchemaVersion: dal.CurrentStorageSchemaVersion}
 	batch := restored.OpenWriteSession()
 	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, config))
 	require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{}))

@@ -176,7 +176,7 @@ func TestReconcileRejectsSigningSchemaUpgradeBeforeChangingStatefulSet(t *testin
 	condition := meta.FindStatusCondition(cluster.Status.Conditions, "ConfigValid")
 	require.NotNil(t, condition)
 	require.Equal(t, metav1.ConditionFalse, condition.Status)
-	require.Contains(t, condition.Message, "signing schema 4 requires a fresh cluster")
+	require.Contains(t, condition.Message, "requires storage schema 4")
 	actual := &appsv1.StatefulSet{}
 	require.NoError(t, c.Get(ctx, stsKey, actual))
 	require.Equal(t, sts.Spec, actual.Spec)

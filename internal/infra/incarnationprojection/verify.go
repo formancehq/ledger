@@ -50,8 +50,8 @@ func Verify(ctx context.Context, source dal.PebbleReader, logger logging.Logger)
 		// Isolated checker fixtures have no boot configuration.
 		return nil
 	}
-	if persistedConfig.GetStorageSchemaVersion() != dal.AccountIncarnationSchemaVersion {
-		return fmt.Errorf("account incarnation verification requires storage schema %d, found %d", dal.AccountIncarnationSchemaVersion, persistedConfig.GetStorageSchemaVersion())
+	if persistedConfig.GetStorageSchemaVersion() != dal.CurrentStorageSchemaVersion {
+		return fmt.Errorf("account incarnation verification requires storage schema %d, found %d", dal.CurrentStorageSchemaVersion, persistedConfig.GetStorageSchemaVersion())
 	}
 	dir, err := os.MkdirTemp("", "checker-incarnations-*")
 	if err != nil {

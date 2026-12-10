@@ -27,10 +27,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
 )
 
-// AccountIncarnationSchemaVersion is the first storage schema that requires
-// account incarnation rows for every persisted account write.
-const AccountIncarnationSchemaVersion uint32 = 4
-
 // ErrStoreClosed is returned when a store operation is attempted after the
 // Pebble database has been closed. This prevents panics during shutdown races.
 var ErrStoreClosed = errors.New("store closed")
@@ -302,8 +298,8 @@ const (
 
 // Global and cluster-persistent sub-prefixes. Existing sub-prefix numbers are
 // retained; the zone byte determines their restore lifetime.
-// CurrentStorageSchemaVersion fences the signing-key row, audit hash, and
-// removed incremental backup Raft order from earlier RC volumes.
+// CurrentStorageSchemaVersion fences account incarnations, the signing-key row,
+// the audit hash, and the removed incremental backup Raft order.
 const CurrentStorageSchemaVersion uint32 = 4
 
 const (

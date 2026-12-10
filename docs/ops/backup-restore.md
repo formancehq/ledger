@@ -587,8 +587,8 @@ staging bytes remain available for diagnosis. These checks do not prove audit-ch
 business consistency. The `ValidateRestore` RPC, its messages, and the CLI
 command have been removed under the RC.6 wire exception. An older restore-mode
 server can still require validation; complete its restore or replace it before
-using this flow. RC.6 to RC.7 requires a new cluster with empty storage; see the
-[storage break](upgrades.md#rc6-to-rc7-account-incarnation-storage-break).
+using this flow. The RC.5-to-RC.6 upgrade requires a full stop. RC.6 to RC.7 requires a new cluster with empty storage; see the
+[storage break](upgrades.md#signing-schema-4-boundary-next-rc).
 Protocol revision 40 remains unchanged by the RPC removal.
 
 Finalization performs these steps:

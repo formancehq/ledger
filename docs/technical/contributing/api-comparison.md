@@ -1241,7 +1241,7 @@ an account-level date needs a distinct attribute key. The incarnation attribute
 provides that key for response dates. The audit-based store checker verifies
 the incarnation projection; an index would still be needed for date filtering
 or ordering. RC.7 requires a fresh schema-4 cluster. See the
-[storage break procedure](../../ops/upgrades.md#rc6-to-rc7-account-incarnation-storage-break).
+[storage break procedure](../../ops/upgrades.md#signing-schema-4-boundary-next-rc).
 Typed `datetime` account metadata covers the *filtering* use cases on machinery
 that already exists. Date *ordering* is not replaced — see the read side below.
 

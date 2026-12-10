@@ -115,9 +115,10 @@ support a locally implemented but inactive capability. The capability remains
 inactive in the committed view until activation applies, and membership is
 locked through apply, so this barrier covers the entire in-flight interval.
 This includes operational orders such as maintenance-mode changes and query
-checkpoints. Native configuration and capability controls bypass this barrier. This
-conservative MVP avoids feature-specific admission predicates and closes the
-drain-release interval for every future capability. Admission retries only a
+checkpoints. Native configuration and capability controls bypass this barrier.
+`UnifiedClusterConfig` has separate committed-policy and legacy-configuration
+prerequisites and does not pause business orders while those are pending.
+Admission retries only a
 pre-submission activation-pending rejection, after releasing preparation guards.
 A marked proposal blocked only by the proposing node's own evidence, for
 capabilities its binary implements, is also rejected as activation-pending. A
@@ -478,7 +479,7 @@ For `RevertReversePostingOrder`, stop every RC.5 voter before starting any RC.6 
 The leader activates it only after every current member advertises support;
 marked reverts wait for that activation. Follow the
 [RC upgrade runbook](../../../../ops/upgrades.md#release-requirement-from-v300-rc1).
-The backup format break requires the [RC.7 backup cutover](../../../../ops/upgrades.md#rc7-backup-cutover).
+The schema 4 changes to account incarnations, signing, and backup require the [RC.7 backup cutover](../../../../ops/upgrades.md#rc7-backup-cutover).
 Other incompatible features may require a stopped upgrade as listed in the
 runbook. An old leader cannot be made safe by upgrading only the other nodes
 when a stopped boundary is required. Restart, snapshot

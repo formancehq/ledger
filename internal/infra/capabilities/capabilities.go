@@ -35,11 +35,6 @@ func SupportedIDs() []CapabilityID {
 	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}
 }
 
-// AutomaticallyActivatedIDs includes the protocol capabilities.
-func AutomaticallyActivatedIDs() []CapabilityID {
-	return SupportedIDs()
-}
-
 func IsActive(policy *commonpb.ClusterPolicy, id CapabilityID) bool {
 	return IsActiveReader(policy.AsReader(), id)
 }

@@ -100,7 +100,6 @@ func ledgerContainerTag(containers []corev1.Container) (string, error) {
 // for any image that could need the newer storage schema.
 func (r *ClusterReconciler) validateRCUpgradeWithoutStatefulSet(ctx context.Context, ledger *ledgerv1alpha1.Cluster) error {
 	target := ledger.Spec.Image.Tag
-	targetVersion := storageImageVersion(target)
 	name := resourceName(ledger.Name)
 	pods := &corev1.PodList{}
 	if err := r.List(ctx, pods, client.InNamespace(ledger.Namespace)); err != nil {
@@ -113,7 +112,7 @@ func (r *ClusterReconciler) validateRCUpgradeWithoutStatefulSet(ctx context.Cont
 		}
 		matchingPod = true
 		source, err := ledgerContainerTag(pod.Spec.Containers)
-		if err != nil || source != target || targetVersion == nil {
+		if err != nil || source != target {
 			return fmt.Errorf("cannot change RC while StatefulSet %q is absent and Pod %q retains another or unknown image; restore the source image tag first", name, pod.Name)
 		}
 	}

@@ -1093,7 +1093,7 @@ func TestCheckerSkipsIncarnationsAfterAuditHashMismatch(t *testing.T) {
 func seedOrphanIncarnation(t *testing.T, store *dal.Store) {
 	t.Helper()
 	batch := store.OpenWriteSession()
-	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{StorageSchemaVersion: dal.AccountIncarnationSchemaVersion}))
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
 	_, err := attributes.New().AccountIncarnation.Set(batch, (domain.AccountKey{LedgerName: "ledger", Account: "orphan"}).Bytes(), &commonpb.AccountIncarnation{})
 	require.NoError(t, err)
 	require.NoError(t, batch.Commit())

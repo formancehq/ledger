@@ -18,10 +18,10 @@ import (
 )
 
 // CurrentStorageSchemaVersion is the storage schema version that this binary
-// expects. Schema 4 uses one length-framed signing-key row and an
-// algorithm-bound audit preimage. It also removes the incremental backup Raft
-// order. Earlier schemas are intentionally rejected; their signing and backup
-// history cannot be replayed under these contracts.
+// expects. Schema 4 requires account incarnations, a length-framed signing-key
+// row, and an algorithm-bound audit preimage. It also removes the incremental
+// backup Raft order. Earlier schemas are rejected because their signing and
+// backup history cannot be replayed under these contracts.
 // The old ZoneGlobal boot anchor is rejected before the current layout is read.
 const CurrentStorageSchemaVersion = dal.CurrentStorageSchemaVersion
 
@@ -121,7 +121,7 @@ func ValidateOrPersistConfig(store *dal.Store, cfg Config, logger logging.Logger
 		// First boot: persist current config
 		logger.Infof("First boot detected, persisting configuration for future safety checks (schema version %d)", CurrentStorageSchemaVersion)
 
-		return migrateControlState(store, current)
+		return persistControlState(store, current)
 	}
 
 	// Schema version check — never bypassable, even with --unsafe-skip-config-validation.
