@@ -4,6 +4,7 @@ package cluster
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,6 +36,7 @@ type mockV2Server struct {
 	logs     []v2.V2Log
 	srv      *httptest.Server
 	requests int
+	sourceID string
 
 	// gate is a pass-through barrier held by the test, not by the handler: the
 	// handler acquires and immediately releases it before doing anything, so
@@ -43,13 +46,13 @@ type mockV2Server struct {
 }
 
 func newMockV2Server() *mockV2Server {
-	m := &mockV2Server{}
+	m := &mockV2Server{sourceID: rand.Text()}
 	m.srv = httptest.NewServer(http.HandlerFunc(m.handler))
 	return m
 }
 
 func (m *mockV2Server) URL() string {
-	return m.srv.URL
+	return m.srv.URL + "/" + m.sourceID
 }
 
 func (m *mockV2Server) Close() {
@@ -90,6 +93,14 @@ func (m *mockV2Server) resume() {
 // explicit ascending sort, and a numeric id filter. Page size never selects
 // ordering, and the unsupported "after" parameter is ignored by upstream.
 func (m *mockV2Server) handler(w http.ResponseWriter, r *http.Request) {
+	// Other mirror workers can outlive their mock source. If the OS reuses a
+	// closed source's port, its requests must not reach this fixture's data or
+	// count as polling by this fixture's worker.
+	if !strings.HasPrefix(r.URL.Path, "/"+m.sourceID+"/") {
+		http.NotFound(w, r)
+		return
+	}
+
 	// Park before the counter moves, so a paused mock leaves requestCount
 	// untouched. See pause.
 	m.gate.Lock()
@@ -1106,18 +1117,20 @@ type authMockV2Server struct {
 	authReqs      atomic.Int64
 	unauthReqs    atomic.Int64
 	srv           *httptest.Server
+	sourceID      string
 }
 
 func newAuthMockV2Server(expectedToken string) *authMockV2Server {
 	m := &authMockV2Server{
 		expectedToken: expectedToken,
+		sourceID:      rand.Text(),
 	}
 	m.srv = httptest.NewServer(http.HandlerFunc(m.handler))
 	return m
 }
 
 func (m *authMockV2Server) URL() string {
-	return m.srv.URL
+	return m.srv.URL + "/" + m.sourceID
 }
 
 func (m *authMockV2Server) Close() {
@@ -1139,6 +1152,12 @@ func (m *authMockV2Server) unauthenticatedRequests() int64 {
 }
 
 func (m *authMockV2Server) handler(w http.ResponseWriter, r *http.Request) {
+	// Keep stale workers outside this source's authentication observables too.
+	if !strings.HasPrefix(r.URL.Path, "/"+m.sourceID+"/") {
+		http.NotFound(w, r)
+		return
+	}
+
 	// Check Bearer token
 	auth := r.Header.Get("Authorization")
 	if auth != "Bearer "+m.expectedToken {

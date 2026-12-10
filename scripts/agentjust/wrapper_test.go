@@ -51,6 +51,37 @@ func TestWrapperPinsJustfileAndUsesReviewedWorktree(t *testing.T) {
 	require.Equal(t, resolvedWorktree, strings.TrimSpace(string(workingDirectory)))
 }
 
+func TestLocalE2EUsesTrustedRunnerAgainstReviewedWorktree(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	toolRoot := filepath.Join(root, "trusted tools")
+	worktree := filepath.Join(root, "reviewed-worktree")
+	for _, directory := range []string{filepath.Join(toolRoot, "scripts"), filepath.Join(worktree, "scripts")} {
+		require.NoError(t, os.MkdirAll(directory, 0o755))
+	}
+	wrapper, err := os.ReadFile(wrapperPath(t))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(toolRoot, "scripts", "agent-just"), wrapper, 0o755)) // #nosec G703 -- Fixed fixture path under t.TempDir.
+	justfile, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(wrapperPath(t))), "justfile"))
+	require.NoError(t, err)
+	_, recipe, found := strings.Cut(string(justfile), "\ntest-e2e-local ")
+	require.True(t, found)
+	recipe, _, _ = strings.Cut(recipe, "\n\n")
+	require.NoError(t, os.WriteFile(filepath.Join(toolRoot, "justfile"), []byte("test-e2e-local "+recipe+"\n"), 0o644)) // #nosec G703 -- Fixed justfile path under t.TempDir; recipe is fixture content, not a path.
+	require.NoError(t, os.WriteFile(filepath.Join(toolRoot, "scripts", "test-e2e-cluster-local.py"), []byte("import os, sys\nprint('trusted-runner')\nprint(os.getcwd())\nprint(' '.join(sys.argv[1:]))\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(worktree, "scripts", "test-e2e-cluster-local.py"), []byte("raise RuntimeError('candidate runner must not execute')\n"), 0o644))
+	runGit(t, worktree, "init")
+	resolvedWorktree, err := filepath.EvalSymlinks(worktree)
+	require.NoError(t, err)
+	command := exec.Command("bash", filepath.Join(toolRoot, "scripts", "agent-just"), "test-e2e-local", "2", "42")
+	command.Dir = worktree
+	command.Env = testenv.Environment()
+	output, err := command.CombinedOutput()
+	require.NoError(t, err, string(output))
+	require.Contains(t, string(output), "trusted-runner\n"+resolvedWorktree+"\n--business --processes 2 --seed 42\n")
+}
+
 func TestWrapperPinsScriptBackedGatesToTrustedTools(t *testing.T) {
 	t.Parallel()
 

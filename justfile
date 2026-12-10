@@ -1,6 +1,6 @@
 set dotenv-load
 
-pre-commit: doc-issue-keys-check test-go-test-results fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
+pre-commit: doc-issue-keys-check test-go-test-results test-e2e-cluster-runner fuzz-inventory-check generate generate-proto test-rpcauth-generator test-reader-generator test-buf-plugin lint-proto operator-generate test-dashboards tidy lint
 pc: pre-commit
 
 doc-issue-keys-check:
@@ -200,6 +200,18 @@ test-all: test test-e2e test-scenarios
 # Run end-to-end tests (light build)
 test-e2e:
     go test -race -tags e2e -p 1 ./tests/e2e/business/... ./tests/e2e/cluster/... -timeout 20m
+
+# Run the local light Cluster suite in separate Ginkgo processes
+test-e2e-cluster-local processes="2" seed="":
+    python3 "{{justfile_directory()}}/scripts/test-e2e-cluster-local.py" --processes {{quote(processes)}} --seed {{quote(seed)}}
+
+# Run the complete local light E2E gate used by agents
+test-e2e-local processes="2" seed="":
+    python3 "{{justfile_directory()}}/scripts/test-e2e-cluster-local.py" --business --processes {{quote(processes)}} --seed {{quote(seed)}}
+
+# Check local Cluster orchestration without starting Ledger
+test-e2e-cluster-runner:
+    python3 -B -m unittest discover -s scripts -p test_e2e_cluster_local.py
 
 # Run end-to-end tests with all optional features
 test-e2e-full:

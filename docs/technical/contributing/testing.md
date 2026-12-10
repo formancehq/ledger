@@ -212,6 +212,38 @@ the shell pipeline preserves failures while saving diagnostics under
 
 **Framework**: Ginkgo/Gomega
 
+For the local light Cluster suite, run:
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-e2e-cluster-local
+```
+
+This recipe compiles once with `-race -tags e2e` and runs Ginkgo in two
+processes. Each `Ordered` group stays sequential within one process, with its
+own fixtures. Ordinary Go tests in the Cluster package run once afterwards,
+including when Ginkgo fails. Either phase failing makes the recipe fail.
+There are no automatic retries.
+
+To use one process or reproduce a seed, pass the process count and seed:
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-e2e-cluster-local 1 42
+```
+
+The recipe prints its unique artifact directory under
+`build/e2e-cluster-local-*` and retains the Ginkgo JSON report there. It uses
+the default Nix shell, which provides the pinned Ginkgo CLI. It does not run
+Business tests or the optional-feature and coverage combinations used by CI.
+Use `just test-e2e`, `just test-e2e-full` or `just test-e2e-coverage` for those
+selections. Use fewer processes if local CPU or memory pressure causes timing
+failures, and keep the original failure report when investigating a flake.
+
+`just test-e2e-local` adds the complete light Business suite before Cluster.
+`agent-check-pr` uses this combined recipe when its diff selects E2E checks.
+Business failures remain fatal and do not prevent Cluster from running.
+Cluster executes afresh on each invocation, with compiled objects shared
+through the managed Go cache. Business keeps the Go test result cache.
+
 **Example**:
 ```go
 //go:build e2e
