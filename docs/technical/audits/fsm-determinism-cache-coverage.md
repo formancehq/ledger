@@ -17,6 +17,11 @@ transaction account-metadata writes, including Numscript-produced metadata.
 AUDIT mode accepts the same metadata. Compare FSM apply with checker replay
 on RC.7 orders; no earlier RC proposal is replayed into this epoch.
 
+The supported RC.6-to-RC.7 boundary is enforced by the operator: it rejects
+an upgrade on retained WAL/data claims and requires a separate RC.7 cluster
+with fresh volumes. A manually introduced older voter is unsupported; this
+audit does not require an additional Raft admission gate for that case.
+
 For `TransactionState.updated_at`, apply transaction metadata save, metadata
 delete and revert through native and mirror paths. Each RC.7 order writes the
 documented date, and the checker must re-derive it from the audit chain.
