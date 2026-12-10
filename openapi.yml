@@ -360,6 +360,7 @@ paths:
         events and rejected. Other underscore-prefixed names remain valid.
         MIRROR requires mirrorSource. NORMAL, including when mode is omitted,
         must omit mirrorSource. A mismatch returns HTTP 400 without creating a ledger.
+        MIRROR also rejects a TRANSIENT entry in accountTypes with HTTP 400.
       operationId: v3CreateLedger
       x-speakeasy-name-override: CreateLedger
       tags:
@@ -3028,6 +3029,7 @@ paths:
       description: |
         Adds a new account type to a ledger's chart of accounts. Account types define
         address patterns for account validation. Requires `ledger:WriteMetadata` scope.
+        A mirror ledger refuses a TRANSIENT type with `409 LEDGER_IN_MIRROR_MODE`.
       operationId: v3AddAccountType
       x-speakeasy-name-override: AddAccountType
       tags:

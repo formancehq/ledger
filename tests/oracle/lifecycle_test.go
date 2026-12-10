@@ -105,7 +105,7 @@ func TestGlobalState_LifecyclePromotion(t *testing.T) {
 	require.True(t, promoted.State.Apply(bulkOf(oracletest.TxReq("world", "a:1", "USD", 5))).OK)
 }
 
-func TestMirrorSafeRequestAllowsMaintenanceConfiguration(t *testing.T) {
+func TestMirrorRefusesBusinessWritesAndTransientAccountTypes(t *testing.T) {
 	t.Parallel()
 
 	for _, req := range []*servicepb.Request{
@@ -115,9 +115,48 @@ func TestMirrorSafeRequestAllowsMaintenanceConfiguration(t *testing.T) {
 		oracletest.DropIndexReq(nil),
 		actions.SaveLedgerMetadataAction("L", map[string]string{"region": "eu"}),
 		actions.DeleteLedgerMetadataAction("L", "region"),
+		actions.SaveNumscriptWithVersionAction("L", "s", "send [USD 1] (source = @world destination = @a)", "1.0.0"),
+		actions.CreatePreparedQueryAction("q", "L", commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, nil),
+		actions.UpdatePreparedQueryAction("L", "q", commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, nil),
+		actions.DeletePreparedQueryAction("L", "q"),
+		oracletest.AddTypeReq("users"),
+		oracletest.AddTypeReqP("scratch", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL),
+		actions.AddEphemeralAccountTypeAction("L", "scratch", "scratch:{id}"),
+		oracletest.RemoveTypeReq("users"),
 	} {
-		require.True(t, mirrorSafeRequest(req), "%T must be mirror-safe", req.GetApply().GetAction().GetData())
+		require.False(t, mirrorRefuses(req), "%T %T must be accepted", req.GetType(), req.GetApply().GetAction().GetData())
 	}
+	for _, req := range []*servicepb.Request{
+		oracletest.TxReq("world", "a:1", "USD", 5),
+		oracletest.AddAccountMetaReq("a:1", "k", commonpb.NewStringValue("v")),
+		actions.DeleteAccountMetadataAction("L", "a:1", "k"),
+		actions.RevertTransactionAction("L", 0, false, false, nil),
+		actions.ExecuteScriptAction("L", "send [USD 1] (source = @world destination = @a)", nil),
+		oracletest.AddTypeReqP("clearing", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
+		actions.AddAccountTypeWithPersistenceAction("L", "clearing", "clearing:{id}", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT),
+	} {
+		require.True(t, mirrorRefuses(req), "%T %T must be refused", req.GetType(), req.GetApply().GetAction().GetData())
+	}
+}
+
+func TestGlobalState_MirrorTransientAccountType(t *testing.T) {
+	t.Parallel()
+
+	mirror := NewGlobalState().Apply(bulkOf(createLifecycleLedger(commonpb.LedgerMode_LEDGER_MODE_MIRROR))).State
+	refused := mirror.Apply(bulkOf(oracletest.AddTypeReqP("clearing", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT)))
+	require.Equal(t, domain.ErrReasonLedgerInMirrorMode, refused.Reason)
+	require.True(t, mirror.Apply(bulkOf(oracletest.AddTypeReqP("scratch", commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL))).OK)
+
+	normal := NewGlobalState().Apply(bulkOf(createLifecycleLedger(commonpb.LedgerMode_LEDGER_MODE_NORMAL))).State
+	require.True(t, normal.Apply(bulkOf(oracletest.AddTypeReqP("clearing", commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT))).OK)
+
+	create := createLifecycleLedger(commonpb.LedgerMode_LEDGER_MODE_MIRROR)
+	create.GetCreateLedger().AccountTypes = map[string]*commonpb.AccountType{
+		"clearing": {Pattern: "clearing:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT},
+	}
+	created := NewGlobalState().Apply(bulkOf(create))
+	require.Equal(t, domain.ErrReasonValidation, created.Reason)
+	require.Empty(t, created.State.Ledgers())
 }
 
 func TestGlobalState_RejectsPromotionOfDeletedMirrorLedger(t *testing.T) {

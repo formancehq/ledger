@@ -513,9 +513,40 @@ fixed at ledger creation.
 
 Creation in `MIRROR` mode requires a source configuration. To create a `NORMAL` ledger, omit the source. Both REST and gRPC enforce this in admission before persisting a ledger. This applies to fresh submissions and retries of a formerly accepted invalid shape; already committed entries still replay.
 
+## Client writes on a mirror ledger
+
+The source owns a mirror ledger's business data. A client may change only local
+configuration that mirror ingestion never reads. Ingestion reads the ledger
+mode, its boundaries, volumes, transaction state, account metadata and the
+cluster metadata limits. Promotion lifts these restrictions.
+
+| Request | On a mirror ledger | Why |
+|---------|--------------------|-----|
+| CreateTransaction, ExecuteNumscript, RevertTransaction, SaveMetadata, DeleteMetadata (account or transaction) | Refused with `LEDGER_IN_MIRROR_MODE` | Business data would diverge from the source. |
+| AddAccountType with TRANSIENT persistence | Refused with `LEDGER_IN_MIRROR_MODE` | Ingestion would stall (below). |
+| AddAccountType with NORMAL or EPHEMERAL persistence, RemoveAccountType | Accepted | Ingestion skips chart validation. The end-of-batch persistence handling reads the types: EPHEMERAL changes only local persistence. |
+| SetDefaultEnforcementMode | Accepted | Ingestion bypasses chart enforcement. |
+| SetMetadataFieldType, RemoveMetadataFieldType, CreateIndex, DropIndex | Accepted | They affect local reads and indexes only. |
+| SaveLedgerMetadata, DeleteLedgerMetadata | Accepted | Ingestion never reads ledger metadata. |
+| SaveNumscript | Accepted | Ingestion never executes library scripts. Executing one is a refused business write. |
+| CreatePreparedQuery, UpdatePreparedQuery, DeletePreparedQuery | Accepted | Prepared queries are read definitions. |
+
+`CreateLedger` in `MIRROR` mode with a TRANSIENT initial account type is
+rejected at admission with a `VALIDATION` error. This applies to fresh
+submissions and to retries of a formerly accepted creation; already committed
+entries still replay.
+
+Ingestion applies source postings with force, so chart validation never runs:
+an unmatched account, a pattern mismatch or a STRICT enforcement mode cannot
+reject a batch. Account types are still read at the end of each proposal, for
+persistence. EPHEMERAL purges zero volumes, and the TRANSIENT zero-balance
+check runs on every proposal, including mirror ingestion. A TRANSIENT type on a
+mirror would therefore reject every ingest batch that leaves a matching account
+non-zero, and the worker would retry that batch from the same position forever.
+
 ## Declaring indexes on a mirror ledger (operator)
 
-A mirror ledger is read-only to clients, but index create/drop is explicitly allowed on it (`isMirrorSafeApply` whitelists `CreateIndex`/`DropIndex`), so a mirror can carry the same query indexes as its source. Because mirror ledgers are typically provisioned entirely through the Kubernetes operator's `Ledger` CRD, the CRD exposes a declarative `spec.indexes` block so the index set is part of the same GitOps manifest:
+A mirror ledger accepts index create/drop (see [client writes](#client-writes-on-a-mirror-ledger)), so a mirror can carry the same query indexes as its source. Because mirror ledgers are typically provisioned entirely through the Kubernetes operator's `Ledger` CRD, the CRD exposes a declarative `spec.indexes` block so the index set is part of the same GitOps manifest:
 
 ```yaml
 apiVersion: ledger.formance.com/v1alpha1

@@ -1914,6 +1914,10 @@ ledgerctl account-types add <name> <pattern> --ledger <ledger> [--persistence <m
 | `ephemeral` | Volumes are persisted but purged when the account reaches zero balance (input == output). |
 | `transient` | Volumes are never written to storage. The account must have zero balance at the end of each batch. Ideal for staging/intermediary accounts that are only used within a single batch. |
 
+A mirror ledger refuses a `transient` type with `LEDGER_IN_MIRROR_MODE`, because
+mirror ingestion cannot keep a matching account at zero. See
+[client writes on a mirror ledger](../technical/architecture/subsystems/events-mirror/mirror.md#client-writes-on-a-mirror-ledger).
+
 **Pattern syntax:**
 - Fixed segments: `users`, `bank`, `checking`
 - Variable segments: `{id}`, `{name}`
