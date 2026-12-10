@@ -212,7 +212,7 @@ func mapCompilerError(err error) domain.Describable {
 	if e, ok := errors.AsType[numscriptlib.CompilerRegisterBankOverflow](err); ok {
 		return capacity(e.Resource, e.Limit)
 	}
-	if e, ok := errors.AsType[numscriptlib.CompilerProgramTooLarge](err); ok {
+	if e, ok := errors.AsType[numscriptlib.CompilerJumpOverflow](err); ok {
 		return capacity(e.Resource, e.Limit)
 	}
 	if e, ok := errors.AsType[numscriptlib.CompilerConstantPoolOverflow](err); ok {

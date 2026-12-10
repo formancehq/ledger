@@ -12441,7 +12441,7 @@ func (*NumscriptCompileCannotStoreScopedAccountDetails) Descriptor() ([]byte, []
 
 // A script that needs more of a Numscript VM resource than the bytecode can
 // address. resource is the Numscript library's name for it (string_registers,
-// int_registers, portion_registers, bool_registers, instructions,
+// int_registers, portion_registers, bool_registers, jump_offset,
 // string_constants, int_constants); limit is the most the resource can hold.
 type NumscriptCompileCapacityExceededDetails struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`

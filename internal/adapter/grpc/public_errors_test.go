@@ -70,7 +70,7 @@ func TestGRPCNumscriptCompileCapacityDetails(t *testing.T) {
 		message  string
 	}{
 		{"string_registers", 255, `numscript compile capacity exceeded: limit="255", resource="string_registers"`},
-		{"instructions", 65535, `numscript compile capacity exceeded: limit="65535", resource="instructions"`},
+		{"jump_offset", 65535, `numscript compile capacity exceeded: limit="65535", resource="jump_offset"`},
 	} {
 		t.Run(tc.resource, func(t *testing.T) {
 			t.Parallel()

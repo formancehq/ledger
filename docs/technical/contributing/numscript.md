@@ -470,7 +470,7 @@ gRPC clients read the same facts from the `ErrorInfo` metadata.
 | `int_registers` | 255 live values | Numbers and amounts held at the same time, including every `number` variable and the amount of every `monetary` variable |
 | `portion_registers` | 255 live values | Portions held at the same time, including every `portion` variable |
 | `bool_registers` | 255 live values | Booleans the compiled program holds at the same time |
-| `instructions` | 65,535 | Highest instruction index a jump can target; about 3,100 simple `send` statements |
+| `jump_offset` | 65,535 | Instructions one forward jump can skip. A jump stays within one statement, so only a very large statement reaches it, such as about 3,450 `max` clauses in one in-order destination |
 | `string_constants` | 65,536 | Distinct string literals: account names, assets, metadata keys and string values |
 | `int_constants` | 65,536 | Distinct number literals |
 

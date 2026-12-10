@@ -100,7 +100,7 @@ func TestCompilerCapacityFailureNamesResourceAndLimit(t *testing.T) {
 	}{
 		{"string_registers", "255", capacityScript(capacityVars("account", "a"), "send [USD 1] ( source = $a%d destination = @out )\n", 254)},
 		{"int_registers", "255", capacityScript(capacityVars("number", "n"), "send [USD $n%d] ( source = @world destination = @out )\n", 253)},
-		{"instructions", "65535", capacityScript(nil, "send [USD 1] ( source = @world destination = @out%d )\n", 3200)},
+		{"jump_offset", "65535", "send [USD 1] ( source = @world destination = {\n" + capacityScript(nil, "max [USD 1] to @a%d\n", 3450) + "remaining to @r\n} )\n"},
 		{"string_constants", "65536", capacityScript(nil, "set_tx_meta(\"k%d\", \"v\")\n", 65535)},
 		{"int_constants", "65536", capacityScript(nil, "set_tx_meta(\"k\", %d)\n", 65537)},
 	} {
