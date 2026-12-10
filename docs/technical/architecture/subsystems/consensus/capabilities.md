@@ -370,7 +370,7 @@ stopped-upgrade boundary is needed.
 
 The Numscript capacity failure detail adds the
 `numscript_compile_capacity_exceeded` arm to `FailureDetails` and maps the
-Numscript library's typed capacity errors to it. An older binary reports the
+Numscript library's `CompilerCapacityExceeded` error to it. An older binary reports the
 same compile failure as an unclassified, uncommitted `NUMSCRIPT_COMPILE_ERROR`.
 Both are validation failures that terminate at admission or forward the order
 as `preload_unavailable`, so neither proposes the failing script. The FSM
