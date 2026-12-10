@@ -895,6 +895,9 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 		if reason := preparedQueryAdmissionReason(req); reason != "" {
 			return ApplyResult{OK: false, Reason: reason, State: g}
 		}
+		if reason := mirrorCreateReason(req); reason != "" {
+			return ApplyResult{OK: false, Reason: reason, State: g}
+		}
 	}
 
 	if admission.reason != "" {
@@ -977,7 +980,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			return ApplyResult{Reason: reason, State: g, Orders: append(orders, OrderResult{Reason: reason})}
 		}
 
-		if lc, exists := next.lifecycle.Get(name); exists && lc.Mode == commonpb.LedgerMode_LEDGER_MODE_MIRROR && !mirrorSafeRequest(req) {
+		if lc, exists := next.lifecycle.Get(name); exists && lc.Mode == commonpb.LedgerMode_LEDGER_MODE_MIRROR && mirrorRefuses(req) {
 			return ApplyResult{Reason: domain.ErrReasonLedgerInMirrorMode, State: g, Orders: append(orders, OrderResult{Reason: domain.ErrReasonLedgerInMirrorMode})}
 		}
 		ls, ok := next.ledgers[name]
@@ -2541,27 +2544,38 @@ func (g GlobalState) SeedQueryCheckpoints(ids []uint64, nextID uint64) GlobalSta
 	return g
 }
 
-func mirrorSafeRequest(req *servicepb.Request) bool {
-	switch req.GetType().(type) {
-	case *servicepb.Request_SetMetadataFieldType,
-		*servicepb.Request_RemoveMetadataFieldType,
-		*servicepb.Request_CreateIndex,
-		*servicepb.Request_DropIndex,
-		*servicepb.Request_SaveLedgerMetadata,
-		*servicepb.Request_DeleteLedgerMetadata,
-		*servicepb.Request_AddAccountType,
-		*servicepb.Request_RemoveAccountType,
-		*servicepb.Request_SetDefaultEnforcementMode,
-		*servicepb.Request_SaveNumscript:
-		return true
+// mirrorRefuses is the documented client-write contract of a mirror ledger
+// (mirror.md, "Client writes on a mirror ledger"): business writes would
+// diverge from the source, and a TRANSIENT account type would stall ingestion.
+// Every other ledger-scoped request is local configuration and is accepted.
+func mirrorRefuses(req *servicepb.Request) bool {
+	if at := chartRequest(req).GetAddAccountType(); at != nil {
+		return at.GetAccountType().GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
 	}
-
 	switch req.GetApply().GetAction().GetData().(type) {
-	case *servicepb.LedgerAction_AddAccountType,
-		*servicepb.LedgerAction_RemoveAccountType,
-		*servicepb.LedgerAction_SetDefaultEnforcementMode:
+	case *servicepb.LedgerAction_CreateTransaction,
+		*servicepb.LedgerAction_ExecuteNumscript,
+		*servicepb.LedgerAction_RevertTransaction,
+		*servicepb.LedgerAction_AddMetadata,
+		*servicepb.LedgerAction_DeleteMetadata:
 		return true
 	default:
 		return false
 	}
+}
+
+// mirrorCreateReason rejects a mirror ledger created with a TRANSIENT account
+// type before the batch reaches Raft, for the same reason as mirrorRefuses.
+func mirrorCreateReason(req *servicepb.Request) string {
+	create := req.GetCreateLedger()
+	if create.GetMode() != commonpb.LedgerMode_LEDGER_MODE_MIRROR {
+		return ""
+	}
+	for _, at := range create.GetAccountTypes() {
+		if at.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+			return domain.ErrReasonValidation
+		}
+	}
+
+	return ""
 }

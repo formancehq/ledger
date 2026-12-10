@@ -178,6 +178,13 @@ func validateOrderAccountType(order *raftcmdpb.Order) domain.Describable {
 				return domain.ErrAccountTypePatternTooLong
 			}
 		}
+		if create.CreateLedger.GetMode() == commonpb.LedgerMode_LEDGER_MODE_MIRROR {
+			for _, accountType := range create.CreateLedger.GetAccountTypes() {
+				if accountType.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+					return ErrMirrorTransientAccountType
+				}
+			}
+		}
 
 		return nil
 	}
