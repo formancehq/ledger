@@ -58,9 +58,7 @@ func Verify(ctx context.Context, source dal.PebbleReader, logger logging.Logger)
 		return err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	config := dal.DefaultConfig()
-	config.DisableWAL = true
-	expected, err := dal.NewStore(dir, logger, noop.NewMeterProvider().Meter("checker.incarnations"), config)
+	expected, err := dal.NewEphemeralStore(dir, logger, noop.NewMeterProvider().Meter("checker.incarnations"), dal.DefaultConfig())
 	if err != nil {
 		return err
 	}
