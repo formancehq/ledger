@@ -1653,6 +1653,251 @@ func (l diskUsageListReadonly) Range(yield func(int, DiskUsageReader) bool) {
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewDiskUsageListReader(s []*DiskUsage) DiskUsageListReader { return diskUsageListReadonly(s) }
 
+// GetDataVolumeBreakdownRequestReader provides read-only access to GetDataVolumeBreakdownRequest.
+// Call Mutate() to obtain a mutable clone.
+type GetDataVolumeBreakdownRequestReader interface {
+	Mutate() *GetDataVolumeBreakdownRequest
+}
+
+type getDataVolumeBreakdownRequestReadonly GetDataVolumeBreakdownRequest
+
+func (r *getDataVolumeBreakdownRequestReadonly) Mutate() *GetDataVolumeBreakdownRequest {
+	return (*GetDataVolumeBreakdownRequest)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this GetDataVolumeBreakdownRequest.
+func (m *GetDataVolumeBreakdownRequest) AsReader() GetDataVolumeBreakdownRequestReader {
+	if m == nil {
+		return nil
+	}
+	return (*getDataVolumeBreakdownRequestReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this GetDataVolumeBreakdownRequest.
+func (m *GetDataVolumeBreakdownRequest) Mutate() *GetDataVolumeBreakdownRequest {
+	return m.CloneVT()
+}
+
+// GetDataVolumeBreakdownRequestListReader provides read-only iteration over []*GetDataVolumeBreakdownRequest.
+type GetDataVolumeBreakdownRequestListReader interface {
+	Len() int
+	Get(i int) GetDataVolumeBreakdownRequestReader
+	Range(yield func(int, GetDataVolumeBreakdownRequestReader) bool)
+}
+
+type getDataVolumeBreakdownRequestListReadonly []*GetDataVolumeBreakdownRequest
+
+func (l getDataVolumeBreakdownRequestListReadonly) Len() int { return len(l) }
+
+func (l getDataVolumeBreakdownRequestListReadonly) Get(i int) GetDataVolumeBreakdownRequestReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l getDataVolumeBreakdownRequestListReadonly) Range(yield func(int, GetDataVolumeBreakdownRequestReader) bool) {
+	for i, v := range l {
+		var r GetDataVolumeBreakdownRequestReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewGetDataVolumeBreakdownRequestListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewGetDataVolumeBreakdownRequestListReader(s []*GetDataVolumeBreakdownRequest) GetDataVolumeBreakdownRequestListReader {
+	return getDataVolumeBreakdownRequestListReadonly(s)
+}
+
+// DataVolumeCategoryReader provides read-only access to DataVolumeCategory.
+// Call Mutate() to obtain a mutable clone.
+type DataVolumeCategoryReader interface {
+	GetName() string
+	GetAllocatedBytes() uint64
+	Mutate() *DataVolumeCategory
+}
+
+type dataVolumeCategoryReadonly DataVolumeCategory
+
+func (r *dataVolumeCategoryReadonly) GetName() string {
+	return (*DataVolumeCategory)(r).GetName()
+}
+
+func (r *dataVolumeCategoryReadonly) GetAllocatedBytes() uint64 {
+	return (*DataVolumeCategory)(r).GetAllocatedBytes()
+}
+
+func (r *dataVolumeCategoryReadonly) Mutate() *DataVolumeCategory {
+	return (*DataVolumeCategory)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this DataVolumeCategory.
+func (m *DataVolumeCategory) AsReader() DataVolumeCategoryReader {
+	if m == nil {
+		return nil
+	}
+	return (*dataVolumeCategoryReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this DataVolumeCategory.
+func (m *DataVolumeCategory) Mutate() *DataVolumeCategory {
+	return m.CloneVT()
+}
+
+// DataVolumeCategoryListReader provides read-only iteration over []*DataVolumeCategory.
+type DataVolumeCategoryListReader interface {
+	Len() int
+	Get(i int) DataVolumeCategoryReader
+	Range(yield func(int, DataVolumeCategoryReader) bool)
+}
+
+type dataVolumeCategoryListReadonly []*DataVolumeCategory
+
+func (l dataVolumeCategoryListReadonly) Len() int { return len(l) }
+
+func (l dataVolumeCategoryListReadonly) Get(i int) DataVolumeCategoryReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l dataVolumeCategoryListReadonly) Range(yield func(int, DataVolumeCategoryReader) bool) {
+	for i, v := range l {
+		var r DataVolumeCategoryReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewDataVolumeCategoryListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewDataVolumeCategoryListReader(s []*DataVolumeCategory) DataVolumeCategoryListReader {
+	return dataVolumeCategoryListReadonly(s)
+}
+
+// DataVolumeBreakdownReader provides read-only access to DataVolumeBreakdown.
+// Call Mutate() to obtain a mutable clone.
+type DataVolumeBreakdownReader interface {
+	GetNodeId() uint64
+	GetDataDir() string
+	GetDataVolume() VolumeUsageReader
+	GetCategories() DataVolumeCategoryListReader
+	GetScannedAllocatedBytes() uint64
+	GetSharedInodes() uint64
+	GetComplete() bool
+	GetErrors() []string
+	GetReadIndexOutsideDataDir() bool
+	Mutate() *DataVolumeBreakdown
+}
+
+type dataVolumeBreakdownReadonly DataVolumeBreakdown
+
+func (r *dataVolumeBreakdownReadonly) GetNodeId() uint64 {
+	return (*DataVolumeBreakdown)(r).GetNodeId()
+}
+
+func (r *dataVolumeBreakdownReadonly) GetDataDir() string {
+	return (*DataVolumeBreakdown)(r).GetDataDir()
+}
+
+func (r *dataVolumeBreakdownReadonly) GetDataVolume() VolumeUsageReader {
+	v := (*DataVolumeBreakdown)(r).GetDataVolume()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (r *dataVolumeBreakdownReadonly) GetCategories() DataVolumeCategoryListReader {
+	return NewDataVolumeCategoryListReader((*DataVolumeBreakdown)(r).GetCategories())
+}
+
+func (r *dataVolumeBreakdownReadonly) GetScannedAllocatedBytes() uint64 {
+	return (*DataVolumeBreakdown)(r).GetScannedAllocatedBytes()
+}
+
+func (r *dataVolumeBreakdownReadonly) GetSharedInodes() uint64 {
+	return (*DataVolumeBreakdown)(r).GetSharedInodes()
+}
+
+func (r *dataVolumeBreakdownReadonly) GetComplete() bool {
+	return (*DataVolumeBreakdown)(r).GetComplete()
+}
+
+func (r *dataVolumeBreakdownReadonly) GetErrors() []string {
+	return slices.Clone((*DataVolumeBreakdown)(r).GetErrors())
+}
+
+func (r *dataVolumeBreakdownReadonly) GetReadIndexOutsideDataDir() bool {
+	return (*DataVolumeBreakdown)(r).GetReadIndexOutsideDataDir()
+}
+
+func (r *dataVolumeBreakdownReadonly) Mutate() *DataVolumeBreakdown {
+	return (*DataVolumeBreakdown)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this DataVolumeBreakdown.
+func (m *DataVolumeBreakdown) AsReader() DataVolumeBreakdownReader {
+	if m == nil {
+		return nil
+	}
+	return (*dataVolumeBreakdownReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this DataVolumeBreakdown.
+func (m *DataVolumeBreakdown) Mutate() *DataVolumeBreakdown {
+	return m.CloneVT()
+}
+
+// DataVolumeBreakdownListReader provides read-only iteration over []*DataVolumeBreakdown.
+type DataVolumeBreakdownListReader interface {
+	Len() int
+	Get(i int) DataVolumeBreakdownReader
+	Range(yield func(int, DataVolumeBreakdownReader) bool)
+}
+
+type dataVolumeBreakdownListReadonly []*DataVolumeBreakdown
+
+func (l dataVolumeBreakdownListReadonly) Len() int { return len(l) }
+
+func (l dataVolumeBreakdownListReadonly) Get(i int) DataVolumeBreakdownReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l dataVolumeBreakdownListReadonly) Range(yield func(int, DataVolumeBreakdownReader) bool) {
+	for i, v := range l {
+		var r DataVolumeBreakdownReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewDataVolumeBreakdownListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewDataVolumeBreakdownListReader(s []*DataVolumeBreakdown) DataVolumeBreakdownListReader {
+	return dataVolumeBreakdownListReadonly(s)
+}
+
 // AddLearnerRequestReader provides read-only access to AddLearnerRequest.
 // Call Mutate() to obtain a mutable clone.
 type AddLearnerRequestReader interface {

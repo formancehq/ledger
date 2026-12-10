@@ -2985,6 +2985,50 @@ ledgerctl cluster du --json
 - **Volumes**: WAL and data filesystem capacity plus collection validity and
   freshness. Bytes shown on an invalid row are only the last successful values.
 
+#### cluster data-volume-breakdown
+
+Scan the connected member's data directory for allocated blocks by component.
+Use `cluster disk-usage` for filesystem capacity and the WAL volume; this command
+adds a file-level explanation of the data volume only.
+
+```bash
+ledgerctl cluster data-volume-breakdown [--json] [--timeout 10s]
+```
+
+The authenticated management RPC requires cluster-read scope and is not
+forwarded. Connect to each member separately in a multi-member cluster. Human
+output names the responding member and data directory. JSON contains `nodeId`,
+`dataDir`, `categories` with `allocatedBytes`, `scannedAllocatedBytes`,
+`sharedInodes`, `complete`, `errors`, `readIndexOutsideDataDir`, and the separately sampled `dataVolume`.
+An older server returns `Unimplemented`.
+
+The scan uses each file's allocated block count (`st_blocks * 512`) and counts
+hard-linked inodes once. It attributes shared hard links to the live primary or
+secondary store first, then retained checkpoints, then temporary paths. Primary
+SST (`.sst`), Pebble WAL (`.log`), and remaining live files are separate.
+`read-indexes/` and `usage/` are secondary stores; `checkpoints/` and
+`query-checkpoints/` are retained snapshots. `tmp/`, `incoming-checkpoint/`,
+`restore-staging/`, and live restore staging/discard paths are temporary.
+Unknown paths appear as `other`. A read index configured outside the data
+directory is outside this report and sets `readIndexOutsideDataDir`.
+
+`scannedAllocatedBytes` is the sum of those categories. `dataVolume.usedBytes`
+comes from the existing filesystem sample and can differ because of filesystem
+metadata, open deleted files, snapshots, and shared copy-on-write extents.
+The scan is not an atomic snapshot. If a file disappears, cannot be inspected, or
+the entry budget is exhausted, `complete` is false and `errors` explains the gap;
+partial category values are diagnostic only. Check `dataVolume.valid` and
+`sampleAgeMs` before using its filesystem values.
+A request deadline can instead end the RPC with `DeadlineExceeded`, in which
+case the CLI receives no partial report.
+Only one breakdown scan runs at a time per member. A scan stops after 100,000
+metadata inspection attempts, including failed lookups and repeated visits,
+and returns `complete: false`. Each known top-level component gets an initial share of the scan budget before remaining capacity is spent
+across the data directory. A component larger than the budget can still be
+partial; at most 20 scan errors plus an
+omission marker are returned. Requests waiting for the scanner honor their
+deadline.
+
 #### cluster maintenance
 
 Enable or disable cluster maintenance mode. When enabled, client business writes are blocked at admission. The maintenance mode command itself remains available to disable maintenance; leader-internal cluster-policy reconciliation also continues unless a drain is active. Read operations continue to work normally.

@@ -26,6 +26,13 @@ membership already changed. Success still requires local durable FSM apply;
 distinct calls keep their existing admission and cancellation semantics. This
 correction changes no route, message, field, status schema or protocol revision.
 
+The additive, node-local `ClusterService.GetDataVolumeBreakdown` RPC reports
+allocated file blocks by component and has no v2 business endpoint equivalent.
+Existing `GetDiskUsage` responses keep their filesystem-total meaning. New
+clients receive `Unimplemented` from older servers and should upgrade the
+connected member before using the command; existing clients remain compatible.
+The service revision stays at 40.
+
 The additive `ClusterService.BeginDrain`, `EndDrain`, and local `GetDrainStatus` RPCs support
 an operator-controlled shutdown barrier. They have no v2 business endpoint
 equivalent. `BeginDrain` and `EndDrain` require `ledger:WriteCluster` and become effective

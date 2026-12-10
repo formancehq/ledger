@@ -41,6 +41,11 @@ service ClusterService {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_READ };
   }
 
+  // GetDataVolumeBreakdown scans the responding node's local data directory.
+  rpc GetDataVolumeBreakdown(GetDataVolumeBreakdownRequest) returns (DataVolumeBreakdown) {
+    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_READ };
+  }
+
   // GetNodeTime returns the current physical clock time of the local node
   rpc GetNodeTime(GetNodeTimeRequest) returns (NodeTime) {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_READ };
@@ -276,6 +281,29 @@ message DiskUsage {
 	option (common.ledger_json) = true;
   VolumeUsage wal_volume = 1;   // WAL filesystem usage
   VolumeUsage data_volume = 2;  // Data filesystem usage
+}
+
+message GetDataVolumeBreakdownRequest {}
+
+message DataVolumeCategory {
+  option (common.ledger_json) = true;
+  string name = 1;
+  uint64 allocated_bytes = 2;
+}
+
+// Directory-scan bytes are estimates of blocks charged to files, not a
+// filesystem-usage reconciliation. Hard links are attributed once.
+message DataVolumeBreakdown {
+  option (common.ledger_json) = true;
+  uint64 node_id = 1;
+  string data_dir = 2;
+  VolumeUsage data_volume = 3;
+  repeated DataVolumeCategory categories = 4;
+  uint64 scanned_allocated_bytes = 5;
+  uint64 shared_inodes = 6;
+  bool complete = 7;
+  repeated string errors = 8;
+  bool read_index_outside_data_dir = 9;
 }
 
 // ============================================================================
