@@ -124,7 +124,12 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "restore protocol",
 			paths:    []string{"misc/proto/restore.proto"},
-			expected: []string{"agent-check-full", "test-e2e", "protocol-revision", "proto-lint"},
+			expected: []string{"agent-check-full", "test-e2e-local", "protocol-revision", "proto-lint"},
+		},
+		{
+			name:     "E2E helper keeps both light suites through the local runner",
+			paths:    []string{"tests/e2e/testutil/server.go"},
+			expected: []string{"pre-commit", "agent-check", "test-e2e-local"},
 		},
 		{
 			name: "buf plugin",
@@ -136,7 +141,7 @@ func TestSelectsLocalValidationGatesFromCompleteDiff(t *testing.T) {
 		{
 			name:     "Raft protocol change requires capability contract",
 			paths:    []string{"misc/proto/common.proto"},
-			expected: []string{"agent-check-full", "test-e2e", "protocol-revision", "proto-lint", "capability-contract"},
+			expected: []string{"agent-check-full", "test-e2e-local", "protocol-revision", "proto-lint", "capability-contract"},
 		},
 		{
 			name:     "FSM behavior change requires capability contract",

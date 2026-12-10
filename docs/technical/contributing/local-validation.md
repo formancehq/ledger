@@ -227,6 +227,16 @@ re-linked the eight main packages on every run (about 10s warm versus 1.1s);
 the CI `Build` job still links the binaries. It does not run the full pre-commit recipe or unit suite.
 
 `AI_REVIEW_BASE_SHA=<sha> bash scripts/agent-check-pr` is the normal PR path.
+When E2E paths are affected, it runs `just test-e2e-local`: the complete light
+Business suite, Cluster Ginkgo specs in two processes, and the Cluster
+package's ordinary Go tests once. It preserves race instrumentation and runs
+every phase even if another suite fails, except when compilation prevents
+execution. Set `LEDGER_E2E_PROCESSES=1` for serial Cluster execution and
+`LEDGER_E2E_SEED=<seed>` to reproduce its order. It retains failures without
+automatic retries. CI keeps its existing full-tag coverage recipes.
+Cluster executes on every selected E2E gate. Its compilation uses the managed
+Go cache; Business keeps the standard Go test result cache.
+
 It classifies the exact base-to-worktree diff, runs the baseline, and adds
 normalization and focused tests based on the paths that changed. For ordinary
 Go additions and edits under `cmd/` and `internal/`, it runs `just
@@ -252,6 +262,11 @@ Changes under `tools/` select pre-commit. That recipe runs tests for the
 modules in the pinned Nix environment. The baseline inventory gate checks that
 every nested `tools/` module containing Go tests is represented in pre-commit,
 so adding a tested module cannot silently leave its tests unreachable.
+
+When tooling checks are selected, the focused path runs every `scripts/` Go
+test package with `-race -p 2 -parallel 4`. This limits the shell, compiler
+and linter load from each local validation run. It keeps each test's assertions,
+deadlines and explicit concurrent subprocess scenarios intact.
 
 Agents use `AI_REVIEW_BASE_SHA=<sha> bash scripts/agent-push origin <branch>`
 for an ordinary PR push. This runs `agent-check-pr` with the pinned Nix tools

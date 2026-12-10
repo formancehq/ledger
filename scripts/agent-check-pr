@@ -320,7 +320,7 @@ else
     done
 fi
 if [[ "$needs_e2e" == true ]]; then
-    gates+=(test-e2e)
+    gates+=(test-e2e-local)
 fi
 if [[ "$needs_scenarios" == true ]]; then
     gates+=(test-scenarios)
@@ -433,14 +433,16 @@ else
     if [[ "$needs_tooling" == true ]]; then
         # Tooling fixtures use scripts/internal/testenv to exclude an outer
         # review binding without changing the validator's own exact identity.
-        go -C scripts test -race ./... -timeout 10m
+        # Bound subprocess-heavy fixtures across packages and parallel tests:
+        # CPU-count defaults multiply shell, compiler and linter workloads.
+        go -C scripts test -race -p 2 -parallel 4 ./... -timeout 10m
     fi
     if [[ ${#changed_packages[@]} -gt 0 ]]; then
         go test -race "${changed_packages[@]}" -timeout 10m
     fi
 fi
 if [[ "$needs_e2e" == true ]]; then
-    bash "$SCRIPT_DIR/agent-just" test-e2e
+    bash "$SCRIPT_DIR/agent-just" test-e2e-local "${LEDGER_E2E_PROCESSES:-2}" "${LEDGER_E2E_SEED:-}"
 fi
 if [[ "$needs_scenarios" == true ]]; then
     bash "$SCRIPT_DIR/agent-just" test-scenarios
