@@ -150,7 +150,7 @@ change an internal-only field number in those messages, update the corresponding
 
 ## Convention checks
 
-`just lint-proto` (`go run ./scripts/lintproto`) runs `buf lint` on `misc/proto/`
+`just lint-proto` (`go -C scripts run ./lintproto`) runs `buf lint` on `misc/proto/`
 with the check plugin in `tools/buf-plugin-ledger`. It is part of
 `just pre-commit`, so the required `Dirty` CI job runs it.
 Plugin build failures include the captured compiler or module-download

@@ -130,7 +130,7 @@ cache cleanup.
 ### golangci-lint cross-worktree safety
 
 `just lint` runs `gosec` through the shared golangci-lint configuration for the
-root module, the operator, and the Antithesis model workload.
+root module, the `scripts` module, the operator, and the Antithesis model workload.
 For a proven false positive, use a rule-specific `#nosec` annotation and explain
 the relevant bound or source of the data. The root module exempts selected
 rules for fixture permissions, paths, subprocesses, conversions, and random
@@ -246,7 +246,7 @@ If Git fails to list tracked changes or untracked paths, the selector exits
 with Git's exit status before it lists or runs any gates.
 When a diff selects both tooling tests and focused Go package tests, the
 targeted path runs both with the race detector. The full fallback runs the
-root-module race suite instead.
+complete root-module and `scripts` module race suites.
 Changes under `tools/` select pre-commit. That recipe runs tests for the
 `protoc-gen-reader`, `protoc-gen-rpcauth`, and `buf-plugin-ledger` nested Go
 modules in the pinned Nix environment. The baseline inventory gate checks that
@@ -268,8 +268,9 @@ before publication, it checks the selected base again. It refuses to push if
 the remote base advanced or the PR base branch or SHA changed.
 
 `bash scripts/agent-check-full` is the explicit broad fallback. It runs full
-normalization, the baseline, and the complete root-module race suite. It is not
-the default validation path.
+normalization, the baseline, the complete root-module race suite, the `scripts`
+module race suite (`just test-scripts`), and the tagged Antithesis unit suite
+(`just test-antithesis-unit`). It is not the default validation path.
 
 The selector intentionally stays small. Unknown inputs, dependency/toolchain
 changes, protobuf/generated surfaces, shared public types, and production Go
@@ -287,6 +288,8 @@ graph or generated-output dependency engine.
 | Scenarios | `LOCAL_WHEN_AFFECTED` for scenario/Numscript paths; otherwise CI |
 | Schemathesis | `LOCAL_WHEN_AFFECTED` for HTTP/OpenAPI paths; otherwise CI |
 | Operator tests | `LOCAL_WHEN_AFFECTED` for operator paths; otherwise CI |
+| Scripts module tests (`just test-scripts`) | `LOCAL_WHEN_AFFECTED` for tooling/script paths; otherwise CI (`Tests-Scripts`) |
+| Antithesis unit tests (`just test-antithesis-unit`) | `LOCAL_WHEN_AFFECTED` for oracle/numscriptgen/harness paths; otherwise CI (`Tests-Antithesis-Unit`) |
 | Full root race suite and coverage | `CI_ONLY`, except explicit high-risk fallback |
 | Three-node model run and Antithesis workload | `CI_ONLY` or explicit diagnosis |
 | Active fuzzing and broad optional-tag suites | `CI_ONLY` or explicit diagnosis |
