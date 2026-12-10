@@ -47,11 +47,10 @@ before reading the new one and rejects that prior layout before first-boot
 identity persistence. Test both physical keys and the unsafe-override path;
 the old probe is a rejection guard, not a compatibility read path.
 
-TTL and the query-checkpoint limit use committed `ClusterPolicy`; node-local
-flags describe desired values. Before unified configuration activation,
-cache/bloom settings use the legacy replicated `ClusterConfig` handoff. After
-activation, the committed policy contains these settings at one monotonic
-revision and the old row is a derived compatibility projection. The older
+TTL, the query-checkpoint limit, and cache/bloom settings use committed
+`ClusterPolicy`; node-local flags describe desired values. The policy has one
+monotonic revision, and the persisted cluster-state row is derived from it.
+No RC.6-to-RC.7 activation handoff or old-volume replay is supported. The older
 admission-only checkpoint-limit
 example in section 3.4 must be read alongside the specific section 3.6 policy
 contract and current code. Historical deployment snippets likewise may use an
@@ -70,11 +69,10 @@ Preserve the shared Bloom message and caller-owned raw configuration.
 
 Use the bootstrap proposal-default regressions and the server subprocess
 restart regression as distinct evidence. The latter must observe a full
-persisted ClusterConfig, rather than the RPC's cache-only fallback, before
-stopping and restarting against the same storage. This proves prevention for
-new entries; it does not prove replay recovery of a historical committed zero.
-Keep that recovery limitation and mixed-version leader restrictions explicit
-in the cluster operations guidance.
+persisted RC.7 policy and derived cluster-state row before stopping and
+restarting against the same storage. This proves current-epoch recovery; it
+does not establish recovery from an earlier RC volume. Keep the fresh-storage
+boundary explicit in the cluster operations guidance.
 
 ## Raft processing interval evidence
 

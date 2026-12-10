@@ -12,17 +12,14 @@ The manifest adds scope and evidence requirements to the native deep-audit
 workflow. It does not change product behavior, add a runner, or authorize an
 audit before this contract has been reviewed and merged.
 
-For `StrictAccountTypes`, compare marked and unmarked CreateTransaction proposals with
-the same untyped account metadata. The marked proposal must reject the smallest
-unmatched address in STRICT mode before metadata writes, including when
-Numscript produced the metadata. The unmarked historical proposal must keep
-its accepted result during checker replay after activation. AUDIT mode keeps
-accepting the same metadata.
+In RC.7, STRICT account types reject the smallest unmatched address before
+transaction account-metadata writes, including Numscript-produced metadata.
+AUDIT mode accepts the same metadata. Compare FSM apply with checker replay
+on RC.7 orders; no earlier RC proposal is replayed into this epoch.
 
-For `TransactionUpdatedAt`, apply the same transaction metadata save, metadata delete
-and revert with and without the marker. Only the marked orders may write
-`TransactionState.updated_at`, and the checker must re-derive the same value
-from the audit chain.
+For `TransactionState.updated_at`, apply transaction metadata save, metadata
+delete and revert through native and mirror paths. Each RC.7 order writes the
+documented date, and the checker must re-derive it from the audit chain.
 
 ## Equivalence oracle
 
@@ -56,23 +53,18 @@ authoritative output.
 
 ## Declaration-to-enforcement proof
 
-For signing-key strict creation, proposal capability `StrictSigningKeyCreate` is both the apply
-semantic input and the admission gate. It is selected from committed policy
-during preparation, as for `StrictAccountTypes`.
+For signing-key strict creation, RC.7 applies the strict rule unconditionally.
 The signing key store is committed FSM state, while pending updates are folded
-in proposal order. Compare marked duplicate failures across replicas, old
-unmarked upsert replay, revocation followed by registration, and the absence
+in proposal order. Compare duplicate failures across replicas,
+revocation followed by registration, and the absence
 of any key/parent/authority mutation on failure. This key-store lookup is a
 dedicated `processing.Scope` operation, not a cache-keyed attribute read.
 
-For reverse-order reverts, proposal capability `RevertReversePostingOrder` selects the posting
-sequence during apply and audit replay. Compare a marked chained revert with
-an unmarked historical revert at the same committed inputs: marked proposals
-reverse the original sequence as well as each posting's direction, while
-unmarked proposals retain the original sequence. Verify that an upgraded
-leader cannot submit a marked revert while an older member lacks support,
-and that activation does not reinterpret an already committed unmarked revert
-or its keyed audit result.
+For reverse-order reverts, RC.7 reverses the original posting sequence and
+each posting's direction. Compare apply and checker replay of the same RC.7
+chained revert, including its keyed audit result. The capability framework
+remains available for future transitions; no current business rule depends on
+an active capability.
 
 Every cache-keyed read needs a complete chain at the audited SHA:
 
@@ -590,11 +582,12 @@ module boundaries and pinned tooling preserved; a native audit never edits the
 tracked checkout. Record unexecuted checks as plans and unavailable evidence as
 residual risk.
 
-For a generator change affecting a released format, retain nonempty intent and
-audit fixtures from the preceding supported RC with their recorded bytes and
-hashes. Candidate-generated expectations cannot prove historical compatibility.
-Verify old/new interpretation during supported mixed-version apply, preserve
-existing history, and record unavailable release fixtures as residual risk.
+For a generator change affecting an RC.7 or later released format, retain
+nonempty intent and audit fixtures from the preceding supported RC with their
+recorded bytes and hashes. Candidate-generated expectations cannot prove
+historical compatibility. Verify old/new interpretation during supported
+mixed-version apply after RC.7 and record unavailable release fixtures as
+residual risk. RC.6-to-RC.7 is an explicit fresh-storage boundary.
 
 These paths extend the existing determinism and immutable-order contract.
 `api-boundary-contracts` owns published wire compatibility, projection fidelity
