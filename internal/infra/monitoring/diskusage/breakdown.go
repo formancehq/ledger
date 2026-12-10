@@ -201,6 +201,7 @@ func collectBreakdown(ctx context.Context, dataDir, readIndexDir string, nodeID 
 		path := filepath.Join(resolvedRoot, component)
 		if statAttempts >= maxEntries {
 			addError(fmt.Sprintf("scan exceeded %d entries", maxEntries))
+
 			break
 		}
 		statAttempts++
