@@ -64,7 +64,7 @@ schema and read `response_signing_keys`. The service protocol revision remains
 40. The renumbering is listed as a wire exception behind the RC.7 stopped
 boundary. See the [RC.7 changelog](../../../../releases/v3.0.0-rc.7.md).
 
-The additive `BucketService.BatchAggregateVolumes` RPC (EN-1480) reads several
+The additive `BucketService.BatchAggregateVolumes` RPC reads several
 `AggregateVolumes` items at one cut through new messages and field numbers.
 Revision 40 remains unchanged, so the revision does not tell a client whether
 a node serves it. Older servers return `Unimplemented` during a rolling
