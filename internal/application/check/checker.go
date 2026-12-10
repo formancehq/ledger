@@ -616,7 +616,9 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 				queryCheckpointSchedule = ""
 			case *commonpb.LogPayload_CreateBucketIndex:
 				id := payload.CreateBucketIndex.GetId()
-				expectedIndexes[indexes.KeyFor("", id)] = &commonpb.Index{Id: id}
+				expectedIndexes[indexes.KeyFor("", id)] = &commonpb.Index{
+					Id: id, CreatedAt: auditExpected.bucketIndexCreatedAt[seq],
+				}
 			case *commonpb.LogPayload_DropBucketIndex:
 				delete(expectedIndexes, indexes.KeyFor("", payload.DropBucketIndex.GetId()))
 			case *commonpb.LogPayload_Apply:
@@ -1139,6 +1141,18 @@ func (c *Checker) compareIndexes(
 					key.LedgerName, key.Canonical),
 				0, key.LedgerName, "", "",
 			))
+		}
+
+		if expectedAt := exp.GetCreatedAt(); expectedAt != nil {
+			storedAt := stored.GetCreatedAt()
+			if storedAt == nil || storedAt.GetData() != expectedAt.GetData() {
+				callback(errorEvent(
+					servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_INDEX_MISMATCH,
+					fmt.Sprintf("Index entry for ledger %q id %q: stored CreatedAt=%d (present=%t) diverges from audit-derived CreatedAt=%d",
+						key.LedgerName, key.Canonical, storedAt.GetData(), storedAt != nil, expectedAt.GetData()),
+					0, key.LedgerName, "", "",
+				))
+			}
 		}
 	}
 
@@ -2123,6 +2137,9 @@ type auditVerification struct {
 	boundaries auditBoundaryExpectation
 	skippable  map[uint64]*expectedSkippableOrder
 	logs       map[uint64]*commonpb.Log
+	// Log rows carry no date. Bucket index creation identity comes from the
+	// chain-verified audit entry that produced the corresponding log.
+	bucketIndexCreatedAt map[uint64]*commonpb.Timestamp
 	// transactionUpdatedAt is the updated_at each log's chain-bound order
 	// stamps on the existing transaction it changes, keyed by log sequence.
 	// Only orders marked with capability TransactionUpdatedAt stamp one.
@@ -2170,7 +2187,11 @@ func (c *Checker) verifyAuditHashChain(
 		// every stored outcome is fabricated and must be reported.
 		hasVerifiedRange = true
 	)
-	result := &auditVerification{skippable: expectedSkippable, logs: expectedLogs, transactionUpdatedAt: make(map[uint64]*commonpb.Timestamp)}
+	result := &auditVerification{
+		skippable: expectedSkippable, logs: expectedLogs,
+		bucketIndexCreatedAt: make(map[uint64]*commonpb.Timestamp),
+		transactionUpdatedAt: make(map[uint64]*commonpb.Timestamp),
+	}
 
 	for {
 		entry, err := auditCursor.Next()
@@ -2387,6 +2408,9 @@ func (c *Checker) verifyAuditHashChain(
 						return nil, fmt.Errorf("invariant: audit replay produced duplicate log sequence %d", log.GetSequence())
 					}
 					expectedLogs[log.GetSequence()] = log
+					if log.GetPayload().GetCreateBucketIndex() != nil {
+						result.bucketIndexCreatedAt[log.GetSequence()] = entry.GetTimestamp()
+					}
 				}
 			} else {
 				// An incomplete replay cannot substantiate final ledger policy.
