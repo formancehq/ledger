@@ -9,10 +9,12 @@ RC.4 to RC.5 still requires a coordinated stopped restart to install the
 capability-aware baseline. Later capabilities require validated mixed-version
 behavior before a follower-first rolling deployment.
 
-Account incarnations are part of the storage schema and do not use a
-capability activation. Admission uses the existing coverage encoding to
-declare the account incarnation for metadata supplied by an
-`ExecuteNumscript` caller.
+Account incarnations are part of storage schema 4 and require no capability
+activation. Proposals that modify accounts declare each affected incarnation,
+including metadata supplied by an `ExecuteNumscript` caller. Apply rejects
+incomplete coverage before commit, including a plan with zero incarnation
+entries. The RC.7 fresh-storage cutover excludes RC.6 Raft entries from schema 4
+stores. Incarnation coverage reuses the existing proposal and audit encodings.
 
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.

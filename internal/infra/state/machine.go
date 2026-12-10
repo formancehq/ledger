@@ -1762,13 +1762,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	transientErr := buffer.ValidateTransientVolumes(validateScope)
 	if transientErr == nil {
-		for _, attr := range proposal.GetExecutionPlan().GetAttributes() {
-			if attr.GetAttrCode() == uint32(dal.SubAttrAccountIncarnation) {
-				transientErr = buffer.ensureAccountIncarnations(validateScope)
-
-				break
-			}
-		}
+		transientErr = buffer.ensureAccountIncarnations(validateScope)
 	}
 
 	if err := transientErr; err != nil {

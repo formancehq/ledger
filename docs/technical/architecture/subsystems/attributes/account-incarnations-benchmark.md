@@ -12,7 +12,7 @@ The attribute uses the standard two-generation cache. Rotation can evict the in-
 
 This prototype has no dedicated Bloom filter for incarnation keys. A cache miss checks Pebble, including when the account has no incarnation yet.
 
-The probe runs when the execution plan contains an incarnation key. Production admission adds the key through `addVolumeNeed` and account-metadata coverage. `AttributeCoverage` supplies preload and key coverage only. Concurrent proposals that first touch the same account apply in Raft order. The first opens the incarnation, and later accepted writes update its timestamp.
+The FSM checks incarnation coverage after each proposal that passes transient-volume validation. A missing key rejects the proposal before audit and commit, including when the plan declares zero incarnation keys. Production admission adds the keys through `addVolumeNeed` and account-metadata coverage. Concurrent proposals that first touch the same account apply in Raft order. The first opens the incarnation, and later accepted writes update its timestamp.
 
 ## Deliberate limits
 

@@ -1,6 +1,7 @@
 package state
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -299,7 +300,6 @@ func TestApplyProposalWorldIncarnationTracksMetadataWrites(t *testing.T) {
 	require.NoError(t, created.Results[0].Error)
 
 	account := domain.AccountKey{LedgerName: ledger, Account: "world"}
-	id, _ := attributes.MakeKey(account.Bytes())
 	target := &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "world"}}}
 	apply := func(index uint64, action *raftcmdpb.LedgerApplyOrder) {
 		t.Helper()
@@ -308,7 +308,6 @@ func TestApplyProposalWorldIncarnationTracksMetadataWrites(t *testing.T) {
 			Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: action},
 		}}}
 		proposal := makeProposal(index, order)
-		proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, declareTestPlan(id, dal.SubAttrAccountIncarnation))
 		result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, index, proposal))
 		require.NoError(t, err)
 		require.NoError(t, result.Results[0].Error)
@@ -330,4 +329,48 @@ func TestApplyProposalWorldIncarnationTracksMetadataWrites(t *testing.T) {
 	require.NotNil(t, updated)
 	require.Equal(t, opened.GetInsertedAt().GetData(), updated.GetInsertedAt().GetData())
 	require.Greater(t, updated.GetUpdatedAt().GetData(), opened.GetUpdatedAt().GetData())
+}
+
+func TestApplyProposalRejectsMissingIncarnationCoverage(t *testing.T) {
+	t.Parallel()
+	machine, store, attrs := newTestMachine(t)
+	const ledger = "missing-incarnation"
+	created, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger))))
+	require.NoError(t, err)
+	require.NoError(t, created.Results[0].Error)
+
+	posting := &commonpb.Posting{
+		Source: "world", Destination: "alice", Asset: "USD", Amount: commonpb.NewUint256FromUint64(1),
+	}
+	proposal := makeProposal(2, createTransactionOrder(ledger, false, posting))
+	proposal.ExecutionPlan.Attributes = slices.DeleteFunc(proposal.GetExecutionPlan().GetAttributes(), func(attr *raftcmdpb.AttributeCoverage) bool {
+		return attr.GetAttrCode() == uint32(dal.SubAttrAccountIncarnation)
+	})
+	applied, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal))
+	require.NoError(t, err)
+	require.Len(t, applied.Results, 1)
+	result := applied.Results[0]
+	var miss *ErrCoverageMiss
+	require.ErrorAs(t, result.Error, &miss)
+	require.Equal(t, "account_incarnations", miss.Attribute)
+	require.False(t, result.AuditEntryWritten)
+	require.Empty(t, result.Logs)
+	key := domain.NewVolumeKey(ledger, "alice", "USD", "")
+	volume, err := attrs.Volume.Get(store, key.Bytes())
+	require.NoError(t, err)
+	require.Nil(t, volume)
+
+	corrected := makeProposal(3, createTransactionOrder(ledger, false, posting))
+	applied, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 3, corrected))
+	require.NoError(t, err)
+	require.Len(t, applied.Results, 1)
+	require.NoError(t, applied.Results[0].Error)
+	require.True(t, applied.Results[0].AuditEntryWritten)
+	volume, err = attrs.Volume.Get(store, key.Bytes())
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), volume.GetInput().ToBigInt().Uint64())
+	incarnation, err := attrs.AccountIncarnation.Get(store, key.AccountKey.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, incarnation)
+	require.Equal(t, uint64(1), incarnation.GetVolumeCount())
 }
