@@ -110,6 +110,14 @@ before activation commits.
 
 The membership coordinator fences membership changes through apply, and the
 serialized Node.Propose gate rechecks member evidence before index allocation.
+Emergency `ForceRemoveNode` may preempt a consensus-based membership change
+holding the coordinator. It may also preempt a capability activation while the
+activation waits for its membership barrier, before it is proposed. Once the
+activation is proposed, it is no longer preemptible, so the force path waits
+for a submitted activation to apply. Preemption is
+leader-local locking behavior and changes no Raft entry, persisted format, or
+apply path, so it needs no capability ID. See
+[force removal preemption](raft-consensus.md#force-removal-preempts-consensus-based-membership-changes).
 The same gate pauses all audited order batches whenever all current members
 support a locally implemented but inactive capability. The capability remains
 inactive in the committed view until activation applies, and membership is
@@ -408,6 +416,16 @@ voters: the same order fails with the same reason, an uncommitted failure still
 writes no audit entry or idempotency record, and an audited failure persists the
 same details. No capability, persisted migration, wire revision, or
 stopped-upgrade boundary is needed.
+
+A Numscript compile capacity rejection is an uncommitted
+`NUMSCRIPT_COMPILE_ERROR` whose public message is the Numscript library's
+description of the exceeded bound. An older binary reports the same failure as
+an unclassified, uncommitted `NUMSCRIPT_COMPILE_ERROR` with a generic message.
+Neither writes an audit entry or freezes an idempotency outcome, so the two
+differ only in the live response. A Numscript release that changes which
+scripts fit the limits changes script semantics and follows the library-upgrade
+rules in the deployment guide. No capability, persisted migration, wire
+revision, or stopped-upgrade boundary is needed.
 
 The per-cell has-asset index (EN-3436) changes `common.proto` comments, the
 query compiler, and the node-local read index: the account-by-asset key format,

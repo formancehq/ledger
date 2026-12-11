@@ -84,3 +84,15 @@ func TestHTTPPublicDetailsPreserveNumscriptDiagnostics(t *testing.T) {
 	require.Equal(t, domain.ErrReasonNumscriptRuntime, response.ErrorCode)
 	require.Equal(t, "numscript runtime", response.ErrorMessage)
 }
+
+func TestHTTPNumscriptCompileCapacityShowsTheExceededBound(t *testing.T) {
+	t.Parallel()
+
+	err := &domain.BusinessError{Err: domain.NewNumscriptCompileCapacityExceeded("jump overflow: a jump spans more than 65535 instructions")}
+	w := httptest.NewRecorder()
+	handleError(w, httptest.NewRequest(http.MethodPost, "/", nil), err)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	response := decodeResponse[ErrorResponse](t, w)
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, response.ErrorCode)
+	require.Equal(t, "numscript compile error: jump overflow: a jump spans more than 65535 instructions", response.ErrorMessage)
+}

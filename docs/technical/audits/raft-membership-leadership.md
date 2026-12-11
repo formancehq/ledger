@@ -101,7 +101,30 @@ reopen, and an incompatible membership change winning before final admission.
 ForceRemoveNode is an emergency exception: it uses raw Raft leadership without
 WaitLeaderReady. It shares the membership coordinator with activation and
 serializes peer removal with final proposal admission. Previously admitted
-proposals may commit after the removal.
+proposals may commit after the removal. A consensus-based membership change
+that waits for a lost quorum must not block it: the force path cancels such a
+holder with `ErrConfChangePreempted` and the caller receives a retryable
+error. A capability activation or drain is preemptible only until it submits
+its entry: its barrier and drain preflight waits must not block the force path,
+and a submitted activation must keep the lock until it applies. A drain
+releases the lock once its marker is queued; check that the queued or applied
+marker still rejects every consensus-based membership change, and that a
+force removal during the marker's consensus wait fails the old all-member
+certificate instead of satisfying it. A force path
+whose own request has ended must not preempt anything. A preempted, cancelled,
+automatic, or inherited ConfChange stays in the log and can commit as soon as
+the removal shrinks the voter set. Check that the force path refuses a target
+that any unapplied entry would add or promote, scanning committed but
+unapplied entries, every term, and entries not yet in the WAL. Check that it
+never refuses forever: a pending refresh of a voter the quorum depends on must
+not block recovery, and the documented order, including the operator's deferred
+retry, must still restore a quorum. Check that the scan holds the Raft loop for a
+bounded time per pass, and that a late refresh replayed at startup cannot wire a
+removed node back after the boot-time reconcile.
+Removal of an absent node must succeed only when no unapplied entry would add
+it; check that neither path reports a node removed while its learner addition
+is pending, and that the operator relies on that result only for servers that
+verify it.
 Trace its synced Pebble force-removal intent before the live tracker mutation,
 then the snapshot-file replacement, WAL snapshot record, and synchronized
 Pebble peer-deletion/tombstone/intent-deletion batch. A failed batch write or

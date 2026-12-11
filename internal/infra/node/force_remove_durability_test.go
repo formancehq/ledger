@@ -639,14 +639,14 @@ func TestForceRemoveNodeReturnedCleanupErrorRepairsOnRestart(t *testing.T) {
 
 func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 	t.Parallel()
-	t.Run("validation failure happens before live mutation", func(t *testing.T) {
+	t.Run("absent node succeeds before any live mutation", func(t *testing.T) {
 		t.Parallel()
 
 		synctest.Test(t, func(t *testing.T) {
 			h := newForceRemoveHarness(t, []uint64{1, 2, 3}, forceRemoveNoFailure, nil, false)
 
 			err := h.n.ForceRemoveNode(context.Background(), 99)
-			require.ErrorIs(t, err, ErrNodeNotInCluster)
+			require.NoError(t, err, "an absent node with nothing pending is already removed")
 			require.Zero(t, h.injectedWAL.updateCount())
 			require.Contains(t, h.rawNode.Status().Progress, uint64(3))
 			require.Equal(t, []uint64{1, 2, 3}, h.n.confState.Load().GetVoters())
@@ -857,7 +857,7 @@ func TestForceRemoveNodeDurabilityFailureContract(t *testing.T) {
 			require.True(t, removed)
 
 			err = h.n.ForceRemoveNode(context.Background(), 3)
-			require.ErrorIs(t, err, ErrNodeNotInCluster)
+			require.NoError(t, err, "repeating a completed force removal is idempotent")
 			require.Equal(t, 1, h.injectedWAL.updateCount())
 			_, err = h.n.GetClusterState(context.Background())
 			require.NoError(t, err)

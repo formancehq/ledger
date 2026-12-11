@@ -1336,7 +1336,7 @@ Changes in this release line that fall under the rule:
 
 **Revision 30 required a state replacement for any development cluster with pre-30 data.** It replaced persisted audit failure `message/context`, idempotency failure `message/metadata`, and skipped-order `context` with `reason/code/facts`. The protocol revision changed, but `storage-schema-version` did not reject the old records at startup. A coordinated restart alone could not convert those records or make their old audit hashes verifiable under the new pre-image. Before the first RC, there was no in-place migration: drain and stop every node, discard the old Pebble and Raft state (including pre-30 snapshots), bootstrap a fresh revision-30 cluster, and rebuild business state from a trusted external source through the new binary. Do not restore a pre-30 Ledger backup into it. If the state cannot be rebuilt, keep the pre-30 deployment until a migration path exists. For upgrades from `v3.0.0-rc.1` onward, follow the [release migration requirement](upgrades.md#release-requirement-from-v300-rc1).
 
-Mixed binaries that disagree on the failure-facts schema still require a coordinated restart after the replacement. Revision 30 removes presentation wording from that schema, reducing the changes that can affect future entries in the chain. See [coverage-gate.md](../technical/architecture/subsystems/fsm/coverage-gate.md#upgrade-note-the-reason-is-hash-bound) for the mechanism in detail.
+Mixed binaries that disagree on the failure-facts schema still require a coordinated restart after the replacement. Revision 30 removes presentation wording from that schema, reducing the changes that can affect future entries in the chain.
 
 ### Upgrading across an FSM outcome change
 

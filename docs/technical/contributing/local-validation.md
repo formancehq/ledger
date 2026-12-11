@@ -324,6 +324,14 @@ than maintaining a custom dependency graph.
 
 ## Check placement
 
+Run `just check-markdown-links` in the pinned Nix shell after editing Markdown
+or moving a linked file. It uses Lychee offline to check local targets and
+heading anchors in Markdown under `docs/` and in `README.md`, `AGENTS.md`,
+and `CLAUDE.md` throughout the checkout. A link starting with `/` resolves
+from the repository root, as it does on GitHub. The check includes tracked
+and new non-ignored source files. It does not check remote URLs. The full
+`just pre-commit` recipe runs it first, including in the CI `Dirty` job.
+
 | Check | Default placement |
 | --- | --- |
 | Repository invariants, compile, diff whitespace | `LOCAL_ALWAYS` |
