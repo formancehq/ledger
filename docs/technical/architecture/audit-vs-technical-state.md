@@ -65,7 +65,7 @@ log replay. The historical authenticity of operational policy is outside
 business-audit verification. Backup access control and artifact integrity
 remain required.
 
-### Known exception: mirror promotion observations (EN-3037)
+### Known exception: mirror promotion observations
 
 `MirrorSyncUpdate` persists the last observed source head
 (`SubPLMirrorSourceHead`) and synchronization error (`SubPLMirrorStatus`) without

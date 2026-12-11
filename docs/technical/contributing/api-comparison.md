@@ -996,8 +996,10 @@ unexpired keyed outcome when one exists. Otherwise it rejects a mirror with no
 observed source head, a cursor behind that head, or an active sync error with
 the audited `MIRROR_NOT_CAUGHT_UP` reason and structured progress facts. A keyed
 retry of that rejection replays its frozen result inside the FSM, without a new
-audit entry or another catch-up check. Audit replay bypasses the live progress check. The next RC requires fresh storage rather than a migration of older promotion proposals. The service request remains unchanged; the
-protobuf reason enum adds `MIRROR_NOT_CAUGHT_UP`.
+audit entry or another catch-up check. Audit replay bypasses the live progress
+check. RC.7 uses the documented fresh-storage cutover rather than migrating
+older promotion proposals. The service request remains unchanged; the protobuf
+reason enum adds `MIRROR_NOT_CAUGHT_UP`.
 
 **gRPC:** Both create-mirror and promote operations go through the `Apply` method using `CreateLedgerRequest` (with `mode` and `mirror_source` fields) and `PromoteLedgerRequest`.
 

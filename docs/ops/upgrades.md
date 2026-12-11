@@ -128,10 +128,6 @@ audit history, and the state needed to resume the cluster. Ship and test a safe
 migration when a format changes. A full data wipe or external reconstruction
 is not an acceptable upgrade outside the RC.7 exception. Beta and development
 revisions before `v3.0.0-rc.1` remain outside this guarantee.
-The next RC has a maintainer-approved exception for mirror promotion storage:
-it starts on fresh storage without migration or replay of older RC data. See
-[Mirror promotion storage break](#mirror-promotion-storage-break). Other
-upgrade paths retain the forward-upgrade requirement.
 
 ### One-time compatibility break in RC.7
 
@@ -877,13 +873,6 @@ the separate
 [Cluster Configuration Updates](./cluster-operations.md#cluster-configuration-updates)
 procedure.
 
-## Mirror promotion storage break
-
-The next RC applies the mirror promotion catch-up rule directly in the FSM.
-It does not provide a migration or replay compatibility for storage from an
-older RC. Start a fresh cluster for this RC; do not restart an older cluster
-on the new binary with its existing volumes.
-
 ## Metadata-limit replay recovery
 
 Upgraded leaders can recover a retained keyed outcome when a retry's original
@@ -923,6 +912,7 @@ failure, forking the authoritative audit hash. Admission on a new leader alone
 cannot protect an old leader or previously committed proposals.
 
 The published `rc.1` binary cannot participate in an operator-owned drain.
+
 1. With every voter still on the source binary, establish a healthy, consistent
    audit history and take a backup. Existing divergent history is an incident;
    this fix does not reconcile or rewrite it.
