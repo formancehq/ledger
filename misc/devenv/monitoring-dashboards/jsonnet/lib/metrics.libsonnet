@@ -147,6 +147,7 @@
     fsm_rotation_duration: 'raft.fsm.rotation.duration',
     fsm_batch_commit_duration: 'raft.fsm.batch_commit.duration',
     fsm_prepare_duration: 'raft.fsm.prepare.duration',
+    force_remove_conflict_scan_duration: 'raft.force_remove.conflict_scan.duration',
     apply_entries_duration: 'raft.apply_entries.duration',
     entries_applied: 'raft.entries_applied',
     apply_entries_batch_size: 'raft.apply_entries.batch_size',

@@ -64,6 +64,16 @@ schema and read `response_signing_keys`. The service protocol revision remains
 40. The renumbering is listed as a wire exception behind the RC.7 stopped
 boundary. See the [RC.7 changelog](../../../../releases/v3.0.0-rc.7.md).
 
+The RC.7 mirror promotion guard retains revision 40 and the existing
+`PromoteLedgerRequest` message. For promotion proposals, the FSM checks the
+replicated source-head observation, ingestion cursor, and synchronization error
+after idempotency replay. A failed check has the dedicated
+`ERROR_REASON_MIRROR_NOT_CAUGHT_UP` reason and `FailedPrecondition` status.
+Audit replay retains recorded results. The RC.7 fresh-storage cutover does not
+migrate or replay RC.1–RC.6 promotion orders. Earlier clients can still send
+the request and decode the gRPC status, but clients that classify errors by
+reason must recognize the new value.
+
 ## Wire contract and failure behavior
 
 `pkg/grpcprotocol.Version` is the compiled service protocol revision, currently

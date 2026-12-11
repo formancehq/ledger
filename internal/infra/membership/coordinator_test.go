@@ -2,11 +2,15 @@ package membership
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/formancehq/ledger/v3/internal/infra/state"
+	"github.com/formancehq/ledger/v3/internal/pkg/futures"
 )
 
 func TestLockPreemptingCancelsPreemptibleHolder(t *testing.T) {
@@ -131,6 +135,36 @@ func TestLockPreemptingCancelsClusterPolicyBeforeSubmission(t *testing.T) {
 	})
 }
 
+func TestForceRemovalPreemptsClusterPolicyBeforeSubmission(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		var c Coordinator
+		barrierStarted := make(chan struct{})
+		c.Configure(func(ctx context.Context) error {
+			close(barrierStarted)
+			<-ctx.Done()
+
+			return ctx.Err()
+		}, nil, nil)
+
+		acquired := make(chan error, 1)
+		go func() {
+			release, err := c.AcquireClusterPolicy(context.Background())
+			if release != nil {
+				release(nil)
+			}
+			acquired <- err
+		}()
+		<-barrierStarted
+
+		forceRelease, err := c.AcquireForceRemoval(context.Background())
+		require.NoError(t, err)
+		require.ErrorIs(t, <-acquired, ErrConfChangePreempted)
+		forceRelease()
+	})
+}
+
 // After submit the holder keeps the lock; a preemption that won the race
 // makes submit fail so the caller never proposes.
 func TestLockPreemptibleUntilSubmit(t *testing.T) {
@@ -214,4 +248,90 @@ func TestLockPreemptingDoesNotPreemptAfterCancellation(t *testing.T) {
 		require.ErrorIs(t, c.LockPreempting(ctx), context.Canceled)
 		require.NoError(t, holderCtx.Err(), "a cancelled force path must not preempt the holder")
 	})
+}
+
+func TestForceRemovalDoesNotPreemptAfterCancellation(t *testing.T) {
+	t.Parallel()
+
+	var c Coordinator
+	holderCtx, unlock := c.LockPreemptible(context.Background())
+	defer unlock()
+
+	c.holderMu.Lock()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		release, err := c.AcquireForceRemoval(ctx)
+		if release != nil {
+			release()
+		}
+		result <- err
+	}()
+	require.Eventually(t, func() bool {
+		c.stateMu.Lock()
+		defer c.stateMu.Unlock()
+
+		return c.forcePending
+	}, time.Second, time.Millisecond)
+	cancel()
+	c.holderMu.Unlock()
+
+	require.ErrorIs(t, <-result, context.Canceled)
+	require.NoError(t, holderCtx.Err(), "a cancelled force request must not preempt the holder")
+}
+
+func TestForceRemovalPassesPendingPolicyWithoutReleasingItsFence(t *testing.T) {
+	for _, policyCompletesFirst := range []bool{false, true} {
+		t.Run(map[bool]string{false: "removal completes first", true: "policy completes first"}[policyCompletesFirst], func(t *testing.T) {
+			c := &Coordinator{}
+			policyRelease, err := c.AcquireClusterPolicy(t.Context())
+			require.NoError(t, err)
+			future := futures.New[state.ApplyResult]()
+			policyRelease(future)
+			resolve := sync.OnceFunc(func() { future.Resolve(state.ApplyResult{}, nil) })
+			defer resolve()
+
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			forceRelease, err := c.AcquireForceRemoval(ctx)
+			require.NoError(t, err, "force removal must not wait for policy apply after quorum loss")
+			require.False(t, c.TryLock(), "ordinary membership must remain fenced")
+
+			if policyCompletesFirst {
+				resolve()
+				require.Eventually(t, func() bool {
+					c.stateMu.Lock()
+					defer c.stateMu.Unlock()
+
+					return c.policyReleasePending
+				}, time.Second, time.Millisecond)
+				require.False(t, c.TryLock(), "policy apply must not release the fence during removal")
+				forceRelease()
+			} else {
+				forceRelease()
+				require.False(t, c.TryLock(), "removal must not release a pending policy fence")
+				resolve()
+			}
+			require.Eventually(t, func() bool {
+				if !c.TryLock() {
+					return false
+				}
+				c.Unlock()
+
+				return true
+			}, time.Second, time.Millisecond)
+		})
+	}
+}
+
+func TestForceRemovalWaitsForOrdinaryMembership(t *testing.T) {
+	c := &Coordinator{}
+	c.Lock()
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	release, err := c.AcquireForceRemoval(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Nil(t, release)
+	c.Unlock()
 }

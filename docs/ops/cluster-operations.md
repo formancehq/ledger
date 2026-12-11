@@ -604,8 +604,10 @@ pending `remove-node` without `--force` are both examples. A cancelled
 `remove-node` call fails with `Unavailable` and can be retried. A cluster
 policy activation still waiting for its membership barrier is also cancelled
 without proposing anything, and its reconciler retries it later. Once an
-activation has proposed its entry, it is not cancelled, and the force path waits for it to apply or for this node to
-lose leadership.
+activation has proposed its entry, the force path can pass it while
+retaining its fence for ordinary membership changes and WAL maintenance. If
+the policy applies during force removal, its fence remains held until removal
+finishes.
 
 The force path refuses with `FailedPrecondition` while an unapplied membership
 change in the leader's log would add or promote the target, for example a

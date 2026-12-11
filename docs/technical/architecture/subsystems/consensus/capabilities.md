@@ -105,8 +105,9 @@ serialized Node.Propose gate rechecks member evidence before index allocation.
 Emergency `ForceRemoveNode` may preempt a consensus-based membership change
 holding the coordinator. It may also preempt a capability activation while the
 activation waits for its membership barrier, before it is proposed. Once the
-activation is proposed, it is no longer preemptible, so the force path waits
-for a submitted activation to apply. Preemption is
+activation is proposed, it is no longer preemptible. The force path may pass
+the pending activation while retaining its fence for ordinary membership
+changes. Preemption and this policy exception are
 leader-local locking behavior and changes no Raft entry, persisted format, or
 apply path, so it needs no capability ID. See
 [force removal preemption](raft-consensus.md#force-removal-preempts-consensus-based-membership-changes).
@@ -221,9 +222,11 @@ transaction update declares each one only when that one is active.
 
 The serialized proposal carries `required_capabilities` at proposal scope.
 `StrictAccountTypes` selects the account-metadata rule for applicable orders,
-while `RevertReversePostingOrder` selects the posting sequence for reverts. A mixed batch can declare both. A future change
-whose orders need different versions of the same semantic rule must add a
-persisted per-order marker or reject that mixed batch.
+while `RevertReversePostingOrder` selects the posting sequence for reverts.
+A mixed batch can declare more
+than one capability. A future change whose orders need different versions of
+the same semantic rule must add a persisted per-order marker or reject that
+mixed batch.
 The conceptual marker for a homogeneous proposal is:
 
 ```text
@@ -469,9 +472,11 @@ records.
 
 The ID is final only once the pull request merges. If another capability
 merges first, the rebase conflicts on the constant block: keep `main`'s
-constants first, append yours, and renumber its pin. Documentation names a
-capability by its constant, never by its number, so it stays valid when the
-number changes.
+constants first, append yours, and update its stable-ID test pin. Search for
+the capability name and its previous numeric ID throughout the repository,
+then update every numeric reference, including rollout guidance and upgrade
+runbooks. Verify that each remaining ID still refers to the intended
+capability. Never renumber an ID that has already merged.
 
 ## Rollout and recovery
 
