@@ -104,9 +104,11 @@ gate. The runner supports fuzz targets in the root Go module and in
 inventory reports the owning module when a fuzz target belongs to another
 nested module.
 
-Use `just fuzz <duration>` for active fuzzing of every checked target. Use
-`just fuzz-check` for seed corpus replay; seed replay is a separate validation
-layer and does not perform active fuzzing.
+Use `just fuzz <duration>` for active fuzzing of every checked target and
+`just fuzz-one <target> <duration>` for a single target from the inventory.
+`just fuzz-check` replays seed corpora without active fuzzing.
+The coverage replay writes a separate `fuzz-public-proto.out` profile for
+`pkg/proto/v3`, which `coverage-merge` includes in its report.
 
 ### Integration Tests
 

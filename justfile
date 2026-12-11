@@ -388,11 +388,17 @@ fuzz-check:
 fuzz-inventory-check:
     bash scripts/check-repo-invariants --fuzz-inventory
 
-# Run active fuzzing on all targets (default: 30s each)
-fuzz duration="30s": fuzz-inventory-check
+# Run active fuzzing on all targets or one named target (default: 30s each)
+fuzz duration="30s" target="": fuzz-inventory-check
     #!/usr/bin/env bash
     set -euo pipefail
+    target={{quote(target)}}
+    matched=false
     while read -r pkg name || [[ -n "${pkg:-}${name:-}" ]]; do
+        if [[ -n "$target" && "$name" != "$target" ]]; then
+            continue
+        fi
+        matched=true
         echo "==> Fuzzing $name ({{duration}})..."
         if [[ "$pkg" == ./pkg/proto/v3/* ]]; then
             nested_pkg="./${pkg#./pkg/proto/v3/}"
@@ -405,11 +411,14 @@ fuzz duration="30s": fuzz-inventory-check
             exit 1
         fi
     done < scripts/fuzz-targets.txt
+    if [[ "$matched" == false ]]; then
+        echo "Unknown fuzz target: $target" >&2
+        exit 1
+    fi
     echo "All fuzz targets passed."
 
 # Run active fuzzing on a single target
-fuzz-one target duration="30s":
-    go test ./... -run '^$' -fuzz="^{{target}}$" -fuzztime="{{duration}}" -timeout 600s
+fuzz-one target duration="30s": (fuzz duration target)
 
 # Coverage output directory
 coverage_dir := "build/coverage"
@@ -488,7 +497,6 @@ fuzz-check-coverage:
     set -euo pipefail
     mkdir -p {{coverage_dir}}
     fuzz_pkgs=(
-        ./internal/proto/commonpb/
         ./internal/proto/servicepb/
         ./internal/proto/rafttransportpb/
         ./internal/proto/raftcmdpb/
@@ -499,6 +507,9 @@ fuzz-check-coverage:
     )
     echo "==> Fuzz seed replay with coverage..."
     scripts/go-test-coverage {{coverage_dir}}/fuzz.out -coverpkg={{coverage_pkgs}} -run 'Fuzz' -timeout 60s "${fuzz_pkgs[@]}"
+    repo_dir="$PWD"
+    cd pkg/proto/v3
+    "$repo_dir/scripts/go-test-coverage" "$repo_dir/{{coverage_dir}}/fuzz-public-proto.out" -run 'Fuzz' -timeout 60s ./ledgerpb/
 
 # Merge all coverage profiles into a single report
 coverage-merge:
@@ -506,7 +517,7 @@ coverage-merge:
     set -euo pipefail
     mkdir -p {{coverage_dir}}
     profiles=()
-    for f in {{coverage_dir}}/unit.out {{coverage_dir}}/internal.out {{coverage_dir}}/store.out {{coverage_dir}}/postgres-mirror.out {{coverage_dir}}/antithesis.out {{coverage_dir}}/e2e.out {{coverage_dir}}/scenario.out {{coverage_dir}}/fuzz.out; do
+    for f in {{coverage_dir}}/unit.out {{coverage_dir}}/internal.out {{coverage_dir}}/store.out {{coverage_dir}}/postgres-mirror.out {{coverage_dir}}/antithesis.out {{coverage_dir}}/e2e.out {{coverage_dir}}/scenario.out {{coverage_dir}}/fuzz.out {{coverage_dir}}/fuzz-public-proto.out; do
         [ -f "$f" ] && profiles+=("$f")
     done
     if [ ${#profiles[@]} -eq 0 ]; then
