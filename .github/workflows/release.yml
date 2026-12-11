@@ -6,13 +6,11 @@ on:
       # RFC-0013 version-line markers (vX.Y.0-0) are not releases.
       - '!v*.*.*-0'
 
-permissions:
-  contents: write
-  packages: write
-  pull-requests: write
-
 jobs:
   GoReleaser:
+    permissions:
+      contents: write
+      packages: write
     runs-on: namespace-profile-linux-amd64-4vcpu
     env:
       GOPATH: /tmp/go
@@ -64,6 +62,22 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           nix develop .#ci --command just operator-helm-publish "$version"
+
+  PreparePublicModules:
+    needs: GoReleaser
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: namespace-profile-linux-amd64-4vcpu
+    env:
+      GOPATH: /tmp/go
+    steps:
+      - uses: namespacelabs/nscloud-checkout-action@c79409f8642d7fca9c1169a97f84d7ada5de1f9e # v9
+        with:
+          fetch-depth: 0
+          dissociate: true
+      - name: Setup Env
+        uses: ./.github/actions/default
       - name: Prepare public module publication
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
