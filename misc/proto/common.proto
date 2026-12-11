@@ -148,8 +148,7 @@ message Transaction {
   bool reverted = 6;
   Timestamp inserted_at = 7;
   // Date of the last change: the insertion, a metadata save or delete that
-  // changes the metadata, or being reverted. Changes committed before capability TransactionUpdatedAt
-  // activated leave the insertion date.
+  // changes the metadata, or being reverted.
   Timestamp updated_at = 8;
   Timestamp reverted_at = 9;
   // Id of the transaction that reverted this one. 0 = not reverted.
@@ -429,7 +428,6 @@ message LogPayload {
     DeletedQueryCheckpointScheduleLog delete_query_checkpoint_schedule = 18;
     SavedLedgerMetadataLog saved_ledger_metadata = 19;
     DeletedLedgerMetadataLog deleted_ledger_metadata = 20;
-    SetClusterPolicyLog set_cluster_policy = 21;
   }
 }
 
@@ -491,12 +489,6 @@ message SetMaintenanceModeLog {
   bool enabled = 1;
 }
 
-// SetClusterPolicyLog records a cluster policy change.
-message SetClusterPolicyLog {
-	option (ledger_json) = true;
-  ClusterPolicy policy = 1;
-}
-
 // BloomTypeConfig holds the configuration for a single bloom filter type.
 message BloomTypeConfig {
 	option (ledger_json) = true;
@@ -540,7 +532,8 @@ message PersistedClusterState {
 
 // ClusterPolicy is the Raft-replicated, revisioned flag-derived configuration.
 // It controls idempotency expiration, query-checkpoint admission, metadata
-// limits, and (after capability activation) cache/bloom/hash settings. A stale
+// limits, and cache/bloom/hash settings. Capability activations are stored in
+// the independent CapabilityState row. A stale
 // proposal cannot overwrite a newer committed revision.
 //
 // The metadata ceilings are the configurable form of the canonical metadata
@@ -562,29 +555,26 @@ message ClusterPolicy {
   fixed64 metadata_max_value_bytes = 6;
   fixed64 metadata_max_entity_bytes = 7;
   fixed64 metadata_max_command_bytes = 8;
-  // Compatibility view of the separately committed capability state. This is
-  // never a node-local flag and does not consume a configuration revision.
-  repeated CapabilityActivation capability_activations = 13;
   // False denotes a policy committed before unified configuration activation.
   // Once true, all technical settings below share this policy revision.
-  bool technical_config_present = 14;
-  uint64 rotation_threshold = 15;
-  BloomTypeConfig bloom_volumes = 16;
-  BloomTypeConfig bloom_metadata = 17;
-  BloomTypeConfig bloom_references = 18;
-  BloomTypeConfig bloom_ledgers = 19;
-  BloomTypeConfig bloom_boundaries = 20;
-  BloomTypeConfig bloom_transactions = 21;
-  BloomTypeConfig bloom_sink_configs = 22;
-  BloomTypeConfig bloom_numscript_versions = 23;
-  BloomTypeConfig bloom_numscript_contents = 24;
-  HashAlgorithm hash_algorithm = 25;
-  BloomTypeConfig bloom_ledger_metadata = 26;
-  BloomTypeConfig bloom_prepared_queries = 27;
-  BloomTypeConfig bloom_indexes = 28;
+  bool technical_config_present = 9;
+  uint64 rotation_threshold = 10;
+  BloomTypeConfig bloom_volumes = 11;
+  BloomTypeConfig bloom_metadata = 12;
+  BloomTypeConfig bloom_references = 13;
+  BloomTypeConfig bloom_ledgers = 14;
+  BloomTypeConfig bloom_boundaries = 15;
+  BloomTypeConfig bloom_transactions = 16;
+  BloomTypeConfig bloom_sink_configs = 17;
+  BloomTypeConfig bloom_numscript_versions = 18;
+  BloomTypeConfig bloom_numscript_contents = 19;
+  HashAlgorithm hash_algorithm = 20;
+  BloomTypeConfig bloom_ledger_metadata = 21;
+  BloomTypeConfig bloom_prepared_queries = 22;
+  BloomTypeConfig bloom_indexes = 23;
   // Maximum retained terminal backup jobs. Zero in an older policy uses the
   // deterministic legacy default until a new policy revision is committed.
-  fixed64 backup_history_limit = 29;
+  fixed64 backup_history_limit = 24;
 }
 
 // CreatedPreparedQueryLog records the creation of a prepared query.
@@ -2140,9 +2130,7 @@ message TransactionState {
   fixed64 reverts_transaction = 7;
   // Date of the last committed change to this transaction after its
   // creation: a metadata save or delete that changes its metadata, or being
-  // reverted. Written only by
-  // orders marked with capability TransactionUpdatedAt; nil means the
-  // transaction's creation stamp is still its last update.
+  // reverted. Nil means the creation stamp is still its last update.
   Timestamp updated_at = 8;
 }
 

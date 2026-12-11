@@ -32,8 +32,8 @@ func TestCapabilityIDsAreStable(t *testing.T) {
 		require.Equal(t, p.want, uint32(p.id), p.name)
 		ids = append(ids, p.id)
 	}
-	require.Equal(t, uint32(UnifiedClusterConfig), commonpb.UnifiedClusterConfigCapabilityID, "commonpb mirror")
-	require.ElementsMatch(t, SupportedIDs(), ids, "every supported capability must be pinned")
+	require.Subset(t, ids, SupportedIDs(), "every supported capability must be pinned")
+	require.Empty(t, SupportedIDs(), "RC.7 advertises no legacy capabilities")
 	_, err := Normalize(SupportedIDs())
 	require.NoError(t, err)
 }
@@ -45,7 +45,7 @@ func TestStrictSigningKeyCreateWaitsForEveryMember(t *testing.T) {
 		{NodeID: 2, Role: Voter, Reachable: true}, // old binary during rolling upgrade
 		{NodeID: 3, Role: Learner, Reachable: true, Capabilities: []CapabilityID{StrictSigningKeyCreate}},
 	}
-	ready, err := Ready(SupportedIDs(), members)
+	ready, err := Ready([]CapabilityID{StrictSigningKeyCreate}, members)
 	require.NoError(t, err)
 	require.Empty(t, ready)
 	state := State{Activations: map[CapabilityID]bool{}}
@@ -53,7 +53,7 @@ func TestStrictSigningKeyCreateWaitsForEveryMember(t *testing.T) {
 	// Old unmarked proposals remain admissible and keep their replay semantics.
 	require.True(t, Evaluate(state, nil, true, members).Allowed)
 	members[1].Capabilities = []CapabilityID{StrictSigningKeyCreate}
-	ready, err = Ready(SupportedIDs(), members)
+	ready, err = Ready([]CapabilityID{StrictSigningKeyCreate}, members)
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{StrictSigningKeyCreate}, ready)
 	state.Activations[StrictSigningKeyCreate] = true
@@ -62,7 +62,7 @@ func TestStrictSigningKeyCreateWaitsForEveryMember(t *testing.T) {
 
 func TestMembershipRequiredIDsIncludesOnlyActive(t *testing.T) {
 	t.Parallel()
-	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
+	policy := &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{
 		{Id: 9, Active: true}, {Id: 4, Active: true}, {Id: 7},
 	}}
 	require.Equal(t, []uint32{4, 9}, MembershipRequiredIDs(policy))
@@ -71,32 +71,32 @@ func TestMembershipRequiredIDsIncludesOnlyActive(t *testing.T) {
 
 func TestSigningAndUnifiedConfigCapabilitiesCoexistDuringRollout(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}, SupportedIDs())
+	supported := []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, UnifiedClusterConfig}
 	members := []Member{
-		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()},
+		{NodeID: 1, Role: Voter, Reachable: true, Capabilities: supported},
 		{NodeID: 2, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}},
-		{NodeID: 3, Role: Learner, Reachable: true, Capabilities: SupportedIDs()},
+		{NodeID: 3, Role: Learner, Reachable: true, Capabilities: supported},
 	}
-	ready, err := Ready(SupportedIDs(), members)
+	ready, err := Ready(supported, members)
 	require.NoError(t, err)
 	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate}, ready)
 	require.False(t, Evaluate(capabilityState(), []CapabilityID{UnifiedClusterConfig}, true, members).Allowed)
-	members[1].Capabilities = SupportedIDs()
-	ready, err = Ready(SupportedIDs(), members)
+	members[1].Capabilities = supported
+	ready, err = Ready(supported, members)
 	require.NoError(t, err)
-	require.Equal(t, SupportedIDs(), ready)
+	require.Equal(t, supported, ready)
 
-	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
+	policy := &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{
 		{Id: uint32(StrictSigningKeyCreate), Active: true},
 		{Id: uint32(UnifiedClusterConfig), Active: true},
 	}}
-	require.NoError(t, ValidateSupportedActive(policy, SupportedIDs()))
+	require.NoError(t, ValidateSupportedActive(policy, supported))
 	require.Equal(t, []uint32{uint32(StrictSigningKeyCreate), uint32(UnifiedClusterConfig)}, MembershipRequiredIDs(policy))
-	require.True(t, Evaluate(FromPolicy(policy), []CapabilityID{StrictSigningKeyCreate, UnifiedClusterConfig}, true, members).Allowed)
+	require.True(t, Evaluate(FromState(policy), []CapabilityID{StrictSigningKeyCreate, UnifiedClusterConfig}, true, members).Allowed)
 }
 
 func TestValidateSupportedActiveRefusesDowngrade(t *testing.T) {
-	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{
+	policy := &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{
 		{Id: 7, Active: true},
 		{Id: 8, Active: false},
 	}}
@@ -106,7 +106,7 @@ func TestValidateSupportedActiveRefusesDowngrade(t *testing.T) {
 
 func TestValidateSupportedActiveAllowsUnsupportedInactiveCapability(t *testing.T) {
 	t.Parallel()
-	policy := &commonpb.ClusterPolicy{CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 7}}}
+	policy := &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{{Id: 7}}}
 	require.NoError(t, ValidateSupportedActive(policy, nil))
 	require.NoError(t, ValidateSupportedActive(policy, []CapabilityID{7}))
 }
@@ -169,7 +169,7 @@ func TestEvaluateAllowsActiveCapabilityWhenAllMembersAdvertiseAndReachIt(t *test
 
 func TestStrictAccountTypesActivation(t *testing.T) {
 	t.Parallel()
-	member := Member{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()}
+	member := Member{NodeID: 1, Role: Voter, Reachable: true, Capabilities: []CapabilityID{StrictAccountTypes}}
 	state := capabilityState()
 	require.False(t, Evaluate(state, []CapabilityID{StrictAccountTypes}, true, []Member{member}).Allowed)
 	state.Activations[StrictAccountTypes] = true
@@ -181,12 +181,11 @@ func TestStrictAccountTypesActivation(t *testing.T) {
 func TestRevertCapabilityUsesDistinctID(t *testing.T) {
 	t.Parallel()
 	require.NotEqual(t, RevertReversePostingOrder, TransactionUpdatedAt)
-	require.Equal(t, []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}, SupportedIDs())
 }
 
-func TestFromPolicyRoundTrip(t *testing.T) {
-	state := FromPolicy(&commonpb.ClusterPolicy{
-		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 99, Active: true}},
+func TestFromStateRoundTrip(t *testing.T) {
+	state := FromState(&commonpb.CapabilityState{
+		Activations: []*commonpb.CapabilityActivation{{Id: 99, Active: true}},
 	})
 	require.True(t, state.Activations[99])
 	require.NoError(t, state.Validate())
@@ -195,8 +194,8 @@ func TestFromPolicyRoundTrip(t *testing.T) {
 func TestActiveIDsReturnsSortedActiveIDs(t *testing.T) {
 	t.Parallel()
 
-	policy := &commonpb.ClusterPolicy{
-		CapabilityActivations: []*commonpb.CapabilityActivation{
+	policy := &commonpb.CapabilityState{
+		Activations: []*commonpb.CapabilityActivation{
 			{Id: 9, Active: true},
 			nil,
 			{Id: 3, Active: false},
@@ -270,7 +269,7 @@ func TestRequiresMarksTransactionUpdates(t *testing.T) {
 	}{
 		{name: "transaction metadata save", orders: []*raftcmdpb.Order{saveTx}, want: []uint32{uint32(TransactionUpdatedAt)}},
 		{name: "transaction metadata delete", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_DeleteMetadata{DeleteMetadata: &raftcmdpb.DeleteMetadataOrder{Target: txTarget}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
-		{name: "revert", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: &raftcmdpb.RevertTransactionOrder{}}})}, want: []uint32{uint32(RevertReversePostingOrder), uint32(TransactionUpdatedAt)}},
+		{name: "revert", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_RevertTransaction{RevertTransaction: &raftcmdpb.RevertTransactionOrder{}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
 		{name: "account metadata", orders: []*raftcmdpb.Order{applyOrder(&raftcmdpb.LedgerApplyOrder{Data: &raftcmdpb.LedgerApplyOrder_AddMetadata{AddMetadata: &raftcmdpb.SaveMetadataOrder{Target: accountTarget}}})}},
 		{name: "mirror transaction metadata save", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_SavedMetadata{SavedMetadata: &raftcmdpb.MirrorSavedMetadata{Target: txTarget}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
 		{name: "mirror transaction metadata delete", orders: []*raftcmdpb.Order{mirrorOrder(&raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_DeletedMetadata{DeletedMetadata: &raftcmdpb.MirrorDeletedMetadata{Target: txTarget}}})}, want: []uint32{uint32(TransactionUpdatedAt)}},
@@ -282,7 +281,7 @@ func TestRequiresMarksTransactionUpdates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var got []uint32
-			for _, id := range SupportedIDs() {
+			for _, id := range []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt} {
 				if slices.ContainsFunc(tc.orders, func(order *raftcmdpb.Order) bool { return Requires(id, order) }) {
 					got = append(got, uint32(id))
 				}
@@ -294,7 +293,7 @@ func TestRequiresMarksTransactionUpdates(t *testing.T) {
 
 func TestTransactionUpdatedAtActivation(t *testing.T) {
 	t.Parallel()
-	member := Member{NodeID: 1, Role: Voter, Reachable: true, Capabilities: SupportedIDs()}
+	member := Member{NodeID: 1, Role: Voter, Reachable: true, Capabilities: []CapabilityID{TransactionUpdatedAt}}
 	state := capabilityState()
 	require.False(t, Evaluate(state, []CapabilityID{TransactionUpdatedAt}, true, []Member{member}).Allowed)
 	state.Activations[TransactionUpdatedAt] = true

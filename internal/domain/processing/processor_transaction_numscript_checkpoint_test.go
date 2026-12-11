@@ -1,7 +1,6 @@
 package processing
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
@@ -36,30 +35,14 @@ func (s redirectedSource) Metadata(account, key string) (string, bool, error) {
 	return "", false, nil
 }
 
-type redirectedDiscoveryResult struct {
-	*numscript.DiscoveryResult
-
-	InputsHash []byte
-}
-
-func discoverRedirected(t *testing.T, account string) *redirectedDiscoveryResult {
+func discoverRedirected(t *testing.T, account string) *numscript.DiscoveryResult {
 	t.Helper()
 	discovered, err := numscript.DiscoverNumscriptDependencies(
 		numscript.NewNumscriptCache(16), redirectedScript, nil, "test", redirectedSource{account}, false,
 	)
 	require.NoError(t, err)
 
-	cache := numscript.NewNumscriptCache(16)
-	parsed, parseErr := cache.GetOrParse(redirectedScript)
-	require.NoError(t, parseErr)
-	recording := numscript.NewRecordingStore(numscript.NewStore(redirectedSource{account}, false), false)
-	_, resolveErr := numscript.SafeResolveDependencies(parsed, context.Background(), nil, recording)
-	require.NoError(t, resolveErr)
-
-	return &redirectedDiscoveryResult{
-		DiscoveryResult: discovered,
-		InputsHash:      recording.Hash(),
-	}
+	return discovered
 }
 
 func TestNumscriptCheckpoint_MetadataRedirectStopsBeforeUndeclaredBalance(t *testing.T) {

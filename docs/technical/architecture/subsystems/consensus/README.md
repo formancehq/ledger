@@ -9,13 +9,13 @@ Joining members without a durable cluster config synchronize a donor checkpoint 
 | Document | Description |
 |----------|-------------|
 | [raft-consensus.md](raft-consensus.md) | Raft consensus implementation, tick validation and effective Ready polling cadence, CP failure model, quorum sizing, leader election, generation-fenced readiness and the capability-specific leader-readiness contract, restart-safe ReadIndex request correlation, retained-log catch-up, snapshot transfer and received-snapshot suffix durability, stalled-stream detection and reconnection, failed-start cleanup, signal cancellation of learner preflight and startup/finalization deadlines, deadline-independent shutdown requests, hook joins, commit drain and terminal readiness callback cancellation and joins, transport shutdown and cleanup, and fail-stop on force-removal persistence failure. |
-| [proposal-payloads.md](proposal-payloads.md) | Execution and policy oneof, full-stop upgrade, replay, audit parity, and cutover boundary. |
+| [proposal-payloads.md](proposal-payloads.md) | Current execution and policy payload, rejection of old top-level commands, same-version replay, and the RC.7 epoch boundary. |
 | [global-log.md](global-log.md) | Two-level log architecture enabling system-level atomic bulk operations. |
 | [log-integrity.md](log-integrity.md) | Continuous cross-replica comparison of persisted global log results at a shared durable Raft horizon. |
 | [hybrid-logical-clock.md](hybrid-logical-clock.md) | Monotonic HLC timestamps across leader changes and clock skew. |
 | [removed-member-registry.md](removed-member-registry.md) | Universal member-identity invariant, committed-only peer routing, and replicated `(nodeID, instanceID)` set that prevents a removed member from silently rejoining and being auto-promoted; replay-safe per-event admission barriers, Pebble force-removal recovery intent, lookup costs, removal write ordering and durable restart states. |
 | [controlled-shutdown.md](controlled-shutdown.md) | Raft-ordered admission cutoff, local persistence confirmation, restart behavior, rolling-upgrade capability gate, and operator completion contract. |
-| [capabilities.md](capabilities.md) | Stable capability declarations, single-commit automatic activation and creation fence, persisted policy, membership evidence, and mixed-version rollout boundaries. |
+| [capabilities.md](capabilities.md) | Historical RC.1–RC.5 capability rollout design and the RC.7 status of the retained generic metadata. |
 | [operator-suspension.md](operator-suspension.md) | Reversible Ledger v3 stop/start without Raft membership or identity changes, safety gates, and rollout constraints. |
 
 ## Related

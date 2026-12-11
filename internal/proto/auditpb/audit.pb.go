@@ -260,8 +260,9 @@ type AuditItem struct {
 	// proto. This decouples the hash chain from the Order schema and the vtprotobuf
 	// marshaller version.
 	SerializedOrder []byte `protobuf:"bytes,2,opt,name=serialized_order,json=serializedOrder,proto3" json:"serialized_order,omitempty"`
-	// Sequence of the log produced by this order. Zero if the order was
-	// an idempotent replay or if the proposal failed.
+	// Sequence of the log produced by this order. Zero if the order produced no
+	// log or the proposal failed. A proposal-level idempotency replay writes no
+	// audit entry.
 	LogSequence   uint64 `protobuf:"fixed64,3,opt,name=log_sequence,json=logSequence,proto3" json:"log_sequence,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

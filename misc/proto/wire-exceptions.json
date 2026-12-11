@@ -41,6 +41,138 @@
       "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
       "message": "Field \"3\" with name \"response_signing_keys\" on message \"DiscoveryResponse\" changed type from \"common.ClusterPolicy\" to \"ledger.ResponseSigningInfo\".",
       "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "cluster.ClusterService",
+      "rule": "RPC_NO_DELETE",
+      "message": "Previously present RPC \"IncrementalBackup\" on service \"ClusterService\" was deleted.",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "cluster.DrainStatus",
+      "rule": "FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED",
+      "message": "Previously present field \"7\" with name \"release_index\" on message \"DrainStatus\" was deleted without reserving the number \"7\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "cluster.DrainStatus",
+      "rule": "FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED",
+      "message": "Previously present field \"8\" with name \"supports_release\" on message \"DrainStatus\" was deleted without reserving the number \"8\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "cluster.DrainStatus",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"2\" with name \"drain_epoch\" on message \"DrainStatus\" changed type from \"bool\" to \"string\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "cluster.DrainStatus",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"3\" with name \"drain_index\" on message \"DrainStatus\" changed type from \"string\" to \"fixed64\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "cluster.DrainStatus",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"5\" with name \"sync_status\" on message \"DrainStatus\" changed type from \"fixed64\" to \"string\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "cluster.DrainStatus",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"6\" with name \"release_index\" on message \"DrainStatus\" changed type from \"string\" to \"fixed64\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "cluster.ClusterState",
+      "rule": "FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED",
+      "message": "Previously present field \"13\" with name \"drain_index\" on message \"ClusterState\" was deleted without reserving the number \"13\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "cluster.ClusterState",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"11\" with name \"drain_epoch\" on message \"ClusterState\" changed type from \"bool\" to \"string\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "cluster.ClusterState",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"12\" with name \"drain_index\" on message \"ClusterState\" changed type from \"string\" to \"fixed64\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "common.LogPayload",
+      "rule": "FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED",
+      "message": "Previously present field \"21\" with name \"set_cluster_policy\" on message \"LogPayload\" was deleted without reserving the number \"21\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "common.ClusterPolicy",
+      "rule": "FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED",
+      "message": "Previously present field \"25\" with name \"hash_algorithm\" on message \"ClusterPolicy\" was deleted without reserving the number \"25\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "common.ClusterPolicy",
+      "rule": "FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED",
+      "message": "Previously present field \"26\" with name \"bloom_ledger_metadata\" on message \"ClusterPolicy\" was deleted without reserving the number \"26\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "common.ClusterPolicy",
+      "rule": "FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED",
+      "message": "Previously present field \"27\" with name \"bloom_prepared_queries\" on message \"ClusterPolicy\" was deleted without reserving the number \"27\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "common.ClusterPolicy",
+      "rule": "FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED",
+      "message": "Previously present field \"28\" with name \"bloom_indexes\" on message \"ClusterPolicy\" was deleted without reserving the number \"28\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "common.ClusterPolicy",
+      "rule": "FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED",
+      "message": "Previously present field \"29\" with name \"backup_history_limit\" on message \"ClusterPolicy\" was deleted without reserving the number \"29\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "common.ClusterPolicy",
+      "rule": "FIELD_WIRE_COMPATIBLE_CARDINALITY",
+      "message": "Field \"13\" with name \"bloom_references\" on message \"ClusterPolicy\" changed cardinality from \"repeated\" to \"optional with explicit presence\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "common.ClusterPolicy",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"13\" with name \"bloom_references\" on message \"ClusterPolicy\" changed type from \"common.CapabilityActivation\" to \"common.BloomTypeConfig\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "common.ClusterPolicy",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"14\" with name \"bloom_ledgers\" on message \"ClusterPolicy\" changed type from \"bool\" to \"message\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "common.ClusterPolicy",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"15\" with name \"bloom_boundaries\" on message \"ClusterPolicy\" changed type from \"uint64\" to \"message\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "common.ClusterPolicy",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"20\" with name \"hash_algorithm\" on message \"ClusterPolicy\" changed type from \"message\" to \"enum\".",
+      "stop": "v3.0.0-rc.7"
+    },
+    {
+      "declaration": "common.ClusterPolicy",
+      "rule": "FIELD_WIRE_COMPATIBLE_TYPE",
+      "message": "Field \"24\" with name \"backup_history_limit\" on message \"ClusterPolicy\" changed type from \"message\" to \"fixed64\".",
+      "stop": "v3.0.0-rc.7"
     }
   ]
 }

@@ -235,7 +235,7 @@ func TestPrepareEntriesRejectsInvalidAttributionWithoutBusinessPayload(t *testin
 func makeProposal(id uint64, orders ...*raftcmdpb.Order) *raftcmdpb.Proposal {
 	return &raftcmdpb.Proposal{
 		Id:             id,
-		Orders:         orders,
+		Payload:        &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}},
 		Date:           &commonpb.Timestamp{Data: 1700000000 + id},
 		CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterPolicy),
 		ExecutionPlan: &raftcmdpb.ExecutionPlan{
@@ -267,7 +267,7 @@ func sealProposal(p *raftcmdpb.Proposal) *raftcmdpb.Proposal {
 	// Set only the coverage bits: replacing the sub-message would drop the
 	// other admission-derived fields a test stamped, such as a revert's
 	// target observation digest.
-	for _, order := range p.GetOrders() {
+	for _, order := range p.GetBatch().GetOrders() {
 		if order.GetTechnical() == nil {
 			order.Technical = &raftcmdpb.OrderTechnical{}
 		}
@@ -275,7 +275,7 @@ func sealProposal(p *raftcmdpb.Proposal) *raftcmdpb.Proposal {
 		order.Technical.CoverageBits = bits
 	}
 
-	for _, tu := range p.GetTechnicalUpdates() {
+	for _, tu := range p.GetBatch().GetTechnicalUpdates() {
 		tu.CoverageBits = bits
 	}
 

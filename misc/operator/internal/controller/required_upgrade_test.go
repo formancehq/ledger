@@ -32,13 +32,51 @@ import (
 
 var testStopVersions = []string{"v3.0.0-rc.4", "v3.0.0-rc.5", "v3.0.0-rc.6", "v3.0.0-rc.7"}
 
+func TestCrossesFreshStorageBoundary(t *testing.T) {
+	t.Parallel()
+	require.True(t, crossesFreshStorageBoundary("v3.0.0-rc.6", "v3.0.0-rc.7"))
+	require.True(t, crossesFreshStorageBoundary("v3.0.0-rc.6", "v3.0.0-rc.7.dev.1.gabcdef0"))
+	require.True(t, crossesFreshStorageBoundary("v3.0.0-rc.4", "v3.0.0-rc.7"))
+	require.False(t, crossesFreshStorageBoundary("v3.0.0-rc.7", "v3.0.0-rc.8"))
+	require.False(t, crossesFreshStorageBoundary("v3.0.0-rc.5", "v3.0.0-rc.6"))
+	require.False(t, crossesFreshStorageBoundary("v3.0.0-rc.5", "latest"))
+}
+
+func TestPersistedUpgradeCannotResumeAcrossFreshStorageBoundary(t *testing.T) {
+	t.Parallel()
+	for _, target := range []string{"v3.0.0-rc.7", "v3.0.0-rc.7.dev.1.gabcdef0"} {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			cluster := newMinimalCluster()
+			cluster.Spec.Image.Tag = target
+			cluster.Status.Upgrade = &ledgerv1alpha1.ClusterUpgradeStatus{
+				Source: "v3.0.0-rc.6", Target: target, Phase: "Adopting",
+			}
+			proceed, _, err := (&stoppedUpgradeReconciler{}).reconcile(t.Context(), cluster, nil, stoppedUpgradeClaimLifecycle{})
+			require.False(t, proceed)
+			require.ErrorContains(t, err, "requires new WAL and data volumes")
+		})
+	}
+}
+
+func TestFirstReconciliationRejectsRC7DevelopmentImageOnExistingVolumes(t *testing.T) {
+	t.Parallel()
+	cluster := newMinimalCluster()
+	cluster.Spec.Image.Tag = "v3.0.0-rc.7.dev.1.gabcdef0"
+	sts := rcStatefulSet("ledger:v3.0.0-rc.6", true)
+	proceed, _, err := (&ClusterReconciler{stopVersions: testStopVersions}).reconcileRequiredUpgrade(t.Context(), cluster, sts)
+	require.False(t, proceed)
+	require.ErrorContains(t, err, "requires new WAL and data volumes")
+	require.Nil(t, cluster.Status.Upgrade)
+}
+
 func TestMandatoryStopVersionBoundary(t *testing.T) {
 	t.Parallel()
 	require.False(t, requiresStoppedUpgrade("v3.0.0-rc.2", "v3.0.0-rc.3", mandatoryStopVersions), "rc.3 must remain rolling")
 	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.3", "v3.0.0-rc.4", mandatoryStopVersions), "rc.4 must stop rc.3 voters before emitting payloads")
 	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.4", "v3.0.0-rc.5", mandatoryStopVersions), "rc.5 must stop rc.4 voters before peer port, schema, controls, aggregate and forwarded-order apply changes")
 	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.5", "v3.0.0-rc.6", mandatoryStopVersions), "rc.6 must stop older restore-mode servers before removing ValidateRestore")
-	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.6", "v3.0.0-rc.7", mandatoryStopVersions), "rc.7 must stop rc.6 voters before checkpoint orders are proposed")
+	require.True(t, requiresStoppedUpgrade("v3.0.0-rc.6", "v3.0.0-rc.7", mandatoryStopVersions), "rc.7 requires fresh storage before checkpoint orders")
 	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.2", "latest", mandatoryStopVersions), "a moving tag could cross the rc.4 boundary")
 	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.3", "latest", mandatoryStopVersions))
 	require.True(t, requiresPinnedUpgradeTarget("v3.0.0-rc.4", "latest", mandatoryStopVersions), "a moving tag could cross the rc.5 boundary")
@@ -342,7 +380,7 @@ func TestStoppedUpgradeWaitsForOldPodsAndRetainsClaim(t *testing.T) {
 				persisted = "13"
 			}
 
-			return &execResult{Stdout: fmt.Sprintf(`{"localNode":"1","supportsDrain":true,"supportsRelease":true,"drainEpoch":%q,"drainIndex":%q,"releaseIndex":%q,"lastPersistedIndex":%q,"syncStatus":"normal"}`, epoch, index, releaseIndex, persisted)}, nil
+			return &execResult{Stdout: fmt.Sprintf(`{"localNode":"1","drainEpoch":%q,"drainIndex":%q,"releaseIndex":%q,"lastPersistedIndex":%q,"syncStatus":"normal"}`, epoch, index, releaseIndex, persisted)}, nil
 		case strings.Contains(cmd, "'cluster' 'status'"):
 			epoch, index := "", "0"
 			if drained {

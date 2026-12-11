@@ -60,8 +60,7 @@ func (ks *KeyStore) HasKey(keyID string) bool {
 // before applying it; this store does not decide which algorithms are enabled.
 //
 // An empty parentKeyID means root, and it CLEARS any previous parent rather than
-// leaving the old edge in place. Historical unmarked orders can re-register
-// an existing key ID, and this map is what the revocation cascade walks
+// leaving the old edge in place. The revocation cascade walks this map
 // (state.WriteSet.GetSigningKeyChildren). Keeping the stale edge would make that
 // cascade restart-dependent: every other representation of the parent drops it —
 // the persisted row (state.SaveSigningKey writes an empty parent in its framed

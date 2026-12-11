@@ -8,7 +8,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/bloom"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/pkg/proposals"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -99,19 +98,6 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 				fsm.State.DrainState = released
 				fsm.sharedState.SetDrainReleased(raftIndex)
 			}
-		case *raftcmdpb.TechnicalUpdate_ClusterConfig:
-			// TODO(next RC): Keep decoding and fencing released Raft entries
-			// until replay and direct rolling upgrades from every supported RC
-			// are covered by a tested migration or compatibility proof.
-			// A proposal admitted just before activation may be ordered after it.
-			// Once the unified policy owns configuration, this legacy update is
-			// inert so it cannot undo a later revision.
-			if capabilities.UnifiedClusterConfigActive(fsm.State.ClusterPolicy) {
-				continue
-			}
-			if err := fsm.applyClusterConfig(batch, raftIndex, kind.ClusterConfig); err != nil {
-				return fmt.Errorf("applying technical_updates[%d] cluster config: %w", i, err)
-			}
 		case *raftcmdpb.TechnicalUpdate_EventsSink:
 			if err := fsm.applyEventsSinkUpdate(batch, kind.EventsSink); err != nil {
 				return fmt.Errorf("applying technical_updates[%d] events sink update: %w", i, err)
@@ -131,9 +117,6 @@ func (fsm *Machine) applyTechnicalUpdates(scopeFactory processing.ScopeFactory, 
 		default:
 			// Unknown technical updates violate the committed proposal
 			// contract and must surface rather than silently diverge.
-			// An old IndexReady payload at field 8 now decodes as AuditKey
-			// and is rejected by its length check, unless it happens to
-			// contain exactly 32 bytes. Mixed revisions are unsupported.
 			return fmt.Errorf("technical_updates[%d]: unsupported kind %T", i, kind)
 		}
 	}

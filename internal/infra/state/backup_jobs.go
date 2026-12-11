@@ -222,12 +222,8 @@ func canonicalAzureEndpoint(accountName, endpoint string) string {
 func (s *BackupJobsState) Start(
 	batch *dal.WriteSession,
 	raftIndex uint64,
-	kind raftcmdpb.BackupKind,
 	start *raftcmdpb.BackupOrderStart,
 ) (*raftcmdpb.BackupJob, bool, error) {
-	if kind != raftcmdpb.BackupKind_BACKUP_KIND_FULL {
-		return nil, false, fmt.Errorf("backup: unsupported kind %v", kind)
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -249,11 +245,10 @@ func (s *BackupJobsState) Start(
 	// reuse of that pooled object would overwrite the Destination
 	// fields we just stored in long-lived FSM state, corrupting
 	// history records and CanonicalDestinationKey re-derivation. The
-	// other proposal fields we copy (JobId, kind, ExecutorNodeId)
+	// other proposal fields we copy (JobId, ExecutorNodeId)
 	// are scalars, no aliasing concern.
 	job := &raftcmdpb.BackupJob{
 		JobId:                 start.GetJobId(),
-		Kind:                  kind,
 		Status:                raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING,
 		Destination:           start.GetDestination().CloneVT(),
 		DestinationKey:        key,
@@ -281,7 +276,7 @@ func (s *BackupJobsState) PublishIntent(batch *dal.WriteSession, intent *raftcmd
 	if job == nil {
 		return ErrBackupJobNotFound
 	}
-	if job.GetKind() != raftcmdpb.BackupKind_BACKUP_KIND_FULL || job.GetPublicationIntent() != nil || intent.GetPreparedManifestKey() == "" || len(intent.GetPreparedManifestSha256()) != 32 || intent.GetPreparedManifestSize() <= 0 || intent.GetStoreIncarnation() == "" {
+	if job.GetPublicationIntent() != nil || intent.GetPreparedManifestKey() == "" || len(intent.GetPreparedManifestSha256()) != 32 || intent.GetPreparedManifestSize() <= 0 || intent.GetStoreIncarnation() == "" {
 		return errors.New("backup: invalid or duplicate publication intent")
 	}
 	intentCopy := intent.CloneVT()
@@ -447,7 +442,7 @@ func (s *BackupJobsState) terminate(batch *dal.WriteSession, job *raftcmdpb.Back
 	// external status reads keep seeing a running job until that batch commits.
 	if batch != nil {
 		pending := &raftcmdpb.BackupJob{
-			JobId: job.GetJobId(), Kind: job.GetKind(), Status: raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING,
+			JobId: job.GetJobId(), Status: raftcmdpb.BackupJobStatus_BACKUP_JOB_STATUS_RUNNING,
 			Destination: job.GetDestination().CloneVT(), ExecutorNodeId: job.GetExecutorNodeId(),
 			StartedAtAppliedIndex: job.GetStartedAtAppliedIndex(), PublicationIntent: job.GetPublicationIntent().CloneVT(),
 		}

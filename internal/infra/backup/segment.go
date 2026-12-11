@@ -31,9 +31,10 @@ func CheckpointPrefix(bucketID string) string {
 // included.
 //
 // So a prune never deletes "whatever the listing returned". It deletes only
-// keys this chain's own writers could have produced, recognised below. The
+// keys this chain's own writers could have produced, recognised below. Both
 // recogniser requires a single path segment under the root, which is what the
-// checkpoint writer emits; anything deeper belongs to a nested chain.
+// checkpoint writer emits; anything deeper
+// belongs to a nested chain.
 
 // sha256HexLen is the length of the hex-encoded sha256 CheckpointFileKey
 // appends to every checkpoint object key.

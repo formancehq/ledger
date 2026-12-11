@@ -8,14 +8,13 @@ import (
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 )
 
 func drainProposal(id uint64, epoch string) *raftcmdpb.Proposal {
 	p := makeProposal(id)
-	p.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
+	p.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
 		Kind: &raftcmdpb.TechnicalUpdate_DrainMarker{DrainMarker: &raftcmdpb.DrainMarker{
 			Epoch: epoch, Members: []uint64{1, 2, 3},
 		}},
@@ -26,7 +25,7 @@ func drainProposal(id uint64, epoch string) *raftcmdpb.Proposal {
 
 func drainReleaseProposal(id uint64, epoch string) *raftcmdpb.Proposal {
 	p := makeProposal(id)
-	p.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
+	p.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
 		Kind: &raftcmdpb.TechnicalUpdate_DrainRelease{DrainRelease: &raftcmdpb.DrainRelease{Epoch: epoch}},
 	}}
 
@@ -81,8 +80,8 @@ func TestDrainMarkerOrdersWritesAndSurvivesRecovery(t *testing.T) {
 			require.NoError(t, err)
 			require.ErrorIs(t, blocked.Results[0].Error, domain.ErrMaintenanceMode)
 			technical := makeProposal(4)
-			technical.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
-				Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: 12}},
+			technical.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
+				Kind: &raftcmdpb.TechnicalUpdate_EventsSink{EventsSink: &raftcmdpb.EventsSinkUpdate{SinkName: "drain-test"}},
 			}}
 			blockedTechnical, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 4, technical))
 			require.NoError(t, err)
@@ -165,39 +164,39 @@ func TestDrainFenceRejectsNativePayloads(t *testing.T) {
 	t.Parallel()
 	machine, store, _ := newTestMachine(t)
 
-	marker, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, payloadProposal(t, drainProposal(1, "native-epoch"))))
+	marker, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, drainProposal(1, "native-epoch")))
 	require.NoError(t, err)
 	require.NoError(t, marker.Results[0].Error)
 	require.Equal(t, "native-epoch", machine.DrainDecision().GetEpoch())
 	beforeAudit := machine.State.NextAuditSequenceID
 	beforePolicy := machine.State.ClusterPolicy.GetRevision()
 
-	blockedBusiness, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, payloadProposal(t, makeProposal(2, createLedgerOrder("blocked")))))
+	blockedBusiness, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, makeProposal(2, createLedgerOrder("blocked"))))
 	require.NoError(t, err)
 	require.ErrorIs(t, blockedBusiness.Results[0].Error, domain.ErrMaintenanceMode)
 	_, err = query.GetLedgerByName(t.Context(), store, "blocked")
 	require.ErrorIs(t, err, domain.ErrNotFound)
 
 	technical := makeProposal(3)
-	technical.TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
-		Kind: &raftcmdpb.TechnicalUpdate_ClusterConfig{ClusterConfig: &commonpb.ClusterConfig{RotationThreshold: 12}},
+	technical.GetBatch().TechnicalUpdates = []*raftcmdpb.TechnicalUpdate{{
+		Kind: &raftcmdpb.TechnicalUpdate_EventsSink{EventsSink: &raftcmdpb.EventsSinkUpdate{SinkName: "drain-test"}},
 	}}
-	blockedTechnical, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 3, payloadProposal(t, technical)))
+	blockedTechnical, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 3, technical))
 	require.NoError(t, err)
 	require.ErrorIs(t, blockedTechnical.Results[0].Error, domain.ErrMaintenanceMode)
 
-	blockedPolicy, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 4, payloadProposal(t, makeProposal(4, clusterPolicyOrder(idempotencyTestPolicy(2, 100))))))
+	blockedPolicy, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 4, clusterPolicyProposal(4, idempotencyTestPolicy(2, 100))))
 	require.NoError(t, err)
 	require.ErrorIs(t, blockedPolicy.Results[0].Error, domain.ErrMaintenanceMode)
 	require.Equal(t, beforePolicy, machine.State.ClusterPolicy.GetRevision())
 	require.Equal(t, beforeAudit, machine.State.NextAuditSequenceID)
 
-	release, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 5, payloadProposal(t, drainReleaseProposal(5, "native-epoch"))))
+	release, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 5, drainReleaseProposal(5, "native-epoch")))
 	require.NoError(t, err)
 	require.NoError(t, release.Results[0].Error)
 	require.Equal(t, uint64(5), machine.DrainReleaseIndex())
 
-	resumed, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 6, payloadProposal(t, makeProposal(6, createLedgerOrder("resumed")))))
+	resumed, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 6, makeProposal(6, createLedgerOrder("resumed"))))
 	require.NoError(t, err)
 	require.NoError(t, resumed.Results[0].Error)
 }

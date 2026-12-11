@@ -2135,7 +2135,6 @@ type auditVerification struct {
 	logs       map[uint64]*commonpb.Log
 	// transactionUpdatedAt is the updated_at each log's chain-bound order
 	// stamps on the existing transaction it changes, keyed by log sequence.
-	// Only orders marked with capability TransactionUpdatedAt stamp one.
 	transactionUpdatedAt map[uint64]*commonpb.Timestamp
 }
 
@@ -2345,16 +2344,7 @@ func (c *Checker) verifyAuditHashChain(
 			}
 		}
 
-		// Per-order skippable_reasons whitelist + chain-bound references
-		// re-derived from each chain-verified order. Each fresh item carries
-		// its own LogSequence, set by buildAuditItems from the order's fresh
-		// CreatedLog. On CURRENT stores a replay writes NO audit entry (see
-		// state.machine's `if replayed { return }`), so every item is a fresh
-		// apply. On UPGRADED stores, legacy pre-f9ee1e829 entries can carry
-		// per-order replay REFERENCE items whose LogSequence points at an
-		// earlier entry's log; collectExpectedSkippable filters those out via
-		// the success [Min,Max] range so each referenced log is folded once.
-		// Failure-side entries get LogSequence=0 and contribute nothing.
+		// Derive the skip whitelist and replay state from chain-verified orders.
 		if success := entry.GetSuccess(); success != nil {
 			// Widen the expected log bound with this entry's fresh-log range,
 			// before anything below can fail: the range is a property of the
@@ -2404,33 +2394,11 @@ func (c *Checker) verifyAuditHashChain(
 				markUnreplayedExecutionMetadata(items, decoded, chainBound)
 			}
 
-			if slices.Contains(entry.GetRequiredCapabilities(), uint32(capabilities.TransactionUpdatedAt)) {
-				collectTransactionUpdatedAt(items, decoded, success, entry.GetTimestamp(), result.transactionUpdatedAt)
-			}
+			collectTransactionUpdatedAt(items, decoded, success, entry.GetTimestamp(), result.transactionUpdatedAt)
 
-			// Fold signing orders from this successful entry, over the SAME fresh-log
-			// window collectExpectedSkippable uses. AuditSuccess.{Min,Max}LogSequence
-			// are computed only over freshly-created logs, never over reference
-			// sequences, so `min <= logSeq <= max` admits exactly this entry's own
-			// logs and excludes a legacy pre-f9ee1e829 per-order REFERENCE item
-			// pointing back at a log an earlier entry already folded. (A pure-replay
-			// entry has min==max==0, so every nonzero logSeq falls outside and is
-			// skipped.)
-			//
-			// The window is load-bearing, not defensive tidiness: register(K) at log
-			// 5, revoke(K) at log 10, then a legacy reference item pointing back at
-			// log 5 would re-apply the register AFTER the revoke, put K back in the
-			// expected set and report a false SIGNING_KEY_MISMATCH against a healthy
-			// store. Idempotence does not save it — the orders are individually
-			// idempotent, but replaying one out of order is not.
-			//
-			// Duplicate-sequence items need no dedup here, unlike the nextTxID fold:
-			// two items sharing a LogSequence inside [Min,Max] carry the same order,
-			// and register (upsert), revoke (delete) and setConfig (assign) all reach
-			// the same state applied twice.
-			// One entry is one proposal, which is the boundary the FSM's notion of
-			// "committed" is defined against (WriteSet.Reset runs once per proposal).
-			// The signing cascade needs it to reproduce GetSigningKeyChildren.
+			// Fold orders that produced logs within the entry's verified range.
+			// The range check above reports invalid item positions; this guard
+			// keeps an invalid item from contaminating the comparison.
 			for i, item := range items {
 				logSeq := item.GetLogSequence()
 				if logSeq == 0 {
@@ -2750,7 +2718,7 @@ func newChainBoundState() *chainBoundState {
 	}
 }
 
-// collectTransactionUpdatedAt records, for each fresh log of a marked entry,
+// collectTransactionUpdatedAt records, for each fresh log,
 // the updated_at its order stamps on the existing transaction it changes: the
 // proposal date for a native order and the source v2 log date for a mirror
 // ingest.
@@ -2917,18 +2885,8 @@ func collectExpectedSkippable(
 	// applies its own, so a compacted slice would not line up.
 	decoded := make([]*raftcmdpb.Order, len(items))
 
-	// Legacy per-order idempotency (pre-f9ee1e829) could produce TWO items
-	// carrying the SAME LogSequence WITHIN this entry's fresh [Min,Max]
-	// range: two identical per-order requests sharing an idempotency key in
-	// one proposal, where the first created log N + stored the key and the
-	// second observed the key and emitted ReferenceSequence=N. Both items
-	// then have LogSequence=N inside [Min,Max], so the range guard below
-	// admits both. Folding N twice double-bumps nextTxID and duplicates the
-	// metadata timeline for that log — a forged METADATA_NOT_FOUND on a
-	// mis-attributed tx id would then slip through. Each fresh log must be
-	// folded EXACTLY ONCE per entry, so track the sequences already folded
-	// here and skip repeats. (Post-f9ee1e829 stores never persist such
-	// duplicate-sequence items, so this set stays a singleton for them.)
+	// The range verifier reports duplicate item positions. Fold at most one
+	// item per position so a corrupt row cannot advance this counter twice.
 	foldedLogSeqs := make(map[uint64]struct{}, len(items))
 
 	for i, item := range items {
@@ -2942,7 +2900,7 @@ func collectExpectedSkippable(
 		}
 
 		// Recorded before every filter below: the skips that follow are this
-		// function's own concerns (failure-side items, legacy out-of-range
+		// function's own concerns (failure-side items, invalid out-of-range
 		// references, duplicate sequences), and a caller applying different
 		// filters still needs the order.
 		decoded[i] = order
@@ -2954,38 +2912,11 @@ func collectExpectedSkippable(
 			continue
 		}
 
-		// Upgrade-compat guard for LEGACY idempotency-replay items. Before
-		// idempotency moved to per-batch keying (state commit f9ee1e829),
-		// ProcessOrders emitted a per-order ReferenceSequence for an
-		// idempotent replay, buildAuditItems persisted that referenced
-		// sequence into AuditItem.LogSequence, and the success path STILL
-		// wrote an audit entry. So an upgraded store can hold chain-verified
-		// AuditItems whose LogSequence is a back-reference to a log created by
-		// an EARLIER entry — NOT a fresh log of this entry. The original entry
-		// already folded that order into nextTxID + the metadata timeline;
-		// re-folding the replay reference here would double-count the counter
-		// and re-seed the timeline, letting a forged METADATA_NOT_FOUND on the
-		// real tx id slip through (post-f9ee1e829 stores never persist such
-		// items, so this is dead for them — see the AuditItem.log_sequence
-		// proto contract "Zero if the order was an idempotent replay").
-		//
-		// Discriminant: AuditSuccess.{Min,Max}LogSequence are computed ONLY
-		// over freshly-created logs (IncrementNextSequenceID), never over
-		// reference sequences — true in both the old and current processors.
-		// So a fresh log of THIS entry always satisfies min <= logSeq <= max
-		// (min is the first fresh seq, always > 0 when any fresh log exists),
-		// while a legacy replay reference (to an earlier log) falls below min.
-		// A pure-replay entry has min==max==0, so every nonzero logSeq is
-		// > max and skipped. Fold each referenced log exactly once — at its
-		// own originating entry — by skipping out-of-range items here.
+		// The range verifier reports positions outside the fresh-log window.
 		if logSeq < minLogSeq || logSeq > maxLogSeq {
 			continue
 		}
 
-		// Fold each in-range log sequence exactly once per entry (see the
-		// foldedLogSeqs comment above): a legacy dup-key replay item shares
-		// LogSequence=N with the fresh apply of the same log, and re-folding
-		// N would double-count nextTxID and duplicate the metadata timeline.
 		if _, folded := foldedLogSeqs[logSeq]; folded {
 			continue
 		}

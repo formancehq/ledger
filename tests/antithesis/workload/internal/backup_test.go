@@ -20,22 +20,14 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// Repeated checkpoints and the published legacy RPC alias share this path. The proposal seam commits
+// Repeated checkpoints share this path. The proposal seam commits
 // Start before losing its response: busy comes from real durable backup state,
 // not a preprogrammed sequence of RPC errors. Orchestrator recovery tests cover
 // the real cleanup executor and uploaded bytes independently of this client seam.
 func TestRetryBackup_CommittedStartLostResponse(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		operation string
-		kind      raftcmdpb.BackupKind
-	}{
-		{"Backup", raftcmdpb.BackupKind_BACKUP_KIND_FULL},
-		{"Backup (second checkpoint)", raftcmdpb.BackupKind_BACKUP_KIND_FULL},
-		{"IncrementalBackup alias", raftcmdpb.BackupKind_BACKUP_KIND_FULL},
-		{"Backup (third checkpoint)", raftcmdpb.BackupKind_BACKUP_KIND_FULL},
-	} {
-		t.Run(tc.operation, func(t *testing.T) {
+	for _, operation := range []string{"Backup", "Backup (second checkpoint)", "Backup (third checkpoint)"} {
+		t.Run(operation, func(t *testing.T) {
 			t.Parallel()
 			store, err := dal.NewStore(t.TempDir(), logging.Testing(), noop.NewMeterProvider().Meter("test"), dal.DefaultConfig())
 			require.NoError(t, err)
@@ -63,7 +55,7 @@ func TestRetryBackup_CommittedStartLostResponse(t *testing.T) {
 						t.Logf("cleanup committed after %s", time.Since(started))
 					}
 					batch := store.OpenWriteSession()
-					job, _, err := jobs.Start(batch, attempts, tc.kind, &raftcmdpb.BackupOrderStart{
+					job, _, err := jobs.Start(batch, attempts, &raftcmdpb.BackupOrderStart{
 						JobId: attempts, Destination: dst, ExecutorNodeId: 1,
 					})
 					if err != nil {
@@ -97,12 +89,12 @@ func TestRetryBackup_CommittedStartLostResponse(t *testing.T) {
 				}
 				// This is the same automatic transient retry used by NewGRPCConn.
 				automaticRetry := retryUnaryInterceptor(retryMaxAttempts, false)
-				got, err := RetryBackup(t.Context(), tc.operation, func(ctx context.Context) (uint64, error) {
-					err := automaticRetry(ctx, tc.operation, nil, nil, nil, invoke)
+				got, err := RetryBackup(t.Context(), operation, func(ctx context.Context) (uint64, error) {
+					err := automaticRetry(ctx, operation, nil, nil, nil, invoke)
 
 					return result, err
 				})
-				require.NoError(t, err, "%s must recover from the committed ambiguous attempt, not report unexpected busy", tc.operation)
+				require.NoError(t, err, "%s must recover from the committed ambiguous attempt, not report unexpected busy", operation)
 				require.Equal(t, uint64(11), attempts)
 				require.Equal(t, uint64(11), got)
 				require.Equal(t, 1, cleanupCount)

@@ -188,27 +188,6 @@ func TestReconcileClusterPolicy(t *testing.T) {
 
 		require.Zero(t, admission.callCount(), "same-revision configuration conflicts must remain rejected")
 	})
-
-	t.Run("preserves committed capability activations on a revision bump", func(t *testing.T) {
-		t.Parallel()
-
-		store := newReconcilerTestStore(t)
-		cfg := validBaseConfig()
-		batch := store.OpenWriteSession()
-		require.NoError(t, state.SaveClusterPolicy(batch, &commonpb.ClusterPolicy{
-			Revision: cfg.ClusterPolicyRevision - 1,
-			CapabilityActivations: []*commonpb.CapabilityActivation{{
-				Id: 7, Active: true,
-			}},
-		}))
-		require.NoError(t, batch.Commit())
-
-		admission := &fakeAdmission{}
-		reconcileClusterPolicy(context.Background(), admission, store, cfg, func() bool { return true }, logging.Testing())
-
-		require.Equal(t, 1, admission.callCount())
-		require.Equal(t, []*commonpb.CapabilityActivation{{Id: 7, Active: true}}, admission.lastPolicy.GetCapabilityActivations())
-	})
 }
 
 func TestUnifiedClusterPolicyRetriesAndFencesStaleLeader(t *testing.T) {
@@ -222,7 +201,6 @@ func TestUnifiedClusterPolicyRetriesAndFencesStaleLeader(t *testing.T) {
 		Revision: 2, IdempotencyTtlMicros: uint64(cfg.IdempotencyTTL.Microseconds()),
 		QueryCheckpointLimit:   cfg.QueryCheckpointLimit,
 		TechnicalConfigPresent: true, RotationThreshold: 1000,
-		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}},
 	}
 	batch := store.OpenWriteSession()
 	require.NoError(t, state.SaveClusterPolicy(batch, applied))
@@ -261,7 +239,6 @@ func TestUnifiedClusterPolicyConcurrentReconciliationDoesNotMutateDesiredConfig(
 	cfg.RaftConfig.RotationThreshold = 500
 	applied := &commonpb.ClusterPolicy{
 		Revision: 1, TechnicalConfigPresent: true, RotationThreshold: 1000,
-		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: commonpb.UnifiedClusterConfigCapabilityID, Active: true}},
 	}
 	batch := store.OpenWriteSession()
 	require.NoError(t, state.SaveClusterPolicy(batch, applied))
@@ -280,12 +257,12 @@ func TestUnifiedClusterPolicyConcurrentReconciliationDoesNotMutateDesiredConfig(
 	require.Zero(t, cfg.BloomConfig.GetRotationThreshold(), "shared desired Bloom config must remain unchanged")
 }
 
-func TestLegacyBackupHistoryLimitMatchesDefaultConfiguration(t *testing.T) {
+func TestBackupHistoryLimitIsComparedExactly(t *testing.T) {
 	t.Parallel()
 	legacy := &commonpb.ClusterPolicy{Revision: 1, QueryCheckpointLimit: 10}
 	configured := legacy.CloneVT()
 	configured.BackupHistoryLimit = 100
-	require.True(t, sameClusterPolicyConfiguration(legacy, configured))
+	require.False(t, sameClusterPolicyConfiguration(legacy, configured))
 	configured.BackupHistoryLimit = 200
 	require.False(t, sameClusterPolicyConfiguration(legacy, configured))
 }

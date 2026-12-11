@@ -8,7 +8,6 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/signaturepb"
 )
@@ -23,6 +22,7 @@ func TestProcessRegisterSigningKey(t *testing.T) {
 	processor, err := NewRequestProcessor(nil, 0)
 	require.NoError(t, err)
 
+	mockStore.EXPECT().HasSigningKey("key-001").Return(false)
 	mockStore.EXPECT().AddSigningKey("key-001", signaturepb.Algorithm_ALGORITHM_ED25519, []byte{0xAB, 0xCD}, "parent-key")
 
 	order := &raftcmdpb.Order{
@@ -60,7 +60,7 @@ func TestProcessRegisterSigningKeyStrictCreate(t *testing.T) {
 			if !existing {
 				scope.EXPECT().AddSigningKey("key-001", signaturepb.Algorithm_ALGORITHM_ED25519, []byte{0xAB}, "parent")
 			}
-			ctx := &Context{Scope: scope, requiredCapabilities: []uint32{uint32(capabilities.StrictSigningKeyCreate)}}
+			ctx := &Context{Scope: scope}
 			payload, processErr := processRegisterSigningKey(&raftcmdpb.RegisterSigningKeyOrder{
 				KeyId: "key-001", PublicKey: []byte{0xAB}, ParentKeyId: "parent",
 			}, ctx)

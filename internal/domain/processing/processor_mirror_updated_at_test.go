@@ -12,8 +12,8 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-// A marked mirror ingest stamps a transaction it changes with the source v2 log
-// date; an unmarked one, or one that changes nothing, leaves the stamp absent.
+// Mirror ingest stamps a changed transaction with the source v2 log date,
+// regardless of capability markers. No-op metadata changes leave it unstamped.
 func TestMirrorIngestTransactionUpdatedAt(t *testing.T) {
 	t.Parallel()
 
@@ -38,10 +38,11 @@ func TestMirrorIngestTransactionUpdatedAt(t *testing.T) {
 			wantDate: sourceDate,
 		},
 		{
-			name:    "unmarked save",
-			entry:   &raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_SavedMetadata{SavedMetadata: &raftcmdpb.MirrorSavedMetadata{Target: txTarget, Metadata: map[string]*commonpb.MetadataValue{"k": commonpb.NewStringValue("v")}}}},
-			state:   &commonpb.TransactionState{CreatedByLog: 1},
-			wantPut: true,
+			name:     "save without capability marker",
+			entry:    &raftcmdpb.MirrorLogEntry{Data: &raftcmdpb.MirrorLogEntry_SavedMetadata{SavedMetadata: &raftcmdpb.MirrorSavedMetadata{Target: txTarget, Metadata: map[string]*commonpb.MetadataValue{"k": commonpb.NewStringValue("v")}}}},
+			state:    &commonpb.TransactionState{CreatedByLog: 1},
+			wantPut:  true,
+			wantDate: sourceDate,
 		},
 		{
 			name:    "marked save of the current value",
@@ -136,8 +137,8 @@ func TestMirrorIngestTransactionUpdatedAt(t *testing.T) {
 	}
 }
 
-// A marked mirror revert stamps the original transaction with the source v2
-// log date; an unmarked one leaves its stamp absent.
+// Mirror revert stamps the original transaction with the source v2 log date,
+// regardless of capability markers.
 func TestMirrorRevertTransactionUpdatedAt(t *testing.T) {
 	t.Parallel()
 
@@ -184,11 +185,7 @@ func TestMirrorRevertTransactionUpdatedAt(t *testing.T) {
 			_, processErr := processor.ProcessOrders([]*raftcmdpb.Order{order}, mockFactory(mockStore), noopSink{}, marker)
 			require.Nil(t, processErr)
 			require.NotNil(t, orig)
-			if marked {
-				require.True(t, sourceDate.EqualVT(orig.GetUpdatedAt()))
-			} else {
-				require.Nil(t, orig.GetUpdatedAt())
-			}
+			require.True(t, sourceDate.EqualVT(orig.GetUpdatedAt()))
 		})
 	}
 }

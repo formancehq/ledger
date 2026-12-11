@@ -2309,7 +2309,7 @@ ledgerctl s cp
 
 Perform a full checkpoint backup of the Pebble store to S3 or Azure Blob Storage. The request is forwarded to the cluster leader, which coordinates the Raft backup job. With server-side node affinity enabled, an S3 follower may prepare the checkpoint; local SST file numbers remain node-specific.
 
-Both `store backup` and `store incremental-backup` accept static S3 credentials
+`store backup` accepts static S3 credentials
 through `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, the existing environment
 aliases of their storage flags. Explicit flags take precedence. Kubernetes
 backup Jobs populate these variables from Secret references so S3 credential
@@ -2368,19 +2368,7 @@ ledgerctl store backup --driver azure --azure-account-name myaccount --azure-acc
 ledgerctl s bk --driver s3 --s3-bucket my-bucket
 ```
 
-#### store incremental-backup (deprecated alias)
-
-This hidden compatibility command invokes the same full checkpoint path as
-`store backup`. It accepts the same destination flags and prints the normal
-checkpoint result, including `filesUploaded` and `totalFiles`. Use `store backup`
-for new automation.
-
-```bash
-ledgerctl store incremental-backup --driver s3 --s3-bucket my-bucket
-```
-
-For periodic backups that must observe completion, schedule
-`ledgerctl store backup --sync` at the desired
+For periodic backups, schedule `ledgerctl store backup` at the desired
 frequency. Each run publishes a complete checkpoint and reuses unchanged
 content-addressed objects.
 
@@ -5703,4 +5691,4 @@ including preflights, backup, source preservation, import and verification.
 
 Checkpoint restoration includes operational policy directly from Pebble. Both
 `ledgerctl store bootstrap` and server restore require backup manifests with
-`formatVersion: 1`; see the [restore contract](../technical/architecture/subsystems/backup/incremental-restore-contract.md#operational-cluster-policy).
+`formatVersion: 2`; see the [restore contract](../technical/architecture/subsystems/backup/incremental-restore-contract.md#operational-cluster-policy).

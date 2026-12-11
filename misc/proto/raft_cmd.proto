@@ -53,14 +53,6 @@ message OrderTechnical {
   // ValidateTransientVolumes) go through state.ScopeFactory.NewProposalScope
   // instead, not through an "empty bits means admit all" convention.
   bytes coverage_bits = 1;
-  // inputs_resolution_hash binds the balance/metadata values that admission's
-  // Numscript dependency resolution (ResolveDependencies) read to compute the
-  // preload set. The FSM re-resolves against preloaded cache values and
-  // recomputes this hash; a mismatch means the inputs changed between admission
-  // and apply, so the preload set may be wrong and the order is rejected with
-  // ERROR_REASON_STALE_INPUTS_RESOLUTION (retryable). Empty for postings-only
-  // orders and scripts whose resolution reads nothing. See EN-1406.
-  bytes inputs_resolution_hash = 2;
   // preload_unavailable marks an order whose preload set admission could NOT
   // build (e.g. Numscript dependency discovery failed against current state).
   // Set only when the batch carries an idempotency key: admission forwards the
@@ -69,7 +61,7 @@ message OrderTechnical {
   // (retryable, NOT frozen). The FSM MUST NOT execute such an order (its
   // coverage is empty). See EN-1406. Generic on purpose: any future
   // "preload could not be built" cause reuses this flag.
-  bool preload_unavailable = 3;
+  bool preload_unavailable = 2;
   // revert_target_digest binds what admission observed of a revert's target
   // transaction when it derived that order's volume coverage. Admission reads
   // the target's postings from the local store with no read barrier, so a
@@ -83,14 +75,13 @@ message OrderTechnical {
   // batch creates it. The comparison runs after the handler's existing target
   // checks, so a target that is unknown or already reverted keeps returning
   // those reasons. Empty for every non-revert order.
-  bytes revert_target_digest = 4;
+  bytes revert_target_digest = 3;
   // Chained eight-byte checkpoints for Numscript query batches that add a new
   // input key. Hash the v2 domain tag, the previous checkpoint if present,
   // the count of new keys, then each new typed key and value in sorted order
   // using length-delimited fields. Repeated reads add no checkpoint. Apply
-  // compares each checkpoint before following a dependent read; older orders
-  // retain their aggregate hash comparison.
-  repeated bytes input_checkpoints = 5;
+  // compares each checkpoint before following a dependent read.
+  repeated bytes input_checkpoints = 4;
 }
 
 // LedgerScopedOrder is the wrapper for every Order variant that targets a
@@ -129,7 +120,6 @@ message SystemScopedOrder {
     DeleteQueryCheckpointOrder delete_query_checkpoint = 8;
     SetQueryCheckpointScheduleOrder set_query_checkpoint_schedule = 9;
     DeleteQueryCheckpointScheduleOrder delete_query_checkpoint_schedule = 10;
-    SetClusterPolicyOrder set_cluster_policy = 11 [deprecated = true];
   }
 }
 
@@ -140,9 +130,7 @@ message CreatePreparedQueryOrder {
 message UpdatePreparedQueryOrder {
   string name = 1;
   common.QueryFilter filter = 2;
-  // Omitted by historical orders and existing clients, in which case the
-  // stored target is retained. New updates may replace the target atomically.
-  optional common.QueryTarget target = 4;
+  common.QueryTarget target = 3;
 }
 
 message DeletePreparedQueryOrder {
@@ -177,12 +165,6 @@ message SetSigningConfigOrder {
 
 message SetMaintenanceModeOrder {
   bool enabled = 1;
-}
-
-// SetClusterPolicyOrder updates the Raft-replicated cluster policy. The FSM
-// validates the revision before applying (see ClusterPolicy.revision).
-message SetClusterPolicyOrder {
-  common.ClusterPolicy policy = 1;
 }
 
 // SaveNumscriptOrder appends an immutable version to the library. version must
@@ -370,8 +352,6 @@ message CreateTransactionOrder {
   map<string, common.MetadataMap> account_metadata = 6;
   bool force = 7;  // Skip balance checks when true
   NumscriptReference numscript_reference = 8;
-  // inputs_resolution_hash moved to OrderTechnical.inputs_resolution_hash — it is
-  // an admission-derived technical hint, not part of the transaction's identity.
 }
 
 // ExecuteNumscriptOrder carries script execution with an optional transaction reference.
@@ -435,55 +415,43 @@ message ExecutionBatch {
 }
 
 // SetClusterPolicyProposal updates operational state without business audit or logs.
-// Historical SetClusterPolicyOrder remains readable.
 message SetClusterPolicyProposal {
   common.ClusterPolicy policy = 1;
-  // Current producers change flag-derived policy only. Omitted by released
-  // entries, whose embedded capabilities retain their historical replay meaning.
-  bool configuration_only = 2;
 }
 
 // Proposal separates execution batches from operational cluster-policy controls.
-// Producers write payloads directly after a full-stop upgrade. Legacy fields
-// remain readable for historical WAL replay; old binaries cannot read new writes.
+// RC.7 producers and replay use the payload envelope on fresh WAL and data
+// volumes. Pre-RC.7 top-level orders and technical updates are unsupported.
 message Proposal {
   fixed64 id = 1;                    // Random proposal ID
-  repeated Order orders = 2 [deprecated = true]; // Legacy persisted encoding.
-  common.Timestamp date = 3;        // Creation date in UTC
-  ExecutionPlan execution_plan = 4;
+  common.Timestamp date = 2;        // Creation date in UTC
+  ExecutionPlan execution_plan = 3;
   // predicted_index is the Raft log index predicted by the IndexTracker at
   // admission time. The FSM compares it with the actual entry.Index: a mismatch
   // means the tracker was stale (e.g. after a leadership transition) and the
   // executionPlan is invalid. The entry is rejected without audit and the caller
   // receives Unavailable so it can retry with fresh preloads.
   // A value of 0 means no prediction (e.g. barrier, mirror sync).
-  fixed64 predicted_index = 5;
-  common.CallerSnapshot caller_snapshot = 6;  // Required admission-time principal; persisted into AuditEntry by the FSM.
+  fixed64 predicted_index = 4;
+  common.CallerSnapshot caller_snapshot = 5;  // Required admission-time principal; persisted into AuditEntry by the FSM.
   // idempotency is the batch's single idempotency identity (from
   // ApplyBatch.idempotency_key). The whole proposal dedups/freezes under it —
   // matching the atomic unit. Empty for system/technical proposals.
-  common.Idempotency idempotency = 7;
+  common.Idempotency idempotency = 6;
   // signature is the client's signature over the whole ApplyBatch (composition
   // + ordering). The FSM propagates it onto every Log this proposal commits, so
   // each log records the batch-level authenticity/non-repudiation proof.
-  signature.SignedApplyBatch signature = 8;
-  // technical_updates carries every FSM-level update that bypasses the
-  // Order/Log channel. Each entry wraps a single payload (sink update,
-  // mirror sync, cluster configuration, backup lifecycle, …) with its own
-  // coverage_bits so the FSM applies per-update isolation, exactly like
-  // Order.coverage_bits.
-  repeated TechnicalUpdate technical_updates = 9 [deprecated = true];
+  signature.SignedApplyBatch signature = 7;
 
   // Stable capability IDs required by the final serialized proposal. This is
   // checked after any plan rebuild and before the bytes enter Raft.
-  repeated fixed32 required_capabilities = 10;
+  repeated fixed32 required_capabilities = 8;
 
-  // Exclusive with legacy fields 2 and 9. Reading this envelope is supported;
-  // emitting it on Raft requires a separately validated cluster-wide cutover.
+  // Current RC.7 payload. Producers and same-version replay use this envelope.
   oneof payload {
-    ExecutionBatch batch = 11;
-    SetClusterPolicyProposal set_cluster_policy = 12;
-    common.CapabilityActivation capability_activation = 13;
+    ExecutionBatch batch = 9;
+    SetClusterPolicyProposal set_cluster_policy = 10;
+    common.CapabilityActivation capability_activation = 11;
   }
 }
 
@@ -492,7 +460,7 @@ message Proposal {
 // Order shape: a bytes coverage_bits bitset over ExecutionPlan.attributes
 // + the actual payload. Empty bits mean "no read coverage admitted" —
 // payloads that don't read cache state (EventsSinkUpdate,
-// IdempotencyEviction, ClusterConfig, BackupOrder)
+// IdempotencyEviction, BackupOrder)
 // ship with empty bits.
 message TechnicalUpdate {
   bytes coverage_bits = 1;
@@ -500,11 +468,10 @@ message TechnicalUpdate {
     MirrorSyncUpdate mirror_sync = 2;
     EventsSinkUpdate events_sink = 3;
     IdempotencyEviction idempotency_eviction = 4;
-    common.ClusterConfig cluster_config = 5;
-    BackupOrder backup_order = 6;                          // Full-backup lifecycle
-    bytes audit_key = 8;  // One-time replicated audit key initialization.
-    DrainMarker drain_marker = 9; // Operator-initiated write-admission cutoff.
-    DrainRelease drain_release = 10; // Operator-initiated, Raft-ordered return to admission.
+    BackupOrder backup_order = 5;                          // Full-backup lifecycle
+    bytes audit_key = 6;  // One-time replicated audit key initialization.
+    DrainMarker drain_marker = 7; // Operator-initiated write-admission cutoff.
+    DrainRelease drain_release = 8; // Operator-initiated, Raft-ordered return to admission.
   }
 }
 
@@ -553,17 +520,6 @@ message DrainState {
 // per-destination leased lock (#299) was building toward. Two backups to
 // different destinations run in parallel; two to the same destination are
 // rejected at apply time.
-
-// BackupKind distinguishes the two flavours of backup we support. They
-// share the lifecycle (Start → Progress* → Complete|Fail) but the
-// underlying upload work differs: a full backup ships every checkpoint
-// file once and re-uses unchanged ones across runs; an incremental
-// backup ships log/audit export segments since the last checkpoint.
-enum BackupKind {
-  BACKUP_KIND_UNSPECIFIED = 0;
-  BACKUP_KIND_FULL = 1;
-  BACKUP_KIND_INCREMENTAL = 2;
-}
 
 // BackupJobStatus tracks where a job is in its lifecycle. Only Running is
 // surfaced via the active-jobs map; Complete/Failed move to the history
@@ -626,46 +582,45 @@ message AzureBackupTarget {
 // the new cluster starts with no in-flight jobs and no fake history.
 message BackupJob {
   fixed64 job_id = 1;
-  BackupKind kind = 2;
-  BackupJobStatus status = 3;
-  BackupDestination destination = 4;
-  bytes destination_key = 5;
+  BackupJobStatus status = 2;
+  BackupDestination destination = 3;
+  bytes destination_key = 4;
   // executor_node_id is the node assigned to prepare the checkpoint.
-  uint64 executor_node_id = 6;
+  uint64 executor_node_id = 5;
   // FSM-owned monotonic tick; never the proposer wall clock (#298).
   // Liveness is NOT inferred from progress staleness — see the design
   // note in internal/application/backup/cleanup.go.
-  uint64 started_at_applied_index = 7;
+  uint64 started_at_applied_index = 6;
   // Final upload counters and byte totals. Populated by BackupOrderComplete
   // (the executor knows totals only at the end). Not tracked incrementally
   // through Raft — that would couple FSM bandwidth to upload progress
   // for no functional benefit, since the FSM does not make decisions
   // based on the partial count. The 0xFF generation rotation and the
   // observability dashboards live outside Raft.
-  uint64 files_uploaded = 8;
-  uint64 segments_uploaded = 9;
+  uint64 files_uploaded = 7;
+  uint64 segments_uploaded = 8;
   // Completion fields (only set after Complete/Fail).
-  uint64 completed_at_applied_index = 10;
-  string failure_message = 11;
-  uint64 last_log_sequence = 12;
-  uint64 last_audit_sequence = 13;
-  uint64 last_applied_index = 14;
+  uint64 completed_at_applied_index = 9;
+  string failure_message = 10;
+  uint64 last_log_sequence = 11;
+  uint64 last_audit_sequence = 12;
+  uint64 last_applied_index = 13;
   // Publication intent is durable before the coordinator replaces the S3
   // manifest. A successor leader reconciles it before releasing the slot.
-  BackupPublicationIntent publication_intent = 17;
+  BackupPublicationIntent publication_intent = 14;
   // Provider-specific credentials for a remotely executable backup.
-  BackupCredentials credentials = 18;
-  uint64 total_files = 19;
-  uint64 sst_files = 20;
-  uint64 sst_files_uploaded = 21;
-  int64 total_bytes = 22;
-  int64 bytes_uploaded = 23;
-  int64 sst_bytes_uploaded = 24;
-  int64 sst_bytes = 25;
+  BackupCredentials credentials = 15;
+  uint64 total_files = 16;
+  uint64 sst_files = 17;
+  uint64 sst_files_uploaded = 18;
+  int64 total_bytes = 19;
+  int64 bytes_uploaded = 20;
+  int64 sst_bytes_uploaded = 21;
+  int64 sst_bytes = 22;
   // Only a follower-assigned Start may launch the follower worker. An absent
   // field preserves the released leader-local behavior across upgrades.
-  bool remote_execution = 26;
-  int64 duration_ms = 27;
+  bool remote_execution = 23;
+  int64 duration_ms = 24;
 
   // Backup progress is not tracked through Raft proposals (see cleanup.go);
   // the staleness signal is in-memory leader-local.

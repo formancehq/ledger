@@ -420,13 +420,11 @@ func NewGetDrainStatusRequestListReader(s []*GetDrainStatusRequest) GetDrainStat
 // Call Mutate() to obtain a mutable clone.
 type DrainStatusReader interface {
 	GetLocalNode() uint64
-	GetSupportsDrain() bool
 	GetDrainEpoch() string
 	GetDrainIndex() uint64
 	GetLastPersistedIndex() uint64
 	GetSyncStatus() string
 	GetReleaseIndex() uint64
-	GetSupportsRelease() bool
 	Mutate() *DrainStatus
 }
 
@@ -434,10 +432,6 @@ type drainStatusReadonly DrainStatus
 
 func (r *drainStatusReadonly) GetLocalNode() uint64 {
 	return (*DrainStatus)(r).GetLocalNode()
-}
-
-func (r *drainStatusReadonly) GetSupportsDrain() bool {
-	return (*DrainStatus)(r).GetSupportsDrain()
 }
 
 func (r *drainStatusReadonly) GetDrainEpoch() string {
@@ -458,10 +452,6 @@ func (r *drainStatusReadonly) GetSyncStatus() string {
 
 func (r *drainStatusReadonly) GetReleaseIndex() uint64 {
 	return (*DrainStatus)(r).GetReleaseIndex()
-}
-
-func (r *drainStatusReadonly) GetSupportsRelease() bool {
-	return (*DrainStatus)(r).GetSupportsRelease()
 }
 
 func (r *drainStatusReadonly) Mutate() *DrainStatus {
@@ -881,7 +871,6 @@ type ClusterStateReader interface {
 	GetIndexProgress() IndexProgressReader
 	GetClusterConfig() commonpb.ClusterConfigReader
 	GetNodeVersion() string
-	GetSupportsDrain() bool
 	GetDrainEpoch() string
 	GetDrainIndex() uint64
 	Mutate() *ClusterState
@@ -943,10 +932,6 @@ func (r *clusterStateReadonly) GetClusterConfig() commonpb.ClusterConfigReader {
 
 func (r *clusterStateReadonly) GetNodeVersion() string {
 	return (*ClusterState)(r).GetNodeVersion()
-}
-
-func (r *clusterStateReadonly) GetSupportsDrain() bool {
-	return (*ClusterState)(r).GetSupportsDrain()
 }
 
 func (r *clusterStateReadonly) GetDrainEpoch() string {
@@ -3002,184 +2987,6 @@ func (l backupResponseListReadonly) Range(yield func(int, BackupResponseReader) 
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewBackupResponseListReader(s []*BackupResponse) BackupResponseListReader {
 	return backupResponseListReadonly(s)
-}
-
-// IncrementalBackupRequestReader provides read-only access to IncrementalBackupRequest.
-// Call Mutate() to obtain a mutable clone.
-type IncrementalBackupRequestReader interface {
-	GetBasePath() string
-	GetBucketId() string
-	GetStorage() commonpb.BackupStorageReader
-	Mutate() *IncrementalBackupRequest
-}
-
-type incrementalBackupRequestReadonly IncrementalBackupRequest
-
-func (r *incrementalBackupRequestReadonly) GetBasePath() string {
-	return (*IncrementalBackupRequest)(r).GetBasePath()
-}
-
-func (r *incrementalBackupRequestReadonly) GetBucketId() string {
-	return (*IncrementalBackupRequest)(r).GetBucketId()
-}
-
-func (r *incrementalBackupRequestReadonly) GetStorage() commonpb.BackupStorageReader {
-	v := (*IncrementalBackupRequest)(r).GetStorage()
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (r *incrementalBackupRequestReadonly) Mutate() *IncrementalBackupRequest {
-	return (*IncrementalBackupRequest)(r).CloneVT()
-}
-
-// AsReader returns a read-only view of this IncrementalBackupRequest.
-func (m *IncrementalBackupRequest) AsReader() IncrementalBackupRequestReader {
-	if m == nil {
-		return nil
-	}
-	return (*incrementalBackupRequestReadonly)(m)
-}
-
-// Mutate returns a mutable deep clone of this IncrementalBackupRequest.
-func (m *IncrementalBackupRequest) Mutate() *IncrementalBackupRequest {
-	return m.CloneVT()
-}
-
-// IncrementalBackupRequestListReader provides read-only iteration over []*IncrementalBackupRequest.
-type IncrementalBackupRequestListReader interface {
-	Len() int
-	Get(i int) IncrementalBackupRequestReader
-	Range(yield func(int, IncrementalBackupRequestReader) bool)
-}
-
-type incrementalBackupRequestListReadonly []*IncrementalBackupRequest
-
-func (l incrementalBackupRequestListReadonly) Len() int { return len(l) }
-
-func (l incrementalBackupRequestListReadonly) Get(i int) IncrementalBackupRequestReader {
-	v := l[i]
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (l incrementalBackupRequestListReadonly) Range(yield func(int, IncrementalBackupRequestReader) bool) {
-	for i, v := range l {
-		var r IncrementalBackupRequestReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(i, r) {
-			return
-		}
-	}
-}
-
-// NewIncrementalBackupRequestListReader wraps s for read-only iteration. The returned
-// view aliases the underlying slice; do not mutate s afterwards.
-func NewIncrementalBackupRequestListReader(s []*IncrementalBackupRequest) IncrementalBackupRequestListReader {
-	return incrementalBackupRequestListReadonly(s)
-}
-
-// IncrementalBackupResponseReader provides read-only access to IncrementalBackupResponse.
-// Call Mutate() to obtain a mutable clone.
-type IncrementalBackupResponseReader interface {
-	GetLogEntriesExported() uint64
-	GetAuditEntriesExported() uint64
-	GetSegmentsUploaded() uint32
-	GetDurationMs() int64
-	GetLastLogSequence() uint64
-	GetLastAuditSequence() uint64
-	GetOrphansDeleted() uint32
-	Mutate() *IncrementalBackupResponse
-}
-
-type incrementalBackupResponseReadonly IncrementalBackupResponse
-
-func (r *incrementalBackupResponseReadonly) GetLogEntriesExported() uint64 {
-	return (*IncrementalBackupResponse)(r).GetLogEntriesExported()
-}
-
-func (r *incrementalBackupResponseReadonly) GetAuditEntriesExported() uint64 {
-	return (*IncrementalBackupResponse)(r).GetAuditEntriesExported()
-}
-
-func (r *incrementalBackupResponseReadonly) GetSegmentsUploaded() uint32 {
-	return (*IncrementalBackupResponse)(r).GetSegmentsUploaded()
-}
-
-func (r *incrementalBackupResponseReadonly) GetDurationMs() int64 {
-	return (*IncrementalBackupResponse)(r).GetDurationMs()
-}
-
-func (r *incrementalBackupResponseReadonly) GetLastLogSequence() uint64 {
-	return (*IncrementalBackupResponse)(r).GetLastLogSequence()
-}
-
-func (r *incrementalBackupResponseReadonly) GetLastAuditSequence() uint64 {
-	return (*IncrementalBackupResponse)(r).GetLastAuditSequence()
-}
-
-func (r *incrementalBackupResponseReadonly) GetOrphansDeleted() uint32 {
-	return (*IncrementalBackupResponse)(r).GetOrphansDeleted()
-}
-
-func (r *incrementalBackupResponseReadonly) Mutate() *IncrementalBackupResponse {
-	return (*IncrementalBackupResponse)(r).CloneVT()
-}
-
-// AsReader returns a read-only view of this IncrementalBackupResponse.
-func (m *IncrementalBackupResponse) AsReader() IncrementalBackupResponseReader {
-	if m == nil {
-		return nil
-	}
-	return (*incrementalBackupResponseReadonly)(m)
-}
-
-// Mutate returns a mutable deep clone of this IncrementalBackupResponse.
-func (m *IncrementalBackupResponse) Mutate() *IncrementalBackupResponse {
-	return m.CloneVT()
-}
-
-// IncrementalBackupResponseListReader provides read-only iteration over []*IncrementalBackupResponse.
-type IncrementalBackupResponseListReader interface {
-	Len() int
-	Get(i int) IncrementalBackupResponseReader
-	Range(yield func(int, IncrementalBackupResponseReader) bool)
-}
-
-type incrementalBackupResponseListReadonly []*IncrementalBackupResponse
-
-func (l incrementalBackupResponseListReadonly) Len() int { return len(l) }
-
-func (l incrementalBackupResponseListReadonly) Get(i int) IncrementalBackupResponseReader {
-	v := l[i]
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (l incrementalBackupResponseListReadonly) Range(yield func(int, IncrementalBackupResponseReader) bool) {
-	for i, v := range l {
-		var r IncrementalBackupResponseReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(i, r) {
-			return
-		}
-	}
-}
-
-// NewIncrementalBackupResponseListReader wraps s for read-only iteration. The returned
-// view aliases the underlying slice; do not mutate s afterwards.
-func NewIncrementalBackupResponseListReader(s []*IncrementalBackupResponse) IncrementalBackupResponseListReader {
-	return incrementalBackupResponseListReadonly(s)
 }
 
 // CompactPrimaryRequestReader provides read-only access to CompactPrimaryRequest.

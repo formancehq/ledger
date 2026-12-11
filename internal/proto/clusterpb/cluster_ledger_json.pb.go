@@ -67,22 +67,18 @@ func (x *GetDrainStatusRequest) MarshalJSON() ([]byte, error) {
 func (x *DrainStatus) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		LocalNode          uint64 `json:"localNode"`
-		SupportsDrain      bool   `json:"supportsDrain"`
 		DrainEpoch         string `json:"drainEpoch"`
 		DrainIndex         uint64 `json:"drainIndex"`
 		LastPersistedIndex uint64 `json:"lastPersistedIndex"`
 		SyncStatus         string `json:"syncStatus"`
 		ReleaseIndex       uint64 `json:"releaseIndex"`
-		SupportsRelease    bool   `json:"supportsRelease"`
 	}{
 		LocalNode:          x.LocalNode,
-		SupportsDrain:      x.SupportsDrain,
 		DrainEpoch:         x.DrainEpoch,
 		DrainIndex:         x.DrainIndex,
 		LastPersistedIndex: x.LastPersistedIndex,
 		SyncStatus:         x.SyncStatus,
 		ReleaseIndex:       x.ReleaseIndex,
-		SupportsRelease:    x.SupportsRelease,
 	})
 }
 
@@ -171,7 +167,6 @@ func (x *ClusterState) MarshalJSON() ([]byte, error) {
 		IndexProgress   any    `json:"indexProgress,omitempty,omitzero"`
 		ClusterConfig   any    `json:"clusterConfig,omitempty,omitzero"`
 		NodeVersion     string `json:"nodeVersion"`
-		SupportsDrain   bool   `json:"supportsDrain"`
 		DrainEpoch      string `json:"drainEpoch"`
 		DrainIndex      uint64 `json:"drainIndex"`
 	}{
@@ -190,7 +185,6 @@ func (x *ClusterState) MarshalJSON() ([]byte, error) {
 		IndexProgress:   x.IndexProgress,
 		ClusterConfig:   x.ClusterConfig,
 		NodeVersion:     x.NodeVersion,
-		SupportsDrain:   x.SupportsDrain,
 		DrainEpoch:      x.DrainEpoch,
 		DrainIndex:      x.DrainIndex,
 	})
@@ -509,38 +503,6 @@ func (x *BackupResponse) MarshalJSON() ([]byte, error) {
 		LastAuditSequence: x.LastAuditSequence,
 		LastAppliedIndex:  x.LastAppliedIndex,
 		OrphansDeleted:    x.OrphansDeleted,
-	})
-}
-
-func (x *IncrementalBackupRequest) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(struct {
-		BasePath string `json:"basePath"`
-		BucketId string `json:"bucketId"`
-		Storage  any    `json:"storage,omitempty,omitzero"`
-	}{
-		BasePath: x.BasePath,
-		BucketId: x.BucketId,
-		Storage:  x.Storage,
-	})
-}
-
-func (x *IncrementalBackupResponse) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(struct {
-		LogEntriesExported   uint64 `json:"logEntriesExported"`
-		AuditEntriesExported uint64 `json:"auditEntriesExported"`
-		SegmentsUploaded     uint32 `json:"segmentsUploaded"`
-		DurationMs           int64  `json:"durationMs"`
-		LastLogSequence      uint64 `json:"lastLogSequence"`
-		LastAuditSequence    uint64 `json:"lastAuditSequence"`
-		OrphansDeleted       uint32 `json:"orphansDeleted"`
-	}{
-		LogEntriesExported:   x.LogEntriesExported,
-		AuditEntriesExported: x.AuditEntriesExported,
-		SegmentsUploaded:     x.SegmentsUploaded,
-		DurationMs:           x.DurationMs,
-		LastLogSequence:      x.LastLogSequence,
-		LastAuditSequence:    x.LastAuditSequence,
-		OrphansDeleted:       x.OrphansDeleted,
 	})
 }
 

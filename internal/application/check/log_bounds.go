@@ -66,19 +66,6 @@ import (
 // of this fold, because FSMState.NextSequenceID is seeded at 1 and
 // observeSuccess pins the first audited range's minimum at 1.
 //
-// RECONCILIATION with replay.ProposalBoundaryTracker
-// (internal/domain/replay/replay.go), whose comment states that audit ranges
-// "may include idempotent references to older logs". That reads as a
-// counter-example to the premise, and it is not one. AuditSuccess.{min, max}
-// are computed over FRESHLY CREATED logs only; what could point back at an
-// older log was a legacy pre-f9ee1e829 per-order REFERENCE item, never the
-// entry's success range — see the signing-fold comment in checker.go, which
-// filters those items out through this very [min, max] window. The
-// v3.0.0-rc.1 baseline contains no such entry; later releases must preserve
-// or migrate its audit history. The tracker's tolerance is defensiveness on
-// the ITEM side,
-// not a statement that a success range can reach backwards.
-//
 // The expectation is never seeded from the log stream under test — that is the
 // same rule signingVerifier follows, and here it is
 // what makes a missing tail visible at all.
@@ -133,10 +120,7 @@ func (v *logBoundsVerifier) markIncomplete(reason string) {
 //
 // Entries with min == max == 0 carry no freshly created log: every order in the
 // proposal took the no-log outcome in ProcessOrders (payload == nil, err ==
-// nil) — today an idempotent mirror replay
-// (internal/domain/processing/processor_mirror.go) or a SetClusterPolicy
-// re-proposal at the applied revision
-// (internal/domain/processing/processor_cluster_policy.go). They are ignored:
+// nil), such as an idempotent mirror replay. They are ignored:
 // they neither advance nor interrupt the interval. This is NOT the
 // proposal-level idempotency-key replay, which returns before running the
 // pipeline and writes no audit entry at all (see the header). An entry with min
@@ -182,6 +166,14 @@ func (v *logBoundsVerifier) observeSuccess(entry *auditpb.AuditEntry, items []*a
 	// minSeq <= maxSeq holds here, so maxSeq == 0 implies minSeq == 0: the
 	// genuinely log-less success.
 	if maxSeq == 0 {
+		for _, item := range items {
+			if seq := item.GetLogSequence(); seq != 0 {
+				v.markIncomplete(outOfRangeAuditItem(entry, minSeq, maxSeq, seq))
+
+				break
+			}
+		}
+
 		return
 	}
 
@@ -217,26 +209,8 @@ func (v *logBoundsVerifier) observeSuccess(entry *auditpb.AuditEntry, items []*a
 // items at all makes four unaudited Log rows read as audited, and the whole
 // pass reports nothing.
 //
-// WHAT AGREEMENT MEANS. buildAuditItems (internal/infra/state/audit.go) emits
-// one item per order, carrying that order's fresh CreatedLog sequence, so on
-// every current writer the positive item sequences inside [min, max] are
-// exactly {min, ..., max}, each once. The check is stated over the DISTINCT
-// in-range values rather than over the items themselves, which is what keeps
-// it from firing on the three legitimate shapes that are not one-item-per-
-// position:
-//
-//   - item.LogSequence == 0, the no-log outcome inside an otherwise
-//     log-producing proposal (ProcessOrders skips the log slot). Out of range,
-//     so it never counts against coverage — which is also why OrderCount is
-//     NOT compared to the number of positive items.
-//   - item.LogSequence < min, a legacy pre-f9ee1e829 per-order REFERENCE item
-//     pointing back at a log an earlier entry already accounted for. Out of
-//     range, and filtered on the same [min, max] window collectExpectedSkippable
-//     and the signing fold use.
-//   - two items sharing one in-range sequence, which the nextTxID and signing
-//     folds already tolerate (see foldedLogSeqs in checker.go). Deduplicated
-//     here for the same reason.
-//
+// A current writer assigns exactly one item to each fresh log. An item with
+// sequence zero had no log. Positive sequences must be in range and unique.
 // The range is never walked. A forged entry can declare 1..MaxUint64, and
 // enumerating that to find the first hole would hang the audit fold; the walk
 // below is over the items, so its cost is bounded by rows that actually exist.
@@ -249,15 +223,22 @@ func rangeItemCoverage(entry *auditpb.AuditEntry, items []*auditpb.AuditItem, mi
 
 	for _, item := range items {
 		logSeq := item.GetLogSequence()
-		if logSeq < minSeq || logSeq > maxSeq {
+		if logSeq == 0 {
 			continue
+		}
+		if logSeq < minSeq || logSeq > maxSeq {
+			return outOfRangeAuditItem(entry, minSeq, maxSeq, logSeq)
 		}
 
 		inRange = append(inRange, logSeq)
 	}
 
 	slices.Sort(inRange)
-	inRange = slices.Compact(inRange)
+	for i := 1; i < len(inRange); i++ {
+		if inRange[i] == inRange[i-1] {
+			return fmt.Sprintf("invariant: audit entry %d has duplicate item log sequence %d; the expected log bound cannot be derived", entry.GetSequence(), inRange[i])
+		}
+	}
 
 	if uint64(len(inRange)) == width {
 		return ""
@@ -374,4 +355,8 @@ func (v *logBoundsVerifier) compare(observed storedLogObservations, callback fun
 				first, observed.highestKey, v.expectedMax, observed.highestKey, observed.rowsAboveBound),
 			first, "", "", ""))
 	}
+}
+
+func outOfRangeAuditItem(entry *auditpb.AuditEntry, minSeq, maxSeq, seq uint64) string {
+	return fmt.Sprintf("invariant: audit entry %d has item log sequence %d outside its log range %d..%d; the expected log bound cannot be derived", entry.GetSequence(), seq, minSeq, maxSeq)
 }

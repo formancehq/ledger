@@ -2,7 +2,6 @@ package processing
 
 import (
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -19,7 +18,7 @@ func processRegisterSigningKey(order *raftcmdpb.RegisterSigningKeyOrder, ctx *Co
 			return nil, err
 		}
 	}
-	if ctx.hasCapability(capabilities.StrictSigningKeyCreate) && ctx.Scope.HasSigningKey(order.GetKeyId()) {
+	if ctx.Scope.HasSigningKey(order.GetKeyId()) {
 		return nil, &domain.ErrSigningKeyAlreadyExists{KeyID: order.GetKeyId()}
 	}
 
@@ -53,8 +52,9 @@ func processRevokeSigningKey(order *raftcmdpb.RevokeSigningKeyOrder, ctx *Contex
 		// rather than defensive: nothing validates that the parent graph stays
 		// acyclic. processRegisterSigningKey shape-checks the two key IDs and
 		// nothing else — it never verifies that the parent exists — and
-		// registration is an upsert, so "register a under b" followed by
-		// "register b under a" is accepted end to end. Without the set a cascade
+		// a key can name a parent that is registered later, so "register a under
+		// b" followed by "register b under a" is accepted end to end. Without
+		// the set a cascade
 		// revoke of either alternates between them forever, with `cascaded`
 		// growing unbounded. That hang would sit in the Raft apply path, so it
 		// would wedge every replica at once and, the order being committed,

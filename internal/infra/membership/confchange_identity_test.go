@@ -13,7 +13,7 @@ import (
 
 func TestWriteConfChangeAllowsRegistrationBeforeInitialPolicy(t *testing.T) {
 	m := newTestMembership(t)
-	m.capabilityPolicyProvider = func() (*commonpb.ClusterPolicy, error) {
+	m.capabilityPolicyProvider = func() (*commonpb.CapabilityState, error) {
 		return nil, nil
 	}
 
@@ -37,7 +37,7 @@ func TestWriteConfChangeAllowsRegistrationBeforeInitialPolicy(t *testing.T) {
 
 func TestWriteConfChangeFailsClosedOnPolicyReadError(t *testing.T) {
 	m := newTestMembership(t)
-	m.capabilityPolicyProvider = func() (*commonpb.ClusterPolicy, error) {
+	m.capabilityPolicyProvider = func() (*commonpb.CapabilityState, error) {
 		return nil, errors.New("pebble unavailable")
 	}
 
@@ -73,9 +73,9 @@ func TestValidateCapabilityEvidenceRequiresActiveCapabilities(t *testing.T) {
 func TestValidateTransitionEvidenceReadsCommittedPolicyBeforeCachedGate(t *testing.T) {
 	m := newTestMembership(t)
 	m.requiredCapabilities = nil // simulate the post-commit cache update window
-	m.capabilityPolicyProvider = func() (*commonpb.ClusterPolicy, error) {
-		return &commonpb.ClusterPolicy{
-			CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}},
+	m.capabilityPolicyProvider = func() (*commonpb.CapabilityState, error) {
+		return &commonpb.CapabilityState{
+			Activations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}},
 		}, nil
 	}
 
@@ -88,9 +88,9 @@ func TestValidateTransitionEvidenceReadsCommittedPolicyBeforeCachedGate(t *testi
 
 func TestWriteConfChangeRejectsCapabilitiesMissingFromCommittedPolicy(t *testing.T) {
 	m := newTestMembership(t)
-	m.capabilityPolicyProvider = func() (*commonpb.ClusterPolicy, error) {
-		return &commonpb.ClusterPolicy{
-			CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}},
+	m.capabilityPolicyProvider = func() (*commonpb.CapabilityState, error) {
+		return &commonpb.CapabilityState{
+			Activations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}},
 		}, nil
 	}
 
@@ -161,12 +161,12 @@ func TestActiveCapabilityFencesMembershipRegistration(t *testing.T) {
 		for _, source := range []string{"committed provider", "effective apply policy"} {
 			t.Run(kind.String()+"/"+source, func(t *testing.T) {
 				t.Parallel()
-				policy := &commonpb.ClusterPolicy{
-					CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}},
+				policy := &commonpb.CapabilityState{
+					Activations: []*commonpb.CapabilityActivation{{Id: 7, Active: true}},
 				}
 				member := newTestMembership(t)
 				member.requiredCapabilities = nil
-				member.capabilityPolicyProvider = func() (*commonpb.ClusterPolicy, error) {
+				member.capabilityPolicyProvider = func() (*commonpb.CapabilityState, error) {
 					if source == "committed provider" {
 						return policy, nil
 					}

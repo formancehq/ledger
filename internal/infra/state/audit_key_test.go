@@ -22,9 +22,10 @@ func TestAuditKeyInitializationFirstCommitWinsAndSurvivesRecovery(t *testing.T) 
 	first := []byte("fedcba9876543210fedcba9876543210")
 	second := []byte("abcdef0123456789abcdef0123456789")
 	for i, key := range [][]byte{first, second} {
-		proposal := &raftcmdpb.Proposal{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
-			Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: key},
-		}}}
+		proposal := &raftcmdpb.Proposal{
+			Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
+				Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: key},
+			}}}}}
 		_, err := machine.ApplyEntries(context.Background(), store, makeEntry(t, uint64(i+1), proposal))
 		require.NoError(t, err)
 	}
@@ -48,9 +49,10 @@ func TestAuditKeySameCommittedProposalOnTwoNodes(t *testing.T) {
 		require.NoError(t, clearBatch.Commit())
 		machine.State.AuditKey = ""
 		machine.State.HashGenerator = nil
-		proposal := &raftcmdpb.Proposal{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
-			Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: key},
-		}}}
+		proposal := &raftcmdpb.Proposal{
+			Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{TechnicalUpdates: []*raftcmdpb.TechnicalUpdate{{
+				Kind: &raftcmdpb.TechnicalUpdate_AuditKey{AuditKey: key},
+			}}}}}
 		_, err := machine.ApplyEntries(context.Background(), store, makeEntry(t, 1, proposal))
 		require.NoError(t, err)
 		stored, err := query.ReadAuditKey(store)

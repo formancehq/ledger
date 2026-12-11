@@ -58,9 +58,10 @@ func TestValidateCheckpointEntryPositions(t *testing.T) {
 	apply := func(t *testing.T, idx uint64) *raftpb.Entry {
 		t.Helper()
 		cmd := &raftcmdpb.Proposal{
-			Id:     idx,
-			Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{}}}}}},
+			Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "l", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{}}}}}}}},
+			Id:      idx,
 		}
+		sealProposal(cmd)
 		data, err := cmd.MarshalVT()
 		require.NoError(t, err)
 
@@ -69,15 +70,16 @@ func TestValidateCheckpointEntryPositions(t *testing.T) {
 	chkpt := func(t *testing.T, idx uint64) *raftpb.Entry {
 		t.Helper()
 		cmd := &raftcmdpb.Proposal{
-			Id: idx,
-			Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_SystemScoped{
+			Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_SystemScoped{
 				SystemScoped: &raftcmdpb.SystemScopedOrder{
 					Payload: &raftcmdpb.SystemScopedOrder_CreateQueryCheckpoint{
 						CreateQueryCheckpoint: &raftcmdpb.CreateQueryCheckpointOrder{},
 					},
 				},
-			}}},
+			}}}}},
+			Id: idx,
 		}
+		sealProposal(cmd)
 		data, err := cmd.MarshalVT()
 		require.NoError(t, err)
 
@@ -133,7 +135,10 @@ func TestProposalRequiresCheckpoint(t *testing.T) {
 	}}
 
 	require.False(t, ProposalRequiresCheckpoint(&raftcmdpb.Proposal{}))
-	require.False(t, ProposalRequiresCheckpoint(&raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{apply}}))
-	require.True(t, ProposalRequiresCheckpoint(&raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{apply, chkpt}}))
-	require.True(t, ProposalRequiresCheckpoint(&raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{chkpt}}))
+	require.False(t, ProposalRequiresCheckpoint(sealProposal(&raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{apply}}}})))
+	require.True(t, ProposalRequiresCheckpoint(sealProposal(&raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{apply, chkpt}}}})))
+	require.True(t, ProposalRequiresCheckpoint(sealProposal(&raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{chkpt}}}})))
 }

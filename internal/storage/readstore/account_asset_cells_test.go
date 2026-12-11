@@ -7,10 +7,6 @@ import (
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/stretchr/testify/require"
 
-	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
-
-	"github.com/formancehq/ledger/v3/internal/domain/indexes"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
@@ -147,91 +143,4 @@ func TestAccountAssetColorlessGroupFails(t *testing.T) {
 	require.False(t, rev.Next())
 	require.ErrorContains(t, rev.Err(), "malformed account-asset event group")
 	rev.Close()
-}
-
-// Opening a read store brings it to the per-cell format: a new store only gets
-// the marker, and a store from before the format has its zone cleared and its
-// live account-asset indexes returned to an initial build at a fresh version.
-func TestNewUpgradesAccountAssetFormat(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	open := func() *Store {
-		s, err := New(dir, logging.NopZap(), DefaultConfig())
-		require.NoError(t, err)
-
-		return s
-	}
-	requireMarked := func(s *Store) {
-		t.Helper()
-		format, marked, err := ReadAccountAssetFormat(s.DB())
-		require.NoError(t, err)
-		require.True(t, marked)
-		require.Equal(t, AccountAssetFormatCells, format)
-	}
-
-	s := open()
-	requireMarked(s)
-
-	asset := indexes.Canonical(indexes.AccountBuiltinID(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET))
-	other := indexes.Canonical(indexes.MetadataID(commonpb.TargetType_TARGET_TYPE_ACCOUNT, "role"))
-	cursor := BackfillBuiltinKey("live", BackfillKindAcctBuiltin, byte(commonpb.AccountBuiltinIndex_ACCT_BUILTIN_INDEX_ASSET))
-	legacy := dal.NewKeyBuilder().PutByte(PrefixAccountByAsset).PutLedgerNameFixed("live").
-		PutStringNull("USD").PutByte(2).PutStringNull("alice").PutUint64(1).PutByte(IndexEventAdd).Build()
-	ready := IndexVersionState{CurrentVersion: 3, HighWater: 3}
-	tombstone := IndexVersionState{HighWater: 4}
-
-	seed := s.NewBatch()
-	require.NoError(t, seed.DeleteKey(AccountAssetFormatKey()))
-	require.NoError(t, seed.SetBytes(legacy, nil))
-	require.NoError(t, s.WriteIndexVersionState(seed, "live", asset, ready))
-	require.NoError(t, s.WriteIndexVersionState(seed, "live", other, ready))
-	require.NoError(t, s.WriteIndexVersionState(seed, "dropped", asset, tombstone))
-	require.NoError(t, s.WriteBackfillProgress(seed, cursor, 6))
-	require.NoError(t, seed.Commit())
-	// The read store runs without a WAL: only flushed writes survive Close.
-	require.NoError(t, s.DB().Flush())
-	require.NoError(t, s.Close())
-
-	requireUpgraded := func(s *Store) {
-		t.Helper()
-		requireMarked(s)
-		_, closer, err := s.DB().Get(legacy)
-		require.ErrorIs(t, err, pebble.ErrNotFound)
-		if closer != nil {
-			require.NoError(t, closer.Close())
-		}
-		_, hasCursor := s.ReadBackfillProgress(cursor)
-		require.False(t, hasCursor)
-
-		state, ok, err := s.ReadIndexVersionState("live", asset)
-		require.NoError(t, err)
-		require.True(t, ok)
-		require.Equal(t, uint32(4), state.PendingVersion)
-		require.Equal(t, uint32(4), state.HighWater)
-		require.Zero(t, state.CurrentVersion)
-		require.Zero(t, state.PreviousVersion)
-		require.Zero(t, state.ActivationSequence)
-
-		state, ok, err = s.ReadIndexVersionState("live", other)
-		require.NoError(t, err)
-		require.True(t, ok)
-		require.Equal(t, ready.CurrentVersion, state.CurrentVersion)
-		require.Zero(t, state.PendingVersion)
-
-		state, ok, err = s.ReadIndexVersionState("dropped", asset)
-		require.NoError(t, err)
-		require.True(t, ok)
-		require.True(t, state.Tombstoned())
-		require.Equal(t, tombstone.HighWater, state.HighWater)
-	}
-
-	s = open()
-	requireUpgraded(s)
-	require.NoError(t, s.DB().Flush())
-	require.NoError(t, s.Close())
-
-	// A second open finds the marker and allocates no further version.
-	s = open()
-	defer func() { require.NoError(t, s.Close()) }()
-	requireUpgraded(s)
 }

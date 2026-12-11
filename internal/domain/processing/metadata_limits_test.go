@@ -178,7 +178,7 @@ func TestProcessSetClusterPolicy_RejectsMissingMetadataLimits(t *testing.T) {
 			policy := withMetadataLimits(&commonpb.ClusterPolicy{Revision: 3, QueryCheckpointLimit: 1})
 			tc.mutate(policy)
 
-			_, procErr := processor.ProcessOrder(clusterPolicyOrder(policy), mockStore)
+			procErr := processor.ProcessClusterPolicy(&raftcmdpb.SetClusterPolicyProposal{Policy: policy}, mockFactory(mockStore))
 			require.NotNil(t, procErr)
 			require.Equal(t, domain.ErrReasonClusterPolicyInvalid, procErr.Reason())
 			require.Contains(t, procErr.Error(), "metadata_max_")
@@ -212,7 +212,7 @@ func TestProcessSetClusterPolicy_RejectsInconsistentMetadataLimits(t *testing.T)
 			policy := withMetadataLimits(&commonpb.ClusterPolicy{Revision: 3, QueryCheckpointLimit: 1})
 			tc.mutate(policy)
 
-			_, procErr := processor.ProcessOrder(clusterPolicyOrder(policy), mockStore)
+			procErr := processor.ProcessClusterPolicy(&raftcmdpb.SetClusterPolicyProposal{Policy: policy}, mockFactory(mockStore))
 			require.NotNil(t, procErr)
 			require.Equal(t, domain.ErrReasonClusterPolicyInvalid, procErr.Reason())
 			require.Contains(t, procErr.Error(), "must satisfy")

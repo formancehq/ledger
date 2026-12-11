@@ -3,6 +3,7 @@ package backup
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -222,8 +223,8 @@ func TestPruneOrphans_DeletesUnexpectedKeysAndKeepsExpected(t *testing.T) {
 	require.Equal(t, []string{"p/orphan"}, deleted)
 }
 
-// TestPruneOrphans_EmptyExpectedDeletesAll verifies that a chain-owned
-// checkpoint object is removed when none are expected.
+// TestPruneOrphans_EmptyExpectedDeletesAll verifies that an empty expected set
+// deletes every object listed under the selected prefix.
 func TestPruneOrphans_EmptyExpectedDeletesAll(t *testing.T) {
 	t.Parallel()
 
@@ -271,11 +272,9 @@ func TestPruneOrphans_ContinuesOnIndividualDeleteError(t *testing.T) {
 	require.Equal(t, []string{"p/a", "p/c"}, deleted)
 }
 
-// TestRunBackup_InvokesPruneForBothPrefixes verifies the wiring: a full
-// backup must run the prune step against both data/ and exports/ — the
-// authority for "what is the right prefix" lives in RunBackup, not in the
-// pruneOrphans unit.
-func TestRunBackup_InvokesPruneForBothPrefixes(t *testing.T) {
+// TestRunBackup_InvokesCheckpointPrune verifies that a full backup lists the
+// checkpoint prefix for its post-manifest prune. RunBackup selects this prefix.
+func TestRunBackup_InvokesCheckpointPrune(t *testing.T) {
 	t.Parallel()
 
 	const bucketID = "bucket"
@@ -284,7 +283,7 @@ func TestRunBackup_InvokesPruneForBothPrefixes(t *testing.T) {
 	storage := NewMockStorage(gomock.NewController(t))
 
 	// Manifest reads return not-found (first run); puts and deletes are
-	// absorbed; ListFiles returns nothing under both expected prefixes.
+	// absorbed; ListFiles returns nothing under the checkpoint prefix.
 	storage.EXPECT().GetFile(gomock.Any(), gomock.Any()).Return(nil, ErrFileNotFound).AnyTimes()
 	storage.EXPECT().PutFile(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 		DoAndReturn(func(_ context.Context, _ string, data io.Reader, _ int64) error {
@@ -405,6 +404,69 @@ func TestRunBackup_ClassifiesStaleVsOrphanDeletions(t *testing.T) {
 	// miscounted as a stale file.
 	_, err = storage.GetFile(context.Background(), orphanKey)
 	require.ErrorIs(t, err, ErrFileNotFound, "the orphan must have been pruned")
+}
+
+// Old backup destinations are refused without replacing the manifest or
+// pruning any remote objects, including orphaned exports.
+func TestRunBackup_RefusesOldManifestWithoutRemoteMutation(t *testing.T) {
+	t.Parallel()
+
+	const bucketID = "bucket"
+
+	store := newBackupTestStore(t)
+
+	seed := store.OpenWriteSession()
+	require.NoError(t, seed.SetProto(coldLogKey(1), createLedgerLog(1, "ledger", 1)))
+	require.NoError(t, seed.SetProto(coldAuditKey(1), auditSuccess(1, 1, 1)))
+	require.NoError(t, seed.Commit())
+	require.NoError(t, store.Flush())
+
+	storage := newInMemoryBackupStorage()
+
+	// 1. Full backup — baseline checkpoint, no exports.
+	_, err := RunBackup(context.Background(), logging.Testing(), store, storage, bucketID, "bk-1")
+	require.NoError(t, err)
+
+	// 2. Simulate an old RC manifest and its one referenced export object.
+	incManifest, err := ReadManifest(context.Background(), storage, ManifestKey(bucketID))
+	require.NoError(t, err)
+	legacyExport := bucketID + "/exports/logs-00000000000000000002-00000000000000000010-00000.bin"
+	legacyManifest, err := json.Marshal(struct {
+		FormatVersion uint32              `json:"formatVersion"`
+		Checkpoint    *CheckpointManifest `json:"checkpoint"`
+		Exports       json.RawMessage     `json:"exports"`
+	}{FormatVersion: 1, Checkpoint: incManifest.Checkpoint, Exports: json.RawMessage(`[{"type":"log"}]`)})
+	require.NoError(t, err)
+	require.NoError(t, storage.PutFile(context.Background(), legacyExport, bytes.NewReader([]byte("legacy")), 6))
+	require.NoError(t, storage.PutFile(t.Context(), ManifestKey(bucketID), bytes.NewReader(legacyManifest), int64(len(legacyManifest))))
+
+	// 3. Inject an old-format export object that no manifest references.
+	orphanExport := bucketID + "/exports/logs-00000000000000900000-00000000000000900001-00000.bin"
+	require.NoError(t, storage.PutFile(context.Background(), orphanExport,
+		bytes.NewReader([]byte("garbage")), int64(len("garbage"))))
+
+	// 4. Mutate + compact so a backup would otherwise replace the manifest.
+	mutate := store.OpenWriteSession()
+	for seq := uint64(11); seq <= 30; seq++ {
+		require.NoError(t, mutate.SetProto(coldLogKey(seq), createLedgerLog(seq, "ledger", uint32(seq))))
+	}
+	require.NoError(t, mutate.Commit())
+	require.NoError(t, store.CompactAll())
+
+	_, err = RunBackup(context.Background(), logging.Testing(), store, storage, bucketID, "bk-3")
+	require.ErrorContains(t, err, "unknown field")
+
+	current, err := storage.GetFile(t.Context(), ManifestKey(bucketID))
+	require.NoError(t, err)
+	currentBytes, err := io.ReadAll(current)
+	require.NoError(t, err)
+	require.NoError(t, current.Close())
+	require.Equal(t, legacyManifest, currentBytes)
+
+	_, err = storage.GetFile(context.Background(), orphanExport)
+	require.NoError(t, err, "incompatible destination objects must be left intact")
+	_, err = storage.GetFile(context.Background(), legacyExport)
+	require.NoError(t, err)
 }
 
 // inMemoryBackupStorage is a fully-functional in-memory Storage implementation

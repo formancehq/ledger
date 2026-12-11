@@ -78,6 +78,8 @@ type Scope interface {
 	// policy after the handler has validated its revision.
 	GetClusterPolicy() *commonpb.ClusterPolicy
 	SetClusterPolicy(policy *commonpb.ClusterPolicy)
+	GetCapabilityState() *commonpb.CapabilityState
+	SetCapabilityState(state *commonpb.CapabilityState)
 
 	// Events sink reads (writes moved to the WriteSet sink via Absorb).
 	GetSinkConfig(name string) (commonpb.SinkConfigReader, error)

@@ -144,13 +144,6 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		}
 	}
 
-	incrementalBackupRequest := func() *clusterpb.IncrementalBackupRequest {
-		return &clusterpb.IncrementalBackupRequest{
-			Storage:  s3Storage(),
-			BucketId: "test-cluster",
-		}
-	}
-
 	It("should create a full backup on S3 with checkpoint manifest", func() {
 		// Create a ledger with data
 		_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction("s3-backup-test", nil)))
@@ -232,32 +225,6 @@ var _ = Describe("S3 Backup", Ordered, func() {
 		for _, cf := range manifestAfter.Checkpoint.Files {
 			Expect(backupS3ObjectExists(ctx, s3Client, cf.Key)).To(BeTrue(),
 				"S3 object %s should exist after backup", cf.Key)
-		}
-	})
-
-	It("should make the deprecated incremental RPC publish a checkpoint", func() {
-		manifestBefore, err := readS3BackupManifest(ctx, s3Client)
-		Expect(err).To(Succeed())
-		Expect(manifestBefore.Checkpoint).NotTo(BeNil())
-		beforeLog := manifestBefore.Checkpoint.LastLogSequence
-		beforeAudit := manifestBefore.Checkpoint.LastAuditSequence
-
-		_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("", actions.CreateForceTransactionAction("s3-backup-test",
-			[]*commonpb.Posting{actions.NewPosting("world", "users:charlie", big.NewInt(500), "GBP")}, nil)))
-		Expect(err).To(Succeed())
-		response, err := clusterClient.IncrementalBackup(ctx, incrementalBackupRequest())
-		Expect(err).To(Succeed())
-		Expect(response.GetSegmentsUploaded()).To(BeZero())
-		Expect(response.GetLastLogSequence()).To(BeNumerically(">", beforeLog))
-		Expect(response.GetLastAuditSequence()).To(BeNumerically(">", beforeAudit))
-		manifest, err := readS3BackupManifest(ctx, s3Client)
-		Expect(err).To(Succeed())
-		Expect(manifest.FormatVersion).To(Equal(backup.ManifestFormatVersion))
-		Expect(manifest.Checkpoint.Files).NotTo(BeEmpty())
-		Expect(manifest.Checkpoint.LastLogSequence).To(Equal(response.GetLastLogSequence()))
-		Expect(manifest.Checkpoint.LastAuditSequence).To(Equal(response.GetLastAuditSequence()))
-		for _, file := range manifest.Checkpoint.Files {
-			Expect(backupS3ObjectExists(ctx, s3Client, file.Key)).To(BeTrue())
 		}
 	})
 })

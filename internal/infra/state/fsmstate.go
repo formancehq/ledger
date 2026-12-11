@@ -78,6 +78,8 @@ type FSMState struct {
 	// backups. Never nil: NewFSMState seeds the revision-0 default so the apply
 	// path and the readiness gate can read it before any policy is committed.
 	ClusterPolicy *commonpb.ClusterPolicy
+	// CapabilityState is independently replicated and does not consume a policy revision.
+	CapabilityState *commonpb.CapabilityState
 
 	// AuditKey is the once-committed secret shared by Raft replicas and
 	// restored with the audit history. Empty only before initialization.
@@ -93,6 +95,7 @@ func NewFSMState(auditKey string) *FSMState {
 		NextLedgerID:           1,
 		AuditKey:               auditKey,
 		ClusterPolicy:          &commonpb.ClusterPolicy{},
+		CapabilityState:        &commonpb.CapabilityState{},
 		LiveQueryCheckpointIDs: map[uint64]struct{}{},
 	}
 	if auditKey != "" {
@@ -300,6 +303,13 @@ func LoadFSMStateFromStore(reader dal.RecoveryReader, handle *dal.ReadHandle) (*
 
 	if clusterPolicy != nil {
 		s.ClusterPolicy = clusterPolicy
+	}
+	capabilityState, err := query.ReadCapabilityState(reader)
+	if err != nil {
+		return nil, fmt.Errorf("reading capability state: %w", err)
+	}
+	if capabilityState != nil {
+		s.CapabilityState = capabilityState
 	}
 
 	return s, nil

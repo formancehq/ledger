@@ -238,24 +238,14 @@ func (m *ClusterState) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, er
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.DrainIndex))
 		i--
-		dAtA[i] = 0x69
+		dAtA[i] = 0x61
 	}
 	if len(m.DrainEpoch) > 0 {
 		i -= len(m.DrainEpoch)
 		copy(dAtA[i:], m.DrainEpoch)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.DrainEpoch)))
 		i--
-		dAtA[i] = 0x62
-	}
-	if m.SupportsDrain {
-		i--
-		if m.SupportsDrain {
-			dAtA[i] = 1
-		} else {
-			dAtA[i] = 0
-		}
-		i--
-		dAtA[i] = 0x58
+		dAtA[i] = 0x5a
 	}
 	if len(m.NodeVersion) > 0 {
 		i -= len(m.NodeVersion)
@@ -607,28 +597,6 @@ func (m *BackupHistoryEntry) MarshalDeterministicVT(dAtA []byte) []byte {
 }
 
 func (m *BackupResponse) MarshalDeterministicVT(dAtA []byte) []byte {
-	if m == nil {
-		return dAtA
-	}
-	b, err := m.MarshalVT()
-	if err != nil {
-		panic("MarshalDeterministicVT: " + err.Error())
-	}
-	return append(dAtA, b...)
-}
-
-func (m *IncrementalBackupRequest) MarshalDeterministicVT(dAtA []byte) []byte {
-	if m == nil {
-		return dAtA
-	}
-	b, err := m.MarshalVT()
-	if err != nil {
-		panic("MarshalDeterministicVT: " + err.Error())
-	}
-	return append(dAtA, b...)
-}
-
-func (m *IncrementalBackupResponse) MarshalDeterministicVT(dAtA []byte) []byte {
 	if m == nil {
 		return dAtA
 	}

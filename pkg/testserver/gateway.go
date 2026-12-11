@@ -433,6 +433,10 @@ type snapshotServiceGateway struct {
 	gateway *Gateway
 }
 
+func (g *snapshotServiceGateway) CheckSnapshotReadiness(ctx context.Context, req *snapshotpb.CheckSnapshotReadinessRequest) (*snapshotpb.CheckSnapshotReadinessResponse, error) {
+	return g.client.CheckSnapshotReadiness(forwardIncomingMetadata(ctx), req)
+}
+
 func (g *snapshotServiceGateway) PrepareSnapshot(ctx context.Context, req *snapshotpb.PrepareSnapshotRequest) (*snapshotpb.PrepareSnapshotResponse, error) {
 	if !g.gateway.allowPrepareSnapshot(req) {
 		<-ctx.Done()

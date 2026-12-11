@@ -17,8 +17,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/antithesistest"
 	"github.com/formancehq/ledger/v3/internal/pkg/futures"
-	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 )
 
@@ -38,20 +36,20 @@ func TestSentinelRaftApplyLifecycle(t *testing.T) {
 			// Disable bootstrap sentinels so they cannot certify the path below.
 			setup, closeSetup := newSentinelApplier(t, dir, false)
 			const ledger = "raft-sentinel"
-			initial := makeSentinelRaftBootstrap(t, ledger)
-			entries := []*raftpb.Entry{initial}
-			for index := uint64(2); index <= 6; index++ {
+			initial, _ := makeCreateLedgerEntry(t, 2, ledger)
+			entries := []*raftpb.Entry{sentinelRaftPolicyEntry(t), initial}
+			for index := uint64(3); index <= 7; index++ {
 				entry := makeDeleteSentinelEntry(t, index, ledger, false)
-				if index >= 3 {
+				if index >= 4 {
 					entry.Term = proto.Uint64(2)
 				}
 				entries = append(entries, entry)
 			}
 			require.NoError(t, setup.wal.Append(&raftpb.HardState{
-				Term: proto.Uint64(2), Vote: proto.Uint64(1), Commit: proto.Uint64(5),
+				Term: proto.Uint64(2), Vote: proto.Uint64(1), Commit: proto.Uint64(6),
 			}, entries))
 
-			baseline, err := setup.fsm.ApplyEntries(ctx, setup.store, entries[:2]...)
+			baseline, err := setup.fsm.ApplyEntries(ctx, setup.store, entries[:3]...)
 			require.NoError(t, err)
 			for _, result := range baseline.Results {
 				require.NoError(t, result.Error)
@@ -61,10 +59,10 @@ func TestSentinelRaftApplyLifecycle(t *testing.T) {
 			if path != "wal_restart" {
 				require.NoError(t, state.NewRecovery(setup.fsm, setup.store).RestoreCacheFromStore())
 			}
-			require.Equal(t, uint64(2), setup.fsm.State.LastAppliedIndex)
+			require.Equal(t, uint64(3), setup.fsm.State.LastAppliedIndex)
 
 			pending := make([]*futures.Future[state.ApplyResult], 0, 3)
-			for _, entry := range entries[2:5] {
+			for _, entry := range entries[3:6] {
 				future := futures.New[state.ApplyResult]()
 				setup.applier.StoreFuture(entry.GetIndex(), entry.GetTerm(), future)
 				pending = append(pending, future)
@@ -74,13 +72,13 @@ func TestSentinelRaftApplyLifecycle(t *testing.T) {
 			setup.applier.replayBatchSize = 2
 			switch path {
 			case "live_commit":
-				runDeleteSentinelCatchUp(t, ctx, setup, entries[2:5])
+				runDeleteSentinelCatchUp(t, ctx, setup, entries[3:6])
 			case "wal_restart":
 				upToDate, err := setup.applier.RecoverAndReplay(ctx)
 				require.NoError(t, err)
 				require.True(t, upToDate)
 			case "spool_replay":
-				require.NoError(t, setup.spool.AppendCommittedEntries(ctx, entries[2:5]...))
+				require.NoError(t, setup.spool.AppendCommittedEntries(ctx, entries[3:6]...))
 				require.NoError(t, setup.applier.unspoolAndResume(ctx))
 				require.EqualValues(t, statusNormal, setup.applier.Status())
 			}
@@ -89,7 +87,7 @@ func TestSentinelRaftApplyLifecycle(t *testing.T) {
 				result, err := future.Wait(ctx)
 				require.NoError(t, err)
 				require.NoError(t, result.Error, "a rejected business order cannot certify the sentinel")
-				require.Equal(t, uint64(i+3), result.AppliedIndex)
+				require.Equal(t, uint64(i+4), result.AppliedIndex)
 				require.Len(t, result.Logs, 1)
 				tx := result.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
 				require.NotNil(t, tx)
@@ -98,8 +96,8 @@ func TestSentinelRaftApplyLifecycle(t *testing.T) {
 			}
 			persisted, err := query.ReadLastAppliedIndex(setup.store)
 			require.NoError(t, err)
-			require.Equal(t, uint64(5), persisted, "the uncommitted WAL suffix must not be applied")
-			require.Equal(t, uint64(5), setup.fsm.LastPersistedIndex())
+			require.Equal(t, uint64(6), persisted, "the uncommitted WAL suffix must not be applied")
+			require.Equal(t, uint64(6), setup.fsm.LastPersistedIndex())
 			for _, account := range []string{"world", "treasury"} {
 				pair, err := setup.fsm.Registry.Attrs.Volume.Get(setup.store, domain.NewVolumeKey(ledger, account, "EUR", "").Bytes())
 				require.NoError(t, err)
@@ -115,31 +113,12 @@ func TestSentinelRaftApplyLifecycle(t *testing.T) {
 	}
 }
 
-func makeSentinelRaftBootstrap(t *testing.T, ledger string) *raftpb.Entry {
+func sentinelRaftPolicyEntry(t *testing.T) *raftpb.Entry {
 	t.Helper()
-	entry, _ := makeCreateLedgerEntry(t, 1, ledger)
-	var proposal raftcmdpb.Proposal
-	require.NoError(t, proposal.UnmarshalVT(entry.GetData()))
-	// This fixture models historical mixed policy/business entries.
-	proposal.Orders = proposal.GetBatch().GetOrders()
-	proposal.Payload = nil
-	proposal.Orders = append([]*raftcmdpb.Order{{Type: &raftcmdpb.Order_SystemScoped{
-		SystemScoped: &raftcmdpb.SystemScopedOrder{Payload: &raftcmdpb.SystemScopedOrder_SetClusterPolicy{
-			SetClusterPolicy: &raftcmdpb.SetClusterPolicyOrder{Policy: &commonpb.ClusterPolicy{
-				Revision: 1, QueryCheckpointLimit: 10,
-				MetadataMaxEntriesPerEntity: domain.DefaultMetadataMaxEntriesPerEntity,
-				MetadataMaxKeyBytes:         domain.DefaultMetadataMaxKeyBytes,
-				MetadataMaxValueBytes:       domain.DefaultMetadataMaxValueBytes,
-				MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
-				MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
-			}},
-		}},
-	}}}, proposal.GetOrders()...)
-	var err error
-	entry.Data, err = proposal.MarshalVT()
+	data, err := rotationPolicyProposal(1, 1000).MarshalVT()
 	require.NoError(t, err)
 
-	return entry
+	return &raftpb.Entry{Index: new(uint64(1)), Term: new(uint64(1)), Type: new(raftpb.EntryNormal), Data: data}
 }
 
 // Healthy volumes alone do not prove SENTINEL_MODE executed. Require its SDK
@@ -166,9 +145,9 @@ func TestSentinelRaftAntithesisEmission(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, file.Close()) })
 			scanner := bufio.NewScanner(file)
 			scanner.Buffer(nil, 1<<20)
-			wantIndex := uint64(4)
+			wantIndex := uint64(5)
 			if path == "live_commit" {
-				wantIndex = 5
+				wantIndex = 6
 			}
 			targetCommitVerified := false
 			for scanner.Scan() {

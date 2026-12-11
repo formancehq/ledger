@@ -5,7 +5,6 @@ import (
 	"maps"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
@@ -100,8 +99,7 @@ func processMirrorIngest(ledger string, order *raftcmdpb.MirrorIngestOrder, ctx 
 	// Created and reverted transactions must carry the source v2 log date.
 	// The mirror translator owns this declaration; accepting a missing date
 	// would silently fall back to the v3 apply time and corrupt insertedAt / updatedAt.
-	// Under capability TransactionUpdatedAt the date also stamps updatedAt on
-	// a transaction whose metadata the entry changes.
+	// The date also stamps updatedAt on a transaction whose metadata changes.
 	switch entry.GetData().(type) {
 	case *raftcmdpb.MirrorLogEntry_CreatedTransaction, *raftcmdpb.MirrorLogEntry_RevertedTransaction:
 		if entry.GetDate() == nil {
@@ -112,7 +110,7 @@ func processMirrorIngest(ledger string, order *raftcmdpb.MirrorIngestOrder, ctx 
 		if !onTransaction {
 			_, onTransaction = entry.GetDeletedMetadata().GetTarget().GetTarget().(*commonpb.Target_TransactionId)
 		}
-		if onTransaction && entry.GetDate() == nil && ctx.hasCapability(capabilities.TransactionUpdatedAt) {
+		if onTransaction && entry.GetDate() == nil {
 			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "mirror transaction metadata is missing its source v2 log date"}
 		}
 	}

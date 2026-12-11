@@ -30,7 +30,7 @@ func (fsm *Machine) applyBackupOrder(
 ) error {
 	switch op := order.GetOp().(type) {
 	case *raftcmdpb.BackupOrder_Start:
-		return fsm.dispatchBackupStart(batch, raftIndex, raftcmdpb.BackupKind_BACKUP_KIND_FULL, op.Start)
+		return fsm.dispatchBackupStart(batch, raftIndex, op.Start)
 	case *raftcmdpb.BackupOrder_Complete:
 		return fsm.dispatchBackupComplete(batch, raftIndex, op.Complete)
 	case *raftcmdpb.BackupOrder_PublishIntent:
@@ -51,8 +51,8 @@ func (fsm *Machine) applyBackupOrder(
 	}
 }
 
-func (fsm *Machine) dispatchBackupStart(batch *dal.WriteSession, raftIndex uint64, kind raftcmdpb.BackupKind, start *raftcmdpb.BackupOrderStart) error {
-	_, ok, err := fsm.Registry.BackupJobs.Start(batch, raftIndex, kind, start)
+func (fsm *Machine) dispatchBackupStart(batch *dal.WriteSession, raftIndex uint64, start *raftcmdpb.BackupOrderStart) error {
+	_, ok, err := fsm.Registry.BackupJobs.Start(batch, raftIndex, start)
 	if err != nil {
 		// Destination-busy or job_id-collision: business rejections,
 		// passed through verbatim. Other errors (Pebble write,

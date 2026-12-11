@@ -45,44 +45,23 @@ func TestDeleteLedgerSentinelRecovery(t *testing.T) {
 				setup, closeSetup := newDeleteSentinelApplier(t, dir)
 				const deleted = "deleted-ledger"
 				const survivor = "surviving-ledger"
-				createDeleted, _ := makeCreateLedgerEntry(t, 1, deleted)
-				// Commit the normal cluster policy through the FSM before business
-				// transactions, so recovery restores the same metadata limits.
-				var initial raftcmdpb.Proposal
-				require.NoError(t, initial.UnmarshalVT(createDeleted.GetData()))
-				// This fixture models historical mixed policy/business entries.
-				initial.Orders = initial.GetBatch().GetOrders()
-				initial.Payload = nil
-				initial.Orders = append([]*raftcmdpb.Order{{Type: &raftcmdpb.Order_SystemScoped{
-					SystemScoped: &raftcmdpb.SystemScopedOrder{Payload: &raftcmdpb.SystemScopedOrder_SetClusterPolicy{
-						SetClusterPolicy: &raftcmdpb.SetClusterPolicyOrder{Policy: &commonpb.ClusterPolicy{
-							Revision: 1, QueryCheckpointLimit: 10,
-							MetadataMaxEntriesPerEntity: domain.DefaultMetadataMaxEntriesPerEntity,
-							MetadataMaxKeyBytes:         domain.DefaultMetadataMaxKeyBytes,
-							MetadataMaxValueBytes:       domain.DefaultMetadataMaxValueBytes,
-							MetadataMaxEntityBytes:      domain.DefaultMetadataMaxEntityBytes,
-							MetadataMaxCommandBytes:     domain.DefaultMetadataMaxCommandBytes,
-						}},
-					}},
-				}}}, initial.GetOrders()...)
-				var err error
-				createDeleted.Data, err = initial.MarshalVT()
-				require.NoError(t, err)
-				createSurvivor, _ := makeCreateLedgerEntry(t, 2, survivor)
+				createDeleted, _ := makeCreateLedgerEntry(t, 2, deleted)
+				createSurvivor, _ := makeCreateLedgerEntry(t, 3, survivor)
 				entries := []*raftpb.Entry{
+					sentinelRaftPolicyEntry(t),
 					createDeleted,
 					createSurvivor,
-					makeDeleteSentinelEntry(t, 3, deleted, false),
-					makeDeleteSentinelEntry(t, 4, survivor, false),
-					makeDeleteSentinelEntry(t, 5, deleted, true),
+					makeDeleteSentinelEntry(t, 4, deleted, false),
+					makeDeleteSentinelEntry(t, 5, survivor, false),
+					makeDeleteSentinelEntry(t, 6, deleted, true),
 				}
 				require.NoError(t, setup.wal.Append(&raftpb.HardState{
-					Term: proto.Uint64(1), Vote: proto.Uint64(1), Commit: proto.Uint64(5),
+					Term: proto.Uint64(1), Vote: proto.Uint64(1), Commit: proto.Uint64(6),
 				}, entries))
 
 				// Only ledger creation has reached Pebble; the committed transactions
 				// and deletion await application by the follower or after restart.
-				result, err := setup.fsm.ApplyEntries(ctx, setup.store, entries[:2]...)
+				result, err := setup.fsm.ApplyEntries(ctx, setup.store, entries[:3]...)
 				require.NoError(t, err)
 				for _, applied := range result.Results {
 					require.NoError(t, applied.Error)
@@ -91,12 +70,12 @@ func TestDeleteLedgerSentinelRecovery(t *testing.T) {
 					closeSetup()
 					setup, _ = newDeleteSentinelApplier(t, dir)
 				}
-				require.Equal(t, uint64(2), setup.fsm.State.LastAppliedIndex)
+				require.Equal(t, uint64(3), setup.fsm.State.LastAppliedIndex)
 
 				// Futures also verify that all three business orders succeeded;
 				// a rejected transaction must not make the sentinel regression pass.
 				pending := make([]*futures.Future[state.ApplyResult], 0, 3)
-				for _, entry := range entries[2:] {
+				for _, entry := range entries[3:] {
 					future := futures.New[state.ApplyResult]()
 					setup.applier.StoreFuture(entry.GetIndex(), entry.GetTerm(), future)
 					pending = append(pending, future)
@@ -106,7 +85,7 @@ func TestDeleteLedgerSentinelRecovery(t *testing.T) {
 					require.NoError(t, err, "WAL recovery must not reject an intentional ledger deletion")
 					require.True(t, upToDate)
 				} else {
-					runDeleteSentinelCatchUp(t, ctx, setup, entries[2:])
+					runDeleteSentinelCatchUp(t, ctx, setup, entries[3:])
 				}
 				waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				defer cancel()
@@ -118,7 +97,7 @@ func TestDeleteLedgerSentinelRecovery(t *testing.T) {
 
 				appliedIndex, err := query.ReadLastAppliedIndex(setup.store)
 				require.NoError(t, err)
-				require.Equal(t, uint64(5), appliedIndex)
+				require.Equal(t, uint64(6), appliedIndex)
 				_, err = query.GetLedgerByName(ctx, setup.store, deleted)
 				require.ErrorIs(t, err, domain.ErrNotFound)
 				_, err = query.GetLedgerByName(ctx, setup.store, survivor)
@@ -230,8 +209,8 @@ func makeDeleteSentinelEntry(t *testing.T, index uint64, ledger string, deleting
 			Principal: &commonpb.CallerSnapshot_AuthDisabled{AuthDisabled: &commonpb.AuthDisabledCaller{}},
 		},
 		ExecutionPlan: &raftcmdpb.ExecutionPlan{Attributes: plans},
-		Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: ls},
-			Technical: &raftcmdpb.OrderTechnical{CoverageBits: []byte{byte(1<<len(plans)) - 1}}}},
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: ls},
+			Technical: &raftcmdpb.OrderTechnical{CoverageBits: []byte{byte(1<<len(plans)) - 1}}}}}},
 	}
 	data, err := proposal.MarshalVT()
 	require.NoError(t, err)

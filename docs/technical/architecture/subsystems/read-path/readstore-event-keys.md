@@ -32,23 +32,9 @@ asset resolves to `ADD`, so the account readers
 (`NewAccountAssetResolveIterator` and its reverse twin) emit each account once
 and skip its other cells. Colors, like accounts, contain no NUL.
 
-### Account-by-asset format marker
-
-`[0xFE][0x0A]` holds the account-by-asset format. Earlier releases wrote
-per-account touch rows without color or eviction, which cannot answer
-membership and cannot be converted. `readstore.New` therefore upgrades a store
-without the marker before returning it, so no read can observe a live store in
-the earlier format. This holds for every writable open, including the offline
-`ledgerctl store` tools. One batch deletes the whole `0x0C` zone, returns every live
-account-asset index to an initial build at a fresh version, deletes its
-backfill cursor, and writes the marker; a store without any index only gets the
-marker. The index builder's boot then schedules the backfill, and queries
-report the index as building until it completes. `OpenReadOnly` never upgrades:
-the query compiler refuses `has asset` on a read index without the marker, so a
-frozen query checkpoint taken before the upgrade answers it with
-`INDEX_NOT_FOUND`. Index readiness is checked first, so a checkpoint whose
-account-asset index was still building at capture, before the upgrade or during
-the rebuild, answers `INDEX_BUILDING` and never leaves that state.
+RC.7 read stores and query checkpoints use per-cell events from creation.
+The RC.7 deployment requires new data volumes; read-store files from earlier
+RCs must remain with their matching older binary.
 
 Two details are load-bearing:
 

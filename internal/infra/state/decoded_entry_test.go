@@ -24,15 +24,15 @@ func entWith(index, term uint64, t raftpb.EntryType, data []byte) *raftpb.Entry 
 func marshalProposal(t *testing.T, id uint64) []byte {
 	t.Helper()
 	cmd := &raftcmdpb.Proposal{
-		Id: id,
-		Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_LedgerScoped{
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 				Ledger:  "l",
 				Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{}},
 			},
-		}}},
+		}}}}},
+		Id: id,
 	}
-	data, err := cmd.MarshalVT()
+	data, err := sealProposal(cmd).MarshalVT()
 	require.NoError(t, err)
 
 	return data
@@ -43,16 +43,16 @@ func marshalProposal(t *testing.T, id uint64) []byte {
 func marshalCheckpointProposal(t *testing.T, id uint64) []byte {
 	t.Helper()
 	cmd := &raftcmdpb.Proposal{
-		Id: id,
-		Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_SystemScoped{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{{Type: &raftcmdpb.Order_SystemScoped{
 			SystemScoped: &raftcmdpb.SystemScopedOrder{
 				Payload: &raftcmdpb.SystemScopedOrder_CreateQueryCheckpoint{
 					CreateQueryCheckpoint: &raftcmdpb.CreateQueryCheckpointOrder{},
 				},
 			},
-		}}},
+		}}}}},
+		Id: id,
 	}
-	data, err := cmd.MarshalVT()
+	data, err := sealProposal(cmd).MarshalVT()
 	require.NoError(t, err)
 
 	return data

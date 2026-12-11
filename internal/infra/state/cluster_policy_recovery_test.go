@@ -1,12 +1,12 @@
 package state
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
 // A fresh store has no committed policy, so recovery leaves the revision-0
@@ -31,31 +31,32 @@ func TestRecoverState_ClusterPolicyRoundtrip(t *testing.T) {
 
 	require.True(t, policy.EqualVT(machine.State.ClusterPolicy),
 		"the persisted policy must be recovered verbatim into FSMState")
-	require.True(t, policy.EqualVT(machine.CommittedClusterPolicy().Mutate()),
-		"recovery must publish the committed policy for admission")
 }
 
-func TestCommittedClusterPolicyPublishedAfterBatchCommit(t *testing.T) {
+func TestCommittedCapabilityStatePublishedAfterBatchCommit(t *testing.T) {
 	t.Parallel()
 	machine, store, _ := newTestMachineWithThreshold(t, 1000)
 	require.NoError(t, NewRecovery(machine, store).RecoverState())
-	before := machine.CommittedClusterPolicy()
-	require.Equal(t, uint64(0), before.GetRevision())
+	require.Empty(t, machine.CommittedCapabilityState().GetActivations())
 
-	policy := idempotencyTestPolicy(1, 1000)
-	prepared, err := machine.PrepareEntries(t.Context(), store, makeEntry(t, 1, makeProposal(1, clusterPolicyOrder(policy))))
+	activation := &commonpb.CapabilityActivation{Id: 7, Active: true}
+	proposal := &raftcmdpb.Proposal{Id: 1, Payload: &raftcmdpb.Proposal_CapabilityActivation{
+		CapabilityActivation: activation,
+	}}
+	prepared, err := machine.PrepareEntries(t.Context(), store, makeEntry(t, 1, proposal))
 	require.NoError(t, err)
 	defer prepared.Close()
-	require.Equal(t, uint64(1), machine.State.ClusterPolicy.GetRevision())
-	require.Equal(t, uint64(0), machine.CommittedClusterPolicy().GetRevision(),
-		"admission must not see a policy staged by PrepareEntries")
+	require.NoError(t, prepared.Result.Results[0].Error)
+	require.Equal(t, activation.GetId(), machine.State.CapabilityState.GetActivations()[0].GetId())
+	require.Empty(t, machine.CommittedCapabilityState().GetActivations(),
+		"admission must not see an activation staged by PrepareEntries")
 
-	require.NoError(t, machine.CommitPreparedBatch(context.Background(), prepared))
-	require.True(t, policy.EqualVT(machine.CommittedClusterPolicy().Mutate()))
-	clone := machine.CommittedClusterPolicy().Mutate()
-	clone.Revision = 99
-	require.Equal(t, uint64(1), machine.CommittedClusterPolicy().GetRevision(),
-		"mutating a copy must not change the published policy")
+	require.NoError(t, machine.CommitPreparedBatch(t.Context(), prepared))
+	clone := machine.CommittedCapabilityState()
+	require.True(t, activation.EqualVT(clone.GetActivations()[0]))
+	clone.Activations[0].Id = 99
+	require.True(t, activation.EqualVT(machine.CommittedCapabilityState().GetActivations()[0]),
+		"mutating a copy must not change the published capability state")
 }
 
 func TestRecoverStatePublishesRecoveredState(t *testing.T) {
@@ -63,11 +64,12 @@ func TestRecoverStatePublishesRecoveredState(t *testing.T) {
 
 	machine, store, _ := newTestMachineWithThreshold(t, 1000)
 	policy := &commonpb.ClusterPolicy{
-		Revision:              4,
-		CapabilityActivations: []*commonpb.CapabilityActivation{{Id: 17, Active: true}},
+		Revision: 4,
 	}
+	capabilityState := &commonpb.CapabilityState{Activations: []*commonpb.CapabilityActivation{{Id: 17, Active: true}}}
 	batch := store.OpenWriteSession()
 	require.NoError(t, SaveClusterPolicy(batch, policy))
+	require.NoError(t, SaveCapabilityState(batch, capabilityState))
 	require.NoError(t, batch.Commit())
 
 	var recovered *FSMState
@@ -79,6 +81,8 @@ func TestRecoverStatePublishesRecoveredState(t *testing.T) {
 	require.NoError(t, recovery.RecoverState())
 	require.NotNil(t, recovered)
 	require.True(t, policy.EqualVT(recovered.ClusterPolicy))
+	require.True(t, capabilityState.EqualVT(recovered.CapabilityState))
+	require.True(t, capabilityState.EqualVT(machine.CommittedCapabilityState()))
 }
 
 // NewFSMState seeds a non-nil revision-0 default so the apply path and the

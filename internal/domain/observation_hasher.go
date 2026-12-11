@@ -7,11 +7,9 @@ import (
 )
 
 // ObservationHasher builds a deterministic BLAKE3 digest over a set of
-// admission-observed values. It is the shared primitive behind both the
-// revert-target observation (RevertTargetDigest) and the Numscript inputs
-// resolution hash (RecordingStore.Hash): both bind what admission read into
-// OrderTechnical so the FSM can detect a divergence before touching dependent
-// state.
+// admission-observed values. The revert-target digest binds what admission
+// read into OrderTechnical so the FSM can detect a divergence before touching
+// dependent state.
 //
 // The encoding is length-delimited and count-prefixed throughout, making it
 // injective over the values it is given: arbitrary byte fields (account names,

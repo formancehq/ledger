@@ -49,20 +49,21 @@ change keeps the service protocol revision at 40.
 The additive `ClusterService.BeginDrain`, `EndDrain`, and local `GetDrainStatus` RPCs support
 an operator-controlled shutdown barrier. They have no v2 business endpoint
 equivalent. `BeginDrain` and `EndDrain` require `ledger:WriteCluster` and become effective
-only after every current member confirms the new capability; an older server
-returns `Unimplemented` for `GetDrainStatus`. The new `ClusterState` drain fields
-are additive and absent on older binaries. The service protocol revision stays
-at 40. A committed marker adds internal Raft and cluster-transient state but
+only after the leader verifies that every current member responds with its
+expected node identity. RC.7 removes the drain capability flags from
+`GetDrainStatus` and `GetClusterState` and renumbers their drain fields.
+Regenerate gRPC clients from the RC.7 schema. The service protocol revision
+stays at 40. A committed marker adds internal Raft and cluster-transient state but
 does not change audit or business data formats. See
 [controlled shutdown](../architecture/subsystems/consensus/controlled-shutdown.md).
 
-After the RC.5 to RC.6 stopped upgrade, a newly prepared revert requiring
-`RevertReversePostingOrder` waits for activation to commit. A request may reach
-its deadline during that wait; callers can retry with the same idempotency key
-after activation. Admission returns gRPC `Unavailable` with
-`CAPABILITY_UNAVAILABLE` or HTTP 503 with the same code if an older member
-lacks the capability; the required stopped upgrade prevents that mixed-version state.
-This v3 cluster capability boundary has no v2 revert endpoint equivalent.
+RC.7 requires a fresh cluster. Reverts use reverse posting order for every new
+proposal, with no activation wait or mixed-version admission path.
+
+RC.7 removes `ClusterService.IncrementalBackup` and its request and response
+messages. Clients must call `ClusterService.Backup` and read its checkpoint
+file counters. The HTTP API is unchanged; the removed RPC has no v2 business
+endpoint equivalent.
 
 HTTP typed metadata preserves exact integer values, including signed 64-bit
 bounds and values above 2^53, for metadata writes, transaction creation and
@@ -1476,14 +1477,15 @@ also keyed per `(account, asset, color)` while `first_usage` is per address.
 
 ### 3. Posting Order in Revert
 
-**V3:** New reverts swap source and destination and apply postings in reverse order. Historical committed reverts retain their original order during replay.
+**V3:** RC.7 reverts swap source and destination and apply postings in reverse
+order, including audit replay.
 
-The persisted proposal capability declaration (`RevertReversePostingOrder`) selects reverse-order
-reverts and is recorded in the audit header; client request formats are unchanged.
+The RC.7 storage epoch has no earlier revert declarations to interpret;
+client request formats are unchanged.
 
 **Original:** Same behavior.
 
-**Status:** ✅ Compliant after capability activation
+**Status:** ✅ Compliant
 
 ### 4. Idempotency
 

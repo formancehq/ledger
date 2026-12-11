@@ -9,7 +9,6 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -53,7 +52,7 @@ func TestProcessCreateLedger_RejectsInvalidInitialAccountTypeConstraints(t *test
 				},
 			},
 		},
-	}, &Context{Scope: mockStore, requiredCapabilities: []uint32{uint32(capabilities.StrictAccountTypes)}})
+	}, &Context{Scope: mockStore})
 
 	var invalid *domain.ErrInvalidPattern
 	require.ErrorAs(t, derr, &invalid)
@@ -73,7 +72,7 @@ func TestProcessCreateLedger_RejectsConflictingInitialAccountTypes(t *testing.T)
 			"users-by-id":   {Pattern: "users:{id}"},
 			"users-by-name": {Pattern: "users:{name}"},
 		},
-	}, &Context{Scope: mockStore, requiredCapabilities: []uint32{uint32(capabilities.StrictAccountTypes)}})
+	}, &Context{Scope: mockStore})
 
 	var conflict *domain.ErrAccountTypeConflict
 	require.ErrorAs(t, derr, &conflict)
@@ -95,49 +94,12 @@ func TestProcessCreateLedger_ConflictSelectionUsesFirstProcessedName(t *testing.
 				"z-last":   {Pattern: "users:{group}:123"},
 				"a-first":  {Pattern: "users:alpha:{id}"},
 			},
-		}, &Context{Scope: mockStore, requiredCapabilities: []uint32{uint32(capabilities.StrictAccountTypes)}})
+		}, &Context{Scope: mockStore})
 
 		var conflict *domain.ErrAccountTypeConflict
 		require.ErrorAs(t, derr, &conflict)
 		require.Equal(t, "a-first", conflict.ExistingName)
 		require.Equal(t, "users:alpha:{id}", conflict.ExistingPattern)
-	}
-}
-
-func TestProcessCreateLedger_UnmarkedHistoricalOrdersKeepLegacySemantics(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name  string
-		types map[string]*commonpb.AccountType
-	}{
-		{"invalid constraint", map[string]*commonpb.AccountType{"users": {
-			Pattern: "users:{id}", SegmentTypes: map[string]*commonpb.SegmentType{
-				"unknown": {Constraint: &commonpb.SegmentType_Uuid{Uuid: &commonpb.UUIDConstraint{}}},
-			},
-		}}},
-		{"conflicting patterns", map[string]*commonpb.AccountType{
-			"users-by-id": {Pattern: "users:{id}"}, "users-by-name": {Pattern: "users:{name}"},
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			mockStore := NewMockScope(gomock.NewController(t))
-			expectGetLedger(mockStore, domain.LedgerKey{Name: "l"}, nil, domain.ErrNotFound)
-			mockStore.EXPECT().GetNextLedgerID().Return(uint32(1))
-			mockStore.EXPECT().GetDate().Return((&commonpb.Timestamp{Data: 1}).AsReader())
-			mockStore.EXPECT().IncrementNextLedgerID().Return(uint32(1))
-			expectPutLedger(t, mockStore, domain.LedgerKey{Name: "l"}, nil, func(_ string, info *commonpb.LedgerInfo) {
-				require.Len(t, info.GetAccountTypes(), len(tc.types))
-			})
-			expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "l"}, nil, func(_ string, _ *raftcmdpb.LedgerBoundaries) {})
-
-			log, err := processCreateLedger("l", &raftcmdpb.CreateLedgerOrder{
-				AccountTypes: tc.types, DefaultEnforcementMode: commonpb.ChartEnforcementMode_CHART_ENFORCEMENT_STRICT,
-			}, &Context{Scope: mockStore, auditReplay: true})
-			require.NoError(t, err)
-			require.Len(t, log.GetCreateLedger().GetAccountTypes(), len(tc.types))
-		})
 	}
 }
 

@@ -37,11 +37,10 @@ a new epoch.
 ## Ordering and admission
 
 Before proposing the marker, the leader asks every current member for its
-local `GetDrainStatus`. An old binary returns `Unimplemented`, so the request
-fails closed during a rolling upgrade. The leader fences previously accepted
-membership changes through Raft and holds the membership operation lock from
-capability preflight until the marker is queued. From then on the queued
-marker, then the applied one, fences membership: additions, promotions, and
+local `GetDrainStatus`. Every member must respond with its expected node ID.
+The leader fences previously accepted membership changes through Raft and holds
+the membership operation lock from peer preflight until the marker is queued.
+From then on the queued marker, then the applied one, fences membership: additions, promotions, and
 normal removals fail with the maintenance-mode error while a marker is pending
 or a drain is active. Releasing the lock at enqueue lets an emergency force
 removal restore a lost quorum while the marker waits for consensus. The first `DrainMarker(epoch, members)`
@@ -59,7 +58,7 @@ orchestrate loop checks that term and leadership immediately before handing
 the marker to Raft. If leadership changed during peer checks, the queued
 marker is rejected and the pending local admission fence is released; the
 operator retries the same epoch with a fresh membership snapshot. Release
-proposals use the same term fence after their capability preflight.
+proposals use the same term fence after peer preflight.
 
 The leader serializes marker enqueue with the final `Node.Propose` step used
 by ordinary writes. Its local gate closes at enqueue, before any later

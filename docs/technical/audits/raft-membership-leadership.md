@@ -77,13 +77,12 @@ question rather than inventing a membership guarantee.
 
 ### Capability evidence and policy activation
 
-Configuration and capability state use independent control payloads. The
-revision fences all flag-derived settings in ClusterPolicy, including the
-technical settings after unified configuration activation. Activation imports
-the preceding committed ClusterConfig into that policy at the same revision;
-an in-flight legacy update must then be inert. Current field-12 controls set
-`configuration_only` and preserve committed capabilities, while omitted-marker
-historical controls keep their replay meaning.
+Configuration and capability state use independent control payloads and rows.
+The revision fences all flag-derived settings in ClusterPolicy. An activation
+changes only CapabilityState; a field-12 configuration control changes only
+ClusterPolicy. Test an activation committed between configuration preparation
+and apply: the resulting policy revision must not erase the activation.
+RC.7 uses fresh volumes and does not replay earlier control formats.
 Automatic discovery must check every voter and learner; final
 serialized admission must recheck activation against current membership.
 Activation uses one entry, without durable intermediate intent. Membership is
@@ -94,8 +93,8 @@ Business proposals wait from readiness through activation, including
 after drain release, but ordinary configuration controls continue. Retrying a
 pre-submission activation barrier must release preparation guards, respect the
 caller deadline, preserve one caller action count, and never replay a submitted
-future. Schema-3 migration is stopped, atomic and synchronized before serving;
-active state survives replay, snapshot and incremental restore. Exercise an
+future. RC.7 starts with a fresh schema-4 store; active state survives
+same-version replay, snapshot and checkpoint restore. Exercise an
 uncommitted interrupted attempt, a committed activation with lost response,
 reopen, and an incompatible membership change winning before final admission.
 ForceRemoveNode is an emergency exception: it uses raw Raft leadership without
@@ -159,11 +158,11 @@ Before activating a capability, require support by the local binary and
 committed evidence from every member; after activation, reject announcements
 and proposals that lack the required evidence. A restored leader's missing self evidence
 is activation-pending until its own refresh commits; another member's gap
-remains unsupported. Exercise policy activation and
-membership `ConfChange` in adjacent FSM batches and compare the final policy,
-membership, `ConfState`, and admission decision on every replica. This records
-the foundation for future activations; the current protocol cutover uses a
-coordinated stop and restart.
+remains unsupported. Exercise capability activation, a later configuration
+revision, and membership `ConfChange` in adjacent FSM batches. Compare the
+independent capability state, configuration policy, membership, `ConfState`,
+and admission decision on every replica. This records the foundation for
+future activations on the RC.7 storage epoch.
 
 ### Normal membership changes
 
@@ -225,10 +224,10 @@ the violation.
 
 ### Controlled drain membership fence
 
-Trace capability preflight on every current member, the membership operation
+Trace drain-status preflight on every current member, the membership operation
 lock, the Raft fence for already accepted changes, marker enqueue and apply,
-and a concurrent add, promotion or normal removal. An old member that lacks
-the drain RPC must make preflight fail closed during a rolling upgrade. After
+and a concurrent add, promotion or normal removal. A failed drain-status RPC
+or an unexpected node ID must stop preflight before enqueue. After
 preflight, a loss and regain of leadership must reject the old-term marker
 before Raft append, even if the new leader changed membership in between.
 The same term fence applies to a release preflight. After

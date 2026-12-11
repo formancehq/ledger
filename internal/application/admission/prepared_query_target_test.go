@@ -27,7 +27,7 @@ func TestRequestToOrderPreparedQueryTargetIsExplicit(t *testing.T) {
 	first, err := admission.requestToOrder(context.Background(), request, nil, newBulkOverlay())
 	require.NoError(t, err)
 	update := first.GetLedgerScoped().GetUpdatePreparedQuery()
-	require.NotNil(t, update.Target)
+
 	require.Equal(t, target, update.GetTarget())
 	require.NotNil(t, update.GetFilter().GetLogId())
 
@@ -66,6 +66,6 @@ func TestRequestToOrderPreparedQueryRequiresTarget(t *testing.T) {
 	request.GetUpdatePreparedQuery().Target = commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS.Enum()
 	order, err := (&Admission{}).requestToOrder(context.Background(), request, nil, newBulkOverlay())
 	require.NoError(t, err)
-	require.NotNil(t, order.GetLedgerScoped().GetUpdatePreparedQuery().Target)
+
 	require.Equal(t, commonpb.QueryTarget_QUERY_TARGET_ACCOUNTS, order.GetLedgerScoped().GetUpdatePreparedQuery().GetTarget())
 }

@@ -11,11 +11,9 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-func clusterPolicyOrder(policy *commonpb.ClusterPolicy) *raftcmdpb.Order {
-	return &raftcmdpb.Order{Type: &raftcmdpb.Order_SystemScoped{
-		SystemScoped: &raftcmdpb.SystemScopedOrder{Payload: &raftcmdpb.SystemScopedOrder_SetClusterPolicy{
-			SetClusterPolicy: &raftcmdpb.SetClusterPolicyOrder{Policy: policy},
-		}},
+func clusterPolicyProposal(id uint64, policy *commonpb.ClusterPolicy) *raftcmdpb.Proposal {
+	return &raftcmdpb.Proposal{Id: id, Payload: &raftcmdpb.Proposal_SetClusterPolicy{
+		SetClusterPolicy: &raftcmdpb.SetClusterPolicyProposal{Policy: policy},
 	}}
 }
 
@@ -25,7 +23,7 @@ func TestApplyProposal_InvalidClusterPolicyIsUncommittedAndRetryable(t *testing.
 	before := fsm.State.NextAuditSequenceID
 	beforeTimestamp := fsm.State.LastAppliedTimestamp
 
-	proposal := makeProposal(1, clusterPolicyOrder(nil))
+	proposal := clusterPolicyProposal(1, nil)
 	proposal.Idempotency = &commonpb.Idempotency{Key: "policy-retry"}
 	result, err := fsm.ApplyEntries(context.Background(), store, makeEntry(t, 1, proposal))
 	require.NoError(t, err)
@@ -37,13 +35,13 @@ func TestApplyProposal_InvalidClusterPolicyIsUncommittedAndRetryable(t *testing.
 	_, frozen := fsm.Registry.Idempotency.Get("policy-retry")
 	require.False(t, frozen)
 
-	proposal = makeProposal(2, clusterPolicyOrder(idempotencyTestPolicy(2, 1000)))
+	proposal = clusterPolicyProposal(2, idempotencyTestPolicy(2, 1000))
 	proposal.Idempotency = &commonpb.Idempotency{Key: "policy-retry"}
 	result, err = fsm.ApplyEntries(context.Background(), store, makeEntry(t, 2, proposal))
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
-	require.True(t, result.Results[0].AuditEntryWritten)
-	require.Equal(t, before+1, fsm.State.NextAuditSequenceID)
+	require.False(t, result.Results[0].AuditEntryWritten)
+	require.Equal(t, before, fsm.State.NextAuditSequenceID)
 }
 
 func TestApplyProposal_ClusterPolicyRevisionConflictIsUncommitted(t *testing.T) {
@@ -51,14 +49,14 @@ func TestApplyProposal_ClusterPolicyRevisionConflictIsUncommitted(t *testing.T) 
 	fsm, store, _ := newTestMachine(t)
 	ctx := context.Background()
 	policy := idempotencyTestPolicy(2, 1000)
-	result, err := fsm.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1, clusterPolicyOrder(policy))))
+	result, err := fsm.ApplyEntries(ctx, store, makeEntry(t, 1, clusterPolicyProposal(1, policy)))
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
 	before := fsm.State.NextAuditSequenceID
 	beforeTimestamp := fsm.State.LastAppliedTimestamp
 
 	conflicting := idempotencyTestPolicy(2, 2000)
-	proposal := makeProposal(2, clusterPolicyOrder(conflicting))
+	proposal := clusterPolicyProposal(2, conflicting)
 	proposal.Idempotency = &commonpb.Idempotency{Key: "policy-conflict"}
 	result, err = fsm.ApplyEntries(ctx, store, makeEntry(t, 2, proposal))
 	require.NoError(t, err)

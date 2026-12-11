@@ -278,6 +278,7 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 
 	// 7. Write updated manifest with the new checkpoint.
 	newManifest := &Manifest{
+		FormatVersion: CurrentManifestFormatVersion,
 		Checkpoint: &CheckpointManifest{
 			Timestamp:         time.Now().UTC().Format(time.RFC3339Nano),
 			LastAppliedIndex:  lastAppliedIndex,
@@ -333,14 +334,12 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 		return nil, nil, fmt.Errorf("writing manifest: %w", err)
 	}
 
-	// 8. Prune orphans now that the new manifest is committed. The manifest is
-	// the authoritative inventory; anything under data/ not in it is
-	// dead weight — this includes stale checkpoint files this run
-	// replaced, plus
-	// files leaked by earlier runs that crashed before writing a manifest (the
-	// diff step, which compares against the *previous manifest*, cannot reach
-	// those). Running the prune strictly after WriteManifest is what makes the
-	// cycle crash-safe: at no point is a still-referenced object deleted.
+	// 8. Prune owned checkpoint objects under data/ now that the new manifest
+	// is committed. Its checkpoint file list is authoritative for this prune:
+	// unreferenced keys include files this run replaced and files leaked by
+	// earlier runs that crashed before writing a manifest. Export objects under
+	// exports/ are left untouched. Running the prune strictly after WriteManifest
+	// keeps the cycle crash-safe: no still-referenced checkpoint object is deleted.
 	expectedKeys := make(map[string]struct{}, len(checkpointFiles))
 	for _, cf := range checkpointFiles {
 		expectedKeys[cf.Key] = struct{}{}
@@ -348,8 +347,8 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 
 	deletedCheckpointKeys := pruneOrphans(ctx, logger, storage, checkpointKeyspace(bucketID), expectedKeys)
 
-	// Classify every deletion: a key the PREVIOUS manifest referenced — as a
-	// checkpoint file — is something this run superseded,
+	// Classify every deletion: a key the PREVIOUS manifest referenced as a
+	// checkpoint file is something this run superseded,
 	// ordinary churn reported as BackupResponse.files_deleted. A key no manifest
 	// referenced is a true orphan (leaked by a run that crashed before writing a
 	// manifest), reported as orphans_deleted.
@@ -379,8 +378,8 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 
 	return &Result{
 		FilesUploaded: len(toUpload),
-		// FilesDeleted counts checkpoint objects this run superseded.
-		// OrphansDeleted counts everything
+		// FilesDeleted counts checkpoint objects this run superseded (normal
+		// churn). OrphansDeleted counts everything
 		// else the post-manifest prune removed: files leaked by earlier runs that
 		// crashed before writing a manifest.
 		FilesDeleted:      filesDeleted,

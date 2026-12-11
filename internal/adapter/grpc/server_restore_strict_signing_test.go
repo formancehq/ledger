@@ -19,7 +19,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/crypto/keystore"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/cache"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/commands"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
@@ -90,14 +89,9 @@ func TestFinalizeRestore_StrictSigningSecondCheckpointParity(t *testing.T) {
 			Payload: &raftcmdpb.SystemScopedOrder_RevokeSigningKey{RevokeSigningKey: &raftcmdpb.RevokeSigningKeyOrder{KeyId: id}},
 		}}}
 	}
-	proposal := func(id uint64, strict bool, orders ...*raftcmdpb.Order) *raftcmdpb.Proposal {
-		p := &raftcmdpb.Proposal{Id: id, Orders: orders, Date: &commonpb.Timestamp{Data: 1700000000 + id},
+	proposal := func(id uint64, orders ...*raftcmdpb.Order) *raftcmdpb.Proposal {
+		return &raftcmdpb.Proposal{Id: id, Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}}, Date: &commonpb.Timestamp{Data: 1700000000 + id},
 			ExecutionPlan: &raftcmdpb.ExecutionPlan{}, CallerSnapshot: commands.SystemCallerSnapshot(commands.ComponentClusterConfig)}
-		if strict {
-			p.RequiredCapabilities = []uint32{uint32(capabilities.StrictSigningKeyCreate)}
-		}
-
-		return p
 	}
 	apply := func(m *state.Machine, store *dal.Store, index uint64, p *raftcmdpb.Proposal) state.ApplyResult {
 		t.Helper()
@@ -113,20 +107,20 @@ func TestFinalizeRestore_StrictSigningSecondCheckpointParity(t *testing.T) {
 	}
 	original := bytes.Repeat([]byte{0x11}, 32)
 	replacement := bytes.Repeat([]byte{0x22}, 32)
-	require.NoError(t, apply(machine, source, 1, proposal(1, false, register("root-a", "", original))).Error)
-	require.NoError(t, apply(machine, source, 2, proposal(2, false, register("root-b", "", original))).Error)
-	require.NoError(t, apply(machine, source, 3, proposal(3, false, register("target", "root-a", original))).Error)
+	require.NoError(t, apply(machine, source, 1, proposal(1, register("root-a", "", original))).Error)
+	require.NoError(t, apply(machine, source, 2, proposal(2, register("root-b", "", original))).Error)
+	require.NoError(t, apply(machine, source, 3, proposal(3, register("target", "root-a", original))).Error)
 	first, err := source.CreateTemporaryCheckpoint("strict-first")
 	require.NoError(t, err)
 	require.DirExists(t, first)
-	rejected := proposal(4, true, register("staged", "root-a", original), register("target", "root-b", replacement))
+	rejected := proposal(4, register("staged", "root-a", original), register("target", "root-b", replacement))
 	rejected.Idempotency = &commonpb.Idempotency{Key: "strict-restore-failure"}
 	failure := apply(machine, source, 4, rejected)
 	var duplicate *domain.ErrSigningKeyAlreadyExists
 	require.ErrorAs(t, failure.Error, &duplicate)
 	require.Empty(t, failure.Logs)
 	require.True(t, failure.AuditEntryWritten)
-	require.NoError(t, apply(machine, source, 5, proposal(5, true,
+	require.NoError(t, apply(machine, source, 5, proposal(5,
 		revoke("target"), register("target", "root-b", replacement))).Error)
 
 	// FinalizeRestore is the production path: it prepares the second checkpoint,

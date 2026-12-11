@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
@@ -80,6 +81,21 @@ var _ = Describe("Query Checkpoints (frozen read index completeness)", Ordered, 
 		Expect(err).To(Succeed())
 		wantTxIDs = transactionIDs(txs)
 		Expect(wantTxIDs).To(HaveLen(txCount / 8))
+
+		// Voter promotion can precede a joiner's initial snapshot install.
+		// A replica that installs a snapshot after this checkpoint's order
+		// cannot materialize its main-store half from the old applied index.
+		Eventually(func(g Gomega) {
+			leaderState, err := servers[*leaderID-1].ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
+			g.Expect(err).To(Succeed())
+			leaderIndex := leaderState.GetRaftStatus().GetLastPersistedIndex()
+			for _, node := range servers {
+				state, err := node.ClusterClient.GetClusterState(ctx, &clusterpb.GetClusterStateRequest{})
+				g.Expect(err).To(Succeed(), "node %d", node.NodeID)
+				g.Expect(state.GetSyncProgress().GetStatus()).To(Equal("normal"), "node %d", node.NodeID)
+				g.Expect(state.GetRaftStatus().GetLastPersistedIndex()).To(BeNumerically(">=", leaderIndex), "node %d", node.NodeID)
+			}
+		}).Within(30 * time.Second).ProbeEvery(100 * time.Millisecond).Should(Succeed())
 
 		cpID, _, err = actions.CreateQueryCheckpoint(ctx, leader)
 		Expect(err).To(Succeed())

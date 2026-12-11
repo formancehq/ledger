@@ -299,79 +299,37 @@ func TestMissingStatefulSetWithPVCKeepsRCSourceUnknown(t *testing.T) {
 	}
 }
 
-func TestMissingStatefulSetWithPVCRejectsUnverifiableAlias(t *testing.T) {
+func TestReconcileRejectsRC7WithRetainedClaimsAndNoStatefulSet(t *testing.T) {
 	t.Parallel()
+
+	ctx := context.Background()
 	cluster := newMinimalCluster()
-	cluster.Spec.Image.Tag = "latest"
+	cluster.Spec.Image.Tag = "v3.0.0-rc.7"
 	claim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
 		Name: "wal-" + resourceName(cluster.Name) + "-0", Namespace: cluster.Namespace,
 	}}
 	scheme := runtime.NewScheme()
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
 	require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(claim).Build()
-	r := &ClusterReconciler{Client: c, Scheme: scheme}
-	require.ErrorContains(t, r.validateRCUpgradeWithoutStatefulSet(t.Context(), cluster), "cannot verify RC source")
-}
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&ledgerv1alpha1.Cluster{}).
+		WithObjects(cluster, claim).Build()
+	r := &ClusterReconciler{Client: c, Scheme: scheme, OperatorVersion: "v3.0.0-rc.7"}
+	key := types.NamespacedName{Name: cluster.Name, Namespace: cluster.Namespace}
+	stsKey := types.NamespacedName{Name: resourceName(cluster.Name), Namespace: cluster.Namespace}
 
-func TestMissingStatefulSetWithOrphanRC6PodRejectsAlias(t *testing.T) {
-	t.Parallel()
-	cluster := newMinimalCluster()
-	cluster.Spec.Image.Tag = "latest"
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-		Name: resourceName(cluster.Name) + "-0", Namespace: cluster.Namespace,
-	}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "ledger", Image: "ghcr.io/formancehq/ledger:v3.0.0-rc.6"}}}}
-	scheme := runtime.NewScheme()
-	require.NoError(t, clientgoscheme.AddToScheme(scheme))
-	require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod).Build()
-	r := &ClusterReconciler{Client: c, Scheme: scheme}
-	require.ErrorContains(t, r.validateRCUpgradeWithoutStatefulSet(t.Context(), cluster), "retains another or unknown image")
-}
-
-func TestMissingStatefulSetWithMatchingAliasPodStillRejectsAlias(t *testing.T) {
-	t.Parallel()
-	cluster := newMinimalCluster()
-	cluster.Spec.Image.Tag = "latest"
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-		Name: resourceName(cluster.Name) + "-0", Namespace: cluster.Namespace,
-	}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "ledger", Image: "ghcr.io/formancehq/ledger:latest"}}}}
-	scheme := runtime.NewScheme()
-	require.NoError(t, clientgoscheme.AddToScheme(scheme))
-	require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod).Build()
-	r := &ClusterReconciler{Client: c, Scheme: scheme}
-	require.ErrorContains(t, r.validateRCUpgradeWithoutStatefulSet(t.Context(), cluster), "cannot verify image identity")
-}
-
-func TestReconcileRejectsUnknownHostPathSourceForRC7(t *testing.T) {
-	t.Parallel()
-	for _, target := range []string{"v3.0.0-rc.7", "v3.0.0-rc.7.dev.1.g311dcf2d"} {
-		t.Run(target, func(t *testing.T) {
-			t.Parallel()
-			ctx := t.Context()
-			cluster := newMinimalCluster()
-			cluster.Spec.Image.Tag = target
-			cluster.Spec.Persistence.WAL.HostPath = &ledgerv1alpha1.HostPathVolumeSpec{Path: "/var/lib/ledger/wal"}
-			scheme := runtime.NewScheme()
-			require.NoError(t, clientgoscheme.AddToScheme(scheme))
-			require.NoError(t, ledgerv1alpha1.AddToScheme(scheme))
-			c := fake.NewClientBuilder().WithScheme(scheme).
-				WithStatusSubresource(&ledgerv1alpha1.Cluster{}).
-				WithObjects(cluster).Build()
-			r := &ClusterReconciler{Client: c, Scheme: scheme, OperatorVersion: "v3.0.0-rc.7"}
-			key := types.NamespacedName{Name: cluster.Name, Namespace: cluster.Namespace}
-			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
-			require.NoError(t, err)
-			require.NoError(t, c.Get(ctx, key, cluster))
-			condition := meta.FindStatusCondition(cluster.Status.Conditions, "ConfigValid")
-			require.NotNil(t, condition)
-			require.Equal(t, metav1.ConditionFalse, condition.Status)
-			require.Contains(t, condition.Message, "cannot establish fresh hostPath storage")
-			stsKey := types.NamespacedName{Name: resourceName(cluster.Name), Namespace: cluster.Namespace}
-			require.True(t, apierrors.IsNotFound(c.Get(ctx, stsKey, &appsv1.StatefulSet{})))
-		})
-	}
+	result, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+	require.NoError(t, err)
+	require.Zero(t, result)
+	require.NoError(t, c.Get(ctx, key, cluster))
+	condition := meta.FindStatusCondition(cluster.Status.Conditions, "ConfigValid")
+	require.NotNil(t, condition)
+	require.Equal(t, metav1.ConditionFalse, condition.Status)
+	require.Contains(t, condition.Message, "cannot verify RC source")
+	require.Contains(t, condition.Message, claim.Name)
+	require.Equal(t, "Error", cluster.Status.Phase)
+	require.Error(t, c.Get(ctx, stsKey, &appsv1.StatefulSet{}))
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: claim.Name, Namespace: claim.Namespace}, &corev1.PersistentVolumeClaim{}))
 }
 
 func TestRCVolumeClaimRecreationWaitsForRollout(t *testing.T) {

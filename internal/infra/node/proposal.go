@@ -1,8 +1,6 @@
 package node
 
 import (
-	"slices"
-
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
@@ -56,15 +54,8 @@ func newProposal(commandID uint64, data []byte, required []capabilities.Capabili
 }
 
 // NewProposal serializes the producer's prepared command and its capability
-// marker. The producer selects the marker from a committed policy snapshot.
+// marker. The producer selects the marker from committed capability state.
 func NewProposal(commandID uint64, command *raftcmdpb.Proposal) (*Proposal, error) {
-	// Technical config in a policy control always requires the unified config
-	// capability. Business-order markers remain selected from committed policy.
-	if command.GetSetClusterPolicy().GetPolicy().GetTechnicalConfigPresent() &&
-		!slices.Contains(command.GetRequiredCapabilities(), uint32(capabilities.UnifiedClusterConfig)) {
-		command.RequiredCapabilities = append(command.RequiredCapabilities, uint32(capabilities.UnifiedClusterConfig))
-		slices.Sort(command.GetRequiredCapabilities())
-	}
 	selected := make([]capabilities.CapabilityID, len(command.GetRequiredCapabilities()))
 	for i, id := range command.GetRequiredCapabilities() {
 		selected[i] = capabilities.CapabilityID(id)
@@ -77,24 +68,6 @@ func NewProposal(commandID uint64, command *raftcmdpb.Proposal) (*Proposal, erro
 	proposal.hasBusinessOrders = len(proposals.BatchOrders(command)) != 0
 	if transition := command.GetCapabilityActivation(); transition != nil {
 		proposal.activePolicyCapabilities = append(proposal.activePolicyCapabilities, capabilities.CapabilityID(transition.GetId()))
-	}
-	if policy := command.GetSetClusterPolicy().GetPolicy(); policy != nil {
-		for _, activation := range policy.GetCapabilityActivations() {
-			if activation != nil && activation.GetActive() {
-				proposal.activePolicyCapabilities = append(proposal.activePolicyCapabilities, capabilities.CapabilityID(activation.GetId()))
-			}
-		}
-	}
-	for _, order := range command.GetOrders() {
-		policy := order.GetSystemScoped().GetSetClusterPolicy().GetPolicy()
-		if policy == nil {
-			continue
-		}
-		for _, activation := range policy.GetCapabilityActivations() {
-			if activation != nil && activation.GetActive() {
-				proposal.activePolicyCapabilities = append(proposal.activePolicyCapabilities, capabilities.CapabilityID(activation.GetId()))
-			}
-		}
 	}
 
 	return proposal, nil

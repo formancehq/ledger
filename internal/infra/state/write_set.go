@@ -63,6 +63,7 @@ type WriteSet struct {
 	pendingSigningConfigUpdate    *signingConfigUpdate
 	pendingMaintenanceModeUpdate  *maintenanceModeUpdate
 	pendingClusterPolicyUpdate    *clusterPolicyUpdate
+	pendingCapabilityStateUpdate  *commonpb.CapabilityState
 	queryCheckpointScheduleUpdate *string
 	sinkConfigChanged             bool
 
@@ -150,7 +151,7 @@ type WriteSet struct {
 	// mirrorConfigChanged is true when a processor emitted a mirror-config
 	// change (CreateLedger Mirror or PromoteLedger). Read by applyProposal
 	// to populate ApplyResult.MirrorConfigChanged in O(1) instead of by
-	// walking proposal.GetOrders().
+	// walking proposal.GetBatch().GetOrders().
 	mirrorConfigChanged bool
 
 	// queryCheckpointCreated / queryCheckpointDeleted hold the id of the
@@ -158,7 +159,7 @@ type WriteSet struct {
 	// Absorb sets them from the CreatedQueryCheckpoint / DeletedQueryCheckpoint
 	// log payloads, applyProposal reads them in O(1) to populate
 	// ApplyResult.QueryCheckpointCreated / Deleted instead of walking
-	// pendingQueryCheckpointSaves and proposal.GetOrders() respectively.
+	// pendingQueryCheckpointSaves and proposal.GetBatch().GetOrders() respectively.
 	queryCheckpointCreated uint64
 	queryCheckpointDeleted uint64
 
@@ -792,6 +793,12 @@ func (b *WriteSet) flushGlobal(batch *dal.WriteSession, d mergeDrained) error {
 
 		b.fsm.State.UpdateClusterPolicy(b.pendingClusterPolicyUpdate.policy)
 	}
+	if b.pendingCapabilityStateUpdate != nil {
+		if err := SaveCapabilityState(batch, b.pendingCapabilityStateUpdate); err != nil {
+			return fmt.Errorf("saving capability state: %w", err)
+		}
+		b.fsm.State.CapabilityState = b.pendingCapabilityStateUpdate
+	}
 
 	// SubGlobQueryCheckpoint (0x0A) — saves then deletes, both on the same
 	// sub-prefix. The (checkpoint_id BE 8) tail keeps per-call ordering
@@ -929,6 +936,7 @@ func (b *WriteSet) Reset(at *commonpb.Timestamp) {
 	b.pendingSigningConfigUpdate = nil
 	b.pendingMaintenanceModeUpdate = nil
 	b.pendingClusterPolicyUpdate = nil
+	b.pendingCapabilityStateUpdate = nil
 	b.queryCheckpointScheduleUpdate = nil
 	b.sinkConfigChanged = false
 	b.pendingMirrorSyncs = b.pendingMirrorSyncs[:0]
@@ -1476,6 +1484,18 @@ func (b *WriteSet) SetClusterPolicy(policy *commonpb.ClusterPolicy) {
 	b.pendingClusterPolicyUpdate = &clusterPolicyUpdate{
 		policy: policy,
 	}
+}
+
+func (b *WriteSet) GetCapabilityState() *commonpb.CapabilityState {
+	if b.pendingCapabilityStateUpdate != nil {
+		return b.pendingCapabilityStateUpdate
+	}
+
+	return b.fsm.State.CapabilityState
+}
+
+func (b *WriteSet) SetCapabilityState(state *commonpb.CapabilityState) {
+	b.pendingCapabilityStateUpdate = state
 }
 
 func (b *WriteSet) GetSinkConfig(name string) (commonpb.SinkConfigReader, error) {

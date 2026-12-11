@@ -151,7 +151,6 @@ func (impl *ClusterServiceServerImpl) getClusterStateLocal(ctx context.Context) 
 	// Populate maintenance mode from shared state
 	clusterState.MaintenanceMode = impl.sharedState.MaintenanceMode()
 	clusterState.NodeVersion = impl.info.Version
-	clusterState.SupportsDrain = true
 	clusterState.DrainEpoch, clusterState.DrainIndex = impl.sharedState.Drain()
 	// Read the full persisted cluster config (includes bloom filter settings).
 	// Fall back to a minimal config with just the rotation threshold if not yet persisted.
@@ -226,7 +225,7 @@ func (impl *ClusterServiceServerImpl) BeginDrain(ctx context.Context, req *clust
 	}
 	var decision *raftcmdpb.DrainState
 	err := impl.node.WithStableDrainMembership(ctx, func(ctx context.Context, lock *raftmembership.SubmitLock) error {
-		members, term, err := impl.preflightDrainMembers(ctx, false)
+		members, term, err := impl.preflightDrainMembers(ctx)
 		if err != nil {
 			return err
 		}
@@ -261,7 +260,7 @@ func (impl *ClusterServiceServerImpl) EndDrain(ctx context.Context, req *cluster
 	}
 	var decision *raftcmdpb.DrainState
 	err := impl.node.WithStableDrainMembership(ctx, func(ctx context.Context, lock *raftmembership.SubmitLock) error {
-		_, term, err := impl.preflightDrainMembers(ctx, true)
+		_, term, err := impl.preflightDrainMembers(ctx)
 		if err != nil {
 			return err
 		}
@@ -280,7 +279,7 @@ func (impl *ClusterServiceServerImpl) EndDrain(ctx context.Context, req *cluster
 	return &clusterpb.EndDrainResponse{ReleaseIndex: decision.GetReleasedIndex(), Members: decision.GetMembers()}, nil
 }
 
-func (impl *ClusterServiceServerImpl) preflightDrainMembers(ctx context.Context, requireRelease bool) ([]uint64, uint64, error) {
+func (impl *ClusterServiceServerImpl) preflightDrainMembers(ctx context.Context) ([]uint64, uint64, error) {
 	state, err := impl.node.GetClusterState(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -309,11 +308,8 @@ func (impl *ClusterServiceServerImpl) preflightDrainMembers(ctx context.Context,
 			if err != nil {
 				return nil, 0, drainPeerPreflightError(ctx, id, err)
 			}
-			if peer.GetLocalNode() != id || !peer.GetSupportsDrain() {
-				return nil, 0, status.Errorf(codes.FailedPrecondition, "member %d has not confirmed drain support", id)
-			}
-			if requireRelease && !peer.GetSupportsRelease() {
-				return nil, 0, status.Errorf(codes.FailedPrecondition, "member %d has not confirmed drain release support", id)
+			if peer.GetLocalNode() != id {
+				return nil, 0, status.Errorf(codes.FailedPrecondition, "member %d reported an unexpected node ID", id)
 			}
 		}
 		members = append(members, id)
@@ -325,9 +321,6 @@ func (impl *ClusterServiceServerImpl) preflightDrainMembers(ctx context.Context,
 func drainPeerPreflightError(ctx context.Context, id uint64, err error) error {
 	if ctx.Err() != nil {
 		return status.FromContextError(ctx.Err()).Err()
-	}
-	if status.Code(err) == codes.Unimplemented {
-		return status.Errorf(codes.FailedPrecondition, "member %d has not confirmed drain support", id)
 	}
 
 	return status.Errorf(codes.Unavailable, "member %d drain preflight: %v", id, err)
@@ -369,7 +362,7 @@ func (impl *ClusterServiceServerImpl) GetDrainStatus(ctx context.Context, _ *clu
 	}
 
 	return &clusterpb.DrainStatus{
-		LocalNode: local.GetLocalNode(), SupportsDrain: true, SupportsRelease: true,
+		LocalNode:  local.GetLocalNode(),
 		DrainEpoch: epoch, DrainIndex: index, ReleaseIndex: releaseIndex,
 		LastPersistedIndex: persisted,
 		SyncStatus:         local.GetSyncProgress().GetStatus(),
@@ -838,47 +831,6 @@ func backupFileCount(count int) uint32 {
 	}
 
 	return uint32(count) // #nosec G115 -- The preceding checks bound count to the uint32 range.
-}
-
-func (impl *ClusterServiceServerImpl) IncrementalBackup(ctx context.Context, req *clusterpb.IncrementalBackupRequest) (*clusterpb.IncrementalBackupResponse, error) {
-	// Incremental used to skip the leader-routing step because log/audit
-	// sequences are identical across replicas. Now the FSM owns the
-	// destination slot and only the leader can drive a Raft proposal,
-	// so we forward like the full path.
-	if !impl.node.IsLeader() {
-		client, err := impl.leaderClient()
-		if err != nil {
-			return nil, err
-		}
-
-		return client.IncrementalBackup(ctx, req)
-	}
-
-	storage, dst, err := impl.extractBackupDestination(req.GetStorage(), req.GetBasePath(), req.GetBucketId())
-	if err != nil {
-		return nil, err
-	}
-
-	// Preserve the published RPC while making every new backup a checkpoint.
-	// The old response has no file counters; its export counters remain zero.
-	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage, backupCredentials(req.GetStorage()))
-	if err != nil {
-		if errors.Is(err, state.ErrBackupInProgress) {
-			return nil, fmt.Errorf("backup already in progress for this destination: %w", err)
-		}
-
-		return nil, fmt.Errorf("backup failed: %w", err)
-	}
-
-	return &clusterpb.IncrementalBackupResponse{
-		LogEntriesExported:   0,
-		AuditEntriesExported: 0,
-		SegmentsUploaded:     0,
-		OrphansDeleted:       backupFileCount(result.OrphansDeleted),
-		DurationMs:           result.Duration.Milliseconds(),
-		LastLogSequence:      result.LastLogSequence,
-		LastAuditSequence:    result.LastAuditSequence,
-	}, nil
 }
 
 func RegisterClusterService(registrar ggrpc.ServiceRegistrar, clusterServiceServer clusterpb.ClusterServiceServer) {

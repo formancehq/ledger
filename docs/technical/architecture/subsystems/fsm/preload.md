@@ -104,7 +104,7 @@ checks repeated values through the per-order gated Scope before the next
 dependent query. A changed metadata value returns retryable stale
 before resolution can follow it to an undeclared account. With matching
 checkpoints, a later coverage miss is a genuine under-declaration and remains
-fatal. Older orders retain their aggregate-hash path on replay. A fixed,
+fatal. A fixed,
 always-declared key such as a revert target uses its own digest check.
 
 Rejecting on mismatch is not the same as tolerating an under-declaration. A coverage miss must stay what [coverage-gate.md](coverage-gate.md) says it is — an admission bug — so the checkpoint check runs *before* the gate can fire for this cause, and never in place of it.

@@ -91,9 +91,9 @@ func applyUpdatedAtProposal(t *testing.T, machine *state.Machine, store *dal.Sto
 	}
 
 	proposal := &raftcmdpb.Proposal{
-		Id:     index,
-		Orders: orders,
-		Date:   &commonpb.Timestamp{Data: 1700000000 + index},
+		Id:      index,
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}},
+		Date:    &commonpb.Timestamp{Data: 1700000000 + index},
 		CallerSnapshot: &commonpb.CallerSnapshot{
 			Principal: &commonpb.CallerSnapshot_AuthDisabled{AuthDisabled: &commonpb.AuthDisabledCaller{}},
 		},
@@ -150,9 +150,9 @@ func runUpdatedAtChecker(t *testing.T, store *dal.Store, attrs *attributes.Attri
 	return findings
 }
 
-// Orders marked with TransactionUpdatedAt stamp the transaction they change
-// with their log date; unmarked orders leave the stamp absent. Either way the
-// checker re-derives the same TransactionState from the audit chain.
+// Effective mutations stamp the transaction with their log date regardless of
+// capability markers. No-op metadata changes preserve the previous timestamp.
+// The checker re-derives the same TransactionState from the audit chain.
 func TestCheckerFSMTransactionUpdatedAt(t *testing.T) {
 	t.Parallel()
 
@@ -201,8 +201,6 @@ func TestCheckerFSMTransactionUpdatedAt(t *testing.T) {
 				result := applyUpdatedAtProposal(t, machine, store, attrs, uint64(3+i), marked, []uint64{txID}, step.order)
 				updatedAt := readUpdatedAtTransaction(t, store, attrs, txID).GetUpdatedAt()
 				switch {
-				case !marked:
-					require.Nil(t, updatedAt, step.name)
 				case step.unchanged:
 					require.Equal(t, previous.GetData(), updatedAt.GetData(), step.name)
 				default:

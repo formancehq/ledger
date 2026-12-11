@@ -39,18 +39,24 @@ func newNumscriptProducer() *numscriptPostingProducer {
 		cache:      numscript.NewNumscriptCache(16),
 		ledgerName: "test",
 		assetCache: map[string]cachedAssetPrecision{},
-		// A non-empty stored hash arms the stale-inputs re-resolution block.
-		// It now lives on the producer (staged from OrderTechnical by the
-		// dispatcher), not on the CreateTransactionOrder.
-		inputsResolutionHash: []byte("stored-hash-from-admission"),
 	}
 }
 
-// TestProduce_ChangedValueWithCompletedResolutionIsStale is regression #1: a
-// COMPLETED apply-time re-resolution whose recorded balance differs from the one
-// admission bound (hash mismatch) must reject with the retryable
-// ErrStaleInputsResolution — the client re-admits against fresh state.
-func TestProduce_ChangedValueWithCompletedResolutionIsStale(t *testing.T) {
+func newStaleScriptProducer(t *testing.T) *numscriptPostingProducer {
+	t.Helper()
+
+	producer := newNumscriptProducer()
+	discovered, err := numscript.DiscoverNumscriptDependencies(producer.cache, staleScript, nil, "test", redirectedSource{}, false)
+	require.NoError(t, err)
+	require.NotEmpty(t, discovered.Checkpoints)
+	producer.inputCheckpoints = discovered.Checkpoints
+
+	return producer
+}
+
+// TestProduce_ChangedBalanceCheckpointIsStale verifies that a balance change
+// returns the retryable ErrStaleInputsResolution at the query checkpoint.
+func TestProduce_ChangedBalanceCheckpointIsStale(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
@@ -59,15 +65,14 @@ func TestProduce_ChangedValueWithCompletedResolutionIsStale(t *testing.T) {
 	mockStore := NewMockScope(ctrl)
 	volumes := setupVolumesStub(mockStore)
 
-	// @wallet has a real balance, so resolution completes; the recomputed hash
-	// will not equal the arbitrary stored hash, so the block rejects as stale.
+	// Admission resolved with balance 1000. Apply observes balance 2000.
 	walletVol := &raftcmdpb.VolumePair{
-		Input:  commonpb.NewUint256FromUint64(1000),
+		Input:  commonpb.NewUint256FromUint64(2000),
 		Output: commonpb.NewUint256FromUint64(0),
 	}
 	volumes.expectGet(domain.NewVolumeKey("test", "wallet", "USD/2", ""), walletVol.AsReader(), nil)
 
-	producer := newNumscriptProducer()
+	producer := newStaleScriptProducer(t)
 
 	_, err := producer.produceExecution(mockStore, "test", false, &commonpb.Script{Plain: staleScript})
 
@@ -95,7 +100,7 @@ func TestProduce_CoverageMissDuringResolutionIsLoudNotStale(t *testing.T) {
 		return nil, coverageMissDescribable{}
 	})
 
-	producer := newNumscriptProducer()
+	producer := newStaleScriptProducer(t)
 
 	_, err := producer.produceExecution(mockStore, "test", false, &commonpb.Script{Plain: staleScript})
 
@@ -125,7 +130,7 @@ func TestProduce_InvalidExecutionPlanDuringResolutionIsLoudNotStale(t *testing.T
 		return nil, sentinel
 	})
 
-	producer := newNumscriptProducer()
+	producer := newStaleScriptProducer(t)
 
 	_, err := producer.produceExecution(mockStore, "test", false, &commonpb.Script{Plain: staleScript})
 

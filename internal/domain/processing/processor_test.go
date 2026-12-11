@@ -45,43 +45,6 @@ func TestHashOrders_ExcludesCoverageBits(t *testing.T) {
 		"CoverageBits must not change the idempotency hash")
 }
 
-// TestHashOrders_ExcludesInputsResolutionHash pins EN-1406 P1-3: the
-// per-CreateTransaction inputs_resolution_hash is admission-derived (admission
-// re-resolves the Numscript against CURRENT balances/metadata each time), so a
-// retry of the SAME state-reading request re-resolves at a changed balance and
-// carries a different hash. It MUST be excluded from the idempotency hash, or a
-// legitimate replay would be rejected as IDEMPOTENCY_KEY_CONFLICT.
-func TestHashOrders_ExcludesInputsResolutionHash(t *testing.T) {
-	t.Parallel()
-
-	makeOrder := func(resolutionHash []byte) *raftcmdpb.Order {
-		return &raftcmdpb.Order{
-			Type: &raftcmdpb.Order_LedgerScoped{
-				LedgerScoped: &raftcmdpb.LedgerScopedOrder{
-					Ledger: "L",
-					Payload: &raftcmdpb.LedgerScopedOrder_Apply{
-						Apply: &raftcmdpb.LedgerApplyOrder{
-							Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{
-								CreateTransaction: &raftcmdpb.CreateTransactionOrder{
-									Script: &commonpb.Script{Plain: "send [USD/2 10] (source = @a destination = @b)"},
-								},
-							},
-						},
-					},
-				},
-			},
-			Technical: &raftcmdpb.OrderTechnical{InputsResolutionHash: resolutionHash},
-		}
-	}
-
-	base := HashOrders([]*raftcmdpb.Order{makeOrder(nil)})
-
-	require.Equal(t, base, HashOrders([]*raftcmdpb.Order{makeOrder([]byte{0xde, 0xad})}),
-		"a resolution hash must not change the idempotency hash")
-	require.Equal(t, base, HashOrders([]*raftcmdpb.Order{makeOrder([]byte{0xbe, 0xef, 0x01})}),
-		"a DIFFERENT resolution hash (retry re-resolved at a changed balance) must still hash identically")
-}
-
 func TestHashOrders_ExcludesInputCheckpoints(t *testing.T) {
 	t.Parallel()
 	order := &raftcmdpb.Order{
@@ -141,9 +104,9 @@ func TestMarshalOrderBusinessIntent_ExcludesTechnical(t *testing.T) {
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger-a"},
 		},
 		Technical: &raftcmdpb.OrderTechnical{
-			CoverageBits:         []byte{0b1010_1010},
-			InputsResolutionHash: []byte("resolution-hash"),
-			PreloadUnavailable:   true,
+			CoverageBits:       []byte{0b1010_1010},
+			InputCheckpoints:   [][]byte{[]byte("checkpnt")},
+			PreloadUnavailable: true,
 		},
 	}
 
@@ -186,11 +149,11 @@ func TestHashOrders_MatchesHashProposal(t *testing.T) {
 		},
 	}
 
-	require.Equal(t, processor.HashProposal(&raftcmdpb.Proposal{Orders: orders}), HashOrders(orders),
+	require.Equal(t, processor.HashProposal(&raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: orders}}}), HashOrders(orders),
 		"HashOrders must be byte-identical to HashProposal so the checker re-derives the frozen hash")
 }
 
-func TestHashOrders_RevertRetryAcrossPostingOrderUpgrade(t *testing.T) {
+func TestHashOrders_RevertRetryAcrossCapabilityDeclaration(t *testing.T) {
 	t.Parallel()
 
 	order := &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
@@ -200,13 +163,15 @@ func TestHashOrders_RevertRetryAcrossPostingOrderUpgrade(t *testing.T) {
 			}},
 		}},
 	}}
-	historical := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}}
-	upgraded := &raftcmdpb.Proposal{Orders: []*raftcmdpb.Order{order}, RequiredCapabilities: []uint32{uint32(capabilities.RevertReversePostingOrder)}}
+	unmarked := &raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}}}
+	marked := &raftcmdpb.Proposal{
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}}, RequiredCapabilities: []uint32{uint32(capabilities.TransactionUpdatedAt)}}
 	processor, err := NewRequestProcessor(nil, 0)
 	require.NoError(t, err)
-	require.Equal(t, processor.HashProposal(historical), processor.HashProposal(upgraded),
+	require.Equal(t, processor.HashProposal(unmarked), processor.HashProposal(marked),
 		"proposal capability declaration must not change keyed request identity")
-	require.Equal(t, MarshalOrderBusinessIntent(historical.GetOrders()[0], nil), MarshalOrderBusinessIntent(upgraded.GetOrders()[0], nil))
+	require.Equal(t, MarshalOrderBusinessIntent(unmarked.GetBatch().GetOrders()[0], nil), MarshalOrderBusinessIntent(marked.GetBatch().GetOrders()[0], nil))
 }
 
 func TestProcessOrders_WithoutIdempotencyKey(t *testing.T) {
@@ -235,8 +200,8 @@ func TestProcessOrders_WithoutIdempotencyKey(t *testing.T) {
 	}
 
 	proposal := &raftcmdpb.Proposal{
-		Id:     1,
-		Orders: []*raftcmdpb.Order{order},
+		Payload: &raftcmdpb.Proposal_Batch{Batch: &raftcmdpb.ExecutionBatch{Orders: []*raftcmdpb.Order{order}}},
+		Id:      1,
 	}
 
 	// No idempotency check should be made
@@ -249,7 +214,7 @@ func TestProcessOrders_WithoutIdempotencyKey(t *testing.T) {
 	expectPutBoundaries(t, mockStore, domain.LedgerKey{Name: "test-ledger"}, nil)
 	mockStore.EXPECT().IncrementNextSequenceID().Return(uint64(100), nil)
 
-	response, err := processor.ProcessOrders(proposal.GetOrders(), mockFactory(mockStore), noopSink{}, nil)
+	response, err := processor.ProcessOrders(proposal.GetBatch().GetOrders(), mockFactory(mockStore), noopSink{}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, response)
 	require.Len(t, response.Logs, 1)

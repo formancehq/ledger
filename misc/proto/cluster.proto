@@ -114,12 +114,6 @@ service ClusterService {
     option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_READ };
   }
 
-  // IncrementalBackup exports new log and audit entries since the last export.
-  // Can run on any node (log/audit sequences are identical across replicas).
-  rpc IncrementalBackup(IncrementalBackupRequest) returns (IncrementalBackupResponse) {
-    option (common.auth_policy) = { fixed_scope: AUTH_SCOPE_CLUSTER_WRITE };
-  }
-
   // ListQueryCheckpoints lists all existing query checkpoints.
   // Reads from replicated Pebble state (available on any node).
   rpc ListQueryCheckpoints(ListQueryCheckpointsRequest) returns (ListQueryCheckpointsResponse) {
@@ -169,13 +163,11 @@ message GetDrainStatusRequest {}
 message DrainStatus {
 	option (common.ledger_json) = true;
   uint64 local_node = 1;
-  bool supports_drain = 2;
-  string drain_epoch = 3;
-  fixed64 drain_index = 4;
-  fixed64 last_persisted_index = 5;
-  string sync_status = 6;
-  fixed64 release_index = 7; // Durable only when covered by last_persisted_index in this response.
-  bool supports_release = 8; // Required before proposing an EndDrain marker.
+  string drain_epoch = 2;
+  fixed64 drain_index = 3;
+  fixed64 last_persisted_index = 4;
+  string sync_status = 5;
+  fixed64 release_index = 6; // Durable only when covered by last_persisted_index in this response.
 }
 
 // ============================================================================
@@ -235,9 +227,8 @@ message ClusterState {
   IndexProgress index_progress = 8; // Local index builder progress
   common.ClusterConfig cluster_config = 9; // Raft-replicated mutable cluster configuration
   string node_version = 10;  // Build version of the responding (local) node
-  bool supports_drain = 11; // Capability handshake for mixed-version rollout.
-  string drain_epoch = 12; // Applied, persisted drain epoch, if any.
-  fixed64 drain_index = 13; // Raft index of the first marker for drain_epoch.
+  string drain_epoch = 11; // Applied, persisted drain epoch, if any.
+  fixed64 drain_index = 12; // Raft index of the first marker for drain_epoch.
 }
 
 // IndexProgress tracks the index builder's position relative to Pebble.
@@ -421,26 +412,6 @@ message BackupResponse {
   fixed64 last_audit_sequence = 6; // Audit sequence at checkpoint time
   fixed64 last_applied_index = 7;  // Raft applied index at checkpoint time
   uint32 orphans_deleted = 8;      // Orphan files pruned from storage (leftovers from failed runs)
-}
-
-// ============================================================================
-// Incremental Backup Messages
-// ============================================================================
-
-message IncrementalBackupRequest {
-  string base_path = 1;             // Reserved for future use
-  string bucket_id = 2;             // Namespace prefix for backup files (default: cluster-id)
-  common.BackupStorage storage = 3; // Backup storage backend (s3 or azure)
-}
-
-message IncrementalBackupResponse {
-  fixed64 log_entries_exported = 1;   // Number of log entries exported
-  fixed64 audit_entries_exported = 2; // Number of audit entries exported
-  uint32 segments_uploaded = 3;      // Number of segments uploaded
-  int64 duration_ms = 4;             // Wall-clock duration in milliseconds
-  fixed64 last_log_sequence = 5;      // Last exported log sequence
-  fixed64 last_audit_sequence = 6;    // Last exported audit sequence
-  uint32 orphans_deleted = 7;         // Orphan export segments pruned from storage
 }
 
 // ============================================================================

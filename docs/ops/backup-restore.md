@@ -19,18 +19,17 @@ Pebble WAL files; the Raft WAL is not a backup artifact.
 A transaction confirmed before the backup's capture point is present in the
 checkpoint, whether in an SST or its Pebble WAL. Transactions concurrent with
 capture may be included or left for the next backup. Restore uses the latest
-checkpoint directly. The manifest must carry `formatVersion: 1`; previous
-backup formats are rejected before staging is activated. Start a new backup
-chain in a new destination namespace after the RC.7 storage break. Old
-object-store artifacts cannot be restored or used as an incremental base by
-this binary. See [the upgrade policy](./upgrades.md#release-requirement-from-v300-rc1).
+checkpoint directly; it does not replay incremental export segments. RC.7
+accepts only version-2 manifests created in its fresh-storage epoch. Older
+manifests are rejected before staging is activated. Keep the matching older
+binary and volumes to access earlier RC data; starting RC.7 with those volumes
+or restoring their backups is unsupported. Create and verify a new RC.7
+checkpoint backup before treating its destination as protected. There is no
+automatic conversion of old artifacts. See [the RC.7 boundary](./upgrades.md#rc7-incompatible-epoch-exception).
 
-The published `IncrementalBackup` RPC and the hidden
-`ledgerctl store incremental-backup` command remain API aliases: they
-create a full checkpoint. The RPC reports zero exported segments; the
-CLI prints the normal checkpoint result. New clients should call `StartBackup`
-and poll `GetBackupStatus`; `ledgerctl store backup` does this automatically
-when given `--sync`.
+RC.7 removes the `IncrementalBackup` RPC and the hidden
+`ledgerctl store incremental-backup` alias. Use `Backup` or
+`ledgerctl store backup` to create a full checkpoint.
 
 For topology and region-loss behavior, see
 [Availability and Disaster Recovery](./availability-and-recovery.md).
@@ -436,14 +435,6 @@ sequenceDiagram
 
 ---
 
-## Deprecated incremental entry points
-
-`ClusterService.IncrementalBackup` remains on the published wire surface but
-runs the same checkpoint path as `ClusterService.Backup`. Its export
-counters are zero. `ledgerctl store incremental-backup` is a hidden alias of
-`store backup` and prints the normal checkpoint result. The operator no longer
-schedules incremental runs.
-
 ## Restore
 
 ### Prerequisites
@@ -832,7 +823,6 @@ ledger run --node-id 1 --cluster-id prod-ledger --data-dir ./fresh-data --bootst
 |------|-------------|
 | **Backup** | |
 | `cmd/ledgerctl/store/backup.go` | `store backup` CLI command |
-| `cmd/ledgerctl/store/incremental_backup.go` | `store incremental-backup` CLI command |
 | `internal/adapter/grpc/server_cluster.go` | `ClusterService.Backup` gRPC implementation |
 | `internal/infra/backup/manager.go` | `RunBackup()` — diff, upload, manifest |
 | `internal/infra/backup/s3.go` | S3 storage driver |

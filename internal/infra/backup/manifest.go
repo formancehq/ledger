@@ -11,12 +11,11 @@ import (
 	"io"
 )
 
-const ManifestFormatVersion uint32 = 1
-
-// Manifest describes one published checkpoint in the current backup format.
+// Manifest describes the published checkpoint.
 type Manifest struct {
 	FormatVersion uint32              `json:"formatVersion"`
 	Checkpoint    *CheckpointManifest `json:"checkpoint"`
+
 	// ExecutorNodeID is an affinity hint; a publication fence may omit it.
 	ExecutorNodeID uint64 `json:"executorNodeId,omitempty"`
 	// PublicationFence changes the ETag of an otherwise unchanged manifest
@@ -24,9 +23,12 @@ type Manifest struct {
 	PublicationFence string `json:"publicationFence,omitempty"`
 }
 
+const CurrentManifestFormatVersion uint32 = 2
+const ManifestFormatVersion = CurrentManifestFormatVersion
+
 func (manifest Manifest) MarshalJSON() ([]byte, error) {
 	type wire Manifest
-	manifest.FormatVersion = ManifestFormatVersion
+	manifest.FormatVersion = CurrentManifestFormatVersion
 
 	return json.Marshal(wire(manifest))
 }
@@ -139,6 +141,9 @@ func DecodeManifest(data []byte) (*Manifest, error) {
 // ValidateCheckpointOnlyManifest checks that a current-format manifest has a
 // usable checkpoint before creating or activating staging state.
 func ValidateCheckpointOnlyManifest(manifest *Manifest) error {
+	if manifest.FormatVersion != CurrentManifestFormatVersion {
+		return fmt.Errorf("unsupported backup manifest format %d: require format %d from v3.0.0-rc.7 or later", manifest.FormatVersion, CurrentManifestFormatVersion)
+	}
 	if manifest.Checkpoint == nil || len(manifest.Checkpoint.Files) == 0 {
 		return errors.New("backup manifest contains no checkpoint files")
 	}
@@ -207,6 +212,9 @@ func ReadManifestOrEmpty(ctx context.Context, logger interface{ Infof(string, ..
 
 	if err != nil {
 		return nil, fmt.Errorf("reading existing manifest %s: %w", key, err)
+	}
+	if err := ValidateCheckpointOnlyManifest(manifest); err != nil {
+		return nil, fmt.Errorf("existing backup destination %s is incompatible; refusing to replace or prune its objects: %w", key, err)
 	}
 
 	return manifest, nil

@@ -122,7 +122,6 @@ func NewOrderListReader(s []*Order) OrderListReader { return orderListReadonly(s
 // Call Mutate() to obtain a mutable clone.
 type OrderTechnicalReader interface {
 	GetCoverageBits() []byte
-	GetInputsResolutionHash() []byte
 	GetPreloadUnavailable() bool
 	GetRevertTargetDigest() []byte
 	GetInputCheckpoints() [][]byte
@@ -133,10 +132,6 @@ type orderTechnicalReadonly OrderTechnical
 
 func (r *orderTechnicalReadonly) GetCoverageBits() []byte {
 	return bytes.Clone((*OrderTechnical)(r).GetCoverageBits())
-}
-
-func (r *orderTechnicalReadonly) GetInputsResolutionHash() []byte {
-	return bytes.Clone((*OrderTechnical)(r).GetInputsResolutionHash())
 }
 
 func (r *orderTechnicalReadonly) GetPreloadUnavailable() bool {
@@ -440,7 +435,6 @@ type SystemScopedOrderReader interface {
 	GetDeleteQueryCheckpoint() DeleteQueryCheckpointOrderReader
 	GetSetQueryCheckpointSchedule() SetQueryCheckpointScheduleOrderReader
 	GetDeleteQueryCheckpointSchedule() DeleteQueryCheckpointScheduleOrderReader
-	GetSetClusterPolicy() SetClusterPolicyOrderReader
 	WhichPayload() SystemScopedOrder_PayloadReaderCase
 	Mutate() *SystemScopedOrder
 }
@@ -527,14 +521,6 @@ func (r *systemScopedOrderReadonly) GetDeleteQueryCheckpointSchedule() DeleteQue
 	return v.DeleteQueryCheckpointSchedule.AsReader()
 }
 
-func (r *systemScopedOrderReadonly) GetSetClusterPolicy() SetClusterPolicyOrderReader {
-	v, ok := (*SystemScopedOrder)(r).GetPayload().(*SystemScopedOrder_SetClusterPolicy)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.SetClusterPolicy.AsReader()
-}
-
 // SystemScopedOrder_PayloadReaderCase identifies a selected oneof arm by its protobuf field number.
 type SystemScopedOrder_PayloadReaderCase int32
 
@@ -550,7 +536,6 @@ const (
 	SystemScopedOrder_PayloadReaderCase_DeleteQueryCheckpoint         SystemScopedOrder_PayloadReaderCase = 8
 	SystemScopedOrder_PayloadReaderCase_SetQueryCheckpointSchedule    SystemScopedOrder_PayloadReaderCase = 9
 	SystemScopedOrder_PayloadReaderCase_DeleteQueryCheckpointSchedule SystemScopedOrder_PayloadReaderCase = 10
-	SystemScopedOrder_PayloadReaderCase_SetClusterPolicy              SystemScopedOrder_PayloadReaderCase = 11
 )
 
 func (r *systemScopedOrderReadonly) WhichPayload() SystemScopedOrder_PayloadReaderCase {
@@ -575,8 +560,6 @@ func (r *systemScopedOrderReadonly) WhichPayload() SystemScopedOrder_PayloadRead
 		return SystemScopedOrder_PayloadReaderCase_SetQueryCheckpointSchedule
 	case *SystemScopedOrder_DeleteQueryCheckpointSchedule:
 		return SystemScopedOrder_PayloadReaderCase_DeleteQueryCheckpointSchedule
-	case *SystemScopedOrder_SetClusterPolicy:
-		return SystemScopedOrder_PayloadReaderCase_SetClusterPolicy
 	default:
 		return SystemScopedOrder_PayloadReaderCase_Unset
 	}
@@ -1284,77 +1267,6 @@ func (l setMaintenanceModeOrderListReadonly) Range(yield func(int, SetMaintenanc
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewSetMaintenanceModeOrderListReader(s []*SetMaintenanceModeOrder) SetMaintenanceModeOrderListReader {
 	return setMaintenanceModeOrderListReadonly(s)
-}
-
-// SetClusterPolicyOrderReader provides read-only access to SetClusterPolicyOrder.
-// Call Mutate() to obtain a mutable clone.
-type SetClusterPolicyOrderReader interface {
-	GetPolicy() commonpb.ClusterPolicyReader
-	Mutate() *SetClusterPolicyOrder
-}
-
-type setClusterPolicyOrderReadonly SetClusterPolicyOrder
-
-func (r *setClusterPolicyOrderReadonly) GetPolicy() commonpb.ClusterPolicyReader {
-	v := (*SetClusterPolicyOrder)(r).GetPolicy()
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (r *setClusterPolicyOrderReadonly) Mutate() *SetClusterPolicyOrder {
-	return (*SetClusterPolicyOrder)(r).CloneVT()
-}
-
-// AsReader returns a read-only view of this SetClusterPolicyOrder.
-func (m *SetClusterPolicyOrder) AsReader() SetClusterPolicyOrderReader {
-	if m == nil {
-		return nil
-	}
-	return (*setClusterPolicyOrderReadonly)(m)
-}
-
-// Mutate returns a mutable deep clone of this SetClusterPolicyOrder.
-func (m *SetClusterPolicyOrder) Mutate() *SetClusterPolicyOrder {
-	return m.CloneVT()
-}
-
-// SetClusterPolicyOrderListReader provides read-only iteration over []*SetClusterPolicyOrder.
-type SetClusterPolicyOrderListReader interface {
-	Len() int
-	Get(i int) SetClusterPolicyOrderReader
-	Range(yield func(int, SetClusterPolicyOrderReader) bool)
-}
-
-type setClusterPolicyOrderListReadonly []*SetClusterPolicyOrder
-
-func (l setClusterPolicyOrderListReadonly) Len() int { return len(l) }
-
-func (l setClusterPolicyOrderListReadonly) Get(i int) SetClusterPolicyOrderReader {
-	v := l[i]
-	if v == nil {
-		return nil
-	}
-	return v.AsReader()
-}
-
-func (l setClusterPolicyOrderListReadonly) Range(yield func(int, SetClusterPolicyOrderReader) bool) {
-	for i, v := range l {
-		var r SetClusterPolicyOrderReader
-		if v != nil {
-			r = v.AsReader()
-		}
-		if !yield(i, r) {
-			return
-		}
-	}
-}
-
-// NewSetClusterPolicyOrderListReader wraps s for read-only iteration. The returned
-// view aliases the underlying slice; do not mutate s afterwards.
-func NewSetClusterPolicyOrderListReader(s []*SetClusterPolicyOrder) SetClusterPolicyOrderListReader {
-	return setClusterPolicyOrderListReadonly(s)
 }
 
 // SaveNumscriptOrderReader provides read-only access to SaveNumscriptOrder.
@@ -4524,7 +4436,6 @@ func NewExecutionBatchListReader(s []*ExecutionBatch) ExecutionBatchListReader {
 // Call Mutate() to obtain a mutable clone.
 type SetClusterPolicyProposalReader interface {
 	GetPolicy() commonpb.ClusterPolicyReader
-	GetConfigurationOnly() bool
 	Mutate() *SetClusterPolicyProposal
 }
 
@@ -4536,10 +4447,6 @@ func (r *setClusterPolicyProposalReadonly) GetPolicy() commonpb.ClusterPolicyRea
 		return nil
 	}
 	return v.AsReader()
-}
-
-func (r *setClusterPolicyProposalReadonly) GetConfigurationOnly() bool {
-	return (*SetClusterPolicyProposal)(r).GetConfigurationOnly()
 }
 
 func (r *setClusterPolicyProposalReadonly) Mutate() *SetClusterPolicyProposal {
@@ -4600,14 +4507,12 @@ func NewSetClusterPolicyProposalListReader(s []*SetClusterPolicyProposal) SetClu
 // Call Mutate() to obtain a mutable clone.
 type ProposalReader interface {
 	GetId() uint64
-	GetOrders() OrderListReader
 	GetDate() commonpb.TimestampReader
 	GetExecutionPlan() ExecutionPlanReader
 	GetPredictedIndex() uint64
 	GetCallerSnapshot() commonpb.CallerSnapshotReader
 	GetIdempotency() commonpb.IdempotencyReader
 	GetSignature() signaturepb.SignedApplyBatchReader
-	GetTechnicalUpdates() TechnicalUpdateListReader
 	GetRequiredCapabilities() []uint32
 	GetBatch() ExecutionBatchReader
 	GetSetClusterPolicy() SetClusterPolicyProposalReader
@@ -4620,10 +4525,6 @@ type proposalReadonly Proposal
 
 func (r *proposalReadonly) GetId() uint64 {
 	return (*Proposal)(r).GetId()
-}
-
-func (r *proposalReadonly) GetOrders() OrderListReader {
-	return NewOrderListReader((*Proposal)(r).GetOrders())
 }
 
 func (r *proposalReadonly) GetDate() commonpb.TimestampReader {
@@ -4670,10 +4571,6 @@ func (r *proposalReadonly) GetSignature() signaturepb.SignedApplyBatchReader {
 	return v.AsReader()
 }
 
-func (r *proposalReadonly) GetTechnicalUpdates() TechnicalUpdateListReader {
-	return NewTechnicalUpdateListReader((*Proposal)(r).GetTechnicalUpdates())
-}
-
 func (r *proposalReadonly) GetRequiredCapabilities() []uint32 {
 	return slices.Clone((*Proposal)(r).GetRequiredCapabilities())
 }
@@ -4707,9 +4604,9 @@ type Proposal_PayloadReaderCase int32
 
 const (
 	Proposal_PayloadReaderCase_Unset                Proposal_PayloadReaderCase = 0
-	Proposal_PayloadReaderCase_Batch                Proposal_PayloadReaderCase = 11
-	Proposal_PayloadReaderCase_SetClusterPolicy     Proposal_PayloadReaderCase = 12
-	Proposal_PayloadReaderCase_CapabilityActivation Proposal_PayloadReaderCase = 13
+	Proposal_PayloadReaderCase_Batch                Proposal_PayloadReaderCase = 9
+	Proposal_PayloadReaderCase_SetClusterPolicy     Proposal_PayloadReaderCase = 10
+	Proposal_PayloadReaderCase_CapabilityActivation Proposal_PayloadReaderCase = 11
 )
 
 func (r *proposalReadonly) WhichPayload() Proposal_PayloadReaderCase {
@@ -4784,7 +4681,6 @@ type TechnicalUpdateReader interface {
 	GetMirrorSync() MirrorSyncUpdateReader
 	GetEventsSink() EventsSinkUpdateReader
 	GetIdempotencyEviction() IdempotencyEvictionReader
-	GetClusterConfig() commonpb.ClusterConfigReader
 	GetBackupOrder() BackupOrderReader
 	GetAuditKey() []byte
 	GetDrainMarker() DrainMarkerReader
@@ -4821,14 +4717,6 @@ func (r *technicalUpdateReadonly) GetIdempotencyEviction() IdempotencyEvictionRe
 		return nil
 	}
 	return v.IdempotencyEviction.AsReader()
-}
-
-func (r *technicalUpdateReadonly) GetClusterConfig() commonpb.ClusterConfigReader {
-	v, ok := (*TechnicalUpdate)(r).GetKind().(*TechnicalUpdate_ClusterConfig)
-	if !ok || v == nil {
-		return nil
-	}
-	return v.ClusterConfig.AsReader()
 }
 
 func (r *technicalUpdateReadonly) GetBackupOrder() BackupOrderReader {
@@ -4871,11 +4759,10 @@ const (
 	TechnicalUpdate_KindReaderCase_MirrorSync          TechnicalUpdate_KindReaderCase = 2
 	TechnicalUpdate_KindReaderCase_EventsSink          TechnicalUpdate_KindReaderCase = 3
 	TechnicalUpdate_KindReaderCase_IdempotencyEviction TechnicalUpdate_KindReaderCase = 4
-	TechnicalUpdate_KindReaderCase_ClusterConfig       TechnicalUpdate_KindReaderCase = 5
-	TechnicalUpdate_KindReaderCase_BackupOrder         TechnicalUpdate_KindReaderCase = 6
-	TechnicalUpdate_KindReaderCase_AuditKey            TechnicalUpdate_KindReaderCase = 8
-	TechnicalUpdate_KindReaderCase_DrainMarker         TechnicalUpdate_KindReaderCase = 9
-	TechnicalUpdate_KindReaderCase_DrainRelease        TechnicalUpdate_KindReaderCase = 10
+	TechnicalUpdate_KindReaderCase_BackupOrder         TechnicalUpdate_KindReaderCase = 5
+	TechnicalUpdate_KindReaderCase_AuditKey            TechnicalUpdate_KindReaderCase = 6
+	TechnicalUpdate_KindReaderCase_DrainMarker         TechnicalUpdate_KindReaderCase = 7
+	TechnicalUpdate_KindReaderCase_DrainRelease        TechnicalUpdate_KindReaderCase = 8
 )
 
 func (r *technicalUpdateReadonly) WhichKind() TechnicalUpdate_KindReaderCase {
@@ -4886,8 +4773,6 @@ func (r *technicalUpdateReadonly) WhichKind() TechnicalUpdate_KindReaderCase {
 		return TechnicalUpdate_KindReaderCase_EventsSink
 	case *TechnicalUpdate_IdempotencyEviction:
 		return TechnicalUpdate_KindReaderCase_IdempotencyEviction
-	case *TechnicalUpdate_ClusterConfig:
-		return TechnicalUpdate_KindReaderCase_ClusterConfig
 	case *TechnicalUpdate_BackupOrder:
 		return TechnicalUpdate_KindReaderCase_BackupOrder
 	case *TechnicalUpdate_AuditKey:
@@ -5448,7 +5333,6 @@ func NewAzureBackupTargetListReader(s []*AzureBackupTarget) AzureBackupTargetLis
 // Call Mutate() to obtain a mutable clone.
 type BackupJobReader interface {
 	GetJobId() uint64
-	GetKind() BackupKind
 	GetStatus() BackupJobStatus
 	GetDestination() BackupDestinationReader
 	GetDestinationKey() []byte
@@ -5479,10 +5363,6 @@ type backupJobReadonly BackupJob
 
 func (r *backupJobReadonly) GetJobId() uint64 {
 	return (*BackupJob)(r).GetJobId()
-}
-
-func (r *backupJobReadonly) GetKind() BackupKind {
-	return (*BackupJob)(r).GetKind()
 }
 
 func (r *backupJobReadonly) GetStatus() BackupJobStatus {

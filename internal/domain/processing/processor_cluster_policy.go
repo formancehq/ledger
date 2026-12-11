@@ -1,8 +1,6 @@
 package processing
 
 import (
-	"fmt"
-
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -16,21 +14,17 @@ import (
 //   - same revision, identical payload: idempotent no-op (no log);
 //   - same revision, different payload: contract violation, rejected;
 //   - lower revision: stale, rejected (a newer policy already won).
-func processSetClusterPolicy(order *raftcmdpb.SetClusterPolicyOrder, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
-	return applyClusterPolicy(order.GetPolicy(), ctx.Scope)
-}
-
-func applyClusterPolicy(newPolicy *commonpb.ClusterPolicy, scope Scope) (*commonpb.LogPayload, domain.Describable) {
+func applyClusterPolicy(newPolicy *commonpb.ClusterPolicy, scope Scope) domain.Describable {
 	if newPolicy == nil {
-		return nil, &domain.ErrClusterPolicyInvalid{Detail: "missing policy"}
+		return &domain.ErrClusterPolicyInvalid{Detail: "missing policy"}
 	}
 
 	if newPolicy.GetRevision() == 0 {
-		return nil, &domain.ErrClusterPolicyInvalid{Detail: "revision must be at least 1"}
+		return &domain.ErrClusterPolicyInvalid{Detail: "revision must be at least 1"}
 	}
 
 	if newPolicy.GetQueryCheckpointLimit() < 1 {
-		return nil, &domain.ErrClusterPolicyInvalid{Detail: "query_checkpoint_limit must be at least 1"}
+		return &domain.ErrClusterPolicyInvalid{Detail: "query_checkpoint_limit must be at least 1"}
 	}
 
 	// The metadata ceilings gate business writes at admission AND inside apply
@@ -40,59 +34,25 @@ func applyClusterPolicy(newPolicy *commonpb.ClusterPolicy, scope Scope) (*common
 	// refused here rather than repaired with a default — a node-local default
 	// would also make apply node-dependent (invariant #2).
 	if err := validateClusterPolicyMetadataLimits(newPolicy); err != nil {
-		return nil, err
+		return err
 	}
-	seenCapabilities := make(map[uint32]struct{}, len(newPolicy.GetCapabilityActivations()))
-	for _, activation := range newPolicy.GetCapabilityActivations() {
-		if activation == nil || activation.GetId() == 0 {
-			return nil, &domain.ErrClusterPolicyInvalid{Detail: "capability activation id must be non-zero"}
-		}
-		if _, exists := seenCapabilities[activation.GetId()]; exists {
-			return nil, &domain.ErrClusterPolicyInvalid{Detail: fmt.Sprintf("duplicate capability activation %d", activation.GetId())}
-		}
-		seenCapabilities[activation.GetId()] = struct{}{}
-	}
-
 	current := scope.GetClusterPolicy()
 	appliedRev := current.GetRevision()
 	newRev := newPolicy.GetRevision()
-	active := make(map[uint32]struct{})
-	for _, activation := range current.GetCapabilityActivations() {
-		if activation != nil && activation.GetActive() {
-			active[activation.GetId()] = struct{}{}
-		}
-	}
-	for id := range active {
-		found := false
-		for _, activation := range newPolicy.GetCapabilityActivations() {
-			if activation != nil && activation.GetId() == id && activation.GetActive() {
-				found = true
-
-				break
-			}
-		}
-		if !found {
-			return nil, &domain.ErrClusterPolicyInvalid{Detail: fmt.Sprintf("capability %d cannot be deactivated", id)}
-		}
-	}
 
 	switch {
 	case newRev > appliedRev:
 		scope.SetClusterPolicy(newPolicy)
 
-		return &commonpb.LogPayload{
-			Type: &commonpb.LogPayload_SetClusterPolicy{
-				SetClusterPolicy: &commonpb.SetClusterPolicyLog{Policy: newPolicy},
-			},
-		}, nil
+		return nil
 	case newRev < appliedRev:
-		return nil, &domain.ErrStaleClusterPolicy{ProposedRevision: newRev, AppliedRevision: appliedRev}
+		return &domain.ErrStaleClusterPolicy{ProposedRevision: newRev, AppliedRevision: appliedRev}
 	default:
 		if current.EqualVT(newPolicy) {
-			return nil, nil
+			return nil
 		}
 
-		return nil, &domain.ErrClusterPolicyRevisionConflict{Revision: newRev}
+		return &domain.ErrClusterPolicyRevisionConflict{Revision: newRev}
 	}
 }
 
@@ -112,28 +72,14 @@ func validateClusterPolicyMetadataLimits(policy *commonpb.ClusterPolicy) domain.
 }
 
 // ProcessClusterPolicy applies operational state without allocating business logs.
-// The released order handler above retains its original audited replay behavior.
 func (p *RequestProcessor) ProcessClusterPolicy(proposal *raftcmdpb.SetClusterPolicyProposal, factory ScopeFactory) domain.Describable {
 	policy := proposal.GetPolicy()
-	if proposal.GetConfigurationOnly() && (policy == nil || len(policy.GetCapabilityActivations()) != 0) {
-		return &domain.ErrClusterPolicyInvalid{Detail: "cluster policy cannot contain capabilities"}
-	}
 	scope, err := factory.NewScope(nil)
 	if err != nil {
 		return &domain.ErrInvalidExecutionPlan{Reason_: err.Error()}
 	}
-	if proposal.GetConfigurationOnly() {
-		policy = policy.CloneVT()
-		policy.CapabilityActivations = scope.GetClusterPolicy().CloneVT().GetCapabilityActivations()
-	}
-	for _, activation := range scope.GetClusterPolicy().GetCapabilityActivations() {
-		if activation.GetId() == commonpb.UnifiedClusterConfigCapabilityID && activation.GetActive() && !policy.GetTechnicalConfigPresent() {
-			return &domain.ErrClusterPolicyInvalid{Detail: "unified cluster configuration is required after activation"}
-		}
-	}
-	_, processErr := applyClusterPolicy(policy, scope)
 
-	return processErr
+	return applyClusterPolicy(policy, scope)
 }
 
 func (p *RequestProcessor) ProcessCapabilityTransition(transition *commonpb.CapabilityActivation, factory ScopeFactory) domain.Describable {
@@ -147,8 +93,8 @@ func (p *RequestProcessor) ProcessCapabilityTransition(transition *commonpb.Capa
 	if err != nil {
 		return &domain.ErrInvalidExecutionPlan{Reason_: err.Error()}
 	}
-	desired := scope.GetClusterPolicy().CloneVT()
-	for _, current := range desired.GetCapabilityActivations() {
+	desired := scope.GetCapabilityState().CloneVT()
+	for _, current := range desired.GetActivations() {
 		if current.GetId() != transition.GetId() {
 			continue
 		}
@@ -156,12 +102,12 @@ func (p *RequestProcessor) ProcessCapabilityTransition(transition *commonpb.Capa
 			return nil
 		}
 		current.Active = true
-		scope.SetClusterPolicy(desired)
+		scope.SetCapabilityState(desired)
 
 		return nil
 	}
-	desired.CapabilityActivations = append(desired.CapabilityActivations, &commonpb.CapabilityActivation{Id: transition.GetId(), Active: true})
-	scope.SetClusterPolicy(desired)
+	desired.Activations = append(desired.Activations, &commonpb.CapabilityActivation{Id: transition.GetId(), Active: true})
+	scope.SetCapabilityState(desired)
 
 	return nil
 }

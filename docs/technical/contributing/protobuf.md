@@ -172,7 +172,7 @@ message. Do not add names to the baseline to silence findings. Types introduced
 after this baseline remain subject to these conventions; a later compatible
 removal requiring gaps or reservations needs an explicit, reviewed baseline
 update with release evidence before lint can accept it. Never renumber a
-published type to satisfy lint.
+published type to satisfy lint outside the RC.7 exception.
 
 The service wire freeze remains enforced independently by
 `just check-protocol-version`; lint does not prove persisted-format or rolling
@@ -272,7 +272,7 @@ Mirror mode introduces several protobuf types across multiple files:
 
 ### Technical Update Fields (Non-Order Pattern)
 
-Not all FSM operations are modeled as orders. Internal operations that do not produce user-visible log entries are wrapped in `TechnicalUpdate` entries under `Proposal.batch.technical_updates` on the Raft wire. The FSM also reads the historical `Proposal.technical_updates` field for replay. The new wire format requires a full-stop upgrade; see [proposal payloads](../architecture/subsystems/consensus/proposal-payloads.md). Each update has its own coverage bitset and one payload selected by the `TechnicalUpdate.kind` oneof. This avoids polluting the `Order`/`LedgerApplyOrder` oneofs while preserving the same preload-coverage isolation.
+Not all FSM operations are modeled as orders. Internal operations that do not produce user-visible log entries are wrapped in `TechnicalUpdate` entries under `Proposal.payload.batch.technical_updates` on the Raft wire. RC.7 starts on fresh WAL and data volumes, and replay reads only current-format proposals. Each update has its own coverage bitset and one payload selected by the `TechnicalUpdate.kind` oneof. This avoids polluting the `Order`/`LedgerApplyOrder` oneofs while preserving the same preload-coverage isolation. See [proposal payloads](../architecture/subsystems/consensus/proposal-payloads.md).
 
 Examples of this pattern:
 - `MirrorSyncUpdate`
