@@ -19,14 +19,8 @@ func TestPublicModulePublicationRetriesFailedClientPush(t *testing.T) {
 	const version = "v3.0.0-rc.7"
 	const protoRef = "refs/tags/pkg/proto/" + version
 	const clientRef = "refs/tags/pkg/client/" + version
-	workflowSource, err := os.ReadFile("../.github/workflows/publish-public-modules.yml")
-	require.NoError(t, err)
-	var workflow workflowReachability
-	require.NoError(t, yaml.Unmarshal(workflowSource, &workflow))
-	steps := workflow.Jobs["publish"].Steps
-	require.NotEmpty(t, steps)
-	publishScript := steps[len(steps)-1].Run
-	require.NotEmpty(t, publishScript)
+	publishScript := finalWorkflowScript(t, "../.github/workflows/publish-public-modules.yml", "publish")
+	prepareScript := finalWorkflowScript(t, "../.github/workflows/release.yml", "GoReleaser")
 
 	root := t.TempDir()
 	remote := filepath.Join(root, "origin.git")
@@ -58,6 +52,9 @@ func TestPublicModulePublicationRetriesFailedClientPush(t *testing.T) {
 	git("add", "pkg/client/v3/go.mod")
 	git("commit", "-m", "select published proto")
 	commit := git("rev-parse", "HEAD")
+	const base = "release/public-modules-base-" + version
+	baseRef := "refs/heads/" + base
+	git("push", "origin", commit+":"+baseRef)
 
 	hook := filepath.Join(remote, "hooks", "pre-receive")
 	rejectClient := "#!" + bash + "\n" + `while read -r old new ref; do
@@ -81,7 +78,6 @@ done
 
 		return string(output), err
 	}
-	const base = "release/public-modules-base-" + version
 	output, err := publish("main")
 	require.Error(t, err)
 	require.Contains(t, output, "Unexpected publication base")
@@ -93,9 +89,33 @@ done
 	require.Equal(t, commit+"\t"+protoRef, git("ls-remote", "origin", protoRef))
 	require.Empty(t, git("ls-remote", "origin", clientRef))
 
+	originalRefs := git("ls-remote", "origin")
+	prepare := testenv.Command(t, bash, "-c", prepareScript)
+	prepare.Dir = repo
+	prepare.Env = append(prepare.Env, "GITHUB_REF_NAME="+version, "GITHUB_REF=refs/tags/"+version)
+	preparationOutput, err := prepare.CombinedOutput()
+	require.NoError(t, err, "%s", preparationOutput)
+	require.Contains(t, string(preparationOutput), "already merged at "+commit)
+	require.Equal(t, originalRefs, git("ls-remote", "origin"))
+
 	require.NoError(t, os.Remove(hook))
 	output, err = publish(base)
 	require.NoError(t, err, "%s", output)
 	require.Equal(t, commit+"\t"+protoRef, git("ls-remote", "origin", protoRef))
 	require.Equal(t, commit+"\t"+clientRef, git("ls-remote", "origin", clientRef))
+}
+
+func finalWorkflowScript(t *testing.T, path, job string) string {
+	t.Helper()
+
+	source, err := os.ReadFile(path) // #nosec G304 -- This test reads workflow files selected by the caller.
+	require.NoError(t, err)
+	var workflow workflowReachability
+	require.NoError(t, yaml.Unmarshal(source, &workflow))
+	steps := workflow.Jobs[job].Steps
+	require.NotEmpty(t, steps)
+	script := steps[len(steps)-1].Run
+	require.NotEmpty(t, script)
+
+	return script
 }
