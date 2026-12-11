@@ -29,28 +29,26 @@ account that stores metadata gets an owner for seed provenance without
 exposing account dates. Apply uses declared cache keys and performs no Pebble
 reads to discover purge candidates.
 
-An account-type change closes existing zero-balance accounts that become
-`EPHEMERAL` in the same successful proposal. This includes removing a
-more-specific type and exposing an existing EPHEMERAL fallback. Funded
-accounts retain their volumes and adopt the new persistence. Admission
-enumerates the affected incarnations from one primary snapshot and binds that
-scan to the immediately preceding applied Raft index. If any entry applies
-between the scan and the proposal, the proposal is rejected for retry. A change
-that exceeds the configured execution-plan entry limit is rejected atomically.
-The scan runs during admission without holding the proposal lock. For a
-removal, the predecessor chart identifies addresses that matched the removed
-type as their winning type and have an EPHEMERAL fallback. Apply uses the
-final chart after all staged changes to decide which accounts to reclassify.
-If that chart has no EPHEMERAL types, the removal needs no predecessor check.
-Leading literal pattern segments bound the Pebble iterator. A pattern
-beginning with a variable scans all incarnations in that ledger. Its time is proportional to
-that range. The plan limit bounds retained scan memory, and cancellation
-stops the iterator. Account writes staged in the same proposal use the
-final chart when determining their lifetime. Coverage from earlier orders
-does not imply that they created an account.
+An account-type change does not convert an existing `NORMAL` incarnation to
+`EPHEMERAL`. Adding an EPHEMERAL type or removing a more-specific type leaves
+those incarnations and their current state intact. Later writes
+also retain their NORMAL persistence when the chart matches EPHEMERAL.
+An existing NORMAL account therefore keeps its zero-balance volume cells and
+metadata. Other persistence transitions, including `TRANSIENT` to `EPHEMERAL`,
+retain their established behavior.
 
-Canonical audit replay re-derives type-change candidates from its isolated
-replay store. The primary-store checker derives expected incarnation and
-purge state from verified audit history. Complete checkpoints and incremental
-restore must retain the same current-state result. A later funding opens a fresh
-lifetime.
+A newly opened incarnation takes its persistence from the final
+chart of its successful proposal. Writes staged before a chart change in the
+same proposal still use that final chart when they open an account. Coverage
+from an earlier order does not imply that the order created an account.
+
+Account-type admission does not enumerate existing incarnations or attach a
+scan horizon or candidate list. Its coverage and proposal size do not grow
+with the number of matching stored accounts. Apply classifies only accounts
+in the proposal's final write set, using their declared incarnation coverage.
+
+Canonical audit replay and the primary-store checker derive the same
+persistence and purge state from verified audit history. Complete checkpoints
+retain the same current-state result, including older NORMAL accounts under a
+new EPHEMERAL chart. Funding a previously closed EPHEMERAL address opens a
+fresh lifetime.

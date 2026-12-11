@@ -75,6 +75,11 @@ func (b *WriteSet) ensureAccountIncarnations(scope processing.Scope, birthSequen
 			return domain.StoreFailure("checking account incarnation coverage", err)
 		}
 		if incarnation, err := b.Derived.AccountIncarnations.Get(key); err == nil {
+			// A chart change must not enroll an existing normal lifetime
+			// in ephemeral cleanup, including on subsequent writes.
+			if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && incarnation.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL {
+				persistence = incarnation.GetPersistence()
+			}
 			hasDates := incarnation.GetInsertedAt() != nil || persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
 			if incarnation.GetPersistence() != persistence || hasDates && (incarnation.GetInsertedAt() == nil || incarnation.GetUpdatedAt().GetData() != date.GetData()) {
 				updated := incarnation.CloneVT()

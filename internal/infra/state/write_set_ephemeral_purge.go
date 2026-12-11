@@ -107,7 +107,18 @@ func (b *WriteSet) partitionVolumes(
 			continue
 		}
 
-		switch matched.GetPersistence() {
+		persistence := matched.GetPersistence()
+		if b.incarnationsEnabled && persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			// ensureAccountIncarnations has already coverage-checked every
+			// touched account. Use its lifetime policy so a later chart change
+			// cannot remove an existing normal account's zero volume cells.
+			incarnation, err := b.Derived.AccountIncarnations.Get(update.Key.AccountKey)
+			if err != nil {
+				return volumePartitionResult{}, fmt.Errorf("reading volume account incarnation: %w", err)
+			}
+			persistence = incarnation.GetPersistence()
+		}
+		switch persistence {
 		case commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
 			// A defined Old means a persisted row exists from before the
 			// transient pattern started matching the account (funded under a

@@ -1,25 +1,19 @@
 package admission
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/cache"
-	"github.com/formancehq/ledger/v3/internal/infra/node"
-	"github.com/formancehq/ledger/v3/internal/infra/plan"
-	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
-	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/pkg/actions"
 )
 
-func TestAddEphemeralAccountTypeAdmissionScansIncarnations(t *testing.T) {
+func TestAddEphemeralAccountTypeDoesNotDeclareExistingAccounts(t *testing.T) {
 	t.Parallel()
 	store := createTestStore(t)
 	a, attrs := createTestAdmission(t, store)
@@ -30,39 +24,14 @@ func TestAddEphemeralAccountTypeAdmissionScansIncarnations(t *testing.T) {
 		})
 		require.NoError(t, err)
 	}
-	require.NoError(t, state.SetAppliedIndex(batch, 5))
 	require.NoError(t, batch.Commit())
-	req := &servicepb.Request{Type: &servicepb.Request_AddAccountType{AddAccountType: &servicepb.AddAccountTypeLedgerRequest{
-		Ledger: testLedgerName, AccountType: &commonpb.AccountType{
-			Name: "ephemeral", Pattern: "accounts:{id}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
-		},
-	}}}
-	prepared, err := a.prepareBatchOrders(context.Background(), verifiedBatch{requests: []*servicepb.Request{req}})
+	req := actions.AddEphemeralAccountTypeAction(testLedgerName, "ephemeral", "accounts:{id}")
+	prepared, err := a.prepareBatchOrders(t.Context(), verifiedBatch{requests: []*servicepb.Request{req}})
 	require.NoError(t, err)
-	cmd, build, err := a.buildExecutionBatchPreload(context.Background(), nil, verifiedBatch{}, prepared)
-	require.NoError(t, err)
-	defer build.ReleaseLoaders()
-	candidates := cmd.GetBatch().GetOrders()[0].GetTechnical().GetAccountTypeReclassificationCandidates()
-	require.Len(t, candidates, 2)
-	require.Equal(t, "accounts:a", candidates[0].GetAddress())
-	require.Equal(t, uint64(7), candidates[0].GetBirthSequence())
-	require.Equal(t, "accounts:b", candidates[1].GetAddress())
-	horizon, err := query.ReadLastAppliedIndex(store)
-	require.NoError(t, err)
-	require.Equal(t, uint64(5), horizon)
-	require.Equal(t, horizon, cmd.GetBatch().GetOrders()[0].GetTechnical().GetAccountTypeReclassificationHorizon())
 	for _, account := range []string{"accounts:a", "accounts:b"} {
-		require.True(t, prepared.perOrder[0].Has(dal.SubAttrAccountIncarnation,
+		require.False(t, prepared.needs.Has(dal.SubAttrAccountIncarnation,
 			(domain.AccountKey{LedgerName: testLedgerName, Account: account}).Bytes()))
 	}
-
-	// The same request cannot enter Raft when its scan alone exceeds the
-	// configured plan cap; no partial account type mutation is proposed.
-	c, err := cache.New(100, nil)
-	require.NoError(t, err)
-	a.builder = plan.NewBuilder(node.NewIndexTracker(1), c, attrs, store, nil, a.logger, 1)
-	_, err = a.prepareBatchOrders(context.Background(), verifiedBatch{requests: []*servicepb.Request{req}})
-	require.ErrorAs(t, err, new(*domain.ErrExecutionPlanTooLarge))
 }
 
 func TestAddEphemeralAccountTypeDoesNotInferBirthFromSkippablePosting(t *testing.T) {
@@ -100,11 +69,12 @@ func TestAddEphemeralAccountTypeDoesNotInferBirthFromSkippablePosting(t *testing
 	skipped := result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped()
 	require.NotNil(t, skipped.GetDetails().GetTransactionReferenceConflict())
 	require.NotNil(t, result.Logs[1].GetPayload().GetApply().GetLog().GetData().GetAddedAccountType())
-	candidate := h.proposals[len(h.proposals)-1]
-	require.Empty(t, candidate.GetBatch().GetOrders()[1].GetTechnical().GetAccountTypeReclassificationCandidates())
+	row, err := h.admission.attrs.AccountIncarnation.Get(h.admission.store, (domain.AccountKey{LedgerName: "metadata-replay", Account: "accounts:new"}).Bytes())
+	require.NoError(t, err)
+	require.Nil(t, row)
 }
 
-func TestRemoveNormalAccountTypePurgesNewlyEphemeralAccount(t *testing.T) {
+func TestRemoveNormalAccountTypeRetainsExistingAccounts(t *testing.T) {
 	t.Parallel()
 	h := newMetadataReplayHarness(t)
 	ctx := attributedTestContext(t.Context())
@@ -152,34 +122,73 @@ func TestRemoveNormalAccountTypePurgesNewlyEphemeralAccount(t *testing.T) {
 	require.Len(t, result.Logs, 1)
 	log := result.Logs[0].GetPayload().GetApply().GetLog()
 	require.Equal(t, "normal", log.GetData().GetRemovedAccountType().GetName())
-	require.Equal(t, []string{drained}, log.GetPurgedAccounts())
+	require.Empty(t, log.GetPurgedAccounts())
 	current, err := attrs.AccountIncarnation.Get(store, drainedKey.AccountKey.Bytes())
 	require.NoError(t, err)
-	require.Nil(t, current)
+	require.Equal(t, before, current)
 	volume, err := attrs.Volume.Get(store, drainedKey.Bytes())
 	require.NoError(t, err)
-	require.Nil(t, volume)
+	require.Equal(t, beforeVolume, volume)
 	metadata, err := attrs.Metadata.Get(store, metadataKey(drained).Bytes())
 	require.NoError(t, err)
-	require.Nil(t, metadata)
-	fundedKey := volumeKey(funded)
-	retained, err := attrs.AccountIncarnation.Get(store, fundedKey.AccountKey.Bytes())
+	require.Equal(t, beforeMeta, metadata)
+	// Later writes must not silently convert an older normal lifetime either.
+	admit(move(funded, "world"), move("world", drained), move(drained, "world"))
+	admit(actions.SaveAccountMetadataAction(ledger, drained, map[string]string{"status": "after"}))
+	for _, address := range []string{drained, funded, untouched} {
+		retained, err := attrs.AccountIncarnation.Get(store, volumeKey(address).AccountKey.Bytes())
+		require.NoError(t, err)
+		require.NotNil(t, retained)
+		require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, retained.GetPersistence())
+		retainedVolume, err := attrs.Volume.Get(store, volumeKey(address).Bytes())
+		require.NoError(t, err)
+		require.NotNil(t, retainedVolume)
+	}
+	// New accounts use the fallback and still close when drained.
+	const fresh = "clearing:fresh"
+	admit(move("world", fresh))
+	created, err := attrs.AccountIncarnation.Get(store, volumeKey(fresh).AccountKey.Bytes())
 	require.NoError(t, err)
-	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, retained.GetPersistence())
-	require.EqualValues(t, 1, retained.GetLiveVolumeCount())
-	metadata, err = attrs.Metadata.Get(store, metadataKey(untouched).Bytes())
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, created.GetPersistence())
+	admit(move(fresh, "world"))
+	closed, err := attrs.AccountIncarnation.Get(store, volumeKey(fresh).AccountKey.Bytes())
 	require.NoError(t, err)
-	require.Equal(t, commonpb.NewStringValue("preserve"), metadata)
+	require.Nil(t, closed)
+}
 
-	admit(move("world", drained))
-	reborn, err := attrs.AccountIncarnation.Get(store, drainedKey.AccountKey.Bytes())
+func TestEphemeralTypeStillConvertsTransientMetadataOwner(t *testing.T) {
+	t.Parallel()
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	const ledger, address = "metadata-replay", "clearing:transient"
+	admit := func(requests ...*servicepb.Request) {
+		t.Helper()
+		_, err := h.admission.Admit(ctx, servicepb.UnsignedApplyRequest("", requests...))
+		require.NoError(t, err)
+	}
+	move := func(source, destination string) *servicepb.Request {
+		return actions.CreateForceTransactionAction(ledger, []*commonpb.Posting{actions.NewPosting(source, destination, big.NewInt(5), "USD")}, nil)
+	}
+	transient := actions.AddAccountTypeAction(ledger, "clearing", "clearing:{id}")
+	transient.GetAddAccountType().AccountType.Persistence = commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT
+	admit(transient)
+	admit(actions.SaveAccountMetadataAction(ledger, address, map[string]string{"owner": "before"}))
+	key := domain.AccountKey{LedgerName: ledger, Account: address}
+	attrs, store := h.admission.attrs, h.admission.store
+	owner, err := attrs.AccountIncarnation.Get(store, key.Bytes())
 	require.NoError(t, err)
-	require.Greater(t, reborn.GetBirthSequence(), before.GetBirthSequence())
-	volume, err = attrs.Volume.Get(store, drainedKey.Bytes())
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, owner.GetPersistence())
+	admit(actions.RemoveAccountTypeAction(ledger, "clearing"), actions.AddEphemeralAccountTypeAction(ledger, "clearing", "clearing:{id}"))
+	admit(move("world", address))
+	funded, err := attrs.AccountIncarnation.Get(store, key.Bytes())
 	require.NoError(t, err)
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, funded.GetPersistence())
+	volume, err := attrs.Volume.Get(store, domain.NewVolumeKey(ledger, address, "USD", "").Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, volume)
 	require.EqualValues(t, 5, volume.GetInput().ToBigInt().Uint64())
-	require.Zero(t, volume.GetOutput().ToBigInt().Sign())
-	metadata, err = attrs.Metadata.Get(store, metadataKey(drained).Bytes())
+	admit(move(address, "world"))
+	closed, err := attrs.AccountIncarnation.Get(store, key.Bytes())
 	require.NoError(t, err)
-	require.Nil(t, metadata)
+	require.Nil(t, closed)
 }

@@ -130,20 +130,31 @@ func auditReplayLogWithExecutionMetadata(expected, stored *commonpb.Log) *common
 	return ret
 }
 
-func recordPurgeTouchedAccounts(ledger string, data *commonpb.LedgerLogPayload, touched map[domain.AccountKey]struct{}) {
+func recordPurgeTouchedAccounts(ledger string, data *commonpb.LedgerLogPayload, touched map[domain.AccountKey]struct{}, metadataWritten map[domain.AccountKey]map[string]struct{}) {
 	if data == nil {
 		return
 	}
 	add := func(account string) { touched[domain.AccountKey{LedgerName: ledger, Account: account}] = struct{}{} }
+	addMetadata := func(account string, values map[string]*commonpb.MetadataValue) {
+		if len(values) == 0 {
+			return
+		}
+		add(account)
+		key := domain.AccountKey{LedgerName: ledger, Account: account}
+		if metadataWritten[key] == nil {
+			metadataWritten[key] = make(map[string]struct{}, len(values))
+		}
+		for field := range values {
+			metadataWritten[key][field] = struct{}{}
+		}
+	}
 	if created := data.GetCreatedTransaction(); created != nil {
 		for _, posting := range created.GetTransaction().GetPostings() {
 			add(posting.GetSource())
 			add(posting.GetDestination())
 		}
 		for account, metadata := range created.GetAccountMetadata() {
-			if len(metadata.GetValues()) > 0 {
-				add(account)
-			}
+			addMetadata(account, metadata.GetValues())
 		}
 	}
 	if reverted := data.GetRevertedTransaction(); reverted != nil {
@@ -154,19 +165,18 @@ func recordPurgeTouchedAccounts(ledger string, data *commonpb.LedgerLogPayload, 
 	}
 	if updated := data.GetAccountMetadataUpdated(); updated != nil {
 		for account, metadata := range updated.GetAccountMetadata() {
-			if len(metadata.GetValues()) > 0 {
-				add(account)
-			}
+			addMetadata(account, metadata.GetValues())
 		}
 	}
-	if saved := data.GetSavedMetadata(); saved != nil && len(saved.GetMetadata()) > 0 {
+	if saved := data.GetSavedMetadata(); saved != nil {
 		if account := saved.GetTarget().GetAccount(); account != nil {
-			add(account.GetAddr())
+			addMetadata(account.GetAddr(), saved.GetMetadata())
 		}
 	}
 	if deleted := data.GetDeletedMetadata(); deleted != nil {
 		if account := deleted.GetTarget().GetAccount(); account != nil {
 			add(account.GetAddr())
+			delete(metadataWritten[domain.AccountKey{LedgerName: ledger, Account: account.GetAddr()}], deleted.GetKey())
 		}
 	}
 }
@@ -425,7 +435,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 
 	var ephemeralPurgeBuffer *domainreplay.EphemeralPurgeBuffer
 	proposalTouched := make(map[domain.AccountKey]struct{})
-	chartChanges := make(incarnationprojection.AccountTypeChanges)
+	proposalMetadataWritten := make(map[domain.AccountKey]map[string]struct{})
 	if hasProposalEnd {
 		ephemeralPurgeBuffer = domainreplay.NewEphemeralPurgeBuffer()
 	}
@@ -433,26 +443,31 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		if ephemeralPurgeBuffer == nil {
 			return nil
 		}
+		for key := range proposalTouched {
+			if _, exists := knownLedgers[key.LedgerName]; !exists {
+				delete(proposalTouched, key)
+
+				continue
+			}
+			persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+			if matched := accounttype.FindMatchingType(key.Account, ledgerAccountTypes[key.LedgerName]); matched != nil {
+				persistence = matched.GetPersistence()
+			}
+			hasMetadata := len(proposalMetadataWritten[key]) > 0
+			if err := replay.setAccountPersistence(key, persistence, hasMetadata); err != nil {
+				return err
+			}
+		}
+
 		if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
 			return err
 		}
-		for ledger := range chartChanges {
-			if !chartChanges.NeedsReclassification(ledger) {
-				continue
-			}
-			candidates := make(map[domain.AccountKey]struct{})
-			if err := replay.addLedgerAccountKeys(ledger, candidates); err != nil {
-				return fmt.Errorf("scanning replay accounts for type reclassification: %w", err)
-			}
-			for key := range candidates {
-				if chartChanges.Reclassifies(ledger, key.Account, ledgerAccountTypes[ledger]) {
-					proposalTouched[key] = struct{}{}
-				}
-			}
-		}
 		for key := range proposalTouched {
-			matched := accounttype.FindMatchingType(key.Account, ledgerAccountTypes[key.LedgerName])
-			if matched == nil || matched.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			persistence, _, err := replay.AccountPersistence(key.LedgerName, key.Account)
+			if err != nil {
+				return err
+			}
+			if persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
 				continue
 			}
 			live, err := replay.hasLiveAccountVolume(key)
@@ -466,7 +481,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			}
 		}
 		clear(proposalTouched)
-		clear(chartChanges)
+		clear(proposalMetadataWritten)
 
 		return nil
 	}
@@ -682,7 +697,6 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 					delete(knownLedgers, name)
 					delete(rawLedgerTypes, name)
 					delete(ledgerAccountTypes, name)
-					delete(chartChanges, name)
 
 					// DeleteLedger physically purges the ledger's rows in the
 					// same apply (WriteSet.Merge phase 4) — mirror it on the
@@ -735,11 +749,10 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 						verifySavedMetadataAgainstAuditedOrder(ledgerName, seq, payload.Apply.GetLog().GetData(), chainBound, callback)
 
 						data := payload.Apply.GetLog().GetData()
-						chartChanges.Observe(ledgerName, ledgerAccountTypes[ledgerName], data)
 						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, data, payload.Apply.GetLog().GetDate(), auditExpected.transactionUpdatedAt[seq], replayWriter, rawLedgerTypes, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
 							return nil, fmt.Errorf("replaying log %d: %w", seq, err)
 						}
-						recordPurgeTouchedAccounts(ledgerName, data, proposalTouched)
+						recordPurgeTouchedAccounts(ledgerName, data, proposalTouched, proposalMetadataWritten)
 
 						// Verify the transaction's post-commit volume snapshot
 						// against the replay state NOW: ReplayLedgerLog has applied

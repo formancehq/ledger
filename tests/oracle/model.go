@@ -77,8 +77,10 @@ type LedgerState struct {
 	defaultEnforcementMode commonpb.ChartEnforcementMode
 	types                  Map[string, TypeState]
 	volumes                Map[VolumeKey, VolumePair]
-	metadata               Map[MetaKey, *commonpb.MetadataValue]
-	ledgerMeta             Map[string, *commonpb.MetadataValue]
+	// Persistence belongs to an account lifetime, including metadata-only births.
+	accountPersistence Map[string, commonpb.AccountTypePersistence]
+	metadata           Map[MetaKey, *commonpb.MetadataValue]
+	ledgerMeta         Map[string, *commonpb.MetadataValue]
 	// Declared metadata field types per key, driving value coercion. Keyed by
 	// metadata key (the schema is per (target, key), not per address).
 	accountFieldTypes Map[string, commonpb.MetadataType]
@@ -148,12 +150,13 @@ type LedgerState struct {
 
 func NewLedgerState() LedgerState {
 	return LedgerState{
-		types:             NewMap[string, TypeState](stringComparer{}, typeTerm),
-		volumes:           NewMap[VolumeKey, VolumePair](volumeKeyComparer{}, volumeTerm),
-		metadata:          NewMap[MetaKey, *commonpb.MetadataValue](metaKeyComparer{}, accountMetaTerm),
-		ledgerMeta:        NewMap[string, *commonpb.MetadataValue](stringComparer{}, ledgerMetaTerm),
-		accountFieldTypes: NewMap[string, commonpb.MetadataType](stringComparer{}, fieldTypeTerm("AF")),
-		ledgerFieldTypes:  NewMap[string, commonpb.MetadataType](stringComparer{}, fieldTypeTerm("LF")),
+		types:              NewMap[string, TypeState](stringComparer{}, typeTerm),
+		volumes:            NewMap[VolumeKey, VolumePair](volumeKeyComparer{}, volumeTerm),
+		accountPersistence: NewMap[string, commonpb.AccountTypePersistence](stringComparer{}, accountPersistenceTerm),
+		metadata:           NewMap[MetaKey, *commonpb.MetadataValue](metaKeyComparer{}, accountMetaTerm),
+		ledgerMeta:         NewMap[string, *commonpb.MetadataValue](stringComparer{}, ledgerMetaTerm),
+		accountFieldTypes:  NewMap[string, commonpb.MetadataType](stringComparer{}, fieldTypeTerm("AF")),
+		ledgerFieldTypes:   NewMap[string, commonpb.MetadataType](stringComparer{}, fieldTypeTerm("LF")),
 
 		txs:                   NewList[*txRecord](txTerm),
 		txByRef:               NewMap[string, int](stringComparer{}, txRefTerm),
@@ -184,7 +187,7 @@ func (s *LedgerState) collections() []interface {
 		Fingerprint() Digest
 		Len() int
 	}{
-		s.types, s.volumes, s.metadata, s.ledgerMeta,
+		s.types, s.volumes, s.accountPersistence, s.metadata, s.ledgerMeta,
 		s.accountFieldTypes, s.ledgerFieldTypes, s.transactionFieldTypes,
 		s.txs, s.indexes, s.preparedQueries, s.numscripts, s.logs, s.retypeWindows,
 	}
@@ -251,6 +254,13 @@ func (s *LedgerState) match(addr string, compiled []accounttype.CompiledType) *T
 // identities: two collections hold the same state exactly when their entries'
 // terms form the same multiset (see pmap.go). Each starts with a distinct
 // domain tag so entries of different collections can never collide.
+
+func accountPersistenceTerm(address string, persistence commonpb.AccountTypePersistence) Digest {
+	t := newTerm("account-persistence")
+	t.str(address, persistence.String())
+
+	return t.sum()
+}
 
 func typeTerm(name string, ts TypeState) Digest {
 	t := newTerm("T")
@@ -920,6 +930,7 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 	next := g.clone()
 	orders := make([]OrderResult, 0, len(bulk.Requests))
 	touched := map[string]map[VolumeKey]bool{}
+	accountTouches := map[string]map[string]bool{} // value records metadata writes
 	retired := map[string]struct{}{}
 
 	// Per-order cells, kept beside the per-ledger union: the FSM hangs each
@@ -1010,6 +1021,34 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 			cells[key] = true
 		}
 
+		if oc.OK && oc.Skipped == nil {
+			accounts := accountTouches[name]
+			if accounts == nil {
+				accounts = map[string]bool{}
+				accountTouches[name] = accounts
+			}
+			for key := range orderCells {
+				if _, exists := accounts[key.Address]; !exists {
+					accounts[key.Address] = false
+				}
+			}
+			for address, metadata := range oc.AccountMetadata {
+				if len(metadata.GetValues()) != 0 {
+					accounts[address] = true
+				}
+			}
+			action := req.GetApply().GetAction()
+			if add := action.GetAddMetadata(); add.GetTarget().GetAccount() != nil && len(add.GetMetadata()) != 0 {
+				accounts[add.GetTarget().GetAccount().GetAddr()] = true
+			}
+			if del := action.GetDeleteMetadata(); del.GetTarget().GetAccount() != nil {
+				address := del.GetTarget().GetAccount().GetAddr()
+				if _, exists := accounts[address]; !exists {
+					accounts[address] = false
+				}
+			}
+		}
+
 		logsBefore := ls.logs.Len()
 
 		if oc.OK {
@@ -1057,7 +1096,9 @@ func (g GlobalState) ApplyAdmitted(bulk Bulk, admission Admission) ApplyResult {
 
 		ls.recordIndexedAddrs(&base, uint64(base.Txs().Len())+1)
 
+		ls.updateAccountPersistence(accountTouches[name])
 		purged := ls.purgeZeroBalance(cells)
+		ls.closeEphemeralAccounts(accountTouches[name])
 
 		ann := ls.classifyVolumes(&base, cells, purged)
 		for _, ot := range orderTouches {
@@ -1847,8 +1888,7 @@ func (s *LedgerState) recordIndexedAddrs(base *LedgerState, firstNew uint64) {
 }
 
 // applyAddMetadata predicts a SaveMetadata, dispatching on the target. Metadata
-// lives outside the volume table, so it never touches the transient/purge
-// write-set.
+// lives outside the volume table but participates in account lifetime cleanup.
 func (s *LedgerState) applyAddMetadata(cmd *commonpb.SaveMetadataCommand) OrderResult {
 	switch t := cmd.GetTarget().GetTarget().(type) {
 	case *commonpb.Target_Account:
@@ -2279,6 +2319,64 @@ func (s *LedgerState) transientViolation(base *LedgerState, touched map[VolumeKe
 	return "", false
 }
 
+// updateAccountPersistence runs once after all successful orders, matching the
+// final-chart boundary at which the FSM opens or updates touched lifetimes.
+func (s *LedgerState) updateAccountPersistence(touched map[string]bool) {
+	compiled := s.compiled()
+	for address, metadataWrite := range touched {
+		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+		if matched := s.match(address, compiled); matched != nil {
+			persistence = matched.Persistence
+		}
+		previous, exists := s.accountPersistence.Get(address)
+		if exists && previous == commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL && persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			persistence = previous
+		}
+		if !exists && persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !metadataWrite {
+			continue
+		}
+		s.accountPersistence = s.accountPersistence.Set(address, persistence)
+	}
+}
+
+// closeEphemeralAccounts removes current state only when no asset/color cell
+// keeps the lifetime alive. Metadata-only births close at this boundary too.
+func (s *LedgerState) closeEphemeralAccounts(touched map[string]bool) {
+	for address := range touched {
+		persistence, exists := s.accountPersistence.Get(address)
+		if !exists || persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			continue
+		}
+		live := false
+		for key, volume := range s.volumes.From(VolumeKey{Address: address}) {
+			if key.Address != address {
+				break
+			}
+			if volume.Input.Cmp(&volume.Output) != 0 {
+				live = true
+
+				break
+			}
+		}
+		if live {
+			continue
+		}
+		s.accountPersistence = s.accountPersistence.Delete(address)
+		for key := range s.volumes.From(VolumeKey{Address: address}) {
+			if key.Address != address {
+				break
+			}
+			s.volumes = s.volumes.Delete(key)
+		}
+		for key := range s.metadata.From(MetaKey{Address: address}) {
+			if key.Address != address {
+				break
+			}
+			s.metadata = s.metadata.Delete(key)
+		}
+	}
+}
+
 // purgeZeroBalance drops touched EPHEMERAL/TRANSIENT cells that landed at a zero
 // balance, mirroring the server's post-commit write-set sweep (PR #151).
 func (s *LedgerState) purgeZeroBalance(touched map[VolumeKey]bool) map[VolumeKey]bool {
@@ -2296,7 +2394,11 @@ func (s *LedgerState) purgeZeroBalance(touched map[VolumeKey]bool) map[VolumeKey
 			continue
 		}
 
-		switch t.Persistence {
+		persistence := t.Persistence
+		if lifetime, exists := s.accountPersistence.Get(key.Address); exists && persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			persistence = lifetime
+		}
+		switch persistence {
 		case commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL,
 			commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT:
 			if vp.Input.Cmp(&vp.Output) == 0 {

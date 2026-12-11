@@ -257,7 +257,6 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 	volumeDeltas := make(map[domain.AccountKey]int64)
 	volumeTouched := make(map[domain.AccountKey]struct{})
 	metadataWritten := make(map[domain.AccountKey]map[string]struct{})
-	chartChanges := make(AccountTypeChanges)
 	before := make(map[domain.VolumeKey]bool)
 	deletedHere := make(map[string]struct{})
 	lastByLedger := make(map[string]uint64)
@@ -272,7 +271,7 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 			return fmt.Errorf("reading audit-linked log %d: %w", sequence, err)
 		}
 		if err := f.processLog(log, proposalAccountWrites{
-			touched: touched, metadata: metadataWritten, deletedLedgers: deletedHere, chartChanges: chartChanges,
+			touched: touched, metadata: metadataWritten, deletedLedgers: deletedHere,
 		}); err != nil {
 			return err
 		}
@@ -284,18 +283,14 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 			}
 		}
 	}
-	for ledger := range chartChanges {
-		if _, deleted := deletedHere[ledger]; deleted || !chartChanges.NeedsReclassification(ledger) {
-			continue
-		}
-		if err := f.touchReclassifiedAccounts(ledger, chartChanges, touched); err != nil {
-			return err
-		}
-	}
 	for key := range before {
 		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
 		if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
 			persistence = matched.GetPersistence()
+		}
+		persistence, err = f.accountPersistence(key.AccountKey, persistence)
+		if err != nil {
+			return err
 		}
 		value, err := f.volumes.get(key)
 		if err != nil {
@@ -331,6 +326,10 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
 		if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
 			persistence = matched.GetPersistence()
+		}
+		persistence, err = f.accountPersistence(key, persistence)
+		if err != nil {
+			return err
 		}
 		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
 			hasMetadata := len(metadataWritten[key]) > 0
@@ -377,7 +376,6 @@ type proposalAccountWrites struct {
 	touched        map[domain.AccountKey]struct{}
 	metadata       map[domain.AccountKey]map[string]struct{}
 	deletedLedgers map[string]struct{}
-	chartChanges   AccountTypeChanges
 }
 
 func (f *folder) processLog(log *commonpb.Log, writes proposalAccountWrites) error {
@@ -415,7 +413,6 @@ func (f *folder) processLog(log *commonpb.Log, writes proposalAccountWrites) err
 	}
 	ledger := apply.GetLedgerName()
 	data := apply.GetLog().GetData()
-	writes.chartChanges.Observe(ledger, f.compiled[ledger], data)
 	if added := data.GetAddedAccountType(); added != nil {
 		if f.types[ledger] == nil {
 			return fmt.Errorf("account type added to unknown ledger %q", ledger)
@@ -481,145 +478,28 @@ func (f *folder) processLog(log *commonpb.Log, writes proposalAccountWrites) err
 	return nil
 }
 
-// AccountTypeChanges derives the reclassification scope of one proposal from
-// replayed chart logs. It is shared by the checker's volume and incarnation
-// folds, which each reconstruct their own chart and state.
-type AccountTypeChanges map[string]*ledgerAccountTypeChanges
-
-type ledgerAccountTypeChanges struct {
-	before  []accounttype.CompiledType
-	added   map[string]struct{}
-	removed map[string]struct{}
-}
-
-// Observe remembers the predecessor chart at the first chart change.
-func (c AccountTypeChanges) Observe(ledger string, chart []accounttype.CompiledType, log *commonpb.LedgerLogPayload) {
-	added := log.GetAddedAccountType().GetAccountType()
-	removed := log.GetRemovedAccountType()
-	if added == nil && removed == nil {
-		return
+// accountPersistence preserves an existing NORMAL lifetime when the
+// current chart selects EPHEMERAL. The source projection never seeds this fold.
+func (f *folder) accountPersistence(key domain.AccountKey, persistence commonpb.AccountTypePersistence) (commonpb.AccountTypePersistence, error) {
+	if persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+		return persistence, nil
 	}
-	change := c[ledger]
-	if change == nil {
-		change = &ledgerAccountTypeChanges{
-			before:  chart,
-			added:   make(map[string]struct{}),
-			removed: make(map[string]struct{}),
-		}
-		c[ledger] = change
-	}
-	if added != nil && added.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-		change.added[added.GetName()] = struct{}{}
-	}
-	if removed != nil {
-		change.removed[removed.GetName()] = struct{}{}
-	}
-}
-
-// NeedsReclassification reports whether a final-chart check is necessary.
-func (c AccountTypeChanges) NeedsReclassification(ledger string) bool {
-	change := c[ledger]
-	if change == nil {
-		return false
-	}
-	if len(change.added) > 0 {
-		return true
-	}
-	if len(change.removed) == 0 {
-		return false
-	}
-
-	var hasFallback, removedPredecessor bool
-	for _, typ := range change.before {
-		if typ.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-			hasFallback = true
-
-			continue
-		}
-		if _, removed := change.removed[typ.Original.GetName()]; removed {
-			removedPredecessor = true
-		}
-	}
-
-	return hasFallback && removedPredecessor
-}
-
-// Reclassifies recognizes an added EPHEMERAL winner or an existing EPHEMERAL
-// fallback exposed by removal of the preceding, non-ephemeral winner.
-func (c AccountTypeChanges) Reclassifies(ledger, address string, chart []accounttype.CompiledType) bool {
-	change := c[ledger]
-	winner := accounttype.FindMatchingType(address, chart)
-	if winner == nil || winner.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-		return false
-	}
-	if _, added := change.added[winner.GetName()]; added {
-		return true
-	}
-
-	preceding := accounttype.FindMatchingType(address, change.before)
-	if preceding == nil || preceding.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-		return false
-	}
-	if _, removed := change.removed[preceding.GetName()]; !removed {
-		return false
-	}
-
-	return slices.ContainsFunc(change.before, func(old accounttype.CompiledType) bool {
-		if old.Original.GetName() != winner.GetName() ||
-			old.Original.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-			return false
-		}
-		_, matches := accounttype.MatchAddress(address, old.Segments)
-
-		return matches
-	})
-}
-
-// Account type changes can reclassify an otherwise untouched lifetime.
-// Scan the verifier's audit-derived rows, including unflushed rows from
-// earlier proposals, without reading the incarnation projection under test.
-func (f *folder) touchReclassifiedAccounts(ledger string, changes AccountTypeChanges, touched map[domain.AccountKey]struct{}) error {
-	qualifies := func(key domain.AccountKey, row *commonpb.AccountIncarnation) bool {
-		return row.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL &&
-			changes.Reclassifies(ledger, key.Account, f.compiled[ledger])
-	}
-	prefix := append([]byte{dal.ZoneAttributes, dal.SubAttrAccountIncarnation}, (domain.AccountKey{LedgerName: ledger}).Bytes()...)
-	handle, err := f.expected.NewReadHandle()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = handle.Close() }()
-	iter, err := handle.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: dal.PrefixUpperBound(prefix)})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = iter.Close() }()
-	for iter.First(); iter.Valid(); iter.Next() {
-		key := domain.AccountKey{LedgerName: ledger, Account: string(iter.Key()[len(prefix):])}
-		if _, deleted := f.closed[key]; deleted {
-			continue
-		}
-		row := f.rows[key]
-		if row == nil {
-			row = &commonpb.AccountIncarnation{}
-			if err := row.UnmarshalVT(iter.Value()); err != nil {
-				return fmt.Errorf("decoding projected account incarnation: %w", err)
+	row := f.rows[key]
+	if row == nil {
+		_, closed := f.closed[key]
+		if _, deleted := f.deletes[key.LedgerName]; !deleted && !closed && f.seen.mayContain(key.Bytes()) {
+			var err error
+			row, err = f.attrs.AccountIncarnation.Get(f.current, key.Bytes())
+			if err != nil {
+				return persistence, err
 			}
 		}
-		if qualifies(key, row) {
-			touched[key] = struct{}{}
-		}
 	}
-	if err := iter.Error(); err != nil {
-		return err
-	}
-	for key, row := range f.rows {
-		if key.LedgerName == ledger && qualifies(key, row) {
-			touched[key] = struct{}{}
-		}
+	if row != nil && row.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL {
+		return row.GetPersistence(), nil
 	}
 
-	return nil
+	return persistence, nil
 }
 
 func (f *folder) touchWithVolumeDelta(key domain.AccountKey, date *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta int64, volumeWrite bool) error {

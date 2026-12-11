@@ -83,7 +83,7 @@ func TestEphemeralAccountPurgeRemovesCurrentStateAcrossAssets(t *testing.T) {
 	require.Equal(t, uint64(1), reopened.GetLiveVolumeCount())
 }
 
-func TestAccountTypeAdditionClosesExistingZeroBalanceAccount(t *testing.T) {
+func TestAccountTypeAdditionRetainsExistingZeroBalanceAccount(t *testing.T) {
 	t.Parallel()
 	machine, store, attrs := newTestMachine(t)
 	const ledger, address = "reclassify", "clearing:one"
@@ -110,20 +110,21 @@ func TestAccountTypeAdditionClosesExistingZeroBalanceAccount(t *testing.T) {
 			}},
 		}},
 	}}}
-	typeOrder.Technical = &raftcmdpb.OrderTechnical{
-		AccountTypeReclassificationHorizon: 3,
-		AccountTypeReclassificationCandidates: []*raftcmdpb.AccountTypeReclassificationCandidate{{
-			Address: address, BirthSequence: before.GetBirthSequence(), LiveVolumeCount: 0,
-		}},
-	}
 	proposal := makeProposal(4, typeOrder)
-	id, _ := attributes.MakeKey(key.Bytes())
-	proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, declareTestPlan(id, dal.SubAttrAccountIncarnation))
 	apply(4, proposal)
 	after, err := attrs.AccountIncarnation.Get(store, key.Bytes())
 	require.NoError(t, err)
-	require.Nil(t, after)
+	require.Equal(t, before, after)
 	volume, err := attrs.Volume.Get(store, domain.NewVolumeKey(ledger, address, "USD", "").Bytes())
 	require.NoError(t, err)
-	require.Nil(t, volume)
+	require.NotNil(t, volume)
+	apply(5, makeProposal(5, createTransactionOrder(ledger, true, newPosting("world", address, "USD", 5))))
+	apply(6, makeProposal(6, createTransactionOrder(ledger, true, newPosting(address, "world", "USD", 5))))
+	retained, err := attrs.AccountIncarnation.Get(store, key.Bytes())
+	require.NoError(t, err)
+	require.Equal(t, before.GetBirthSequence(), retained.GetBirthSequence())
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, retained.GetPersistence())
+	volume, err = attrs.Volume.Get(store, domain.NewVolumeKey(ledger, address, "USD", "").Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, volume)
 }
