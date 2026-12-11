@@ -20,7 +20,7 @@ func TestPublicModulePublicationRetriesFailedClientPush(t *testing.T) {
 	const protoRef = "refs/tags/pkg/proto/" + version
 	const clientRef = "refs/tags/pkg/client/" + version
 	publishScript := finalWorkflowScript(t, "../.github/workflows/publish-public-modules.yml", "publish")
-	prepareScript := finalWorkflowScript(t, "../.github/workflows/release.yml", "GoReleaser")
+	prepareScript := finalWorkflowScript(t, "../.github/workflows/release.yml", "PreparePublicModules")
 
 	root := t.TempDir()
 	remote := filepath.Join(root, "origin.git")
