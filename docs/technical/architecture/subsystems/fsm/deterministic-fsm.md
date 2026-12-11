@@ -129,6 +129,8 @@ An admission-only policy can therefore behave differently as leadership moves be
 
 For example, a node-local limit on live query checkpoints may reject `CreateQueryCheckpoint` before proposal. A committed `CreateQueryCheckpoint` must remain unconditional with respect to that limit in the FSM. Moving the check into apply would let the same Raft entry succeed on one node and fail on another.
 
+Validation libraries can read node-local state implicitly. Time zone lookup reads the installed tzdata and the `ZONEINFO` environment variable, so apply must not accept an input whose validity depends on it. Admission rejects query checkpoint cron expressions with a time zone prefix other than UTC for this reason; see [query checkpoints](../read-path/query-checkpoints.md#time-zone-prefix).
+
 Admission-side count checks are soft unless the admission path also serializes or reserves the constrained resource. Two concurrent requests can both observe `count = limit - 1`, both be proposed, and leave the live count above the configured limit until an item is deleted. If that overshoot is operationally acceptable, document it as a deliberate consequence of the design. If the limit must be strict, use an explicit leader-side serialization/reservation design or a replicated protocol whose rollout semantics have been reviewed; do not quietly turn a local setting into an FSM input.
 
 Every binary in a rolling upgrade must apply committed commands identically.

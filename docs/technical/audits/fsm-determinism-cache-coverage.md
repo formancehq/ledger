@@ -518,6 +518,15 @@ the historical filter-only log, including during audit replay. Compare the
 same committed order across voters at a supported upgrade boundary; target
 changes must not be admitted while old and new processors can coexist.
 
+## Query checkpoint schedule time zones (EN-3428)
+
+`SetQueryCheckpointSchedule` apply parses the committed cron. A `TZ=` or
+`CRON_TZ=` zone resolves through node-local tzdata and `ZONEINFO`, so admission
+accepts only `UTC` followed by a space. The check ships with the RC.7
+fresh-storage cutover, so every committed schedule passed it. Report any path
+that commits a schedule with another zone, and any other apply
+path whose validity depends on a library's implicit node-local lookup.
+
 ## Transaction account metadata address failures
 
 Caller metadata and merged script metadata must use the same deterministic

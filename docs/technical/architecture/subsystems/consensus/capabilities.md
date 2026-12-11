@@ -417,6 +417,13 @@ no capability ID or stopped-upgrade boundary is needed. During a rolling
 upgrade, the leader's admission version determines whether a fresh request
 without an amount is accepted.
 
+The query checkpoint schedule time zone check (EN-3428) needs no capability
+ID or stopped-upgrade boundary. A new server rejects a cron whose `TZ=` or
+`CRON_TZ=` prefix names any zone other than `UTC` before proposing it, and
+apply is unchanged. The check ships with the
+[RC.7 fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7),
+so no RC.6 voter or committed RC.6 entry coexists with it.
+
 The Numscript library version description (EN-3381) adds an optional
 `SaveNumscriptOrder.description` that the FSM stores in `NumscriptInfo` and
 echoes in `SavedNumscriptLog`. An RC.4 voter would apply the same order without

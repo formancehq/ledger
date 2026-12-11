@@ -209,9 +209,10 @@ The cron expression uses the standard 5-field format (`minute hour day-of-month 
 
 Admission rejects a parsed expression whose next occurrence is zero, such as
 `0 0 31 2 *`, with `INVALID_CRON_EXPRESSION` (`schedule never fires`). The next
-occurrence is evaluated against the admission node's current clock. Malformed
-expressions still reach the FSM's existing syntax validation and audited failure
-path. Raft apply never consults the clock for schedule validation.
+occurrence is evaluated against the admission node's current clock. Raft apply
+never consults the clock for schedule validation. Invalid expressions return
+`INVALID_CRON_EXPRESSION`; some are rejected at admission with no audit entry,
+others in apply with an audited failure.
 
 Admission also rejects `@every` intervals of zero or less, such as `@every 0s`,
 `@every -1h`, or `TZ=UTC @every 0s`, with `INVALID_CRON_EXPRESSION`
@@ -220,6 +221,23 @@ intervals up to one second.
 Positive subsecond intervals are still rounded up to one second, and a valid
 one-second schedule can consume all ten live checkpoint slots in about ten
 seconds if checkpoints are not deleted.
+
+#### Time zone prefix
+
+The cron parser accepts a `TZ=<zone>` or `CRON_TZ=<zone>` prefix and resolves
+the zone with `time.LoadLocation`. That lookup reads node-local tzdata and the
+`ZONEINFO` environment variable. FSM apply parses the expression, so a zone
+known on one node and unknown on another would store the schedule on one
+replica and record an audited `INVALID_CRON_EXPRESSION` failure on the other.
+Admission therefore accepts only `TZ=UTC ` and `CRON_TZ=UTC `, which Go
+resolves without tzdata. It rejects every other prefix, including `Local`, an
+empty zone, and a prefix without a following space, which makes the parser
+panic. Apply parses committed entries unchanged. The check ships with the RC.7
+fresh-storage cutover, so every committed schedule passed it and apply never
+resolves a node-local zone; see the [upgrade note](../../../../ops/upgrades.md#query-checkpoint-schedule-time-zones).
+
+Without a prefix the parser uses `time.Local`. That only affects when the
+leader's scheduler fires, not FSM apply.
 
 ### How It Works
 
