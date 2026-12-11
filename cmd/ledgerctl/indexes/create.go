@@ -17,8 +17,8 @@ func NewCreateCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "create [flags]",
 		Aliases: []string{"c"},
-		Short:   "Create an index on a ledger",
-		Long: `Create an opt-in index on a ledger.
+		Short:   "Create a ledger or bucket index",
+		Long: `Create an opt-in index on a ledger or on the bucket.
 
 Index types:
   address              Account→transaction mapping (any role)
@@ -31,6 +31,7 @@ Index types:
   reverted-at          Transaction reverted_at (revert date) index (range filter)
   log-ledger           Per-ledger log index (enables filtered log listing)
   account-asset        Account asset-presence index (enables the 'has asset' account filter)
+  audit:<field>        Bucket-wide audit filter index (omit --ledger)
 
 Examples:
   ledgerctl indexes create --ledger my-ledger --type address
@@ -41,15 +42,16 @@ Examples:
   ledgerctl indexes create --ledger my-ledger --type inserted-at
   ledgerctl indexes create --ledger my-ledger --type reverted-at
   ledgerctl indexes create --ledger my-ledger --type log-ledger
-  ledgerctl indexes create --ledger my-ledger --type account-asset`,
+  ledgerctl indexes create --ledger my-ledger --type account-asset
+  ledgerctl indexes create --type audit:timestamp`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE:              runCreateIndex,
 	}
 
-	cmdutil.AddLedgerFlag(cmd)
-	cmd.Flags().String("type", "", "Index type: address, source-address, destination-address, metadata")
-	cmdutil.RegisterEnumCompletion(cmd, "type", indexTypeOptions...)
+	cmd.Flags().String(cmdutil.LedgerFlagName, "", "Ledger name (omit for bucket audit indexes)")
+	cmd.Flags().String("type", "", "Index type (see examples for ledger and bucket indexes)")
+	cmdutil.RegisterEnumCompletion(cmd, "type", mutationIndexTypeOptions()...)
 	cmd.Flags().String("target", "", "Target type for metadata index: account, transaction, or ledger")
 	cmdutil.RegisterEnumCompletion(cmd, "target", cmdutil.TargetTypeOptions()...)
 	cmd.Flags().String("key", "", "Metadata key name (for metadata index)")
@@ -72,7 +74,7 @@ func runCreateIndex(cmd *cobra.Command, _ []string) error {
 	indexType, _ := cmd.Flags().GetString("type")
 	if indexType == "" {
 		result, err := cmdutil.PromptSelect(pterm.DefaultInteractiveSelect.
-			WithOptions(indexTypeOptions).
+			WithOptions(mutationIndexTypeOptions()).
 			WithDefaultText("Select index type"))
 		if err != nil {
 			return fmt.Errorf("failed to read input: %w", err)
@@ -92,6 +94,9 @@ func runCreateIndex(cmd *cobra.Command, _ []string) error {
 	var indexDesc string
 
 	if indexType == "metadata" {
+		if ledgerName == "" {
+			return errors.New("--ledger is required for metadata indexes")
+		}
 		target, key, err := resolveMetadataIndexFlags(cmd)
 		if err != nil {
 			return err
@@ -99,7 +104,7 @@ func runCreateIndex(cmd *cobra.Command, _ []string) error {
 		req.Id = metadataIndexID(target, key)
 		indexDesc = fmt.Sprintf("metadata %s.%s", cmdutil.TargetTypeString(target), key)
 	} else {
-		req.Id, indexDesc, err = builtinIndex(indexType)
+		req.Id, indexDesc, err = mutationBuiltinIndex(indexType, ledgerName)
 		if err != nil {
 			return err
 		}
@@ -108,7 +113,11 @@ func runCreateIndex(cmd *cobra.Command, _ []string) error {
 	ctx, cancel := cmdutil.GetContext(cmd)
 	defer cancel()
 
-	spinner := cmdutil.StartSpinner(fmt.Sprintf("Creating index %s on %s...", indexDesc, ledgerName))
+	scope := "bucket"
+	if ledgerName != "" {
+		scope = "ledger " + ledgerName
+	}
+	spinner := cmdutil.StartSpinner(fmt.Sprintf("Creating index %s on %s...", indexDesc, scope))
 
 	requests := []*servicepb.Request{
 		{
@@ -139,7 +148,7 @@ func runCreateIndex(cmd *cobra.Command, _ []string) error {
 		return cmdutil.Displayed(fmt.Errorf("response signature verification failed: %w", err))
 	}
 
-	spinner.Success(fmt.Sprintf("Created index %s on ledger %s", indexDesc, ledgerName))
+	spinner.Success(fmt.Sprintf("Created index %s on %s", indexDesc, scope))
 
 	return nil
 }

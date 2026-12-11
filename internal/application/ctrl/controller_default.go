@@ -1340,6 +1340,14 @@ func (ctrl *DefaultController) GetIndexStatus(ctx context.Context, req *servicep
 			Index:  idx,
 			Cursor: cursors[cursorKey{ledger: name, canonical: canonical}],
 		}
+		if audit, err := fillAuditIndexStatus(readSnap, entry); audit {
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, entry)
+
+			continue
+		}
 
 		state, ok, stateErr := readstore.ReadIndexVersionStateFrom(readSnap, name, canonical)
 		if stateErr != nil {
@@ -1452,6 +1460,10 @@ func (ctrl *DefaultController) GetIndexEntryStatus(ctx context.Context, req *ser
 
 	readSnap := ctrl.readStore.NewSnapshot()
 	defer func() { _ = readSnap.Close() }()
+
+	if audit, err := fillAuditIndexStatus(readSnap, entry); audit {
+		return entry, err
+	}
 
 	backfillEntries, err := ctrl.readStore.ListBackfillProgressFrom(readSnap)
 	if err != nil {
@@ -1842,12 +1854,16 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 
 	var auditSnap *pebble.Snapshot
 	indexReader := query.AuditIndexReader(rs)
-	if query.AuditFilterNeedsIndex(filter) {
+	switch {
+	case query.AuditFilterNeedsIndex(filter) && ctrl.readStore.RegisteredAuditIndexes():
+		auditSnap, err = ctrl.openRegisteredAuditProjection(ctx, handle, rs, filter, mainAppliedIndex)
+		if err != nil {
+			return nil, err
+		}
+		indexReader = readstore.NewAuditIndexSnapshot(auditSnap)
+	case query.AuditFilterNeedsIndex(filter):
 		for {
-			disabled, rebuilding, auditGeneration := rs.AuditProjectionStateWithGeneration()
-			if disabled {
-				return nil, &domain.BusinessError{Err: domain.ErrAuditDisabled}
-			}
+			rebuilding, auditGeneration := rs.AuditProjectionStateWithGeneration()
 			if rebuilding {
 				return nil, &domain.BusinessError{Err: &domain.ErrIndexBuilding{Index: "audit (rebuilding)"}}
 			}
@@ -1860,12 +1876,7 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 				return nil, fmt.Errorf("reading audit projection progress: %w", err)
 			}
 			if progress >= mainAppliedIndex {
-				disabled, rebuilding, currentGeneration := rs.AuditProjectionStateWithGeneration()
-				if disabled {
-					_ = auditSnap.Close()
-
-					return nil, &domain.BusinessError{Err: domain.ErrAuditDisabled}
-				}
+				rebuilding, currentGeneration := rs.AuditProjectionStateWithGeneration()
 				if rebuilding {
 					_ = auditSnap.Close()
 
@@ -1884,9 +1895,7 @@ func (ctrl *DefaultController) ListAuditEntriesFrom(ctx context.Context, store *
 			if rs.Frozen() {
 				return nil, &domain.BusinessError{Err: &domain.ErrIndexBuilding{Index: "audit checkpoint"}}
 			}
-			if err := rs.WaitForAuditRaftProgress(ctx, mainAppliedIndex); errors.Is(err, readstore.ErrAuditProjectionUnavailable) {
-				return nil, &domain.BusinessError{Err: domain.ErrAuditDisabled}
-			} else if errors.Is(err, readstore.ErrAuditProjectionFailed) {
+			if err := rs.WaitForAuditRaftProgress(ctx, mainAppliedIndex); errors.Is(err, readstore.ErrAuditProjectionFailed) {
 				return nil, &domain.BusinessError{Err: &domain.ErrIndexBuilding{Index: "audit (rebuilding)"}}
 			} else if err != nil {
 				return nil, fmt.Errorf("waiting for audit projection alignment at Raft index %d: %w", mainAppliedIndex, err)

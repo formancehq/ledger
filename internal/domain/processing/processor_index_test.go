@@ -12,6 +12,51 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
+func TestProcessBucketAuditIndexUsesRegistryWithoutLedger(t *testing.T) {
+	t.Parallel()
+
+	scope := NewMockScope(gomock.NewController(t))
+	stub := setupIndexesStub(scope)
+	id := indexes.AuditID(commonpb.AuditField_AUDIT_FIELD_TIMESTAMP)
+	key := indexes.KeyFor("", id)
+	date := &commonpb.Timestamp{Data: 42}
+	scope.EXPECT().GetDate().Return(date.AsReader())
+	stub.expectPut(t, key, func(key domain.IndexKey, row *commonpb.Index) {
+		stub.expectGet(key, row.AsReader(), nil)
+	})
+	stub.onDelete(func(key domain.IndexKey) {
+		require.Equal(t, indexes.KeyFor("", id), key)
+		stub.expectGet(key, nil, domain.ErrNotFound)
+	})
+
+	create := &raftcmdpb.SystemScopedOrder{Payload: &raftcmdpb.SystemScopedOrder_CreateBucketIndex{
+		CreateBucketIndex: &raftcmdpb.CreateIndexOrder{Id: id},
+	}}
+	drop := &raftcmdpb.SystemScopedOrder{Payload: &raftcmdpb.SystemScopedOrder_DropBucketIndex{
+		DropBucketIndex: &raftcmdpb.DropIndexOrder{Id: id},
+	}}
+	ctx := &Context{Scope: scope}
+	payload, err := processSystemScoped(create, ctx)
+	require.Nil(t, err)
+	require.True(t, indexes.Equal(id, payload.GetCreateBucketIndex().GetId()))
+	registered, lookupErr := stub.Get(key)
+	require.NoError(t, lookupErr)
+	require.Equal(t, date.GetData(), registered.GetCreatedAt().GetData())
+	require.Empty(t, registered.GetLedger())
+	require.Equal(t, uint32(1), registered.GetForwardEncodingVersion())
+
+	_, err = processSystemScoped(create, ctx)
+	require.IsType(t, &domain.ErrIndexAlreadyExists{}, err)
+
+	for range 2 {
+		payload, err = processSystemScoped(drop, ctx)
+		require.Nil(t, err)
+		require.True(t, indexes.Equal(id, payload.GetDropBucketIndex().GetId()))
+	}
+	_, lookupErr = stub.Get(key)
+	require.ErrorIs(t, lookupErr, domain.ErrNotFound)
+}
+
 // TestProcessCreateIndex_WritesRegistryNotLedgerInfo pins down the contract
 // after the bucket-scoped index registry refactor: a CreateIndexOrder must
 // (a) PUT a fresh entry keyed by (LedgerID, Canonical), and (b) NEVER call

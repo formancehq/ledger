@@ -759,6 +759,15 @@ func (m *IndexID_Metadata) CloneVT() isIndexID_Kind {
 	return r
 }
 
+func (m *IndexID_Audit) CloneVT() isIndexID_Kind {
+	if m == nil {
+		return (*IndexID_Audit)(nil)
+	}
+	r := new(IndexID_Audit)
+	r.Audit = m.Audit
+	return r
+}
+
 func (m *Index) CloneVT() *Index {
 	if m == nil {
 		return (*Index)(nil)
@@ -1021,6 +1030,24 @@ func (m *LogPayload_SetClusterPolicy) CloneVT() isLogPayload_Type {
 	}
 	r := new(LogPayload_SetClusterPolicy)
 	r.SetClusterPolicy = m.SetClusterPolicy.CloneVT()
+	return r
+}
+
+func (m *LogPayload_CreateBucketIndex) CloneVT() isLogPayload_Type {
+	if m == nil {
+		return (*LogPayload_CreateBucketIndex)(nil)
+	}
+	r := new(LogPayload_CreateBucketIndex)
+	r.CreateBucketIndex = m.CreateBucketIndex.CloneVT()
+	return r
+}
+
+func (m *LogPayload_DropBucketIndex) CloneVT() isLogPayload_Type {
+	if m == nil {
+		return (*LogPayload_DropBucketIndex)(nil)
+	}
+	r := new(LogPayload_DropBucketIndex)
+	r.DropBucketIndex = m.DropBucketIndex.CloneVT()
 	return r
 }
 
@@ -10364,6 +10391,23 @@ func (this *IndexID_Metadata) EqualVT(thatIface isIndexID_Kind) bool {
 	return true
 }
 
+func (this *IndexID_Audit) EqualVT(thatIface isIndexID_Kind) bool {
+	that, ok := thatIface.(*IndexID_Audit)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if this.Audit != that.Audit {
+		return false
+	}
+	return true
+}
+
 func (this *Index) EqualVT(that *Index) bool {
 	if this == that {
 		return true
@@ -10982,6 +11026,56 @@ func (this *LogPayload_SetClusterPolicy) EqualVT(thatIface isLogPayload_Type) bo
 		}
 		if q == nil {
 			q = &SetClusterPolicyLog{}
+		}
+		if !p.EqualVT(q) {
+			return false
+		}
+	}
+	return true
+}
+
+func (this *LogPayload_CreateBucketIndex) EqualVT(thatIface isLogPayload_Type) bool {
+	that, ok := thatIface.(*LogPayload_CreateBucketIndex)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if p, q := this.CreateBucketIndex, that.CreateBucketIndex; p != q {
+		if p == nil {
+			p = &CreatedIndexLog{}
+		}
+		if q == nil {
+			q = &CreatedIndexLog{}
+		}
+		if !p.EqualVT(q) {
+			return false
+		}
+	}
+	return true
+}
+
+func (this *LogPayload_DropBucketIndex) EqualVT(thatIface isLogPayload_Type) bool {
+	that, ok := thatIface.(*LogPayload_DropBucketIndex)
+	if !ok {
+		return false
+	}
+	if this == that {
+		return true
+	}
+	if this == nil && that != nil || this != nil && that == nil {
+		return false
+	}
+	if p, q := this.DropBucketIndex, that.DropBucketIndex; p != q {
+		if p == nil {
+			p = &DroppedIndexLog{}
+		}
+		if q == nil {
+			q = &DroppedIndexLog{}
 		}
 		if !p.EqualVT(q) {
 			return false
@@ -25692,6 +25786,18 @@ func (m *IndexID_Metadata) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	}
 	return len(dAtA) - i, nil
 }
+func (m *IndexID_Audit) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *IndexID_Audit) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Audit))
+	i--
+	dAtA[i] = 0x28
+	return len(dAtA) - i, nil
+}
 func (m *Index) MarshalVT() (dAtA []byte, err error) {
 	if m == nil {
 		return nil, nil
@@ -26312,6 +26418,48 @@ func (m *LogPayload_SetClusterPolicy) MarshalToSizedBufferVT(dAtA []byte) (int, 
 		dAtA[i] = 0x1
 		i--
 		dAtA[i] = 0xaa
+	}
+	return len(dAtA) - i, nil
+}
+func (m *LogPayload_CreateBucketIndex) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *LogPayload_CreateBucketIndex) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.CreateBucketIndex != nil {
+		size, err := m.CreateBucketIndex.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xb2
+	}
+	return len(dAtA) - i, nil
+}
+func (m *LogPayload_DropBucketIndex) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *LogPayload_DropBucketIndex) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.DropBucketIndex != nil {
+		size, err := m.DropBucketIndex.MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xba
 	}
 	return len(dAtA) - i, nil
 }
@@ -45637,6 +45785,15 @@ func (m *IndexID_Metadata) SizeVT() (n int) {
 	}
 	return n
 }
+func (m *IndexID_Audit) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	n += 1 + protohelpers.SizeOfVarint(uint64(m.Audit))
+	return n
+}
 func (m *Index) SizeVT() (n int) {
 	if m == nil {
 		return 0
@@ -45961,6 +46118,30 @@ func (m *LogPayload_SetClusterPolicy) SizeVT() (n int) {
 	_ = l
 	if m.SetClusterPolicy != nil {
 		l = m.SetClusterPolicy.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	return n
+}
+func (m *LogPayload_CreateBucketIndex) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.CreateBucketIndex != nil {
+		l = m.CreateBucketIndex.SizeVT()
+		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	return n
+}
+func (m *LogPayload_DropBucketIndex) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.DropBucketIndex != nil {
+		l = m.DropBucketIndex.SizeVT()
 		n += 2 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	return n
@@ -58121,6 +58302,26 @@ func (m *IndexID) UnmarshalVT(dAtA []byte) error {
 				m.Kind = &IndexID_Metadata{Metadata: v}
 			}
 			iNdEx = postIndex
+		case 5:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Audit", wireType)
+			}
+			var v AuditField
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= AuditField(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Kind = &IndexID_Audit{Audit: v}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
@@ -59431,6 +59632,88 @@ func (m *LogPayload) UnmarshalVT(dAtA []byte) error {
 					return err
 				}
 				m.Type = &LogPayload_SetClusterPolicy{SetClusterPolicy: v}
+			}
+			iNdEx = postIndex
+		case 22:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field CreateBucketIndex", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if oneof, ok := m.Type.(*LogPayload_CreateBucketIndex); ok {
+				if err := oneof.CreateBucketIndex.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+			} else {
+				v := &CreatedIndexLog{}
+				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+				m.Type = &LogPayload_CreateBucketIndex{CreateBucketIndex: v}
+			}
+			iNdEx = postIndex
+		case 23:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DropBucketIndex", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if oneof, ok := m.Type.(*LogPayload_DropBucketIndex); ok {
+				if err := oneof.DropBucketIndex.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+			} else {
+				v := &DroppedIndexLog{}
+				if err := v.UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+					return err
+				}
+				m.Type = &LogPayload_DropBucketIndex{DropBucketIndex: v}
 			}
 			iNdEx = postIndex
 		default:

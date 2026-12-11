@@ -331,7 +331,6 @@ const (
 	ErrReasonNumscriptCompileError         = "NUMSCRIPT_COMPILE_ERROR"
 	ErrReasonNumscriptExecutionError       = "NUMSCRIPT_EXECUTION_ERROR"
 	ErrReasonValidation                    = "VALIDATION"
-	ErrReasonAuditDisabled                 = "AUDIT_DISABLED"
 	ErrReasonSinkAlreadyExists             = "SINK_ALREADY_EXISTS"
 	ErrReasonSinkNotFound                  = "SINK_NOT_FOUND"
 	ErrReasonSinkControllerMismatch        = "SINK_CONTROLLER_MISMATCH"
@@ -510,15 +509,6 @@ func NewValidationSentinel(code, msg string) SerializableError {
 // via errors.Is. Each implements Describable so wrapping them in
 // BusinessError compiles.
 // ──────────────────────────────────────────────────────────────────────────
-
-// ErrAuditDisabled — audit log is disabled on this server.
-type errAuditDisabled struct{}
-
-func (errAuditDisabled) Error() string   { return "audit log is disabled on this server" }
-func (errAuditDisabled) Kind() ErrorKind { return KindPrecondition }
-func (errAuditDisabled) Reason() string  { return ErrReasonAuditDisabled }
-
-var ErrAuditDisabled Describable = errAuditDisabled{}
 
 // ErrMaintenanceMode — cluster is in maintenance mode, writes are blocked.
 type errMaintenanceMode struct{}

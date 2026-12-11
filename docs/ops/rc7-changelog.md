@@ -26,3 +26,9 @@
   previously treated command success as a completed backup must add `--sync`
   or poll status. The operator's BackupRun Jobs use `--sync`.
 - The gRPC protocol revision stays at 40.
+
+## Audit index configuration
+
+- `ledger run` removes `--disable-audit-index`. Remove the flag from launch
+  arguments. A fresh bucket starts with an empty audit index registry.
+  Manage indexes with the [bucket index commands](../technical/architecture/subsystems/indexer/audit-indexes.md).

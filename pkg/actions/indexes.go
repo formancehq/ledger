@@ -57,6 +57,17 @@ func CreateLogBuiltinIndexAction(ledger string, index commonpb.LogBuiltinIndex) 
 	}
 }
 
+// CreateAuditIndexAction declares one secondary audit index for the bucket.
+func CreateAuditIndexAction(field commonpb.AuditField) *servicepb.Request {
+	return &servicepb.Request{
+		Type: &servicepb.Request_CreateIndex{
+			CreateIndex: &servicepb.CreateIndexRequest{
+				Id: &commonpb.IndexID{Kind: &commonpb.IndexID_Audit{Audit: field}},
+			},
+		},
+	}
+}
+
 // indexReadyOnReplica returns nil when the (ledger, IndexID) entry in
 // the GetIndexStatus response has a live keyspace and no rewrite in
 // flight on the replica the client is talking to: current_version > 0

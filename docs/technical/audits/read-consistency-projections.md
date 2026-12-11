@@ -132,6 +132,16 @@ or dynamic fault campaign is launched by this maintenance change.
 
 ### Audit and usage projections
 
+Audit indexes are optional bucket declarations. A fresh bucket has none.
+Compare the registry at the pinned primary view with the field incarnation
+and certificate in the peer snapshot. Require `INDEX_NOT_FOUND` for absent
+declarations and `INDEX_BUILDING` for fields still building, including in
+empty ranges and AND/OR branches. Build two fields over existing history,
+interrupt one backfill, and check that the other keeps serving. Exercise
+drop and recreation across query checkpoint publication and second-backup restore.
+Unfiltered and sequence-only reads stay on the primary audit. See
+[audit indexes](../architecture/subsystems/indexer/audit-indexes.md).
+
 Audit-index and usagebuilder paths enter scope when their values are served.
 Establish their documented freshness promise before judging lag. Usage is
 asynchronous, provides snapshots for coherent multi-counter reads, and rebuilds

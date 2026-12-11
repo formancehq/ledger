@@ -77,6 +77,8 @@ func TestOperationsLifecycle(t *testing.T) {
 
 	// --- Phase 3: Audit ---
 	t.Run("Audit", func(t *testing.T) {
+		scenariotest.ApplyActions(t, ctx, client, actions.CreateAuditIndexAction(commonpb.AuditField_AUDIT_FIELD_OUTCOME))
+
 		// 3 successful transactions
 		for i := 1; i <= 3; i++ {
 			scenariotest.ApplyActions(t, ctx, client,

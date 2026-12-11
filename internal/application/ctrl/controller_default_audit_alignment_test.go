@@ -15,7 +15,9 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/application/auditindexer"
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/state"
 	"github.com/formancehq/ledger/v3/internal/pkg/cursor"
@@ -146,7 +148,7 @@ func TestListAuditEntriesOnlyWaitsWhenFilterUsesAuditProjection(t *testing.T) {
 	t.Parallel()
 
 	ctrl, rs := newAuditAlignmentController(t, 12, 1, 2)
-	rs.SetAuditProjectionState(true, false)
+	rs.SetAuditProjectionState(true)
 	_, err := ctrl.ListAuditEntries(context.Background(), 10, 0, &commonpb.QueryFilter{}, false)
 	require.Equal(t, codes.InvalidArgument, status.Code(err),
 		"malformed filters must be validated before projection readiness")
@@ -157,7 +159,7 @@ func TestListAuditEntriesOnlyWaitsWhenFilterUsesAuditProjection(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, err := ctrl.ListAuditEntries(context.Background(), 10, 0, filter, false)
-			require.NoError(t, err, "a query independent of the disabled projection must remain available")
+			require.NoError(t, err, "a query independent of the rebuilding projection must remain available")
 			got := collectAuditSequences(t, c)
 			if filter == nil {
 				require.Equal(t, []uint64{1, 2}, got)
@@ -167,14 +169,6 @@ func TestListAuditEntriesOnlyWaitsWhenFilterUsesAuditProjection(t *testing.T) {
 		})
 	}
 
-	_, err = ctrl.ListAuditEntries(context.Background(), 10, 0, auditLedgerFilter("main"), false)
-	var disabled domain.Describable
-	require.ErrorAs(t, err, &disabled)
-	require.Equal(t, domain.ErrReasonAuditDisabled, disabled.Reason())
-	require.Equal(t, domain.KindPrecondition, disabled.Kind(),
-		"a permanently disabled projection is a precondition, not a retryable build")
-
-	rs.SetAuditProjectionState(false, true)
 	_, err = ctrl.ListAuditEntries(context.Background(), 10, 0, auditLedgerFilter("main"), false)
 	var rebuilding *domain.ErrIndexBuilding
 	require.ErrorAs(t, err, &rebuilding)
@@ -188,26 +182,13 @@ func TestListAuditEntriesEmptyOrDoesNotDependOnAuditProjection(t *testing.T) {
 	t.Parallel()
 
 	emptyOr := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Or{Or: &commonpb.OrFilter{}}}
-	for _, state := range []struct {
-		name       string
-		disabled   bool
-		rebuilding bool
-	}{
-		{name: "disabled", disabled: true},
-		{name: "rebuilding", rebuilding: true},
-	} {
-		t.Run(state.name, func(t *testing.T) {
-			t.Parallel()
+	ctrl, rs := newAuditAlignmentController(t, 12, 1, 2)
+	rs.SetAuditProjectionState(true)
 
-			ctrl, rs := newAuditAlignmentController(t, 12, 1, 2)
-			rs.SetAuditProjectionState(state.disabled, state.rebuilding)
-
-			c, err := ctrl.ListAuditEntries(t.Context(), 10, 0, emptyOr, false)
-			require.NoError(t, err)
-			require.Empty(t, collectAuditSequences(t, c),
-				"OR() is an empty set and must not wait for an index it never reads")
-		})
-	}
+	c, err := ctrl.ListAuditEntries(t.Context(), 10, 0, emptyOr, false)
+	require.NoError(t, err)
+	require.Empty(t, collectAuditSequences(t, c),
+		"OR() is an empty set and must not wait for an index it never reads")
 }
 
 func TestListAuditEntriesIndexedFilterHonorsCancellation(t *testing.T) {
@@ -287,6 +268,76 @@ func TestListAuditEntriesAcceptsCoveredOrAbsentReadBarrier(t *testing.T) {
 			cursor, err := ctrl.ListAuditEntries(ctx, 10, 0, nil, false)
 			require.NoError(t, err)
 			require.Equal(t, []uint64{1}, collectAuditSequences(t, cursor))
+		})
+	}
+}
+
+func TestRegisteredAuditFieldsUsePinnedRegistryAndPeerState(t *testing.T) {
+	t.Parallel()
+	c, rs := newAuditAlignmentController(t, 12, 1)
+	worker := auditindexer.New(auditindexer.Config{IndexRegistry: c.attrs.Index}, c.store, rs, logging.NopZap(), noop.NewMeterProvider().Meter("test"))
+	require.NoError(t, worker.CatchUpRegisteredFields(t.Context()))
+	filter := auditLedgerFilter("main")
+	_, err := c.ListAuditEntries(t.Context(), 10, 0, filter, false)
+	require.ErrorAs(t, err, new(*domain.ErrIndexNotFound))
+	for _, primaryFilter := range []*commonpb.QueryFilter{nil, auditSequenceFilter(1)} {
+		cur, err := c.ListAuditEntries(t.Context(), 10, 0, primaryFilter, false)
+		require.NoError(t, err)
+		require.Equal(t, []uint64{1}, collectAuditSequences(t, cur))
+	}
+
+	id := indexes.AuditID(commonpb.AuditField_AUDIT_FIELD_LEDGER)
+	batch := c.store.OpenWriteSession()
+	_, err = c.attrs.Index.Set(batch, indexes.KeyFor("", id).Bytes(), &commonpb.Index{
+		Id: id, CreatedAt: &commonpb.Timestamp{Data: 42}, ForwardEncodingVersion: 1,
+	})
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
+	_, err = c.ListAuditEntries(t.Context(), 10, 0, filter, false)
+	require.ErrorAs(t, err, new(*domain.ErrIndexBuilding))
+	require.NoError(t, worker.CatchUpRegisteredFields(t.Context()))
+	cur, err := c.ListAuditEntries(t.Context(), 10, 0, filter, false)
+	require.NoError(t, err)
+	require.Equal(t, []uint64{1}, collectAuditSequences(t, cur))
+
+	peerBatch := rs.NewBatch()
+	require.NoError(t, readstore.WriteAuditFieldState(peerBatch, readstore.AuditFieldLedger, readstore.AuditFieldState{
+		CreatedAt: 41, Sequence: 1, AppliedIndex: 12,
+	}))
+	require.NoError(t, peerBatch.Commit())
+	_, err = c.ListAuditEntries(t.Context(), 10, 0, filter, false)
+	require.ErrorAs(t, err, new(*domain.ErrIndexBuilding), "a certificate from another incarnation cannot authorize this field")
+}
+
+func TestAuditMissingNumericReferencesRejectEmptyRanges(t *testing.T) {
+	t.Parallel()
+	for _, field := range []commonpb.AuditField{
+		commonpb.AuditField_AUDIT_FIELD_LOG_SEQUENCE,
+		commonpb.AuditField_AUDIT_FIELD_PROPOSAL_ID,
+		commonpb.AuditField_AUDIT_FIELD_TIMESTAMP,
+	} {
+		t.Run(field.String(), func(t *testing.T) {
+			t.Parallel()
+			c, rs := newAuditAlignmentController(t, 12, 1)
+			worker := auditindexer.New(auditindexer.Config{IndexRegistry: c.attrs.Index}, c.store, rs, logging.NopZap(), noop.NewMeterProvider().Meter("test"))
+			require.NoError(t, worker.CatchUpRegisteredFields(t.Context()))
+			dir := filepath.Join(t.TempDir(), "readindex")
+			require.NoError(t, rs.CreateCheckpoint(dir))
+			frozen, err := readstore.OpenReadOnly(dir, logging.NopZap())
+			require.NoError(t, err)
+			defer func() { require.NoError(t, frozen.Close()) }()
+			zero := uint64(0)
+			empty := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Audit{Audit: &commonpb.AuditCondition{
+				Field: field, Condition: &commonpb.AuditCondition_UintCond{UintCond: &commonpb.UintCondition{Max: &zero, MaxExclusive: true}},
+			}}}
+			or := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Or{Or: &commonpb.OrFilter{Filters: []*commonpb.QueryFilter{empty, auditLedgerFilter("main")}}}}
+			and := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_And{And: &commonpb.AndFilter{Filters: []*commonpb.QueryFilter{empty, auditSequenceFilter(1)}}}}
+			for _, store := range []*readstore.Store{rs, frozen} {
+				for _, filter := range []*commonpb.QueryFilter{empty, or, and} {
+					_, err := c.ListAuditEntriesFrom(t.Context(), c.store, store, 10, 0, filter, false)
+					require.ErrorAs(t, err, new(*domain.ErrIndexNotFound))
+				}
+			}
 		})
 	}
 }

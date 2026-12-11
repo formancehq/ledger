@@ -184,6 +184,8 @@ func expectedRouteScopes() []routeScope {
 		{http.MethodPut, "/v3/{ledgerName}/numscripts/{name}", kindGuarded, internalauth.ScopeLedgersWrite, false},
 		{http.MethodPost, "/v3/{ledgerName}/indexes", kindGuarded, internalauth.ScopeIndexesWrite, false},
 		{http.MethodDelete, "/v3/{ledgerName}/indexes/{canonicalId}", kindGuarded, internalauth.ScopeIndexesWrite, false},
+		{http.MethodPost, "/v3/_/indexes", kindGuarded, internalauth.ScopeIndexesWrite, false},
+		{http.MethodDelete, "/v3/_/indexes/{canonicalId}", kindGuarded, internalauth.ScopeIndexesWrite, false},
 
 		// --- Transactions write, requireTransactionsWrite (handler.go:182-185) ---
 		{http.MethodPost, "/v3/{ledgerName}/transactions", kindGuarded, internalauth.ScopeTransactionsWrite, false},

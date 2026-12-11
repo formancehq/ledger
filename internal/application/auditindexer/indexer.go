@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -12,7 +13,9 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/pkg/tailworker"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/query"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 	"github.com/formancehq/ledger/v3/internal/storage/readstore"
@@ -27,8 +30,7 @@ type Config struct {
 	// Defaults to DefaultBatchSize when zero.
 	BatchSize int
 
-	// Disabled prevents ProcessOnce from doing any work when true.
-	Disabled bool
+	IndexRegistry *attributes.Attribute[*commonpb.Index]
 }
 
 // TickInterval is the steady-state polling interval. The audit sequence
@@ -40,6 +42,8 @@ const TickInterval = 200 * time.Millisecond
 // audit secondary index. It runs on all nodes independently; progress is
 // per-replica (no Raft coordination).
 type Indexer struct {
+	// processMu serializes catch-up with selection reset and explicit rebuild.
+	processMu sync.Mutex
 	cfg       Config
 	store     *dal.Store
 	readStore *readstore.Store
@@ -58,7 +62,8 @@ type Indexer struct {
 	auditLast atomic.Uint64
 
 	// tw drives the steady-state tail loop (boot + ticker).
-	tw *tailworker.TailWorker
+	tw   *tailworker.TailWorker
+	wake chan struct{}
 
 	// reg is the OTEL metric registration; unregistered on Stop.
 	reg metric.Registration
@@ -71,11 +76,14 @@ func New(cfg Config, store *dal.Store, rs *readstore.Store, logger logging.Logge
 		batchSize = DefaultBatchSize
 	}
 
-	// An enabled projection starts conservatively unavailable. Boot must first
+	// The projection starts conservatively unavailable. Boot must first
 	// classify the persisted cursor and complete its initial rebuild/catch-up;
 	// otherwise checkpoint admission could race the asynchronous boot task and
 	// commit a checkpoint whose audit projection can never be certified.
-	rs.SetAuditProjectionState(cfg.Disabled, !cfg.Disabled)
+	if cfg.IndexRegistry != nil {
+		rs.UseRegisteredAuditIndexes()
+	}
+	rs.SetAuditProjectionState(true)
 
 	return &Indexer{
 		cfg:       cfg,
@@ -84,6 +92,7 @@ func New(cfg Config, store *dal.Store, rs *readstore.Store, logger logging.Logge
 		logger:    logger.WithFields(map[string]any{"cmp": "audit-indexer"}),
 		meter:     meter,
 		batchSize: batchSize,
+		wake:      make(chan struct{}, 1),
 	}
 }
 
@@ -92,13 +101,15 @@ func New(cfg Config, store *dal.Store, rs *readstore.Store, logger logging.Logge
 // It is safe to call concurrently, but callers are expected to serialise calls
 // in practice (the background loop in Task 7 does so naturally).
 func (i *Indexer) ProcessOnce(ctx context.Context) (uint64, error) {
-	if i.cfg.Disabled {
-		cursor, err := i.readStore.ReadAuditProgress()
-		if err != nil {
-			return 0, fmt.Errorf("reading audit progress: %w", err)
-		}
+	i.processMu.Lock()
+	defer i.processMu.Unlock()
 
-		return cursor, nil
+	return i.processOnce(ctx)
+}
+
+func (i *Indexer) processOnce(ctx context.Context) (uint64, error) {
+	if i.cfg.IndexRegistry != nil {
+		return i.processRegisteredFields(ctx)
 	}
 
 	cursor, err := i.readStore.ReadAuditProgress()
@@ -144,7 +155,7 @@ func (i *Indexer) ProcessOnce(ctx context.Context) (uint64, error) {
 	}
 
 	i.lastIndexed.Store(cursor)
-	i.readStore.SetAuditProjectionState(false, false)
+	i.readStore.SetAuditProjectionState(false)
 
 	return cursor, nil
 }
@@ -152,7 +163,23 @@ func (i *Indexer) ProcessOnce(ctx context.Context) (uint64, error) {
 // Rebuild drops the audit index and the cursor, then replays from the earliest
 // surviving audit entry. Used by ledgerctl and by boot auto-rebuild.
 func (i *Indexer) Rebuild(ctx context.Context) error {
-	i.readStore.SetAuditProjectionState(false, true)
+	i.processMu.Lock()
+	defer i.processMu.Unlock()
+	if err := i.reset(); err != nil {
+		return err
+	}
+	if i.cfg.IndexRegistry != nil {
+		return i.catchUpRegisteredFields(ctx)
+	}
+	_, err := i.processOnce(ctx)
+
+	return err
+}
+
+// reset atomically invalidates all audit fields and their progress certificate.
+// A changed selection replays the primary audit from zero, including after a crash.
+func (i *Indexer) reset() error {
+	i.readStore.SetAuditProjectionState(true)
 	// Drop the index and reset the cursor in a single batch so the operation is
 	// crash-atomic: a torn write leaves either (old index, old cursor) or (empty
 	// index, cursor 0). The latter deterministically re-triggers boot rebuild
@@ -169,16 +196,17 @@ func (i *Indexer) Rebuild(ctx context.Context) error {
 	if err := i.readStore.WriteAuditRaftProgress(batch, 0); err != nil {
 		return err
 	}
+	if i.cfg.IndexRegistry != nil {
+		for field := readstore.AuditFieldOutcome; field <= readstore.AuditFieldIdempotencyKey; field++ {
+			if err := readstore.WriteAuditFieldState(batch, field, readstore.AuditFieldState{}); err != nil {
+				return err
+			}
+		}
+	}
 	if err := batch.Commit(); err != nil {
 		return fmt.Errorf("resetting audit index: %w", err)
 	}
 	i.lastIndexed.Store(0)
-
-	if _, err := i.ProcessOnce(ctx); err != nil {
-		return err
-	}
-
-	i.readStore.SetAuditProjectionState(false, false)
 
 	return nil
 }
@@ -221,7 +249,9 @@ func (i *Indexer) processBatch(
 	// steady-state idle tick (count == 0, every TickInterval) leaks a batch.
 	defer func() { _ = batch.Cancel() }()
 	kb := dal.NewKeyBuilder()
-	emit := func(key []byte) error { return batch.SetBytes(key, nil) }
+	emit := func(key []byte) error {
+		return batch.SetBytes(key, nil)
+	}
 
 	cursor := after
 	count := 0
@@ -308,13 +338,8 @@ func (i *Indexer) lastAuditSequence() (uint64, error) {
 	return query.ReadLastAuditSequence(handle)
 }
 
-// Start launches the background indexing loop (no-op if disabled).
+// Start launches the background indexing loop.
 func (i *Indexer) Start() {
-	if i.cfg.Disabled {
-		i.logger.Infof("Audit indexer disabled")
-
-		return
-	}
 	if reg, err := tailworker.RegisterTailGauges(i.meter, "audit.indexer", "audit", &i.lastIndexed, &i.auditLast); err == nil {
 		i.reg = reg
 	}
@@ -322,6 +347,7 @@ func (i *Indexer) Start() {
 		Name:   "audit-indexer",
 		Logger: i.logger,
 		Ticker: TickInterval,
+		Wake:   i.wake,
 		Boot:   i.boot,
 		Tick:   i.processTick,
 	})
@@ -330,9 +356,6 @@ func (i *Indexer) Start() {
 
 // Stop halts the loop and unregisters metrics.
 func (i *Indexer) Stop() {
-	if i.cfg.Disabled {
-		return
-	}
 	i.tw.Stop()
 	if i.reg != nil {
 		_ = i.reg.Unregister()
@@ -363,7 +386,7 @@ func (i *Indexer) boot(ctx context.Context) (retErr error) {
 		return fmt.Errorf("read audit head: %w", err)
 	}
 	i.auditLast.Store(last)
-	if i.shouldRebuildOnBoot(cursor, last) {
+	if i.cfg.IndexRegistry == nil && i.shouldRebuildOnBoot(cursor, last) {
 		i.logger.WithFields(map[string]any{"cursor": cursor, "last": last}).Infof("Audit index rebuild on boot")
 
 		return i.Rebuild(ctx)

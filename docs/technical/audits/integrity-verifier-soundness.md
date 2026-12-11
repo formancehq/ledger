@@ -381,6 +381,15 @@ stripped of its `Id` must produce exactly one `Id`-drift `INDEX_MISMATCH`.
 Peer reverse-map contents remain outside the checker verdict; this regression
 tests only the primary-store index registry comparison.
 
+## Bucket audit index creation identity
+
+`checker_bucket_index_test.go` runs the FSM through bucket audit index creation,
+deletion and recreation, then modifies only the live registry timestamp. An
+absent date, zero, an unrelated date and the previous incarnation must each
+produce one `INDEX_MISMATCH`. The expected date is the timestamp of the most
+recent surviving creation in chain-verified audit. A fallback to an ordinary
+stored log cannot provide that timestamp evidence.
+
 ## Operational policy exemption
 
 Native policy controls have no business audit representation. Historical policy

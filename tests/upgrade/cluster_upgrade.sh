@@ -378,12 +378,12 @@ if [ "${UPGRADE_ROLLING_CAPABILITY:-}" = 1 ]; then
 	epoch() { jq -n --arg t "$1" '$t | capture("^(?<s>[^.Z]+)(\\.(?<f>[0-9]+))?Z$") | ((.s + "Z") | fromdate) + ("0." + (.f // "0") | tonumber)'; }
 	assert_capability_audit() {
 		local key="$1" expected="$2"
-		cli "${followers[0]}" audit list --filter "idempotency_key == \"$key\"" \
-			--page-size 2 --json --timeout 120s |
+		# This bounded fixture fits one page of primary audit history on either binary.
+		cli "${followers[0]}" audit list --page-size 1000 --json --timeout 120s |
 			jq -e --arg key "$key" --argjson expected "$expected" \
-				'length == 1 and .[0].idempotency.key == $key and
-				 (.[0].success != null) and .[0].orderCount == 1 and
-				 ((.[0].requiredCapabilities // []) == $expected)' >/dev/null
+				'length < 1000 and (map(select(.idempotency.key == $key)) |
+				 length == 1 and (.[0].success != null) and .[0].orderCount == 1 and
+				 ((.[0].requiredCapabilities // []) == $expected))' >/dev/null
 	}
 	[ "$(cluster_health | cut -d' ' -f1)" = "$original_leader" ] || {
 		echo 'source leader changed before mixed-version write' >&2; exit 1;

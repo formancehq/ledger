@@ -16,6 +16,23 @@ incomplete coverage before commit, including a plan with zero incarnation
 entries. The RC.7 fresh-storage cutover excludes RC.6 Raft entries from schema 4
 stores. Incarnation coverage reuses the existing proposal and audit encodings.
 
+## RC.7 bucket audit indexes
+
+RC.7 adds `CreateBucketIndex` and `DropBucketIndex` system orders and their
+corresponding audit log payloads. These orders update the replicated index
+registry. Their effect is determined by the order and replicated registry state.
+The peer audit projection builds independently on each replica.
+
+Binaries through RC.6 cannot apply the new orders. The
+[RC.7 fresh-volume cutover](../../../../ops/upgrades.md#signing-schema-4-boundary-next-rc)
+starts a new cluster whose members all understand the orders. This release
+boundary supplies the compatibility guarantee for the new variants without a
+coordinated activation. Existing order variants retain their apply semantics.
+The new variants and their effects are part of the persisted baseline from
+RC.7 onward.
+
+## Local membership recovery
+
 The force-removal recovery intent is a dedicated local Pebble key in the
 `ZoneClusterPersistent` keyspace, not a Raft proposal or replicated schema.
 It is synced before the live Raft mutation. On startup, it selects repair for

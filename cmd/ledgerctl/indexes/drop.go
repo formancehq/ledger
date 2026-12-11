@@ -1,6 +1,7 @@
 package indexes
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/pterm/pterm"
@@ -15,9 +16,9 @@ func NewDropCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "drop [flags]",
 		Aliases: []string{"d"},
-		Short:   "Drop an index from a ledger",
-		Long: `Drop an opt-in index from a ledger. This stops the index from being updated
-and frees the associated storage.
+		Short:   "Drop a ledger or bucket index",
+		Long: `Drop an opt-in index from a ledger or from the bucket. This stops the index
+from being updated and frees the associated storage.
 
 Index types:
   address              Account→transaction mapping (any role)
@@ -25,19 +26,21 @@ Index types:
   destination-address  Destination account→transaction mapping
   metadata             Metadata field index (requires --target and --key)
   account-asset        Account asset-presence index (the 'has asset' account filter)
+  audit:<field>        Bucket-wide audit filter index (omit --ledger)
 
 Examples:
   ledgerctl indexes drop --ledger my-ledger --type address
   ledgerctl indexes drop --ledger my-ledger --type metadata --target account --key category
-  ledgerctl indexes drop --ledger my-ledger --type account-asset`,
+  ledgerctl indexes drop --ledger my-ledger --type account-asset
+  ledgerctl indexes drop --type audit:timestamp`,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE:              runDropIndex,
 	}
 
-	cmdutil.AddLedgerFlag(cmd)
-	cmd.Flags().String("type", "", "Index type: address, source-address, destination-address, metadata")
-	cmdutil.RegisterEnumCompletion(cmd, "type", indexTypeOptions...)
+	cmd.Flags().String(cmdutil.LedgerFlagName, "", "Ledger name (omit for bucket audit indexes)")
+	cmd.Flags().String("type", "", "Index type (see examples for ledger and bucket indexes)")
+	cmdutil.RegisterEnumCompletion(cmd, "type", mutationIndexTypeOptions()...)
 	cmd.Flags().String("target", "", "Target type for metadata index: account, transaction, or ledger")
 	cmdutil.RegisterEnumCompletion(cmd, "target", cmdutil.TargetTypeOptions()...)
 	cmd.Flags().String("key", "", "Metadata key name (for metadata index)")
@@ -59,7 +62,7 @@ func runDropIndex(cmd *cobra.Command, _ []string) error {
 	indexType, _ := cmd.Flags().GetString("type")
 	if indexType == "" {
 		result, err := cmdutil.PromptSelect(pterm.DefaultInteractiveSelect.
-			WithOptions(indexTypeOptions).
+			WithOptions(mutationIndexTypeOptions()).
 			WithDefaultText("Select index type to drop"))
 		if err != nil {
 			return fmt.Errorf("failed to read input: %w", err)
@@ -79,6 +82,9 @@ func runDropIndex(cmd *cobra.Command, _ []string) error {
 	var indexDesc string
 
 	if indexType == "metadata" {
+		if ledgerName == "" {
+			return errors.New("--ledger is required for metadata indexes")
+		}
 		target, key, err := resolveMetadataIndexFlags(cmd)
 		if err != nil {
 			return err
@@ -86,7 +92,7 @@ func runDropIndex(cmd *cobra.Command, _ []string) error {
 		req.Id = metadataIndexID(target, key)
 		indexDesc = fmt.Sprintf("metadata %s.%s", cmdutil.TargetTypeString(target), key)
 	} else {
-		req.Id, indexDesc, err = builtinIndex(indexType)
+		req.Id, indexDesc, err = mutationBuiltinIndex(indexType, ledgerName)
 		if err != nil {
 			return err
 		}
@@ -95,7 +101,11 @@ func runDropIndex(cmd *cobra.Command, _ []string) error {
 	ctx, cancel := cmdutil.GetContext(cmd)
 	defer cancel()
 
-	spinner := cmdutil.StartSpinner(fmt.Sprintf("Dropping index %s on %s...", indexDesc, ledgerName))
+	scope := "bucket"
+	if ledgerName != "" {
+		scope = "ledger " + ledgerName
+	}
+	spinner := cmdutil.StartSpinner(fmt.Sprintf("Dropping index %s on %s...", indexDesc, scope))
 
 	requests := []*servicepb.Request{
 		{
@@ -125,7 +135,7 @@ func runDropIndex(cmd *cobra.Command, _ []string) error {
 		return cmdutil.Displayed(fmt.Errorf("response signature verification failed: %w", err))
 	}
 
-	spinner.Success(fmt.Sprintf("Dropped index %s from ledger %s", indexDesc, ledgerName))
+	spinner.Success(fmt.Sprintf("Dropped index %s from %s", indexDesc, scope))
 
 	return nil
 }

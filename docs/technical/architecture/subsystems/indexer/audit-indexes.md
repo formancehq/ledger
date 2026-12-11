@@ -1,0 +1,67 @@
+# Audit secondary indexes
+
+Audit secondary indexes are optional bucket resources in the shared index
+registry. A fresh bucket has no audit secondary indexes. Create or drop one
+field through the same index commands and `ledger:WriteIndexes` permission
+used for ledger indexes. Each operation commits through Raft and is recorded
+in the primary audit. Sequence is part of the primary audit ordering.
+
+```bash
+ledgerctl indexes create --type audit:timestamp
+ledgerctl indexes list --bucket
+ledgerctl indexes drop --type audit:timestamp
+```
+
+The canonical IDs are `audit:outcome`, `audit:ledger`, `audit:caller_subject`,
+`audit:order_type`, `audit:timestamp`, `audit:proposal_id`, `audit:log_seq`, and
+`audit:idempotency_key`. HTTP uses `POST /v3/_/indexes` and
+`DELETE /v3/_/indexes/{canonicalId}`. gRPC uses the existing `Apply`
+`CreateIndex` and `DropIndex` requests with an empty ledger. Read definitions
+and local progress with the existing bucket list and status endpoints.
+
+## Query availability
+
+List audit entries without a filter or with sequence bounds to read the
+primary audit. Fields beyond sequence require their own registered index.
+The server validates the filter grammar before it checks index availability.
+References in any AND or OR branch require the corresponding index, even if
+that branch simplifies to an empty range.
+
+| State | gRPC | HTTP |
+| --- | --- | --- |
+| Required index is absent from the pinned registry | `FailedPrecondition`, `INDEX_NOT_FOUND` | 400 |
+| Required index is building on this replica | `Unavailable`, `INDEX_BUILDING` | 503 |
+
+A filtered query resolves the registry at its pinned main-store horizon and
+checks each required field's creation identity and certificate in the same peer
+snapshot that supplies its candidates. The query trims candidates to the
+pinned audit head before reading primary entries. Already-serving fields have
+independent progress and can catch up while a different field backfills.
+
+## Backfill and recovery
+
+The primary registry records the desired index and its creation timestamp.
+The peer store tracks the timestamp, audit cursor and certified Raft horizon
+for each field. Changing the incarnation clears that field's rows and resets
+its progress in the same batch. The worker then commits batches of historical
+rows and their cursor together. The terminal batch certifies the captured
+horizon. After an interrupted rebuild, the same worker can resume from the
+last persisted cursor. A restarted worker also checks that the current registry
+still declares the same incarnation before reusing local rows.
+
+A query checkpoint keeps the registry from its primary checkpoint. Before
+publishing the read-index directory, the builder aligns its audit fields to
+that frozen primary copy. This covers a live drop or recreation that the audit
+worker has already seen by the time the checkpoint is built. The builder
+flushes the copy before publishing the directory's readiness marker.
+
+Backups capture the primary registry and audit history. After restore, the
+destination rebuilds its declared fields and issues fresh local certificates.
+The offline `ledgerctl store rebuild-audit-index` command derives the same
+set from the primary registry and flushes before it reports success.
+
+For RC.7, recreate clusters on fresh volumes. Provision the audit indexes
+needed by existing filtered queries before running them. The current Operator
+ownership lookup uses `audit:idempotency_key`. Create this index and wait for
+it to build before enabling managed ledger indexes. See the
+[upgrade guide](../../../../ops/upgrades.md#signing-schema-4-boundary-next-rc).

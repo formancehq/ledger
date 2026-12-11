@@ -669,6 +669,10 @@ func processSystemScoped(ss *raftcmdpb.SystemScopedOrder, ctx *Context) (*common
 		return processDeleteQueryCheckpointSchedule(ctx)
 	case *raftcmdpb.SystemScopedOrder_SetClusterPolicy:
 		return processSetClusterPolicy(payload.SetClusterPolicy, ctx)
+	case *raftcmdpb.SystemScopedOrder_CreateBucketIndex:
+		return processCreateBucketIndex(payload.CreateBucketIndex, ctx.Scope)
+	case *raftcmdpb.SystemScopedOrder_DropBucketIndex:
+		return processDropBucketIndex(payload.DropBucketIndex, ctx.Scope)
 	default:
 		return nil, &domain.ErrInvalidOrderType{TypeName: fmt.Sprintf("%T", ss.GetPayload())}
 	}

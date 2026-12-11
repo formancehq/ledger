@@ -133,9 +133,8 @@ Both halves materialize asynchronously and **per-replica** (steps 4 and 6), by d
   certified `H`, so a filtered audit query cannot be frozen against an
   incomplete audit index. Every creation trigger passes through a shared
   admission preflight, so public `Apply` and the automatic scheduler both fail
-  explicitly with `ErrAuditDisabled` when the projection is permanently
-  disabled and `ErrIndexBuilding` while it is rebuilding. An enabled projection
-  starts in the rebuilding state and only becomes ready after boot has
+  with `ErrIndexBuilding` while the projection is rebuilding. The projection
+  starts in the rebuilding state and becomes ready after boot has
   classified its persisted cursor and completed the initial rebuild/catch-up.
   A failed rebuild
   remains in rebuilding state until a later successful rebuild/catch-up; it
@@ -144,9 +143,8 @@ Both halves materialize asynchronously and **per-replica** (steps 4 and 6), by d
   is ready and has certified `H`. A rebuild racing after that wait is detected
   by an audit lifecycle generation captured before the snapshot and checked
   atomically with `.ready` publication; a changed generation leaves the marker
-  absent and retries materialization from a clean directory. A disabled
-  projection leaves the checkpoint unavailable. In every waiting case the
-  caller's deadline/cancellation ends its marker wait. Unfiltered or
+  absent and retries materialization from a clean directory. A caller can end
+  its marker wait by cancellation or deadline. Unfiltered or
   sequence-only live audit reads remain independent of the audit index, but a
   checkpoint promises the complete projection set.
   An audit indexing failure during boot or steady state is also advertised as
@@ -160,7 +158,7 @@ Both halves materialize asynchronously and **per-replica** (steps 4 and 6), by d
 - **Transient live materialization failures are retried before later mutations.** The projection batch commits before filesystem materialization; the native cursor commits only after it. If materialization fails, the builder retains the checkpoint id and audit horizon in memory and retries that side effect at the start of the next `processLogs` call, before re-reading from the cursor still parked at the checkpoint log. It does not replay the committed batch, which could duplicate lifecycle mutations. Later logs, backfills, and event GC remain behind this retry boundary so the frozen readstore still represents the original checkpoint horizon.
 - **A damaged directory fails permanently instead of retrying forever.** Both markers present means each half was complete when it was published, so a read-only open that then fails is damage, not lag: the error surfaces as-is and reaches the client as a sanitized permanent `Unknown` carrying a correlation ID (the node log holds the cause), never the retryable `Unavailable` that `actions.GRPCRetryPolicy` would attempt five times. Recovery is the same delete-and-recreate as the cases below. Readers already waiting on that open receive the same error; the shared entry is withdrawn as the error publishes, so the next reader to arrive opens again (step 8). A transient cause such as a descriptor or disk-space limit is not distinguished from damage.
 - **A panicking open is a failed read, not a wedged checkpoint.** Pebble v2.1.4 releases its directory lock while unwinding an open-time panic, and a panic out of the read-index open unwinds the main store the same call already opened. The recovered panic is logged with its stack and surfaces as an error to the readers sharing that open; the entry is withdrawn as it publishes, so a later reader opens again. No node restart is needed.
-- **A crash inside a materialization is finished on restart; nothing else degrades to wrong data.** There is no historical reconstruction — each half instead keeps its recovery source intact until it is marked: the live main store stays at `H` while the Applier is gated, and the read index's cursor stays before the checkpoint log (steps 4 and 6). A replica that dies at any point of either materialization reopens, rebuilds the missing half from that source, and serves the checkpoint. Reads meanwhile return the retryable `Unavailable`. Two cases stay `Unavailable` on a replica for good, because that replica never had the source: one that never applied the creation entry (it joined through a later snapshot, or had to resync from the leader after the crash), and one whose audit projection is disabled or failed (the builder moves past the log without materializing). For those the operator/client deletes and recreates the checkpoint (the `AcquireCheckpoint` client helper does so on timeout); deleting it makes reads return `NotFound`.
+- **A crash inside a materialization is finished on restart; nothing else degrades to wrong data.** There is no historical reconstruction — each half instead keeps its recovery source intact until it is marked: the live main store stays at `H` while the Applier is gated, and the read index's cursor stays before the checkpoint log (steps 4 and 6). A replica that dies at any point of either materialization reopens, rebuilds the missing half from that source, and serves the checkpoint. Reads meanwhile return the retryable `Unavailable`. Two cases stay `Unavailable` on a replica for good, because that replica never had the source: one that never applied the creation entry (it joined through a later snapshot, or had to resync from the leader after the crash), and one whose audit projection failed (the builder moves past the log without materializing). For those the operator/client deletes and recreates the checkpoint (the `AcquireCheckpoint` client helper does so on timeout); deleting it makes reads return `NotFound`.
 
 The `.ready` markers and the checkpoint directories are rebuildable filesystem lifecycle state (a projection of the audit log), not a persisted Pebble projection, so they are outside the checker's scope.
 

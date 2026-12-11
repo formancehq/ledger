@@ -1,10 +1,13 @@
 package indexes
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
+	domainindexes "github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 )
 
@@ -24,6 +27,34 @@ var indexTypeOptions = []string{
 	"inserted-at",
 	"reverted-at",
 	"account-asset",
+}
+
+func mutationIndexTypeOptions() []string {
+	options := slices.Clone(indexTypeOptions)
+	for field := commonpb.AuditField_AUDIT_FIELD_PROPOSAL_ID; field <= commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY; field++ {
+		if name, ok := commonpb.AuditFieldName(field); ok {
+			options = append(options, "audit:"+name)
+		}
+	}
+
+	return options
+}
+
+// mutationBuiltinIndex resolves standalone index types and enforces their scope.
+func mutationBuiltinIndex(indexType, ledger string) (*commonpb.IndexID, string, error) {
+	if strings.HasPrefix(indexType, "audit:") {
+		if ledger != "" {
+			return nil, "", errors.New("audit indexes are bucket-scoped; omit --ledger")
+		}
+		id, err := domainindexes.ParseCanonical(indexType)
+
+		return id, indexType, err
+	}
+	if ledger == "" {
+		return nil, "", fmt.Errorf("--ledger is required for index type %q", indexType)
+	}
+
+	return builtinIndex(indexType)
 }
 
 // txBuiltinIndexID constructs an IndexID for a transaction builtin field.

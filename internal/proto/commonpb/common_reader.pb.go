@@ -2403,6 +2403,7 @@ type IndexIDReader interface {
 	GetLogBuiltin() LogBuiltinIndex
 	GetAccountBuiltin() AccountBuiltinIndex
 	GetMetadata() MetadataIndexIDReader
+	GetAudit() AuditField
 	WhichKind() IndexID_KindReaderCase
 	Mutate() *IndexID
 }
@@ -2441,6 +2442,14 @@ func (r *indexIDReadonly) GetMetadata() MetadataIndexIDReader {
 	return v.Metadata.AsReader()
 }
 
+func (r *indexIDReadonly) GetAudit() AuditField {
+	v, ok := (*IndexID)(r).GetKind().(*IndexID_Audit)
+	if !ok || v == nil {
+		return (*IndexID)(nil).GetAudit()
+	}
+	return v.Audit
+}
+
 // IndexID_KindReaderCase identifies a selected oneof arm by its protobuf field number.
 type IndexID_KindReaderCase int32
 
@@ -2450,6 +2459,7 @@ const (
 	IndexID_KindReaderCase_LogBuiltin     IndexID_KindReaderCase = 2
 	IndexID_KindReaderCase_AccountBuiltin IndexID_KindReaderCase = 3
 	IndexID_KindReaderCase_Metadata       IndexID_KindReaderCase = 4
+	IndexID_KindReaderCase_Audit          IndexID_KindReaderCase = 5
 )
 
 func (r *indexIDReadonly) WhichKind() IndexID_KindReaderCase {
@@ -2462,6 +2472,8 @@ func (r *indexIDReadonly) WhichKind() IndexID_KindReaderCase {
 		return IndexID_KindReaderCase_AccountBuiltin
 	case *IndexID_Metadata:
 		return IndexID_KindReaderCase_Metadata
+	case *IndexID_Audit:
+		return IndexID_KindReaderCase_Audit
 	default:
 		return IndexID_KindReaderCase_Unset
 	}
@@ -2786,6 +2798,8 @@ type LogPayloadReader interface {
 	GetSavedLedgerMetadata() SavedLedgerMetadataLogReader
 	GetDeletedLedgerMetadata() DeletedLedgerMetadataLogReader
 	GetSetClusterPolicy() SetClusterPolicyLogReader
+	GetCreateBucketIndex() CreatedIndexLogReader
+	GetDropBucketIndex() DroppedIndexLogReader
 	WhichType() LogPayload_TypeReaderCase
 	Mutate() *LogPayload
 }
@@ -2960,6 +2974,22 @@ func (r *logPayloadReadonly) GetSetClusterPolicy() SetClusterPolicyLogReader {
 	return v.SetClusterPolicy.AsReader()
 }
 
+func (r *logPayloadReadonly) GetCreateBucketIndex() CreatedIndexLogReader {
+	v, ok := (*LogPayload)(r).GetType().(*LogPayload_CreateBucketIndex)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.CreateBucketIndex.AsReader()
+}
+
+func (r *logPayloadReadonly) GetDropBucketIndex() DroppedIndexLogReader {
+	v, ok := (*LogPayload)(r).GetType().(*LogPayload_DropBucketIndex)
+	if !ok || v == nil {
+		return nil
+	}
+	return v.DropBucketIndex.AsReader()
+}
+
 // LogPayload_TypeReaderCase identifies a selected oneof arm by its protobuf field number.
 type LogPayload_TypeReaderCase int32
 
@@ -2986,6 +3016,8 @@ const (
 	LogPayload_TypeReaderCase_SavedLedgerMetadata           LogPayload_TypeReaderCase = 19
 	LogPayload_TypeReaderCase_DeletedLedgerMetadata         LogPayload_TypeReaderCase = 20
 	LogPayload_TypeReaderCase_SetClusterPolicy              LogPayload_TypeReaderCase = 21
+	LogPayload_TypeReaderCase_CreateBucketIndex             LogPayload_TypeReaderCase = 22
+	LogPayload_TypeReaderCase_DropBucketIndex               LogPayload_TypeReaderCase = 23
 )
 
 func (r *logPayloadReadonly) WhichType() LogPayload_TypeReaderCase {
@@ -3032,6 +3064,10 @@ func (r *logPayloadReadonly) WhichType() LogPayload_TypeReaderCase {
 		return LogPayload_TypeReaderCase_DeletedLedgerMetadata
 	case *LogPayload_SetClusterPolicy:
 		return LogPayload_TypeReaderCase_SetClusterPolicy
+	case *LogPayload_CreateBucketIndex:
+		return LogPayload_TypeReaderCase_CreateBucketIndex
+	case *LogPayload_DropBucketIndex:
+		return LogPayload_TypeReaderCase_DropBucketIndex
 	default:
 		return LogPayload_TypeReaderCase_Unset
 	}

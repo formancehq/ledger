@@ -29,6 +29,7 @@
     "internal/infra/backup/historical_address_restore_test.go"
   ],
   "related_docs": [
+    "docs/technical/architecture/subsystems/indexer/audit-indexes.md",
     "AGENTS.md",
     "docs/technical/agent-context.md",
     "docs/technical/contributing/ai-audit.md",
@@ -52,6 +53,7 @@
     "docs/technical/contributing/protobuf.md"
   ],
   "invariants": [
+    "Audit secondary indexes are optional bucket resources in the replicated registry. A fresh bucket has none. Replica-local backfill resets a changed field's rows and progress atomically before replay. Filters require a declaration in the pinned registry and a matching field incarnation and Raft certificate in the peer snapshot. An absent declaration returns INDEX_NOT_FOUND and a building field returns INDEX_BUILDING. Unfiltered and sequence-only reads use primary audit. Frozen query checkpoints use their captured registry.",
     "A default live read executes ReadIndexAndWait, carries the barrier to local execution, and rejects a pinned main snapshot whose durable LastAppliedIndex is below it. A stale read may omit only the quorum barrier; it cannot be labeled default or bypass alignment for a projection it consults.",
     "The requested mode reaches RoutedController.readCtrl unchanged from either transport: gRPC x-consistency metadata and the HTTP X-Consistency header both store it via internal/query/consistency.go. An HTTP request with an unknown or repeated selector is rejected before any read and is never served as the default. A stale read is never forwarded, so it always describes the receiving replica.",
     "A request uses one fixed main-store handle and durable horizon H. It waits only for projections consulted, never chases a moving head, and reads each projection certificate from the immutable snapshot supplying the result.",
@@ -86,6 +88,7 @@
     "Can purged/ephemeral current-state exclusions suppress immutable historical address mappings, including compensating transactions, same-log net-zero cells and partial assets/colors? Can restart or duplicate CreateIndex falsely be treated as repairing an already READY index, or live repair be mistaken for repair of a frozen checkpoint?"
   ],
   "dynamic_checks_to_consider": [
+    "Check empty numeric ranges and AND/OR references against absent or building audit indexes before compiling candidates. Correlate pinned bucket declarations with peer field incarnations and certificates. Verify one field keeps serving during another field backfill. Exercise drop and recreation during checkpoint publication and restore from the second backup.",
     "Build a default/stale write-then-read matrix on leaders and followers. Record barrier R, main H and native sequence, consulted certificates/versions, and response identities; inject lag and leadership transfer at each handoff.",
     "Pause builders between source scan, writes, cursor/progress write, commit, flush, notification, and version promotion. Readers must see a previous complete state, new complete state, or explicit error, never a mixture.",
     "Run direct/hardcoded and prepared calls on an independently seeded non-empty fixture at identical H and served version. Compare temporal-gate traces first; hand remaining fixed-state membership/order differences to query-semantic-equivalence.",

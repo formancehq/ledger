@@ -102,9 +102,7 @@ func TestRebuildYieldsIdenticalIndex(t *testing.T) {
 	cursor, err := rs.ReadAuditProgress()
 	require.NoError(t, err)
 	require.Equal(t, uint64(5), cursor)
-	disabled, rebuilding := rs.AuditProjectionState()
-	require.False(t, disabled)
-	require.False(t, rebuilding)
+	require.False(t, rs.AuditProjectionState())
 }
 
 func TestFailedRebuildRemainsNotReady(t *testing.T) {
@@ -115,18 +113,14 @@ func TestFailedRebuildRemainsNotReady(t *testing.T) {
 	cancel()
 
 	require.ErrorIs(t, idx.Rebuild(ctx), context.Canceled)
-	disabled, rebuilding := rs.AuditProjectionState()
-	require.False(t, disabled)
-	require.True(t, rebuilding)
+	require.True(t, rs.AuditProjectionState())
 }
 
 func TestBootKeepsProjectionUnavailableUntilInitialCatchUp(t *testing.T) {
 	t.Parallel()
 
 	idx, mainStore, rs := newIndexerForTest(t)
-	disabled, rebuilding := rs.AuditProjectionState()
-	require.False(t, disabled)
-	require.True(t, rebuilding, "an enabled projection must start conservatively unavailable")
+	require.True(t, rs.AuditProjectionState(), "the projection must start conservatively unavailable")
 
 	writeAuditEntry(t, mainStore, &auditpb.AuditEntry{
 		Sequence: 1, ProposalId: 1, Timestamp: &commonpb.Timestamp{Data: 1_000_000},
@@ -136,33 +130,10 @@ func TestBootKeepsProjectionUnavailableUntilInitialCatchUp(t *testing.T) {
 	setAppliedIndex(t, mainStore, 7)
 
 	require.NoError(t, idx.boot(context.Background()))
-	disabled, rebuilding = rs.AuditProjectionState()
-	require.False(t, disabled)
-	require.False(t, rebuilding, "successful boot rebuild/catch-up may publish readiness")
+	require.False(t, rs.AuditProjectionState(), "successful boot rebuild/catch-up may publish readiness")
 	progress, err := rs.ReadAuditRaftProgress()
 	require.NoError(t, err)
 	require.Equal(t, uint64(7), progress)
-}
-
-func TestDisabledIndexerKeepsProjectionUnavailableWithoutFolding(t *testing.T) {
-	t.Parallel()
-
-	idx, mainStore, rs := newIndexerForTest(t)
-	disabledIndexer := New(Config{Disabled: true}, mainStore, rs, idx.logger, idx.meter)
-	disabled, rebuilding := rs.AuditProjectionState()
-	require.True(t, disabled)
-	require.False(t, rebuilding)
-
-	batch := rs.NewBatch()
-	require.NoError(t, rs.WriteAuditProgress(batch, 7))
-	require.NoError(t, batch.Commit())
-
-	cursor, err := disabledIndexer.ProcessOnce(context.Background())
-	require.NoError(t, err)
-	require.Equal(t, uint64(7), cursor)
-
-	disabledIndexer.Start()
-	disabledIndexer.Stop()
 }
 
 func TestBootMarksAlreadyCaughtUpProjectionReady(t *testing.T) {
@@ -178,11 +149,9 @@ func TestBootMarksAlreadyCaughtUpProjectionReady(t *testing.T) {
 	_, err := idx.ProcessOnce(context.Background())
 	require.NoError(t, err)
 
-	rs.SetAuditProjectionState(false, true)
+	rs.SetAuditProjectionState(true)
 	require.NoError(t, idx.boot(context.Background()))
-	disabled, rebuilding := rs.AuditProjectionState()
-	require.False(t, disabled)
-	require.False(t, rebuilding, "boot must publish readiness after validating an already caught-up cursor")
+	require.False(t, rs.AuditProjectionState(), "boot must publish readiness after validating an already caught-up cursor")
 }
 
 func TestBootPublishesFailureThenRecoversReadiness(t *testing.T) {
@@ -196,9 +165,7 @@ func TestBootPublishesFailureThenRecoversReadiness(t *testing.T) {
 	require.NoError(t, batch.Commit())
 
 	require.Error(t, idx.boot(context.Background()))
-	disabled, rebuilding := rs.AuditProjectionState()
-	require.False(t, disabled)
-	require.True(t, rebuilding, "a boot fold failure must withdraw readiness")
+	require.True(t, rs.AuditProjectionState(), "a boot fold failure must withdraw readiness")
 	require.ErrorIs(t, rs.WaitForAuditRaftProgress(context.Background(), 7), readstore.ErrAuditProjectionFailed)
 
 	writeAuditEntry(t, mainStore, &auditpb.AuditEntry{
@@ -207,9 +174,7 @@ func TestBootPublishesFailureThenRecoversReadiness(t *testing.T) {
 		Ledgers: []string{"main"},
 	})
 	require.NoError(t, idx.boot(context.Background()))
-	disabled, rebuilding = rs.AuditProjectionState()
-	require.False(t, disabled)
-	require.False(t, rebuilding, "a later successful boot retry must restore readiness")
+	require.False(t, rs.AuditProjectionState(), "a later successful boot retry must restore readiness")
 	require.NoError(t, rs.WaitForAuditRaftProgress(context.Background(), 7))
 }
 
@@ -439,9 +404,7 @@ func TestProcessTickPublishesFailureThenRecoversReadiness(t *testing.T) {
 	require.NoError(t, batch.Commit())
 
 	require.Error(t, idx.processTick(context.Background()))
-	disabled, rebuilding := rs.AuditProjectionState()
-	require.False(t, disabled)
-	require.True(t, rebuilding, "a steady-state fold failure must withdraw readiness")
+	require.True(t, rs.AuditProjectionState(), "a steady-state fold failure must withdraw readiness")
 	require.ErrorIs(t, rs.WaitForAuditRaftProgress(context.Background(), 7), readstore.ErrAuditProjectionFailed)
 
 	writeAuditEntry(t, mainStore, &auditpb.AuditEntry{
@@ -450,9 +413,7 @@ func TestProcessTickPublishesFailureThenRecoversReadiness(t *testing.T) {
 		Ledgers: []string{"main"},
 	})
 	require.NoError(t, idx.processTick(context.Background()))
-	disabled, rebuilding = rs.AuditProjectionState()
-	require.False(t, disabled)
-	require.False(t, rebuilding, "the next successful fold must restore readiness without restart")
+	require.False(t, rs.AuditProjectionState(), "the next successful fold must restore readiness without restart")
 	require.NoError(t, rs.WaitForAuditRaftProgress(context.Background(), 7))
 }
 

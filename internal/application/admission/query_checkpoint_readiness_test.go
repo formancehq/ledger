@@ -25,22 +25,20 @@ func TestCheckQueryCheckpointProjectionReady(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		reqs       []*servicepb.Request
-		disabled   bool
 		rebuilding bool
 		wantReason string
 		wantKind   domain.ErrorKind
 	}{
 		{name: "ready", reqs: []*servicepb.Request{checkpoint}},
-		{name: "disabled", reqs: []*servicepb.Request{checkpoint}, disabled: true, wantReason: domain.ErrReasonAuditDisabled, wantKind: domain.KindPrecondition},
 		{name: "rebuilding", reqs: []*servicepb.Request{checkpoint}, rebuilding: true, wantReason: domain.ErrReasonIndexBuilding, wantKind: domain.KindUnavailable},
-		{name: "mixed batch", reqs: []*servicepb.Request{nonCheckpoint, checkpoint}, disabled: true, wantReason: domain.ErrReasonAuditDisabled, wantKind: domain.KindPrecondition},
-		{name: "unrelated request", reqs: []*servicepb.Request{nonCheckpoint}, disabled: true},
+		{name: "mixed batch", reqs: []*servicepb.Request{nonCheckpoint, checkpoint}, rebuilding: true, wantReason: domain.ErrReasonIndexBuilding, wantKind: domain.KindUnavailable},
+		{name: "unrelated request", reqs: []*servicepb.Request{nonCheckpoint}, rebuilding: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			a := &Admission{auditProjectionState: func() (bool, bool) {
-				return tc.disabled, tc.rebuilding
+			a := &Admission{auditProjectionState: func() bool {
+				return tc.rebuilding
 			}}
 			err := a.checkQueryCheckpointProjectionReady(tc.reqs)
 			if tc.wantReason == "" {
@@ -61,10 +59,8 @@ func TestWithAuditProjectionStateConfiguresAdmission(t *testing.T) {
 	t.Parallel()
 
 	a := &Admission{}
-	WithAuditProjectionState(func() (bool, bool) { return true, false })(a)
-	disabled, rebuilding := a.auditProjectionState()
-	require.True(t, disabled)
-	require.False(t, rebuilding)
+	WithAuditProjectionState(func() bool { return true })(a)
+	require.True(t, a.auditProjectionState())
 }
 
 func TestAdmitRejectsCheckpointWhenAuditProjectionIsUnavailable(t *testing.T) {
@@ -75,7 +71,7 @@ func TestAdmitRejectsCheckpointWhenAuditProjectionIsUnavailable(t *testing.T) {
 	writeGate := health.NewMockWriteGate(gomock.NewController(t))
 	writeGate.EXPECT().CheckWritesAllowed().Return(nil)
 	a.writeGate = writeGate
-	WithAuditProjectionState(func() (bool, bool) { return false, true })(a)
+	WithAuditProjectionState(func() bool { return true })(a)
 
 	_, err := a.Admit(attributedTestContext(context.Background()), &servicepb.ApplyRequest{
 		Variant: &servicepb.ApplyRequest_Unsigned{Unsigned: &servicepb.ApplyBatch{Requests: []*servicepb.Request{{
@@ -96,7 +92,7 @@ func TestAdmitRejectsMaintenanceBeforeCheckpointProjectionReadiness(t *testing.T
 	store := createTestStore(t)
 	a, _ := createTestAdmissionWithReader(t, store, nil)
 	a.sharedState.SetMaintenanceMode(true)
-	WithAuditProjectionState(func() (bool, bool) { return false, true })(a)
+	WithAuditProjectionState(func() bool { return true })(a)
 
 	_, err := a.Admit(attributedTestContext(t.Context()), &servicepb.ApplyRequest{
 		Variant: &servicepb.ApplyRequest_Unsigned{Unsigned: &servicepb.ApplyBatch{Requests: []*servicepb.Request{{
@@ -114,7 +110,7 @@ func TestAdmitRejectsAppliedDrainBeforePreload(t *testing.T) {
 	store := createTestStore(t)
 	a, _ := createTestAdmissionWithReader(t, store, nil)
 	a.sharedState.SetDrain("epoch-one", 42)
-	WithAuditProjectionState(func() (bool, bool) { return false, true })(a)
+	WithAuditProjectionState(func() bool { return true })(a)
 	_, err := a.Admit(attributedTestContext(t.Context()), &servicepb.ApplyRequest{
 		Variant: &servicepb.ApplyRequest_Unsigned{Unsigned: &servicepb.ApplyBatch{Requests: []*servicepb.Request{{
 			Type: &servicepb.Request_CreateQueryCheckpoint{CreateQueryCheckpoint: &servicepb.CreateQueryCheckpointRequest{}},

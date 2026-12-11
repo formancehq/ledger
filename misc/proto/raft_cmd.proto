@@ -130,6 +130,8 @@ message SystemScopedOrder {
     SetQueryCheckpointScheduleOrder set_query_checkpoint_schedule = 9;
     DeleteQueryCheckpointScheduleOrder delete_query_checkpoint_schedule = 10;
     SetClusterPolicyOrder set_cluster_policy = 11 [deprecated = true];
+    CreateIndexOrder create_bucket_index = 12;
+    DropIndexOrder drop_bucket_index = 13;
   }
 }
 

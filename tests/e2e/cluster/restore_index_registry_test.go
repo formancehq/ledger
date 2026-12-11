@@ -250,9 +250,13 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		})
 
 		It("mutates the registry before the later checkpoint", func() {
+			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.CreateAuditIndexAction(commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY),
+				actions.CreateAuditIndexAction(commonpb.AuditField_AUDIT_FIELD_OUTCOME)))
+			Expect(err).To(Succeed())
 			createAttributed(client, ownedDeltaKey)
 			// Retype: the later checkpoint must include a version bump on the row.
-			_, err := client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
 				actions.SetMetadataFieldTypeAction(ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, retypedKey, commonpb.MetadataType_METADATA_TYPE_UINT64),
 			))
 			Expect(err).To(Succeed())

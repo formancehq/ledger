@@ -15,10 +15,16 @@ import (
 	"github.com/formancehq/go-libs/v5/pkg/testing/testservice"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	cmdserver "github.com/formancehq/ledger/v3/cmd/server"
+	"github.com/formancehq/ledger/v3/internal/domain/indexes"
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
+	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/grpcprotocol"
 	"github.com/formancehq/ledger/v3/pkg/testserver"
 )
@@ -68,10 +74,59 @@ func TestOperatorIndexOwnership(t *testing.T) {
 		return err == nil && state.GetLeader() != 0
 	}, 10*time.Second, 10*time.Millisecond)
 
+	// Ownership relies on a supported audit query. This test provisions the
+	// optional index explicitly, like a deployment that uses managed indexes.
+	bucket := servicepb.NewBucketServiceClient(conn)
+	stream, err := bucket.ListIndexes(ctx, &servicepb.ListIndexesRequest{Scope: servicepb.ListIndexesRequest_SCOPE_BUCKET})
+	require.NoError(t, err)
+	_, err = stream.Recv()
+	require.ErrorIs(t, err, io.EOF, "a fresh bucket has no audit index registrations")
+
+	filter := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_Audit{Audit: &commonpb.AuditCondition{
+		Field:     commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY,
+		Condition: &commonpb.AuditCondition_StringPrefix{StringPrefix: "bucket-index-e2e"},
+	}}}
+	request := &servicepb.ListAuditEntriesRequest{Options: &commonpb.ListOptions{Filter: filter}}
+	audit, err := bucket.ListAuditEntries(ctx, request)
+	require.NoError(t, err)
+	_, err = audit.Recv()
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Equal(t, "INDEX_NOT_FOUND", actions.ExtractGRPCErrorInfo(err).GetReason())
+
+	create := exec.CommandContext(ctx, cli, "indexes", "create", "--type", "audit:idempotency_key", "--idempotency-key", "bucket-index-e2e", "--server", endpoint, "--insecure")
+	output, err = create.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	require.Eventually(t, func() bool {
+		entry, err := bucket.GetIndexEntryStatus(ctx, &servicepb.GetIndexEntryStatusRequest{
+			Id: indexes.AuditID(commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY),
+		})
+
+		return err == nil && entry.GetCurrentVersion() != 0
+	}, 10*time.Second, 20*time.Millisecond)
+	audit, err = bucket.ListAuditEntries(ctx, request)
+	require.NoError(t, err)
+	entry, err := audit.Recv()
+	require.NoError(t, err)
+	require.Equal(t, "bucket-index-e2e", entry.GetIdempotency().GetKey())
+
 	tests := exec.CommandContext(ctx, goTool, "test", "-race", "./internal/controller", "-run", "^TestLedger(IndexOwnershipReal|PromotionReal)", "-count=1", "-v")
 	tests.Dir = filepath.Join(root, "misc/operator")
 	tests.Env = append(os.Environ(), "LEDGER_INDEX_TEST_SERVER="+endpoint, "LEDGERCTL_BINARY="+cli)
 	output, err = tests.CombinedOutput()
 	t.Logf("%s", output)
 	require.NoError(t, err)
+
+	drop := exec.CommandContext(ctx, cli, "indexes", "drop", "--type", "audit:idempotency_key", "--server", endpoint, "--insecure")
+	output, err = drop.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	audit, err = bucket.ListAuditEntries(ctx, request)
+	require.NoError(t, err)
+	_, err = audit.Recv()
+	require.Equal(t, "INDEX_NOT_FOUND", actions.ExtractGRPCErrorInfo(err).GetReason())
+	primary, err := bucket.GetAuditEntry(ctx, &servicepb.GetAuditEntryRequest{Sequence: entry.GetSequence()})
+	require.NoError(t, err)
+	require.Equal(t, "bucket-index-e2e", primary.GetIdempotency().GetKey())
+	check, err := actions.CollectCheckStoreEvents(ctx, bucket)
+	require.NoError(t, err)
+	require.Empty(t, check.Errors)
 }

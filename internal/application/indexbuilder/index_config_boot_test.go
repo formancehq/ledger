@@ -153,7 +153,7 @@ func TestBootInitPreservesAddressQueryPinnedBeforeDrop(t *testing.T) {
 
 	// Audit deliberately lags the checkpoint. Real processLogs publishes its
 	// intermediate certificate and then waits before reaching the later drop.
-	b.readStore.SetAuditProjectionState(false, false)
+	b.readStore.SetAuditProjectionState(false)
 	foldCtx, stopFold := context.WithCancel(ctx)
 	foldDone := make(chan error, 1)
 	go func() { _, err := b.processLogs(foldCtx, bootCursor, time.Time{}); foldDone <- err }()

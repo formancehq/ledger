@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"math/big"
 	"strconv"
+	"time"
 
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	"github.com/formancehq/ledger/v3/pkg/pagecursor"
@@ -94,6 +95,20 @@ var _ = Describe("Audit Log", Ordered, func() {
 	const ledgerName = "audit-test"
 
 	BeforeAll(func() {
+		for _, field := range []commonpb.AuditField{
+			commonpb.AuditField_AUDIT_FIELD_LEDGER,
+			commonpb.AuditField_AUDIT_FIELD_OUTCOME,
+			commonpb.AuditField_AUDIT_FIELD_ORDER_TYPE,
+		} {
+			create := actions.CreateAuditIndexAction(field)
+			_, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("", create))
+			Expect(err).To(Succeed())
+			Eventually(func(g Gomega) {
+				entry, err := sharedClient.GetIndexEntryStatus(sharedCtx, &servicepb.GetIndexEntryStatusRequest{Id: create.GetCreateIndex().GetId()})
+				g.Expect(err).To(Succeed())
+				g.Expect(entry.GetCurrentVersion()).To(BeNumerically(">", 0))
+			}, time.Second*10, time.Millisecond*20).Should(Succeed())
+		}
 		// Create the test ledger (generates 1 audit entry)
 		_, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("", actions.CreateLedgerAction(ledgerName, nil)))
 		Expect(err).To(Succeed())

@@ -351,6 +351,7 @@ message IndexID {
     LogBuiltinIndex log_builtin = 2;
     AccountBuiltinIndex account_builtin = 3;
     MetadataIndexID metadata = 4;
+    AuditField audit = 5;
   }
 }
 
@@ -430,6 +431,8 @@ message LogPayload {
     SavedLedgerMetadataLog saved_ledger_metadata = 19;
     DeletedLedgerMetadataLog deleted_ledger_metadata = 20;
     SetClusterPolicyLog set_cluster_policy = 21;
+    CreatedIndexLog create_bucket_index = 22;
+    DroppedIndexLog drop_bucket_index = 23;
   }
 }
 

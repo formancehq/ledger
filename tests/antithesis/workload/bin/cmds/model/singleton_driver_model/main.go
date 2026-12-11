@@ -143,6 +143,19 @@ func main() {
 		return
 	}
 
+	if err := internal.EnsureAuditIndexes(ctx, client,
+		commonpb.AuditField_AUDIT_FIELD_PROPOSAL_ID,
+		commonpb.AuditField_AUDIT_FIELD_TIMESTAMP,
+		commonpb.AuditField_AUDIT_FIELD_LOG_SEQUENCE,
+		commonpb.AuditField_AUDIT_FIELD_OUTCOME,
+		commonpb.AuditField_AUDIT_FIELD_LEDGER,
+		commonpb.AuditField_AUDIT_FIELD_CALLER_SUBJECT,
+		commonpb.AuditField_AUDIT_FIELD_ORDER_TYPE,
+		commonpb.AuditField_AUDIT_FIELD_IDEMPOTENCY_KEY,
+	); err != nil {
+		return
+	}
+
 	// Unique per-run prefix so a fresh invocation never reattaches to a
 	// previous run's ledgers (the model starts empty; inherited committed
 	// state would diverge). The Antithesis source varies per invocation and

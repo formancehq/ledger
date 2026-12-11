@@ -63,7 +63,7 @@ func TestExtractSystemScopedNeeds_ProtoExhaustive(t *testing.T) {
 		f := fields.Get(i)
 		name := string(f.Name())
 		require.Contains(t, covered, name,
-			"SystemScopedOrder.payload.%s is declared in the proto but not exercised by TestExtractSystemScopedNeeds_OnlySinkConfigsContribute — add a case there and (if it preloads) a matching arm in extractSystemScopedNeeds", name)
+			"SystemScopedOrder.payload.%s is declared in the proto but not exercised by TestExtractSystemScopedNeeds — add a case there and a matching arm in extractSystemScopedNeeds", name)
 	}
 }
 
@@ -106,5 +106,7 @@ func systemScopedCoveredByDispatchTest(t *testing.T) map[string]struct{} {
 		"set_query_checkpoint_schedule":    {},
 		"delete_query_checkpoint_schedule": {},
 		"set_cluster_policy":               {},
+		"create_bucket_index":              {},
+		"drop_bucket_index":                {},
 	}
 }

@@ -33,7 +33,10 @@ func (s *Server) handleCreateIndex(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.createIndex(w, r, ledgerName)
+}
 
+func (s *Server) createIndex(w http.ResponseWriter, r *http.Request, ledgerName string) {
 	var body createIndexBody
 	if err := json.UnmarshalRead(r.Body, &body); err != nil {
 		writeBadRequest(w, "INVALID_REQUEST", fmt.Errorf("invalid request body: %w", err))
@@ -70,7 +73,8 @@ func (s *Server) handleCreateIndex(w http.ResponseWriter, r *http.Request) {
 
 	details := map[string]any{"ledger": ledgerName}
 	entry := exactlyOneLog("create-index", logs, details)
-	if entry.GetPayload().GetApply().GetLog().GetData().GetCreateIndex() == nil {
+	if ledgerName == "" && entry.GetPayload().GetCreateBucketIndex() == nil ||
+		ledgerName != "" && entry.GetPayload().GetApply().GetLog().GetData().GetCreateIndex() == nil {
 		panic(unexpectedLogPayload("create-index", entry, details))
 	}
 	if queryParamBool(r, "skipResponse") {
