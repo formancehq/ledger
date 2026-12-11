@@ -215,7 +215,7 @@ type OrderTechnical struct {
 	// (retryable, NOT frozen). The FSM MUST NOT execute such an order (its
 	// coverage is empty). See EN-1406. Generic on purpose: any future
 	// "preload could not be built" cause reuses this flag.
-	PreloadUnavailable bool `protobuf:"varint,3,opt,name=preload_unavailable,json=preloadUnavailable,proto3" json:"preload_unavailable,omitempty"`
+	PreloadUnavailable bool `protobuf:"varint,2,opt,name=preload_unavailable,json=preloadUnavailable,proto3" json:"preload_unavailable,omitempty"`
 	// revert_target_digest binds what admission observed of a revert's target
 	// transaction when it derived that order's volume coverage. Admission reads
 	// the target's postings from the local store with no read barrier, so a
@@ -229,13 +229,13 @@ type OrderTechnical struct {
 	// batch creates it. The comparison runs after the handler's existing target
 	// checks, so a target that is unknown or already reverted keeps returning
 	// those reasons. Empty for every non-revert order.
-	RevertTargetDigest []byte `protobuf:"bytes,4,opt,name=revert_target_digest,json=revertTargetDigest,proto3" json:"revert_target_digest,omitempty"`
+	RevertTargetDigest []byte `protobuf:"bytes,3,opt,name=revert_target_digest,json=revertTargetDigest,proto3" json:"revert_target_digest,omitempty"`
 	// Chained eight-byte checkpoints for Numscript query batches that add a new
 	// input key. Hash the v2 domain tag, the previous checkpoint if present,
 	// the count of new keys, then each new typed key and value in sorted order
 	// using length-delimited fields. Repeated reads add no checkpoint. Apply
 	// compares each checkpoint before following a dependent read.
-	InputCheckpoints [][]byte `protobuf:"bytes,5,rep,name=input_checkpoints,json=inputCheckpoints,proto3" json:"input_checkpoints,omitempty"`
+	InputCheckpoints [][]byte `protobuf:"bytes,4,rep,name=input_checkpoints,json=inputCheckpoints,proto3" json:"input_checkpoints,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -797,7 +797,7 @@ type UpdatePreparedQueryOrder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Filter        *commonpb.QueryFilter  `protobuf:"bytes,2,opt,name=filter,proto3" json:"filter,omitempty"`
-	Target        commonpb.QueryTarget   `protobuf:"varint,4,opt,name=target,proto3,enum=common.QueryTarget" json:"target,omitempty"`
+	Target        commonpb.QueryTarget   `protobuf:"varint,3,opt,name=target,proto3,enum=common.QueryTarget" json:"target,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3400,29 +3400,28 @@ func (x *SetClusterPolicyProposal) GetPolicy() *commonpb.ClusterPolicy {
 type Proposal struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            uint64                 `protobuf:"fixed64,1,opt,name=id,proto3" json:"id,omitempty"`   // Random proposal ID
-	Date          *commonpb.Timestamp    `protobuf:"bytes,3,opt,name=date,proto3" json:"date,omitempty"` // Creation date in UTC
-	ExecutionPlan *ExecutionPlan         `protobuf:"bytes,4,opt,name=execution_plan,json=executionPlan,proto3" json:"execution_plan,omitempty"`
+	Date          *commonpb.Timestamp    `protobuf:"bytes,2,opt,name=date,proto3" json:"date,omitempty"` // Creation date in UTC
+	ExecutionPlan *ExecutionPlan         `protobuf:"bytes,3,opt,name=execution_plan,json=executionPlan,proto3" json:"execution_plan,omitempty"`
 	// predicted_index is the Raft log index predicted by the IndexTracker at
 	// admission time. The FSM compares it with the actual entry.Index: a mismatch
 	// means the tracker was stale (e.g. after a leadership transition) and the
 	// executionPlan is invalid. The entry is rejected without audit and the caller
 	// receives Unavailable so it can retry with fresh preloads.
 	// A value of 0 means no prediction (e.g. barrier, mirror sync).
-	PredictedIndex uint64                   `protobuf:"fixed64,5,opt,name=predicted_index,json=predictedIndex,proto3" json:"predicted_index,omitempty"`
-	CallerSnapshot *commonpb.CallerSnapshot `protobuf:"bytes,6,opt,name=caller_snapshot,json=callerSnapshot,proto3" json:"caller_snapshot,omitempty"` // Required admission-time principal; persisted into AuditEntry by the FSM.
+	PredictedIndex uint64                   `protobuf:"fixed64,4,opt,name=predicted_index,json=predictedIndex,proto3" json:"predicted_index,omitempty"`
+	CallerSnapshot *commonpb.CallerSnapshot `protobuf:"bytes,5,opt,name=caller_snapshot,json=callerSnapshot,proto3" json:"caller_snapshot,omitempty"` // Required admission-time principal; persisted into AuditEntry by the FSM.
 	// idempotency is the batch's single idempotency identity (from
 	// ApplyBatch.idempotency_key). The whole proposal dedups/freezes under it —
 	// matching the atomic unit. Empty for system/technical proposals.
-	Idempotency *commonpb.Idempotency `protobuf:"bytes,7,opt,name=idempotency,proto3" json:"idempotency,omitempty"`
+	Idempotency *commonpb.Idempotency `protobuf:"bytes,6,opt,name=idempotency,proto3" json:"idempotency,omitempty"`
 	// signature is the client's signature over the whole ApplyBatch (composition
 	// + ordering). The FSM propagates it onto every Log this proposal commits, so
 	// each log records the batch-level authenticity/non-repudiation proof.
-	Signature *signaturepb.SignedApplyBatch `protobuf:"bytes,8,opt,name=signature,proto3" json:"signature,omitempty"`
+	Signature *signaturepb.SignedApplyBatch `protobuf:"bytes,7,opt,name=signature,proto3" json:"signature,omitempty"`
 	// Stable capability IDs required by the final serialized proposal. This is
 	// checked after any plan rebuild and before the bytes enter Raft.
-	RequiredCapabilities []uint32 `protobuf:"fixed32,10,rep,packed,name=required_capabilities,json=requiredCapabilities,proto3" json:"required_capabilities,omitempty"`
-	// Current RC.7 payload. Producers and same-version replay use this envelope;
-	// pre-RC.7 top-level fields 2 and 9 are not replayed.
+	RequiredCapabilities []uint32 `protobuf:"fixed32,8,rep,packed,name=required_capabilities,json=requiredCapabilities,proto3" json:"required_capabilities,omitempty"`
+	// Current RC.7 payload. Producers and same-version replay use this envelope.
 	//
 	// Types that are valid to be assigned to Payload:
 	//
@@ -3559,15 +3558,15 @@ type isProposal_Payload interface {
 }
 
 type Proposal_Batch struct {
-	Batch *ExecutionBatch `protobuf:"bytes,11,opt,name=batch,proto3,oneof"`
+	Batch *ExecutionBatch `protobuf:"bytes,9,opt,name=batch,proto3,oneof"`
 }
 
 type Proposal_SetClusterPolicy struct {
-	SetClusterPolicy *SetClusterPolicyProposal `protobuf:"bytes,12,opt,name=set_cluster_policy,json=setClusterPolicy,proto3,oneof"`
+	SetClusterPolicy *SetClusterPolicyProposal `protobuf:"bytes,10,opt,name=set_cluster_policy,json=setClusterPolicy,proto3,oneof"`
 }
 
 type Proposal_CapabilityActivation struct {
-	CapabilityActivation *commonpb.CapabilityActivation `protobuf:"bytes,13,opt,name=capability_activation,json=capabilityActivation,proto3,oneof"`
+	CapabilityActivation *commonpb.CapabilityActivation `protobuf:"bytes,11,opt,name=capability_activation,json=capabilityActivation,proto3,oneof"`
 }
 
 func (*Proposal_Batch) isProposal_Payload() {}
@@ -3724,19 +3723,19 @@ type TechnicalUpdate_IdempotencyEviction struct {
 }
 
 type TechnicalUpdate_BackupOrder struct {
-	BackupOrder *BackupOrder `protobuf:"bytes,6,opt,name=backup_order,json=backupOrder,proto3,oneof"` // Full-backup lifecycle
+	BackupOrder *BackupOrder `protobuf:"bytes,5,opt,name=backup_order,json=backupOrder,proto3,oneof"` // Full-backup lifecycle
 }
 
 type TechnicalUpdate_AuditKey struct {
-	AuditKey []byte `protobuf:"bytes,8,opt,name=audit_key,json=auditKey,proto3,oneof"` // One-time replicated audit key initialization.
+	AuditKey []byte `protobuf:"bytes,6,opt,name=audit_key,json=auditKey,proto3,oneof"` // One-time replicated audit key initialization.
 }
 
 type TechnicalUpdate_DrainMarker struct {
-	DrainMarker *DrainMarker `protobuf:"bytes,9,opt,name=drain_marker,json=drainMarker,proto3,oneof"` // Operator-initiated write-admission cutoff.
+	DrainMarker *DrainMarker `protobuf:"bytes,7,opt,name=drain_marker,json=drainMarker,proto3,oneof"` // Operator-initiated write-admission cutoff.
 }
 
 type TechnicalUpdate_DrainRelease struct {
-	DrainRelease *DrainRelease `protobuf:"bytes,10,opt,name=drain_release,json=drainRelease,proto3,oneof"` // Operator-initiated, Raft-ordered return to admission.
+	DrainRelease *DrainRelease `protobuf:"bytes,8,opt,name=drain_release,json=drainRelease,proto3,oneof"` // Operator-initiated, Raft-ordered return to admission.
 }
 
 func (*TechnicalUpdate_MirrorSync) isTechnicalUpdate_Kind() {}
@@ -4183,45 +4182,45 @@ func (x *AzureBackupTarget) GetEndpoint() string {
 type BackupJob struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	JobId          uint64                 `protobuf:"fixed64,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
-	Status         BackupJobStatus        `protobuf:"varint,3,opt,name=status,proto3,enum=raft.BackupJobStatus" json:"status,omitempty"`
-	Destination    *BackupDestination     `protobuf:"bytes,4,opt,name=destination,proto3" json:"destination,omitempty"`
-	DestinationKey []byte                 `protobuf:"bytes,5,opt,name=destination_key,json=destinationKey,proto3" json:"destination_key,omitempty"`
+	Status         BackupJobStatus        `protobuf:"varint,2,opt,name=status,proto3,enum=raft.BackupJobStatus" json:"status,omitempty"`
+	Destination    *BackupDestination     `protobuf:"bytes,3,opt,name=destination,proto3" json:"destination,omitempty"`
+	DestinationKey []byte                 `protobuf:"bytes,4,opt,name=destination_key,json=destinationKey,proto3" json:"destination_key,omitempty"`
 	// executor_node_id is the node assigned to prepare the checkpoint.
-	ExecutorNodeId uint64 `protobuf:"varint,6,opt,name=executor_node_id,json=executorNodeId,proto3" json:"executor_node_id,omitempty"`
+	ExecutorNodeId uint64 `protobuf:"varint,5,opt,name=executor_node_id,json=executorNodeId,proto3" json:"executor_node_id,omitempty"`
 	// FSM-owned monotonic tick; never the proposer wall clock (#298).
 	// Liveness is NOT inferred from progress staleness — see the design
 	// note in internal/application/backup/cleanup.go.
-	StartedAtAppliedIndex uint64 `protobuf:"varint,7,opt,name=started_at_applied_index,json=startedAtAppliedIndex,proto3" json:"started_at_applied_index,omitempty"`
+	StartedAtAppliedIndex uint64 `protobuf:"varint,6,opt,name=started_at_applied_index,json=startedAtAppliedIndex,proto3" json:"started_at_applied_index,omitempty"`
 	// Final upload counters and byte totals. Populated by BackupOrderComplete
 	// (the executor knows totals only at the end). Not tracked incrementally
 	// through Raft — that would couple FSM bandwidth to upload progress
 	// for no functional benefit, since the FSM does not make decisions
 	// based on the partial count. The 0xFF generation rotation and the
 	// observability dashboards live outside Raft.
-	FilesUploaded    uint64 `protobuf:"varint,8,opt,name=files_uploaded,json=filesUploaded,proto3" json:"files_uploaded,omitempty"`
-	SegmentsUploaded uint64 `protobuf:"varint,9,opt,name=segments_uploaded,json=segmentsUploaded,proto3" json:"segments_uploaded,omitempty"`
+	FilesUploaded    uint64 `protobuf:"varint,7,opt,name=files_uploaded,json=filesUploaded,proto3" json:"files_uploaded,omitempty"`
+	SegmentsUploaded uint64 `protobuf:"varint,8,opt,name=segments_uploaded,json=segmentsUploaded,proto3" json:"segments_uploaded,omitempty"`
 	// Completion fields (only set after Complete/Fail).
-	CompletedAtAppliedIndex uint64 `protobuf:"varint,10,opt,name=completed_at_applied_index,json=completedAtAppliedIndex,proto3" json:"completed_at_applied_index,omitempty"`
-	FailureMessage          string `protobuf:"bytes,11,opt,name=failure_message,json=failureMessage,proto3" json:"failure_message,omitempty"`
-	LastLogSequence         uint64 `protobuf:"varint,12,opt,name=last_log_sequence,json=lastLogSequence,proto3" json:"last_log_sequence,omitempty"`
-	LastAuditSequence       uint64 `protobuf:"varint,13,opt,name=last_audit_sequence,json=lastAuditSequence,proto3" json:"last_audit_sequence,omitempty"`
-	LastAppliedIndex        uint64 `protobuf:"varint,14,opt,name=last_applied_index,json=lastAppliedIndex,proto3" json:"last_applied_index,omitempty"`
+	CompletedAtAppliedIndex uint64 `protobuf:"varint,9,opt,name=completed_at_applied_index,json=completedAtAppliedIndex,proto3" json:"completed_at_applied_index,omitempty"`
+	FailureMessage          string `protobuf:"bytes,10,opt,name=failure_message,json=failureMessage,proto3" json:"failure_message,omitempty"`
+	LastLogSequence         uint64 `protobuf:"varint,11,opt,name=last_log_sequence,json=lastLogSequence,proto3" json:"last_log_sequence,omitempty"`
+	LastAuditSequence       uint64 `protobuf:"varint,12,opt,name=last_audit_sequence,json=lastAuditSequence,proto3" json:"last_audit_sequence,omitempty"`
+	LastAppliedIndex        uint64 `protobuf:"varint,13,opt,name=last_applied_index,json=lastAppliedIndex,proto3" json:"last_applied_index,omitempty"`
 	// Publication intent is durable before the coordinator replaces the S3
 	// manifest. A successor leader reconciles it before releasing the slot.
-	PublicationIntent *BackupPublicationIntent `protobuf:"bytes,17,opt,name=publication_intent,json=publicationIntent,proto3" json:"publication_intent,omitempty"`
+	PublicationIntent *BackupPublicationIntent `protobuf:"bytes,14,opt,name=publication_intent,json=publicationIntent,proto3" json:"publication_intent,omitempty"`
 	// Provider-specific credentials for a remotely executable backup.
-	Credentials      *BackupCredentials `protobuf:"bytes,18,opt,name=credentials,proto3" json:"credentials,omitempty"`
-	TotalFiles       uint64             `protobuf:"varint,19,opt,name=total_files,json=totalFiles,proto3" json:"total_files,omitempty"`
-	SstFiles         uint64             `protobuf:"varint,20,opt,name=sst_files,json=sstFiles,proto3" json:"sst_files,omitempty"`
-	SstFilesUploaded uint64             `protobuf:"varint,21,opt,name=sst_files_uploaded,json=sstFilesUploaded,proto3" json:"sst_files_uploaded,omitempty"`
-	TotalBytes       int64              `protobuf:"varint,22,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
-	BytesUploaded    int64              `protobuf:"varint,23,opt,name=bytes_uploaded,json=bytesUploaded,proto3" json:"bytes_uploaded,omitempty"`
-	SstBytesUploaded int64              `protobuf:"varint,24,opt,name=sst_bytes_uploaded,json=sstBytesUploaded,proto3" json:"sst_bytes_uploaded,omitempty"`
-	SstBytes         int64              `protobuf:"varint,25,opt,name=sst_bytes,json=sstBytes,proto3" json:"sst_bytes,omitempty"`
+	Credentials      *BackupCredentials `protobuf:"bytes,15,opt,name=credentials,proto3" json:"credentials,omitempty"`
+	TotalFiles       uint64             `protobuf:"varint,16,opt,name=total_files,json=totalFiles,proto3" json:"total_files,omitempty"`
+	SstFiles         uint64             `protobuf:"varint,17,opt,name=sst_files,json=sstFiles,proto3" json:"sst_files,omitempty"`
+	SstFilesUploaded uint64             `protobuf:"varint,18,opt,name=sst_files_uploaded,json=sstFilesUploaded,proto3" json:"sst_files_uploaded,omitempty"`
+	TotalBytes       int64              `protobuf:"varint,19,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`
+	BytesUploaded    int64              `protobuf:"varint,20,opt,name=bytes_uploaded,json=bytesUploaded,proto3" json:"bytes_uploaded,omitempty"`
+	SstBytesUploaded int64              `protobuf:"varint,21,opt,name=sst_bytes_uploaded,json=sstBytesUploaded,proto3" json:"sst_bytes_uploaded,omitempty"`
+	SstBytes         int64              `protobuf:"varint,22,opt,name=sst_bytes,json=sstBytes,proto3" json:"sst_bytes,omitempty"`
 	// Only a follower-assigned Start may launch the follower worker. An absent
 	// field preserves the released leader-local behavior across upgrades.
-	RemoteExecution bool  `protobuf:"varint,26,opt,name=remote_execution,json=remoteExecution,proto3" json:"remote_execution,omitempty"`
-	DurationMs      int64 `protobuf:"varint,27,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	RemoteExecution bool  `protobuf:"varint,23,opt,name=remote_execution,json=remoteExecution,proto3" json:"remote_execution,omitempty"`
+	DurationMs      int64 `protobuf:"varint,24,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -6275,9 +6274,9 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x04type\"\xc5\x01\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x12/\n" +
-	"\x13preload_unavailable\x18\x03 \x01(\bR\x12preloadUnavailable\x120\n" +
-	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\x12+\n" +
-	"\x11input_checkpoints\x18\x05 \x03(\fR\x10inputCheckpoints\"\xda\x06\n" +
+	"\x13preload_unavailable\x18\x02 \x01(\bR\x12preloadUnavailable\x120\n" +
+	"\x14revert_target_digest\x18\x03 \x01(\fR\x12revertTargetDigest\x12+\n" +
+	"\x11input_checkpoints\x18\x04 \x03(\fR\x10inputCheckpoints\"\xda\x06\n" +
 	"\x11LedgerScopedOrder\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12.\n" +
 	"\x05apply\x18\x02 \x01(\v2\x16.raft.LedgerApplyOrderH\x00R\x05apply\x12>\n" +
@@ -6311,7 +6310,7 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x18UpdatePreparedQueryOrder\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12+\n" +
 	"\x06filter\x18\x02 \x01(\v2\x13.common.QueryFilterR\x06filter\x12+\n" +
-	"\x06target\x18\x04 \x01(\x0e2\x13.common.QueryTargetR\x06target\".\n" +
+	"\x06target\x18\x03 \x01(\x0e2\x13.common.QueryTargetR\x06target\".\n" +
 	"\x18DeletePreparedQueryOrder\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"@\n" +
 	"\x12AddEventsSinkOrder\x12*\n" +
@@ -6508,22 +6507,21 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\x06orders\x18\x01 \x03(\v2\v.raft.OrderR\x06orders\x12B\n" +
 	"\x11technical_updates\x18\x02 \x03(\v2\x15.raft.TechnicalUpdateR\x10technicalUpdates\"I\n" +
 	"\x18SetClusterPolicyProposal\x12-\n" +
-	"\x06policy\x18\x01 \x01(\v2\x15.common.ClusterPolicyR\x06policy\"\x93\x05\n" +
+	"\x06policy\x18\x01 \x01(\v2\x15.common.ClusterPolicyR\x06policy\"\xec\x04\n" +
 	"\bProposal\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x06R\x02id\x12%\n" +
-	"\x04date\x18\x03 \x01(\v2\x11.common.TimestampR\x04date\x12:\n" +
-	"\x0eexecution_plan\x18\x04 \x01(\v2\x13.raft.ExecutionPlanR\rexecutionPlan\x12'\n" +
-	"\x0fpredicted_index\x18\x05 \x01(\x06R\x0epredictedIndex\x12?\n" +
-	"\x0fcaller_snapshot\x18\x06 \x01(\v2\x16.common.CallerSnapshotR\x0ecallerSnapshot\x125\n" +
-	"\vidempotency\x18\a \x01(\v2\x13.common.IdempotencyR\vidempotency\x129\n" +
-	"\tsignature\x18\b \x01(\v2\x1b.signature.SignedApplyBatchR\tsignature\x123\n" +
-	"\x15required_capabilities\x18\n" +
-	" \x03(\aR\x14requiredCapabilities\x12,\n" +
-	"\x05batch\x18\v \x01(\v2\x14.raft.ExecutionBatchH\x00R\x05batch\x12N\n" +
-	"\x12set_cluster_policy\x18\f \x01(\v2\x1e.raft.SetClusterPolicyProposalH\x00R\x10setClusterPolicy\x12S\n" +
-	"\x15capability_activation\x18\r \x01(\v2\x1c.common.CapabilityActivationH\x00R\x14capabilityActivationB\t\n" +
-	"\apayloadJ\x04\b\x02\x10\x03J\x04\b\t\x10\n" +
-	"R\x06ordersR\x11technical_updates\"\xe4\x03\n" +
+	"\x04date\x18\x02 \x01(\v2\x11.common.TimestampR\x04date\x12:\n" +
+	"\x0eexecution_plan\x18\x03 \x01(\v2\x13.raft.ExecutionPlanR\rexecutionPlan\x12'\n" +
+	"\x0fpredicted_index\x18\x04 \x01(\x06R\x0epredictedIndex\x12?\n" +
+	"\x0fcaller_snapshot\x18\x05 \x01(\v2\x16.common.CallerSnapshotR\x0ecallerSnapshot\x125\n" +
+	"\vidempotency\x18\x06 \x01(\v2\x13.common.IdempotencyR\vidempotency\x129\n" +
+	"\tsignature\x18\a \x01(\v2\x1b.signature.SignedApplyBatchR\tsignature\x123\n" +
+	"\x15required_capabilities\x18\b \x03(\aR\x14requiredCapabilities\x12,\n" +
+	"\x05batch\x18\t \x01(\v2\x14.raft.ExecutionBatchH\x00R\x05batch\x12N\n" +
+	"\x12set_cluster_policy\x18\n" +
+	" \x01(\v2\x1e.raft.SetClusterPolicyProposalH\x00R\x10setClusterPolicy\x12S\n" +
+	"\x15capability_activation\x18\v \x01(\v2\x1c.common.CapabilityActivationH\x00R\x14capabilityActivationB\t\n" +
+	"\apayload\"\xce\x03\n" +
 	"\x0fTechnicalUpdate\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x129\n" +
 	"\vmirror_sync\x18\x02 \x01(\v2\x16.raft.MirrorSyncUpdateH\x00R\n" +
@@ -6531,12 +6529,11 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\vevents_sink\x18\x03 \x01(\v2\x16.raft.EventsSinkUpdateH\x00R\n" +
 	"eventsSink\x12N\n" +
 	"\x14idempotency_eviction\x18\x04 \x01(\v2\x19.raft.IdempotencyEvictionH\x00R\x13idempotencyEviction\x126\n" +
-	"\fbackup_order\x18\x06 \x01(\v2\x11.raft.BackupOrderH\x00R\vbackupOrder\x12\x1d\n" +
-	"\taudit_key\x18\b \x01(\fH\x00R\bauditKey\x126\n" +
-	"\fdrain_marker\x18\t \x01(\v2\x11.raft.DrainMarkerH\x00R\vdrainMarker\x129\n" +
-	"\rdrain_release\x18\n" +
-	" \x01(\v2\x12.raft.DrainReleaseH\x00R\fdrainReleaseB\x06\n" +
-	"\x04kindJ\x04\b\x05\x10\x06R\x0ecluster_config\"=\n" +
+	"\fbackup_order\x18\x05 \x01(\v2\x11.raft.BackupOrderH\x00R\vbackupOrder\x12\x1d\n" +
+	"\taudit_key\x18\x06 \x01(\fH\x00R\bauditKey\x126\n" +
+	"\fdrain_marker\x18\a \x01(\v2\x11.raft.DrainMarkerH\x00R\vdrainMarker\x129\n" +
+	"\rdrain_release\x18\b \x01(\v2\x12.raft.DrainReleaseH\x00R\fdrainReleaseB\x06\n" +
+	"\x04kind\"=\n" +
 	"\vDrainMarker\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\tR\x05epoch\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\x04R\amembers\"$\n" +
@@ -6565,32 +6562,32 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\xb0\b\n" +
 	"\tBackupJob\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x06R\x05jobId\x12-\n" +
-	"\x06status\x18\x03 \x01(\x0e2\x15.raft.BackupJobStatusR\x06status\x129\n" +
-	"\vdestination\x18\x04 \x01(\v2\x17.raft.BackupDestinationR\vdestination\x12'\n" +
-	"\x0fdestination_key\x18\x05 \x01(\fR\x0edestinationKey\x12(\n" +
-	"\x10executor_node_id\x18\x06 \x01(\x04R\x0eexecutorNodeId\x127\n" +
-	"\x18started_at_applied_index\x18\a \x01(\x04R\x15startedAtAppliedIndex\x12%\n" +
-	"\x0efiles_uploaded\x18\b \x01(\x04R\rfilesUploaded\x12+\n" +
-	"\x11segments_uploaded\x18\t \x01(\x04R\x10segmentsUploaded\x12;\n" +
-	"\x1acompleted_at_applied_index\x18\n" +
-	" \x01(\x04R\x17completedAtAppliedIndex\x12'\n" +
-	"\x0ffailure_message\x18\v \x01(\tR\x0efailureMessage\x12*\n" +
-	"\x11last_log_sequence\x18\f \x01(\x04R\x0flastLogSequence\x12.\n" +
-	"\x13last_audit_sequence\x18\r \x01(\x04R\x11lastAuditSequence\x12,\n" +
-	"\x12last_applied_index\x18\x0e \x01(\x04R\x10lastAppliedIndex\x12L\n" +
-	"\x12publication_intent\x18\x11 \x01(\v2\x1d.raft.BackupPublicationIntentR\x11publicationIntent\x129\n" +
-	"\vcredentials\x18\x12 \x01(\v2\x17.raft.BackupCredentialsR\vcredentials\x12\x1f\n" +
-	"\vtotal_files\x18\x13 \x01(\x04R\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x15.raft.BackupJobStatusR\x06status\x129\n" +
+	"\vdestination\x18\x03 \x01(\v2\x17.raft.BackupDestinationR\vdestination\x12'\n" +
+	"\x0fdestination_key\x18\x04 \x01(\fR\x0edestinationKey\x12(\n" +
+	"\x10executor_node_id\x18\x05 \x01(\x04R\x0eexecutorNodeId\x127\n" +
+	"\x18started_at_applied_index\x18\x06 \x01(\x04R\x15startedAtAppliedIndex\x12%\n" +
+	"\x0efiles_uploaded\x18\a \x01(\x04R\rfilesUploaded\x12+\n" +
+	"\x11segments_uploaded\x18\b \x01(\x04R\x10segmentsUploaded\x12;\n" +
+	"\x1acompleted_at_applied_index\x18\t \x01(\x04R\x17completedAtAppliedIndex\x12'\n" +
+	"\x0ffailure_message\x18\n" +
+	" \x01(\tR\x0efailureMessage\x12*\n" +
+	"\x11last_log_sequence\x18\v \x01(\x04R\x0flastLogSequence\x12.\n" +
+	"\x13last_audit_sequence\x18\f \x01(\x04R\x11lastAuditSequence\x12,\n" +
+	"\x12last_applied_index\x18\r \x01(\x04R\x10lastAppliedIndex\x12L\n" +
+	"\x12publication_intent\x18\x0e \x01(\v2\x1d.raft.BackupPublicationIntentR\x11publicationIntent\x129\n" +
+	"\vcredentials\x18\x0f \x01(\v2\x17.raft.BackupCredentialsR\vcredentials\x12\x1f\n" +
+	"\vtotal_files\x18\x10 \x01(\x04R\n" +
 	"totalFiles\x12\x1b\n" +
-	"\tsst_files\x18\x14 \x01(\x04R\bsstFiles\x12,\n" +
-	"\x12sst_files_uploaded\x18\x15 \x01(\x04R\x10sstFilesUploaded\x12\x1f\n" +
-	"\vtotal_bytes\x18\x16 \x01(\x03R\n" +
+	"\tsst_files\x18\x11 \x01(\x04R\bsstFiles\x12,\n" +
+	"\x12sst_files_uploaded\x18\x12 \x01(\x04R\x10sstFilesUploaded\x12\x1f\n" +
+	"\vtotal_bytes\x18\x13 \x01(\x03R\n" +
 	"totalBytes\x12%\n" +
-	"\x0ebytes_uploaded\x18\x17 \x01(\x03R\rbytesUploaded\x12,\n" +
-	"\x12sst_bytes_uploaded\x18\x18 \x01(\x03R\x10sstBytesUploaded\x12\x1b\n" +
-	"\tsst_bytes\x18\x19 \x01(\x03R\bsstBytes\x12)\n" +
-	"\x10remote_execution\x18\x1a \x01(\bR\x0fremoteExecution\x12\x1f\n" +
-	"\vduration_ms\x18\x1b \x01(\x03R\n" +
+	"\x0ebytes_uploaded\x18\x14 \x01(\x03R\rbytesUploaded\x12,\n" +
+	"\x12sst_bytes_uploaded\x18\x15 \x01(\x03R\x10sstBytesUploaded\x12\x1b\n" +
+	"\tsst_bytes\x18\x16 \x01(\x03R\bsstBytes\x12)\n" +
+	"\x10remote_execution\x18\x17 \x01(\bR\x0fremoteExecution\x12\x1f\n" +
+	"\vduration_ms\x18\x18 \x01(\x03R\n" +
 	"durationMs\"\xf1\x01\n" +
 	"\vBackupOrder\x12.\n" +
 	"\x05start\x18\x01 \x01(\v2\x16.raft.BackupOrderStartH\x00R\x05start\x127\n" +

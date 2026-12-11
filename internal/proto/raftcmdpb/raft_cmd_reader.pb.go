@@ -4604,9 +4604,9 @@ type Proposal_PayloadReaderCase int32
 
 const (
 	Proposal_PayloadReaderCase_Unset                Proposal_PayloadReaderCase = 0
-	Proposal_PayloadReaderCase_Batch                Proposal_PayloadReaderCase = 11
-	Proposal_PayloadReaderCase_SetClusterPolicy     Proposal_PayloadReaderCase = 12
-	Proposal_PayloadReaderCase_CapabilityActivation Proposal_PayloadReaderCase = 13
+	Proposal_PayloadReaderCase_Batch                Proposal_PayloadReaderCase = 9
+	Proposal_PayloadReaderCase_SetClusterPolicy     Proposal_PayloadReaderCase = 10
+	Proposal_PayloadReaderCase_CapabilityActivation Proposal_PayloadReaderCase = 11
 )
 
 func (r *proposalReadonly) WhichPayload() Proposal_PayloadReaderCase {
@@ -4759,10 +4759,10 @@ const (
 	TechnicalUpdate_KindReaderCase_MirrorSync          TechnicalUpdate_KindReaderCase = 2
 	TechnicalUpdate_KindReaderCase_EventsSink          TechnicalUpdate_KindReaderCase = 3
 	TechnicalUpdate_KindReaderCase_IdempotencyEviction TechnicalUpdate_KindReaderCase = 4
-	TechnicalUpdate_KindReaderCase_BackupOrder         TechnicalUpdate_KindReaderCase = 6
-	TechnicalUpdate_KindReaderCase_AuditKey            TechnicalUpdate_KindReaderCase = 8
-	TechnicalUpdate_KindReaderCase_DrainMarker         TechnicalUpdate_KindReaderCase = 9
-	TechnicalUpdate_KindReaderCase_DrainRelease        TechnicalUpdate_KindReaderCase = 10
+	TechnicalUpdate_KindReaderCase_BackupOrder         TechnicalUpdate_KindReaderCase = 5
+	TechnicalUpdate_KindReaderCase_AuditKey            TechnicalUpdate_KindReaderCase = 6
+	TechnicalUpdate_KindReaderCase_DrainMarker         TechnicalUpdate_KindReaderCase = 7
+	TechnicalUpdate_KindReaderCase_DrainRelease        TechnicalUpdate_KindReaderCase = 8
 )
 
 func (r *technicalUpdateReadonly) WhichKind() TechnicalUpdate_KindReaderCase {

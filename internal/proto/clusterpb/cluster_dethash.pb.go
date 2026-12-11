@@ -238,14 +238,14 @@ func (m *ClusterState) MarshalToSizedBufferDeterministicVT(dAtA []byte) (int, er
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(m.DrainIndex))
 		i--
-		dAtA[i] = 0x69
+		dAtA[i] = 0x61
 	}
 	if len(m.DrainEpoch) > 0 {
 		i -= len(m.DrainEpoch)
 		copy(dAtA[i:], m.DrainEpoch)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.DrainEpoch)))
 		i--
-		dAtA[i] = 0x62
+		dAtA[i] = 0x5a
 	}
 	if len(m.NodeVersion) > 0 {
 		i -= len(m.NodeVersion)

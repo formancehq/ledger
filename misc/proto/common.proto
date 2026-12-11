@@ -407,7 +407,6 @@ message Log {
 }
 
 message LogPayload {
-  reserved 21;
   oneof type {
     CreatedLedgerLog create_ledger = 1;
     DeletedLedgerLog delete_ledger = 2;
@@ -556,28 +555,26 @@ message ClusterPolicy {
   fixed64 metadata_max_value_bytes = 6;
   fixed64 metadata_max_entity_bytes = 7;
   fixed64 metadata_max_command_bytes = 8;
-  reserved 13;
-  reserved "capability_activations";
   // False denotes a policy committed before unified configuration activation.
   // Once true, all technical settings below share this policy revision.
-  bool technical_config_present = 14;
-  uint64 rotation_threshold = 15;
-  BloomTypeConfig bloom_volumes = 16;
-  BloomTypeConfig bloom_metadata = 17;
-  BloomTypeConfig bloom_references = 18;
-  BloomTypeConfig bloom_ledgers = 19;
-  BloomTypeConfig bloom_boundaries = 20;
-  BloomTypeConfig bloom_transactions = 21;
-  BloomTypeConfig bloom_sink_configs = 22;
-  BloomTypeConfig bloom_numscript_versions = 23;
-  BloomTypeConfig bloom_numscript_contents = 24;
-  HashAlgorithm hash_algorithm = 25;
-  BloomTypeConfig bloom_ledger_metadata = 26;
-  BloomTypeConfig bloom_prepared_queries = 27;
-  BloomTypeConfig bloom_indexes = 28;
+  bool technical_config_present = 9;
+  uint64 rotation_threshold = 10;
+  BloomTypeConfig bloom_volumes = 11;
+  BloomTypeConfig bloom_metadata = 12;
+  BloomTypeConfig bloom_references = 13;
+  BloomTypeConfig bloom_ledgers = 14;
+  BloomTypeConfig bloom_boundaries = 15;
+  BloomTypeConfig bloom_transactions = 16;
+  BloomTypeConfig bloom_sink_configs = 17;
+  BloomTypeConfig bloom_numscript_versions = 18;
+  BloomTypeConfig bloom_numscript_contents = 19;
+  HashAlgorithm hash_algorithm = 20;
+  BloomTypeConfig bloom_ledger_metadata = 21;
+  BloomTypeConfig bloom_prepared_queries = 22;
+  BloomTypeConfig bloom_indexes = 23;
   // Maximum retained terminal backup jobs. Zero in an older policy uses the
   // deterministic legacy default until a new policy revision is committed.
-  fixed64 backup_history_limit = 29;
+  fixed64 backup_history_limit = 24;
 }
 
 // CreatedPreparedQueryLog records the creation of a prepared query.

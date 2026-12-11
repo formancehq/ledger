@@ -4438,24 +4438,24 @@ type ClusterPolicy struct {
 	MetadataMaxCommandBytes     uint64 `protobuf:"fixed64,8,opt,name=metadata_max_command_bytes,json=metadataMaxCommandBytes,proto3" json:"metadata_max_command_bytes,omitempty"`
 	// False denotes a policy committed before unified configuration activation.
 	// Once true, all technical settings below share this policy revision.
-	TechnicalConfigPresent bool             `protobuf:"varint,14,opt,name=technical_config_present,json=technicalConfigPresent,proto3" json:"technical_config_present,omitempty"`
-	RotationThreshold      uint64           `protobuf:"varint,15,opt,name=rotation_threshold,json=rotationThreshold,proto3" json:"rotation_threshold,omitempty"`
-	BloomVolumes           *BloomTypeConfig `protobuf:"bytes,16,opt,name=bloom_volumes,json=bloomVolumes,proto3" json:"bloom_volumes,omitempty"`
-	BloomMetadata          *BloomTypeConfig `protobuf:"bytes,17,opt,name=bloom_metadata,json=bloomMetadata,proto3" json:"bloom_metadata,omitempty"`
-	BloomReferences        *BloomTypeConfig `protobuf:"bytes,18,opt,name=bloom_references,json=bloomReferences,proto3" json:"bloom_references,omitempty"`
-	BloomLedgers           *BloomTypeConfig `protobuf:"bytes,19,opt,name=bloom_ledgers,json=bloomLedgers,proto3" json:"bloom_ledgers,omitempty"`
-	BloomBoundaries        *BloomTypeConfig `protobuf:"bytes,20,opt,name=bloom_boundaries,json=bloomBoundaries,proto3" json:"bloom_boundaries,omitempty"`
-	BloomTransactions      *BloomTypeConfig `protobuf:"bytes,21,opt,name=bloom_transactions,json=bloomTransactions,proto3" json:"bloom_transactions,omitempty"`
-	BloomSinkConfigs       *BloomTypeConfig `protobuf:"bytes,22,opt,name=bloom_sink_configs,json=bloomSinkConfigs,proto3" json:"bloom_sink_configs,omitempty"`
-	BloomNumscriptVersions *BloomTypeConfig `protobuf:"bytes,23,opt,name=bloom_numscript_versions,json=bloomNumscriptVersions,proto3" json:"bloom_numscript_versions,omitempty"`
-	BloomNumscriptContents *BloomTypeConfig `protobuf:"bytes,24,opt,name=bloom_numscript_contents,json=bloomNumscriptContents,proto3" json:"bloom_numscript_contents,omitempty"`
-	HashAlgorithm          HashAlgorithm    `protobuf:"varint,25,opt,name=hash_algorithm,json=hashAlgorithm,proto3,enum=common.HashAlgorithm" json:"hash_algorithm,omitempty"`
-	BloomLedgerMetadata    *BloomTypeConfig `protobuf:"bytes,26,opt,name=bloom_ledger_metadata,json=bloomLedgerMetadata,proto3" json:"bloom_ledger_metadata,omitempty"`
-	BloomPreparedQueries   *BloomTypeConfig `protobuf:"bytes,27,opt,name=bloom_prepared_queries,json=bloomPreparedQueries,proto3" json:"bloom_prepared_queries,omitempty"`
-	BloomIndexes           *BloomTypeConfig `protobuf:"bytes,28,opt,name=bloom_indexes,json=bloomIndexes,proto3" json:"bloom_indexes,omitempty"`
+	TechnicalConfigPresent bool             `protobuf:"varint,9,opt,name=technical_config_present,json=technicalConfigPresent,proto3" json:"technical_config_present,omitempty"`
+	RotationThreshold      uint64           `protobuf:"varint,10,opt,name=rotation_threshold,json=rotationThreshold,proto3" json:"rotation_threshold,omitempty"`
+	BloomVolumes           *BloomTypeConfig `protobuf:"bytes,11,opt,name=bloom_volumes,json=bloomVolumes,proto3" json:"bloom_volumes,omitempty"`
+	BloomMetadata          *BloomTypeConfig `protobuf:"bytes,12,opt,name=bloom_metadata,json=bloomMetadata,proto3" json:"bloom_metadata,omitempty"`
+	BloomReferences        *BloomTypeConfig `protobuf:"bytes,13,opt,name=bloom_references,json=bloomReferences,proto3" json:"bloom_references,omitempty"`
+	BloomLedgers           *BloomTypeConfig `protobuf:"bytes,14,opt,name=bloom_ledgers,json=bloomLedgers,proto3" json:"bloom_ledgers,omitempty"`
+	BloomBoundaries        *BloomTypeConfig `protobuf:"bytes,15,opt,name=bloom_boundaries,json=bloomBoundaries,proto3" json:"bloom_boundaries,omitempty"`
+	BloomTransactions      *BloomTypeConfig `protobuf:"bytes,16,opt,name=bloom_transactions,json=bloomTransactions,proto3" json:"bloom_transactions,omitempty"`
+	BloomSinkConfigs       *BloomTypeConfig `protobuf:"bytes,17,opt,name=bloom_sink_configs,json=bloomSinkConfigs,proto3" json:"bloom_sink_configs,omitempty"`
+	BloomNumscriptVersions *BloomTypeConfig `protobuf:"bytes,18,opt,name=bloom_numscript_versions,json=bloomNumscriptVersions,proto3" json:"bloom_numscript_versions,omitempty"`
+	BloomNumscriptContents *BloomTypeConfig `protobuf:"bytes,19,opt,name=bloom_numscript_contents,json=bloomNumscriptContents,proto3" json:"bloom_numscript_contents,omitempty"`
+	HashAlgorithm          HashAlgorithm    `protobuf:"varint,20,opt,name=hash_algorithm,json=hashAlgorithm,proto3,enum=common.HashAlgorithm" json:"hash_algorithm,omitempty"`
+	BloomLedgerMetadata    *BloomTypeConfig `protobuf:"bytes,21,opt,name=bloom_ledger_metadata,json=bloomLedgerMetadata,proto3" json:"bloom_ledger_metadata,omitempty"`
+	BloomPreparedQueries   *BloomTypeConfig `protobuf:"bytes,22,opt,name=bloom_prepared_queries,json=bloomPreparedQueries,proto3" json:"bloom_prepared_queries,omitempty"`
+	BloomIndexes           *BloomTypeConfig `protobuf:"bytes,23,opt,name=bloom_indexes,json=bloomIndexes,proto3" json:"bloom_indexes,omitempty"`
 	// Maximum retained terminal backup jobs. Zero in an older policy uses the
 	// deterministic legacy default until a new policy revision is committed.
-	BackupHistoryLimit uint64 `protobuf:"fixed64,29,opt,name=backup_history_limit,json=backupHistoryLimit,proto3" json:"backup_history_limit,omitempty"`
+	BackupHistoryLimit uint64 `protobuf:"fixed64,24,opt,name=backup_history_limit,json=backupHistoryLimit,proto3" json:"backup_history_limit,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -23036,7 +23036,7 @@ const file_common_proto_rawDesc = "" +
 	"\x03Log\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x06R\bsequence\x12,\n" +
 	"\apayload\x18\x02 \x01(\v2\x12.common.LogPayloadR\apayload\x12C\n" +
-	"\x12response_signature\x18\x03 \x01(\v2\x14.signature.SignedLogR\x11responseSignature\"\x90\r\n" +
+	"\x12response_signature\x18\x03 \x01(\v2\x14.signature.SignedLogR\x11responseSignature\"\x8a\r\n" +
 	"\n" +
 	"LogPayload\x12?\n" +
 	"\rcreate_ledger\x18\x01 \x01(\v2\x18.common.CreatedLedgerLogH\x00R\fcreateLedger\x12?\n" +
@@ -23060,7 +23060,7 @@ const file_common_proto_rawDesc = "" +
 	" delete_query_checkpoint_schedule\x18\x12 \x01(\v2).common.DeletedQueryCheckpointScheduleLogH\x00R\x1ddeleteQueryCheckpointSchedule\x12T\n" +
 	"\x15saved_ledger_metadata\x18\x13 \x01(\v2\x1e.common.SavedLedgerMetadataLogH\x00R\x13savedLedgerMetadata\x12Z\n" +
 	"\x17deleted_ledger_metadata\x18\x14 \x01(\v2 .common.DeletedLedgerMetadataLogH\x00R\x15deletedLedgerMetadataB\x06\n" +
-	"\x04typeJ\x04\b\x15\x10\x16\"-\n" +
+	"\x04type\"-\n" +
 	"\x11PromotedLedgerLog\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name:\x04\xd8\xd5\"\x01\"\xad\x01\n" +
 	"\x17RegisteredSigningKeyLog\x12\x15\n" +
@@ -23109,7 +23109,7 @@ const file_common_proto_rawDesc = "" +
 	"\x15PersistedClusterState\x12-\n" +
 	"\x06config\x18\x01 \x01(\v2\x15.common.ClusterConfigR\x06config\x12\x1f\n" +
 	"\vcache_epoch\x18\x02 \x01(\x06R\n" +
-	"cacheEpoch\"\x93\f\n" +
+	"cacheEpoch\"\xf5\v\n" +
 	"\rClusterPolicy\x12\x1a\n" +
 	"\brevision\x18\x01 \x01(\x06R\brevision\x124\n" +
 	"\x16idempotency_ttl_micros\x18\x02 \x01(\x06R\x14idempotencyTtlMicros\x124\n" +
@@ -23119,22 +23119,23 @@ const file_common_proto_rawDesc = "" +
 	"\x18metadata_max_value_bytes\x18\x06 \x01(\x06R\x15metadataMaxValueBytes\x129\n" +
 	"\x19metadata_max_entity_bytes\x18\a \x01(\x06R\x16metadataMaxEntityBytes\x12;\n" +
 	"\x1ametadata_max_command_bytes\x18\b \x01(\x06R\x17metadataMaxCommandBytes\x128\n" +
-	"\x18technical_config_present\x18\x0e \x01(\bR\x16technicalConfigPresent\x12-\n" +
-	"\x12rotation_threshold\x18\x0f \x01(\x04R\x11rotationThreshold\x12<\n" +
-	"\rbloom_volumes\x18\x10 \x01(\v2\x17.common.BloomTypeConfigR\fbloomVolumes\x12>\n" +
-	"\x0ebloom_metadata\x18\x11 \x01(\v2\x17.common.BloomTypeConfigR\rbloomMetadata\x12B\n" +
-	"\x10bloom_references\x18\x12 \x01(\v2\x17.common.BloomTypeConfigR\x0fbloomReferences\x12<\n" +
-	"\rbloom_ledgers\x18\x13 \x01(\v2\x17.common.BloomTypeConfigR\fbloomLedgers\x12B\n" +
-	"\x10bloom_boundaries\x18\x14 \x01(\v2\x17.common.BloomTypeConfigR\x0fbloomBoundaries\x12F\n" +
-	"\x12bloom_transactions\x18\x15 \x01(\v2\x17.common.BloomTypeConfigR\x11bloomTransactions\x12E\n" +
-	"\x12bloom_sink_configs\x18\x16 \x01(\v2\x17.common.BloomTypeConfigR\x10bloomSinkConfigs\x12Q\n" +
-	"\x18bloom_numscript_versions\x18\x17 \x01(\v2\x17.common.BloomTypeConfigR\x16bloomNumscriptVersions\x12Q\n" +
-	"\x18bloom_numscript_contents\x18\x18 \x01(\v2\x17.common.BloomTypeConfigR\x16bloomNumscriptContents\x12<\n" +
-	"\x0ehash_algorithm\x18\x19 \x01(\x0e2\x15.common.HashAlgorithmR\rhashAlgorithm\x12K\n" +
-	"\x15bloom_ledger_metadata\x18\x1a \x01(\v2\x17.common.BloomTypeConfigR\x13bloomLedgerMetadata\x12M\n" +
-	"\x16bloom_prepared_queries\x18\x1b \x01(\v2\x17.common.BloomTypeConfigR\x14bloomPreparedQueries\x12<\n" +
-	"\rbloom_indexes\x18\x1c \x01(\v2\x17.common.BloomTypeConfigR\fbloomIndexes\x120\n" +
-	"\x14backup_history_limit\x18\x1d \x01(\x06R\x12backupHistoryLimit:\x04\xd8\xd5\"\x01J\x04\b\r\x10\x0eR\x16capability_activations\"d\n" +
+	"\x18technical_config_present\x18\t \x01(\bR\x16technicalConfigPresent\x12-\n" +
+	"\x12rotation_threshold\x18\n" +
+	" \x01(\x04R\x11rotationThreshold\x12<\n" +
+	"\rbloom_volumes\x18\v \x01(\v2\x17.common.BloomTypeConfigR\fbloomVolumes\x12>\n" +
+	"\x0ebloom_metadata\x18\f \x01(\v2\x17.common.BloomTypeConfigR\rbloomMetadata\x12B\n" +
+	"\x10bloom_references\x18\r \x01(\v2\x17.common.BloomTypeConfigR\x0fbloomReferences\x12<\n" +
+	"\rbloom_ledgers\x18\x0e \x01(\v2\x17.common.BloomTypeConfigR\fbloomLedgers\x12B\n" +
+	"\x10bloom_boundaries\x18\x0f \x01(\v2\x17.common.BloomTypeConfigR\x0fbloomBoundaries\x12F\n" +
+	"\x12bloom_transactions\x18\x10 \x01(\v2\x17.common.BloomTypeConfigR\x11bloomTransactions\x12E\n" +
+	"\x12bloom_sink_configs\x18\x11 \x01(\v2\x17.common.BloomTypeConfigR\x10bloomSinkConfigs\x12Q\n" +
+	"\x18bloom_numscript_versions\x18\x12 \x01(\v2\x17.common.BloomTypeConfigR\x16bloomNumscriptVersions\x12Q\n" +
+	"\x18bloom_numscript_contents\x18\x13 \x01(\v2\x17.common.BloomTypeConfigR\x16bloomNumscriptContents\x12<\n" +
+	"\x0ehash_algorithm\x18\x14 \x01(\x0e2\x15.common.HashAlgorithmR\rhashAlgorithm\x12K\n" +
+	"\x15bloom_ledger_metadata\x18\x15 \x01(\v2\x17.common.BloomTypeConfigR\x13bloomLedgerMetadata\x12M\n" +
+	"\x16bloom_prepared_queries\x18\x16 \x01(\v2\x17.common.BloomTypeConfigR\x14bloomPreparedQueries\x12<\n" +
+	"\rbloom_indexes\x18\x17 \x01(\v2\x17.common.BloomTypeConfigR\fbloomIndexes\x120\n" +
+	"\x14backup_history_limit\x18\x18 \x01(\x06R\x12backupHistoryLimit:\x04\xd8\xd5\"\x01\"d\n" +
 	"\x17CreatedPreparedQueryLog\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12+\n" +
 	"\x05query\x18\x02 \x01(\v2\x15.common.PreparedQueryR\x05query:\x04\xd8\xd5\"\x01\"\xdc\x02\n" +

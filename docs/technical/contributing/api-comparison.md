@@ -50,7 +50,9 @@ an operator-controlled shutdown barrier. They have no v2 business endpoint
 equivalent. `BeginDrain` and `EndDrain` require `ledger:WriteCluster` and become effective
 only after the leader verifies that every current member responds with its
 expected node identity. RC.7 removes the drain capability flags from
-`GetDrainStatus` and `GetClusterState`. The service protocol revision stays at 40. A committed marker adds internal Raft and cluster-transient state but
+`GetDrainStatus` and `GetClusterState` and renumbers their drain fields.
+Regenerate gRPC clients from the RC.7 schema. The service protocol revision
+stays at 40. A committed marker adds internal Raft and cluster-transient state but
 does not change audit or business data formats. See
 [controlled shutdown](../architecture/subsystems/consensus/controlled-shutdown.md).
 
