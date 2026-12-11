@@ -23176,7 +23176,7 @@ const file_common_proto_rawDesc = "" +
 	"\x15PersistedClusterState\x12-\n" +
 	"\x06config\x18\x01 \x01(\v2\x15.common.ClusterConfigR\x06config\x12\x1f\n" +
 	"\vcache_epoch\x18\x02 \x01(\x06R\n" +
-	"cacheEpoch\"\xe1\v\n" +
+	"cacheEpoch\"\x93\f\n" +
 	"\rClusterPolicy\x12\x1a\n" +
 	"\brevision\x18\x01 \x01(\x06R\brevision\x124\n" +
 	"\x16idempotency_ttl_micros\x18\x02 \x01(\x06R\x14idempotencyTtlMicros\x124\n" +
@@ -23200,7 +23200,8 @@ const file_common_proto_rawDesc = "" +
 	"\x0ehash_algorithm\x18\x19 \x01(\x0e2\x15.common.HashAlgorithmR\rhashAlgorithm\x12K\n" +
 	"\x15bloom_ledger_metadata\x18\x1a \x01(\v2\x17.common.BloomTypeConfigR\x13bloomLedgerMetadata\x12M\n" +
 	"\x16bloom_prepared_queries\x18\x1b \x01(\v2\x17.common.BloomTypeConfigR\x14bloomPreparedQueries\x12<\n" +
-	"\rbloom_indexes\x18\x1c \x01(\v2\x17.common.BloomTypeConfigR\fbloomIndexes:\x04\xd8\xd5\"\x01J\x04\b\r\x10\x0eR\x16capability_activations\"d\n" +
+	"\rbloom_indexes\x18\x1c \x01(\v2\x17.common.BloomTypeConfigR\fbloomIndexes\x120\n" +
+	"\x14backup_history_limit\x18\x1d \x01(\x06R\x12backupHistoryLimit:\x04\xd8\xd5\"\x01J\x04\b\r\x10\x0eR\x16capability_activations\"d\n" +
 	"\x17CreatedPreparedQueryLog\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12+\n" +
 	"\x05query\x18\x02 \x01(\v2\x15.common.PreparedQueryR\x05query:\x04\xd8\xd5\"\x01\"\xdc\x02\n" +

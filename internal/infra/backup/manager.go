@@ -162,6 +162,7 @@ func runBackupWithInventory(ctx context.Context, logger logging.Logger, store *d
 	}
 
 	prevCheckpointKeys := checkpointKeySet(prevManifest)
+	manifestReadDone := time.Now()
 
 	// 4. Determine which files still need uploading. A file whose
 	// content-addressed key already exists on storage is byte-identical to what
