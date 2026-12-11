@@ -265,9 +265,7 @@ accounts EPHEMERAL. Affected accounts whose persisted balances are already
 zero close in the same atomic proposal. Admission scans existing lifetimes at
 a committed predecessor horizon, and a stale scan is retryable. Admission
 rejects the request before Raft submission if the execution plan exceeds
-4096 entries or the serialized proposal exceeds the Raft payload budget
-(64 MiB less 1 KiB of framing headroom). The byte-size rejection is HTTP 400 / gRPC `InvalidArgument`,
-reason `PROPOSAL_TOO_LARGE`, with `sizeBytes` and `limitBytes` details.
+the configured entry limit (4096 by default).
 
 ### LedgerInfo reads (EN-2780 / EN-1635)
 

@@ -408,7 +408,6 @@ func TestEveryDomainErrorImplementsDescribable(t *testing.T) {
 		"ErrInvalidExecutionPlan":          &ErrInvalidExecutionPlan{},
 		"ErrInvalidCallerAttribution":      &ErrInvalidCallerAttribution{},
 		"ErrExecutionPlanTooLarge":         &ErrExecutionPlanTooLarge{},
-		"ErrProposalTooLarge":              &ErrProposalTooLarge{},
 		"ErrStorageOperation":              &ErrStorageOperation{},
 		"ErrTransactionStateInconsistent":  &ErrTransactionStateInconsistent{},
 		"ErrNumscriptRuntime":              &ErrNumscriptRuntime{},

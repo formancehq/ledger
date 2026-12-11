@@ -952,10 +952,9 @@ func (a *Admission) proposeAdmission(ctx context.Context, cmd *raftcmdpb.Proposa
 			// runner before this callback runs. The node proposal factory
 			// performs the canonical serialization; this callback only
 			// records the final command size.
-			size := c.SizeVT()
-			a.commandSizeHistogram.Record(ctx, int64(size))
+			a.commandSizeHistogram.Record(ctx, int64(c.SizeVT()))
 
-			return validateProposalSize(size, maxRaftProposalBytes)
+			return nil
 		},
 		a.proposer,
 	)
