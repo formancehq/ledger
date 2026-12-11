@@ -5,7 +5,7 @@
 - RC.7 backup writes checkpoint manifests with `formatVersion: 2`. Restore
   rejects earlier manifests and manifests with legacy exports or policy sidecars.
 - RC.7 removes the legacy incremental Raft backup order and cannot replay
-  histories containing it. The [RC.7 backup cutover](upgrades.md#rc7-backup-cutover)
+  histories containing it. The [RC.7 backup cutover](upgrades.md#rc7-incompatible-epoch-exception)
   starts on fresh data and Raft WAL volumes. RC.6 business data, audit history,
   and cluster state stay on the retained source volumes. RC.7 uses consecutive
   field numbers for internal backup jobs and Raft completion orders. Use fresh
