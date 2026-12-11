@@ -43,11 +43,12 @@ func (x *Timestamp) UnmarshalJSON(data []byte) error {
 		return err
 	}
 
-	if t.UnixMicro() < 0 {
+	micros := t.UTC().Round(time.Microsecond).UnixMicro()
+	if micros < 0 {
 		return ErrTimestampBeforeEpoch
 	}
 
-	x.Data = uint64(t.UTC().Round(time.Microsecond).UnixMicro())
+	x.Data = uint64(micros)
 
 	return nil
 }

@@ -228,7 +228,8 @@ func MetadataValueFromAny(v any) (*MetadataValue, error) {
 			return NewIntValue(int64(val)), nil
 		}
 
-		if val > math.MaxUint64 {
+		// 2^64 is the first invalid value. MaxUint64 rounds to it as a float64.
+		if val >= 0x1p64 {
 			return nil, fmt.Errorf("integer value %v overflows uint64", val)
 		}
 

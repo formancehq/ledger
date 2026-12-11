@@ -1,70 +1,14 @@
 package ledgerpb
 
 import (
-	"database/sql/driver"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"math/big"
 	"sort"
-	"strings"
-
-	"github.com/invopop/jsonschema"
 
 	"github.com/formancehq/ledger/pkg/proto/v3/json"
 )
-
-// Value implements driver.Valuer for Volumes (for database storage).
-func (v *Volumes) Value() (driver.Value, error) {
-	if v == nil {
-		return nil, nil
-	}
-	if err := v.Validate(); err != nil {
-		return nil, fmt.Errorf("Volumes.Value: %w", err)
-	}
-	input, err := v.GetInput().Dec()
-	if err != nil {
-		return nil, err
-	}
-	output, err := v.GetOutput().Dec()
-	if err != nil {
-		return nil, err
-	}
-
-	return fmt.Sprintf("(%s, %s)", input, output), nil
-}
-
-// Scan implements sql.Scanner for Volumes (for database reading).
-func (v *Volumes) Scan(src any) error {
-	if src == nil {
-		return nil
-	}
-	s, ok := src.(string)
-	if !ok {
-		return fmt.Errorf("Volumes.Scan: expected string, got %T", src)
-	}
-	if len(s) < 5 || s[0] != '(' || s[len(s)-1] != ')' {
-		return fmt.Errorf("Volumes.Scan: malformed tuple %q", s)
-	}
-	// stored as (input, output)
-	parts := strings.Split(s[1:(len(s)-1)], ",")
-	if len(parts) != 2 {
-		return fmt.Errorf("Volumes.Scan: expected two tuple elements, got %d", len(parts))
-	}
-
-	input, err := ParseBigUint(strings.TrimSpace(parts[0]))
-	if err != nil {
-		return fmt.Errorf("Volumes.Scan input: %w", err)
-	}
-	output, err := ParseBigUint(strings.TrimSpace(parts[1]))
-	if err != nil {
-		return fmt.Errorf("Volumes.Scan output: %w", err)
-	}
-	v.Input = input
-	v.Output = output
-
-	return nil
-}
 
 func (v *Volumes) Validate() error {
 	if v == nil {
@@ -81,27 +25,6 @@ func (v *Volumes) Validate() error {
 	}
 
 	return nil
-}
-
-// canonicalUnsignedSchema and canonicalSignedSchema are the shared JSON schema
-// constraints for all typed amount fields. Centralising them means a pattern
-// change propagates to every volume-bearing schema without drift.
-var (
-	canonicalUnsignedSchema = &jsonschema.Schema{Type: "string", Pattern: `^(0|[1-9][0-9]*)$`}
-	canonicalSignedSchema   = &jsonschema.Schema{Type: "string", Pattern: `^(0|-?[1-9][0-9]*)$`}
-)
-
-// JSONSchemaExtend extends the JSON schema for Volumes.
-func (*Volumes) JSONSchemaExtend(schema *jsonschema.Schema) {
-	schema.Properties.Set("input", canonicalUnsignedSchema)
-	schema.Properties.Set("output", canonicalUnsignedSchema)
-	schema.Properties.Set("balance", canonicalSignedSchema)
-}
-
-func (*VolumesWithBalance) JSONSchemaExtend(schema *jsonschema.Schema) {
-	schema.Properties.Set("input", canonicalUnsignedSchema)
-	schema.Properties.Set("output", canonicalUnsignedSchema)
-	schema.Properties.Set("balance", canonicalSignedSchema)
 }
 
 // Balance calculates the balance (input - output).

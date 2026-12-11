@@ -49,6 +49,7 @@ func TestLogTypeJSONNames(t *testing.T) {
 		ledgerpb.AddedAccountTypeLogType:              "ADDED_ACCOUNT_TYPE",
 		ledgerpb.RemovedAccountTypeLogType:            "REMOVED_ACCOUNT_TYPE",
 		ledgerpb.UpdatedDefaultEnforcementModeLogType: "UPDATED_DEFAULT_ENFORCEMENT_MODE",
+		ledgerpb.AccountMetadataUpdatedLogType:        "ACCOUNT_METADATA_UPDATED",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -58,4 +59,15 @@ func TestLogTypeJSONNames(t *testing.T) {
 			require.Equal(t, kind, decoded)
 		})
 	}
+}
+
+func TestGetLogType_AccountMetadataUpdated(t *testing.T) {
+	t.Parallel()
+
+	payload := &ledgerpb.LedgerLogPayload{
+		Payload: &ledgerpb.LedgerLogPayload_AccountMetadataUpdated{
+			AccountMetadataUpdated: &ledgerpb.AccountMetadataUpdated{},
+		},
+	}
+	require.Equal(t, ledgerpb.AccountMetadataUpdatedLogType, ledgerpb.GetLogType(payload))
 }

@@ -81,43 +81,6 @@ func TestVolumesWithBalanceMarshalJSONPreservesValidationErrors(t *testing.T) {
 	}
 }
 
-func TestVolumesSQLRoundTrip(t *testing.T) {
-	t.Parallel()
-
-	volumes := &Volumes{
-		Input:  MustBigUintFromDecimal("18446744073709551616"),
-		Output: MustBigUintFromDecimal("7"),
-	}
-	value, err := volumes.Value()
-	require.NoError(t, err)
-	require.Equal(t, "(18446744073709551616, 7)", value)
-
-	var decoded Volumes
-	require.NoError(t, decoded.Scan(value))
-	require.Equal(t, "18446744073709551616", decoded.GetInput().DecimalString())
-	require.Equal(t, "7", decoded.GetOutput().DecimalString())
-	require.NoError(t, decoded.Scan(nil))
-
-	var nilVolumes *Volumes
-	value, err = nilVolumes.Value()
-	require.NoError(t, err)
-	require.Nil(t, value)
-}
-
-func TestVolumesSQLRejectsMalformedValues(t *testing.T) {
-	t.Parallel()
-
-	for _, value := range []any{42, "", "(1)", "(1,2,3)", "(-1, 0)", "(0, 01)"} {
-		var volumes Volumes
-		require.Error(t, volumes.Scan(value), value)
-	}
-
-	_, err := (&Volumes{Input: &BigUint{Magnitude: []byte{0, 1}}, Output: MustBigUintFromDecimal("0")}).Value()
-	require.Error(t, err)
-	_, err = (&Volumes{Input: MustBigUintFromDecimal("0"), Output: &BigUint{Magnitude: []byte{0, 1}}}).Value()
-	require.Error(t, err)
-}
-
 func TestVolumesBalanceAndJSON(t *testing.T) {
 	t.Parallel()
 
