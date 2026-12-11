@@ -119,25 +119,29 @@ just test-e2e
 ## Development Workflow
 
 1. Make your changes
-2. Run the fast baseline: `bash scripts/agent-check`
+2. For early feedback, run the fast baseline with `bash scripts/agent-check`.
 3. Run focused tests for the changed package or subsystem
-4. Before publishing a PR candidate, run `AI_REVIEW_BASE_SHA=<base-sha> bash scripts/agent-check-pr`
+4. For validation without publishing, run
+   `AI_REVIEW_BASE_SHA=<base-sha> bash scripts/agent-check-pr`.
 
-For an ordinary agent push, use
+Keep implementation, validation, and publication in the same dedicated
+worktree. For an ordinary agent push, use
 `AI_REVIEW_BASE_SHA=<base-sha> bash scripts/agent-push origin <branch>`.
 For the first push before a PR exists, also set `AI_REVIEW_BASE_REF=<base-branch>`
 and use the current SHA of that branch on `origin`. The target branch must not
 already exist on the remote. Once the PR exists, the command checks the SHA
 against the PR base instead.
-The command runs the same PR validation with the pinned Nix tools and requires
+The command runs PR validation with the pinned Nix tools before each push and requires
 a clean worktree before and after normalization. If the tools are unavailable
 or normalization changes files, the command stops before `git push`. Commit
 the generated changes and rerun it. Conflict rebases use their separate
 force-with-lease procedure.
 
-The PR command selects applicable normalization and focused tests from the
-exact diff. Use `bash scripts/agent-check-full` only as an explicit broad
-fallback. See [Local validation](local-validation.md).
+The PR command includes the baseline and selects normalization and focused
+tests from the exact diff. Use `agent-check-pr --normalize` with the exact base
+when you need to prepare generated changes for a commit. The final validation
+run includes the applicable normalization. Use `bash scripts/agent-check-full`
+only as an explicit broad fallback. See [Local validation](local-validation.md).
 
 Use a descriptive name for a change in repository documentation; keep ticket
 references in the PR or tracker. The repository invariant checker scans text

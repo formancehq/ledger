@@ -32,9 +32,7 @@ newer remote head. Required GitHub checks and human review remain merge gates.
 
 `just generate-dashboards` also caches `jsonnet/vendor/` by manifest+lock hash under
 `${LEDGER_AI_CACHE_ROOT}/jsonnet-vendor/`, `tests/schemathesis/run.sh` reuses a
-requirements-stamped venv under `${LEDGER_AI_CACHE_ROOT}/schemathesis-venv/`, and
-`scripts/agent-check-pr` records clean verified-head receipts under
-`${LEDGER_AI_CACHE_ROOT}/verified-heads/`.
+requirements-stamped venv under `${LEDGER_AI_CACHE_ROOT}/schemathesis-venv/`.
 
 The wrapper also appends `-trimpath` to `GOFLAGS`, keeping any flags the caller
 already set. Without it, Go hashes each workspace package's absolute directory
@@ -291,18 +289,14 @@ Go test packages (or all `scripts/` packages when shared tooling changes) with
 each local validation run while keeping each test's assertions, deadlines and
 explicit concurrent subprocess scenarios intact.
 
-Agents use `AI_REVIEW_BASE_SHA=<sha> bash scripts/agent-push origin <branch>`
-for an ordinary PR push. This runs `agent-check-pr` with the pinned Nix tools
-and checks that normalization left the committed worktree clean before it
-pushes. When `agent-check-pr` already passed on the exact same clean `HEAD`
-(unchanged from start to finish), review base SHA, validation-contract
-fingerprint, and effective settings (`GOFLAGS`, Schemathesis overrides) within
-the receipt TTL (default 30 minutes), `agent-push` reuses that verified receipt
-instead of repeating the full validation pass; set
-`LEDGER_AGENT_PUSH_FORCE_VALIDATE=1` to bypass receipt reuse. The fast
-`agent-check` baseline and
-`golangci-lint fmt` do not replace this gate: the `Dirty` job also runs
-`golangci-lint run --fix`, which can apply lint fixes that formatters do not.
+Agents implement, validate, and publish from the same dedicated worktree.
+For an ordinary PR push, run
+`AI_REVIEW_BASE_SHA=<sha> bash scripts/agent-push origin <branch>`.
+The command runs `agent-check-pr` with the pinned Nix tools on every invocation.
+It checks that HEAD is unchanged and that normalization left the worktree clean
+before pushing. Use `agent-check-pr` directly for validation without publishing.
+The `Dirty` job also runs `golangci-lint run --fix`, which can apply lint fixes
+beyond formatting.
 
 Before a PR exists, supply `AI_REVIEW_BASE_REF=<base-branch>` as well. The
 script requires the target branch to be absent on the remote and compares

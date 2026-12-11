@@ -70,20 +70,6 @@ if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
     exit 1
 fi
 
-# Capture the starting candidate HEAD and worktree cleanliness before gate
-# selection so a receipt can only be written if the exact same clean commit
-# stayed untouched throughout validation.
-if [[ -z "${LEDGER_AGENT_CHECK_START_CAPTURED:-}" ]]; then
-    LEDGER_AGENT_CHECK_START_CAPTURED=1
-    LEDGER_AGENT_CHECK_START_HEAD=$(git rev-parse HEAD 2>/dev/null || true)
-    if [[ -z "$(git status --porcelain)" ]]; then
-        LEDGER_AGENT_CHECK_STARTED_CLEAN=1
-    else
-        LEDGER_AGENT_CHECK_STARTED_CLEAN=0
-    fi
-    export LEDGER_AGENT_CHECK_START_CAPTURED LEDGER_AGENT_CHECK_START_HEAD LEDGER_AGENT_CHECK_STARTED_CLEAN
-fi
-
 needs_precommit=false
 needs_root_norm=false
 needs_scripts_norm=false
@@ -562,9 +548,6 @@ if [[ "${LEDGER_AGENT_CHECK_IN_NIX:-}" != "1" ]]; then
     else
         exec env -u GOROOT nix develop --command \
             env LEDGER_AGENT_CHECK_IN_NIX=1 \
-            LEDGER_AGENT_CHECK_START_CAPTURED="${LEDGER_AGENT_CHECK_START_CAPTURED:-}" \
-            LEDGER_AGENT_CHECK_START_HEAD="${LEDGER_AGENT_CHECK_START_HEAD:-}" \
-            LEDGER_AGENT_CHECK_STARTED_CLEAN="${LEDGER_AGENT_CHECK_STARTED_CLEAN:-}" \
             AI_REVIEW_BASE_SHA="$base_sha" TMPDIR="$TMPDIR" bash "$0" "$@"
     fi
 fi
@@ -657,9 +640,12 @@ else
             test_packages+=("$candidate")
         }
         for package in "${changed_packages[@]}"; do
-            if compgen -G "$package/*.go" >/dev/null; then
+            # The pinned non-interactive Bash can omit programmable completion.
+            for go_file in "$package"/*.go; do
+                [[ -f "$go_file" ]] || continue
                 append_test_package "$package"
-            fi
+                break
+            done
         done
         if [[ ${#shared_packages[@]} -gt 0 ]]; then
             module_path=$(go list -m)
@@ -732,12 +718,5 @@ fi
 
 if [[ "$has_change" == false ]]; then
     echo "==> agent-check-pr: no candidate changes"
-fi
-if [[ -n "${LEDGER_AI_CACHE_ROOT:-}" && "${LEDGER_AGENT_CHECK_STARTED_CLEAN:-0}" == "1" && -n "${LEDGER_AGENT_CHECK_START_HEAD:-}" && -z "$(git status --porcelain)" ]] && declare -F write_validation_receipt >/dev/null 2>&1; then
-    verified_head=$(git rev-parse HEAD 2>/dev/null || true)
-    verified_root=$(git rev-parse --show-toplevel)
-    if [[ -n "$verified_head" && "$verified_head" == "$LEDGER_AGENT_CHECK_START_HEAD" ]]; then
-        write_validation_receipt "$LEDGER_AI_CACHE_ROOT" "$verified_root" "$SCRIPT_DIR" "$verified_head" "$base_sha"
-    fi
 fi
 echo "==> agent-check-pr: PASS"
