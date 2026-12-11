@@ -491,7 +491,10 @@ Cross-cluster restore clears the source-head observation, including after an
 incremental delta. The restored mirror worker must observe the source again
 before a new promotion can pass; the ingestion cursor, business history, and
 audit history remain intact.
-Audit replay reconstructs recorded results without a live progress check; matching, unexpired frozen idempotency outcomes return before order evaluation. The next RC requires fresh storage and provides no migration for older promotion proposals; see the [storage break](../../../../ops/upgrades.md#mirror-promotion-storage-break).
+Audit replay reconstructs recorded results without a live progress check;
+matching, unexpired frozen idempotency outcomes return before order evaluation.
+RC.7 uses the [fresh-storage cutover](../../../../ops/upgrades.md#one-time-compatibility-break-in-rc7)
+and does not migrate older promotion proposals.
 
 After promotion, the ledger accepts normal write requests. The boundary's `last_mirror_v2_log_id` and the source-head row are kept for forensic purposes but no longer advance on the live cluster. Cross-cluster restore clears the source-head observation for all ledgers.
 
