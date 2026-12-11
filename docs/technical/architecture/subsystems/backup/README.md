@@ -15,8 +15,158 @@ hash format.
 The leader proposes a `BackupOrder.Start` through Raft before it starts work.
 The FSM reserves a destination slot keyed by `CanonicalDestinationKey`; another
 backup of the same destination is rejected. The leader cancels its executor on
-leadership loss, and the next leader fails orphaned jobs to release their slots.
+leadership loss. A successor reconciles any publication intent before releasing
+the destination slot; jobs without an intent can be failed immediately.
 The FSM records lifecycle orders without blocking on object upload.
+
+A manifest records the executor node as an optional hint. The next leader prefers
+that node if it is a follower and the request uses explicit credentials or the
+nodes' ambient provider credential chain. The follower observes the applied
+`BackupOrder.Start` with `remote_execution=true`, waits for durable local
+application of that Start index, then prepares the checkpoint and writes its
+result to object storage. An absent or false mode is leader-local, so a former
+leader cannot restart its own job when it becomes a follower. Observing the
+active job alone is insufficient because the FSM exposes it while its Pebble
+batch is still pending. The leader rejects a remote checkpoint below that index
+before publishing its manifest.
+This readiness wait is limited to 30 seconds. Heartbeats begin only after it
+succeeds; on timeout the follower reports failure and the leader records a
+failed job. If the failure report cannot be written, the unrenewed
+45-second lease expires instead.
+The follower retries object-store client initialization up to three times,
+one second apart. If all attempts fail, it sends no heartbeat or result;
+the leader's 45-second lease expires and the leader fails the job.
+The leader alone validates that result and conditionally publishes the manifest
+using the previous ETag. Before committing the publication intent, it checks
+every referenced object key with at most 16 concurrent existence requests; a
+missing object or failed check prevents publication. It then proposes
+`BackupOrder.Complete`. After the follower reports its result, the coordinator
+checks the result token and prepared-manifest reference, takes over the remote
+lease, then downloads and verifies the manifest while it owns the liveness
+marker. A slow manifest download cannot expire the follower lease. The
+coordinator retries transient manifest GET and body-read failures for up to
+45 seconds after the first failed read, while invalid references, hash mismatches, and
+malformed manifests fail immediately. It remains live until publication and
+terminal apply finish. A stale
+orphan `Fail` submitted after `PublishIntent` is a proposal rejection, not an
+FSM failure. Transient result or heartbeat read errors, including errors while
+streaming the result body, are retried while the
+45-second lease is live; malformed and wrong-generation results fail
+immediately. A follower never publishes the manifest or deletes
+objects. If the selected node cannot start, loses its heartbeat, or fails, the
+leader proposes Fail and returns the
+error. An unreachable member remains the preferred executor, so its next
+attempt also fails visibly. Once Raft removes that member, the leader selects
+itself for the next backup; successful publication then records the leader as
+the new preferred executor. Azure uses the same path. Explicit S3 or Azure credentials
+are sealed with AES-256-GCM before Start is proposed. Raft, active transient
+state and checkpoint backups carry only ciphertext. Every node needs the same
+32-byte key through `--backup-credentials-key` (64 hex characters) or
+`BACKUP_CREDENTIALS_KEY`; the key is never committed to Raft. A missing key
+fails a backup that needs to carry credentials. A wrong key on the selected
+follower prevents it from opening storage and the coordinator fails the job
+after its lease expires. The operator creates a dedicated Kubernetes Secret
+and injects it in every pod regardless of TLS mode. Preserve that Secret when
+replacing the operator: losing it prevents recovery of in-flight jobs.
+Key rotation is not supported in this version; replacing the key while a
+sealed job is active makes that job unreadable.
+The published RC has no credential field in its Raft Start.
+
+`ClusterService.StartBackup` performs admission and waits only until the Start
+order is applied. Its response uses that applied index as a stable backup ID.
+The coordinator then runs under the leader lifecycle context, independent of
+the initiating RPC. A leadership loss cancels that execution; the successor
+reconciles the active job by the existing lease and publication protocol.
+If the connection drops while Start is being committed, the client can lose
+the response even though the backup proceeds. The Start index is not known to
+that client in this case; the terminal job later appears in retained history.
+`ClusterService.GetBackupStatus` routes to the leader. A Raft read
+barrier confirms quorum and waits for local apply before reading the active job
+or retained terminal history by Start index. A leadership or sync transition
+that prevents the barrier returns `Unavailable` so clients can retry. It exposes `running`,
+`publishing`, `complete`, or `failed`, with counters on completion. It does not
+expose partial upload counters or a percentage. A pruned terminal record is no
+longer addressable by this API. `ledgerctl store backup` is asynchronous by
+default; `--sync` polls this status API, and a CLI timeout or disconnect does
+not cancel an already started job. The operator uses `--sync` so its Kubernetes
+Job completes only when the backup reaches a terminal state.
+During terminal Raft apply, the active job leaves the FSM map before its
+history write commits. A redacted, in-memory running projection remains
+visible to status readers until the Pebble commit succeeds; the committed
+history then supplies the terminal result. This avoids a transient `NotFound`
+without reporting an uncommitted success or failure.
+
+`BackupOrder.Start` and its active
+`BackupJob` carry a `BackupCredentials` oneof. Starts use its sealed arm.
+The FSM clones the sealed envelope when it stores the
+active job and clears it from terminal history. This adds fields to internal
+Raft messages without changing existing field numbers or the public gRPC
+backup request. The manifest now carries a required format version.
+
+Raft holds a bounded
+reference to the last published manifest and its ETag per destination, plus
+the last manifest reference per executor node. The referenced object is stored
+under a content-addressed key in the destination before its reference is
+committed. Each read checks the key, exact size, and SHA-256; a missing or
+corrupt object fails the backup rather than trusting an unverified inventory.
+Ordinary backups fetch this object to select the previous checkpoint and to
+reuse the executor's SST hashes. The destination retains one publication reference. Its SST inventory is used only
+for the same destination; another destination may need different credentials,
+so its executor falls back to local prehashes or hashing the checkpoint.
+A node's inventory is usable only when its local
+`STORE_INCARNATION` sidecar matches the incarnation recorded with the backup.
+The sidecar survives process restarts and rotates before a checkpoint replaces
+`live/`. Node IDs and Pebble SST numbers alone do not identify bytes:
+`000010.sst` on two nodes can contain unrelated data. The inventory records a
+physical file namespace, not a cross-node content index.
+
+Both local and follower executors write the prepared manifest to a
+content-addressed object and a small job-specific result containing its
+reference. The coordinator commits `PublishIntent` with this key, exact size,
+SHA-256, expected ETag and store incarnation before its conditional manifest
+write. The prepared object is retained because both a pending intent and the
+last published Raft record can refer to it; this version has no object pruning.
+Prepared manifests have a 1 GiB decode limit; the result rendezvous object
+remains below its 64 MiB limit because it carries only the reference and
+upload counters. The successor verifies the prepared bytes before deciding
+whether to complete or fence a pending publication. If the object is missing
+or corrupt, it leaves the destination occupied for a later recovery attempt.
+After publication it reads back the manifest and ETag, then commits `Complete`,
+updating the destination record and executor inventory in the same FSM batch as
+job termination. A crash after publication but before `Complete` leaves the
+intent active. The successor compares storage with that intent and commits
+`Complete` if it matches. If storage still holds the old manifest, the successor
+conditionally writes a `publicationFence` field to change its ETag before
+committing a fenced `Fail` with only the new manifest version. The next backup
+reloads the fenced manifest from object storage; the Raft order remains bounded
+even when the manifest contains many SSTs. The old writer's conditional `PutObject` then
+fails. A failed S3 read or fence leaves the slot occupied for a later cleanup
+retry. On a chain with no prior restore point the fence is a manifest without
+checkpoint files, which restore rejects until the next successful backup
+replaces it. Local object-store jobs also keep sealed explicit credentials in
+their active Raft job so a successor can reconcile after leader failure;
+terminal history removes them.
+
+Terminal jobs are retained under `SubTransientBackupJobHistory`, ordered by
+completed Raft index and destination key. The committed `ClusterPolicy` limit
+prunes the oldest keys in the same apply batch as completion or failure, and a
+policy decrease prunes them at policy apply. Recovery rebuilds the ordered key
+index before apply resumes; the hot path never scans Pebble. The
+`ClusterService.ListBackupHistory` read returns bounded records from a local
+replica, newest first. It exposes counters and failure messages, but no
+credentials or publication manifests. Cross-cluster restore clears the history.
+`limit=0` returns every entry actually retained, including entries written
+before the current retention policy was applied.
+
+The leader's remote lease is identified by the existing
+`(job_id, started_at_applied_index, executor_node_id)` tuple. The heartbeat
+renews a 45-second in-memory liveness observation, with a five-second writer
+cadence. It is not permission to publish; the conditional manifest write is
+the object-store fence. Leadership changes clear the observation. A new leader
+reconciles an inherited publication intent or fails a job without one; the
+client may retry after the slot is free. An old leader's late upload cannot
+overwrite a fenced or newer manifest. The Start mode prevents an old leader
+that has become a follower from restarting its former local job.
 
 `RunBackup` requires the committed audit key. It calls `Store.Flush` before
 `Store.CreateTemporaryCheckpoint`, which calls
@@ -25,8 +175,53 @@ committed writes in SSTs before capture. Concurrent writes may still be carried
 by Pebble WAL files in the checkpoint. The backup walks **every** file in the
 completed checkpoint directory; neither SST-only selection nor filename-only
 comparison is valid. Pebble's `MANIFEST-NNNNNN` can grow without changing its
-name. Every file is hashed and stored under a content-addressed key, so
-unchanged bytes are reused and published objects are never overwritten.
+name. Every file is stored under a content-addressed key. The executor reuses a SHA-256 only for a same-named,
+same-size `.sst` from its own current store incarnation. If that object is
+missing on S3, the executor rehashes the local file before uploading. Mutable
+files, including Pebble MANIFEST and WAL files, are hashed on every backup.
+Unchanged bytes are reused and
+published objects are never overwritten.
+
+After a node prepares its first backup, it also prehashes newly completed SSTs
+in a single background worker. Pebble's table creation event occurs before the
+writer finishes, so flush, compaction, and ingestion completion events enqueue
+the finished tables instead. Scheduling pauses during a backup so the backup's
+own flush does not start a duplicate hash. Event callbacks never read SST
+bytes. Pending and queued tasks are bounded together; a missed event, hash
+error, process restart, or checkpoint that copied instead of hard-linked an SST
+falls back to hashing during backup. A prehash is
+accepted only when the checkpoint SST has the same physical file identity as
+the SST read by the worker. Pebble deletion events and checkpoint restore
+invalidate entries. This index is node-local, volatile, and does not change the
+Raft-published inventory or the backup manifest format. A newly prehashed SST
+can be uploaded under its content-addressed key without the missing-object
+rehash required for a previously published inventory entry. Disabling the
+optimization or rolling back the binary therefore only increases backup time.
+
+The operational requirement is to keep frequent backups practical as the LSM
+grows without weakening content-addressed restore integrity. In a 30-minute
+Acme run on 2026-12-02 with five-minute backups, each ordinary pass hashed
+roughly 2–2.6 GB and spent 20–41 seconds in the hash phase, although most SST
+hashes were already reused from Raft. Prehash shifts the read of newly produced
+SSTs out of the backup's critical path; it does not eliminate that disk read.
+Its extra work is limited to one SHA-256 pass per newly completed SST on an
+executor after its first backup, by one worker with at most 64 pending or queued files.
+Closing the store discards queued hashes and waits for any in-flight hash to
+finish before closing Pebble. Nodes that never execute a backup do no prehash IO. The `sstPrehashHits`,
+`sstPrehashBytes`, `bytesHashed`, and `hashMs` logs make the actual benefit and
+disk cost observable on a deployed cluster. No post-change Acme timing is yet
+claimed by this design contract.
+
+The `Backup preparation phases completed` log records elapsed milliseconds for
+preflight, flush, checkpoint creation, initial hashing, rehash of missing cached
+objects, manifest read, object listing, diff, upload, and checkpoint read,
+together with hashed and uploaded byte counts.
+These phase timings end before manifest publication and Raft completion.
+`bytesHashed` excludes SSTs whose hash was reused or precomputed;
+`sstHashesReused` counts Raft inventory hits; `sstPrehashHits` and
+`sstPrehashBytes` count background prehash hits and their checkpoint bytes.
+Each completed background hash logs its SST name, byte count, and duration so
+the shifted disk work can be measured independently of backup wall time.
 
 The checkpoint includes the applied Raft index and last log/audit sequences.
 A transaction confirmed before capture is in the checkpoint, whether in an SST
@@ -35,13 +230,13 @@ capture point. The Raft WAL is not uploaded.
 
 ## Publication and failure ordering
 
-`internal/infra/backup/manager.go` enforces this order:
+For filesystem destinations, `internal/infra/backup/manager.go` enforces this order:
 
 1. Finish the local Pebble checkpoint and enumerate/hash its files.
 2. Read the previous manifest and list destination objects.
 3. Upload every object the new manifest needs but storage lacks.
 4. Publish the new manifest.
-5. Prune checkpoint objects and obsolete export objects no longer referenced.
+5. Prune checkpoint objects no longer referenced.
 
 No deletion precedes step 4. If upload or manifest publication fails, the
 previous manifest still points to its intact objects. An upload can leave an
@@ -50,6 +245,35 @@ best effort; failures leave harmless garbage and are retried on a later run.
 The prune owns only the current chain's key shapes, so a nested `bucket-id`
 listing does not authorize deleting another chain's objects. Distinct chains
 should nevertheless use disjoint namespaces.
+
+For S3 and Azure, the worker uploads immutable objects and returns
+the prepared manifest. Before committing the publication intent, the leader
+checks each referenced object once by exact key with an S3 HEAD request (or
+Azure blob properties request), without listing historical objects. It also
+rejects a checkpoint that regresses the prior applied/log/audit positions.
+The post-intent manifest write does not repeat those checks; it performs an
+ETag conditional `PutObject` (`If-Match`, or `If-None-Match` for a new chain).
+There is no S3 garbage collection in this first version: failover and delayed
+workers can leave orphaned objects, and deleting by a stale leader's inventory
+could remove a newer backup's files. Monitor storage growth and use an explicit
+retention design before enabling pruning. A current-format manifest without
+an executor hint selects the leader for the next backup. Restore ignores the hint.
+The prepared manifest is written as a content-addressed object before its
+bounded reference enters Raft. Published manifests carry `formatVersion: 1`.
+Older manifests, including those with incremental exports or a policy sidecar,
+are rejected. Restore ignores the optional publication fence.
+
+### Rollout and rollback
+
+The first successful backup of each destination establishes its Raft
+publication record, and the
+first backup on each node establishes that node's SST inventory. Older backup
+manifests and persisted incremental Raft orders are unsupported. Deploy this
+storage break only with the approved RC.7 fresh-storage cutover; rolling back
+to an older binary after new orders commit is unsupported.
+Backup affinity, inventories, and sealed credentials are available from the
+first RC.7 Start; no backup-specific capability activation is required. The
+fresh-storage cutover prevents old voters from applying these orders.
 
 A checkpoint file is verified on download against its manifest size and the
 SHA-256 embedded in its content-addressed key. This detects corrupted objects;
@@ -62,7 +286,7 @@ appropriate object-store access controls.
 The online restore service downloads the manifest and checkpoint files into a
 fresh staging directory, validates file paths through a root-scoped filesystem
 capability, and checks size and hash. A manifest without checkpoint files or
-with legacy incremental exports or a policy sidecar is rejected before staging
+with an unsupported format version or unknown legacy fields is rejected before staging
 can be finalized. Neither gRPC finalization nor offline `store bootstrap` runs
 Checker. Both paths require a readable source persisted config before
 preparation; offline bootstrap also opens the downloaded Pebble checkpoint and
@@ -102,32 +326,34 @@ Cross-cluster preparation classifies the checkpoint's Pebble zones as follows:
 | `ZoneGlobal` / `SubGlobClusterConfig`, last applied HLC timestamp and idempotency eviction cutoff | Retained | The hash algorithm, cache epoch, clock floor and eviction scan horizon must survive. |
 | `ZoneClusterPersistent` / applied index | Replaced with the restored genesis boundary | Source Raft indexes do not identify destination log entries. |
 | `ZoneClusterPersistent` / node and cluster identity, peers, removed-member registry and Bloom blocks | Deleted; destination identity and Bloom blocks are rebuilt | These values belong to the source cluster. |
-| `ZoneClusterTransient` / backup jobs | Deleted | Source job coordination does not transfer to the destination. |
+| `ZoneClusterTransient` / backup jobs, publication records and node SST inventories | Deleted | Source job coordination and physical SST identities do not transfer to the destination. |
 | `ZoneCache` | Deleted | The destination re-seeds its own cache from preserved state. |
 
 The old export and replay implementation has been removed. Previously emitted
-incremental backup artifacts are intentionally unsupported; see the recovery
-steps in `docs/ops/backup-restore.md`. If source volumes disappear before a
-new checkpoint is published, the target restore path cannot recover an old
-artifact's post-checkpoint delta. The Raft FSM still applies previously
-committed incremental job orders during a rolling RC upgrade.
+backup artifacts without `formatVersion: 1` are unsupported. The Raft FSM does
+not apply previously committed incremental job orders.
 
 ## Published compatibility surfaces
 
 `ClusterService.IncrementalBackup` remains a published RPC during the RC. The
-new server routes it to the normal full-checkpoint executor and returns zero
-legacy export counts. `ledgerctl store incremental-backup` is a hidden alias
-for `store backup`. The operator CRDs expose only checkpoint runs and one
-`spec.schedule` cron expression. Existing `IncrementalBackupOrder` Raft
-numbers and FSM application remain so old and new voters interpret committed
-entries identically during a rolling upgrade; new leaders never propose them.
-The old exporter and replay tests were removed with their implementation.
+server routes it to the full-checkpoint executor and returns zero export
+counts. `ledgerctl store incremental-backup` is a hidden alias for
+`store backup`. The operator CRDs expose only checkpoint runs and one
+`spec.schedule` cron expression. The old incremental Raft order is removed.
+Its former field number is intentionally not reserved: RC.7 rejects retained
+RC.6 state and starts on fresh volumes. The supported RC.7 cutover therefore
+does not present old Raft entries to this schema.
 
 ## Tests and limits
 
 - `internal/infra/backup/crash_safety_test.go` pins manifest publication after
   uploads and before deletion, content-addressed object immutability, and
   failure retry behavior.
+- `internal/application/backup/publication_recovery_test.go` covers intent
+  ordering, completion after S3 publication, and fencing a delayed writer.
+- `internal/application/backup/inventory_test.go` and
+  `internal/storage/dal/store_incarnation_test.go` cover node-specific hash
+  identity and invalidation after checkpoint restore.
 - `internal/storage/dal/store_operations_test.go` proves a pre-capture
   committed write survives after checkpoint WAL files are removed in an idle
   fixture, showing that the backup flush materializes it into SSTs.
@@ -139,7 +365,7 @@ The old exporter and replay tests were removed with their implementation.
   captures a quiesced committed state in each restore cycle. Both destroy the
   source and verify restored state.
 
-The leader performs all hashing and uploading; compaction can replace SSTs and
+The selected executor performs hashing and uploading; compaction can replace SSTs and
 increase transfer volume. Backup is physical disaster recovery, not a logical
 point-in-time query feature. Historical restore points require separate
 `bucket-id` namespaces or external versioning/archive orchestration.

@@ -277,7 +277,7 @@ Not all FSM operations are modeled as orders. Internal operations that do not pr
 Examples of this pattern:
 - `MirrorSyncUpdate`
 - `EventsSinkUpdate`
-- `BackupOrder` / `IncrementalBackupOrder`
+- `BackupOrder`
 - `common.ClusterConfig`
 
 These updates are processed by the FSM alongside orders but do not produce ledger `Log` entries and do not carry client idempotency keys.

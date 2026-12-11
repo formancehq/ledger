@@ -15,6 +15,7 @@ import (
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/accounttypes"
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/audit"
 	authcmd "github.com/formancehq/ledger/v3/cmd/ledgerctl/auth"
+	"github.com/formancehq/ledger/v3/cmd/ledgerctl/backup"
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cluster"
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/cmdutil"
 	"github.com/formancehq/ledger/v3/cmd/ledgerctl/events"
@@ -147,6 +148,7 @@ func newRootCommand() *cobra.Command {
 	rootCmd.AddCommand(transactions.NewCommand())
 	rootCmd.AddCommand(store.NewCommand())
 	rootCmd.AddCommand(cluster.NewCommand())
+	rootCmd.AddCommand(backup.NewCommand())
 	rootCmd.AddCommand(audit.NewCommand())
 	rootCmd.AddCommand(logs.NewCommand())
 	rootCmd.AddCommand(signing.NewCommand())

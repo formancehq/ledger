@@ -16,7 +16,7 @@ case "$transition" in
 	rc3-to-rc4) source_tag=v3.0.0-rc.3; target_tag=v3.0.0-rc.4; rejected_tag=v3.0.0-rc.2; rollout=stopped ;;
 	rc4-to-rc5) source_tag=v3.0.0-rc.4; target_tag=v3.0.0-rc.5; rejected_tag=v3.0.0-rc.3; rollout=stopped ;;
 	rc5-to-rc6) source_tag=v3.0.0-rc.5; target_tag=v3.0.0-rc.6; rejected_tag=v3.0.0-rc.4; rollout=stopped ;;
-	rc6-to-rc7) source_tag=v3.0.0-rc.6; target_tag=v3.0.0-rc.7; rejected_tag=v3.0.0-rc.5; rollout=fresh ;;
+	rc6-to-rc7) source_tag=v3.0.0-rc.6; target_tag=v3.0.0-rc.7; rejected_tag=v3.0.0-rc.5; rollout=cutover ;;
 	*) echo "unsupported upgrade transition: $transition" >&2; exit 2 ;;
 esac
 [ -z "$(git -C "$repo" status --porcelain)" ] || {
@@ -79,8 +79,17 @@ git -C "$repo" archive "$target_sha" | tar -x -C "$target_tree"
 source_operator_image="${UPGRADE_OPERATOR_IMAGE_REPOSITORY:-ghcr.io/formancehq/ledger-operator}:$source_tag"
 operator_image="$cluster-operator:$target_tag"
 docker build -q --build-arg "OPERATOR_VERSION=$target_tag" -t "$operator_image" "$target_tree/misc/operator" | tee "$workdir/operator-build.txt"
-docker pull "$source_image" | tee "$workdir/source-pull.txt"
-docker pull "$source_operator_image" | tee "$workdir/source-operator-pull.txt"
+pull_image() {
+	local image="$1" evidence="$2" attempt
+	for attempt in 1 2 3; do
+		printf 'pullAttempt=%s image=%s\n' "$attempt" "$image" | tee -a "$evidence"
+		if docker pull "$image" 2>&1 | tee -a "$evidence"; then return 0; fi
+		[ "$attempt" -lt 3 ] || return 1
+		sleep "$((attempt * 2))"
+	done
+}
+pull_image "$source_image" "$workdir/source-pull.txt"
+pull_image "$source_operator_image" "$workdir/source-operator-pull.txt"
 # Docker may retain a multi-platform index for a published tag. Resolve the
 # platform Kind will run before creating the image archive.
 case "$(docker info --format '{{.Architecture}}')" in
@@ -92,7 +101,9 @@ printf 'imageArchivePlatform=%s\n' "$image_platform" | tee -a "$workdir/revision
 target_repository="$cluster-server"
 build_tag="$target_repository:build-${target_sha:0:12}"
 build_args=()
-if [ "$transition" = rc4-to-rc5 ]; then build_args=(--build-arg BUILD_TAGS=s3); fi
+if [ "$transition" = rc4-to-rc5 ] || [ "$transition" = rc6-to-rc7 ]; then
+	build_args=(--build-arg BUILD_TAGS=s3)
+fi
 docker build -q "${build_args[@]}" -t "$build_tag" "$target_tree" | tee "$workdir/target-build.txt"
 target_image="$target_repository:$target_tag"
 docker tag "$build_tag" "$target_image"
@@ -101,9 +112,9 @@ docker tag "$build_tag" "$target_image"
 # Read the exact configurations from the archive Kind will import.
 image_archive="$workdir/kind-images.tar"
 archive_images=("$source_image" "$target_image" "$source_operator_image" "$operator_image")
-if [ "$transition" = rc4-to-rc5 ]; then
+if [ "$transition" = rc4-to-rc5 ] || [ "$transition" = rc6-to-rc7 ]; then
 	minio_image=ghcr.io/formancehq/minio:RELEASE.2025-10-15T17-29-55Z
-	docker pull "$minio_image" | tee "$workdir/minio-pull.txt"
+	pull_image "$minio_image" "$workdir/minio-pull.txt"
 	archive_images+=("$minio_image")
 fi
 docker image save --platform "$image_platform" -o "$image_archive" "${archive_images[@]}"
@@ -129,7 +140,7 @@ kind get kubeconfig --name "$cluster" > "$workdir/kubeconfig"
 # self-contained for the architecture of its Docker-backed node.
 kind load image-archive "$image_archive" --name "$cluster"
 rm -f "$image_archive"
-if [ "$transition" = rc4-to-rc5 ]; then
+if [ "$transition" = rc4-to-rc5 ] || [ "$transition" = rc6-to-rc7 ]; then
 	kubectl --kubeconfig "$workdir/kubeconfig" --context "kind-$cluster" \
 		apply -f "$target_tree/misc/operator/e2e/manifests/minio.yaml"
 	kubectl --kubeconfig "$workdir/kubeconfig" --context "kind-$cluster" \

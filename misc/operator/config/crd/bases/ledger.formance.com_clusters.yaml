@@ -53,10 +53,10 @@ spec:
             description: |-
               ClusterSpec defines the desired state of Cluster.
 
-              The leader proposes the replicated cluster policy (idempotencyTTL and the
-              metadata limits) only when clusterPolicyRevision exceeds the applied
-              revision. Without these rules an edit that forgets the bump is accepted,
-              rolled out, and then never applied, which only shows up as a leader log
+              The leader proposes the replicated cluster policy (idempotencyTTL, backup
+              history limit and metadata limits) only when clusterPolicyRevision exceeds
+              the applied revision. Without these rules an edit that forgets the bump is
+              accepted and rolled out but never applied, which only shows up as a leader log
               line. Presence counts as a change: setting a field to its default value
               still needs a bump.
             properties:
@@ -1039,6 +1039,14 @@ spec:
                     description: Service is the scope prefix (e.g. "ledger" for "ledger:read").
                     type: string
                 type: object
+              backupHistoryLimit:
+                description: |-
+                  BackupHistoryLimit is the maximum number of terminal backup jobs retained
+                  across destinations. Replicated in the cluster policy; changing it requires
+                  bumping clusterPolicyRevision. Default: 100.
+                format: int64
+                minimum: 1
+                type: integer
               bindAddr:
                 default: 0.0.0.0:7777
                 description: BindAddr is the Raft transport bind address.
@@ -1205,10 +1213,10 @@ spec:
                 description: |-
                   ClusterPolicyRevision is the monotonic revision number the leader must
                   propose to replace the committed cluster policy. Bump this whenever you
-                  change idempotencyTTL, a metadata limit, hashAlgorithm, bloom, or
-                  cache.rotationThreshold; the API server
-                  rejects such a change without a bump, and rejects a decrease. The leader
-                  proposes the policy only when this exceeds the applied revision.
+                  change idempotencyTTL, backupHistoryLimit, a metadata limit, hashAlgorithm,
+                  bloom, or cache.rotationThreshold. The API server rejects such a change
+                  without a bump, and rejects a decrease. The leader proposes the policy
+                  only when this exceeds the applied revision.
                   Default: 1.
                 format: int64
                 minimum: 1
@@ -4172,6 +4180,12 @@ spec:
                 == oldSelf.metadataMaxEntityBytes) && has(self.metadataMaxCommandBytes)
                 == has(oldSelf.metadataMaxCommandBytes) && (!has(self.metadataMaxCommandBytes)
                 || self.metadataMaxCommandBytes == oldSelf.metadataMaxCommandBytes))
+                || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision :
+                1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision
+                : 1)'
+            - message: changing backupHistoryLimit requires increasing clusterPolicyRevision
+              rule: '(has(self.backupHistoryLimit) == has(oldSelf.backupHistoryLimit)
+                && (!has(self.backupHistoryLimit) || self.backupHistoryLimit == oldSelf.backupHistoryLimit))
                 || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision :
                 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision
                 : 1)'

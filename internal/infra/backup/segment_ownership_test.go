@@ -1,7 +1,6 @@
 package backup
 
 import (
-	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -15,8 +14,8 @@ import (
 // hash64 is a well-formed stand-in for the hex sha256 CheckpointFileKey appends.
 func hash64() string { return strings.Repeat("ab", sha256HexLen/2) }
 
-// TestKeyBuildersProduceOwnedKeys pins the checkpoint key builder and legacy
-// export key shapes to the recognisers that guard pruning. If a shape changes and the
+// TestKeyBuildersProduceOwnedKeys pins the checkpoint key builder to the
+// recogniser that guards pruning. If a shape changes and the
 // recogniser is not updated with it, the prune silently stops deleting that
 // chain's own orphans — a leak rather than a loud failure — so this is the
 // anti-drift gate for that pairing.
@@ -39,25 +38,11 @@ func TestKeyBuildersProduceOwnedKeys(t *testing.T) {
 				"CheckpointFileKey output must be recognised as owned: %s", key)
 		}
 	})
-
-	t.Run("exports", func(t *testing.T) {
-		t.Parallel()
-
-		for name, key := range map[string]string{
-			"log":             "tenant/exports/logs-00000000000000000001-00000000000000000002-00000.bin",
-			"audit":           "tenant/exports/audit-00000000000000000001-00000000000000000002-00000.bin",
-			"auditItem":       "tenant/exports/audit-items-00000000000000000001-00000000000000000002-00000.bin",
-			"appliedProposal": "tenant/exports/applied-proposals-00000000000000000001-00000000000000000002-00000.bin",
-		} {
-			require.True(t, ownsExportKey(bucketID, key),
-				"%s segment key must be recognised as owned: %s", name, key)
-		}
-	})
 }
 
 // TestOwnsKeyRejectsForeignShapes covers the keys a prune must refuse to
 // delete. The nested cases are the destructive ones: a second backup chain
-// whose bucket-id sits under this chain's data/ or exports/ root is returned by
+// whose bucket-id sits under this chain's data/ root is returned by
 // this chain's listing, and deleting those objects destroys that backup.
 func TestOwnsKeyRejectsForeignShapes(t *testing.T) {
 	t.Parallel()
@@ -77,21 +62,6 @@ func TestOwnsKeyRejectsForeignShapes(t *testing.T) {
 			"another chain entirely":  "other/data/000005.sst." + hash64(),
 		} {
 			require.False(t, ownsCheckpointKey(bucketID, key),
-				"%s must not be owned: %s", name, key)
-		}
-	})
-
-	t.Run("export root", func(t *testing.T) {
-		t.Parallel()
-
-		for name, key := range map[string]string{
-			"nested chain manifest":   "tenant/exports/archive/manifest.json",
-			"nested chain checkpoint": "tenant/exports/archive/data/000005.sst." + hash64(),
-			"nested chain export":     "tenant/exports/archive/exports/logs-x.bin",
-			"wrong extension":         "tenant/exports/logs-x.seg",
-			"another chain entirely":  "other/exports/logs-x.bin",
-		} {
-			require.False(t, ownsExportKey(bucketID, key),
 				"%s must not be owned: %s", name, key)
 		}
 	})
@@ -126,12 +96,11 @@ func TestPruneOrphans_LeavesNestedChainObjects(t *testing.T) {
 
 // TestRunBackup_PreservesNestedChain is the end-to-end regression for the
 // destructive case: a complete backup chain whose bucket-id nests under another
-// chain's data/ or exports/ root must survive that other chain's full backup,
+// chain's data/ root must survive that other chain's full backup,
 // manifest included.
 //
 // Before the ownership rule, the parent's prune deleted every object of the
-// child chain — the listing by prefix returns them, and the export prune runs
-// with no expected set at all.
+// child chain because the listing by prefix returns them.
 func TestRunBackup_PreservesNestedChain(t *testing.T) {
 	t.Parallel()
 
@@ -141,7 +110,6 @@ func TestRunBackup_PreservesNestedChain(t *testing.T) {
 		child  string
 	}{
 		{"child under the parent's data root", "tenant", "tenant/data/archive"},
-		{"child under the parent's export root", "tenant", "tenant/exports/archive"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -169,17 +137,9 @@ func TestRunBackup_PreservesNestedChain(t *testing.T) {
 				childKeys = append(childKeys, cf.Key)
 			}
 
-			// Give the child an export segment too, so both of the parent's
-			// prune roots are exercised against it.
-			childExport := ExportPrefix(tc.child) + "logs-00000000000000000001-00000000000000000002-00000.bin"
-			require.NoError(t, storage.PutFile(context.Background(), childExport,
-				bytes.NewReader([]byte("segment")), int64(len("segment"))))
-			childKeys = append(childKeys, childExport)
-
 			require.Greater(t, len(childKeys), 2, "child chain must have real objects to lose")
 
-			// The parent chain now runs its own full backup, which prunes both
-			// of its roots.
+			// The parent chain now runs its own full backup and prunes its data root.
 			_, err = RunBackup(context.Background(), logging.Testing(), store, storage, tc.parent, "parent-1")
 			require.NoError(t, err)
 

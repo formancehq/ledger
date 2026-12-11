@@ -97,7 +97,6 @@ func TestBackup_PreparedQueryTargetChangeRestoreParity(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, manifest.Checkpoint)
 	require.NotEmpty(t, manifest.Checkpoint.Files)
-	require.Empty(t, manifest.Exports)
 
 	restored := restoreAuditKeyCheckpoint(t, storage, manifest)
 	require.True(t, live.EqualVT(readPreparedQueryForRestore(t, restored, ledger, name)),

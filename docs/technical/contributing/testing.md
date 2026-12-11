@@ -212,6 +212,38 @@ the shell pipeline preserves failures while saving diagnostics under
 
 **Framework**: Ginkgo/Gomega
 
+For the local light Cluster suite, run:
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-e2e-cluster-local
+```
+
+This recipe compiles once with `-race -tags e2e` and runs Ginkgo in two
+processes. Each `Ordered` group stays sequential within one process, with its
+own fixtures. Ordinary Go tests in the Cluster package run once afterwards,
+including when Ginkgo fails. Either phase failing makes the recipe fail.
+There are no automatic retries.
+
+To use one process or reproduce a seed, pass the process count and seed:
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop --command just test-e2e-cluster-local 1 42
+```
+
+The recipe prints its unique artifact directory under
+`build/e2e-cluster-local-*` and retains the Ginkgo JSON report there. It uses
+the default Nix shell, which provides the pinned Ginkgo CLI. It does not run
+Business tests or the optional-feature and coverage combinations used by CI.
+Use `just test-e2e`, `just test-e2e-full` or `just test-e2e-coverage` for those
+selections. Use fewer processes if local CPU or memory pressure causes timing
+failures, and keep the original failure report when investigating a flake.
+
+`just test-e2e-local` adds the complete light Business suite before Cluster.
+`agent-check-pr` uses this combined recipe when its diff selects E2E checks.
+Business failures remain fatal and do not prevent Cluster from running.
+Cluster executes afresh on each invocation, with compiled objects shared
+through the managed Go cache. Business keeps the Go test result cache.
+
 **Example**:
 ```go
 //go:build e2e
@@ -1023,10 +1055,12 @@ quorum during the mixed-version window. The test does not write during mixed
 Ledger versions or test maintenance-mode rejection.
 The workflow saves the evidence under `build/upgrade-operator/` and uploads it
 even on failure. A Docker daemon and access to the published GHCR image are
-required. The separate `rc3-to-rc4` and `rc4-to-rc5` transitions exercise the
-mandatory stopped boundaries after each source RC is published. They check
-drain, absence of all old Pods before target Pod creation, retained PVCs, target-voter
-replay and post-upgrade audit. See [Server Binary Upgrades](../../ops/upgrades.md#operator-managed-rc2-to-rc3-rolling-validation)
+required. The separate `rc3-to-rc4`, `rc4-to-rc5`, and `rc5-to-rc6` transitions
+exercise mandatory stopped boundaries after each source RC is published. They
+check drain, absence of all old Pods before target Pod creation, retained PVCs,
+target-voter replay and post-upgrade audit. The `rc6-to-rc7` transition instead
+tests refusal of an in-place image update and a fresh-storage cutover from a
+populated RC.6 source. See [Server Binary Upgrades](../../ops/upgrades.md#operator-managed-rc2-to-rc3-rolling-validation)
 for the detailed coverage and limits.
 
 ```bash
@@ -1093,13 +1127,15 @@ export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock
 
 ### Operator Integration Tests
 
-The default Nix shell provides `setup-envtest`, and its shell hook exports
-`KUBEBUILDER_ASSETS`. The lean `ci` shell does not include envtest. The
-`Tests-Operator` CI job uses the dedicated `operator-tests` shell for both the
-fast admission subset and the complete integration suite. Both recipes select
-Kubernetes 1.32.x assets explicitly, downloading the etcd and kube-apiserver
-binaries on first use. See the [suite description](#operator-api-server-regressions)
-above:
+The default Nix shell provides `setup-envtest`, while `KUBEBUILDER_ASSETS` is
+resolved on demand rather than in the default shell hook so shell startup stays
+fast. For direct `go test -tags integration` runs outside the Just recipes,
+export `KUBEBUILDER_ASSETS=$(setup-envtest use 1.32.x -p path)` first. The lean
+`ci` shell does not include envtest. The `Tests-Operator` CI job uses the
+dedicated `operator-tests` shell for both the fast admission subset and the
+complete integration suite. Both recipes select Kubernetes 1.32.x assets
+explicitly, downloading the etcd and kube-apiserver binaries on first use. See
+the [suite description](#operator-api-server-regressions) above:
 
 ```bash
 nix develop .#operator-tests --command just operator-test-admission
@@ -1138,6 +1174,25 @@ profile grew past 1 GB. The script makes each binary write binary counters to
 block. A `go test -exec` wrapper also copies the meta-data that cmd/go provides
 for tested packages no test binary imports. Those packages still count as
 uncovered, exactly as they did with `-coverprofile`.
+
+The Cluster CI job uses four Ginkgo worker processes on its four-vCPU runner:
+
+```bash
+bash scripts/agent-validation-env --ephemeral nix develop .#ci --command just test-e2e-cluster-coverage 4
+```
+
+This recipe retains the full E2E tag set, race instrumentation and the existing
+coverage/outcome recorder. `go test` compiles the instrumented binary and
+prepares its coverage metadata. Its execution wrapper runs Ginkgo containers
+across the workers, preserving Ordered groups, then runs the ordinary Go tests
+once. Each process writes counters to the same coverage directory; the normal
+`covdata` merge includes all workers and the ordinary tests. The merged Ginkgo
+report still supplies individual spec outcomes and diagnostic retries. A retry
+uses separate counters and never changes the original failing status.
+
+`just test-e2e-coverage ./tests/e2e/cluster e2e-cluster.out` retains the previous
+serial execution for comparisons. Business CI remains serial. Full-tag runs
+still need Docker and the optional services/credentials described above.
 
 ### Coverage Goals
 

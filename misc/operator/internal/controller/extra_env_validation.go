@@ -23,6 +23,7 @@ func validateExtraEnv(spec *ledgerv1alpha1.ClusterSpec) error {
 	// remain available for a later rollout into the required TLS phase.
 	generated["AUTH_ED25519_KEYS"] = struct{}{}
 	generated["CLUSTER_SECRET"] = struct{}{}
+	generated["BACKUP_CREDENTIALS_KEY"] = struct{}{}
 	seen := make(map[string]struct{}, len(spec.ExtraEnv))
 	for _, env := range spec.ExtraEnv {
 		if _, exists := seen[env.Name]; exists {

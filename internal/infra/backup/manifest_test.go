@@ -23,8 +23,6 @@ func TestValidateCheckpointOnlyManifest(t *testing.T) {
 		want     string
 	}{
 		{name: "checkpoint", manifest: Manifest{Checkpoint: checkpoint}},
-		{name: "exports", manifest: Manifest{Checkpoint: checkpoint, Exports: []ExportSegment{{Type: "log"}}}, want: "incremental backup manifests"},
-		{name: "policy", manifest: Manifest{Checkpoint: checkpoint, ClusterPolicy: &ClusterPolicySnapshot{}}, want: "incremental backup manifests"},
 		{name: "missing checkpoint", manifest: Manifest{}, want: "no checkpoint files"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -46,7 +44,7 @@ func TestReadManifest_InvalidFileEntryReturnsError(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	storage := NewMockStorage(ctrl)
 
-	invalid := `{"checkpoint":{"timestamp":"t","lastAppliedIndex":1,"lastLogSequence":1,"lastAuditSequence":1,"files":{"000001.sst":123}},"exports":null}`
+	invalid := `{"formatVersion":1,"checkpoint":{"timestamp":"t","lastAppliedIndex":1,"lastLogSequence":1,"lastAuditSequence":1,"files":{"000001.sst":123}}}`
 	storage.EXPECT().GetFile(gomock.Any(), "k").
 		Return(io.NopCloser(bytes.NewReader([]byte(invalid))), nil)
 
@@ -62,7 +60,7 @@ func TestReadManifest_CurrentFormatDecodes(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	storage := NewMockStorage(ctrl)
 
-	current := `{"checkpoint":{"timestamp":"t","lastAppliedIndex":1,"lastLogSequence":1,"lastAuditSequence":1,"files":{"000001.sst":{"size":123,"key":"b/data/000001.sst.abc"}}},"exports":null}`
+	current := `{"formatVersion":1,"checkpoint":{"timestamp":"t","lastAppliedIndex":1,"lastLogSequence":1,"lastAuditSequence":1,"files":{"000001.sst":{"size":123,"key":"b/data/000001.sst.abc"}}}}`
 	storage.EXPECT().GetFile(gomock.Any(), "k").
 		Return(io.NopCloser(bytes.NewReader([]byte(current))), nil)
 
@@ -87,7 +85,14 @@ func TestReadManifestOrEmpty_NotFoundReturnsEmpty(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, m)
 	require.Nil(t, m.Checkpoint)
-	require.Empty(t, m.Exports)
+}
+
+func TestDecodeManifestRejectsOldFormat(t *testing.T) {
+	t.Parallel()
+	_, err := DecodeManifest([]byte(`{"checkpoint":{"files":{"CURRENT":{"size":1,"key":"b/data/CURRENT.hash"}}}}`))
+	require.ErrorContains(t, err, "unsupported backup manifest format version 0")
+	_, err = DecodeManifest([]byte(`{"formatVersion":1,"checkpoint":{"files":{"CURRENT":{"size":1,"key":"b/data/CURRENT.hash"}}},"exports":[]}`))
+	require.ErrorContains(t, err, "unknown field")
 }
 
 func TestReadManifestOrEmpty_CorruptManifestReturnsError(t *testing.T) {

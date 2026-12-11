@@ -35,13 +35,14 @@ type ClusterList struct {
 
 // ClusterSpec defines the desired state of Cluster.
 //
-// The leader proposes the replicated cluster policy (idempotencyTTL and the
-// metadata limits) only when clusterPolicyRevision exceeds the applied
-// revision. Without these rules an edit that forgets the bump is accepted,
-// rolled out, and then never applied, which only shows up as a leader log
+// The leader proposes the replicated cluster policy (idempotencyTTL, backup
+// history limit and metadata limits) only when clusterPolicyRevision exceeds
+// the applied revision. Without these rules an edit that forgets the bump is
+// accepted and rolled out but never applied, which only shows up as a leader log
 // line. Presence counts as a change: setting a field to its default value
 // still needs a bump.
 // +kubebuilder:validation:XValidation:rule="(has(self.idempotencyTTL) == has(oldSelf.idempotencyTTL) && (!has(self.idempotencyTTL) || self.idempotencyTTL == oldSelf.idempotencyTTL) && has(self.metadataMaxEntries) == has(oldSelf.metadataMaxEntries) && (!has(self.metadataMaxEntries) || self.metadataMaxEntries == oldSelf.metadataMaxEntries) && has(self.metadataMaxKeyBytes) == has(oldSelf.metadataMaxKeyBytes) && (!has(self.metadataMaxKeyBytes) || self.metadataMaxKeyBytes == oldSelf.metadataMaxKeyBytes) && has(self.metadataMaxValueBytes) == has(oldSelf.metadataMaxValueBytes) && (!has(self.metadataMaxValueBytes) || self.metadataMaxValueBytes == oldSelf.metadataMaxValueBytes) && has(self.metadataMaxEntityBytes) == has(oldSelf.metadataMaxEntityBytes) && (!has(self.metadataMaxEntityBytes) || self.metadataMaxEntityBytes == oldSelf.metadataMaxEntityBytes) && has(self.metadataMaxCommandBytes) == has(oldSelf.metadataMaxCommandBytes) && (!has(self.metadataMaxCommandBytes) || self.metadataMaxCommandBytes == oldSelf.metadataMaxCommandBytes)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="changing idempotencyTTL or a metadata limit requires increasing clusterPolicyRevision"
+// +kubebuilder:validation:XValidation:rule="(has(self.backupHistoryLimit) == has(oldSelf.backupHistoryLimit) && (!has(self.backupHistoryLimit) || self.backupHistoryLimit == oldSelf.backupHistoryLimit)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="changing backupHistoryLimit requires increasing clusterPolicyRevision"
 // +kubebuilder:validation:XValidation:rule="(has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) >= (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="clusterPolicyRevision must not decrease"
 // +kubebuilder:validation:XValidation:rule="(has(self.hashAlgorithm) == has(oldSelf.hashAlgorithm) && (!has(self.hashAlgorithm) || self.hashAlgorithm == oldSelf.hashAlgorithm) && has(self.bloom) == has(oldSelf.bloom) && (!has(self.bloom) || self.bloom == oldSelf.bloom) && (has(self.cache) && has(self.cache.rotationThreshold) ? self.cache.rotationThreshold : 0) == (has(oldSelf.cache) && has(oldSelf.cache.rotationThreshold) ? oldSelf.cache.rotationThreshold : 0)) || (has(self.clusterPolicyRevision) ? self.clusterPolicyRevision : 1) > (has(oldSelf.clusterPolicyRevision) ? oldSelf.clusterPolicyRevision : 1)",message="changing hashAlgorithm, bloom, or cache.rotationThreshold requires increasing clusterPolicyRevision"
 // +kubebuilder:validation:XValidation:rule="(has(self.persistence) && has(self.persistence.wal) && has(self.persistence.wal.hostPath)) == (has(oldSelf.persistence) && has(oldSelf.persistence.wal) && has(oldSelf.persistence.wal.hostPath)) && (!has(self.persistence) || !has(self.persistence.wal) || !has(self.persistence.wal.hostPath) || self.persistence.wal.hostPath.path == oldSelf.persistence.wal.hostPath.path)",message="WAL storage backend is immutable after Cluster creation, including hostPath.path"
@@ -209,14 +210,21 @@ type ClusterSpec struct {
 
 	// ClusterPolicyRevision is the monotonic revision number the leader must
 	// propose to replace the committed cluster policy. Bump this whenever you
-	// change idempotencyTTL, a metadata limit, hashAlgorithm, bloom, or
-	// cache.rotationThreshold; the API server
-	// rejects such a change without a bump, and rejects a decrease. The leader
-	// proposes the policy only when this exceeds the applied revision.
+	// change idempotencyTTL, backupHistoryLimit, a metadata limit, hashAlgorithm,
+	// bloom, or cache.rotationThreshold. The API server rejects such a change
+	// without a bump, and rejects a decrease. The leader proposes the policy
+	// only when this exceeds the applied revision.
 	// Default: 1.
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	ClusterPolicyRevision *int64 `json:"clusterPolicyRevision,omitempty"`
+
+	// BackupHistoryLimit is the maximum number of terminal backup jobs retained
+	// across destinations. Replicated in the cluster policy; changing it requires
+	// bumping clusterPolicyRevision. Default: 100.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	BackupHistoryLimit *int64 `json:"backupHistoryLimit,omitempty"`
 
 	// MetadataMaxEntries is the maximum number of metadata entries one command
 	// may carry for a single entity (transaction, account, or ledger). This is

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
@@ -21,6 +22,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
+	"github.com/formancehq/ledger/v3/pkg/testserver"
 	"github.com/formancehq/ledger/v3/tests/e2e/testutil"
 )
 
@@ -111,7 +113,7 @@ var _ = Describe("Azure Blob Backup", Ordered, func() {
 
 		// Start single-node ledger server (backend config travels in the request).
 		var node *testutil.ServiceWithClient
-		ctx, node = testutil.SetupSingleNode()
+		ctx, node = testutil.SetupSingleNode(testserver.WithBackupCredentialsKey(strings.Repeat("a", 64))) //nolint:fatcontext // Ordered specs share the server context.
 		client = node.Client
 		clusterClient = node.ClusterClient
 	})
@@ -151,7 +153,7 @@ var _ = Describe("Azure Blob Backup", Ordered, func() {
 		Expect(err).To(Succeed())
 		Expect(manifest.Checkpoint).NotTo(BeNil())
 		Expect(manifest.Checkpoint.Files).NotTo(BeEmpty())
-		Expect(manifest.Exports).To(BeEmpty())
+		Expect(manifest.FormatVersion).To(Equal(backup.ManifestFormatVersion))
 		Expect(manifest.Checkpoint.LastLogSequence).To(Equal(resp.GetLastLogSequence()))
 		Expect(manifest.Checkpoint.LastAuditSequence).To(Equal(resp.GetLastAuditSequence()))
 
@@ -176,7 +178,7 @@ var _ = Describe("Azure Blob Backup", Ordered, func() {
 		Expect(response.GetLastAuditSequence()).To(BeNumerically(">", before.Checkpoint.LastAuditSequence))
 		after, err := readAzureBackupManifest(ctx, azureClient)
 		Expect(err).To(Succeed())
-		Expect(after.Exports).To(BeEmpty())
+		Expect(after.FormatVersion).To(Equal(backup.ManifestFormatVersion))
 		Expect(after.Checkpoint).NotTo(BeNil())
 		Expect(after.Checkpoint.Files).NotTo(BeEmpty())
 		Expect(after.Checkpoint.LastLogSequence).To(Equal(response.GetLastLogSequence()))

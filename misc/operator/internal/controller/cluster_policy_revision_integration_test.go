@@ -87,6 +87,18 @@ func TestClusterPolicyRevisionAdmission(t *testing.T) {
 			},
 		},
 		{
+			name:   "backup history limit change without bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) { s.BackupHistoryLimit = ptr.To[int64](200) },
+			reject: "changing backupHistoryLimit requires increasing clusterPolicyRevision",
+		},
+		{
+			name: "backup history limit change with bump",
+			mutate: func(s *ledgerv1alpha1.ClusterSpec) {
+				s.BackupHistoryLimit = ptr.To[int64](200)
+				s.ClusterPolicyRevision = ptr.To[int64](2)
+			},
+		},
+		{
 			name:    "metadata limit change with bump",
 			initial: func(s *ledgerv1alpha1.ClusterSpec) { s.MetadataMaxKeyBytes = ptr.To[int64](256) },
 			mutate: func(s *ledgerv1alpha1.ClusterSpec) {

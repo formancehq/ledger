@@ -30,6 +30,8 @@ func RPCAuthPolicyForMethod(fullMethod string) (*MethodAuthPolicy, error) {
 		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}}, nil
 	case "/cluster.ClusterService/GetDiskUsage":
 		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}}, nil
+	case "/cluster.ClusterService/GetDataVolumeBreakdown":
+		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}}, nil
 	case "/cluster.ClusterService/GetNodeTime":
 		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}}, nil
 	case "/cluster.ClusterService/TransferLeadership":
@@ -48,6 +50,12 @@ func RPCAuthPolicyForMethod(fullMethod string) (*MethodAuthPolicy, error) {
 		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}}, nil
 	case "/cluster.ClusterService/Backup":
 		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}}, nil
+	case "/cluster.ClusterService/StartBackup":
+		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}}, nil
+	case "/cluster.ClusterService/GetBackupStatus":
+		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}}, nil
+	case "/cluster.ClusterService/ListBackupHistory":
+		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}}, nil
 	case "/cluster.ClusterService/IncrementalBackup":
 		return &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}}, nil
 	case "/cluster.ClusterService/ListQueryCheckpoints":
@@ -141,6 +149,7 @@ func AllRPCAuthPolicies() map[string]*MethodAuthPolicy {
 		"/cluster.ClusterService/EndDrain":                   &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}},
 		"/cluster.ClusterService/GetDrainStatus":             &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}},
 		"/cluster.ClusterService/GetDiskUsage":               &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}},
+		"/cluster.ClusterService/GetDataVolumeBreakdown":     &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}},
 		"/cluster.ClusterService/GetNodeTime":                &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}},
 		"/cluster.ClusterService/TransferLeadership":         &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}},
 		"/cluster.ClusterService/AddLearner":                 &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}},
@@ -150,6 +159,9 @@ func AllRPCAuthPolicies() map[string]*MethodAuthPolicy {
 		"/cluster.ClusterService/CompactSecondary":           &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}},
 		"/cluster.ClusterService/CreateCheckpoint":           &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}},
 		"/cluster.ClusterService/Backup":                     &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}},
+		"/cluster.ClusterService/StartBackup":                &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}},
+		"/cluster.ClusterService/GetBackupStatus":            &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}},
+		"/cluster.ClusterService/ListBackupHistory":          &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}},
 		"/cluster.ClusterService/IncrementalBackup":          &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_WRITE}},
 		"/cluster.ClusterService/ListQueryCheckpoints":       &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}},
 		"/cluster.ClusterService/GetQueryCheckpointInfo":     &MethodAuthPolicy{Policy: &MethodAuthPolicy_FixedScope{FixedScope: AuthScope_AUTH_SCOPE_CLUSTER_READ}},

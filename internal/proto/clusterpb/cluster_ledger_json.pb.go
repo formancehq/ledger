@@ -280,6 +280,55 @@ func (x *DiskUsage) MarshalJSON() ([]byte, error) {
 	})
 }
 
+func (x *GetDataVolumeBreakdownRequest) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+	}{})
+}
+
+func (x *DataVolumeCategory) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		Name           string `json:"name"`
+		AllocatedBytes uint64 `json:"allocatedBytes"`
+	}{
+		Name:           x.Name,
+		AllocatedBytes: x.AllocatedBytes,
+	})
+}
+
+func (x *DataVolumeBreakdown) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		NodeId                  uint64 `json:"nodeId"`
+		DataDir                 string `json:"dataDir"`
+		DataVolume              any    `json:"dataVolume,omitempty,omitzero"`
+		Categories              any    `json:"categories"`
+		ScannedAllocatedBytes   uint64 `json:"scannedAllocatedBytes"`
+		SharedInodes            uint64 `json:"sharedInodes"`
+		Complete                bool   `json:"complete"`
+		Errors                  any    `json:"errors"`
+		ReadIndexOutsideDataDir bool   `json:"readIndexOutsideDataDir"`
+	}{
+		NodeId:     x.NodeId,
+		DataDir:    x.DataDir,
+		DataVolume: x.DataVolume,
+		Categories: func() any {
+			if x.Categories == nil {
+				return []any{}
+			}
+			return x.Categories
+		}(),
+		ScannedAllocatedBytes: x.ScannedAllocatedBytes,
+		SharedInodes:          x.SharedInodes,
+		Complete:              x.Complete,
+		Errors: func() any {
+			if x.Errors == nil {
+				return []any{}
+			}
+			return x.Errors
+		}(),
+		ReadIndexOutsideDataDir: x.ReadIndexOutsideDataDir,
+	})
+}
+
 func (x *AddLearnerRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
 		NodeId         uint64 `json:"nodeId"`
@@ -343,6 +392,101 @@ func (x *BackupRequest) MarshalJSON() ([]byte, error) {
 		BasePath: x.BasePath,
 		BucketId: x.BucketId,
 		Storage:  x.Storage,
+	})
+}
+
+func (x *StartBackupResponse) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		JobId                 uint64 `json:"jobId"`
+		StartedAtAppliedIndex uint64 `json:"startedAtAppliedIndex"`
+	}{
+		JobId:                 x.JobId,
+		StartedAtAppliedIndex: x.StartedAtAppliedIndex,
+	})
+}
+
+func (x *GetBackupStatusRequest) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		StartedAtAppliedIndex uint64 `json:"startedAtAppliedIndex"`
+	}{
+		StartedAtAppliedIndex: x.StartedAtAppliedIndex,
+	})
+}
+
+func (x *GetBackupStatusResponse) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		Entry any `json:"entry,omitempty,omitzero"`
+	}{
+		Entry: x.Entry,
+	})
+}
+
+func (x *ListBackupHistoryRequest) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		Limit uint32 `json:"limit"`
+	}{
+		Limit: x.Limit,
+	})
+}
+
+func (x *ListBackupHistoryResponse) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		Entries any `json:"entries"`
+	}{
+		Entries: func() any {
+			if x.Entries == nil {
+				return []any{}
+			}
+			return x.Entries
+		}(),
+	})
+}
+
+func (x *BackupHistoryEntry) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(struct {
+		JobId                   uint64 `json:"jobId"`
+		BucketId                string `json:"bucketId"`
+		ExecutorNodeId          uint64 `json:"executorNodeId"`
+		Status                  string `json:"status"`
+		FailureMessage          string `json:"failureMessage"`
+		StartedAtAppliedIndex   uint64 `json:"startedAtAppliedIndex"`
+		CompletedAtAppliedIndex uint64 `json:"completedAtAppliedIndex"`
+		FilesUploaded           uint64 `json:"filesUploaded"`
+		TotalFiles              uint64 `json:"totalFiles"`
+		SstFiles                uint64 `json:"sstFiles"`
+		SstFilesUploaded        uint64 `json:"sstFilesUploaded"`
+		TotalBytes              int64  `json:"totalBytes"`
+		BytesUploaded           int64  `json:"bytesUploaded"`
+		SstBytes                int64  `json:"sstBytes"`
+		SstBytesUploaded        int64  `json:"sstBytesUploaded"`
+		LastLogSequence         uint64 `json:"lastLogSequence"`
+		LastAuditSequence       uint64 `json:"lastAuditSequence"`
+		LastAppliedIndex        uint64 `json:"lastAppliedIndex"`
+		SegmentsUploaded        uint64 `json:"segmentsUploaded"`
+		Kind                    string `json:"kind"`
+		DurationMs              int64  `json:"durationMs"`
+	}{
+		JobId:                   x.JobId,
+		BucketId:                x.BucketId,
+		ExecutorNodeId:          x.ExecutorNodeId,
+		Status:                  x.Status,
+		FailureMessage:          x.FailureMessage,
+		StartedAtAppliedIndex:   x.StartedAtAppliedIndex,
+		CompletedAtAppliedIndex: x.CompletedAtAppliedIndex,
+		FilesUploaded:           x.FilesUploaded,
+		TotalFiles:              x.TotalFiles,
+		SstFiles:                x.SstFiles,
+		SstFilesUploaded:        x.SstFilesUploaded,
+		TotalBytes:              x.TotalBytes,
+		BytesUploaded:           x.BytesUploaded,
+		SstBytes:                x.SstBytes,
+		SstBytesUploaded:        x.SstBytesUploaded,
+		LastLogSequence:         x.LastLogSequence,
+		LastAuditSequence:       x.LastAuditSequence,
+		LastAppliedIndex:        x.LastAppliedIndex,
+		SegmentsUploaded:        x.SegmentsUploaded,
+		Kind:                    x.Kind,
+		DurationMs:              x.DurationMs,
 	})
 }
 

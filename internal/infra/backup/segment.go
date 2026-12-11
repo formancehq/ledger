@@ -22,11 +22,6 @@ func CheckpointPrefix(bucketID string) string {
 	return bucketID + "/data/"
 }
 
-// ExportPrefix returns the key prefix shared by every export segment.
-func ExportPrefix(bucketID string) string {
-	return bucketID + "/exports/"
-}
-
 // Pruning is a delete-by-listing: it lists a root and removes what the current
 // manifest does not reference. An object-store listing by prefix also returns
 // the objects of any OTHER backup chain whose own bucketID nests under this
@@ -36,17 +31,13 @@ func ExportPrefix(bucketID string) string {
 // included.
 //
 // So a prune never deletes "whatever the listing returned". It deletes only
-// keys this chain's own writers could have produced, recognised below. Both
-// recognisers require a single path segment under the root, which is what the
-// checkpoint writer and the legacy export writer emitted; anything deeper
-// belongs to a nested chain.
+// keys this chain's own writers could have produced, recognised below. The
+// recogniser requires a single path segment under the root, which is what the
+// checkpoint writer emits; anything deeper belongs to a nested chain.
 
 // sha256HexLen is the length of the hex-encoded sha256 CheckpointFileKey
 // appends to every checkpoint object key.
 const sha256HexLen = 64
-
-// exportSegmentExt is the suffix of legacy export objects eligible for cleanup.
-const exportSegmentExt = ".bin"
 
 // ownsCheckpointKey reports whether key is one CheckpointFileKey could have
 // written for bucketID: one path segment under the checkpoint root, ending in
@@ -71,17 +62,6 @@ func checkpointKeyHash(key string) (string, bool) {
 	}
 
 	return key[dot+1:], true
-}
-
-// ownsExportKey reports whether key has the legacy export shape for bucketID:
-// one path segment under the export root with the .bin suffix.
-func ownsExportKey(bucketID, key string) bool {
-	name, found := strings.CutPrefix(key, ExportPrefix(bucketID))
-	if !found || strings.Contains(name, "/") {
-		return false
-	}
-
-	return strings.HasSuffix(name, exportSegmentExt)
 }
 
 // isLowerHex reports whether s is exactly n lower-case hex digits, the shape

@@ -857,6 +857,9 @@ func (fsm *Machine) CommitPreparedBatch(ctx context.Context, pb *PreparedBatch) 
 	if err != nil {
 		return fmt.Errorf("committing batch: %w", err)
 	}
+	// Terminal backup history is durable now. Until this point status readers
+	// use the in-memory precommit projection left by BackupJobsState.terminate.
+	fsm.Registry.BackupJobs.ClearCommittedTerminalJobs(pb.lastAppliedIndex)
 
 	pb.batch = nil // committed, prevent double-close
 	if pb.bloomReplacement {
@@ -1459,6 +1462,11 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 				return nil, fmt.Errorf("applying unified cluster configuration: %w", err)
 			}
 		}
+		if limit := fsm.backupHistoryLimit(); limit != 0 {
+			if err := fsm.Registry.BackupJobs.PruneHistory(batch, limit); err != nil {
+				return nil, err
+			}
+		}
 
 		return result, nil
 	}
@@ -1481,15 +1489,17 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 			}, nil
 		}
 
-		// Backup lifecycle handlers (BackupOrder / IncrementalBackupOrder)
+		// Backup lifecycle handlers (BackupOrder)
 		// surface per-job rejections (ErrBackupInProgress, ErrBackupJobNotFound,
-		// ErrBackupJobIDCollision) as the typed sentinels. The caller wants
+		// ErrBackupJobIDCollision, ErrBackupPublicationMustBeFenced) as typed
+		// sentinels. The caller wants
 		// these back as proposal-level errors (so the orchestrator can decide
 		// whether to retry, abort, etc.) — same model as planInvariantFailure
 		// above. Anything else returned from a TU handler is FSM-fatal.
 		if errors.Is(err, ErrBackupInProgress) ||
 			errors.Is(err, ErrBackupJobIDCollision) ||
-			errors.Is(err, ErrBackupJobNotFound) {
+			errors.Is(err, ErrBackupJobNotFound) ||
+			errors.Is(err, ErrBackupPublicationMustBeFenced) {
 			return &ApplyResult{
 				ProposalID: proposal.GetId(),
 				Error:      err,

@@ -3,32 +3,34 @@
 ## Overview
 
 Each backup publishes a complete, content-deduplicated Pebble checkpoint to S3
-or Azure Blob Storage. The leader flushes the Pebble memtables, creates a
-checkpoint with `WithFlushedWAL`, hashes every file in its directory, uploads
-missing content-addressed objects, publishes one manifest, and then prunes
-objects no longer referenced by that manifest. This includes any Pebble WAL
-files in the checkpoint; the Raft WAL is not a backup artifact.
+or Azure Blob Storage. The selected executor flushes Pebble memtables, creates
+a checkpoint with `WithFlushedWAL`, uploads missing content-addressed objects,
+and publishes one manifest. S3 and Azure prefer the node that produced the previous checkpoint.
+The cluster-wide Raft inventory then
+reuses SHA-256 digests for unchanged SSTs from that
+node's current storage incarnation. After its first backup, that node also
+computes hashes of newly completed SSTs in the background. A missing or
+untrusted prehash falls back to hashing during backup; mutable files are always
+hashed. S3 and Azure publication is conditional and does not prune
+unreferenced objects.
+A checkpoint includes any required
+Pebble WAL files; the Raft WAL is not a backup artifact.
 
 A transaction confirmed before the backup's capture point is present in the
 checkpoint, whether in an SST or its Pebble WAL. Transactions concurrent with
 capture may be included or left for the next backup. Restore uses the latest
-checkpoint directly; it does not replay incremental export segments. A manifest
-with old incremental exports is rejected before staging is activated. Create a
-new checkpoint backup with the new binary before relying on that destination.
-This is the maintainer-approved RC artifact exception in
-[the upgrade policy](./upgrades.md#release-requirement-from-v300-rc1). Keep the
-source volumes through the upgrade, run a new checkpoint backup immediately
-after the target starts, and verify restore from that backup before treating
-the destination as protected. If the source volumes are lost before the new
-checkpoint is published, the target binary cannot recover the committed
-post-checkpoint delta from the old incremental artifact. No automatic
-conversion of that artifact exists.
+checkpoint directly. The manifest must carry `formatVersion: 1`; previous
+backup formats are rejected before staging is activated. Start a new backup
+chain in a new destination namespace after the RC.7 storage break. Old
+object-store artifacts cannot be restored or used as an incremental base by
+this binary. See [the upgrade policy](./upgrades.md#release-requirement-from-v300-rc1).
 
 The published `IncrementalBackup` RPC and the hidden
-`ledgerctl store incremental-backup` command remain compatibility aliases: they
-create a full checkpoint. The RPC reports zero legacy exported segments; the
-CLI prints the normal checkpoint result. New clients should call `Backup` /
-`ledgerctl store backup`.
+`ledgerctl store incremental-backup` command remain API aliases: they
+create a full checkpoint. The RPC reports zero exported segments; the
+CLI prints the normal checkpoint result. New clients should call `StartBackup`
+and poll `GetBackupStatus`; `ledgerctl store backup` does this automatically
+when given `--sync`.
 
 For topology and region-loss behavior, see
 [Availability and Disaster Recovery](./availability-and-recovery.md).
@@ -99,7 +101,7 @@ schedule cursors; the first scheduled checkpoint runs immediately. Ledger data
 and the current object-store checkpoint are separate from these Kubernetes
 resources.
 
-#### S3 credentials for operator backups
+#### Object-store credentials for operator backups
 
 EN-2060 requires reusable S3 credentials to stay out of ordinary `Backup`,
 `BackupRun`, Job and Pod resources. For static authentication, provision an
@@ -128,6 +130,11 @@ storage flags and sends them in the backup RPC. The S3
 values are absent from shell text and process arguments. Use the normal TLS
 configuration to protect the RPC transport.
 
+The leader seals explicit S3 or Azure credentials before proposing the Raft
+Start order so an assigned follower, or a successor reconciling a publication,
+can use them. Raft log entries and active backup state contain ciphertext.
+Terminal job history omits the envelope.
+
 If a referenced Secret or key is missing, Kubernetes cannot start the container;
 credential delivery does not silently fall back to ambient authentication. The
 operator may report the run as Running while the Pod awaits its required inputs;
@@ -140,6 +147,15 @@ The Job's ServiceAccount is still inherited from the Cluster, but ambient AWS
 credentials in the Job are not forwarded by the backup RPC. Before the first RC, this CRD
 replaces the former literal `s3AccessKeyId` and `s3SecretAccessKey` fields; update
 Backup manifests to use the references when upgrading the operator and CRDs.
+
+For Azure, set `driver: azure`, `azure.accountName`, and `azure.container` in
+the Backup destination. The Backup CRD rejects `driver: azure` without the
+`azure` block before a BackupRun or Job can be scheduled. An optional
+`azure.endpoint` selects a non-default Blob service URL. `azureAccountKeyFrom`
+names a Secret key; the Job receives it as
+`LEDGERCTL_AZURE_ACCOUNT_KEY` without placing its value in the resource or
+command arguments. Without that reference, the Ledger server and selected
+follower must have working `DefaultAzureCredential` configuration.
 
 Each `BackupRun` uses one deterministic Job name and a controller owner reference
 bound to the run UID. To keep a run attached to its actual outcome (EN-2001), the
@@ -210,9 +226,47 @@ for failure ordering and status field semantics.
 
 ### Long-Term Retention
 
+`ClusterService.ListBackupHistory` returns recent terminal jobs, newest first,
+with success or failure, backup kind, executor node, applied indexes, file, SST,
+and segment counts,
+and total and newly uploaded bytes. It omits credentials and manifest contents.
+Use `ledgerctl backup list` for the table or `ledgerctl backup list --json`
+for the complete recorded entries. `--limit N` restricts the result.
+Request `limit=0` for all retained entries; a larger limit is capped at the
+committed retention limit. Byte totals cover checkpoint files, not object-store
+metadata or older unreferenced objects.
+`ClusterService.GetBackupStatus` also returns active jobs by their Raft Start
+index. Active jobs report `running` or `publishing`; terminal jobs report
+`complete` or `failed`, with their final counters and error. The RPC does not
+report a percentage or intermediate byte count. Terminal status remains
+available only while the job is retained in history.
+The deprecated incremental RPC creates a full checkpoint, so its checkpoint
+and SST counters have the same meaning as a `Backup` run.
+`--backup-history-limit` defaults to 100 entries across all destinations. The
+leader copies this desired value into `ClusterPolicy`; raise
+`--cluster-policy-revision` when changing the limit. With the Kubernetes
+Operator, set `Cluster.spec.backupHistoryLimit` and increase
+`Cluster.spec.clusterPolicyRevision` in the same update.
+Every node prunes the
+oldest entries at the same Raft apply position. A policy from an earlier
+release with no limit uses 100. This history is cluster-local technical state
+and is cleared by cross-cluster restore. It is separate from Kubernetes
+`BackupRun` history and from object-store restore points.
+
+Credential-bearing S3 and Azure backups require the same
+`--backup-credentials-key` (or `BACKUP_CREDENTIALS_KEY`) on all nodes. The
+operator creates and injects a stable per-cluster Secret. Keep a secure copy of
+that Secret before replacing the cluster: restoring a Raft checkpoint with an
+active encrypted backup job requires the original key to finish or reconcile
+that job. The key is not stored in the backup artifact. A backup with explicit
+credentials fails if the key is absent.
+
 One destination namespace (backend plus `bucket-id`) has one current restorable
-checkpoint. Each successful run replaces its manifest and prunes unreferenced
-objects after publication. Kubernetes `BackupRun` history limits retain only
+checkpoint. Each successful run replaces its manifest. S3 may retain
+unreferenced objects from prior or failed backups; monitor storage growth and
+apply an explicit retention policy only after accounting for active manifests.
+Azure also retains unreferenced objects.
+Kubernetes `BackupRun` history limits retain only
 execution records, not object-store restore points. For historical points, use
 separate `bucket-id` namespaces or an archive/versioning procedure that retains
 a complete manifest and every referenced object. The scheduled Backup has a
@@ -236,6 +290,12 @@ ledgerctl store backup --driver s3 --s3-bucket my-bucket --s3-endpoint http://mi
 
 # Backup to Azure Blob Storage
 ledgerctl store backup --driver azure --azure-account-name myaccount --azure-account-key <key> --azure-container backups
+
+# Inspect the ID returned by a previous backup command
+ledgerctl backup status <backup-id>
+
+# Wait for completion from the CLI
+ledgerctl store backup --driver s3 --s3-bucket my-bucket --sync
 ```
 
 | Flag | Default | Description |
@@ -250,34 +310,53 @@ ledgerctl store backup --driver azure --azure-account-name myaccount --azure-acc
 | `--azure-account-name` | | Azure storage account name (required when `driver=azure`) |
 | `--azure-account-key` | | Azure storage account key (omit to use `DefaultAzureCredential`) |
 | `--azure-container` | | Azure Blob Storage container name (required when `driver=azure`) |
+| `--sync` | `false` | Poll the job status until completion |
+| `--timeout` | `100s` | Time allowed for Start or synchronous polling; the server job continues after a client timeout |
 | `--azure-endpoint` | | Custom Azure endpoint (for Azurite) |
-| `--timeout` | `1000s` | Request timeout |
 
 ### How It Works
 
-The `store backup` command calls the `ClusterService.Backup` gRPC RPC (unary). If connected to a follower, the request is transparently forwarded to the leader.
+By default, `store backup` calls `ClusterService.StartBackup` and returns the
+backup ID after the Start order commits. A successful command exit means the
+job started; use `ledgerctl backup status <backup-id>` to check its outcome.
+With `--sync`, the CLI polls `ClusterService.GetBackupStatus` until the job
+completes or fails. The `--timeout` flag limits the CLI call and polling; a
+timeout does not cancel the server job. A follower forwards these RPCs to the
+leader.
 
 #### Step 1: Direct Pebble Checkpoint
 
-The leader flushes memtables, then creates a **temporary Pebble checkpoint** — a point-in-time filesystem snapshot using hardlinks. Because boundaries (nextTransactionId, nextLogId per ledger) are written to Pebble on every committed entry, the checkpoint is immediately consistent without requiring Raft consensus or FSM gating. Backup does not block writes.
+The selected executor flushes memtables, then creates a **temporary Pebble checkpoint** — a point-in-time filesystem snapshot using hardlinks. Because boundaries (nextTransactionId, nextLogId per ledger) are written to Pebble on every committed entry, the checkpoint is immediately consistent without gating writes. Backup does not block writes.
 
-#### Step 2: Diff Against Previous Manifest
+#### Step 2: Identify checkpoint objects
 
-The backup reads the previous manifest from storage (if any) and computes a diff:
-- **New/changed content**: Every checkpoint file is hashed; content-addressed objects absent from storage are uploaded.
-- **Stale objects**: Objects absent from the new manifest are deleted only after that manifest is published.
+The coordinator reads the last published manifest reference and ETag from Raft,
+then loads and verifies the referenced
+object. For an existing destination without a Raft record, it reads the current
+manifest from object storage. The executor lists every checkpoint file and
+hashes mutable files. A matching node-local SST filename and size can reuse
+its Raft-recorded hash only when the store incarnation matches. It lists destination
+objects; a cached hash whose object is missing is recomputed before upload.
 
 SSTs are immutable, but files such as Pebble MANIFEST can grow under the same name. Name and size alone are not valid content identities.
 
 #### Step 3: Upload and Manifest
 
-New files are uploaded to the storage backend. A manifest JSON file is written last (for atomicity).
+New files are uploaded to the storage backend. S3 and Azure executors,
+whether local or on a follower, write a
+content-addressed prepared manifest and a small job-specific result with its
+key, size, and SHA-256 to object storage. The leader commits a Raft publication
+intent, conditionally replaces the manifest, reads back its ETag, and commits
+completion. On failover, the new leader completes a matching publication or
+fences the previous writer before releasing the job. A temporary object-store
+error during this reconciliation leaves the destination busy and is retried by
+cleanup.
 
 **File**: `internal/infra/backup/manager.go` — `RunBackup()`
 
 #### Cleanup
 
-The temporary checkpoint is removed from the leader's filesystem after the backup completes.
+The temporary checkpoint is removed from the executor's filesystem after the backup completes.
 
 ### Backup Preparation on Restore
 
@@ -313,7 +392,7 @@ The backup is a complete Pebble database that contains:
 | History | `0x04` | Transaction logs (`{0x04, 0x01}`), audit entries (`{0x04, 0x02}`) |
 | Idempotency | `0x05` | Idempotency keys |
 | Global | `0x06` | Retained business and governance state: last applied timestamp, signing keys/config, sink config/cursors/status, replicated cluster config and policy, query checkpoints |
-| Cluster transient | `0x07` | Backup jobs, removed on cross-cluster restore |
+| Cluster transient | `0x07` | Backup jobs and publication references scoped to each destination; removed on cross-cluster restore |
 | Cluster persistent | `0x08` | Source applied index, node/cluster identity, Raft members and removal tombstones, Bloom blocks; removed on cross-cluster restore except for the rewritten genesis boundary |
 
 This pre-RC change altered the physical Pebble layout. An older development store is rejected
@@ -328,21 +407,31 @@ sequenceDiagram
     participant Client as ledgerctl
     participant Follower as Follower Node
     participant Leader as Raft Leader
+    participant Raft
+    participant Executor as Selected Executor
     participant Pebble
-    participant Storage as S3
+    participant Storage as Object Storage
 
-    Client->>Follower: Backup RPC
+    Client->>Follower: StartBackup RPC
     Follower->>Leader: Forward to leader
 
-    Leader->>Pebble: Flush memtables and create a temporary checkpoint
-    Leader->>Storage: Read previous manifest
-    Leader->>Leader: Hash all checkpoint files and find missing object keys
-    Leader->>Storage: Upload missing content-addressed files
-    Leader->>Storage: Write updated manifest
-    Leader->>Storage: Prune unreferenced objects
-    Leader->>Pebble: Remove temporary checkpoint
+    Leader->>Raft: Read destination record and choose executor
+    Leader->>Raft: Start backup job
+    Leader-->>Client: Backup ID (Start applied index)
+    Raft-->>Executor: Applied Start order
+    Executor->>Pebble: Flush and create temporary checkpoint
+    Executor->>Raft: Read own SST inventory
+    Executor->>Storage: List and upload missing checkpoint objects
+    Executor->>Storage: Write prepared manifest and result reference
+    Executor-->>Leader: Result available
+    Leader->>Raft: Commit publication intent
+    Leader->>Storage: Conditionally replace manifest
+    Leader->>Storage: Read back manifest and ETag
+    Leader->>Raft: Complete job and update inventory
+    Executor->>Pebble: Remove temporary checkpoint
 
-    Leader->>Client: Response (files uploaded, deleted, total, duration)
+    Client->>Leader: GetBackupStatus RPC (optional polling)
+    Leader-->>Client: Active phase or terminal result
 ```
 
 ---
@@ -350,7 +439,7 @@ sequenceDiagram
 ## Deprecated incremental entry points
 
 `ClusterService.IncrementalBackup` remains on the published wire surface but
-runs the same checkpoint path as `ClusterService.Backup`. Its legacy export
+runs the same checkpoint path as `ClusterService.Backup`. Its export
 counters are zero. `ledgerctl store incremental-backup` is a hidden alias of
 `store backup` and prints the normal checkpoint result. The operator no longer
 schedules incremental runs.
@@ -521,10 +610,10 @@ After finalize, the server stays running but refuses new uploads. Restart withou
 ### Data Flow
 
 ```
-Client                       Restore Server                    Disk / S3
+Client                       Restore Server                    Disk / Object Store
   |                               |                               |
   |--- StartDownloadBackup ------>|                               |
-  |    (S3 params)                |--- spawn job goroutine        |
+  |    (provider params)          |--- spawn job goroutine        |
   |<-- {jobId} -------------------|                               |
   |                               |--- parallel Download (N) ---->|
   |--- GetDownloadStatus -------->|    {dataDir}/restore-staging/ |
@@ -581,7 +670,7 @@ ledgerctl store bootstrap --driver s3 --s3-bucket my-bucket --s3-region us-east-
 ### How It Works
 
 1. **Fresh directory guard**: Rejects a `RESTORED` marker, live database or incompatible checkpoint layout. A lone unmarked `checkpoints/0` from interrupted finalization is reclaimed before downloading.
-2. **Download**: Reads the manifest from the configured backend, creates or opens the selected data directory, then inspects `restore-staging/` with rooted `Lstat`. An existing symlink (even to a target inside the data directory) or non-directory is rejected. Any old real staging directory is removed through the data-directory root before a fresh directory is created and opened. Downloads checkpoint files sequentially through a filesystem root opened on staging. Each manifest filename is converted from slash-separated form and must be lexically local before parent creation, object lookup or file creation for that entry. Rooted parent and file creation reject symlink escapes. Each checkpoint file is verified against its manifest size and the sha256 in its object key; a mismatch aborts bootstrap and names the file. An export-only manifest is rejected before staging.
+2. **Download**: Reads the versioned manifest from the configured backend, creates or opens the selected data directory, then inspects `restore-staging/` with rooted `Lstat`. An existing symlink (even to a target inside the data directory) or non-directory is rejected. Any old real staging directory is removed through the data-directory root before a fresh directory is created and opened. Downloads checkpoint files sequentially through a filesystem root opened on staging. Each manifest filename is converted from slash-separated form and must be lexically local before parent creation, object lookup or file creation for that entry. Rooted parent and file creation reject symlink escapes. Each checkpoint file is verified against its manifest size and the sha256 in its object key; a mismatch aborts bootstrap and names the file. An unversioned manifest or a manifest without checkpoint files is rejected before staging.
 3. **Preview**: Opens the staging as a read-only Pebble database, requires a readable source persisted config, reads metadata (last applied index, timestamp, ledger list), and displays a summary table. This structural check does not verify audit or business integrity.
 4. **Confirm**: Unless `--yes` is set, prompts for user confirmation.
 5. **Prepare**: Clears source cluster identity, peers, backup jobs and cache; drops persisted Bloom blocks; and writes the checkpoint's applied index back as the destination genesis boundary (the restored genesis' WAL-snapshot index). Global business and governance state and the attribute zone remain intact.
@@ -702,7 +791,7 @@ The `RESTORED` file is a JSON file written to the data directory during `Finaliz
 | Guarantee | Mechanism |
 |-----------|-----------|
 | **Consistent snapshot** | Backup checkpoint is created as a direct Pebble checkpoint. Boundaries are always up-to-date in Pebble (written on every commit), so the checkpoint is consistent without Raft consensus or FSM gating. |
-| **Content deduplication** | Every checkpoint file is hashed; identical content is reused, and unreferenced objects are pruned after manifest publication. |
+| **Content deduplication** | Every checkpoint file is hashed; identical content is reused. Filesystem backup prunes unreferenced checkpoint objects after publication; S3 and Azure keep them pending a retention design. |
 | **Self-contained on restore** | During restore finalize, the applied index is preserved as the genesis boundary and persisted config and bloom blocks are reset (Global-zone); the attribute zone is preserved byte-for-byte. The new log's index space starts at the boundary; nothing depends on the original cluster's later Raft indices. |
 | **Checkpoint transfer integrity** | Manifest paths are confined to staging; each downloaded file must match its declared size and content-addressed SHA-256. These checks do not authenticate a coordinated rewrite of manifest and objects or verify business state. |
 | **Fresh directory required** | Restore mode refuses to start if existing checkpoints are found in `checkpoints/`, preventing accidental overwrites. |

@@ -392,6 +392,7 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		BloomLedgerMetadata         any    `json:"bloomLedgerMetadata,omitempty,omitzero"`
 		BloomPreparedQueries        any    `json:"bloomPreparedQueries,omitempty,omitzero"`
 		BloomIndexes                any    `json:"bloomIndexes,omitempty,omitzero"`
+		BackupHistoryLimit          uint64 `json:"backupHistoryLimit"`
 	}{
 		Revision:                    x.Revision,
 		IdempotencyTtlMicros:        x.IdempotencyTtlMicros,
@@ -431,6 +432,7 @@ func (x *ClusterPolicy) MarshalJSON() ([]byte, error) {
 		BloomLedgerMetadata:  x.BloomLedgerMetadata,
 		BloomPreparedQueries: x.BloomPreparedQueries,
 		BloomIndexes:         x.BloomIndexes,
+		BackupHistoryLimit:   x.BackupHistoryLimit,
 	})
 }
 

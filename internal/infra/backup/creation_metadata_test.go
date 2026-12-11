@@ -100,7 +100,6 @@ func TestBackup_CreateLedgerMetadataSecondCheckpointParity(t *testing.T) {
 			require.Positive(t, second.LastLogSequence)
 			manifest, err := ReadManifest(t.Context(), storage, ManifestKey("bucket"))
 			require.NoError(t, err)
-			require.Empty(t, manifest.Exports)
 			dst := restoreAuditKeyCheckpoint(t, storage, manifest)
 			dstAttrs := attributes.New()
 			require.Equal(t, readCreationLedger(t, store, attrs, "prefix"), readCreationLedger(t, dst, dstAttrs, "prefix"))

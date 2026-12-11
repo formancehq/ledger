@@ -28,19 +28,18 @@ backup.
 ## Publication and restore
 
 The backup enumerates and hashes every checkpoint file, uploads objects absent
-from the content-addressed destination, publishes one manifest with the new
-checkpoint and sequence metadata, then prunes unreferenced objects. The manifest
-write is the publication boundary: an incomplete upload must leave the prior
-manifest restorable. A failed prune may leave harmless orphans for a retry.
+from the content-addressed destination, then publishes one `formatVersion: 1`
+manifest with the new checkpoint and sequence metadata. Object-store
+publication uses a Raft intent and a conditional manifest write; it does not
+prune unreferenced objects. Filesystem backup prunes checkpoint objects after
+publication. The manifest write is the publication boundary: an incomplete
+upload must leave the prior manifest restorable.
 
-Both gRPC restore and offline bootstrap require checkpoint files and reject old
-manifests with export segments or a separate cluster policy override. The user
-must create a new checkpoint backup with the updated binary before restoring
-from that destination. Compatibility with the old backup artifact is deliberately
-not maintained during the RC; persisted Ledger and Raft data retain their normal
-upgrade requirements. This is the narrow maintainer-approved PR #2600 artifact
-exception: loss of the source before a new checkpoint is published leaves the
-old artifact's post-checkpoint delta unrecoverable by the target binary.
+Both gRPC restore and offline bootstrap require checkpoint files and
+`formatVersion: 1`. They reject all earlier backup formats. Start a new backup
+chain in a new destination namespace after the approved RC.7 storage break;
+the old artifact cannot be migrated by this binary. Old incremental Raft
+backup orders are likewise unsupported.
 
 `PrepareForBackup` discards source cluster-local state after the download and
 before activation. The audit secret remains with the chain. Source Raft applied

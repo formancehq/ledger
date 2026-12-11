@@ -2,14 +2,20 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/agent-cache-contract"
 if [[ -z "${VALIDATION_RUN_DIR:-}" ]]; then
     exec bash "$SCRIPT_DIR/agent-validation-env" --ephemeral bash "$0" "$@"
 fi
 
 # Keep the baseline and the full test suite in the same pinned toolchain.
 if [[ "${LEDGER_AGENT_CHECK_IN_NIX:-}" != "1" ]]; then
-    exec env -u GOROOT nix develop --command \
-        env LEDGER_AGENT_CHECK_IN_NIX=1 TMPDIR="$TMPDIR" bash "$0" "$@"
+    repo_root=$(git rev-parse --show-toplevel)
+    if current_nix_shell_matches_lock "$repo_root"; then
+        export LEDGER_AGENT_CHECK_IN_NIX=1
+    else
+        exec env -u GOROOT nix develop --command \
+            env LEDGER_AGENT_CHECK_IN_NIX=1 TMPDIR="$TMPDIR" bash "$0" "$@"
+    fi
 fi
 
 unset GOROOT || true
