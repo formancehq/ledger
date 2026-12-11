@@ -102,7 +102,6 @@ func TestAuditKeyCheckpointRestoreAcrossClusterIDs(t *testing.T) {
 	require.Equal(t, uint64(2), second.LastAuditSequence)
 	manifest, err := ReadManifest(ctx, storage, ManifestKey("cluster-a"))
 	require.NoError(t, err)
-	require.Empty(t, manifest.Exports)
 
 	restored := restoreAuditKeyCheckpoint(t, storage, manifest)
 	for seq := uint64(1); seq <= 2; seq++ {

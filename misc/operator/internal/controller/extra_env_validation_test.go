@@ -20,6 +20,7 @@ func TestValidateExtraEnv(t *testing.T) {
 		{name: "core", env: []corev1.EnvVar{{Name: "DEBUG"}}, want: "DEBUG"},
 		{name: "policy", env: []corev1.EnvVar{{Name: "IDEMPOTENCY_TTL"}}, setup: func(t *testing.T, c *ledgerv1alpha1.Cluster) { c.Spec.IdempotencyTTL = "1h" }, want: "IDEMPOTENCY_TTL"},
 		{name: "revision", env: []corev1.EnvVar{{Name: "CLUSTER_POLICY_REVISION"}}, setup: func(t *testing.T, c *ledgerv1alpha1.Cluster) { v := int64(2); c.Spec.ClusterPolicyRevision = &v }, want: "CLUSTER_POLICY_REVISION"},
+		{name: "backup history limit", env: []corev1.EnvVar{{Name: "BACKUP_HISTORY_LIMIT"}}, setup: func(t *testing.T, c *ledgerv1alpha1.Cluster) { v := int64(200); c.Spec.BackupHistoryLimit = &v }, want: "BACKUP_HISTORY_LIMIT"},
 		{name: "optional absent", env: []corev1.EnvVar{{Name: "CLUSTER_POLICY_REVISION"}}},
 		{name: "monitoring", env: []corev1.EnvVar{{Name: "OTEL_RESOURCE_ATTRIBUTES"}}, want: "OTEL_RESOURCE_ATTRIBUTES"},
 		{name: "tls transition", env: []corev1.EnvVar{{Name: "LEDGERCTL_INSECURE"}}, want: "LEDGERCTL_INSECURE"},

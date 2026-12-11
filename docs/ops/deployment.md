@@ -225,8 +225,13 @@ spec:
 The operator creates and manages all sub-resources: StatefulSet, Services, Ingresses, ServiceAccount, PDB, etc.
 
 The WAL and data storage backends are fixed when a `Cluster` is created. Each
-volume may initially use either a PVC or `hostPath`, but changing between them
-or changing an existing `hostPath.path` is rejected by the Cluster CRD,
+volume can normally start with a PVC or `hostPath`. **RC.7 requires PVCs
+for a fresh operator-managed Cluster.** Without a StatefulSet or a Pod already
+running the requested image, the operator cannot determine whether the
+`hostPath` directories contain earlier state. Follow the
+[RC.7 backup cutover procedure](upgrades.md#rc7-backup-cutover).
+
+The Cluster CRD rejects switching backends or changing an existing `hostPath.path`,
 including while a drain is active or alongside an image update. The operator
 also refuses to rewire an existing StatefulSet if an older CRD admitted such an
 update during rollout.
@@ -1252,6 +1257,11 @@ Before opening the WAL, startup validates the persisted `INSTANCE_ID`. If any du
 
 The server persists critical configuration parameters in Pebble under `ZoneClusterPersistent` at key `{0x08, 0x0C}` (`ZoneClusterPersistent`, `SubGlobPersistedConfig`; see the [storage key definitions](../../internal/storage/dal/store.go)) on first boot and validates them on every subsequent boot. This prevents silent data corruption from accidentally changing critical parameters between restarts.
 
+RC.7 writes `storage-schema-version: 4` on fresh volumes. It refuses the
+schema 2 and 3 volumes used by earlier RCs, even when a mutable image tag
+such as `latest` hides the binary change or the operator is bypassed. The
+check cannot be overridden with `--unsafe-skip-config-validation`.
+
 The old Global-zone anchor at `{0x06, 0x0C}` belongs to a prior storage layout. Startup checks for it before reading the current anchor and rejects that layout before persisting first-boot configuration, even with `--unsafe-skip-config-validation`. It is not treated as a missing current configuration.
 
 #### Persisted Parameters
@@ -1471,6 +1481,61 @@ curl http://localhost:9000/cluster/state
 ```
 
 ### Backup
+
+#### Backup node affinity
+
+Backup affinity is available from the first Start on a fresh RC.7 cluster.
+Use the same ambient AWS credential chain on all nodes
+(for example, a pod identity) for follower execution without request credentials.
+Explicit S3 or Azure credentials are encrypted before the Raft Start order and active
+job are written. The operator creates a dedicated per-cluster Secret holding a
+random 32-byte key and injects `BACKUP_CREDENTIALS_KEY` into every Ledger pod,
+including TLS-disabled clusters. Outside the operator, set the same
+`--backup-credentials-key` (64 hex characters) on every node. The server
+rejects credential-bearing backups when the key is missing or malformed.
+Preserve the operator Secret across upgrades and recovery. If the Secret is
+lost while the StatefulSet, its Pods, or its PVCs remain,
+restore the original Secret before reconciling; the operator refuses to
+generate a replacement key for retained cluster state.
+For PVC and hostPath storage, the operator records the key fingerprint on the
+Cluster before creating or updating the workload. An existing Cluster without
+an annotation adopts its current Secret; confirm that this is the original key
+before upgrading, because the operator cannot verify an unrecorded old key.
+Keep that annotation when recovering
+the Cluster. If the workload and Secret disappear, restore the original Secret
+before starting nodes on retained storage. Replacing the Secret with another
+valid key is rejected until the original key is restored; key rotation is not
+supported.
+Older plaintext credential envelopes are unsupported. Azure backups can run on a
+follower. Without an explicit Azure account key, configure working ambient
+Azure authentication on every eligible executor node. The first backup for an
+existing destination runs on the leader and records its node ID; later backups
+prefer that node while it remains available.
+If Raft removes the preferred node, the next backup runs on the leader and
+records it as the new executor. A member that is only unreachable remains the
+preferred node; its backup fails and records the error without a local retry.
+If a remote worker does not report progress for 45 seconds, the leader fails
+that Raft job and returns the error. The next scheduled run can try again.
+Monitor `backup executor selected`, `Backup diff computed`,
+`remote backup prepared`, and `backup completed` logs with
+`executorNodeID`, `filesUploaded`, and `totalFiles` to measure reuse.
+`--backup-history-limit` defaults to 100 terminal jobs. With the Kubernetes
+Operator, set `Cluster.spec.backupHistoryLimit` (minimum 1) and increase
+`Cluster.spec.clusterPolicyRevision` in the same update. When running the server
+directly, change the flag with a higher `--cluster-policy-revision`; the
+committed policy controls deterministic
+pruning on all nodes. Read the bounded summaries through
+`ClusterService.ListBackupHistory` with cluster read access.
+For a cluster that already committed a limit of 1000, increase the policy
+revision when switching to 100. To retain 1000, set that value explicitly in
+the CRD or server flag; keep its desired policy consistent across nodes.
+
+S3 and Azure backup objects are not pruned. Budget object storage for
+superseded checkpoints and orphaned uploads. After the RC.7 fresh-storage
+cutover, rollback to a binary without this backup protocol is unsupported;
+a forward fix is required if the new path fails. Manifests without
+`formatVersion: 1` are rejected by
+the new reader; use a new destination namespace after the storage break.
 
 #### Raft Data Backup
 

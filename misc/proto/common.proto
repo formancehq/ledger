@@ -582,6 +582,9 @@ message ClusterPolicy {
   BloomTypeConfig bloom_ledger_metadata = 26;
   BloomTypeConfig bloom_prepared_queries = 27;
   BloomTypeConfig bloom_indexes = 28;
+  // Maximum retained terminal backup jobs. Zero in an older policy uses the
+  // deterministic legacy default until a new policy revision is committed.
+  fixed64 backup_history_limit = 29;
 }
 
 // CreatedPreparedQueryLog records the creation of a prepared query.

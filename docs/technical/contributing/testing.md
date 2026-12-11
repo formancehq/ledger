@@ -1055,10 +1055,12 @@ quorum during the mixed-version window. The test does not write during mixed
 Ledger versions or test maintenance-mode rejection.
 The workflow saves the evidence under `build/upgrade-operator/` and uploads it
 even on failure. A Docker daemon and access to the published GHCR image are
-required. The separate `rc3-to-rc4` and `rc4-to-rc5` transitions exercise the
-mandatory stopped boundaries after each source RC is published. They check
-drain, absence of all old Pods before target Pod creation, retained PVCs, target-voter
-replay and post-upgrade audit. See [Server Binary Upgrades](../../ops/upgrades.md#operator-managed-rc2-to-rc3-rolling-validation)
+required. The separate `rc3-to-rc4`, `rc4-to-rc5`, and `rc5-to-rc6` transitions
+exercise mandatory stopped boundaries after each source RC is published. They
+check drain, absence of all old Pods before target Pod creation, retained PVCs,
+target-voter replay and post-upgrade audit. The `rc6-to-rc7` transition instead
+tests refusal of an in-place image update and a fresh-storage cutover from a
+populated RC.6 source. See [Server Binary Upgrades](../../ops/upgrades.md#operator-managed-rc2-to-rc3-rolling-validation)
 for the detailed coverage and limits.
 
 ```bash

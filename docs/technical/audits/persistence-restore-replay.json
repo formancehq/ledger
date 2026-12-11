@@ -77,7 +77,7 @@
     "Can a confirmed transaction or policy update before the capture point be omitted by the memtable flush or checkpoint file enumeration? After unified configuration activation, does a second checkpoint restore the revisioned technical settings and their derived cluster-state row together, or can recovery silently select a divergent copy?",
     "Can a second checkpoint restore or committed-history replay lose a signing key's algorithm, complete public-key bytes, parent ID, replacement, or revocation? Does replay bind the algorithm number for every signed audit entry, including zero for Ed25519? Do schema-4 boot and restore finalization reject an older persisted store before interpreting its key rows or audit history or publishing its checkpoint? Can normal startup mislabel an older finalized restore whose RESTORED marker is missing or has no matching schema?",
     "Can object reuse, upload failure, manifest failure, or prune failure make the published manifest point to missing or corrupt content?",
-    "Can either restore entry point accept a legacy export manifest or activate a partial second checkpoint?"
+    "Can either restore entry point accept an unversioned, unsupported-version, or legacy-field manifest or activate a partial second checkpoint?"
   ],
   "dynamic_checks_to_consider": [
     "Exercise DeleteLedger after the checkpoint against a ledger with balances, metadata, transactions/references, indexes and registry rows, numscripts, reversions, mirror/boundary state and other current ledger-scoped projections. Compare complete logical keysets with uninterrupted execution and verify no checkpoint-era child survives; include a matched live ledger to detect over-broad range deletion.",
@@ -89,6 +89,6 @@
     "Finalize a complete checkpoint through both restore entry points without invoking Checker; require malformed manifests, non-local paths, size/hash mismatches, and missing source persisted config to fail before activation. Run CheckStore separately on the restored primary store as an audit oracle.",
     "Run TestBackup_NumscriptRestoreParity with a metadata-only script after the first checkpoint; take a second checkpoint and restore it. Assert exact source/restored account metadata and transaction sets, clean CheckStore, and a subsequent admitted scripted operation.",
     "Inject upload, manifest-write, and prune failures and verify the previously published manifest remains restorable and retries clean harmless orphans.",
-    "Mutate a manifest with exports or a clusterPolicy override and require both restore entry points to reject it before activation."
+    "Mutate a manifest by removing formatVersion, adding exports or a clusterPolicy override, or changing the version, and require both restore entry points to reject it before activation."
   ]
 }

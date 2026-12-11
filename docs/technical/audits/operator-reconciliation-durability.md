@@ -198,6 +198,34 @@ Subsequent container starts resolve current Secret values; existing process
 environments do not change on Secret updates. Check these transitions separately
 from confidentiality, which is owned by `sensitive-data-exposure-boundaries`.
 
+## Per-Cluster backup encryption key boundary
+
+The operator-managed backup credentials key Secret is distinct from the
+per-Backup S3 authentication Secrets. Its 64-character hex key is referenced by
+the Ledger workload. On a fresh Cluster, reconciliation persists the Secret,
+then patches the Cluster with the key's SHA-256 fingerprint using an optimistic
+lock, then proceeds to workload reconciliation. A failed fingerprint Patch must
+leave the workload untouched. If Secret creation committed but its response was
+lost, or the Patch failed, a fresh reconciler must reuse the existing Secret
+bytes and record their fingerprint rather than generate another key.
+
+A recorded fingerprint binds later reconciliations to that key: a missing,
+malformed or replaced Secret must stop reconciliation before workload mutation.
+Without a fingerprint, an existing valid Secret is adopted. This adoption
+cannot prove that its key matches historical Raft ciphertext; an upgrade of a
+pre-fingerprint Cluster requires separate evidence that the original Secret was
+retained. When the Secret is absent and the StatefulSet still references it, or
+Pods or PVCs remain after StatefulSet loss, reconciliation must refuse to
+generate a replacement. Restoring the original Secret must allow recovery.
+
+For each durable prefix, inspect the Secret data and UID, Cluster annotation,
+StatefulSet template, and retained Pod/PVC identities after a new reconcile.
+Inject API write failures and lost responses before and after the Secret write
+and fingerprint Patch; assert stable key bytes, no second key generation and no
+workload rollout on refusal. Kubernetes object assertions establish operator
+behavior; claims about decrypting already committed Raft jobs require a
+persisted-state test with the original key.
+
 ## TLS disable recovery boundary
 
 Removing `spec.tls`, or setting `enabled: false` while clearing `secretName`,

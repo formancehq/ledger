@@ -301,6 +301,15 @@ func WithClusterSecret(secret string) testservice.InstrumentationFunc {
 	}
 }
 
+// WithBackupCredentialsKey sets the shared key used to seal explicit backup credentials.
+func WithBackupCredentialsKey(key string) testservice.InstrumentationFunc {
+	return func(ctx context.Context, cfg *testservice.RunConfiguration) error {
+		cfg.AppendArgs("--backup-credentials-key", key)
+
+		return nil
+	}
+}
+
 func WithResponseSigningKey(path string) testservice.InstrumentationFunc {
 	return func(ctx context.Context, cfg *testservice.RunConfiguration) error {
 		cfg.AppendArgs("--response-signing-key", path)

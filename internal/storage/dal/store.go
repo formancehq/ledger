@@ -159,6 +159,7 @@ func ValidateFreshRestoreTarget(dataDir string) error {
 // It stores balances and account metadata.
 type Store struct {
 	dbMu              sync.RWMutex // protects DB lifecycle (RestoreCheckpoint, Close)
+	incarnationMu     sync.Mutex   // serializes first creation of the local SST namespace ID
 	snapshotMu        sync.Mutex   // serializes checkpoint creation (currentCheckPoint counter)
 	db                *pebble.DB
 	opts              *pebble.Options
@@ -169,6 +170,7 @@ type Store struct {
 	maxCheckpoints    int
 	stallState        *WriteStallState
 	iopsCounters      *IOPSCounters
+	sstPrehasher      *sstPrehasher
 
 	queryCheckpointMu       sync.Mutex
 	queryCheckpointReaders  map[uint64]uint64
@@ -295,7 +297,8 @@ const (
 
 // Global and cluster-persistent sub-prefixes. Existing sub-prefix numbers are
 // retained; the zone byte determines their restore lifetime.
-// CurrentStorageSchemaVersion fences the signing-key row and audit hash format.
+// CurrentStorageSchemaVersion fences the signing-key row, audit hash, and
+// removed incremental backup Raft order from earlier RC volumes.
 const CurrentStorageSchemaVersion uint32 = 4
 
 const (
@@ -381,6 +384,10 @@ const (
 	// It survives in-cluster recovery/snapshot sync and is cleared when a
 	// backup is restored into a different cluster.
 	SubTransientDrainState byte = 0x03
+	// Published checkpoint metadata is technical cluster state. It is removed
+	// by cross-cluster restore, unlike the checkpoint's business data.
+	SubTransientBackupPublishedDestination byte = 0x04
+	// 0x05 was used for the duplicate per-node backup publication record.
 )
 
 // ---------------------------------------------------------------------------
@@ -470,11 +477,12 @@ func NewEphemeralStore(dataDir string, logger logging.Logger, meter metric.Meter
 func newStore(dataDir string, logger logging.Logger, meter metric.Meter, cfg Config, disableWAL bool) (*Store, error) {
 	stallState := NewWriteStallState()
 	pebbleLogger := NewPebbleLogger(logger)
+	sstPrehasher := newSSTPrehasher(filepath.Join(dataDir, liveDir), logger)
 
 	opts := &pebble.Options{
 		Logger:             pebbleLogger,
 		FormatMajorVersion: pebble.FormatNewest,
-		EventListener:      newStoreEventListener(logger, pebbleLogger, meter, stallState),
+		EventListener:      newStoreEventListener(logger, pebbleLogger, meter, stallState, sstPrehasher),
 		// 1) Absorb more writes before flush => fewer SST files, fewer compactions.
 		MemTableSize:                cfg.MemTableSize,
 		MemTableStopWritesThreshold: cfg.MemTableStopWritesThreshold,
@@ -647,6 +655,7 @@ func newStore(dataDir string, logger logging.Logger, meter metric.Meter, cfg Con
 		maxCheckpoints:          cfg.MaxCheckpoints,
 		stallState:              stallState,
 		iopsCounters:            iopsCounters,
+		sstPrehasher:            sstPrehasher,
 		queryCheckpointReaders:  make(map[uint64]uint64),
 		deletedQueryCheckpoints: make(map[uint64]struct{}),
 	}
@@ -667,12 +676,13 @@ func newStore(dataDir string, logger logging.Logger, meter metric.Meter, cfg Con
 	return store, nil
 }
 
-func newStoreEventListener(logger logging.Logger, pebbleLogger pebble.Logger, meter metric.Meter, stallState *WriteStallState) *pebble.EventListener {
+func newStoreEventListener(logger logging.Logger, pebbleLogger pebble.Logger, meter metric.Meter, stallState *WriteStallState, prehasher *sstPrehasher) *pebble.EventListener {
 	events := NewPebbleEventLogger(logger, "live")
 	// TeeEventListener fills nil callbacks with no-ops. Install Pebble's fatal
 	// corruption handler first so composing metrics and logs cannot silence it.
 	events.EnsureDefaults(pebbleLogger)
 	listener := pebble.TeeEventListener(*NewMetricsListener(meter, stallState), *events)
+	listener = pebble.TeeEventListener(listener, *prehasher.listener())
 
 	return &listener
 }
@@ -680,6 +690,33 @@ func newStoreEventListener(logger logging.Logger, pebbleLogger pebble.Logger, me
 // DataDir returns the base data directory path for this store.
 func (s *Store) DataDir() string {
 	return s.dataDir
+}
+
+// PauseSSTPrehash avoids hashing a new SST concurrently with the backup's
+// checkpoint walk. Pauses nest for backups to different destinations.
+func (s *Store) PauseSSTPrehash() {
+	if s.sstPrehasher != nil {
+		s.sstPrehasher.beginBackup()
+	}
+}
+
+// ResumeSSTPrehash starts hashing new completed SSTs after the first backup.
+// Nodes that have never executed a backup do no extra IO.
+func (s *Store) ResumeSSTPrehash() {
+	if s.sstPrehasher != nil {
+		s.sstPrehasher.endBackup()
+	}
+}
+
+// LookupPrehashedSST returns a digest only when the checkpoint file is the
+// same physical SST that the background worker read. A miss is safe and causes
+// the backup to hash the checkpoint file in its normal path.
+func (s *Store) LookupPrehashedSST(name string, checkpointInfo os.FileInfo) (string, bool) {
+	if s.sstPrehasher == nil {
+		return "", false
+	}
+
+	return s.sstPrehasher.lookup(name, checkpointInfo)
 }
 
 // Flush forces a flush of Pebble's memtables to SSTs on disk.
@@ -856,6 +893,9 @@ func CloseSafe(closeFn func() error) (err error) {
 func (s *Store) Close() error {
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
+	if s.sstPrehasher != nil {
+		s.sstPrehasher.close()
+	}
 
 	db := s.db
 	if db != nil {
@@ -1518,6 +1558,15 @@ func (s *Store) RestoreCheckpoint(checkpointID uint64) error {
 	// Verify the checkpoint exists
 	if _, err := os.Stat(checkpointDir); err != nil {
 		return fmt.Errorf("checkpoint %d not found: %w", checkpointID, err)
+	}
+	// The replacement may carry the same SST numbers as this node's previous
+	// DB but completely different bytes. Invalidate its Raft hash inventory
+	// before the first possible live/ swap; a rollback only causes rehashing.
+	if _, err := s.rotateStoreIncarnation(); err != nil {
+		return fmt.Errorf("rotating store incarnation before restore: %w", err)
+	}
+	if s.sstPrehasher != nil {
+		s.sstPrehasher.reset()
 	}
 
 	liveDirectory := filepath.Join(s.dataDir, liveDir)
