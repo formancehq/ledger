@@ -1135,6 +1135,7 @@ ordinary error that requires top-level errorCode/errorMessage.
 | Valid credentials missing an element's scope | 403 | JSON top-level errorCode/errorMessage |
 | More than the configured maximum element count | 413 | JSON top-level errorCode/errorMessage |
 | Processing-time authentication/permission failure | 401/403 | BulkResponse with every element outcome, regardless of continueOnFailure |
+| Encoded proposal exceeds the Raft byte budget | 400, or 200 when continueOnFailure=true | Failed elements have `PROPOSAL_TOO_LARGE` and size facts in `errorDescription`. An atomic rejection reports the error on every element. |
 | Other processing-time business failure | 400/404/409 | BulkResponse with every element outcome; 200 instead when continueOnFailure=true |
 | Processing-time resource exhaustion | 429 | BulkResponse, regardless of continueOnFailure |
 | Leader loss, cache horizon exceeded, or a classified unavailable error | 503 | BulkResponse and `Retry-After: 1`, regardless of continueOnFailure |
@@ -1363,7 +1364,7 @@ Content-Type: application/json
 ```
 
 **Query Parameters**:
-- `continueOnFailure=true`: When the request is accepted, keep processing subsequent elements after a per-element **business** failure (validation / not-found / conflict / precondition) instead of aborting. Business failures surface as `errorCode` on each element and the overall status stays `200`. Request-level failures (malformed body, missing scope, oversized), processing-time authentication/permission failures (`401`/`403`), and processing-time infra/retryable failures (`ErrNoLeader`, cache-horizon exceeded, `KindInternal`, `KindResourceExhausted`, `KindUnavailable`) still surface as non-2xx (`4xx`, `429`, `503`, `500`) regardless of this flag — see the `POST /v3/{ledgerName}/bulk` operation in `openapi.yml` for the full status matrix.
+- `continueOnFailure=true`: When the request is accepted, keep processing subsequent elements after a per-element **business** failure (validation / not-found / conflict / precondition) instead of aborting. Business failures surface as `errorCode` on each element and the overall status stays `200`. Request-level failures (malformed body, missing scope, or body and element-count limits), processing-time authentication/permission failures (`401`/`403`), and processing-time infra/retryable failures (`ErrNoLeader`, cache-horizon exceeded, `KindInternal`, `KindResourceExhausted`, `KindUnavailable`) still surface as non-2xx (`4xx`, `429`, `503`, `500`) regardless of this flag — see the `POST /v3/{ledgerName}/bulk` operation in `openapi.yml` for the full status matrix.
 
 Bulk internal failures are logged and stamped on the recording request span
 with a validated correlation ID, including sequential and atomic apply failures.

@@ -16,6 +16,7 @@ import (
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
 	"go.opentelemetry.io/otel/metric/noop"
+	"google.golang.org/protobuf/proto"
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 )
@@ -597,11 +598,16 @@ func TestEntries_MaxSizeLimit(t *testing.T) {
 	}
 	require.NoError(t, w.Append(hs(1, 1, 3), entries))
 
-	// Use a very small maxSize that should still return at least the first entry
-	got, err := w.Entries(1, 4, 1)
+	// The caller always gets the first entry, even with no available budget.
+	got, err := w.Entries(1, 4, 0)
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, len(got), 1, "should return at least 1 entry even with small maxSize")
-	require.LessOrEqual(t, len(got), 3)
+	require.Equal(t, entries[:1], got)
+
+	// The second entry fits exactly. The third must be left for another read.
+	size := uint64(proto.Size(entries[0]) + proto.Size(entries[1]))
+	got, err = w.Entries(1, 4, size)
+	require.NoError(t, err)
+	require.Equal(t, entries[:2], got)
 }
 
 func TestEntries_InvalidRange(t *testing.T) {

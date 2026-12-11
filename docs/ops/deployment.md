@@ -124,8 +124,10 @@ suffix (`Ki`, `Mi`, `Gi`, `Ti`, `Pi`, `Ei`) or decimal suffix (`k`, `M`, `G`,
 (`MaxInt64`); negative values and overflow fail parsing before configuration
 conversion or defaulting. For example, `--raft-max-size-per-msg=16Ei` is rejected.
 Explicit zero retains each flag's documented sentinel meaning, including the
-1 MiB default for `--raft-max-size-per-msg=0`. Individual consumers may impose
-smaller limits.
+1 MiB default for `--raft-max-size-per-msg=0`. Raft caps the aggregate
+encoded entries per append to [fit the inter-node transport limit](../technical/architecture/subsystems/consensus/raft-consensus.md#transport).
+A larger individual entry can travel alone. The configured value still
+controls Raft's outstanding committed-apply budget.
 
 Enabled bloom filters require a finite false-positive rate strictly between
 `0` and `1`. Direct server flags normalize rate `0` to `0.01`; setting expected

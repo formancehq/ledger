@@ -563,7 +563,9 @@ func (s *DefaultWAL) InitialState() (*raftpb.HardState, *raftpb.ConfState, error
 	return s.hardState, raftpb.EnsureConfState(confStateCopy), nil
 }
 
-// Entries returns a slice of log entries in the range [lo, hi).
+// Entries returns a consecutive prefix of [lo, hi) whose encoded size fits
+// maxSize. It always includes the first entry, even if that entry exceeds
+// maxSize, so Raft can make progress.
 func (s *DefaultWAL) Entries(lo, hi, maxSize uint64) ([]*raftpb.Entry, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -600,12 +602,13 @@ func (s *DefaultWAL) Entries(lo, hi, maxSize uint64) ([]*raftpb.Entry, error) {
 	// Slice the entries
 	ents := s.entries[lo-offset : hi-offset]
 
-	// Limit size
-	size := uint64(0)
-	for i := range ents {
+	// Keep the first entry even if it exceeds the budget. Match MemoryStorage
+	// by omitting the entry that would push the prefix over the limit.
+	size := uint64(proto.Size(ents[0])) // #nosec G115 -- A protobuf encoded size is nonnegative.
+	for i := 1; i < len(ents); i++ {
 		size += uint64(proto.Size(ents[i])) // #nosec G115 -- A protobuf encoded size is nonnegative.
 		if size > maxSize {
-			ents = ents[:i+1]
+			ents = ents[:i]
 
 			break
 		}

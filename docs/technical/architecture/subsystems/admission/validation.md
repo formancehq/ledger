@@ -69,10 +69,22 @@ not move any validator or change client behavior.
 After assigning coverage and preloaded values, write admission checks the
 encoded proposal against the 64 MiB inter-node transport ceiling, with 1 KiB
 reserved for the predicted index and Raft and gRPC framing. This byte budget
-applies separately from the execution plan's entry-count limit. Proposals
-over the budget return `PROPOSAL_TOO_LARGE` (HTTP 400 or gRPC
-`InvalidArgument`) with `sizeBytes` and `limitBytes`. The rejection occurs
-before Raft submission and creates no audit or idempotency outcome.
+applies separately from the execution plan's entry-count limit. When a
+proposal exceeds the budget, admission can omit a redundant idempotency
+preload. The FSM still checks retained outcomes and key expiry in Raft order.
+If the encoded proposal still exceeds the budget, admission rejects it before
+Raft submission and creates no audit or idempotency outcome. Clients receive
+the reason `PROPOSAL_TOO_LARGE`:
+
+- Single-operation HTTP requests and atomic HTTP apply return 400 with
+  `errorCode` and the size facts in `errorMessage`.
+- Legacy HTTP bulk reports `errorCode` and the size facts in
+  `errorDescription` on each failed element. If admission rejects an atomic
+  bulk proposal, every element carries the error. The usual bulk status
+  rollup applies. When this is the only failure, `continueOnFailure=true`
+  returns HTTP 200 and the default returns HTTP 400.
+- gRPC returns `InvalidArgument` with `sizeBytes` and `limitBytes` in
+  `ErrorInfo.metadata`. HTTP includes those same names and values as text.
 
 ### Transaction account metadata addresses
 
