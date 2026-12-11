@@ -10,10 +10,36 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-// ScanIncarnationsMatchingEphemeralType visits persisted NORMAL or TRANSIENT
-// lifetimes matching one EPHEMERAL pattern in the caller's primary-store snapshot.
-func ScanIncarnationsMatchingEphemeralType(ctx context.Context, reader dal.PebbleReader, ledger string, accountType *commonpb.AccountType, visit func(domain.AccountKey, *commonpb.AccountIncarnation) error) error {
-	if accountType == nil || accountType.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+// AccountTypeRemovalScan selects addresses whose current winning type can
+// lose to an EPHEMERAL fallback. The final chart can still retain another
+// winning NORMAL type, so apply rechecks the effective type before mutation.
+func AccountTypeRemovalScan(types map[string]*commonpb.AccountType, name string) (*commonpb.AccountType, func(string) bool) {
+	removed := types[name]
+	if removed == nil || removed.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+		return nil, nil
+	}
+	compiled := accounttype.CompileTypes(types)
+	var ephemeral []accounttype.CompiledType
+	for _, candidate := range compiled {
+		if candidate.Original.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			ephemeral = append(ephemeral, candidate)
+		}
+	}
+	if len(ephemeral) == 0 {
+		return nil, nil
+	}
+
+	return removed, func(address string) bool {
+		winner := accounttype.FindMatchingType(address, compiled)
+
+		return winner != nil && winner.GetName() == name && accounttype.FindMatchingType(address, ephemeral) != nil
+	}
+}
+
+// ScanAccountTypeReclassification visits non-EPHEMERAL incarnations that
+// match a changed type's pattern and the optional additional address filter.
+func ScanAccountTypeReclassification(ctx context.Context, reader dal.PebbleReader, ledger string, accountType *commonpb.AccountType, include func(string) bool, visit func(domain.AccountKey, *commonpb.AccountIncarnation) error) error {
+	if accountType == nil {
 		return nil
 	}
 	segments, err := accounttype.ParsePattern(accountType.GetPattern())
@@ -51,7 +77,7 @@ func ScanIncarnationsMatchingEphemeralType(ctx context.Context, reader dal.Pebbl
 			return err
 		}
 		account := string(iter.Key()[2+len(ledgerPrefix):])
-		if _, matches := accounttype.MatchAddress(account, segments); !matches {
+		if _, matches := accounttype.MatchAddress(account, segments); !matches || include != nil && !include(account) {
 			continue
 		}
 		value, err := iter.ValueAndErr()

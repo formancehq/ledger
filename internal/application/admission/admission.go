@@ -787,8 +787,8 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	return prepared, nil
 }
 
-// addAccountTypeReclassificationNeeds binds each EPHEMERAL type addition to
-// existing NORMAL lifetimes observed in an admission-side Pebble snapshot.
+// addAccountTypeReclassificationNeeds binds type changes to the incarnations
+// they could expose to an EPHEMERAL pattern in the predecessor snapshot.
 // The scan result rides in OrderTechnical and each identity is preloaded for
 // the order's gated apply-time check. Plan.Build enforces the final aggregate
 // coverage cap before the proposal can enter Raft.
@@ -805,8 +805,9 @@ func (a *Admission) addAccountTypeReclassificationNeeds(ctx context.Context, pre
 		if ls == nil {
 			continue
 		}
-		add := ls.GetApply().GetAddAccountType()
-		if add == nil || add.GetAccountType().GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+		pattern := ls.GetApply().GetAddAccountType().GetAccountType()
+		remove := ls.GetApply().GetRemoveAccountType()
+		if remove == nil && (pattern == nil || pattern.GetPersistence() != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL) {
 			continue
 		}
 		if scan == nil {
@@ -821,10 +822,24 @@ func (a *Admission) addAccountTypeReclassificationNeeds(ctx context.Context, pre
 			}
 		}
 		orderTechnical(order).AccountTypeReclassificationHorizon = scanHorizon
+		var include func(string) bool
+		if remove != nil {
+			info, err := query.GetLedgerByName(ctx, scan, ls.GetLedger())
+			if errors.Is(err, domain.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			pattern, include = attributes.AccountTypeRemovalScan(info.GetAccountTypes(), remove.GetName())
+			if pattern == nil {
+				continue
+			}
+		}
 		// Reads and skipped orders can declare account coverage without
 		// opening an incarnation. ensureAccountIncarnations handles actual
 		// staged writes under the final chart, including same-proposal births.
-		accounts, err := a.builder.ScanIncarnationsMatchingEphemeralTypeAt(ctx, scan, ls.GetLedger(), add.GetAccountType())
+		accounts, err := a.builder.ScanAccountTypeReclassification(ctx, scan, ls.GetLedger(), pattern, include)
 		if err != nil {
 			return fmt.Errorf("scanning account type reclassification: %w", err)
 		}

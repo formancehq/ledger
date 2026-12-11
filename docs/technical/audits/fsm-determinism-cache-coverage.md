@@ -646,5 +646,7 @@ be one deterministic transition; FSM apply may not scan Pebble to discover
 metadata or volume keys. For an account-type change, require admission's
 candidate enumeration to be bound to the exact predecessor applied index and
 reject an oversized plan before Raft submission. Inspect a concurrent account
-birth between scan and proposal as the negative control. Checker detection and
-checkpoint retention belong to their own audit domains.
+birth between scan and proposal as the negative control. Remove a
+more-specific NORMAL type to expose an EPHEMERAL fallback, then compare the
+closed zero-balance account with funded and still-NORMAL siblings. Checker
+detection and checkpoint retention belong to their own audit domains.

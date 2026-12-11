@@ -424,6 +424,90 @@ func TestCheckerFSMTypeAdditionResetsRefundedVolumeHistory(t *testing.T) {
 	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
 }
 
+func TestCheckerFSMTypeRemovalPurgesExposedZeroLiveAccount(t *testing.T) {
+	t.Parallel()
+	machine, store, attrs := newFSMPurgeMachine(t)
+	const ledger, drained, funded = "ledger", "clearing:usd:drained", "clearing:usd:funded"
+	applyFSMPurgeProposal(t, machine, store, attrs, 1, &raftcmdpb.Order{Type: &raftcmdpb.Order_LedgerScoped{
+		LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+			Ledger: ledger,
+			Payload: &raftcmdpb.LedgerScopedOrder_CreateLedger{CreateLedger: &raftcmdpb.CreateLedgerOrder{
+				AccountTypes: map[string]*commonpb.AccountType{
+					"broad":    {Name: "broad", Pattern: "clearing:{asset}:{account}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL},
+					"specific": {Name: "specific", Pattern: "clearing:usd:{account}", Persistence: commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL},
+				},
+			}},
+		},
+	}})
+	applyFSMPurgeProposal(t, machine, store, attrs, 2,
+		fsmPurgeTransactionOrder("world", drained, "fund-drained"),
+		fsmPurgeTransactionOrder("world", funded, "fund-live"),
+	)
+	applyFSMPurgeProposal(t, machine, store, attrs, 3,
+		fsmPurgeTransactionOrder(drained, "world", "drain"),
+		fsmPurgeSaveMetadataOrder(drained, "owner", "old"),
+	)
+	drainedKey := domain.AccountKey{LedgerName: ledger, Account: drained}
+	drainedVolume := domain.NewVolumeKey(ledger, drained, "USD", "")
+	drainedMetadata := domain.MetadataKey{AccountKey: drainedKey, Key: "owner"}
+	fundedKey := domain.AccountKey{LedgerName: ledger, Account: funded}
+	zero, err := attrs.AccountIncarnation.Get(store, drainedKey.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, zero)
+	require.Zero(t, zero.GetLiveVolumeCount())
+	live, err := attrs.AccountIncarnation.Get(store, fundedKey.Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, live)
+	require.Equal(t, uint64(1), live.GetLiveVolumeCount())
+
+	applyFSMPurgeProposal(t, machine, store, attrs, 4, &raftcmdpb.Order{
+		Type: &raftcmdpb.Order_LedgerScoped{
+			LedgerScoped: &raftcmdpb.LedgerScopedOrder{
+				Ledger: ledger, Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
+					Data: &raftcmdpb.LedgerApplyOrder_RemoveAccountType{RemoveAccountType: &raftcmdpb.RemoveAccountTypeOrder{Name: "specific"}},
+				}},
+			},
+		},
+		Technical: &raftcmdpb.OrderTechnical{
+			AccountTypeReclassificationHorizon: 3,
+			AccountTypeReclassificationCandidates: []*raftcmdpb.AccountTypeReclassificationCandidate{
+				{Address: drained, BirthSequence: zero.GetBirthSequence()},
+				{Address: funded, BirthSequence: live.GetBirthSequence(), LiveVolumeCount: 1},
+			},
+		},
+	})
+	closed, err := attrs.AccountIncarnation.Get(store, drainedKey.Bytes())
+	require.NoError(t, err)
+	require.Nil(t, closed)
+	volume, err := attrs.Volume.Get(store, drainedVolume.Bytes())
+	require.NoError(t, err)
+	require.Nil(t, volume)
+	metadata, err := attrs.Metadata.Get(store, drainedMetadata.Bytes())
+	require.NoError(t, err)
+	require.Nil(t, metadata)
+	held, err := attrs.AccountIncarnation.Get(store, fundedKey.Bytes())
+	require.NoError(t, err)
+	require.Equal(t, live.GetBirthSequence(), held.GetBirthSequence())
+	require.Equal(t, commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL, held.GetPersistence())
+	require.Equal(t, uint64(1), held.GetLiveVolumeCount())
+
+	applyFSMPurgeProposal(t, machine, store, attrs, 5, fsmPurgeTransactionOrder("world", drained, "refund"))
+	volume, err = attrs.Volume.Get(store, drainedVolume.Bytes())
+	require.NoError(t, err)
+	require.Equal(t, uint64(5), volume.GetInput().GetV0())
+	require.Zero(t, volume.GetOutput().GetV0())
+	reborn, err := attrs.AccountIncarnation.Get(store, drainedKey.Bytes())
+	require.NoError(t, err)
+	require.Greater(t, reborn.GetBirthSequence(), zero.GetBirthSequence())
+
+	config := store.OpenWriteSession()
+	require.NoError(t, config.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{
+		StorageSchemaVersion: dal.CurrentStorageSchemaVersion,
+	}))
+	require.NoError(t, config.Commit())
+	require.Empty(t, runFSMPurgeCheck(t, store, attrs))
+}
+
 func runFSMPurgeCheck(t *testing.T, store *dal.Store, attrs *attributes.Attributes) []*servicepb.CheckStoreError {
 	t.Helper()
 

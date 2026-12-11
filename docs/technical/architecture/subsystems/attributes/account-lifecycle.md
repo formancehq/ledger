@@ -29,15 +29,21 @@ account that stores metadata gets an owner for seed provenance without
 exposing account dates. Apply uses declared cache keys and performs no Pebble
 reads to discover purge candidates.
 
-Adding an account type that makes existing zero-balance `NORMAL` addresses
-`EPHEMERAL` closes those accounts in the same successful proposal. Admission
+An account-type change closes existing zero-balance accounts that become
+`EPHEMERAL` in the same successful proposal. This includes removing a
+more-specific type and exposing an existing EPHEMERAL fallback. Funded
+accounts retain their volumes and adopt the new persistence. Admission
 enumerates the affected incarnations from one primary snapshot and binds that
 scan to the immediately preceding applied Raft index. If any entry applies
 between the scan and the proposal, the proposal is rejected for retry. A change
 that exceeds the plan-entry or proposal-size limits is rejected atomically.
-The scan runs during admission without holding the proposal lock. Leading
-literal pattern segments bound its Pebble iterator; a pattern beginning with
-a variable scans all incarnations in that ledger. Its time is proportional to
+The scan runs during admission without holding the proposal lock. For a
+removal, the predecessor chart identifies addresses that matched the removed
+type as their winning type and have an EPHEMERAL fallback. Apply uses the
+final chart after all staged changes to decide which accounts to reclassify.
+If that chart has no EPHEMERAL types, the removal needs no predecessor check.
+Leading literal pattern segments bound the Pebble iterator. A pattern
+beginning with a variable scans all incarnations in that ledger. Its time is proportional to
 that range. The plan limit bounds retained scan memory, and cancellation
 stops the iterator. Account writes staged in the same proposal use the
 final chart when determining their lifetime. Coverage from earlier orders

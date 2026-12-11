@@ -425,6 +425,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 
 	var ephemeralPurgeBuffer *domainreplay.EphemeralPurgeBuffer
 	proposalTouched := make(map[domain.AccountKey]struct{})
+	chartChanges := make(incarnationprojection.AccountTypeChanges)
 	if hasProposalEnd {
 		ephemeralPurgeBuffer = domainreplay.NewEphemeralPurgeBuffer()
 	}
@@ -434,6 +435,20 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		}
 		if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
 			return err
+		}
+		for ledger := range chartChanges {
+			if !chartChanges.NeedsReclassification(ledger) {
+				continue
+			}
+			candidates := make(map[domain.AccountKey]struct{})
+			if err := replay.addLedgerAccountKeys(ledger, candidates); err != nil {
+				return fmt.Errorf("scanning replay accounts for type reclassification: %w", err)
+			}
+			for key := range candidates {
+				if chartChanges.Reclassifies(ledger, key.Account, ledgerAccountTypes[ledger]) {
+					proposalTouched[key] = struct{}{}
+				}
+			}
 		}
 		for key := range proposalTouched {
 			matched := accounttype.FindMatchingType(key.Account, ledgerAccountTypes[key.LedgerName])
@@ -451,6 +466,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 			}
 		}
 		clear(proposalTouched)
+		clear(chartChanges)
 
 		return nil
 	}
@@ -666,6 +682,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 					delete(knownLedgers, name)
 					delete(rawLedgerTypes, name)
 					delete(ledgerAccountTypes, name)
+					delete(chartChanges, name)
 
 					// DeleteLedger physically purges the ledger's rows in the
 					// same apply (WriteSet.Merge phase 4) — mirror it on the
@@ -717,15 +734,12 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 					if payload.Apply.GetLog() != nil && payload.Apply.GetLog().GetData() != nil {
 						verifySavedMetadataAgainstAuditedOrder(ledgerName, seq, payload.Apply.GetLog().GetData(), chainBound, callback)
 
-						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, payload.Apply.GetLog().GetData(), payload.Apply.GetLog().GetDate(), auditExpected.transactionUpdatedAt[seq], replayWriter, rawLedgerTypes, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
+						data := payload.Apply.GetLog().GetData()
+						chartChanges.Observe(ledgerName, ledgerAccountTypes[ledgerName], data)
+						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, data, payload.Apply.GetLog().GetDate(), auditExpected.transactionUpdatedAt[seq], replayWriter, rawLedgerTypes, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
 							return nil, fmt.Errorf("replaying log %d: %w", seq, err)
 						}
-						recordPurgeTouchedAccounts(ledgerName, payload.Apply.GetLog().GetData(), proposalTouched)
-						if added := payload.Apply.GetLog().GetData().GetAddedAccountType(); added != nil && added.GetAccountType().GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
-							if err := replay.addLedgerAccountKeys(ledgerName, proposalTouched); err != nil {
-								return nil, fmt.Errorf("scanning replay accounts for type reclassification: %w", err)
-							}
-						}
+						recordPurgeTouchedAccounts(ledgerName, data, proposalTouched)
 
 						// Verify the transaction's post-commit volume snapshot
 						// against the replay state NOW: ReplayLedgerLog has applied

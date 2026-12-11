@@ -1786,7 +1786,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 		transientErr = buffer.ensureAccountIncarnations(validateScope, ordersResult.MinLogSequence)
 	}
 	if transientErr == nil {
-		transientErr = buffer.applyAccountTypeReclassification(validateScope, orders, raftIndex-1)
+		transientErr = buffer.applyAccountTypeReclassification(validateScope, orders, logs, raftIndex-1)
 	}
 
 	if err := transientErr; err != nil {

@@ -299,10 +299,9 @@ type OrderTechnical struct {
 	// compares each checkpoint before following a dependent read; older orders
 	// retain their aggregate hash comparison.
 	InputCheckpoints [][]byte `protobuf:"bytes,5,rep,name=input_checkpoints,json=inputCheckpoints,proto3" json:"input_checkpoints,omitempty"`
-	// Existing NORMAL account lifetimes observed by admission for an
-	// EPHEMERAL type addition. Apply checks each identity through coverage
-	// before closing a zero-live account. The type order is still staged in
-	// the proposal write set when the identities are checked.
+	// Existing account lifetimes that may become EPHEMERAL when the winning
+	// account type changes. Apply checks each identity through coverage and
+	// uses the final staged chart before closing zero-live accounts.
 	AccountTypeReclassificationCandidates []*AccountTypeReclassificationCandidate `protobuf:"bytes,6,rep,name=account_type_reclassification_candidates,json=accountTypeReclassificationCandidates,proto3" json:"account_type_reclassification_candidates,omitempty"`
 	// Last applied Raft index in the same Pebble snapshot as the candidate
 	// scan. Apply requires this to equal its immediate predecessor index.

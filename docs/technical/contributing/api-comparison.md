@@ -260,12 +260,13 @@ Apply: account-type add/remove, metadata-field-type set/remove, default
 enforcement-mode set, and prepared-query update/delete. This matches the
 existing batch idempotency behavior of other v3 HTTP writes.
 
-An EPHEMERAL account-type addition now closes matching NORMAL accounts whose
-persisted balances are already zero in the same atomic proposal. Admission
-scans existing account lifetimes at a committed predecessor horizon; a stale
-scan is retryable. If the resulting execution plan exceeds 4096 entries, or
-the serialized proposal exceeds the Raft payload budget (64 MiB less 1 KiB of framing headroom), admission rejects it before Raft
-submission. The byte-size rejection is HTTP 400 / gRPC `InvalidArgument`,
+Adding an EPHEMERAL type or removing a more-specific type can make existing
+accounts EPHEMERAL. Affected accounts whose persisted balances are already
+zero close in the same atomic proposal. Admission scans existing lifetimes at
+a committed predecessor horizon, and a stale scan is retryable. Admission
+rejects the request before Raft submission if the execution plan exceeds
+4096 entries or the serialized proposal exceeds the Raft payload budget
+(64 MiB less 1 KiB of framing headroom). The byte-size rejection is HTTP 400 / gRPC `InvalidArgument`,
 reason `PROPOSAL_TOO_LARGE`, with `sizeBytes` and `limitBytes` details.
 
 ### LedgerInfo reads (EN-2780 / EN-1635)
