@@ -155,6 +155,7 @@
     append_entries_duration: 'raft.append_entries.duration',
     process_entry_duration: 'raft.process_entry.duration',
     read_index_duration: 'raft.read_index.duration',
+    force_remove_conflict_scan_duration: 'raft.force_remove.conflict_scan.duration',
     ready_committed_entries: 'raft.ready.committed_entries',
     node_leader: 'raft.node.leader',
     node_gating_wait_duration: 'raft.node.gating.wait.duration',

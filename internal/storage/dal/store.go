@@ -252,18 +252,19 @@ const (
 
 // Attribute sub-prefixes (zone 0x01), ordered by hot-path write frequency.
 const (
-	SubAttrVolume           byte = 0x01
-	SubAttrMetadata         byte = 0x02
-	SubAttrTransaction      byte = 0x03
-	SubAttrLedger           byte = 0x04
-	SubAttrBoundary         byte = 0x05
-	SubAttrReference        byte = 0x06
-	SubAttrLedgerMetadata   byte = 0x07
-	SubAttrSinkConfig       byte = 0x08
-	SubAttrNumscriptVersion byte = 0x09
-	SubAttrNumscriptContent byte = 0x0A
-	SubAttrPreparedQuery    byte = 0x0B
-	SubAttrIndex            byte = 0x0C
+	SubAttrVolume             byte = 0x01
+	SubAttrMetadata           byte = 0x02
+	SubAttrTransaction        byte = 0x03
+	SubAttrLedger             byte = 0x04
+	SubAttrBoundary           byte = 0x05
+	SubAttrReference          byte = 0x06
+	SubAttrLedgerMetadata     byte = 0x07
+	SubAttrSinkConfig         byte = 0x08
+	SubAttrNumscriptVersion   byte = 0x09
+	SubAttrNumscriptContent   byte = 0x0A
+	SubAttrPreparedQuery      byte = 0x0B
+	SubAttrIndex              byte = 0x0C
+	SubAttrAccountIncarnation byte = 0x0D
 )
 
 // Cache sub-prefixes (zone 0x02).
@@ -297,8 +298,8 @@ const (
 
 // Global and cluster-persistent sub-prefixes. Existing sub-prefix numbers are
 // retained; the zone byte determines their restore lifetime.
-// CurrentStorageSchemaVersion fences the signing-key row, audit hash, and
-// removed incremental backup Raft order from earlier RC volumes.
+// CurrentStorageSchemaVersion fences account incarnations, the signing-key row,
+// the audit hash, and the removed incremental backup Raft order.
 const CurrentStorageSchemaVersion uint32 = 4
 
 const (

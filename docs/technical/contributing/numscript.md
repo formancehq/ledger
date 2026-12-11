@@ -448,6 +448,41 @@ If the Numscript syntax is invalid:
 }
 ```
 
+### VM Capacity Limits
+
+The Numscript VM's bytecode encoding bounds how large a compiled script can
+be. A script over a limit is rejected at admission with
+`NUMSCRIPT_COMPILE_ERROR`. The message is the Numscript library's description
+of the exceeded bound; the error has no structured facts:
+
+```json
+{
+  "errorCode": "NUMSCRIPT_COMPILE_ERROR",
+  "errorMessage": "numscript compile error: register bank overflow: more than 255 registers live at once in the string bank"
+}
+```
+
+| Bound | Limit | What counts |
+|---|---|---|
+| String register bank | 255 live values | Account, asset and string values held at the same time, including every `account`, `asset` and `string` variable and the asset of every `monetary` variable |
+| Int register bank | 255 live values | Numbers and amounts held at the same time, including every `number` variable and the amount of every `monetary` variable |
+| Portion register bank | 255 live values | Portions held at the same time, including every `portion` variable |
+| Bool register bank | 255 live values | Booleans the compiled program holds at the same time |
+| Jump offset | 65,535 instructions | Instructions one forward jump can skip. A jump stays within one statement, so only a very large statement reaches it, such as about 3,450 `max` clauses in one in-order destination |
+| String constant pool | 65,536 constants | Distinct string literals: account names, assets, metadata keys and string values |
+| Int constant pool | 65,536 constants | Distinct number literals |
+
+A value is live from the instruction that loads it until its last use.
+Every `vars {}` variable is loaded when the program starts, so it occupies a
+register until the statement that uses it last. A script with about 250
+account variables can therefore exhaust the string bank even when each
+variable is used once. A literal address is loaded where it is used, so it
+does not hold a register across the script.
+
+The limits depend only on the script text, never on its variable values or
+on ledger state. The message wording belongs to the Numscript library and can
+change between releases; match on `NUMSCRIPT_COMPILE_ERROR`, not on the text.
+
 ## Volume Preloading (Dependency Resolution)
 
 When a Numscript transaction is submitted, the accounts and metadata it touches must be preloaded into the FSM cache at admission time. However, which accounts a script touches can depend on the script's inputs (a `meta()`-resolved account, a `balance()`-derived amount), creating a chicken-and-egg problem: we need to preload before apply, but the touched set can depend on current state.

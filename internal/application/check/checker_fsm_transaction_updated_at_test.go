@@ -66,6 +66,10 @@ func applyUpdatedAtProposal(t *testing.T, machine *state.Machine, store *dal.Sto
 		volume, err := attrs.Volume.Get(handle, key)
 		require.NoError(t, err)
 		declare(dal.SubAttrVolume, key, marshal(volume, volume != nil))
+		accountKey := domain.AccountKey{LedgerName: "ledger", Account: account}.Bytes()
+		incarnation, err := attrs.AccountIncarnation.Get(handle, accountKey)
+		require.NoError(t, err)
+		declare(dal.SubAttrAccountIncarnation, accountKey, marshal(incarnation, incarnation != nil))
 	}
 	for _, id := range txIDs {
 		key := domain.TransactionKey{LedgerName: "ledger", ID: id}.Bytes()

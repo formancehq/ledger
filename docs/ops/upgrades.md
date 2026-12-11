@@ -22,7 +22,8 @@ including gRPC protocol revision 40.
 ## Signing schema-4 boundary (next RC)
 
 Ledger RC.7 uses the [one-time compatibility exception](#one-time-compatibility-break-in-rc7)
-for the signing-key row and signed audit hash formats. RC.7 requires schema 4.
+for account incarnations, the signing-key row, signed audit hashes, and the backup format.
+RC.7 requires schema 4.
 Starting it on an older store or restoring an RC.1–RC.6 checkpoint fails.
 The new cluster starts without the old business records, audit history, Raft
 log, snapshots or cluster configuration. Its restore paths accept schema-4
@@ -42,20 +43,12 @@ suspension rejects `hostPath` and either explicit `Delete` policy. Do not use
 this procedure for a `hostPath` source; it needs a separately tested stop and
 fresh-storage cutover before RC.7 can be deployed.
 
-For a source that passes this preflight:
+The Operator rejects in-place upgrades from earlier RCs to schema-4
+targets, including stable releases. Pin the image tag so the Operator can
+determine its version. If only PVCs remain, restore the source workload
+before requesting a new image.
 
-1. Keep the RC.6 binaries and WAL/data PVCs. Install the target Operator and
-   leave the source Cluster's image pinned to RC.6. An ordinary image change
-   to RC.7 on that Cluster is rejected.
-2. Quiesce clients. Set `spec.disabled: true` on the source Cluster and wait
-   for `status.suspension.phase: Suspended` and for every source Pod to be gone.
-   Keep the source Cluster suspended with its PVCs attached to it.
-3. Create a separate Cluster with the RC.7 image, a new cluster identity and
-   fresh WAL/data PVCs. Wait for the voters to converge and verify a write
-   before switching clients. Take a new schema-4 checkpoint for recovery.
-4. To roll back, first stop the RC.7 cluster and then resume the retained RC.6
-   Cluster with its original image and volumes. Writes made on RC.7 are absent
-   from the resumed RC.6 cluster.
+Follow the [RC.7 cutover procedure](#rc7-backup-cutover) after these preflight checks.
 
 Outside Kubernetes, stop every RC.6 process before starting RC.7 with separate
 empty data and WAL directories. Retain the RC.6 directories and configuration
@@ -198,16 +191,18 @@ whether the host directories still hold RC.6 data or WAL. For an alias such as
 `latest`, the operator cannot establish the binary identity from the tag
 alone; operators must use fresh hostPath directories for a new RC.7 cluster.
 
-1. Stop client writes and backup schedules on RC.6. For a PVC-backed Cluster
+1. Pin the source Cluster to RC.6, install the target Operator, then stop
+   client writes and backup schedules on RC.6. For a PVC-backed Cluster
    with retention set to `Retain`, set `spec.disabled: true` using an operator
    that supports [suspension](../../misc/operator/README.md#reversible-suspension).
    Wait for `Suspended` and confirm all source Pods have terminated. Leave the
    source Cluster, PVCs and backup namespace intact.
-2. Create a separate RC.7 Cluster in a new namespace with a new cluster ID,
+2. Create a separate Cluster with a pinned RC.7 image in a new namespace,
+   with a new cluster ID,
    fresh data and Raft WAL PVCs, and a new backup destination prefix. Do not
    attach RC.6 volumes or set a restore source from RC.6.
 3. Verify that every RC.7 voter is ready. Submit and read back a transaction,
-   complete a backup, and verify that the RC.7 backup can be restored.
+   complete a schema-4 backup, and verify that the RC.7 backup can be restored.
 4. Switch client traffic after verification. To roll back, stop RC.7 before
    resuming RC.6 on its original volumes with its original binaries. Writes
    accepted by RC.7 are absent from RC.6.
@@ -322,7 +317,7 @@ reads add no checkpoint. Apply
 compares them during coverage-gated resolution before following a changed
 dependency. A metadata shift that redirects a balance read returns retryable
 `STALE_INPUTS_RESOLUTION`; RC.6 classifies the same coverage miss as fatal.
-The schema-4 signing change selects the fresh-storage cutover for RC.7. Stop
+Schema 4 requires the fresh-storage cutover for RC.7. Stop
 every RC.6 voter, retain its data and WAL volumes only for rollback, and start
 RC.7 on separate empty volumes. RC.7 neither replays the RC.6 aggregate-hash
 orders nor resumes from the RC.6 volumes. A rollback resumes the untouched
@@ -498,8 +493,7 @@ aggregate-totals wire change, and `rc.5` → `rc.6` restore RPC removal
 are operator-required stopped restarts.
 Each requires a durable drain, a full stop, and a complete restart without a
 mixed-version window. RC.7 also forbids mixed voters because of the Numscript
-resolution change, but its signing schema requires the separate fresh-storage
-cutover instead of a restart on the existing PVCs.
+resolution change. Its schema-4 upgrade uses the fresh-storage cutover.
 
 | Class | When it applies | Procedure |
 |-------|-----------------|-----------|

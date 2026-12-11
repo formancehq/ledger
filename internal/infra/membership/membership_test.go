@@ -603,7 +603,7 @@ func TestMembership_OnSnapshotInstalled(t *testing.T) {
 	require.Equal(t, "new:1", got[1].RaftAddress)
 	require.Equal(t, "new:3", got[3].RaftAddress)
 	require.Equal(t, testSelfRaftAddr, got[testSelfNodeID].RaftAddress, "self must be re-upserted with local truth")
-	require.Empty(t, got[testSelfNodeID].Capabilities, "self evidence must reflect the running binary after snapshot restore")
+	require.Empty(t, got[testSelfNodeID].Capabilities, "snapshot refresh must not add capability evidence without a committed membership change")
 	require.NotContains(t, got, uint64(7))
 }
 
@@ -1031,4 +1031,61 @@ func TestWalkConfChangeContexts_MultiRemoveAllowed(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, []uint64{1, 2}, seen)
+}
+
+// TestMembership_DropRemovedPeersAbsentFrom pins the post-replay cleanup. WAL
+// replay writes peer rows through FSM apply without touching the cache, so the
+// boot-time reconcile cannot see them. A replayed refresh of a force-removed
+// node must be dropped before Rehydrate, even when it changed the instance ID;
+// a replayed addition whose ConfState update was lost in a crash must be kept,
+// even for a node removed earlier under another identity.
+func TestMembership_DropRemovedPeersAbsentFrom(t *testing.T) {
+	t.Parallel()
+
+	ps := newTestPeerStore(t)
+	require.NoError(t, ps.Put(7, "self:1", "self:2", fixedInstanceID(7), nil))
+	require.NoError(t, ps.Put(1, "voter1:1", "voter1:2", fixedInstanceID(1), nil))
+	m, err := NewMembership(ps, noopTransport{}, noopPool{}, 7, "self:1", "self:2", fixedInstanceID(7), logging.Testing(), NoopClusterPolicyProvider)
+	require.NoError(t, err)
+	m.Start()
+
+	// Nodes 2, 4 and 5 were force-removed: tombstone written, row deleted.
+	for _, id := range []uint64{2, 4, 5} {
+		require.NoError(t, ps.Put(id, "dead:1", "dead:2", fixedInstanceID(byte(id)), nil))
+		require.NoError(t, m.UnregisterAndBlacklist(id, fixedInstanceID(byte(id)), 1))
+	}
+	cs := &raftpb.ConfState{Voters: []uint64{1, 7}}
+	freshIdentity := func(id uint64) []byte {
+		instance := fixedInstanceID(byte(id))
+		instance[0] ^= 0xff
+
+		return instance
+	}
+
+	// Replay rewrites:
+	// - node 2's row with its removed identity (late refresh);
+	// - node 4's row with a new identity (late refresh that changed it);
+	// - node 5's row with a new identity, from a committed re-addition whose
+	//   ConfState update was lost;
+	// - node 3's row, a committed learner addition whose ConfState update
+	//   was lost.
+	require.NoError(t, ps.Put(2, "dead:3", "dead:4", fixedInstanceID(2), nil))
+	require.NoError(t, ps.Put(4, "dead:3", "dead:4", freshIdentity(4), nil))
+	require.NoError(t, ps.Put(5, "readded:1", "readded:2", freshIdentity(5), nil))
+	require.NoError(t, ps.Put(3, "learner:1", "learner:2", fixedInstanceID(3), nil))
+
+	replayedAdditions := map[uint64]struct{}{3: {}, 5: {}}
+	require.NoError(t, m.DropRemovedPeersAbsentFrom(cs, replayedAdditions))
+	require.NoError(t, m.Rehydrate())
+
+	got := m.PeerAddresses()
+	require.NotContains(t, got, uint64(2), "a replayed row of a removed identity must not be rehydrated")
+	require.NotContains(t, got, uint64(4), "a replayed refresh of a removed node must not be rehydrated under a new identity")
+	require.Contains(t, got, uint64(5), "a replayed re-addition under a new identity is not stale")
+	require.Contains(t, got, uint64(3), "a row without a tombstone may be a committed addition")
+	require.Contains(t, got, uint64(1))
+	rows, err := ps.LoadAll()
+	require.NoError(t, err)
+	require.NotContains(t, rows, uint64(2))
+	require.NotContains(t, rows, uint64(4))
 }

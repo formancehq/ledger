@@ -37,7 +37,7 @@ func historicalRemovalLifecycleEntry(t *testing.T, index uint64, kind raftpb.Con
 	t.Helper()
 
 	payload := membership.ConfChangeContext{InstanceID: identity}
-	if kind == raftpb.ConfChangeAddLearnerNode {
+	if kind != raftpb.ConfChangeRemoveNode {
 		payload.RaftAddress = "peer:7777"
 		payload.ServiceAddress = "peer:8888"
 	}

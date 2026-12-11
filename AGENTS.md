@@ -197,7 +197,9 @@ the exact command and worktree path. See
 A task is not complete when the code merely looks correct. Before handing work to another agent or a human reviewer:
 
 1. finish the requested implementation and documentation;
-2. run the canonical baseline validation with `bash scripts/agent-check`;
+2. run the canonical baseline validation. A passing `agent-check-pr` includes
+   this baseline for the same candidate. Use `bash scripts/agent-check` for
+   standalone feedback;
 3. run tests appropriate to the touched subsystem and risk level;
 4. inspect the final diff for unrelated or generated changes;
 5. perform a self-review against the task, loaded subsystem docs, and the invariants above;
@@ -209,7 +211,8 @@ race and subsystem gates are selected from the real diff. Run
 CI owns broad clean validation before merge.
 
 Before an ordinary agent push, use `scripts/agent-push` with the exact PR base
-SHA. It runs `agent-check-pr` in the pinned Nix environment, then refuses to
+SHA. Use the same dedicated worktree for implementation, validation, and
+publication. The push command runs `agent-check-pr` in the pinned Nix environment, then refuses to
 push if validation failed or normalization changed the worktree. Do not replace
 this gate with `gofmt`, package tests, or the faster `agent-check` baseline. If
 Nix is unavailable, stop before pushing. A conflict rebase that requires a

@@ -1077,6 +1077,34 @@ func TestCheckerEmptyStore(t *testing.T) {
 	require.Empty(t, errors, "empty store should have no errors")
 }
 
+func TestCheckerStreamsIncarnationMismatch(t *testing.T) {
+	store := createTestStore(t)
+	seedOrphanIncarnation(t, store)
+	findings := collectCheckErrors(t, store, attributes.New())
+	require.Len(t, findings, 1)
+	require.Equal(t, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, findings[0].GetErrorType())
+}
+
+func TestCheckerSkipsIncarnationsAfterAuditHashMismatch(t *testing.T) {
+	engine := newTestEngine(t)
+	engine.processAndCommit(createLedgerOrder("ledger"))
+	engine.processAndCommit(createLedgerOrder("later"))
+	seedOrphanIncarnation(t, engine.store)
+	tamperFirstAuditEntry(t, engine.store)
+	findings := collectCheckErrors(t, engine.store, engine.attrs)
+	require.NotZero(t, countErrorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_HASH_MISMATCH))
+	require.Zero(t, countErrorsOfType(findings, servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH))
+}
+
+func seedOrphanIncarnation(t *testing.T, store *dal.Store) {
+	t.Helper()
+	batch := store.OpenWriteSession()
+	require.NoError(t, batch.SetProto([]byte{dal.ZoneClusterPersistent, dal.SubGlobPersistedConfig}, &commonpb.PersistedConfig{StorageSchemaVersion: dal.CurrentStorageSchemaVersion}))
+	_, err := attributes.New().AccountIncarnation.Set(batch, (domain.AccountKey{LedgerName: "ledger", Account: "orphan"}).Bytes(), &commonpb.AccountIncarnation{})
+	require.NoError(t, err)
+	require.NoError(t, batch.Commit())
+}
+
 func TestCheckerAuditKeyMissingCorruptOrMismatched(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
