@@ -3735,7 +3735,9 @@ paths:
           $ref: '#/components/responses/InternalServerError'
     post:
       summary: Create a bucket audit index
-      description: Requires ledger:WriteIndexes. The field is backfilled on each replica after creation.
+      description: |
+        Requires `ledger:WriteIndexes`. The field is backfilled on each replica
+        after creation. A non-empty `controllerId` returns a validation error.
       operationId: v3CreateBucketIndex
       x-speakeasy-name-override: CreateBucketIndex
       tags: [Indexes]
@@ -5065,6 +5067,7 @@ components:
       description: Omit ledger for a bucket audit index and supply it for a ledger index.
       properties:
         controllerId:
+          description: Optional controller identity for ledger indexes. A non-empty value is rejected for bucket audit indexes.
           type: string
         id:
           $ref: '#/components/schemas/AtomicApplyIndexID'

@@ -56,7 +56,7 @@ Examples:
 	cmdutil.RegisterEnumCompletion(cmd, "target", cmdutil.TargetTypeOptions()...)
 	cmd.Flags().String("key", "", "Metadata key name (for metadata index)")
 	cmd.Flags().String("idempotency-key", "", "Batch idempotency key, recorded in the audit and included in the signature")
-	cmd.Flags().String("controller-id", "", "Controller identity stored on the created index")
+	cmd.Flags().String("controller-id", "", "Controller identity stored on the created ledger index")
 	cmd.Flags().Duration("timeout", cmdutil.DefaultTimeout, "Request timeout")
 
 	return cmd

@@ -70,6 +70,19 @@ var (
 	ErrSigningAlgorithmUnsupported = domain.NewValidationSentinel("SIGNING_ALGORITHM_UNSUPPORTED", "signing algorithm is not supported")
 )
 
+// bucketIndexControllerIDUnsupported is rejected before proposal.
+type bucketIndexControllerIDUnsupported struct{}
+
+func (bucketIndexControllerIDUnsupported) Error() string {
+	return "controller_id is only supported for ledger indexes"
+}
+
+func (bucketIndexControllerIDUnsupported) Kind() domain.ErrorKind { return domain.KindValidation }
+func (bucketIndexControllerIDUnsupported) Reason() string         { return domain.ErrReasonValidation }
+func (e bucketIndexControllerIDUnsupported) PublicDetails() (string, map[string]string, bool) {
+	return e.Error(), nil, true
+}
+
 // mirrorAssetMappingError is ErrMirrorAssetMappingInvalid with the offending
 // entry named in its message.
 type mirrorAssetMappingError struct {
