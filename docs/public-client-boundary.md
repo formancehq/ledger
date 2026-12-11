@@ -6,8 +6,10 @@ consumers must not import those internal packages.
 
 The public gRPC client is a separate Go module under `pkg/client/v3`. Its
 schemas are generated under `pkg/client/v3/proto`, while its Go package aliases
-the shared types and provides gRPC clients. Applications and SDK consumers may
-import this module; server packages must not.
+the shared types and provides gRPC clients. Applications, SDK consumers, Ledger CLI dialers, and the E2E client harness
+use this module. The server registers services through the shared protobuf
+module. E2E calls use the public stubs and protocol metadata against a Ledger
+server in the same process, exercising shared descriptor registration.
 
 The client module uses `protoc-gen-go-grpc` for its client stubs. The shared
 module runs the protobuf, vtprotobuf, reader, JSON, and other generators for

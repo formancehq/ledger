@@ -107,13 +107,12 @@ migration.
 import (
     "google.golang.org/grpc"
     "google.golang.org/grpc/credentials/insecure"
-    "github.com/formancehq/ledger/v3/internal/proto/servicepb"
-    "github.com/formancehq/ledger/v3/pkg/grpcprotocol"
+    ledgergrpc "github.com/formancehq/ledger/pkg/client/v3/grpc"
 )
 
 conn, err := grpc.NewClient(
     "localhost:8888",
-    grpcprotocol.ClientOption(),
+    ledgergrpc.ClientOption(),
     grpc.WithTransportCredentials(insecure.NewCredentials()),
 )
 if err != nil {
@@ -121,11 +120,11 @@ if err != nil {
 }
 defer conn.Close()
 
-client := servicepb.NewBucketServiceClient(conn)
+client := ledgergrpc.NewBucketServiceClient(conn)
 ```
 
 Every business RPC must declare the client's compiled service protocol revision.
-`grpcprotocol.ClientOption()` supplies it on each unary and streaming call;
+`ledgergrpc.ClientOption()` supplies it on each unary and streaming call;
 omitting it causes `FailedPrecondition` on servers enforcing EN-1851. Other
 clients must send the revision they implement as `ledger-protocol-version`
 metadata. See [service protocol compatibility](protocol-compatibility.md) for

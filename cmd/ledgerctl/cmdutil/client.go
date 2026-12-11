@@ -17,10 +17,11 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
+	ledgergrpc "github.com/formancehq/ledger/pkg/client/v3/grpc"
+
 	"github.com/formancehq/ledger/v3/internal/proto/clusterpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 	"github.com/formancehq/ledger/v3/pkg/actions"
-	"github.com/formancehq/ledger/v3/pkg/grpcprotocol"
 )
 
 const (
@@ -134,7 +135,7 @@ func GetClient(cmd *cobra.Command) (servicepb.BucketServiceClient, *grpc.ClientC
 	}
 
 	conn, err := grpc.NewClient(serverAddr,
-		grpcprotocol.ClientOption(),
+		ledgergrpc.ClientOption(),
 		grpc.WithTransportCredentials(creds),
 		grpc.WithDefaultServiceConfig(actions.GRPCRetryPolicy), // Five total attempts on UNAVAILABLE, with 3.75s of backoff before jitter.
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),     // Emit a client span per RPC and propagate W3C trace context.
@@ -144,7 +145,7 @@ func GetClient(cmd *cobra.Command) (servicepb.BucketServiceClient, *grpc.ClientC
 		return nil, nil, fmt.Errorf("failed to connect to gRPC server: %w", err)
 	}
 
-	return servicepb.NewBucketServiceClient(conn), conn, nil
+	return ledgergrpc.NewBucketServiceClient(conn), conn, nil
 }
 
 // GetClusterClient creates a gRPC client connection for cluster operations.
@@ -157,7 +158,7 @@ func GetClusterClient(cmd *cobra.Command) (clusterpb.ClusterServiceClient, *grpc
 	}
 
 	conn, err := grpc.NewClient(serverAddr,
-		grpcprotocol.ClientOption(),
+		ledgergrpc.ClientOption(),
 		grpc.WithTransportCredentials(creds),
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()), // Emit a client span per RPC and propagate W3C trace context.
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(MaxRecvMsgSize)),
@@ -166,7 +167,7 @@ func GetClusterClient(cmd *cobra.Command) (clusterpb.ClusterServiceClient, *grpc
 		return nil, nil, fmt.Errorf("failed to connect to gRPC server: %w", err)
 	}
 
-	return clusterpb.NewClusterServiceClient(conn), conn, nil
+	return ledgergrpc.NewClusterServiceClient(conn), conn, nil
 }
 
 // GetContext returns a context with the configured timeout.
