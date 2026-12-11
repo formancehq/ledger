@@ -89,6 +89,12 @@ registry, and malformed (zero, duplicate, or unsorted) declarations are
 rejected. Operators must therefore treat a compromised binary as outside the
 trust model of this barrier.
 
+The [proposal size guard](../admission/validation.md#raft-proposal-size) runs
+before Raft submission. Its additive public error reason
+`PROPOSAL_TOO_LARGE` appears in admission responses. Committed proposal and
+audit encodings and FSM apply behavior stay compatible, so the guard needs
+no capability activation.
+
 ## Capabilities that change FSM semantics
 
 Active state lives in a separate bounded aggregate. Activation commits directly

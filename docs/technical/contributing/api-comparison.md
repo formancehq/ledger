@@ -129,6 +129,12 @@ receiving HTTP nodes before using the additive route; protobuf and persisted
 formats and service revision 40 are unchanged. See
 [the complete contract](../architecture/subsystems/api/http-api.md#atomic-http-apply).
 
+If admission builds a batch that exceeds the inter-node byte budget, the
+request returns HTTP 400 or gRPC `InvalidArgument` with reason
+`PROPOSAL_TOO_LARGE` before Raft submission. The
+[proposal size contract](../architecture/subsystems/admission/validation.md#raft-proposal-size)
+describes the budget and error details.
+
 ## HTTP transaction request signatures
 
 V3 adds opt-in signing headers with `application/json` for the

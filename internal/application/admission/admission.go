@@ -875,11 +875,12 @@ func (a *Admission) proposeAdmission(ctx context.Context, cmd *raftcmdpb.Proposa
 		func(c *raftcmdpb.Proposal) error {
 			// Coverage and productions are already assigned by the
 			// runner before this callback runs. The node proposal factory
-			// performs the canonical serialization; this callback only
-			// records the final command size.
-			a.commandSizeHistogram.Record(ctx, int64(c.SizeVT()))
+			// performs the canonical serialization. Measure the complete
+			// command and reject it before it enters Raft.
+			size := c.SizeVT()
+			a.commandSizeHistogram.Record(ctx, int64(size))
 
-			return nil
+			return validateProposalSize(size, maxRaftProposalBytes)
 		},
 		a.proposer,
 	)

@@ -64,6 +64,16 @@ not move any validator or change client behavior.
 | Already-reverted transaction | — | ✅ | Requires the reversion bitset. `processRevertTransaction`. |
 | Existing-ledger / unknown-ledger checks | — | ✅ | The set of ledgers is committed state. |
 
+### Raft proposal size
+
+After assigning coverage and preloaded values, write admission checks the
+encoded proposal against the 64 MiB inter-node transport ceiling, with 1 KiB
+reserved for the predicted index and Raft and gRPC framing. This byte budget
+applies separately from the execution plan's entry-count limit. Proposals
+over the budget return `PROPOSAL_TOO_LARGE` (HTTP 400 or gRPC
+`InvalidArgument`) with `sizeBytes` and `limitBytes`. The rejection occurs
+before Raft submission and creates no audit or idempotency outcome.
+
 ### Transaction account metadata addresses
 
 Caller `CreateTransaction.accountMetadata` addresses are validated structurally

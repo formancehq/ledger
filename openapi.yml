@@ -63,6 +63,8 @@ paths:
         missing/multiple request/action variants, and trailing JSON are rejected.
         The complete body is limited to 4 MiB and nesting to 64 containers; the
         configured bulk operation limit also applies.
+        Admission also returns 400 with errorCode `PROPOSAL_TOO_LARGE` if the
+        resulting Raft proposal exceeds 64 MiB less 1 KiB of framing headroom.
 
         Either Formance signing header selects {request, payload} under
         application/json (MIME parameters accepted). Both headers must occur
