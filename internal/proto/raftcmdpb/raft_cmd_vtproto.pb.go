@@ -72,11 +72,6 @@ func (m *OrderTechnical) CloneVT() *OrderTechnical {
 		copy(tmpBytes, rhs)
 		r.CoverageBits = tmpBytes
 	}
-	if rhs := m.InputsResolutionHash; rhs != nil {
-		tmpBytes := make([]byte, len(rhs))
-		copy(tmpBytes, rhs)
-		r.InputsResolutionHash = tmpBytes
-	}
 	if rhs := m.RevertTargetDigest; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
 		copy(tmpBytes, rhs)
@@ -2497,9 +2492,6 @@ func (this *OrderTechnical) EqualVT(that *OrderTechnical) bool {
 		return false
 	}
 	if string(this.CoverageBits) != string(that.CoverageBits) {
-		return false
-	}
-	if string(this.InputsResolutionHash) != string(that.InputsResolutionHash) {
 		return false
 	}
 	if this.PreloadUnavailable != that.PreloadUnavailable {
@@ -6642,13 +6634,6 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		}
 		i--
 		dAtA[i] = 0x18
-	}
-	if len(m.InputsResolutionHash) > 0 {
-		i -= len(m.InputsResolutionHash)
-		copy(dAtA[i:], m.InputsResolutionHash)
-		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.InputsResolutionHash)))
-		i--
-		dAtA[i] = 0x12
 	}
 	if len(m.CoverageBits) > 0 {
 		i -= len(m.CoverageBits)
@@ -12715,10 +12700,6 @@ func (m *OrderTechnical) SizeVT() (n int) {
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
-	l = len(m.InputsResolutionHash)
-	if l > 0 {
-		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
-	}
 	if m.PreloadUnavailable {
 		n += 2
 	}
@@ -15483,40 +15464,6 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 			m.CoverageBits = append(m.CoverageBits[:0], dAtA[iNdEx:postIndex]...)
 			if m.CoverageBits == nil {
 				m.CoverageBits = []byte{}
-			}
-			iNdEx = postIndex
-		case 2:
-			if wireType != 2 {
-				return fmt.Errorf("proto: wrong wireType = %d for field InputsResolutionHash", wireType)
-			}
-			var byteLen int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				byteLen |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			if byteLen < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			postIndex := iNdEx + byteLen
-			if postIndex < 0 {
-				return protohelpers.ErrInvalidLength
-			}
-			if postIndex > l {
-				return io.ErrUnexpectedEOF
-			}
-			m.InputsResolutionHash = append(m.InputsResolutionHash[:0], dAtA[iNdEx:postIndex]...)
-			if m.InputsResolutionHash == nil {
-				m.InputsResolutionHash = []byte{}
 			}
 			iNdEx = postIndex
 		case 3:

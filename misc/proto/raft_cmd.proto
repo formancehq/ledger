@@ -53,14 +53,6 @@ message OrderTechnical {
   // ValidateTransientVolumes) go through state.ScopeFactory.NewProposalScope
   // instead, not through an "empty bits means admit all" convention.
   bytes coverage_bits = 1;
-  // inputs_resolution_hash binds the balance/metadata values that admission's
-  // Numscript dependency resolution (ResolveDependencies) read to compute the
-  // preload set. The FSM re-resolves against preloaded cache values and
-  // recomputes this hash; a mismatch means the inputs changed between admission
-  // and apply, so the preload set may be wrong and the order is rejected with
-  // ERROR_REASON_STALE_INPUTS_RESOLUTION (retryable). Empty for postings-only
-  // orders and scripts whose resolution reads nothing. See EN-1406.
-  bytes inputs_resolution_hash = 2;
   // preload_unavailable marks an order whose preload set admission could NOT
   // build (e.g. Numscript dependency discovery failed against current state).
   // Set only when the batch carries an idempotency key: admission forwards the
@@ -88,8 +80,7 @@ message OrderTechnical {
   // input key. Hash the v2 domain tag, the previous checkpoint if present,
   // the count of new keys, then each new typed key and value in sorted order
   // using length-delimited fields. Repeated reads add no checkpoint. Apply
-  // compares each checkpoint before following a dependent read; older orders
-  // retain their aggregate hash comparison.
+  // compares each checkpoint before following a dependent read.
   repeated bytes input_checkpoints = 5;
 }
 
@@ -370,8 +361,6 @@ message CreateTransactionOrder {
   map<string, common.MetadataMap> account_metadata = 6;
   bool force = 7;  // Skip balance checks when true
   NumscriptReference numscript_reference = 8;
-  // inputs_resolution_hash moved to OrderTechnical.inputs_resolution_hash — it is
-  // an admission-derived technical hint, not part of the transaction's identity.
 }
 
 // ExecuteNumscriptOrder carries script execution with an optional transaction reference.

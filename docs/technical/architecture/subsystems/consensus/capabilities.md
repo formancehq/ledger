@@ -368,18 +368,12 @@ RC.6 rejects that coverage miss as fatal. New RC.7 orders carry eight-byte
 checkpoints chained from the preceding checkpoint and the sorted new inputs
 in each query batch; repeated reads add no checkpoint. Apply
 compares each checkpoint during coverage-gated resolution before following a
-changed dependency, returning retryable stale when a value moved. Historical
-orders carrying only the aggregate hash retain that replay path. The
-checkpoint payload is the new persisted semantic marker, independent of
-node-local state. The operator drains and stops all RC.6 voters before any RC.7
-voter starts, so mixed-version apply of new marked orders is not supported.
-The field is additive, existing persisted orders remain decodable, and no
-service gRPC field or revision changes. No capability activation is needed
-because the stopped boundary prevents old voters from seeing marked orders.
-For the RC.7 release that also changes signing storage to schema 4, the
-selected procedure is a full stop followed by a fresh cluster on empty
-volumes. The RC.6 orders and their aggregate-hash replay path are not migrated
-into that cluster; the original RC.6 volumes remain available only for rollback.
+changed dependency, returning retryable stale when a value moved. The
+checkpoint payload is the persisted semantic marker, independent of node-local
+state. The operator stops all RC.6 voters before starting RC.7 on empty
+schema-4 volumes. RC.7 removes aggregate-hash replay, and the original RC.6
+volumes remain available for rollback on RC.6. This change requires no
+capability activation and leaves the service gRPC fields and revision unchanged.
 
 A change confined to read paths needs no capability either, even when it
 touches a file the capability-contract gate watches. `common.proto` also

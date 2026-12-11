@@ -27,6 +27,9 @@ type CheckpointStore struct {
 	readAttempted bool
 }
 
+// Stored metadata excludes NUL, so absence cannot collide with a stored value.
+const metadataAbsentSentinel = "\x00absent"
+
 type checkpointKey struct {
 	metadata bool
 	account  string
@@ -69,8 +72,7 @@ func (s *CheckpointStore) GetBalances(ctx context.Context, query numscriptlib.Ba
 	if err != nil {
 		return nil, err
 	}
-	// NewStore returns one row per query item, in query order. RecordingStore
-	// forwards that order unchanged. A mismatch is an invalid adapter result.
+	// NewStore returns one row per query item in query order.
 	if len(rows) != len(query) {
 		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "Numscript balance query returned the wrong row count"}
 	}

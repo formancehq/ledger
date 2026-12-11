@@ -6,8 +6,7 @@ New Numscript orders carry chained distinct-input digests in their technical
 payload. Apply compares a digest after each new-key batch and checks repeated
 values before the resolver's next dependent query. A changed
 value is retryable while a matching prefix followed by an undeclared read stays
-fatal. Historical orders retain their aggregate-hash
-path. See
+fatal. See
 [coverage-gate.md](coverage-gate.md).
 
 The audit hash key is generated outside apply and committed once as a

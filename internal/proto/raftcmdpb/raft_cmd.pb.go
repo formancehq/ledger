@@ -256,14 +256,6 @@ type OrderTechnical struct {
 	// ValidateTransientVolumes) go through state.ScopeFactory.NewProposalScope
 	// instead, not through an "empty bits means admit all" convention.
 	CoverageBits []byte `protobuf:"bytes,1,opt,name=coverage_bits,json=coverageBits,proto3" json:"coverage_bits,omitempty"`
-	// inputs_resolution_hash binds the balance/metadata values that admission's
-	// Numscript dependency resolution (ResolveDependencies) read to compute the
-	// preload set. The FSM re-resolves against preloaded cache values and
-	// recomputes this hash; a mismatch means the inputs changed between admission
-	// and apply, so the preload set may be wrong and the order is rejected with
-	// ERROR_REASON_STALE_INPUTS_RESOLUTION (retryable). Empty for postings-only
-	// orders and scripts whose resolution reads nothing. See EN-1406.
-	InputsResolutionHash []byte `protobuf:"bytes,2,opt,name=inputs_resolution_hash,json=inputsResolutionHash,proto3" json:"inputs_resolution_hash,omitempty"`
 	// preload_unavailable marks an order whose preload set admission could NOT
 	// build (e.g. Numscript dependency discovery failed against current state).
 	// Set only when the batch carries an idempotency key: admission forwards the
@@ -291,8 +283,7 @@ type OrderTechnical struct {
 	// input key. Hash the v2 domain tag, the previous checkpoint if present,
 	// the count of new keys, then each new typed key and value in sorted order
 	// using length-delimited fields. Repeated reads add no checkpoint. Apply
-	// compares each checkpoint before following a dependent read; older orders
-	// retain their aggregate hash comparison.
+	// compares each checkpoint before following a dependent read.
 	InputCheckpoints [][]byte `protobuf:"bytes,5,rep,name=input_checkpoints,json=inputCheckpoints,proto3" json:"input_checkpoints,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
@@ -331,13 +322,6 @@ func (*OrderTechnical) Descriptor() ([]byte, []int) {
 func (x *OrderTechnical) GetCoverageBits() []byte {
 	if x != nil {
 		return x.CoverageBits
-	}
-	return nil
-}
-
-func (x *OrderTechnical) GetInputsResolutionHash() []byte {
-	if x != nil {
-		return x.InputsResolutionHash
 	}
 	return nil
 }
@@ -6435,10 +6419,9 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderH\x00R\fledgerScoped\x12>\n" +
 	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderH\x00R\fsystemScoped\x122\n" +
 	"\ttechnical\x18\x03 \x01(\v2\x14.raft.OrderTechnicalR\ttechnicalB\x06\n" +
-	"\x04type\"\xfb\x01\n" +
+	"\x04type\"\xc5\x01\n" +
 	"\x0eOrderTechnical\x12#\n" +
-	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x124\n" +
-	"\x16inputs_resolution_hash\x18\x02 \x01(\fR\x14inputsResolutionHash\x12/\n" +
+	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x12/\n" +
 	"\x13preload_unavailable\x18\x03 \x01(\bR\x12preloadUnavailable\x120\n" +
 	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\x12+\n" +
 	"\x11input_checkpoints\x18\x05 \x03(\fR\x10inputCheckpoints\"\xda\x06\n" +

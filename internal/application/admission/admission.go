@@ -1704,7 +1704,7 @@ func (a *Admission) collectPreloadNeeds(prepared *preparedBatchOrders, overlay *
 // first use.
 //
 // Every admission-derived technical field goes through it — coverage bits, the
-// inputs-resolution hash, the preload-unavailable marker, the revert-target
+// input checkpoints, the preload-unavailable marker, the revert-target
 // digest — so the passes can run in any order and a new field cannot forget the
 // nil guard. Writing here does not touch the order's logical identity:
 // OrderTechnical is excluded wholesale from the idempotency and business-intent
@@ -1900,7 +1900,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		// (matchOrderSkip), so that order applies NO state change. Admission must
 		// mirror that decision here — a predecessor predicted to skip contributes
 		// nothing to the batch overlay, or a later Numscript's
-		// inputs_resolution_hash would embed the phantom effects of an order the
+		// input checkpoints would bind the phantom effects of an order the
 		// FSM actually dropped and be rejected STALE_INPUTS_RESOLUTION forever
 		// (EN-1406). The prediction is a pure function of the order plus the
 		// resolved batch state layered over Pebble.
@@ -2092,7 +2092,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// its reference exactly as the FSM will (processCreateTransaction
 			// stores it in TransactionReferences), identically to the scripted
 			// path below — otherwise the later duplicate would be folded as if it
-			// applied, poisoning the inputs-resolution hash with phantom state.
+			// applied, poisoning the input checkpoints with phantom state.
 			if txRef := createTx.CreateTransaction.GetReference(); txRef != "" {
 				effects.recordReference(domain.TransactionReferenceKey{LedgerName: ledgerName, Reference: txRef})
 			}
@@ -2165,10 +2165,8 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 			// Bind the resolved inputs to the order's technical sub-message. The
 			// FSM re-resolves against preloaded values and checks each query-batch
-			// checkpoint before the next dependent query. New orders do not need
-			// the historical aggregate hash; static scripts carry no checkpoints.
-			// Technical is shared with the coverage-bits pass.
-			orderTechnical(order).InputsResolutionHash = nil
+			// checkpoint before the next dependent query. Scripts without state reads
+			// carry no checkpoints. Technical is shared with the coverage-bits pass.
 			orderTechnical(order).InputCheckpoints = discovered.Checkpoints
 
 			// Fold this script's effects into the batch accumulator so a later

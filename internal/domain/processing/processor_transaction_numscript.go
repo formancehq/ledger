@@ -1,7 +1,6 @@
 package processing
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -19,14 +18,10 @@ import (
 )
 
 type numscriptPostingProducer struct {
-	cache      *numscript.NumscriptCache
-	ledgerName string
-	assetCache map[string]cachedAssetPrecision
-	// inputsResolutionHash is the admission-derived hash for this order (from
-	// OrderTechnical, staged on Context by the dispatcher) — the baseline the
-	// stale-inputs check re-resolves against. Empty means nothing to check.
-	inputsResolutionHash []byte
-	inputCheckpoints     [][]byte
+	cache            *numscript.NumscriptCache
+	ledgerName       string
+	assetCache       map[string]cachedAssetPrecision
+	inputCheckpoints [][]byte
 }
 
 func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, force bool, script *commonpb.Script) (*produceResult, domain.Describable) {
@@ -35,11 +30,9 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 	}
 
 	// Re-resolve against the coverage-gated Scope (preloaded cache values only).
-	// New orders compare their cumulative distinct-input digest after each query
-	// batch and before the next dependent
-	// query; older orders compare their aggregate hash after resolution. A
-	// mismatch is retryable so admission can rebuild the dependency coverage.
-	if expected := p.inputsResolutionHash; len(expected) > 0 || len(p.inputCheckpoints) > 0 {
+	// Compare each distinct-input checkpoint before the next dependent query.
+	// A mismatch is retryable so admission can rebuild the dependency coverage.
+	if len(p.inputCheckpoints) > 0 {
 		// Parse the script (uses cache to avoid re-parsing): dependency
 		// re-resolution walks the AST; execution below runs the VM.
 		parsed, err := p.cache.GetOrParse(script.GetPlain())
@@ -51,23 +44,14 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		maps.Copy(vars, script.GetVars())
 
 		valueSource := &scopeValueSource{store: s, ledgerName: ledgerName}
-		var recording *numscript.RecordingStore
 
 		// SafeResolveDependencies recovers panics from the numscript library so a
 		// crafted input can never escape onto the deterministic Raft apply loop
 		// (which has no recover of its own) — an escaped panic would crash and
 		// could diverge nodes. Not every resolve error is a stale input, so the
 		// three failure classes are triaged below.
-		var resolver numscriptlib.Store
-		var checkpointing *numscript.CheckpointStore
-		if len(p.inputCheckpoints) > 0 {
-			checkpointing = numscript.NewCheckpointStore(numscript.NewStore(valueSource, force), p.inputCheckpoints, force)
-			resolver = checkpointing
-		} else {
-			recording = numscript.NewRecordingStore(numscript.NewStore(valueSource, force), force)
-			resolver = recording
-		}
-		if _, resolveErr := numscript.SafeResolveDependencies(parsed, context.Background(), vars, resolver); resolveErr != nil {
+		checkpointing := numscript.NewCheckpointStore(numscript.NewStore(valueSource, force), p.inputCheckpoints, force)
+		if _, resolveErr := numscript.SafeResolveDependencies(parsed, context.Background(), vars, checkpointing); resolveErr != nil {
 			if errors.Is(resolveErr, domain.ErrStaleInputsResolution) {
 				return nil, domain.ErrStaleInputsResolution
 			}
@@ -91,10 +75,9 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			// so this file need not import internal/infra/state (which imports
 			// processing — import cycle).
 			//
-			// New orders check each completed query batch before another dependent
-			// query, so a changed value has already returned retryable stale. A
-			// coverage miss here is an under-declaration. Older entries retain their
-			// historical classification during replay.
+			// Each completed query batch is checked before the next dependent query.
+			// A changed value has already returned retryable stale, so a coverage
+			// miss here is an under-declaration.
 			// Return the extracted violation rather than resolveErr: today
 			// convertNumscriptError has already flattened the chain to the bare
 			// Describable, so the two are the same value — but that flattening
@@ -111,11 +94,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			return nil, domain.ErrStaleInputsResolution
 		}
 
-		if checkpointing != nil {
-			if err := checkpointing.Complete(); err != nil {
-				return nil, domain.ErrStaleInputsResolution
-			}
-		} else if !bytes.Equal(expected, recording.Hash()) {
+		if err := checkpointing.Complete(); err != nil {
 			return nil, domain.ErrStaleInputsResolution
 		}
 	}
@@ -389,6 +368,6 @@ func (s *scopeValueSource) Metadata(account, key string) (string, bool, error) {
 	// StringValue("") and an untyped/nil value. Returning present=false on
 	// str=="" would make a valid meta() read of an empty string resolve as
 	// absent, diverging from the admission-side admissionValueSource and
-	// poisoning the resolution hash with the absent sentinel.
+	// poisoning the input checkpoints with the absent sentinel.
 	return commonpb.MetadataValueToString(valueReader.Mutate()), true, nil
 }
