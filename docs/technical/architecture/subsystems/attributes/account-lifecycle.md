@@ -36,7 +36,7 @@ accounts retain their volumes and adopt the new persistence. Admission
 enumerates the affected incarnations from one primary snapshot and binds that
 scan to the immediately preceding applied Raft index. If any entry applies
 between the scan and the proposal, the proposal is rejected for retry. A change
-that exceeds the plan-entry or proposal-size limits is rejected atomically.
+that exceeds the configured execution-plan entry limit is rejected atomically.
 The scan runs during admission without holding the proposal lock. For a
 removal, the predecessor chart identifies addresses that matched the removed
 type as their winning type and have an EPHEMERAL fallback. Apply uses the

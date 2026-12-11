@@ -813,9 +813,6 @@ const (
 	ErrorReason_ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR ErrorReason = 72
 	// A fresh signing-key registration targets an existing ID.
 	ErrorReason_ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS ErrorReason = 73
-	// Admission rejects a proposal whose serialized command exceeds the
-	// inter-node message ceiling before handing it to Raft.
-	ErrorReason_ERROR_REASON_PROPOSAL_TOO_LARGE ErrorReason = 76
 )
 
 // Enum value maps for ErrorReason.
@@ -895,7 +892,6 @@ var (
 		71: "ERROR_REASON_NUMSCRIPT_COMPILE_ERROR",
 		72: "ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR",
 		73: "ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS",
-		76: "ERROR_REASON_PROPOSAL_TOO_LARGE",
 	}
 	ErrorReason_value = map[string]int32{
 		"ERROR_REASON_UNSPECIFIED":                      0,
@@ -972,7 +968,6 @@ var (
 		"ERROR_REASON_NUMSCRIPT_COMPILE_ERROR":          71,
 		"ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR":        72,
 		"ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS":       73,
-		"ERROR_REASON_PROPOSAL_TOO_LARGE":               76,
 	}
 )
 
@@ -24470,7 +24465,7 @@ const file_common_proto_rawDesc = "" +
 	"\x12LEDGER_MODE_MIRROR\x10\x01*Q\n" +
 	"\x0fMirrorSyncState\x12\x1d\n" +
 	"\x19MIRROR_SYNC_STATE_SYNCING\x10\x00\x12\x1f\n" +
-	"\x1bMIRROR_SYNC_STATE_FOLLOWING\x10\x01*\xe6\x17\n" +
+	"\x1bMIRROR_SYNC_STATE_FOLLOWING\x10\x01*\xc1\x17\n" +
 	"\vErrorReason\x12\x1c\n" +
 	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"ERROR_REASON_LEDGER_ALREADY_EXISTS\x10\x01\x12!\n" +
@@ -24546,8 +24541,7 @@ const file_common_proto_rawDesc = "" +
 	"%ERROR_REASON_SINK_CONTROLLER_MISMATCH\x10F\x12(\n" +
 	"$ERROR_REASON_NUMSCRIPT_COMPILE_ERROR\x10G\x12*\n" +
 	"&ERROR_REASON_NUMSCRIPT_EXECUTION_ERROR\x10H\x12+\n" +
-	"'ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS\x10I\x12#\n" +
-	"\x1fERROR_REASON_PROPOSAL_TOO_LARGE\x10L*Q\n" +
+	"'ERROR_REASON_SIGNING_KEY_ALREADY_EXISTS\x10I*Q\n" +
 	"\x14ChartEnforcementMode\x12\x1c\n" +
 	"\x18CHART_ENFORCEMENT_STRICT\x10\x00\x12\x1b\n" +
 	"\x17CHART_ENFORCEMENT_AUDIT\x10\x01*i\n" +

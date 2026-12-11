@@ -3038,9 +3038,8 @@ paths:
         Adds a new account type to a ledger's chart of accounts. Account types define
         address patterns for account validation. Requires `ledger:WriteMetadata` scope.
         Adding an EPHEMERAL type closes matching NORMAL accounts with zero persisted
-        balance in the same atomic proposal. If the serialized proposal exceeds
-        the Raft payload budget (64 MiB less 1 KiB of framing headroom), the request
-        returns 400 with errorCode `PROPOSAL_TOO_LARGE`.
+        balance in the same atomic proposal. The request returns 400 if its plan
+        exceeds the configured entry limit.
       operationId: v3AddAccountType
       x-speakeasy-name-override: AddAccountType
       tags:
