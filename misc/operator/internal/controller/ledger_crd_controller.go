@@ -525,17 +525,27 @@ func (r *LedgerReconciler) buildCreateArgs(ctx context.Context, ledger *ledgerv1
 	args := []string{"ledgers", "create"}
 	// A mirror starts consuming as soon as CreateLedger commits. Include the
 	// schema and every initial index in that same ApplyBatch (EN-2070).
-	for _, index := range desiredIndexes(ledger.Spec.Indexes) {
+	initialIndexes := desiredIndexes(ledger.Spec.Indexes)
+	for _, index := range initialIndexes {
 		if index.typeFlag == metadataTypeFlag {
 			args = append(args, "--schema", index.target+":"+index.key+":"+index.mdType)
 		}
 		args = append(args, "--index", index.canonical)
 	}
 	if ledger.UID != "" {
+		if len(initialIndexes) != 0 {
+			args = append(args, "--index-controller-id", string(ledger.UID))
+		}
 		// A replay after an exec timeout or a failed status write returns the
 		// original creation result. Generation scopes the key to the same spec;
 		// a recreated Kubernetes object has a new UID and cannot reuse the key.
-		args = append(args, "--idempotency-key", fmt.Sprintf("operator-ledger-create:%s:%d", ledger.UID, ledger.Generation))
+		creationKey := fmt.Sprintf("operator-ledger-create:%s:%d", ledger.UID, ledger.Generation)
+		if len(initialIndexes) != 0 {
+			// The index owner changes the batch hash. A new key prevents a
+			// pre-upgrade successful attempt from conflicting on retry.
+			creationKey += ":owner-v1"
+		}
+		args = append(args, "--idempotency-key", creationKey)
 	}
 
 	mode := ledger.Spec.Mode
@@ -801,15 +811,10 @@ func nestedFieldNoCopy(obj map[string]any, fields ...string) (any, bool, error) 
 // success, including an idempotent replay of that success. AlreadyExists alone
 // is not proof of ownership: that ledger and its indexes may be external.
 //
-// Narrow orphan window: if the exec response is lost and the operator retries
-// under a new generation (spec edit before recovery), indexes committed by the
-// first batch are not registered in status.appliedIndexes and will not be
-// dropped by a subsequent diffIndexes pass. This requires both a lost response
-// AND a spec edit before recovery — the same ownership class the README
-// already names as a concern for standalone index creates. Closing it would
-// require querying the ledger's actual index set before every creation, or a
-// cross-generation status migration with its own races; document here and keep
-// the operator README acknowledgement in sync.
+// A lost response or status write can leave status.appliedIndexes incomplete.
+// Reconciliation recovers initial ownership from current registry rows stamped
+// with this Ledger CR UID, including across generation changes. AlreadyExists
+// alone remains insufficient evidence of ownership.
 func createLedgerWithExec(ledger *ledgerv1alpha1.Ledger, args []string, exec func(...string) error) error {
 	if err := exec(args...); err != nil {
 		return err

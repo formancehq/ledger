@@ -31,11 +31,11 @@ func TestHandleCreateIndex_Success(t *testing.T) {
 	srv := newTestServer(t, backend)
 
 	w := httptest.NewRecorder()
-	body := strings.NewReader(`{"id":"metadata:TARGET_TYPE_ACCOUNT:color"}`)
+	body := strings.NewReader(`{"id":"metadata:TARGET_TYPE_ACCOUNT:color","controllerId":"controller-uid"}`)
 	r := newRequest(t, http.MethodPost, "/ledger1/indexes", body, map[string]string{
 		"ledgerName": "ledger1",
 	})
-	r.ContentLength = int64(len(`{"id":"metadata:TARGET_TYPE_ACCOUNT:color"}`))
+	r.ContentLength = int64(len(`{"id":"metadata:TARGET_TYPE_ACCOUNT:color","controllerId":"controller-uid"}`))
 
 	srv.handleCreateIndex(w, r)
 
@@ -44,6 +44,7 @@ func TestHandleCreateIndex_Success(t *testing.T) {
 	ci, ok := capturedRequest.GetType().(*servicepb.Request_CreateIndex)
 	require.True(t, ok)
 	require.Equal(t, "ledger1", ci.CreateIndex.GetLedger())
+	require.Equal(t, "controller-uid", ci.CreateIndex.GetControllerId())
 	meta := ci.CreateIndex.GetId().GetMetadata()
 	require.NotNil(t, meta)
 	require.Equal(t, "color", meta.GetKey())

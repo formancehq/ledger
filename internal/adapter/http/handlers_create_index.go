@@ -14,7 +14,8 @@ import (
 // The id field carries the target IndexID in canonical form
 // (e.g. "metadata:TARGET_TYPE_ACCOUNT:color", "tx_builtin:TX_BUILTIN_INDEX_TIMESTAMP").
 type createIndexBody struct {
-	ID string `json:"id"`
+	ID           string `json:"id"`
+	ControllerID string `json:"controllerId"`
 }
 
 // createIndexResult is the JSON payload returned in the 201 response body.
@@ -60,8 +61,9 @@ func (s *Server) createIndex(w http.ResponseWriter, r *http.Request, ledgerName 
 	logs, err := s.applyUnsigned(r.Context(), r.Header.Get("Idempotency-Key"), &servicepb.Request{
 		Type: &servicepb.Request_CreateIndex{
 			CreateIndex: &servicepb.CreateIndexRequest{
-				Ledger: ledgerName,
-				Id:     id,
+				Ledger:       ledgerName,
+				Id:           id,
+				ControllerId: body.ControllerID,
 			},
 		},
 	})

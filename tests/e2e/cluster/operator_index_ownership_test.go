@@ -74,8 +74,7 @@ func TestOperatorIndexOwnership(t *testing.T) {
 		return err == nil && state.GetLeader() != 0
 	}, 10*time.Second, 10*time.Millisecond)
 
-	// Ownership relies on a supported audit query. This test provisions the
-	// optional index explicitly, like a deployment that uses managed indexes.
+	// Audit filters are optional and independent of operator ownership.
 	bucket := servicepb.NewBucketServiceClient(conn)
 	stream, err := bucket.ListIndexes(ctx, &servicepb.ListIndexesRequest{Scope: servicepb.ListIndexesRequest_SCOPE_BUCKET})
 	require.NoError(t, err)
@@ -93,6 +92,14 @@ func TestOperatorIndexOwnership(t *testing.T) {
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	require.Equal(t, "INDEX_NOT_FOUND", actions.ExtractGRPCErrorInfo(err).GetReason())
 
+	// Prove operator recovery while the bucket has no audit secondary indexes.
+	tests := exec.CommandContext(ctx, goTool, "test", "-race", "./internal/controller", "-run", "^TestLedger(IndexOwnershipReal|PromotionReal)", "-count=1", "-v")
+	tests.Dir = filepath.Join(root, "misc/operator")
+	tests.Env = append(os.Environ(), "LEDGER_INDEX_TEST_SERVER="+endpoint, "LEDGERCTL_BINARY="+cli)
+	output, err = tests.CombinedOutput()
+	t.Logf("%s", output)
+	require.NoError(t, err)
+
 	create := exec.CommandContext(ctx, cli, "indexes", "create", "--type", "audit:idempotency_key", "--idempotency-key", "bucket-index-e2e", "--server", endpoint, "--insecure")
 	output, err = create.CombinedOutput()
 	require.NoError(t, err, "%s", output)
@@ -108,13 +115,6 @@ func TestOperatorIndexOwnership(t *testing.T) {
 	entry, err := audit.Recv()
 	require.NoError(t, err)
 	require.Equal(t, "bucket-index-e2e", entry.GetIdempotency().GetKey())
-
-	tests := exec.CommandContext(ctx, goTool, "test", "-race", "./internal/controller", "-run", "^TestLedger(IndexOwnershipReal|PromotionReal)", "-count=1", "-v")
-	tests.Dir = filepath.Join(root, "misc/operator")
-	tests.Env = append(os.Environ(), "LEDGER_INDEX_TEST_SERVER="+endpoint, "LEDGERCTL_BINARY="+cli)
-	output, err = tests.CombinedOutput()
-	t.Logf("%s", output)
-	require.NoError(t, err)
 
 	drop := exec.CommandContext(ctx, cli, "indexes", "drop", "--type", "audit:idempotency_key", "--server", endpoint, "--insecure")
 	output, err = drop.CombinedOutput()

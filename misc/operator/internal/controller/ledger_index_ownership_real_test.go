@@ -44,6 +44,35 @@ func TestLedgerIndexOwnershipRealStatusInterruption(t *testing.T) {
 	}
 }
 
+func TestLedgerIndexOwnershipRealInitialBatchAfterStatusInterruption(t *testing.T) {
+	t.Parallel()
+	h := newRealIndexHarnessForInitialReconcile(t)
+	writes := 0
+	c := h.client(interceptor.Funcs{SubResourceUpdate: func(ctx context.Context, c client.Client, resource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+		if resource == "status" {
+			writes++
+			if writes == 1 {
+				return errors.New("injected status persistence failure")
+			}
+		}
+
+		return c.SubResource(resource).Update(ctx, obj, opts...)
+	}})
+	_, err := h.controller(c).Reconcile(t.Context(), h.request())
+	require.ErrorContains(t, err, "injected status persistence failure")
+	stored := h.read(c)
+	require.Empty(t, stored.Status.AppliedIndexes)
+	require.True(t, h.indexExists())
+	stored.Spec.Indexes = &ledgerv1alpha1.LedgerIndexesSpec{}
+	stored.Generation++ // The fake client does not advance generation on a spec update.
+	require.NoError(t, c.Update(t.Context(), stored))
+	_, err = h.controller(c).Reconcile(t.Context(), h.request())
+	require.NoError(t, err)
+	require.False(t, h.indexExists())
+	require.Empty(t, h.read(c).Status.AppliedIndexes)
+	require.Equal(t, 2, writes)
+}
+
 func testRealIndexStatusInterruption(t *testing.T, retryDesired bool) {
 	t.Helper()
 	h := newRealIndexHarness(t)
@@ -155,7 +184,7 @@ func TestLedgerIndexOwnershipRealExternalReplacementNotDropped(t *testing.T) {
 	_, err = h.controller(c).Reconcile(t.Context(), h.request())
 	require.NoError(t, err)
 	require.Equal(t, 1, replacements)
-	// Replacement happens after the full registry list, before audit attribution.
+	// Replacement happens after the full registry list, before the owner-filtered registry read.
 	// Unlike replacement after attribution, this is detected and not dropped.
 	require.Empty(t, h.read(c).Status.AppliedIndexes)
 	require.True(t, h.indexExists())
@@ -226,6 +255,18 @@ type realIndexHarness struct {
 }
 
 func newRealIndexHarness(t *testing.T) *realIndexHarness {
+	return newRealIndexHarnessWithCreateMode(t, true)
+}
+
+func newRealIndexHarnessForInitialReconcile(t *testing.T) *realIndexHarness {
+	h := newRealIndexHarnessWithCreateMode(t, false)
+	h.ledger.Status.Phase = ledgerv1alpha1.LedgerPhasePending
+	h.ledger.Generation = 1
+
+	return h
+}
+
+func newRealIndexHarnessWithCreateMode(t *testing.T, precreate bool) *realIndexHarness {
 	t.Helper()
 	endpoint, cli := os.Getenv("LEDGER_INDEX_TEST_SERVER"), os.Getenv("LEDGERCTL_BINARY")
 	if endpoint == "" || cli == "" {
@@ -240,8 +281,12 @@ func newRealIndexHarness(t *testing.T) *realIndexHarness {
 		Spec:       ledgerv1alpha1.LedgerCRDSpec{ClusterRef: "test-cluster", Name: name, Indexes: &ledgerv1alpha1.LedgerIndexesSpec{Transaction: []string{"reference"}}},
 		Status:     ledgerv1alpha1.LedgerCRDStatus{Phase: ledgerv1alpha1.LedgerPhaseReady},
 	}}
-	_, err := h.run("ledgers", "create", name)
-	require.NoError(t, err)
+	createArgs := []string{"ledgers", "create"}
+	createArgs = append(createArgs, name)
+	if precreate {
+		_, err := h.run(createArgs...)
+		require.NoError(t, err)
+	}
 
 	return h
 }

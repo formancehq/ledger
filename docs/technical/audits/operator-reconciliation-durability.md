@@ -67,6 +67,23 @@ Ledger process restart and cluster-level availability from recovery of the
 intended PVC/node. Record inspected areas and untested boundaries in residual
 risk rather than claiming exhaustive coverage.
 
+## Index ownership boundary
+
+Operator-created initial and singleton indexes carry the Ledger CR UID in the
+persisted `Index.controller_id`. The checker verifies that registry identity
+against the audited creation log. The operator reconstructs ownership from
+linearizable registry reads, never from Kubernetes status. An ownerless row,
+a different UID, or a replacement visible on the pre-drop read cannot
+become a drop target. A CLI lacking `--controller-id` must defer mutations.
+The RC.7 fresh-volume cutover eliminates the old ownerless compatibility
+path; ownership recovery has no dependency on optional audit secondary indexes.
+
+Test a lost response and failed status write with a fresh controller and real
+Ledger/CLI, including the initial creation batch. Independently test stale
+status, ownerless and foreign rows, CR UID replacement, and an index replaced
+between the first ownership read and the pre-drop read. The final read/drop
+race remains accepted under the operator-managed-index contract.
+
 ## Mirror promotion recovery boundary
 
 For a Ready mirror Ledger edited to normal, require an explicitly linearizable

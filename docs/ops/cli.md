@@ -473,6 +473,7 @@ The ledger name is a positional argument for `ledgers create`, `ledgers delete`,
 | `--metadata` | | Metadata key=value pairs |
 | `--schema` | | Metadata schema in `target:key:type` format (repeatable; keys may contain colons) |
 | `--index` | | Initial index, builtin name or `metadata:target:key` with target `account` or `transaction` (repeatable) |
+| `--index-controller-id` | | Controller identity stored on each initial index; empty for manually created indexes |
 | `--idempotency-key` | | Idempotency key for the whole creation batch, including its indexes |
 | `--mode` | `normal` | Ledger mode: `normal` or `mirror` |
 | `--mirror-source-type` | `http` | Mirror source type: `http` or `postgres` |
@@ -876,6 +877,7 @@ ledgerctl indexes create [flags]
 | `--target` | | Target type for a metadata index, either `account` or `transaction`. |
 | `--key` | | Metadata key name (for metadata index) |
 | `--idempotency-key` | | Optional batch idempotency key, also included in signed batches and audit evidence |
+| `--controller-id` | | Controller identity stored on a new ledger index. Omit for manual creation. |
 | `--timeout` | `10s` | Request timeout |
 
 **Index types:**
@@ -992,7 +994,7 @@ ledgerctl indexes list [flags]
 |------|---------|-------------|
 | `--ledger` | | List indexes for the named ledger. |
 | `--bucket` | `false` | List bucket-scoped indexes, including configured audit indexes. |
-| `--creation-key-prefix` | | With `--ledger`, select indexes backed by a successful singleton creation with this key prefix and matching creation date. Requires `audit:idempotency_key`. |
+| `--controller-id` | | With `--ledger`, select indexes with this stored controller identity. |
 | `--json` | `false` | Output as JSON. |
 | `--yaml` | `false` | Output as YAML. |
 | `--timeout` | `10s` | Request timeout |
@@ -1001,9 +1003,8 @@ ledgerctl indexes list [flags]
 - Shows all active indexes with their build status (BUILDING or READY)
 - If no indexes are configured, shows a hint to create one
 
-The creation-key filter reads audit history across pages and fails on read errors.
-It is attribution evidence, not an authorization check or an atomic deletion guard.
-Large histories can exceed the command timeout; no partial result is accepted.
+The ledger-only controller identity filter reads current registry rows
+without querying audit secondary indexes.
 
 **Example:**
 
@@ -2535,7 +2536,6 @@ ledgerctl audit list [flags]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--expand` | `false` | Expand orders within each audit entry |
-
 Each entry's header line ends with its batch signing key (`signature=<keyId>`)
 or `unsigned`. With `--expand`, that marker moves to a line above the orders,
 together with the batch `idempotency=<key>` when one is set.

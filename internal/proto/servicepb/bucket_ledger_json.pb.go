@@ -605,11 +605,13 @@ func (x *RemoveMetadataFieldTypeRequest) MarshalJSON() ([]byte, error) {
 
 func (x *CreateIndexRequest) MarshalJSON() ([]byte, error) {
 	return jsonv2.Marshal(struct {
-		Ledger string `json:"ledger"`
-		Id     any    `json:"id,omitempty,omitzero"`
+		Ledger       string `json:"ledger"`
+		Id           any    `json:"id,omitempty,omitzero"`
+		ControllerId string `json:"controllerId"`
 	}{
-		Ledger: x.Ledger,
-		Id:     x.Id,
+		Ledger:       x.Ledger,
+		Id:           x.Id,
+		ControllerId: x.ControllerId,
 	})
 }
 

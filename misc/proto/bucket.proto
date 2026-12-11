@@ -434,6 +434,7 @@ message RemoveMetadataFieldTypeRequest {
 message CreateIndexRequest {
   string ledger = 1;
   common.IndexID id = 2;
+  string controller_id = 3;
 }
 
 // DropIndexRequest requests the removal of an index from a ledger.
