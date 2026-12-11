@@ -76,6 +76,7 @@ func expectedFixedRPCAuthPolicies() map[string]commonpb.AuthScope {
 		"/cluster.ClusterService/CompactSecondary":           commonpb.AuthScope_AUTH_SCOPE_CLUSTER_WRITE,
 		"/cluster.ClusterService/CreateCheckpoint":           commonpb.AuthScope_AUTH_SCOPE_CLUSTER_WRITE,
 		"/cluster.ClusterService/GetBackupStatus":            commonpb.AuthScope_AUTH_SCOPE_CLUSTER_READ,
+		"/cluster.ClusterService/ListBackupHistory":          commonpb.AuthScope_AUTH_SCOPE_CLUSTER_READ,
 		"/cluster.ClusterService/GetClusterState":            commonpb.AuthScope_AUTH_SCOPE_CLUSTER_READ,
 		"/cluster.ClusterService/GetDataVolumeBreakdown":     commonpb.AuthScope_AUTH_SCOPE_CLUSTER_READ,
 		"/cluster.ClusterService/GetDiskUsage":               commonpb.AuthScope_AUTH_SCOPE_CLUSTER_READ,

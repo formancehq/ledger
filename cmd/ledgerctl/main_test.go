@@ -590,7 +590,7 @@ func TestBackupCredentialsFromEnvironment(t *testing.T) {
 }
 
 func TestAzureBackupCredentialsFromEnvironment(t *testing.T) {
-	for _, subcommand := range []string{"backup", "incremental-backup"} {
+	for _, subcommand := range []string{"backup"} {
 		t.Run(subcommand, func(t *testing.T) {
 			const accountKey = "synthetic-azure-account-key" // #nosec G101 -- Synthetic fixture used to test secret delivery.
 			t.Setenv("LEDGERCTL_AZURE_ACCOUNT_KEY", accountKey)

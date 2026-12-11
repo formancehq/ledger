@@ -28,7 +28,7 @@ backup.
 ## Publication and restore
 
 The backup enumerates and hashes every checkpoint file, uploads objects absent
-from the content-addressed destination, then publishes one `formatVersion: 1`
+from the content-addressed destination, then publishes one `formatVersion: 2`
 manifest with the new checkpoint and sequence metadata. Object-store
 publication uses a Raft intent and a conditional manifest write; it does not
 prune unreferenced objects. Filesystem backup prunes checkpoint objects after

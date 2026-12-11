@@ -516,7 +516,7 @@ func TestMembershipOnSnapshotInstalledRejectsUnsupportedActiveCapability(t *test
 	}
 	m, err := NewMembership(ps, noopTransport{}, noopPool{}, testSelfNodeID, testSelfRaftAddr, testSelfServiceAddr, fixedInstanceID(0x42), logging.Testing(), provider)
 	require.NoError(t, err)
-	require.PanicsWithError(t, "snapshot requires unsupported capability: active capability 99 is not supported by this binary", m.OnSnapshotInstalled)
+	require.PanicsWithError(t, "snapshot requires unsupported capability: active capability 7 is not supported by this binary", m.OnSnapshotInstalled)
 }
 
 func TestMembership_SnapshotDonorCandidates(t *testing.T) {

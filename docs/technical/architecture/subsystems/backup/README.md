@@ -266,7 +266,7 @@ could remove a newer backup's files. Monitor storage growth and use an explicit
 retention design before enabling pruning. A current-format manifest without
 an executor hint selects the leader for the next backup. Restore ignores the hint.
 The prepared manifest is written as a content-addressed object before its
-bounded reference enters Raft. Published manifests carry `formatVersion: 1`.
+bounded reference enters Raft. Published manifests carry `formatVersion: 2`.
 Older manifests, including those with incremental exports or a policy sidecar,
 are rejected. Restore ignores the optional publication fence.
 
