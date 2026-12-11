@@ -197,7 +197,7 @@
             packages = [
               pkgs.git
               pkgs-unstable.just
-              (pkgs.callPackage ./tools/gitnexus { nodejs = pkgs.nodejs_24; })
+              (pkgs.callPackage ./misc/devenv/gitnexus { nodejs = pkgs.nodejs_24; })
             ];
           };
 
