@@ -2,6 +2,7 @@ package check
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -126,6 +127,14 @@ func applyTombstoneFSMProposal(
 			}
 		}
 	}
+	for _, item := range slices.Clone(items) {
+		if item.code != dal.SubAttrVolume {
+			continue
+		}
+		var volume domain.VolumeKey
+		require.NoError(t, volume.Unmarshal(item.key))
+		add(dal.SubAttrAccountIncarnation, volume.AccountKey.Bytes())
+	}
 
 	handle, err := store.NewDirectReadHandle()
 	require.NoError(t, err)
@@ -135,8 +144,19 @@ func applyTombstoneFSMProposal(
 	for _, item := range items {
 		id, tag := attributes.MakeKey(item.key)
 		plan := &raftcmdpb.AttributeCoverage{
-			Id:       &raftcmdpb.AttributeID{Id: id[:], Tag: tag},
-			AttrCode: uint32(item.code),
+			Id:           &raftcmdpb.AttributeID{Id: id[:], Tag: tag},
+			AttrCode:     uint32(item.code),
+			CanonicalKey: item.key,
+		}
+		if item.code == dal.SubAttrVolume {
+			var volume domain.VolumeKey
+			require.NoError(t, volume.Unmarshal(item.key))
+			incarnation, getErr := attrs.AccountIncarnation.Get(handle, volume.AccountKey.Bytes())
+			require.NoError(t, getErr)
+			if incarnation != nil {
+				plan.IncarnationPresent = true
+				plan.BirthSequence = incarnation.GetBirthSequence()
+			}
 		}
 
 		var raw []byte
@@ -154,14 +174,14 @@ func applyTombstoneFSMProposal(
 			if value != nil {
 				raw, err = value.MarshalVT()
 			}
-		case dal.SubAttrAccountIncarnation:
-			value, getErr := attrs.AccountIncarnation.Get(handle, item.key)
+		case dal.SubAttrVolume:
+			value, getErr := attrs.Volume.Get(handle, item.key)
 			require.NoError(t, getErr)
 			if value != nil {
 				raw, err = value.MarshalVT()
 			}
-		case dal.SubAttrVolume:
-			value, getErr := attrs.Volume.Get(handle, item.key)
+		case dal.SubAttrAccountIncarnation:
+			value, getErr := attrs.AccountIncarnation.Get(handle, item.key)
 			require.NoError(t, getErr)
 			if value != nil {
 				raw, err = value.MarshalVT()

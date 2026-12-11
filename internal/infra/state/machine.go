@@ -1065,7 +1065,7 @@ func (fsm *Machine) Preload(executionPlan *raftcmdpb.ExecutionPlan, batch *dal.W
 			return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("plans[%d]: duplicate attribute coverage", i)}
 		}
 		seen[key] = struct{}{}
-		if plan.GetValue() != nil {
+		if plan.GetValue() != nil && plan.GetAttrCode() != uint32(dal.SubAttrVolume) && plan.GetAttrCode() != uint32(dal.SubAttrMetadata) {
 			if err := fsm.cacheSnapshotter.ValidatePreload(plan.GetId(), byte(plan.GetAttrCode()), plan.GetValue()); err != nil { // #nosec G115 -- The attribute code was checked by validatePlan before use.
 				return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("plans[%d]: invalid preload: %v", i, err)}
 			}
@@ -1123,10 +1123,24 @@ func (fsm *Machine) Preload(executionPlan *raftcmdpb.ExecutionPlan, batch *dal.W
 		)
 	}
 
+	seeds, err := fsm.prepareAccountPreload(executionPlan.GetAttributes())
+	if err != nil {
+		return &domain.ErrInvalidExecutionPlan{Reason_: err.Error()}
+	}
+	for i, seed := range seeds {
+		if !seed.account {
+			continue
+		}
+		if err := fsm.cacheSnapshotter.ValidatePreloadWithID(seed.cacheID, byte(seed.plan.GetAttrCode()), seed.plan.GetValue()); err != nil { // #nosec G115 -- validatePlan bounded attr_code.
+			return &domain.ErrInvalidExecutionPlan{Reason_: fmt.Sprintf("account seeds[%d]: invalid preload: %v", i, err)}
+		}
+	}
+
 	fsm.restorePlanIdempotency(executionPlan)
 
 	gen1Byte := genByte ^ 1
-	for _, plan := range executionPlan.GetAttributes() {
+	for _, seed := range seeds {
+		plan := seed.plan
 		value := plan.GetValue()
 		if value == nil {
 			// Coverage-only entry: nothing to seed. The gen0→gen1 fallback
@@ -1144,6 +1158,13 @@ func (fsm *Machine) Preload(executionPlan *raftcmdpb.ExecutionPlan, batch *dal.W
 		// payload. Gen1-wins semantics preserve any fresher value a
 		// concurrent write may have already populated between admission's
 		// Pebble scan and apply.
+		if seed.account {
+			if err := fsm.cacheSnapshotter.MirrorPreloadWithID(batch, genByte, gen1Byte, seed.cacheID, attrCode, value); err != nil {
+				return err
+			}
+
+			continue
+		}
 		if err := fsm.cacheSnapshotter.MirrorPreload(batch, genByte, gen1Byte, plan.GetId(), attrCode, value); err != nil {
 			return err
 		}
@@ -1762,7 +1783,7 @@ func (fsm *Machine) applyProposal(ctx context.Context, raftIndex uint64, batch *
 
 	transientErr := buffer.ValidateTransientVolumes(validateScope)
 	if transientErr == nil {
-		transientErr = buffer.ensureAccountIncarnations(validateScope)
+		transientErr = buffer.ensureAccountIncarnations(validateScope, ordersResult.MinLogSequence)
 	}
 
 	if err := transientErr; err != nil {

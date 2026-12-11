@@ -87,6 +87,42 @@ func TestAccountAssetMembershipFollowsHeldCells(t *testing.T) {
 	}
 }
 
+func TestPurgedAccountMembershipSeesUncommittedCells(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	cfg := acctAssetConfig()
+	b.initBatch(b.readStore.NewBatch())
+	b.wb.SetEventSequence(10)
+	require.NoError(t, b.writeAccountByAssetDedup(b.kb, "test", "accounts:a", "", "USD", 2, readstore.IndexEventAdd))
+	require.NoError(t, b.writeAccountByAssetDedup(b.kb, "test", "accounts:a", "RED", "USD", 2, readstore.IndexEventAdd))
+	require.NoError(t, b.writeAccountByAssetDedup(b.kb, "test", "accounts:b", "", "USD", 2, readstore.IndexEventAdd))
+	b.wb.SetEventSequence(20)
+	require.NoError(t, b.indexPurgedAccountMembership(cfg, "test", "accounts:a"))
+	require.NoError(t, b.wb.Flush())
+	prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), "test", "USD", 2)
+	require.Equal(t, []string{"accounts:a", "accounts:b"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 19))
+	require.Equal(t, []string{"accounts:b"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 20))
+}
+
+func TestPurgedAccountMembershipSameLogPosting(t *testing.T) {
+	t.Parallel()
+	b := newTestBuilderWithStore(t)
+	cfg := acctAssetConfig()
+	log := makeCreatedTxLog(20, "test", 1, []*commonpb.Posting{{Source: "accounts:a", Destination: "world", Asset: "USD/2"}})
+	ll := log.GetPayload().GetApply().GetLog()
+	ll.PurgedVolumes = []*commonpb.TouchedVolume{{Account: "accounts:a", Asset: "USD/2"}}
+	b.initBatch(b.readStore.NewBatch())
+	b.wb.SetEventSequence(log.GetSequence())
+	excluded := &postingExclusions{evicted: extractPurgedVolumes(ll)}
+	// The posting must write a DEL rather than a same-sequence ADD, because
+	// ADD wins a same-sequence tie in event-key order.
+	require.NoError(t, b.indexPayload(b.kb, cfg, "test", ll.GetData().GetPayload(), excluded))
+	require.NoError(t, b.indexPurgedAccountMembership(cfg, "test", "accounts:a"))
+	require.NoError(t, b.wb.Flush())
+	prefix := readstore.AccountByAssetPrefix(dal.NewKeyBuilder(), "test", "USD", 2)
+	require.Equal(t, []string{"world"}, scanAccountByAssetAtPin(t, b.readStore, prefix, 20))
+}
+
 // The live fold writes a drain's DEL while the backfill is still behind its
 // funding log, and event GC reclaims that DEL. The backfill replays every log
 // up to the live cursor, so it writes the DEL again after the older ADD and the

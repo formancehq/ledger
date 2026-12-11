@@ -5996,9 +5996,17 @@ type AttributeCoverage struct {
 	Id       *AttributeID           `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	AttrCode uint32                 `protobuf:"varint,2,opt,name=attr_code,json=attrCode,proto3" json:"attr_code,omitempty"`
 	// Optional seed: nil = coverage-only; non-nil = seed into the FSM cache.
-	Value         *AttributeValue `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Value *AttributeValue `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
+	// Disk-loaded account attributes carry their canonical primary key so apply
+	// can derive a lifetime-scoped cache identity. Coverage-only declarations
+	// omit all three source-lifetime fields.
+	CanonicalKey []byte `protobuf:"bytes,4,opt,name=canonical_key,json=canonicalKey,proto3" json:"canonical_key,omitempty"`
+	// The account incarnation from the same primary snapshot as the seed.
+	// Zero can be a legacy birth value, so presence is recorded separately.
+	BirthSequence      uint64 `protobuf:"varint,5,opt,name=birth_sequence,json=birthSequence,proto3" json:"birth_sequence,omitempty"`
+	IncarnationPresent bool   `protobuf:"varint,6,opt,name=incarnation_present,json=incarnationPresent,proto3" json:"incarnation_present,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *AttributeCoverage) Reset() {
@@ -6050,6 +6058,27 @@ func (x *AttributeCoverage) GetValue() *AttributeValue {
 		return x.Value
 	}
 	return nil
+}
+
+func (x *AttributeCoverage) GetCanonicalKey() []byte {
+	if x != nil {
+		return x.CanonicalKey
+	}
+	return nil
+}
+
+func (x *AttributeCoverage) GetBirthSequence() uint64 {
+	if x != nil {
+		return x.BirthSequence
+	}
+	return 0
+}
+
+func (x *AttributeCoverage) GetIncarnationPresent() bool {
+	if x != nil {
+		return x.IncarnationPresent
+	}
+	return false
 }
 
 // AttributeValue carries the typed value to seed the FSM-side cache for
@@ -6469,13 +6498,13 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderH\x00R\fledgerScoped\x12>\n" +
 	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderH\x00R\fsystemScoped\x122\n" +
 	"\ttechnical\x18\x03 \x01(\v2\x14.raft.OrderTechnicalR\ttechnicalB\x06\n" +
-	"\x04type\"\xfb\x01\n" +
+	"\x04type\"\xd8\x02\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x124\n" +
 	"\x16inputs_resolution_hash\x18\x02 \x01(\fR\x14inputsResolutionHash\x12/\n" +
 	"\x13preload_unavailable\x18\x03 \x01(\bR\x12preloadUnavailable\x120\n" +
 	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\x12+\n" +
-	"\x11input_checkpoints\x18\x05 \x03(\fR\x10inputCheckpoints\"\xda\x06\n" +
+	"\x11input_checkpoints\x18\x05 \x03(\fR\x10inputCheckpointsJ\x04\b\x06\x10\aJ\x04\b\a\x10\bR(account_type_reclassification_candidatesR%account_type_reclassification_horizon\"\xda\x06\n" +
 	"\x11LedgerScopedOrder\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12.\n" +
 	"\x05apply\x18\x02 \x01(\v2\x16.raft.LedgerApplyOrderH\x00R\x05apply\x12>\n" +
@@ -6908,11 +6937,14 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\n" +
 	"attributes\x18\x03 \x03(\v2\x17.raft.AttributeCoverageR\n" +
 	"attributes\x12E\n" +
-	"\x10idempotency_keys\x18\x04 \x03(\v2\x1a.raft.ReloadIdempotencyKeyR\x0fidempotencyKeys\"\x7f\n" +
+	"\x10idempotency_keys\x18\x04 \x03(\v2\x1a.raft.ReloadIdempotencyKeyR\x0fidempotencyKeys\"\xfc\x01\n" +
 	"\x11AttributeCoverage\x12!\n" +
 	"\x02id\x18\x01 \x01(\v2\x11.raft.AttributeIDR\x02id\x12\x1b\n" +
 	"\tattr_code\x18\x02 \x01(\rR\battrCode\x12*\n" +
-	"\x05value\x18\x03 \x01(\v2\x14.raft.AttributeValueR\x05value\"-\n" +
+	"\x05value\x18\x03 \x01(\v2\x14.raft.AttributeValueR\x05value\x12#\n" +
+	"\rcanonical_key\x18\x04 \x01(\fR\fcanonicalKey\x12%\n" +
+	"\x0ebirth_sequence\x18\x05 \x01(\x04R\rbirthSequence\x12/\n" +
+	"\x13incarnation_present\x18\x06 \x01(\bR\x12incarnationPresent\"-\n" +
 	"\x0eAttributeValue\x12\x1b\n" +
 	"\traw_value\x18\x01 \x01(\fR\brawValue\"[\n" +
 	"\x14ReloadIdempotencyKey\x12\x10\n" +

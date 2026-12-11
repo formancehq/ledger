@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -44,9 +43,8 @@ func TestApplyEntriesSelectsTransactionAccountMetadataCapability(t *testing.T) {
 			}
 			proposal := makeProposal(2, transaction)
 			metadataKey := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: "k"}
-			metadataID, _ := attributes.MakeKey(metadataKey.Bytes())
-			proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes,
-				declareTestPlan(metadataID, dal.SubAttrMetadata), declareTestIncarnationPlan(ledger, account))
+			metadata, incarnation := declareAccountTestPlan(metadataKey.AccountKey, metadataKey.Bytes(), dal.SubAttrMetadata, 0)
+			proposal.ExecutionPlan.Attributes = uniqueTestPlans(append(proposal.ExecutionPlan.Attributes, metadata, incarnation))
 			if tc.marked {
 				proposal.RequiredCapabilities = []uint32{uint32(capabilities.StrictAccountTypes)}
 			} else {

@@ -91,6 +91,8 @@ message OrderTechnical {
   // compares each checkpoint before following a dependent read; older orders
   // retain their aggregate hash comparison.
   repeated bytes input_checkpoints = 5;
+  reserved 6, 7;
+  reserved "account_type_reclassification_candidates", "account_type_reclassification_horizon";
 }
 
 // LedgerScopedOrder is the wrapper for every Order variant that targets a
@@ -888,6 +890,14 @@ message AttributeCoverage {
   uint32 attr_code = 2;
   // Optional seed: nil = coverage-only; non-nil = seed into the FSM cache.
   AttributeValue value = 3;
+  // Disk-loaded account attributes carry their canonical primary key so apply
+  // can derive a lifetime-scoped cache identity. Coverage-only declarations
+  // omit all three source-lifetime fields.
+  bytes canonical_key = 4;
+  // The account incarnation from the same primary snapshot as the seed.
+  // Zero can be a legacy birth value, so presence is recorded separately.
+  uint64 birth_sequence = 5;
+  bool incarnation_present = 6;
 }
 
 // AttributeValue carries the typed value to seed the FSM-side cache for

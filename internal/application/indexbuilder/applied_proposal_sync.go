@@ -274,6 +274,7 @@ func extractPurgedVolumes(ledgerLog ledgerLogWithPurgedVolumes) map[domain.Accou
 type ledgerLogWithPurgedVolumes interface {
 	GetPurgedVolumes() []*commonpb.TouchedVolume
 	GetEphemeralVolumes() []*commonpb.TouchedVolume
+	GetPurgedAccounts() []string
 }
 
 // postingExclusions classifies the cells a log's postings touch. Both sets are
@@ -286,7 +287,17 @@ type postingExclusions struct {
 	transient map[domain.AccountAssetKey]struct{}
 	// evicted cells were purged when the proposal committed: has-asset records
 	// them as no longer held, while address mappings keep their history.
-	evicted map[domain.AccountAssetKey]struct{}
+	evicted        map[domain.AccountAssetKey]struct{}
+	purgedAccounts map[string]struct{}
+}
+
+func (e *postingExclusions) isPurgedAccount(account string) bool {
+	if e == nil {
+		return false
+	}
+	_, ok := e.purgedAccounts[account]
+
+	return ok
 }
 
 // excludedForLog is shared by live folding, generic replay and fast postings
@@ -299,8 +310,14 @@ func (s *appliedProposalSync) excludedForLog(logSeq uint64, ledger string, log l
 		transient = s.transientForLedger(logSeq, ledger)
 	}
 
+	purgedAccounts := make(map[string]struct{}, len(log.GetPurgedAccounts()))
+	for _, account := range log.GetPurgedAccounts() {
+		purgedAccounts[account] = struct{}{}
+	}
+
 	return &postingExclusions{
-		transient: transient,
-		evicted:   extractPurgedVolumes(log),
+		transient:      transient,
+		evicted:        extractPurgedVolumes(log),
+		purgedAccounts: purgedAccounts,
 	}
 }

@@ -44,7 +44,7 @@ func TestAtomicProposal_StagedTransferDoesNotSurviveLaterRejection(t *testing.T)
 	ctx := t.Context()
 	const ledger = "atomic-transfer"
 
-	result, err := machine.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1,
+	result, err := machine.ApplyEntries(ctx, store, makeEntryWithAccountObservations(t, machine, 1, makeProposal(1,
 		createLedgerOrder(ledger),
 		createTransactionOrder(ledger, true, newPosting("world", "alice", "EUR", 100)),
 	)))
@@ -66,7 +66,7 @@ func TestAtomicProposal_StagedTransferDoesNotSurviveLaterRejection(t *testing.T)
 		return p
 	}
 
-	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 2,
+	result, err = machine.ApplyEntries(ctx, store, makeEntryWithAccountObservations(t, machine, 2,
 		proposal(2, transfer, revertTransactionOrder(ledger, 9999))))
 	require.NoError(t, err)
 	var missing *domain.ErrTransactionNotFound
@@ -78,7 +78,7 @@ func TestAtomicProposal_StagedTransferDoesNotSurviveLaterRejection(t *testing.T)
 
 	// Reusing the same reference and ID independently also checks that the
 	// rejected overlay did not leak into the live FSM cache.
-	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 3, proposal(3, transfer)))
+	result, err = machine.ApplyEntries(ctx, store, makeEntryWithAccountObservations(t, machine, 3, proposal(3, transfer)))
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
 	transaction := result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
@@ -102,7 +102,7 @@ func TestAtomicProposal_StagedRevertDoesNotSurviveLaterRejection(t *testing.T) {
 	ctx := t.Context()
 	const ledger = "atomic-revert"
 	funding := createTransactionOrder(ledger, true, newPosting("world", "alice", "EUR", 100))
-	result, err := machine.ApplyEntries(ctx, store, makeEntry(t, 1, makeProposal(1, createLedgerOrder(ledger), funding)))
+	result, err := machine.ApplyEntries(ctx, store, makeEntryWithAccountObservations(t, machine, 1, makeProposal(1, createLedgerOrder(ledger), funding)))
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
 	originalTx := result.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
@@ -121,7 +121,7 @@ func TestAtomicProposal_StagedRevertDoesNotSurviveLaterRejection(t *testing.T) {
 		return p
 	}
 
-	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 2, proposal(2,
+	result, err = machine.ApplyEntries(ctx, store, makeEntryWithAccountObservations(t, machine, 2, proposal(2,
 		revertObservedTransactionOrder(ledger, originalID, originalTx.GetPostings()), revertTransactionOrder(ledger, 9999))))
 	require.NoError(t, err)
 	var missing *domain.ErrTransactionNotFound
@@ -132,7 +132,7 @@ func TestAtomicProposal_StagedRevertDoesNotSurviveLaterRejection(t *testing.T) {
 		"rejection must leave the original unreverted with no compensating transaction or volume changes")
 	require.False(t, machine.Registry.GetReverted(originalKey), "reverted bitset must also roll back")
 
-	result, err = machine.ApplyEntries(ctx, store, makeEntry(t, 3, proposal(3, revertObservedTransactionOrder(ledger, originalID, originalTx.GetPostings()))))
+	result, err = machine.ApplyEntries(ctx, store, makeEntryWithAccountObservations(t, machine, 3, proposal(3, revertObservedTransactionOrder(ledger, originalID, originalTx.GetPostings()))))
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error, "an independent revert must still succeed")
 	revert := result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction()

@@ -49,7 +49,7 @@ func BenchmarkEnsureAccountIncarnationsHot(b *testing.B) {
 				for _, key := range keys {
 					ws.Derived.Volumes.Put(key, &raftcmdpb.VolumePair{})
 				}
-				if err := ws.ensureAccountIncarnations(scope); err != nil {
+				if err := ws.ensureAccountIncarnations(scope, 1); err != nil {
 					b.Fatal(err)
 				}
 			}

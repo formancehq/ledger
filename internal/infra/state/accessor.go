@@ -4,6 +4,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // readable is the constraint every cache-attribute value type must
@@ -106,6 +107,11 @@ func (a *gatedAccessor[K, V, R]) Get(key K) (R, error) {
 
 		return zero, err
 	}
+	if err := a.checkAccountIncarnationCoverage(key); err != nil {
+		var zero R
+
+		return zero, err
+	}
 
 	return a.Accessor.Get(key)
 }
@@ -114,8 +120,22 @@ func (a *gatedAccessor[K, V, R]) Delete(key K) error {
 	if err := a.g.CheckCoverage(a.sub, key); err != nil {
 		return err
 	}
+	if err := a.checkAccountIncarnationCoverage(key); err != nil {
+		return err
+	}
 
 	return a.Accessor.Delete(key)
+}
+
+func (a *gatedAccessor[K, V, R]) checkAccountIncarnationCoverage(key K) error {
+	switch accountKey := any(key).(type) {
+	case domain.VolumeKey:
+		return a.g.CheckCoverage(dal.SubAttrAccountIncarnation, accountKey.AccountKey)
+	case domain.MetadataKey:
+		return a.g.CheckCoverage(dal.SubAttrAccountIncarnation, accountKey.AccountKey)
+	default:
+		return nil
+	}
 }
 
 // recorderAccessor decorates an inner Accessor by recording every

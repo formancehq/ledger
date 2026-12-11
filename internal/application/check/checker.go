@@ -106,6 +106,7 @@ func auditComparableLog(log *commonpb.Log, sequence uint64) *commonpb.Log {
 		apply.Log.PurgedVolumes = nil
 		apply.Log.NewKeptVolumes = nil
 		apply.Log.EphemeralVolumes = nil
+		apply.Log.PurgedAccounts = nil
 	}
 	if cp := ret.GetPayload().GetCreatedQueryCheckpoint(); cp != nil {
 		cp.AppliedIndex = 0
@@ -127,6 +128,57 @@ func auditReplayLogWithExecutionMetadata(expected, stored *commonpb.Log) *common
 	}
 
 	return ret
+}
+
+func recordPurgeTouchedAccounts(ledger string, data *commonpb.LedgerLogPayload, touched map[domain.AccountKey]struct{}, metadataWritten map[domain.AccountKey]map[string]struct{}) {
+	if data == nil {
+		return
+	}
+	add := func(account string) { touched[domain.AccountKey{LedgerName: ledger, Account: account}] = struct{}{} }
+	addMetadata := func(account string, values map[string]*commonpb.MetadataValue) {
+		if len(values) == 0 {
+			return
+		}
+		add(account)
+		key := domain.AccountKey{LedgerName: ledger, Account: account}
+		if metadataWritten[key] == nil {
+			metadataWritten[key] = make(map[string]struct{}, len(values))
+		}
+		for field := range values {
+			metadataWritten[key][field] = struct{}{}
+		}
+	}
+	if created := data.GetCreatedTransaction(); created != nil {
+		for _, posting := range created.GetTransaction().GetPostings() {
+			add(posting.GetSource())
+			add(posting.GetDestination())
+		}
+		for account, metadata := range created.GetAccountMetadata() {
+			addMetadata(account, metadata.GetValues())
+		}
+	}
+	if reverted := data.GetRevertedTransaction(); reverted != nil {
+		for _, posting := range reverted.GetRevertTransaction().GetPostings() {
+			add(posting.GetSource())
+			add(posting.GetDestination())
+		}
+	}
+	if updated := data.GetAccountMetadataUpdated(); updated != nil {
+		for account, metadata := range updated.GetAccountMetadata() {
+			addMetadata(account, metadata.GetValues())
+		}
+	}
+	if saved := data.GetSavedMetadata(); saved != nil {
+		if account := saved.GetTarget().GetAccount(); account != nil {
+			addMetadata(account.GetAddr(), saved.GetMetadata())
+		}
+	}
+	if deleted := data.GetDeletedMetadata(); deleted != nil {
+		if account := deleted.GetTarget().GetAccount(); account != nil {
+			add(account.GetAddr())
+			delete(metadataWritten[domain.AccountKey{LedgerName: ledger, Account: account.GetAddr()}], deleted.GetKey())
+		}
+	}
 }
 
 // emitSequenceGapRun reports one contiguous run of missing log sequences as a
@@ -192,6 +244,11 @@ func (c *Checker) Check(ctx context.Context, callback func(*servicepb.CheckStore
 	err = incarnationprojection.Verify(ctx, snap, c.logger)
 	if mismatch, ok := errors.AsType[*incarnationprojection.ProjectionMismatch](err); ok {
 		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, mismatch.Error(), 0, "", "", ""))
+
+		return nil
+	}
+	if mismatch, ok := errors.AsType[*incarnationprojection.PurgeSignalMismatch](err); ok {
+		callback(errorEvent(servicepb.CheckStoreErrorType_CHECK_STORE_ERROR_TYPE_ACCOUNT_INCARNATION_MISMATCH, mismatch.Error(), mismatch.Sequence, "", "", ""))
 
 		return nil
 	}
@@ -377,8 +434,56 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	}
 
 	var ephemeralPurgeBuffer *domainreplay.EphemeralPurgeBuffer
+	proposalTouched := make(map[domain.AccountKey]struct{})
+	proposalMetadataWritten := make(map[domain.AccountKey]map[string]struct{})
 	if hasProposalEnd {
 		ephemeralPurgeBuffer = domainreplay.NewEphemeralPurgeBuffer()
+	}
+	flushPurge := func() error {
+		if ephemeralPurgeBuffer == nil {
+			return nil
+		}
+		for key := range proposalTouched {
+			if _, exists := knownLedgers[key.LedgerName]; !exists {
+				delete(proposalTouched, key)
+
+				continue
+			}
+			persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+			if matched := accounttype.FindMatchingType(key.Account, ledgerAccountTypes[key.LedgerName]); matched != nil {
+				persistence = matched.GetPersistence()
+			}
+			hasMetadata := len(proposalMetadataWritten[key]) > 0
+			if err := replay.setAccountPersistence(key, persistence, hasMetadata); err != nil {
+				return err
+			}
+		}
+
+		if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
+			return err
+		}
+		for key := range proposalTouched {
+			persistence, _, err := replay.AccountPersistence(key.LedgerName, key.Account)
+			if err != nil {
+				return err
+			}
+			if persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+				continue
+			}
+			live, err := replay.hasLiveAccountVolume(key)
+			if err != nil {
+				return err
+			}
+			if !live {
+				if err := replay.purgeAccount(key); err != nil {
+					return err
+				}
+			}
+		}
+		clear(proposalTouched)
+		clear(proposalMetadataWritten)
+
+		return nil
 	}
 
 	var replayWriter domainreplay.Writer = replay
@@ -464,7 +569,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		}
 
 		for ephemeralPurgeBuffer != nil && hasProposalEnd && seq > nextProposalEnd {
-			if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
+			if err := flushPurge(); err != nil {
 				return nil, fmt.Errorf("flushing replay ephemeral purge at missing log boundary %d: %w", nextProposalEnd, err)
 			}
 
@@ -643,9 +748,11 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 					if payload.Apply.GetLog() != nil && payload.Apply.GetLog().GetData() != nil {
 						verifySavedMetadataAgainstAuditedOrder(ledgerName, seq, payload.Apply.GetLog().GetData(), chainBound, callback)
 
-						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, payload.Apply.GetLog().GetData(), payload.Apply.GetLog().GetDate(), auditExpected.transactionUpdatedAt[seq], replayWriter, rawLedgerTypes, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
+						data := payload.Apply.GetLog().GetData()
+						if err := domainreplay.ReplayLedgerLog(ledgerName, seq, data, payload.Apply.GetLog().GetDate(), auditExpected.transactionUpdatedAt[seq], replayWriter, rawLedgerTypes, ledgerAccountTypes, ephemeralPurgeBuffer); err != nil {
 							return nil, fmt.Errorf("replaying log %d: %w", seq, err)
 						}
+						recordPurgeTouchedAccounts(ledgerName, data, proposalTouched, proposalMetadataWritten)
 
 						// Verify the transaction's post-commit volume snapshot
 						// against the replay state NOW: ReplayLedgerLog has applied
@@ -730,7 +837,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 		dispatchElisionCheck(seq, log, expectedSkippable, chainBound, callback)
 
 		if ephemeralPurgeBuffer != nil && hasProposalEnd && seq == nextProposalEnd {
-			if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
+			if err := flushPurge(); err != nil {
 				return nil, fmt.Errorf("flushing replay ephemeral purge at log %d: %w", seq, err)
 			}
 
@@ -781,7 +888,7 @@ func (c *Checker) replayLogs(ctx context.Context, snap dal.PebbleReader, replay 
 	}
 
 	if ephemeralPurgeBuffer != nil {
-		if err := ephemeralPurgeBuffer.Flush(replay, ledgerAccountTypes, exclusionCollector); err != nil {
+		if err := flushPurge(); err != nil {
 			return nil, fmt.Errorf("flushing final replay ephemeral purge: %w", err)
 		}
 	}

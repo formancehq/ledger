@@ -1,5 +1,27 @@
 # Ledger v3.0.0-rc.7 changelog
 
+## Account incarnations and storage schema 4
+
+- RC.7 requires a fresh cluster. Previous RC data directories and backups
+  cannot initialize or restore RC.7. Existing client requests to the fresh
+  cluster see only data written there after cutover. See the [operator cutover
+  procedure and rollback boundary](upgrades.md#rc7-backup-cutover).
+- Account responses expose insertion and update dates from the current account
+  incarnation. This change adds response fields. Existing gRPC clients can
+  still call the account RPCs and decode their responses.
+- The service gRPC protocol revision stays at 40 for this change.
+- Ephemeral accounts close when their balances reach zero across all assets
+  and colors. Their current volumes, metadata, incarnation, and indexed account
+  membership are removed together; transaction and audit history remain.
+  Funding the same address later opens a fresh incarnation. Adding a matching
+  EPHEMERAL type or removing a more-specific type does not convert existing
+  NORMAL incarnations, including on later writes. Newly opened
+  incarnations use the final account-type chart of their proposal.
+- `GetAccount` now returns 404 for an EPHEMERAL address without a current
+  incarnation, including after purge. Normal zero-balance accounts retain
+  their prior point-read behavior. This is a breaking response-status change;
+  the RC.7 service protocol revision remains 40.
+
 ## Backup and restore compatibility
 
 - RC.7 backup writes checkpoint manifests with `formatVersion: 1`. Restore

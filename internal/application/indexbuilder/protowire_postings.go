@@ -30,19 +30,22 @@ type parsedLog struct {
 	LogType          int32                     // LedgerLogPayload oneof tag: 1=created, 2=reverted, 0=skip
 	PurgedVolumes    []*commonpb.TouchedVolume // LedgerLog.purged_volumes    (field 4) — draining evictions, reused
 	EphemeralVolumes []*commonpb.TouchedVolume // LedgerLog.ephemeral_volumes (field 6) — pure ephemeral evictions, reused
+	PurgedAccounts   []string                  // LedgerLog.purged_accounts (field 7) — terminal account removals
 	// DeletedLedger is the name carried by a DeleteLedger log (LogPayload
 	// field 2); empty for every other log. It lets the backfill replay wipe
 	// the deleted ledger's readstore rows, mirroring the live processLogs path.
 	DeletedLedger string
 }
 
-// GetPurgedVolumes / GetEphemeralVolumes satisfy ledgerLogWithPurgedVolumes
+// GetPurgedVolumes / GetEphemeralVolumes / GetPurgedAccounts satisfy ledgerLogWithPurgedVolumes
 // so extractPurgedVolumes can consume the protowire fast path without going
 // through commonpb.
 func (p *parsedLog) GetPurgedVolumes() []*commonpb.TouchedVolume    { return p.PurgedVolumes }
 func (p *parsedLog) GetEphemeralVolumes() []*commonpb.TouchedVolume { return p.EphemeralVolumes }
+func (p *parsedLog) GetPurgedAccounts() []string                    { return p.PurgedAccounts }
 
 // parsePostingsFromLog extracts only the fields needed for posting indexation
+// and terminal account membership cleanup
 // from the raw bytes of a serialized Log message. It skips ~70% of the payload
 // (metadata, balances, volumes, timestamps, signatures, hash) by navigating
 // directly to the nested fields via protowire.
@@ -52,7 +55,7 @@ func (p *parsedLog) GetEphemeralVolumes() []*commonpb.TouchedVolume { return p.E
 //	Log[1:sequence, 2:payload]
 //	  → LogPayload[oneof: 3=apply]
 //	    → ApplyLedgerLog[1:ledger_name, 2:log]
-//	      → LedgerLog[1:data, 4:purged_volumes(repeated)]
+//	      → LedgerLog[1:data, 4:purged_volumes(repeated), 6:ephemeral_volumes(repeated), 7:purged_accounts(repeated)]
 //	        → LedgerLogPayload[oneof: 1=created_tx, 2=reverted_tx]
 //	          → CreatedTransaction[1:transaction] / RevertedTransaction[2:revert_transaction]
 //	            → Transaction[1:postings(repeated), 5:id]
@@ -65,6 +68,7 @@ func parsePostingsFromLog(data []byte, out *parsedLog) error {
 	out.TxID = 0
 	out.PurgedVolumes = out.PurgedVolumes[:0]
 	out.EphemeralVolumes = out.EphemeralVolumes[:0]
+	out.PurgedAccounts = out.PurgedAccounts[:0]
 	out.DeletedLedger = ""
 
 	// --- Log level: extract sequence (field 1) and payload (field 2) ---
@@ -182,7 +186,7 @@ func parsePostingsFromLog(data []byte, out *parsedLog) error {
 		return nil
 	}
 
-	// --- LedgerLog level: extract data (field 1) and purged_volumes (field 4, repeated TouchedVolume) ---
+	// --- LedgerLog level: extract data and on-log purge annotations. ---
 	var dataBytes []byte
 
 	for len(ledgerLogBytes) > 0 {
@@ -225,6 +229,13 @@ func parsePostingsFromLog(data []byte, out *parsedLog) error {
 				return fmt.Errorf("TouchedVolume: %w", perr)
 			}
 			out.EphemeralVolumes = append(out.EphemeralVolumes, vol)
+			ledgerLogBytes = ledgerLogBytes[bn:]
+		case num == 7 && typ == protowire.BytesType:
+			b, bn := protowire.ConsumeBytes(ledgerLogBytes)
+			if bn < 0 {
+				return errors.New("protowire: invalid bytes for LedgerLog.purged_accounts")
+			}
+			out.PurgedAccounts = append(out.PurgedAccounts, string(b))
 			ledgerLogBytes = ledgerLogBytes[bn:]
 		default:
 			n := protowire.ConsumeFieldValue(num, typ, ledgerLogBytes)

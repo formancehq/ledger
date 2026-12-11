@@ -366,6 +366,23 @@ func (p *Builder) buildPreloadsAt(nextIndex uint64, snap cache.ConfigSnapshot, n
 		}
 	}
 
+	var accountSnapshot *dal.ReadHandle
+	accountSource := accountPreloadSource{open: sync.OnceValues(func() (*dal.ReadHandle, error) {
+		var err error
+		accountSnapshot, err = p.store.NewReadHandle()
+
+		return accountSnapshot, err
+	})}
+	defer func() {
+		if accountSnapshot != nil {
+			_ = accountSnapshot.Close() // All resolver lookups have already released their Pebble values.
+		}
+	}()
+	identities, err := p.resolveAccountCacheIdentities(nextIndex, needs, accountSource)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	slotCount := len(activeAttrCodes)
 	if len(needs.IdempotencyKeys) > 0 {
 		slotCount++
@@ -387,12 +404,11 @@ func (p *Builder) buildPreloadsAt(nextIndex uint64, snap cache.ConfigSnapshot, n
 	for _, attrCode := range activeAttrCodes {
 		set := needs.Attributes[attrCode]
 		resolver := p.resolvers[attrCode] // pre-validated non-nil above
-
 		launch(func(i int) {
 			r, err := resolver.Resolve(
 				set,
 				nextIndex, boundary, snap.Epoch,
-				p.store, p.logger,
+				accountSource, p.logger, identities[attrCode], p.attrs.AccountIncarnation.Get,
 			)
 			results[i].resolve = r
 			results[i].err = err
@@ -402,13 +418,12 @@ func (p *Builder) buildPreloadsAt(nextIndex uint64, snap cache.ConfigSnapshot, n
 
 	if len(needs.IdempotencyKeys) > 0 {
 		launch(func(i int) {
-			reader, err := p.store.NewReadHandle()
+			reader, err := accountSource.open()
 			if err != nil {
 				results[i].err = err
 
 				return
 			}
-			defer func() { _ = reader.Close() }()
 
 			var keys []*raftcmdpb.ReloadIdempotencyKey
 			for ik := range needs.IdempotencyKeys {

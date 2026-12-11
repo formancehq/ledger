@@ -12,6 +12,7 @@ import (
 
 	logging "github.com/formancehq/go-libs/v5/pkg/observe/log"
 
+	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -44,6 +45,10 @@ send $amount (source = @world destination = @bank:legacy-proof)`
 		}},
 	})})
 	require.NoError(t, err)
+	incarnation, err := replayer.machine.Registry.Attrs.AccountIncarnation.Get(replayer.store, (domain.AccountKey{LedgerName: "test", Account: "bank"}).Bytes())
+	require.NoError(t, err)
+	require.NotNil(t, incarnation, "audit replay must open the account lifetime before the next proposal reads its volume")
+	require.Positive(t, incarnation.GetBirthSequence())
 	legacy := order(&raftcmdpb.LedgerScopedOrder{
 		Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
 			Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
@@ -94,7 +99,7 @@ func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
 				newPosting("A", "B", "USD", 10),
 			}
 			initial := makeProposal(1, createLedgerOrder(ledger), createTransactionOrder(ledger, false, postings...))
-			result, err := machine.ApplyEntries(t.Context(), store, makeEntry(t, 1, initial))
+			result, err := machine.ApplyEntries(t.Context(), store, makeEntryWithAccountObservations(t, machine, 1, initial))
 			require.NoError(t, err)
 			require.NoError(t, result.Results[0].Error)
 			created := result.Results[0].Logs[1].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
@@ -105,7 +110,7 @@ func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
 			if tc.capability {
 				proposal.RequiredCapabilities = []uint32{uint32(capabilities.RevertReversePostingOrder)}
 			}
-			result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal))
+			result, err = machine.ApplyEntries(t.Context(), store, makeEntryWithAccountObservations(t, machine, 2, proposal))
 			require.NoError(t, err)
 			require.NoError(t, result.Results[0].Error)
 

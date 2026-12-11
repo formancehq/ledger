@@ -1316,7 +1316,9 @@ paths:
   /v3/{ledgerName}/accounts/{address}:
     get:
       summary: Get an account
-      description: Retrieves account information including metadata for a specific account address. Requires `ledger:read` scope.
+      description: |
+        Retrieves account information including metadata for a specific account address. Requires `ledger:read` scope.
+        An EPHEMERAL address without a current incarnation returns 404, including after its last non-zero balance is drained.
       operationId: v3GetAccount
       x-speakeasy-name-override: GetAccount
       tags:
@@ -3035,6 +3037,9 @@ paths:
       description: |
         Adds a new account type to a ledger's chart of accounts. Account types define
         address patterns for account validation. Requires `ledger:WriteMetadata` scope.
+        Adding an EPHEMERAL type closes matching NORMAL accounts with zero persisted
+        balance in the same atomic proposal. The request returns 400 if its plan
+        exceeds the configured entry limit.
       operationId: v3AddAccountType
       x-speakeasy-name-override: AddAccountType
       tags:
@@ -3208,7 +3213,11 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed'
     delete:
       summary: Remove an account type
-      description: Removes an account type from a ledger's chart of accounts. Requires `ledger:WriteMetadata` scope.
+      description: |
+        Removes an account type from a ledger's chart of accounts. Requires `ledger:WriteMetadata` scope.
+        Zero-balance accounts that become EPHEMERAL close in the same atomic proposal.
+        The request may be rejected for retry if the candidate scan becomes stale,
+        or rejected with 400 if its plan exceeds the configured limit.
       operationId: v3RemoveAccountType
       x-speakeasy-name-override: RemoveAccountType
       tags:

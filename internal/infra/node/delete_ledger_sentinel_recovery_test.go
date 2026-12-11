@@ -208,14 +208,11 @@ func makeDeleteSentinelEntry(t *testing.T, index uint64, ledger string, deleting
 				Force: true, Postings: []*commonpb.Posting{{Source: "world", Destination: "treasury", Asset: "EUR", Amount: commonpb.NewUint256FromUint64(100)}},
 			}},
 		}}
-		zero, err := (&raftcmdpb.VolumePair{Input: commonpb.NewUint256FromUint64(0), Output: commonpb.NewUint256FromUint64(0)}).MarshalVT()
-		require.NoError(t, err)
 		for _, account := range []string{"world", "treasury"} {
 			key := domain.VolumeKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Asset: "EUR"}
 			id, tag := attributes.MakeKey(key.Bytes())
 			plans = append(plans, &raftcmdpb.AttributeCoverage{
 				Id: &raftcmdpb.AttributeID{Id: id[:], Tag: tag}, AttrCode: uint32(dal.SubAttrVolume),
-				Value: &raftcmdpb.AttributeValue{RawValue: zero},
 			})
 			incarnationID, incarnationTag := attributes.MakeKey(key.AccountKey.Bytes())
 			plans = append(plans, &raftcmdpb.AttributeCoverage{

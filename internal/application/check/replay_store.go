@@ -25,6 +25,7 @@ const (
 	replayPrefixMetadata    = 'M'
 	replayPrefixTransaction = 'T'
 	replayPrefixReference   = 'R'
+	replayPrefixPersistence = 'P'
 )
 
 // Metadata value encoding in the replay store:
@@ -113,7 +114,7 @@ func (s *replayStore) deleteKey(key []byte) error {
 // deleteLedgerData removes every replay row scoped to the ledger, mirroring
 // the live apply's same-apply purge (state.DeleteLedgerData): after a
 // replayed DeleteLedger the expected projections must be as empty as the
-// store. All four prefixes use ledger-scoped canonical keys that start with
+// store. All prefixes use ledger-scoped canonical keys that start with
 // the fixed-size padded name block. Range tombstones are safe over the
 // transaction MERGE keys: operands below are shadowed, and any post-recreate
 // write starts with the absolute txOpCreate operand, so no fold ever needs a
@@ -123,7 +124,7 @@ func (s *replayStore) deleteLedgerData(ledgerName string) error {
 
 	copy(pad[:], ledgerName)
 
-	for _, prefix := range []byte{replayPrefixVolume, replayPrefixMetadata, replayPrefixTransaction, replayPrefixReference} {
+	for _, prefix := range []byte{replayPrefixVolume, replayPrefixMetadata, replayPrefixTransaction, replayPrefixReference, replayPrefixPersistence} {
 		start := replayKey(prefix, pad[:])
 		end := replayKey(prefix, pad[:])
 		end[len(end)-1]++
@@ -134,6 +135,88 @@ func (s *replayStore) deleteLedgerData(ledgerName string) error {
 	}
 
 	return nil
+}
+
+// purgeAccount removes only current primary projections for one account. The
+// transaction and reference prefixes are historical evidence and stay intact.
+func (s *replayStore) purgeAccount(key domain.AccountKey) error {
+	if err := s.deleteKey(replayKey(replayPrefixPersistence, key.Bytes())); err != nil {
+		return err
+	}
+	for _, item := range []struct{ prefix, separator byte }{
+		{replayPrefixVolume, dal.CanonicalKeySepVolume},
+		{replayPrefixMetadata, dal.CanonicalKeySepMetadata},
+	} {
+		start := replayKey(item.prefix, append(key.Bytes(), item.separator))
+		if err := s.db.DeleteRange(start, dal.PrefixUpperBound(start), pebble.NoSync); err != nil {
+			return fmt.Errorf("purging replay account %q projection %c: %w", key.Account, item.prefix, err)
+		}
+	}
+
+	return nil
+}
+
+func (s *replayStore) hasLiveAccountVolume(key domain.AccountKey) (bool, error) {
+	prefix := replayKey(replayPrefixVolume, append(key.Bytes(), dal.CanonicalKeySepVolume))
+	iter, err := s.db.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: dal.PrefixUpperBound(prefix)})
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = iter.Close() }()
+	for iter.First(); iter.Valid(); iter.Next() {
+		pair, err := s.GetVolume(iter.Key()[1:])
+		if err != nil {
+			return false, err
+		}
+		if pair != nil && pair.GetInput().ToBigInt().Cmp(pair.GetOutput().ToBigInt()) != 0 {
+			return true, nil
+		}
+	}
+
+	return false, iter.Error()
+}
+
+// AccountPersistence reads the lifetime mode derived from earlier audited writes.
+func (s *replayStore) AccountPersistence(ledger, address string) (commonpb.AccountTypePersistence, bool, error) {
+	key := replayKey(replayPrefixPersistence, (domain.AccountKey{LedgerName: ledger, Account: address}).Bytes())
+	value, closer, err := s.db.Get(key)
+	if errors.Is(err, pebble.ErrNotFound) {
+		return commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	defer func() { _ = closer.Close() }()
+	if len(value) != 1 || value[0] > byte(commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT) {
+		return 0, false, fmt.Errorf("invalid replay account persistence at %x", key)
+	}
+
+	return commonpb.AccountTypePersistence(value[0]), true, nil
+}
+
+func (s *replayStore) setAccountPersistence(key domain.AccountKey, persistence commonpb.AccountTypePersistence, hasMetadata bool) error {
+	if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+		previous, exists, err := s.AccountPersistence(key.LedgerName, key.Account)
+		if err != nil {
+			return err
+		}
+		if exists && previous == commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL {
+			persistence = previous
+		}
+	}
+
+	if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !hasMetadata {
+		_, exists, err := s.AccountPersistence(key.LedgerName, key.Account)
+		if err != nil || !exists {
+			return err
+		}
+	}
+
+	if persistence < commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL || persistence > commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
+		return fmt.Errorf("invalid replay account persistence %d", persistence)
+	}
+
+	return s.db.Set(replayKey(replayPrefixPersistence, key.Bytes()), []byte{byte(persistence)}, pebble.NoSync)
 }
 
 // addVolumeDelta merges a volume delta without reading existing state.

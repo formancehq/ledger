@@ -13,6 +13,8 @@ import (
 	"github.com/formancehq/ledger/v3/pkg/actions"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 var _ = Describe("Historical exact address search after ephemeral purge", func() {
@@ -25,11 +27,6 @@ var _ = Describe("Historical exact address search after ephemeral purge", func()
 		It("retains transaction history "+name, func() {
 			const address = "clearing:1"
 			setupHistoricalAddressLedger(ledger)
-			if withMetadata {
-				_, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("",
-					actions.SaveAccountMetadataAction(ledger, address, map[string]string{"owner": "customer"})))
-				Expect(err).To(Succeed())
-			}
 
 			_, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("",
 				actions.WithReference(actions.CreateTransactionAction(ledger, []*commonpb.Posting{
@@ -40,6 +37,14 @@ var _ = Describe("Historical exact address search after ephemeral purge", func()
 			// before the later drain purges the account's final volume cell.
 			Expect(historicalAddressTransactionIDs(ledger, actions.AddressExactRoleFilter(address,
 				commonpb.AddressRole_ADDRESS_ROLE_DESTINATION), false)).To(Equal([]uint64{1}))
+			if withMetadata {
+				_, err := sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("",
+					actions.SaveAccountMetadataAction(ledger, address, map[string]string{"owner": "customer"})))
+				Expect(err).To(Succeed())
+				account, err := actions.GetAccount(sharedCtx, sharedClient, ledger, address)
+				Expect(err).To(Succeed())
+				Expect(account.GetMetadata()["owner"].GetStringValue()).To(Equal("customer"))
+			}
 
 			_, err = sharedClient.Apply(sharedCtx, servicepb.UnsignedApplyRequest("",
 				actions.WithReference(actions.CreateTransactionAction(ledger, []*commonpb.Posting{
@@ -47,21 +52,12 @@ var _ = Describe("Historical exact address search after ephemeral purge", func()
 				}, map[string]string{"phase": "draining"}, nil), "draining")))
 			Expect(err).To(Succeed())
 
-			account, err := actions.GetAccount(sharedCtx, sharedClient, ledger, address)
+			_, err = actions.GetAccount(sharedCtx, sharedClient, ledger, address)
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+			accounts, err := actions.ListAccountsFiltered(sharedCtx, sharedClient, ledger, 10, "",
+				actions.AddressExactFilter(address))
 			Expect(err).To(Succeed())
-			Expect(account.GetVolumes()).To(BeEmpty())
-			if !withMetadata {
-				Expect(account.GetMetadata()).To(BeEmpty())
-				accounts, err := actions.ListAccountsFiltered(sharedCtx, sharedClient, ledger, 10, "",
-					actions.AddressExactFilter(address))
-				Expect(err).To(Succeed())
-				Expect(accounts).To(BeEmpty(), "the no-metadata fixture must lack current account attributes")
-			}
-
-			if withMetadata {
-				Expect(account.GetMetadata()).To(HaveKey("owner"))
-				Expect(account.GetMetadata()["owner"].GetStringValue()).To(Equal("customer"))
-			}
+			Expect(accounts).To(BeEmpty(), "purge must remove current account attributes")
 			assertHistoricalAddressRoles(ledger, address)
 			for _, reverse := range []bool{false, true} {
 				Expect(historicalAddressTransactionIDs(ledger, actions.ReferenceFilter("draining"), reverse)).To(Equal([]uint64{2}))
@@ -76,9 +72,7 @@ var _ = Describe("Historical exact address search after ephemeral purge", func()
 					slices.Reverse(want)
 				}
 				Expect(union).To(Equal(want))
-				if !withMetadata {
-					Expect(historicalAddressTransactionIDs(ledger, actions.AddressPrefixFilter("clearing:"), reverse)).To(BeEmpty())
-				}
+				Expect(historicalAddressTransactionIDs(ledger, actions.AddressPrefixFilter("clearing:"), reverse)).To(BeEmpty())
 			}
 		})
 	}

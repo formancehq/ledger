@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -50,9 +51,16 @@ send [USD/2 100] (source = $src destination = @merchant)`
 	// the committed dependency visible in both Pebble and the FSM cache.
 	h.beforeApply = func(_ *raftcmdpb.Proposal) {
 		h.beforeApply = nil
-		key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "metadata-replay", Account: "config"}, Key: "payout_account"}
+		account := domain.AccountKey{LedgerName: "metadata-replay", Account: "config"}
+		key := domain.MetadataKey{AccountKey: account, Key: "payout_account"}
+		incarnation, getErr := h.admission.attrs.AccountIncarnation.Get(h.admission.store, account.Bytes())
+		require.NoError(t, getErr)
+		require.NotNil(t, incarnation)
+		identity := attributes.MakeIncarnationCacheKey(key.Bytes(), incarnation.GetBirthSequence())
 		batch := h.admission.store.OpenWriteSession()
-		_, _, putErr := h.machine.Registry.AccountMetadata.PutWithCache(batch, byte(h.machine.Registry.Cache.CurrentGeneration()), key.Bytes(), commonpb.NewStringValue("reserve"))
+		_, putErr := h.admission.attrs.Metadata.Set(batch, key.Bytes(), commonpb.NewStringValue("reserve"))
+		require.NoError(t, putErr)
+		_, _, putErr = h.machine.Registry.AccountMetadata.KeyStore().PutWithID(key.Bytes(), identity, commonpb.NewStringValue("reserve"))
 		require.NoError(t, putErr)
 		require.NoError(t, batch.Commit())
 	}

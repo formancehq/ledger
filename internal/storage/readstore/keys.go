@@ -27,6 +27,7 @@ const (
 	PrefixTransactionInsertedAt byte = 0x0B // txiat — transaction inserted_at
 	PrefixAccountByAsset        byte = 0x0C // abya — account-by-asset inverted index (asset→account)
 	PrefixTransactionRevertedAt byte = 0x0D // rvat — transaction reverted_at
+	PrefixAssetByAccount        byte = 0x0E // abac — account→asset cell events for bounded purge lookup
 
 	// PrefixInternal groups all non-ledger-scoped keys under a single prefix
 	// so that Comparer.Split can treat them uniformly (full key = prefix).
@@ -64,7 +65,7 @@ const (
 // AccountAssetFormatCells is the account-by-asset format keyed by volume cell:
 // one ADD/DEL event group per (account, color). A store without this marker
 // predates it and holds per-account touch rows.
-const AccountAssetFormatCells byte = 1
+const AccountAssetFormatCells byte = 2
 
 // AuditField discriminates the indexed field within the audit-index keyspace.
 const (

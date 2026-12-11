@@ -1,6 +1,7 @@
 package state
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
@@ -44,7 +45,7 @@ type DerivedRegistry struct {
 // Each DerivedKeyStore reads from the parent KeyStore (extracted via .KeyStore())
 // and buffers writes locally.
 func NewDerivedRegistry(reg *StateRegistry) *DerivedRegistry {
-	return &DerivedRegistry{
+	d := &DerivedRegistry{
 		Volumes:             attributes.NewDerivedKeyStore(reg.Volumes.KeyStore()),
 		Boundaries:          attributes.NewDerivedKeyStore(reg.Boundaries.KeyStore()),
 		AccountMetadata:     attributes.NewDerivedKeyStore(reg.AccountMetadata.KeyStore()),
@@ -61,6 +62,26 @@ func NewDerivedRegistry(reg *StateRegistry) *DerivedRegistry {
 		AccountIncarnations: attributes.NewDerivedKeyStore(reg.AccountIncarnations.KeyStore()),
 		parent:              reg,
 	}
+	d.Volumes.SetCacheIdentityResolver(func(key domain.VolumeKey) (attributes.IDWithTag, bool, error) {
+		return d.accountCacheIdentity(key.AccountKey, key.Bytes())
+	})
+	d.AccountMetadata.SetCacheIdentityResolver(func(key domain.MetadataKey) (attributes.IDWithTag, bool, error) {
+		return d.accountCacheIdentity(key.AccountKey, key.Bytes())
+	})
+
+	return d
+}
+
+func (d *DerivedRegistry) accountCacheIdentity(account domain.AccountKey, canonical []byte) (attributes.IDWithTag, bool, error) {
+	incarnation, err := d.AccountIncarnations.Get(account)
+	if errors.Is(err, domain.ErrNotFound) {
+		return attributes.IDWithTag{}, false, nil
+	}
+	if err != nil {
+		return attributes.IDWithTag{}, false, err
+	}
+
+	return attributes.MakeIncarnationCacheKey(canonical, incarnation.GetBirthSequence()), true, nil
 }
 
 // Reset clears all derived stores for reuse without reallocating.

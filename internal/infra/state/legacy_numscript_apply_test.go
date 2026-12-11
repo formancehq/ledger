@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -35,13 +34,12 @@ send $amount (source = @world destination = @bank:legacy-proof)`
 	proposal := makeProposal(2, legacy)
 	for _, account := range []string{"world", "bank", "bank:legacy-proof"} {
 		key := domain.NewVolumeKey(ledger, account, "USD/2", "")
-		id, _ := attributes.MakeKey(key.Bytes())
-		// The order retains the RC.6 hash format. The plan supplies schema 4 coverage.
-		proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes,
-			declareTestPlan(id, dal.SubAttrVolume), declareTestIncarnationPlan(ledger, account))
+		volume, incarnation := declareAccountTestPlan(key.AccountKey, key.Bytes(), dal.SubAttrVolume, 0)
+		proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes, volume, incarnation)
 	}
+	proposal.ExecutionPlan.Attributes = uniqueTestPlans(proposal.GetExecutionPlan().GetAttributes())
 
-	result, err = machine.ApplyEntries(t.Context(), store, makeEntry(t, 2, proposal))
+	result, err = machine.ApplyEntries(t.Context(), store, makeEntryWithAccountObservations(t, machine, 2, proposal))
 	require.NoError(t, err)
 	require.NoError(t, result.Results[0].Error)
 	require.Len(t, result.Results[0].Logs, 1)

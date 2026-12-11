@@ -467,6 +467,19 @@ func SimulateEphemeralPurge(
 			if matched == nil || matched.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL {
 				continue
 			}
+			if matched.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+				if lifetimes, ok := w.(interface {
+					AccountPersistence(string, string) (commonpb.AccountTypePersistence, bool, error)
+				}); ok {
+					persistence, exists, err := lifetimes.AccountPersistence(ledger, addr)
+					if err != nil {
+						return fmt.Errorf("reading replay account persistence: %w", err)
+					}
+					if exists && persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL {
+						continue
+					}
+				}
+			}
 
 			for _, p := range postings {
 				if p.GetSource() != addr && p.GetDestination() != addr {

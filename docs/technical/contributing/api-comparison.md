@@ -261,6 +261,12 @@ Apply: account-type add/remove, metadata-field-type set/remove, default
 enforcement-mode set, and prepared-query update/delete. This matches the
 existing batch idempotency behavior of other v3 HTTP writes.
 
+Adding an EPHEMERAL type or removing a more-specific type does not convert
+existing NORMAL incarnations or remove their current state. Later writes
+retain that persistence when the chart matches EPHEMERAL. Newly opened
+incarnations use the proposal's final account-type chart. Account-type
+admission does not scan existing incarnations.
+
 ### LedgerInfo reads (EN-2780 / EN-1635)
 
 Get/list use camelCase LedgerInfo properties and typed metadata; mode, enforcement
@@ -1203,16 +1209,18 @@ clients perform that encoding themselves; the server decodes exactly once.
 cohort queries ("accounts created this month"), dormancy sweeps, and
 date-ordered account pagination.
 
-**Current status:** the account incarnation prototype supplies two response
+**Current status:** account incarnations supply two response
 fields. The original decision to omit date filtering and ordering is tracked
 in [ledger#2025](https://github.com/formancehq/ledger/issues/2025).
 
 - **Partial response.** The existing `Account.insertion_date` and `updated_at`
   proto fields are hydrated from the account incarnation on get and list reads.
   Normal and live ephemeral accounts expose them when an incarnation is stored.
-  Purging an ephemeral account's last retained volume closes its incarnation
-  and removes its dates; reopening it starts new dates. Accounts without a
-  stored incarnation, including transient accounts, omit the fields.
+  When every asset and color balance reaches zero, an ephemeral account's
+  current volumes, metadata, incarnation, and indexed membership are purged;
+  `GetAccount` returns 404 for that EPHEMERAL address until a later funding
+  starts new dates. Other accounts without a stored incarnation, including
+  transient accounts, omit the fields.
   `first_usage` is still unset. The dates describe accepted account writes in
   this ledger, not the original ledger's account-row dates.
 - **Not filterable.** The generated per-target validity table sets

@@ -88,7 +88,7 @@ func TestHLCTimestampIntegration(t *testing.T) {
 		// Create ledger with a high timestamp
 		ledgerOrders := []*raftcmdpb.Order{createLedgerOrder(ledgerName)}
 		result, err := machine.ApplyEntries(ctx, dataStore,
-			makeEntry(t, 1, &raftcmdpb.Proposal{
+			makeEntryWithAccountObservations(t, machine, 1, &raftcmdpb.Proposal{
 				Id:            1,
 				Orders:        ledgerOrders,
 				Date:          &commonpb.Timestamp{Data: 1000000},
@@ -107,7 +107,7 @@ func TestHLCTimestampIntegration(t *testing.T) {
 			),
 		}
 		result, err = machine.ApplyEntries(ctx, dataStore,
-			makeEntry(t, 2, &raftcmdpb.Proposal{
+			makeEntryWithAccountObservations(t, machine, 2, &raftcmdpb.Proposal{
 				Id:     2,
 				Orders: txOrders,
 				Date:   &commonpb.Timestamp{Data: 500000}, // Behind last applied
@@ -142,7 +142,7 @@ func TestHLCTimestampIntegration(t *testing.T) {
 		// Create ledger with timestamp 1000
 		ledgerOrders := []*raftcmdpb.Order{createLedgerOrder(ledgerName)}
 		result, err := machine.ApplyEntries(ctx, dataStore,
-			makeEntry(t, 1, &raftcmdpb.Proposal{
+			makeEntryWithAccountObservations(t, machine, 1, &raftcmdpb.Proposal{
 				Id:            1,
 				Orders:        ledgerOrders,
 				Date:          &commonpb.Timestamp{Data: 1000},
@@ -159,7 +159,7 @@ func TestHLCTimestampIntegration(t *testing.T) {
 			),
 		}
 		result, err = machine.ApplyEntries(ctx, dataStore,
-			makeEntry(t, 2, &raftcmdpb.Proposal{
+			makeEntryWithAccountObservations(t, machine, 2, &raftcmdpb.Proposal{
 				Id:     2,
 				Orders: txOrders,
 				Date:   &commonpb.Timestamp{Data: 5000},
@@ -191,7 +191,7 @@ func TestHLCTimestampIntegration(t *testing.T) {
 		// Apply an entry to advance the HLC
 		ledgerOrders := []*raftcmdpb.Order{createLedgerOrder(ledgerName)}
 		result, err := machine.ApplyEntries(ctx, dataStore,
-			makeEntry(t, 1, &raftcmdpb.Proposal{
+			makeEntryWithAccountObservations(t, machine, 1, &raftcmdpb.Proposal{
 				Id:            1,
 				Orders:        ledgerOrders,
 				Date:          &commonpb.Timestamp{Data: 9999999},
@@ -219,7 +219,7 @@ func TestHLCTimestampIntegration(t *testing.T) {
 		// Create ledger
 		ledgerOrders := []*raftcmdpb.Order{createLedgerOrder(ledgerName)}
 		result, err := machine.ApplyEntries(ctx, dataStore,
-			makeEntry(t, 1, &raftcmdpb.Proposal{
+			makeEntryWithAccountObservations(t, machine, 1, &raftcmdpb.Proposal{
 				Id:            1,
 				Orders:        ledgerOrders,
 				Date:          &commonpb.Timestamp{Data: 1000},
@@ -241,7 +241,7 @@ func TestHLCTimestampIntegration(t *testing.T) {
 				),
 			}
 			result, err := machine.ApplyEntries(ctx, dataStore,
-				makeEntry(t, uint64(i+2), &raftcmdpb.Proposal{
+				makeEntryWithAccountObservations(t, machine, uint64(i+2), &raftcmdpb.Proposal{
 					Id:     uint64(i + 2),
 					Orders: txOrders,
 					Date:   &commonpb.Timestamp{Data: date},

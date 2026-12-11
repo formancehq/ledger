@@ -858,6 +858,10 @@ message LedgerLog {
   //     (previous encoding carried them in both purged_volumes AND
   //     new_volumes, doubling bytes on ephemeral-heavy workloads).
   repeated TouchedVolume ephemeral_volumes = 6;
+  // Accounts whose complete EPHEMERAL current state closed at this log's
+  // proposal boundary. Secondary stores fold this signal before publishing
+  // progress; transaction history remains indexed separately.
+  repeated string purged_accounts = 7;
 }
 
 // TouchedVolume identifies a (ledger-local) volume cell — an account paired

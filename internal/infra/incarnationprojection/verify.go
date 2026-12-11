@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math/big"
 	"os"
+	"slices"
 
 	"github.com/cockroachdb/pebble/v2"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -31,6 +33,17 @@ const batchSize = 256
 // the projection reconstructed from audited history.
 type ProjectionMismatch struct {
 	Key []byte
+}
+
+// PurgeSignalMismatch identifies a stored execution annotation that disagrees
+// with the account closures reconstructed from authenticated postings.
+type PurgeSignalMismatch struct {
+	Sequence         uint64
+	Stored, Expected []string
+}
+
+func (e *PurgeSignalMismatch) Error() string {
+	return fmt.Sprintf("account purge signal differs from audited history at log %d: stored %v, expected %v", e.Sequence, e.Stored, e.Expected)
 }
 
 func (e *ProjectionMismatch) Error() string {
@@ -63,6 +76,11 @@ func Verify(ctx context.Context, source dal.PebbleReader, logger logging.Logger)
 		return err
 	}
 	defer func() { _ = expected.Close() }()
+	volumes, err := newVolumeTracker(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = volumes.close() }()
 	cursor, err := query.ReadAuditEntries(ctx, source, nil)
 	if err != nil {
 		return err
@@ -78,7 +96,7 @@ func Verify(ctx context.Context, source dal.PebbleReader, logger logging.Logger)
 		return err
 	}
 	defer func() { _ = items.close() }()
-	fold := &folder{reader: source, logs: logs, items: items, current: expected, attrs: attributes.New(), types: make(map[string]map[string]*commonpb.AccountType), compiled: make(map[string][]accounttype.CompiledType), rows: make(map[domain.AccountKey]*commonpb.AccountIncarnation), deletes: make(map[string]struct{}), seen: newAccountSeen()}
+	fold := &folder{reader: source, logs: logs, items: items, current: expected, expected: expected, attrs: attributes.New(), types: make(map[string]map[string]*commonpb.AccountType), compiled: make(map[string][]accounttype.CompiledType), rows: make(map[domain.AccountKey]*commonpb.AccountIncarnation), deletes: make(map[string]struct{}), seen: newAccountSeen(), volumes: volumes}
 	var sequence uint64
 	var pending int
 	for {
@@ -164,6 +182,7 @@ type folder struct {
 	logs     *auditLogReader
 	items    *auditItemsReader
 	current  dal.PebbleGetter
+	expected *dal.Store
 	attrs    *attributes.Attributes
 	types    map[string]map[string]*commonpb.AccountType
 	compiled map[string][]accounttype.CompiledType
@@ -172,6 +191,54 @@ type folder struct {
 	deletes  map[string]struct{}
 	seen     *accountSeen
 	newKeys  [][]byte
+	volumes  *volumeTracker
+}
+
+func (f *folder) applyPostings(ledger string, data *commonpb.LedgerLogPayload, touched, volumeTouched map[domain.AccountKey]struct{}, before map[domain.VolumeKey]bool) error {
+	if data == nil {
+		return nil
+	}
+	var postings []*commonpb.Posting
+	if created := data.GetCreatedTransaction(); created != nil {
+		postings = created.GetTransaction().GetPostings()
+	}
+	if reverted := data.GetRevertedTransaction(); reverted != nil {
+		postings = reverted.GetRevertTransaction().GetPostings()
+	}
+	for _, posting := range postings {
+		if posting.GetAmount() == nil {
+			return errors.New("audited posting has no amount")
+		}
+		amount := posting.GetAmount().ToBigInt()
+		for _, endpoint := range []struct {
+			account  string
+			incoming bool
+		}{{posting.GetSource(), false}, {posting.GetDestination(), true}} {
+			key := domain.NewVolumeKey(ledger, endpoint.account, posting.GetAsset(), posting.GetColor())
+			value, err := f.volumes.get(key)
+			if err != nil {
+				return err
+			}
+			if _, ok := before[key]; !ok {
+				before[key] = value != nil
+			}
+			if value == nil {
+				value = &volumeTotals{input: new(big.Int), output: new(big.Int)}
+			}
+			if endpoint.incoming {
+				value.input.Add(value.input, amount)
+			} else {
+				value.output.Add(value.output, amount)
+			}
+			if err := f.volumes.set(key, value); err != nil {
+				return err
+			}
+			touched[key.AccountKey] = struct{}{}
+			volumeTouched[key.AccountKey] = struct{}{}
+		}
+	}
+
+	return nil
 }
 
 func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
@@ -189,9 +256,11 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 	touched := make(map[domain.AccountKey]struct{})
 	volumeDeltas := make(map[domain.AccountKey]int64)
 	volumeTouched := make(map[domain.AccountKey]struct{})
-	seenNew := make(map[domain.VolumeKey]struct{})
-	seenPurged := make(map[domain.VolumeKey]struct{})
+	metadataWritten := make(map[domain.AccountKey]map[string]struct{})
+	before := make(map[domain.VolumeKey]bool)
 	deletedHere := make(map[string]struct{})
+	lastByLedger := make(map[string]uint64)
+	storedPurge := make(map[uint64][]string)
 	for _, item := range items {
 		sequence := item.GetLogSequence()
 		if sequence == 0 || sequence < success.GetMinLogSequence() || sequence > success.GetMaxLogSequence() {
@@ -201,36 +270,51 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		if err != nil || log == nil {
 			return fmt.Errorf("reading audit-linked log %d: %w", sequence, err)
 		}
-		if err := f.processLog(log, touched, deletedHere); err != nil {
+		if err := f.processLog(log, proposalAccountWrites{
+			touched: touched, metadata: metadataWritten, deletedLedgers: deletedHere,
+		}); err != nil {
 			return err
 		}
 		if apply := log.GetPayload().GetApply(); apply != nil {
-			ledger := apply.GetLedgerName()
-			for _, volume := range apply.GetLog().GetNewKeptVolumes() {
-				key := domain.NewVolumeKey(ledger, volume.GetAccount(), volume.GetAsset(), volume.GetColor())
-				touched[key.AccountKey] = struct{}{}
-				volumeTouched[key.AccountKey] = struct{}{}
-				if _, ok := seenNew[key]; !ok {
-					seenNew[key] = struct{}{}
-					volumeDeltas[key.AccountKey]++
-				}
-			}
-			for _, volume := range apply.GetLog().GetPurgedVolumes() {
-				key := domain.NewVolumeKey(ledger, volume.GetAccount(), volume.GetAsset(), volume.GetColor())
-				touched[key.AccountKey] = struct{}{}
-				volumeTouched[key.AccountKey] = struct{}{}
-				if _, ok := seenPurged[key]; !ok {
-					seenPurged[key] = struct{}{}
-					volumeDeltas[key.AccountKey]--
-				}
-			}
-			for _, volume := range apply.GetLog().GetEphemeralVolumes() {
-				key := domain.AccountKey{LedgerName: ledger, Account: volume.GetAccount()}
-				touched[key] = struct{}{}
-				volumeTouched[key] = struct{}{}
+			lastByLedger[apply.GetLedgerName()] = sequence
+			storedPurge[sequence] = apply.GetLog().GetPurgedAccounts()
+			if err := f.applyPostings(apply.GetLedgerName(), apply.GetLog().GetData(), touched, volumeTouched, before); err != nil {
+				return err
 			}
 		}
 	}
+	for key := range before {
+		persistence := commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL
+		if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
+			persistence = matched.GetPersistence()
+		}
+		persistence, err = f.accountPersistence(key.AccountKey, persistence)
+		if err != nil {
+			return err
+		}
+		value, err := f.volumes.get(key)
+		if err != nil {
+			return err
+		}
+		if value != nil && ((value.input.Cmp(value.output) == 0 && persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL) || (persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && !before[key])) {
+			if err := f.volumes.delete(key); err != nil {
+				return err
+			}
+		}
+		afterValue, err := f.volumes.get(key)
+		if err != nil {
+			return err
+		}
+		after := afterValue != nil
+		if before[key] != after {
+			if after {
+				volumeDeltas[key.AccountKey]++
+			} else {
+				volumeDeltas[key.AccountKey]--
+			}
+		}
+	}
+	expectedPurge := make(map[string][]string)
 	for key := range touched {
 		if _, deleted := deletedHere[key.LedgerName]; deleted {
 			continue
@@ -243,23 +327,58 @@ func (f *folder) process(ctx context.Context, entry *auditpb.AuditEntry) error {
 		if matched := accounttype.FindMatchingType(key.Account, f.compiled[key.LedgerName]); matched != nil {
 			persistence = matched.GetPersistence()
 		}
+		persistence, err = f.accountPersistence(key, persistence)
+		if err != nil {
+			return err
+		}
 		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT {
-			if err := f.touchExistingWithVolumeDelta(key, entry.GetTimestamp(), volumeDeltas[key]); err != nil {
+			hasMetadata := len(metadataWritten[key]) > 0
+			if err := f.touchWithVolumeDeltaMode(key, entry.GetTimestamp(), success.GetMinLogSequence(), persistence, volumeDeltas[key], false, hasMetadata); err != nil {
 				return err
 			}
 
 			continue
 		}
 		_, volumeWrite := volumeTouched[key]
-		if err := f.touchWithVolumeDelta(key, entry.GetTimestamp(), persistence, volumeDeltas[key], volumeWrite); err != nil {
+		if err := f.touchWithVolumeDelta(key, entry.GetTimestamp(), success.GetMinLogSequence(), persistence, volumeDeltas[key], volumeWrite); err != nil {
 			return err
+		}
+		if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+			if _, closed := f.closed[key]; closed {
+				if _, present := f.rows[key]; !present {
+					expectedPurge[key.LedgerName] = append(expectedPurge[key.LedgerName], key.Account)
+				}
+			}
+		}
+	}
+	for ledger, accounts := range expectedPurge {
+		slices.Sort(accounts)
+		expectedPurge[ledger] = accounts
+	}
+	for sequence, actual := range storedPurge {
+		var expected []string
+		for ledger, last := range lastByLedger {
+			if last == sequence {
+				expected = expectedPurge[ledger]
+
+				break
+			}
+		}
+		if !slices.Equal(actual, expected) {
+			return &PurgeSignalMismatch{Sequence: sequence, Stored: slices.Clone(actual), Expected: slices.Clone(expected)}
 		}
 	}
 
 	return nil
 }
 
-func (f *folder) processLog(log *commonpb.Log, touched map[domain.AccountKey]struct{}, deletedHere map[string]struct{}) error {
+type proposalAccountWrites struct {
+	touched        map[domain.AccountKey]struct{}
+	metadata       map[domain.AccountKey]map[string]struct{}
+	deletedLedgers map[string]struct{}
+}
+
+func (f *folder) processLog(log *commonpb.Log, writes proposalAccountWrites) error {
 	payload := log.GetPayload()
 	if create := payload.GetCreateLedger(); create != nil {
 		accountTypes := maps.Clone(create.GetAccountTypes())
@@ -275,12 +394,15 @@ func (f *folder) processLog(log *commonpb.Log, touched map[domain.AccountKey]str
 		name := deleted.GetName()
 		delete(f.types, name)
 		delete(f.compiled, name)
-		deletedHere[name] = struct{}{}
+		writes.deletedLedgers[name] = struct{}{}
 		f.deletes[name] = struct{}{}
 		for key := range f.rows {
 			if key.LedgerName == name {
 				delete(f.rows, key)
 			}
+		}
+		if err := f.volumes.deleteLedger(name); err != nil {
+			return err
 		}
 
 		return nil
@@ -303,23 +425,35 @@ func (f *folder) processLog(log *commonpb.Log, touched map[domain.AccountKey]str
 		delete(f.types[ledger], removed.GetName())
 		f.compiled[ledger] = accounttype.CompileTypes(f.types[ledger])
 	}
-	add := func(account string) { touched[domain.AccountKey{LedgerName: ledger, Account: account}] = struct{}{} }
+	add := func(account string) {
+		writes.touched[domain.AccountKey{LedgerName: ledger, Account: account}] = struct{}{}
+	}
+	addMetadata := func(account string, values map[string]*commonpb.MetadataValue) {
+		if len(values) == 0 {
+			return
+		}
+		key := domain.AccountKey{LedgerName: ledger, Account: account}
+		writes.touched[key] = struct{}{}
+		if writes.metadata[key] == nil {
+			writes.metadata[key] = make(map[string]struct{}, len(values))
+		}
+		for field := range values {
+			writes.metadata[key][field] = struct{}{}
+		}
+	}
+
 	if created := data.GetCreatedTransaction(); created != nil {
 		for _, posting := range created.GetTransaction().GetPostings() {
 			add(posting.GetSource())
 			add(posting.GetDestination())
 		}
 		for account, metadata := range created.GetAccountMetadata() {
-			if len(metadata.GetValues()) > 0 {
-				add(account)
-			}
+			addMetadata(account, metadata.GetValues())
 		}
 	}
 	if updated := data.GetAccountMetadataUpdated(); updated != nil {
 		for account, metadata := range updated.GetAccountMetadata() {
-			if len(metadata.GetValues()) > 0 {
-				add(account)
-			}
+			addMetadata(account, metadata.GetValues())
 		}
 	}
 	if reverted := data.GetRevertedTransaction(); reverted != nil {
@@ -330,29 +464,49 @@ func (f *folder) processLog(log *commonpb.Log, touched map[domain.AccountKey]str
 	}
 	if saved := data.GetSavedMetadata(); saved != nil && len(saved.GetMetadata()) > 0 {
 		if account := saved.GetTarget().GetAccount(); account != nil {
-			add(account.GetAddr())
+			addMetadata(account.GetAddr(), saved.GetMetadata())
 		}
 	}
 	if deleted := data.GetDeletedMetadata(); deleted != nil {
 		if account := deleted.GetTarget().GetAccount(); account != nil {
 			add(account.GetAddr())
+			key := domain.AccountKey{LedgerName: ledger, Account: account.GetAddr()}
+			delete(writes.metadata[key], deleted.GetKey())
 		}
 	}
 
 	return nil
 }
 
-// Reclassified transient accounts retain and update an existing incarnation.
-// Accounts that were always transient do not open one.
-func (f *folder) touchExistingWithVolumeDelta(key domain.AccountKey, date *commonpb.Timestamp, delta int64) error {
-	return f.touchWithVolumeDeltaMode(key, date, commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT, delta, true, false)
+// accountPersistence preserves an existing NORMAL lifetime when the
+// current chart selects EPHEMERAL. The source projection never seeds this fold.
+func (f *folder) accountPersistence(key domain.AccountKey, persistence commonpb.AccountTypePersistence) (commonpb.AccountTypePersistence, error) {
+	if persistence != commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL {
+		return persistence, nil
+	}
+	row := f.rows[key]
+	if row == nil {
+		_, closed := f.closed[key]
+		if _, deleted := f.deletes[key.LedgerName]; !deleted && !closed && f.seen.mayContain(key.Bytes()) {
+			var err error
+			row, err = f.attrs.AccountIncarnation.Get(f.current, key.Bytes())
+			if err != nil {
+				return persistence, err
+			}
+		}
+	}
+	if row != nil && row.GetPersistence() == commonpb.AccountTypePersistence_ACCOUNT_TYPE_NORMAL {
+		return row.GetPersistence(), nil
+	}
+
+	return persistence, nil
 }
 
-func (f *folder) touchWithVolumeDelta(key domain.AccountKey, date *commonpb.Timestamp, persistence commonpb.AccountTypePersistence, delta int64, volumeWrite bool) error {
-	return f.touchWithVolumeDeltaMode(key, date, persistence, delta, volumeWrite, true)
+func (f *folder) touchWithVolumeDelta(key domain.AccountKey, date *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta int64, volumeWrite bool) error {
+	return f.touchWithVolumeDeltaMode(key, date, birthSequence, persistence, delta, volumeWrite, true)
 }
 
-func (f *folder) touchWithVolumeDeltaMode(key domain.AccountKey, date *commonpb.Timestamp, persistence commonpb.AccountTypePersistence, delta int64, volumeWrite, createIfMissing bool) error {
+func (f *folder) touchWithVolumeDeltaMode(key domain.AccountKey, date *commonpb.Timestamp, birthSequence uint64, persistence commonpb.AccountTypePersistence, delta int64, volumeWrite, createIfMissing bool) error {
 	if date == nil {
 		return errors.New("accepted audit entry has no timestamp")
 	}
@@ -374,8 +528,12 @@ func (f *folder) touchWithVolumeDeltaMode(key domain.AccountKey, date *commonpb.
 			if !createIfMissing {
 				return nil
 			}
-			row = &commonpb.AccountIncarnation{Persistence: persistence}
+			if birthSequence == 0 {
+				return errors.New("historical account mutation has no log sequence")
+			}
+			row = &commonpb.AccountIncarnation{Persistence: persistence, BirthSequence: birthSequence}
 			f.newKeys = append(f.newKeys, canonicalKey)
+			delete(f.closed, key)
 		}
 		f.rows[key] = row
 	}
@@ -388,13 +546,24 @@ func (f *folder) touchWithVolumeDeltaMode(key domain.AccountKey, date *commonpb.
 	} else {
 		row.VolumeCount += uint64(delta)
 	}
-	if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && row.GetVolumeCount() == 0 && volumeWrite {
+	live, err := f.volumes.liveCount(key)
+	if err != nil {
+		return err
+	}
+	row.LiveVolumeCount = live
+	if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_EPHEMERAL && live == 0 {
+		if err := f.volumes.deleteAccount(key); err != nil {
+			return err
+		}
 		delete(f.rows, key)
 		if f.closed == nil {
 			f.closed = make(map[domain.AccountKey]struct{})
 		}
 		f.closed[key] = struct{}{}
 
+		return nil
+	}
+	if persistence == commonpb.AccountTypePersistence_ACCOUNT_TYPE_TRANSIENT && row.GetInsertedAt() == nil {
 		return nil
 	}
 	if row.GetInsertedAt() == nil || date.GetData() < row.GetInsertedAt().GetData() {

@@ -4,6 +4,7 @@ package cluster
 
 import (
 	"context"
+	"math/big"
 	"os"
 	"time"
 
@@ -69,6 +70,7 @@ var _ = Describe("Restore index registry", Ordered, func() {
 		ownedCheckpointKey = "owned-before"
 		ownedDeltaKey      = "owned-after"
 		creationPrefix     = "ledger-operator/index/restore-cr/"
+		purgedAddress      = "purge:account"
 	)
 
 	// One logical node stops and returns across the three phases, so every
@@ -241,6 +243,22 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(err).To(Succeed())
 
 			createAttributed(client, ownedCheckpointKey)
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.CreateAccountAssetIndexAction(ledgerName),
+				actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{
+					actions.NewPosting("world", purgedAddress, big.NewInt(100), "USD"),
+				}, nil, nil),
+				actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{
+					actions.NewPosting(purgedAddress, "world", big.NewInt(100), "USD"),
+				}, nil, nil),
+				actions.SaveAccountMetadataAction(ledgerName, purgedAddress, map[string]string{historyKey: "purge-me"}),
+			))
+			Expect(err).To(Succeed())
+			account, err := actions.GetAccount(ctx, client, ledgerName, purgedAddress)
+			Expect(err).To(Succeed())
+			Expect(account.GetMetadata()[historyKey].GetStringValue()).To(Equal("purge-me"))
+			Expect(account.FindVolume("USD", "").GetInput().DecimalString()).To(Equal("100"))
+			Expect(account.FindVolume("USD", "").GetBalance().DecimalString()).To(Equal("0"))
 
 			// The full checkpoint carries both rows; everything after this
 			// backup reaches the restored store through the later checkpoint.
@@ -267,6 +285,14 @@ var _ = Describe("Restore index registry", Ordered, func() {
 				},
 			))
 			Expect(err).To(Succeed())
+
+			// The standalone CONTROL log purges an account whose prior
+			// metadata write will later be replayed by the history backfill.
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.AddEphemeralAccountTypeAction(ledgerName, "purge", "purge:{id}")))
+			Expect(err).To(Succeed())
+			_, err = actions.GetAccount(ctx, client, ledgerName, purgedAddress)
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
 
 			// Both indexes are created after the first checkpoint. ledgerName already
 			// contains the pre-checkpoint metadata write, so historyKey must
@@ -491,6 +517,44 @@ var _ = Describe("Restore index registry", Ordered, func() {
 			Expect(err).To(Succeed())
 			Expect(live).To(HaveLen(1))
 			Expect(live[0].GetAddress()).To(Equal("first-live"), "the restored EMPTY fast-path index must contain later live writes")
+		})
+
+		It("restores a terminal purge and rebuilds account membership before re-funding", func() {
+			_, err := actions.GetAccount(ctx, client, ledgerName, purgedAddress)
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+			Expect(actions.WaitForMetadataIndexReady(ctx, client, ledgerName, commonpb.TargetType_TARGET_TYPE_ACCOUNT, historyKey)).To(Succeed())
+			Expect(actions.WaitForAccountAssetIndexReady(ctx, client, ledgerName)).To(Succeed())
+			hasUSD := &commonpb.QueryFilter{Filter: &commonpb.QueryFilter_AccountHasAsset{
+				AccountHasAsset: &commonpb.AccountHasAssetCondition{AssetBase: "USD"},
+			}}
+			for _, filter := range []*commonpb.QueryFilter{
+				actions.AddressExactFilter(purgedAddress),
+				actions.StringMetadataFilter(historyKey, "purge-me"),
+				actions.AndFilter(actions.AddressExactFilter(purgedAddress), hasUSD),
+			} {
+				accounts, err := actions.ListAccountsFiltered(ctx, client, ledgerName, 10, "", filter)
+				Expect(err).To(Succeed())
+				Expect(accounts).To(BeEmpty())
+			}
+			for _, id := range []uint64{1, 2} {
+				tx, err := actions.GetTransaction(ctx, client, ledgerName, id)
+				Expect(err).To(Succeed())
+				Expect(tx.GetTransaction().GetId()).To(Equal(id))
+			}
+			result, err := actions.CollectCheckStoreEvents(ctx, client)
+			Expect(err).To(Succeed())
+			Expect(result.Errors).To(BeEmpty())
+
+			_, err = client.Apply(ctx, servicepb.UnsignedApplyRequest("",
+				actions.CreateTransactionAction(ledgerName, []*commonpb.Posting{
+					actions.NewPosting("world", purgedAddress, big.NewInt(25), "USD"),
+				}, nil, nil)))
+			Expect(err).To(Succeed())
+			account, err := actions.GetAccount(ctx, client, ledgerName, purgedAddress)
+			Expect(err).To(Succeed())
+			Expect(account.GetMetadata()).To(BeEmpty())
+			Expect(account.FindVolume("USD", "").GetInput().DecimalString()).To(Equal("25"))
+			Expect(account.FindVolume("USD", "").GetOutput().DecimalString()).To(Equal("0"))
 		})
 
 		It("passes CheckStore on the restored store", func() {

@@ -803,9 +803,15 @@ func TestValidateTransientVolumesListsAllOffendersSorted(t *testing.T) {
 		lid, _ := attributes.MakeKey((&domain.LedgerKey{Name: li.GetName()}).Bytes())
 		attrPlans = append(attrPlans, declareTestPlan(lid, dal.SubAttrLedger))
 	}
+	seenIncarnations := make(map[domain.AccountKey]struct{})
 	for _, k := range offenders {
 		vid, _ := attributes.MakeKey(k.Bytes())
 		attrPlans = append(attrPlans, declareTestPlan(vid, dal.SubAttrVolume))
+		if _, ok := seenIncarnations[k.AccountKey]; !ok {
+			incarnationID, _ := attributes.MakeKey(k.AccountKey.Bytes())
+			attrPlans = append(attrPlans, declareTestPlan(incarnationID, dal.SubAttrAccountIncarnation))
+			seenIncarnations[k.AccountKey] = struct{}{}
+		}
 	}
 
 	scope, err := NewScopeFactory(

@@ -151,6 +151,9 @@ send [USD/2 100] (source = $src destination = @merchant)`
 		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
 		require.NotEmpty(t, order.GetTechnical().GetInputCheckpoints())
 		require.True(t, needs.Has(dal.SubAttrVolume, domain.NewVolumeKey(testLedgerName, account, "USD/2", "").Bytes()))
+		config := domain.AccountKey{LedgerName: testLedgerName, Account: "config"}.Bytes()
+		require.True(t, needs.Has(dal.SubAttrAccountIncarnation, config), "read-only meta() must cover its account incarnation")
+		require.True(t, perOrder[0].Has(dal.SubAttrAccountIncarnation, config), "the metadata reader's order must cover its account incarnation")
 
 		return order
 	}

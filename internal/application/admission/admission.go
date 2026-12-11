@@ -2179,9 +2179,8 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			// previous value before writing (indexbuilder relies on it, #186)
 			// via a coverage-gated read.
 			for key := range discovered.ReadMetadata {
-				canonical := key.Bytes()
-				p.Add(dal.SubAttrMetadata, canonical)
-				orderNeeds.Add(dal.SubAttrMetadata, canonical)
+				addAccountMetadataNeed(p, key.LedgerName, key.Account, key.Key)
+				addAccountMetadataNeed(orderNeeds, key.LedgerName, key.Account, key.Key)
 			}
 
 			for key := range discovered.WriteMetadata {
